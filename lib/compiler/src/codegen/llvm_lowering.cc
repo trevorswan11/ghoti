@@ -2826,6 +2826,18 @@ auto llvm_lowering::emit_call(const gir::instruction& inst) -> llvm::Value* {
 
             auto* call_inst{builder_.CreateCall(callee_fn, args, is_void ? "" : "calltmp")};
             call_inst->setCallingConv(callee_fn->getCallingConv());
+            // The callee trusts a `signext`/`zeroext` argument to arrive extended, so the call
+            // must carry the same return and parameter attributes its definition has
+            const auto                      callee_attrs{callee_fn->getAttributes()};
+            std::vector<llvm::AttributeSet> param_attrs;
+            param_attrs.reserve(callee_fn_ty->getNumParams());
+            for (u32 i{0}; i < callee_fn_ty->getNumParams(); ++i) {
+                param_attrs.emplace_back(callee_attrs.getParamAttrs(i));
+            }
+            call_inst->setAttributes(llvm::AttributeList::get(callee_fn->getContext(),
+                                                              llvm::AttributeSet{},
+                                                              callee_attrs.getRetAttrs(),
+                                                              param_attrs));
             if (inst.result && !is_void) { set_local(*inst.result, call_inst); }
             emit_testing_abort_check(*callee_fn);
             return call_inst;

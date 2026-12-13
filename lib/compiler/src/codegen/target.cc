@@ -13,6 +13,7 @@
 
 #include <fmt/format.h>
 #include <gsl/pointers>
+#include <llvm/ADT/STLExtras.h>
 #include <llvm/ADT/StringExtras.h>
 #include <llvm/IR/BasicBlock.h>
 #include <llvm/IR/DataLayout.h>
@@ -21,6 +22,8 @@
 #include <llvm/IR/DiagnosticInfo.h>
 #include <llvm/IR/DiagnosticPrinter.h>
 #include <llvm/IR/IRBuilder.h>
+#include <llvm/IR/InstrTypes.h>
+#include <llvm/IR/Instruction.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/LegacyPassManager.h>
 #include <llvm/IR/Metadata.h>
@@ -732,6 +735,41 @@ namespace {
     return base;
 }
 
+// AArch64's FastISel takes `sext`/`zext` of a `signext`/`zeroext` argument to 64 bits as a
+// no-op, but the ABI only extends a narrow argument to 32 bits, so a negative `i8` reaches the
+// top half as zeros. Widening through `i32` first keeps the 32-bit step its shortcut gets
+// right and leaves the 32-to-64 bit step a real extend
+//
+// TODO: This smells like an LLVM bug?
+auto widen_extended_arguments_in_two(llvm::Module& module, const llvm::TargetMachine& machine)
+    -> void {
+    if (!machine.getTargetTriple().isAArch64() ||
+        machine.getOptLevel() != llvm::CodeGenOptLevel::None) {
+        return;
+    }
+    auto* i32_ty{llvm::Type::getInt32Ty(module.getContext())};
+    for (auto& fn : module) {
+        for (auto& arg : fn.args()) {
+            const bool sext{arg.hasSExtAttr()};
+            if ((!sext && !arg.hasZExtAttr()) || !arg.getType()->isIntegerTy() ||
+                arg.getType()->getIntegerBitWidth() >= 32) {
+                continue;
+            }
+            for (auto* user : llvm::make_early_inc_range(arg.users())) {
+                auto* cast{llvm::dyn_cast<llvm::CastInst>(user)};
+                if (!cast || !cast->getType()->isIntegerTy(64) ||
+                    cast->getOpcode() !=
+                        (sext ? llvm::Instruction::SExt : llvm::Instruction::ZExt)) {
+                    continue;
+                }
+                auto* narrow{llvm::CastInst::Create(
+                    cast->getOpcode(), &arg, i32_ty, "", cast->getIterator())};
+                cast->setOperand(0, narrow);
+            }
+        }
+    }
+}
+
 } // namespace
 
 auto configure_module_for_target(llvm::Module& module, const llvm::TargetMachine& machine) -> void {
@@ -752,6 +790,7 @@ auto emit_object_file(llvm::Module&                module,
 
     module.setDataLayout(target_machine.createDataLayout());
     module.setTargetTriple(target_machine.getTargetTriple());
+    widen_extended_arguments_in_two(module, target_machine);
 
     const auto           output_path_str{output_path.string()};
     std::error_code      ec;
@@ -789,6 +828,7 @@ auto emit_asm_string(llvm::Module& module, llvm::TargetMachine& target_machine, 
 
     module.setDataLayout(target_machine.createDataLayout());
     module.setTargetTriple(target_machine.getTargetTriple());
+    widen_extended_arguments_in_two(module, target_machine);
 
     std::string buffer;
     {

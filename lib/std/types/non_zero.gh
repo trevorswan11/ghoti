@@ -128,6 +128,6 @@ test NonZero "compares, hashes and formats as its integer" {
     @as(u32, 3).hash(&mut hasher_int);
     @expect(hasher_a.finish() == hasher_int.finish());
 
-    let mut buf: [16]mut u8 = undefined;
+    let buf: [16]mut u8 = undefined;
     @expect(std.mem.eql(u8, std.fmt.buf_print(buf[..], "{} {:?}", a, b)?, "3 4"));
 }
