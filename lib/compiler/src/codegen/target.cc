@@ -53,6 +53,7 @@
 
 #include "compiler/codegen/error.hh"
 #include "compiler/codegen/opt_level.hh"
+#include "support/string_utils.hh"
 
 namespace ghoti::codegen {
 
@@ -695,17 +696,177 @@ auto available_archs() -> std::vector<target_arch> {
     return archs;
 }
 
+namespace {
+
+using namespace std::string_view_literals;
+
+// The third part of a triple, for the operating systems ghoti has a name for
+constexpr std::array TARGET_OS_NAMES{
+    "linux"sv,
+    "macos"sv,
+    "ios"sv,
+    "windows"sv,
+    "freebsd"sv,
+    "openbsd"sv,
+    "netbsd"sv,
+    "dragonfly"sv,
+    "solaris"sv,
+    "haiku"sv,
+    "wasi"sv,
+    "emscripten"sv,
+    "uefi"sv,
+    "none"sv,
+};
+
+// The fourth part of a triple, for the ABIs people build for
+constexpr std::array TARGET_ABI_NAMES{
+    "gnu"sv,
+    "gnueabi"sv,
+    "gnueabihf"sv,
+    "musl"sv,
+    "musleabi"sv,
+    "musleabihf"sv,
+    "msvc"sv,
+    "android"sv,
+    "eabi"sv,
+    "eabihf"sv,
+};
+
+// What a triple's last part may be when it names an object format instead of an ABI
+constexpr std::array OBJECT_FORMAT_NAMES{
+    "elf"sv,
+    "coff"sv,
+    "macho"sv,
+    "wasm"sv,
+    "xcoff"sv,
+    "goff"sv,
+    "spirv"sv,
+    "dxcontainer"sv,
+};
+
+// The candidate closest to `written`, when it is close enough to be a slip of the hand
+template <typename Names>
+[[nodiscard]] auto closest_name(std::string_view written, const Names& candidates)
+    -> stdx::option<std::string> {
+    stdx::option<std::string> best;
+    usize                     best_distance{3};
+    for (const auto& candidate : candidates) {
+        const std::string_view name{candidate};
+        const auto             distance{string_utils::edit_distance(written, name)};
+        if (distance < best_distance) {
+            best_distance = distance;
+            best.emplace(name);
+        }
+    }
+    return best;
+}
+
+[[nodiscard]] auto with_suggestion(std::string message, const stdx::option<std::string>& closest)
+    -> std::string {
+    return closest ? fmt::format("{}; did you mean '{}'?", message, *closest) : message;
+}
+
+// Every name LLVM reads as an operating system or as an ABI
+[[nodiscard]] auto parsed_os_names() -> std::vector<std::string> {
+    std::vector<std::string> names;
+    for (u32 raw{llvm::Triple::UnknownOS + 1}; raw <= llvm::Triple::LastOSType; ++raw) {
+        names.emplace_back(llvm::Triple::getOSTypeName(static_cast<llvm::Triple::OSType>(raw)));
+    }
+    for (const auto name : TARGET_OS_NAMES) { names.emplace_back(name); }
+    return names;
+}
+
+[[nodiscard]] auto parsed_abi_names() -> std::vector<std::string> {
+    std::vector<std::string> names;
+    for (u32 raw{llvm::Triple::UnknownEnvironment + 1}; raw <= llvm::Triple::LastEnvironmentType;
+         ++raw) {
+        names.emplace_back(
+            llvm::Triple::getEnvironmentTypeName(static_cast<llvm::Triple::EnvironmentType>(raw)));
+    }
+    return names;
+}
+
+} // namespace
+
+auto target_os_names() -> gsl::span<const std::string_view> { return TARGET_OS_NAMES; }
+
+auto common_triples() -> gsl::span<const std::string_view> {
+    static constexpr std::array triples{
+        "x86_64-unknown-linux-gnu"sv,
+        "x86_64-unknown-linux-musl"sv,
+        "aarch64-unknown-linux-gnu"sv,
+        "aarch64-unknown-linux-musl"sv,
+        "i686-unknown-linux-gnu"sv,
+        "armv7-unknown-linux-gnueabihf"sv,
+        "riscv64-unknown-linux-gnu"sv,
+        "riscv32-unknown-linux-gnu"sv,
+        "powerpc64le-unknown-linux-gnu"sv,
+        "loongarch64-unknown-linux-gnu"sv,
+        "x86_64-w64-windows-gnu"sv,
+        "x86_64-pc-windows-msvc"sv,
+        "aarch64-pc-windows-msvc"sv,
+        "i686-w64-windows-gnu"sv,
+        "i686-pc-windows-msvc"sv,
+        "x86_64-apple-macos"sv,
+        "arm64-apple-macos"sv,
+        "x86_64-unknown-freebsd"sv,
+        "aarch64-unknown-freebsd"sv,
+        "wasm32-unknown-unknown"sv,
+        "wasm32-unknown-wasi"sv,
+        "riscv64-unknown-elf"sv,
+        "riscv32-unknown-elf"sv,
+        "thumbv7em-none-eabihf"sv,
+    };
+    return triples;
+}
+
+auto target_abi_names() -> gsl::span<const std::string_view> { return TARGET_ABI_NAMES; }
+
 auto unsupported_target(std::string_view triple_str) -> stdx::option<std::string> {
     initialize_all_targets();
     const auto  triple{resolve_target_triple(triple_str)};
     std::string error;
-    if (llvm::TargetRegistry::lookupTarget(triple, error) != nullptr) { return stdx::none; }
-    if (triple.getArch() == llvm::Triple::UnknownArch) {
-        return fmt::format("unknown architecture in target '{}'", triple_str);
+    if (llvm::TargetRegistry::lookupTarget(triple, error) == nullptr) {
+        if (triple.getArch() != llvm::Triple::UnknownArch) {
+            return fmt::format("this compiler has no '{}' backend, which target '{}' needs",
+                               triple.getArchName().str(),
+                               triple_str);
+        }
+        std::vector<std::string> archs;
+        for (auto& arch : available_archs()) { archs.emplace_back(std::move(arch.name)); }
+        const auto written{triple_str.substr(0, triple_str.find('-'))};
+        return with_suggestion(
+            fmt::format("unknown architecture '{}' in target '{}'", written, triple_str),
+            closest_name(written, archs));
     }
-    return fmt::format("this compiler has no '{}' backend, which target '{}' needs",
-                       triple.getArchName().str(),
-                       triple_str);
+
+    // LLVM reads a part it doesn't know as nothing at all, and builds for no system in particular
+    const auto os{std::string_view{triple.getOSName()}};
+    if (triple.getOS() == llvm::Triple::UnknownOS && !os.empty() && os != "unknown" &&
+        os != "none") {
+        return with_suggestion(
+            fmt::format("unknown operating system '{}' in target '{}'", os, triple_str),
+            closest_name(os, parsed_os_names()));
+    }
+    // A misspelt system in a triple with no vendor is read as the vendor, which may be any word
+    const auto vendor{std::string_view{triple.getVendorName()}};
+    if (triple.getOS() == llvm::Triple::UnknownOS && (os.empty() || os == "unknown") &&
+        triple.getVendor() == llvm::Triple::UnknownVendor && !vendor.empty() &&
+        vendor != "unknown") {
+        if (const auto meant{closest_name(vendor, parsed_os_names())}) {
+            return fmt::format("unknown operating system '{}' in target '{}'; did you mean '{}'?",
+                               vendor,
+                               triple_str,
+                               *meant);
+        }
+    }
+    const auto abi{std::string_view{triple.getEnvironmentName()}};
+    if (triple.getEnvironment() == llvm::Triple::UnknownEnvironment && !abi.empty() &&
+        abi != "unknown" && !std::ranges::contains(OBJECT_FORMAT_NAMES, abi)) {
+        return with_suggestion(fmt::format("unknown ABI '{}' in target '{}'", abi, triple_str),
+                               closest_name(abi, parsed_abi_names()));
+    }
+    return stdx::none;
 }
 
 auto host_triple() -> std::string { return resolve_target_triple().str(); }

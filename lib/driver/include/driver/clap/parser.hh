@@ -60,6 +60,8 @@ class parser {
     std::string              targets_target_;
     bool                     targets_cpus_{false};
     bool                     targets_features_{false};
+    bool                     targets_json_{false};
+    bool                     env_json_{false};
     std::vector<std::string> env_names_;
     i32                      lsp_debounce_ms_{150};
     std::vector<std::string> lsp_workspace_excludes_{lsp::DEFAULT_WORKSPACE_EXCLUDES};
