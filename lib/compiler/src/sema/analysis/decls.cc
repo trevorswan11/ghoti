@@ -84,16 +84,24 @@ constexpr std::string_view GLOBAL_CONSTANT{
 
 } // namespace
 
-auto analyzer::default_wrapper(const unit& owner, decl_id decl, usize written, const source& src)
-    -> result<stdx::option<operand>> {
+auto analyzer::default_wrapper(const unit&            owner,
+                               decl_id                decl,
+                               usize                  written,
+                               stdx::option<nominal&> scope,
+                               const source&          src) -> result<stdx::option<operand>> {
     const auto& m{*owner.uir};
     const auto& d{m.decl_at(decl)};
     const auto  wanted{ast::default_wrapper_name(m.string(d.name), written)};
     const auto  decls{m.decls()};
     for (usize i{0}; i < decls.size(); ++i) {
         if (decls[i].owner != d.owner || m.string(decls[i].name) != wanted) { continue; }
-        return stdx::option<operand>{
-            TRY(comp_.analyze_decl(owner, decl_id{static_cast<u32>(i)}, src))};
+
+        // A type made by a call reads its captures in its members, the wrapper among them
+        const decl_id found{static_cast<u32>(i)};
+        if (scope && d.owner) {
+            return stdx::option<operand>{TRY(comp_.analyze_member(*scope, found, src))};
+        }
+        return stdx::option<operand>{TRY(comp_.analyze_decl(owner, found, src))};
     }
 
     return stdx::option<operand>{};

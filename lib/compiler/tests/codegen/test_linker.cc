@@ -315,7 +315,8 @@ TEST_CASE("An error emitting one code unit is the build's error") {
     const codegen::optimizer_options opt_opts{.codegen_units = 3};
     const auto emitted{helpers::emit_executable(*ctx, context, exe.path, {}, opt_opts)};
     REQUIRE_FALSE(emitted);
-    CHECK(emitted.error().get_message().value_or("").contains("invalid instruction mnemonic"));
+    // x86 calls it an "invalid" mnemonic and AArch64 an "unrecognized" one
+    CHECK(emitted.error().get_message().value_or("").contains("instruction mnemonic"));
 }
 
 } // namespace ghoti::tests

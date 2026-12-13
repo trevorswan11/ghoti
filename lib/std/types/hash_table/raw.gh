@@ -127,7 +127,7 @@ pub const RawTable = fn(comptime T: type): type {
             eq: impl Fn(item: &T): bool,
         ): Option(T) {
             let found = self.find(hash, eq)?;
-            return .some(self.remove(&found).0);
+            return .some(self.remove(found).0);
         };
 
         /// Marks all table buckets as empty.
@@ -203,7 +203,7 @@ pub const RawTable = fn(comptime T: type): type {
                 return hasher(table.bucket(T, index).as_ref());
             };
 
-            return self.table.reserve_rehash_inner(allocator, additional, &rehash, layout);
+            return self.table.reserve_rehash_inner(allocator, additional, rehash, layout);
         };
 
         /// Allocates a new table of a different size and moves the contents of the
@@ -220,7 +220,7 @@ pub const RawTable = fn(comptime T: type): type {
                 return hasher(table.bucket(T, index).as_ref());
             };
 
-            return self.table.resize_inner(allocator, cap, &rehash, layout);
+            return self.table.resize_inner(allocator, cap, rehash, layout);
         };
 
         /// Inserts a new element into the table, and returns its raw bucket.
@@ -323,7 +323,7 @@ pub const RawTable = fn(comptime T: type): type {
                 return eq(self.bucket(index).as_ref());
             };
 
-            let found = self.table.find_or_find_insert_index_inner(hash, &eq_index);
+            let found = self.table.find_or_find_insert_index_inner(hash, eq_index);
             if (found) |index| return .ok(.ok(self.bucket(index)));
             let .err(|index|) = found else unreachable;
             return .ok(.err(index));
@@ -368,7 +368,7 @@ pub const RawTable = fn(comptime T: type): type {
                 return eq(self.bucket(index).as_ref());
             };
 
-            let index = self.table.find_inner(hash, &eq_index)?;
+            let index = self.table.find_inner(hash, eq_index)?;
             return .some(self.bucket(index));
         };
 
@@ -533,7 +533,7 @@ test RawTable "starts empty without allocating" {
     defer table.deinit(testing.allocator);
     @expect(table.is_empty() and table.len() == 0 and table.capacity() == 0);
     @expect(table.allocation_size() == 0);
-    @expect(lookup(&table, 1).is_none());
+    @expect(lookup(table, 1).is_none());
 }
 
 test RawTable "with_capacity and deinit" {
@@ -552,10 +552,10 @@ test RawTable "insert, find and get" {
     fill(&mut table, 1000)?;
     @expect(table.len() == 1000);
     for (0..1000) |k| {
-        let entry = lookup(&table, @intCast(u64, k)).unwrap();
+        let entry = lookup(table, @intCast(u64, k)).unwrap();
         @expect(entry.value == @intCast(u32, k * 10));
     }
-    @expect(lookup(&table, 1000).is_none());
+    @expect(lookup(table, 1000).is_none());
 
     let eq = fn(entry: &Entry): bool {
         return entry.key == 7;
@@ -563,7 +563,7 @@ test RawTable "insert, find and get" {
 
     // Through a mutable table, `get` gives a mutable reference.
     table.get(Entry.hash_of(7), eq).unwrap().value = 1;
-    @expect(lookup(&table, 7).unwrap().value == 1);
+    @expect(lookup(table, 7).unwrap().value == 1);
     @expect(table.get(Entry.hash_of(7), eq).unwrap().value == 1);
 
     // Through an immutable table or a `&` to one, a read-only reference.
@@ -575,8 +575,8 @@ test RawTable "insert, find and get" {
     @expect(from_ref.value == 1);
 
     let buck = table.find(Entry.hash_of(7), eq).unwrap();
-    @expect(by_ref.get_bucket(table.bucket_index(&buck)).unwrap().value == 1);
-    @expect(table.bucket(table.bucket_index(&buck)).as_ref().key == 7);
+    @expect(by_ref.get_bucket(table.bucket_index(buck)).unwrap().value == 1);
+    @expect(table.bucket(table.bucket_index(buck)).as_ref().key == 7);
     table.verify(Entry.hash);
 }
 
@@ -585,7 +585,7 @@ test RawTable "grows to 100k" {
     defer table.deinit(testing.allocator);
     fill(&mut table, 100_000)?;
     @expect(table.len() == 100_000);
-    @expect(lookup(&table, 0).is_some() and lookup(&table, 99_999).is_some());
+    @expect(lookup(table, 0).is_some() and lookup(table, 99_999).is_some());
     table.verify(Entry.hash);
 }
 
@@ -599,7 +599,7 @@ test RawTable "insert_entry" {
         Entry.hash,
     )?;
     entry.value = 55;
-    @expect(lookup(&table, 5).unwrap().value == 55);
+    @expect(lookup(table, 5).unwrap().value == 55);
 }
 
 test RawTable "insert_assume_capacity after reserve" {
@@ -631,17 +631,17 @@ test RawTable "erase, remove, remove_tagged and remove_entry" {
     };
 
     let b0 = table.find(Entry.hash_of(0), eq0).unwrap();
-    table.erase(&b0);
-    @expect(lookup(&table, 0).is_none());
+    table.erase(b0);
+    @expect(lookup(table, 0).is_none());
 
     let eq1 = fn(entry: &Entry): bool {
         return entry.key == 1;
     };
 
     let b1 = table.find(Entry.hash_of(1), eq1).unwrap();
-    let removed = table.remove(&b1);
+    let removed = table.remove(b1);
     @expect(removed.0.key == 1 and removed.0.value == 10);
-    @expect(removed.1 == table.bucket_index(&b1));
+    @expect(removed.1 == table.bucket_index(b1));
     @expect(!table.is_bucket_full(removed.1));
 
     let eq2 = fn(entry: &Entry): bool {
@@ -649,7 +649,7 @@ test RawTable "erase, remove, remove_tagged and remove_entry" {
     };
 
     let b2 = table.find(Entry.hash_of(2), eq2).unwrap();
-    let .{ |item|, |index|, |tag| } = table.remove_tagged(&b2);
+    let .{ |item|, |index|, |tag| } = table.remove_tagged(b2);
     @expect(item.key == 2 and tag == Tag.new(Entry.hash_of(2)));
     @expect(!table.is_bucket_full(index));
 
@@ -662,7 +662,7 @@ test RawTable "erase, remove, remove_tagged and remove_entry" {
 
     @expect(table.len() == 16);
     for (4..20) |k| {
-        @expect(lookup(&table, @intCast(u64, k)).is_some());
+        @expect(lookup(table, @intCast(u64, k)).is_some());
     }
     table.verify(Entry.hash);
 }
@@ -693,7 +693,7 @@ test RawTable "find_or_find_insert_index and insert_at_index" {
     )?;
     let .err(|index|) = missing else unreachable;
     _ = table.insert_at_index(Entry.hash_of(50), index, .{ .key = 50, .value = 500 });
-    @expect(lookup(&table, 50).unwrap().value == 500);
+    @expect(lookup(table, 50).unwrap().value == 500);
     @expect(table.len() == 11);
     table.verify(Entry.hash);
 }
@@ -713,16 +713,16 @@ test RawTable "replace_bucket_with" {
         return .some(.{ .key = entry.key, .value = entry.value + 1 });
     };
 
-    @expect(table.replace_bucket_with(&buck, bump) == .none);
-    @expect(lookup(&table, 6).unwrap().value == 61);
+    @expect(table.replace_bucket_with(buck, bump) == .none);
+    @expect(lookup(table, 6).unwrap().value == 61);
     @expect(table.len() == 10 and table.table.growth_left == growth);
 
     let drop_it = fn(_: Entry): Option(Entry) {
         return .none;
     };
 
-    @expect(table.replace_bucket_with(&buck, drop_it) == .some(Tag.new(Entry.hash_of(6))));
-    @expect(lookup(&table, 6).is_none());
+    @expect(table.replace_bucket_with(buck, drop_it) == .some(Tag.new(Entry.hash_of(6))));
+    @expect(lookup(table, 6).is_none());
     @expect(table.len() == 9);
     table.verify(Entry.hash);
 }
@@ -752,7 +752,7 @@ test RawTable "get_bucket and checked_bucket" {
             @expect(read_only.value == 7);
         }
     }
-    @expect(lookup(&table, 1).unwrap().value == 7);
+    @expect(lookup(table, 1).unwrap().value == 7);
 }
 
 test RawTable "clear keeps the allocation" {
@@ -762,7 +762,7 @@ test RawTable "clear keeps the allocation" {
     let cap = table.capacity();
     table.clear();
     @expect(table.is_empty() and table.capacity() == cap);
-    @expect(lookup(&table, 1).is_none());
+    @expect(lookup(table, 1).is_none());
     fill(&mut table, 50)?;
     table.verify(Entry.hash);
 }
@@ -784,7 +784,7 @@ test RawTable "shrink_to" {
     @expect(table.num_buckets() < buckets and table.capacity() >= 100);
     @expect(table.len() == 100);
     for (0..100) |k| {
-        @expect(lookup(&table, @intCast(u64, k)).unwrap().value == @intCast(u32, k * 10));
+        @expect(lookup(table, @intCast(u64, k)).unwrap().value == @intCast(u32, k * 10));
     }
     table.verify(Entry.hash);
 
@@ -824,8 +824,8 @@ test RawTable "clone is independent" {
 
     table.get(Entry.hash_of(2), eq2).unwrap().value = 0;
 
-    @expect(lookup(&copy, 1).is_some());
-    @expect(lookup(&copy, 2).unwrap().value == 20);
+    @expect(lookup(copy, 1).is_some());
+    @expect(lookup(copy, 2).unwrap().value == 20);
     copy.verify(Entry.hash);
 }
 
@@ -855,7 +855,7 @@ test RawTable "zero-sized elements" {
     @expect(table.find(0, always).is_some());
     @expect(table.find(0, never).is_none());
     let found = table.find(0, always).unwrap();
-    @expect(table.bucket(table.bucket_index(&found)).as_ptr() == found.as_ptr());
+    @expect(table.bucket(table.bucket_index(found)).as_ptr() == found.as_ptr());
 
     let mut copy = table.clone(testing.allocator)?;
     defer copy.deinit(testing.allocator);
@@ -875,10 +875,10 @@ test RawTable "failed growth leaves the table unchanged" {
     let ctrl = table.table.ctrl;
     let result = table.insert(allocator, Entry.hash_of(3), .{ .key = 3, .value = 0 }, Entry.hash);
     @expect(result.is_err_and(fn(err: &AllocError): bool {
-        return *err == .out_of_memory;
+        return err == .out_of_memory;
     }));
     @expect(table.table.ctrl == ctrl and table.len() == 3);
-    @expect(lookup(&table, 3).is_none());
+    @expect(lookup(table, 3).is_none());
     table.verify(Entry.hash);
 }
 
@@ -927,7 +927,7 @@ const RawTableInner = struct {
         // The shared control group reads as all empty so probing finds nothing
         let mut empties = Group.load_aligned(table.ctrl_group(0)).match_empty().iter();
         @expect(empties.next() == .some(0));
-        @expect(find_key(&table, 1) == .none);
+        @expect(find_key(table, 1) == .none);
     }
 
     /// Allocates a new `RawTableInner` with the given number of buckets.
@@ -969,7 +969,7 @@ const RawTableInner = struct {
             .fail_index = .some(0uz),
         }) = .new(testing.allocator);
         @expect(new(failing.allocator(), .new(u64), 8).is_err_and(fn(err: &AllocError): bool {
-            return *err == .out_of_memory;
+            return err == .out_of_memory;
         }));
     }
 
@@ -1005,7 +1005,7 @@ const RawTableInner = struct {
     test with_capacity "reports capacity overflow" {
         let result = with_capacity(testing.allocator, .new(u64), math.max_int(usize));
         @expect(result.is_err_and(fn(err: &AllocError): bool {
-            return *err == .out_of_memory;
+            return err == .out_of_memory;
         }));
     }
 
@@ -1069,7 +1069,7 @@ const RawTableInner = struct {
             @expect(tag == Tag.empty);
         }
         for (0..20) |key| {
-            @expect(find_key(&table, @as(u64, key)) == .none);
+            @expect(find_key(table, @as(u64, key)) == .none);
         }
 
         // The empty singleton has nothing to clear
@@ -1149,14 +1149,14 @@ const RawTableInner = struct {
         defer free_test_table(&mut table);
         let probe: ProbeSeq = .{ .pos = 5, .stride = 0 };
         let group = Group.load(table.ctrl_ptr(probe.pos));
-        @expect(table.find_insert_index_in_group(&group, &probe) == .some(5));
+        @expect(table.find_insert_index_in_group(group, probe) == .some(5));
 
         // Fill the whole group
         for (0..Group.width) |i| {
             table.set_ctrl(5 + i, .new(0));
         }
         let full = Group.load(table.ctrl_ptr(probe.pos));
-        @expect(table.find_insert_index_in_group(&full, &probe) == .none);
+        @expect(table.find_insert_index_in_group(full, probe) == .none);
     }
 
     /// Searches for an element in the table, or a potential slot where that element could
@@ -1206,7 +1206,7 @@ const RawTableInner = struct {
             // insertion slot from the group if we don't have one yet.
             if (insert_index.is_none()) {
                 @branchHint(.likely);
-                insert_index = self.find_insert_index_in_group(&group, &probe);
+                insert_index = self.find_insert_index_in_group(group, probe);
             }
 
             if (insert_index) |index| {
@@ -1227,8 +1227,8 @@ const RawTableInner = struct {
                 return table.bucket(u64, index).read() == key;
             };
 
-            let index = find_key(&table, key).unwrap();
-            @expect(table.find_or_find_insert_index_inner(mix(key), &eq) == .ok(index));
+            let index = find_key(table, key).unwrap();
+            @expect(table.find_or_find_insert_index_inner(mix(key), eq) == .ok(index));
         }
 
         // A missing key yields a free slot instead
@@ -1236,7 +1236,7 @@ const RawTableInner = struct {
             return false;
         };
 
-        let result = table.find_or_find_insert_index_inner(mix(1000), &never);
+        let result = table.find_or_find_insert_index_inner(mix(1000), never);
         @expect(result == .err);
         let .err(|slot|) = result else unreachable;
         @expect(slot < table.num_buckets() and !table.is_bucket_full(slot));
@@ -1298,7 +1298,7 @@ const RawTableInner = struct {
         let mut probe = self.probe_seq(hash);
         loop {
             let group = Group.load(self.ctrl_ptr(probe.pos));
-            let index = self.find_insert_index_in_group(&group, &probe);
+            let index = self.find_insert_index_in_group(group, probe);
             if (index) |idx| {
                 return self.fix_insert_index(idx);
             }
@@ -1362,11 +1362,11 @@ const RawTableInner = struct {
         let mut table = with_keys(100, 100);
         defer free_test_table(&mut table);
         for (0..100) |key| {
-            let index = find_key(&table, @as(u64, key)).unwrap();
+            let index = find_key(table, @as(u64, key)).unwrap();
             @expect(table.bucket(u64, index).read() == @as(u64, key));
         }
-        @expect(find_key(&table, 100) == .none);
-        @expect(find_key(&RawTableInner.empty, 0) == .none);
+        @expect(find_key(table, 100) == .none);
+        @expect(find_key(RawTableInner.empty, 0) == .none);
     }
 
     /// Erases the [`Bucket`]'s control byte at the given index so that it does not
@@ -1436,16 +1436,16 @@ const RawTableInner = struct {
         let mut table = with_keys(20, 20);
         defer free_test_table(&mut table);
         for (0..10) |key| {
-            let index = find_key(&table, @as(u64, key)).unwrap();
+            let index = find_key(table, @as(u64, key)).unwrap();
             let growth = table.growth_left;
             table.erase(index);
             @expect(!table.is_bucket_full(index));
-            @expect(find_key(&table, @as(u64, key)) == .none);
+            @expect(find_key(table, @as(u64, key)) == .none);
             let freed = *table.ctrl_ptr(index) == Tag.empty;
             @expect(table.growth_left == growth + @intFromBool(freed));
         }
         @expect(table.items == 10);
-        verify(&table, 10, 20);
+        verify(table, 10, 20);
     }
 
     test erase "frees the slot when no probe can run past it" {
@@ -1453,7 +1453,7 @@ const RawTableInner = struct {
         defer free_test_table(&mut table);
         let capacity = bucket_mask_to_capacity(table.bucket_mask);
         for (0..3) |key| {
-            table.erase(find_key(&table, @as(u64, key)).unwrap());
+            table.erase(find_key(table, @as(u64, key)).unwrap());
         }
         @expect(table.items == 0 and table.growth_left == capacity);
     }
@@ -1726,7 +1726,7 @@ const RawTableInner = struct {
         // Buckets past the first group have no mirror
         large.set_ctrl(Group.width + 1, .new(9));
         @expect(*large.ctrl_ptr(Group.width + 1) == Tag.new(9));
-        verify_mirror(&large);
+        verify_mirror(large);
     }
 
     /// Sets a control byte to the hash, and possibly also the replicated control byte at
@@ -1796,7 +1796,7 @@ const RawTableInner = struct {
             @expect(*table.ctrl_ptr(0) == Tag.deleted);
             @expect(*table.ctrl_ptr(1) == Tag.empty);
             @expect(*table.ctrl_ptr(2) == Tag.empty);
-            verify_mirror(&table);
+            verify_mirror(table);
         }
     }
 
@@ -1897,23 +1897,23 @@ const RawTableInner = struct {
         let mut table = with_keys(28, 28);
         defer free_test_table(&mut table);
         for (0..20) |key| {
-            table.erase(find_key(&table, @as(u64, key)).unwrap());
+            table.erase(find_key(table, @as(u64, key)).unwrap());
         }
         let ctrl = table.ctrl;
-        table.reserve_rehash_inner(testing.allocator, 1, &hash_key, .new(u64))?;
+        table.reserve_rehash_inner(testing.allocator, 1, hash_key, .new(u64))?;
         @expect(table.ctrl == ctrl);
         @expect(table.items == 8);
         @expect(table.growth_left == 28 - 8);
-        verify(&table, 20, 28);
+        verify(table, 20, 28);
     }
 
     test reserve_rehash_inner "grows when the table is busy" {
         let mut table = with_keys(7, 7);
         defer free_test_table(&mut table);
-        table.reserve_rehash_inner(testing.allocator, 1, &hash_key, .new(u64))?;
+        table.reserve_rehash_inner(testing.allocator, 1, hash_key, .new(u64))?;
         @expect(table.num_buckets() == 16);
         @expect(table.items == 7 and table.growth_left == 14 - 7);
-        verify(&table, 0, 7);
+        verify(table, 0, 7);
     }
 
     test reserve_rehash_inner "grows from empty through many inserts" {
@@ -1921,12 +1921,12 @@ const RawTableInner = struct {
         defer free_test_table(&mut table);
         for (0..2000) |key| {
             if (table.growth_left == 0) {
-                table.reserve_rehash_inner(testing.allocator, 1, &hash_key, .new(u64))?;
+                table.reserve_rehash_inner(testing.allocator, 1, hash_key, .new(u64))?;
             }
             _ = insert_key(&mut table, @as(u64, key));
         }
         @expect(table.items == 2000);
-        verify(&table, 0, 2000);
+        verify(table, 0, 2000);
     }
 
     test reserve_rehash_inner "reports overflow and leaves the table alone" {
@@ -1935,11 +1935,11 @@ const RawTableInner = struct {
         let result = table.reserve_rehash_inner(
             testing.allocator,
             math.max_int(usize),
-            &hash_key,
+            hash_key,
             .new(u64),
         );
         @expect(result == .err(.out_of_memory));
-        verify(&table, 0, 7);
+        verify(table, 0, 7);
     }
 
     /// Allocates a new table of a different size and moves the contents of the
@@ -1983,7 +1983,7 @@ const RawTableInner = struct {
 
         // Every element has been moved so the old allocation can go
         let old = *self;
-        *self = new_table;
+        self = new_table;
         if (!old.is_empty_singleton()) {
             let mut old_table = old;
             old_table.free_buckets(allocator, layout);
@@ -1995,14 +1995,14 @@ const RawTableInner = struct {
     test resize_inner {
         let mut table = with_keys(7, 7);
         defer free_test_table(&mut table);
-        table.resize_inner(testing.allocator, 100, &hash_key, .new(u64))?;
+        table.resize_inner(testing.allocator, 100, hash_key, .new(u64))?;
         @expect(table.num_buckets() == 128);
         @expect(table.items == 7 and table.growth_left == 112 - 7);
-        verify(&table, 0, 7);
+        verify(table, 0, 7);
 
-        table.resize_inner(testing.allocator, 7, &hash_key, .new(u64))?;
+        table.resize_inner(testing.allocator, 7, hash_key, .new(u64))?;
         @expect(table.num_buckets() == 8);
-        verify(&table, 0, 7);
+        verify(table, 0, 7);
     }
 
     test resize_inner "leaves the table unchanged when allocation fails" {
@@ -2016,9 +2016,9 @@ const RawTableInner = struct {
             _ = insert_key(&mut table, @as(u64, key));
         }
         let ctrl = table.ctrl;
-        @expect(table.resize_inner(allocator, 100, &hash_key, layout) == .err(.out_of_memory));
+        @expect(table.resize_inner(allocator, 100, hash_key, layout) == .err(.out_of_memory));
         @expect(table.ctrl == ctrl);
-        verify(&table, 0, 7);
+        verify(table, 0, 7);
     }
 
     /// Rehashes the contents of the table in place (i.e. without changing the allocation).
@@ -2110,20 +2110,20 @@ const RawTableInner = struct {
             // Erase every other key so tombstones and moved elements mix
             let mut key: usize = 0;
             while (key < capacity) : (key += 2) {
-                table.erase(find_key(&table, @intCast(u64, key)).unwrap());
+                table.erase(find_key(table, @intCast(u64, key)).unwrap());
             }
             let items = table.items;
-            table.rehash_in_place(&hash_key, @sizeOf(u64));
+            table.rehash_in_place(hash_key, @sizeOf(u64));
             @expect(table.items == items);
             @expect(table.growth_left == bucket_mask_to_capacity(table.bucket_mask) - items);
             for (table.ctrl_slice()[0..table.num_buckets()]) |tag| {
                 @expect(tag != Tag.deleted);
             }
             for (0..capacity) |k| {
-                let found = find_key(&table, @intCast(u64, k));
+                let found = find_key(table, @intCast(u64, k));
                 @expect((found == .none) == (k % 2 == 0));
             }
-            verify_mirror(&table);
+            verify_mirror(table);
         }
     }
 };
@@ -2277,7 +2277,7 @@ test RawIter "matches full_buckets_indices" {
     let mut iter = table.iter();
     let mut indices = table.table.full_buckets_indices();
     while (iter.next()) |buck| {
-        @expect(table.bucket_index(&buck) == indices.next().unwrap());
+        @expect(table.bucket_index(buck) == indices.next().unwrap());
     }
     @expect(indices.next().is_none());
 }
@@ -2315,7 +2315,7 @@ test RawIter "writes through yielded buckets" {
         buck.as_ref().value += 1;
     }
     for (0..30) |k| {
-        @expect(lookup(&table, @intCast(u64, k)).unwrap().value == @intCast(u32, k * 10 + 1));
+        @expect(lookup(table, @intCast(u64, k)).unwrap().value == @intCast(u32, k * 10 + 1));
     }
     table.verify(Entry.hash);
 }
@@ -2354,7 +2354,7 @@ pub const RawExtractIf = fn(comptime T: type): type {
         pub const next = fn(&mut self, pred: impl Fn(item: &mut T): bool): Option(T) {
             while (self.iter.next()) |buck| {
                 if (pred(buck.as_ref())) {
-                    return .some(self.table.remove(&buck).0);
+                    return .some(self.table.remove(buck).0);
                 }
             }
             return .none;
@@ -2382,7 +2382,7 @@ test RawExtractIf "removes and returns what the predicate selects" {
     }
     @expect(extracted == 50 and table.len() == 50);
     for (0..100) |k| {
-        @expect(lookup(&table, @intCast(u64, k)).is_some() == (k % 2 == 1));
+        @expect(lookup(table, @intCast(u64, k)).is_some() == (k % 2 == 1));
     }
     table.verify(Entry.hash);
 }
@@ -2401,7 +2401,7 @@ test RawExtractIf "lets the predicate change what it keeps" {
     while (iter.next(bump_small)) |_| {}
     @expect(table.len() == 10);
     for (0..10) |k| {
-        @expect(lookup(&table, @intCast(u64, k)).unwrap().value == @intCast(u32, k * 10 + 1));
+        @expect(lookup(table, @intCast(u64, k)).unwrap().value == @intCast(u32, k * 10 + 1));
     }
     table.verify(Entry.hash);
 }
@@ -2453,7 +2453,7 @@ test RawIter "zero-sized elements" {
     let mut iter = table.iter();
     let mut count: usize = 0;
     while (iter.next()) |buck| {
-        @expect(table.is_bucket_full(table.bucket_index(&buck)));
+        @expect(table.is_bucket_full(table.bucket_index(buck)));
         count += 1;
     }
     @expect(count == 40);
@@ -2489,7 +2489,7 @@ test RawIter "zero-sized elements" {
         return table.bucket(u64, index).read() == key;
     };
 
-    return table.find_inner(mix(key), &eq);
+    return table.find_inner(mix(key), eq);
 };
 
 /// A table of `u64` keys with room for `capacity`, holding the keys `0..n`.
