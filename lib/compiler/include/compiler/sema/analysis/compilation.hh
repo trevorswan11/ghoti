@@ -323,10 +323,24 @@ class compilation {
     // Every impl whose target is `target`, applied to it
     [[nodiscard]] auto impls_of(sema::type& target)
         -> result<std::vector<gsl::not_null<impl_instance*>>>;
-    // `impls_of` for member lookup in `user`, ignoring impls from other co-analyzed programs
-    [[nodiscard]] auto impls_seen_from(const unit& user, sema::type& target)
+    // `target`'s impls of `iface` alone, which leaves its other interfaces' impls unsettled
+    [[nodiscard]] auto impls_of(sema::type& target, sema::type& iface)
         -> result<std::vector<gsl::not_null<impl_instance*>>>;
-    // Applies `target`'s impls once so type-only member reads report impl conflicts too
+    // `target`'s impls that could give it a member `name`, the rest left unsettled
+    [[nodiscard]] auto impls_naming(sema::type& target, std::string_view name)
+        -> result<std::vector<gsl::not_null<impl_instance*>>>;
+    // `impls_naming` for member lookup in `user`, ignoring impls from other co-analyzed programs
+    [[nodiscard]] auto impls_seen_from(const unit& user, sema::type& target, std::string_view name)
+        -> result<std::vector<gsl::not_null<impl_instance*>>>;
+    // Whether `user` sees any impl that holds for `target`
+    [[nodiscard]] auto has_impls(const unit& user, sema::type& target) -> result<bool>;
+    // The interfaces an impl's target matches `target` for, whether or not the impl holds there
+    [[nodiscard]] auto impl_interfaces(sema::type& target)
+        -> result<std::vector<gsl::not_null<sema::type*>>>;
+    // `entry` applied to `target`, if it holds there
+    [[nodiscard]] auto applied_impl(const impl_entry& entry, sema::type& target)
+        -> result<stdx::option<impl_instance&>>;
+    // Settles the impls whose mistakes a member read of `target` reports, once per type
     [[nodiscard]] auto scan_impls(sema::type& target) -> result<void>;
     // The member an applied impl gives its target, a default method or associated item included
     [[nodiscard]] auto impl_member(impl_instance& applied, std::string_view name, const source& use)
@@ -341,8 +355,9 @@ class compilation {
 
     // Conformance (conformance.cc)
     // Reports what the impls applied to `target` get wrong, the first time any is applied
-    auto check_impls(sema::type& target, gsl::span<const gsl::not_null<impl_instance*>> applied)
-        -> void;
+    auto check_impls(sema::type&                                    target,
+                     stdx::option<sema::type&>                      iface,
+                     gsl::span<const gsl::not_null<impl_instance*>> applied) -> void;
     // Reports what an interface's impl lacks, adds, or declares differently from it
     auto check_conformance(impl_instance& applied) -> void;
     // Reports a method signature of an interface whose types can't hold their values
@@ -356,6 +371,15 @@ class compilation {
                                   sema::type&                                 target,
                                   std::vector<gsl::not_null<impl_instance*>>& found,
                                   stdx::option<sema::type&> wanted = {}) -> result<void>;
+    // `entry` with its parameters bound for `target`, before its `where` clause is asked
+    [[nodiscard]] auto
+    match_impl(const impl_entry& entry, sema::type& target, stdx::option<sema::type&> wanted = {})
+        -> result<stdx::option<impl_instance&>>;
+    // Whether a matched impl's `where` clause and a derive's fields let it apply
+    [[nodiscard]] auto impl_holds(impl_instance& matched, stdx::option<sema::type&> wanted = {})
+        -> result<bool>;
+    // Whether an interface declares a method or an associated item `name`
+    [[nodiscard]] auto interface_names(const nominal& iface, std::string_view name) -> bool;
     // `target`'s impl of the interface `iface`, including one whose parameters only `iface` fixes,
     // as `impl(T: type, U: type) Into(U) for T` is for `Into(u64)`
     [[nodiscard]] auto impl_for(sema::type& target, sema::type& iface)
@@ -830,6 +854,28 @@ class compilation {
         gsl::not_null<const sema::type*> type;
     };
 
+    // One interface's impls for a type, settled when that interface or a member of it is asked for
+    struct impl_group {
+        // None for the inherent impls, which every lookup settles
+        stdx::option<sema::type&> interface;
+        // The impls whose targets take the type, in the order they were registered
+        std::vector<gsl::not_null<impl_instance*>> matched{};
+        // The derives whose interfaces require this one, which give it when nothing else does
+        std::vector<gsl::not_null<const impl_entry*>> derives{};
+        // The impls that hold for the type, once settled
+        std::vector<gsl::not_null<impl_instance*>> held{};
+        bool                                       settling{false};
+        bool                                       settled{false};
+    };
+    // A type's impls by interface, and how many impls there were to match then
+    struct matched_impls {
+        std::vector<impl_group> groups{};
+        // Every matched impl in the order it was registered
+        std::vector<gsl::not_null<impl_instance*>> order{};
+        usize                                      among{0};
+    };
+    using impl_choice = std::function<bool(const impl_group&)>;
+    using impl_group_set = ankerl::unordered_dense::set<impl_group_key, impl_group_key_hash>;
     // The pairs of types still being unified, innermost last
     using pair_stack =
         std::vector<std::pair<gsl::not_null<const sema::type*>, gsl::not_null<const sema::type*>>>;
@@ -969,6 +1015,16 @@ class compilation {
         if (found == revision_of_.end()) { return stdx::none; }
         return revisions_[found->second];
     }
+    // Matches every impl to `target` without asking any `where` clause
+    [[nodiscard]] auto match_impls(sema::type& target) -> result<gsl::not_null<matched_impls*>>;
+    // The impls of one group that hold for `target`, most specific only
+    [[nodiscard]] auto settle_impls(sema::type& target, impl_group& group)
+        -> result<std::vector<gsl::not_null<impl_instance*>>>;
+    // The impls that hold among the groups `chosen` picks, in the order they were registered
+    [[nodiscard]] auto chosen_impls(sema::type& target, const impl_choice& chosen)
+        -> result<std::vector<gsl::not_null<impl_instance*>>>;
+    // Whether a group's impls or its interface could give a member `name`
+    [[nodiscard]] auto group_names(const impl_group& group, std::string_view name) -> bool;
 
   private:
     ghoti::arena                            arena_;
@@ -998,12 +1054,15 @@ class compilation {
         impl_instances_;
     // A scalar constant's text as hover shows it, by the value
     ankerl::unordered_dense::map<ip::index, std::string> shown_values_;
-    // A type's impls as last matched in full, and how many impls there were to match then
-    struct matched_impls {
-        std::vector<gsl::not_null<impl_instance*>> found;
-        usize                                      among{0};
-    };
-    ankerl::unordered_dense::map<gsl::not_null<const sema::type*>, matched_impls> matched_impls_;
+    // Impls matched to a target, which hold there only once `impl_instances_` says so
+    ankerl::unordered_dense::map<impl_key, stdx::option<impl_instance&>, impl_key_hash>
+        impl_matches_;
+    // A type's impls as last matched in full
+    ankerl::unordered_dense::map<gsl::not_null<const sema::type*>, gsl::not_null<matched_impls*>>
+        matched_impls_;
+    // Each interface's method and associated item names
+    ankerl::unordered_dense::map<gsl::not_null<const nominal*>, std::vector<std::string_view>>
+        interface_names_;
     // The targets of the impls being matched right now, whose lists are short of them until then
     std::vector<gsl::not_null<const sema::type*>> matching_targets_;
     // How often an impl was passed over because its target was still resolving
@@ -1089,8 +1148,8 @@ class compilation {
     // Per unit, the `program::roots` that reach it in ascending order, built on first use
     stdx::option<std::vector<std::vector<u32>>> root_reach_;
     std::vector<modified_call>                  modified_calls_;
-    // Each type whose impls were checked
-    type_set_t checked_impls_;
+    // Each type's interfaces whose impls were checked, its inherent impls apart
+    impl_group_set checked_impls_;
     ankerl::unordered_dense::map<gsl::not_null<const nominal*>, std::vector<interface_requirement>>
                                            requirements_;
     std::vector<derived_requirement_entry> derived_requirements_;
@@ -1129,7 +1188,7 @@ class compilation {
     u32   inherited_units_{0};
     usize inherited_impls_{0};
     // Each type a parent checked the impls of, which is checked again only for what is new here
-    type_set_t inherited_checks_;
+    impl_group_set inherited_checks_;
     // The patterns of every impl coherence has compared
     std::vector<impl_pattern> impl_patterns_;
     // Sealed functions whose bodies this analysis was asked for, and those it then ran

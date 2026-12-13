@@ -45,13 +45,9 @@ namespace {
 auto analyzer::prelude_impl(sema::type& target, std::string_view name, const source& src)
     -> result<stdx::option<impl_instance&>> {
     const auto iface{TRY(comp_.prelude_type(name, u_, src))};
-    for (const auto applied : TRY(comp_.impls_of(target))) {
-        if (applied->interface && applied->interface.get() == iface.get()) {
-            return stdx::option<impl_instance&>{*applied};
-        }
-    }
-
-    return stdx::option<impl_instance&>{};
+    const auto found{TRY(comp_.impls_of(target, *iface))};
+    if (found.empty()) { return stdx::option<impl_instance&>{}; }
+    return stdx::option<impl_instance&>{*found.front()};
 }
 
 auto analyzer::associated_type(impl_instance& applied, std::string_view name, const source& src)

@@ -157,13 +157,15 @@ namespace {
 } // namespace
 
 auto compilation::check_impls(sema::type&                                    target,
+                              stdx::option<sema::type&>                      iface,
                               gsl::span<const gsl::not_null<impl_instance*>> applied) -> void {
     // A check may apply the impls again, which it then has nothing left to do for
-    if (!checked_impls_.insert(&target).second) { return; }
+    const impl_group_key checked{.target = &target, .interface = iface};
+    if (!checked_impls_.insert(checked).second) { return; }
     auto& ctx{ctx_};
 
     // A parent that checked this type reported what its own impls get wrong
-    const bool again{inherited_checks_.contains(&target)};
+    const bool again{inherited_checks_.contains(checked)};
     const auto reported{[&](const impl_instance& impl) { return again && impl.sealed; }};
     if (std::ranges::all_of(applied, [&](const auto impl) { return reported(*impl); })) { return; }
 
@@ -565,12 +567,11 @@ auto compilation::check_conformance(impl_instance& applied) -> void {
 
     // A requirement's own requirements are reported at the impl that has them
     const bool derived{is_derived(*applied.entry)};
-    if (const auto impls{impls_of(*applied.target)}; impls && !derived) {
+    if (!derived) {
         for (const auto& required : interface_requirements(*iface)) {
-            if (std::ranges::any_of(
-                    *impls, [&](const auto other) { return other->interface == *required.type; })) {
-                continue;
-            }
+            const auto impls{impls_of(*applied.target, *required.type)};
+            if (!impls) { break; }
+            if (!impls->empty()) { continue; }
 
             // The language's own types meet the comparison interfaces with no impl to find
             if (const auto met{implements(*applied.target, *required.type)}; !met || *met) {

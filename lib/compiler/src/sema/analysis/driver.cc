@@ -86,9 +86,9 @@ compilation::compilation(sema::context&         ctx,
       closure_generics_{parent.closure_generics_}, const_functions_{parent.const_functions_},
       plain_functions_{parent.plain_functions_}, local_count_{parent.local_count_},
       literal_digits_{parent.literal_digits_}, generics_{parent.generics_}, impls_{parent.impls_},
-      impl_instances_{parent.impl_instances_}, interface_bound_{parent.interface_bound_},
-      specific_over_{parent.specific_over_}, overlapping_{parent.overlapping_},
-      instances_by_key_{parent.instances_by_key_},
+      impl_instances_{parent.impl_instances_}, impl_matches_{parent.impl_matches_},
+      interface_bound_{parent.interface_bound_}, specific_over_{parent.specific_over_},
+      overlapping_{parent.overlapping_}, instances_by_key_{parent.instances_by_key_},
       instances_by_symbol_{parent.instances_by_symbol_},
       gir_{*prog.root, ctx.arena, ctx.pool.intern()}, ptr_bits_{parent.ptr_bits_},
       allocs_{parent.allocs_}, memo_{parent.memo_}, limits_{.recursion = DEFAULT_RECURSION_LIMIT,
@@ -590,8 +590,8 @@ auto compilation::freeze() -> void {
     for (const auto fn : instances_) { fn->sealed = true; }
     for (const auto n : nominals_) { n->sealed = true; }
     for (const auto g : generics_) { g->sealed = true; }
-    for (auto& [key, applied] : impl_instances_) {
-        if (applied) { applied->sealed = true; }
+    for (auto& [key, matched] : impl_matches_) {
+        if (matched) { matched->sealed = true; }
     }
     frozen_ = true;
 }
