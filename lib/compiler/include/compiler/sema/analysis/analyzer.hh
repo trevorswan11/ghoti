@@ -2155,9 +2155,11 @@ class analyzer {
         -> result<operand>;
 
     // The wrapper a declaration's parser made for a call writing `written` of its arguments
-    [[nodiscard]] auto
-    default_wrapper(const unit& owner, decl_id decl, usize written, const source& src)
-        -> result<stdx::option<operand>>;
+    [[nodiscard]] auto default_wrapper(const unit&            owner,
+                                       decl_id                decl,
+                                       usize                  written,
+                                       stdx::option<nominal&> scope,
+                                       const source&          src) -> result<stdx::option<operand>>;
 
     // The type an argument a pack takes has, an untyped number taking a concrete one
     [[nodiscard]] auto pack_element_type(const operand& arg) -> sema::type&;
