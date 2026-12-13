@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <ostream>
 #include <random>
@@ -11,11 +13,13 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
+#include <gsl/span>
 #include <llvm/Object/ObjectFile.h>
 #include <llvm/Support/Error.h>
 #include <llvm/TargetParser/Triple.h>
@@ -25,6 +29,7 @@
 #include <stdx/result.hh>
 #include <stdx/string.hh>
 #include <stdx/types.hh>
+#include <stdx/utility.hh>
 
 #include "compiler/codegen/backend.hh"
 #include "compiler/codegen/error.hh"
@@ -85,54 +90,157 @@ struct archive_memo {
                        root.string());
 }
 
-// Every `.gh` file under `dir`, by its path there, size and write time, in a stable order. Reading
-// megabytes of source to learn an archive is current would cost a small program most of its build
-auto add_sources(string_utils::digest& d, const std::filesystem::path& dir) -> void {
-    std::error_code                    ec;
-    std::vector<std::filesystem::path> files;
-    for (auto it{std::filesystem::recursive_directory_iterator{dir, ec}};
-         !ec && it != std::filesystem::recursive_directory_iterator{};
-         it.increment(ec)) {
-        if (it->is_regular_file(ec) && it->path().extension() == ".gh") {
-            files.emplace_back(it->path());
-        }
-    }
-    std::ranges::sort(files);
-    for (const auto& file : files) {
-        const auto size{std::filesystem::file_size(file, ec)};
-        const auto stamp{std::filesystem::last_write_time(file, ec).time_since_epoch().count()};
-        d.add(fmt::format("{}|{}|{}",
-                          file.lexically_relative(dir).generic_string(),
-                          ec ? 0 : size,
-                          ec ? 0 : stamp));
-    }
+// A file's size and write time before its path, which change when it is edited
+[[nodiscard]] auto stamp_line(const std::filesystem::path& file) -> std::string {
+    std::error_code size_ec;
+    std::error_code time_ec;
+    const auto      size{std::filesystem::file_size(file, size_ec)};
+    const auto stamp{std::filesystem::last_write_time(file, time_ec).time_since_epoch().count()};
+    return fmt::format("{}|{}|{}", size_ec ? 0 : size, time_ec ? 0 : stamp, file.generic_string());
 }
 
-[[nodiscard]] auto cached_name(const std::string& key, const std::filesystem::path& root)
-    -> std::string {
+// One archive per setup and compiler, whose sources are checked against the list beside it
+[[nodiscard]] auto cached_name(const std::string& key) -> std::string {
     string_utils::digest d;
-    d.add(key);
-    std::error_code ec;
-    const auto      exe{self_exe_path()};
-    const auto      size{std::filesystem::file_size(exe, ec)};
-    const auto      stamp{std::filesystem::last_write_time(exe, ec).time_since_epoch().count()};
-    d.add(fmt::format("{}|{}|{}", exe.string(), ec ? 0 : size, ec ? 0 : stamp));
-    add_sources(d, root.parent_path());
-    if (const auto stdlib{mod::find_stdlib()}) { add_sources(d, stdlib->parent_path()); }
-    if (const auto core{mod::find_core()}) { add_sources(d, core->parent_path()); }
+    d.add(key).add(stamp_line(self_exe_path()));
     return fmt::format("compiler_rt-{:016x}.a", d.value());
 }
 
-auto store_cached(const std::filesystem::path& built, const std::filesystem::path& cached) -> void {
+// Where the stamps of what an archive was built from are kept
+[[nodiscard]] auto sources_list(const std::filesystem::path& archive) -> std::filesystem::path {
+    auto list{archive};
+    list += ".sources";
+    return list;
+}
+
+// Whether every file an archive was built from is as it was then
+[[nodiscard]] auto is_current(const std::filesystem::path& archive) -> bool {
+    if (!path_utils::is_file(archive)) { return false; }
+    const auto listed{path_utils::read_file(sources_list(archive))};
+    bool       any{false};
+    for (auto line_range : std::views::split(std::string_view{listed}, '\n')) {
+        const std::string_view line{line_range.begin(), line_range.end()};
+        if (line.empty()) { continue; }
+        const auto size_end{line.find('|')};
+        const auto time_end{size_end == std::string_view::npos ? size_end
+                                                               : line.find('|', size_end + 1)};
+        if (time_end == std::string_view::npos) { return false; }
+        if (stamp_line(stdx::string::substr(line, time_end + 1)) != line) { return false; }
+        any = true;
+    }
+    return any;
+}
+
+// Archives nothing has linked for this long are deleted when a new one is stored
+constexpr std::chrono::hours UNUSED_ARCHIVE_AGE{24 * 14};
+// A hit marks its archive used at most this often
+constexpr std::chrono::hours USE_MARK_INTERVAL{24};
+
+auto mark_used(const std::filesystem::path& archive) -> void {
+    std::error_code ec;
+    const auto      now{std::filesystem::file_time_type::clock::now()};
+    if (now - std::filesystem::last_write_time(sources_list(archive), ec) < USE_MARK_INTERVAL) {
+        return;
+    }
+    // Pruning goes by the list's time
+    std::filesystem::last_write_time(sources_list(archive), now, ec);
+}
+
+auto prune_unused(const std::filesystem::path& dir) -> void {
+    std::error_code                    ec;
+    const auto                         now{std::filesystem::file_time_type::clock::now()};
+    std::vector<std::filesystem::path> stale;
+    for (auto it{std::filesystem::directory_iterator{dir, ec}};
+         !ec && it != std::filesystem::directory_iterator{};
+         it.increment(ec)) {
+        if (it->path().extension() != ".sources") { continue; }
+        std::error_code time_ec;
+        if (now - it->last_write_time(time_ec) > UNUSED_ARCHIVE_AGE && !time_ec) {
+            stale.emplace_back(it->path());
+        }
+    }
+    for (const auto& list : stale) {
+        auto archive{list};
+        archive.replace_extension();
+        std::filesystem::remove(archive, ec);
+        std::filesystem::remove(list, ec);
+    }
+}
+
+// Held by the one process building an archive, so others wanting the same one wait for it
+class build_lock {
+  public:
+    explicit build_lock(const std::filesystem::path& archive) : path_{archive} {
+        path_ += ".lock";
+        std::error_code ec;
+        std::filesystem::create_directories(path_.parent_path(), ec);
+        const auto deadline{std::chrono::steady_clock::now() + ABANDONED_AFTER};
+        while (!std::filesystem::create_directory(path_, ec)) {
+            // Anything but the lock being taken leaves nothing to wait for
+            if (ec) { return; }
+            if (std::chrono::steady_clock::now() > deadline || abandoned()) {
+                std::filesystem::remove(path_, ec);
+                continue;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds{25});
+        }
+        held_ = true;
+    }
+    ~build_lock() {
+        std::error_code ec;
+        if (held_) { std::filesystem::remove(path_, ec); }
+    }
+    MAKE_PINNED(build_lock);
+
+  private:
+    // Longer than any build, so a lock this old was left by a process that died
+    static constexpr std::chrono::minutes ABANDONED_AFTER{2};
+
+    [[nodiscard]] auto abandoned() const -> bool {
+        std::error_code ec;
+        const auto      made{std::filesystem::last_write_time(path_, ec)};
+        return !ec && std::filesystem::file_time_type::clock::now() - made > ABANDONED_AFTER;
+    }
+
+    std::filesystem::path path_;
+    bool                  held_{false};
+};
+
+// Writes `to` through a file beside it, so nothing ever reads half of it
+[[nodiscard]] auto write_atomically(const std::filesystem::path& to, auto&& write) -> bool {
+    std::error_code ec;
+    auto            partial{to};
+    partial += fmt::format(".{:08x}.partial", std::random_device{}());
+    write(partial, ec);
+    if (!ec) { std::filesystem::rename(partial, to, ec); }
+    if (ec) { std::filesystem::remove(partial, ec); }
+    return !ec;
+}
+
+// The old list goes first and the new one last, so an archive is never beside a list of sources
+// it wasn't built from
+auto store_cached(const std::filesystem::path&           built,
+                  const std::filesystem::path&           cached,
+                  gsl::span<const std::filesystem::path> sources) -> void {
     std::error_code ec;
     std::filesystem::create_directories(cached.parent_path(), ec);
     if (ec) { return; }
-    auto partial{cached};
-    partial += fmt::format(".{:08x}.partial", std::random_device{}());
-    std::filesystem::copy_file(
-        built, partial, std::filesystem::copy_options::overwrite_existing, ec);
-    if (!ec) { std::filesystem::rename(partial, cached, ec); }
-    if (ec) { std::filesystem::remove(partial, ec); }
+    std::filesystem::remove(sources_list(cached), ec);
+    if (ec) { return; }
+    const bool stored{write_atomically(
+        cached, [&](const std::filesystem::path& partial, std::error_code& failed) {
+            std::filesystem::copy_file(
+                built, partial, std::filesystem::copy_options::overwrite_existing, failed);
+        })};
+    if (!stored) { return; }
+    DISCARD(write_atomically(sources_list(cached),
+                             [&](const std::filesystem::path& partial, std::error_code&) {
+                                 std::ofstream out{partial, std::ios::binary};
+                                 for (const auto& source : sources) {
+                                     out << stamp_line(source) << '\n';
+                                 }
+                             }));
+    prune_unused(cached.parent_path());
 }
 
 [[nodiscard]] auto build_failed(const llvm::Triple& triple, std::string_view details)
@@ -204,11 +312,12 @@ auto store_cached(const std::filesystem::path& built, const std::filesystem::pat
     return std::move(*out.gir);
 }
 
+// Builds the archive, returning the files it was built from
 [[nodiscard]] auto build_archive(const std::filesystem::path&   root,
                                  const codegen::target_options& target_opts,
                                  const llvm::Triple&            triple,
                                  const std::filesystem::path&   archive)
-    -> stdx::result<void, codegen::diagnostic> {
+    -> stdx::result<std::vector<std::filesystem::path>, codegen::diagnostic> {
     PROFILE_FUNCTION();
     std::ostringstream  diagnostics;
     mod::file_loader    loader;
@@ -252,8 +361,16 @@ auto store_cached(const std::filesystem::path& built, const std::filesystem::pat
                     "the compiler builtins for '{}' call themselves:\n{}", triple.str(), details),
                 codegen::error::COMPILER_RT_BUILD_FAILED}};
         }};
-    return backend.emit_inspected_static_library(
-        *gir_mod, rt_target, opt_opts, archive, no_self_calls);
+    TRY(backend.emit_inspected_static_library(
+        *gir_mod, rt_target, opt_opts, archive, no_self_calls));
+
+    // Only what the build loaded can change what it makes
+    std::vector<std::filesystem::path> sources;
+    for (const auto& [path, mod] : manager) {
+        if (path_utils::is_file(path)) { sources.emplace_back(path); }
+    }
+    std::ranges::sort(sources);
+    return sources;
 }
 
 } // namespace
@@ -379,13 +496,20 @@ auto resolve_compiler_rt(const codegen::target_options&      target_opts,
 
     // An archive an earlier run built from the same sources is reused as is
     archive_entry entry;
-    const auto    cached{user_cache_dir().transform([&](const std::filesystem::path& dir) {
-        return dir / "compiler_rt" / cached_name(key, *root);
-    })};
-    if (cached && path_utils::is_file(*cached)) {
+    const auto    cached{user_cache_dir().transform(
+        [&](const std::filesystem::path& dir) { return dir / "compiler_rt" / cached_name(key); })};
+    const auto    reuse{[&]() -> bool {
+        if (!cached || !is_current(*cached)) { return false; }
+        mark_used(*cached);
         entry.archive = *cached;
-        return state.entries.emplace(key, std::move(entry)).first->second.archive;
-    }
+        return true;
+    }};
+    if (reuse()) { return state.entries.emplace(key, std::move(entry)).first->second.archive; }
+
+    // Another process may be building the same archive, which is then there to reuse
+    stdx::option<build_lock> building;
+    if (cached) { building.emplace(*cached); }
+    if (reuse()) { return state.entries.emplace(key, std::move(entry)).first->second.archive; }
 
     if (!state.dir) { state.dir = stdx::make_nullable_box<tempdir>("compiler_rt"); }
     const auto archive{state.dir->path / fmt::format("compiler_rt_{}.a", state.entries.size())};
@@ -393,7 +517,7 @@ auto resolve_compiler_rt(const codegen::target_options&      target_opts,
     ++state.builds;
     if (auto built{build_archive(*root, target_opts, triple, archive)}; built) {
         entry.archive = archive;
-        if (cached) { store_cached(archive, *cached); }
+        if (cached) { store_cached(archive, *cached, *built); }
     } else {
         entry.error = std::move(built.error());
     }

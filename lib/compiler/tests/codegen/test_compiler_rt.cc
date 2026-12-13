@@ -143,15 +143,26 @@ TEST_CASE("A later process reuses the compiler_rt an earlier one cached") {
     const auto before{runtime::compiler_rt_builds()};
     CHECK(helpers::compile_and_run(f128_program, {}, rt.linker_options()) == 7);
     CHECK(runtime::compiler_rt_builds() == before + 1);
-    CHECK(std::ranges::distance(std::filesystem::directory_iterator{cache.path / "compiler_rt"}) ==
-          1);
+    const auto archives{[&] {
+        return std::ranges::count_if(
+            std::filesystem::directory_iterator{cache.path / "compiler_rt"},
+            [](const auto& file) { return file.path().extension() == ".a"; });
+    }};
+    CHECK(archives() == 1);
 
     runtime::forget_compiler_rt_archives();
     CHECK(helpers::compile_and_run(f128_program, {}, rt.linker_options()) == 7);
     CHECK(runtime::compiler_rt_builds() == before + 1);
 
-    // Changing a source names a different archive, so it's built again
+    // A changed source no longer matches what the archive lists, so it's built again in place
     rt.dir.write("compiler_rt.gh", std::string{second_operand_rt} + "\n");
+    runtime::forget_compiler_rt_archives();
+    CHECK(helpers::compile_and_run(f128_program, {}, rt.linker_options()) == 7);
+    CHECK(runtime::compiler_rt_builds() == before + 2);
+    CHECK(archives() == 1);
+
+    // A file the builtins never import changes nothing
+    rt.dir.write("unrelated.gh", "pub const unused: i32 = 1;\n");
     runtime::forget_compiler_rt_archives();
     CHECK(helpers::compile_and_run(f128_program, {}, rt.linker_options()) == 7);
     CHECK(runtime::compiler_rt_builds() == before + 2);
