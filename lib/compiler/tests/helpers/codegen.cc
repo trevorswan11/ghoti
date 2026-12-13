@@ -67,12 +67,15 @@ auto ir_text(llvm::Module& mod) -> std::string { return codegen::llvm_lowering::
 
 namespace {
 
-// A test process keeps the compiler_rt it builds in a cache of its own
-struct isolated_cache {
-    tempdir dir{"ghoti_cache"};
-    isolated_cache() { set_env("GHOTI_CACHE_DIR", dir.path.string()); }
+// Test processes share a compiler_rt cache of their own, keyed by the test executable too
+struct shared_test_cache {
+    shared_test_cache() {
+        if (get_env("GHOTI_CACHE_DIR")) { return; }
+        set_env("GHOTI_CACHE_DIR",
+                (std::filesystem::temp_directory_path() / "ghoti_test_cache").string());
+    }
 };
-const isolated_cache ISOLATED_CACHE;
+const shared_test_cache SHARED_TEST_CACHE;
 
 // The context's program, analyzed as the driver builds it
 [[nodiscard]] auto analyze_program(helpers::sema_test_context& test_ctx,
