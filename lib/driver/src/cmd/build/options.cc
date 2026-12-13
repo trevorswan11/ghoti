@@ -151,6 +151,19 @@ auto add_policy_options(CLI::App* subcmd, raw_options& opts) -> void {
                                    warning_names()));
 }
 
+auto add_input_kind_options(CLI::App* subcmd, raw_options& opts) -> void {
+    subcmd
+        ->add_option("--assembly",
+                     opts.assembly_inputs,
+                     "Assemble and link a file as assembly, whatever its extension")
+        ->type_name("FILE");
+    subcmd
+        ->add_option("--llvm-ir",
+                     opts.ir_inputs,
+                     "Compile and link a file as LLVM IR or bitcode, whatever its extension")
+        ->type_name("FILE");
+}
+
 auto add_error_limit_option(CLI::App* subcmd, raw_options& opts) -> void {
     subcmd
         ->add_option("--error-limit",
@@ -162,63 +175,81 @@ auto add_error_limit_option(CLI::App* subcmd, raw_options& opts) -> void {
 
 namespace {
 
+using codegen::input_kind;
+
 // What a build's inputs can't be together, for the artifact it makes
-[[nodiscard]] auto check_inputs(const std::filesystem::path&           source,
-                                gsl::span<const std::filesystem::path> others,
-                                const raw_options&                     raw,
-                                codegen::output_type                   type,
+[[nodiscard]] auto check_inputs(const std::filesystem::path& source,
+                                gsl::span<const build_input> others,
+                                const raw_options&           raw,
+                                codegen::output_type         type,
                                 std::ostream& error_stream) -> stdx::result<void, clap::error> {
     const auto conflict{[&](std::string message) {
         return clap::fatal_error(
             error_stream, std::move(message), clap::error::CONFLICTING_OPTIONS);
     }};
+    const auto first_of{[&](input_kind kind) -> stdx::option<const build_input&> {
+        const auto at{std::ranges::find(others, kind, &build_input::kind)};
+        if (at == others.end()) { return stdx::none; }
+        return *at;
+    }};
 
     if (type == codegen::output_type::OBJECT) {
-        // An object is one translation unit, and nothing here merges two
-        if (!source.empty() && !others.empty()) {
-            return conflict(fmt::format("an object file is built from one input, so '{}' can't be "
-                                        "combined with '{}'; link them with build-exe or build-lib",
-                                        others.front().string(),
-                                        source.string()));
+        // An object holds code, which a library only points a linker at
+        for (const auto kind : {input_kind::ARCHIVE, input_kind::SHARED_LIBRARY}) {
+            if (const auto library{first_of(kind)}) {
+                return conflict(fmt::format("an object file can't hold the library '{}'; link it "
+                                            "into the program that uses the object",
+                                            library->path.string()));
+            }
         }
-        if (source.empty() && others.size() > 1) {
-            return conflict(fmt::format("an object file is built from one input, so '{}' can't be "
-                                        "combined with '{}'; link them with build-exe or build-lib",
-                                        others[1].string(),
-                                        others.front().string()));
-        }
-        if (source.empty() && !others.empty() &&
-            !codegen::is_compiled_input(codegen::input_kind_of(others.front()))) {
-            return conflict(fmt::format("'{}' is already built; build-obj takes a ghoti source, "
-                                        "assembly (.s) or LLVM IR (.ll / .bc) file",
-                                        others.front().string()));
+        if (source.empty() && others.size() == 1 && !codegen::is_compiled_input(others[0].kind)) {
+            return conflict(fmt::format("'{}' is already built, and build-obj was given nothing "
+                                        "to build or to merge with it",
+                                        others[0].path.string()));
         }
     }
 
     if (type == codegen::output_type::STATIC_LIBRARY) {
-        for (const auto& other : others) {
-            if (codegen::input_kind_of(other) != codegen::input_kind::ARCHIVE) { continue; }
-            return conflict(fmt::format("a static library's members are objects, and '{}' is an "
-                                        "archive; link it into the program that uses the library",
-                                        other.string()));
+        if (const auto shared{first_of(input_kind::SHARED_LIBRARY)}) {
+            return conflict(fmt::format("a static library's members are objects, and '{}' is a "
+                                        "shared library; link it into the program that uses the "
+                                        "library",
+                                        shared->path.string()));
         }
     }
 
     if (!source.empty()) { return {}; }
-    const auto dump{!raw.emit_gir_path.empty()       ? "--emit-gir"
-                    : !raw.emit_uir_path.empty()     ? "--emit-uir"
-                    : !raw.emit_llvm_ir_path.empty() ? "--emit-llvm-ir"
-                    : !raw.emit_asm_path.empty()     ? "--emit-asm"
-                    : !raw.emit_h_path.empty()       ? "--emit-h"
-                                                     : ""};
-    if (!std::string_view{dump}.empty()) {
+    for (const auto& [flag, path] : {std::pair{"--emit-gir", &raw.emit_gir_path},
+                                     std::pair{"--emit-uir", &raw.emit_uir_path},
+                                     std::pair{"--emit-h", &raw.emit_h_path}}) {
+        if (path->empty()) { continue; }
         return conflict(
-            fmt::format("'{}' dumps a ghoti program, and no ghoti source was given", dump));
+            fmt::format("'{}' dumps a ghoti program, and no ghoti source was given", flag));
+    }
+    // LLVM IR is the one other input there is IR and assembly of to show
+    const bool one_module{others.size() == 1 && others[0].kind == input_kind::LLVM_IR};
+    for (const auto& [flag, path] : {std::pair{"--emit-llvm-ir", &raw.emit_llvm_ir_path},
+                                     std::pair{"--emit-asm", &raw.emit_asm_path}}) {
+        if (path->empty() || one_module) { continue; }
+        return conflict(fmt::format("'{}' shows one program's code, which with no ghoti source "
+                                    "is a single LLVM IR input",
+                                    flag));
     }
     return {};
 }
 
 } // namespace
+
+auto options::other_inputs() const -> std::vector<build_input> {
+    std::vector<build_input> inputs;
+    inputs.reserve(extra_objects.size() + assembly_inputs.size() + ir_inputs.size());
+    for (const auto& path : extra_objects) {
+        inputs.emplace_back(path, codegen::input_kind_of(path));
+    }
+    for (const auto& path : assembly_inputs) { inputs.emplace_back(path, input_kind::ASSEMBLY); }
+    for (const auto& path : ir_inputs) { inputs.emplace_back(path, input_kind::LLVM_IR); }
+    return inputs;
+}
 
 auto options::process_raw(const raw_options&   raw,
                           codegen::output_type type,
@@ -253,13 +284,8 @@ auto options::process_raw(const raw_options&   raw,
         }
     }
 
-    const auto refuse_preprocessed{[&](const std::string& written) {
-        return clap::fatal_error(
-            error_stream,
-            fmt::format("'{}' needs a C preprocessor, which ghoti doesn't have; preprocess it and "
-                        "pass the '.s' file",
-                        written),
-            clap::error::UNSUPPORTED_INPUT);
+    const auto refuse{[&](const std::string& message) {
+        return clap::fatal_error(error_stream, message, clap::error::UNSUPPORTED_INPUT);
     }};
 
     // Positional inputs link ahead of `--object` ones, in the order written
@@ -270,35 +296,41 @@ auto options::process_raw(const raw_options&   raw,
     if (!raw.input.empty()) { positional.emplace_back(raw.input); }
     positional.insert(positional.end(), raw.inputs.begin(), raw.inputs.end());
     for (const auto& written : positional) {
-        switch (codegen::input_kind_of(written)) {
-        case codegen::input_kind::GHOTI:
-            if (!input_path.empty()) {
-                return clap::fatal_error(
-                    error_stream,
-                    fmt::format("'{}' and '{}' are both ghoti source files, and a build starts "
-                                "from one; the rest of a program is reached by its imports",
-                                input_path.string(),
-                                written),
-                    clap::error::CONFLICTING_OPTIONS);
-            }
-            input_path = written;
-            break;
-        case codegen::input_kind::PREPROCESSED_ASSEMBLY: return refuse_preprocessed(written);
-        default:                                         extra_objects.emplace_back(written); break;
+        const auto kind{codegen::input_kind_of(written)};
+        if (const auto refused{codegen::refused_input(written, kind)}) { return refuse(*refused); }
+        if (kind != codegen::input_kind::GHOTI) {
+            extra_objects.emplace_back(written);
+            continue;
         }
+        if (!input_path.empty()) {
+            return clap::fatal_error(
+                error_stream,
+                fmt::format("'{}' and '{}' are both ghoti source files, and a build starts "
+                            "from one; the rest of a program is reached by its imports",
+                            input_path.string(),
+                            written),
+                clap::error::CONFLICTING_OPTIONS);
+        }
+        input_path = written;
     }
     for (const auto& written : raw.extra_objects) {
-        if (codegen::input_kind_of(written) == codegen::input_kind::PREPROCESSED_ASSEMBLY) {
-            return refuse_preprocessed(written);
+        if (const auto refused{codegen::refused_input(written, codegen::input_kind_of(written))}) {
+            return refuse(*refused);
         }
         extra_objects.emplace_back(written);
     }
-    TRY(check_inputs(input_path, extra_objects, raw, type, error_stream));
+
+    options inputs_only{.extra_objects = extra_objects};
+    for (const auto& written : raw.assembly_inputs) {
+        inputs_only.assembly_inputs.emplace_back(written);
+    }
+    for (const auto& written : raw.ir_inputs) { inputs_only.ir_inputs.emplace_back(written); }
+    const auto others{inputs_only.other_inputs()};
+    TRY(check_inputs(input_path, others, raw, type, error_stream));
 
     std::filesystem::path output_path;
     if (raw.output.empty()) {
-        output_path =
-            input_path.empty() && !extra_objects.empty() ? extra_objects.front() : input_path;
+        output_path = input_path.empty() && !others.empty() ? others.front().path : input_path;
         const auto default_ext{codegen::get_default_output_extension(
             type, raw.target.empty() ? stdx::none : stdx::option<std::string_view>{raw.target})};
         if (default_ext.empty()) {
@@ -351,6 +383,8 @@ auto options::process_raw(const raw_options&   raw,
         .opt_opts          = std::move(opt_opts),
         .modules           = std::move(modules),
         .extra_objects     = std::move(extra_objects),
+        .assembly_inputs   = std::move(inputs_only.assembly_inputs),
+        .ir_inputs         = std::move(inputs_only.ir_inputs),
         .library_paths     = std::move(library_paths),
         .libraries         = raw.libraries,
         .forwarded_args    = raw.forwarded_args,
@@ -548,25 +582,27 @@ auto remove_at_exit(const std::filesystem::path& path) -> void {
 
 auto compilation::prepare_link_inputs() -> stdx::result<void, clap::error> {
     if (link_inputs_) { return {}; }
-    auto& inputs{link_inputs_.emplace()};
-    inputs.reserve(opts_.extra_objects.size());
-    for (const auto& input : opts_.extra_objects) {
-        if (!codegen::is_compiled_input(codegen::input_kind_of(input))) {
-            inputs.emplace_back(input);
+    const auto others{opts_.other_inputs()};
+    auto&      inputs{link_inputs_.emplace()};
+    inputs.reserve(others.size());
+    for (const auto& input : others) {
+        if (!codegen::is_compiled_input(input.kind)) {
+            inputs.emplace_back(input.path);
             continue;
         }
-        if (!path_utils::is_file(input)) {
+        if (!path_utils::is_file(input.path)) {
             return clap::fatal_error(error_stream_,
-                                     fmt::format("file '{}' not found", input.string()),
+                                     fmt::format("file '{}' not found", input.path.string()),
                                      clap::error::FILE_NOT_FOUND);
         }
-        auto object{opts_.output_path};
-        object.replace_extension(fmt::format(".in{}.tmp.o", compiled_inputs_.size()));
+        // Kept out of the output's directory, which may be one only the output may be written to
+        auto object{tempfile::make_temp_path("input")};
+        object += ".o";
         const auto& kept{
             compiled_inputs_.emplace_back(stdx::make_box<tempfile>(std::in_place, object))};
         if (skips_teardown()) { remove_at_exit(object); }
         if (auto built{codegen::compile_foreign_input(
-                input, opts_.target_opts, opts_.opt_opts, kept->path)};
+                input.path, input.kind, opts_.target_opts, opts_.opt_opts, kept->path)};
             !built) {
             return report_codegen_error(error_stream_, built.error());
         }
@@ -575,18 +611,47 @@ auto compilation::prepare_link_inputs() -> stdx::result<void, clap::error> {
     return {};
 }
 
+auto compilation::link_inputs()
+    -> stdx::result<gsl::span<const std::filesystem::path>, clap::error> {
+    TRY(prepare_link_inputs());
+    return gsl::span<const std::filesystem::path>{*link_inputs_};
+}
+
 auto compilation::build_without_source(codegen::output_type type)
     -> stdx::result<void, clap::error> {
     TRY(ensure_output_directory());
-    if (type == codegen::output_type::OBJECT) {
-        const auto& input{opts_.extra_objects.front()};
-        if (!path_utils::is_file(input)) {
+    const auto others{opts_.other_inputs()};
+
+    // The one LLVM IR input is shown as the build compiles it
+    const auto dump{[&](const stdx::option<std::filesystem::path>& path,
+                        bool assembly) -> stdx::result<void, clap::error> {
+        if (!path) { return {}; }
+        auto text{codegen::foreign_input_text(
+            others.front().path, opts_.target_opts, opts_.opt_opts, assembly)};
+        if (!text) { return report_codegen_error(error_stream_, text.error()); }
+        std::ofstream out{*path, std::ios::binary | std::ios::trunc};
+        fmt::print(out, "{}", *text);
+        if (!out) {
+            return clap::fatal_error(
+                error_stream_,
+                fmt::format("could not write to '{}'", path_utils::display(*path)),
+                clap::error::IO_ERROR);
+        }
+        return {};
+    }};
+    TRY(dump(opts_.emit_llvm_ir_path, false));
+    TRY(dump(opts_.emit_asm_path, true));
+
+    // One input that is compiled is the object, with nothing to merge it with
+    if (type == codegen::output_type::OBJECT && others.size() == 1) {
+        const auto& input{others.front()};
+        if (!path_utils::is_file(input.path)) {
             return clap::fatal_error(error_stream_,
-                                     fmt::format("file '{}' not found", input.string()),
+                                     fmt::format("file '{}' not found", input.path.string()),
                                      clap::error::FILE_NOT_FOUND);
         }
         auto built{codegen::compile_foreign_input(
-            input, opts_.target_opts, opts_.opt_opts, opts_.output_path)};
+            input.path, input.kind, opts_.target_opts, opts_.opt_opts, opts_.output_path)};
         if (!built) { return report_codegen_error(error_stream_, built.error()); }
         return {};
     }
@@ -768,6 +833,7 @@ auto setup_flags(CLI::App* subcmd, raw_options& opts, stdx::option<std::string_v
                        opts.extra_objects,
                        "Link an object file or archive, or an assembly (.s) or LLVM IR "
                        "(.ll / .bc) file compiled first");
+    add_input_kind_options(subcmd, opts);
     subcmd->add_option(
         "-L,--library-path", opts.library_paths, "Add directory to library search paths");
     subcmd->add_option("-l,--library", opts.libraries, "Link against library name");

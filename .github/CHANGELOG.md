@@ -1100,16 +1100,23 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `--test` analyzes the file as the root of a test build, without running the tests
     - Takes the analysis options `build-*` does (`-m`, `--target`, `--mode`, `-W`, `--error-limit`), but no output, linking, or LLVM flags
 - `ghoti targets` lists what this compiler can build for: the host target, every architecture with a backend, and common target triples (#303)
+    - It also lists the operating system and ABI names a triple's third and fourth parts take; every common triple listed is one a test builds an object for
     - `--cpus` and `--features` list the CPU models and features `--cpu` and `--features` accept, for the host or for `--target <triple>`
+    - `--json` prints any of these as one JSON object
 - `ghoti env` prints the compiler's version, build mode, LLVM version, host target, and where it finds `std`, the entry code, `core`, compiler_rt and its cache, as `name=value` lines (#303)
-    - `ghoti env std host` prints only those values, one per line
+    - `ghoti env std host` prints only those values, one per line, and `--json` prints an object of name to value
 - `build-exe`, `build-lib` and `build-obj` take files that aren't ghoti source beside the source file, told apart by extension (#350)
-    - Objects (`.o`, `.obj`) and archives (`.a`, `.lib`) are linked, as `--object` links them
+    - Objects (`.o`, `.obj`), archives (`.a`, `.lib`) and shared libraries (`.so`, `.so.1`, `.dylib`, `.dll`, `.tbd`) are linked, as `--object` links them
     - Assembly (`.s`) is assembled for the target, and LLVM IR (`.ll`, `.bc`) is compiled for it at the build's mode, then linked; `--object` takes these too, which is how `run` and `test` get them
-    - The ghoti source is optional: `ghoti build-obj impl.s` assembles one file, `ghoti build-lib a.o b.ll` archives, and `ghoti build-exe a.o b.o` links, with the inputs bringing their own entry point
-    - `.S` is refused, since ghoti has no C preprocessor
-    - An object a build is handed is searched for calls into compiler_rt, which is then built and linked as it is for ghoti's own code
-    - **Breaking:** `build-obj` refuses a second input instead of ignoring `--object`, and a static library refuses an archive instead of nesting it as a member
+    - `--assembly <file>` and `--llvm-ir <file>` take a file as that kind whatever its extension
+    - The ghoti source is optional: `ghoti build-obj impl.s` assembles one file, `ghoti build-lib a.o b.ll` archives, and `ghoti build-exe a.o b.o` links. With no ghoti source there is no entry code, so an executable is refused unless an input defines the entry point (`_start` on Linux, `main` elsewhere)
+    - `build-obj` given several inputs merges them into one object on ELF and WebAssembly targets; a COFF or Mach-O target's linker has no such step, which is an error
+    - A static library given an archive takes the archive's members as its own, so the result links on its own
+    - With no ghoti source, `--emit-llvm-ir` and `--emit-asm` show a single LLVM IR input as the build compiles it
+    - `.S` is refused, since ghoti has no C preprocessor, and so is source another compiler builds (`.c`, `.cpp`, `.rs`, ...), with what to do instead
+    - Every object and archive member a build is handed is searched for calls into compiler_rt, which is then built and linked as it is for ghoti's own code
+    - **Breaking:** `build-obj` no longer ignores `--object`: the object is merged in, or refused where it can't be
+    - Fixed: a static library given an archive nested it as a single member, which no linker reads
 - `--emit-h <file>` writes a C header declaring the program's exports: every `export` function and global, and every `@export` symbol (#1155)
     - The types they name are declared first: an `extern struct` or `extern union` with its fields, an enum as a `typedef` of its integer with a constant per variant, a bit-packed aggregate as its backing integer, and a type only pointed at as an opaque `struct`
     - `&T`, `^T`, an `Option` of a reference or of an `extern fn`, and `extern fn` values are pointers and function pointers; `c_int` and the other C types keep their C names
@@ -1118,6 +1125,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - An export C has no spelling for (a `u128`, a slice, a struct that isn't `extern` passed by value, a `fn` with a context) is an error at its declaration, and no header is written; without `--emit-h` it builds as before
     - Hidden exports and the entry code's own are left out; `ghoti analyze --emit-h` writes the header without building
 - `--target` is checked before anything is compiled, so a misspelled triple or an architecture without a backend is an error that points at `ghoti targets` instead of a failure in code generation
+    - An architecture, operating system or ABI nothing knows is named, with the closest known name: `unknown operating system 'linx' in target 'x86_64-unknown-linx-gnu'; did you mean 'linux'?`
+    - `ghoti lsp --target` is checked the same way, and a `target` setting the editor sends that nothing builds for is left out
 - Programs are analyzed by a new semantic analysis, which lowers each module to UIR first
 - compiler_rt is built once per target and kept in a per-user cache, so later builds link it without compiling it again (#451)
     - The cache is `%LOCALAPPDATA%\ghoti\cache` on Windows, `~/Library/Caches/ghoti` on macOS, and `$XDG_CACHE_HOME/ghoti` or `~/.cache/ghoti` elsewhere; `GHOTI_CACHE_DIR` moves it

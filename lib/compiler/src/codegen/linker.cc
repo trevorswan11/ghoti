@@ -19,6 +19,7 @@
 #include <lld/Common/Driver.h>
 #include <llvm/ADT/SmallString.h>
 #include <llvm/BinaryFormat/COFF.h>
+#include <llvm/BinaryFormat/Magic.h>
 #include <llvm/Object/Archive.h>
 #include <llvm/Object/ArchiveWriter.h>
 #include <llvm/Object/COFFImportFile.h>
@@ -626,17 +627,41 @@ auto create_static_library(const std::filesystem::path&           output_file,
     const auto triple{resolve_target_triple(target_opts.triple_str)};
     const auto kind{llvm::object::Archive::getDefaultKindForTriple(triple)};
 
-    std::vector<llvm::NewArchiveMember> members;
+    const auto unreadable{[](const std::filesystem::path& path, llvm::Error problem) {
+        return make_codegen_err(fmt::format("Failed to read object file '{}' for archiving: {}",
+                                            path.string(),
+                                            llvm::toString(std::move(problem))),
+                                error::OBJECT_READ_FAILED);
+    }};
+
+    // An archive's members borrow from the archive they came out of until the new one is written
+    std::vector<llvm::object::OwningBinary<llvm::object::Archive>> opened;
+    std::vector<llvm::NewArchiveMember>                            members;
     members.reserve(object_files.size());
     for (const auto& obj_path : object_files) {
-        auto member{llvm::NewArchiveMember::getFile(obj_path.string(), false)};
-        if (!member) {
-            return make_codegen_err(fmt::format("Failed to read object file '{}' for archiving: {}",
-                                                obj_path.string(),
-                                                llvm::toString(member.takeError())),
-                                    error::OBJECT_READ_FAILED);
+        llvm::file_magic magic;
+        if (const auto ec{llvm::identify_magic(obj_path.string(), magic)}; ec) {
+            return unreadable(obj_path, llvm::errorCodeToError(ec));
         }
-        members.emplace_back(std::move(*member));
+        if (magic != llvm::file_magic::archive) {
+            auto member{llvm::NewArchiveMember::getFile(obj_path.string(), false)};
+            if (!member) { return unreadable(obj_path, member.takeError()); }
+            members.emplace_back(std::move(*member));
+            continue;
+        }
+
+        auto buffer{llvm::MemoryBuffer::getFile(obj_path.string())};
+        if (!buffer) { return unreadable(obj_path, llvm::errorCodeToError(buffer.getError())); }
+        auto archive{llvm::object::Archive::create((*buffer)->getMemBufferRef())};
+        if (!archive) { return unreadable(obj_path, archive.takeError()); }
+        const auto& kept{opened.emplace_back(std::move(*archive), std::move(*buffer))};
+        llvm::Error problem{llvm::Error::success()};
+        for (const auto& child : kept.getBinary()->children(problem)) {
+            auto member{llvm::NewArchiveMember::getOldMember(child, false)};
+            if (!member) { return unreadable(obj_path, member.takeError()); }
+            members.emplace_back(std::move(*member));
+        }
+        if (problem) { return unreadable(obj_path, std::move(problem)); }
     }
 
     // Make parent directories to prevent creation error
@@ -661,6 +686,25 @@ auto create_static_library(const std::filesystem::path&           output_file,
                                 error::ARCHIVING_FAILED);
     }
     return {};
+}
+
+auto link_relocatable(gsl::span<const std::filesystem::path> object_files,
+                      const std::filesystem::path&           output_file,
+                      const target_options& target_opts) -> stdx::result<void, diagnostic> {
+    PROFILE_FUNCTION();
+    const auto triple{resolve_target_triple(target_opts.triple_str)};
+    if (triple.isOSWindows() || triple.isOSDarwin()) {
+        return make_codegen_err(
+            fmt::format("objects can't be merged into one for '{}', whose linker has no step for "
+                        "it; archive them with build-lib, or build each on its own",
+                        triple.str()),
+            error::LINKING_FAILED);
+    }
+
+    std::vector<std::string> args{
+        triple.isWasm() ? "wasm-ld" : "ld.lld", "-r", "-o", output_file.string()};
+    for (const auto& object : object_files) { args.emplace_back(object.string()); }
+    return run_link(triple, args, false);
 }
 
 auto link_dynamic_library(const std::filesystem::path& object_file,

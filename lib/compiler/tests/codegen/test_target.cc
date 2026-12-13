@@ -36,6 +36,57 @@
 
 namespace ghoti::tests {
 
+TEST_CASE("Every common triple is one the compiler builds an object for") {
+    codegen::llvm_scope scope;
+    for (const auto triple : codegen::common_triples()) {
+        INFO(triple);
+        CHECK_FALSE(codegen::unsupported_target(triple).has_value());
+
+        auto              ctx{helpers::checked_program(R"(
+            export const add = fn(a: i32, b: i32): i32 { return a +% b; };
+        )",
+                                                       {},
+                                                       triple)};
+        tempfile          object{"common_triple.o"};
+        llvm::LLVMContext context;
+        REQUIRE(
+            helpers::emit_object(*ctx, context, object, {.triple_str = std::string{triple}}, {}));
+        CHECK(std::filesystem::file_size(object.path) > 0);
+    }
+}
+
+TEST_CASE("A triple naming something nothing knows is refused with the closest name") {
+    const auto problem{
+        [](std::string_view triple) { return codegen::unsupported_target(triple).value_or(""); }};
+
+    CHECK(problem("x86_64-unknown-linux-gnu").empty());
+    CHECK(problem("x86_64-linux").empty());
+    CHECK(problem("riscv64-unknown-elf").empty());
+    CHECK(problem("thumbv7em-none-eabihf").empty());
+    CHECK(problem("aarch64-apple-macosx14.0").empty());
+    CHECK(problem("x86_64-unknown-unknown").empty());
+    CHECK(problem("armv7-unknown-linux-android24").empty());
+
+    CHECK(problem("x86_46-unknown-linux-gnu") ==
+          "unknown architecture 'x86_46' in target 'x86_46-unknown-linux-gnu'; did you mean "
+          "'x86_64'?");
+    CHECK(problem("bogus-unknown-linux") ==
+          "unknown architecture 'bogus' in target 'bogus-unknown-linux'");
+    CHECK(problem("x86_64-unknown-linx-gnu") ==
+          "unknown operating system 'linx' in target 'x86_64-unknown-linx-gnu'; did you mean "
+          "'linux'?");
+    CHECK(problem("aarch64-linx-gnu") ==
+          "unknown operating system 'linx' in target 'aarch64-linx-gnu'; did you mean 'linux'?");
+    CHECK(problem("x86_64-acme-linux-gnu").empty());
+    CHECK(problem("x86_64-acme").empty());
+    CHECK(problem("x86_64-unknown-banana") ==
+          "unknown operating system 'banana' in target 'x86_64-unknown-banana'");
+    CHECK(problem("x86_64-unknown-linux-gun") ==
+          "unknown ABI 'gun' in target 'x86_64-unknown-linux-gun'; did you mean 'gnu'?");
+    CHECK(problem("mips-unknown-linux-gnu") ==
+          "this compiler has no 'mips' backend, which target 'mips-unknown-linux-gnu' needs");
+}
+
 TEST_CASE("Target initialization and triple resolution") {
     codegen::llvm_scope scope;
 
