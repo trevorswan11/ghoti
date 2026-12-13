@@ -1,20 +1,25 @@
 #include "compiler/module/module.hh"
 
 #include <algorithm>
+#include <condition_variable>
 #include <filesystem>
 #include <mutex>
 #include <ostream>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <tuple>
 #include <utility>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
 #include <fmt/color.h>
 #include <fmt/format.h>
 #include <fmt/ostream.h>
 #include <gsl/pointers>
+#include <gsl/util>
 #include <stdx/assert.hh>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
@@ -39,6 +44,7 @@
 #include "support/diagnostic_renderer.hh"
 #include "support/path_utils.hh"
 #include "support/source_file.hh"
+#include "support/stack_thread.hh"
 
 namespace ghoti::mod {
 
@@ -350,6 +356,123 @@ auto module_manager::any_errored() const noexcept -> bool {
     return builtin_module_ && (builtin_module_->is_poisoned() || builtin_module_->is_errored());
 }
 
+namespace {
+
+// What a module records of the parse that made it
+auto settle_parsed(module_t& mod, syntax::diagnostics diagnostics) -> void {
+    mod.sema_side_tables.resize(mod.ast.get_pool_sizes());
+    mod.parse_diagnostics.reserve(diagnostics.size());
+    for (const auto& d : diagnostics) { mod.parse_diagnostics.emplace_back(d.snapshot()); }
+    mod.state       = diagnostics.empty() ? module_state::PARSED : module_state::ERRORED;
+    mod.diagnostics = std::move(diagnostics);
+}
+
+// The files being parsed ahead: workers take a path, parse it and add the paths it imports
+class ahead_queue {
+  public:
+    // Whether `path` is new, in which case it is now waiting
+    auto add(std::filesystem::path path) -> void {
+        const std::scoped_lock held{lock_};
+        if (!seen_.insert(path).second) { return; }
+        waiting_.emplace_back(std::move(path));
+        ready_.notify_one();
+    }
+
+    // The next path, or none once nothing waits and no worker can add more
+    [[nodiscard]] auto take() -> stdx::option<std::filesystem::path> {
+        std::unique_lock held{lock_};
+        ready_.wait(held, [&] { return !waiting_.empty() || working_ == 0; });
+        if (waiting_.empty()) {
+            ready_.notify_all();
+            return stdx::none;
+        }
+        auto path{std::move(waiting_.back())};
+        waiting_.pop_back();
+        ++working_;
+        return path;
+    }
+
+    auto finish(stdx::nullable_box<module_t> parsed) -> void {
+        const std::scoped_lock held{lock_};
+        if (parsed) { done_.emplace_back(std::move(parsed)); }
+        --working_;
+        ready_.notify_all();
+    }
+
+    [[nodiscard]] auto results() -> std::vector<stdx::nullable_box<module_t>>& { return done_; }
+
+  private:
+    std::mutex                                          lock_;
+    std::condition_variable                             ready_;
+    std::vector<std::filesystem::path>                  waiting_;
+    ankerl::unordered_dense::set<std::filesystem::path> seen_;
+    std::vector<stdx::nullable_box<module_t>>           done_;
+    usize                                               working_{0};
+};
+
+} // namespace
+
+auto module_manager::parse_ahead(gsl::span<const std::filesystem::path> roots) -> void {
+    PROFILE_FUNCTION();
+    // A cached parse or a parent's module is found before anything parsed here would be
+    if (parse_cache_ || parent_) { return; }
+
+    ahead_queue queue;
+    for (const auto& root : roots) {
+        if (const auto normalized{loader_.normalize(root)};
+            normalized && !modules_.contains(*normalized)) {
+            queue.add(*normalized);
+        }
+    }
+
+    std::mutex arenas_lock;
+    const auto work{[&](const std::stop_token&) {
+        auto       arena{stdx::make_box<ghoti::arena>()};
+        const auto keep{gsl::finally([&] {
+            const std::scoped_lock held{arenas_lock};
+            ahead_arenas_.emplace_back(std::move(arena));
+        })};
+        while (auto path{queue.take()}) {
+            stdx::nullable_box<module_t> parsed;
+            // A file that can't be read is left for the load that reports it
+            if (auto source{loader_.load(*path)}) {
+                parsed = stdx::make_nullable_box<module_t>(
+                    *path, path->parent_path(), source_file{std::move(*source)});
+                settle_parsed(*parsed,
+                              parse_source(parsed->source, parsed->ast, *arena, syntax_recovery_));
+                for (const auto id : parsed->ast.nodes_of<ast::import_stmt>()) {
+                    const auto payload{parsed->ast.get_as<ast::import_stmt>(id).payload};
+                    if (const auto file{parsed->ast.get_as_opt<ast::string_expr>(payload)}) {
+                        const std::filesystem::path written{file->value};
+                        const auto                  named{loader_.normalize(
+                            written.is_absolute() ? written : parsed->parent_path / written)};
+                        if (named) { queue.add(*named); }
+                    } else if (const auto library{library_path(
+                                   parsed->ast.get_as<ast::identifier_expr>(payload).name)}) {
+                        queue.add(*library);
+                    }
+                }
+            }
+            queue.finish(std::move(parsed));
+        }
+    }};
+
+    // Parsing a file is short, so more threads than this only wait on the queue
+    constexpr usize MAX_WORKERS{8};
+    const auto      workers{std::clamp<usize>(std::thread::hardware_concurrency(), 1, MAX_WORKERS)};
+    {
+        std::vector<stdx::box<stack_thread>> threads;
+        for (usize i{0}; i < workers; ++i) {
+            threads.emplace_back(stdx::make_box<stack_thread>(work));
+        }
+    }
+
+    for (auto& parsed : queue.results()) {
+        auto path{parsed->path};
+        ahead_.emplace(std::move(path), stdx::box<module_t>{parsed.release()});
+    }
+}
+
 auto module_manager::try_get(const std::filesystem::path& path)
     -> stdx::result<gsl::not_null<module_t*>, diagnostic> {
     // Prevent re-parsing by checking the map, safe as pointers are stable
@@ -375,18 +498,21 @@ auto module_manager::try_get(const std::filesystem::path& path)
         diagnostics = parsed->diagnostics.create_new();
         for (const auto& d : parsed->diagnostics) { diagnostics.emplace_back(d); }
         mod->parsed_from = std::move(parsed);
+    } else if (auto parsed{ahead_.find(path)}; parsed != ahead_.end()) {
+        mod = std::move(parsed->second);
+        ahead_.erase(parsed);
+        mod->is_start = is_start_path(path);
+        const gsl::not_null<module_t*> ready{mod.get()};
+        modules_.emplace(path, std::move(mod));
+        return ready;
     } else {
         auto source{TRY(loader_.load(path))};
         mod = stdx::make_box<module_t>(path, path.parent_path(), source_file{std::move(source)});
         diagnostics = parse_source(mod->source, mod->ast, *arena_, syntax_recovery_);
     }
 
-    mod->sema_side_tables.resize(mod->ast.get_pool_sizes());
-    mod->parse_diagnostics.reserve(diagnostics.size());
-    for (const auto& d : diagnostics) { mod->parse_diagnostics.emplace_back(d.snapshot()); }
-    mod->state       = diagnostics.empty() ? module_state::PARSED : module_state::ERRORED;
-    mod->diagnostics = std::move(diagnostics);
-    mod->is_start    = is_start_path(path);
+    settle_parsed(*mod, std::move(diagnostics));
+    mod->is_start = is_start_path(path);
 
     const gsl::not_null<module_t*> ptr{mod.get()};
     modules_.emplace(path, std::move(mod));

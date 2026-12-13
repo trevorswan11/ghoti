@@ -1,6 +1,7 @@
 #include "compiler/runtime/compiler_rt.hh"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <filesystem>
@@ -263,6 +264,8 @@ auto store_cached(const std::filesystem::path&           built,
                                     mod::module_manager&         manager,
                                     const std::filesystem::path& root,
                                     std::ostream& diagnostics) -> stdx::option<gir::module_t> {
+    const std::array reached{root};
+    manager.parse_ahead(reached);
     const auto module{manager.try_get_file_module(root)};
     if (!module || (*module)->is_errored()) {
         manager.print_all_diagnostics(diagnostics);
