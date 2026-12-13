@@ -54,7 +54,7 @@ static_assert(max_cases_per_program < panic_exit_code,
 
 // Turns a runtime panic into `panic_exit_code` instead of a slow trap. Linux has no libc to call,
 // so it exits with a raw `exit_group` syscall.
-[[nodiscard]] auto panic_prelude() -> std::string {
+[[nodiscard]] auto panic_prelude(std::string_view on_panic = "") -> std::string {
     return fmt::format(R"(@cfg(os == .windows) {{
     extern("kernel32") const ExitProcess: fn(code: u32): noreturn;
     const diff_exit = fn(code: u32): noreturn {{ ExitProcess(code); }};
@@ -84,8 +84,9 @@ static_assert(max_cases_per_program < panic_exit_code,
         @trap();
     }};
 }}
-pub const panic_handler = fn(_: []u8, _: builtin.SourceLocation): noreturn {{ diff_exit({}); }};
+pub const panic_handler = fn(_: []u8, _: builtin.SourceLocation): noreturn {{ {}diff_exit({}); }};
 )",
+                       on_panic,
                        panic_exit_code);
 }
 
@@ -609,15 +610,18 @@ run_error_case(const std::filesystem::path& exe, std::string_view mode, const st
     return first ? first : spawn();
 }
 
-// Every sampled fold error in one executable, run once per case: under safety it must panic, and
-// with safety off it must produce the template's unchecked equivalent
+// Every sampled fold error in one executable: under safety it must panic, and with safety off it
+// must produce the template's unchecked equivalent. One run checks all of each, the panic handler
+// carrying on with the next case, and only a failing run is gone over again a case at a time
 auto check_errors(const std::vector<expr_template>& templates,
                   const std::vector<error_sample>&  samples,
                   std::vector<report>&              reports) -> void {
     if (samples.empty()) { return; }
 
     std::string source{
-        panic_prelude() +
+        panic_prelude("if (diff_batching) { panic_rest(); } ") +
+        "let mut diff_batching: bool = false;\n"
+        "let mut diff_next: usize = 0;\n"
         "const parse_index = fn(text: [:0]u8): usize {\n"
         "    let mut value: usize = 0;\n"
         "    let mut p: usize = 0;\n"
@@ -625,6 +629,8 @@ auto check_errors(const std::vector<expr_template>& templates,
         "    return value;\n"
         "};\n"};
     std::string dispatch;
+    std::string each_safe;
+    std::string all_unsafe;
     for (usize s{0}; s < samples.size(); ++s) {
         const auto&     tmpl{templates[samples[s].template_index]};
         const gsl::span one{&samples[s].sample, 1};
@@ -635,6 +641,7 @@ auto check_errors(const std::vector<expr_template>& templates,
             "const safe_{} = fn(): i32 {{ let got = {}; _ = got; return 0; }};\n", s, expr);
         dispatch +=
             fmt::format("    if (mode == 0 and which == {0}) {{ return safe_{0}(); }}\n", s);
+        each_safe += fmt::format("    if (which == {0}) {{ _ = safe_{0}(); }}\n", s);
         if (!tmpl.unchecked_equivalent.empty()) {
             source += want_array(fmt::format("e{}_want", s), tmpl.unchecked_equivalent, tmpl, one);
             source += fmt::format("const unsafe_{0} = fn(): i32 {{\n"
@@ -648,14 +655,31 @@ auto check_errors(const std::vector<expr_template>& templates,
                                   differs_condition(tmpl.result, fmt::format("e{}_want[0]", s)));
             dispatch +=
                 fmt::format("    if (mode == 1 and which == {0}) {{ return unsafe_{0}(); }}\n", s);
+            all_unsafe += fmt::format("    if (unsafe_{}() != 0) {{ return 1; }}\n", s);
         }
     }
-    source += fmt::format("pub const main = fn(args: [][:0]u8): i32 {{\n"
+    // A case that returns didn't panic, which ends the run; one that panics comes back through the
+    // handler for the next
+    source += fmt::format("const panic_one = fn(which: usize): void {{\n{}}};\n"
+                          "const panic_rest = fn(): noreturn {{\n"
+                          "    if (diff_next == {}) {{ diff_exit(0); }}\n"
+                          "    let which = diff_next;\n"
+                          "    diff_next = which + 1;\n"
+                          "    panic_one(which);\n"
+                          "    diff_exit(1);\n"
+                          "}};\n"
+                          "const unchecked_all = fn(): i32 {{\n{}    return 0;\n}};\n"
+                          "pub const main = fn(args: [][:0]u8): i32 {{\n"
                           "    let mode = parse_index(args[1]);\n"
                           "    let which = parse_index(args[2]);\n"
+                          "    if (mode == 2) {{ diff_batching = true; panic_rest(); }}\n"
+                          "    if (mode == 3) {{ return unchecked_all(); }}\n"
                           "{}"
                           "    return 99;\n"
                           "}};\n",
+                          each_safe,
+                          samples.size(),
+                          all_unsafe,
                           dispatch);
 
     dump_program(source);
@@ -669,6 +693,8 @@ auto check_errors(const std::vector<expr_template>& templates,
     if (!emitted) { fmt::println("{}", emitted.error()); }
     REQUIRE(emitted);
 
+    const bool all_panicked{run_error_case(exe.path, "2", "0") == 0U};
+    const bool all_unchecked{run_error_case(exe.path, "3", "0") == 0U};
     for (usize s{0}; s < samples.size(); ++s) {
         const auto& [t, sample]{samples[s]};
         const auto& tmpl{templates[t]};
@@ -676,7 +702,8 @@ auto check_errors(const std::vector<expr_template>& templates,
         const auto  which{std::to_string(s)};
 
         ++rep.panics_checked;
-        const auto panicked{run_error_case(exe.path, "0", which)};
+        const auto panicked{all_panicked ? stdx::option<u32>{panic_exit_code}
+                                         : run_error_case(exe.path, "0", which)};
         if (panicked != panic_exit_code) {
             rep.mismatches.emplace_back<mismatch>({fmt::format(
                 "{} [{}]: folding reports \"{}\" but runtime with safety on exited {} instead of "
@@ -687,7 +714,8 @@ auto check_errors(const std::vector<expr_template>& templates,
                 panicked ? static_cast<i64>(*panicked) : -1)});
         }
         if (tmpl.unchecked_equivalent.empty()) { continue; }
-        const auto unchecked{run_error_case(exe.path, "1", which)};
+        const auto unchecked{all_unchecked ? stdx::option<u32>{0U}
+                                           : run_error_case(exe.path, "1", which)};
         if (unchecked != 0U) {
             rep.mismatches.emplace_back<mismatch>({fmt::format(
                 "{} [{}]: with safety off the result isn't the unchecked `{}` (exited {})",

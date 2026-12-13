@@ -388,10 +388,12 @@ TEST_CASE("ghoti lsp answers a query away from an edit from the analysis before 
     // Long enough that only a query waiting on it starts the next analysis early
     lsp_session session{{.debounce_ms = "60000"}};
     const auto  uri{lsp_session::document_uri("session_stale.gh")};
-    session.open(uri,
-                 "pub const b = ${use}a;\n"
-                 "// a note\n"
-                 "pub const ${decl}a: i32 = 1;\n");
+    // The open is debounced too, so a query is what starts the first analysis
+    session.send_open(uri,
+                      "pub const b = ${use}a;\n"
+                      "// a note\n"
+                      "pub const ${decl}a: i32 = 1;\n");
+    DISCARD(session.request("textDocument/hover", session.at(uri, "use")));
 
     // A line added between the use and the declaration moves the declaration down one
     session.send_change(uri,
