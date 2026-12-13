@@ -71,7 +71,11 @@ auto analyzer::load(const place& p) -> gir::value {
 
     const gir::value loaded{builder_.emit_load(p.address, pointee, p.alignment), plain};
     // A field that excludes values tells the optimizer so where it's read
-    if (p.ranged) { builder_.get_segment()->get_instructions().back()->valid = p.ranged->valid; }
+    if (p.ranged) {
+        auto& segment{*builder_.get_segment()};
+        segment.get_instructions().back()->valid =
+            *segment.arena().make<sema::valid_range>(p.ranged->valid);
+    }
     return loaded;
 }
 

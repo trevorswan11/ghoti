@@ -44,7 +44,7 @@ class builder {
     constexpr auto               set_splice(bool splice) noexcept -> void { splice_ = splice; }
     [[nodiscard]] constexpr auto is_splicing() const noexcept -> bool { return splice_; }
 
-    auto emit_instruction(instruction inst) -> instruction&;
+    auto emit_instruction(instruction_draft draft) -> instruction&;
     // Tags the most recent `CALL` in the active segment with `@call`'s modifier and returns it
     auto mark_last_call(ast::call_modifier modifier) -> stdx::option<instruction&>;
     auto emit_alloca(sema::type&                   type,

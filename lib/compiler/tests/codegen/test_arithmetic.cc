@@ -81,14 +81,12 @@ TEST_CASE("LLVM lowering binary arithmetic instructions") {
     lowering.set_local(gir::local_id::make_param(5), fn->getArg(5));
 
     gir::instruction add_inst{
-        .kind   = gir::instruction_kind::ADD,
-        .type   = i32_t,
-        .result = gir::local_id::make_temp(0),
-        .operands =
-            {
-                gir::value{gir::local_id::make_param(0), &i32_t},
-                gir::value{gir::local_id::make_param(1), &i32_t},
-            },
+        .kind     = gir::instruction_kind::ADD,
+        .type     = i32_t,
+        .result   = gir::local_id::make_temp(0),
+        .operands = helpers::operands(arena,
+                                      {gir::value{gir::local_id::make_param(0), &i32_t},
+                                       gir::value{gir::local_id::make_param(1), &i32_t}}),
     };
     lowering.lower_instruction(add_inst);
     auto* add_val{UNWRAP(lowering.get_local_opt(gir::local_id::make_temp(0)))};
@@ -97,14 +95,12 @@ TEST_CASE("LLVM lowering binary arithmetic instructions") {
     CHECK(llvm::cast<llvm::BinaryOperator>(add_val)->getOpcode() == llvm::Instruction::Add);
 
     gir::instruction sdiv_inst{
-        .kind   = gir::instruction_kind::DIV,
-        .type   = i32_t,
-        .result = gir::local_id::make_temp(1),
-        .operands =
-            {
-                gir::value{gir::local_id::make_param(0), &i32_t},
-                gir::value{gir::local_id::make_param(1), &i32_t},
-            },
+        .kind     = gir::instruction_kind::DIV,
+        .type     = i32_t,
+        .result   = gir::local_id::make_temp(1),
+        .operands = helpers::operands(arena,
+                                      {gir::value{gir::local_id::make_param(0), &i32_t},
+                                       gir::value{gir::local_id::make_param(1), &i32_t}}),
     };
     lowering.lower_instruction(sdiv_inst);
     auto* sdiv_val{UNWRAP(lowering.get_local_opt(gir::local_id::make_temp(1)))};
@@ -112,14 +108,12 @@ TEST_CASE("LLVM lowering binary arithmetic instructions") {
     CHECK(llvm::cast<llvm::BinaryOperator>(sdiv_val)->getOpcode() == llvm::Instruction::SDiv);
 
     gir::instruction udiv_inst{
-        .kind   = gir::instruction_kind::DIV,
-        .type   = u32_t,
-        .result = gir::local_id::make_temp(2),
-        .operands =
-            {
-                gir::value{gir::local_id::make_param(2), &u32_t},
-                gir::value{gir::local_id::make_param(3), &u32_t},
-            },
+        .kind     = gir::instruction_kind::DIV,
+        .type     = u32_t,
+        .result   = gir::local_id::make_temp(2),
+        .operands = helpers::operands(arena,
+                                      {gir::value{gir::local_id::make_param(2), &u32_t},
+                                       gir::value{gir::local_id::make_param(3), &u32_t}}),
     };
     lowering.lower_instruction(udiv_inst);
     auto* udiv_val{UNWRAP(lowering.get_local_opt(gir::local_id::make_temp(2)))};
@@ -127,14 +121,12 @@ TEST_CASE("LLVM lowering binary arithmetic instructions") {
     CHECK(llvm::cast<llvm::BinaryOperator>(udiv_val)->getOpcode() == llvm::Instruction::UDiv);
 
     gir::instruction fadd_inst{
-        .kind   = gir::instruction_kind::ADD,
-        .type   = f64_t,
-        .result = gir::local_id::make_temp(3),
-        .operands =
-            {
-                gir::value{gir::local_id::make_param(4), &f64_t},
-                gir::value{gir::local_id::make_param(5), &f64_t},
-            },
+        .kind     = gir::instruction_kind::ADD,
+        .type     = f64_t,
+        .result   = gir::local_id::make_temp(3),
+        .operands = helpers::operands(arena,
+                                      {gir::value{gir::local_id::make_param(4), &f64_t},
+                                       gir::value{gir::local_id::make_param(5), &f64_t}}),
     };
     lowering.lower_instruction(fadd_inst);
     auto* fadd_val{UNWRAP(lowering.get_local_opt(gir::local_id::make_temp(3)))};
@@ -170,7 +162,7 @@ TEST_CASE("LLVM lowering unary and comparison instructions") {
         .kind     = gir::instruction_kind::NEG,
         .type     = i32_t,
         .result   = gir::local_id::make_temp(0),
-        .operands = {gir::value{gir::local_id::make_param(0), &i32_t}},
+        .operands = helpers::operands(arena, {gir::value{gir::local_id::make_param(0), &i32_t}}),
     };
     lowering.lower_instruction(neg_inst);
     auto* neg_val{UNWRAP(lowering.get_local_opt(gir::local_id::make_temp(0)))};
@@ -180,7 +172,7 @@ TEST_CASE("LLVM lowering unary and comparison instructions") {
         .kind     = gir::instruction_kind::NOT,
         .type     = bool_t,
         .result   = gir::local_id::make_temp(1),
-        .operands = {gir::value{gir::local_id::make_param(2), &bool_t}},
+        .operands = helpers::operands(arena, {gir::value{gir::local_id::make_param(2), &bool_t}}),
     };
     lowering.lower_instruction(not_inst);
     auto* not_val = UNWRAP(lowering.get_local_opt(gir::local_id::make_temp(1)));
@@ -188,14 +180,12 @@ TEST_CASE("LLVM lowering unary and comparison instructions") {
     REQUIRE(llvm::isa<llvm::BinaryOperator>(not_val));
 
     gir::instruction cmp_inst{
-        .kind   = gir::instruction_kind::LT,
-        .type   = bool_t,
-        .result = gir::local_id::make_temp(2),
-        .operands =
-            {
-                gir::value{gir::local_id::make_param(0), &i32_t},
-                gir::value{gir::local_id::make_param(1), &i32_t},
-            },
+        .kind     = gir::instruction_kind::LT,
+        .type     = bool_t,
+        .result   = gir::local_id::make_temp(2),
+        .operands = helpers::operands(arena,
+                                      {gir::value{gir::local_id::make_param(0), &i32_t},
+                                       gir::value{gir::local_id::make_param(1), &i32_t}}),
     };
     lowering.lower_instruction(cmp_inst);
     auto* cmp_val{UNWRAP(lowering.get_local_opt(gir::local_id::make_temp(2)))};
@@ -235,7 +225,7 @@ TEST_CASE("LLVM lowering cast instructions") {
         .kind     = gir::instruction_kind::WIDEN_CAST,
         .type     = i64_t,
         .result   = gir::local_id::make_temp(0),
-        .operands = {gir::value{gir::local_id::make_param(0), &i32_t}},
+        .operands = helpers::operands(arena, {gir::value{gir::local_id::make_param(0), &i32_t}}),
     };
     lowering.lower_instruction(sext_inst);
     auto* sext_val{UNWRAP(lowering.get_local_opt(gir::local_id::make_temp(0)))};
@@ -247,7 +237,7 @@ TEST_CASE("LLVM lowering cast instructions") {
         .kind     = gir::instruction_kind::WIDEN_CAST,
         .type     = u32_t,
         .result   = gir::local_id::make_temp(1),
-        .operands = {gir::value{gir::local_id::make_param(1), &u8_t}},
+        .operands = helpers::operands(arena, {gir::value{gir::local_id::make_param(1), &u8_t}}),
     };
     lowering.lower_instruction(zext_inst);
     auto* zext_val{UNWRAP(lowering.get_local_opt(gir::local_id::make_temp(1)))};
@@ -259,7 +249,7 @@ TEST_CASE("LLVM lowering cast instructions") {
         .kind     = gir::instruction_kind::PTR_FROM_INT,
         .type     = ptr_t,
         .result   = gir::local_id::make_temp(2),
-        .operands = {gir::value{gir::local_id::make_param(2), &i64_t}},
+        .operands = helpers::operands(arena, {gir::value{gir::local_id::make_param(2), &i64_t}}),
     };
     lowering.lower_instruction(ptr_from_int_inst);
     auto* pfi_val{UNWRAP(lowering.get_local_opt(gir::local_id::make_temp(2)))};

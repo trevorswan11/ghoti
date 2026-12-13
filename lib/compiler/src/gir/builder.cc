@@ -19,12 +19,12 @@
 
 namespace ghoti::gir {
 
-auto builder::emit_instruction(instruction inst) -> instruction& {
+auto builder::emit_instruction(instruction_draft draft) -> instruction& {
     PROFILE_FINE_FUNCTION();
     ASSERT(segment_, "Cannot emit instruction without an active segment");
-    if (!inst.location && location_) { inst.location = location_; }
-    if (splice_) { return segment_->insert_before_terminator(std::move(inst)); }
-    return segment_->append(std::move(inst));
+    if (!draft.location && location_) { draft.location = location_; }
+    if (splice_) { return segment_->insert_before_terminator(draft); }
+    return segment_->append(draft);
 }
 
 auto builder::mark_last_call(ast::call_modifier modifier) -> stdx::option<instruction&> {
