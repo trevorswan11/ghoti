@@ -351,12 +351,12 @@ auto generator::add_import_decl(ast::node_id            node,
                                 stdx::option<inst_id>   owner) -> decl_id {
     const auto named{import.get_name(ast_)};
     decl_info  d{
-         .kind   = decl_kind::IMPORT,
-         .name   = out_.intern(named ? named->second : std::string_view{}),
-         .node   = node,
-         .flags  = ast::import_stmt::is_public(node) ? decl_flags::PUBLIC : decl_flags::NONE,
-         .import = add_import(node, import),
-         .owner  = owner,
+        .kind   = decl_kind::IMPORT,
+        .name   = out_.intern(named ? named->second : std::string_view{}),
+        .node   = node,
+        .flags  = ast::import_stmt::is_public(node) ? decl_flags::PUBLIC : decl_flags::NONE,
+        .import = add_import(node, import),
+        .owner  = owner,
     };
     return out_.add_decl(d);
 }
@@ -403,7 +403,7 @@ auto generator::test_name(const ast::test_stmt& test) -> stdx::option<std::strin
     const auto               found{path.empty() ? lookup_result{} : lookup(path.front())};
     const auto               hit{found.as_opt<lookup_hit>()};
     const bool               imported{hit && hit->found.decl &&
-                        out_.decl_at(*hit->found.decl).kind == decl_kind::IMPORT};
+                                      out_.decl_at(*hit->found.decl).kind == decl_kind::IMPORT};
     std::vector<std::string> parts;
     if (!imported) {
         parts.emplace_back(mod_.path.stem().string());

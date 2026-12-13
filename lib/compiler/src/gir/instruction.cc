@@ -2,11 +2,11 @@
 
 #include <algorithm>
 #include <memory>
-#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
 
+#include <gsl/span>
 #include <magic_enum/magic_enum.hpp>
 #include <stdx/enum.hh>
 #include <stdx/fixed/enum_map.hh>
@@ -17,7 +17,6 @@
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/type.hh"
 #include "support/float128.hh"
-#include "support/float_math.hh"
 #include "support/string_utils.hh"
 
 namespace ghoti::gir {
@@ -100,7 +99,7 @@ auto instruction_draft::settle(ghoti::arena& arena) const -> instruction {
         .kind              = kind,
         .type              = type,
         .result            = result,
-        .operands          = std::span<value>{kept.data(), kept.size()},
+        .operands          = gsl::span<value>{kept.data(), kept.size()},
         .target_segment    = target_segment,
         .true_segment      = true_segment,
         .false_segment     = false_segment,

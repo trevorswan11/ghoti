@@ -5,7 +5,6 @@
 #include <concepts>
 #include <initializer_list>
 #include <memory>
-#include <span>
 #include <utility>
 
 #include <catch2/catch_test_macros.hpp>
@@ -26,7 +25,7 @@ using namespace ::ghoti::test;
 
 // Operands for an instruction a test builds by hand, kept in `arena` like an emitted one's
 [[nodiscard]] inline auto operands(ghoti::arena& arena, std::initializer_list<gir::value> values)
-    -> std::span<gir::value> {
+    -> gsl::span<gir::value> {
     const auto kept{make_uninit_span<gir::value>(arena, values.size())};
     std::ranges::uninitialized_copy(values, kept);
     return {kept.data(), kept.size()};
