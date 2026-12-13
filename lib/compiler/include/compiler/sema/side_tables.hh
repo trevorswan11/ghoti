@@ -47,7 +47,6 @@ template <ast::IndexableID ID, typename T> struct side_table {
 
 class type;
 
-// The folded result of an `@[...]` list on a declaration or function literal
 // The values a field's `@[excludes(lo..=hi)]` names, as written
 struct excluded_values {
     big_int lo;
@@ -56,6 +55,7 @@ struct excluded_values {
     [[nodiscard]] auto operator==(const excluded_values&) const noexcept -> bool = default;
 };
 
+// The folded result of an `@[...]` list on a declaration or function literal
 struct resolved_attributes {
     bool                           discardable{false};
     stdx::option<ast::inline_mode> inlining{};

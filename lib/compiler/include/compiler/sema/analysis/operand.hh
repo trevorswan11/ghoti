@@ -90,13 +90,13 @@ struct vector_lane_at {
     gir::value vector;
 };
 
-// An addressable slot that loads read and stores write
 // A field with `@[excludes(...)]`, which every write is checked against
 struct ranged_field {
     sema::valid_range valid;
     std::string_view  name;
 };
 
+// An addressable slot that loads read and stores write
 struct place {
     gir::value                 address;
     gsl::not_null<sema::type*> pointee;
