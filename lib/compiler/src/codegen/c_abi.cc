@@ -1321,7 +1321,7 @@ class abi_rewriter {
         std::ranges::sort(old_args);
         old_args.erase(std::ranges::unique(old_args).begin(), old_args.end());
         call.eraseFromParent();
-        for (auto* arg : old_args) { aggregate_copier::erase_if_dead(arg); }
+        for (auto* arg : old_args) { copier_.erase_if_dead(arg); }
     }
 
     auto rewrite_calls() -> void {

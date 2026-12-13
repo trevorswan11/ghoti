@@ -1,5 +1,9 @@
 #pragma once
 
+#include <vector>
+
+#include <ankerl/unordered_dense.h>
+#include <gsl/span>
 #include <llvm/IR/Argument.h>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/DataLayout.h>
@@ -9,8 +13,18 @@
 #include <llvm/IR/Instruction.h>
 #include <llvm/IR/Instructions.h>
 #include <llvm/IR/Module.h>
+#include <llvm/Support/Alignment.h>
+#include <stdx/option.hh>
+#include <stdx/types.hh>
 
 namespace ghoti::codegen {
+
+// A scalar inside an aggregate: where it sits and how to reach it
+struct aggregate_leaf {
+    u64              offset{0};
+    llvm::Type*      type{nullptr};
+    std::vector<u32> path;
+};
 
 // Moves whole aggregates between values and memory as byte copies wherever it can, since
 // instruction selection expands a first-class aggregate into one value per element
@@ -22,12 +36,30 @@ class aggregate_copier {
     auto copy_bytes(llvm::IRBuilder<>& builder, llvm::Value* dest, llvm::Value* src, llvm::Type* ty)
         -> void;
 
-    // Where `value`'s bytes can be copied from at `at`: a spilled constant, or the address of a
-    // load whose source nothing has overwritten since
-    [[nodiscard]] auto source_address(llvm::Value* value, const llvm::Instruction* at)
-        -> llvm::Value*;
+    // The scalars `ty` is made of, when there are at most `limit` and they cover its every byte
+    [[nodiscard]] auto exact_leaves(llvm::Type* ty, usize limit) const
+        -> stdx::option<std::vector<aggregate_leaf>>;
 
-    static auto erase_if_dead(llvm::Value* value) -> void;
+    // One scalar of the aggregate `value` as it is at `at`, read without taking the whole apart
+    [[nodiscard]] auto leaf_value(llvm::Value*          value,
+                                  const aggregate_leaf& leaf,
+                                  llvm::Instruction&    at) -> llvm::Value*;
+
+    // Uses of a by-value parameter that now arrives as its scalars take them directly
+    auto redirect_split_param(llvm::Argument&                  old_arg,
+                              gsl::span<llvm::Argument* const> scalars,
+                              gsl::span<const aggregate_leaf>  leaves) -> void;
+
+    // Writes `value` to `dest` without a whole-aggregate store where it can be taken apart: a
+    // constant and a load are copied from where they live, an `insertvalue` chain is written a
+    // field at a time. `align` is what `dest` is known to be aligned to
+    auto write_value(llvm::IRBuilder<>& builder,
+                     llvm::Value*       dest,
+                     llvm::Value*       value,
+                     llvm::Align        align) -> void;
+
+    // Erases `value` and whatever only it kept alive
+    auto erase_if_dead(llvm::Value* value) -> void;
 
     [[nodiscard]] static auto entry_alloca(llvm::Function& fn, llvm::Type* ty) -> llvm::AllocaInst*;
 
@@ -51,10 +83,24 @@ class aggregate_copier {
   private:
     [[nodiscard]] auto spill_constant(llvm::Constant* constant) -> llvm::GlobalVariable*;
 
+    // Where a loaded aggregate can still be read at `at`: its source if nothing wrote memory in
+    // between, else a copy taken right after the load
+    [[nodiscard]] auto stable_source(llvm::LoadInst& load, const llvm::Instruction* at)
+        -> llvm::Value*;
+
+    // Appends `ty`'s scalars at `offset`, failing past `limit` or at a byte none of them covers
+    [[nodiscard]] auto collect_leaves(llvm::Type*                  ty,
+                                      u64                          offset,
+                                      std::vector<u32>&            path,
+                                      usize                        limit,
+                                      std::vector<aggregate_leaf>& out) const -> bool;
+
   private:
-    llvm::Module&           module_;
-    const llvm::DataLayout& layout_;
-    bool                    memcpy_used_{false};
+    llvm::Module&                                                        module_;
+    const llvm::DataLayout&                                              layout_;
+    bool                                                                 memcpy_used_{false};
+    ankerl::unordered_dense::map<llvm::Constant*, llvm::GlobalVariable*> spilled_;
+    ankerl::unordered_dense::map<llvm::LoadInst*, llvm::AllocaInst*>     snapshots_;
 };
 
 } // namespace ghoti::codegen

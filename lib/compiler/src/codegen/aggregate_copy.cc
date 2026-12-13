@@ -1,10 +1,14 @@
 #include "compiler/codegen/aggregate_copy.hh"
 #include <algorithm>
+#include <vector>
 
 #include <llvm/ADT/STLExtras.h>
+#include <llvm/Analysis/ValueTracking.h>
 #include <llvm/IR/Argument.h>
 #include <llvm/IR/Constant.h>
 #include <llvm/IR/Constants.h>
+#include <llvm/IR/DataLayout.h>
+#include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/GlobalValue.h>
 #include <llvm/IR/GlobalVariable.h>
@@ -15,6 +19,7 @@
 #include <llvm/IR/Value.h>
 #include <llvm/Support/Alignment.h>
 #include <llvm/Support/Casting.h>
+#include <llvm/Transforms/Utils/Local.h>
 #include <stdx/types.hh>
 
 namespace ghoti::codegen {
@@ -37,19 +42,153 @@ auto aggregate_copier::copy_bytes(llvm::IRBuilder<>& builder,
                                   llvm::Value*       dest,
                                   llvm::Value*       src,
                                   llvm::Type*        ty) -> void {
-    // A small copy is inlined, so a program copying only small aggregates needs no `memcpy`
-    constexpr u64 INLINE_COPY_LIMIT{64};
-    const u64     size{layout_.getTypeAllocSize(ty).getFixedValue()};
-    if (size <= INLINE_COPY_LIMIT) {
-        builder.CreateMemCpyInline(
-            dest, llvm::MaybeAlign(), src, llvm::MaybeAlign(), builder.getInt64(size));
+    // A few words move as integers: instruction selection takes them without optimization too,
+    // the optimizer sees through them better than a `memcpy`, and no `memcpy` need be linked
+    constexpr u64   WORD_COPY_LIMIT{64};
+    constexpr usize LEAF_COPY_LIMIT{8};
+    const u64       size{layout_.getTypeAllocSize(ty).getFixedValue()};
+    // Scalars that make up the whole value move as themselves, so a pointer stays a pointer
+    if (const auto leaves{exact_leaves(ty, LEAF_COPY_LIMIT)}) {
+        for (const auto& leaf : *leaves) {
+            auto* from{builder.CreateConstInBoundsGEP1_64(builder.getInt8Ty(), src, leaf.offset)};
+            auto* to{builder.CreateConstInBoundsGEP1_64(builder.getInt8Ty(), dest, leaf.offset)};
+            builder.CreateAlignedStore(
+                builder.CreateAlignedLoad(leaf.type, from, llvm::Align{1}), to, llvm::Align{1});
+        }
+        return;
+    }
+    if (size <= WORD_COPY_LIMIT) {
+        for (u64 at{0}; at < size;) {
+            u64 width{8};
+            while (width > size - at) { width /= 2; }
+            auto* word{builder.getIntNTy(static_cast<u32>(width * 8))};
+            auto* from{builder.CreateConstInBoundsGEP1_64(builder.getInt8Ty(), src, at)};
+            auto* to{builder.CreateConstInBoundsGEP1_64(builder.getInt8Ty(), dest, at)};
+            builder.CreateAlignedStore(
+                builder.CreateAlignedLoad(word, from, llvm::Align{1}), to, llvm::Align{1});
+            at += width;
+        }
         return;
     }
     builder.CreateMemCpy(dest, llvm::MaybeAlign(), src, llvm::MaybeAlign(), size);
     memcpy_used_ = true;
 }
 
+auto aggregate_copier::collect_leaves(llvm::Type*                  ty,
+                                      u64                          offset,
+                                      std::vector<u32>&            path,
+                                      usize                        limit,
+                                      std::vector<aggregate_leaf>& out) const -> bool {
+    if (auto* record{llvm::dyn_cast<llvm::StructType>(ty)}) {
+        const auto& placed{*layout_.getStructLayout(record)};
+        for (u32 i{0}; i < record->getNumElements(); ++i) {
+            path.emplace_back(i);
+            const bool fits{collect_leaves(record->getElementType(i),
+                                           offset + placed.getElementOffset(i).getFixedValue(),
+                                           path,
+                                           limit,
+                                           out)};
+            path.pop_back();
+            if (!fits) { return false; }
+        }
+        return true;
+    }
+    if (auto* array{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
+        if (array->getNumElements() > limit) { return false; }
+        const u64 stride{layout_.getTypeAllocSize(array->getElementType()).getFixedValue()};
+        for (u32 i{0}; i < array->getNumElements(); ++i) {
+            path.emplace_back(i);
+            const bool fits{
+                collect_leaves(array->getElementType(), offset + i * stride, path, limit, out)};
+            path.pop_back();
+            if (!fits) { return false; }
+        }
+        return true;
+    }
+    // A scalar must follow the one before it with no gap, and fill the bytes it is stored in
+    const u64 expected{out.empty() ? 0
+                                   : out.back().offset +
+                                         layout_.getTypeStoreSize(out.back().type).getFixedValue()};
+    const bool whole{layout_.getTypeStoreSize(ty).getFixedValue() ==
+                     layout_.getTypeAllocSize(ty).getFixedValue()};
+    if (!ty->isSized() || ty->isScalableTy() || !whole || offset != expected ||
+        out.size() == limit) {
+        return false;
+    }
+    out.emplace_back<aggregate_leaf>({.offset = offset, .type = ty, .path = path});
+    return true;
+}
+
+auto aggregate_copier::exact_leaves(llvm::Type* ty, usize limit) const
+    -> stdx::option<std::vector<aggregate_leaf>> {
+    std::vector<aggregate_leaf> leaves;
+    std::vector<u32>            path;
+    if (!collect_leaves(ty, 0, path, limit, leaves) || leaves.empty()) { return stdx::none; }
+    const auto& last{leaves.back()};
+    if (last.offset + layout_.getTypeStoreSize(last.type).getFixedValue() !=
+        layout_.getTypeAllocSize(ty).getFixedValue()) {
+        return stdx::none;
+    }
+    return leaves;
+}
+
+auto aggregate_copier::leaf_value(llvm::Value*          value,
+                                  const aggregate_leaf& leaf,
+                                  llvm::Instruction&    at) -> llvm::Value* {
+    // A constant's field and a field an `insertvalue` set are there to take
+    if (auto* found{llvm::FindInsertedValue(value, leaf.path)}) { return found; }
+    llvm::IRBuilder<> builder{&at};
+    if (auto* load{llvm::dyn_cast<llvm::LoadInst>(value)}; load && !load->isVolatile()) {
+        auto* from{builder.CreateConstInBoundsGEP1_64(
+            builder.getInt8Ty(), stable_source(*load, &at), leaf.offset)};
+        return builder.CreateAlignedLoad(leaf.type, from, llvm::Align{1});
+    }
+    return builder.CreateExtractValue(value, leaf.path);
+}
+
+auto aggregate_copier::redirect_split_param(llvm::Argument&                  old_arg,
+                                            gsl::span<llvm::Argument* const> scalars,
+                                            gsl::span<const aggregate_leaf>  leaves) -> void {
+    for (auto* user : llvm::make_early_inc_range(old_arg.users())) {
+        if (auto* store{llvm::dyn_cast<llvm::StoreInst>(user)};
+            store && !store->isVolatile() && store->getValueOperand() == &old_arg) {
+            llvm::IRBuilder<> builder{store};
+            for (usize i{0}; i < leaves.size(); ++i) {
+                auto* to{builder.CreateConstInBoundsGEP1_64(
+                    builder.getInt8Ty(), store->getPointerOperand(), leaves[i].offset)};
+                builder.CreateAlignedStore(
+                    scalars[i], to, llvm::commonAlignment(store->getAlign(), leaves[i].offset));
+            }
+            store->eraseFromParent();
+            continue;
+        }
+        if (auto* extract{llvm::dyn_cast<llvm::ExtractValueInst>(user)}) {
+            const auto wanted{std::ranges::find_if(leaves, [&](const aggregate_leaf& leaf) {
+                return std::ranges::equal(leaf.path, extract->indices());
+            })};
+            if (wanted != leaves.end()) {
+                extract->replaceAllUsesWith(scalars[static_cast<usize>(wanted - leaves.begin())]);
+                extract->eraseFromParent();
+            }
+        }
+    }
+    if (old_arg.use_empty()) { return; }
+
+    // Anything else still wants the whole value, put back together once
+    // The body already sits in the function the scalars belong to
+    auto&             entry{scalars.front()->getParent()->getEntryBlock()};
+    llvm::IRBuilder<> builder{&*entry.getFirstInsertionPt()};
+    llvm::Value*      whole{llvm::PoisonValue::get(old_arg.getType())};
+    for (usize i{0}; i < leaves.size(); ++i) {
+        whole = builder.CreateInsertValue(whole, scalars[i], leaves[i].path);
+    }
+    old_arg.replaceAllUsesWith(whole);
+}
+
 auto aggregate_copier::spill_constant(llvm::Constant* constant) -> llvm::GlobalVariable* {
+    if (const auto known{spilled_.find(constant)}; known != spilled_.end()) {
+        return known->second;
+    }
     auto* global{new llvm::GlobalVariable{module_,
                                           constant->getType(),
                                           true,
@@ -57,21 +196,74 @@ auto aggregate_copier::spill_constant(llvm::Constant* constant) -> llvm::GlobalV
                                           constant,
                                           ".agg.init"}};
     global->setUnnamedAddr(llvm::GlobalValue::UnnamedAddr::Global);
+    spilled_.emplace(constant, global);
     return global;
 }
 
-auto aggregate_copier::source_address(llvm::Value* value, const llvm::Instruction* at)
+auto aggregate_copier::stable_source(llvm::LoadInst& load, const llvm::Instruction* at)
     -> llvm::Value* {
-    if (auto* constant{llvm::dyn_cast<llvm::Constant>(value)}) { return spill_constant(constant); }
-    auto* load{llvm::dyn_cast<llvm::LoadInst>(value)};
-    if (!load || load->isVolatile() || !memory_unchanged_between(load, at)) { return nullptr; }
-    return load->getPointerOperand();
+    if (memory_unchanged_between(&load, at)) { return load.getPointerOperand(); }
+    auto& snapshot{snapshots_[&load]};
+    if (!snapshot) {
+        snapshot = entry_alloca(*load.getFunction(), load.getType());
+        llvm::IRBuilder<> builder{load.getNextNode()};
+        copy_bytes(builder, snapshot, load.getPointerOperand(), load.getType());
+    }
+    return snapshot;
+}
+
+auto aggregate_copier::write_value(llvm::IRBuilder<>& builder,
+                                   llvm::Value*       dest,
+                                   llvm::Value*       value,
+                                   llvm::Align        align) -> void {
+    auto* ty{value->getType()};
+    if (llvm::isa<llvm::UndefValue>(value)) { return; }
+    if (!ty->isAggregateType()) {
+        builder.CreateAlignedStore(value, dest, align);
+        return;
+    }
+    if (auto* constant{llvm::dyn_cast<llvm::Constant>(value)}) {
+        // A few scalars are stored as the immediates they are, with nothing to copy from
+        constexpr usize IMMEDIATE_LIMIT{8};
+        if (const auto leaves{exact_leaves(ty, IMMEDIATE_LIMIT)}) {
+            for (const auto& leaf : *leaves) {
+                auto* scalar{llvm::FindInsertedValue(constant, leaf.path)};
+                if (!scalar || llvm::isa<llvm::UndefValue>(scalar)) { continue; }
+                auto* to{
+                    builder.CreateConstInBoundsGEP1_64(builder.getInt8Ty(), dest, leaf.offset)};
+                builder.CreateAlignedStore(scalar, to, llvm::commonAlignment(align, leaf.offset));
+            }
+            return;
+        }
+        copy_bytes(builder, dest, spill_constant(constant), ty);
+        return;
+    }
+    if (auto* load{llvm::dyn_cast<llvm::LoadInst>(value)}; load && !load->isVolatile()) {
+        copy_bytes(builder, dest, stable_source(*load, &*builder.GetInsertPoint()), ty);
+        return;
+    }
+    if (auto* insert{llvm::dyn_cast<llvm::InsertValueInst>(value)}) {
+        write_value(builder, dest, insert->getAggregateOperand(), align);
+        std::vector<llvm::Value*> path{builder.getInt32(0)};
+        for (const auto index : insert->indices()) { path.emplace_back(builder.getInt32(index)); }
+        const auto offset{layout_.getIndexedOffsetInType(ty, path)};
+        write_value(builder,
+                    builder.CreateInBoundsGEP(ty, dest, path),
+                    insert->getInsertedValueOperand(),
+                    llvm::commonAlignment(align, static_cast<u64>(offset)));
+        return;
+    }
+    builder.CreateAlignedStore(value, dest, align);
 }
 
 auto aggregate_copier::erase_if_dead(llvm::Value* value) -> void {
     if (auto* inst{llvm::dyn_cast_or_null<llvm::Instruction>(value)};
-        inst && inst->use_empty() && !inst->mayHaveSideEffects()) {
-        inst->eraseFromParent();
+        inst && llvm::isInstructionTriviallyDead(inst)) {
+        // A snapshot is found by its load's address, which a later instruction may be given
+        llvm::RecursivelyDeleteTriviallyDeadInstructions(
+            inst, nullptr, nullptr, [this](llvm::Value* gone) {
+                if (auto* load{llvm::dyn_cast<llvm::LoadInst>(gone)}) { snapshots_.erase(load); }
+            });
     }
 }
 
@@ -127,13 +319,7 @@ auto aggregate_copier::redirect_returns(llvm::Function& fn, llvm::Value* sret, l
         if (!ret || !ret->getReturnValue()) { continue; }
         auto*             value{ret->getReturnValue()};
         llvm::IRBuilder<> builder{ret};
-        if (!llvm::isa<llvm::UndefValue>(value)) {
-            if (auto* src{source_address(value, ret)}) {
-                copy_bytes(builder, sret, src, ty);
-            } else {
-                builder.CreateStore(value, sret);
-            }
-        }
+        write_value(builder, sret, value, layout_.getABITypeAlign(ty));
         builder.CreateRetVoid();
         ret->eraseFromParent();
         erase_if_dead(value);
@@ -151,11 +337,7 @@ auto aggregate_copier::materialize_argument(llvm::Value*    arg,
         return;
     }
     llvm::IRBuilder<> builder{&call};
-    if (auto* constant{llvm::dyn_cast<llvm::Constant>(arg)}) {
-        copy_bytes(builder, slot, spill_constant(constant), ty);
-    } else {
-        builder.CreateStore(arg, slot);
-    }
+    write_value(builder, slot, arg, layout_.getABITypeAlign(ty));
 }
 
 auto aggregate_copier::redirect_sret_result(llvm::CallInst& call, llvm::Value* slot, llvm::Type* ty)

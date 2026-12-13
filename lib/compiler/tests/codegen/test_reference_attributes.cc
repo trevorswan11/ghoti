@@ -105,12 +105,41 @@ TEST_CASE("a function C never calls uses fastcc, and one C may call keeps C's co
     )",
                          "x86_64-unknown-linux-gnu")};
 
-    // Its aggregate is passed whole, not split the way the SysV C ABI would
-    CHECK(define_of(ir, "own").contains("fastcc i64 @own(%"));
+    // Its aggregate is passed behind one pointer, not split the way the SysV C ABI would
+    CHECK(define_of(ir, "own").contains("fastcc i64 @own(ptr noalias nonnull"));
     CHECK_FALSE(define_of(ir, "for_c").contains("fastcc"));
     CHECK_FALSE(define_of(ir, "exported").contains("fastcc"));
     CHECK(ir.contains("call fastcc i64 @own("));
     CHECK_FALSE(ir.contains("call fastcc i64 @for_c("));
+}
+
+TEST_CASE("ghoti's own convention keeps every aggregate in memory") {
+    const auto ir{ir_for(R"(
+        const P = struct { a: i64, b: i64, c: i64 };
+        pub const len = fn(xs: []u8): usize { return xs.len; };
+        pub const make = fn(a: i64): P { return .{ .a = a, .b = 2, .c = 3 }; };
+        pub const tail = fn(xs: []u8): []u8 { return xs[1..]; };
+        pub const last = fn(p: P): i64 { return p.c; };
+        pub const run = fn(xs: []u8): i64 { return last(make(@intCast(i64, len(tail(xs))))); };
+    )",
+                         "x86_64-unknown-linux-gnu")};
+
+    // Two scalars arrive as themselves, where a register each holds them
+    CHECK(define_of(ir, "len").contains("fastcc i64 @len(ptr %"));
+    CHECK(define_of(ir, "len").contains(", i64 %"));
+    // Anything larger arrives behind a pointer to the caller's copy
+    CHECK(define_of(ir, "last").contains("fastcc i64 @last(ptr noalias nonnull"));
+    // and every aggregate result is written through a slot the caller owns
+    CHECK(define_of(ir, "make").contains("fastcc void @make(ptr sret("));
+    CHECK(define_of(ir, "tail").contains("fastcc void @tail(ptr sret({ ptr, i64 })"));
+
+    // Nothing is left that loads, stores or builds an aggregate as one value, which instruction
+    // selection without optimization can't take on its fast path
+    CHECK_FALSE(ir.contains("insertvalue"));
+    CHECK_FALSE(ir.contains("= load { ptr, i64 }"));
+    CHECK_FALSE(ir.contains("store { ptr, i64 }"));
+    CHECK_FALSE(ir.contains("= load %"));
+    CHECK_FALSE(ir.contains("memcpy"));
 }
 
 } // namespace ghoti::tests

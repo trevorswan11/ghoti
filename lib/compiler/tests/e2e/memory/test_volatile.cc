@@ -197,17 +197,18 @@ TEST_CASE("Every access to a volatile array or slice element is volatile") {
         let mut ga: [4]mut volatile i32 = .{1, 2, 3, 4};
         let mut gs: []mut volatile i32 = undefined;
         export const f = fn(i: usize): i32 {
-            ga[i] = 5;
-            gs[i] = 6;
+            ga[i] = 5555;
+            gs[i] = 6666;
             return ga[i] + gs[i];
         };
     )")};
     auto              llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     const auto        ir{helpers::ir_text(*llvm_mod)};
-    CHECK(ir.contains("store volatile i32 5"));
-    CHECK(ir.contains("store volatile i32 6"));
-    CHECK_FALSE(ir.contains("store i32 5"));
-    CHECK_FALSE(ir.contains("store i32 6"));
+    // Values no line or column of a bounds check's source location is stored as
+    CHECK(ir.contains("store volatile i32 5555"));
+    CHECK(ir.contains("store volatile i32 6666"));
+    CHECK_FALSE(ir.contains("store i32 5555"));
+    CHECK_FALSE(ir.contains("store i32 6666"));
 }
 
 } // namespace ghoti::tests
