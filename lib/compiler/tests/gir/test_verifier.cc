@@ -13,6 +13,7 @@
 #include "compiler/gir/verifier.hh"
 
 #include "helpers/analysis.hh"
+#include "helpers/common.hh"
 
 namespace ghoti::tests {
 
@@ -109,7 +110,7 @@ TEST_CASE("The GIR verifier reports malformed union instructions") {
 
     SECTION("a union instruction with no address") {
         auto [seg, set]{first_of(pick, gir::instruction_kind::SET_UNION_TAG)};
-        set.operands.clear();
+        set.operands = {};
         CHECK(reported(mod, "has 0 operands, expected a union's address"));
     }
 }
@@ -127,7 +128,7 @@ TEST_CASE("The GIR verifier reports broken control flow") {
 
     SECTION("a terminator before the end of its segment") {
         auto [seg, ret]{first_of(function_named(mod, "add"), gir::instruction_kind::RET)};
-        seg.append(gir::instruction{.kind = gir::instruction_kind::UNREACHABLE});
+        seg.append({.kind = gir::instruction_kind::UNREACHABLE});
         CHECK(reported(mod, "a terminator before the end of its segment"));
     }
 
@@ -162,18 +163,19 @@ TEST_CASE("The GIR verifier reports locals used without a dominating definition"
 
     SECTION("a use before its definition") {
         auto& instructions{seg.get_instructions()};
-        instructions.insert(instructions.begin(),
-                            mod.arena().make<gir::instruction>(gir::instruction{
-                                .kind     = gir::instruction_kind::NEG,
-                                .type     = *sum.type,
-                                .result   = add.next_local_id(),
-                                .operands = {gir::value{*sum.result, *sum.type}},
-                            }));
+        instructions.insert(
+            instructions.begin(),
+            mod.arena().make<gir::instruction>(gir::instruction{
+                .kind     = gir::instruction_kind::NEG,
+                .type     = *sum.type,
+                .result   = add.next_local_id(),
+                .operands = helpers::operands(mod.arena(), {gir::value{*sum.result, *sum.type}}),
+            }));
         CHECK(reported(mod, "where its definition doesn't dominate it"));
     }
 
     SECTION("a local defined twice") {
-        seg.insert_before_terminator(gir::instruction{
+        seg.insert_before_terminator({
             .kind     = gir::instruction_kind::NEG,
             .type     = *sum.type,
             .result   = *sum.result,
@@ -195,25 +197,26 @@ TEST_CASE("The GIR verifier reports malformed instructions") {
 
     SECTION("an operand too many") {
         auto [seg, sum]{first_of(function_named(mod, "add"), gir::instruction_kind::ADD)};
-        sum.operands.emplace_back(sum.operands.front());
+        sum.operands =
+            helpers::operands(mod.arena(), {sum.operands[0], sum.operands[1], sum.operands[0]});
         CHECK(reported(mod, "has 3 operands, expected 2"));
     }
 
     SECTION("a call with an argument missing") {
         auto [seg, call]{first_of(function_named(mod, "pick"), gir::instruction_kind::CALL)};
-        call.operands.pop_back();
+        call.operands = call.operands.first(call.operands.size() - 1);
         CHECK(reported(mod, "passes 1 arguments to 'add', which takes 2"));
     }
 
     SECTION("a call to a symbol the module lacks") {
         auto [seg, call]{first_of(function_named(mod, "pick"), gir::instruction_kind::CALL)};
-        call.callee_name = std::string{"missing"};
+        call.callee_name = std::string_view{"missing"};
         CHECK(reported(mod, "names 'missing', which the module lacks"));
     }
 
     SECTION("a return without the value its function returns") {
         auto [seg, ret]{first_of(function_named(mod, "add"), gir::instruction_kind::RET)};
-        ret.operands.clear();
+        ret.operands = {};
         CHECK(reported(mod, "returns nothing from a function returning 'i32'"));
     }
 }

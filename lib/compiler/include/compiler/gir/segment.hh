@@ -24,15 +24,16 @@ class segment {
     MAKE_PINNED(segment);
 
     MAKE_GETTER(id, segment_id);
+    [[nodiscard]] constexpr auto arena() const noexcept -> ghoti::arena& { return arena_; }
     MAKE_DEDUCING_GETTER(instructions);
 
-    auto append(instruction&& inst) -> instruction& {
-        return *instructions_.emplace_back(arena_.make<instruction>(std::move(inst)));
+    auto append(const instruction_draft& draft) -> instruction& {
+        return *instructions_.emplace_back(arena_.make<instruction>(draft.settle(arena_)));
     }
 
-    // Splices `inst` in just before this segment's terminator (or at the end if it has none).
-    auto insert_before_terminator(instruction&& inst) -> instruction& {
-        const auto node{arena_.make<instruction>(std::move(inst))};
+    // Splices `draft` in just before this segment's terminator (or at the end if it has none).
+    auto insert_before_terminator(const instruction_draft& draft) -> instruction& {
+        const auto node{arena_.make<instruction>(draft.settle(arena_))};
         const auto pos{has_terminator() ? std::prev(instructions_.end()) : instructions_.end()};
         return **instructions_.insert(pos, node);
     }

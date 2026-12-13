@@ -1,5 +1,8 @@
 #include "compiler/gir/instruction.hh"
 
+#include <algorithm>
+#include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -10,6 +13,7 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
+#include "compiler/arena.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/type.hh"
 #include "support/float128.hh"
@@ -75,6 +79,47 @@ constexpr auto INSTRUCTION_KIND_NAMES{[] {
 
 auto instruction_kind_name(instruction_kind kind) noexcept -> std::string_view {
     return INSTRUCTION_KIND_NAMES[kind].view();
+}
+
+auto instruction_draft::settle(ghoti::arena& arena) const -> instruction {
+    const auto given{operands.view()};
+    const auto kept{make_uninit_span<value>(arena, given.size())};
+    std::ranges::uninitialized_copy(given, kept);
+
+    stdx::option<std::string_view> name;
+    if (callee_name) {
+        const auto text{arena.make_span<char>(callee_name->size())};
+        std::ranges::copy(*callee_name, text.begin());
+        name = std::string_view{text.data(), text.size()};
+    }
+
+    stdx::option<const inline_asm&> assembly;
+    if (asm_info) { assembly = *arena.make<inline_asm>(*asm_info); }
+
+    return {
+        .kind              = kind,
+        .type              = type,
+        .result            = result,
+        .operands          = std::span<value>{kept.data(), kept.size()},
+        .target_segment    = target_segment,
+        .true_segment      = true_segment,
+        .false_segment     = false_segment,
+        .callee_name       = name,
+        .location          = location,
+        .asm_info          = assembly,
+        .is_const          = is_const,
+        .is_initializer    = is_initializer,
+        .is_checked        = is_checked,
+        .is_saturating     = is_saturating,
+        .align             = align,
+        .explicit_volatile = explicit_volatile,
+        .atomic_op         = atomic_op,
+        .atomic_order      = atomic_order,
+        .atomic_fail_order = atomic_fail_order,
+        .alignment         = alignment,
+        .lane_op           = lane_op,
+        .variant           = variant,
+    };
 }
 
 } // namespace ghoti::gir

@@ -1,7 +1,12 @@
 #pragma once
 
+#include <algorithm>
+#include <array>
+#include <initializer_list>
+#include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -18,6 +23,7 @@
 #include <stdx/types.hh>
 #include <stdx/variant.hh>
 
+#include "compiler/arena.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
@@ -271,34 +277,35 @@ struct inline_asm {
     bool               has_result_slot{false};
 };
 
+// An instruction owns nothing: what it refers to lives in its function's arena
 struct instruction {
-    instruction_kind              kind{instruction_kind::UNREACHABLE};
-    stdx::option<sema::type&>     type{stdx::none};
-    stdx::option<local_id>        result{stdx::none};
-    std::vector<value>            operands{};
-    stdx::option<segment_id>      target_segment{stdx::none};
-    stdx::option<segment_id>      true_segment{stdx::none};
-    stdx::option<segment_id>      false_segment{stdx::none};
-    stdx::option<std::string>     callee_name{stdx::none};
-    stdx::option<source_location> location{stdx::none};
-    stdx::option<inline_asm>      asm_info{stdx::none};
-    bool                          is_const{false};
-    bool                          is_initializer{false};
-    bool                          is_checked{false};
-    bool                          is_saturating{false}; // `+| -| *| <<|` clamp instead of wrap
+    instruction_kind                kind{instruction_kind::UNREACHABLE};
+    stdx::option<sema::type&>       type{stdx::none};
+    stdx::option<local_id>          result{stdx::none};
+    std::span<value>                operands{};
+    stdx::option<segment_id>        target_segment{stdx::none};
+    stdx::option<segment_id>        true_segment{stdx::none};
+    stdx::option<segment_id>        false_segment{stdx::none};
+    stdx::option<std::string_view>  callee_name{stdx::none};
+    stdx::option<source_location>   location{stdx::none};
+    stdx::option<const inline_asm&> asm_info{stdx::none};
+    bool                            is_const{false};
+    bool                            is_initializer{false};
+    bool                            is_checked{false};
+    bool                            is_saturating{false}; // `+| -| *| <<|` clamp instead of wrap
     // A load's or store's alignment where it's less than its type's
     stdx::option<sema::alignment> align{};
     bool                          explicit_volatile{false};
 
-    stdx::option<u8> atomic_op{stdx::none};               // `@atomicRmw`'s op
-    stdx::option<u8> atomic_order{stdx::none};            // `atomic_order` is the memory order
-    stdx::option<u8> atomic_fail_order{stdx::none};       // `@cmpxchgWeak`/`Strong`'s failure order
-    stdx::option<sema::alignment>    alignment{};         // an `@[align(n)]` stack slot
-    stdx::option<u8>                 lane_op{stdx::none}; // `REDUCE`'s `builtin.ReduceOp`
-    stdx::option<u32>                variant{stdx::none}; // a tagged union's variant, by index
+    stdx::option<u8> atomic_op{stdx::none};            // `@atomicRmw`'s op
+    stdx::option<u8> atomic_order{stdx::none};         // `atomic_order` is the memory order
+    stdx::option<u8> atomic_fail_order{stdx::none};    // `@cmpxchgWeak`/`Strong`'s failure order
+    stdx::option<sema::alignment> alignment{};         // an `@[align(n)]` stack slot
+    stdx::option<u8>              lane_op{stdx::none}; // `REDUCE`'s `builtin.ReduceOp`
+    stdx::option<u32>             variant{stdx::none}; // a tagged union's variant, by index
     // What a `LOAD` of an `@[excludes(...)]` field may read
-    stdx::option<sema::valid_range>  valid{stdx::none};
-    stdx::option<ast::call_modifier> call_modifier{stdx::none}; // `@call(modifier, ...)`
+    stdx::option<const sema::valid_range&> valid{stdx::none};
+    stdx::option<ast::call_modifier>       call_modifier{stdx::none}; // `@call(modifier, ...)`
 
     // A `@branchHint`ed `COND_GOTO`: relative weights of its true and false targets
     stdx::option<std::pair<u32, u32>> branch_weights{stdx::none};
@@ -309,6 +316,63 @@ struct instruction {
         return explicit_volatile || (type && type->is_volatile()) ||
                (!operands.empty() && operands.front().type && operands.front().type->is_volatile());
     }
+};
+
+static_assert(std::is_trivially_destructible_v<instruction>,
+              "An instruction is freed with its arena and never destroyed");
+
+// An instruction's operands on their way into the arena: the few most have, or a call's many
+class operand_draft {
+  public:
+    constexpr operand_draft() noexcept = default;
+    operand_draft(std::initializer_list<value> few) {
+        if (few.size() > few_.size()) {
+            many_.assign(few);
+            return;
+        }
+        std::ranges::copy(few, few_.begin());
+        count_ = few.size();
+    }
+    operand_draft(std::vector<value> many) noexcept : many_{std::move(many)} {}
+
+    [[nodiscard]] auto view() const noexcept -> std::span<const value> {
+        return many_.empty() ? std::span<const value>{few_.data(), count_} : many_;
+    }
+
+  private:
+    std::array<value, 3> few_{};
+    usize                count_{0};
+    std::vector<value>   many_;
+};
+
+// An instruction as a builder is handed it, owning what the emitted one keeps in the arena
+struct instruction_draft {
+    instruction_kind              kind{instruction_kind::UNREACHABLE};
+    stdx::option<sema::type&>     type{stdx::none};
+    stdx::option<local_id>        result{stdx::none};
+    operand_draft                 operands{};
+    stdx::option<segment_id>      target_segment{stdx::none};
+    stdx::option<segment_id>      true_segment{stdx::none};
+    stdx::option<segment_id>      false_segment{stdx::none};
+    stdx::option<std::string>     callee_name{stdx::none};
+    stdx::option<source_location> location{stdx::none};
+    stdx::option<inline_asm>      asm_info{stdx::none};
+    bool                          is_const{false};
+    bool                          is_initializer{false};
+    bool                          is_checked{false};
+    bool                          is_saturating{false};
+    stdx::option<sema::alignment> align{};
+    bool                          explicit_volatile{false};
+
+    stdx::option<u8>              atomic_op{stdx::none};
+    stdx::option<u8>              atomic_order{stdx::none};
+    stdx::option<u8>              atomic_fail_order{stdx::none};
+    stdx::option<sema::alignment> alignment{};
+    stdx::option<u8>              lane_op{stdx::none};
+    stdx::option<u32>             variant{stdx::none};
+
+    // The emitted instruction, with what the draft owned copied into `arena`
+    [[nodiscard]] auto settle(ghoti::arena& arena) const -> instruction;
 };
 
 } // namespace ghoti::gir
