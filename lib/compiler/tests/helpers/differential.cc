@@ -610,9 +610,7 @@ run_error_case(const std::filesystem::path& exe, std::string_view mode, const st
     return first ? first : spawn();
 }
 
-// Every sampled fold error in one executable: under safety it must panic, and with safety off it
-// must produce the template's unchecked equivalent. One run checks all of each, the panic handler
-// carrying on with the next case, and only a failing run is gone over again a case at a time
+// Sampled fold errors must panic under safety and match the unchecked result without, a run each
 auto check_errors(const std::vector<expr_template>& templates,
                   const std::vector<error_sample>&  samples,
                   std::vector<report>&              reports) -> void {
@@ -658,8 +656,7 @@ auto check_errors(const std::vector<expr_template>& templates,
             all_unsafe += fmt::format("    if (unsafe_{}() != 0) {{ return 1; }}\n", s);
         }
     }
-    // A case that returns didn't panic, which ends the run; one that panics comes back through the
-    // handler for the next
+    // A case that returns didn't panic and ends the run; one that panics goes on to the next
     source += fmt::format("const panic_one = fn(which: usize): void {{\n{}}};\n"
                           "const panic_rest = fn(): noreturn {{\n"
                           "    if (diff_next == {}) {{ diff_exit(0); }}\n"
