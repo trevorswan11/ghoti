@@ -187,7 +187,9 @@ auto lexer::lu_builtin(std::string_view ident) noexcept -> token_type_t {
 
 auto lexer::lu_ident(std::string_view ident) noexcept -> token_type_t {
     if (token_type::is_int_type_lexeme(ident)) { return token_type_t::INT_TYPE; }
-    if (token_type::is_c_type_lexeme(ident)) { return token_type_t::C_TYPE; }
+    if (ident.starts_with("c_") && token_type::is_c_type_lexeme(ident)) {
+        return token_type_t::C_TYPE;
+    }
     return get_keyword_opt(ident).value_or(token_type_t::IDENT);
 }
 
@@ -221,11 +223,15 @@ auto lexer::read_operator() const noexcept -> stdx::option<token_t> {
 
     if (at_end()) { return token_t{token_type_t::END, {}, start_line, start_col}; }
 
+    // Names, numbers and punctuation start no operator, so most tokens stop here
+    const auto longest{max_operator_length(current_byte_)};
+    if (longest == 0) { return stdx::none; }
+
     usize max_len{0};
     auto  matched_type{token_type_t::ILLEGAL};
 
-    // Try extending from length 1 up to the max operator size
-    const auto max_len_to_try{std::min(max_operator_length(), input_.size() - pos_)};
+    // Try extending from length 1 up to the longest operator this byte starts
+    const auto max_len_to_try{std::min(longest, input_.size() - pos_)};
     for (usize len{1}; len <= max_len_to_try; ++len) {
         const auto candidate{stdx::string::substr(input_, pos_, len)};
         const auto op{get_operator_opt(candidate)};
