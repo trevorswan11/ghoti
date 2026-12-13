@@ -6,6 +6,10 @@ pub const PartialComparable = builtin.PartialComparable;
 pub const Comparable = builtin.Comparable;
 pub const Skip = builtin.Skip;
 
+import "equivalent.gh" as equivalent;
+
+pub const Equivalent = equivalent.Equivalent;
+
 test Order "then chains keys and reverse flips" {
     @expect(Order.eq.then(.lt) == .lt);
     @expect(Order.gt.then(.lt) == .gt);

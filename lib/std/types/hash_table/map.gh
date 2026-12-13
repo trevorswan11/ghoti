@@ -7,7 +7,6 @@ import std;
 import "bucket.gh" as bucket_;
 import "raw.gh" as raw;
 import "table.gh" as table_;
-import "equivalent.gh" as equivalent;
 
 const Option = std.Option;
 const Result = std.Result;
@@ -18,10 +17,10 @@ const Hasher = std.hash.Hasher;
 const Hashable = std.hash.Hashable;
 const Equatable = std.cmp.Equatable;
 const testing = std.testing;
+const Equivalent = std.cmp.Equivalent;
 
 const HashTable = table_.HashTable;
 const RawIter = raw.RawIter;
-const Equivalent = equivalent.Equivalent;
 
 pub const KeyValue = fn(comptime K: type, comptime V: type): type {
     return struct { K, V };
