@@ -530,6 +530,7 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
     auto       field_types{ctx.pool.get_many_pending(count)};
     auto       alignments{ctx.arena.make_span<stdx::option<sema::alignment>>(count)};
     auto       markers{ctx.arena.make_span<gsl::span<const gsl::not_null<sema::type*>>>(count)};
+    auto       valid{ctx.arena.make_span<stdx::option<sema::valid_range>>(count)};
     for (u32 i{0}; i < count; ++i) {
         const auto name{rec.str_field()};
         rec.skip_u32();
@@ -552,6 +553,8 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
             TRY(check_packed_field(*field_types[i], name, "struct", field_src));
             if (resolved.alignment) { TRY(reject_packed_alignment(name, "struct", field_src)); }
         }
+        valid[i] = field_valid_range(
+            resolved.excludes, *field_types[i], !is_extern && !is_packed, field_src);
     }
 
     stdx::option<sema::type&> backing;
@@ -576,11 +579,60 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
                                            gsl::span<const bool>{},
                                            markers,
                                            backing,
-                                           src.as_opt<ast::node_id>().materialize());
+                                           src.as_opt<ast::node_id>().materialize(),
+                                           false,
+                                           false,
+                                           valid);
     for (usize i{0}; i < fields.size() && i < count; ++i) {
         note_declared_name(ast::node_id{fields[i].name}, *field_types[i]);
     }
     return {};
+}
+
+auto analyzer::field_valid_range(const stdx::option<sema::excluded_values>& excludes,
+                                 sema::type&                                type,
+                                 bool                                       plain_layout,
+                                 const source& src) -> stdx::option<sema::valid_range> {
+    if (!excludes) { return stdx::none; }
+    const auto refuse{[&](std::string message) -> stdx::option<sema::valid_range> {
+        DISCARD(comp_.report(u_, src, sema::error::ILLEGAL_ATTRIBUTE, std::move(message)));
+        return stdx::none;
+    }};
+    auto&      ctx{comp_.ctx()};
+    if (!sema::is_integer(type.get_kind())) {
+        return refuse(fmt::format("Attribute 'excludes' needs an integer field; found '{}'",
+                                  ctx.type_display_name(type)));
+    }
+
+    if (!plain_layout) {
+        return refuse("Attribute 'excludes' is not supported in an 'extern' or 'packed' struct");
+    }
+
+    const auto domain{domain_of(type)};
+    if (domain.bits == 0 || domain.bits > 128) {
+        return refuse("Attribute 'excludes' needs an integer of 1 to 128 bits");
+    }
+
+    for (const auto& bound : {excludes->lo, excludes->hi}) {
+        if (!bound.fits(domain.bits, domain.is_signed)) {
+            return refuse(messages::value_out_of_range(ctx, bound, type));
+        }
+    }
+
+    if (excludes->lo == big_int::min_of(domain.bits, domain.is_signed) &&
+        excludes->hi == big_int::max_of(domain.bits, domain.is_signed)) {
+        return refuse("Attribute 'excludes' leaves the field no value to hold");
+    }
+
+    // The field holds what lies past the excluded values, wrapping around its type
+    const sema::valid_range whole{.start = 0, .end = 0, .bits = domain.bits};
+    const auto              pattern{[&](const big_int& value) {
+        const auto wide{value.to_i128()};
+        return (wide ? static_cast<u128>(*wide) : *value.to_u128()) & whole.mask();
+    }};
+    return sema::valid_range{.start = (pattern(excludes->hi) + 1) & whole.mask(),
+                             .end   = (pattern(excludes->lo) - 1) & whole.mask(),
+                             .bits  = domain.bits};
 }
 
 auto analyzer::resolve_union(nominal& n) -> result<void> {
@@ -642,6 +694,12 @@ auto analyzer::resolve_union(nominal& n) -> result<void> {
         }
         if (is_extern) { TRY(check_extern_field(*field_types[i], "union", name, field_src)); }
         if (bit_packed) { TRY(check_packed_field(*field_types[i], name, "union", field_src)); }
+        if (resolved.excludes) {
+            DISCARD(comp_.report(u_,
+                                 source{fields[i].name},
+                                 sema::error::ILLEGAL_ATTRIBUTE,
+                                 "Attribute 'excludes' is not supported on union fields"));
+        }
         if (resolved.alignment) {
             DISCARD(comp_.report(u_,
                                  source{fields[i].name},

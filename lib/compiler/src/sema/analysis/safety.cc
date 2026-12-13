@@ -12,6 +12,7 @@
 #include "compiler/gir/instruction.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/analyzer.hh"
+#include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
@@ -23,6 +24,63 @@ namespace { constexpr std::string_view SOURCE_LOCATION{"SourceLocation"}; } // n
 auto analyzer::usize_constant(u64 value) -> gir::value {
     auto& usize_type{builtin(sema::type_kind::USIZE)};
     return constant(comp_.constants().intern(value, usize_type), usize_type);
+}
+
+auto analyzer::check_excluded(const ranged_field& field,
+                              const operand&      value,
+                              sema::type&         type,
+                              const source&       src) -> result<void> {
+    const auto domain{domain_of(type)};
+    const auto [lo, hi]{excluded_of(field.valid, type)};
+    auto& pool{comp_.constants()};
+    if (const auto known{comptime_value(value)}) {
+        const auto held{pool.is_type(*known) ? stdx::none : int_of(pool, *known)};
+        if (!held || *held < lo || hi < *held) { return {}; }
+        return comp_.report(
+            u_,
+            src,
+            sema::error::VALUE_EXCLUDED,
+            fmt::format("Field '{}' excludes the value {}", field.name, held->to_string()),
+            diagnostic_note{.text = lo == hi ? fmt::format("its `@[excludes({})]` "
+                                                           "leaves that value out",
+                                                           lo.to_string())
+                                             : fmt::format("its `@[excludes({}..={})]` "
+                                                           "leaves those values out",
+                                                           lo.to_string(),
+                                                           hi.to_string()),
+                            .at   = stdx::none});
+    }
+
+    if (!runtime_safety()) { return {}; }
+    auto&      bool_type{builtin(sema::type_kind::BOOL)};
+    const auto held{TRY(as_runtime(value, src))};
+    const auto beyond{[&](gir::instruction_kind kind, const big_int& limit) {
+        return gir::value{builder_.emit_binary(
+                              kind, held, constant(intern_int(pool, limit, type), type), bool_type),
+                          bool_type};
+    }};
+    const bool has_below{lo != big_int::min_of(domain.bits, domain.is_signed)};
+    const bool has_above{hi != big_int::max_of(domain.bits, domain.is_signed)};
+    const auto ok{[&] {
+        if (!has_above) { return beyond(gir::instruction_kind::LT, lo); }
+        if (!has_below) { return beyond(gir::instruction_kind::GT, hi); }
+        return gir::value{builder_.emit_binary(gir::instruction_kind::OR,
+                                               beyond(gir::instruction_kind::LT, lo),
+                                               beyond(gir::instruction_kind::GT, hi),
+                                               bool_type),
+                          bool_type};
+    }()};
+    return guard(ok, fmt::format("value excluded by field '{}'", field.name), src);
+}
+
+auto analyzer::checked_field(sema::type& type, usize index, const operand& value, const source& src)
+    -> result<operand> {
+    const auto st{type.get_data().as_opt<sema::types::struct_t>()};
+    const auto valid{st ? st->valid_of(index) : stdx::none};
+    if (!valid) { return value; }
+    TRY(check_excluded(
+        {.valid = *valid, .name = st->field_names[index]}, value, st->type_at(index), src));
+    return value;
 }
 
 auto analyzer::active_variant(const gir::value& address) -> gir::value {

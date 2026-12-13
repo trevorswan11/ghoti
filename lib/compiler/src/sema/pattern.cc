@@ -421,6 +421,9 @@ class elaborator {
         // Everything this field's sub-pattern binds lives in bit-packed storage
         const bool bit_packed{struct_data.is_bit_packed()};
         if (bit_packed) { mark_bit_packed(*sub); }
+        if (struct_data.valid_of(*index)) {
+            for (auto& site : sub->captures) { site.excluding_field = field_name; }
+        }
         out.children.emplace_back(*index, field_name, field_type, bit_packed, std::move(sub));
         return {};
     }

@@ -965,6 +965,9 @@ auto analyzer::aggregate_pattern(inst_id pat, sema::type& type, bool place_is_co
         auto       sub{TRY(pattern_node(sub_pat, field_type, place_is_const, false))};
         const bool bit_packed{st->is_bit_packed()};
         if (bit_packed) { mark_bit_packed(*sub); }
+        if (st->valid_of(*index)) {
+            for (auto& site : sub->captures) { site.excluding_field = name; }
+        }
         out->children.emplace_back(*index, name, field_type, bit_packed, std::move(sub));
     }
 
@@ -1149,6 +1152,15 @@ auto analyzer::arm_names(const pattern::node& node) -> result<arm_signature> {
                                 sema::error::ILLEGAL_MATCH_PATTERN,
                                 "A bit-packed field has no address, so it can only be "
                                 "captured by value");
+        }
+        if (site.excluding_field && !how.is_value() && !how.is_const_ref() && !how.is_const_ptr()) {
+            return comp_.report(u_,
+                                source{*site.capture.payload},
+                                sema::error::EXCLUDED_FIELD_ADDRESS,
+                                fmt::format("cannot capture field '{}', which excludes some "
+                                            "values, where it could be written; assign the field "
+                                            "instead",
+                                            *site.excluding_field));
         }
         names.emplace_back(capture_name(site.capture), &site.value_type);
     }

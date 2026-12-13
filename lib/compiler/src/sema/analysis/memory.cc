@@ -175,6 +175,13 @@ auto analyzer::analyze_alloc_mut(inst_id inst, bool is_comptime_alloc) -> result
 
 auto analyzer::store_comptime(const comptime_place& p, const operand& value, const source& src)
     -> result<void> {
+    // A field that excludes values is checked as a runtime store to it is
+    if (!p.path.empty()) {
+        auto parent{p};
+        parent.path.pop_back();
+        DISCARD(TRY(checked_field(type_of(operand{parent}), p.path.back().index, value, src)));
+    }
+
     auto& alloc{comp_.alloc_at(p)};
     // Initializers may run in any order, so none may change what another reads
     if (alloc.lasting && comp_.in_initializer()) {
@@ -1529,6 +1536,9 @@ auto analyzer::analyze_store(inst_id inst) -> result<operand> {
 
     const auto stored{
         TRY(coerce_to(value, *destination.pointee, src, {.what = use_site::kind::STORE}))};
+    if (destination.ranged) {
+        TRY(check_excluded(*destination.ranged, stored, *destination.pointee, src));
+    }
 
     // Storing `undefined` leaves the slot as it is, so nothing is emitted
     const auto known{comptime_value(value)};

@@ -339,6 +339,15 @@ auto analyzer::receiver(modifier how, sema::type& self_type, ref object_ref, con
     }
 
     const bool wants_mut{how == modifier::MUT_REF || how == modifier::MUT_PTR};
+    if (base.ranged && how != modifier::REF && how != modifier::PTR && how != modifier::VALUE) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::EXCLUDED_FIELD_ADDRESS,
+                            fmt::format("cannot call a method that may write its 'self' on field "
+                                        "'{}', which excludes some values; assign the field "
+                                        "instead",
+                                        base.ranged->name));
+    }
     if (wants_mut && !base.is_mutable && !object.is<place>() && !object.is<slot_value>() &&
         !object.is<global_ref>()) {
         return comp_.report(u_,
