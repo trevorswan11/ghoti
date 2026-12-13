@@ -8,8 +8,10 @@ import "control.gh" as _;
 import "bucket.gh" as _;
 import "raw.gh" as _;
 import "table.gh" as table;
+import "equivalent.gh" as equivalent;
 
 pub const HashTable = table.HashTable;
+pub const Equivalent = equivalent.Equivalent;
 
 test {
     import "control.gh";
