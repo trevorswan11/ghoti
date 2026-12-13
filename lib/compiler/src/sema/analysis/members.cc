@@ -439,8 +439,8 @@ auto analyzer::receiver_type(const operand& object) -> stdx::option<sema::type&>
 
     // A builtin type's methods come from the impls for it, through a pointer to it too
     const auto has_impls{[&](sema::type& t) {
-        const auto impls{comp_.impls_seen_from(u_, t)};
-        return impls && !impls->empty();
+        const auto any{comp_.has_impls(u_, t)};
+        return any && *any;
     }};
     if (has_impls(type)) { return type; }
     if (const auto pointee{sema::pointee_of(type)}; pointee && has_impls(*pointee)) {
@@ -460,15 +460,19 @@ auto analyzer::interface_wrapper(sema::type&               owner,
                                  const source&             src,
                                  stdx::option<sema::type&> through)
     -> result<stdx::option<instance&>> {
-    for (const auto applied : TRY(comp_.impls_seen_from(u_, owner))) {
-        if (through && (!applied->interface || &*applied->interface != &*through)) { continue; }
-        const auto iface{applied->interface ? comp_.nominal_of(*applied->interface) : stdx::none};
+    // Only an interface with such a wrapper has its impls asked whether they hold
+    for (const auto wrapped : TRY(comp_.impl_interfaces(owner))) {
+        if (through && wrapped.get() != &*through) { continue; }
+        const auto iface{comp_.nominal_of(*wrapped)};
         if (!iface) { continue; }
         const auto wrapper{comp_.defaulted_method(*iface, name, written)};
         if (wrapper == name) { continue; }
-        const auto member{TRY(comp_.impl_member(*applied, wrapper, src))};
-        const auto fn{member ? member->as_opt<function_ref>() : stdx::none};
-        if (fn && fn->fn->self_modifier) { return stdx::option<instance&>{*fn->fn}; }
+        for (const auto applied : TRY(comp_.impls_of(owner, *wrapped))) {
+            if (!comp_.share_program(u_, *applied->entry->owner)) { continue; }
+            const auto member{TRY(comp_.impl_member(*applied, wrapper, src))};
+            const auto fn{member ? member->as_opt<function_ref>() : stdx::none};
+            if (fn && fn->fn->self_modifier) { return stdx::option<instance&>{*fn->fn}; }
+        }
     }
 
     return stdx::option<instance&>{};
@@ -551,7 +555,7 @@ auto analyzer::has_direct_member(sema::type& owner, std::string_view name) -> re
             return true;
         }
     }
-    for (const auto applied : TRY(comp_.impls_seen_from(u_, owner))) {
+    for (const auto applied : TRY(comp_.impls_seen_from(u_, owner, name))) {
         if (applied->interface) {
             if (const auto iface{comp_.nominal_of(*applied->interface)};
                 iface && std::ranges::contains(

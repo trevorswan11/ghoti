@@ -204,4 +204,33 @@ TEST_CASE("Overlapping impls are reported where they're written, with no use nee
     )") == 40);
 }
 
+TEST_CASE("Each of a type's interfaces gives only its own impls, beside its inherent ones") {
+    CHECK(helpers::compile_and_run(R"(
+        const Named = interface { pub const name = fn(&self): i32; };
+        const Sized = interface { pub const size = fn(&self): i32; };
+        const Counted = interface { pub const count = fn(&self): i32; };
+        const S = struct { pub v: i32 };
+        impl S { pub const own = fn(&self): i32 { return self.v; }; }
+        impl Named for S { pub const name = fn(&self): i32 { return 10; }; }
+        impl(T: type) Sized for T where T: Named {
+            pub const size = fn(&self): i32 { return self.name() + 5; };
+        }
+        impl(T: type) Counted for T where T: builtin.Equatable {
+            pub const count = fn(&self): i32 { return 100; };
+        }
+        comptime {
+            if (!@implements(S, Sized)) @compileError("a bound on another interface missed");
+            if (@implements(S, Counted)) @compileError("a non-Equatable struct admitted");
+            if (@implements(i32, Sized)) @compileError("a type without the bound admitted");
+        }
+        pub const main = fn(): i32 {
+            let s: S = .{ .v = 1 };
+            let named: &dyn Named = &s;
+            let sized: &dyn Sized = &s;
+            let n: i32 = 2;
+            return s.own() + named.name() + sized.size() + s.size() + n.count();
+        };
+    )") == 1 + 10 + 15 + 15 + 100);
+}
+
 } // namespace ghoti::tests
