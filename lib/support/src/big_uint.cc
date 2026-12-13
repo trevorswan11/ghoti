@@ -24,6 +24,20 @@ namespace {
 
 } // namespace
 
+auto limb_list::resize(usize count, u64 limb) -> void {
+    const bool was_inline{size_ <= few_.size()};
+    const bool now_inline{count <= few_.size()};
+    if (now_inline) {
+        // Coming back inline keeps the low limbs
+        if (!was_inline) { std::copy_n(many_.data(), count, few_.data()); }
+        for (usize i{was_inline ? size_ : count}; i < count; ++i) { few_[i] = limb; }
+    } else {
+        if (was_inline) { many_.assign(few_.begin(), few_.begin() + static_cast<isize>(size_)); }
+        many_.resize(count, limb);
+    }
+    size_ = count;
+}
+
 big_uint::big_uint(u128 value) : limbs_{value.low, value.high} { trim(); }
 
 auto big_uint::power(u32 base, u64 exponent) -> big_uint {
@@ -39,7 +53,7 @@ auto big_uint::power(u32 base, u64 exponent) -> big_uint {
 
 auto big_uint::from_limbs(std::vector<u64> limbs) -> big_uint {
     big_uint result;
-    result.limbs_ = std::move(limbs);
+    result.limbs_ = limb_list{std::move(limbs)};
     result.trim();
     return result;
 }
@@ -71,9 +85,9 @@ auto big_uint::low_u128() const noexcept -> u128 {
 
 auto big_uint::shift_left(u64 count) -> void {
     if (limbs_.empty() || count == 0) { return; }
-    const auto       limb_shift{limb_of(count)};
-    const auto       bit_shift{count % 64};
-    std::vector<u64> shifted(limbs_.size() + limb_shift + 1, 0);
+    const auto limb_shift{limb_of(count)};
+    const auto bit_shift{count % 64};
+    limb_list  shifted(limbs_.size() + limb_shift + 1, 0);
     for (usize i{0}; i < limbs_.size(); ++i) {
         const u128 moved{wide(limbs_[i]) << bit_shift};
         shifted[i + limb_shift] |= moved.low;
@@ -89,8 +103,8 @@ auto big_uint::shift_right(u64 count) -> void {
         limbs_.clear();
         return;
     }
-    const auto       bit_shift{count % 64};
-    std::vector<u64> shifted(limbs_.size() - limb_shift);
+    const auto bit_shift{count % 64};
+    limb_list  shifted(limbs_.size() - limb_shift, 0);
     for (usize i{0}; i < shifted.size(); ++i) {
         const u64 low{limbs_[i + limb_shift]};
         const u64 high{i + limb_shift + 1 < limbs_.size() ? limbs_[i + limb_shift + 1] : 0};
