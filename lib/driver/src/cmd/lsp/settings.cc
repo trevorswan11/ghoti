@@ -11,6 +11,7 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "compiler/codegen/target.hh"
 #include "compiler/sema/warnings.hh"
 #include "driver/cmd/build/options.hh"
 #include "driver/cmd/lsp/inlay_hints.hh"
@@ -75,7 +76,12 @@ auto server_settings::read(json_view options, const std::filesystem::path& root)
 
     auto config{*analysis};
     if (const auto target{options.member("target").get_as_opt<std::string>()}) {
-        config.target = target->empty() ? stdx::none : stdx::option<std::string>{*target};
+        // A target nothing can build for is left as it was, like a mode nothing knows
+        if (target->empty()) {
+            config.target = stdx::none;
+        } else if (!codegen::unsupported_target(*target)) {
+            config.target = *target;
+        }
     }
     if (const auto cpu{options.member("cpu").get_as_opt<std::string>()}) {
         config.cpu = cpu->empty() ? "generic" : *cpu;

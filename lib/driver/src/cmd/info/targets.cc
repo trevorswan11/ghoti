@@ -1,13 +1,13 @@
 #include "driver/cmd/info/targets.hh"
 
 #include <algorithm>
-#include <array>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include <fmt/format.h>
 #include <fmt/ostream.h>
+#include <fmt/ranges.h>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
@@ -15,34 +15,11 @@
 
 #include "compiler/codegen/target.hh"
 #include "driver/clap/error.hh"
+#include "driver/cmd/lsp/json.hh"
 
 namespace ghoti::cmd {
 
 namespace {
-
-using namespace std::string_view_literals;
-
-// Triples people reach for, listed only when their backend is linked in
-constexpr std::array COMMON_TRIPLES{
-    "x86_64-unknown-linux-gnu"sv,
-    "aarch64-unknown-linux-gnu"sv,
-    "i686-unknown-linux-gnu"sv,
-    "armv7-unknown-linux-gnueabihf"sv,
-    "riscv64-unknown-linux-gnu"sv,
-    "riscv32-unknown-linux-gnu"sv,
-    "powerpc64le-unknown-linux-gnu"sv,
-    "loongarch64-unknown-linux-gnu"sv,
-    "x86_64-w64-windows-gnu"sv,
-    "x86_64-pc-windows-msvc"sv,
-    "i686-w64-windows-gnu"sv,
-    "i686-pc-windows-msvc"sv,
-    "x86_64-apple-macos"sv,
-    "arm64-apple-macos"sv,
-    "x86_64-unknown-freebsd"sv,
-    "wasm32-unknown-unknown"sv,
-    "riscv64-unknown-elf"sv,
-    "riscv32-unknown-elf"sv,
-};
 
 auto print_entries(std::ostream& out, const std::vector<codegen::cpu_entry>& entries) -> void {
     usize width{0};
@@ -54,6 +31,29 @@ auto print_entries(std::ostream& out, const std::vector<codegen::cpu_entry>& ent
             fmt::println(out, "  {:<{}}  {}", entry.name, width, entry.description);
         }
     }
+}
+
+[[nodiscard]] auto described(const std::vector<codegen::cpu_entry>& entries) -> lsp::json {
+    auto list = lsp::json::array();
+    for (const auto& entry : entries) {
+        list.push_back(lsp::json{{"name", entry.name}, {"description", entry.description}});
+    }
+    return list;
+}
+
+template <typename Names> [[nodiscard]] auto named(const Names& names) -> lsp::json {
+    auto list = lsp::json::array();
+    for (const auto& name : names) { list.push_back(std::string{name}); }
+    return list;
+}
+
+// The common triples whose backend this compiler has
+[[nodiscard]] auto buildable_triples() -> std::vector<std::string_view> {
+    std::vector<std::string_view> triples;
+    for (const auto triple : codegen::common_triples()) {
+        if (!codegen::unsupported_target(triple)) { triples.emplace_back(triple); }
+    }
+    return triples;
 }
 
 } // namespace
@@ -76,22 +76,48 @@ auto targets_cmd::execute() -> stdx::result<void, clap::error> {
                                      diag.get_message().value_or("the target is not usable"),
                                      clap::error::INVALID_TARGET);
         }};
+        lsp::json  out{{"target", shown}};
         if (opts_.cpus) {
             auto models{codegen::cpu_models_of(triple_str)};
             if (!models) { return fail(models.error()); }
-            fmt::println(out_stream_, "CPUs for {} (--cpu):", shown);
-            fmt::println(out_stream_, "  generic");
-            fmt::println(out_stream_, "  native");
+            // The two every target takes come first, ahead of the models LLVM names
             std::erase_if(*models, [](const auto& m) { return m.name == "generic"; });
-            print_entries(out_stream_, *models);
+            models->insert(models->begin(), {{"generic", ""}, {"native", ""}});
+            if (opts_.json) {
+                out.set("cpus", named(*models | std::views::transform(&codegen::cpu_entry::name)));
+            } else {
+                fmt::println(out_stream_, "CPUs for {} (--cpu):", shown);
+                print_entries(out_stream_, *models);
+            }
         }
         if (opts_.features) {
             auto features{codegen::cpu_features_of(triple_str)};
             if (!features) { return fail(features.error()); }
-            if (opts_.cpus) { fmt::println(out_stream_, ""); }
-            fmt::println(out_stream_, "CPU features for {} (--features +name,-name):", shown);
-            print_entries(out_stream_, *features);
+            if (opts_.json) {
+                out.set("features", described(*features));
+            } else {
+                if (opts_.cpus) { fmt::println(out_stream_, ""); }
+                fmt::println(out_stream_, "CPU features for {} (--features +name,-name):", shown);
+                print_entries(out_stream_, *features);
+            }
         }
+        if (opts_.json) { fmt::println(out_stream_, "{}", out.dump()); }
+        return {};
+    }
+
+    std::vector<codegen::cpu_entry> archs;
+    for (auto& arch : codegen::available_archs()) {
+        archs.emplace_back(std::move(arch.name), std::move(arch.description));
+    }
+    const auto triples{buildable_triples()};
+
+    if (opts_.json) {
+        lsp::json out{{"host", host}};
+        out.set("architectures", described(archs));
+        out.set("operating_systems", named(codegen::target_os_names()));
+        out.set("abis", named(codegen::target_abi_names()));
+        out.set("common_targets", named(triples));
+        fmt::println(out_stream_, "{}", out.dump());
         return {};
     }
 
@@ -99,21 +125,23 @@ auto targets_cmd::execute() -> stdx::result<void, clap::error> {
     fmt::println(out_stream_, "");
     fmt::println(out_stream_,
                  "A target is written <arch>-<vendor>-<os>[-<abi>] and passed as --target.");
+    fmt::println(out_stream_, "The vendor is any word, most often 'unknown'.");
     fmt::println(out_stream_, "");
 
     fmt::println(out_stream_, "Architectures:");
-    std::vector<codegen::cpu_entry> archs;
-    for (auto& arch : codegen::available_archs()) {
-        archs.emplace_back(std::move(arch.name), std::move(arch.description));
-    }
     print_entries(out_stream_, archs);
     fmt::println(out_stream_, "");
 
+    fmt::println(out_stream_, "Operating systems:");
+    fmt::println(out_stream_, "  {}", fmt::join(codegen::target_os_names(), ", "));
+    fmt::println(out_stream_, "");
+
+    fmt::println(out_stream_, "ABIs:");
+    fmt::println(out_stream_, "  {}", fmt::join(codegen::target_abi_names(), ", "));
+    fmt::println(out_stream_, "");
+
     fmt::println(out_stream_, "Common targets:");
-    for (const auto triple : COMMON_TRIPLES) {
-        if (codegen::unsupported_target(triple)) { continue; }
-        fmt::println(out_stream_, "  {}", triple);
-    }
+    for (const auto triple : triples) { fmt::println(out_stream_, "  {}", triple); }
     fmt::println(out_stream_, "");
     fmt::println(out_stream_,
                  "Run 'ghoti targets --cpus --features [--target <triple>]' for a target's CPUs.");
