@@ -50,9 +50,7 @@ class aggregate_copier {
                               gsl::span<llvm::Argument* const> scalars,
                               gsl::span<const aggregate_leaf>  leaves) -> void;
 
-    // Writes `value` to `dest` without a whole-aggregate store where it can be taken apart: a
-    // constant and a load are copied from where they live, an `insertvalue` chain is written a
-    // field at a time. `align` is what `dest` is known to be aligned to
+    // Writes `value` to `dest`, aligned to `align`, taking an aggregate apart where it can
     auto write_value(llvm::IRBuilder<>& builder,
                      llvm::Value*       dest,
                      llvm::Value*       value,
@@ -83,8 +81,7 @@ class aggregate_copier {
   private:
     [[nodiscard]] auto spill_constant(llvm::Constant* constant) -> llvm::GlobalVariable*;
 
-    // Where a loaded aggregate can still be read at `at`: its source if nothing wrote memory in
-    // between, else a copy taken right after the load
+    // Where a loaded aggregate still reads from at `at`: its source, or a copy if memory changed
     [[nodiscard]] auto stable_source(llvm::LoadInst& load, const llvm::Instruction* at)
         -> llvm::Value*;
 
