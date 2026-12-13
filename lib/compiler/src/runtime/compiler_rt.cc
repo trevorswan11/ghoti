@@ -410,7 +410,9 @@ auto compiler_rt_imports(const std::filesystem::path&   object,
         if ((*flags & llvm::object::SymbolRef::SF_Undefined) == 0) { continue; }
         auto name{symbol.getName()};
         if (!name) { continue; }
-        const auto source_name{codegen::strip_global_prefix(triple, name->str())};
+        // A view of the object's own symbol table, which outlives the loop
+        const auto source_name{
+            codegen::strip_global_prefix(triple, std::string_view{name->data(), name->size()})};
         if (codegen::is_compiler_rt_symbol(triple, source_name)) {
             imports.emplace_back(source_name);
         }

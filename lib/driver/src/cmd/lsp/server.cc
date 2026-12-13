@@ -8,6 +8,7 @@
 #include <functional>
 #include <initializer_list>
 #include <iostream>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -243,8 +244,21 @@ auto document_path(lsp::json_view params)
 
 // How an open document's version is found again from a module's path, which is canonical
 auto document_key(const std::filesystem::path& path) -> std::string {
+    // A path found canonical once, as every module's is, isn't opened a component at a time again
+    static std::mutex                                                       lock;
+    static ankerl::unordered_dense::set<std::filesystem::path::string_type> canonical_paths;
+    {
+        const std::scoped_lock held{lock};
+        if (canonical_paths.contains(path.native())) { return path_utils::display(path); }
+    }
+
+    // By spelling: two paths compare equal across separators their keys would differ in
     std::error_code ec;
     const auto      canonical{std::filesystem::weakly_canonical(path, ec)};
+    if (!ec && canonical.native() == path.native()) {
+        const std::scoped_lock held{lock};
+        canonical_paths.emplace(path.native());
+    }
     return path_utils::display(ec ? path : canonical);
 }
 
