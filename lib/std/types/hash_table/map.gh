@@ -71,19 +71,12 @@ pub const HashMap = fn(
         };
 
         /// Creates a map with room for at least `cap` entries without reallocating.
-        pub const with_capacity = fn(allocator: Allocator, cap: usize): Result(Self, AllocError) {
-            let mut map: Self = .empty;
-            map.reserve(allocator, cap)?;
-            return .ok(map);
-        };
-
-        /// Creates a map that hashes with `seed` with room for at least `cap` entries.
-        pub const with_capacity_and_seed = fn(
+        pub const with_capacity = fn(
             allocator: Allocator,
             cap: usize,
-            seed: NonZero(u64),
+            seed: Option(NonZero(u64)) = .none,
         ): Result(Self, AllocError) {
-            let mut map = with_seed(seed);
+            let mut map: Self = .{ .table = .empty, .seed = seed };
             map.reserve(allocator, cap)?;
             return .ok(map);
         };
@@ -298,7 +291,8 @@ pub const HashMap = fn(
 
         /// Sets the value for `key`, returning the old value if the key was already there.
         ///
-        /// The stored key is kept when there was one. The caller must free anything owned.
+        /// When it was, the stored key is kept and `key` isn't stored, so the caller frees
+        /// anything `key` and the returned value own.
         pub const insert = fn(
             &mut self,
             allocator: Allocator,
@@ -330,7 +324,7 @@ pub const HashMap = fn(
 
         /// Removes the entry for the key equivalent to `q`, returning its value.
         ///
-        /// The caller must free anything the stored key owns.
+        /// The stored key is discarded, so when keys own memory use `remove_entry` to free it.
         pub const remove = fn(
             &mut self,
             q: &auto,
@@ -494,7 +488,7 @@ pub const OccupiedEntry = fn(comptime K: type, comptime V: type): type {
 
         /// Removes the entry, returning its value.
         ///
-        /// The caller must free anything the stored key owns.
+        /// The stored key is discarded, so when keys own memory use `remove_entry` to free it.
         pub const remove = fn(self): V {
             return self.remove_entry().1;
         };
@@ -814,7 +808,7 @@ test HashMap "a pinned seed hashes the same every run" {
     let seed = NonZero(u64).new_unchecked(42);
     let mut a = HashMap(u32, u32).with_seed(seed);
     defer a.deinit(testing.allocator);
-    let mut b = HashMap(u32, u32).with_capacity_and_seed(testing.allocator, 8, seed)?;
+    let mut b = HashMap(u32, u32).with_capacity(testing.allocator, 8, .some(seed))?;
     defer b.deinit(testing.allocator);
     _ = a.insert(testing.allocator, 5, 0)?;
     @expect(a.seed == .some(seed) and b.seed == .some(seed));
@@ -1184,4 +1178,157 @@ test HashMap "a failed insert leaves the map unchanged" {
     @expect(map.len() == 3 and map.allocation_size() == size);
     @expect(!map.contains_key(3u32) and map.get(2u32).unwrap() == 2);
     map.verify();
+}
+
+/// A copy of `s` the map owns, freed by the test.
+@[testing] const own = fn(s: []u8): Result([]mut u8, AllocError) {
+    return testing.allocator.dupe(u8, s);
+};
+
+/// A map whose keys and values are allocated, so the leak check catches any it drops.
+const Owned = HashMap([]mut u8, []mut u8);
+
+/// Frees every key and value, leaving the map's own allocation.
+@[testing] const free_entries = fn(map: &mut Owned): void {
+    let mut it = map.iter();
+    while (it.next()) |.{ |key|, |value| }| {
+        testing.allocator.free(key);
+        testing.allocator.free(value);
+    }
+    map.clear();
+};
+
+test HashMap "owned keys and values: insert, overwrite and remove_entry" {
+    let mut map: Owned = .empty;
+    defer map.deinit(testing.allocator);
+    defer free_entries(&mut map);
+
+    @expect(map.insert(testing.allocator, own("a")?, own("1")?)?.is_none());
+    @expect(map.insert(testing.allocator, own("b")?, own("2")?)?.is_none());
+
+    // Overwriting keeps the stored key
+    let again = own("a")?;
+    let old = map.insert(testing.allocator, again, own("one")?)?.unwrap();
+    @expect(std.mem.eql(u8, old, "1"));
+    testing.allocator.free(old);
+    testing.allocator.free(again);
+
+    let a: []u8 = "a";
+    @expect(std.mem.eql(u8, map.get(a).unwrap(), "one"));
+
+    // `remove_entry` hands back the stored key and value
+    let .{ |key|, |value| } = map.remove_entry(a).unwrap();
+    @expect(std.mem.eql(u8, key, "a") and std.mem.eql(u8, value, "one"));
+    testing.allocator.free(key);
+    testing.allocator.free(value);
+    @expect(map.len() == 1);
+    map.verify();
+}
+
+test HashMap "owned keys and values: entries" {
+    let mut map: Owned = .empty;
+    defer map.deinit(testing.allocator);
+    defer free_entries(&mut map);
+    _ = map.insert(testing.allocator, own("k")?, own("v")?)?;
+
+    // An occupied entry doesn't store the key it was given
+    let key = own("k")?;
+    match (map.entry(testing.allocator, key)?) {
+        .occupied => |occupied| {
+            testing.allocator.free(key);
+
+            // `Entry.insert` would drop the old value, so it's freed first
+            testing.allocator.free(occupied.slot());
+            _ = occupied.insert(own("w")?);
+        },
+        .vacant => @expect(false),
+    }
+    let k: []u8 = "k";
+    @expect(std.mem.eql(u8, map.get(k).unwrap(), "w"));
+
+    // A vacant entry gives its key back when nothing is inserted
+    match (map.entry(testing.allocator, own("x")?)?) {
+        .occupied => @expect(false),
+        .vacant => |vacant| testing.allocator.free(vacant.into_key()),
+    }
+
+    // `or_insert_with` makes the value only when the key is missing
+    let mut made: usize = 0;
+    for (0..2) |_| {
+        let fresh = own("y")?;
+        let entry = map.entry(testing.allocator, fresh)?;
+        if (entry == .occupied) testing.allocator.free(fresh);
+        _ = entry.or_insert_with(fn(): []mut u8 {
+            made += 1;
+            return own("z").unwrap();
+        });
+    }
+    @expect(made == 1 and map.len() == 2);
+
+    // Removing through the entry hands back what it stored
+    let y = own("y")?;
+    match (map.entry(testing.allocator, y)?) {
+        .occupied => |occupied| {
+            testing.allocator.free(y);
+            let .{ |stored|, |value| } = occupied.remove_entry();
+            testing.allocator.free(stored);
+            testing.allocator.free(value);
+        },
+        .vacant => @expect(false),
+    }
+    @expect(map.len() == 1);
+    map.verify();
+}
+
+test HashMap "owned keys and values: try_insert gives back what it didn't store" {
+    let mut map: Owned = .empty;
+    defer map.deinit(testing.allocator);
+    defer free_entries(&mut map);
+    _ = map.try_insert(testing.allocator, own("k")?, own("v")?)?;
+
+    let key = own("k")?;
+    match (map.try_insert(testing.allocator, key, own("w")?)?) {
+        .ok => @expect(false),
+        .err => |err| {
+            @expect(std.mem.eql(u8, err.entry.get(), "v"));
+            testing.allocator.free(key);
+            testing.allocator.free(err.value);
+        },
+    }
+    @expect(map.len() == 1);
+}
+
+test HashMap "owned keys and values: retain, extract_if and drain" {
+    let mut map: Owned = .empty;
+    defer map.deinit(testing.allocator);
+    let names = [_][]u8{ "a", "bb", "ccc", "dddd", "eeeee", "ffffff" };
+    for (names) |name| {
+        _ = map.insert(testing.allocator, own(name)?, own(name)?)?;
+    }
+
+    // `retain` frees what it drops from within its predicate
+    map.retain(fn(key: &[]mut u8, value: &mut []mut u8): bool {
+        if (key.len != 1) return true;
+        testing.allocator.free(key);
+        testing.allocator.free(value);
+        return false;
+    });
+    @expect(map.len() == 5);
+
+    // `extract_if` and `drain` hand back what they remove
+    let mut extract = map.extract_if();
+    while (extract.next(fn(key: &[]mut u8, _: &mut []mut u8): bool {
+        return key.len % 2 == 0;
+    })) |.{ |key|, |value| }| {
+        testing.allocator.free(key);
+        testing.allocator.free(value);
+    }
+    @expect(map.len() == 2);
+
+    let mut drain = map.drain();
+    while (drain.next()) |.{ |key|, |value| }| {
+        testing.allocator.free(key);
+        testing.allocator.free(value);
+    }
+    @expect(map.is_empty());
 }
