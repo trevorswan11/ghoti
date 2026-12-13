@@ -448,9 +448,7 @@ auto formatter::commented_delimited(std::string_view open,
 
 auto formatter::settled(const AST& ast, std::string_view source, u16 max_width, u16 indent_spaces)
     -> std::string {
-    // A list that breaks takes a trailing comma, which read back keeps it broken and can move what
-    // is around it. Laying out again with those lists kept broken is what formatting the output
-    // would do, without parsing it. Four rounds is more than any layout has needed
+    // Lays out again with each list it broke kept broken, as its trailing comma read back would
     constexpr usize                           MAX_PASSES{4};
     ankerl::unordered_dense::set<const bool*> kept_broken;
     std::string                               formatted;
