@@ -1,6 +1,7 @@
 #include "compiler/syntax/operators.hh"
 
 #include <algorithm>
+#include <array>
 #include <string_view>
 
 #include <stdx/fixed/enum_map.hh>
@@ -88,15 +89,21 @@ constexpr auto ALL_OPERATORS_TT{[] -> auto {
     return operators;
 }()};
 
-// The lexer asks for this on every operator it reads, so it is computed once
-constexpr auto MAX_OPERATOR_LENGTH{
-    std::ranges::max_element(ALL_OPERATORS, [](auto a, auto b) -> bool {
-        return a.first.size() < b.first.size();
-    })->first.size()};
+// The lexer asks for this at every token, most of which start with a byte no operator does
+constexpr auto LONGEST_BY_FIRST_BYTE{[] -> auto {
+    std::array<u8, 256> longest{};
+    for (const auto& [name, tok] : ALL_OPERATORS) {
+        auto& slot{longest[static_cast<u8>(name.front())]};
+        slot = std::max(slot, static_cast<u8>(name.size()));
+    }
+    return longest;
+}()};
 
 } // namespace
 
-auto max_operator_length() noexcept -> usize { return MAX_OPERATOR_LENGTH; }
+auto max_operator_length(char first) noexcept -> usize {
+    return LONGEST_BY_FIRST_BYTE[static_cast<u8>(first)];
+}
 
 auto get_operator_opt(std::string_view sv) noexcept -> stdx::option<token_type_t> {
     return ALL_OPERATORS.get_opt(sv).materialize();

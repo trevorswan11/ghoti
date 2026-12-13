@@ -1,6 +1,7 @@
 #include "compiler/syntax/keywords.hh"
 
 #include <algorithm>
+#include <array>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -32,9 +33,23 @@ constexpr auto ALL_KEYWORDS_TT{[] -> auto {
     return keywords;
 }()};
 
+// The longest keyword each byte starts, zero for a byte that starts none
+constexpr auto LONGEST_BY_FIRST_BYTE{[] -> auto {
+    std::array<u8, 256> longest{};
+    for (const auto& [name, tok] : KEYWORD_LOOKUP) {
+        auto& slot{longest[static_cast<u8>(name.front())]};
+        slot = std::max(slot, static_cast<u8>(name.size()));
+    }
+    return longest;
+}()};
+
 } // namespace
 
 auto get_keyword_opt(std::string_view sv) noexcept -> stdx::option<token_type_t> {
+    // Most names are longer than any keyword with their first letter, and skip the hash
+    if (sv.empty() || sv.size() > LONGEST_BY_FIRST_BYTE[static_cast<u8>(sv.front())]) {
+        return stdx::none;
+    }
     return KEYWORD_LOOKUP.get_opt(sv).materialize();
 }
 
