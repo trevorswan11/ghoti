@@ -372,7 +372,7 @@ let x = b.at(0);        // b is not, so at returns &i32` }
 			Safe code can't break these: a <code>^T</code> is checked for null where it's dereferenced, sliced or becomes a method's <code>self</code>, <code>{ "@fromBackingInt" }</code> checks an enum's value, <code>{ "@boolFromInt" }</code> gives 0 or 1, and <code>{ "@bitCast" }</code> refuses these types. The checks panic in safe builds and are left out of unsafe ones
 		</li>
 		<li>
-			Making such a value any other way is undefined behaviour, in every build mode:
+			Making such a value any other way is undefined behavior, in every build mode:
 			<ul>
 				<li>Reading one through a <code>{ "@ptrCast" }</code> pointer to other data, or after <code>{ "@memcpy" }</code> or <code>{ "@memset" }</code> wrote bytes over it</li>
 				<li>Reading an untagged union through a field other than the one written, or <code>{ "@field" }</code> of a tagged union's inactive variant</li>

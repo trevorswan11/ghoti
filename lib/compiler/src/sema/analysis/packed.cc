@@ -139,7 +139,7 @@ auto analyzer::materialize_packed(const ip::value& value, sema::type& type, cons
     const place whole{.address = gir::value{slot, type}, .pointee = &type, .is_mutable = true};
     const auto  n{
         st ? sema::packed_backing_bits(*st, ptr_bits).value_or(1)
-            : sema::packed_union_backing_bits(type.get_data().as<sema::types::union_t>(), ptr_bits)
+           : sema::packed_union_backing_bits(type.get_data().as<sema::types::union_t>(), ptr_bits)
                  .value_or(1)};
     zero_backing(whole, n);
 

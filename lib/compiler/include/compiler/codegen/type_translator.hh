@@ -100,8 +100,8 @@ class type_translator {
     aggregate_identity_cache_t struct_identity_cache_;
     aggregate_identity_cache_t union_identity_cache_;
 
-    padded_struct_map padded_structs_;
-    union_member_map  union_members_;
+    padded_struct_map                                                  padded_structs_;
+    union_member_map                                                   union_members_;
     ankerl::unordered_dense::map<const sema::type*, gir::union_layout> union_layouts_;
 };
 

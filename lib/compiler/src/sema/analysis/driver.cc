@@ -322,7 +322,7 @@ auto compilation::shown_value(ip::index value) -> stdx::option<std::string> {
 
     const auto& data{constants().value_at(value).data};
     const bool  scalar{data.is<i64>() || data.is<u64>() || data.is<i128>() || data.is<u128>() ||
-                      data.is<big_int>() || data.is<f128>() || data.is<bool>()};
+                       data.is<big_int>() || data.is<f128>() || data.is<bool>()};
     if (!scalar) { return stdx::none; }
     return gir::const_value::from_interned(constants(), value).mangle();
 }
@@ -831,7 +831,7 @@ namespace {
 
 auto compilation::infer_peer_return(instance& fn) -> result<void> {
     // A first pass into a function no one emits sees every `return`, dropping what it reports
-    gir::function                           scratch{ctx_.arena,
+    gir::function scratch{ctx_.arena,
                           constants(),
                           std::string{},
                           ctx_.get_builtin_resolved_type(sema::type_kind::VOID_)};

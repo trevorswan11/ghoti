@@ -224,12 +224,13 @@ struct module_t {
     }
 
   private:
-    // Boxed so the module can move around its flag
     struct lexed {
         std::once_flag               once;
         std::vector<syntax::token_t> tokens;
     };
 
+  private:
+    // Boxed so the module can move around its flag
     stdx::box<lexed> lexed_{stdx::make_box<lexed>()};
 };
 

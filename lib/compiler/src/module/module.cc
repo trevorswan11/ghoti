@@ -19,6 +19,7 @@
 #include <fmt/format.h>
 #include <fmt/ostream.h>
 #include <gsl/pointers>
+#include <gsl/span>
 #include <gsl/util>
 #include <stdx/assert.hh>
 #include <stdx/memory.hh>
@@ -30,15 +31,20 @@
 #include <stdx/utility.hh>
 #include <stdx/variant.hh>
 
+#include "compiler/arena.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
+#include "compiler/ast/primitive.hh"
+#include "compiler/ast/statement.hh"
 #include "compiler/module/error.hh"
 #include "compiler/module/parse_cache.hh"
 #include "compiler/module/stdlib.hh"
+#include "compiler/sema/error.hh"
 #include "compiler/sema/side_tables.hh"
 #include "compiler/syntax/error.hh"
 #include "compiler/syntax/lexer.hh"
 #include "compiler/syntax/parser.hh"
+#include "compiler/syntax/token.hh"
 #include "compiler/syntax/token_type.hh"
 #include "support/diagnostic.hh"
 #include "support/diagnostic_renderer.hh"

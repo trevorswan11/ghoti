@@ -4,11 +4,11 @@
 #include <array>
 #include <compare>
 #include <initializer_list>
-#include <span>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include <gsl/span>
 #include <stdx/types.hh>
 
 #include "support/int128.hh"
@@ -43,7 +43,7 @@ class limb_list {
     }
     [[nodiscard]] auto begin(this auto&& self) noexcept { return self.data(); }
     [[nodiscard]] auto end(this auto&& self) noexcept { return self.data() + self.size_; }
-    [[nodiscard]] auto view() const noexcept -> std::span<const u64> { return {data(), size_}; }
+    [[nodiscard]] auto view() const noexcept -> gsl::span<const u64> { return {data(), size_}; }
 
     auto clear() noexcept -> void { size_ = 0; }
     auto emplace_back(u64 limb) -> void {
@@ -84,7 +84,7 @@ class big_uint {
 
     // Little-endian 64-bit limbs, with no zero limb on top
     [[nodiscard]] static auto from_limbs(std::vector<u64> limbs) -> big_uint;
-    [[nodiscard]] auto limbs() const noexcept -> std::span<const u64> { return limbs_.view(); }
+    [[nodiscard]] auto limbs() const noexcept -> gsl::span<const u64> { return limbs_.view(); }
 
     [[nodiscard]] auto is_zero() const noexcept -> bool { return limbs_.empty(); }
     [[nodiscard]] auto bit_length() const noexcept -> u64;

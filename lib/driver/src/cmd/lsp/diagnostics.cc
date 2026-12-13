@@ -10,6 +10,7 @@
 
 #include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
+#include <gsl/pointers>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/string.hh>
@@ -21,7 +22,7 @@
 #include "compiler/module/module.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
-#include "compiler/syntax/lexer.hh"
+#include "compiler/syntax/token.hh"
 #include "compiler/syntax/token_type.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/text_edit.hh"

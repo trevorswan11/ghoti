@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <initializer_list>
-#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -12,6 +11,7 @@
 
 #include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
+#include <gsl/span>
 #include <magic_enum/magic_enum.hpp>
 #include <stdx/assert.hh>
 #include <stdx/enum.hh>
@@ -30,9 +30,7 @@
 #include "compiler/sema/alignment.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/valid_range.hh"
-#include "compiler/syntax/token_type.hh"
 #include "support/diagnostic.hh"
-#include "support/float_math.hh"
 
 namespace ghoti::gir {
 
@@ -282,7 +280,7 @@ struct instruction {
     instruction_kind                kind{instruction_kind::UNREACHABLE};
     stdx::option<sema::type&>       type{stdx::none};
     stdx::option<local_id>          result{stdx::none};
-    std::span<value>                operands{};
+    gsl::span<value>                operands{};
     stdx::option<segment_id>        target_segment{stdx::none};
     stdx::option<segment_id>        true_segment{stdx::none};
     stdx::option<segment_id>        false_segment{stdx::none};
@@ -335,8 +333,8 @@ class operand_draft {
     }
     operand_draft(std::vector<value> many) noexcept : many_{std::move(many)} {}
 
-    [[nodiscard]] auto view() const noexcept -> std::span<const value> {
-        return many_.empty() ? std::span<const value>{few_.data(), count_} : many_;
+    [[nodiscard]] auto view() const noexcept -> gsl::span<const value> {
+        return many_.empty() ? gsl::span<const value>{few_.data(), count_} : many_;
     }
 
   private:

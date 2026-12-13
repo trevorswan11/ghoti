@@ -1915,17 +1915,17 @@ auto llvm_lowering::lower_instruction(const gir::instruction& inst) -> void {
     llvm::Value* result_val{nullptr};
 
     switch (inst.kind) {
-    case gir::instruction_kind::ALLOCA:          result_val = emit_alloca(inst); break;
-    case gir::instruction_kind::LOAD:            result_val = emit_load(inst); break;
-    case gir::instruction_kind::STORE:           emit_store(inst); return;
-    case gir::instruction_kind::GET_ELEMENT_PTR: result_val = emit_get_element_ptr(inst); break;
+    case gir::instruction_kind::ALLOCA:            result_val = emit_alloca(inst); break;
+    case gir::instruction_kind::LOAD:              result_val = emit_load(inst); break;
+    case gir::instruction_kind::STORE:             emit_store(inst); return;
+    case gir::instruction_kind::GET_ELEMENT_PTR:   result_val = emit_get_element_ptr(inst); break;
     case gir::instruction_kind::UNION_TAG:         result_val = emit_union_tag(inst); break;
     case gir::instruction_kind::SET_UNION_TAG:     emit_set_union_tag(inst); return;
     case gir::instruction_kind::UNION_PAYLOAD_PTR: result_val = emit_union_payload_ptr(inst); break;
-    case gir::instruction_kind::ADDRESS_OF:      result_val = emit_address_of(inst); break;
-    case gir::instruction_kind::DEREF:           result_val = emit_deref(inst); break;
-    case gir::instruction_kind::GLOBAL_ADDR:     result_val = emit_global_addr(inst); break;
-    case gir::instruction_kind::CONSTANT:        result_val = emit_const(inst); break;
+    case gir::instruction_kind::ADDRESS_OF:        result_val = emit_address_of(inst); break;
+    case gir::instruction_kind::DEREF:             result_val = emit_deref(inst); break;
+    case gir::instruction_kind::GLOBAL_ADDR:       result_val = emit_global_addr(inst); break;
+    case gir::instruction_kind::CONSTANT:          result_val = emit_const(inst); break;
     case gir::instruction_kind::ADD:
     case gir::instruction_kind::SUB:
     case gir::instruction_kind::MUL:
@@ -1935,32 +1935,32 @@ auto llvm_lowering::lower_instruction(const gir::instruction& inst) -> void {
     case gir::instruction_kind::OR:
     case gir::instruction_kind::XOR:
     case gir::instruction_kind::SHL:
-    case gir::instruction_kind::SHR:             result_val = emit_binary(inst); break;
+    case gir::instruction_kind::SHR:               result_val = emit_binary(inst); break;
     case gir::instruction_kind::NEG:
     case gir::instruction_kind::NOT:
-    case gir::instruction_kind::BITNOT:          result_val = emit_unary(inst); break;
+    case gir::instruction_kind::BITNOT:            result_val = emit_unary(inst); break;
     case gir::instruction_kind::EQ:
     case gir::instruction_kind::NE:
     case gir::instruction_kind::LT:
     case gir::instruction_kind::LE:
     case gir::instruction_kind::GT:
-    case gir::instruction_kind::GE:              result_val = emit_comparison(inst); break;
+    case gir::instruction_kind::GE:                result_val = emit_comparison(inst); break;
     case gir::instruction_kind::WIDEN_CAST:
     case gir::instruction_kind::INT_CAST:
     case gir::instruction_kind::TRUNC_CAST:
     case gir::instruction_kind::BIT_CAST:
     case gir::instruction_kind::PTR_CAST:
     case gir::instruction_kind::INT_FROM_PTR:
-    case gir::instruction_kind::PTR_FROM_INT:    result_val = emit_cast(inst); break;
-    case gir::instruction_kind::MAKE_CALLABLE:   result_val = emit_make_callable(inst); break;
+    case gir::instruction_kind::PTR_FROM_INT:      result_val = emit_cast(inst); break;
+    case gir::instruction_kind::MAKE_CALLABLE:     result_val = emit_make_callable(inst); break;
     case gir::instruction_kind::SPLAT:
     case gir::instruction_kind::EXTRACT_LANE:
     case gir::instruction_kind::INSERT_LANE:
     case gir::instruction_kind::REPACK:
     case gir::instruction_kind::SHUFFLE:
     case gir::instruction_kind::SELECT:
-    case gir::instruction_kind::REDUCE:          result_val = emit_vector_op(inst); break;
-    case gir::instruction_kind::CALL:            {
+    case gir::instruction_kind::REDUCE:            result_val = emit_vector_op(inst); break;
+    case gir::instruction_kind::CALL:              {
         auto*              block{builder_.GetInsertBlock()};
         llvm::Instruction* before{block && !block->empty() ? &block->back() : nullptr};
         result_val = emit_call(inst);

@@ -1,7 +1,9 @@
 #include "compiler/codegen/aggregate_copy.hh"
+
 #include <algorithm>
 #include <vector>
 
+#include <gsl/span>
 #include <llvm/ADT/STLExtras.h>
 #include <llvm/Analysis/ValueTracking.h>
 #include <llvm/IR/Argument.h>
@@ -20,6 +22,7 @@
 #include <llvm/Support/Alignment.h>
 #include <llvm/Support/Casting.h>
 #include <llvm/Transforms/Utils/Local.h>
+#include <stdx/option.hh>
 #include <stdx/types.hh>
 
 namespace ghoti::codegen {

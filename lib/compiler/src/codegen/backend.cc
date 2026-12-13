@@ -3,21 +3,31 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <memory>
+#include <stop_token>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include <fmt/format.h>
 #include <fmt/ranges.h>
+#include <gsl/span>
+#include <llvm/ADT/STLExtras.h>
+#include <llvm/Bitcode/BitcodeReader.h>
+#include <llvm/Bitcode/BitcodeWriter.h>
 #include <llvm/IR/Attributes.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/GlobalValue.h>
+#include <llvm/IR/GlobalVariable.h>
 #include <llvm/IR/InstrTypes.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Verifier.h>
 #include <llvm/Support/Casting.h>
+#include <llvm/Support/Error.h>
+#include <llvm/Support/MemoryBufferRef.h>
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/Target/TargetMachine.h>
 #include <llvm/TargetParser/Triple.h>
@@ -26,6 +36,7 @@
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
+#include <stdx/types.hh>
 #include <stdx/utility.hh>
 
 #include "compiler/codegen/error.hh"
@@ -42,6 +53,7 @@
 #include "compiler/runtime/compiler_rt.hh"
 #include "support/diagnostic.hh"
 #include "support/env.hh"
+#include "support/stack_thread.hh"
 #include "support/tempfile.hh"
 
 namespace ghoti::codegen {
@@ -567,6 +579,181 @@ auto backend::emit_dynamic_library(gir::module_t&               gir_module,
     return link_dynamic_library(temp_obj_path, output_path, target_opts, effective_linker_opts);
 }
 
+namespace {
+
+// Splitting a module costs a copy and a round trip through bitcode, which this much code repays
+constexpr usize FUNCTIONS_PER_UNIT{256};
+constexpr u32   MAX_DEFAULT_UNITS{8};
+
+[[nodiscard]] auto unit_count(const llvm::Module& mod, const optimizer_options& options) -> u32 {
+    const auto defined{static_cast<usize>(
+        std::ranges::count_if(mod, [](const llvm::Function& fn) { return !fn.isDeclaration(); }))};
+    const auto useful{static_cast<u32>(std::max<usize>(1, defined / FUNCTIONS_PER_UNIT))};
+    // A count that was asked for is kept, down to a function a unit
+    if (options.codegen_units) {
+        return std::clamp<u32>(
+            *options.codegen_units, 1, static_cast<u32>(std::max<usize>(1, defined)));
+    }
+    // Optimized code keeps to one unit unless asked, so its output never depends on the machine
+    if (options.level != opt_level::O0) { return 1; }
+    const auto threads{std::clamp<u32>(std::thread::hardware_concurrency(), 1, MAX_DEFAULT_UNITS)};
+    return std::min(useful, threads);
+}
+
+// A constant no one can tell apart by address, which each unit that reads it keeps a copy of
+[[nodiscard]] auto is_shared_constant(const llvm::GlobalVariable& global) -> bool {
+    return global.isConstant() && global.hasLocalLinkage() && global.hasGlobalUnnamedAddr() &&
+           !global.hasComdat();
+}
+
+// Each defined function's unit, in module order: runs of about equal size
+[[nodiscard]] auto assign_units(const llvm::Module& mod, u32 units) -> std::vector<u32> {
+    std::vector<usize> sizes;
+    usize              total{0};
+    for (const auto& fn : mod) {
+        if (fn.isDeclaration()) { continue; }
+        total += sizes.emplace_back(fn.getInstructionCount() + 1);
+    }
+    std::vector<u32> owners;
+    owners.reserve(sizes.size());
+    usize seen{0};
+    for (const auto size : sizes) {
+        owners.emplace_back(static_cast<u32>(std::min<usize>(units - 1, seen * units / total)));
+        seen += size;
+    }
+    return owners;
+}
+
+// Whether nothing in `mod` ties two definitions together in a way a per-function split breaks
+[[nodiscard]] auto can_split(const llvm::Module& mod) -> bool {
+    if (!mod.alias_empty() || !mod.ifunc_empty()) { return false; }
+    return std::ranges::none_of(mod, [](const llvm::Function& fn) { return fn.hasComdat(); });
+}
+
+// Local definitions become hidden externals other units can name; copied constants stay local
+auto share_locals(llvm::Module& mod) -> void {
+    usize unnamed{0};
+    for (auto& global : mod.global_objects()) {
+        if (global.isDeclaration() || !global.hasLocalLinkage()) { continue; }
+        if (const auto* variable{llvm::dyn_cast<llvm::GlobalVariable>(&global)};
+            variable && is_shared_constant(*variable)) {
+            continue;
+        }
+        if (!global.hasName()) { global.setName(fmt::format("__ghoti_unit_local.{}", unnamed++)); }
+        global.setLinkage(llvm::GlobalValue::ExternalLinkage);
+        global.setVisibility(llvm::GlobalValue::HiddenVisibility);
+    }
+}
+
+// Emits to `path` one unit's functions, the variables if it is the first, and the constants read
+[[nodiscard]] auto emit_unit(std::string_view             bitcode,
+                             gsl::span<const u32>         owners,
+                             u32                          unit,
+                             const target_options&        target_opts,
+                             const std::filesystem::path& path,
+                             bool verify) -> stdx::result<void, diagnostic> {
+    PROFILE_FUNCTION();
+    const auto unreadable{[](llvm::Error failed) {
+        return make_codegen_err(
+            fmt::format("could not read back a code unit: {}", llvm::toString(std::move(failed))),
+            error::OBJECT_EMISSION_FAILED);
+    }};
+
+    llvm::LLVMContext context;
+    context.setDiscardValueNames(true);
+    auto read{llvm::getLazyBitcodeModule(llvm::MemoryBufferRef{bitcode, "unit"}, context)};
+    if (!read) { return unreadable(read.takeError()); }
+    auto& mod{**read};
+
+    // Only this unit's functions have their bodies read at all
+    usize index{0};
+    for (auto& fn : mod) {
+        if (fn.isDeclaration()) { continue; }
+        if (owners[index++] != unit) {
+            fn.deleteBody();
+            continue;
+        }
+        if (auto failed{fn.materialize()}) { return unreadable(std::move(failed)); }
+    }
+    if (auto failed{mod.materializeAll()}) { return unreadable(std::move(failed)); }
+
+    for (auto& global : llvm::make_early_inc_range(mod.globals())) {
+        if (global.isDeclaration() || is_shared_constant(global) || unit == 0) { continue; }
+        // A list the linker joins has no declaration, and belongs to the first unit whole
+        if (global.hasAppendingLinkage()) {
+            global.eraseFromParent();
+            continue;
+        }
+        global.setInitializer(nullptr);
+        global.setLinkage(llvm::GlobalValue::ExternalLinkage);
+        global.setComdat(nullptr);
+    }
+
+    // A constant nothing here reads is dropped, which may leave another it pointed at unread
+    for (bool dropped{true}; dropped;) {
+        dropped = false;
+        for (auto& global : llvm::make_early_inc_range(mod.globals())) {
+            if (!is_shared_constant(global)) { continue; }
+            global.removeDeadConstantUsers();
+            if (global.use_empty()) {
+                global.eraseFromParent();
+                dropped = true;
+            }
+        }
+    }
+
+    auto target_machine{TRY(create_target_machine(target_opts))};
+    return emit_object_file(mod, *target_machine, path, verify);
+}
+
+// Emits `mod` to `first`, or as units to `first` and the returned objects, which link as one
+[[nodiscard]] auto emit_units(llvm::Module&            mod,
+                              llvm::TargetMachine&     target_machine,
+                              const target_options&    target_opts,
+                              const optimizer_options& options,
+                              const tempfile&          first)
+    -> stdx::result<std::vector<stdx::box<tempfile>>, diagnostic> {
+    const auto units{can_split(mod) ? unit_count(mod, options) : 1U};
+    if (units == 1) {
+        TRY(emit_object_file(mod, target_machine, first, verifies(options)));
+        return std::vector<stdx::box<tempfile>>{};
+    }
+
+    PROFILE_SCOPE("Emit code units");
+    std::vector<stdx::box<tempfile>>   rest;
+    std::vector<std::filesystem::path> paths{first.path};
+    for (u32 i{1}; i < units; ++i) {
+        auto path{first.path};
+        path.replace_extension(fmt::format(".{}.o", i));
+        paths.emplace_back(rest.emplace_back(stdx::make_box<tempfile>(std::in_place, path))->path);
+    }
+
+    // The module is written once, and each thread reads only what its unit needs of it
+    share_locals(mod);
+    const auto  owners{assign_units(mod, units)};
+    std::string bitcode;
+    {
+        llvm::raw_string_ostream out{bitcode};
+        llvm::WriteBitcodeToFile(mod, out);
+    }
+
+    std::vector<stdx::result<void, diagnostic>> outcomes(units);
+    {
+        std::vector<stdx::box<stack_thread>> threads;
+        for (u32 unit{0}; unit < units; ++unit) {
+            threads.emplace_back(stdx::make_box<stack_thread>([&, unit](const std::stop_token&) {
+                outcomes[unit] =
+                    emit_unit(bitcode, owners, unit, target_opts, paths[unit], verifies(options));
+            }));
+        }
+    }
+    // The first unit to fail speaks for the build, whichever thread finished first
+    for (auto& outcome : outcomes) { TRY(std::move(outcome)); }
+    return rest;
+}
+
+} // namespace
+
 auto backend::link_artifact(gir::module_t&               gir_module,
                             llvm::LLVMContext&           context,
                             const target_options&        target_opts,
@@ -579,14 +766,23 @@ auto backend::link_artifact(gir::module_t&               gir_module,
     auto                llvm_mod{TRY(lower_artifact(gir_module, context, opts, artifact))};
     const module_keeper kept{llvm_mod};
     const auto          temp_obj_path{make_tmp_obj(output_path)};
-    TRY(emit_object_file(*llvm_mod, *target_machine, temp_obj_path, verifies(opts)));
+    const auto more{TRY(emit_units(*llvm_mod, *target_machine, target_opts, opts, temp_obj_path))};
 
     auto       libraries{merged_libraries(linker_opts, gir_module)};
     const auto imports{library_imports(gir_module)};
     auto       effective_linker_opts{linker_opts};
     effective_linker_opts.libraries = libraries;
     effective_linker_opts.imports   = imports;
+
+    // The other units link like objects the build was handed, and any may call a builtin
+    std::vector<std::filesystem::path> objects{linker_opts.objects.begin(),
+                                               linker_opts.objects.end()};
     TRY(add_compiler_rt(effective_linker_opts, target_opts, temp_obj_path));
+    for (const auto& unit : more) {
+        TRY(add_compiler_rt(effective_linker_opts, target_opts, unit->path));
+        objects.emplace_back(unit->path);
+    }
+    effective_linker_opts.objects = objects;
     return link_executable(temp_obj_path, output_path, target_opts, effective_linker_opts);
 }
 

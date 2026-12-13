@@ -584,7 +584,7 @@ class analyzer {
                                        const source&                          src,
                                        u32 depth = 0) -> result<gsl::not_null<sema::type*>>;
     // Reports the stale captures lowering found for the call being analyzed, if it writes
-    auto               report_receiver_writes(const receiver_arg& self) -> void;
+    auto report_receiver_writes(const receiver_arg& self) -> void;
     // A `mut?` call's result, its `mut?` views resolved to `mut`'s
     [[nodiscard]] auto resolve_poly_result(const operand&                         called,
                                            sema::types::mut::mutability_modifiers mut,

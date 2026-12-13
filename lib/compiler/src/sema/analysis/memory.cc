@@ -996,7 +996,7 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
     auto                      value{init};
     stdx::option<sema::type&> declared;
     if (type_ref) {
-        auto&      written{*TRY(resolve_type(*type_ref, src))};
+        auto& written{*TRY(resolve_type(*type_ref, src))};
         declared.emplace(*TRY(bound_type(written, init, src)));
         TRY(check_storable(*declared, src));
         value = TRY(coerce_to(

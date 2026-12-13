@@ -333,13 +333,13 @@ class function_verifier {
             case instruction_kind::STORE:
                 expect(n == (inst.result ? 1 : 2), "a value and a destination");
                 break;
-            case instruction_kind::GET_ELEMENT_PTR: expect(n >= 2, "a base and an index"); break;
+            case instruction_kind::GET_ELEMENT_PTR:   expect(n >= 2, "a base and an index"); break;
             case instruction_kind::UNION_TAG:
             case instruction_kind::SET_UNION_TAG:
             case instruction_kind::UNION_PAYLOAD_PTR: expect(n == 1, "a union's address"); break;
-            case instruction_kind::COND_GOTO:       expect(n == 1, "1"); break;
-            case instruction_kind::RET:             expect(n <= 1, "at most 1"); break;
-            default:                                break;
+            case instruction_kind::COND_GOTO:         expect(n == 1, "1"); break;
+            case instruction_kind::RET:               expect(n <= 1, "at most 1"); break;
+            default:                                  break;
             }
         }
 
