@@ -43,8 +43,9 @@ namespace ghoti::clap {
 
 namespace {
 
-constexpr auto INPUT_FILES_HELP{"Input files: a source file (.gh), and objects (.o / .obj), "
-                                "archives (.a / .lib), assembly (.s) or LLVM IR (.ll / .bc)"};
+constexpr auto INPUT_FILES_HELP{
+    "Input files: a source file (.gh), and objects (.o / .obj), archives (.a / .lib), shared "
+    "libraries (.so / .dylib / .dll), assembly (.s) or LLVM IR (.ll / .bc)"};
 constexpr auto OBJECT_HELP{"Link an object file or archive, or an assembly (.s) or LLVM IR "
                            "(.ll / .bc) file compiled first"};
 
@@ -299,6 +300,7 @@ auto parser::setup_run_subcmd() -> gsl::not_null<CLI::App*> {
                     run_opts_.module_raw_args,
                     "Register a library module (format: <name>,<path>)");
     sub->add_option("--object", run_opts_.extra_objects, OBJECT_HELP);
+    cmd::build::add_input_kind_options(sub, run_opts_);
     sub->add_option(
         "-L,--library-path", run_opts_.library_paths, "Add directory to library search paths");
     sub->add_option("-l,--library", run_opts_.libraries, "Link against library name");

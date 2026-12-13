@@ -16,6 +16,7 @@
 
 #include "compiler/codegen/backend.hh"
 #include "compiler/codegen/error.hh"
+#include "compiler/codegen/foreign_input.hh"
 #include "compiler/codegen/linker.hh"
 #include "compiler/codegen/opt_level.hh"
 #include "compiler/codegen/target.hh"
@@ -51,6 +52,8 @@ struct raw_options {
     std::string              mode{"debug"};
     std::vector<std::string> module_raw_args;
     std::vector<std::string> extra_objects;
+    std::vector<std::string> assembly_inputs;
+    std::vector<std::string> ir_inputs;
     std::vector<std::string> library_paths;
     std::vector<std::string> libraries;
     std::vector<std::string> forwarded_args;
@@ -71,6 +74,12 @@ struct raw_options {
     bool        recover_syntax{false};
 };
 
+// A build input that isn't the ghoti source
+struct build_input {
+    std::filesystem::path path;
+    codegen::input_kind   kind;
+};
+
 struct options {
     // The ghoti source, empty when the build is of other files alone
     std::filesystem::path              input_path{};
@@ -80,6 +89,9 @@ struct options {
     std::vector<module_binding>        modules{};
     // Objects and archives to link, and assembly and LLVM IR files compiled to objects first
     std::vector<std::filesystem::path> extra_objects{};
+    // Files `--assembly` and `--llvm-ir` name, compiled as that whatever their extension
+    std::vector<std::filesystem::path> assembly_inputs{};
+    std::vector<std::filesystem::path> ir_inputs{};
     std::vector<std::filesystem::path> library_paths{};
     std::vector<std::string>           libraries{};
     std::vector<std::string>           forwarded_args{};
@@ -100,6 +112,9 @@ struct options {
     bool check_all{false};
     // Reads past syntax errors as the editor does and analyzes what stands around them
     bool recover_syntax{false};
+
+    // Every input beside the ghoti source with what it is, in the order it links
+    [[nodiscard]] auto other_inputs() const -> std::vector<build_input>;
 
     static auto process_raw(const raw_options&   raw,
                             codegen::output_type type,
@@ -135,6 +150,10 @@ class compilation {
 
     // The command line's objects, search paths, and libraries, plus the target's compiler builtins
     [[nodiscard]] auto linker_options() -> codegen::extra_linker_options;
+
+    // What links beside the ghoti object: the other inputs, each compiled first if it needs it
+    [[nodiscard]] auto link_inputs()
+        -> stdx::result<gsl::span<const std::filesystem::path>, clap::error>;
 
     // Builds what `type` names from the other inputs alone, when there is no ghoti source
     [[nodiscard]] auto build_without_source(codegen::output_type type)
@@ -190,6 +209,8 @@ auto add_error_limit_option(CLI::App* subcmd, raw_options& opts) -> void;
 // `-M,--mode debug|release_safe|release_fast|release_small`, shared by every compiling subcommand
 auto add_mode_option(CLI::App* subcmd, raw_options& opts) -> void;
 
+// `--assembly` and `--llvm-ir`, which name an input's kind where its extension doesn't
+auto add_input_kind_options(CLI::App* subcmd, raw_options& opts) -> void;
 // `--cpu` and `--features`
 auto add_cpu_options(CLI::App* subcmd, raw_options& opts) -> void;
 // `--no-compiler-rt`, shared by every subcommand that links
