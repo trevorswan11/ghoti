@@ -1,0 +1,1187 @@
+//! A hash map built on `HashTable`, hashing keys with a `std.hash.Hasher`.
+//!
+//! Based on MIT licensed implementations:
+//! - https://github.com/rust-lang/hashbrown/blob/main/src/map.rs
+import std;
+
+import "bucket.gh" as bucket_;
+import "raw.gh" as raw;
+import "table.gh" as table_;
+import "equivalent.gh" as equivalent;
+
+const Option = std.Option;
+const Result = std.Result;
+const NonZero = std.NonZero;
+const Allocator = std.mem.Allocator;
+const AllocError = std.mem.AllocError;
+const Hasher = std.hash.Hasher;
+const Hashable = std.hash.Hashable;
+const Equatable = std.cmp.Equatable;
+const testing = std.testing;
+
+const HashTable = table_.HashTable;
+const RawIter = raw.RawIter;
+const Equivalent = equivalent.Equivalent;
+
+pub const KeyValue = fn(comptime K: type, comptime V: type): type {
+    return struct { K, V };
+};
+
+/// A hash map implemented with quadratic probing and SIMD lookup.
+///
+/// The default hashing algorithm is currently `Rapidhash`, though this is
+/// subject to change at any point in the future. This hash function is very
+/// fast for all types of keys. The hashing algorithm can be replaced on a
+/// per-`HashMap` basis.
+///
+/// It is required that the keys implement the `Equatable` and `Hashable` traits,
+/// although this can frequently be achieved by using `@[derive(Equatable, Hashable)]`.
+/// If you implement these yourself, it is important that the following
+/// property holds:
+///
+/// ```text
+/// k1 == k2 -> hash(k1) == hash(k2)
+/// ```
+///
+/// In other words, if two keys are equal, their hashes must be equal.
+///
+/// It is a logic error for a key to be modified in such a way that the key's
+/// hash, as determined by the `Hashable` trait, or its equality, as determined by
+/// the `Equatable` trait, changes while it is in the map.
+pub const HashMap = fn(
+    comptime K: type,
+    comptime V: type,
+    comptime H: type = std.hash.Rapidhash,
+): type where K: Hashable, H: Hasher {
+    return struct {
+        table: HashTable(Pair),
+        /// The seed every key is hashed with. `.none` until the map first allocates.
+        seed: Option(NonZero(u64)),
+
+        const Self = @This();
+
+        /// A key and its value.
+        pub const Pair = KeyValue(K, V);
+
+        pub const empty: Self = .{ .table = .empty, .seed = .none };
+
+        /// An empty map that hashes with `seed` instead of a random one.
+        pub const with_seed = fn(seed: NonZero(u64)): Self {
+            return .{ .table = .empty, .seed = .some(seed) };
+        };
+
+        /// Creates a map with room for at least `cap` entries without reallocating.
+        pub const with_capacity = fn(allocator: Allocator, cap: usize): Result(Self, AllocError) {
+            let mut map: Self = .empty;
+            map.reserve(allocator, cap)?;
+            return .ok(map);
+        };
+
+        /// Creates a map that hashes with `seed` with room for at least `cap` entries.
+        pub const with_capacity_and_seed = fn(
+            allocator: Allocator,
+            cap: usize,
+            seed: NonZero(u64),
+        ): Result(Self, AllocError) {
+            let mut map = with_seed(seed);
+            map.reserve(allocator, cap)?;
+            return .ok(map);
+        };
+
+        /// Frees the table, leaving the map empty.
+        ///
+        /// The caller must free anything the keys and values own first.
+        pub const deinit = fn(&mut self, allocator: Allocator): void {
+            self.table.deinit(allocator);
+        };
+
+        /// The hash of a key.
+        pub const hash = fn(&self, key: &auto): u64 where @TypeOf(*key): Hashable {
+            let mut h = H.new(self.hash_seed());
+            key.hash(&mut h);
+            return h.finish();
+        };
+
+        const hash_seed = fn(&self): u64 {
+            return if (self.seed) |seed| seed.get() else 0;
+        };
+
+        /// Settles the seed before the first entry goes in.
+        const settle_seed = fn(&mut self): void {
+            if (self.seed.is_some()) return;
+            @cfg (std.os.HAS_BACKEND) {
+                // A random 0 can't be a `NonZero`, so it's taken as 1
+                let fresh = NonZero(u64).new(std.hash.random_seed());
+                self.seed = .some(fresh.unwrap_or(NonZero(u64).new_unchecked(1)));
+            }
+        };
+
+        /// The bucket holding the entry whose key is equivalent to `q`.
+        const find_bucket = fn(
+            &self,
+            q: &auto,
+        ): Option(bucket_.Bucket(Pair)) where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
+            if (self.table.is_empty()) return .none;
+            let eq = fn(kv: &Pair): bool {
+                return Equivalent(K).equivalent(q, kv.0);
+            };
+
+            return self.table.raw.find(self.hash(q), eq);
+        };
+
+        /// Returns the number of entries the map can hold without reallocating.
+        @[inline(.always)] pub const capacity = fn(&self): usize {
+            return self.table.capacity();
+        };
+
+        /// Returns the number of entries in the map.
+        @[inline(.always)] pub const len = fn(&self): usize {
+            return self.table.len();
+        };
+
+        /// Returns `true` if the map has no entries.
+        @[inline(.always)] pub const is_empty = fn(&self): bool {
+            return self.table.is_empty();
+        };
+
+        /// Returns the number of bytes the map has allocated.
+        @[inline(.always)] pub const allocation_size = fn(&self): usize {
+            return self.table.allocation_size();
+        };
+
+        /// Returns an iterator over every key in no particular order.
+        ///
+        /// The map must not change while the iterator is in use.
+        pub const keys = fn(&self): Keys(K, V) {
+            return .{ .inner = self.table.raw.iter() };
+        };
+
+        /// Returns an iterator over every value in no particular order.
+        ///
+        /// The map must not change while the iterator is in use, except through the references
+        /// it yields.
+        pub const values = fn(&mut? self): Values(K, V, &mut? V) {
+            return .{ .inner = self.table.raw.iter() };
+        };
+
+        /// Returns an iterator over every key and value, in no particular order.
+        ///
+        /// The map must not change while the iterator is in use, except through the references
+        /// it yields.
+        pub const iter = fn(&mut? self): Iter(K, V, &mut? V) {
+            return .{ .inner = self.table.raw.iter() };
+        };
+
+        /// Returns an iterator that removes and returns every entry.
+        ///
+        /// Stopping early leaves the entries not yet returned in the map. The map must not
+        /// change while the iterator is in use.
+        pub const drain = fn(&mut self): Drain(K, V) {
+            return .{ .inner = self.table.drain() };
+        };
+
+        /// Keeps only the entries `f` returns `true` for, visiting each once in no particular
+        /// order. `f` may change the values it keeps.
+        ///
+        /// The caller must free anything the removed entries own from within `f`.
+        pub const retain = fn(&mut self, f: impl Fn(key: &K, value: &mut V): bool): void {
+            self.table.retain(fn(kv: &mut Pair): bool {
+                return f(kv.0, &mut kv.1);
+            });
+        };
+
+        /// Returns an iterator that removes and returns the entries its predicate selects.
+        ///
+        /// Stopping early leaves the entries not yet checked in the map. The map must not
+        /// change while the iterator is in use, except through it.
+        pub const extract_if = fn(&mut self): ExtractIf(K, V) {
+            return .{ .inner = self.table.extract_if() };
+        };
+
+        /// Removes every entry without deallocating the map.
+        ///
+        /// The caller must free anything the entries own first.
+        pub const clear = fn(&mut self): void {
+            self.table.clear();
+        };
+
+        /// Reserves room for at least `additional` more entries.
+        ///
+        /// A failure leaves the map unchanged.
+        pub const reserve = fn(
+            &mut self,
+            allocator: Allocator,
+            additional: usize,
+        ): Result(void, AllocError) {
+            self.settle_seed();
+            let seed = self.hash_seed();
+            let hasher = fn(kv: &Pair): u64 {
+                return hash_key(seed, kv.0);
+            };
+
+            return self.table.reserve(allocator, additional, hasher);
+        };
+
+        /// Shrinks the allocation as far as the entries allow.
+        pub const shrink_to_fit = fn(&mut self, allocator: Allocator): Result(void, AllocError) {
+            return self.shrink_to(allocator, 0);
+        };
+
+        /// Shrinks the allocation to fit at least `min_capacity` entries, never below `len`.
+        /// This is a no-op if the capacity is already smaller.
+        pub const shrink_to = fn(
+            &mut self,
+            allocator: Allocator,
+            min_capacity: usize,
+        ): Result(void, AllocError) {
+            let seed = self.hash_seed();
+            let hasher = fn(kv: &Pair): u64 {
+                return hash_key(seed, kv.0);
+            };
+
+            return self.table.shrink_to(allocator, @max(min_capacity, self.len()), hasher);
+        };
+
+        /// Returns the entry for `key` to look at or change in place.
+        ///
+        /// This reserves room for one more entry up front, so inserting into a vacant entry
+        /// can't fail.
+        pub const entry = fn(
+            &mut self,
+            allocator: Allocator,
+            key: K,
+        ): Result(Entry(K, V), AllocError) {
+            self.settle_seed();
+            let seed = self.hash_seed();
+
+            let found = self.table.entry(
+                allocator,
+                self.hash(key),
+                fn(kv: &Pair): bool {
+                    return kv.0 == key;
+                },
+                fn(kv: &Pair): u64 {
+                    return hash_key(seed, kv.0);
+                },
+            )?;
+            return .ok(match (found) {
+                .occupied => |inner| .{ .occupied = .{ .inner = inner } },
+                .vacant => |inner| .{ .vacant = .{ .inner = inner, .key = key } },
+            });
+        };
+
+        /// Returns a reference to the value for the key equivalent to `q`.
+        pub const get = fn(
+            &mut? self,
+            q: &auto,
+        ): Option(&mut? V) where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
+            let buck = self.find_bucket(q)?;
+            return .some(&mut? buck.as_ref().1);
+        };
+
+        /// Returns references to the stored key and its value for the key equivalent to `q`.
+        pub const get_key_value = fn(
+            &mut? self,
+            q: &auto,
+        ): Option(struct { &K, &mut? V }) where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
+            let kv = self.find_bucket(q)?.as_ref();
+            return .some(.{ &kv.0, &mut? kv.1 });
+        };
+
+        /// Returns `true` if the map has a key equivalent to `q`.
+        pub const contains_key = fn(
+            &self,
+            q: &auto,
+        ): bool where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
+            return self.find_bucket(q).is_some();
+        };
+
+        /// Sets the value for `key`, returning the old value if the key was already there.
+        ///
+        /// The stored key is kept when there was one. The caller must free anything owned.
+        pub const insert = fn(
+            &mut self,
+            allocator: Allocator,
+            key: K,
+            value: V,
+        ): Result(Option(V), AllocError) {
+            return .ok(match (self.entry(allocator, key)?) {
+                .occupied => |occupied| .some(occupied.insert(value)),
+                .vacant => |vacant| {
+                    _ = vacant.insert(value);
+                    return .ok(.none);
+                },
+            });
+        };
+
+        /// Inserts `key` and `value` if the key isn't there yet, returning a reference to the
+        /// new value. Otherwise, the map is unchanged and the occupied entry is returned with `value`.
+        pub const try_insert = fn(
+            &mut self,
+            allocator: Allocator,
+            key: K,
+            value: V,
+        ): Result(Result(&mut V, OccupiedError(K, V)), AllocError) {
+            return .ok(match (self.entry(allocator, key)?) {
+                .occupied => |occupied| .err(.{ .entry = occupied, .value = value }),
+                .vacant => |vacant| .ok(vacant.insert(value)),
+            });
+        };
+
+        /// Removes the entry for the key equivalent to `q`, returning its value.
+        ///
+        /// The caller must free anything the stored key owns.
+        pub const remove = fn(
+            &mut self,
+            q: &auto,
+        ): Option(V) where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
+            let kv = self.remove_entry(q)?;
+            return .some(kv.1);
+        };
+
+        /// Removes the entry for the key equivalent to `q`, returning the stored key and value.
+        pub const remove_entry = fn(
+            &mut self,
+            q: &auto,
+        ): Option(Pair) where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
+            let buck = self.find_bucket(q)?;
+            return .some(self.table.raw.remove(buck).0);
+        };
+
+        /// Returns a copy of the map in a new allocation with the same seed.
+        ///
+        /// Entries are copied bytewise, so anything they own is shared with the original.
+        pub const clone = fn(&self, allocator: Allocator): Result(Self, AllocError) {
+            return .ok(.{
+                .table = self.table.clone(allocator)?,
+                .seed = self.seed,
+            });
+        };
+
+        /// Returns `true` if both maps hold the same keys, each with an equal value.
+        pub const eql = fn(&self, other: &Self): bool where V: Equatable {
+            if (self.len() != other.len()) return false;
+            let mut it = self.iter();
+            while (it.next()) |kv| {
+                if (other.get(kv.0)) |theirs| {
+                    if (kv.1 != theirs) return false;
+                } else {
+                    return false;
+                }
+            }
+            return true;
+        };
+
+        /// Checks the table's structure and that each entry sits under its key's hash.
+        @[testing] pub const verify = fn(&self): void {
+            let seed = self.hash_seed();
+            self.table.raw.verify(fn(kv: &Pair): u64 {
+                return hash_key(seed, kv.0);
+            });
+        };
+
+        /// The hash of a stored key under `seed`.
+        const hash_key = fn(seed: u64, key: &K): u64 {
+            let mut h = H.new(seed);
+            key.hash(&mut h);
+            return h.finish();
+        };
+    };
+};
+
+/// A view into a single key's slot of a `HashMap`, either full or empty.
+///
+/// An entry is invalidated by any change to its map not made through the entry itself.
+pub const Entry = fn(comptime K: type, comptime V: type): type {
+    return union(enum) {
+        /// The key is in the map.
+        occupied: OccupiedEntry(K, V),
+        /// The key isn't in the map but room for it is reserved.
+        vacant: VacantEntry(K, V),
+
+        const Self = @This();
+
+        /// Sets the value, inserting the key if it's missing, and returns the entry.
+        ///
+        /// An old value must be freed by the caller first.
+        pub const insert = fn(self, value: V): OccupiedEntry(K, V) {
+            return match (self) {
+                .occupied => |occupied| {
+                    _ = occupied.insert(value);
+                    return occupied;
+                },
+                .vacant => |vacant| vacant.insert_entry(value),
+            };
+        };
+
+        /// Inserts `default` if the key is missing and returns a reference to the value.
+        pub const or_insert = fn(self, default: V): &mut V {
+            return match (self) {
+                .occupied => |occupied| occupied.slot(),
+                .vacant => |vacant| vacant.insert(default),
+            };
+        };
+
+        /// Inserts the result of `default` if the key is missing, and returns a reference to
+        /// the value. `default` isn't called otherwise.
+        pub const or_insert_with = fn(self, default: impl Fn(): V): &mut V {
+            return match (self) {
+                .occupied => |occupied| occupied.slot(),
+                .vacant => |vacant| vacant.insert(default()),
+            };
+        };
+
+        /// Like `or_insert_with`, but `default` is given the key.
+        pub const or_insert_with_key = fn(self, default: impl Fn(key: &K): V): &mut V {
+            return match (self) {
+                .occupied => |occupied| occupied.slot(),
+                .vacant => |vacant| vacant.insert(default(vacant.key)),
+            };
+        };
+
+        /// Returns a reference to the entry's key.
+        ///
+        /// This is the stored one if occupied, otherwise the one given to `HashMap.entry`.
+        pub const key = fn(&self): &K {
+            return match (self) {
+                .occupied => self.occupied.key(),
+                .vacant => &self.vacant.key,
+            };
+        };
+
+        /// Calls `f` on the value if the key is there, then returns the entry.
+        pub const and_modify = fn(self, f: impl Fn(value: &mut V): void): Self {
+            match (self) {
+                .occupied => |occupied| f(occupied.slot()),
+                .vacant => {},
+            }
+            return self;
+        };
+    };
+};
+
+/// A view into a full slot of a `HashMap`.
+///
+/// An entry is invalidated by any change to its map not made through the entry itself.
+pub const OccupiedEntry = fn(comptime K: type, comptime V: type): type {
+    return struct {
+        inner: table_.OccupiedEntry(KeyValue(K, V)),
+
+        const Self = @This();
+
+        /// Returns a reference to the stored key.
+        pub const key = fn(&self): &K {
+            return &self.inner.bucket.as_ref().0;
+        };
+
+        /// Returns a reference to the value.
+        pub const get = fn(&mut? self): &mut? V {
+            return &mut? self.inner.bucket.as_ref().1;
+        };
+
+        /// The value in the table, whatever the entry's own mutability.
+        const slot = fn(&self): &mut V {
+            return &mut self.inner.bucket.as_ref().1;
+        };
+
+        /// Sets the value, returning the old one.
+        pub const insert = fn(&self, value: V): V {
+            let current = self.slot();
+            let old = *current;
+            current = value;
+            return old;
+        };
+
+        /// Removes the entry, returning its value.
+        ///
+        /// The caller must free anything the stored key owns.
+        pub const remove = fn(self): V {
+            return self.remove_entry().1;
+        };
+
+        /// Removes the entry, returning the stored key and its value.
+        pub const remove_entry = fn(self): KeyValue(K, V) {
+            return self.inner.remove().0;
+        };
+    };
+};
+
+/// A view into an empty slot of a `HashMap`, with room reserved for the key.
+///
+/// An entry is invalidated by any change to its map not made through the entry itself.
+pub const VacantEntry = fn(comptime K: type, comptime V: type): type {
+    return struct {
+        inner: table_.VacantEntry(KeyValue(K, V)),
+        /// The key given to `HashMap.entry`.
+        key: K,
+
+        /// Returns the key without inserting it.
+        pub const into_key = fn(self): K {
+            return self.key;
+        };
+
+        /// Inserts the key with `value`, and returns a reference to the value.
+        /// Room was reserved when the entry was made so this cannot fail.
+        pub const insert = fn(self, value: V): &mut V {
+            return &mut self.insert_entry(value).inner.bucket.as_ref().1;
+        };
+
+        /// Inserts the key with `value`, and returns the now-occupied entry.
+        pub const insert_entry = fn(self, value: V): OccupiedEntry(K, V) {
+            return .{ .inner = self.inner.insert(.{ self.key, value }) };
+        };
+    };
+};
+
+/// The error from `HashMap.try_insert` when the key is already there.
+pub const OccupiedError = fn(comptime K: type, comptime V: type): type {
+    return struct {
+        /// The entry for the key that was already there.
+        entry: OccupiedEntry(K, V),
+        /// The value that wasn't inserted.
+        value: V,
+    };
+};
+
+/// Iterator over every key and value of a `HashMap`, from `HashMap.iter`.
+pub const Iter = fn(comptime K: type, comptime V: type, comptime Ref: type): type {
+    return struct {
+        inner: RawIter(KeyValue(K, V)),
+
+        /// The next key and value.
+        pub const next = fn(&mut self): Option(struct { &K, Ref }) {
+            let kv = self.inner.next()?.as_ref();
+            return .some(.{ &kv.0, &mut kv.1 });
+        };
+
+        /// The number of entries left to yield.
+        @[inline(.always)] pub const len = fn(&self): usize {
+            return self.inner.len();
+        };
+    };
+};
+
+/// Iterator over every key of a `HashMap`, from `HashMap.keys`.
+pub const Keys = fn(comptime K: type, comptime V: type): type {
+    return struct {
+        inner: RawIter(KeyValue(K, V)),
+
+        /// The next key.
+        pub const next = fn(&mut self): Option(&K) {
+            return .some(&self.inner.next()?.as_ref().0);
+        };
+
+        /// The number of keys left to yield.
+        @[inline(.always)] pub const len = fn(&self): usize {
+            return self.inner.len();
+        };
+    };
+};
+
+/// Iterator over every value of a `HashMap`, from `HashMap.values`.
+pub const Values = fn(comptime K: type, comptime V: type, comptime Ref: type): type {
+    return struct {
+        inner: RawIter(KeyValue(K, V)),
+
+        /// The next value.
+        pub const next = fn(&mut self): Option(Ref) {
+            return .some(&mut self.inner.next()?.as_ref().1);
+        };
+
+        /// The number of values left to yield.
+        @[inline(.always)] pub const len = fn(&self): usize {
+            return self.inner.len();
+        };
+    };
+};
+
+/// Iterator that removes and returns every entry of a `HashMap`, from `HashMap.drain`.
+pub const Drain = fn(comptime K: type, comptime V: type): type {
+    return struct {
+        inner: table_.Drain(KeyValue(K, V)),
+
+        /// Removes and returns the next entry.
+        pub const next = fn(&mut self): Option(KeyValue(K, V)) {
+            return self.inner.next();
+        };
+
+        /// The number of entries left to yield.
+        @[inline(.always)] pub const len = fn(&self): usize {
+            return self.inner.len();
+        };
+    };
+};
+
+/// Iterator that removes and returns the entries a predicate selects, from
+/// `HashMap.extract_if`.
+pub const ExtractIf = fn(comptime K: type, comptime V: type): type {
+    return struct {
+        inner: table_.ExtractIf(KeyValue(K, V)),
+
+        /// Removes and returns the next entry `pred` selects, or `.none` once every entry has
+        /// been checked. `pred` may change the values it keeps.
+        pub const next = fn(
+            &mut self,
+            pred: impl Fn(key: &K, value: &mut V): bool,
+        ): Option(KeyValue(K, V)) {
+            return self.inner.next(fn(kv: &mut KeyValue(K, V)): bool {
+                return pred(kv.0, &mut kv.1);
+            });
+        };
+    };
+};
+
+@[derive(Equatable, Hashable)] const Point = struct { x: i32, y: i32 };
+
+test HashMap "insert, get and remove" {
+    let mut map: HashMap(u32, u32) = .empty;
+    defer map.deinit(testing.allocator);
+    @expect(map.is_empty() and map.get(1u32).is_none());
+
+    @expect(map.insert(testing.allocator, 1, 10)?.is_none());
+    @expect(map.insert(testing.allocator, 2, 20)?.is_none());
+    @expect(map.len() == 2);
+    @expect(map.get(1u32).unwrap() == 10);
+    @expect(map.insert(testing.allocator, 1, 11)?.unwrap() == 10);
+    @expect(map.len() == 2 and map.get(1u32).unwrap() == 11);
+
+    @expect(map.remove(1u32).unwrap() == 11);
+    @expect(map.remove(1u32).is_none());
+    @expect(map.len() == 1 and !map.contains_key(1u32));
+    map.verify();
+}
+
+test HashMap "empty maps allocate nothing and find nothing" {
+    let mut map: HashMap(u32, u32) = .empty;
+    defer map.deinit(testing.allocator);
+    @expect(map.allocation_size() == 0 and map.capacity() == 0);
+    @expect(map.remove(0u32).is_none());
+    @expect(map.get_key_value(0u32).is_none());
+    let mut it = map.iter();
+    @expect(it.next().is_none());
+    let mut keys = map.keys();
+    @expect(keys.next().is_none());
+    let mut drain = map.drain();
+    @expect(drain.next().is_none());
+
+    // An entry reserves room, but a key never inserted leaves the map empty
+    let e = map.entry(testing.allocator, 3)?;
+    @expect(e.key() == 3u32);
+    @expect(map.is_empty() and map.capacity() > 0);
+}
+
+test HashMap "with_capacity holds that many without growing" {
+    let mut map = HashMap(u64, u64).with_capacity(testing.allocator, 100)?;
+    defer map.deinit(testing.allocator);
+    @expect(map.capacity() >= 100);
+    let size = map.allocation_size();
+    for (0..100) |k| {
+        let key = @intCast(u64, k);
+        _ = map.insert(testing.allocator, key, key * 2)?;
+    }
+    @expect(map.allocation_size() == size and map.len() == 100);
+    map.verify();
+}
+
+test HashMap "grows through many insertions and removals" {
+    let mut map: HashMap(u64, u64) = .empty;
+    defer map.deinit(testing.allocator);
+    for (0..2000) |k| {
+        let key = @intCast(u64, k);
+        @expect(map.insert(testing.allocator, key, key + 1)?.is_none());
+        @expect(map.len() == k + 1);
+    }
+    map.verify();
+    for (0..2000) |k| {
+        let key = @intCast(u64, k);
+        @expect(map.get(key).unwrap() == key + 1);
+    }
+
+    // Remove the odd keys, then put them back with new values
+    for (0..2000) |k| {
+        let key = @intCast(u64, k);
+        if (key % 2 == 1) @expect(map.remove(key).unwrap() == key + 1);
+    }
+    @expect(map.len() == 1000);
+    map.verify();
+    for (0..2000) |k| {
+        let key = @intCast(u64, k);
+        @expect(map.contains_key(key) == (key % 2 == 0));
+        if (key % 2 == 1) @expect(map.insert(testing.allocator, key, key)?.is_none());
+    }
+    @expect(map.len() == 2000);
+    map.verify();
+}
+
+test HashMap "get changes the value through a mutable map" {
+    let mut map: HashMap(u32, u32) = .empty;
+    defer map.deinit(testing.allocator);
+    _ = map.insert(testing.allocator, 1, 12)?;
+    _ = map.insert(testing.allocator, 2, 8)?;
+    _ = map.insert(testing.allocator, 5, 14)?;
+    map.get(5u32).unwrap() = 100;
+    @expect(map.get(5u32).unwrap() == 100);
+
+    let view: &HashMap(u32, u32) = &map;
+    let read: &u32 = view.get(1u32).unwrap();
+    @expect(read == 12);
+}
+
+test HashMap "get_key_value and remove_entry give back the stored key" {
+    let mut map: HashMap(u32, u32) = .empty;
+    defer map.deinit(testing.allocator);
+    _ = map.insert(testing.allocator, 1, 10)?;
+
+    let .{ |key|, |value| } = map.get_key_value(1u32).unwrap();
+    @expect(key == 1 and value == 10);
+    value = 11;
+
+    let removed = map.remove_entry(1u32).unwrap();
+    @expect(removed == .{ 1, 11 });
+    @expect(map.remove_entry(1u32).is_none() and map.is_empty());
+}
+
+test HashMap "looks up `[]mut u8` keys with `[]u8`" {
+    let mut buf: [3]mut u8 = .{ 'a', 'b', 'c' };
+    let mut map: HashMap([]mut u8, u32) = .empty;
+    defer map.deinit(testing.allocator);
+    _ = map.insert(testing.allocator, buf[0..2], 1)?;
+    _ = map.insert(testing.allocator, buf[1..3], 2)?;
+
+    let ab: []u8 = "ab";
+    let bc: []u8 = "bc";
+    let ac: []u8 = "ac";
+    @expect(map.get(ab).unwrap() == 1 and map.get(bc).unwrap() == 2);
+    @expect(!map.contains_key(ac));
+
+    // A key looks up itself too
+    let key: []mut u8 = buf[0..2];
+    @expect(map.get(key).unwrap() == 1);
+    @expect(map.remove(bc).unwrap() == 2 and map.len() == 1);
+    buf[2] = 'z';
+    map.verify();
+}
+
+test HashMap "looks up `[]u8` keys with `[]mut u8`" {
+    let mut map: HashMap([]u8, u32) = .empty;
+    defer map.deinit(testing.allocator);
+    _ = map.insert(testing.allocator, "key", 7)?;
+
+    let mut buf: [3]mut u8 = .{ 'k', 'e', 'y' };
+    let query: []mut u8 = buf[0..];
+    @expect(map.get(query).unwrap() == 7);
+    buf[0] = 'K';
+    @expect(map.get(query).is_none());
+}
+
+test HashMap "derived struct keys" {
+    let mut map: HashMap(Point, []u8) = .empty;
+    defer map.deinit(testing.allocator);
+    _ = map.insert(testing.allocator, .{ .x = 0, .y = 0 }, "origin")?;
+    _ = map.insert(testing.allocator, .{ .x = 1, .y = -1 }, "corner")?;
+    @expect(std.mem.eql(u8, map.get(Point{ .x = 1, .y = -1 }).unwrap(), "corner"));
+    @expect(map.get(Point{ .x = -1, .y = 1 }).is_none());
+    map.verify();
+}
+
+test HashMap "void values make a set" {
+    let mut map: HashMap(u32, void) = .empty;
+    defer map.deinit(testing.allocator);
+    for ([_]u32{ 3, 1, 3, 2, 1 }) |key| {
+        _ = map.insert(testing.allocator, key, {})?;
+    }
+    @expect(map.len() == 3);
+    @expect(map.contains_key(2u32) and !map.contains_key(4u32));
+}
+
+test HashMap "another hasher" {
+    let mut map: HashMap([]u8, u32, std.hash.Rapidhash) = .empty;
+    defer map.deinit(testing.allocator);
+    let words = [_][]u8{ "one", "two", "three", "two", "one", "one" };
+    for (words) |word| {
+        map.entry(testing.allocator, word)?.or_insert(0) += 1;
+    }
+    let one: []u8 = "one";
+    let two: []u8 = "two";
+    let three: []u8 = "three";
+    @expect(map.len() == 3);
+    @expect(map.get(one).unwrap() == 3 and map.get(two).unwrap() == 2);
+    @expect(map.get(three).unwrap() == 1);
+    map.verify();
+}
+
+test HashMap "a pinned seed hashes the same every run" {
+    let seed = NonZero(u64).new_unchecked(42);
+    let mut a = HashMap(u32, u32).with_seed(seed);
+    defer a.deinit(testing.allocator);
+    let mut b = HashMap(u32, u32).with_capacity_and_seed(testing.allocator, 8, seed)?;
+    defer b.deinit(testing.allocator);
+    _ = a.insert(testing.allocator, 5, 0)?;
+    @expect(a.seed == .some(seed) and b.seed == .some(seed));
+    @expect(a.hash(5u32) == b.hash(5u32));
+}
+
+test HashMap "the seed is the only state past the table" {
+    @expect(@sizeOf(HashMap(u32, u32)) == @sizeOf(HashTable(KeyValue(u32, u32))) + @sizeOf(u64));
+}
+
+test HashMap "a seed is picked when the map first allocates" {
+    let mut map: HashMap(u32, u32) = .empty;
+    defer map.deinit(testing.allocator);
+    @expect(map.seed.is_none() and !map.contains_key(1u32));
+    _ = map.insert(testing.allocator, 1, 1)?;
+    let settled = map.seed;
+    @expect(settled.is_some() == std.os.HAS_BACKEND);
+
+    // Growing and clearing keep it
+    for (2..100) |k| {
+        _ = map.insert(testing.allocator, @intCast(u32, k), 0)?;
+    }
+    map.clear();
+    map.reserve(testing.allocator, 1000)?;
+    @expect(map.seed == settled);
+    map.verify();
+}
+
+test HashMap "entry: occupied and vacant" {
+    let mut map: HashMap(u32, u32) = .empty;
+    defer map.deinit(testing.allocator);
+    for ([_]u32{ 1, 2, 3 }) |k| {
+        _ = map.insert(testing.allocator, k, k * 10)?;
+    }
+
+    // Replacing an existing value
+    match (map.entry(testing.allocator, 1)?) {
+        .occupied => |occupied| {
+            @expect(occupied.key() == 1 and occupied.get() == 10);
+            @expect(occupied.insert(100) == 10);
+        },
+        .vacant => @expect(false),
+    }
+    @expect(map.get(1u32).unwrap() == 100 and map.len() == 3);
+
+    // Changing a value in place
+    match (map.entry(testing.allocator, 2)?) {
+        .occupied => |occupied| {
+            let mut writable = occupied;
+            writable.get() *= 10;
+        },
+        .vacant => @expect(false),
+    }
+    @expect(map.get(2u32).unwrap() == 200);
+
+    // Removing an entry
+    match (map.entry(testing.allocator, 3)?) {
+        .occupied => |occupied| @expect(occupied.remove() == 30),
+        .vacant => @expect(false),
+    }
+    @expect(map.get(3u32).is_none() and map.len() == 2);
+
+    // Inserting a new key
+    match (map.entry(testing.allocator, 10)?) {
+        .occupied => @expect(false),
+        .vacant => |vacant| {
+            @expect(vacant.key == 10);
+            @expect(vacant.insert(1000) == 1000);
+        },
+    }
+    @expect(map.get(10u32).unwrap() == 1000 and map.len() == 3);
+    map.verify();
+}
+
+test HashMap "entry: or_insert, or_insert_with, or_insert_with_key and and_modify" {
+    let mut map: HashMap(u32, u32) = .empty;
+    defer map.deinit(testing.allocator);
+
+    let increment = fn(value: &mut u32): void {
+        value += 1;
+    };
+
+    for ([_]u32{ 1, 2, 1, 3, 1, 2 }) |key| {
+        _ = map.entry(testing.allocator, key)?.and_modify(increment).or_insert(1);
+    }
+    @expect(map.get(1u32).unwrap() == 3 and map.get(2u32).unwrap() == 2);
+    @expect(map.get(3u32).unwrap() == 1);
+
+    let mut calls: usize = 0;
+    let make = fn(): u32 {
+        calls += 1;
+        return 90;
+    };
+
+    for (0..2) |_| {
+        @expect(map.entry(testing.allocator, 9)?.or_insert_with(make) == 90);
+    }
+    @expect(calls == 1);
+
+    let square = fn(key: &u32): u32 {
+        return key * key;
+    };
+
+    @expect(map.entry(testing.allocator, 7)?.or_insert_with_key(square) == 49);
+    @expect(map.entry(testing.allocator, 7)?.or_insert_with_key(square) == 49);
+
+    // `Entry.insert` overwrites
+    let entry = map.entry(testing.allocator, 7)?.insert(8);
+    @expect(entry.get() == 8 and map.len() == 5);
+    map.verify();
+}
+
+test HashMap "a vacant entry gives its key back" {
+    let mut map: HashMap(u32, u32) = .empty;
+    defer map.deinit(testing.allocator);
+    match (map.entry(testing.allocator, 4)?) {
+        .occupied => @expect(false),
+        .vacant => |vacant| @expect(vacant.into_key() == 4),
+    }
+    @expect(map.is_empty());
+}
+
+test HashMap "taking entries doesn't corrupt the table" {
+    let mut map: HashMap(u64, u64) = .empty;
+    defer map.deinit(testing.allocator);
+    for (0..50) |k| {
+        let key = @intCast(u64, k);
+        _ = map.insert(testing.allocator, key, key)?;
+    }
+    for (0..50) |k| {
+        let key = @intCast(u64, k);
+        if (key % 3 == 0) {
+            match (map.entry(testing.allocator, key)?) {
+                .occupied => |occupied| {
+                    _ = occupied.remove_entry();
+                },
+                .vacant => @expect(false),
+            }
+        }
+        map.verify();
+    }
+    @expect(map.len() == 33);
+}
+
+test HashMap "try_insert leaves an existing key alone" {
+    let mut map: HashMap(u32, u32) = .empty;
+    defer map.deinit(testing.allocator);
+    let first = map.try_insert(testing.allocator, 1, 10)?;
+    @expect(first.unwrap() == 10);
+
+    match (map.try_insert(testing.allocator, 1, 20)?) {
+        .ok => @expect(false),
+        .err => |err| {
+            @expect(err.value == 20 and err.entry.get() == 10);
+        },
+    }
+    @expect(map.get(1u32).unwrap() == 10 and map.len() == 1);
+}
+
+test HashMap "iter, keys and values" {
+    let mut map: HashMap(u64, u64) = .empty;
+    defer map.deinit(testing.allocator);
+    for (0..32) |k| {
+        let key = @intCast(u64, k);
+        _ = map.insert(testing.allocator, key, key * 2)?;
+    }
+
+    let mut seen: u64 = 0;
+    let mut it = map.iter();
+    @expect(it.len() == 32);
+    while (it.next()) |.{ |key|, |value| }| {
+        @expect(value == key * 2);
+        seen |= 1u64 << @intCast(u6, key);
+        value += 1;
+    }
+    @expect(seen == 0xFFFF_FFFF and it.len() == 0);
+
+    let mut key_sum: u64 = 0;
+    let mut keys = map.keys();
+    while (keys.next()) |key| {
+        key_sum += key;
+    }
+    @expect(key_sum == 31 * 32 / 2);
+
+    let mut values = map.values();
+    while (values.next()) |value| {
+        value -= 1;
+    }
+
+    let view: &HashMap(u64, u64) = &map;
+    let mut value_sum: u64 = 0;
+    let mut reading = view.values();
+    while (reading.next()) |value| {
+        let read: &u64 = value;
+        value_sum += read;
+    }
+    @expect(value_sum == 31 * 32);
+}
+
+test HashMap "retain" {
+    let mut map: HashMap(u64, u64) = .empty;
+    defer map.deinit(testing.allocator);
+    for (0..100) |k| {
+        let key = @intCast(u64, k);
+        _ = map.insert(testing.allocator, key, key * 10)?;
+    }
+    map.retain(fn(key: &u64, value: &mut u64): bool {
+        value += 1;
+        return key % 2 == 0;
+    });
+    @expect(map.len() == 50);
+    for (0..100) |k| {
+        let key = @intCast(u64, k);
+        if (key % 2 == 0) {
+            @expect(map.get(key).unwrap() == key * 10 + 1);
+        } else {
+            @expect(!map.contains_key(key));
+        }
+    }
+    map.verify();
+}
+
+test HashMap "extract_if" {
+    let mut map: HashMap(u64, u64) = .empty;
+    defer map.deinit(testing.allocator);
+    for (0..8) |k| {
+        let key = @intCast(u64, k);
+        _ = map.insert(testing.allocator, key, key * 10)?;
+    }
+
+    let even = fn(key: &u64, value: &mut u64): bool {
+        value += 1;
+        return key % 2 == 0;
+    };
+
+    let mut extract = map.extract_if();
+    let mut count: usize = 0;
+    while (extract.next(even)) |.{ |key|, |value| }| {
+        @expect(key % 2 == 0 and value == key * 10 + 1);
+        count += 1;
+    }
+    @expect(count == 4 and map.len() == 4);
+    for (0..8) |k| {
+        let key = @intCast(u64, k);
+        if (key % 2 == 1) @expect(map.get(key).unwrap() == key * 10 + 1);
+    }
+    map.verify();
+}
+
+test HashMap "drain" {
+    let mut map: HashMap(u64, u64) = .empty;
+    defer map.deinit(testing.allocator);
+    for (0..40) |k| {
+        let key = @intCast(u64, k);
+        _ = map.insert(testing.allocator, key, key)?;
+    }
+    let cap = map.capacity();
+
+    let mut drain = map.drain();
+    @expect(drain.len() == 40);
+    let mut sum: u64 = 0;
+    while (drain.next()) |.{ |key|, |value| }| {
+        @expect(key == value);
+        sum += key;
+    }
+    @expect(sum == 39 * 40 / 2 and map.is_empty() and map.capacity() == cap);
+
+    // The drained map is usable again
+    _ = map.insert(testing.allocator, 1, 1)?;
+    @expect(map.get(1u64).unwrap() == 1);
+    map.verify();
+}
+
+test HashMap "reserve, shrink_to, shrink_to_fit and clear" {
+    let mut map: HashMap(u64, u64) = .empty;
+    defer map.deinit(testing.allocator);
+    map.reserve(testing.allocator, 100)?;
+    let cap = map.capacity();
+    @expect(cap >= 100);
+    for (0..100) |k| {
+        let key = @intCast(u64, k);
+        _ = map.insert(testing.allocator, key, key)?;
+    }
+    @expect(map.capacity() == cap);
+
+    map.retain(fn(key: &u64, _: &mut u64): bool {
+        return key < 10;
+    });
+    map.shrink_to(testing.allocator, 50)?;
+    @expect(map.capacity() >= 50 and map.capacity() < cap);
+    map.shrink_to_fit(testing.allocator)?;
+    @expect(map.capacity() >= 10 and map.capacity() < 50);
+    for (0..10) |k| {
+        @expect(map.get(@intCast(u64, k)).unwrap() == @intCast(u64, k));
+    }
+    map.verify();
+
+    map.clear();
+    @expect(map.is_empty() and map.capacity() > 0);
+    map.shrink_to_fit(testing.allocator)?;
+    @expect(map.allocation_size() == 0);
+}
+
+test HashMap "capacity is never less than len" {
+    let mut map: HashMap(u64, u64) = .empty;
+    defer map.deinit(testing.allocator);
+    for (0..300) |k| {
+        let key = @intCast(u64, k);
+        _ = map.insert(testing.allocator, key, key)?;
+        @expect(map.capacity() >= map.len());
+    }
+}
+
+test HashMap "clone is independent" {
+    let mut map: HashMap(u32, u32) = .empty;
+    defer map.deinit(testing.allocator);
+    for (0..20) |k| {
+        let key = @intCast(u32, k);
+        _ = map.insert(testing.allocator, key, key)?;
+    }
+
+    let mut copy = map.clone(testing.allocator)?;
+    defer copy.deinit(testing.allocator);
+    @expect(copy.eql(map));
+    _ = map.remove(3u32);
+    copy.get(4u32).unwrap() = 40;
+    @expect(!map.contains_key(3u32) and copy.contains_key(3u32));
+    @expect(map.get(4u32).unwrap() == 4);
+    @expect(!copy.eql(map));
+    copy.verify();
+}
+
+test HashMap "eql compares keys and values, not order" {
+    let mut a: HashMap(u32, u32) = .empty;
+    defer a.deinit(testing.allocator);
+    let mut b: HashMap(u32, u32) = .empty;
+    defer b.deinit(testing.allocator);
+    @expect(a.eql(b));
+
+    for (0..10) |k| {
+        let key = @intCast(u32, k);
+        _ = a.insert(testing.allocator, key, key)?;
+        _ = b.insert(testing.allocator, 9 - key, 9 - key)?;
+    }
+    @expect(a.eql(b) and b.eql(a));
+    b.get(0u32).unwrap() = 1;
+    @expect(!a.eql(b));
+    _ = b.remove(0u32);
+    @expect(!a.eql(b) and !b.eql(a));
+}
+
+test HashMap "a failed insert leaves the map unchanged" {
+    let mut failing: testing.FailingAllocator(.{ .fail_index = .some(1uz) }) =
+        .new(testing.allocator);
+    let allocator = failing.allocator();
+    let mut map = HashMap(u32, u32).with_capacity(allocator, 3)?;
+    defer map.deinit(allocator);
+    for (0..3) |k| {
+        let key = @intCast(u32, k);
+        _ = map.insert(allocator, key, key)?;
+    }
+
+    let size = map.allocation_size();
+    @expect(map.insert(allocator, 3, 3).is_err_and(fn(err: &AllocError): bool {
+        return err == .out_of_memory;
+    }));
+    @expect(map.len() == 3 and map.allocation_size() == size);
+    @expect(!map.contains_key(3u32) and map.get(2u32).unwrap() == 2);
+    map.verify();
+}

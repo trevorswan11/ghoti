@@ -8,9 +8,11 @@ import "control.gh" as _;
 import "bucket.gh" as _;
 import "raw.gh" as _;
 import "table.gh" as table;
+import "map.gh" as map;
 import "equivalent.gh" as equivalent;
 
 pub const HashTable = table.HashTable;
+pub const HashMap = map.HashMap;
 pub const Equivalent = equivalent.Equivalent;
 
 test {
@@ -18,4 +20,5 @@ test {
     import "bucket.gh";
     import "raw.gh";
     import "table.gh";
+    import "map.gh";
 }

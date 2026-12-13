@@ -13,6 +13,7 @@ pub const ArrayList = array_list.ArrayList;
 pub const AnyError = any_error.AnyError;
 pub const ErrorInfo = any_error.ErrorInfo;
 pub const HashTable = hash_table.HashTable;
+pub const HashMap = hash_table.HashMap;
 pub const Equivalent = hash_table.Equivalent;
 pub const NonZero = non_zero.NonZero;
 
