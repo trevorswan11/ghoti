@@ -49,8 +49,8 @@ class layout_engine {
     auto render(std::ostream& os) -> void;
     auto render(doc_id root, std::ostream& os) -> void;
 
-    // The trailing-comma flags of the groups rendered broken though nothing forced them
-    [[nodiscard]] auto newly_broken() const noexcept -> gsl::span<const bool* const> {
+    // The source's lists whose groups were rendered broken though nothing forced them
+    [[nodiscard]] auto newly_broken() const noexcept -> gsl::span<const written_list> {
         return newly_broken_;
     }
 
@@ -98,7 +98,7 @@ class layout_engine {
     u16          indent_spaces_;
     // Off while a layout is only being tried out
     mutable bool                     recording_{true};
-    mutable std::vector<const bool*> newly_broken_;
+    mutable std::vector<written_list> newly_broken_;
 };
 
 } // namespace ghoti::syntax

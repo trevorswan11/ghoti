@@ -102,7 +102,7 @@ auto layout_engine::lay_out(layout_state& state,
                 }};
                 const bool flat{!g.force_break && (fits_here() || fits_once_broken())};
                 if (recording_ && !flat && !g.force_break && g.written) {
-                    newly_broken_.emplace_back(g.written);
+                    newly_broken_.emplace_back(*g.written);
                 }
                 stack.emplace_back(
                     g.child, indent_cols, flat ? layout_mode::FLAT : layout_mode::BREAK);

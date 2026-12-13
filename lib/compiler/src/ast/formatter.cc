@@ -443,14 +443,14 @@ auto formatter::commented_delimited(std::string_view open,
                                   trailing_comma,
                                   force_break || list.has_comments,
                                   force_break && !list.has_comments,
-                                  force_break.flag);
+                                  force_break.list);
 }
 
 auto formatter::settled(const AST& ast, std::string_view source, u16 max_width, u16 indent_spaces)
     -> std::string {
     // Lays out again with each list it broke kept broken, as its trailing comma read back would
     constexpr usize                           MAX_PASSES{4};
-    ankerl::unordered_dense::set<const bool*> kept_broken;
+    broken_lists                              kept_broken;
     std::string                               formatted;
     // The source is lexed for its comments once, however many times it is laid out
     std::ostringstream first;
@@ -617,7 +617,7 @@ auto formatter::alternatives_head(std::vector<syntax::doc_id>  alternatives,
             doc_manager_.concat({doc_manager_.join(std::move(alternatives), sep), trailer}),
             force_break,
             false,
-            guard ? nullptr : force_break.flag),
+            guard ? stdx::option<syntax::written_list>{} : force_break.list),
         guard_clause,
         doc_manager_.text("=> "),
     });
@@ -891,8 +891,9 @@ auto formatter::format_field_aggregate(const Node&    node,
     const auto field_count{entries.size()};
     format_members(entries, node.members, node.member_cfg_groups, node.tests);
 
-    head.emplace_back(
-        aggregate_body(std::move(entries), field_count, {force_break, &node.fields_force_break}));
+    head.emplace_back(aggregate_body(std::move(entries),
+                                     field_count,
+                                     {force_break, syntax::written_list{node.fields_force_break}}));
     return doc_manager_.concat(std::move(head));
 }
 
@@ -1066,8 +1067,10 @@ auto formatter::format_enum(const enum_expr& node) -> syntax::doc_id {
         head.emplace_back(format(*node.underlying));
         head.emplace_back(doc_manager_.text(" "));
     }
-    head.emplace_back(aggregate_body(
-        std::move(entries), value_count, {force_break, &node.enumerations_force_break}));
+    head.emplace_back(
+        aggregate_body(std::move(entries),
+                       value_count,
+                       {force_break, syntax::written_list{node.enumerations_force_break}}));
     return doc_manager_.concat(std::move(head));
 }
 
@@ -1186,7 +1189,7 @@ auto formatter::aggregate_body(std::vector<syntax::doc_id> entries,
                               }),
                               force_break,
                               false,
-                              force_break.flag);
+                              force_break.list);
 }
 
 auto formatter::attribute_list_doc(const attribute_list& list) -> syntax::doc_id {
@@ -1512,7 +1515,7 @@ auto formatter::call_arguments(syntax::doc_id  callee,
     }
 
     // An argument that always breaks breaks the list, as it will once a trailing comma is added
-    const list_break breaks{force_break || any_item_breaks(args), force_break.flag};
+    const list_break breaks{force_break || any_item_breaks(args), force_break.list};
 
     // One that opens with a bracket hugs when its first line fits
     const auto expanded{doc_manager_.concat({
@@ -2147,7 +2150,7 @@ auto formatter::visit(node_id id, const match_expr& node) -> syntax::doc_id {
                                true,
                                written(node.arms_force_break),
                                false,
-                               &node.arms_force_break),
+                               syntax::written_list{node.arms_force_break}),
     });
 }
 

@@ -52,15 +52,18 @@ class formatter {
                                                    u16 indent_spaces          = 4) -> std::string;
 
   private:
-    // Whether a list is kept broken, with the source flag a trailing comma on it would set
+    // Whether a list is kept broken, with the source's list a layout names if it breaks it
     struct list_break {
-        bool        forced{false};
-        const bool* flag{nullptr};
+        bool                               forced{false};
+        stdx::option<syntax::written_list> list{};
 
-        constexpr list_break(bool forced = false, const bool* flag = nullptr) noexcept
-            : forced{forced}, flag{flag} {}
-        constexpr operator bool() const noexcept { return forced; }
+        list_break(bool forced = false, stdx::option<syntax::written_list> list = {}) noexcept
+            : forced{forced}, list{list} {}
+        operator bool() const noexcept { return forced; }
     };
+
+    using broken_lists =
+        ankerl::unordered_dense::set<syntax::written_list, syntax::written_list::hasher>;
 
     struct comment_item {
         std::string_view text;
@@ -117,9 +120,10 @@ class formatter {
         return {std::move(comments_), std::move(line_starts_)};
     }
 
-    // `flag` as the source wrote it, or as an earlier layout's own trailing comma would have
-    [[nodiscard]] auto written(const bool& flag) const -> list_break {
-        return {flag || (kept_broken_ && kept_broken_->contains(&flag)), &flag};
+    // A list's trailing comma as the source wrote it, or as an earlier layout would have
+    [[nodiscard]] auto written(const bool& trailing_comma) const -> list_break {
+        const syntax::written_list list{trailing_comma};
+        return {trailing_comma || (kept_broken_ && kept_broken_->contains(list)), list};
     }
 
     template <IndexableID ID> auto format(ID id) -> syntax::doc_id {
@@ -367,9 +371,9 @@ class formatter {
     u16                 indent_spaces_;
     std::string_view    source_;
     // The lists an earlier layout broke, read as though the source had their trailing commas
-    stdx::option<const ankerl::unordered_dense::set<const bool*>&> kept_broken_;
+    stdx::option<const broken_lists&> kept_broken_;
     // The lists this layout broke on its own
-    std::vector<const bool*>  newly_broken_;
+    std::vector<syntax::written_list> newly_broken_;
     std::vector<comment_item> comments_;
     usize                     comment_idx_{0};
     std::vector<usize>        line_starts_;
