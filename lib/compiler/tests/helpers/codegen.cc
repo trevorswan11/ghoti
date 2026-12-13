@@ -67,8 +67,7 @@ auto ir_text(llvm::Module& mod) -> std::string { return codegen::llvm_lowering::
 
 namespace {
 
-// Test processes share the compiler_rt they build, apart from the user's own cache. The archive is
-// named for the test executable too, so a rebuilt one never reads what an older one made
+// Test processes share a compiler_rt cache of their own, keyed by the test executable too
 struct shared_test_cache {
     shared_test_cache() {
         if (get_env("GHOTI_CACHE_DIR")) { return; }
