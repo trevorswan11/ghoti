@@ -39,6 +39,15 @@
 
 namespace ghoti::sema::analysis {
 
+auto compilation::enum_valid_range(const nominal& n,
+                                   sema::type&    underlying,
+                                   bool non_exhaustive) const -> stdx::option<sema::valid_range> {
+    if (non_exhaustive) { return stdx::none; }
+    const auto bits{underlying.get_kind() == sema::type_kind::INT ? sema::int_width(underlying)
+                                                                  : static_cast<u16>(ptr_bits())};
+    return sema::covering_range(n.enum_values, bits);
+}
+
 auto compilation::synthesize_enum(nominal&                                    n,
                                   gsl::span<const std::string>                names,
                                   std::vector<big_int>                        values,
@@ -58,7 +67,9 @@ auto compilation::synthesize_enum(nominal&                                    n,
                                          ctx_.pool.get_many_pending(0),
                                          *n.owner->source,
                                          gsl::span<const gsl::not_null<sema::type*>>{sources},
-                                         gsl::span<const std::string_view>{variant_names});
+                                         gsl::span<const std::string_view>{variant_names},
+                                         stdx::option<ast::node_id>{},
+                                         enum_valid_range(n, underlying, non_exhaustive));
     n.state       = nominal_state::RESOLVED;
     n.synthesized = true;
 }

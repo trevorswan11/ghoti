@@ -1,6 +1,10 @@
 #pragma once
 
+#include <gsl/span>
+#include <stdx/option.hh>
 #include <stdx/types.hh>
+
+#include "support/big_int.hh"
 
 namespace ghoti::sema {
 
@@ -27,5 +31,9 @@ struct valid_range {
         return valid_range{.start = start, .end = (end + count) & mask(), .bits = bits};
     }
 };
+
+// The smallest wrapping range of a `bits`-wide integer that holds every one of `values`
+[[nodiscard]] auto covering_range(gsl::span<const big_int> values, u16 bits)
+    -> stdx::option<valid_range>;
 
 } // namespace ghoti::sema

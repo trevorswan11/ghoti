@@ -320,7 +320,11 @@ auto type_translator::translate_union(const sema::types::union_t& u, const sema:
     const auto layout{u.is_untagged ? stdx::option<gir::union_layout>{}
                                     : stdx::option<gir::union_layout>{union_layout_of(original)}};
     if (const auto filled{layout ? layout->tag.as_opt<gir::niche_filled>() : stdx::none}) {
-        auto* union_ty{translate_slot(*u.fields[filled->data_variant])};
+        auto* scalar_ty{filled->at.is_pointer
+                            ? static_cast<llvm::Type*>(get_ptr_ty())
+                            : llvm::IntegerType::get(context_, filled->at.valid.bits)};
+        auto* union_ty{with_scalar_type(
+            translate_slot(*u.fields[filled->data_variant]), filled->at.offset, scalar_ty)};
         // Lowering tells an aggregate's value from its address by the value not being a pointer,
         // so a union that is one pointer stays a struct of it
         if (union_ty->isPointerTy()) {
@@ -361,6 +365,34 @@ auto type_translator::translate_union(const sema::types::union_t& u, const sema:
     }
     union_ty->setBody(elements);
     return union_ty;
+}
+
+// A `bool` is an `i1` that fills a byte, so a union that keeps spare byte values there widens it
+auto type_translator::with_scalar_type(llvm::Type* ty, u64 offset, llvm::Type* scalar)
+    -> llvm::Type* {
+    const auto& dl{module_.getDataLayout()};
+    if (auto* st{llvm::dyn_cast<llvm::StructType>(ty)}) {
+        const auto* placed{dl.getStructLayout(st)};
+        const auto  at{placed->getElementContainingOffset(offset)};
+        auto*       inner{st->getElementType(at)};
+        auto*       widened{with_scalar_type(inner, offset - placed->getElementOffset(at), scalar)};
+        if (widened == inner) { return ty; }
+        std::vector<llvm::Type*> elements{st->elements()};
+        elements[at] = widened;
+        return llvm::StructType::get(context_, elements, st->isPacked());
+    }
+    if (auto* arr{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
+        // The niche is in the first element, which the rest then follow
+        auto* inner{arr->getElementType()};
+        auto* widened{with_scalar_type(inner, offset, scalar)};
+        if (widened == inner) { return ty; }
+        if (arr->getNumElements() == 1) {
+            return llvm::StructType::get(context_, llvm::ArrayRef<llvm::Type*>{widened});
+        }
+        return llvm::StructType::get(
+            context_, {widened, llvm::ArrayType::get(inner, arr->getNumElements() - 1)});
+    }
+    return scalar;
 }
 
 auto type_translator::union_layout_of(const sema::type& type) -> gir::union_layout {

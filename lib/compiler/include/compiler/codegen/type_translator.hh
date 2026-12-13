@@ -48,6 +48,9 @@ class type_translator {
     // A struct (or array of them) whose `@[align(n)]` fields raise its alignment past LLVM's
     [[nodiscard]] auto explicit_alignment_of(const sema::type& type)
         -> stdx::option<sema::alignment>;
+    // `ty` with the scalar at byte `offset` typed as `scalar`, itself when it already is
+    [[nodiscard]] auto with_scalar_type(llvm::Type* ty, u64 offset, llvm::Type* scalar)
+        -> llvm::Type*;
     // How the tagged union `type` is laid out, worked out once per type
     [[nodiscard]] auto union_layout_of(const sema::type& type) -> gir::union_layout;
     [[nodiscard]] auto union_members() const noexcept -> const union_member_map& {

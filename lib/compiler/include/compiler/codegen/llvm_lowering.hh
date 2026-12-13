@@ -147,6 +147,8 @@ class llvm_lowering {
     auto emit_niche_tag(const gir::instruction&  inst,
                         const gir::niche_filled& filled,
                         llvm::IntegerType*       tag_ty) -> llvm::Value*;
+    // `value` as a `ty`, which differs from its own type only where a niche's scalar was widened
+    [[nodiscard]] auto widened_constant(llvm::Constant* value, llvm::Type* ty) -> llvm::Constant*;
     // `whole` with the scalar at byte `offset` replaced by `scalar`
     [[nodiscard]] auto with_scalar_at(llvm::Constant* whole, u64 offset, llvm::Constant* scalar)
         -> llvm::Constant*;
