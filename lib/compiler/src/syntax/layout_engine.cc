@@ -101,6 +101,9 @@ auto layout_engine::lay_out(layout_state& state,
                            measure_line(stack, {}, width_left, line_rule::FLAT, 0);
                 }};
                 const bool flat{!g.force_break && (fits_here() || fits_once_broken())};
+                if (recording_ && !flat && !g.force_break && g.written) {
+                    newly_broken_.emplace_back(*g.written);
+                }
                 stack.emplace_back(
                     g.child, indent_cols, flat ? layout_mode::FLAT : layout_mode::BREAK);
             },
@@ -276,7 +279,9 @@ auto layout_engine::broken_end(const layout_state& state, doc_id child, u16 inde
     auto simulated{state};
     simulated.stack.emplace_back(child, indent_cols, layout_mode::BREAK);
     std::ostream discard{nullptr};
+    const bool   recording{std::exchange(recording_, false)};
     lay_out(simulated, state.stack.size(), discard, false);
+    recording_ = recording;
     return simulated.current_width;
 }
 
@@ -286,7 +291,9 @@ auto layout_engine::stays_flat(const layout_state& state, doc_id child, u16 inde
     simulated.lines = 0;
     simulated.stack.emplace_back(child, indent_cols, layout_mode::FLAT);
     std::ostream discard{nullptr};
+    const bool   recording{std::exchange(recording_, false)};
     lay_out(simulated, state.stack.size(), discard, true);
+    recording_ = recording;
     return simulated.lines == 0;
 }
 

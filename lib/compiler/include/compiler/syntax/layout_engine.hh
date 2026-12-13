@@ -49,6 +49,11 @@ class layout_engine {
     auto render(std::ostream& os) -> void;
     auto render(doc_id root, std::ostream& os) -> void;
 
+    // The source's lists whose groups were rendered broken though nothing forced them
+    [[nodiscard]] auto newly_broken() const noexcept -> gsl::span<const written_list> {
+        return newly_broken_;
+    }
+
   private:
     // What measuring the rest of a line breaks besides the commands' own modes
     enum class line_rule : u8 {
@@ -91,6 +96,9 @@ class layout_engine {
     doc_manager& doc_manager_;
     u16          max_width_;
     u16          indent_spaces_;
+    // Off while a layout is only being tried out
+    mutable bool                     recording_{true};
+    mutable std::vector<written_list> newly_broken_;
 };
 
 } // namespace ghoti::syntax

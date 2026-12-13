@@ -25,8 +25,11 @@ auto doc_manager::concat(std::vector<doc_id> parts) -> doc_id {
     return add<docs::concat>(std::move(parts));
 }
 
-auto doc_manager::group(doc_id child, bool force_break, bool hinted) -> doc_id {
-    return add<docs::group>(child, force_break, hinted);
+auto doc_manager::group(doc_id                     child,
+                        bool                       force_break,
+                        bool                       hinted,
+                        stdx::option<written_list> written) -> doc_id {
+    return add<docs::group>(child, force_break, hinted, false, written);
 }
 
 auto doc_manager::prefix_group(doc_id child, bool force_break) -> doc_id {
@@ -116,8 +119,11 @@ auto doc_manager::without_trailing_hard_line(doc_id id) -> doc_id {
         return nest(without_trailing_hard_line(i->child));
     }
     if (const auto g{node.as_opt<docs::group>()}) {
-        return add<docs::group>(
-            without_trailing_hard_line(g->child), g->force_break, g->hinted, g->flat_rest);
+        return add<docs::group>(without_trailing_hard_line(g->child),
+                                g->force_break,
+                                g->hinted,
+                                g->flat_rest,
+                                g->written);
     }
     return id;
 }
@@ -160,14 +166,15 @@ auto doc_manager::delimited(std::string_view    open,
     return delimited(open, close, std::move(items), {}, pad, trailing_comma, force_break);
 }
 
-auto doc_manager::delimited(std::string_view    open,
-                            std::string_view    close,
-                            std::vector<doc_id> items,
-                            std::vector<doc_id> item_trailers,
-                            bool                pad,
-                            bool                trailing_comma,
-                            bool                force_break,
-                            bool                hinted) -> doc_id {
+auto doc_manager::delimited(std::string_view           open,
+                            std::string_view           close,
+                            std::vector<doc_id>        items,
+                            std::vector<doc_id>        item_trailers,
+                            bool                       pad,
+                            bool                       trailing_comma,
+                            bool                       force_break,
+                            bool                       hinted,
+                            stdx::option<written_list> written) -> doc_id {
     if (items.empty()) { return owned(fmt::format("{}{}", open, close)); }
     const auto edge{pad ? line() : soft_line()};
 
@@ -205,7 +212,9 @@ auto doc_manager::delimited(std::string_view    open,
                      text(close),
                  }),
                  force_break || has_trailers || last_ends_line,
-                 hinted && !has_trailers && !last_ends_line);
+                 hinted && !has_trailers && !last_ends_line,
+                 // Only a list that takes a trailing comma as it breaks is read back as written so
+                 trailing_comma && !last_ends_line ? written : stdx::option<written_list>{});
 }
 
 } // namespace ghoti::syntax
