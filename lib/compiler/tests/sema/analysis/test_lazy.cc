@@ -244,6 +244,7 @@ TEST_CASE("A cancel flag set during a long compile-time evaluation stops it") {
     mod::memory_loader loader;
     loader.add("main.gh", R"(
         const spin = fn(): u64 {
+            @setEvalUnrollLimit(4000000001);
             let mut i: u64 = 0;
             while (i < 4000000000) { i += 1; }
             return i;

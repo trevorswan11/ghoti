@@ -11,7 +11,7 @@ namespace ghoti::tests {
 
 TEST_CASE("Environment variables get and set") {
     set_env("GHOTI_TEST_VAR", "hello_world");
-    const auto& val{UNWRAP(get_env("GHOTI_TEST_VAR"))};
+    const auto val{UNWRAP(get_env("GHOTI_TEST_VAR"))};
     CHECK(val == "hello_world");
 }
 
