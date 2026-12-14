@@ -25,14 +25,16 @@ enum class input_kind : u8 {
     ASSEMBLY,              // `.s`
     PREPROCESSED_ASSEMBLY, // `.S`, which needs a C preprocessor ghoti doesn't have
     LLVM_IR,               // `.ll` `.bc`
-    FOREIGN_SOURCE,        // `.c` `.cpp` `.asm` ..., which another compiler builds
+    C_SOURCE,              // `.c`, which the build compiles with the clang it links
+    FOREIGN_SOURCE,        // `.cpp` `.asm` ..., which another compiler builds
 };
 
 [[nodiscard]] auto input_kind_of(const std::filesystem::path& path) -> input_kind;
 
 // Whether an input of this kind is turned into an object before it links
 [[nodiscard]] constexpr auto is_compiled_input(input_kind kind) noexcept -> bool {
-    return kind == input_kind::ASSEMBLY || kind == input_kind::LLVM_IR;
+    return kind == input_kind::ASSEMBLY || kind == input_kind::LLVM_IR ||
+           kind == input_kind::C_SOURCE;
 }
 
 // Why ghoti can't take an input of this kind at all, none for one it can

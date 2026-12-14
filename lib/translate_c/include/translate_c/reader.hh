@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <stdx/option.hh>
@@ -70,5 +71,11 @@ struct read_result {
 
 // Reads `options.header` as C
 [[nodiscard]] auto read(const read_options& options) -> read_result;
+
+// Compiles the C source `options.header` names into the object at `object`, at clang's `-O`
+// `level`. Nothing is translated. LLVM's targets are registered by whoever calls this
+[[nodiscard]] auto compile(const read_options&          options,
+                           const std::filesystem::path& object,
+                           std::string_view             level) -> read_result;
 
 } // namespace ghoti::translate_c

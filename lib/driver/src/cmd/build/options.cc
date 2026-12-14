@@ -637,6 +637,11 @@ auto compilation::prepare_link_inputs() -> stdx::result<void, clap::error> {
                                      fmt::format("file '{}' not found", input.path.string()),
                                      clap::error::FILE_NOT_FOUND);
         }
+        if (input.kind == codegen::input_kind::C_SOURCE) {
+            inputs.emplace_back(TRY(compile_c(input.path)));
+            c_objects_.emplace_back(inputs.back());
+            continue;
+        }
         // Kept out of the output's directory, which may be one only the output may be written to
         auto object{tempfile::make_temp_path("input")};
         object += ".o";
@@ -651,6 +656,30 @@ auto compilation::prepare_link_inputs() -> stdx::result<void, clap::error> {
         inputs.emplace_back(kept->path);
     }
     return {};
+}
+
+auto compilation::compile_c(const std::filesystem::path& source)
+    -> stdx::result<std::filesystem::path, clap::error> {
+    // Clang's levels, by what ghoti's own code is optimized for
+    const auto level{[&]() -> std::string_view {
+        switch (opts_.opt_opts.level) {
+        case codegen::opt_level::O0: return "0";
+        case codegen::opt_level::O1: return "1";
+        case codegen::opt_level::O3: return "3";
+        case codegen::opt_level::Os: return "s";
+        case codegen::opt_level::Oz: return "z";
+        default:                     return "2";
+        }
+    }()};
+    // Clang makes its own target machine, from the targets registered here
+    codegen::initialize_all_targets();
+    auto object{c_headers_.compiled(source, level)};
+    if (!object) {
+        return clap::fatal_error(error_stream_,
+                                 object.error().get_message().value_or(GHOTI_UNKNOWN_ERROR),
+                                 clap::error::C_SOURCE_FAILED);
+    }
+    return std::move(*object);
 }
 
 auto compilation::link_inputs()
@@ -692,6 +721,19 @@ auto compilation::build_without_source(codegen::output_type type)
                                      fmt::format("file '{}' not found", input.path.string()),
                                      clap::error::FILE_NOT_FOUND);
         }
+        if (input.kind == codegen::input_kind::C_SOURCE) {
+            const auto      object{TRY(compile_c(input.path))};
+            std::error_code ec;
+            std::filesystem::copy_file(
+                object, opts_.output_path, std::filesystem::copy_options::overwrite_existing, ec);
+            if (ec) {
+                return clap::fatal_error(
+                    error_stream_,
+                    fmt::format("could not write to '{}'", path_utils::display(opts_.output_path)),
+                    clap::error::IO_ERROR);
+            }
+            return {};
+        }
         auto built{codegen::compile_foreign_input(
             input.path, input.kind, opts_.target_opts, opts_.opt_opts, opts_.output_path)};
         if (!built) { return report_codegen_error(error_stream_, built.error()); }
@@ -713,7 +755,8 @@ auto compilation::linker_options() -> codegen::extra_linker_options {
         .library_paths = opts_.library_paths,
         .libraries     = opts_.libraries,
     };
-    linker_opts.strip = opts_.strip;
+    linker_opts.strip     = opts_.strip;
+    linker_opts.c_objects = c_objects_;
     if (opts_.compiler_rt) { linker_opts.compiler_rt.emplace(); }
     return linker_opts;
 }
@@ -853,6 +896,13 @@ auto add_c_header_options(gsl::not_null<CLI::App*> subcmd, c_header_options& opt
     subcmd->add_flag("--no-system-includes",
                      opts.no_system_includes,
                      "Leave this machine's C library and SDK headers out of the search");
+    subcmd
+        ->add_option("--c-flag",
+                     opts.flags,
+                     "Hand clang an argument as written when it compiles a C source, as "
+                     "'--c-flag=-fwrapv'; repeatable")
+        ->allow_extra_args(false)
+        ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
 }
 
 auto add_cache_dir_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void {

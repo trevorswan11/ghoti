@@ -38,6 +38,8 @@ struct extra_linker_options {
     gsl::span<const library_import> imports{};
     // Whether the symbol table and anything else only a debugger reads is left out of the image
     bool strip{false};
+    // Objects the build compiled from C, whose C library calls link from the target's C runtime
+    gsl::span<const std::filesystem::path> c_objects{};
 };
 
 [[nodiscard]] auto link_executable(const std::filesystem::path& object_file,

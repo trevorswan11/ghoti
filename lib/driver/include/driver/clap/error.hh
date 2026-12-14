@@ -27,6 +27,7 @@ enum class error : u64 {
     TRANSLATION_FAILED,
     INVALID_MANIFEST,
     SCRIPT_FAILED,
+    C_SOURCE_FAILED,
 };
 
 [[nodiscard]] auto fatal_error(std::ostream& os, std::string message, error code)

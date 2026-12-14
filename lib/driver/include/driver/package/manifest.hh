@@ -65,6 +65,9 @@ struct artifact {
     std::filesystem::path              root;
     std::vector<std::string>           include_dirs{};
     std::vector<std::string>           defines{};
+    // C the build compiles and links in, and what clang is handed as written when it does
+    std::vector<std::filesystem::path> c_sources{};
+    std::vector<std::string>           c_flags{};
     std::vector<std::string>           libraries{};
     std::vector<std::filesystem::path> search_dirs{};
     std::vector<std::filesystem::path> inputs{};
@@ -88,6 +91,9 @@ struct script_output {
     std::vector<std::string>           features{};
     std::vector<std::string>           include_dirs{};
     std::vector<std::string>           defines{};
+    // C the build compiles and links in, and what clang is handed as written when it does
+    std::vector<std::filesystem::path> c_sources{};
+    std::vector<std::string>           c_flags{};
     std::vector<std::string>           libraries{};
     std::vector<std::filesystem::path> search_dirs{};
     std::vector<std::filesystem::path> inputs{};

@@ -70,6 +70,10 @@ pub const emit = fn(output: build.ScriptOutput): void {
     list(output.c.include_dirs);
     write(", .defines = ");
     list(output.c.defines);
+    write(", .sources = ");
+    list(output.c.sources);
+    write(", .flags = ");
+    list(output.c.flags);
     write(" }, .link = .{ .libraries = ");
     list(output.link.libraries);
     write(", .search_dirs = ");

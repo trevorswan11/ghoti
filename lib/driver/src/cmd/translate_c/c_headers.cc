@@ -60,7 +60,12 @@ constexpr std::chrono::hours UNUSED_TRANSLATION_AGE{24 * 30};
         message += fmt::format("\nand {} more; 'ghoti translate-c' reports each in full",
                                errors - QUOTED_ERRORS);
     }
-    if (errors != 0 && result.searched.empty()) {
+    // Only a header that wasn't found is helped by being told where headers are looked for
+    const bool missing{std::ranges::any_of(result.diagnostics, [](const auto& said) {
+        return said.level == translate_c::severity::ERROR &&
+               said.message.contains("file not found");
+    })};
+    if (missing && result.searched.empty()) {
         message += "\nNo C library headers were found for the target; name their directories "
                    "with '--isystem' or 'C_INCLUDE_PATH'";
     }
@@ -78,12 +83,8 @@ constexpr std::chrono::hours UNUSED_TRANSLATION_AGE{24 * 30};
 
 } // namespace
 
-auto c_header_translator::translated(const std::filesystem::path& header,
-                                     const std::filesystem::path& importer_dir,
-                                     std::string_view             library)
-    -> stdx::result<std::filesystem::path, mod::diagnostic> {
-    PROFILE_FUNCTION();
-    translate_c::read_options reading{
+auto c_header_translator::reading() const -> translate_c::read_options {
+    return {
         .header               = {},
         .triple               = triple_,
         .include_dirs         = opts_.include_dirs,
@@ -100,6 +101,88 @@ auto c_header_translator::translated(const std::filesystem::path& header,
                      .nullability   = true,
                      .documentation = true},
     };
+}
+
+auto c_header_translator::key_of(const std::filesystem::path& file) const -> string_utils::digest {
+    string_utils::digest key;
+    key.add(file.generic_string()).add(triple_).add(opts_.standard);
+    key.add(opts_.no_system_includes ? "1" : "0");
+    for (const auto* list :
+         {&opts_.include_dirs, &opts_.system_include_dirs, &opts_.defines, &opts_.undefines}) {
+        key.add(fmt::format("{}", list->size()));
+        for (const auto& item : *list) { key.add(item); }
+    }
+    key.add(file_cache::stamp_line(self_exe_path()));
+    return key;
+}
+
+auto c_header_translator::compiled(const std::filesystem::path& source, std::string_view level)
+    -> stdx::result<std::filesystem::path, mod::diagnostic> {
+    PROFILE_FUNCTION();
+    std::error_code ec;
+    const auto      found{std::filesystem::absolute(source, ec).lexically_normal()};
+    if (!std::filesystem::is_regular_file(found, ec)) {
+        return mod::make_mod_err(fmt::format("No C source '{}'", source.generic_string()),
+                                 mod::error::C_HEADER_NOT_FOUND);
+    }
+    auto options{reading()};
+    options.header     = found;
+    options.extra_args = opts_.flags;
+
+    // One object per source, way of compiling it and compiler
+    auto key{key_of(found)};
+    key.add(level);
+    for (const auto& flag : opts_.flags) { key.add(flag); }
+    const auto cached{cache_dir_ / "c" /
+                      fmt::format("{}-{:016x}.o", found.stem().string(), key.value())};
+    const auto reuse{[&] {
+        if (!file_cache::is_current(cached)) { return false; }
+        file_cache::mark_used(cached);
+        return true;
+    }};
+    if (reuse()) { return cached; }
+    if (!file_cache::prepare_local_dir(cache_dir_)) {
+        return mod::make_mod_err(fmt::format("The cache folder '{}' can't be written, which the "
+                                             "object of a C source is kept in",
+                                             cache_dir_.generic_string()),
+                                 mod::error::C_HEADER_UNREADABLE);
+    }
+    const file_cache::build_lock compiling{cached};
+    if (reuse()) { return cached; }
+
+    ++compilations_;
+    std::filesystem::create_directories(cached.parent_path(), ec);
+    auto built{cached};
+    built += ".tmp";
+    const auto result{translate_c::compile(options, built, level)};
+    if (result.failed) {
+        std::filesystem::remove(built, ec);
+        return mod::make_mod_err(failure_message(found, result), mod::error::C_HEADER_UNREADABLE);
+    }
+
+    std::vector<std::filesystem::path> sources;
+    for (const auto& file : result.included) {
+        sources.emplace_back(std::filesystem::absolute(file, ec).lexically_normal());
+    }
+    if (!std::ranges::contains(sources, found)) { sources.emplace_back(found); }
+    const bool stored{file_cache::store(built, cached, sources)};
+    std::filesystem::remove(built, ec);
+    if (!stored) {
+        return mod::make_mod_err(fmt::format("The object of '{}' could not be written to '{}'",
+                                             found.filename().string(),
+                                             cached.generic_string()),
+                                 mod::error::C_HEADER_UNREADABLE);
+    }
+    file_cache::prune_unused(cached.parent_path(), UNUSED_TRANSLATION_AGE);
+    return cached;
+}
+
+auto c_header_translator::translated(const std::filesystem::path& header,
+                                     const std::filesystem::path& importer_dir,
+                                     std::string_view             library)
+    -> stdx::result<std::filesystem::path, mod::diagnostic> {
+    PROFILE_FUNCTION();
+    auto       reading{this->reading()};
     const auto found{translate_c::find_header(header, importer_dir, reading)};
     if (!found) {
         return mod::make_mod_err(
@@ -110,15 +193,8 @@ auto c_header_translator::translated(const std::filesystem::path& header,
     reading.header = *found;
 
     // One file per header, way of reading it and compiler, so the same import is the same module
-    string_utils::digest key;
-    key.add(found->generic_string()).add(triple_).add(opts_.standard);
-    key.add(opts_.no_system_includes ? "1" : "0");
-    for (const auto* list :
-         {&opts_.include_dirs, &opts_.system_include_dirs, &opts_.defines, &opts_.undefines}) {
-        key.add(fmt::format("{}", list->size()));
-        for (const auto& item : *list) { key.add(item); }
-    }
-    key.add(file_cache::stamp_line(self_exe_path())).add(library);
+    auto key{key_of(*found)};
+    key.add(library);
     const auto cached{cache_dir_ / "c" /
                       fmt::format("{}-{:016x}.gh", found->stem().string(), key.value())};
 

@@ -1190,6 +1190,7 @@ fn buildCodeGen(self: *const Self) Artifact {
             self.llvm.target_artifacts.target_backends.parser.gen.getDirectory(),
             self.clang_artifacts.ast.gen.getDirectory(),
             self.clang_artifacts.basic.gen.getDirectory(),
+            self.clang_artifacts.sema.gen.getDirectory(),
             self.clang_artifacts.serialization.gen.getDirectory(),
             self.clang_artifacts.static_analyzer.gen.getDirectory(),
             self.llvm.metadata.extension_def.getDirectory(),

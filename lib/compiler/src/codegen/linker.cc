@@ -4,6 +4,7 @@
 #include <array>
 #include <cctype>
 #include <filesystem>
+#include <iterator>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -566,6 +567,51 @@ auto add_elf_args(std::vector<std::string>&   args,
     return wrote;
 }
 
+// What ucrtbase.dll exports, which is where Windows keeps the C library
+constexpr std::string_view UCRT_EXPORTS[]{
+#include "ucrt_exports.inc"
+};
+constexpr std::string_view WINDOWS_C_RUNTIME{"ucrtbase"};
+constexpr std::string_view IMPORT_PREFIX{"__imp_"};
+
+// What `objects` call that the C runtime supplies, as imports of it. Ghoti links no C runtime
+// on Windows, so nothing else would say where a C object's `malloc` is
+[[nodiscard]] auto c_runtime_imports(const llvm::Triple&                    triple,
+                                     gsl::span<const std::filesystem::path> objects)
+    -> std::vector<library_import> {
+    std::vector<library_import> imports;
+    for (const auto& path : objects) {
+        auto object{llvm::object::ObjectFile::createObjectFile(path.string())};
+        if (!object) {
+            llvm::consumeError(object.takeError());
+            continue;
+        }
+        for (const auto& symbol : object->getBinary()->symbols()) {
+            auto flags{symbol.getFlags()};
+            auto named{symbol.getName()};
+            if (!flags || !named) {
+                llvm::consumeError(flags.takeError());
+                llvm::consumeError(named.takeError());
+                continue;
+            }
+            if (!(*flags & llvm::object::SymbolRef::SF_Undefined)) { continue; }
+
+            std::string_view name{named->data(), named->size()};
+            if (name.starts_with(IMPORT_PREFIX)) { name.remove_prefix(IMPORT_PREFIX.size()); }
+            // 32-bit x86 puts an underscore ahead of every C name
+            if (triple.getArch() == llvm::Triple::x86 && name.starts_with('_')) {
+                name.remove_prefix(1);
+            }
+            const bool known{std::ranges::binary_search(UCRT_EXPORTS, name)};
+            if (known && !std::ranges::contains(imports, name, &library_import::symbol)) {
+                imports.emplace_back<library_import>(
+                    {std::string{WINDOWS_C_RUNTIME}, std::string{name}, false});
+            }
+        }
+    }
+    return imports;
+}
+
 [[nodiscard]] auto link_image(const std::filesystem::path& object_file,
                               const std::filesystem::path& output_file,
                               const target_options&        target_opts,
@@ -581,10 +627,25 @@ auto add_elf_args(std::vector<std::string>&   args,
     std::vector<std::filesystem::path> library_paths{linker_opts.library_paths.begin(),
                                                      linker_opts.library_paths.end()};
     auto                               effective_opts{linker_opts};
-    if (triple.isOSWindows() && !linker_opts.imports.empty()) {
+    std::vector<library_import> imports{linker_opts.imports.begin(), linker_opts.imports.end()};
+    std::vector<std::string> libraries{linker_opts.libraries.begin(), linker_opts.libraries.end()};
+    if (triple.isOSWindows() && !linker_opts.c_objects.empty()) {
+        auto runtime{c_runtime_imports(triple, linker_opts.c_objects)};
+        if (!runtime.empty()) {
+            imports.insert(imports.end(),
+                           std::make_move_iterator(runtime.begin()),
+                           std::make_move_iterator(runtime.end()));
+            if (!std::ranges::contains(libraries, WINDOWS_C_RUNTIME)) {
+                libraries.emplace_back(WINDOWS_C_RUNTIME);
+            }
+            effective_opts.imports   = imports;
+            effective_opts.libraries = libraries;
+        }
+    }
+    if (triple.isOSWindows() && !effective_opts.imports.empty()) {
         import_dir.emplace("ghoti_import_libs");
         if (TRY(write_missing_import_libraries(
-                triple, object_file, linker_opts, import_dir->path))) {
+                triple, object_file, effective_opts, import_dir->path))) {
             library_paths.emplace_back(import_dir->path);
             effective_opts.library_paths = library_paths;
         }

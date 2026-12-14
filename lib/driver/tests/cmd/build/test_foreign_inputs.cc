@@ -69,7 +69,8 @@ TEST_CASE("An input's kind is told by its extension") {
     CHECK(codegen::input_kind_of("z.DLL") == SHARED_LIBRARY);
     CHECK(codegen::input_kind_of("libSystem.tbd") == SHARED_LIBRARY);
     CHECK(codegen::input_kind_of("notes.so.txt") == GHOTI);
-    CHECK(codegen::input_kind_of("helper.c") == FOREIGN_SOURCE);
+    CHECK(codegen::input_kind_of("helper.c") == C_SOURCE);
+    CHECK(codegen::input_kind_of("helper.h") == FOREIGN_SOURCE);
     CHECK(codegen::input_kind_of("helper.cpp") == FOREIGN_SOURCE);
     CHECK(codegen::input_kind_of("boot.asm") == FOREIGN_SOURCE);
 }
@@ -113,10 +114,21 @@ TEST_CASE("Build inputs are sorted into the source and what links beside it") {
     }
 
     SECTION("Source another compiler builds") {
-        mock_argv    args{"ghoti", "build-exe", "main.gh", "helper.c"};
+        mock_argv    args{"ghoti", "build-exe", "main.gh", "helper.cpp"};
         clap::parser parser{args.argc(), args.argv(), err, false};
         CHECK(UNWRAP_ERR(parser.parse()) == clap::error::UNSUPPORTED_INPUT);
-        CHECK(err.view().contains("'helper.c' is C, which ghoti doesn't compile"));
+        CHECK(err.view().contains("'helper.cpp' is C++, which ghoti doesn't compile"));
+    }
+
+    SECTION("C is compiled by the build, with the flags clang is handed") {
+        mock_argv    args{"ghoti", "build-exe", "main.gh", "helper.c", "--c-flag=-fwrapv", "-DN=1"};
+        clap::parser parser{args.argc(), args.argv(), err, false};
+        auto         cmd{UNWRAP(parser.parse())};
+        const auto&  opts{UNWRAP(cmd->as_opt<cmd::build_exe>()).get_opts()};
+        CHECK(opts.input_path == "main.gh");
+        CHECK(opts.extra_objects == std::vector<std::filesystem::path>{"helper.c"});
+        CHECK(opts.c_headers.flags == std::vector<std::string>{"-fwrapv"});
+        CHECK(opts.c_headers.defines == std::vector<std::string>{"N=1"});
     }
 
     SECTION("A shared library links like any other input") {
