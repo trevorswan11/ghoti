@@ -684,6 +684,20 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
             }
         }
 
+        // A known sentinel string is the C string a `^u8` or `^c_char` points at
+        if (const auto arr{from.get_data().as_opt<sema::types::array>()};
+            arr && arr->null_terminated && v.data.is<std::string>() && target.is_constant()) {
+            const auto pointer{target.get_data().as_opt<sema::types::pointer>()};
+            const auto byte{pointer ? sema::as_integer(pointer->underlying) : stdx::none};
+            if (byte && byte->bits == 8 &&
+                (!byte->is_signed || byte->c_type == sema::types::c_int_type::CHAR)) {
+                const auto at{comptime_value(TRY(comptime_field(*index, "ptr", src)))};
+                ASSERT(at, "a known string's `.ptr` is a known address");
+                auto address{pool.value_at(*at).data.as<ip::address_value>()};
+                return operand{pool.intern(std::move(address), target)};
+            }
+        }
+
         return stdx::none;
     }
 

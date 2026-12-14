@@ -1850,6 +1850,13 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
             }
         }
 
+        // A sentinel sequence's terminator lies after its last element, where C reads on to
+        const auto arr{type.get_data().as_opt<sema::types::array>()};
+        const auto slice{type.get_data().as_opt<sema::types::slice>()};
+        if ((arr && arr->null_terminated) || (slice && slice->null_terminated)) {
+            pointee.emplace_back(pool.intern(u64{0}, *elem));
+        }
+
         return pool.intern(ip::address_value{.symbol = {}, .pointee = std::move(pointee)},
                            ptr_type);
     }
