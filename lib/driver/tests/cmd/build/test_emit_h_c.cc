@@ -13,6 +13,7 @@
 #include "driver/cmd/build/executable.hh"
 #include "driver/cmd/build/object.hh"
 #include "ghoti/c_compiler.h"
+#include "ghoti/config.h"
 #include "support/path_utils.hh"
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
@@ -259,27 +260,36 @@ export const widest = fn(v: I2): i64 { return if (v[0] > v[1]) v[0] else v[1]; }
 )") == 0);
 }
 
-TEST_CASE("C reads the header's attributes: noreturn, alignment and calling conventions") {
+TEST_CASE("C reads the header's attributes: noreturn and alignment") {
     CHECK(run_c_against(R"(
 const Aligned = extern struct { a: u8, @[align(16)] b: u32 };
 
 export const stop = fn(): noreturn { while (true) {} };
 export const peek = fn(a: ^Aligned): u32 { return a.b; };
+)",
+                        R"(
+    Aligned aligned = {1, 77};
+    if (peek(&aligned) != 77) { return 1; }
+    if (0) { stop(); }
+)") == 0);
+}
+
+#if GHOTI_ASM_HOST_X86_64
+TEST_CASE("C reads the header's calling conventions") {
+    CHECK(run_c_against(R"(
 export const scaled = fn(a: i32, b: i32) callconv(.sysv): i32 { return a * b; };
 export const apply = fn(f: extern fn(a: i32) callconv(.sysv): i32, a: i32): i32 {
     return f(a);
 };
 )",
                         R"(
-    Aligned aligned = {1, 77};
-    if (peek(&aligned) != 77) { return 1; }
-    if (scaled(6, 7) != 42) { return 2; }
-    if (apply(negate, 5) != -5) { return 3; }
-    if (0) { stop(); }
+    if (scaled(6, 7) != 42) { return 1; }
+    if (apply(negate, 5) != -5) { return 2; }
 )",
                         R"(
 static int32_t API_SYSV_ABI negate(int32_t a) { return -a; }
 )") == 0);
 }
+#endif
 
 } // namespace ghoti::tests

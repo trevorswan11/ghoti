@@ -278,6 +278,8 @@ fn buildMachO(self: *const Self) ArtifactWithGen {
         .cxx_source_files = .{
             .root = root,
             .files = &macho.sources,
+            // Unaligned inputs like 4-aligned `__literal8` would trap but are safe and emitted by clang
+            .flags = &(LLVMBuilder.common_llvm_cxx_flags ++ .{"-fno-sanitize=alignment"}),
         },
         .additional_include_paths = &.{
             root,

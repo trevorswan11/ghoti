@@ -293,14 +293,10 @@ pub const main = fn(): i32 {
     return adder.add(40, 2);
 };
 )");
-    const auto library{dir.path / fmt::format(
-#if GHOTI_WINDOWS
-                                      "libadder{}",
-#else
-                                      "adder{}",
-#endif
-                                      codegen::get_default_output_extension(
-                                          codegen::output_type::DYNAMIC_LIBRARY))};
+    // `-ladder` finds `libadder.so` or `libadder.dylib`, and on Windows its `libadder.dll.a`
+    const auto library{dir.path / fmt::format("libadder{}",
+                                              codegen::get_default_output_extension(
+                                                  codegen::output_type::DYNAMIC_LIBRARY))};
     cmd::build_lib shared{{.input_path  = dir.path / "lib.gh",
                            .output_path = library,
                            .dynamic     = true,
