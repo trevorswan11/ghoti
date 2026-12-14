@@ -24,8 +24,7 @@ namespace ghoti::sema::analysis {
 
 class compilation;
 
-// Writes the C header declaring a program's exported functions and globals, with the types they
-// name. An export C has no spelling for is reported at its declaration
+// Writes the C header for a program's exports, reporting each one C has no spelling for
 class c_header_writer {
   public:
     explicit c_header_writer(compilation& comp);
@@ -62,17 +61,14 @@ class c_header_writer {
     [[nodiscard]] auto declare_function(const exported& e) -> spelled;
     [[nodiscard]] auto declare_global(const exported& e) -> spelled;
 
-    // Declares every export once to learn which named types they reach, then names each so
-    // that the names depend on the types alone and not on the order they were met in
+    // Names every type the exports reach, from the types alone and not the order they were met in
     auto plan_names(const std::vector<exported>& found) -> void;
     auto reset() -> void;
 
-    // `type` declaring `inner`, a name or a declarator built around one, with `quals` on what
-    // `inner` names
+    // `type` declaring `inner`, a name or a declarator around one, with `quals` on what it names
     [[nodiscard]] auto declarator(const sema::type& type, std::string inner, std::string quals)
         -> spelled;
-    // `pointee` behind `pointed`, a `*` declarator, which leaves an aggregate C can't lay out
-    // opaque
+    // `pointee` behind the `*` declarator `pointed`, opaque when C can't lay it out
     [[nodiscard]] auto
     behind_pointer(const sema::type& pointee, std::string pointed, std::string held) -> spelled;
     // A parameter or return value, where an array goes inside a struct for C to pass by value
@@ -81,8 +77,7 @@ class c_header_writer {
     [[nodiscard]] auto base_name(const sema::type& type) -> spelled;
     [[nodiscard]] auto function_pointer(const sema::types::function& fn, std::string inner)
         -> spelled;
-    // The type a tagged union is laid out as, when one variant holds a pointer and the others
-    // are its null
+    // The pointer a tagged union is laid out as, when its other variants are that pointer's null
     [[nodiscard]] auto nullable_pointer(const sema::type& type) const
         -> stdx::option<const sema::type&>;
 

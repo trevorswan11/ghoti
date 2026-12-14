@@ -18,8 +18,7 @@
 #include "support/tempfile.hh"
 #include "support/test.hh"
 
-// These build a header with `--emit-h`, compile C that includes it with a real C compiler, link
-// that against the ghoti object, and run the result, so the header is held to what the object is
+// These compile C against an `--emit-h` header, link it with the ghoti object and run the result
 
 namespace ghoti::tests {
 
@@ -34,8 +33,7 @@ using namespace std::chrono_literals;
     return ss.str();
 }
 
-// Compiles `source` as `language` (`cc` or `c++`) into `object`, showing the compiler's words on
-// failure
+// Compiles `source` as `language` (`cc` or `c++`) into `object`, showing its errors on failure
 auto compile_c(std::string_view             language,
                const std::filesystem::path& source,
                const std::filesystem::path& object) -> void {
@@ -63,8 +61,7 @@ auto compile_c(std::string_view             language,
     REQUIRE(exit_code == 0U);
 }
 
-// Runs C's `check`, which includes the header of `library`'s exports and links against them, and
-// gives what it returned. The header is also compiled as C++ to show it reads as both
+// Runs C's `check` against `library`'s header and object, and compiles the header as C++ too
 [[nodiscard]] auto run_c_against(std::string_view library,
                                  std::string_view check_body,
                                  std::string_view c_helpers = "") -> u32 {

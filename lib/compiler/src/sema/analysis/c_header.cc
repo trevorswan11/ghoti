@@ -473,8 +473,7 @@ auto c_header_writer::define_record(const sema::type& type, std::string_view nam
         }
     }
 
-    // An `extern packed` aggregate has no padding and an alignment of one, as this pragma gives
-    // one under GCC, Clang and MSVC alike
+    // This pragma gives no padding and an alignment of one under GCC, Clang and MSVC alike
     const auto record{fmt::format("{}{} {} {{\n{}}};\n", doc_of(type), keyword, name, body)};
     definitions_ += packed ? fmt::format("#pragma pack(push, 1)\n{}#pragma pack(pop)\n\n", record)
                            : record + "\n";
@@ -492,8 +491,7 @@ auto c_header_writer::define_enum(const sema::type&          type,
                                      integer.error())};
     }
 
-    // C leaves an `enum`'s size to the compiler, so the type is its integer and the variants are
-    // constants of it
+    // C leaves an `enum`'s size to the compiler, so the type is its integer with constants of it
     auto       text{fmt::format("{}typedef {} {};\n", doc_of(type), *integer, name)};
     const auto declared{comp_.nominal_of(type)};
     if (declared && declared->enum_values.size() == en.variant_names.size()) {
@@ -583,8 +581,7 @@ auto c_header_writer::nullable_pointer(const sema::type& type) const
     const auto filled{layout.tag.as_opt<gir::niche_filled>()};
     if (!filled || !filled->at.is_pointer || filled->at.offset != 0) { return stdx::none; }
 
-    // Only a payload that is itself the pointer reads as one from C, null for the other variants.
-    // An `extern struct` has no value to spare, so none wraps a pointer this way
+    // Only a payload that is itself the pointer reads as one from C, null for the other variants
     const auto& payload{*un->fields[filled->data_variant]};
     switch (payload.get_kind()) {
     case sema::type_kind::POINTER:
@@ -685,8 +682,7 @@ auto c_header_writer::behind_pointer(const sema::type& pointee,
             [](const sema::types::union_t& u) { return std::pair{u.is_c_abi, u.fields.empty()}; },
             [](const auto&) { return std::pair{false, true}; })};
 
-        // A type C can lay out is declared in full, unless it is still being written. One it
-        // can't, or one with nothing in it, needs only its name behind a pointer
+        // Only a type C can lay out is declared in full, any other needs just its name here
         if (c_abi && !empty && !completing_.contains(&pointee)) {
             return joined(held + TRY(complete(pointee)), pointed);
         }
