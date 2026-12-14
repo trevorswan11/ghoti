@@ -103,7 +103,12 @@ auto cfg_context::from(const context& ctx) -> cfg_context {
             .build_mode     = ctx.build_mode,
             .runtime_safety = ctx.runtime_safety,
             .testing        = ctx.testing,
-            .modules        = ctx.modules};
+            .modules        = ctx.modules,
+            .features       = ctx.features,
+            .declared_features =
+                ctx.declared_features.transform([](const std::vector<std::string>& declared) {
+                    return gsl::span<const std::string>{declared};
+                })};
 }
 
 cfg_evaluator::cfg_evaluator(const mod::module_t& module, const cfg_context& cx, diagnostics& diags)
@@ -393,6 +398,43 @@ auto cfg_evaluator::atom_value(std::string_view atom) -> cfg_value {
     return cfg_value{cfgval::member{atom_value_str(atom)}};
 }
 
+auto cfg_evaluator::is_feature(ast::node_id dot) const -> bool {
+    const auto access{module_.ast.get_as_opt<ast::dot_expr>(dot)};
+    const auto object{access ? module_.ast.get_as_opt<ast::identifier_expr>(access->object)
+                             : stdx::none};
+    return object && object->name == "feature";
+}
+
+auto cfg_evaluator::feature_value(ast::node_id dot) -> stdx::option<cfg_value> {
+    const auto& access{module_.ast.get_as<ast::dot_expr>(dot)};
+    const auto& name{module_.ast.get_as<ast::identifier_expr>(access.member).name};
+    if (std::ranges::contains(cx_.features, name)) { return cfg_value{true}; }
+    // Without a package to declare them, any feature that isn't on is off
+    if (!cx_.declared_features || std::ranges::contains(*cx_.declared_features, name)) {
+        return cfg_value{false};
+    }
+
+    std::string_view closest;
+    usize            closest_dist{3}; // suggest only for distance <= 2
+    for (const auto& candidate : *cx_.declared_features) {
+        const auto dist{string_utils::edit_distance(name, candidate)};
+        if (dist < closest_dist) {
+            closest_dist = dist;
+            closest      = candidate;
+        }
+    }
+    if (closest.empty()) {
+        fail(dot, error::CFG_UNKNOWN_ATOM, "the package declares no feature '{}'", name);
+    } else {
+        fail(dot,
+             error::CFG_UNKNOWN_ATOM,
+             "the package declares no feature '{}'; did you mean '{}'?",
+             name,
+             closest);
+    }
+    return stdx::none;
+}
+
 // `cpu.has(.feature)`
 auto cfg_evaluator::is_cpu_has(const ast::call_expr& call) const -> bool {
     const auto dot{module_.ast.get_as_opt<ast::dot_expr>(call.function)};
@@ -470,7 +512,7 @@ auto cfg_evaluator::eval_term(ast::expr_handle h) -> stdx::option<cfg_value> {
         fail(id,
              error::CFG_UNKNOWN_ATOM,
              "unknown cfg atom '{}'; valid: os, arch, abi, family, endian, ptr_bits, "
-             "optimize, safety, testing, cpu.has(.feature) "
+             "optimize, safety, testing, cpu.has(.feature), feature.name "
              "(or a @cfgValue constant)",
              name);
         return stdx::none;
@@ -480,7 +522,8 @@ auto cfg_evaluator::eval_term(ast::expr_handle h) -> stdx::option<cfg_value> {
         return cfg_value{
             cfgval::member{module_.ast.get_as<ast::identifier_expr>(access.member).name}};
     }
-    case ast::node_kind::DOT_EXPRESSION:       return resolve_foreign_value(id);
+    case ast::node_kind::DOT_EXPRESSION:
+        return is_feature(id) ? feature_value(id) : resolve_foreign_value(id);
     case ast::node_kind::CFG_VALUE_EXPRESSION: return resolve_cfg_value(id);
     case ast::node_kind::BOOL_EXPRESSION:
         return cfg_value{id.get_token_type() == token_type_t::BOOLEAN_TRUE};
@@ -562,13 +605,13 @@ auto cfg_evaluator::classify_operand(ast::expr_handle h) -> operand {
         fail(id,
              error::CFG_UNKNOWN_ATOM,
              "unknown cfg atom '{}'; valid: os, arch, abi, family, endian, ptr_bits, "
-             "optimize, safety, testing, cpu.has(.feature) "
+             "optimize, safety, testing, cpu.has(.feature), feature.name "
              "(or a @cfgValue constant)",
              name);
         return {};
     }
     case ast::node_kind::DOT_EXPRESSION: {
-        const auto value{resolve_foreign_value(id)};
+        const auto value{is_feature(id) ? feature_value(id) : resolve_foreign_value(id)};
         if (!value) { return {}; } // error already reported
         return to_operand(*value);
     }

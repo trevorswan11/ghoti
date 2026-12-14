@@ -9,8 +9,18 @@ pub const Package = struct {
     pub ghoti: []u8,
     pub description: builtin.Option([]u8) = .none,
     pub license: builtin.Option([]u8) = .none,
+    pub features: []Feature = &.{},
+    /// The features that are on unless a build says `--no-default-features`
+    pub default_features: [][]u8 = &.{},
     pub artifacts: []Artifact = &.{},
     pub profiles: []Profile = &.{},
+};
+
+/// A named switch that code reads as `@cfg(feature.<name>)`
+pub const Feature = struct {
+    pub name: []u8,
+    /// Other features this one turns on with it
+    pub enables: [][]u8 = &.{},
 };
 
 /// Something the package builds
@@ -23,6 +33,8 @@ pub const Artifact = struct {
     pub link: Link = .{},
     /// Writes a C header of its exports beside it, as `--emit-h` does
     pub emit_h: bool = false,
+    /// The features that have to be on for it to be built
+    pub required_features: [][]u8 = &.{},
 };
 
 pub const Kind = enum { exe, static_lib, dynamic_lib, object, tests };

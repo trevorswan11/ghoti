@@ -53,11 +53,19 @@ using package::artifact_kind;
 
 } // namespace
 
-auto package_cmd::chosen(const package::manifest& manifest) const
+auto package_cmd::chosen(const package::manifest&     manifest,
+                         gsl::span<const std::string> features) const
     -> stdx::result<std::vector<package::artifact>, clap::error> {
     using packages::action;
     const auto refuse{[&](std::string message) {
         return clap::fatal_error(error_stream_, std::move(message), clap::error::INVALID_MANIFEST);
+    }};
+    // The first feature `artifact` needs that isn't on
+    const auto lacking{[&](const package::artifact& artifact) -> stdx::option<std::string_view> {
+        for (const auto& needed : artifact.required_features) {
+            if (!std::ranges::contains(features, needed)) { return std::string_view{needed}; }
+        }
+        return stdx::none;
     }};
     const auto names_of{[&](auto&& keep) {
         std::vector<std::string_view> names;
@@ -86,6 +94,12 @@ auto package_cmd::chosen(const package::manifest& manifest) const
         if (opts_.what == action::TEST && named->kind == artifact_kind::OBJECT) {
             return refuse(fmt::format("'{}' is an object, which has no tests to run", named->name));
         }
+        if (const auto feature{lacking(*named)}) {
+            return refuse(fmt::format("'{}' needs the feature '{}', which '--feature {}' turns on",
+                                      named->name,
+                                      *feature,
+                                      *feature));
+        }
         return std::vector{*named};
     }
 
@@ -97,7 +111,8 @@ auto package_cmd::chosen(const package::manifest& manifest) const
         // Two artifacts with one root have the same tests, which run once
         const bool repeated{opts_.what == action::TEST &&
                             std::ranges::contains(picked, each.root, &package::artifact::root)};
-        if (wanted && !repeated) { picked.emplace_back(each); }
+        // An artifact whose features are off is no part of this build
+        if (wanted && !repeated && !lacking(each)) { picked.emplace_back(each); }
     }
     if (opts_.what == action::RUN && picked.size() != 1) {
         const auto names{names_of([](const auto& a) { return a.kind == artifact_kind::EXE; })};
@@ -115,10 +130,14 @@ auto package_cmd::chosen(const package::manifest& manifest) const
     return picked;
 }
 
-auto package_cmd::flags_for(const package::manifest& manifest,
-                            const package::artifact& artifact,
-                            const package::profile&  profile) const -> build::raw_options {
+auto package_cmd::flags_for(const package::manifest&     manifest,
+                            const package::artifact&     artifact,
+                            const package::profile&      profile,
+                            gsl::span<const std::string> features) const -> build::raw_options {
     auto raw{opts_.shared};
+    raw.enabled_features.assign(features.begin(), features.end());
+    raw.declared_features.emplace();
+    for (const auto& each : manifest.features) { raw.declared_features->emplace_back(each.name); }
     raw.input   = artifact.root.string();
     raw.mode    = mode_name(profile.mode);
     raw.strip   = profile.strip;
@@ -173,8 +192,25 @@ auto package_cmd::execute() -> stdx::result<void, clap::error> {
                                  clap::error::INVALID_MANIFEST);
     }
 
-    for (const auto& artifact : TRY(chosen(manifest))) {
-        auto raw{flags_for(manifest, artifact, *profile)};
+    const auto features{
+        manifest.enabled_features(opts_.shared.enabled_features, !opts_.no_default_features)};
+    if (!features) {
+        std::vector<std::string_view> names;
+        for (const auto& each : manifest.features) { names.emplace_back(each.name); }
+        return clap::fatal_error(
+            error_stream_,
+            names.empty() ? fmt::format("Package '{}' declares no features, so there is no '{}'",
+                                        manifest.name,
+                                        features.error())
+                          : fmt::format("Package '{}' has no feature named '{}'; it has {}",
+                                        manifest.name,
+                                        features.error(),
+                                        fmt::join(names, ", ")),
+            clap::error::INVALID_MANIFEST);
+    }
+
+    for (const auto& artifact : TRY(chosen(manifest, *features))) {
+        auto raw{flags_for(manifest, artifact, *profile, *features)};
         raw.forwarded_args = opts_.program_args;
         auto built{TRY(build::options::process_raw(raw,
                                                    opts_.what == action::BUILD

@@ -75,6 +75,8 @@ class parser {
     cmd::packages::options     package_opts_;
     cmd::packages::new_options new_opts_;
     std::string                run_bin_;
+    bool                       run_no_default_features_{false};
+    bool                       test_no_default_features_{false};
     std::string                run_profile_{"debug"};
     std::string                test_profile_{"debug"};
     i32                        lsp_debounce_ms_{150};

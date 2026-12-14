@@ -6,6 +6,7 @@
 #include <string_view>
 #include <vector>
 
+#include <gsl/span>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
@@ -35,6 +36,14 @@ struct artifact {
     std::vector<std::filesystem::path> search_dirs{};
     std::vector<std::filesystem::path> inputs{};
     bool                               emit_h{false};
+    // The features that have to be on for it to be built
+    std::vector<std::string> required_features{};
+};
+
+// A switch code reads as `@cfg(feature.<name>)`, and the features it turns on with it
+struct feature {
+    std::string              name;
+    std::vector<std::string> enables{};
 };
 
 // A profile with what it inherits already folded in
@@ -47,18 +56,25 @@ struct profile {
 // A package as its `ghoti.gh` declares it
 struct manifest {
     // The manifest file and the folder it sits in
-    std::filesystem::path path;
-    std::filesystem::path root;
-    std::string           name;
-    package::version      version;
-    std::string           description{};
-    std::string           license{};
-    std::vector<artifact> artifacts{};
+    std::filesystem::path    path;
+    std::filesystem::path    root;
+    std::string              name;
+    package::version         version;
+    std::string              description{};
+    std::string              license{};
+    std::vector<feature>     features{};
+    std::vector<std::string> default_features{};
+    std::vector<artifact>    artifacts{};
     // `debug` and `release` first, as declared or as they are when nothing declares them
     std::vector<profile> profiles{};
 
     [[nodiscard]] auto find_artifact(std::string_view named) const -> stdx::option<const artifact&>;
     [[nodiscard]] auto find_profile(std::string_view named) const -> stdx::option<const profile&>;
+    [[nodiscard]] auto find_feature(std::string_view named) const -> stdx::option<const feature&>;
+
+    // Every feature that is on once `asked` are, with what each enables, or the unknown name
+    [[nodiscard]] auto enabled_features(gsl::span<const std::string> asked, bool defaults) const
+        -> stdx::result<std::vector<std::string>, std::string>;
 };
 
 // Whether `name` can name a package, an artifact or a profile: letters, digits, `_` and `-`

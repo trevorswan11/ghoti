@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include <gsl/span>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
@@ -50,6 +51,8 @@ struct options {
     build::raw_options shared{};
     // Arguments handed to the program `run` starts or the tests `test` runs
     std::vector<std::string> program_args{};
+    // Whether the features the package turns on by default are left off
+    bool no_default_features{false};
 };
 
 } // namespace packages
@@ -69,13 +72,15 @@ class package_cmd final : public command {
     MAKE_GETTER(opts, const packages::options&);
 
   private:
-    // The artifacts `opts_.what` is done with, in the order the manifest declares them
-    [[nodiscard]] auto chosen(const package::manifest& manifest) const
+    // The artifacts `opts_.what` is done with while `features` are on, in the manifest's order
+    [[nodiscard]] auto chosen(const package::manifest&     manifest,
+                              gsl::span<const std::string> features) const
         -> stdx::result<std::vector<package::artifact>, clap::error>;
     // The command line flags a build of `artifact` under `profile` would be given by hand
-    [[nodiscard]] auto flags_for(const package::manifest& manifest,
-                                 const package::artifact& artifact,
-                                 const package::profile&  profile) const -> build::raw_options;
+    [[nodiscard]] auto flags_for(const package::manifest&     manifest,
+                                 const package::artifact&     artifact,
+                                 const package::profile&      profile,
+                                 gsl::span<const std::string> features) const -> build::raw_options;
 
   private:
     packages::options opts_;

@@ -58,14 +58,18 @@ struct raw_options {
     std::vector<std::string> libraries;
     std::vector<std::string> forwarded_args;
     std::vector<std::string> test_filters;
-    bool                     debug_passes{false};
-    bool                     time_passes{false};
-    u32                      codegen_units{0};
-    bool                     dynamic{false};
-    bool                     no_compiler_rt{false};
-    bool                     strip{false};
-    std::vector<std::string> warnings;
-    usize                    error_limit{0};
+    // `--feature`: what `@cfg(feature.name)` reports as on
+    std::vector<std::string> enabled_features;
+    // Every feature the package being built declares, which only a package build knows
+    stdx::option<std::vector<std::string>> declared_features{};
+    bool                                   debug_passes{false};
+    bool                                   time_passes{false};
+    u32                                    codegen_units{0};
+    bool                                   dynamic{false};
+    bool                                   no_compiler_rt{false};
+    bool                                   strip{false};
+    std::vector<std::string>               warnings;
+    usize                                  error_limit{0};
 
     std::string emit_gir_path;
     std::string emit_llvm_ir_path;
@@ -101,13 +105,16 @@ struct options {
     std::vector<std::string>           libraries{};
     std::vector<std::string>           forwarded_args{};
     std::vector<std::string>           test_filters{}; // `--filter`: the tests a test build keeps
-    bool                               dynamic{false};
-    bool                               compiler_rt{true};
-    bool                               strip{false}; // `--strip`: no symbol table is linked in
-    sema::optimize_mode                mode{sema::optimize_mode::DEBUG};
-    bool                               runtime_safety{true};
-    sema::warning_levels               warnings{};
-    stdx::option<usize>                error_limit{};
+    // What `@cfg(feature.name)` reports as on, and every feature a package declares
+    std::vector<std::string>               enabled_features{};
+    stdx::option<std::vector<std::string>> declared_features{};
+    bool                                   dynamic{false};
+    bool                                   compiler_rt{true};
+    bool                                   strip{false}; // `--strip`: no symbol table is linked in
+    sema::optimize_mode                    mode{sema::optimize_mode::DEBUG};
+    bool                                   runtime_safety{true};
+    sema::warning_levels                   warnings{};
+    stdx::option<usize>                    error_limit{};
     bool output_explicit{false}; // `ghoti test` only: true when `-o/--output` was given
 
     stdx::option<std::filesystem::path> emit_gir_path{};
@@ -229,6 +236,8 @@ auto add_mode_option(CLI::App* subcmd, raw_options& opts) -> void;
 auto add_input_kind_options(CLI::App* subcmd, raw_options& opts) -> void;
 // `--cpu` and `--features`
 auto add_cpu_options(CLI::App* subcmd, raw_options& opts) -> void;
+// `--feature`, shared by every subcommand that analyzes
+auto add_feature_option(CLI::App* subcmd, raw_options& opts) -> void;
 // `--strip`, shared by every subcommand that links
 auto add_strip_option(CLI::App* subcmd, raw_options& opts) -> void;
 // `--no-compiler-rt`, shared by every subcommand that links

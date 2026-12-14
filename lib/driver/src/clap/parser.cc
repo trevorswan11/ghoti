@@ -203,13 +203,14 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
     // With no file to start from, `test` and `run` are the package's
     if (test_cmd->parsed() && test_opts_.input.empty()) {
         return stdx::make_box<cmd::package_cmd>(
-            cmd::packages::options{.what         = cmd::packages::action::TEST,
-                                   .artifact     = {},
-                                   .profile      = test_profile_,
-                                   .out_dir      = {},
-                                   .from         = {},
-                                   .shared       = test_opts_,
-                                   .program_args = test_opts_.forwarded_args},
+            cmd::packages::options{.what                = cmd::packages::action::TEST,
+                                   .artifact            = {},
+                                   .profile             = test_profile_,
+                                   .out_dir             = {},
+                                   .from                = {},
+                                   .shared              = test_opts_,
+                                   .program_args        = test_opts_.forwarded_args,
+                                   .no_default_features = test_no_default_features_},
             error_stream_);
     }
 
@@ -222,13 +223,14 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
         auto shared{run_opts_};
         shared.input.clear();
         return stdx::make_box<cmd::package_cmd>(
-            cmd::packages::options{.what         = cmd::packages::action::RUN,
-                                   .artifact     = run_bin_,
-                                   .profile      = run_profile_,
-                                   .out_dir      = {},
-                                   .from         = {},
-                                   .shared       = std::move(shared),
-                                   .program_args = std::move(program_args)},
+            cmd::packages::options{.what                = cmd::packages::action::RUN,
+                                   .artifact            = run_bin_,
+                                   .profile             = run_profile_,
+                                   .out_dir             = {},
+                                   .from                = {},
+                                   .shared              = std::move(shared),
+                                   .program_args        = std::move(program_args),
+                                   .no_default_features = run_no_default_features_},
             error_stream_);
     }
 
@@ -374,6 +376,10 @@ auto parser::setup_run_subcmd() -> gsl::not_null<CLI::App*> {
     cmd::build::add_strip_option(sub, run_opts_);
     cmd::build::add_c_header_options(sub, run_opts_.c_headers);
     cmd::build::add_cache_dir_option(sub, run_opts_);
+    cmd::build::add_feature_option(sub, run_opts_);
+    sub->add_flag("--no-default-features",
+                  run_no_default_features_,
+                  "Leave the package's default features off");
     return sub;
 }
 
@@ -431,6 +437,10 @@ auto parser::setup_build_subcmd() -> gsl::not_null<CLI::App*> {
     cmd::build::add_policy_options(sub, opts.shared);
     cmd::build::add_error_limit_option(sub, opts.shared);
     cmd::build::add_cache_dir_option(sub, opts.shared);
+    cmd::build::add_feature_option(sub, opts.shared);
+    sub->add_flag("--no-default-features",
+                  opts.no_default_features,
+                  "Leave the package's default features off");
     return sub;
 }
 
@@ -492,6 +502,9 @@ auto parser::setup_test_subcmd() -> gsl::not_null<CLI::App*> {
                     "Root source file (.gh); the package's tests when none is given");
     sub->add_option("--profile", test_profile_, "The package profile to build with")
         ->capture_default_str();
+    sub->add_flag("--no-default-features",
+                  test_no_default_features_,
+                  "Leave the package's default features off");
     cmd::build::setup_flags(sub, test_opts_, "Output test binary path");
     cmd::build::add_compiler_rt_option(sub, test_opts_);
     cmd::build::add_strip_option(sub, test_opts_);

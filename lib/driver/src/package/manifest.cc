@@ -345,6 +345,7 @@ class decoder {
         out_.description = optional_text(package, "description");
         out_.license     = optional_text(package, "license");
 
+        decode_features(package);
         const auto artifacts{package.field("artifacts")};
         usize      index{0};
         for (const auto& each : artifacts ? artifacts->items() : std::vector<value>{}) {
@@ -442,8 +443,47 @@ class decoder {
         }
 
         const auto emit_h{in.field("emit_h")};
-        built.emit_h = emit_h && emit_h->flag();
+        built.emit_h            = emit_h && emit_h->flag();
+        built.required_features = texts_of(in, "required_features");
+        check_declared(built.required_features, where("artifacts", index, "required_features"));
         out_.artifacts.emplace_back(std::move(built));
+    }
+
+    // Reports each of `names` that isn't a feature the package declares, at its place under `at`
+    auto check_declared(const std::vector<std::string>& names, const steps& at) -> void {
+        for (usize i{0}; i < names.size(); ++i) {
+            if (out_.find_feature(names[i])) { continue; }
+            auto here{at};
+            here.emplace_back(step_of(i));
+            problems_.emplace_back(
+                sema::error::INVALID_MANIFEST,
+                fmt::format("The package declares no feature named '{}'", names[i]),
+                std::move(here));
+        }
+    }
+
+    auto decode_features(const value& package) -> void {
+        const auto features{package.field("features")};
+        usize      index{0};
+        for (const auto& each : features ? features->items() : std::vector<value>{}) {
+            feature read{.name = text_of(each, "name"), .enables = texts_of(each, "enables")};
+            if (!is_name(read.name)) {
+                report(where("features", index, "name"),
+                       "A feature's name is letters, digits, '_' and '-'");
+            } else if (out_.find_feature(read.name)) {
+                report(where("features", index, "name"),
+                       fmt::format("The package already has a feature named '{}'", read.name));
+            } else {
+                out_.features.emplace_back(std::move(read));
+            }
+            ++index;
+        }
+        // A feature may enable one declared after it, so every name is known first
+        for (usize i{0}; i < out_.features.size(); ++i) {
+            check_declared(out_.features[i].enables, where("features", i, "enables"));
+        }
+        out_.default_features = texts_of(package, "default_features");
+        check_declared(out_.default_features, where("default_features"));
     }
 
     auto decode_profiles(const stdx::option<value>& in) -> void {
@@ -573,6 +613,34 @@ auto manifest::find_profile(std::string_view named) const -> stdx::option<const 
     const auto found{std::ranges::find(profiles, named, &profile::name)};
     if (found == profiles.end()) { return stdx::none; }
     return *found;
+}
+
+auto manifest::find_feature(std::string_view named) const -> stdx::option<const feature&> {
+    const auto found{std::ranges::find(features, named, &feature::name)};
+    if (found == features.end()) { return stdx::none; }
+    return *found;
+}
+
+auto manifest::enabled_features(gsl::span<const std::string> asked, bool defaults) const
+    -> stdx::result<std::vector<std::string>, std::string> {
+    std::vector<std::string> pending{asked.begin(), asked.end()};
+    if (defaults) {
+        pending.insert(pending.end(), default_features.begin(), default_features.end());
+    }
+
+    // A feature may enable one that enables it back, so each is taken up once
+    std::vector<std::string> on;
+    while (!pending.empty()) {
+        auto next{std::move(pending.back())};
+        pending.pop_back();
+        if (std::ranges::contains(on, next)) { continue; }
+        const auto declared{find_feature(next)};
+        if (!declared) { return stdx::err{std::move(next)}; }
+        pending.insert(pending.end(), declared->enables.begin(), declared->enables.end());
+        on.emplace_back(std::move(next));
+    }
+    std::ranges::sort(on);
+    return on;
 }
 
 auto find_manifest(const std::filesystem::path& folder) -> stdx::option<std::filesystem::path> {

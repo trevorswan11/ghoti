@@ -86,7 +86,11 @@ struct context {
     bool testing{false};
     // A test build keeps only the tests whose name contains one of these, when there are any
     std::vector<std::string> test_filters;
-    optimize_mode            build_mode{optimize_mode::DEBUG};
+    // The features that are on, which `@cfg(feature.name)` reports
+    std::vector<std::string> features{};
+    // Every feature the package declares, when one does: any other name is then a mistake
+    stdx::option<std::vector<std::string>> declared_features{};
+    optimize_mode                          build_mode{optimize_mode::DEBUG};
     // How each warning is reported, as `-W family=level` sets it
     warning_levels warnings{};
     // A library analyzed alone leaves its unused names to whoever analyzes a user's files over it
