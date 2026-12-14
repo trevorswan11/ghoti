@@ -75,6 +75,31 @@ TEST_CASE("definition reaches the whole declaration around the name") {
     CHECK(found->origin.start == source_location{3, 59});
 }
 
+TEST_CASE("a method called with a field lent by reference is still the method") {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"lent_field.gh"};
+    CHECK(loader.add(path,
+                     "const Raw = struct {\n"
+                     "    pub const index_of = fn(&self, item: &i32): i32 { return *item; };\n"
+                     "};\n"
+                     "const Entry = struct {\n"
+                     "    item: i32,\n"
+                     "    raw: Raw,\n"
+                     "    pub const find = fn(&self): i32 {\n"
+                     "        return self.raw.index_of(self.item);\n"
+                     "    };\n"
+                     "};\n"));
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+    REQUIRE(module->is_ok());
+
+    // The lent field is named where it is written, and the method's name stays the method's
+    const auto method{UNWRAP(lsp::definition_target_at(session->get_manager(), *module, {7, 24}))};
+    CHECK(method.name.span.start == source_location{1, 14});
+    const auto field{UNWRAP(lsp::definition_target_at(session->get_manager(), *module, {7, 38}))};
+    CHECK(field.name.span.start == source_location{4, 4});
+}
+
 TEST_CASE("type definition goes from a value to its type's declaration, through a pointer") {
     navigation_fixture fixture;
     const auto&        manager{fixture.session->get_manager()};

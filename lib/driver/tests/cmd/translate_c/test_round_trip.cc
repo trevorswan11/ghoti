@@ -19,6 +19,7 @@
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
+#include "translate_c/reader.hh"
 
 namespace ghoti::tests {
 
@@ -161,6 +162,12 @@ TEST_CASE("Real C library headers read into modules the compiler accepts", "[.tr
     cmd::translate::options opts{.header = dir.path / "api.h", .output = dir.path / "api.gh"};
     if (const auto named{get_env("GHOTI_TEST_C_INCLUDE")}) {
         opts.system_include_dirs.emplace_back(*named);
+    }
+    // A machine with no C library has nothing here to read, which is not the translator failing
+    translate_c::read_options search{};
+    search.system_include_dirs = opts.system_include_dirs;
+    if (!translate_c::find_header(header, dir.path, search)) {
+        SKIP("no C library headers on this machine; name a folder of them in GHOTI_TEST_C_INCLUDE");
     }
     std::ostringstream   printed;
     cmd::translate_c_cmd translate{std::move(opts), printed};

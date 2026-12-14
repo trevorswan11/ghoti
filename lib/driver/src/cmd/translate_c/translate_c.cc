@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -65,6 +66,11 @@ class header_sources {
     return diagnostic_level::ERROR;
 }
 
+// Whether what is written to `stream` is styled: only this process's own stream reaches a terminal
+[[nodiscard]] auto colored(const std::ostream& stream) -> bool {
+    return (&stream == &std::cerr || &stream == &std::cout) && stdx::is_tty();
+}
+
 } // namespace
 
 auto translate_c_cmd::formatted(std::string_view source) -> stdx::option<std::string> {
@@ -76,7 +82,7 @@ auto translate_c_cmd::formatted(std::string_view source) -> stdx::option<std::st
 
     // What was written is the translator's, so a parse error in it is a bug to report
     const source_file    file{source};
-    const render_options rendering{.color = stdx::is_tty()};
+    const render_options rendering{.color = colored(error_stream_)};
     const render_source  shown{"<translated>", "<translated>", &file};
     for (const auto& diagnostic : diagnostics) {
         render_diagnostic(error_stream_, diagnostic.to_formattable(), shown, {}, rendering) << '\n';
@@ -115,7 +121,7 @@ auto translate_c_cmd::execute() -> stdx::result<void, clap::error> {
     })};
 
     header_sources       sources;
-    const render_options rendering{.color = stdx::is_tty()};
+    const render_options rendering{.color = colored(error_stream_)};
     for (const auto& diagnostic : result.diagnostics) {
         const auto                located{!diagnostic.path.empty()};
         const diagnostic_snapshot shown{
