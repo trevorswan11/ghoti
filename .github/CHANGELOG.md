@@ -1134,7 +1134,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - What isn't translated (a `static` function, a function-like macro, a type ghoti has none for, a record ghoti can't lay out as C does) is listed in comments at the end with the reason
     - What clang says about the header is reported in the compiler's own format
     - `-I`, `--isystem`, `-D`, `-U`, `--include`, `--std` and `--target` set how it is read, and anything after `--` goes to clang as it is
-    - Clang's own headers (`stddef.h`, `stdarg.h` and the rest) ship in `lib/libc/include`, which `ghoti env c_headers` prints
+    - Clang's own headers (`stddef.h`, `stdarg.h` and the rest) ship in `lib/clang/include`, which `ghoti env c_headers` prints; the wrappers for CUDA, HIP, OpenCL, HLSL, OpenMP offload and z/OS are left out
     - This machine's C library headers are found from `C_INCLUDE_PATH`, then Visual Studio and the Windows SDK, an Apple SDK, or `/usr/include`; `--no-system-includes` leaves them out
     - Every build of the compiler links clang, the packaged ones included (#1202)
 - **Breaking:** the bundled macOS SDK stubs moved from `lib/darwin` to `lib/libc/darwin`, beside the C headers the compiler ships
@@ -1398,6 +1398,11 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - The language server reads the header too, so its names complete, hover and check, and go-to-definition on the import or on a name it declares opens the translation (#1205)
         - Its `c` setting (`includeDirs`, `systemIncludeDirs`, `defines`, `undefines`, `std`, `noSystemIncludes`) and `ghoti lsp -I ... -D ...` say how headers are read, and translations are shared with builds through the workspace's `.ghoti-cache`
     - `import c;` and `import c as lib;` still import a module named `c`
+- `@[cfg(predicate)]` on a declaration keeps it only in builds the predicate holds for, as `@cfg(predicate) { ... }` around it does (#1228)
+    - `@[cfg(os == .windows)] const open = ...;` beside `@[cfg(os != .windows)] const open = ...;` declares one `open` per build, and the one left out is never analyzed
+    - It goes on a declaration at module level, on a member and on a local, beside any other attribute, and on an import: `@[cfg(os == .windows)] import "windows.gh" as sys;`
+    - On a field or a function literal it is an error that points at `@cfg(...) { ... }`
+    - The language server fades a declaration or import its `@[cfg]` leaves out, as it does an arm of a `@cfg` chain
 - `@[flatten]` on a struct or union field makes that field's own fields reachable from the type holding it, as a C anonymous member's are: with `@[flatten] body: extern union { key: Key, mouse: Mouse }`, `event.key` is `event.body.key` (#1168)
     - The field keeps its name, and both spellings reach the same storage, through pointers and at compile time too; a flattened field's own flattened fields are reached as well
     - A name it brings in that the type already has, directly or through another flattened field, is an error at the declaration

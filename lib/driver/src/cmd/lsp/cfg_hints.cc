@@ -46,16 +46,28 @@ class hint_writer {
         if (!chosen && !evaluator_.is_ok()) { return; }
         for (const auto& arm : arms) {
             if ((chosen && &arm == &*chosen) || arm.items.empty() || !arm.close) { continue; }
-            out_.push_back({
-                {"range",
-                 range_of(source_span{start_of(arm.items.front()), *arm.close}, module_.source)},
-                {"message", "Left out of the configuration being built"},
-                {"source", "ghoti"},
-                {"code", "INACTIVE_CFG_ARM"},
-                {"severity", SEVERITY_HINT},
-                {"tags", json::array({std::to_underlying(diagnostic_tag::UNNECESSARY)})},
-            });
+            add(source_span{start_of(arm.items.front()), *arm.close});
         }
+    }
+
+    // Hints the statement `id` when the `@[cfg(...)]` among `attributes` leaves it out
+    auto add_gated(ast::node_id id, const stdx::option<ast::attribute_list>& attributes) -> void {
+        const auto predicate{ast::attribute_arg(attributes, ast::attribute_kind::CFG)};
+        const auto kept{predicate ? evaluator_.eval_predicate(*predicate) : stdx::none};
+        if (!kept || *kept) { return; }
+        add(source_span{module_.ast.location_of(id), module_.ast.end_location_of(id)});
+    }
+
+  private:
+    auto add(source_span left_out) -> void {
+        out_.push_back({
+            {"range", range_of(left_out, module_.source)},
+            {"message", "Left out of the configuration being built"},
+            {"source", "ghoti"},
+            {"code", "INACTIVE_CFG_ARM"},
+            {"severity", SEVERITY_HINT},
+            {"tags", json::array({std::to_underlying(diagnostic_tag::UNNECESSARY)})},
+        });
     }
 
   private:
@@ -77,6 +89,13 @@ auto inactive_cfg_hints(const mod::module_t& module, const sema::context& ctx) -
 
     for (const auto id : tree.nodes_of<ast::cfg_stmt>()) {
         hints.add_chain(tree.get_as<ast::cfg_stmt>(id).arms, of_node);
+    }
+    // A declaration or an import gates itself with `@[cfg(...)]`
+    for (const auto id : tree.nodes_of<ast::decl_stmt>()) {
+        hints.add_gated(id, tree.get_as<ast::decl_stmt>(id).attributes);
+    }
+    for (const auto id : tree.nodes_of<ast::import_stmt>()) {
+        hints.add_gated(id, tree.get_as<ast::import_stmt>(id).attributes);
     }
     // An aggregate gates its fields, variants and members in groups of its own
     const auto add_groups{[&](const auto& aggregate, const auto& items) {

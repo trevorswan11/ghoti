@@ -157,6 +157,14 @@ export const x = 1;                     // Illegal, a const has no symbol to exp
 		<li><code>align(n)</code>: minimum alignment of the storage or code, in bytes</li>
 		<li><code>deprecated</code> or <code>deprecated("why")</code>: uses warn, or fail under <code>-W deprecated=error</code></li>
 		<li>
+			<code>cfg(predicate)</code>: the declaration is part of a build only where the predicate holds, as <code>{ "@cfg(predicate) { ... }" }</code> around it would make it
+			<ul>
+				<li><code>{ "@[cfg(os == .windows)] const open = fn(): void { ... };" }</code> beside <code>{ "@[cfg(os != .windows)] const open = ..." }</code> declares one <code>open</code> per build</li>
+				<li>A declaration left out is never analyzed, so it may name what only another configuration has</li>
+				<li>It goes on a declaration at any level, a member or a local included, and on an import. A field or a function literal is gated with <code>{ "@cfg(...) { ... }" }</code></li>
+			</ul>
+		</li>
+		<li>
 			<code>testing</code>: a test helper that may use
 			<code>
 				{ "@expect" }

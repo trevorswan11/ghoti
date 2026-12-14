@@ -43,6 +43,13 @@ TEST_CASE("formatter keeps the attribute list of an import beside it") {
           "@[link(\"z\")] pub import c \"zlib.h\" as z;\n");
 }
 
+TEST_CASE("formatter keeps a @[cfg] predicate as @cfg's is written") {
+    CHECK(format_source("@[ cfg(os==.windows) ]  const a = 1;") ==
+          "@[cfg(os == .windows)] const a = 1;\n");
+    CHECK(format_source("@[cfg(feature.fast and ptr_bits == 64)] import \"fast.gh\" as fast;") ==
+          "@[cfg(feature.fast and ptr_bits == 64)] import \"fast.gh\" as fast;\n");
+}
+
 TEST_CASE("formatter writes an opaque's body as it does a struct's members") {
     CHECK(format_source("const   File = opaque {\npub const close = fn(&mut self): void {};\n};") ==
           "const File = opaque {\n    pub const close = fn(&mut self): void {};\n};\n");

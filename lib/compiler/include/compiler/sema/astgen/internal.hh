@@ -326,6 +326,8 @@ class generator {
     // The selected items of a `@cfg` chain, chosen once per node
     [[nodiscard]] auto selected_items(ast::node_id id, const ast::cfg_stmt& cfg)
         -> const std::vector<ast::stmt_handle>&;
+    // Whether the build keeps the statement `id`, which `@[cfg(...)]` on it decides
+    [[nodiscard]] auto configured_in(ast::node_id id) -> bool;
     // Statements with each `@cfg` chain replaced by its selected items
     [[nodiscard]] auto spliced(const std::vector<ast::stmt_handle>& items)
         -> std::vector<ast::stmt_handle>;
@@ -337,7 +339,8 @@ class generator {
         -> std::vector<Item>;
     auto lower_attributes(const stdx::option<ast::attribute_list>& attributes,
                           stdx::option<bool>                       routed,
-                          std::vector<inst_id>&                    into) -> void;
+                          std::vector<inst_id>&                    into,
+                          bool                                     on_decl = false) -> void;
     // Every assignment and `&mut` / `^mut` in the module, by where it is and the name it writes
     auto collect_mutation_sites() -> void;
     // The names a function literal writes, which its closure captures by reference
@@ -598,6 +601,8 @@ class generator {
     u64                                  seq_{0};
     std::vector<std::pair<u64, u64>>     hidden_; // seq ranges a defer copy can't see
     ankerl::unordered_dense::map<usize, stdx::option<usize>>  cfg_arms_;
+    // Whether each statement with a `@[cfg(...)]` is part of the build, by its node
+    ankerl::unordered_dense::map<usize, bool>                 cfg_decls_;
     std::vector<std::pair<source_location, std::string_view>> mutation_sites_;
     std::vector<receiver_site>                                receiver_sites_;
 

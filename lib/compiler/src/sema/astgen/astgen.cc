@@ -278,7 +278,8 @@ auto generator::lower_decl_bodies(decl_id id, const ast::decl_stmt& decl) -> voi
     std::vector<inst_id> attr_instructions;
     lower_attributes(decl.attributes,
                      initializes_fn ? stdx::option<bool>{false} : stdx::none,
-                     attr_instructions);
+                     attr_instructions,
+                     true);
 
     std::vector<inst_id> value_instructions;
     if (decl.value) {
@@ -696,6 +697,20 @@ auto generator::selected_items(ast::node_id id, const ast::cfg_stmt& cfg)
     return cfg.arms[*it->second].items;
 }
 
+auto generator::configured_in(ast::node_id id) -> bool {
+    const auto decl{ast_.get_as_opt<ast::decl_stmt>(id)};
+    const auto import{ast_.get_as_opt<ast::import_stmt>(id)};
+    const auto predicate{ast::attribute_arg(decl     ? decl->attributes
+                                            : import ? import->attributes
+                                                     : stdx::none,
+                                            ast::attribute_kind::CFG)};
+    if (!predicate) { return true; }
+    auto [it, inserted]{cfg_decls_.try_emplace(id.get_index(), false)};
+    // A predicate that can't be read is reported, and its declaration left out
+    if (inserted) { it->second = cfg_.eval_predicate(*predicate).value_or(false); }
+    return it->second;
+}
+
 auto generator::spliced(const std::vector<ast::stmt_handle>& items)
     -> std::vector<ast::stmt_handle> {
     std::vector<ast::stmt_handle> out;
@@ -706,7 +721,7 @@ auto generator::spliced(const std::vector<ast::stmt_handle>& items)
             for (const auto inner : spliced(selected_items(id, *cfg))) { out.emplace_back(inner); }
             continue;
         }
-        out.emplace_back(item);
+        if (configured_in(id)) { out.emplace_back(item); }
     }
     return out;
 }
@@ -729,6 +744,10 @@ auto generator::spliced_group(const std::vector<Item>&  items,
     }
 
     if (fields_of && !groups.empty()) { out_.set_field_arms(*fields_of, std::move(arms)); }
+    // A member is a declaration, which its own `@[cfg(...)]` can leave out
+    if constexpr (std::same_as<Item, ast::member_handle>) {
+        std::erase_if(out, [&](const Item& item) { return !configured_in(ast::node_id{item}); });
+    }
     return out;
 }
 
@@ -750,13 +769,24 @@ template auto generator::spliced_group(const ast::member_list&,
 
 auto generator::lower_attributes(const stdx::option<ast::attribute_list>& attributes,
                                  stdx::option<bool>                       routed,
-                                 std::vector<inst_id>&                    into) -> void {
+                                 std::vector<inst_id>&                    into,
+                                 bool                                     on_decl) -> void {
     if (!attributes) { return; }
     const body_guard guard{*this, into};
     for (const auto& item : attributes->items) {
         if (routed && ast::routes_to_fn_literal(item.kind) != *routed) { continue; }
         // A derive is expanded into impls where its declaration is declared
         if (item.kind == ast::attribute_kind::DERIVE) { continue; }
+        // A predicate is no expression to lower, and was read where declarations are gathered
+        if (item.kind == ast::attribute_kind::CFG) {
+            if (!on_decl) {
+                report(location_of(item.name),
+                       sema::error::ILLEGAL_ATTRIBUTE,
+                       "Attribute 'cfg' keeps or drops a whole declaration, so it goes ahead of "
+                       "'const', 'let' or 'pub'; '@cfg(...) {{ ... }}' gates anything else");
+            }
+            continue;
+        }
         std::vector<ref> args;
         args.reserve(item.args.size());
         const auto reads_before{param_reads_};

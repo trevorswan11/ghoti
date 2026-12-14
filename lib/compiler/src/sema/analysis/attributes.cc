@@ -320,6 +320,8 @@ auto analyzer::fold_attributes(gsl::span<const inst_id> body, const attribute_si
         case attribute_kind::FLATTEN:  resolved.flatten = true; break;
         // Only an import takes it, which the parser reads it on
         case attribute_kind::LINK:     break;
+        // Read before analysis, where it decides whether there is a declaration at all
+        case attribute_kind::CFG:      break;
         }
     }
 
