@@ -72,8 +72,7 @@ struct manifest {
     [[nodiscard]] auto find_profile(std::string_view named) const -> stdx::option<const profile&>;
     [[nodiscard]] auto find_feature(std::string_view named) const -> stdx::option<const feature&>;
 
-    // Every feature that is on once `asked` are, each with what it enables. An unknown name fails
-    // with that name
+    // Every feature that is on once `asked` are, with what each enables, or the unknown name
     [[nodiscard]] auto enabled_features(gsl::span<const std::string> asked, bool defaults) const
         -> stdx::result<std::vector<std::string>, std::string>;
 };
