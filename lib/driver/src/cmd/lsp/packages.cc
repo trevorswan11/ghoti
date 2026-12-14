@@ -15,9 +15,13 @@
 #include <stdx/types.hh>
 
 #include "compiler/codegen/target.hh"
+#include "compiler/module/stdlib.hh"
+#include "driver/cmd/build/options.hh"
 #include "driver/cmd/lsp/analysis_config.hh"
 #include "driver/package/graph.hh"
 #include "driver/package/manifest.hh"
+#include "driver/package/script.hh"
+#include "support/file_cache.hh"
 
 namespace ghoti::lsp {
 
@@ -61,10 +65,20 @@ auto with_packages(analysis_config              config,
     if (!manifest) { return {.config = std::move(config), .problems = plain(said.str())}; }
     const auto target{codegen::target_facts::resolve(
         config.target ? stdx::option<std::string_view>{*config.target} : stdx::none)};
-    const auto packages{package::resolve(
-        std::move(*manifest),
-        {.features = features, .default_features = default_features, .target = target},
-        said)};
+    // A script is never run from an editor, which reads what the last build's script answered
+    const bool scripted{manifest->build_script.has_value()};
+    const auto cache_dir{config.cache_dir ? *config.cache_dir : file_cache::local_dir(root)};
+    const auto packages{
+        package::resolve_with_scripts(std::move(*manifest),
+                                      {.features         = features,
+                                       .default_features = default_features,
+                                       .target           = target,
+                                       .script_features  = {}},
+                                      {.triple    = config.target.value_or(std::string{}),
+                                       .profile   = "debug",
+                                       .cache_dir = cache_dir,
+                                       .run       = false},
+                                      said)};
     if (!packages) { return {.config = std::move(config), .problems = plain(said.str())}; }
 
     config.packages = packages->scopes();
@@ -78,6 +92,17 @@ auto with_packages(analysis_config              config,
     }
     for (const auto& each : packages->packages | std::views::drop(1)) {
         take(*each.declared.library());
+    }
+    for (const auto& each : packages->packages) {
+        add_missing(config.c_headers.include_dirs, each.scripted.include_dirs);
+        add_missing(config.c_headers.defines, each.scripted.defines);
+    }
+    // The script itself is a file of the workspace, which imports its helper by name
+    const auto helper{scripted ? mod::find_lib_path("build/script.gh") : stdx::none};
+    const bool bound{std::ranges::contains(
+        config.modules, package::SCRIPT_MODULE, &cmd::build::module_binding::name)};
+    if (helper && !bound) {
+        config.modules.push_back({.name = std::string{package::SCRIPT_MODULE}, .path = *helper});
     }
     return {.config = std::move(config), .problems = plain(said.str())};
 }

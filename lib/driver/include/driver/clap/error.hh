@@ -26,6 +26,7 @@ enum class error : u64 {
     UNSUPPORTED_INPUT,
     TRANSLATION_FAILED,
     INVALID_MANIFEST,
+    SCRIPT_FAILED,
 };
 
 [[nodiscard]] auto fatal_error(std::ostream& os, std::string message, error code)

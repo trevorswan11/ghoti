@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <ostream>
 #include <string>
 #include <utility>
@@ -23,6 +24,14 @@ struct node {
     std::vector<std::string> features{};
     // Each dependency in the build, by the name it is imported as and its place in the graph
     std::vector<std::pair<std::string, usize>> imports{};
+    // What its build script answered with, nothing for a package without one
+    script_output scripted{};
+};
+
+// A feature a package's build script turned on, by the package's manifest
+struct script_feature {
+    std::filesystem::path manifest;
+    std::string           name;
 };
 
 // The package being built and every package it reaches, the one being built first
@@ -41,6 +50,8 @@ struct resolve_options {
     bool                         default_features{true};
     // What a `when` is checked against
     codegen::target_facts target{};
+    // What build scripts turned on, each on once its package is part of the build
+    gsl::span<const script_feature> script_features{};
 };
 
 // Loads what `root` depends on for this target and settles features, reporting to `error_stream`
