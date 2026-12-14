@@ -64,7 +64,7 @@ class lowerer {
     lowerer(clang::ASTContext& context, const lower_options& options) noexcept
         : context_{context}, options_{options} {}
 
-    [[nodiscard]] auto lower() -> module {
+    [[nodiscard]] auto lower() -> module_t {
         const auto* unit{context_.getTranslationUnitDecl()};
         note_ordinary_names(*unit);
         for (const auto* decl : unit->decls()) { top_level(*decl); }

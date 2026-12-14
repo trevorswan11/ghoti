@@ -109,7 +109,7 @@ struct lower_options {
 };
 
 // Everything a header declares, in ghoti's terms
-struct module {
+struct module_t {
     std::vector<declaration> declarations{};
     std::vector<skipped>     skipped{};
     // The target the header was read for
