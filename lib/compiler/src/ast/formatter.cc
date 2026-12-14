@@ -916,10 +916,11 @@ auto formatter::format_struct(const struct_expr& node, usize close_line) -> synt
                  "{", "}", std::move(elements), true, true, written(node.fields_force_break))});
     }
 
-    const auto keyword{node.backing_type ? doc_manager_.concat({doc_manager_.text("struct("),
-                                                                format(*node.backing_type),
-                                                                doc_manager_.text(") ")})
-                                         : doc_manager_.text("struct ")};
+    const auto keyword{node.backing_type
+                           ? doc_manager_.concat({doc_manager_.text("struct("),
+                                                  format(*node.backing_type),
+                                                  doc_manager_.text(") ")})
+                           : doc_manager_.text(node.is_opaque ? "opaque " : "struct ")};
     return format_field_aggregate(
         node,
         keyword,

@@ -474,6 +474,13 @@ struct function {
     bool                    erased{false}; // a `{ctx, code}` callable rather than a thin code ptr
 };
 
+// A declared `opaque { ... }`, which has members and no size
+struct opaque_t {
+    mod::module_t& enclosing;
+    // The expression in `enclosing` that declares it
+    stdx::option<ast::node_id> node{};
+};
+
 // Carries no storage and is never a value type; it only describes a contract
 struct interface_t {
     type_span                   method_sigs;        // resolved `types::function` per method
@@ -684,6 +691,7 @@ class type {
                                  types::enum_t,
                                  types::union_t,
                                  types::struct_t,
+                                 types::opaque_t,
                                  types::interface_t,
                                  types::dyn_t,
                                  types::module_t,

@@ -259,6 +259,7 @@ enum : u32 {
     // struct_decl, union_decl
     AGG_EXTERN = 1U << 0,
     AGG_PACKED = 1U << 1,
+    AGG_OPAQUE = 1U << 2, // struct_decl only: an `opaque { ... }`, which has members and no fields
 
     // tuple_type, beside `AGG_EXTERN`: its last element spreads a pack, `struct { Ts... }`
     TUPLE_SPREAD = 1U << 1,

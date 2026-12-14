@@ -115,6 +115,7 @@ enum class error : u8 {
     ILLEGAL_CLOSURE_CAPTURE,
     MISPLACED_WHERE,
     ILLEGAL_TUPLE_BODY,
+    ILLEGAL_OPAQUE_BODY,
 };
 
 using diagnostic  = diagnostic<error>;
