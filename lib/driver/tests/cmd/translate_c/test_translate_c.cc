@@ -534,6 +534,8 @@ TEST_CASE("translate-c leaves a system header's untranslated macros unlisted") {
     CHECK(flat.contains("// - OWN_CALL: it is a function-like macro"));
     CHECK_FALSE(flat.contains("SYS_CALL"));
     CHECK_FALSE(flat.contains("SYS_RUN"));
+    // They are counted, there being too many in a real one to name
+    CHECK(flat.contains("// - 2 macros of system headers that aren't constants or types"));
 }
 
 TEST_CASE("translate-c declares a linker name once, however many C names share it") {
@@ -551,6 +553,115 @@ int second(void) __asm__("shared");
     CHECK(flat.contains("pub const first = shared;"));
     CHECK(flat.contains("pub const second = shared;"));
     CHECK(analyzes(source));
+}
+
+TEST_CASE("translate-c carries C's comments over as doc comments") {
+    constexpr std::string_view header{R"(
+/** A rectangle.
+ *
+ * Measured in pixels. */
+struct rect {
+    int x; /**< Left edge. */
+    /* Top edge. */
+    int y;
+};
+
+// How a widget is drawn
+typedef enum {
+    SOLID, /* Filled in */
+    OUTLINE,
+} style;
+
+/// A pair, named by its typedef.
+typedef struct { double re, im; } pair;
+
+/* Opens a widget.
+   Returns null when it can't. */
+void *widget_open(const struct rect *bounds, style how);
+)"};
+
+    SECTION("By default") {
+        const auto source{translated(header)};
+        INFO(source);
+        CHECK(source.contains("/// A rectangle.\n///\n/// Measured in pixels.\npub const rect ="));
+        CHECK(
+            source.contains("    /// Left edge.\n    x: c_int,\n    /// Top edge.\n    y: c_int,"));
+        CHECK(source.contains("/// How a widget is drawn\npub const style ="));
+        CHECK(source.contains("    /// Filled in\n    SOLID = 0,"));
+        CHECK(source.contains("/// A pair, named by its typedef.\npub const pair ="));
+        CHECK(source.contains("/// Opens a widget.\n/// Returns null when it can't.\npub extern"));
+        CHECK(analyzes(source));
+    }
+
+    SECTION("Left out") {
+        const auto source{translated(header, {.no_doc_comments = true})};
+        CHECK_FALSE(source.contains("///"));
+    }
+}
+
+TEST_CASE("translate-c asserts that each record is laid out as C lays it out") {
+    constexpr std::string_view header{R"(
+struct mixed { char tag; double value; short count; };
+union number { long long i; char bytes[3]; };
+struct outer { char kind; union { int i; float f; }; struct mixed m; };
+typedef struct hidden hidden;
+struct bits { unsigned a : 3; };
+)"};
+
+    SECTION("By default") {
+        const auto source{translated(header)};
+        INFO(source);
+        const auto flat{flattened(source)};
+        CHECK(flat.contains("@assert(@sizeOf(mixed) == 24 and @alignOf(mixed) == 8);"));
+        CHECK(flat.contains("@assert(@offsetOf(mixed, \"value\") == 8);"));
+        CHECK(flat.contains("@assert(@offsetOf(mixed, \"count\") == 16);"));
+        CHECK(flat.contains("@assert(@sizeOf(number) == 8 and @alignOf(number) == 8);"));
+        CHECK(flat.contains("@assert(@offsetOf(number, \"bytes\") == 0);"));
+        CHECK(flat.contains("@assert(@offsetOf(outer, \"anon0\") == 4);"));
+        CHECK(flat.contains("@assert(@offsetOf(outer, \"m\") == 8);"));
+        // A record with no layout of its own has none to assert
+        CHECK_FALSE(flat.contains("@sizeOf(hidden)"));
+        CHECK_FALSE(flat.contains("@sizeOf(bits)"));
+        // The compiler agrees with every one of them
+        CHECK(analyzes(source));
+    }
+
+    SECTION("Left out") {
+        CHECK_FALSE(translated(header, {.no_layout_checks = true}).contains("@assert"));
+    }
+
+    SECTION("A layout that isn't C's doesn't compile") {
+        auto                   source{translated(header)};
+        const std::string_view field{"value: f64,"};
+        source.replace(source.find(field), field.size(), "value: f32,");
+        CHECK_FALSE(analyzes(source));
+    }
+}
+
+TEST_CASE("translate-c says what it left out, and '--strict' refuses to leave anything") {
+    constexpr std::string_view header{"static int hidden(void) { return 0; }\nint shown(void);\n"};
+
+    SECTION("Listed where the output ends, by file name alone") {
+        const auto read{read_header(header)};
+        CHECK_FALSE(read.error);
+        CHECK(read.printed.contains("Not translated: 1 of what the header declares"));
+        CHECK(read.written.contains("// Not translated:\n// - hidden: it is a 'static' function, "
+                                    "whose body isn't translated (api.h:1)\n"));
+    }
+
+    SECTION("An error under '--strict'") {
+        const auto read{read_header(header, {.strict = true})};
+        CHECK(UNWRAP(read.error) == clap::error::TRANSLATION_FAILED);
+        CHECK(read.printed.contains("'hidden' is not translated: it is a 'static' function"));
+        CHECK(read.written.empty());
+    }
+
+    SECTION("Nothing to say of a header that translates whole") {
+        const auto read{read_header("int shown(void);\n", {.strict = true})};
+        CHECK_FALSE(read.error);
+        CHECK(read.printed.empty());
+        CHECK_FALSE(read.written.contains("Not translated"));
+    }
 }
 
 TEST_CASE("translate-c writes to the file '-o' names") {
@@ -603,6 +714,9 @@ TEST_CASE("translate-c subcommand parser") {
                       "--lib",
                       "sqlite3",
                       "--no-nullability",
+                      "--no-doc-comments",
+                      "--no-layout-checks",
+                      "--strict",
                       "--",
                       "-Wall",
                       "-fshort-enums"};
@@ -623,6 +737,9 @@ TEST_CASE("translate-c subcommand parser") {
     CHECK(opts.block == std::vector<std::string>{"db_hook"});
     CHECK(opts.library == "sqlite3");
     CHECK(opts.no_nullability);
+    CHECK(opts.no_doc_comments);
+    CHECK(opts.no_layout_checks);
+    CHECK(opts.strict);
     CHECK(opts.clang_args == std::vector<std::string>{"-Wall", "-fshort-enums"});
 }
 

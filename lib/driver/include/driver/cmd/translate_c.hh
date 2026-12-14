@@ -40,6 +40,11 @@ struct options {
     std::string library{};
     // Whether `_Nonnull` pointers stay pointers, where they are references otherwise
     bool no_nullability{false};
+    // Whether C's comments and the layout assertions are left out of what is written
+    bool no_doc_comments{false};
+    bool no_layout_checks{false};
+    // Whether anything the header declares that isn't translated is an error
+    bool strict{false};
     // Arguments after `--`, handed to clang as they are
     std::vector<std::string> clang_args{};
 };
