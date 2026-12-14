@@ -48,6 +48,35 @@ TEST_CASE("A '@[flatten]' field's fields are reached from the type that holds it
     )") == 0);
 }
 
+TEST_CASE("A flattened bit-packed struct's fields are read and written as the holder's own") {
+    CHECK(helpers::compile_and_run(R"(
+        // What C's `struct { int kind; unsigned ready : 1; unsigned level : 7; }` lays out
+        const Flags = extern struct {
+            kind: c_int,
+            @[flatten] bits: packed struct(u32) { ready: u1, level: u7, rest: u24 },
+        };
+        const known: Flags = .{ .kind = 1, .bits = .{ .ready = 1, .level = 9, .rest = 0 } };
+
+        pub const main = fn(): i32 {
+            comptime {
+                @assert(known.level == 9);
+                @assert(@bitOffsetOf(Flags, "ready") == 32);
+                @assert(@bitOffsetOf(Flags, "level") == 33);
+                @assert(@bitOffsetOf(Flags, "rest") == 40);
+                @assert(@hasField(Flags, "level"));
+            }
+            let mut f: Flags = .{ .kind = 2, .bits = .{ .ready = 0, .level = 3, .rest = 0 } };
+            f.ready = 1;
+            f.level += 40;
+            let p = ^mut f;
+            p.rest = 5;
+            if (f.bits.ready != 1 or f.bits.level != 43 or f.bits.rest != 5) { return 1; }
+            if (f.level != 43 or p.ready != 1) { return 2; }
+            return 0;
+        };
+    )") == 0);
+}
+
 TEST_CASE("The field builtins take a name a '@[flatten]' field brings in") {
     helpers::expect_accepted(R"(
         const Event = extern struct {
@@ -88,6 +117,8 @@ TEST_CASE("'@[flatten]' is refused where it has nothing to reach or would clash"
             "const U = union(enum) { @[flatten] a: struct { x: i32 }, b: u8 };"
             " const v: U = undefined;",
             "const S = packed struct { @[flatten] a: packed struct { x: u4 }, b: u4 };"
+            " const v: S = undefined;",
+            "const S = struct { @[flatten] u: packed union { a: u8, b: i8 } };"
             " const v: S = undefined;",
             "@[flatten] const x = 3;")};
         CAPTURE(source);
