@@ -237,6 +237,8 @@ class translating final : public clang::ASTFrontendAction {
                                   "-fsyntax-only",
                                   "-ferror-limit",
                                   "0"};
+    // A C header documents with plain comments as often as with `/**` ones
+    if (options.lowering.documentation) { args.emplace_back("-fparse-all-comments"); }
     // Visual Studio's headers are written for Microsoft's compiler, whatever the environment
     if (system.microsoft || triple.isWindowsMSVCEnvironment()) {
         args.insert(args.end(),

@@ -147,6 +147,9 @@ uint32_t distance(const Point *a, const Point *b);` }
 		<li><code>--allow "sqlite3_*"</code> keeps only the declarations whose names match a pattern (<code>*</code> any run, <code>?</code> any one character), along with every type they name. <code>--block</code> leaves the ones it matches out. Without either, everything the header and its includes declare is written</li>
 		<li><code>--lib sqlite3</code> names the library each <code>extern</code> declaration is linked from</li>
 		<li>A pointer C marks <code>_Nonnull</code> is a reference, <code>&amp;T</code> or <code>&amp;mut T</code>, and a function pointer so marked isn't wrapped in <code>Option</code>. <code>--no-nullability</code> keeps them pointers</li>
+		<li>The comments beside C's declarations, fields and enumerators come over as <code>///</code> doc comments, unless <code>--no-doc-comments</code> is given</li>
+		<li>The output ends with a <code>comptime</code> block asserting each record's <code>{ "@sizeOf" }</code>, <code>{ "@alignOf" }</code> and field <code>{ "@offsetOf" }</code> against what clang laid out, so a translation that doesn't match C fails to compile. <code>--no-layout-checks</code> leaves it out</li>
+		<li><code>--strict</code> makes it an error for anything the header declares to go untranslated</li>
 		<li>What isn't translated is listed in comments at the end with the reason: a <code>static</code> function, a type ghoti has none for, or a record left <code>opaque</code> because it has bitfields or is packed</li>
 		<li>This machine's C library headers are found from <code>C_INCLUDE_PATH</code>, Visual Studio and the Windows SDK, an Apple SDK, or <code>/usr/include</code>. Clang's own (<code>stddef.h</code>, <code>stdarg.h</code>) ship with the compiler, where <code>ghoti env c_headers</code> says</li>
 	</ul>

@@ -48,6 +48,10 @@ struct field {
     std::string type;
     // Whether its own fields are reached from the record, as a C anonymous member's are
     bool flattened{false};
+    // Where clang lays it out, in bytes from the record's start
+    u64 offset{0};
+    // The comment C documents it with, a line to each entry
+    std::vector<std::string> doc{};
 };
 
 // A `struct` or `union`, opaque when C never defines it or ghoti can't lay it out
@@ -65,6 +69,7 @@ struct enumerator {
     // The value in decimal, and the earlier enumerator of the same value when there is one
     std::string               value;
     stdx::option<std::string> alias_of{};
+    std::vector<std::string>  doc{};
 };
 
 // An `enum`, whose enumerators are also names of the module as they are in C
@@ -91,6 +96,8 @@ struct declaration {
     body_t      body;
     // The declarations its types name, by their ghoti names
     std::vector<std::string> uses{};
+    // The comment C documents it with, a line to each entry
+    std::vector<std::string> doc{};
 };
 
 // Something the header declares that isn't translated, or is only in part, and why
@@ -106,12 +113,16 @@ struct lower_options {
     std::function<bool(std::string_view)> is_reserved{};
     // Whether a pointer C marks `_Nonnull` is a reference, which is never null
     bool nullability{true};
+    // Whether the comments beside C's declarations are carried over as doc comments
+    bool documentation{true};
 };
 
 // Everything a header declares, in ghoti's terms
 struct module {
     std::vector<declaration> declarations{};
     std::vector<skipped>     skipped{};
+    // How many system header macros aren't translated, which are too many to list
+    usize unlisted_macros{0};
     // The target the header was read for
     std::string triple{};
 };

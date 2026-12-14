@@ -2,6 +2,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
@@ -21,8 +22,10 @@ class writer {
         if (!options_.banner.empty()) { out_ += fmt::format("// {}\n\n", options_.banner); }
         for (const auto& decl : translated_.declarations) { declared_.emplace(decl.name); }
         for (const auto& decl : translated_.declarations) {
+            document(decl.doc, "");
             decl.body.visit([&](const auto& body) { declare(decl, body); });
         }
+        if (options_.layout_checks) { check_layouts(); }
         report();
         return std::move(out_);
     }
@@ -34,6 +37,34 @@ class writer {
             return fmt::format("@\"{}\"", name);
         }
         return std::string{name};
+    }
+
+    // A comment's lines as `///` ones at `indent`
+    auto document(const std::vector<std::string>& doc, std::string_view indent) -> void {
+        for (const auto& line : doc) {
+            out_ += fmt::format("{}///{}{}\n", indent, line.empty() ? "" : " ", line);
+        }
+    }
+
+    // Asserts that ghoti lays each record out as clang did, so a wrong translation can't compile
+    auto check_layouts() -> void {
+        std::string checks;
+        for (const auto& decl : translated_.declarations) {
+            const auto record{decl.body.as_opt<record_decl>()};
+            if (!record || record->is_opaque) { continue; }
+            const auto name{named(decl.name)};
+            checks += fmt::format("    @assert(@sizeOf({0}) == {1} and @alignOf({0}) == {2});\n",
+                                  name,
+                                  record->size,
+                                  record->alignment);
+            for (const auto& member : record->fields) {
+                checks += fmt::format("    @assert(@offsetOf({}, \"{}\") == {});\n",
+                                      name,
+                                      member.name,
+                                      member.offset);
+            }
+        }
+        if (!checks.empty()) { out_ += fmt::format("\ncomptime {{\n{}}}\n", checks); }
     }
 
     // The `extern` and the name a symbol is declared with, where only a library lets one differ
@@ -112,6 +143,7 @@ class writer {
                             named(decl.name),
                             record.is_union ? "union" : "struct");
         for (const auto& member : record.fields) {
+            document(member.doc, "    ");
             out_ += fmt::format("    {}{}: {},\n",
                                 member.flattened ? "@[flatten] " : "",
                                 named(member.name),
@@ -124,9 +156,9 @@ class writer {
         const auto name{named(decl.name)};
         out_ += fmt::format("pub const {} = enum : {} {{\n", name, en.backing);
         for (const auto& item : en.enumerators) {
-            if (!item.alias_of) {
-                out_ += fmt::format("    {} = {},\n", named(item.name), item.value);
-            }
+            if (item.alias_of) { continue; }
+            document(item.doc, "    ");
+            out_ += fmt::format("    {} = {},\n", named(item.name), item.value);
         }
         out_ += "    _,\n};\n";
         // C puts an enumerator in the scope around its enum
@@ -147,14 +179,23 @@ class writer {
 
     // What the header declares that the output leaves out, as comments after the declarations
     auto report() -> void {
-        if (translated_.skipped.empty()) { return; }
+        if (translated_.skipped.empty() && translated_.unlisted_macros == 0) { return; }
         out_ += "\n// Not translated:\n";
         for (const auto& item : translated_.skipped) {
             out_ += fmt::format("// - {}: {}", item.c_name, item.reason);
+            // Only the file's name, so the output is the same wherever the header was read
             if (!item.from.path.empty()) {
-                out_ += fmt::format(" ({}:{})", item.from.path, item.from.line);
+                const auto slash{item.from.path.find_last_of("/\\")};
+                out_ +=
+                    fmt::format(" ({}:{})",
+                                item.from.path.substr(slash == std::string::npos ? 0 : slash + 1),
+                                item.from.line);
             }
             out_ += '\n';
+        }
+        if (translated_.unlisted_macros != 0) {
+            out_ += fmt::format("// - {} macros of system headers that aren't constants or types\n",
+                                translated_.unlisted_macros);
         }
     }
 

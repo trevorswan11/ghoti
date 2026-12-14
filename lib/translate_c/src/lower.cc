@@ -1,6 +1,7 @@
 #include "lower.hh"
 
 #include <algorithm>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -12,6 +13,7 @@
 #include <clang/AST/Attr.h>
 #include <clang/AST/Decl.h>
 #include <clang/AST/Expr.h>
+#include <clang/AST/RawCommentList.h>
 #include <clang/AST/RecordLayout.h>
 #include <clang/AST/Type.h>
 #include <clang/Basic/SourceManager.h>
@@ -157,8 +159,12 @@ class lowerer {
             skip(decl, body.error());
             return false;
         }
-        out_.declarations.emplace_back(
-            std::move(name), std::move(symbol), origin_of(decl), std::move(*body), std::move(uses));
+        out_.declarations.emplace_back(std::move(name),
+                                       std::move(symbol),
+                                       origin_of(decl),
+                                       std::move(*body),
+                                       std::move(uses),
+                                       doc_of(decl));
         return true;
     }
 
@@ -168,6 +174,27 @@ class lowerer {
             return label->getLabel().str();
         }
         return decl.getNameAsString();
+    }
+
+    // The lines of the comment C documents `decl` with, none when there is none
+    [[nodiscard]] auto doc_of(const clang::Decl& decl) const -> std::vector<std::string> {
+        if (!options_.documentation) { return {}; }
+        const auto* comment{context_.getRawCommentForAnyRedecl(&decl)};
+        if (!comment) { return {}; }
+        const auto text{
+            comment->getFormattedText(context_.getSourceManager(), context_.getDiagnostics())};
+
+        std::vector<std::string> lines;
+        for (const auto part : std::views::split(text, '\n')) {
+            std::string line{part.begin(), part.end()};
+            while (!line.empty() && (line.back() == ' ' || line.back() == '\r')) {
+                line.pop_back();
+            }
+            // Blank lines only matter between the ones that say something
+            if (!line.empty() || !lines.empty()) { lines.emplace_back(std::move(line)); }
+        }
+        while (!lines.empty() && lines.back().empty()) { lines.pop_back(); }
+        return lines;
     }
 
     [[nodiscard]] auto origin_of(const clang::Decl& decl) const -> origin {
@@ -399,7 +426,7 @@ class lowerer {
         const auto& defined{macros_[index]};
         // A system header's macros that aren't constants are too many to say each of
         const auto refuse{[&](std::string reason) {
-            if (defined.in_system_header) { return; }
+            if (defined.in_system_header) { return void(++out_.unlisted_macros); }
             out_.skipped.emplace_back(defined.name, std::move(reason), defined.from);
         }};
         if (defined.unreadable) { return refuse(*defined.unreadable); }
@@ -502,6 +529,11 @@ class lowerer {
         }
         out_.declarations[slot].body = std::move(body);
         out_.declarations[slot].uses = std::move(using_.back());
+        // A tag first named by a typedef is documented where the typedef is
+        out_.declarations[slot].doc = doc_of(tag);
+        if (out_.declarations[slot].doc.empty() && alias) {
+            out_.declarations[slot].doc = doc_of(*alias);
+        }
         using_.pop_back();
         return name;
     }
@@ -524,7 +556,8 @@ class lowerer {
             out.enumerators.emplace_back(
                 item->getNameAsString(),
                 std::move(value),
-                first.second ? stdx::none : stdx::option<std::string>{first.first->second});
+                first.second ? stdx::none : stdx::option<std::string>{first.first->second},
+                doc_of(*item));
         }
         return out;
     }
@@ -569,7 +602,9 @@ class lowerer {
             out.fields.emplace_back(anonymous ? fmt::format("anon{}", unnamed++)
                                               : member->getNameAsString(),
                                     std::move(*type),
-                                    anonymous);
+                                    anonymous,
+                                    layout.getFieldOffset(member->getFieldIndex()) / 8,
+                                    doc_of(*member));
         }
         return out;
     }

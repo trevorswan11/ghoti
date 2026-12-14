@@ -113,7 +113,9 @@ auto translate_c_cmd::execute() -> stdx::result<void, clap::error> {
         .builtin_include_dir  = mod::find_lib_path("libc/include"),
         .host_system_includes = !opts_.no_system_includes,
         .extra_args           = opts_.clang_args,
-        .lowering             = {.is_reserved = reserved, .nullability = !opts_.no_nullability},
+        .lowering             = {.is_reserved   = reserved,
+                                 .nullability   = !opts_.no_nullability,
+                                 .documentation = !opts_.no_doc_comments},
     })};
 
     header_sources       sources;
@@ -151,15 +153,36 @@ auto translate_c_cmd::execute() -> stdx::result<void, clap::error> {
     }
 
     translate_c::filter(result.translated, opts_.allow, opts_.block);
+
+    // What was left out is listed where the output ends, and is an error when none may be
+    const auto left_out{result.translated.skipped.size()};
+    if (opts_.strict && left_out != 0) {
+        for (const auto& item : result.translated.skipped) {
+            clap::warn_error(error_stream_,
+                             fmt::format("'{}' is not translated: {}", item.c_name, item.reason));
+        }
+        return clap::fatal_error(error_stream_,
+                                 fmt::format("{} of the header's declarations could not be "
+                                             "translated, which '--strict' refuses",
+                                             left_out),
+                                 clap::error::TRANSLATION_FAILED);
+    }
+    if (left_out != 0) {
+        clap::warn_error(error_stream_,
+                         fmt::format("Not translated: {} of what the header declares, each "
+                                     "listed with its reason where the output ends",
+                                     left_out));
+    }
     const auto source{
         translate_c::write(result.translated,
                            {
-                               .banner      = fmt::format("Translated from {} by ghoti {} for {}",
-                                                          opts_.header.filename().string(),
-                                                          GHOTI_VERSION_STR,
-                                                          result.translated.triple),
-                               .library     = opts_.library,
-                               .is_reserved = reserved,
+                               .banner        = fmt::format("Translated from {} by ghoti {} for {}",
+                                                            opts_.header.filename().string(),
+                                                            GHOTI_VERSION_STR,
+                                                            result.translated.triple),
+                               .library       = opts_.library,
+                               .layout_checks = !opts_.no_layout_checks,
+                               .is_reserved   = reserved,
                            })};
     const auto text{formatted(source)};
     if (!text) {

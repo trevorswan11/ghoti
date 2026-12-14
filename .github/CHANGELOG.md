@@ -1125,6 +1125,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `--allow <pattern>` keeps only the declarations a name pattern matches, with every type they name, and `--block <pattern>` leaves some out; `--lib <name>` names the library the declarations are linked from (#1180)
     - A calling convention other than C's is carried as `callconv(...)`, an `asm` label is the name the declaration links by, and a pointer marked `_Nonnull` is a reference unless `--no-nullability` is given
     - A macro that folds to an integer, a float, a string or a null pointer is a constant, typed where its C type isn't `int` or `double`; one that names a type, a function or an enumerator is another name for it. Clang evaluates each one, so casts, `sizeof` and other macros in its expansion are followed (#1181)
+    - The comments beside C's declarations, fields and enumerators are carried over as `///` doc comments; `--no-doc-comments` leaves them out (#1182)
+    - Each record's size, alignment and field offsets are asserted in a `comptime` block to be what clang laid out, so a translation that is wrong doesn't compile; `--no-layout-checks` leaves the block out
+    - `--strict` fails when anything the header declares can't be translated
     - What isn't translated (a `static` function, a function-like macro, a type ghoti has none for, a record left opaque because it has bitfields or is packed) is listed in comments at the end with the reason
     - What clang says about the header is reported in the compiler's own format
     - `-I`, `--isystem`, `-D`, `-U`, `--include`, `--std` and `--target` set how it is read, and anything after `--` goes to clang as it is
