@@ -638,7 +638,13 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
 }
 
 auto analyzer::resolve(ref r, const source& src) -> result<operand> {
-    if (const auto w{as_well_known(r)}) { return well_known_operand(*w); }
+    if (const auto w{as_well_known(r)}) {
+        // `c_va_list` is whatever the `builtin` module declares for the target
+        if (*w == well_known::c_va_list_type) {
+            return interned_type(*TRY(comp_.prelude_type("CVaList", u_, src)));
+        }
+        return well_known_operand(*w);
+    }
     const auto inst{*as_inst(r)};
     const auto found{values_.find(inst)};
 

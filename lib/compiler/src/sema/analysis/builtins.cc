@@ -1016,19 +1016,21 @@ auto analyzer::builtin_c_va(syntax::builtin_t which, gsl::span<const ref> args, 
     const auto wanted{which == syntax::builtin_t::C_VA_ARG ? 2UZ : lists};
     TRY(expect_arity(args, wanted, src));
 
-    // Every va builtin addresses caller-provided `va_list` storage through a pointer
+    // Every va builtin addresses the target's `va_list` storage through a pointer
+    auto&                   storage{*TRY(comp_.prelude_type("VaList", u_, src))};
     std::vector<gir::value> values;
     for (usize i{0}; i < lists; ++i) {
         const auto list{TRY(resolve_value(args[i], src))};
         auto&      list_type{type_of(list)};
-        if (list_type.get_kind() != sema::type_kind::POINTER || list_type.is_constant()) {
-            return comp_.report(
-                u_,
-                src,
-                sema::error::TYPE_MISMATCH,
-                fmt::format("'{}' expects a `^mut` pointer to `va_list` storage; found '{}'",
-                            name,
-                            ctx.type_display_name(list_type)));
+        const auto pointer{list_type.get_data().as_opt<sema::types::pointer>()};
+        if (!pointer || list_type.is_constant() ||
+            !sema::is_same_unqualified(pointer->underlying, storage)) {
+            return comp_.report(u_,
+                                arg_src(src, i).value_or(src),
+                                sema::error::TYPE_MISMATCH,
+                                fmt::format("'{}' expects a '^mut builtin.VaList'; found '{}'",
+                                            name,
+                                            ctx.type_display_name(list_type)));
         }
         values.emplace_back(TRY(as_runtime(list, src)));
     }

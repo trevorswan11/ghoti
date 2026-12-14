@@ -243,6 +243,8 @@ inline constexpr std::array<std::string_view, 9> C_TYPE_NAMES{"c_char",
                                                               "c_longlong",
                                                               "c_ulonglong"};
 inline constexpr std::string_view                C_LONGDOUBLE_NAME{"c_longdouble"};
+// What C's `va_list` is as a parameter, which `builtin.CVaList` declares for the target
+inline constexpr std::string_view C_VA_LIST_NAME{"c_va_list"};
 
 // Check whether the token is an ident, primitive type, or builtin function.
 [[nodiscard]] auto is_valid_ident(token_type_t type) noexcept -> bool;

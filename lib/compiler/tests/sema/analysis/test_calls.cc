@@ -140,7 +140,7 @@ TEST_CASE("Function call type checking") {
 
     SECTION("Valid C va builtins type check successfully") {
         helpers::expect_accepted(R"(
-            const f = fn(ap: ^mut opaque, dest: ^mut opaque, ...): void {
+            const f = fn(ap: ^mut builtin.VaList, dest: ^mut builtin.VaList, ...): void {
                 @cVaStart(ap);
                 let val: i32 = @cVaArg(ap, i32);
                 @cVaCopy(dest, ap);

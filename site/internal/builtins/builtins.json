@@ -485,31 +485,34 @@
     },
     {
       "title": "C Variadics",
+      "intro": [
+        "`builtin.VaList` is the storage behind C's `va_list` on the target: declare one as a local (`let mut ap: builtin.VaList = undefined;`) and hand these builtins a `^mut` pointer to it. `c_va_list` is what C passes for a `va_list` parameter, so `vprintf` is `extern fn(fmt: ^c_char, ap: c_va_list): c_int`. That is `^mut builtin.VaList` on x86-64 outside Windows, where C's `va_list` is an array of one, and `builtin.VaList` by value elsewhere."
+      ],
       "builtins": [
         {
           "name": "@cVaStart",
-          "signature": "@cVaStart(ap: ^mut u8): void",
+          "signature": "@cVaStart(ap: ^mut builtin.VaList): void",
           "doc": [
             "Initializes a C variadic argument list pointer `ap` for interop with C variadic functions. Only valid inside a C-variadic `fn(..., ...)`."
           ]
         },
         {
           "name": "@cVaArg",
-          "signature": "@cVaArg(ap: ^mut u8, comptime T: type): T",
+          "signature": "@cVaArg(ap: ^mut builtin.VaList, comptime T: type): T",
           "doc": [
             "Extracts the next argument of type `T` from the C variadic argument list `ap`."
           ]
         },
         {
           "name": "@cVaCopy",
-          "signature": "@cVaCopy(dest: ^mut u8, src: ^mut u8): void",
+          "signature": "@cVaCopy(dest: ^mut builtin.VaList, src: ^mut builtin.VaList): void",
           "doc": [
             "Copies state from C variadic argument list `src` to `dest`."
           ]
         },
         {
           "name": "@cVaEnd",
-          "signature": "@cVaEnd(ap: ^mut u8): void",
+          "signature": "@cVaEnd(ap: ^mut builtin.VaList): void",
           "doc": [
             "Cleans up the C variadic argument list pointer `ap`."
           ]

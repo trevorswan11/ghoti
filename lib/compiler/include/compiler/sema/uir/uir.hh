@@ -81,6 +81,7 @@ enum class payload_kind : u8 {
     X(c_longlong_type)            \
     X(c_ulonglong_type)           \
     X(c_longdouble_type)          \
+    X(c_va_list_type)             \
     X(bool_true)                  \
     X(bool_false)                 \
     X(void_value)                 \
