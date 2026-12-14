@@ -56,6 +56,9 @@ TEST_CASE("Settings are read over the defaults, each key left out keeping its va
     const auto  read = defaults.read(options, "/work");
     const auto& config{*read.analysis};
     CHECK(config.target == std::string{"aarch64-linux-gnu"});
+    // A target nothing builds for leaves the one in force alone
+    const auto kept = read.read(lsp::json{{"target", "aarch64-linx-gnu"}}, "/work");
+    CHECK(kept.analysis->target == std::string{"aarch64-linux-gnu"});
     CHECK(config.cpu == "native");
     CHECK(config.mode == sema::optimize_mode::RELEASE_FAST);
     REQUIRE(config.modules.size() == 1);

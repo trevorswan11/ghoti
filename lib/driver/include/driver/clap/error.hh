@@ -21,6 +21,8 @@ enum class error : u64 {
     FORMATTING_FAILED,
     IO_ERROR,
     INVALID_WARNING,
+    INVALID_TARGET,
+    UNKNOWN_ENV_NAME,
 };
 
 [[nodiscard]] auto fatal_error(std::ostream& os, std::string message, error code)

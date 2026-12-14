@@ -20,6 +20,8 @@ enum class command_kind : u8 {
     TEST,
     FORMAT,
     ANALYZE,
+    TARGETS,
+    ENV,
 };
 
 class command {
