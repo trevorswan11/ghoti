@@ -84,9 +84,9 @@ auto new_cmd::execute() -> stdx::result<void, clap::error> {
 
     std::error_code ec;
     const auto      folder{std::filesystem::absolute(opts_.folder.empty()
-                                                    ? std::filesystem::path{opts_.name}
-                                                    : std::filesystem::path{opts_.folder},
-                                                ec)};
+                                                         ? std::filesystem::path{opts_.name}
+                                                         : std::filesystem::path{opts_.folder},
+                                                     ec)};
     const auto      manifest{folder / file_cache::MANIFEST_NAME};
     if (path_utils::exists(manifest)) {
         return clap::fatal_error(
