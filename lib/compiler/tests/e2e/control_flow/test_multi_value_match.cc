@@ -446,7 +446,7 @@ TEST_CASE("A match on several values reports misuse") {
 
     SECTION("there is no single value to capture") {
         check(
-            "const f = fn(a: O, b: O): i32 { return match (.{ a, b }) { .{ .none, _ } => |v| 1, _ "
+            "const f = fn(a: O, b: O): i32 { return match (.{ a, b }) { .{ .none, _ } |v| => 1, _ "
             "=> 2 }; };",
             "has no single value to capture");
         check(

@@ -75,7 +75,7 @@ pub const main = fn(): i32 {
 
     let n: i32 = 5;
     let doubled = match (n) {
-        5 => |mut v| blk: {
+        5 |mut v| => blk: {
             v *= 2;
             break :blk v;
         },
@@ -93,7 +93,7 @@ pub const main = fn(): i32 {
     }
 
     let folded = match comptime (5) {
-        5 => |mut v| blk: {
+        5 |mut v| => blk: {
             v += 1;
             break :blk v;
         },
@@ -196,7 +196,7 @@ TEST_CASE("formatter round-trips `mut` captures") {
 )",
                             R"(const n = match (o) {
     .some(|mut v|) => v,
-    _ => |mut w| w,
+    |mut w| => w,
 };
 )")};
     helpers::round_trips(src);

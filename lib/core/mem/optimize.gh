@@ -7,7 +7,7 @@ pub const do_not_optimize_away = fn(val: auto): void {
         .void, .comptime_int, .comptime_float, .enum_literal, .type => return,
         .enum => do_not_optimize_away(@backingInt(val)),
         .bool => do_not_optimize_away(@intFromBool(val)),
-        .int => |int| {
+        .int(|int|) => {
             if comptime (int.bits <= @bitSizeOf(c_long)) {
                 const bits = match comptime (int.bits) {
                     0..=8 => 8,
@@ -21,7 +21,7 @@ pub const do_not_optimize_away = fn(val: auto): void {
                 do_not_optimize_away(^val);
             }
         },
-        .float => |float| match comptime (float.bits) {
+        .float(|float|) => match comptime (float.bits) {
             32, 64 => asm { template: "", inputs: ("rm" = val), options: (volatile) },
             _ => do_not_optimize_away(^val),
         },
@@ -32,7 +32,7 @@ pub const do_not_optimize_away = fn(val: auto): void {
             clobbers: ("memory"),
             options: (volatile),
         },
-        .array => |array| {
+        .array(|array|) => {
             if comptime (array.len * @sizeOf(array.child) <= 64) {
                 for (val) |v| {
                     do_not_optimize_away(v);

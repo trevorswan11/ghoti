@@ -146,7 +146,7 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
 
         match (a.create(i32)) {
             .ok => @expect(false, "third create should fail"),
-            .err => |e| @expect(e == .out_of_memory),
+            .err(|e|) => @expect(e == .out_of_memory),
         }
         @expect(state.has_induced_failure);
         @expect(state.induced_failure_ret_addr != 0uz);
@@ -162,7 +162,7 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
 
         let slice = a.alloc(u8, 8uz)?;
         let resized = match (a.remap(slice, 6uz)) {
-            .some => |s| s,
+            .some(|s|) => s,
             .none => {
                 a.free(slice);
                 @fail("first remap should succeed");
@@ -194,7 +194,7 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
         // leave the old allocation untouched.
         match (a.realloc(orig, 64uz)) {
             .ok => @expect(false, "realloc should fail"),
-            .err => |e| @expect(e == .out_of_memory),
+            .err(|e|) => @expect(e == .out_of_memory),
         }
         for (orig, 0..) |v, i| {
             @expect(v == @intCast(u32, i + 7uz));

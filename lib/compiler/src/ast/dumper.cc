@@ -662,17 +662,6 @@ auto dumper::visit(node_id, const match_expr& match) -> void {
                 dump(*arm.guard);
             }
 
-            if (arm.capture) {
-                const indent::guard g_inner{indent_, false};
-                fmt::print(out_, "{}Capture: ", indent_.current_branch());
-                if (arm.capture->payload.is<ast::discarded>()) {
-                    fmt::println(out_, "<discarded>");
-                } else {
-                    const auto& ident{ast_.get_as<identifier_expr>(*arm.capture->payload)};
-                    fmt::println(out_, "{} (modifier: {})", ident, arm.capture->modifier);
-                }
-            }
-
             {
                 const indent::guard g_inner{indent_, true};
                 fmt::print(out_, "{}Dispatch: ", indent_.current_branch());

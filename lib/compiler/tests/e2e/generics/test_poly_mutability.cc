@@ -85,13 +85,13 @@ TEST_CASE("a `match` capture by `&mut?` reborrows the payload") {
     check_both(R"(
         const U = union(enum) { a: i32, b: void };
         const payload = fn(u: &mut? U): &mut? i32 {
-            return match (u) { .a => |&mut? v| v, .b => unreachable };
+            return match (u) { .a(|&mut? v|) => v, .b => unreachable };
         };
         const t = fn(): i32 {
             let mut u: U = .{ .a = 1 };
             let p = payload(&mut u);
             p = 41;
-            return match (u) { .a => |v| v + 1, .b => 0 };
+            return match (u) { .a(|v|) => v + 1, .b => 0 };
         };
     )",
                42);

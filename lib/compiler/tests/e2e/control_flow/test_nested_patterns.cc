@@ -411,8 +411,8 @@ TEST_CASE("Destructuring reaches through an unwrap") {
             const Residual = E;
             pub const branch = fn(&mut? self): builtin.Flow(&mut? T, E) {
                 return match (self) {
-                    .ok => |&mut? v| .{ .@"continue" = v },
-                    .err => |e| .{ .@"break" = e },
+                    .ok(|&mut? v|) => .{ .@"continue" = v },
+                    .err(|e|) => .{ .@"break" = e },
                 };
             };
         }
@@ -424,7 +424,7 @@ TEST_CASE("Destructuring reaches through an unwrap") {
             const Residual = void;
             pub const branch = fn(&mut? self): builtin.Flow(&mut? T, void) {
                 return match (self) {
-                    .some => |&mut? v| .{ .@"continue" = v },
+                    .some(|&mut? v|) => .{ .@"continue" = v },
                     .none => .{ .@"break" = {} },
                 };
             };
@@ -1219,13 +1219,11 @@ TEST_CASE("Malformed nested patterns are rejected with a reason") {
         CHECK(rejects("return match (r) { .ok |x| => 1, .err => 2 };", ILLEGAL));
         CHECK(rejects("return match (r) { .ok(_, _) => 1, .err => 2 };", ILLEGAL));
         CHECK(rejects("return match (r) { .ok() => 1, .err => 2 };", ILLEGAL));
-        CHECK(rejects("return match (r) { .ok(.none(_)) => 1, _ => 2 };", ILLEGAL));
         CHECK(rejects("return match (r) { .ok(.nope) => 1, _ => 2 };",
                       sema::error::UNDECLARED_IDENTIFIER));
     }
 
     SECTION("captures") {
-        CHECK(rejects("return match (r) { .err(|v|) => |w| v, _ => 2 };", ILLEGAL));
         CHECK(rejects("return match (r) { .err(|v|), .ok(.some(|w|)) => 1, _ => 2 };", ILLEGAL));
         CHECK(rejects("return match (p) { .{ .x = |v|, .y = |v| } => v };", ILLEGAL));
         CHECK(rejects("let f = F{ .a = 0, .b = 0 }; return match (f) { .{ .a = |&a| } => 1 };",

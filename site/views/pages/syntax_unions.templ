@@ -78,8 +78,8 @@ if (h1 == Hand.card) { ... }; // Checks if the card field is active
 if (h1 == .card) { ... }; // Equivalent to above
 
 match (h1) {
-    .card => |c| { ... } // Capture the boolean field if active
-    .pen => |_| { ... } // Discarded
+    .card(|c|) => { ... } // Capture the boolean field if active
+    .pen(_) => { ... } // Discarded
     .shoe => { ... } // No capture
 };` }
 		</code>

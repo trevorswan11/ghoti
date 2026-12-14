@@ -32,7 +32,7 @@ TEST_CASE("`with` copies a struct with the listed fields replaced") {
             pub const main = fn(): i32 {
                 let p = P{ .x = 1, .y = 2 };
                 let q = p with .{ .x = 30, .tag = .{ .some = 7 } };
-                let t = match (q.tag) { .some => |v| v, .none => 0 };
+                let t = match (q.tag) { .some(|v|) => v, .none => 0 };
                 return q.x + q.y + p.x * 100 + t * 10;
             };
         )") == 202);

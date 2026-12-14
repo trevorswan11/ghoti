@@ -188,8 +188,8 @@ TEST_CASE("`?` in a test block fails the test on a residual, like `try` in Zig (
             const Residual = i32;
             pub const branch = fn(&mut? self): builtin.Flow(&mut? i32, i32) {
                 return match (self) {
-                    .ok => |&mut? v| .{ .@"continue" = v },
-                    .err => |e| .{ .@"break" = e },
+                    .ok(|&mut? v|) => .{ .@"continue" = v },
+                    .err(|e|) => .{ .@"break" = e },
                 };
             };
         }
@@ -199,7 +199,7 @@ TEST_CASE("`?` in a test block fails the test on a residual, like `try` in Zig (
             const Residual = void;
             pub const branch = fn(&mut? self): builtin.Flow(&mut? i32, void) {
                 return match (self) {
-                    .some => |&mut? v| .{ .@"continue" = v },
+                    .some(|&mut? v|) => .{ .@"continue" = v },
                     .none => .{ .@"break" = {} },
                 };
             };

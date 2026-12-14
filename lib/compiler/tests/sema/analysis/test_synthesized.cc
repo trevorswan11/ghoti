@@ -93,7 +93,7 @@ TEST_CASE("`@Struct` and `@Union` build types from their descriptors") {
         pub const sum = fn(p: Pair): i32 { return p.a + p.b; };
         pub const make = fn(): Pair { return .{ .a = 1, .b = 2 }; };
         pub const read = fn(e: Either): i64 {
-            return match (e) { .int => |v| v, .flag => |f| if (f) 1 else 0 };
+            return match (e) { .int(|v|) => v, .flag(|f|) => if (f) 1 else 0 };
         };
         pub const size = fn(): usize { return @sizeOf(Pair); };
     )")};

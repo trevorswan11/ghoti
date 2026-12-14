@@ -389,8 +389,8 @@ test "sorts stay in bounds with an inconsistent comparator" {
 test "sort optionals with empty ones last" {
     let none_last = fn(lhs: &std.Option(u32), rhs: &std.Option(u32)): bool {
         return match (*lhs) {
-            .some => |l| match (*rhs) {
-                .some => |r| l < r,
+            .some(|l|) => match (*rhs) {
+                .some(|r|) => l < r,
                 .none => true,
             },
             .none => false,

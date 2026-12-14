@@ -321,9 +321,8 @@ class analyzer {
     // One `match` arm as its UIR lists it
     struct match_arm {
         gsl::span<const ref> patterns;
-        // Holds the `bind` of each name the patterns capture, then the arm's own capture
+        // Holds the `bind` of each name the patterns capture
         gsl::span<const inst_id> pattern_body;
-        stdx::option<ref>        capture;
         gsl::span<const inst_id> guard;
         gsl::span<const inst_id> body;
     };
@@ -1146,8 +1145,6 @@ class analyzer {
         -> result<bool>;
     // Binds each name an arm's patterns capture to what `lookup` gives for it
     template <typename Lookup> void bind_arm_names(const match_arm& arm, Lookup&& lookup);
-    // Binds an arm's `=> |v|` capture, noting its type where it's written
-    void bind_arm_capture(inst_id capture, const operand& value);
     // The value of a runtime match that runs entirely at compile time to a number or `bool`
     [[nodiscard]] auto fold_match(const std::vector<match_arm>&                arms,
                                   const std::vector<sema::pattern::row_input>& rows,

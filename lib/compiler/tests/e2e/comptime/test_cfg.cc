@@ -222,7 +222,7 @@ TEST_CASE("A @cfg-gated enum variant is real and usable") {
             return match (t) {
                 .A => 0,
                 .B => 1,
-                .C => |c| @backingInt(c),
+                .C |c| => @backingInt(c),
                 .D => 3,
             };
         };

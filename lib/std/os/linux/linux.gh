@@ -425,7 +425,7 @@ pub const stat = fn(path: [:0]u8): R(Stat) {
     let mut s: Statx = undefined;
     return match (statx_into(AT_FDCWD, path, 0uz, ^mut s)) {
         .ok => .ok(s),
-        .err => |e| .err(e),
+        .err(|e|) => .err(e),
     };
 };
 
@@ -435,7 +435,7 @@ pub const fstat = fn(h: Handle): R(Stat) {
     let empty: [:0]u8 = "";
     return match (statx_into(@intCast(usize, h), empty, AT_EMPTY_PATH, ^mut s)) {
         .ok => .ok(s),
-        .err => |e| .err(e),
+        .err(|e|) => .err(e),
     };
 };
 
@@ -506,7 +506,7 @@ pub const page_size = fn(): usize {
         let mut size: usize = 0uz;
         let res = open("/proc/self/auxv", O_RDONLY, 0u16);
         if (res == .ok) {
-            let h = match (res) { .ok => |fd| fd, .err => -1 };
+            let h = match (res) { .ok(|fd|) => fd, .err => -1 };
             defer _ = close(h);
 
             let mut entry: [2]u64 = undefined;
@@ -516,7 +516,7 @@ pub const page_size = fn(): usize {
                 if (r != .ok) {
                     break;
                 };
-                let bytes_read = match (r) { .ok => |n| n, .err => 0uz };
+                let bytes_read = match (r) { .ok(|n|) => n, .err => 0uz };
                 if (bytes_read < 16uz) {
                     break;
                 };

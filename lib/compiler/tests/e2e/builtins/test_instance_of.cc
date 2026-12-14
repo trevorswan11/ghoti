@@ -73,7 +73,7 @@ TEST_CASE("a function returning an Option(type) runs at compile time") {
         };
         pub const main = fn(): i32 {
             const hit = match comptime (boxed(Box(u16))) {
-                .some => |I| I == u16,
+                .some(|I|) => I == u16,
                 .none => false,
             };
             const miss = match comptime (boxed(u16)) {

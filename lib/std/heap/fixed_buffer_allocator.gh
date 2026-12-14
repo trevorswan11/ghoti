@@ -151,7 +151,7 @@ test FixedBufferAllocator "every alignment fits inside the buffer" {
         let alignment = Alignment.from_byte_units(1uz << log2);
         for (1uz..4uz) |len| {
             let p = match (fba.allocator().raw_alloc(len, alignment, 0uz)) {
-                .some => |p| p,
+                .some(|p|) => p,
                 .none => {
                     @fail("aligned allocation should fit");
                 },
@@ -217,7 +217,7 @@ test FixedBufferAllocator "realloc grows the last allocation in place" {
     @expect(grown.ptr == first.ptr and grown.len == 5uz);
     match (a.realloc(grown, 6uz)) {
         .ok => @expect(false, "the buffer only holds 5 bytes"),
-        .err => |e| @expect(e == .out_of_memory),
+        .err(|e|) => @expect(e == .out_of_memory),
     }
 }
 

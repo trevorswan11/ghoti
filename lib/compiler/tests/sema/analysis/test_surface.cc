@@ -206,7 +206,7 @@ TEST_CASE("A tagged union in storage has its tag read where it lives") {
         pub const global = fn(): bool { return cached == .none; };
         pub const field = fn(s: S): bool { return s.k != .none; };
         pub const matched = fn(s: S): usize {
-            return match (s.k) { .some => |v| v, .none => 0 };
+            return match (s.k) { .some(|v|) => v, .none => 0 };
         };
     )")};
     CHECK(outcome.built);
@@ -477,7 +477,7 @@ TEST_CASE("A union constant holds an `i128` payload") {
         const U = union(enum) { big: i128, small: u8 };
         const k: U = .{ .big = 1 << 100 };
         pub const hi = fn(): i128 {
-            return match (k) { .big => |v| v >> 64, .small => |s| s };
+            return match (k) { .big(|v|) => v >> 64, .small(|s|) => s };
         };
     )")};
     CHECK(run.gir().contains("ret i128 68719476736"));

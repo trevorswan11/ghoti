@@ -12,7 +12,7 @@ impl std.mem.AllocatorVTable for PageAllocator {
     ): std.Option(^mut u8) {
         @assert(len > 0uz, "len must be greater than zero");
         return match (std.os.alloc_aligned(len, alignment.to_byte_units())) {
-            .ok => |p| .some(p),
+            .ok(|p|) => .some(p),
             .err => .none,
         };
     };
@@ -80,7 +80,7 @@ const Alignment = std.mem.Alignment;
 /// Allocates through the raw interface so tests choose the alignment at runtime
 const raw_alloc = fn(len: usize, alignment: Alignment): ^mut u8 {
     return match (std.heap.page_allocator.raw_alloc(len, alignment, 0uz)) {
-        .some => |p| p,
+        .some(|p|) => p,
         .none => @panic("PageAllocator test: allocation failed"),
     };
 };

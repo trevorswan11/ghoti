@@ -36,7 +36,7 @@ constexpr std::string_view TYPES{R"(
         const Residual = void;
         pub const branch = fn(&mut? self): builtin.Flow(&mut? i32, void) {
             return match (self) {
-                .some => |&mut? v| .{ .continue = v },
+                .some(|&mut? v|) => .{ .continue = v },
                 .none => .{ .break = {} },
             };
         };
@@ -59,8 +59,8 @@ constexpr std::string_view TYPES{R"(
         const Residual = u8;
         pub const branch = fn(&mut? self): builtin.Flow(&mut? i32, u8) {
             return match (self) {
-                .ok => |&mut? v| .{ .continue = v },
-                .err => |e| .{ .break = e },
+                .ok(|&mut? v|) => .{ .continue = v },
+                .err(|e|) => .{ .break = e },
             };
         };
     }
@@ -84,8 +84,8 @@ impl(T: type, E: type) builtin.Unwrappable for Result(T, E) {
     const Residual = E;
     pub const branch = fn(&mut? self): builtin.Flow(&mut? T, E) {
         return match (self) {
-            .ok => |&mut? v| .{ .@"continue" = v },
-            .err => |e| .{ .@"break" = e },
+            .ok(|&mut? v|) => .{ .@"continue" = v },
+            .err(|e|) => .{ .@"break" = e },
         };
     };
 }
@@ -99,7 +99,7 @@ impl(T: type) builtin.Unwrappable for Option(T) {
     const Residual = void;
     pub const branch = fn(&mut? self): builtin.Flow(&mut? T, void) {
         return match (self) {
-            .some => |&mut? v| .{ .@"continue" = v },
+            .some(|&mut? v|) => .{ .@"continue" = v },
             .none => .{ .@"break" = {} },
         };
     };
@@ -117,13 +117,13 @@ TEST_CASE("A match through a reference captures by reference") {
         const U = union(enum) { a: i32, b: void };
         pub const bump = fn(u: &mut U): void {
             match (u) {
-                .a => |&mut v| { v += 1; },
+                .a(|&mut v|) => { v += 1; },
                 .b => {},
             }
         };
         pub const read = fn(u: &U): i32 {
             return match (u) {
-                .a => |&v| v,
+                .a(|&v|) => v,
                 .b => 0,
             };
         };
@@ -136,7 +136,7 @@ TEST_CASE("A mutable capture of an immutable value is rejected") {
         const U = union(enum) { a: i32, b: void };
         pub const f = fn(u: &U): void {
             match (u) {
-                .a => |&mut v| { v += 1; },
+                .a(|&mut v|) => { v += 1; },
                 .b => {},
             }
         };
@@ -307,7 +307,7 @@ TEST_CASE("A match on a call's aggregate result takes it apart in a copy") {
         const make = fn(x: i32): Res { if (x < 0) { return .{ .err = 1 }; } return .{ .ok = x }; };
         pub const code = fn(x: i32): i32 {
             return match (make(x)) {
-                .ok => |v| v,
+                .ok(|v|) => v,
                 .err => x - 1,
             };
         };
@@ -517,8 +517,8 @@ TEST_CASE("Nominal Unwrappable and Rewrappable resolution") {
             const Residual = u8;
             pub const branch = fn(&mut? self): builtin.Flow(&mut? i32, u8) {
                 return match (self) {
-                    .val => |&mut? v| .{ .@"continue" = v },
-                    .fail => |code| .{ .@"break" = code },
+                    .val(|&mut? v|) => .{ .@"continue" = v },
+                    .fail(|code|) => .{ .@"break" = code },
                 };
             };
         }
@@ -544,8 +544,8 @@ TEST_CASE("Nominal Unwrappable and Rewrappable resolution") {
             const Residual = u8;
             pub const branch = fn(&mut? self): builtin.Flow(&mut? i32, u8) {
                 return match (self) {
-                    .val => |&mut? v| .{ .@"continue" = v },
-                    .fail => |code| .{ .@"break" = code },
+                    .val(|&mut? v|) => .{ .@"continue" = v },
+                    .fail(|code|) => .{ .@"break" = code },
                 };
             };
         }
@@ -570,8 +570,8 @@ impl builtin.Unwrappable for BigRes {
     const Residual = u32;
     pub const branch = fn(&mut? self): builtin.Flow(&mut? i32, u32) {
         return match (self) {
-            .val => |&mut? v| .{ .@"continue" = v },
-            .fail => |f| .{ .@"break" = f },
+            .val(|&mut? v|) => .{ .@"continue" = v },
+            .fail(|f|) => .{ .@"break" = f },
         };
     };
 }

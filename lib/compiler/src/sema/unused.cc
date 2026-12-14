@@ -385,9 +385,6 @@ class finder {
         for (const auto id : tree_.nodes_of<ast::bound_pattern_expr>()) {
             add(tree_.get_as<ast::bound_pattern_expr>(id).capture);
         }
-        for (const auto id : tree_.nodes_of<ast::match_expr>()) {
-            for (const auto& arm : tree_.get_as<ast::match_expr>(id).arms) { add_opt(arm.capture); }
-        }
         for (const auto id : tree_.nodes_of<ast::if_expr>()) {
             const auto& node{tree_.get_as<ast::if_expr>(id)};
             add_opt(node.payload_capture);

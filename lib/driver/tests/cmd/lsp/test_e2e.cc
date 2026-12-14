@@ -2087,7 +2087,7 @@ const render = fn(buf: []u8, value: auto, options: Options): Result([]u8, Error)
 @[testing] const check = fn(comptime T: type, value: T, expected: []u8): void {
     let mut buf: [6000]mut u8 = undefined;
     match (render(buf[..], value, .{})) {
-        .ok => |s| @expect(std.mem.eql(u8, expected, s)),
+        .ok(|s|) => @expect(std.mem.eql(u8, expected, s)),
         .err => @expect(false),
     }
 };

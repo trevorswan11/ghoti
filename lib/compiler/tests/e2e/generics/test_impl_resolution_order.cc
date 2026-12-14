@@ -30,7 +30,7 @@ TEST_CASE("An `impl` block on a struct whose method returns `Ctor(Self)` compile
 
         pub const main = fn(): i32 {
             let r = File.open(7);
-            return match (r) { .ok => |f| f.handle, .err => 0 };
+            return match (r) { .ok(|f|) => f.handle, .err => 0 };
         };
     )")};
     CHECK(exit_code == 7);
@@ -55,7 +55,7 @@ TEST_CASE("An `impl` target's method param names a not-yet-resolved sibling stru
 
         pub const main = fn(): i32 {
             let f: Flags = .{ .m = .write, .create = false };
-            return match (File.open(f)) { .ok => |x| x.handle, .err => 0 };
+            return match (File.open(f)) { .ok(|x|) => x.handle, .err => 0 };
         };
     )")};
     CHECK(exit_code == 3);
@@ -83,7 +83,7 @@ TEST_CASE("A cross-module `using` alias in an `impl` target's method signature r
         R"(
             import "file.gh" as f;
             pub const main = fn(): i32 {
-                return match (f.File.open(9)) { .ok => |x| x.handle, .err => 0 };
+                return match (f.File.open(9)) { .ok(|x|) => x.handle, .err => 0 };
             };
         )",
         {
@@ -254,8 +254,8 @@ TEST_CASE(
             const Residual = E;
             pub const branch = fn(&mut? self): builtin.Flow(&mut? T, E) {
                 return match (self) {
-                    .ok => |&mut? v| .{ .@"continue" = v },
-                    .err => |e| .{ .@"break" = e },
+                    .ok(|&mut? v|) => .{ .@"continue" = v },
+                    .err(|e|) => .{ .@"break" = e },
                 };
             };
         }
@@ -319,8 +319,8 @@ TEST_CASE("One inherited cross-module default method calls another through `self
             const Residual = E;
             pub const branch = fn(&mut? self): builtin.Flow(&mut? T, E) {
                 return match (self) {
-                    .ok => |&mut? v| .{ .@"continue" = v },
-                    .err => |e| .{ .@"break" = e },
+                    .ok(|&mut? v|) => .{ .@"continue" = v },
+                    .err(|e|) => .{ .@"break" = e },
                 };
             };
         }
@@ -387,8 +387,8 @@ TEST_CASE("A second impl of the same interface still inherits its default method
             const Residual = E;
             pub const branch = fn(&mut? self): builtin.Flow(&mut? T, E) {
                 return match (self) {
-                    .ok => |&mut? v| .{ .@"continue" = v },
-                    .err => |e| .{ .@"break" = e },
+                    .ok(|&mut? v|) => .{ .@"continue" = v },
+                    .err(|e|) => .{ .@"break" = e },
                 };
             };
         }
@@ -453,8 +453,8 @@ TEST_CASE("A second impl of the same interface still inherits its default method
                 let mut lb: [6]mut u8 = undefined;
                 let mut l = Late{ .data = lb };
                 let mut out: [4]mut u8 = undefined;
-                let en = match (e.readAll(out[..])) { .ok => |n| n, .err => 0uz };
-                let ln = match (l.readAll(out[..])) { .ok => |n| n, .err => 0uz };
+                let en = match (e.readAll(out[..])) { .ok(|n|) => n, .err => 0uz };
+                let ln = match (l.readAll(out[..])) { .ok(|n|) => n, .err => 0uz };
                 return @intCast(i32, en + ln);
             };
         )",
@@ -478,8 +478,8 @@ TEST_CASE("Two instantiations of a nested `fn(...): type` constructor stay disti
         const get_stat = fn(): R(Stat) { return .{ .ok = .{ .n = 35u64 } }; };
 
         pub const main = fn(): i32 {
-            let a = match (get_num()) { .ok => |n| n, .err => 0uz };
-            let b = match (get_stat()) { .ok => |s| s.size(), .err => 0u64 };
+            let a = match (get_num()) { .ok(|n|) => n, .err => 0uz };
+            let b = match (get_stat()) { .ok(|s|) => s.size(), .err => 0u64 };
             return @intCast(i32, a) + @intCast(i32, b);
         };
     )")};
@@ -494,8 +494,8 @@ TEST_CASE("A parameterized impl only expands for its own module's type construct
             const Residual = E;
             pub const branch = fn(&mut? self): builtin.Flow(&mut? T, E) {{
                 return match (self) {{
-                    .ok => |&mut? v| builtin.Flow(&mut? T, E){{ .@"continue" = v }},
-                    .err => |e| builtin.Flow(&mut? T, E){{ .@"break" = e }},
+                    .ok(|&mut? v|) => builtin.Flow(&mut? T, E){{ .@"continue" = v }},
+                    .err(|e|) => builtin.Flow(&mut? T, E){{ .@"break" = e }},
                 }};
             }};
         }}
@@ -510,7 +510,7 @@ TEST_CASE("A parameterized impl only expands for its own module's type construct
             const Residual = void;
             pub const branch = fn(&mut? self): builtin.Flow(&mut? T, void) {{
                 return match (self) {{
-                    .some => |&mut? v| .{{ .@"continue" = v }},
+                    .some(|&mut? v|) => .{{ .@"continue" = v }},
                     .none => .{{ .@"break" = {{}} }},
                 }};
             }};

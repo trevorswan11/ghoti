@@ -90,7 +90,7 @@ pub const Xorshift64 = struct {
 
     const is_at_most_64_bit_uint = fn(comptime T: type): bool {
         return match comptime (@typeInfo(T)) {
-            .int => |info| {
+            .int(|info|) => {
                 if (info.signedness != .unsigned) return false;
                 return info.bits <= 64;
             },

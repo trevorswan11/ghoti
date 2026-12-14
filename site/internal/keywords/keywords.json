@@ -51,7 +51,7 @@
       "keywords": [
         { "name": "if", "doc": ["Runs a branch when its condition holds, and is an expression: `let m = if (a > b) a else b;`. A capture unwraps an `Option` or a `Result`: `if (found) |v| { ... }`."] },
         { "name": "else", "doc": ["The branch an `if`, a loop or a destructuring `let` takes when the first one doesn't."] },
-        { "name": "match", "doc": ["Picks the arm whose pattern fits a value: `match (shape) { .circle => |r| ..., .square => ..., }`. The arms must cover every case."] },
+        { "name": "match", "doc": ["Picks the arm whose pattern fits a value: `match (shape) { .circle(|r|) => ..., .square => ..., }`. The arms must cover every case."] },
         { "name": "for", "doc": ["Loops over a slice, an array or a range: `for (items, 0..) |item, i| { ... }`."] },
         { "name": "while", "doc": ["Loops while its condition holds: `while (i < n) : (i += 1) { ... }`. A capture unwraps the condition each time."] },
         { "name": "do", "doc": ["A loop that runs its body before testing: `do { a; } while (b != c);`."] },

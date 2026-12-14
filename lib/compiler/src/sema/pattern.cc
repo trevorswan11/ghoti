@@ -183,7 +183,7 @@ class elaborator {
                    type&                          column,
                    bool                           place_is_const,
                    bool                           top_level) -> stdx::result<node_ptr, diagnostic> {
-        // `.ok |x|` reads like `.ok => |x|`, but would bind the whole union
+        // `.ok |x|` reads like it binds the payload, but binds the whole union
         if (const auto union_data{column.get_data().as_opt<types::union_t>()}) {
             if (const auto member{member_named_by(tree_, *bound.pattern)}) {
                 const auto index{index_named(union_data->field_names, member->name)};
@@ -1268,31 +1268,6 @@ class tree_builder {
 };
 
 } // namespace
-
-auto attach_arm_capture(const ast::capture_t& capture, bool place_is_const, node& root) -> void {
-    if (!capture.payload.is<ast::identifier_expr>()) { return; }
-    auto* target{&root};
-    while (target->kind == node_kind::DEREF) { target = target->children.front().pattern.get(); }
-    if (target->kind == node_kind::VARIANT && !target->children.empty()) {
-        auto& payload{target->children.front()};
-        payload.pattern->captures.emplace_back(capture, payload.value_type, place_is_const, false);
-        return;
-    }
-    // A void variant's payload has no storage, so the capture only needs its type
-    if (target->kind == node_kind::VARIANT) {
-        const auto union_data{target->value_type->get_data().as<types::union_t>()};
-        root.captures.emplace_back(
-            capture, union_data.type_at(target->index), place_is_const, false);
-        return;
-    }
-    root.captures.emplace_back(capture, *root.value_type, place_is_const, false);
-}
-
-auto binds_any_name(const node& root) noexcept -> bool {
-    if (!root.captures.empty()) { return true; }
-    return std::ranges::any_of(root.children,
-                               [](const child& c) { return binds_any_name(*c.pattern); });
-}
 
 auto captures_of(const node& root) -> std::vector<capture_site> {
     std::vector<capture_site> out;

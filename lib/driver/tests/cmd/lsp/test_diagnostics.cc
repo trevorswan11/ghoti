@@ -229,8 +229,8 @@ TEST_CASE("a shared session that analyzes two impls of one interface keeps inher
             const Residual = E;
             pub const branch = fn(&mut? self): builtin.Flow(&mut? T, E) {
                 return match (self) {
-                    .ok => |&mut? v| .{ .@"continue" = v },
-                    .err => |e| .{ .@"break" = e },
+                    .ok(|&mut? v|) => .{ .@"continue" = v },
+                    .err(|e|) => .{ .@"break" = e },
                 };
             };
         }
@@ -266,7 +266,7 @@ TEST_CASE("a shared session that analyzes two impls of one interface keeps inher
             }};
         }}
         pub const drain = fn(s: &mut {0}, out: []mut u8): usize {{
-            return match (s.readAll(out)) {{ .ok => |n| n, .err => 0uz }};
+            return match (s.readAll(out)) {{ .ok(|n|) => n, .err => 0uz }};
         }};
     )"};
 

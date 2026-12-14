@@ -100,7 +100,7 @@ TEST_CASE("`@typeInfo` on integer and float types") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             return match comptime (@typeInfo(i32)) {
-                .int => |i| @intFromBool(i.signedness == .signed) + @intCast(i32, i.bits),
+                .int(|i|) => @intFromBool(i.signedness == .signed) + @intCast(i32, i.bits),
                 _ => 0,
             };
         };
@@ -108,7 +108,7 @@ TEST_CASE("`@typeInfo` on integer and float types") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             return match comptime (@typeInfo(u8)) {
-                .int => |i| @intFromBool(i.signedness == .unsigned) * @intCast(i32, i.bits),
+                .int(|i|) => @intFromBool(i.signedness == .unsigned) * @intCast(i32, i.bits),
                 _ => 0,
             };
         };
@@ -116,7 +116,7 @@ TEST_CASE("`@typeInfo` on integer and float types") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             return match comptime (@typeInfo(f64)) {
-                .float => |f| @intCast(i32, f.bits),
+                .float(|f|) => @intCast(i32, f.bits),
                 _ => 0,
             };
         };
@@ -162,7 +162,7 @@ TEST_CASE("`@typeInfo` on `isize`/`usize` tags as `.int`, not `.internal`") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             return match comptime (@typeInfo(usize)) {
-                .int => |i| @intFromBool(i.signedness == .unsigned) * @intCast(i32, i.bits),
+                .int(|i|) => @intFromBool(i.signedness == .unsigned) * @intCast(i32, i.bits),
                 _ => -1,
             };
         };
@@ -170,7 +170,7 @@ TEST_CASE("`@typeInfo` on `isize`/`usize` tags as `.int`, not `.internal`") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             return match comptime (@typeInfo(isize)) {
-                .int => |i| @intFromBool(i.signedness == .signed) * 10 + @intCast(i32, i.bits),
+                .int(|i|) => @intFromBool(i.signedness == .signed) * 10 + @intCast(i32, i.bits),
                 _ => -1,
             };
         };
@@ -223,7 +223,7 @@ TEST_CASE("`@typeInfo` tags pointer, reference, slice, and array correctly") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             return match comptime (@typeInfo([5]i32)) {
-                .array => |a| @intCast(i32, a.len),
+                .array(|a|) => @intCast(i32, a.len),
                 _ => 0,
             };
         };
@@ -234,7 +234,7 @@ TEST_CASE("`@typeInfo`'s pointer/array `is_mut` reads through a builtin-call arg
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             return match comptime (@typeInfo(^mut i32)) {
-                .pointer => |p| @intFromBool(p.is_mut),
+                .pointer(|p|) => @intFromBool(p.is_mut),
                 _ => -1,
             };
         };
@@ -242,7 +242,7 @@ TEST_CASE("`@typeInfo`'s pointer/array `is_mut` reads through a builtin-call arg
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             return match comptime (@typeInfo([5]i32)) {
-                .array => |a| @intFromBool(a.is_mut),
+                .array(|a|) => @intFromBool(a.is_mut),
                 _ => -1,
             };
         };
@@ -254,7 +254,7 @@ TEST_CASE("`@typeInfo` on an enum tags correctly and reads `exhaustive`") {
         const Color = enum { red, green, blue };
         pub const main = fn(): i32 {
             return match comptime (@typeInfo(Color)) {
-                .@"enum" => |e| @intFromBool(e.exhaustive),
+                .@"enum"(|e|) => @intFromBool(e.exhaustive),
                 _ => -1,
             };
         };
@@ -263,7 +263,7 @@ TEST_CASE("`@typeInfo` on an enum tags correctly and reads `exhaustive`") {
         const Color = enum { red, green, blue, _ };
         pub const main = fn(): i32 {
             return match comptime (@typeInfo(Color)) {
-                .@"enum" => |e| @intFromBool(e.exhaustive),
+                .@"enum"(|e|) => @intFromBool(e.exhaustive),
                 _ => -1,
             };
         };
@@ -275,7 +275,7 @@ TEST_CASE("`@typeInfo` on a struct tags correctly and reads its own flags") {
         const Point = struct { x: i32, y: i32 };
         pub const main = fn(): i32 {
             return match comptime (@typeInfo(Point)) {
-                .@"struct" => |s| @intFromBool(s.is_packed),
+                .@"struct"(|s|) => @intFromBool(s.is_packed),
                 _ => -1,
             };
         };
@@ -284,7 +284,7 @@ TEST_CASE("`@typeInfo` on a struct tags correctly and reads its own flags") {
         const P = extern struct { a: i32 };
         pub const main = fn(): i32 {
             return match comptime (@typeInfo(P)) {
-                .@"struct" => |s| @intFromBool(s.is_extern),
+                .@"struct"(|s|) => @intFromBool(s.is_extern),
                 _ => -1,
             };
         };
@@ -293,7 +293,7 @@ TEST_CASE("`@typeInfo` on a struct tags correctly and reads its own flags") {
         const P = packed struct { a: u4, b: u4 };
         pub const main = fn(): i32 {
             return match comptime (@typeInfo(P)) {
-                .@"struct" => |s| @intCast(i32, s.backing_bits.unwrap()) + @intFromBool(s.is_packed) * 100,
+                .@"struct"(|s|) => @intCast(i32, s.backing_bits.unwrap()) + @intFromBool(s.is_packed) * 100,
                 _ => -1,
             };
         };
@@ -317,7 +317,7 @@ TEST_CASE("`@typeInfo` on a union tags correctly and reads `tagged`") {
         const U = union(enum) { a: i32, b: i32 };
         pub const main = fn(): i32 {
             return match comptime (@typeInfo(U)) {
-                .@"union" => |u| @intFromBool(u.tagged),
+                .@"union"(|u|) => @intFromBool(u.tagged),
                 _ => -1,
             };
         };
@@ -329,7 +329,7 @@ TEST_CASE("`unroll for` over a match-captured payload's own slice field now work
         const Color = enum { red, green, blue };
         const use = fn(): i32 {
             return match comptime (@typeInfo(Color)) {
-                .@"enum" => |e| blk: {
+                .@"enum"(|e|) => blk: {
                     let mut count = 0;
                     unroll for (e.fields) |f| { count = count + 1; _ = f; }
                     break :blk count;
@@ -348,7 +348,7 @@ TEST_CASE("a match-captured payload's field is readable inside a nested `unroll 
         const Color = enum { red, green, blue };
         const use = fn(): i32 {
             return match comptime (@typeInfo(Color)) {
-                .@"enum" => |e| blk: {
+                .@"enum"(|e|) => blk: {
                     let mut total = 0;
                     unroll for (e.fields) |f| {
                         total = total + @intCast(i32, f.name.len);
@@ -369,7 +369,7 @@ TEST_CASE("a plain runtime `if` on a match-captured payload field reads it corre
         const Color = enum { red, green, blue };
         const use = fn(): i32 {
             return match comptime (@typeInfo(Color)) {
-                .@"enum" => |e| if (e.exhaustive) 1 else 0,
+                .@"enum"(|e|) => if (e.exhaustive) 1 else 0,
                 _ => -1,
             };
         };

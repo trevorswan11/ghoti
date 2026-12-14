@@ -341,7 +341,7 @@ auto composite_routes() -> std::vector<diff::expr_template> {
               "if ({0} < {1}) {1} -% {0} else {0} -% {1}",
               "blk: { let mut acc: $T = {0}; for (0..3) |_| { acc +%= {1}; } break :blk "
               "acc; }",
-              "match (@as(union(enum) { a: $T, b: void }, .{ .a = {0} })) { .a => |v| v ^ "
+              "match (@as(union(enum) { a: $T, b: void }, .{ .a = {0} })) { .a(|v|) => v ^ "
               "{1}, .b => {1} }"}) {
             add(text, type, type);
         }

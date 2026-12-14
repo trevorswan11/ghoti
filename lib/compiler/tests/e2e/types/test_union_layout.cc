@@ -57,7 +57,7 @@ TEST_CASE("A tagged union's payload follows its tag at the payload's alignment")
             let w: Word = .{ .a = 0xdead_beef };
             let b: Word = .{ .b = 7 };
             return match (w) {
-                .a => |v| if (v == 0xdead_beef and b.b == 7) 0 else 4,
+                .a(|v|) => if (v == 0xdead_beef and b.b == 7) 0 else 4,
                 .b => 5,
                 .c => 6,
             };
@@ -90,7 +90,7 @@ TEST_CASE("`union(E)` keeps its tag in `E`'s backing integer") {
             let u: U = .{ .a = 3 };
             if (v != .y) { return 3; }
             return match (u) {
-                .a => |x| @intCast(x),
+                .a(|x|) => @intCast(x),
                 .b => 4,
             };
         };

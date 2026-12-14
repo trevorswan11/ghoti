@@ -86,7 +86,7 @@ TEST_CASE("Member constant on a generic type constructor returned via implicit a
 
         const get_val = fn(opt: Option(i32)): i32 {
             match (opt) {
-                .some => |v| return v,
+                .some(|v|) => return v,
                 .none => return -1,
             }
         };

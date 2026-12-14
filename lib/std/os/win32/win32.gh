@@ -428,7 +428,7 @@ test open "then read / lseek / close a known file" {
     let path: [:0]u8 = "C:/Windows/System32/kernel32.dll";
     let r = open(path, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL);
     @require(r == .ok);
-    let h = match (r) { .ok => |x| x, .err => nullptr };
+    let h = match (r) { .ok(|x|) => x, .err => nullptr };
 
     // Check the DOS/PE magic
     let buf: [8]mut u8 = undefined;
@@ -436,7 +436,7 @@ test open "then read / lseek / close a known file" {
     @expect(buf[0] == 0x4Du8); // 'M'
     @expect(buf[1] == 0x5Au8); // 'Z'
 
-    @expect(match (lseek(h, 0i64, SEEK_END)) { .ok => |end| end > 0i64, .err => false });
+    @expect(match (lseek(h, 0i64, SEEK_END)) { .ok(|end|) => end > 0i64, .err => false });
     @expect(close(h) == .ok);
 }
 
@@ -451,19 +451,19 @@ test open "of a missing file reports not-found" {
 
     @expect(match (r) {
         .ok => false,
-        .err => |e| e == .ERROR_FILE_NOT_FOUND or e == .ERROR_PATH_NOT_FOUND,
+        .err(|e|) => e == .ERROR_FILE_NOT_FOUND or e == .ERROR_PATH_NOT_FOUND,
     });
 }
 
 test stat "reports a real size for a file and the directory flag for a dir" {
     @expect(match (stat("C:/Windows/System32/kernel32.dll")) {
-        .ok => |s| s.size() > 0u64 and !s.is_dir(),
+        .ok(|s|) => s.size() > 0u64 and !s.is_dir(),
         .err => false,
     });
-    @expect(match (stat("C:/Windows/System32")) { .ok => |s| s.is_dir(), .err => false });
+    @expect(match (stat("C:/Windows/System32")) { .ok(|s|) => s.is_dir(), .err => false });
     @expect(match (stat("C:/Windows/System32/ghoti-no-such-file.xyz")) {
         .ok => false,
-        .err => |e| e == .ERROR_FILE_NOT_FOUND or e == .ERROR_PATH_NOT_FOUND,
+        .err(|e|) => e == .ERROR_FILE_NOT_FOUND or e == .ERROR_PATH_NOT_FOUND,
     });
 }
 
@@ -476,21 +476,21 @@ test fstat "on an open handle sees the file size" {
         FILE_ATTRIBUTE_NORMAL,
     );
     @require(hr == .ok);
-    let h = match (hr) { .ok => |x| x, .err => nullptr };
+    let h = match (hr) { .ok(|x|) => x, .err => nullptr };
     defer _ = close(h);
-    @expect(match (fstat(h)) { .ok => |s| s.size() > 0u64, .err => false });
+    @expect(match (fstat(h)) { .ok(|s|) => s.size() > 0u64, .err => false });
 }
 
 test mkdir "of an existing directory reports it, not a spurious success" {
     @expect(match (mkdir("C:/Windows")) {
         .ok => false,
-        .err => |e| e == .ERROR_ALREADY_EXISTS or e == .ERROR_ACCESS_DENIED,
+        .err(|e|) => e == .ERROR_ALREADY_EXISTS or e == .ERROR_ACCESS_DENIED,
     });
 }
 
 test alloc "gives zero-filled, writable memory that free releases" {
     let n: usize = 8192uz;
-    let p = match (alloc(n)) { .ok => |q| q, .err => nullptr };
+    let p = match (alloc(n)) { .ok(|q|) => q, .err => nullptr };
     defer @expect(free(p, n) == .ok);
     @require(p);
 

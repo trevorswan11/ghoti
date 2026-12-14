@@ -151,7 +151,7 @@ TEST_CASE("Every type builtin takes its descriptor's fields as arguments") {
             const U = @Union(&.{ .{ .name = "i", .@"type" = i32 }, .{ .name = "b", .@"type" = bool } }, true);
             let s: S = .{ .x = 3 };
             let u: U = .{ .i = 5 };
-            const n = match (u) { .i => |i| i, .b => 0 };
+            const n = match (u) { .i(|i|) => i, .b => 0 };
             return s.x + n + @backingInt(E.b);
         };
     )") == 12);

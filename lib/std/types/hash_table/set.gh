@@ -273,8 +273,8 @@ pub const HashSet = fn(
             value: K,
         ): Result(&K, AllocError) {
             return .ok(match (self.entry(allocator, value)?) {
-                .occupied => |occupied| occupied.get(),
-                .vacant => |vacant| vacant.insert().get(),
+                .occupied(|occupied|) => occupied.get(),
+                .vacant(|vacant|) => vacant.insert().get(),
             });
         };
 
@@ -316,8 +316,8 @@ pub const HashSet = fn(
                 },
             )?;
             return .ok(match (found) {
-                .occupied => |inner| .{ .occupied = .{ .inner = inner } },
-                .vacant => |inner| .{ .vacant = .{ .inner = inner, .value = value } },
+                .occupied(|inner|) => .{ .occupied = .{ .inner = inner } },
+                .vacant(|inner|) => .{ .vacant = .{ .inner = inner, .value = value } },
             });
         };
 
@@ -353,7 +353,7 @@ pub const HashSet = fn(
         ): Result(bool, AllocError) {
             return .ok(match (self.entry(allocator, value)?) {
                 .occupied => false,
-                .vacant => |vacant| {
+                .vacant(|vacant|) => {
                     _ = vacant.insert();
                     return .ok(true);
                 },
@@ -367,13 +367,13 @@ pub const HashSet = fn(
             value: K,
         ): Result(Option(K), AllocError) {
             return .ok(match (self.entry(allocator, value)?) {
-                .occupied => |occupied| {
+                .occupied(|occupied|) => {
                     let slot = occupied.inner.into_mut();
                     let old = *slot;
                     slot = value;
                     return .ok(.some(old));
                 },
-                .vacant => |vacant| {
+                .vacant(|vacant|) => {
                     _ = vacant.insert();
                     return .ok(.none);
                 },
@@ -461,8 +461,8 @@ pub const Entry = fn(comptime K: type): type {
         /// Inserts the value if it's missing, and returns the entry.
         pub const insert = fn(self): OccupiedEntry(K) {
             return match (self) {
-                .occupied => |occupied| occupied,
-                .vacant => |vacant| vacant.insert(),
+                .occupied(|occupied|) => occupied,
+                .vacant(|vacant|) => vacant.insert(),
             };
         };
 
@@ -844,7 +844,7 @@ test HashSet "entry, get_or_insert and get_or_insert_with" {
 
     match (set.entry(testing.allocator, 4)?) {
         .occupied => @expect(false),
-        .vacant => |vacant| @expect(vacant.into_value() == 4),
+        .vacant(|vacant|) => @expect(vacant.into_value() == 4),
     }
     @expect(set.is_empty());
 
@@ -988,7 +988,7 @@ test HashSet "owned values: entries, retain and drain" {
 
     let key = own("a")?;
     match (set.entry(testing.allocator, key)?) {
-        .occupied => |occupied| {
+        .occupied(|occupied|) => {
             testing.allocator.free(key);
             testing.allocator.free(occupied.remove());
         },
@@ -996,7 +996,7 @@ test HashSet "owned values: entries, retain and drain" {
     }
     match (set.entry(testing.allocator, own("e")?)?) {
         .occupied => @expect(false),
-        .vacant => |vacant| testing.allocator.free(vacant.into_value()),
+        .vacant(|vacant|) => testing.allocator.free(vacant.into_value()),
     }
 
     set.retain(fn(value: &[]mut u8): bool {

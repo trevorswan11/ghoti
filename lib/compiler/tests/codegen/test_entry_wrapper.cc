@@ -135,8 +135,8 @@ impl(T: type, E: type) builtin.Unwrappable for Res(T, E) {
     const Residual = E;
     pub const branch = fn(&mut? self): builtin.Flow(&mut? T, E) {
         return match (self) {
-            .ok => |&mut? v| .{ .continue = v },
-            .err => |e| .{ .break = e },
+            .ok(|&mut? v|) => .{ .continue = v },
+            .err(|e|) => .{ .break = e },
         };
     };
 }

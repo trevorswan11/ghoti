@@ -484,7 +484,6 @@ struct match_expr {
     struct arm {
         // One arm may list several patterns (`a, b, 1..8 => ...`) or a single discard
         std::vector<match_pattern_handle> patterns;
-        stdx::option<capture_t>           capture;
         stmt_handle                       dispatch;
         bool                              force_break{false};
         stdx::option<expr_handle>         guard{}; // `pattern if cond => ...`

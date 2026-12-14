@@ -254,8 +254,8 @@ pub const HashMap = fn(
                 },
             )?;
             return .ok(match (found) {
-                .occupied => |inner| .{ .occupied = .{ .inner = inner } },
-                .vacant => |inner| .{ .vacant = .{ .inner = inner, .key = key } },
+                .occupied(|inner|) => .{ .occupied = .{ .inner = inner } },
+                .vacant(|inner|) => .{ .vacant = .{ .inner = inner, .key = key } },
             });
         };
 
@@ -296,8 +296,8 @@ pub const HashMap = fn(
             value: V,
         ): Result(Option(V), AllocError) {
             return .ok(match (self.entry(allocator, key)?) {
-                .occupied => |occupied| .some(occupied.insert(value)),
-                .vacant => |vacant| {
+                .occupied(|occupied|) => .some(occupied.insert(value)),
+                .vacant(|vacant|) => {
                     _ = vacant.insert(value);
                     return .ok(.none);
                 },
@@ -313,8 +313,8 @@ pub const HashMap = fn(
             value: V,
         ): Result(Result(&mut V, OccupiedError(K, V)), AllocError) {
             return .ok(match (self.entry(allocator, key)?) {
-                .occupied => |occupied| .err(.{ .entry = occupied, .value = value }),
-                .vacant => |vacant| .ok(vacant.insert(value)),
+                .occupied(|occupied|) => .err(.{ .entry = occupied, .value = value }),
+                .vacant(|vacant|) => .ok(vacant.insert(value)),
             });
         };
 
@@ -401,19 +401,19 @@ pub const Entry = fn(comptime K: type, comptime V: type): type {
         /// An old value must be freed by the caller first.
         pub const insert = fn(self, value: V): OccupiedEntry(K, V) {
             return match (self) {
-                .occupied => |occupied| {
+                .occupied(|occupied|) => {
                     _ = occupied.insert(value);
                     return occupied;
                 },
-                .vacant => |vacant| vacant.insert_entry(value),
+                .vacant(|vacant|) => vacant.insert_entry(value),
             };
         };
 
         /// Inserts `default` if the key is missing and returns a reference to the value.
         pub const or_insert = fn(self, default: V): &mut V {
             return match (self) {
-                .occupied => |occupied| occupied.slot(),
-                .vacant => |vacant| vacant.insert(default),
+                .occupied(|occupied|) => occupied.slot(),
+                .vacant(|vacant|) => vacant.insert(default),
             };
         };
 
@@ -421,16 +421,16 @@ pub const Entry = fn(comptime K: type, comptime V: type): type {
         /// the value. `default` isn't called otherwise.
         pub const or_insert_with = fn(self, default: impl Fn(): V): &mut V {
             return match (self) {
-                .occupied => |occupied| occupied.slot(),
-                .vacant => |vacant| vacant.insert(default()),
+                .occupied(|occupied|) => occupied.slot(),
+                .vacant(|vacant|) => vacant.insert(default()),
             };
         };
 
         /// Like `or_insert_with`, but `default` is given the key.
         pub const or_insert_with_key = fn(self, default: impl Fn(key: &K): V): &mut V {
             return match (self) {
-                .occupied => |occupied| occupied.slot(),
-                .vacant => |vacant| vacant.insert(default(vacant.key)),
+                .occupied(|occupied|) => occupied.slot(),
+                .vacant(|vacant|) => vacant.insert(default(vacant.key)),
             };
         };
 
@@ -447,7 +447,7 @@ pub const Entry = fn(comptime K: type, comptime V: type): type {
         /// Calls `f` on the value if the key is there, then returns the entry.
         pub const and_modify = fn(self, f: impl Fn(value: &mut V): void): Self {
             match (self) {
-                .occupied => |occupied| f(occupied.slot()),
+                .occupied(|occupied|) => f(occupied.slot()),
                 .vacant => {},
             }
             return self;
@@ -856,7 +856,7 @@ test HashMap "entry: occupied and vacant" {
 
     // Replacing an existing value
     match (map.entry(testing.allocator, 1)?) {
-        .occupied => |occupied| {
+        .occupied(|occupied|) => {
             @expect(occupied.key() == 1 and occupied.get() == 10);
             @expect(occupied.insert(100) == 10);
         },
@@ -866,7 +866,7 @@ test HashMap "entry: occupied and vacant" {
 
     // Changing a value in place
     match (map.entry(testing.allocator, 2)?) {
-        .occupied => |occupied| {
+        .occupied(|occupied|) => {
             let mut writable = occupied;
             writable.get() *= 10;
         },
@@ -876,7 +876,7 @@ test HashMap "entry: occupied and vacant" {
 
     // Removing an entry
     match (map.entry(testing.allocator, 3)?) {
-        .occupied => |occupied| @expect(occupied.remove() == 30),
+        .occupied(|occupied|) => @expect(occupied.remove() == 30),
         .vacant => @expect(false),
     }
     @expect(map.get(3u32).is_none() and map.len() == 2);
@@ -884,7 +884,7 @@ test HashMap "entry: occupied and vacant" {
     // Inserting a new key
     match (map.entry(testing.allocator, 10)?) {
         .occupied => @expect(false),
-        .vacant => |vacant| {
+        .vacant(|vacant|) => {
             @expect(vacant.key == 10);
             @expect(vacant.insert(1000) == 1000);
         },
@@ -936,7 +936,7 @@ test HashMap "a vacant entry gives its key back" {
     defer map.deinit(testing.allocator);
     match (map.entry(testing.allocator, 4)?) {
         .occupied => @expect(false),
-        .vacant => |vacant| @expect(vacant.into_key() == 4),
+        .vacant(|vacant|) => @expect(vacant.into_key() == 4),
     }
     @expect(map.is_empty());
 }
@@ -952,7 +952,7 @@ test HashMap "taking entries doesn't corrupt the table" {
         let key = @intCast(u64, k);
         if (key % 3 == 0) {
             match (map.entry(testing.allocator, key)?) {
-                .occupied => |occupied| {
+                .occupied(|occupied|) => {
                     _ = occupied.remove_entry();
                 },
                 .vacant => @expect(false),
@@ -971,7 +971,7 @@ test HashMap "try_insert leaves an existing key alone" {
 
     match (map.try_insert(testing.allocator, 1, 20)?) {
         .ok => @expect(false),
-        .err => |err| {
+        .err(|err|) => {
             @expect(err.value == 20 and err.entry.get() == 10);
         },
     }
@@ -1244,7 +1244,7 @@ test HashMap "owned keys and values: entries" {
     // An occupied entry doesn't store the key it was given
     let key = own("k")?;
     match (map.entry(testing.allocator, key)?) {
-        .occupied => |occupied| {
+        .occupied(|occupied|) => {
             testing.allocator.free(key);
 
             // `Entry.insert` would drop the old value, so it's freed first
@@ -1259,7 +1259,7 @@ test HashMap "owned keys and values: entries" {
     // A vacant entry gives its key back when nothing is inserted
     match (map.entry(testing.allocator, own("x")?)?) {
         .occupied => @expect(false),
-        .vacant => |vacant| testing.allocator.free(vacant.into_key()),
+        .vacant(|vacant|) => testing.allocator.free(vacant.into_key()),
     }
 
     // `or_insert_with` makes the value only when the key is missing
@@ -1278,7 +1278,7 @@ test HashMap "owned keys and values: entries" {
     // Removing through the entry hands back what it stored
     let y = own("y")?;
     match (map.entry(testing.allocator, y)?) {
-        .occupied => |occupied| {
+        .occupied(|occupied|) => {
             testing.allocator.free(y);
             let .{ |stored|, |value| } = occupied.remove_entry();
             testing.allocator.free(stored);
@@ -1299,7 +1299,7 @@ test HashMap "owned keys and values: try_insert gives back what it didn't store"
     let key = own("k")?;
     match (map.try_insert(testing.allocator, key, own("w")?)?) {
         .ok => @expect(false),
-        .err => |err| {
+        .err(|err|) => {
             @expect(std.mem.eql(u8, err.entry.get(), "v"));
             testing.allocator.free(key);
             testing.allocator.free(err.value);

@@ -2102,12 +2102,6 @@ auto formatter::visit(node_id id, const match_expr& node) -> syntax::doc_id {
         const auto guard{arm.guard ? stdx::option<syntax::doc_id>{format(*arm.guard)} : stdx::none};
         parts.emplace_back(
             alternatives_head(std::move(pattern_docs), written(arm.force_break), guard));
-        if (arm.capture) {
-            parts.emplace_back(doc_manager_.text(arm.capture->is_mut ? "|mut " : "|"));
-            parts.emplace_back(doc_manager_.text(modifier_prefix(arm.capture->modifier)));
-            parts.emplace_back(format(*arm.capture->payload));
-            parts.emplace_back(doc_manager_.text("| "));
-        }
         parts.emplace_back(tail_clause(stdx::none, arm.dispatch));
 
         const auto end_line{ast_.end_location_of(arm.dispatch).line};

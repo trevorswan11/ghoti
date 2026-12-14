@@ -477,7 +477,7 @@ TEST_CASE("Match arm capture") {
 
         const test_match_capture = fn(u: UnionVal): i32 {
             return match (u) {
-                .int_val => |val| val + 10,
+                .int_val(|val|) => val + 10,
                 _ => 0,
             };
         };

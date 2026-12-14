@@ -194,9 +194,6 @@ class collector {
         }
         case node_kind::MATCH_EXPRESSION:
             holders_.emplace_back<holder>({.span = span_of(tree_, id), .block = true});
-            for (const auto& arm : tree_.get_as<ast::match_expr>(id).arms) {
-                if (arm.capture) { declare(*arm.capture); }
-            }
             return;
         case node_kind::CAPTURE_PATTERN_EXPRESSION:
             declare(tree_.get_as<ast::capture_pattern_expr>(id).capture);

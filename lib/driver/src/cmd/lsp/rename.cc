@@ -176,13 +176,6 @@ template <typename Params>
         const auto& loop{tree.get_as<ast::while_loop_expr>(id)};
         if (binds(loop.payload_capture, name) || binds(loop.else_capture, name)) { return true; }
     }
-    for (const auto id : tree.nodes_of<ast::match_expr>()) {
-        const auto& match{tree.get_as<ast::match_expr>(id)};
-        if (std::ranges::any_of(match.arms,
-                                [&](const auto& arm) { return binds(arm.capture, name); })) {
-            return true;
-        }
-    }
     for (const auto id : tree.nodes_of<ast::capture_pattern_expr>()) {
         if (same_node(ast::node_id{tree.get_as<ast::capture_pattern_expr>(id).capture.payload},
                       name)) {

@@ -351,7 +351,7 @@ test "is_snan" {
     const T = @TypeOf(x);
     return match comptime (@typeInfo(T)) {
         .int, .comptime_int => x < 0,
-        .float => |float| @as(@Int(.signed, float.bits), @bitCast(x)) < 0,
+        .float(|float|) => @as(@Int(.signed, float.bits), @bitCast(x)) < 0,
         .comptime_float => @as(i128, @bitCast(@as(f128, x))) < 0,
         _ => @compileError("unsupported type " ++ @typeName(T)),
     };

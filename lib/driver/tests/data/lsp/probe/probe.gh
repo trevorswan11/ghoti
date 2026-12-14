@@ -48,8 +48,8 @@ const total_area = fn(s: &impl Shape): i32 {
 
 const describe = fn(v: Value): i32 {
     return match (v) {
-        .int => |i| i,
-        .flt => |f| @intFromFloat(f),
+        .int(|i|) => i,
+        .flt(|f|) => @intFromFloat(f),
         .none => 0,
     };
 };

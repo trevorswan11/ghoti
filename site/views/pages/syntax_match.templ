@@ -6,11 +6,12 @@ templ SyntaxMatchPage() {
 		<li>In addition to <code>if</code> control flow, ghoti has match expressions</li>
 		<li>Match expressions can easily switch over enum values, but are also helpful when working with unions</li>
 		<li>
-			When matching a union, you must use a capture group with each match arm
+			An arm binds names only inside its pattern, never after its <code>=&gt;</code>
 			<ul>
-				<li>This will capture the active field value of the union</li>
-				<li>This can also be discarded using an underscore <code>_</code></li>
-				<li>There is no concept of a modifier with this capture, with access modifiers being dependent on the match object/the union's field types</li>
+				<li><code>{ ".v(|x|)" }</code> captures the payload of a union's active variant <code>v</code>, and <code>{ ".v(_)" }</code> or plain <code>.v</code> ignores it</li>
+				<li><code>{ "pattern |x|" }</code> binds the whole value the pattern matched, as in <code>{ "1..8 |n| => n * 2" }</code>; on a union variant with a payload that is <code>{ ".v(_) |x|" }</code>, and on a void variant <code>{ ".v |x|" }</code></li>
+				<li>A void payload is matched like any other, so <code>{ ".v(|x|)" }</code> binds the void, and generic code over <code>{ "Result(void, E)" }</code> needs no special case</li>
+				<li>A capture takes the modifiers it takes anywhere else, like <code>{ ".v(|&mut x|)" }</code></li>
 			</ul>
 		</li>
 		<li>
@@ -19,7 +20,7 @@ templ SyntaxMatchPage() {
 				<li>
 					To catch all arms that were not explicitly listed, you can use a catch-all branch where the LHS of the branch is the underscore <code>_</code> token
 					<ul>
-						<li>This branch may capture the scrutinee (<code>_ =&gt; |v| v * 2</code>); on a tagged union the capture is the whole union, not a payload</li>
+						<li>A lone capture also catches everything and binds the scrutinee (<code>{ "|v| => v * 2" }</code>); on a tagged union that is the whole union, not a payload</li>
 						<li>This branch may come anywhere in the match arm list</li>
 					</ul>
 				</li>
@@ -34,8 +35,7 @@ templ SyntaxMatchPage() {
 		<li>
 			An arm may list several comma-separated patterns; the arm is taken when the scrutinee matches any of them
 			<ul>
-				<li>A single capture is shared by every listed pattern</li>
-				<li>For a union or enum, every listed variant must carry the same payload type to bind a capture</li>
+				<li>Every listed pattern binds the same names with the same types, as in <code>{ ".a(|v|), .b(|v|) => v" }</code></li>
 			</ul>
 		</li>
 		<li>
@@ -128,7 +128,7 @@ match (s) {
 				<li>Each is evaluated once, left to right, before any pattern is tested</li>
 				<li>Each is matched where it lives, so <code>|&amp;mut v|</code> writes through to the variable it came from. A temporary, like a call's result, can only be captured by value or <code>|&amp;v|</code></li>
 				<li>Listing one place twice while a <code>&amp;mut</code> capture writes it is a warning, since one capture changes what the other sees: the same variable, a field or element taken twice, a value and a part of it, or a variable and a <code>let</code> reference to it</li>
-				<li>There is no single value for <code>{ "=> |v|" }</code> or <code>{ ".{ ... } |v|" }</code> to bind, so capture each value instead: <code>{ ".{ |a|, |b| }" }</code></li>
+				<li>There is no single value for <code>{ "|v|" }</code> or <code>{ ".{ ... } |v|" }</code> to bind, so capture each value instead: <code>{ ".{ |a|, |b| }" }</code></li>
 			</ul>
 		</li>
 		<li>Values can be named, as <code>{ "match (.{ .left = a, .right = b })" }</code>. Patterns then name the values they test, and a value left out matches anything: <code>{ ".{ .right = .none }" }</code></li>
@@ -159,5 +159,5 @@ const Common = fn(comptime A: type, comptime B: type): type {
 };` }
 		</code>
 	</pre>
-	<pre><code class="language-ghoti">{ "match (a) { 2 => { c; }, _ => d }; // Standard match on a non-union value\nmatch (a) { .b => |b| { c; } }; // Match on a union value that has a field `b`\nmatch (n) { 1, 2, 3 => |v| v * 2, 4..8 => 0, _ => -1 }; // Multi-value and range arms\nmatch comptime (@TypeOf(x)) { i32 => small(), _ => big() }; // Compile-time arm selection" }</code></pre>
+	<pre><code class="language-ghoti">{ "match (a) { 2 => { c; }, _ => d }; // Standard match on a non-union value\nmatch (a) { .b(|b|) => { c; } }; // Match on a union value that has a field `b`\nmatch (n) { 1 |v|, 2 |v|, 3 |v| => v * 2, 4..8 => 0, _ => -1 }; // Multi-value and range arms\nmatch comptime (@TypeOf(x)) { i32 => small(), _ => big() }; // Compile-time arm selection" }</code></pre>
 }

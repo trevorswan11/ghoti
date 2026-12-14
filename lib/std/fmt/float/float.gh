@@ -381,7 +381,7 @@ pub const format_decimal = fn(
 @[testing] const check = fn(comptime T: type, value: T, expected: []u8): void {
     let buf: [6000]mut u8 = undefined;
     match (render(buf[..], value, .{})) {
-        .ok => |s| @expect(expected == s),
+        .ok(|s|) => @expect(expected == s),
         .err => @expect(false, "render failed"),
     }
 };
@@ -390,7 +390,7 @@ pub const format_decimal = fn(
 @[testing] const check_render = fn(value: auto, options: Options, expected: []u8): void {
     let buf: [6000]mut u8 = undefined;
     match (render(buf[..], value, options)) {
-        .ok => |s| @expect(expected == s),
+        .ok(|s|) => @expect(expected == s),
         .err => @expect(false, "render failed"),
     }
 };
@@ -411,7 +411,7 @@ pub const format_decimal = fn(
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing };
     match (format(&mut stream, value, spec)) {
         .ok => @expect(false, "format succeeded"),
-        .err => |e| @expect(e == expected),
+        .err(|e|) => @expect(e == expected),
     }
 };
 

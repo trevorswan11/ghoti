@@ -243,7 +243,7 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
                     self.clear_and_free(allocator);
                     break :blk .ok;
                 },
-                _ => |len| self.set_capacity(allocator, len),
+                |len| => self.set_capacity(allocator, len),
             };
         };
 

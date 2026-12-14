@@ -121,7 +121,7 @@ const accumulate = fn(
         }
 
         let digit = match (char_to_digit(c, base)) {
-            .some => |d| @intCast(Acc, d),
+            .some(|d|) => @intCast(Acc, d),
             .none => return .err(.invalid_digit),
         };
 
@@ -136,7 +136,7 @@ const accumulate = fn(
     }
 
     return match (std.math.int_cast(T, acc)) {
-        .some => |v| .ok(v),
+        .some(|v|) => .ok(v),
         .none => .err(overflow),
     };
 };

@@ -77,7 +77,7 @@ pub const Formatter = struct {
     /// many bytes are written
     pub const pad = fn(&mut self, text: []u8): Result(void, Error) {
         let len = match (self.spec.precision) {
-            .some => |max| @min(max, text.len),
+            .some(|max|) => @min(max, text.len),
             .none => text.len,
         };
         return fmt.pad(self.w, self.spec, text[..len], .left);
@@ -163,7 +163,7 @@ pub const DebugStruct = struct {
         if (self.failed == .none) {
             match (self.write_field(name, v)) {
                 .ok => {},
-                .err => |e| self.failed = .some(e),
+                .err(|e|) => self.failed = .some(e),
             }
         }
         self.fields += 1;
@@ -173,7 +173,7 @@ pub const DebugStruct = struct {
     /// Closes the struct, returning the first write that failed
     pub const finish = fn(&mut self): Result(void, Error) {
         match (self.failed) {
-            .some => |e| return .err(e),
+            .some(|e|) => return .err(e),
             .none => {},
         }
         if (self.fields == 0) return self.f.write_all(".{ }");
@@ -217,7 +217,7 @@ pub const DebugList = struct {
         if (self.failed == .none) {
             match (self.write_entry(v)) {
                 .ok => {},
-                .err => |e| self.failed = .some(e),
+                .err(|e|) => self.failed = .some(e),
             }
         }
         self.entries += 1;
@@ -227,7 +227,7 @@ pub const DebugList = struct {
     /// Closes the list, returning the first write that failed
     pub const finish = fn(&mut self): Result(void, Error) {
         match (self.failed) {
-            .some => |e| return .err(e),
+            .some(|e|) => return .err(e),
             .none => {},
         }
         if (self.entries == 0) return self.f.write_all("[]");
@@ -265,7 +265,7 @@ pub const DebugTuple = struct {
         if (self.failed == .none) {
             match (self.write_entry(v)) {
                 .ok => {},
-                .err => |e| self.failed = .some(e),
+                .err(|e|) => self.failed = .some(e),
             }
         }
         self.entries += 1;
@@ -275,7 +275,7 @@ pub const DebugTuple = struct {
     /// Closes the tuple, returning the first write that failed
     pub const finish = fn(&mut self): Result(void, Error) {
         match (self.failed) {
-            .some => |e| return .err(e),
+            .some(|e|) => return .err(e),
             .none => {},
         }
         if (self.entries == 0) return self.f.write_all(".{}");
@@ -310,10 +310,10 @@ const Mode = enum { display, debug };
 /// Whether `T` can be formatted through `mode`'s interface
 const supports = fn(comptime T: type, comptime mode: Mode): bool {
     return match comptime (@typeInfo(T)) {
-        .array => |info| supports(info.child, mode),
-        .vector => |info| supports(info.child, mode),
-        .slice => |info| supports(info.child, mode),
-        .reference => |info| supports(info.child, mode),
+        .array(|info|) => supports(info.child, mode),
+        .vector(|info|) => supports(info.child, mode),
+        .slice(|info|) => supports(info.child, mode),
+        .reference(|info|) => supports(info.child, mode),
         .struct, .union => if comptime (mode == .debug) @implements(T, fmt.Debug)
             else @implements(T, fmt.Display),
         _ => true,
@@ -340,11 +340,11 @@ const write_value = fn(f: &mut Formatter, value: auto, comptime mode: Mode): Res
             else if comptime (mode == .display and @implements(T, fmt.Display))
                 display_of(&value, f)
             else format_str(f, @tagName(value)),
-        .array => |info| if comptime (info.child == u8) format_text(f, value[..], mode)
+        .array(|info|) => if comptime (info.child == u8) format_text(f, value[..], mode)
             else format_list(f, value[..], mode),
-        .slice => |info| if comptime (info.child == u8) format_text(f, value, mode)
+        .slice(|info|) => if comptime (info.child == u8) format_text(f, value, mode)
             else format_list(f, value, mode),
-        .vector => |info| format_vector(f, value, info.len, mode),
+        .vector(|info|) => format_vector(f, value, info.len, mode),
         // `{:p}` is where the reference points, anything else what it points at
         .reference => if (spec.kind == .some(.p)) format_address(f, @intFromPtr(^*value))
             else write_value(f, *value, mode),
@@ -379,7 +379,7 @@ const format_text = fn(f: &mut Formatter, text: []u8, comptime mode: Mode): Resu
     }
 
     let len = match (spec.precision) {
-        .some => |max| @min(max, text.len),
+        .some(|max|) => @min(max, text.len),
         .none => text.len,
     };
     let body = text[..len];

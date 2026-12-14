@@ -363,8 +363,8 @@ TEST_CASE("formatter lays out if / match") {
     CHECK(format_source("const r = match comptime (T) { i32 => 1, _ => 0 };") ==
           "const r = match comptime (T) { i32 => 1, _ => 0 };\n");
 
-    CHECK(format_source("match (u) { .a => |&mut v| { v = 1; }, _ => {}, };") == R"(match (u) {
-    .a => |&mut v| {
+    CHECK(format_source("match (u) { .a(|&mut v|) => { v = 1; }, _ => {}, };") == R"(match (u) {
+    .a(|&mut v|) => {
         v = 1;
     },
     _ => {},
@@ -417,7 +417,7 @@ TEST_CASE("formatter does not double-terminate a jump-statement match arm") {
     round_trips("match (u) { .a => break :l 1, .b => continue, };");
     round_trips(R"(const f = fn(u: U, w: i32): i32 {
     match (u) {
-        .a => |v| if (v <= w) return match (v) {
+        .a(|v|) => if (v <= w) return match (v) {
             0 => 1,
             _ => 2,
         },
@@ -435,13 +435,13 @@ TEST_CASE("formatter keeps a trailing comment after an inline match statement") 
     CHECK(format_source("_ = match (f()) { .a => 1, .b => 2 }; // note\n") ==
           "_ = match (f()) { .a => 1, .b => 2 }; // note\n");
     CHECK(format_source(R"(const f = fn(): i32 {
-    @expect(match (g()) { .ok => |n| n == 4, .err => false }); // only 4 available
-    @expect(match (g()) { .ok => |n| n == 0, .err => false }); // EOF
+    @expect(match (g()) { .ok(|n|) => n == 4, .err => false }); // only 4 available
+    @expect(match (g()) { .ok(|n|) => n == 0, .err => false }); // EOF
     return 0;
 };
 )") == R"(const f = fn(): i32 {
-    @expect(match (g()) { .ok => |n| n == 4, .err => false }); // only 4 available
-    @expect(match (g()) { .ok => |n| n == 0, .err => false }); // EOF
+    @expect(match (g()) { .ok(|n|) => n == 4, .err => false }); // only 4 available
+    @expect(match (g()) { .ok(|n|) => n == 0, .err => false }); // EOF
     return 0;
 };
 )");
@@ -1201,11 +1201,11 @@ TEST_CASE("formatter round trip: control flow") {
     round_trips("loop { a; };");
     round_trips("unroll loop { a; };");
     round_trips("const f = fn(): void { comptime unroll for (arr) |v| { b; }; };");
-    round_trips("match (a) { b => |c| d, e => |_| f, g => h, _ => d, };");
-    round_trips("match (n) { 1..10 => |v| v, 10..=20 => 2, _ => 0 };");
-    round_trips("match (n) { 1, 2, 5..9 => |v| v, _ => 0 };");
+    round_trips("match (a) { b |c| => d, e => f, g => h, _ => d, };");
+    round_trips("match (n) { 1..10 |v| => v, 10..=20 => 2, _ => 0 };");
+    round_trips("match (n) { 1 |v|, 2 |v|, 5..9 |v| => v, _ => 0 };");
     round_trips("match comptime (T) { i32 => 1, i64 => 2, _ => 0 };");
-    round_trips("match comptime (n) { 1, 2 => |v| v, _ => 0 };");
+    round_trips("match comptime (n) { 1 |v|, 2 |v| => v, _ => 0 };");
     round_trips("a: { continue :a; };");
     round_trips(R"(test "dump" { import other; @expect(a == true); })");
     round_trips(R"(test Allocator.free "releases the terminator" { @expect(true); })");

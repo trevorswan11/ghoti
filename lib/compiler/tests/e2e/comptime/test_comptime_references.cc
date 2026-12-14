@@ -68,8 +68,8 @@ TEST_CASE("a `match` capture by mutable reference writes into the union payload"
         const U = union(enum) { a: i32, b: void };
         const t = fn(): i32 {
             let mut u: U = .{ .a = 4 };
-            match (u) { .a => |&mut x| { x = 9; }, .b => {} }
-            return match (u) { .a => |x| x, .b => 0 };
+            match (u) { .a(|&mut x|) => { x = 9; }, .b => {} }
+            return match (u) { .a(|x|) => x, .b => 0 };
         };
     )",
                9);
@@ -145,13 +145,13 @@ TEST_CASE("`&mut` of a runtime `let mut` doesn't fold to a copy of its initializ
     CHECK(helpers::compile_and_run(R"(
         const U = union(enum) { a: i32, b: void };
         const payload = fn(u: &mut U): &mut i32 {
-            return match (u) { .a => |&mut v| v, .b => unreachable };
+            return match (u) { .a(|&mut v|) => v, .b => unreachable };
         };
         pub const main = fn(): i32 {
             let mut u: U = .{ .a = 1 };
             let p = payload(&mut u);
             p = 41;
-            return match (u) { .a => |v| v + 1, .b => 0 };
+            return match (u) { .a(|v|) => v + 1, .b => 0 };
         };
     )") == 42);
 }
