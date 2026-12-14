@@ -188,7 +188,7 @@ class collecting_macros final : public clang::PreprocessOnlyAction {
 // Lowers the translation unit once clang has read all of it without an error
 class translating final : public clang::ASTFrontendAction {
   public:
-    translating(module&              out,
+    translating(module_t&            out,
                 const lower_options& options,
                 std::vector<macro>&  macros,
                 const collector&     reported) noexcept

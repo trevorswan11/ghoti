@@ -765,7 +765,7 @@ class lowerer {
     clang::ASTContext&        context_;
     const lower_options&      options_;
     const std::vector<macro>& macros_;
-    module                    out_;
+    module_t                  out_;
     // What clang made of each macro's expansion as a value and as a type, by the macro's index
     ankerl::unordered_dense::map<usize, const clang::VarDecl*>         macro_values_{};
     ankerl::unordered_dense::map<usize, const clang::TypedefNameDecl*> macro_types_{};
@@ -793,7 +793,7 @@ auto type_probe_name(usize index) -> std::string {
 
 auto lower(clang::ASTContext&        context,
            const lower_options&      options,
-           const std::vector<macro>& macros) -> module {
+           const std::vector<macro>& macros) -> module_t {
     return lowerer{context, options, macros}.lower();
 }
 
