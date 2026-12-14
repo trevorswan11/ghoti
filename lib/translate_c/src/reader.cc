@@ -5,18 +5,20 @@
 #include <utility>
 #include <vector>
 
+#include <clang/AST/ASTConsumer.h>
 #include <clang/Basic/Diagnostic.h>
 #include <clang/Basic/DiagnosticIDs.h>
 #include <clang/Basic/DiagnosticOptions.h>
 #include <clang/Basic/SourceManager.h>
 #include <clang/Frontend/CompilerInstance.h>
 #include <clang/Frontend/CompilerInvocation.h>
-#include <clang/Frontend/FrontendActions.h>
+#include <clang/Frontend/FrontendAction.h>
 #include <llvm/ADT/SmallString.h>
 #include <llvm/Support/VirtualFileSystem.h>
 #include <llvm/TargetParser/Host.h>
 #include <llvm/TargetParser/Triple.h>
 
+#include "lower.hh"
 #include "system_includes.hh"
 
 namespace ghoti::translate_c {
@@ -55,6 +57,32 @@ class collector final : public clang::DiagnosticConsumer {
 
   private:
     std::vector<read_diagnostic>& out_;
+};
+
+// Lowers the translation unit once clang has read all of it without an error
+class translating final : public clang::ASTFrontendAction {
+  public:
+    explicit translating(module& out) noexcept : out_{out} {}
+
+  protected:
+    auto CreateASTConsumer(clang::CompilerInstance&, llvm::StringRef)
+        -> std::unique_ptr<clang::ASTConsumer> override {
+        class consumer final : public clang::ASTConsumer {
+          public:
+            explicit consumer(module& out) noexcept : out_{out} {}
+
+            auto HandleTranslationUnit(clang::ASTContext& context) -> void override {
+                if (!context.getDiagnostics().hasErrorOccurred()) { out_ = lower(context); }
+            }
+
+          private:
+            module& out_;
+        };
+        return std::make_unique<consumer>(out_);
+    }
+
+  private:
+    module& out_;
 };
 
 // The arguments clang's frontend takes to read the header as `options` asks
@@ -124,7 +152,7 @@ auto read(const read_options& options) -> read_result {
     clang::CompilerInstance compiler{std::move(invocation)};
     compiler.createVirtualFileSystem(llvm::vfs::getRealFileSystem(), &consumer);
     compiler.createDiagnostics(&consumer, false);
-    clang::SyntaxOnlyAction action;
+    translating action{result.translated};
     result.failed = !compiler.ExecuteAction(action) || compiler.getDiagnostics().hasErrorOccurred();
     return result;
 }

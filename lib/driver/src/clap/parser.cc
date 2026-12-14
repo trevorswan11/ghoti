@@ -232,6 +232,7 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
     if (translate_c_cmd->parsed()) {
         auto opts{translate_c_opts_};
         if (!translate_c_target_.empty()) { opts.target.emplace(translate_c_target_); }
+        if (!translate_c_output_.empty()) { opts.output.emplace(translate_c_output_); }
         return stdx::make_box<cmd::translate_c_cmd>(std::move(opts), error_stream_);
     }
 
@@ -369,6 +370,7 @@ auto parser::setup_translate_c_subcmd() -> gsl::not_null<CLI::App*> {
                                   "Write the ghoti declarations for what a C header declares")};
     auto& opts{translate_c_opts_};
     sub->add_option("header", opts.header, "The C header to read")->required();
+    sub->add_option("-o,--output", translate_c_output_, "Write the ghoti source to this file");
     sub->add_option("--target", translate_c_target_, "Target triple to read the header for");
     sub->add_option("-I", opts.include_dirs, "Add a directory to the include search");
     sub->add_option(

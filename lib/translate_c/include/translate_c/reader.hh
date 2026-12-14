@@ -7,6 +7,8 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
+#include "translate_c/model.hh"
+
 namespace ghoti::translate_c {
 
 // How a C header is read: as clang would compile it for `triple`
@@ -49,6 +51,8 @@ struct read_diagnostic {
 };
 
 struct read_result {
+    // What the header declares, empty when it could not be read
+    module                       translated{};
     std::vector<read_diagnostic> diagnostics{};
     // Whether clang could not read the header, so nothing can be translated from it
     bool failed{false};

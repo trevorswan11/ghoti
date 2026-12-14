@@ -1117,7 +1117,13 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Every object and archive member a build is handed is searched for calls into compiler_rt, which is then built and linked as it is for ghoti's own code
     - **Breaking:** `build-obj` no longer ignores `--object`: the object is merged in, or refused where it can't be
     - Fixed: a static library given an archive nested it as a single member, which no linker reads
-- `ghoti translate-c <header>` reads a C header with clang, which the compiler now links, and reports what clang says about it in the compiler's own format (#1178)
+- `ghoti translate-c <header> [-o out.gh]` reads a C header with clang, which the compiler now links, and writes the ghoti declarations for what it declares (#1178, #1179)
+    - Functions and variables with external linkage are `extern` declarations, records are `extern struct` / `extern union`, a record C never defines is an `opaque {}` type of its own, and an anonymous member is a `@[flatten]` field
+    - C's integer types are `c_int` and the rest, the fixed typedefs (`int32_t`, `size_t`) are `i32`, `usize`, a function pointer is `builtin.Option(extern fn(...))`, and `va_list` is `c_va_list`
+    - An enum is a non-exhaustive enum with each enumerator again as a name of the module, as C has it; an unnamed enum is integer constants
+    - A tag and a typedef of it are one name, and a tag that shares a name with a function, as `struct stat` does, is `struct_stat`
+    - What isn't translated (a `static` function, a type ghoti has none for, a record left opaque because it has bitfields or is packed) is listed in comments at the end with the reason
+    - What clang says about the header is reported in the compiler's own format
     - `-I`, `--isystem`, `-D`, `-U`, `--include`, `--std` and `--target` set how it is read, and anything after `--` goes to clang as it is
     - Clang's own headers (`stddef.h`, `stdarg.h` and the rest) ship in `lib/libc/include`, which `ghoti env c_headers` prints
     - This machine's C library headers are found from `C_INCLUDE_PATH`, then Visual Studio and the Windows SDK, an Apple SDK, or `/usr/include`; `--no-system-includes` leaves them out

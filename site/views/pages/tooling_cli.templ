@@ -129,6 +129,23 @@ uint32_t distance(const Point *a, const Point *b);` }
 		</li>
 		<li>Hidden exports and the entry code's own are left out. <code>ghoti analyze lib.gh --emit-h lib.h</code> writes the header without building anything</li>
 	</ul>
+	<h2 id="translate-c">Reading C Headers</h2>
+	<ul>
+		<li><code>ghoti translate-c api.h -o api.gh</code> reads a C header with clang and writes the ghoti declarations for what it declares, to standard output without <code>-o</code></li>
+		<li><code>-I</code>, <code>--isystem</code>, <code>-D</code>, <code>-U</code>, <code>--include</code>, <code>--std</code> and <code>--target</code> set how the header is read, and anything after <code>--</code> goes to clang as it is. The output is for that one target</li>
+		<li>
+			What a header declares becomes
+			<ul>
+				<li>A function or a variable with external linkage: an <code>extern</code> declaration. A parameter C left unnamed is <code>arg0</code>, <code>arg1</code>, ...</li>
+				<li><code>int</code>, <code>long</code>, <code>char</code> and the rest: <code>c_int</code>, <code>c_long</code>, <code>c_char</code>. <code>int32_t</code>, <code>size_t</code> and the other fixed typedefs: <code>i32</code>, <code>usize</code></li>
+				<li><code>T *</code>: <code>^mut T</code>. <code>const T *</code>: <code>^T</code>. <code>void *</code>: <code>^mut opaque</code>. A function pointer: <code>builtin.Option(extern fn(...))</code>, since C may leave it null</li>
+				<li>A <code>struct</code> or <code>union</code>: an <code>extern struct</code> or <code>extern union</code>, one name for a tag and a typedef of it. One C never defines: an <code>opaque { "{}" }</code> type of its own. An anonymous member: a <code>{ "@[flatten]" }</code> field</li>
+				<li>An <code>enum</code>: an enum with <code>_</code> last, so it holds values the header didn't name, and each enumerator again as a name of the module, as C has it. An unnamed <code>enum</code>: integer constants</li>
+			</ul>
+		</li>
+		<li>What isn't translated is listed in comments at the end with the reason: a <code>static</code> function, a type ghoti has none for, or a record left <code>opaque</code> because it has bitfields or is packed</li>
+		<li>This machine's C library headers are found from <code>C_INCLUDE_PATH</code>, Visual Studio and the Windows SDK, an Apple SDK, or <code>/usr/include</code>. Clang's own (<code>stddef.h</code>, <code>stdarg.h</code>) ship with the compiler, where <code>ghoti env c_headers</code> says</li>
+	</ul>
 	<h2 id="targets">Targets</h2>
 	<ul>
 		<li>A build is for the machine running the compiler unless <code>--target</code> names another. A target is written <code>&lt;arch&gt;-&lt;vendor&gt;-&lt;os&gt;[-&lt;abi&gt;]</code>, as in <code>aarch64-unknown-linux-gnu</code></li>

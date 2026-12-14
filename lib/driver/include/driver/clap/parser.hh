@@ -67,6 +67,7 @@ class parser {
     std::vector<std::string> env_names_;
     cmd::translate::options  translate_c_opts_;
     std::string              translate_c_target_;
+    std::string              translate_c_output_;
     i32                      lsp_debounce_ms_{150};
     std::vector<std::string> lsp_workspace_excludes_{lsp::DEFAULT_WORKSPACE_EXCLUDES};
     i32 lsp_workspace_file_cap_{static_cast<i32>(lsp::DEFAULT_WORKSPACE_FILE_CAP)};

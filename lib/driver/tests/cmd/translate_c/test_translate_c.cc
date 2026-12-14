@@ -1,3 +1,4 @@
+#include <fstream>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -6,8 +7,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "compiler/codegen/llvm_scope.hh"
 #include "driver/clap/error.hh"
 #include "driver/clap/parser.hh"
+#include "driver/cmd/build/analyze.hh"
 #include "driver/cmd/translate_c.hh"
 #include "ghoti/config.h"
 #include "support/subprocess.hh"
@@ -28,6 +31,8 @@ struct extra_file {
 struct outcome {
     stdx::option<clap::error> error;
     std::string               printed;
+    // The ghoti source written to standard output
+    std::string written{};
 };
 
 // Reads `header`, written beside `others`, with this machine's own C library left out
@@ -42,9 +47,39 @@ struct outcome {
     for (auto& include_dir : opts.include_dirs) { include_dir = (dir.path / include_dir).string(); }
 
     std::ostringstream   printed;
-    cmd::translate_c_cmd cmd{std::move(opts), printed};
+    std::ostringstream   written;
+    cmd::translate_c_cmd cmd{std::move(opts), printed, written};
     const auto           done{cmd.execute()};
-    return {done ? stdx::none : stdx::option<clap::error>{done.error()}, printed.str()};
+    return {
+        done ? stdx::none : stdx::option<clap::error>{done.error()}, printed.str(), written.str()};
+}
+
+// The ghoti source `header` translates to
+[[nodiscard]] auto translated(std::string_view header) -> std::string {
+    const auto read{read_header(header)};
+    INFO(read.printed);
+    REQUIRE_FALSE(read.error);
+    return read.written;
+}
+
+// `source` with each run of whitespace as one space, so a check reads past where lines break
+[[nodiscard]] auto flattened(std::string_view source) -> std::string {
+    std::string out;
+    for (const char c : source) {
+        const bool space{c == ' ' || c == '\n' || c == '\r' || c == '\t'};
+        if (space && (out.empty() || out.back() == ' ')) { continue; }
+        out += space ? ' ' : c;
+    }
+    return out;
+}
+
+// Whether `source` is a ghoti module the compiler accepts
+[[nodiscard]] auto analyzes(std::string_view source) -> bool {
+    codegen::llvm_scope scope;
+    tempdir             dir{"translate_c_analyze"};
+    dir.write("api.gh", source);
+    cmd::analyze_cmd cmd{{.input_path = dir.path / "api.gh"}, false};
+    return cmd.execute().has_value();
 }
 
 } // namespace
@@ -57,6 +92,7 @@ int distance(const struct point *a, const struct point *b);
 )")};
     CHECK_FALSE(read.error);
     CHECK(read.printed.empty());
+    CHECK(read.written.starts_with("// Translated from api.h by ghoti "));
 }
 
 TEST_CASE("translate-c finds the headers the compiler ships") {
@@ -138,12 +174,167 @@ TEST_CASE("translate-c refuses a header that isn't there, and a target it can't 
     CHECK(UNWRAP(read.error) == clap::error::INVALID_TARGET);
 }
 
+TEST_CASE("translate-c spells C's scalars and pointers as ghoti's") {
+    const auto source{translated(R"(
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+void scalars(char a, signed char b, unsigned char c, short d, unsigned e, long f,
+             unsigned long long g, float h, double i, long double j, bool k);
+void sized(int8_t a, uint16_t b, int32_t c, uint64_t d, size_t e, ptrdiff_t f, uintptr_t g);
+int *pointers(const char *a, void *b, const void *c, int **d, const volatile uint8_t *e,
+              char *restrict f, int g[4], const char *h[]);
+)")};
+    INFO(source);
+    const auto flat{flattened(source)};
+    CHECK(flat.contains("a: c_char, b: i8, c: u8, d: c_short, e: c_uint, f: c_long"));
+    CHECK(flat.contains("g: c_ulonglong, h: f32, i: f64, j: c_longdouble, k: bool"));
+    CHECK(flat.contains("a: i8, b: u16, c: i32, d: u64, e: usize, f: isize, g: usize"));
+    CHECK(flat.contains("a: ^c_char, b: ^mut opaque, c: ^opaque, d: ^mut ^mut c_int"));
+    CHECK(flat.contains("e: ^volatile u8, f: ^mut c_char, g: ^mut c_int, h: ^mut ^c_char"));
+    CHECK(flat.contains("): ^mut c_int;"));
+    // A fixed-width typedef is the ghoti type itself, so it is declared nowhere
+    CHECK_FALSE(flat.contains("pub const int32_t"));
+    CHECK(analyzes(source));
+}
+
+TEST_CASE("translate-c declares functions and globals 'extern'") {
+    const auto source{translated(R"(
+#include <stdarg.h>
+int log_line(const char *fmt, ...);
+int log_list(const char *fmt, va_list args);
+_Noreturn void die(int type);
+void each(void (*visit)(int item, void *user), int (*)(void));
+int unnamed(int, const char *);
+extern int verbose;
+extern const double origin[2];
+static int hidden(void) { return 0; }
+static int counter;
+)")};
+    INFO(source);
+    const auto flat{flattened(source)};
+    CHECK(flat.contains("pub extern const log_line: extern fn(fmt: ^c_char, ...): c_int;"));
+    CHECK(flat.contains("pub extern const log_list: extern fn(fmt: ^c_char, args: c_va_list)"));
+    // A keyword C uses as a name is quoted
+    CHECK(flat.contains("pub extern const die: extern fn(@\"type\": c_int): noreturn;"));
+    // A function is reached through a pointer C may leave null
+    CHECK(
+        source.contains("visit: builtin.Option(extern fn(arg0: c_int, arg1: ^mut opaque): void)"));
+    CHECK(flat.contains("arg1: builtin.Option(extern fn(): c_int)"));
+    CHECK(
+        source.contains("pub extern const unnamed: extern fn(arg0: c_int, arg1: ^c_char): c_int;"));
+    CHECK(flat.contains("pub extern let mut verbose: c_int;"));
+    CHECK(flat.contains("pub extern let origin: [2]f64;"));
+    CHECK(flat.contains("// - hidden: it is a 'static' function"));
+    CHECK(flat.contains("// - counter: it is a 'static' variable"));
+    CHECK_FALSE(flat.contains("const hidden"));
+    CHECK(analyzes(source));
+}
+
+TEST_CASE("translate-c declares records, with C's tags and typedefs as one name each") {
+    const auto source{translated(R"(
+struct point { int x, y; };
+typedef struct point point;
+typedef struct { double re, im; } pair;
+typedef struct node node_t;
+struct node { struct node *next; point at; char name[16]; int tail[]; };
+union number { long long i; double f; };
+typedef struct handle handle;
+struct outer { int kind; union { int i; float f; }; struct { short lo, hi; } range; };
+
+// A tag and a function of one name, as C's `stat` is
+struct stat { long size; };
+int stat(const char *path, struct stat *out);
+point midpoint(const node_t *a, union number n, handle *h, pair p, struct outer o);
+)")};
+    INFO(source);
+    const auto flat{flattened(source)};
+    CHECK(flat.contains("pub const point = extern struct { x: c_int, y: c_int, };"));
+    CHECK(flat.contains("pub const pair = extern struct {"));
+    CHECK(flat.contains("pub const node = extern struct {"));
+    CHECK(flat.contains(" next: ^mut node, at: point, name: [16]c_char,"));
+    CHECK(flat.contains(" tail: [0]c_int,"));
+    CHECK(flat.contains("pub const node_t = node;"));
+    CHECK(flat.contains("pub const number = extern union {"));
+    // A type C never defines is one nothing can be known of
+    CHECK(flat.contains("pub const handle = opaque {};"));
+    CHECK(flat.contains("@[flatten] anon0: extern union {"));
+    CHECK(flat.contains("range: extern struct {"));
+    CHECK(flat.contains("pub const struct_stat = extern struct {"));
+    CHECK(
+        source.contains("pub extern const stat: extern fn(path: ^c_char, out: ^mut struct_stat)"));
+    CHECK(flat.contains("a: ^node_t, n: number, h: ^mut handle, p: pair, o: outer"));
+    // A typedef of a tag by its own name is the tag
+    CHECK_FALSE(flat.contains("pub const point = point;"));
+    CHECK(analyzes(source));
+}
+
+TEST_CASE("translate-c declares enums that hold values C didn't name") {
+    const auto source{translated(R"(
+enum color { RED, GREEN = 4, BLUE };
+typedef enum { W_OK, W_FAIL = -1, W_SAME = 0 } status;
+enum { BUF_SMALL = 64, BUF_BIG = 4096 };
+enum wide { HUGE_ONE = 0x100000000 };
+enum color pick(status s, enum wide w);
+)")};
+    INFO(source);
+    const auto flat{flattened(source)};
+    CHECK(flat.contains("pub const color = enum : c_uint { RED = 0, GREEN = 4, BLUE = 5, _, };"));
+    // C puts an enumerator in the scope around its enum
+    CHECK(flat.contains("pub const GREEN = color.GREEN;"));
+    CHECK(flat.contains("pub const status = enum : c_int { W_OK = 0, W_FAIL = -1, _, };"));
+    // Two enumerators of one value are one variant under two names
+    CHECK(flat.contains("pub const W_SAME = status.W_OK;"));
+    CHECK(flat.contains("pub const BUF_SMALL: c_int = 64;"));
+    CHECK(flat.contains("HUGE_ONE = 4294967296,"));
+    CHECK(flat.contains("pub extern const pick: extern fn(s: status, w: wide): color;"));
+    CHECK(analyzes(source));
+}
+
+TEST_CASE("translate-c leaves opaque, and says so, what it can't lay out yet") {
+    const auto source{translated(R"(
+struct flags { unsigned ready : 1; unsigned level : 7; };
+struct __attribute__((packed)) wire { char tag; int value; };
+_Complex double spin(void);
+void use(struct flags *f, struct wire *w);
+)")};
+    INFO(source);
+    const auto flat{flattened(source)};
+    CHECK(flat.contains("pub const flags = opaque {};"));
+    CHECK(flat.contains("pub const wire = opaque {};"));
+    CHECK(flat.contains("// - flags: it is left opaque: it has bitfields"));
+    CHECK(flat.contains("// - wire: it is left opaque: it is packed or aligned by an attribute"));
+    CHECK(flat.contains("// - spin: its type '_Complex double' is one ghoti has no type for"));
+    CHECK(flat.contains("pub extern const use: extern fn(f: ^mut flags, w: ^mut wire): void;"));
+    CHECK(analyzes(source));
+}
+
+TEST_CASE("translate-c writes to the file '-o' names") {
+    tempdir dir{"translate_c_out"};
+    dir.write("api.h", "int answer(void);\n");
+    std::ostringstream   printed;
+    std::ostringstream   written;
+    cmd::translate_c_cmd cmd{
+        {.header = dir.path / "api.h", .output = dir.path / "api.gh", .no_system_includes = true},
+        printed,
+        written};
+    REQUIRE(cmd.execute());
+    CHECK(written.str().empty());
+
+    std::ifstream      in{dir.path / "api.gh"};
+    std::ostringstream text;
+    text << in.rdbuf();
+    CHECK(text.str().contains("pub extern const answer: extern fn(): c_int;"));
+}
+
 #endif
 
 TEST_CASE("translate-c subcommand parser") {
     mock_argv    args{"ghoti",
                       "translate-c",
                       "api.h",
+                      "-o",
+                      "api.gh",
                       "-I",
                       "inc",
                       "-I",
@@ -168,6 +359,7 @@ TEST_CASE("translate-c subcommand parser") {
     auto         cmd{UNWRAP(parser.parse())};
     const auto&  opts{UNWRAP(cmd->as_opt<cmd::translate_c_cmd>()).get_opts()};
     CHECK(opts.header == "api.h");
+    CHECK(UNWRAP(opts.output) == "api.gh");
     CHECK(opts.include_dirs == std::vector<std::string>{"inc", "more"});
     CHECK(opts.defines == std::vector<std::string>{"LEVEL=3"});
     CHECK(opts.undefines == std::vector<std::string>{"OLD"});
