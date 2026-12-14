@@ -140,7 +140,7 @@ class writes {
                 const bool taken{previous == MATCH || previous == IF || previous == WHILE ||
                                  previous == FOR ||
                                  (previous == COMPTIME && i > 1 && tokens_[i - 2].type == MATCH)};
-                operands.push_back(writes_field || (taken && aliasing));
+                operands.emplace_back(writes_field || (taken && aliasing));
                 open_operands += operands.back() ? 1 : 0;
                 continue;
             }
@@ -433,7 +433,7 @@ class finder {
             auto& at{locals[i]};
             for (; next < bodies.size() && bodies[next].start <= at.statement.start; ++next) {
                 while (!open.empty() && open.back().end <= bodies[next].start) { open.pop_back(); }
-                open.push_back(bodies[next]);
+                open.emplace_back(bodies[next]);
             }
             while (!open.empty() && open.back().end <= at.statement.start) { open.pop_back(); }
             for (const auto& held : open | std::views::reverse) {

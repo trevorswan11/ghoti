@@ -88,13 +88,14 @@ auto suppressions::of(std::string_view source) -> suppressions {
         if (!found) { continue; }
         switch (found->kind) {
         case directive_kind::LINE:
-            out.ranges_.push_back({token.line, token.line, std::move(found->families)});
+            out.ranges_.emplace_back<range>({token.line, token.line, std::move(found->families)});
             break;
         case directive_kind::NEXT_LINE:
-            out.ranges_.push_back({token.line + 1, token.line + 1, std::move(found->families)});
+            out.ranges_.emplace_back<range>(
+                {token.line + 1, token.line + 1, std::move(found->families)});
             break;
         case directive_kind::BEGIN:
-            open.push_back(
+            open.emplace_back<range>(
                 {token.line, std::numeric_limits<usize>::max(), std::move(found->families)});
             break;
         case directive_kind::END:
@@ -104,13 +105,13 @@ auto suppressions::of(std::string_view source) -> suppressions {
                 std::ranges::find(open.rbegin(), open.rend(), found->families, &range::families)};
             if (closed == open.rend()) { closed = open.rbegin(); }
             closed->last = token.line;
-            out.ranges_.push_back(std::move(*closed));
+            out.ranges_.emplace_back(std::move(*closed));
             open.erase(std::next(closed).base());
             break;
         }
     }
     // A block never closed runs to the end of the file
-    for (auto& unclosed : open) { out.ranges_.push_back(std::move(unclosed)); }
+    for (auto& unclosed : open) { out.ranges_.emplace_back(std::move(unclosed)); }
     return out;
 }
 

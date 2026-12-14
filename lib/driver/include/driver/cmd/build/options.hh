@@ -230,30 +230,31 @@ class compilation {
 
 // Helper to register standard build options into CLI subcommands
 // `-W family=warn|error|ignore`, shared by every subcommand that runs sema
-auto add_policy_options(CLI::App* subcmd, raw_options& opts) -> void;
+auto add_policy_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
 // `--error-limit N`, shared by every subcommand that prints compile errors
-auto add_error_limit_option(CLI::App* subcmd, raw_options& opts) -> void;
+auto add_error_limit_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
 // `-M,--mode debug|release_safe|release_fast|release_small`, shared by every compiling subcommand
-auto add_mode_option(CLI::App* subcmd, raw_options& opts) -> void;
+auto add_mode_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
 
 // `--assembly` and `--llvm-ir`, which name an input's kind where its extension doesn't
-auto add_input_kind_options(CLI::App* subcmd, raw_options& opts) -> void;
+auto add_input_kind_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
 // `--cpu` and `--features`
-auto add_cpu_options(CLI::App* subcmd, raw_options& opts) -> void;
+auto add_cpu_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
 // `--feature`, shared by every subcommand that analyzes
-auto add_feature_option(CLI::App* subcmd, raw_options& opts) -> void;
+auto add_feature_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
 // `--strip`, shared by every subcommand that links
-auto add_strip_option(CLI::App* subcmd, raw_options& opts) -> void;
+auto add_strip_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
 // `--no-compiler-rt`, shared by every subcommand that links
-auto add_compiler_rt_option(CLI::App* subcmd, raw_options& opts) -> void;
+auto add_compiler_rt_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
 // `-I`, `--isystem`, `-D`, `-U`, `--std` and `--no-system-includes`, for the C headers imported
-auto add_c_header_options(CLI::App* subcmd, c_header_options& opts) -> void;
+auto add_c_header_options(gsl::not_null<CLI::App*> subcmd, c_header_options& opts) -> void;
 // `--cache-dir`, where the build keeps what it derives from the project
-auto add_cache_dir_option(CLI::App* subcmd, raw_options& opts) -> void;
+auto add_cache_dir_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
 // The flags that shape analysis: modules, target, mode, diagnostics, and the GIR / UIR dumps
-auto setup_analysis_flags(CLI::App* subcmd, raw_options& opts) -> void;
+auto setup_analysis_flags(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
 // The analysis flags plus output, linking, pass, and LLVM IR / assembly flags
-auto setup_flags(CLI::App* subcmd, raw_options& opts, stdx::option<std::string_view> output_desc)
-    -> void;
+auto setup_flags(gsl::not_null<CLI::App*>       subcmd,
+                 raw_options&                   opts,
+                 stdx::option<std::string_view> output_desc) -> void;
 
 } // namespace ghoti::cmd::build

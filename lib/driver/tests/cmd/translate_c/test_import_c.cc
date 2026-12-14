@@ -15,6 +15,7 @@
 #include "driver/cmd/build/library.hh"
 #include "driver/cmd/build/object.hh"
 #include "driver/cmd/c_headers.hh"
+#include "ghoti/config.h"
 #include "support/path_utils.hh"
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
@@ -44,12 +45,6 @@ typedef int area_t;
 
 #define SIDES 4
 )"};
-
-#ifdef _WIN32
-constexpr bool HOST_IS_WINDOWS{true};
-#else
-constexpr bool HOST_IS_WINDOWS{false};
-#endif
 
 constexpr std::string_view POINT{"typedef struct Point { int x; int y; } Point;\n"};
 
@@ -298,10 +293,14 @@ pub const main = fn(): i32 {
     return adder.add(40, 2);
 };
 )");
-    const auto     library{dir.path / fmt::format("{}adder{}",
-                                                  HOST_IS_WINDOWS ? "" : "lib",
-                                                  codegen::get_default_output_extension(
-                                                      codegen::output_type::DYNAMIC_LIBRARY))};
+    const auto library{dir.path / fmt::format(
+#if GHOTI_WINDOWS
+                                      "libadder{}",
+#else
+                                      "adder{}",
+#endif
+                                      codegen::get_default_output_extension(
+                                          codegen::output_type::DYNAMIC_LIBRARY))};
     cmd::build_lib shared{{.input_path  = dir.path / "lib.gh",
                            .output_path = library,
                            .dynamic     = true,
@@ -315,7 +314,9 @@ pub const main = fn(): i32 {
                            .library_paths = {dir.path.string()},
                            .c_headers     = ALONE}};
     REQUIRE(client.execute());
-    if (HOST_IS_WINDOWS) { CHECK(UNWRAP(spawn_child(mock_argv{exe.string()})) == 42); }
+#if GHOTI_WINDOWS
+    CHECK(UNWRAP(spawn_child(mock_argv{exe.string()})) == 42);
+#endif
 
     // On a declaration, or an import of ghoti source, the attribute has nothing to say
     dir.write("main.gh", "@[link(\"adder\")] const one = 1;\npub const main = fn(): void {};\n");

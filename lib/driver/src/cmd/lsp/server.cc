@@ -1005,7 +1005,7 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
     const auto options{params.member("initializationOptions")};
     initialization_options_ =
         lsp::json{options.contains("ghoti") ? options.member("ghoti") : options};
-    settings_ = defaults_.read(initialization_options_, workspace_root());
+    settings_   = defaults_.read(initialization_options_, workspace_root());
     configured_ = settings_.analysis;
     load_packages(configured_);
 

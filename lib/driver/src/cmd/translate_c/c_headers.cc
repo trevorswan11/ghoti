@@ -152,11 +152,11 @@ auto c_header_translator::translated(const std::filesystem::path& header,
     const auto source{translate_c::write(
         result.translated,
         {
-            .banner  = fmt::format("Translated from {} by ghoti {} for {}, and again "
-                                   "whenever the header changes",
-                                   found->filename().string(),
-                                   GHOTI_VERSION_STR,
-                                   result.translated.triple),
+            .banner = fmt::format("Translated from {} by ghoti {} for {}, and again "
+                                  "whenever the header changes",
+                                  found->filename().string(),
+                                  GHOTI_VERSION_STR,
+                                  result.translated.triple),
             // The header was read for this very build, so there is no other layout to check
             .layout_checks = false,
             .is_reserved   = reading.lowering.is_reserved,

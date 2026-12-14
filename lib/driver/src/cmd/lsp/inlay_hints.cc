@@ -112,11 +112,11 @@ class hint_writer {
                                           (param.explicit_type &&
                                            module_.source_of(*param.explicit_type) == "auto");
                                 })};
-            if (generic) { spans.push_back(span_of(id)); }
+            if (generic) { spans.emplace_back(span_of(id)); }
         }
         for (const auto id : tree_.nodes_of<ast::impl_stmt>()) {
             if (!tree_.get_as<ast::impl_stmt>(id).impl_params.empty()) {
-                spans.push_back(span_of(id));
+                spans.emplace_back(span_of(id));
             }
         }
         return spans;
@@ -152,7 +152,7 @@ class hint_writer {
             text          = text.substr(0, MAX_LABEL - 3) + "...";
         }
         found.label = std::string{prefix} + text;
-        hints_.push_back(std::move(found));
+        hints_.emplace_back(std::move(found));
     }
 
     // Declarations of members, which aren't locals however deep they're written
@@ -269,9 +269,9 @@ class hint_writer {
         }
         const auto at{expression_span(tree_, ast::node_id{dot.object}).start};
         if (!in_range(at)) { return; }
-        hints_.push_back({.at    = at,
-                          .label = fn->self->modifier.is_mutable_ref() ? "&mut " : "&",
-                          .kind  = stdx::none});
+        hints_.emplace_back<hint>({.at    = at,
+                                   .label = fn->self->modifier.is_mutable_ref() ? "&mut " : "&",
+                                   .kind  = stdx::none});
     }
 
     auto parameter_names(const ast::call_expr&        call,
@@ -298,10 +298,10 @@ class hint_writer {
                 }
             })};
             if (!in_range(start) || trailing_name(text) == param) { continue; }
-            hints_.push_back({.at        = start,
-                              .label     = std::string{param} + ":",
-                              .kind      = KIND_PARAMETER,
-                              .pad_right = true});
+            hints_.emplace_back<hint>({.at        = start,
+                                       .label     = std::string{param} + ":",
+                                       .kind      = KIND_PARAMETER,
+                                       .pad_right = true});
         }
     }
 
