@@ -47,6 +47,7 @@ class parser {
     [[nodiscard]] auto setup_translate_c_subcmd() -> gsl::not_null<CLI::App*>;
     [[nodiscard]] auto setup_build_subcmd() -> gsl::not_null<CLI::App*>;
     [[nodiscard]] auto setup_new_subcmd() -> gsl::not_null<CLI::App*>;
+    [[nodiscard]] auto setup_add_subcmd() -> gsl::not_null<CLI::App*>;
 
   private:
     i32           argc_;
@@ -74,6 +75,7 @@ class parser {
     // `ghoti build`, and `run` and `test` when they are given no file
     cmd::packages::options     package_opts_;
     cmd::packages::new_options new_opts_;
+    cmd::packages::add_options add_opts_;
     std::string                run_bin_;
     bool                       run_no_default_features_{false};
     bool                       test_no_default_features_{false};

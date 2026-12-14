@@ -32,7 +32,8 @@ namespace {
     case ENV:
     case TRANSLATE_C:
     case PACKAGE:
-    case NEW:         return true;
+    case NEW:
+    case ADD:         return true;
     case SHELL:
     case LSP_SERVER:  return false;
     }

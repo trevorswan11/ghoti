@@ -1179,6 +1179,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
         - `when` on a dependency or an artifact says which targets it is part of: `.{ .os = .linux }`, or `all`, `any` and `none_of` over other conditions
         - What a dependency's library needs to be read and linked (its include folders, macros, libraries and inputs) comes with it
         - A dependency with nothing at its path, with no library, without a feature asked of it, or that leads back to the package that depends on it, is an error that says which
+    - `ghoti add --path <dir> [name]` adds a path dependency to the manifest, named after the package in that folder unless a name is given (#1208)
+        - Only the dependency is written: comments, spacing and every other field stay as they were, and the new entry takes the indentation of the list it joins
+        - A folder with no package, a package with no library, or a name already taken is refused, and an edit the manifest wouldn't load after is undone
     - `ghoti new <name>` writes a package in a folder of that name: a manifest, `src/main.gh` with a test (`--lib` for `src/lib.gh` and a library), and a `.gitignore`; `--in` names another folder, and what is already there is kept (#1208)
 - `--strip` on `build-exe`, `build-lib`, `run` and `test` links an image with no symbol table (#1206)
 - A project has a cache folder of its own, `.ghoti-cache`, for what a build derives from it (#1203)
