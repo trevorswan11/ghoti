@@ -217,7 +217,7 @@ auto field_attributes(const field& member) -> std::string {
     return member.flattened ? "@[flatten] " : "";
 }
 
-auto write(const module& translated, const write_options& options) -> std::string {
+auto write(const module_t& translated, const write_options& options) -> std::string {
     return writer{translated, options}.write();
 }
 
