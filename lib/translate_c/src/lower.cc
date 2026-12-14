@@ -55,7 +55,7 @@ class lowerer {
   public:
     explicit lowerer(clang::ASTContext& context) noexcept : context_{context} {}
 
-    [[nodiscard]] auto lower() -> module {
+    [[nodiscard]] auto lower() -> module_t {
         const auto* unit{context_.getTranslationUnitDecl()};
         note_ordinary_names(*unit);
         for (const auto* decl : unit->decls()) { top_level(*decl); }
@@ -456,7 +456,7 @@ class lowerer {
 
   private:
     clang::ASTContext& context_;
-    module             out_;
+    module_t           out_;
 
     ankerl::unordered_dense::set<std::string>                        ordinary_;
     ankerl::unordered_dense::set<const clang::Decl*>                 declared_;
@@ -466,6 +466,6 @@ class lowerer {
 
 } // namespace
 
-auto lower(clang::ASTContext& context) -> module { return lowerer{context}.lower(); }
+auto lower(clang::ASTContext& context) -> module_t { return lowerer{context}.lower(); }
 
 } // namespace ghoti::translate_c

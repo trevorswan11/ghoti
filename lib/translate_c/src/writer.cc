@@ -13,7 +13,7 @@ namespace {
 
 class writer {
   public:
-    writer(const module& translated, const write_options& options) noexcept
+    writer(const module_t& translated, const write_options& options) noexcept
         : translated_{translated}, options_{options} {}
 
     [[nodiscard]] auto write() -> std::string {
@@ -123,14 +123,14 @@ class writer {
     }
 
   private:
-    const module&        translated_;
+    const module_t&      translated_;
     const write_options& options_;
     std::string          out_;
 };
 
 } // namespace
 
-auto write(const module& translated, const write_options& options) -> std::string {
+auto write(const module_t& translated, const write_options& options) -> std::string {
     return writer{translated, options}.write();
 }
 

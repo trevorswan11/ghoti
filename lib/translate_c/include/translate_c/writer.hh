@@ -16,6 +16,6 @@ struct write_options {
 };
 
 // The ghoti source declaring what `translated` holds, not yet formatted
-[[nodiscard]] auto write(const module& translated, const write_options& options) -> std::string;
+[[nodiscard]] auto write(const module_t& translated, const write_options& options) -> std::string;
 
 } // namespace ghoti::translate_c

@@ -7,6 +7,6 @@
 namespace ghoti::translate_c {
 
 // Everything the translation unit declares, in ghoti's terms
-[[nodiscard]] auto lower(clang::ASTContext& context) -> module;
+[[nodiscard]] auto lower(clang::ASTContext& context) -> module_t;
 
 } // namespace ghoti::translate_c

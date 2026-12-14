@@ -62,27 +62,27 @@ class collector final : public clang::DiagnosticConsumer {
 // Lowers the translation unit once clang has read all of it without an error
 class translating final : public clang::ASTFrontendAction {
   public:
-    explicit translating(module& out) noexcept : out_{out} {}
+    explicit translating(module_t& out) noexcept : out_{out} {}
 
   protected:
     auto CreateASTConsumer(clang::CompilerInstance&, llvm::StringRef)
         -> std::unique_ptr<clang::ASTConsumer> override {
         class consumer final : public clang::ASTConsumer {
           public:
-            explicit consumer(module& out) noexcept : out_{out} {}
+            explicit consumer(module_t& out) noexcept : out_{out} {}
 
             auto HandleTranslationUnit(clang::ASTContext& context) -> void override {
                 if (!context.getDiagnostics().hasErrorOccurred()) { out_ = lower(context); }
             }
 
           private:
-            module& out_;
+            module_t& out_;
         };
         return std::make_unique<consumer>(out_);
     }
 
   private:
-    module& out_;
+    module_t& out_;
 };
 
 // The arguments clang's frontend takes to read the header as `options` asks
