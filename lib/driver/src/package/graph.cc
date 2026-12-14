@@ -73,8 +73,7 @@ class resolver {
         return at;
     }
 
-    // Makes `needed` part of the build for the package at `from`, answering where it is in the
-    // graph, or nothing when this target leaves it out
+    // Makes `needed` part of the build for `from`, answering its place unless the target omits it
     [[nodiscard]] auto bring_in(usize from, const dependency& needed)
         -> stdx::result<stdx::option<usize>, clap::error> {
         if (!needed.when.holds(options_.target)) { return stdx::none; }

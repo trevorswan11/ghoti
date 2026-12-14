@@ -291,8 +291,7 @@ class every_file final : public clang::DependencyCollector {
     auto needSystemDependencies() -> bool override { return true; }
 };
 
-// Runs `action` on what `args` name, `probes` standing in for the file at `probes_path`. Answers
-// with the files that were read, or nothing when clang couldn't be started
+// Runs `action` with `probes` standing in for `probes_path`, answering with the files read
 [[nodiscard]] auto run(clang::FrontendAction&          action,
                        const std::vector<std::string>& args,
                        collector&                      consumer,
