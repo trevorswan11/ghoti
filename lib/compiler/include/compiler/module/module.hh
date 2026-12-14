@@ -32,6 +32,7 @@
 #include "compiler/ast/id.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/ast/traits.hh"
+#include "compiler/module/c_header_source.hh"
 #include "compiler/module/error.hh"
 #include "compiler/module/parse_cache.hh"
 #include "compiler/module/source_loader.hh"
@@ -280,6 +281,20 @@ class module_manager {
     [[nodiscard]] auto try_get_library_module(std::string_view name)
         -> stdx::result<gsl::not_null<module_t*>, diagnostic>;
 
+    // Translates the C headers `import c` names, here and in every layer over this manager
+    auto set_c_headers(c_header_source& source) noexcept -> void { c_headers_.emplace(source); }
+
+    // The translation of the C header `header`, as a file in `parent_path` includes it
+    [[nodiscard]] auto try_get_c_header_module(const std::filesystem::path& header,
+                                               const std::filesystem::path& parent_path)
+        -> stdx::result<gsl::not_null<module_t*>, diagnostic>;
+
+    // The module `import` names from a file of `ast` in `parent_path`, whichever kind it is
+    [[nodiscard]] auto try_get_import(const ast::AST&              ast,
+                                      const ast::import_stmt&      import,
+                                      const std::filesystem::path& parent_path)
+        -> stdx::result<gsl::not_null<module_t*>, diagnostic>;
+
     // The module already loaded for `path`, `builtin` and the start module included
     [[nodiscard]] auto find_file_module(const std::filesystem::path& path)
         -> stdx::option<module_t&>;
@@ -417,8 +432,9 @@ class module_manager {
     auto print_limited(std::vector<printable_diagnostic>&& pending, std::ostream& os) const -> void;
 
   private:
-    source_loader&                loader_;
-    stdx::option<module_manager&> parent_;
+    source_loader&                 loader_;
+    stdx::option<module_manager&>  parent_;
+    stdx::option<c_header_source&> c_headers_;
     // Modules `parse_ahead` parsed that nothing has loaded yet, by normalized path
     module_table ahead_;
     // The paths loaded here though a parent holds them

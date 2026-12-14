@@ -322,6 +322,8 @@ auto parser::setup_run_subcmd() -> gsl::not_null<CLI::App*> {
     cmd::build::add_policy_options(sub, run_opts_);
     cmd::build::add_error_limit_option(sub, run_opts_);
     cmd::build::add_compiler_rt_option(sub, run_opts_);
+    cmd::build::add_c_header_options(sub, run_opts_.c_headers);
+    cmd::build::add_cache_dir_option(sub, run_opts_);
     return sub;
 }
 

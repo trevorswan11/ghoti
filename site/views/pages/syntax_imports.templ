@@ -13,7 +13,14 @@ templ SyntaxImportsPage() {
 		<li>The standard file extension for ghoti files is <code>.gh</code></li>
 		<li>Both file and library imports allow an identifier alias using the <code>as</code> keyword, with this being required for user imports</li>
 		<li>An import can be marked public in order to expose it to the outside world when the enclosing file is imported</li>
-		<li><code>import c "header.h" as name;</code> is the spelling reserved for importing a C header directly. It parses and formats, but nothing reads the header yet: write its declarations with <code>ghoti translate-c</code> and import the file that gives</li>
+		<li>
+			<code>import c "header.h" as name;</code> imports a C header. Clang reads it, and the module holds the declarations <code>ghoti translate-c</code> would write for it
+			<ul>
+				<li>The header is looked for beside the importing file, then in the build's include directories and the C library's, as a quoted <code>#include</code> is</li>
+				<li>The same header read the same way is one module wherever it is imported. Two headers are two modules even where both include a third, so a program that mixes their types imports one header that includes both</li>
+				<li>Importing a header links nothing: name the library with <code>-l</code> or pass it as an input</li>
+			</ul>
+		</li>
 		<li>Note that these statements are private by default and can be prefixed with <code>pub</code> to unrestrict visibility</li>
 	</ul>
 	<pre>

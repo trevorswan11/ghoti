@@ -27,6 +27,7 @@
 #include "compiler/sema/context.hh"
 #include "compiler/sema/warnings.hh"
 #include "driver/clap/error.hh"
+#include "driver/cmd/c_headers.hh"
 #include "support/tempfile.hh"
 
 namespace CLI { class App; } // namespace CLI
@@ -71,8 +72,10 @@ struct raw_options {
     std::string emit_uir_path;
     std::string emit_h_path;
     std::string cache_dir;
-    bool        check_all{false};
-    bool        recover_syntax{false};
+    // How the C headers the program imports are read
+    c_header_options c_headers;
+    bool             check_all{false};
+    bool             recover_syntax{false};
 };
 
 // A build input that isn't the ghoti source
@@ -113,6 +116,8 @@ struct options {
     stdx::option<std::filesystem::path> emit_h_path{};
     // `--cache-dir`: where the build keeps what it derives, over the project's own cache folder
     stdx::option<std::filesystem::path> cache_dir{};
+    // How the C headers the program imports are read
+    c_header_options c_headers{};
     // Analyzes every declaration, not only what the build's roots reach
     bool check_all{false};
     // Reads past syntax errors as the editor does and analyzes what stands around them
@@ -184,6 +189,7 @@ class compilation {
     std::ostream&       error_stream_;
     mod::file_loader    loader_;
     mod::module_manager manager_;
+    c_header_translator c_headers_;
     sema::context       ctx_;
     codegen::backend    backend_{ctx_};
     // What links beside the ghoti object, and the temporary objects among it
@@ -223,6 +229,10 @@ auto add_input_kind_options(CLI::App* subcmd, raw_options& opts) -> void;
 auto add_cpu_options(CLI::App* subcmd, raw_options& opts) -> void;
 // `--no-compiler-rt`, shared by every subcommand that links
 auto add_compiler_rt_option(CLI::App* subcmd, raw_options& opts) -> void;
+// `-I`, `--isystem`, `-D`, `-U`, `--std` and `--no-system-includes`, for the C headers imported
+auto add_c_header_options(CLI::App* subcmd, c_header_options& opts) -> void;
+// `--cache-dir`, where the build keeps what it derives from the project
+auto add_cache_dir_option(CLI::App* subcmd, raw_options& opts) -> void;
 // The flags that shape analysis: modules, target, mode, diagnostics, and the GIR / UIR dumps
 auto setup_analysis_flags(CLI::App* subcmd, raw_options& opts) -> void;
 // The analysis flags plus output, linking, pass, and LLVM IR / assembly flags

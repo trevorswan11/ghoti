@@ -159,8 +159,7 @@ auto generator::declare_module_item(ast::stmt_handle item, std::vector<pending_d
     }
     case ast::node_kind::IMPORT_STATEMENT: {
         const auto& import{ast_.get_as<ast::import_stmt>(id)};
-        if (refuse_c_header(id, import)) { break; }
-        const auto index{add_import_decl(id, import, stdx::none)};
+        const auto  index{add_import_decl(id, import, stdx::none)};
         out_.root_namespace_mut().decls.emplace_back(index);
         if (const auto named{import.get_name(ast_)}) {
             note_declared(ast::node_id{named->first});
@@ -347,15 +346,6 @@ auto generator::add_value_decl(const ast::decl_stmt& decl,
     return out_.add_decl(d);
 }
 
-auto generator::refuse_c_header(ast::node_id node, const ast::import_stmt& import) -> bool {
-    if (!import.is_c_header) { return false; }
-    report(location_of(node),
-           sema::error::C_HEADER_IMPORT_UNAVAILABLE,
-           "A C header can't be imported yet; write its declarations with 'ghoti translate-c' and "
-           "import the file that gives");
-    return true;
-}
-
 auto generator::add_import_decl(ast::node_id            node,
                                 const ast::import_stmt& import,
                                 stdx::option<inst_id>   owner) -> decl_id {
@@ -374,20 +364,21 @@ auto generator::add_import_decl(ast::node_id            node,
 auto generator::add_import(ast::node_id node, const ast::import_stmt& import) -> import_id {
     import_info info{.node = node};
     const auto  payload{import.payload};
-    auto        loaded{[&] {
-        if (const auto path{ast_.get_as_opt<ast::string_expr>(payload)}) {
-            info.spec = std::string{path->value};
-            return cx_.modules.try_get_file_module(path->value, mod_.parent_path);
-        }
+    if (const auto path{ast_.get_as_opt<ast::string_expr>(payload)}) {
+        info.spec = std::string{path->value};
+    } else {
         info.spec       = std::string{ast_.get_as<ast::identifier_expr>(payload).name};
         info.is_library = true;
-        return cx_.modules.try_get_library_module(info.spec);
-    }()};
+    }
+    const auto loaded{cx_.modules.try_get_import(ast_, import, mod_.parent_path)};
     if (loaded) {
         info.path.emplace((*loaded)->path);
     } else {
-        diags_.emplace_back(
-            loaded.error().get_message(), sema::error::MODULE_LOAD_ERROR, location_of(payload));
+        const bool unread{loaded.error().get_error() == mod::error::C_HEADER_UNAVAILABLE};
+        diags_.emplace_back(loaded.error().get_message(),
+                            unread ? sema::error::C_HEADER_IMPORT_UNAVAILABLE
+                                   : sema::error::MODULE_LOAD_ERROR,
+                            location_of(payload));
     }
     return out_.add_import(std::move(info));
 }

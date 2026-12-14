@@ -1350,7 +1350,13 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - **Breaking:** `Option.as_ref` and `Result.as_ref` take `&mut? self`, so they give `Option(&mut T)` / `Result(&mut T, &mut E)` on a mutable value and read-only references otherwise; `as_mut` is gone. `std.HashTable.iter` does the same, yielding `&mut T` from a mutable table, and `iter_mut` is gone
 
 ## Language
-- `import c "header.h" as name;` is reserved for importing a C header directly: it parses, formats and highlights, and reports that nothing reads the header yet, pointing at `ghoti translate-c` (#1185)
+- `import c "header.h" as name;` imports a C header: clang reads it and the program sees the declarations `ghoti translate-c` would write for it (#1185, #1204)
+    - The header is looked for beside the importing file, then where `-I`, `--isystem` and the C library's headers are, as a quoted `#include` is
+    - `-I`, `--isystem`, `-D`, `-U`, `--std` and `--no-system-includes` on `build-exe`, `build-lib`, `build-obj`, `run`, `test` and `analyze` say how every header the program imports is read
+    - The same header read the same way is one module wherever it is imported, so its types are the same types; two headers are two modules, even where both include a third
+    - The translation is a file under `.ghoti-cache/c`, read again only when the header, a file it includes, the flags, the target or the compiler changes
+    - What clang reports is an error at the import, with its first errors quoted
+    - Importing a header links nothing: the library still comes from `-l` or an input file
     - `import c;` and `import c as lib;` still import a module named `c`
 - `@[flatten]` on a struct or union field makes that field's own fields reachable from the type holding it, as a C anonymous member's are: with `@[flatten] body: extern union { key: Key, mouse: Mouse }`, `event.key` is `event.body.key` (#1168)
     - The field keeps its name, and both spellings reach the same storage, through pointers and at compile time too; a flattened field's own flattened fields are reached as well

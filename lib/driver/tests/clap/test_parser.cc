@@ -263,6 +263,48 @@ TEST_CASE("--no-compiler-rt is accepted by every linking subcommand") {
     CHECK_FALSE(parser.parse());
 }
 
+TEST_CASE("Every subcommand that analyzes takes the flags C headers are read with") {
+    const auto options_of{[](const std::string& sub) -> cmd::build::options {
+        mock_argv    args{{"ghoti",
+                           sub,
+                           "-I",
+                           "inc",
+                           "--isystem",
+                           "sys",
+                           "-D",
+                           "WIDE=1",
+                           "-U",
+                           "NARROW",
+                           "--std",
+                           "c11",
+                           "--no-system-includes",
+                           "--cache-dir",
+                           "out/cache",
+                           "main.gh"}};
+        clap::parser parser{args.argc(), args.argv(), std::cerr, false};
+        auto         cmd{UNWRAP(parser.parse())};
+        if (const auto exe{cmd->as_opt<cmd::build_exe>()}) { return exe->get_opts(); }
+        if (const auto lib{cmd->as_opt<cmd::build_lib>()}) { return lib->get_opts(); }
+        if (const auto obj{cmd->as_opt<cmd::build_obj>()}) { return obj->get_opts(); }
+        if (const auto run{cmd->as_opt<cmd::run_cmd>()}) { return run->get_opts(); }
+        if (const auto test{cmd->as_opt<cmd::test_cmd>()}) { return test->get_opts(); }
+        return UNWRAP(cmd->as_opt<cmd::analyze_cmd>()).get_opts();
+    }};
+
+    for (const std::string sub :
+         {"build-exe", "build-lib", "build-obj", "run", "test", "analyze"}) {
+        CAPTURE(sub);
+        const auto opts{options_of(sub)};
+        CHECK(opts.c_headers.include_dirs == std::vector<std::string>{"inc"});
+        CHECK(opts.c_headers.system_include_dirs == std::vector<std::string>{"sys"});
+        CHECK(opts.c_headers.defines == std::vector<std::string>{"WIDE=1"});
+        CHECK(opts.c_headers.undefines == std::vector<std::string>{"NARROW"});
+        CHECK(opts.c_headers.standard == "c11");
+        CHECK(opts.c_headers.no_system_includes);
+        CHECK(UNWRAP(opts.cache_dir) == "out/cache");
+    }
+}
+
 TEST_CASE("build-lib subcommand parser") {
     SECTION("Basic positional input file with default output path") {
         mock_argv    args{"ghoti", "build-lib", "src/lib.gh"};
