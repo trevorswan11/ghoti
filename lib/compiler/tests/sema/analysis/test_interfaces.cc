@@ -462,7 +462,7 @@ TEST_CASE("a parameterized impl may target a ctor through its aliases") {
             helpers::mock_file{
                 .path = "bag.gh",
                 .source =
-                    "pub const Bag = fn(comptime T: type): type { return struct { v: i32 }; };",
+                    "pub const Bag = fn(comptime T: type): type { return struct { pub v: i32 }; };",
             },
             helpers::mock_file{
                 .path = "alias.gh",

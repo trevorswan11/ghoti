@@ -1798,3 +1798,6 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `new` gives `none` for zero, `new_unchecked` takes a value known not to be zero, and `get` gives the integer back
     - `checked_add`, `checked_sub` and `checked_mul` are `none` on overflow or a zero result. `saturating_mul` clamps, as `saturating_add` does for an unsigned one
     - It compares, hashes and formats as its integer
+- `std.HashMap` and `std.HashSet` are general purpose unmanaged hash tables over key-value pairs and keys, respectively
+    - Ported from Rust's hashbrown/Google's SwissTable
+    - Uses SIMD probing for efficiency and Rapidhash as its backing hasher by default

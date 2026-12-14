@@ -1890,7 +1890,11 @@ auto compilation::impl_symbol_prefix(const impl_entry& entry, sema::type& target
 
 auto compilation::structural_symbol(const sema::type& t) -> std::string {
     if (const auto n{nominal_of(t)}) { return n->symbol_prefix; }
-    const auto  mut{t.is_constant() ? "" : "m"};
+    // `mut?` is also constant, so it's spelled apart from a plain view of its own
+    const auto  mut{t.is_poly()       ? "q"
+                    : t.is_volatile() ? (t.is_constant() ? "v" : "mv")
+                    : t.is_constant() ? ""
+                                      : "m"};
     const auto& data{t.get_data()};
     if (const auto s{data.as_opt<sema::types::slice>()}) {
         return fmt::format(

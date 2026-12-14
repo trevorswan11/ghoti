@@ -430,7 +430,8 @@ TEST_CASE("ghoti lsp publishes an open document's diagnostics before the workspa
               "pub const bad: i32 = true;\n");
     lsp_session session{{.workspace = dir.path}};
     const auto  opened{path_utils::path_to_uri(dir.path / "opened.gh")};
-    const auto  closed{path_utils::path_to_uri(dir.path / "closed.gh")};
+    const auto  closed{
+        path_utils::path_to_uri(std::filesystem::weakly_canonical(dir.path / "closed.gh"))};
 
     session.open(opened, "pub const ${value}value: i32 = 1;\n");
     CHECK(session.publications(closed) == 0);

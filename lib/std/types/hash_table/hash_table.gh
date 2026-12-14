@@ -9,10 +9,12 @@ import "bucket.gh" as _;
 import "raw.gh" as _;
 import "table.gh" as table;
 import "map.gh" as map;
-import "equivalent.gh" as equivalent;
+import "set.gh" as set;
+import "../../cmp/equivalent.gh" as equivalent;
 
 pub const HashTable = table.HashTable;
 pub const HashMap = map.HashMap;
+pub const HashSet = set.HashSet;
 pub const Equivalent = equivalent.Equivalent;
 
 test {
@@ -21,4 +23,5 @@ test {
     import "raw.gh";
     import "table.gh";
     import "map.gh";
+    import "set.gh";
 }

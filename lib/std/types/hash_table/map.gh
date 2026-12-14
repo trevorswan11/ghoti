@@ -4,10 +4,7 @@
 //! - https://github.com/rust-lang/hashbrown/blob/main/src/map.rs
 import std;
 
-import "bucket.gh" as bucket_;
-import "raw.gh" as raw;
 import "table.gh" as table_;
-import "equivalent.gh" as equivalent;
 
 const Option = std.Option;
 const Result = std.Result;
@@ -18,10 +15,9 @@ const Hasher = std.hash.Hasher;
 const Hashable = std.hash.Hashable;
 const Equatable = std.cmp.Equatable;
 const testing = std.testing;
+const Equivalent = std.cmp.Equivalent;
 
 const HashTable = table_.HashTable;
-const RawIter = raw.RawIter;
-const Equivalent = equivalent.Equivalent;
 
 pub const KeyValue = fn(comptime K: type, comptime V: type): type {
     return struct { K, V };
@@ -109,17 +105,17 @@ pub const HashMap = fn(
             }
         };
 
-        /// The bucket holding the entry whose key is equivalent to `q`.
-        const find_bucket = fn(
-            &self,
+        /// The entry whose key is equivalent to `q`.
+        const find_pair = fn(
+            &mut? self,
             q: &auto,
-        ): Option(bucket_.Bucket(Pair)) where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
+        ): Option(&mut? Pair) where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
             if (self.table.is_empty()) return .none;
             let eq = fn(kv: &Pair): bool {
                 return Equivalent(K).equivalent(q, kv.0);
             };
 
-            return self.table.raw.find(self.hash(q), eq);
+            return self.table.find(self.hash(q), eq);
         };
 
         /// Returns the number of entries the map can hold without reallocating.
@@ -146,23 +142,23 @@ pub const HashMap = fn(
         ///
         /// The map must not change while the iterator is in use.
         pub const keys = fn(&self): Keys(K, V) {
-            return .{ .inner = self.table.raw.iter() };
+            return .{ .inner = self.table.iter() };
         };
 
         /// Returns an iterator over every value in no particular order.
         ///
         /// The map must not change while the iterator is in use, except through the references
         /// it yields.
-        pub const values = fn(&mut? self): Values(K, V, &mut? V) {
-            return .{ .inner = self.table.raw.iter() };
+        pub const values = fn(&mut? self): Values(K, V, &mut? Pair) {
+            return .{ .inner = self.table.iter() };
         };
 
         /// Returns an iterator over every key and value, in no particular order.
         ///
         /// The map must not change while the iterator is in use, except through the references
         /// it yields.
-        pub const iter = fn(&mut? self): Iter(K, V, &mut? V) {
-            return .{ .inner = self.table.raw.iter() };
+        pub const iter = fn(&mut? self): Iter(K, V, &mut? Pair) {
+            return .{ .inner = self.table.iter() };
         };
 
         /// Returns an iterator that removes and returns every entry.
@@ -268,8 +264,8 @@ pub const HashMap = fn(
             &mut? self,
             q: &auto,
         ): Option(&mut? V) where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
-            let buck = self.find_bucket(q)?;
-            return .some(&mut? buck.as_ref().1);
+            let kv = self.find_pair(q)?;
+            return .some(&mut? kv.1);
         };
 
         /// Returns references to the stored key and its value for the key equivalent to `q`.
@@ -277,7 +273,7 @@ pub const HashMap = fn(
             &mut? self,
             q: &auto,
         ): Option(struct { &K, &mut? V }) where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
-            let kv = self.find_bucket(q)?.as_ref();
+            let kv = self.find_pair(q)?;
             return .some(.{ &kv.0, &mut? kv.1 });
         };
 
@@ -286,7 +282,7 @@ pub const HashMap = fn(
             &self,
             q: &auto,
         ): bool where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
-            return self.find_bucket(q).is_some();
+            return self.find_pair(q).is_some();
         };
 
         /// Sets the value for `key`, returning the old value if the key was already there.
@@ -338,8 +334,13 @@ pub const HashMap = fn(
             &mut self,
             q: &auto,
         ): Option(Pair) where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
-            let buck = self.find_bucket(q)?;
-            return .some(self.table.raw.remove(buck).0);
+            if (self.table.is_empty()) return .none;
+            let eq = fn(kv: &Pair): bool {
+                return Equivalent(K).equivalent(q, kv.0);
+            };
+
+            let found = self.table.find_entry(self.hash(q), eq)?;
+            return .some(found.remove().0);
         };
 
         /// Returns a copy of the map in a new allocation with the same seed.
@@ -369,7 +370,7 @@ pub const HashMap = fn(
         /// Checks the table's structure and that each entry sits under its key's hash.
         @[testing] pub const verify = fn(&self): void {
             let seed = self.hash_seed();
-            self.table.raw.verify(fn(kv: &Pair): u64 {
+            self.table.verify(fn(kv: &Pair): u64 {
                 return hash_key(seed, kv.0);
             });
         };
@@ -465,17 +466,17 @@ pub const OccupiedEntry = fn(comptime K: type, comptime V: type): type {
 
         /// Returns a reference to the stored key.
         pub const key = fn(&self): &K {
-            return &self.inner.bucket.as_ref().0;
+            return &self.inner.get().0;
         };
 
         /// Returns a reference to the value.
         pub const get = fn(&mut? self): &mut? V {
-            return &mut? self.inner.bucket.as_ref().1;
+            return &mut? self.inner.get().1;
         };
 
         /// The value in the table, whatever the entry's own mutability.
         const slot = fn(&self): &mut V {
-            return &mut self.inner.bucket.as_ref().1;
+            return &mut self.inner.into_mut().1;
         };
 
         /// Sets the value, returning the old one.
@@ -507,7 +508,7 @@ pub const VacantEntry = fn(comptime K: type, comptime V: type): type {
     return struct {
         inner: table_.VacantEntry(KeyValue(K, V)),
         /// The key given to `HashMap.entry`.
-        key: K,
+        pub key: K,
 
         /// Returns the key without inserting it.
         pub const into_key = fn(self): K {
@@ -517,7 +518,7 @@ pub const VacantEntry = fn(comptime K: type, comptime V: type): type {
         /// Inserts the key with `value`, and returns a reference to the value.
         /// Room was reserved when the entry was made so this cannot fail.
         pub const insert = fn(self, value: V): &mut V {
-            return &mut self.insert_entry(value).inner.bucket.as_ref().1;
+            return &mut self.insert_entry(value).inner.into_mut().1;
         };
 
         /// Inserts the key with `value`, and returns the now-occupied entry.
@@ -531,21 +532,28 @@ pub const VacantEntry = fn(comptime K: type, comptime V: type): type {
 pub const OccupiedError = fn(comptime K: type, comptime V: type): type {
     return struct {
         /// The entry for the key that was already there.
-        entry: OccupiedEntry(K, V),
+        pub entry: OccupiedEntry(K, V),
         /// The value that wasn't inserted.
-        value: V,
+        pub value: V,
     };
 };
 
-/// Iterator over every key and value of a `HashMap`, from `HashMap.iter`.
-pub const Iter = fn(comptime K: type, comptime V: type, comptime Ref: type): type {
-    return struct {
-        inner: RawIter(KeyValue(K, V)),
+/// `&mut V` for entries reached through a `&mut` pair, else `&V`.
+const ValueRef = fn(comptime PairRef: type, comptime V: type): type {
+    return if (@typeInfo(PairRef).reference.is_mut) &mut V else &V;
+};
 
-        /// The next key and value.
-        pub const next = fn(&mut self): Option(struct { &K, Ref }) {
-            let kv = self.inner.next()?.as_ref();
-            return .some(.{ &kv.0, &mut kv.1 });
+/// Iterator over every key and value of a `HashMap`, from `HashMap.iter`. `PairRef` is how
+/// the entries are reached: `&KeyValue(K, V)`, or `&mut` for a mutable map.
+pub const Iter = fn(comptime K: type, comptime V: type, comptime PairRef: type): type {
+    return struct {
+        inner: table_.Iter(KeyValue(K, V), PairRef),
+
+        /// The next key and value. The value is mutable when the map is; the key never is.
+        pub const next = fn(&mut self): Option(struct { &K, ValueRef(PairRef, V) }) {
+            let kv = self.inner.next()?;
+            if comptime (@typeInfo(PairRef).reference.is_mut) return .some(.{ &kv.0, &mut kv.1 });
+            return .some(.{ &kv.0, &kv.1 });
         };
 
         /// The number of entries left to yield.
@@ -558,11 +566,11 @@ pub const Iter = fn(comptime K: type, comptime V: type, comptime Ref: type): typ
 /// Iterator over every key of a `HashMap`, from `HashMap.keys`.
 pub const Keys = fn(comptime K: type, comptime V: type): type {
     return struct {
-        inner: RawIter(KeyValue(K, V)),
+        inner: table_.Iter(KeyValue(K, V), &KeyValue(K, V)),
 
         /// The next key.
         pub const next = fn(&mut self): Option(&K) {
-            return .some(&self.inner.next()?.as_ref().0);
+            return .some(&self.inner.next()?.0);
         };
 
         /// The number of keys left to yield.
@@ -573,13 +581,15 @@ pub const Keys = fn(comptime K: type, comptime V: type): type {
 };
 
 /// Iterator over every value of a `HashMap`, from `HashMap.values`.
-pub const Values = fn(comptime K: type, comptime V: type, comptime Ref: type): type {
+pub const Values = fn(comptime K: type, comptime V: type, comptime PairRef: type): type {
     return struct {
-        inner: RawIter(KeyValue(K, V)),
+        inner: table_.Iter(KeyValue(K, V), PairRef),
 
-        /// The next value.
-        pub const next = fn(&mut self): Option(Ref) {
-            return .some(&mut self.inner.next()?.as_ref().1);
+        /// The next value, mutable when the map is.
+        pub const next = fn(&mut self): Option(ValueRef(PairRef, V)) {
+            let kv = self.inner.next()?;
+            if comptime (@typeInfo(PairRef).reference.is_mut) return .some(&mut kv.1);
+            return .some(&kv.1);
         };
 
         /// The number of values left to yield.

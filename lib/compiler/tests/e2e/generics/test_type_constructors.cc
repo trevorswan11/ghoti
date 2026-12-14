@@ -997,7 +997,7 @@ TEST_CASE("a generic type constructor member is instantiated per enclosing insta
                                                        R"(
             pub const Wrap = fn(comptime T: type): type {
                 return struct {
-                    w: T,
+                    pub w: T,
                     pub const map = fn(&self, func: impl Fn(x: T): auto): auto { return func(self.w) * 2; };
                 };
             };

@@ -276,6 +276,17 @@ TEST_CASE("A copy whose original changes before the closure runs is an error") {
     }
 }
 
+TEST_CASE("A closure may capture a `void` value, beside others") {
+    CHECK(helpers::compile_and_run(R"(
+        const apply = fn(comptime T: type, x: T, n: i32): i32 {
+            let f = fn(m: i32): i32 { _ = x; return n + m; };
+            let g = fn(): i32 |x, n| { _ = x; return n * 2; };
+            return f(1) + g();
+        };
+        pub const main = fn(): i32 { return apply(void, {}, 3) + apply(u8, 7, 4); };
+    )") == (3 + 1 + 6) + (4 + 1 + 8));
+}
+
 TEST_CASE("Capture clauses report misuse") {
     SECTION("writing a copy or a shared capture") {
         check("pub const f = fn(): void { let mut n: i32 = 1; let g = fn(): void |n| { n = 2; }; "

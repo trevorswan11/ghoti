@@ -273,7 +273,7 @@ pub const HashTable = fn(comptime T: type): type {
         /// Stopping early leaves the elements not yet returned in the table. The table must not
         /// change while the iterator is in use.
         pub const drain = fn(&mut self): Drain(T) {
-            return .{ .inner = self.raw.extract_if() };
+            return .{ .inner = self.raw.extract_if(), .table = ^mut self.raw };
         };
 
         /// Drains elements which are true under the given predicate,
@@ -289,6 +289,11 @@ pub const HashTable = fn(comptime T: type): type {
         /// The table must not change while the iterator is in use, except through it.
         pub const extract_if = fn(&mut self): ExtractIf(T) {
             return self.raw.extract_if();
+        };
+
+        /// Checks the table's structure and that each element sits under `hasher`'s hash of it.
+        @[testing] pub const verify = fn(&self, hasher: impl Fn(item: &T): u64): void {
+            self.raw.verify(hasher);
         };
 
         /// Returns a copy of the table in a new allocation.
@@ -364,6 +369,12 @@ pub const OccupiedEntry = fn(comptime T: type): type {
             return &mut? *self.bucket.as_ptr();
         };
 
+        /// Returns a mutable reference to the element, which outlives the entry until the
+        /// table changes.
+        pub const into_mut = fn(self): &mut T {
+            return self.bucket.as_ref();
+        };
+
         /// Returns the index of the slot's bucket. See `HashTable.get_bucket`.
         pub const bucket_index = fn(&self): usize {
             return self.table.raw.bucket_index(self.bucket);
@@ -427,6 +438,7 @@ pub const Iter = fn(comptime T: type, comptime Ref: type): type {
 pub const Drain = fn(comptime T: type): type {
     return struct {
         inner: ExtractIf(T),
+        table: ^mut RawTable(T),
 
         /// Removes and returns the next element.
         pub const next = fn(&mut self): Option(T) {
@@ -435,13 +447,13 @@ pub const Drain = fn(comptime T: type): type {
             })?;
 
             // Once the table is empty, drop the tombstones the removals left.
-            if (self.inner.table.is_empty()) self.inner.table.clear();
+            if (self.table.is_empty()) self.table.clear();
             return .some(item);
         };
 
         /// The number of elements left to yield.
         @[inline(.always)] pub const len = fn(&self): usize {
-            return self.inner.iter.len();
+            return self.inner.len();
         };
     };
 };

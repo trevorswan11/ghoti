@@ -102,7 +102,9 @@ TEST_CASE(
     const auto items{first.member("result").member("items")};
     INFO(first.dump());
     REQUIRE(items.size() == 1);
-    CHECK(items[0].value("uri", "") == path_utils::path_to_uri(dir.path / "closed.gh"));
+    const auto closed{
+        path_utils::path_to_uri(std::filesystem::weakly_canonical(dir.path / "closed.gh"))};
+    CHECK(items[0].value("uri", "") == closed);
     CHECK(items[0].value("kind", "") == "full");
     CHECK(items[0].member("items").size() == 1);
 
