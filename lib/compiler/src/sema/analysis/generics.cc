@@ -360,6 +360,7 @@ auto compilation::mangle_type(const sema::type& t) -> std::string {
     case sema::type_kind::STRUCT:
     case sema::type_kind::UNION:
     case sema::type_kind::ENUM:
+    case sema::type_kind::OPAQUE:
     case sema::type_kind::INTERFACE: {
         // A tuple is spelled by its elements, wherever it was written
         if (const auto tuple{sema::tuple_of(t)}) {

@@ -978,7 +978,9 @@ auto analyzer::builtin_this(const source& src) -> result<operand> {
         switch (mod().tag_of(*owner)) {
         case tag::union_decl: return sema::type_kind::UNION;
         case tag::enum_decl:  return sema::type_kind::ENUM;
-        default:              return sema::type_kind::STRUCT;
+        default:
+            return (record(*owner).u32_field() & flags::AGG_OPAQUE) != 0 ? sema::type_kind::OPAQUE
+                                                                         : sema::type_kind::STRUCT;
         }
     }()};
     // An impl's members see its target through their impl, but an interface has no one type

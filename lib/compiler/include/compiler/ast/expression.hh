@@ -591,6 +591,8 @@ struct struct_expr {
     std::vector<explicit_type_id> elements{};
     // Whether the last element is a pack spread, `struct { H, Ts... }`
     bool spreads_pack{false};
+    // An `opaque { ... }`: a type of no size, whose body holds only members
+    bool is_opaque{false};
 
     [[nodiscard]] auto is_tuple() const noexcept -> bool { return !elements.empty(); }
 
@@ -645,6 +647,9 @@ struct union_expr {
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
+// `opaque`, the type itself, or `opaque { ... }` declaring a type of its own
+[[nodiscard]] auto parse_opaque(syntax::parser& parser)
+    -> stdx::result<expr_handle, syntax::diagnostic>;
 [[nodiscard]] auto parse_modified_struct_or_union(syntax::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic>;
 

@@ -1325,6 +1325,12 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - **Breaking:** `Option.as_ref` and `Result.as_ref` take `&mut? self`, so they give `Option(&mut T)` / `Result(&mut T, &mut E)` on a mutable value and read-only references otherwise; `as_mut` is gone. `std.HashTable.iter` does the same, yielding `&mut T` from a mutable table, and `iter_mut` is gone
 
 ## Language
+- `opaque { ... }` declares an opaque type of its own (#1163)
+    - Each one is a distinct type named by its binding, where a bare `opaque` stays the one pointee of C's `void *`: `^File` isn't `^Socket`, and a type constructor returning one makes a type per argument
+    - Its body holds declarations and no fields, so a handle has constants, methods taking `&self`, and `impl` blocks
+    - `^File` converts to `^opaque`; `^opaque` and any other pointer become `^File` only through `@ptrCast`
+    - It has no size, so it is refused wherever an `opaque` is
+    - `--emit-h` declares it as `typedef struct File File;`
 - Fixed: an `extern packed union` was sized and aligned as if it weren't packed, so `@sizeOf` and `@alignOf` disagreed with where its fields and neighbors really sit; it is as wide as its widest field and aligned to one byte, as C's is
 - Fixed: an `opaque` was only refused as a by-value parameter, return or annotated local; it is now refused wherever a size is needed (#1162)
     - As a struct, union or tuple field and as an array or slice element, the first two of which crashed the backend

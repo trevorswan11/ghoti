@@ -356,10 +356,10 @@ auto c_header_writer::reset() -> void {
 
 auto c_header_writer::forward(const sema::type& type) -> spelled {
     const auto is_union{type.get_kind() == sema::type_kind::UNION};
-    const auto bit_packed{
-        type.get_data().visit([](const sema::types::struct_t& s) { return s.is_bit_packed(); },
-                              [](const sema::types::union_t& u) { return u.is_bit_packed(); },
-                              [](const auto&) { return true; })};
+    const auto bit_packed{type.get_data().visit(
+        [](const sema::types::struct_t& s) { return s.is_bit_packed(); },
+        [](const sema::types::union_t& u) { return u.is_bit_packed(); },
+        [&](const auto&) { return type.get_kind() != sema::type_kind::OPAQUE; })};
     // An integer under another name has nothing to leave opaque
     if (bit_packed) { return complete(type); }
 
@@ -622,17 +622,20 @@ auto c_header_writer::base_name(const sema::type& type) -> spelled {
         return none("is a float C has no standard type for");
     case F16:      return none("is a float C has no standard type for");
     case VOID_:
-    case NORETURN:
-    case OPAQUE:   return std::string{"void"};
+    case NORETURN: return std::string{"void"};
+    // A declared `opaque { ... }` is a struct C never sees the inside of
+    case OPAQUE:
+        if (!comp_.nominal_of(type)) { return std::string{"void"}; }
+        return forward(type);
     case ENUM:
     case STRUCT:
-    case UNION:    return complete(type);
-    case SLICE:    return slice_struct(type);
-    case VECTOR:   return vector_type(type);
-    case ARRAY:    return array_struct(type);
-    case CLOSURE:  return none("is a closure, which C can't call");
-    case DYN:      return none("is an interface value, which C can't call through");
-    default:       return none("has no C type");
+    case UNION:   return complete(type);
+    case SLICE:   return slice_struct(type);
+    case VECTOR:  return vector_type(type);
+    case ARRAY:   return array_struct(type);
+    case CLOSURE: return none("is a closure, which C can't call");
+    case DYN:     return none("is an interface value, which C can't call through");
+    default:      return none("has no C type");
     }
 }
 

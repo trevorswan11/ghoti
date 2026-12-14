@@ -281,6 +281,8 @@ class parser {
     [[nodiscard]] auto current_token_is(token_type_t t) const noexcept -> bool {
         return current_token_.type == t;
     }
+    // Whether the peeked token ends an open type expression at its own bracket depth
+    [[nodiscard]] auto ends_type_expression() const noexcept -> bool;
     [[nodiscard]] auto peek_token_is(token_type_t t) const noexcept -> bool {
         return peek_token_.type == t;
     }
@@ -569,8 +571,6 @@ class parser {
     [[nodiscard]] auto ends_unclosed(const token_t& opener) -> bool;
 
     [[nodiscard]] auto starts_extern_type() const noexcept -> bool;
-    // Whether the peeked token ends an open type expression at its own bracket depth
-    [[nodiscard]] auto ends_type_expression() const noexcept -> bool;
 
     // Reverts the parser to the state from the checkpoint.
     auto rollback(const checkpoint& checkpoint) noexcept -> void {

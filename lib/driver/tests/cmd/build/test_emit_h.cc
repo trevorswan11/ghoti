@@ -285,6 +285,22 @@ export const slot = fn(_at: ^mut ^opaque, _out: ^^mut opaque): ^mut opaque {
     CHECK(header.contains("void *slot(const void **_at, void *const *_out);\n"));
 }
 
+TEST_CASE("--emit-h declares an opaque type as a struct C never sees inside") {
+    const auto header{header_of(R"(
+const File = opaque {
+    pub const close = fn(&mut self): void {};
+};
+
+export const open = fn(_buffer: ^mut opaque): ^mut File {
+    return undefined;
+};
+)")};
+
+    CHECK(header.contains("typedef struct File File;\n"));
+    CHECK(header.contains("File *open(void *_buffer);\n"));
+    CHECK_FALSE(header.contains("struct File {"));
+}
+
 TEST_CASE("--emit-h tells apart types that would share a C name") {
     codegen::llvm_scope scope;
     tempdir             dir{"emit_h_names"};

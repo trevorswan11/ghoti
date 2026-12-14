@@ -866,12 +866,11 @@ constexpr auto PREFIX_FNS = [] -> auto {
 
     for (const auto tt : ALL_PRIMITIVES) { fns[tt] = ast::identifier_expr::parse; }
     // Type keywords with no primitive spelling still name a type value (`const H = ^mut opaque;`)
-    for (const auto tt : {token_type_t::TYPE_TYPE,
-                          token_type_t::AUTO_TYPE,
-                          token_type_t::OPAQUE_TYPE,
-                          token_type_t::NORETURN}) {
+    for (const auto tt :
+         {token_type_t::TYPE_TYPE, token_type_t::AUTO_TYPE, token_type_t::NORETURN}) {
         fns[tt] = ast::identifier_expr::parse;
     }
+    fns[token_type_t::OPAQUE_TYPE]       = ast::parse_opaque;
     fns[token_type_t::BUILTIN]           = ast::identifier_expr::parse;
     fns[token_type_t::BUILTIN_CFG_VALUE] = ast::cfg_value_expr::parse;
     fns[token_type_t::COMPTIME]          = ast::parse_comptime_expr;

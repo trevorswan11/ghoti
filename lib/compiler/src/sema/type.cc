@@ -960,8 +960,8 @@ auto is_same_unqualified(const type& a, const type& b) noexcept -> bool {
     case type_kind::NULLPTR:
     case type_kind::TYPE:
     case type_kind::NORETURN:
-    case type_kind::OPAQUE:
     case type_kind::POISON:    return true;
+    case type_kind::OPAQUE:
     case type_kind::STRUCT:
     case type_kind::UNION:
     case type_kind::ENUM:
@@ -1142,8 +1142,9 @@ auto is_assignable(const type& src, const type& dest) noexcept -> bool {
             if (p_dest->underlying.get_kind() == type_kind::FUNCTION) {
                 return is_fn_assignable(p_src->underlying, p_dest->underlying);
             }
-            // Any data pointer forgets its pointee as `^opaque`, which a code pointer isn't
-            if (p_dest->underlying.get_kind() == type_kind::OPAQUE) {
+            // Only the bare `^opaque` takes any data pointer; a declared opaque takes its own
+            if (p_dest->underlying.get_kind() == type_kind::OPAQUE &&
+                !p_dest->underlying.get_symbol_table_idx_opt()) {
                 return p_src->underlying.get_kind() != type_kind::FUNCTION;
             }
             return is_same_unqualified(p_src->underlying, p_dest->underlying);

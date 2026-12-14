@@ -347,6 +347,8 @@ let x = b.at(0);        // b is not, so at returns &i32` }
 			<ul>
 				<li>An opaque value has no size, so it must stay behind a <code>^</code> or <code>&amp;</code>: it can't be a field, an element, a local, a parameter or a return, and it can't be dereferenced, indexed or measured</li>
 				<li>This exists to fulfill the need introduced by C's <code>void*</code> idiom</li>
+				<li><code>opaque { "{ ... }" }</code> declares a type of its own with no size, as <code>struct { "{ ... }" }</code> declares one with fields: its body holds only declarations, so a handle C hands out can have methods and implement interfaces</li>
+				<li>A pointer to a declared opaque converts to <code>^opaque</code> like any data pointer, but <code>^opaque</code> and pointers to other types only become one through <code>{ "@ptrCast" }</code></li>
 			</ul>
 		</li>
 		<li>

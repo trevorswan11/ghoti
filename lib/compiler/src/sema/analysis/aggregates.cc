@@ -75,6 +75,7 @@ template <typename Item, typename Group>
     case sema::type_kind::UNION:     return "union";
     case sema::type_kind::ENUM:      return "enum";
     case sema::type_kind::INTERFACE: return "interface";
+    case sema::type_kind::OPAQUE:    return "opaque";
     default:                         return "struct";
     }
 }
@@ -342,13 +343,22 @@ auto analyzer::analyze_nominal_decl(inst_id inst, sema::type_kind kind) -> resul
     if (enclosing && !n.enclosing) { n.enclosing.emplace(*enclosing); }
     if (in_impl && !n.enclosing_impl) { n.enclosing_impl.emplace(*in_impl); }
 
+    // An opaque has no fields to resolve later
+    if (kind == sema::type_kind::OPAQUE && n.state == nominal_state::DECLARED) {
+        n.type->resolve<sema::type::data_t>(sema::types::opaque_t{
+            .enclosing = *u_.source,
+            .node      = src_of(inst).as_opt<ast::node_id>().materialize(),
+        });
+        n.state = nominal_state::RESOLVED;
+    }
+
     return interned_type(*n.type);
 }
 
 auto analyzer::captured_values(inst_id inst, sema::type_kind kind) -> result<captured> {
     auto rec{record(inst)};
     rec.skip_u32();
-    if (kind == sema::type_kind::STRUCT) { rec.skip_body(); }
+    if (kind == sema::type_kind::STRUCT || kind == sema::type_kind::OPAQUE) { rec.skip_body(); }
     if (kind == sema::type_kind::UNION) { rec.skip_u32().skip_body().skip_body(); }
     if (kind == sema::type_kind::ENUM) { rec.skip_body(); }
 
@@ -956,9 +966,7 @@ auto analyzer::member_of(sema::type& owner, std::string_view name, const source&
                 // A member without `pub` is only reached from the module declaring its type
                 if (!here && !owner_mod.decl_at(decl).has(decl_flags::PUBLIC) &&
                     n->owner->source.get() != u_.source.get()) {
-                    const auto kind{owner.get_kind() == sema::type_kind::ENUM    ? "enum"
-                                    : owner.get_kind() == sema::type_kind::UNION ? "union"
-                                                                                 : "struct"};
+                    const auto kind{default_name(owner.get_kind())};
                     return comp_.report(u_,
                                         src,
                                         sema::error::ILLEGAL_PRIVATE_ACCESS,

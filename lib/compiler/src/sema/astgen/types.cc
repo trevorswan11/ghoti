@@ -265,6 +265,7 @@ auto generator::struct_decl(source src, const ast::struct_expr& node) -> ref {
     u32 bits{0};
     if (node.is_extern) { bits |= flags::AGG_EXTERN; }
     if (node.is_packed) { bits |= flags::AGG_PACKED; }
+    if (node.is_opaque) { bits |= flags::AGG_OPAQUE; }
     auto record{writer()};
     record.u32_field(bits).body_field(backing);
     write_captures(record, captures, outer);

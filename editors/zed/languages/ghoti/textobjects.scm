@@ -7,6 +7,7 @@
 
 ; A struct, union, enum, interface or impl, its members inside
 (struct_expression) @class.around
+(opaque_expression) @class.around
 (union_expression) @class.around
 (enum_expression) @class.around
 (interface_expression) @class.around

@@ -57,6 +57,7 @@
     (array_type)
     (dyn_type)
     (struct_expression)
+    (opaque_expression)
     (union_expression)
     (enum_expression)
     (interface_expression)

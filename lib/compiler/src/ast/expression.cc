@@ -3162,6 +3162,40 @@ auto struct_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)
                                         elements.spreads_pack);
 }
 
+auto parse_opaque(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
+    PROFILE_FINE_FUNCTION();
+    // A `{` after a signature's `opaque` opens the function's body
+    if (!parser.peek_token_is(syntax::token_type_t::LBRACE) || parser.ends_type_expression()) {
+        return identifier_expr::parse(parser);
+    }
+
+    const auto start_token{parser.get_current_token()};
+    parser.advance();
+    if (parser.peek_token_is(syntax::token_type_t::IDENT)) {
+        return make_syntax_err("An opaque type has no fields; its body holds only declarations",
+                               syntax::error::ILLEGAL_OPAQUE_BODY,
+                               parser.get_peek_token());
+    }
+
+    std::vector<member_cfg_group> member_cfg_groups;
+    std::vector<stmt_handle>      tests;
+    auto members{TRY(parse_members(parser, start_token, member_cfg_groups, &tests))};
+    TRY(parser.expect_body_end(start_token));
+    return parser.add_expr<struct_expr>(start_token,
+                                        std::vector<struct_expr::field>{},
+                                        std::vector<struct_expr::cfg_group>{},
+                                        std::move(members),
+                                        std::move(member_cfg_groups),
+                                        false,
+                                        false,
+                                        false,
+                                        std::move(tests),
+                                        stdx::option<explicit_type_id>{},
+                                        std::vector<explicit_type_id>{},
+                                        false,
+                                        true);
+}
+
 auto union_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();

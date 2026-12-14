@@ -78,6 +78,13 @@ namespace {
         "    const is_red = fn(self): bool { return self == .red; };\n"
         "};\n"
         "const paint = fn(c: Color, strength: i32): i32 { return strength; };\n"
+        "const Handle = opaque {\n"
+        "    const fd = fn(&self): i32 { return 3; };\n"
+        "    const fresh = fn(): i32 { return 0; };\n"
+        "};\n"
+        "impl Shape for Handle {\n"
+        "    const area = fn(self): i32 { return 1; };\n"
+        "}\n"
         "pub const main = fn(): i32 {\n"
         "    let b = Box.new();\n"
         "    let p = util.Point.zero();\n"
@@ -89,7 +96,8 @@ namespace {
         "    let tup = .{ 1, true, b };\n"
         "    let rtup = &tup;\n"
         "    let nest: struct { struct { u8, f64 }, Color } = .{ .{ 1, 2.5 }, .red };\n"
-        "    let anon = .{ .count = 1, .on = true, .box = b };\n"};
+        "    let anon = .{ .count = 1, .on = true, .box = b };\n"
+        "    let hd: ^mut Handle = nullptr;\n"};
     constexpr std::string_view tail{"\n    return 0;\n};\n"};
 
     mod::overlay_loader         loader;
@@ -137,6 +145,15 @@ TEST_CASE("a struct value offers its fields, its methods and its impl blocks' me
     // With part of the member typed, and through a reference
     CHECK(lsp::has_field(typed_in_main("b.sc"), "label", "scaled"));
     CHECK(lsp::has_field(typed_in_main("rb."), "label", "w"));
+}
+
+TEST_CASE("a pointer to an opaque type offers the type's methods and its impl blocks' methods") {
+    const auto items = typed_in_main("hd.");
+    INFO(items.dump());
+    REQUIRE(items.is_array());
+    CHECK(lsp::has_field(items, "label", "fd"));
+    CHECK(lsp::has_field(items, "label", "area"));
+    CHECK_FALSE(lsp::has_field(items, "label", "fresh"));
 }
 
 TEST_CASE("a value of another module's type offers only what is pub") {

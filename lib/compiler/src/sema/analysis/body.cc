@@ -572,14 +572,18 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     case tag::array_type:         return analyze_array_type(inst);
     case tag::fn_type:            return analyze_fn_type(inst);
     case tag::tuple_type:         return analyze_tuple_type(inst);
-    case tag::struct_decl:        return analyze_nominal_decl(inst, sema::type_kind::STRUCT);
-    case tag::union_decl:         return analyze_nominal_decl(inst, sema::type_kind::UNION);
-    case tag::enum_decl:          return analyze_nominal_decl(inst, sema::type_kind::ENUM);
-    case tag::interface_decl:     return analyze_interface_decl(inst);
-    case tag::dyn_type:           return analyze_dyn_type(inst);
+    case tag::struct_decl:
+        return analyze_nominal_decl(inst,
+                                    (record(inst).u32_field() & flags::AGG_OPAQUE) != 0
+                                        ? sema::type_kind::OPAQUE
+                                        : sema::type_kind::STRUCT);
+    case tag::union_decl:      return analyze_nominal_decl(inst, sema::type_kind::UNION);
+    case tag::enum_decl:       return analyze_nominal_decl(inst, sema::type_kind::ENUM);
+    case tag::interface_decl:  return analyze_interface_decl(inst);
+    case tag::dyn_type:        return analyze_dyn_type(inst);
 
-    case tag::implicit_access:    return enum_literal{inst};
-    case tag::undeclared:         {
+    case tag::implicit_access: return enum_literal{inst};
+    case tag::undeclared:      {
         // Undeclared names in impl methods resolve to interface associated items or target members
         const auto name{mod().string(mod().data_of(inst).str)};
         // A signature is read before its function's instance exists, so the impl is the analyzer's

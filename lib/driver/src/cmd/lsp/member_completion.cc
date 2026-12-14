@@ -397,6 +397,12 @@ class member_list {
         });
         return true;
     }
+    if (const auto op{data.as_opt<sema::types::opaque_t>()}) {
+        declared(op->enclosing, op->node, [&](ast::node_id node) -> const ast::member_list& {
+            return op->enclosing.ast.get_as<ast::struct_expr>(node).members;
+        });
+        return true;
+    }
     if (const auto en{data.as_opt<sema::types::enum_t>()}) {
         declared(en->enclosing, en->node, [&](ast::node_id node) -> const ast::member_list& {
             return en->enclosing.ast.get_as<ast::enum_expr>(node).members;
