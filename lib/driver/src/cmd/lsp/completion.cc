@@ -17,6 +17,7 @@
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 
+#include "compiler/ast/attribute_docs.hh"
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
@@ -228,12 +229,12 @@ auto local_scope_completions(const mod::module_t&            module,
         }
         return out;
     }
-    for (const auto& spec : ast::all_attribute_specs()) {
+    for (const auto& attribute : ast::all_attribute_docs()) {
         out.push_back({
-            {"label", std::string{spec.name}},
+            {"label", std::string{attribute.name}},
             {"kind", completion_kind::PROPERTY},
-            {"detail", std::string{spec.signature}},
-            {"documentation", std::string{spec.doc}},
+            {"detail", std::string{attribute.signature}},
+            {"documentation", std::string{attribute.doc}},
         });
     }
     return out;

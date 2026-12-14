@@ -1,0 +1,22 @@
+{
+  "intro": [
+    "Every attribute an `@[...]` list takes, with what it may be written on. The language server shows these when completing or hovering an attribute's name."
+  ],
+  "attributes": [
+    { "name": "discardable", "signature": "discardable(bool = true)", "min_args": 0, "max_args": 1, "targets": ["fn_decl", "fn"], "doc": ["The function's result may be ignored without `_ = ...`."] },
+    { "name": "inline", "signature": "inline(builtin.Inline)", "min_args": 1, "max_args": 1, "targets": ["fn"], "doc": ["How calls to the function are inlined: `.always`, `.never`, `.hint`, or `.default`."] },
+    { "name": "naked", "signature": "naked(bool = true)", "min_args": 0, "max_args": 1, "targets": ["fn"], "doc": ["Emits no prologue or epilogue; the body must be inline assembly."] },
+    { "name": "align", "signature": "align(power-of-two integer)", "min_args": 1, "max_args": 1, "targets": ["decl", "fn", "field"], "doc": ["Minimum alignment in bytes of the declaration's storage or the function's code."] },
+    { "name": "deprecated", "signature": "deprecated([]u8 = none)", "min_args": 0, "max_args": 1, "targets": ["decl", "fn_decl", "field"], "doc": ["Uses warn, or fail with `-W deprecated=error`, with an optional message explaining why."] },
+    { "name": "visibility", "signature": "visibility(builtin.Visibility)", "min_args": 1, "max_args": 1, "targets": ["decl", "fn_decl", "fn"], "doc": ["Who outside the linked image sees the symbol: `.default`, `.hidden` (this image only), or `.protected` (ELF: exported but never preempted)."] },
+    { "name": "testing", "signature": "testing", "min_args": 0, "max_args": 0, "targets": ["fn_decl", "fn"], "doc": ["A test helper: may use `@expect`, `@require`, and `@skip`, and is called only from tests and other `@[testing]` functions."] },
+    { "name": "no_builtins", "signature": "no_builtins(bool = true)", "min_args": 0, "max_args": 1, "targets": ["fn"], "doc": ["The optimizer never turns the body's loops into calls to `memcpy`, `memset`, or other library routines."] },
+    { "name": "target_features", "signature": "target_features(builtin.CpuFeature...)", "min_args": 1, "max_args": 255, "targets": ["fn"], "doc": ["Compiles the function for these CPU features on top of the target's; calling it on a CPU without them is undefined, so guard it with `std.cpu.detect()`."] },
+    { "name": "derive", "signature": "derive(Interface...)", "min_args": 1, "max_args": 255, "targets": ["decl", "fn_decl"], "doc": ["Implements each interface for the declared struct, union or enum, or for every instance a type constructor makes, through the interface's default methods."] },
+    { "name": "mark", "signature": "mark(type)", "min_args": 1, "max_args": 1, "targets": ["field"], "repeatable": true, "doc": ["Tags a field or variant with a type, which `@typeInfo` lists in its `markers` for code that walks the fields, like `std.cmp.Skip` for the derived comparisons."] },
+    { "name": "excludes", "signature": "excludes(integer or lo..=hi)", "min_args": 1, "max_args": 1, "targets": ["field"], "doc": ["Values an integer field never holds, checked wherever the field is written, which a tagged union around the struct can keep its tag in."] },
+    { "name": "flatten", "signature": "flatten", "min_args": 0, "max_args": 0, "targets": ["field"], "doc": ["Makes the fields of a struct or union field reachable from the type that holds it, as a C anonymous member's are: `outer.x` for `outer.inner.x`."] },
+    { "name": "cfg", "signature": "cfg(predicate)", "min_args": 1, "max_args": 1, "targets": ["decl", "fn_decl", "import"], "doc": ["Keeps the declaration or import only in builds the predicate holds for, as `@cfg(...)` around it would: `@[cfg(os == .windows)] const open = fn(): void {};`."] },
+    { "name": "link", "signature": "link([]u8)", "min_args": 1, "max_args": 1, "targets": ["import"], "doc": ["Names the library an imported C header's declarations are linked from: `@[link(\"sqlite3\")] import c \"sqlite3.h\" as c;`."] }
+  ]
+}

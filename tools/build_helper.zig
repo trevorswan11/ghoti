@@ -6,6 +6,7 @@
 //!   build_helper header <out-dir> <include-path> [NAME=VALUE]...
 //!   build_helper builtins <out-dir> <include-path> <table.json>
 //!   build_helper keywords <out-dir> <include-path> <table.json>
+//!   build_helper attributes <out-dir> <include-path> <table.json>
 const std = @import("std");
 const Io = std.Io;
 
@@ -28,6 +29,9 @@ pub fn main(init: std.process.Init) !void {
     } else if (std.mem.eql(u8, command, "keywords")) {
         if (rest.len != 3) usage();
         try writeKeywordRows(gpa, io, rest[0], rest[1], rest[2]);
+    } else if (std.mem.eql(u8, command, "attributes")) {
+        if (rest.len != 3) usage();
+        try writeAttributeRows(gpa, io, rest[0], rest[1], rest[2]);
     } else usage();
 }
 
@@ -238,6 +242,91 @@ fn writeKeywordRows(gpa: std.mem.Allocator, io: Io, out_dir: []const u8, include
     try dir.writeFile(io, .{ .sub_path = include_path, .data = contents.written() });
 }
 
+/// The attribute table the compiler and the docs site share, as its JSON file spells it
+const AttributeTable = struct {
+    intro: []const []const u8 = &.{},
+    attributes: []const Attribute,
+
+    const Attribute = struct {
+        name: []const u8,
+        signature: []const u8,
+        min_args: u8,
+        max_args: u8,
+        /// What it may be written on, each an `attribute_target` in small letters
+        targets: []const []const u8,
+        repeatable: bool = false,
+        doc: []const []const u8,
+    };
+
+    const targets = [_][]const u8{ "decl", "fn_decl", "fn", "field", "import" };
+};
+
+/// One `GHOTI_ATTRIBUTE(ALIGN, "align", 1, 1, DECL | FN, false)` line per attribute in the table `json`
+pub fn attributeNames(gpa: std.mem.Allocator, json_path: []const u8, json: []const u8) ![]const u8 {
+    const table = std.json.parseFromSliceLeaky(AttributeTable, gpa, json, .{}) catch |err|
+        std.process.fatal("{s}: malformed attribute table: {t}", .{ json_path, err });
+
+    var out: std.ArrayList(u8) = .empty;
+    for (table.attributes) |attribute| {
+        for (attribute.name) |c| {
+            if (!std.ascii.isLower(c) and !std.ascii.isDigit(c) and c != '_') {
+                std.process.fatal("{s}: attribute '{s}' must be lowercase letters, digits and '_'", .{ json_path, attribute.name });
+            }
+        }
+        if (attribute.max_args < attribute.min_args) {
+            std.process.fatal("{s}: '{s}' takes at most fewer arguments than at least", .{ json_path, attribute.name });
+        }
+        if (attribute.targets.len == 0) std.process.fatal("{s}: '{s}' has no targets", .{ json_path, attribute.name });
+
+        try out.print(gpa, "GHOTI_ATTRIBUTE({s}, \"{s}\", {d}, {d}, ", .{
+            try std.ascii.allocUpperString(gpa, attribute.name), attribute.name, attribute.min_args, attribute.max_args,
+        });
+        for (attribute.targets, 0..) |target, n| {
+            const known = for (AttributeTable.targets) |each| {
+                if (std.mem.eql(u8, each, target)) break true;
+            } else false;
+            if (!known) std.process.fatal("{s}: '{s}' names the unknown target '{s}'", .{ json_path, attribute.name, target });
+            if (n > 0) try out.appendSlice(gpa, " | ");
+            try out.print(gpa, "attribute_target::{s}", .{try std.ascii.allocUpperString(gpa, target)});
+        }
+        try out.print(gpa, ", {})\n", .{attribute.repeatable});
+    }
+    return out.items;
+}
+
+/// Writes `<out-dir>/<include-path>` holding one `{name, signature, doc},` row per attribute
+fn writeAttributeRows(gpa: std.mem.Allocator, io: Io, out_dir: []const u8, include_path: []const u8, json_path: []const u8) !void {
+    const json = try Io.Dir.cwd().readFileAlloc(io, json_path, gpa, .unlimited);
+    const table = std.json.parseFromSliceLeaky(AttributeTable, gpa, json, .{}) catch |err|
+        std.process.fatal("{s}: malformed attribute table: {t}", .{ json_path, err });
+
+    var contents: std.Io.Writer.Allocating = .init(gpa);
+    const w = &contents.writer;
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    for (table.attributes) |attribute| {
+        if (!std.mem.startsWith(u8, attribute.signature, attribute.name)) {
+            std.process.fatal("{s}: the signature of '{s}' must start with its name", .{ json_path, attribute.name });
+        }
+        if (attribute.doc.len == 0) std.process.fatal("{s}: '{s}' has no doc", .{ json_path, attribute.name });
+        if ((try seen.getOrPut(gpa, attribute.name)).found_existing) {
+            std.process.fatal("{s}: '{s}' is listed twice", .{ json_path, attribute.name });
+        }
+
+        try w.writeByte('{');
+        try writeCxxString(w, attribute.name);
+        try w.writeAll(", ");
+        try writeCxxString(w, attribute.signature);
+        try w.writeAll(", ");
+        try writeCxxString(w, try plainDoc(gpa, attribute.doc));
+        try w.writeAll("},\n");
+    }
+
+    var dir = try Io.Dir.cwd().createDirPathOpen(io, out_dir, .{});
+    defer dir.close(io);
+    if (std.fs.path.dirname(include_path)) |parent| try dir.createDirPath(io, parent);
+    try dir.writeFile(io, .{ .sub_path = include_path, .data = contents.written() });
+}
+
 /// `blocks` as one markdown text, each `[text](target)` link cut to its text since an editor can't follow a site path
 fn plainDoc(gpa: std.mem.Allocator, blocks: []const []const u8) ![]const u8 {
     var out: std.ArrayList(u8) = .empty;
@@ -283,5 +372,6 @@ fn usage() noreturn {
         \\  build_helper header <out-dir> <include-path> [NAME=VALUE]...
         \\  build_helper builtins <out-dir> <include-path> <table.json>
         \\  build_helper keywords <out-dir> <include-path> <table.json>
+        \\  build_helper attributes <out-dir> <include-path> <table.json>
     , .{});
 }
