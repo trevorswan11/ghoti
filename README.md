@@ -55,7 +55,7 @@ Many build functions heavily reference [allyourcodebase](https://github.com/ally
 ### Core Principles
 - Learn for the sake of learning
 - Experiment freely
-- Clarity over cleverness
+- 'Clever' is usually an insult
 
 ### Hello, World!
 ```ghoti
@@ -90,25 +90,29 @@ The language's website is written with [Go](https://go.dev/), [HTMX](https://htm
 
 - [x] Lexical analysis
 - [x] Pratt parsing
-    - [x] Syntax documentation
+    - [ ] Syntax documentation
 - [x] Multi-pass Semantic Analysis
-    - [x] Symbol registration pass
-    - [x] Type resolution pass
-    - [x] GIR Emission & Constant Evaluation
-    - [x] Type checking pass
+    - [x] AstGen
+    - [x] UIR
+    - [x] GIR Emission
 - [ ] LLVM Integration
     - [ ] Build system integration
         - [x] Compilation rules for Clang, LLD, and LLVM
         - [x] In-house clang-format
         - [x] Kaleidoscope examples
-        - [ ] Test parity through the build system
+        - [ ] ~~Test parity through the build system~~
     - [x] Compiler backend integration
 - [ ] Tooling
     - [x] LSP
     - [x] Formatter
-    - [ ] Translate C
-    - [ ] Syntactic & semantic checking w/o compilation
-- [ ] Compiler RT
+    - [x] Translate C
+    - [x] Syntactic & semantic checking w/o compilation
+    - [ ] Build System
+        - [x] Build scripts
+        - [x] Project creation
+        - [x] Local dependency management
+        - [ ] Remote dependency fetching & management
+- [x] Compiler RT
 - [ ] Standard library
     - [x] Cross-platform support w/o forcing libc
     - [ ] Generic data structures
