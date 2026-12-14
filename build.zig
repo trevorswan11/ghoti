@@ -1161,7 +1161,6 @@ fn addPackageStep(b: *std.Build, config: struct {
     }
 }
 
-/// An include directory holding the builtin and keyword tables' names
 /// Clang's headers nothing ghoti reads can reach: GPU and shader languages', and build files
 const unused_clang_headers = [_][]const u8{
     "CMakeLists.txt",
@@ -1229,6 +1228,7 @@ fn clangHeaders(b: *std.Build, root: std.Build.LazyPath) std.Build.LazyPath {
     });
 }
 
+/// An include directory holding the builtin and keyword tables' names
 fn nameTablesInclude(b: *std.Build) !std.Build.LazyPath {
     const files = b.addWriteFiles();
     _ = files.add("ghoti/builtin_names.inc", try build_helper.builtinNames(b.allocator, ProjectPaths.builtin_table, try readTable(b, ProjectPaths.builtin_table)));
