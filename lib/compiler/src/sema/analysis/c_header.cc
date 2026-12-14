@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -374,7 +375,9 @@ auto c_header_writer::forward(const sema::type& type) -> spelled {
     auto name{TRY(name_of(type))};
     if (forwarded_.emplace(&type).second) {
         const auto keyword{is_union ? "union" : "struct"};
-        forwards_ += fmt::format("typedef {0} {1} {1};\n", keyword, name);
+        // Only an opaque is declared nowhere else, so its comment goes here
+        const auto doc{type.get_kind() == sema::type_kind::OPAQUE ? doc_of(type) : std::string{}};
+        forwards_ += fmt::format("{0}typedef {1} {2} {2};\n", doc, keyword, name);
     }
     return name;
 }
@@ -425,6 +428,16 @@ auto c_header_writer::complete(const sema::type& type) -> spelled {
 
 auto c_header_writer::define_record(const sema::type& type, std::string_view name, bool packed)
     -> spelled {
+    const auto keyword{type.get_kind() == sema::type_kind::UNION ? "union" : "struct"};
+    const auto body{TRY(record_body(type, packed))};
+    // This pragma gives no padding and an alignment of one under GCC, Clang and MSVC alike
+    const auto record{fmt::format("{}{} {} {{\n{}}};\n", doc_of(type), keyword, name, body)};
+    definitions_ += packed ? fmt::format("#pragma pack(push, 1)\n{}#pragma pack(pop)\n\n", record)
+                           : record + "\n";
+    return std::string{name};
+}
+
+auto c_header_writer::record_body(const sema::type& type, bool packed) -> spelled {
     struct record_view {
         gsl::span<const stdx::option<sema::type&>> fields;
         gsl::span<const std::string_view>          names;
@@ -466,6 +479,30 @@ auto c_header_writer::define_record(const sema::type& type, std::string_view nam
                                          field_name,
                                          keyword)};
         }
+        // A flattened field is the C11 anonymous member it mirrors, where the two pack alike
+        const auto [inner_c_abi, inner_packed]{view.fields[i]->get_data().visit(
+            [](const sema::types::struct_t& s) { return std::pair{s.is_c_abi, s.is_packed}; },
+            [](const sema::types::union_t& u) { return std::pair{u.is_c_abi, u.is_packed}; },
+            [](const auto&) { return std::pair{false, false}; })};
+        if (sema::is_flattened_field(type, i) && view.alignments[i] == 0 && inner_c_abi &&
+            inner_packed == packed) {
+            auto inner{record_body(*view.fields[i], packed)};
+            if (!inner) {
+                return stdx::err{
+                    fmt::format("field '{}.{}': {}", shown(type), field_name, inner.error())};
+            }
+
+            std::string indented;
+            for (const auto part : std::views::split(*inner, '\n')) {
+                const std::string_view line{part.begin(), part.end()};
+                if (!line.empty()) { indented += fmt::format("    {}\n", line); }
+            }
+            const bool is_union{view.fields[i]->get_kind() == sema::type_kind::UNION};
+            body += field_doc(type, field_name);
+            body += fmt::format("    {} {{\n{}    }};\n", is_union ? "union" : "struct", indented);
+            continue;
+        }
+
         auto declared{declarator(*view.fields[i], member_name(field_name), "")};
         if (!declared) {
             return stdx::err{
@@ -481,11 +518,7 @@ auto c_header_writer::define_record(const sema::type& type, std::string_view nam
         }
     }
 
-    // This pragma gives no padding and an alignment of one under GCC, Clang and MSVC alike
-    const auto record{fmt::format("{}{} {} {{\n{}}};\n", doc_of(type), keyword, name, body)};
-    definitions_ += packed ? fmt::format("#pragma pack(push, 1)\n{}#pragma pack(pop)\n\n", record)
-                           : record + "\n";
-    return std::string{name};
+    return body;
 }
 
 auto c_header_writer::define_enum(const sema::type&          type,

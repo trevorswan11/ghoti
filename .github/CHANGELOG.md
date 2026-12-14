@@ -1127,6 +1127,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Two types of one name in different modules are told apart by module (`Point` for the root module's, `other_Point` for `other.gh`'s), whichever export names them first
     - An export C has no spelling for (a `u128`, an `f16`, a struct that isn't `extern` passed by value, a `fn` with a context, a vector of another width) is an error at its declaration, and no header is written; without `--emit-h` it builds as before
     - Hidden exports and the entry code's own are left out; `ghoti analyze --emit-h` writes the header without building
+    - A `@[flatten]` field is the C11 anonymous member it mirrors, where it packs as the struct around it does, and a declared `opaque` keeps its `///` comment (#1177)
 - The reference site has a Command Line page for the subcommands, the build options, non-ghoti inputs, C headers and targets
 - `--target` is checked before anything is compiled, so a misspelled triple or an architecture without a backend is an error that points at `ghoti targets` instead of a failure in code generation
     - An architecture, operating system or ABI nothing knows is named, with the closest known name: `unknown operating system 'linx' in target 'x86_64-unknown-linx-gnu'; did you mean 'linux'?`

@@ -86,6 +86,8 @@ class c_header_writer {
     // A named type's C name, declared but left opaque unless something else completes it
     [[nodiscard]] auto forward(const sema::type& type) -> spelled;
     [[nodiscard]] auto name_of(const sema::type& type) -> spelled;
+    // The member lines of a struct or union, a flattened field written as an anonymous member
+    [[nodiscard]] auto record_body(const sema::type& type, bool packed) -> spelled;
     // `packed` is an `extern packed` aggregate, whose fields sit with no padding between them
     [[nodiscard]] auto define_record(const sema::type& type, std::string_view name, bool packed)
         -> spelled;
