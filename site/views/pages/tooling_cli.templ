@@ -207,6 +207,7 @@ pub const package: build.Package = .{
 				<li>A dependency's library brings its own include folders, macros, libraries and link inputs to whatever is built with it</li>
 			</ul>
 		</li>
+		<li><code>ghoti add --path ../common</code> writes that dependency into the manifest, named after the package in the folder, or <code>ghoti add util --path ../common</code> to import it as <code>util</code>. Nothing else in the file changes</li>
 		<li>The profiles <code>debug</code> and <code>release</code> exist without being declared, as <code>-M debug</code> and <code>-M release_fast</code>. A declared profile sets <code>mode</code> and <code>strip</code> over the profile it <code>inherits</code> from, and one named <code>debug</code> or <code>release</code> changes that profile</li>
 		<li>A manifest is data. It imports only <code>build</code>, declares only <code>package</code>, and its value is literals: text, numbers, <code>true</code> and <code>false</code>, <code>.name</code>, <code>.some(value)</code>, <code>{ ".{ ... }" }</code> and <code>{ "&.{ ... }" }</code>. Nothing in it runs, so an editor or any other tool can read a package without building it</li>
 		<li><code>ghoti</code> is the compiler versions the package builds with, as <code>&gt;=0.4.0</code>, <code>^0.4</code> or <code>&gt;=0.4, &lt;0.6</code>. It is read before anything else is checked, so an older compiler says which one is needed</li>

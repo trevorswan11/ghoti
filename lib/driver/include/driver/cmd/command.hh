@@ -25,6 +25,7 @@ enum class command_kind : u8 {
     TRANSLATE_C,
     PACKAGE,
     NEW,
+    ADD,
 };
 
 class command {

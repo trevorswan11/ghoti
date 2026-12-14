@@ -31,6 +31,16 @@ enum class action : u8 {
     TEST,
 };
 
+// What `ghoti add` adds to the package the working folder is in
+struct add_options {
+    // The folder of the package to depend on
+    std::string path{};
+    // The name it is imported by, that package's own name when empty
+    std::string name{};
+    // The folder the package is looked for from, the working folder when empty
+    std::string from{};
+};
+
 // What `ghoti new` writes
 struct new_options {
     // The package's name, and the folder it is made in unless `folder` names another
@@ -84,6 +94,22 @@ class package_cmd final : public command {
 
   private:
     packages::options opts_;
+};
+
+// Adds a dependency to the package's manifest, leaving the rest of the file as it was written
+class add_cmd final : public command {
+  public:
+    static constexpr auto KIND{command_kind::ADD};
+
+  public:
+    explicit add_cmd(packages::add_options opts, std::ostream& error_stream = std::cerr)
+        : command{error_stream}, opts_{std::move(opts)} {}
+
+    [[nodiscard]] auto execute() -> stdx::result<void, clap::error> override;
+    [[nodiscard]] auto get_kind() const noexcept -> command_kind override { return KIND; }
+
+  private:
+    packages::add_options opts_;
 };
 
 // Writes a new package: a manifest, a first source file and what git should leave out
