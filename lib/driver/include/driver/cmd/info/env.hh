@@ -26,8 +26,7 @@ struct env_entry {
 
 } // namespace info
 
-// Prints the compiler's configuration as `name=value` lines, or only the values of `names`, or
-// either as a JSON object
+// Prints the compiler's configuration, or only the values of `names`, as lines or a JSON object
 class env_cmd final : public command {
   public:
     static constexpr auto KIND{command_kind::ENV};

@@ -76,8 +76,7 @@ struct target_arch {
 // Every architecture the compiler can target, in LLVM's order
 [[nodiscard]] auto available_archs() -> std::vector<target_arch>;
 
-// The message for a triple no linked backend handles, or one naming an operating system or ABI
-// nothing knows, with the closest known name when there is one. None for a usable triple
+// Why a triple can't be built for, with the closest known name. None for a usable triple
 [[nodiscard]] auto unsupported_target(std::string_view triple_str) -> stdx::option<std::string>;
 
 // The operating systems and ABIs a triple's third and fourth parts usually name
