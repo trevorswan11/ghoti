@@ -164,6 +164,7 @@ enum class error : u8 {
     TUPLE_INDEX_OUT_OF_RANGE,
     UNUSED_DECLARATION,
     UNUSED_MUT,
+    NO_C_REPRESENTATION,
 };
 
 using diagnostic  = diagnostic<error>;

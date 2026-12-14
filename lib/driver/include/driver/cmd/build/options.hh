@@ -69,6 +69,7 @@ struct raw_options {
     std::string emit_llvm_ir_path;
     std::string emit_asm_path;
     std::string emit_uir_path;
+    std::string emit_h_path;
     bool        check_all{false};
     bool        recover_syntax{false};
 };
@@ -107,6 +108,8 @@ struct options {
     stdx::option<std::filesystem::path> emit_llvm_ir_path{};
     stdx::option<std::filesystem::path> emit_asm_path{};
     stdx::option<std::filesystem::path> emit_uir_path{};
+    // The C header declaring the program's exports
+    stdx::option<std::filesystem::path> emit_h_path{};
     // Analyzes every declaration, not only what the build's roots reach
     bool check_all{false};
     // Reads past syntax errors as the editor does and analyzes what stands around them

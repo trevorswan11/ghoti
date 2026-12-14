@@ -30,6 +30,7 @@
 #include "compiler/ip/index.hh"
 #include "compiler/module/stdlib.hh"
 #include "compiler/sema/analysis/analyzer.hh"
+#include "compiler/sema/analysis/c_header.hh"
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/instance.hh"
@@ -284,6 +285,10 @@ auto compilation::run(bool keep) -> outcome {
     check_main_visibility();
     check_call_modifiers();
     apply_exports();
+    stdx::option<std::string> c_header;
+    if (ctx_.c_header_name && diagnostics_.empty()) {
+        c_header = c_header_writer{*this}.write(*ctx_.c_header_name);
+    }
 
     // Logs print with the warnings, in the order they were reached
     for (auto& log : logs_) { warnings_.emplace_back(std::move(log)); }
@@ -292,6 +297,7 @@ auto compilation::run(bool keep) -> outcome {
         .diagnostics = sema::diagnostics{},
         .warnings    = std::move(warnings_),
         .root_values = root_values(),
+        .c_header    = std::move(c_header),
     };
     if (!diagnostics_.empty()) {
         out.diagnostics = std::move(diagnostics_);
