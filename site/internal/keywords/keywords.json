@@ -10,69 +10,69 @@
                     "name": "const",
                     "id": "CONSTANT",
                     "doc": [
-                        "Declares a name whose value is fixed at compile time: `const LIMIT = 10;`. A `const` holding a function or a type is how both are declared."
+                        "Declares a name whose value is fixed at compile time."
                     ]
                 },
                 {
                     "name": "let",
                     "doc": [
-                        "Declares a runtime binding that can't be reassigned: `let n = parse(text);`. `let mut` makes one that can."
+                        "Declares a runtime binding that can't be reassigned."
                     ]
                 },
                 {
                     "name": "mut",
                     "doc": [
-                        "Makes a binding, pointer, slice or capture mutable: `let mut total = 0;`, `&mut T`, `[]mut u8`, `|&mut item|`."
+                        "Makes a binding, pointer, slice or capture mutable."
                     ]
                 },
                 {
                     "name": "fn",
                     "token": "FUNCTION",
                     "doc": [
-                        "A function literal or function type: `const add = fn(a: i32, b: i32): i32 { return a + b; };`. `move fn` gives a closure its own copies of what it captures."
+                        "A function literal or function type."
                     ]
                 },
                 {
                     "name": "pub",
                     "id": "PUBLIC",
                     "doc": [
-                        "Makes a declaration, field or interface member visible to the modules that import this one."
+                        "Makes a declaration, field, or interface member visible to the modules that import it."
                     ]
                 },
                 {
                     "name": "import",
                     "doc": [
-                        "Brings in another module by library name or path: `import std;`, `import \"util.gh\" as util;`."
+                        "Brings in another module by library name or path."
                     ]
                 },
                 {
                     "name": "as",
                     "doc": [
-                        "Names what an `import` brings in: `import \"util.gh\" as util;`, or `as _` to import a module only for its side effects."
+                        "Names what an `import` brings in or discards it with an underscore."
                     ]
                 },
                 {
                     "name": "test",
                     "doc": [
-                        "Declares a test block that `ghoti test` runs: `test \"parses numbers\" { ... }`. `test Name \"...\"` files it under a declaration."
+                        "Declares a test block that `ghoti test` runs."
                     ]
                 },
                 {
                     "name": "impl",
                     "doc": [
-                        "Adds methods to a type, or implements an interface for it: `impl Shape for Box { ... }`. In a parameter type, `impl I` accepts any type implementing `I`."
+                        "Adds methods to a type or implements an interface for it."
                     ]
                 },
                 {
                     "name": "interface",
                     "doc": [
-                        "Declares the methods, associated types and constants a type must provide: `const Shape = interface { pub const area = fn(&self): f64; };`."
+                        "Declares the methods, associated types and constants a type must provide."
                     ]
                 },
                 {
                     "name": "where",
                     "doc": [
-                        "Bounds a generic's parameters: `fn(comptime T: type, x: T): T where T: builtin.Comparable`, or a compile-time condition in parentheses."
+                        "Bounds a generic's parameters with an interface requirement or a compile-time condition in parentheses."
                     ]
                 }
             ]
@@ -83,38 +83,38 @@
                 {
                     "name": "struct",
                     "doc": [
-                        "A type made of named fields, with members of its own: `const Point = struct { x: i32, y: i32 };`."
+                        "A type made of named fields that can have members of its own."
                     ]
                 },
                 {
                     "name": "enum",
                     "doc": [
-                        "A type whose values are named variants: `const Color = enum { red, green };`. `enum : u8` picks its backing integer."
+                        "An integer-backed type whose values are named variants integer that can have members of its own."
                     ]
                 },
                 {
                     "name": "union",
                     "doc": [
-                        "A type holding one of several fields at a time. `union(enum)` is tagged by its own fields, `union(E)` by an enum, and `extern union` has no tag."
+                        "A type holding one of several fields at a time that can have members of its own."
                     ]
                 },
                 {
                     "name": "opaque",
                     "token": "OPAQUE_TYPE",
                     "doc": [
-                        "A type of unknown size and layout, used behind a pointer for foreign handles: `const Handle = ^mut opaque;`."
+                        "A type of unknown size and layout."
                     ]
                 },
                 {
                     "name": "packed",
                     "doc": [
-                        "Lays a struct or union's fields out bit by bit with no padding: `packed struct { a: u3, b: u5 }`."
+                        "Lays a struct or union's fields out bitwise with no padding."
                     ]
                 },
                 {
                     "name": "dyn",
                     "doc": [
-                        "A value of some type implementing an interface, called through a table of its methods: `&dyn Writer`."
+                        "A value of some type implementing an interface, called through a table of its methods."
                     ]
                 },
                 {
@@ -128,21 +128,21 @@
                     "name": "usize",
                     "token": "USIZE_TYPE",
                     "doc": [
-                        "The unsigned integer the size of a pointer on the target, the type of lengths and indexes."
+                        "The unsigned integer the size of a pointer on the target."
                     ]
                 },
                 {
                     "name": "iN",
                     "keyword": false,
                     "doc": [
-                        "A signed integer of `N` bits, from `i0` up to `i65535`: `i8`, `i32`, `i64`."
+                        "A signed integer of `N` bits, from `i1` up to `i65535`."
                     ]
                 },
                 {
                     "name": "uN",
                     "keyword": false,
                     "doc": [
-                        "An unsigned integer of `N` bits, from `u0` up to `u65535`: `u8`, `u32`, `u64`."
+                        "An unsigned integer of `N` bits, from `u0` up to `u65535`."
                     ]
                 },
                 {
@@ -184,14 +184,14 @@
                     "name": "comptime_int",
                     "token": "COMPTIME_INT_TYPE",
                     "doc": [
-                        "The type of an untyped integer literal: exact, any size, and known only at compile time until it's converted to a sized integer."
+                        "The type of an untyped, compile-time, arbitrary precision integer literal."
                     ]
                 },
                 {
                     "name": "comptime_float",
                     "token": "COMPTIME_FLOAT_TYPE",
                     "doc": [
-                        "The type of an untyped float literal, known only at compile time until it's converted to a sized float."
+                        "The type of an untyped, compile-time float literal."
                     ]
                 },
                 {
@@ -205,27 +205,27 @@
                     "name": "void",
                     "token": "VOID_TYPE",
                     "doc": [
-                        "The type with one value and no storage, what a function returns when it returns nothing."
+                        "The type with one value and no storage."
                     ]
                 },
                 {
                     "name": "noreturn",
                     "doc": [
-                        "The type of an expression that never finishes, such as `unreachable`, `return` or a call that exits."
+                        "The type of an expression that never expects control flow returned to it."
                     ]
                 },
                 {
                     "name": "type",
                     "token": "TYPE_TYPE",
                     "doc": [
-                        "The type of types, known only at compile time: `comptime T: type`."
+                        "The type of types, known only at compile time."
                     ]
                 },
                 {
                     "name": "auto",
                     "token": "AUTO_TYPE",
                     "doc": [
-                        "Lets the compiler infer a type: a parameter written `x: auto` takes any type, making the function generic."
+                        "Lets the compiler infer a type, optionally bound by qualifiers."
                     ]
                 }
             ]
@@ -236,31 +236,31 @@
                 {
                     "name": "if",
                     "doc": [
-                        "Runs a branch when its condition holds, and is an expression: `let m = if (a > b) a else b;`. A capture unwraps an `Option` or a `Result`: `if (found) |v| { ... }`."
+                        "An expression that runs a branch when its condition holds."
                     ]
                 },
                 {
                     "name": "else",
                     "doc": [
-                        "The branch an `if`, a loop or a destructuring `let` takes when the first one doesn't."
+                        "The branch an `if`, a loop, or a destructuring `let` takes as its alternate."
                     ]
                 },
                 {
                     "name": "match",
                     "doc": [
-                        "Picks the arm whose pattern fits a value: `match (shape) { .circle => |r| ..., .square => ..., }`. The arms must cover every case."
+                        "An expression that picks the arm whose pattern fits a value."
                     ]
                 },
                 {
                     "name": "for",
                     "doc": [
-                        "Loops over a slice, an array or a range: `for (items, 0..) |item, i| { ... }`."
+                        "Loops over a slice, an array, or a range."
                     ]
                 },
                 {
                     "name": "while",
                     "doc": [
-                        "Loops while its condition holds: `while (i < n) : (i += 1) { ... }`. A capture unwraps the condition each time."
+                        "Loops while its condition holds or produces a value."
                     ]
                 },
                 {
@@ -272,61 +272,61 @@
                 {
                     "name": "loop",
                     "doc": [
-                        "Loops until a `break` leaves it: `loop { ... }`."
+                        "Loops until a `break` leaves it."
                     ]
                 },
                 {
                     "name": "unroll",
                     "doc": [
-                        "Unrolls the loop after it at compile time, up to the unroll limit: `unroll for (fields) |f| { ... }`."
+                        "Unrolls the loop after it at compile time up to the unroll limit."
                     ]
                 },
                 {
                     "name": "break",
                     "doc": [
-                        "Leaves the innermost loop, or the labeled block or loop named, with an optional value: `break :search i;`."
+                        "Leaves the innermost loop or named label with an optional value."
                     ]
                 },
                 {
                     "name": "continue",
                     "doc": [
-                        "Skips to the next iteration of the innermost loop, or of the labeled loop named."
+                        "Skips to the next iteration of the innermost loop or named label."
                     ]
                 },
                 {
                     "name": "return",
                     "doc": [
-                        "Leaves the function, with a value unless it returns `void`."
+                        "Leaves the function with a potentially void value."
                     ]
                 },
                 {
                     "name": "defer",
                     "doc": [
-                        "Runs a statement when the enclosing block exits, however it exits: `defer list.deinit(allocator);`."
+                        "Runs a statement when the enclosing block exits."
                     ]
                 },
                 {
                     "name": "errdefer",
                     "doc": [
-                        "Runs a statement when the enclosing block exits because the function is returning a failure, such as a `Result` error: `errdefer allocator.free(buf);`."
+                        "Runs a statement when the enclosing block exits because the function is returning a failure."
                     ]
                 },
                 {
                     "name": "comptime",
                     "doc": [
-                        "Runs an expression or block at compile time, or marks a parameter as known at compile time: `comptime T: type`."
+                        "Runs an expression or block at compile time, or marks a parameter as known at compile time."
                     ]
                 },
                 {
                     "name": "asm",
                     "doc": [
-                        "Inline assembly: `asm { ... }` with its outputs, inputs and clobbers."
+                        "Inline assembly with its outputs, inputs and clobbers."
                     ]
                 },
                 {
                     "name": "unreachable",
                     "doc": [
-                        "Asserts this point is never reached. A safe build panics if it is, and an optimized one assumes it isn't."
+                        "Asserts this program point is never reached."
                     ]
                 }
             ]
@@ -337,7 +337,7 @@
                 {
                     "name": "extern",
                     "doc": [
-                        "Declares something defined outside this module, or a type with the C layout: `extern(\"System\", \"write\") const sys_write: fn(fd: Handle, buf: ^u8, count: usize): isize;`, `extern struct { ... }`."
+                        "Declares something defined outside this module or a type with the C layout."
                     ]
                 },
                 {
@@ -349,7 +349,7 @@
                 {
                     "name": "weak",
                     "doc": [
-                        "Makes a declaration's symbol replaceable by another definition, as `builtin`'s `panic_handler` is."
+                        "Makes a declaration's symbol replaceable by another definition."
                     ]
                 },
                 {
@@ -361,19 +361,19 @@
                 {
                     "name": "callconv",
                     "doc": [
-                        "Picks a function's calling convention: `fn() callconv(.c): void`."
+                        "Picks a function's calling convention."
                     ]
                 },
                 {
                     "name": "volatile",
                     "doc": [
-                        "Marks a pointer whose loads and stores must all happen, in order, as for memory-mapped hardware: `^volatile u32`."
+                        "Marks a pointer whose loads and stores must all happen."
                     ]
                 },
                 {
                     "name": "move",
                     "doc": [
-                        "Before a closure, `move fn` gives it its own copies of what it captures, so it can outlive the frame it was made in."
+                        "Before a closure, `move fn` gives it its own copies of what it captures."
                     ]
                 }
             ]
@@ -385,26 +385,26 @@
                     "name": "true",
                     "id": "BOOLEAN_TRUE",
                     "doc": [
-                        "The `bool` that holds."
+                        "Truth nuke."
                     ]
                 },
                 {
                     "name": "false",
                     "id": "BOOLEAN_FALSE",
                     "doc": [
-                        "The `bool` that doesn't hold."
+                        "Absolutely untrue."
                     ]
                 },
                 {
                     "name": "nullptr",
                     "doc": [
-                        "The null value of a nullable pointer."
+                        "The null value of any pointer."
                     ]
                 },
                 {
                     "name": "undefined",
                     "doc": [
-                        "Leaves a value uninitialized: `let mut buf: [64]u8 = undefined;`. Reading it before writing it is illegal."
+                        "Leaves a value uninitialized with an unspecified value."
                     ]
                 }
             ]
@@ -416,28 +416,28 @@
                     "name": "?",
                     "keyword": false,
                     "doc": [
-                        "Unwraps an `Option` or a `Result`, returning its empty or error value from the enclosing function when there's no payload: `let v = parse(text)?;`."
+                        "Unwraps an aggregate, returning its empty or error value from the enclosing function when there's no payload."
                     ]
                 },
                 {
                     "name": "!",
                     "keyword": false,
                     "doc": [
-                        "After an expression, unwraps an `Option` or a `Result` and panics when there's no payload: `std.io.println(\"done\")!;`. Before one, it negates a `bool`."
+                        "Unwraps an aggregate, panicing when there's no payload."
                     ]
                 },
                 {
                     "name": "||",
                     "keyword": false,
                     "doc": [
-                        "Between two enums or error sets, the merge holding the variants of both. Between two `bool`s, logical or."
+                        "Merges two enums, merge holding the variants of both."
                     ]
                 },
                 {
                     "name": "with",
                     "keyword": false,
                     "doc": [
-                        "Between a struct value and a `.{ ... }` of fields, a copy of the value with those fields replaced: `const q = p with .{ .x = 3 };`. The value runs once, before the replacements, and a reference is read and copied. It binds as tightly as a call, so `p with .{ .x = 1 }.len()` calls `len` on the copy, and it chains: `p with .{ .x = 1 } with .{ .y = 2 }`. Only a `with` followed by `.{` is the operator, so `with` stays free as a name."
+                        "Copies a struct, replacing the values of the fields listed in its initializer."
                     ]
                 }
             ]
