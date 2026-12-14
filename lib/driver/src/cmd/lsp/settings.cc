@@ -16,6 +16,7 @@
 #include "driver/cmd/build/options.hh"
 #include "driver/cmd/lsp/inlay_hints.hh"
 #include "driver/cmd/lsp/json.hh"
+#include "support/file_cache.hh"
 
 namespace ghoti::lsp {
 
@@ -26,6 +27,33 @@ namespace {
     -> std::filesystem::path {
     std::filesystem::path written{path};
     return written.has_root_path() || root.empty() ? written : root / written;
+}
+
+// The strings of an array, which is left as it was when the value isn't one
+auto read_strings(json_view value, std::vector<std::string>& into) -> void {
+    if (!value.is_array()) { return; }
+    into.clear();
+    for (const auto entry : value) {
+        if (auto text{entry.get_as_opt<std::string>()}) { into.push_back(std::move(*text)); }
+    }
+}
+
+// `{ "includeDirs": [], "systemIncludeDirs": [], "defines": [], "undefines": [], "std": "c11" }`
+auto read_c_headers(json_view value, const std::filesystem::path& root, cmd::c_header_options& into)
+    -> void {
+    read_strings(value.member("includeDirs"), into.include_dirs);
+    read_strings(value.member("systemIncludeDirs"), into.system_include_dirs);
+    read_strings(value.member("defines"), into.defines);
+    read_strings(value.member("undefines"), into.undefines);
+    for (auto* dirs : {&into.include_dirs, &into.system_include_dirs}) {
+        for (auto& dir : *dirs) { dir = resolved(dir, root).string(); }
+    }
+    if (const auto standard{value.member("std").get_as_opt<std::string>()}) {
+        into.standard = standard->empty() ? cmd::c_header_options{}.standard : *standard;
+    }
+    if (const auto without{value.member("noSystemIncludes").get_as_opt<bool>()}) {
+        into.no_system_includes = *without;
+    }
 }
 
 // `{ "all": "error", "unused": "ignore" }`: `all` first, then each warning it names
@@ -100,6 +128,11 @@ auto server_settings::read(json_view options, const std::filesystem::path& root)
     if (const auto warnings{options.member("warnings")}; warnings.is_object()) {
         config.warnings = warning_levels_of(warnings);
     }
+    if (const auto c{options.member("c")}; c.is_object()) {
+        read_c_headers(c, root, config.c_headers);
+    }
+    // A workspace keeps its translated headers in its own cache folder, as a build of it does
+    if (!root.empty()) { config.cache_dir = file_cache::local_dir(root); }
     if (const auto steps{options.member("comptimeStepLimit").get_as_opt<u64>()}) {
         config.comptime_step_limit = *steps == 0 ? stdx::none : stdx::option<u64>{*steps};
     }

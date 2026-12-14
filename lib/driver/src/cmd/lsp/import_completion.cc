@@ -25,6 +25,7 @@
 #include "driver/cmd/lsp/completion.hh"
 #include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/json.hh"
+#include "driver/cmd/lsp/resolve.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 #include "support/diagnostic.hh"
 
@@ -67,13 +68,7 @@ constexpr std::string_view SOURCE_EXTENSION{".gh"};
     -> stdx::option<std::pair<std::string_view, gsl::not_null<const mod::module_t*>>> {
     const auto named{import_node.get_name(m.ast)};
     if (!named) { return stdx::none; }
-    const auto found{[&]() -> stdx::option<const mod::module_t&> {
-        if (const auto file{m.ast.get_as_opt<ast::string_expr>(import_node.payload)}) {
-            return manager.find_loaded((m.parent_path / file->value).lexically_normal());
-        }
-        const auto library{m.ast.get_as_opt<ast::identifier_expr>(import_node.payload)};
-        return library ? manager.find_loaded_library_module(library->name) : stdx::none;
-    }()};
+    const auto found{imported_module(manager, m, import_node)};
     if (!found) { return stdx::none; }
     return std::pair{named->second, gsl::not_null<const mod::module_t*>{found.get()}};
 }

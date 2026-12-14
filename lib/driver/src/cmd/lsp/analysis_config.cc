@@ -20,6 +20,7 @@ auto analysis_config::operator==(const analysis_config& other) const -> bool {
         })};
     return target == other.target && cpu == other.cpu && mode == other.mode && same_modules &&
            std_path == other.std_path && warnings == other.warnings &&
+           c_headers == other.c_headers && cache_dir == other.cache_dir &&
            comptime_step_limit == other.comptime_step_limit;
 }
 

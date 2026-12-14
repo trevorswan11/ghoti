@@ -1357,6 +1357,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - The translation is a file under `.ghoti-cache/c`, read again only when the header, a file it includes, the flags, the target or the compiler changes
     - What clang reports is an error at the import, with its first errors quoted
     - Importing a header links nothing: the library still comes from `-l` or an input file
+    - The language server reads the header too, so its names complete, hover and check, and go-to-definition on the import or on a name it declares opens the translation (#1205)
+        - Its `c` setting (`includeDirs`, `systemIncludeDirs`, `defines`, `undefines`, `std`, `noSystemIncludes`) and `ghoti lsp -I ... -D ...` say how headers are read, and translations are shared with builds through the workspace's `.ghoti-cache`
     - `import c;` and `import c as lib;` still import a module named `c`
 - `@[flatten]` on a struct or union field makes that field's own fields reachable from the type holding it, as a C anonymous member's are: with `@[flatten] body: extern union { key: Key, mouse: Mouse }`, `event.key` is `event.body.key` (#1168)
     - The field keeps its name, and both spellings reach the same storage, through pointers and at compile time too; a flattened field's own flattened fields are reached as well

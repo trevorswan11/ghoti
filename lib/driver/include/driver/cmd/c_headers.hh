@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <filesystem>
 #include <string>
 #include <utility>
@@ -22,6 +23,8 @@ struct c_header_options {
     std::string              standard{"gnu17"};
     // Whether the host's own C library and SDK headers are left out of the search
     bool no_system_includes{false};
+
+    auto operator==(const c_header_options&) const -> bool = default;
 };
 
 // Translates the C headers a build imports, keeping each translation in the project's cache
@@ -36,13 +39,14 @@ class c_header_translator final : public mod::c_header_source {
         -> stdx::result<std::filesystem::path, mod::diagnostic> override;
 
     // How many headers were read with clang rather than found in the cache
-    [[nodiscard]] auto translations() const noexcept -> usize { return translations_; }
+    [[nodiscard]] auto translations() const noexcept -> usize { return translations_.load(); }
 
   private:
     c_header_options      opts_;
     std::string           triple_;
     std::filesystem::path cache_dir_;
-    usize                 translations_{0};
+    // Counted across the threads of an editor's analyses, which share a translator
+    std::atomic<usize> translations_{0};
 };
 
 } // namespace ghoti::cmd

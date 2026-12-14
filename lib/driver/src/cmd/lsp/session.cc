@@ -4,6 +4,8 @@
 #include <atomic>
 #include <filesystem>
 #include <ostream>
+#include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -31,7 +33,9 @@
 #include "compiler/sema/error.hh"
 #include "compiler/sema/sema.hh"
 #include "compiler/sema/unused.hh"
+#include "driver/cmd/c_headers.hh"
 #include "driver/cmd/lsp/carried.hh"
+#include "support/env.hh"
 
 namespace ghoti::lsp {
 
@@ -49,6 +53,18 @@ analysis_session::analysis_session(mod::overlay_loader&            loader,
     ctx_.runtime_safety  = cmd::build::mode_has_runtime_safety(config.mode);
     ctx_.warnings        = config.warnings;
     ctx_.eval_step_limit = config.comptime_step_limit;
+
+    // Translations go in the workspace's cache, or the user's where no workspace says which
+    std::error_code ec;
+    const auto      shared{
+        user_cache_dir().transform([](const std::filesystem::path& dir) { return dir / "local"; })};
+    c_headers_ = stdx::make_nullable_box<cmd::c_header_translator>(
+        config.c_headers,
+        config.target.value_or(std::string{}),
+        config.cache_dir ? *config.cache_dir
+        : shared         ? *shared
+                         : std::filesystem::temp_directory_path(ec) / "ghoti-cache");
+    manager_.set_c_headers(*c_headers_);
     if (const auto checked{mod::check_overrides()}; !checked) {
         fmt::println(error_stream, "{}", checked.error());
         return;

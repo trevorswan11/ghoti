@@ -123,12 +123,14 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
             return fatal_error(error_stream_, warnings.error(), error::INVALID_WARNING);
         }
         lsp::analysis_config config{
-            .target   = raw.target.empty() ? stdx::none : stdx::option<std::string>{raw.target},
-            .cpu      = raw.cpu.empty() ? "generic" : raw.cpu,
-            .mode     = *mode,
-            .modules  = {},
-            .std_path = stdx::none,
-            .warnings = *warnings,
+            .target    = raw.target.empty() ? stdx::none : stdx::option<std::string>{raw.target},
+            .cpu       = raw.cpu.empty() ? "generic" : raw.cpu,
+            .mode      = *mode,
+            .modules   = {},
+            .std_path  = stdx::none,
+            .warnings  = *warnings,
+            .c_headers = raw.c_headers,
+            .cache_dir = stdx::none,
         };
         for (const auto& written : raw.module_raw_args) {
             auto binding{cmd::build::parse_module_binding(written)};
@@ -272,6 +274,7 @@ auto parser::setup_lsp_subcmd() -> gsl::not_null<CLI::App*> {
     cmd::build::add_cpu_options(sub, lsp_analysis_opts_);
     cmd::build::add_mode_option(sub, lsp_analysis_opts_);
     cmd::build::add_policy_options(sub, lsp_analysis_opts_);
+    cmd::build::add_c_header_options(sub, lsp_analysis_opts_.c_headers);
     return sub;
 }
 

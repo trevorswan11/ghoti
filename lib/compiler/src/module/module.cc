@@ -203,10 +203,25 @@ auto module_manager::try_get_c_header_module(const std::filesystem::path& header
     PROFILE_FUNCTION();
     for (stdx::option<module_manager&> layer{*this}; layer; layer = layer->parent_) {
         if (!layer->c_headers_) { continue; }
-        return try_get(TRY(layer->c_headers_->translated(header, parent_path)));
+        auto translated{TRY(layer->c_headers_->translated(header, parent_path))};
+        c_header_paths_.insert_or_assign((parent_path / header).lexically_normal(), translated);
+        return try_get(translated);
     }
     return make_mod_err("A C header can't be imported here: nothing in this build reads C",
                         error::C_HEADER_UNAVAILABLE);
+}
+
+auto module_manager::find_loaded_c_header(const std::filesystem::path& header,
+                                          const std::filesystem::path& parent_path) const
+    -> stdx::option<const module_t&> {
+    const auto named{(parent_path / header).lexically_normal()};
+    for (stdx::option<const module_manager&> layer{*this}; layer; layer = layer->parent_) {
+        if (const auto found{layer->c_header_paths_.find(named)};
+            found != layer->c_header_paths_.end()) {
+            return find_loaded(found->second);
+        }
+    }
+    return stdx::none;
 }
 
 auto module_manager::try_get_import(const ast::AST&              ast,
