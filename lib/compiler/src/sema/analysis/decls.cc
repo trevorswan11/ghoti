@@ -4,6 +4,7 @@
 #include <utility>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
 #include <gsl/pointers>
 #include <gsl/util>
@@ -501,25 +502,30 @@ auto compilation::declared_nominal(const unit& u, const decl& d) -> stdx::option
 }
 
 auto holds_types(const sema::type& type) -> bool {
-    if (type.get_kind() == sema::type_kind::TYPE) { return true; }
-    if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
-        return holds_types(arr->underlying);
-    }
-    if (const auto s{type.get_data().as_opt<sema::types::slice>()}) {
-        return holds_types(s->underlying);
-    }
-
-    const auto any_field{[](const auto& fields) {
-        return std::ranges::any_of(fields,
-                                   [](const auto field) { return field && holds_types(*field); });
+    // A type reaches itself through a slice of its own kind, so each is looked at once
+    ankerl::unordered_dense::set<gsl::not_null<const sema::type*>> seen;
+    std::vector<gsl::not_null<const sema::type*>>                  pending{&type};
+    const auto push_fields{[&](const auto& fields) {
+        for (const auto field : fields) {
+            if (field) { pending.emplace_back(field.get()); }
+        }
     }};
-    if (const auto st{type.get_data().as_opt<sema::types::struct_t>()}) {
-        return any_field(st->fields);
-    }
-    if (const auto ut{type.get_data().as_opt<sema::types::union_t>()}) {
-        return any_field(ut->fields);
-    }
+    while (!pending.empty()) {
+        const auto& at{*pending.back()};
+        pending.pop_back();
+        if (!seen.insert(&at).second) { continue; }
+        if (at.get_kind() == sema::type_kind::TYPE) { return true; }
 
+        if (const auto arr{at.get_data().as_opt<sema::types::array>()}) {
+            pending.emplace_back(&arr->underlying);
+        } else if (const auto s{at.get_data().as_opt<sema::types::slice>()}) {
+            pending.emplace_back(&s->underlying);
+        } else if (const auto st{at.get_data().as_opt<sema::types::struct_t>()}) {
+            push_fields(st->fields);
+        } else if (const auto ut{at.get_data().as_opt<sema::types::union_t>()}) {
+            push_fields(ut->fields);
+        }
+    }
     return false;
 }
 
