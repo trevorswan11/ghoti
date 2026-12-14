@@ -170,6 +170,16 @@ constexpr std::array ALL_ATTRIBUTES{
                "it, as a C anonymous member's are: `outer.x` for `outer.inner.x`",
     },
     attribute_spec{
+        .name      = "cfg",
+        .kind      = attribute_kind::CFG,
+        .min_args  = 1,
+        .max_args  = 1,
+        .targets   = attribute_target::DECL | attribute_target::FN_DECL | attribute_target::IMPORT,
+        .signature = "cfg(predicate)",
+        .doc       = "Keeps the declaration or import only in builds the predicate holds for, as "
+                     "`@cfg(...)` around it would: `@[cfg(os == .windows)] const open = fn(): void {};`",
+    },
+    attribute_spec{
         .name      = "link",
         .kind      = attribute_kind::LINK,
         .min_args  = 1,

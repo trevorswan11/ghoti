@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <filesystem>
 #include <iostream>
 #include <string>
@@ -82,6 +83,29 @@ TEST_CASE("ghoti lsp sends the hints with an open document's diagnostics, and fo
     // Once every arm is taken there is nothing to fade
     session.change(uri, "@cfg (ptr_bits != 1) {\n    pub const kept = 3;\n}\n");
     CHECK(session.diagnostics(uri).empty());
+}
+
+TEST_CASE("a declaration or import its own @[cfg] leaves out is faded whole") {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"cfg_attribute_hints.gh"};
+    CHECK(loader.add(path,
+                     "@[cfg(ptr_bits == 1)] import \"gone.gh\" as gone;\n"
+                     "@[cfg(ptr_bits != 1)] pub const kept = 1;\n"
+                     "@[cfg(ptr_bits == 1)]\n"
+                     "pub const dropped = fn(): i32 {\n"
+                     "    return 2;\n"
+                     "};\n"));
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+    CHECK(module->is_ok());
+
+    const auto hints = lsp::inactive_cfg_hints(*module, session->get_ctx());
+    INFO(hints.dump());
+    REQUIRE(hints.size() == 2);
+    std::vector<usize> ends;
+    for (const auto hint : hints) { ends.emplace_back(read<usize>(hint["range"]["end"]["line"])); }
+    std::ranges::sort(ends);
+    CHECK(ends == std::vector<usize>{0, 5});
 }
 
 } // namespace ghoti::tests

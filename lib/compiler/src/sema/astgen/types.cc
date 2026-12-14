@@ -734,7 +734,7 @@ auto generator::lower_function(ast::node_id                        id,
     const auto           where{where_bodies(fn.where_clause)};
     std::vector<inst_id> attrs;
     lower_attributes(fn.attributes, stdx::none, attrs);
-    if (decl) { lower_attributes(decl->attributes, true, attrs); }
+    if (decl) { lower_attributes(decl->attributes, true, attrs, true); }
 
     std::vector<inst_id> body;
     if (fn.body) {

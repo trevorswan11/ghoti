@@ -50,7 +50,7 @@ auto env_entries() -> std::vector<env_entry> {
         {"core", shown(mod::find_core())},
         {"build", shown(mod::find_build())},
         {"compiler_rt", shown(runtime::locate_compiler_rt({}))},
-        {"c_headers", shown(mod::find_lib_path("libc/include"))},
+        {"c_headers", shown(mod::find_lib_path("clang/include"))},
         {"cache_dir", shown(user_cache_dir())},
         {"local_cache_dir", file_cache::local_dir(working).generic_string()},
     };

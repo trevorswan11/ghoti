@@ -148,7 +148,7 @@ auto generator::local_decl(ast::node_id id, const ast::decl_stmt& decl) -> void 
     // A literal takes its function-only attributes, the local keeps the rest
     std::vector<inst_id> attrs;
     lower_attributes(
-        decl.attributes, initializes_fn ? stdx::option<bool>{false} : stdx::none, attrs);
+        decl.attributes, initializes_fn ? stdx::option<bool>{false} : stdx::none, attrs, true);
     if (!is_mut && initializes_fn) {
         // A local function can call itself, so its name is bound before its body
         const auto inst{reserve(id)};

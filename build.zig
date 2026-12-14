@@ -204,7 +204,7 @@ pub const ProjectPaths = struct {
     };
     // Clang's own headers in LLVM's tree, and where they sit under an installed `lib`
     const clang_headers = "clang/lib/Headers";
-    const libc_include = "libc/include";
+    const clang_include = "clang/include";
     const ghoti = "ghoti/main.cc";
     const ghoti_dir = "ghoti/";
     const stack_trace = "tools/fuzz_stack_trace.zig";
@@ -790,12 +790,12 @@ fn addArtifacts(
         try stdx.DepStamp.add(b, lib, &ProjectPaths.translate_c_deps);
         if (config.cdb_steps) |cdb_steps| cdb_steps.append(&lib.step);
 
-        // Clang's own headers (`stddef.h`, `stdarg.h`), found as `lib/libc/include` at run time
+        // Clang's own headers (`stddef.h`, `stdarg.h`), found as `lib/clang/include` at run time
         if (config.auto_install) {
             const headers = b.addInstallDirectory(.{
-                .source_dir = clang.metadata.root.path(b, ProjectPaths.clang_headers),
+                .source_dir = clangHeaders(b, clang.metadata.root),
                 .install_dir = .lib,
-                .install_subdir = ProjectPaths.libc_include,
+                .install_subdir = ProjectPaths.clang_include,
             });
             b.getInstallStep().dependOn(&headers.step);
             // A library is linked by whatever reads a header, which then finds them installed
@@ -1147,7 +1147,7 @@ fn addPackageStep(b: *std.Build, config: struct {
             .{ .source = b.path(".github/CHANGELOG.md"), .destination = "CHANGELOG.md" },
             .{ .source = b.path(ProjectPaths.stdlib), .destination = "lib/std", .kind = .dir },
             .{ .source = b.path(ProjectPaths.darwin_sdk), .destination = "lib/libc/darwin", .kind = .dir },
-            .{ .source = llvm.metadata.root.path(b, ProjectPaths.clang_headers), .destination = "lib/" ++ ProjectPaths.libc_include, .kind = .dir },
+            .{ .source = clangHeaders(b, llvm.metadata.root), .destination = "lib/" ++ ProjectPaths.clang_include, .kind = .dir },
             .{ .source = b.path(ProjectPaths.compiler_rt), .destination = "lib/compiler_rt", .kind = .dir },
             .{ .source = b.path(ProjectPaths.core), .destination = "lib/core", .kind = .dir },
             .{ .source = b.path(ProjectPaths.build_module), .destination = "lib/build", .kind = .dir },
@@ -1159,6 +1159,73 @@ fn addPackageStep(b: *std.Build, config: struct {
             .output_dir_basename = package_artifact_dirname,
         });
     }
+}
+
+/// Clang's headers nothing ghoti reads can reach: GPU and shader languages', and build files
+const unused_clang_headers = [_][]const u8{
+    "CMakeLists.txt",
+    "module.modulemap",
+    "__clang_cuda_builtin_vars.h",
+    "__clang_cuda_cmath.h",
+    "__clang_cuda_complex_builtins.h",
+    "__clang_cuda_device_functions.h",
+    "__clang_cuda_intrinsics.h",
+    "__clang_cuda_libdevice_declares.h",
+    "__clang_cuda_math.h",
+    "__clang_cuda_math_forward_declares.h",
+    "__clang_cuda_runtime_wrapper.h",
+    "__clang_cuda_texture_intrinsics.h",
+    "__clang_gpu_builtin_vars.h",
+    "__clang_gpu_device_functions.h",
+    "__clang_gpu_intrinsics.h",
+    "__clang_hip_cmath.h",
+    "__clang_hip_libdevice_declares.h",
+    "__clang_hip_math.h",
+    "__clang_hip_runtime_wrapper.h",
+    "__clang_hip_stdlib.h",
+    "__clang_spirv_builtins.h",
+    "__clang_spirv_libdevice_declares.h",
+    "__clang_spirv_math.h",
+    "gpuintrin.h",
+    "nvptxintrin.h",
+    "spirvintrin.h",
+    "hlsl.h",
+    "opencl-c-base.h",
+    "opencl-c.h",
+};
+
+/// Folders of clang's headers left out whole, each with the files and folders it holds
+const unused_clang_header_dirs = [_]struct { []const u8, []const []const u8 }{
+    .{ "cuda_wrappers", &.{ "algorithm", "bits", "bits/basic_string.h", "bits/basic_string.tcc", "bits/c++config.h", "bits/shared_ptr_base.h", "cmath", "complex", "new", "__utility", "__utility/declval.h" } },
+    .{ "hlsl", &.{ "hlsl_alias_intrinsics.h", "hlsl_basic_types.h", "hlsl_compat_overloads.h", "hlsl_detail.h", "hlsl_intrinsics.h", "hlsl_intrinsic_helpers.h", "hlsl_spirv.h" } },
+    .{ "llvm_libc_wrappers", &.{ "assert.h", "ctype.h", "inttypes.h", "stdio.h", "stdlib.h", "string.h", "time.h" } },
+    .{ "llvm_offload_wrappers", &.{ "__llvm_offload.h", "__llvm_offload_device.h", "__llvm_offload_host.h" } },
+    .{ "openmp_wrappers", &.{ "cmath", "complex", "complex.h", "complex_cmath.h", "math.h", "new", "stdlib.h", "time.h", "__clang_openmp_device_functions.h" } },
+    .{ "zos_wrappers", &.{ "builtins.h", "grp.h", "locale.h", "math.h", "poll.h", "stdlib.h", "string.h", "time.h", "variant.h" } },
+};
+
+/// Every path the copy of clang's headers skips, as the suffix a path is matched by on any host
+const unused_clang_header_paths = paths: {
+    var paths: []const []const u8 = &unused_clang_headers;
+    for (unused_clang_header_dirs) |dir| {
+        const name, const entries = dir;
+        paths = paths ++ [_][]const u8{name};
+        for (entries) |entry| {
+            var native: [entry.len]u8 = undefined;
+            @memcpy(&native, entry);
+            std.mem.replaceScalar(u8, &native, '/', '\\');
+            const windows = native;
+            paths = paths ++ [_][]const u8{ name ++ "/" ++ entry, name ++ "\\" ++ &windows };
+        }
+    }
+    break :paths paths;
+};
+
+/// Clang's own headers from LLVM's tree at `root`, less the ones ghoti has no use for
+fn clangHeaders(b: *std.Build, root: std.Build.LazyPath) std.Build.LazyPath {
+    return b.addWriteFiles().addCopyDirectory(root.path(b, ProjectPaths.clang_headers), "", .{
+        .exclude_extensions = unused_clang_header_paths,
+    });
 }
 
 /// An include directory holding the builtin and keyword tables' names

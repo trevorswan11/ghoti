@@ -50,6 +50,7 @@ enum class attribute_kind : u8 {
     EXCLUDES,
     FLATTEN,
     LINK,
+    CFG,
 };
 
 // Mirrors `builtin.BranchHint`

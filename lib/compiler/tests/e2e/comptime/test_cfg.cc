@@ -351,4 +351,21 @@ TEST_CASE("`testing` is true only in a test build") {
     helpers::expect_compile_error(program);
 }
 
+TEST_CASE("@[cfg] on declarations picks the one a build keeps") {
+    CHECK(helpers::compile_and_run(R"(
+        @[cfg(ptr_bits >= 16)] const width = fn(): i32 { return 40; };
+        @[cfg(ptr_bits < 16)] const width = fn(): i32 { return never_declared(); };
+
+        const Extra = struct {
+            @[cfg(ptr_bits >= 16)] pub const more = 2;
+            @[cfg(ptr_bits < 16)] pub const more = also_never_declared;
+        };
+
+        pub const main = fn(): i32 {
+            @[cfg(ptr_bits < 16)] let unused = not_declared_either;
+            return width() + Extra.more;
+        };
+    )") == 42);
+}
+
 } // namespace ghoti::tests

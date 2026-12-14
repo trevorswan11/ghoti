@@ -329,4 +329,55 @@ TEST_CASE("cfg: @compileError needs a comptime-known message") {
     CHECK(run_cfg(src).has_code(sema::error::COMPILE_ERROR_NON_CONSTANT_MESSAGE));
 }
 
+TEST_CASE("@[cfg] on a declaration keeps it only where its predicate holds") {
+    const auto lowered{helpers::lower_uir(R"(
+@[cfg(ptr_bits == 1)] const pick = 1;
+@[cfg(ptr_bits != 1)] const pick = 2;
+@[cfg(ptr_bits == 1)] const gone = fn(): i32 { return missing(); };
+const S = struct {
+    @[cfg(ptr_bits == 1)] pub const k = nothing;
+    @[cfg(ptr_bits != 1)] pub const j = 2;
+};
+const f = fn(): i32 {
+    @[cfg(ptr_bits == 1)] let x = nothing;
+    @[cfg(ptr_bits != 1)] let y = 2;
+    return y + pick + S.j;
+};
+)")};
+    INFO(fmt::format("{}", fmt::join(decl_names(lowered), ", ")));
+    CHECK(lowered.diagnostics.empty());
+    const auto names{decl_names(lowered)};
+    CHECK(std::ranges::count(names, "pick") == 1);
+    CHECK(std::ranges::count(names, "j") == 1);
+    CHECK_FALSE(std::ranges::contains(names, "gone"));
+    CHECK_FALSE(std::ranges::contains(names, "k"));
+}
+
+TEST_CASE("A name only a declaration @[cfg] leaves out declares is undeclared") {
+    const auto lowered{
+        helpers::lower_uir("@[cfg(ptr_bits == 1)] const gone = 1;\nconst user = gone;")};
+    CHECK(has_code(lowered, sema::error::UNDECLARED_IDENTIFIER));
+}
+
+TEST_CASE("@[cfg] sits beside a declaration's other attributes and gates an import") {
+    const auto lowered{helpers::lower_uir(R"(
+@[cfg(ptr_bits == 1)] import "no_such_file.gh" as gone;
+@[cfg(ptr_bits != 1), discardable] const f = fn(): i32 { return 1; };
+const g = fn(): void { f(); };
+)")};
+    CHECK(lowered.diagnostics.empty());
+    CHECK(std::ranges::contains(decl_names(lowered), "f"));
+}
+
+TEST_CASE("@[cfg] goes on a declaration, and its predicate is checked as @cfg's is") {
+    // A function literal and a field have `@cfg(...) { ... }` to gate them
+    CHECK(has_code(helpers::lower_uir("const f = @[cfg(ptr_bits == 1)] fn(): void {};"),
+                   sema::error::ILLEGAL_ATTRIBUTE));
+    CHECK(has_code(helpers::lower_uir("const S = struct { @[cfg(ptr_bits == 1)] a: i32 };"),
+                   sema::error::ILLEGAL_ATTRIBUTE));
+
+    const auto unknown{helpers::lower_uir("@[cfg(no_such_atom)] const a = 1;\nconst b = a;")};
+    CHECK_FALSE(unknown.diagnostics.empty());
+}
+
 } // namespace ghoti::tests

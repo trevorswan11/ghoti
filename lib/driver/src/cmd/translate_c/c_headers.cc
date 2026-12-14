@@ -92,7 +92,7 @@ auto c_header_translator::translated(const std::filesystem::path& header,
         .undefines            = opts_.undefines,
         .forced_includes      = {},
         .standard             = opts_.standard,
-        .builtin_include_dir  = mod::find_lib_path("libc/include"),
+        .builtin_include_dir  = mod::find_lib_path("clang/include"),
         .host_system_includes = !opts_.no_system_includes,
         .extra_args           = {},
         .lowering = {.is_reserved =
