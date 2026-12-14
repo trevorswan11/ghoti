@@ -287,6 +287,7 @@ export const slot = fn(_at: ^mut ^opaque, _out: ^^mut opaque): ^mut opaque {
 
 TEST_CASE("--emit-h declares an opaque type as a struct C never sees inside") {
     const auto header{header_of(R"(
+/// A file C owns.
 const File = opaque {
     pub const close = fn(&mut self): void {};
 };
@@ -296,7 +297,7 @@ export const open = fn(_buffer: ^mut opaque): ^mut File {
 };
 )")};
 
-    CHECK(header.contains("typedef struct File File;\n"));
+    CHECK(header.contains("/// A file C owns.\ntypedef struct File File;\n"));
     CHECK(header.contains("File *open(void *_buffer);\n"));
     CHECK_FALSE(header.contains("struct File {"));
 }
@@ -311,6 +312,37 @@ export const vlog = fn(_fmt: ^c_char, _ap: c_va_list): c_int {
     CHECK(header.contains("#include <stdarg.h>\n"));
     CHECK(header.contains("int vlog(const char *_fmt, va_list _ap);\n"));
     CHECK_FALSE(header.contains("VaList"));
+}
+
+TEST_CASE("--emit-h writes a flattened field as the anonymous member it mirrors") {
+    const auto header{header_of(R"(
+const Key = extern struct { code: u32 };
+const Event = extern struct {
+    kind: c_int,
+    /// What happened.
+    @[flatten] body: extern union {
+        key: Key,
+        @[flatten] wheel: extern struct { dx: i16, dy: i16 },
+    },
+    // Packed apart from the struct around it, so it keeps its name
+    @[flatten] tail: extern packed struct { a: u8, b: u32 },
+};
+
+export const post = fn(_e: ^Event): void {};
+)")};
+
+    CHECK(header.contains(R"(struct Event {
+    int kind;
+    /// What happened.
+    union {
+        Key key;
+        struct {
+            int16_t dx;
+            int16_t dy;
+        };
+    };
+)"));
+    CHECK(header.contains(" tail;\n};"));
 }
 
 TEST_CASE("--emit-h tells apart types that would share a C name") {
