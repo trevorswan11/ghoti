@@ -813,6 +813,7 @@ auto analyzer::layout_ready(sema::type& type, const source& src) -> result<void>
     }
 
     TRY(comp_.require_fields(u_, src, type));
+    TRY(check_sized(type, "measured", src));
 
     // Every by-value part of an aggregate must be sized too
     if (const auto st{type.get_data().as_opt<sema::types::struct_t>()}) {

@@ -345,7 +345,7 @@ let x = b.at(0);        // b is not, so at returns &i32` }
 		<li>
 			<code>opaque</code>: This type indicates a type that is not known to the compiler for some reason
 			<ul>
-				<li>Opaque types must be behind a pointer and cannot be dereferenced (mutability is allowed, but references are not)</li>
+				<li>An opaque value has no size, so it must stay behind a <code>^</code> or <code>&amp;</code>: it can't be a field, an element, a local, a parameter or a return, and it can't be dereferenced, indexed or measured</li>
 				<li>This exists to fulfill the need introduced by C's <code>void*</code> idiom</li>
 			</ul>
 		</li>

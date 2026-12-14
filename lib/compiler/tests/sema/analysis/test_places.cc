@@ -400,7 +400,8 @@ TEST_CASE("Type checker store and assignment validation") {
                 let mut x: opaque = undefined;
             };
         )",
-            sema::diagnostic{"Cannot allocate variable of opaque type",
+            sema::diagnostic{"An 'opaque' value has no size, so it can't be stored by value; "
+                             "use a pointer to it instead",
                              sema::error::ILLEGAL_OPAQUE_TYPE,
                              std::pair{2UZ, 16UZ}});
     }
