@@ -189,6 +189,46 @@ TEST_CASE("A private field is written only from its module, as it is read (#582)
                                 {helpers::mock_file{"p.gh", other, "p"}}));
 }
 
+TEST_CASE("A type made by a call keeps its fields and members private to its module") {
+    constexpr std::string_view other{R"(
+        pub const Box = fn(comptime T: type): type {
+            return struct {
+                pub shown: T,
+                hidden: T,
+                pub const make = fn(x: T): @This() { return .{ .shown = x, .hidden = x }; };
+                const secret = fn(self): T { return self.hidden; };
+                pub const peek = fn(self): T { return self.secret(); };
+            };
+        };
+    )"};
+    const std::vector          files{helpers::mock_file{"p.gh", other, "p"}};
+    CHECK(helpers::raised(R"(
+        import "p.gh" as p;
+        pub const main = fn(): i32 { return p.Box(i32).make(1).hidden; };
+    )",
+                          sema::error::ILLEGAL_PRIVATE_ACCESS,
+                          files));
+    CHECK(helpers::raised(R"(
+        import "p.gh" as p;
+        pub const main = fn(): i32 { return p.Box(i32).make(1).secret(); };
+    )",
+                          sema::error::ILLEGAL_PRIVATE_ACCESS,
+                          files));
+    CHECK(helpers::raised(R"(
+        import "p.gh" as p;
+        pub const main = fn(): i32 { let b: p.Box(i32) = .{ .shown = 1, .hidden = 2 }; return b.shown; };
+    )",
+                          sema::error::ILLEGAL_PRIVATE_ACCESS,
+                          files));
+    // What it marks `pub`, and its own methods reading the rest, still work from outside
+    CHECK_FALSE(helpers::raised(R"(
+        import "p.gh" as p;
+        pub const main = fn(): i32 { let b = p.Box(i32).make(1); return b.shown + b.peek(); };
+    )",
+                                sema::error::ILLEGAL_PRIVATE_ACCESS,
+                                files));
+}
+
 TEST_CASE("An impl whose target fails to evaluate leaves other types' impl lookups alone") {
     const auto found{helpers::analysis_diagnostics(R"(
         const Bad = @as(type, 5);

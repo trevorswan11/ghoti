@@ -954,7 +954,7 @@ auto analyzer::member_of(sema::type& owner, std::string_view name, const source&
             if (owner_mod.string(owner_mod.decl_at(decl).name) == name) {
                 const bool here{n->owner.get() == &u_};
                 // A member without `pub` is only reached from the module declaring its type
-                if (!here && !n->in_call && !owner_mod.decl_at(decl).has(decl_flags::PUBLIC) &&
+                if (!here && !owner_mod.decl_at(decl).has(decl_flags::PUBLIC) &&
                     n->owner->source.get() != u_.source.get()) {
                     const auto kind{owner.get_kind() == sema::type_kind::ENUM    ? "enum"
                                     : owner.get_kind() == sema::type_kind::UNION ? "union"

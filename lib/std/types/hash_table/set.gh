@@ -1,0 +1,1032 @@
+//! A hash set built on `HashTable`, hashing values with a `std.hash.Hasher`.
+//!
+//! Based on MIT licensed implementations:
+//! - https://github.com/rust-lang/hashbrown/blob/main/src/set.rs
+import std;
+
+import "table.gh" as table_;
+
+const Option = std.Option;
+const Result = std.Result;
+const NonZero = std.NonZero;
+const Allocator = std.mem.Allocator;
+const AllocError = std.mem.AllocError;
+const Hasher = std.hash.Hasher;
+const Hashable = std.hash.Hashable;
+const testing = std.testing;
+const Equivalent = std.cmp.Equivalent;
+
+const HashTable = table_.HashTable;
+
+/// A hash set implemented as a `HashTable` of its values.
+///
+/// As with the `HashMap` type, a `HashSet` requires that the elements
+/// implement the `Equatable` and `Hashable` traits. This can frequently be achieved by
+/// using `#[derive(Equatable, Hashable)]`. If you implement these yourself,
+/// it is important that the following property holds:
+///
+/// ```text
+/// k1 == k2 -> hash(k1) == hash(k2)
+/// ```
+///
+/// In other words, if two keys are equal, their hashes must be equal.
+///
+/// It is a logic error for an item to be modified in such a way that the
+/// item's hash, as determined by the `Hashable` trait, or its equality, as
+/// determined by the `Equatable` trait, changes while it is in the set.
+pub const HashSet = fn(
+    comptime K: type,
+    comptime H: type = std.hash.Rapidhash,
+): type where K: Hashable, H: Hasher {
+    return struct {
+        table: HashTable(K),
+        /// The seed every value is hashed with. `.none` until the set first allocates.
+        seed: Option(NonZero(u64)),
+
+        const Self = @This();
+
+        pub const empty: Self = .{ .table = .empty, .seed = .none };
+
+        /// An empty set that hashes with `seed` instead of a random one.
+        pub const with_seed = fn(seed: NonZero(u64)): Self {
+            return .{ .table = .empty, .seed = .some(seed) };
+        };
+
+        /// Creates a set with room for at least `cap` values without reallocating.
+        pub const with_capacity = fn(
+            allocator: Allocator,
+            cap: usize,
+            seed: Option(NonZero(u64)) = .none,
+        ): Result(Self, AllocError) {
+            let mut set: Self = .{ .table = .empty, .seed = seed };
+            set.reserve(allocator, cap)?;
+            return .ok(set);
+        };
+
+        /// Frees the table, leaving the set empty.
+        ///
+        /// The caller must free anything the values own first.
+        pub const deinit = fn(&mut self, allocator: Allocator): void {
+            self.table.deinit(allocator);
+        };
+
+        /// The hash of a value.
+        pub const hash = fn(&self, value: &auto): u64 where @TypeOf(*value): Hashable {
+            let mut h = H.new(self.hash_seed());
+            value.hash(&mut h);
+            return h.finish();
+        };
+
+        const hash_seed = fn(&self): u64 {
+            return if (self.seed) |seed| seed.get() else 0;
+        };
+
+        /// Settles the seed before the first value goes in.
+        const settle_seed = fn(&mut self): void {
+            if (self.seed.is_some()) return;
+            @cfg (std.os.HAS_BACKEND) {
+                // A random 0 can't be a `NonZero`, so it's taken as 1
+                let fresh = NonZero(u64).new(std.hash.random_seed());
+                self.seed = .some(fresh.unwrap_or(NonZero(u64).new_unchecked(1)));
+            }
+        };
+
+        /// The stored value equivalent to `q`.
+        const find = fn(
+            &self,
+            q: &auto,
+        ): Option(&K) where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
+            if (self.table.is_empty()) return .none;
+            let eq = fn(value: &K): bool {
+                return Equivalent(K).equivalent(q, value);
+            };
+
+            return self.table.find(self.hash(q), eq);
+        };
+
+        /// Whether a value equal to `value` is stored, for lookups of the set's own values.
+        const has_value = fn(&self, value: &K): bool {
+            if (self.table.is_empty()) return false;
+            let eq = fn(stored: &K): bool {
+                return stored == value;
+            };
+
+            return self.table.find_bucket_index(self.hash(value), eq).is_some();
+        };
+
+        /// Returns the number of values the set can hold without reallocating.
+        @[inline(.always)] pub const capacity = fn(&self): usize {
+            return self.table.capacity();
+        };
+
+        /// Returns the number of values in the set.
+        @[inline(.always)] pub const len = fn(&self): usize {
+            return self.table.len();
+        };
+
+        /// Returns `true` if the set has no values.
+        @[inline(.always)] pub const is_empty = fn(&self): bool {
+            return self.table.is_empty();
+        };
+
+        /// Returns the number of bytes the set has allocated.
+        @[inline(.always)] pub const allocation_size = fn(&self): usize {
+            return self.table.allocation_size();
+        };
+
+        /// Returns an iterator over every value in no particular order.
+        ///
+        /// The set must not change while the iterator is in use.
+        pub const iter = fn(&self): Iter(K) {
+            return .{ .inner = self.table.iter() };
+        };
+
+        /// Returns an iterator that removes and returns every value.
+        ///
+        /// Stopping early leaves the values not yet returned in the set. The set must not
+        /// change while the iterator is in use.
+        pub const drain = fn(&mut self): Drain(K) {
+            return .{ .inner = self.table.drain() };
+        };
+
+        /// Keeps only the values `f` returns `true` for, visiting each once in no particular
+        /// order.
+        ///
+        /// The caller must free anything the removed values own from within `f`.
+        pub const retain = fn(&mut self, f: impl Fn(value: &K): bool): void {
+            self.table.retain(fn(value: &mut K): bool {
+                return f(value);
+            });
+        };
+
+        /// Returns an iterator that removes and returns the values its predicate selects.
+        ///
+        /// Stopping early leaves the values not yet checked in the set. The set must not change
+        /// while the iterator is in use, except through it.
+        pub const extract_if = fn(&mut self): ExtractIf(K) {
+            return .{ .inner = self.table.extract_if() };
+        };
+
+        /// Removes every value without deallocating the set.
+        ///
+        /// The caller must free anything the values own first.
+        pub const clear = fn(&mut self): void {
+            self.table.clear();
+        };
+
+        /// Reserves room for at least `additional` more values.
+        ///
+        /// A failure leaves the set unchanged.
+        pub const reserve = fn(
+            &mut self,
+            allocator: Allocator,
+            additional: usize,
+        ): Result(void, AllocError) {
+            self.settle_seed();
+            let seed = self.hash_seed();
+            let hasher = fn(value: &K): u64 {
+                return hash_value(seed, value);
+            };
+
+            return self.table.reserve(allocator, additional, hasher);
+        };
+
+        /// Shrinks the allocation as far as the values allow.
+        pub const shrink_to_fit = fn(&mut self, allocator: Allocator): Result(void, AllocError) {
+            return self.shrink_to(allocator, 0);
+        };
+
+        /// Shrinks the allocation to fit at least `min_capacity` values, never below `len`.
+        /// This is a no-op if the capacity is already smaller.
+        pub const shrink_to = fn(
+            &mut self,
+            allocator: Allocator,
+            min_capacity: usize,
+        ): Result(void, AllocError) {
+            let seed = self.hash_seed();
+            let hasher = fn(value: &K): u64 {
+                return hash_value(seed, value);
+            };
+
+            return self.table.shrink_to(allocator, @max(min_capacity, self.len()), hasher);
+        };
+
+        /// Returns an iterator over the values in `self` but not in `other`.
+        ///
+        /// Neither set may change while the iterator is in use.
+        pub const difference = fn(&self, other: &Self): Difference(K, H) {
+            return .{ .inner = self.table.iter(), .other = other };
+        };
+
+        /// Returns an iterator over the values in exactly one of `self` and `other`.
+        ///
+        /// Neither set may change while the iterator is in use.
+        pub const symmetric_difference = fn(&self, other: &Self): SymmetricDifference(K, H) {
+            return .{ .first = self.difference(other), .second = other.difference(self) };
+        };
+
+        /// Returns an iterator over the values in both `self` and `other`, walking the smaller
+        /// set.
+        ///
+        /// Neither set may change while the iterator is in use.
+        pub const intersection = fn(&self, other: &Self): Intersection(K, H) {
+            if (self.len() <= other.len()) {
+                return .{ .inner = self.table.iter(), .other = other };
+            }
+            return .{ .inner = other.table.iter(), .other = self };
+        };
+
+        /// Returns an iterator over the values in `self` or `other`, each once, walking the
+        /// larger set whole.
+        ///
+        /// Neither set may change while the iterator is in use.
+        pub const @"union" = fn(&self, other: &Self): Union(K, H) {
+            if (self.len() >= other.len()) {
+                return .{ .first = self.iter(), .second = other.difference(self) };
+            }
+            return .{ .first = other.iter(), .second = self.difference(other) };
+        };
+
+        /// Returns `true` if the set has a value equivalent to `q`.
+        pub const contains = fn(
+            &self,
+            q: &auto,
+        ): bool where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
+            return self.find(q).is_some();
+        };
+
+        /// Returns a reference to the stored value equivalent to `q`.
+        pub const get = fn(
+            &self,
+            q: &auto,
+        ): Option(&K) where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
+            return self.find(q);
+        };
+
+        /// Inserts `value` if an equal one isn't there yet, and returns a reference to the
+        /// stored value.
+        ///
+        /// When one was, `value` isn't stored, so the caller frees anything it owns.
+        pub const get_or_insert = fn(
+            &mut self,
+            allocator: Allocator,
+            value: K,
+        ): Result(&K, AllocError) {
+            return .ok(match (self.entry(allocator, value)?) {
+                .occupied => |occupied| occupied.get(),
+                .vacant => |vacant| vacant.insert().get(),
+            });
+        };
+
+        /// Returns a reference to the stored value equivalent to `q`, first inserting what
+        /// `make` returns if there is none. `make` isn't called otherwise, and must return a
+        /// value equal to `q`.
+        pub const get_or_insert_with = fn(
+            &mut self,
+            allocator: Allocator,
+            q: &auto,
+            make: impl Fn(): K,
+        ): Result(&K, AllocError) where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
+            if (self.find(q)) |found| return .ok(found);
+            let value = make();
+            @assert(Equivalent(K).equivalent(q, value), "`make` returned a value not equal to `q`");
+            return .ok(self.insert_new(allocator, value)?);
+        };
+
+        /// Returns the entry for `value` to look at or change in place.
+        ///
+        /// This reserves room for one more value up front, so inserting into a vacant entry
+        /// can't fail.
+        pub const entry = fn(
+            &mut self,
+            allocator: Allocator,
+            value: K,
+        ): Result(Entry(K), AllocError) {
+            self.settle_seed();
+            let seed = self.hash_seed();
+
+            let found = self.table.entry(
+                allocator,
+                self.hash(value),
+                fn(stored: &K): bool {
+                    return stored == value;
+                },
+                fn(stored: &K): u64 {
+                    return hash_value(seed, stored);
+                },
+            )?;
+            return .ok(match (found) {
+                .occupied => |inner| .{ .occupied = .{ .inner = inner } },
+                .vacant => |inner| .{ .vacant = .{ .inner = inner, .value = value } },
+            });
+        };
+
+        /// Returns `true` if `self` and `other` have no values in common.
+        pub const is_disjoint = fn(&self, other: &Self): bool {
+            let mut both = self.intersection(other);
+            return both.next().is_none();
+        };
+
+        /// Returns `true` if every value of `self` is in `other`.
+        pub const is_subset = fn(&self, other: &Self): bool {
+            if (self.len() > other.len()) return false;
+            let mut it = self.iter();
+            while (it.next()) |value| {
+                if (!other.has_value(value)) return false;
+            }
+            return true;
+        };
+
+        /// Returns `true` if every value of `other` is in `self`.
+        pub const is_superset = fn(&self, other: &Self): bool {
+            return other.is_subset(self);
+        };
+
+        /// Inserts `value`, returning `true` if no equal value was there.
+        ///
+        /// When one was, the stored value is kept and `value` isn't stored, so the caller frees
+        /// anything it owns. `replace` swaps the stored one out instead.
+        pub const insert = fn(
+            &mut self,
+            allocator: Allocator,
+            value: K,
+        ): Result(bool, AllocError) {
+            return .ok(match (self.entry(allocator, value)?) {
+                .occupied => false,
+                .vacant => |vacant| {
+                    _ = vacant.insert();
+                    return .ok(true);
+                },
+            });
+        };
+
+        /// Inserts `value`, returning the equal value it replaced, if any.
+        pub const replace = fn(
+            &mut self,
+            allocator: Allocator,
+            value: K,
+        ): Result(Option(K), AllocError) {
+            return .ok(match (self.entry(allocator, value)?) {
+                .occupied => |occupied| {
+                    let slot = occupied.inner.into_mut();
+                    let old = *slot;
+                    slot = value;
+                    return .ok(.some(old));
+                },
+                .vacant => |vacant| {
+                    _ = vacant.insert();
+                    return .ok(.none);
+                },
+            });
+        };
+
+        /// Removes the value equivalent to `q`, returning `true` if there was one.
+        ///
+        /// The stored value is discarded, so when values own memory use `take` to free it.
+        pub const remove = fn(
+            &mut self,
+            q: &auto,
+        ): bool where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
+            return self.take(q).is_some();
+        };
+
+        /// Removes and returns the stored value equivalent to `q`.
+        pub const take = fn(
+            &mut self,
+            q: &auto,
+        ): Option(K) where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
+            if (self.table.is_empty()) return .none;
+            let eq = fn(value: &K): bool {
+                return Equivalent(K).equivalent(q, value);
+            };
+
+            let found = self.table.find_entry(self.hash(q), eq)?;
+            return .some(found.remove().0);
+        };
+
+        /// Returns a copy of the set in a new allocation with the same seed.
+        ///
+        /// Values are copied bytewise, so anything they own is shared with the original.
+        pub const clone = fn(&self, allocator: Allocator): Result(Self, AllocError) {
+            return .ok(.{
+                .table = self.table.clone(allocator)?,
+                .seed = self.seed,
+            });
+        };
+
+        /// Returns `true` if both sets hold the same values.
+        pub const eql = fn(&self, other: &Self): bool {
+            return self.len() == other.len() and self.is_subset(other);
+        };
+
+        /// Checks the table's structure and that each value sits under its hash.
+        @[testing] pub const verify = fn(&self): void {
+            let seed = self.hash_seed();
+            self.table.verify(fn(value: &K): u64 {
+                return hash_value(seed, value);
+            });
+        };
+
+        /// Inserts a value known to be missing.
+        const insert_new = fn(&mut self, allocator: Allocator, value: K): Result(&K, AllocError) {
+            self.settle_seed();
+            let seed = self.hash_seed();
+            let hasher = fn(stored: &K): u64 {
+                return hash_value(seed, stored);
+            };
+
+            let inserted = self.table.insert_unique(allocator, self.hash(value), value, hasher)?;
+            return .ok(inserted.into_mut());
+        };
+
+        /// The hash of a stored value under `seed`.
+        const hash_value = fn(seed: u64, value: &K): u64 {
+            let mut h = H.new(seed);
+            value.hash(&mut h);
+            return h.finish();
+        };
+    };
+};
+
+/// A view into a single value's slot of a `HashSet`, either full or empty.
+///
+/// An entry is invalidated by any change to its set not made through the entry itself.
+pub const Entry = fn(comptime K: type): type {
+    return union(enum) {
+        /// An equal value is in the set.
+        occupied: OccupiedEntry(K),
+        /// No equal value is in the set but room for one is reserved.
+        vacant: VacantEntry(K),
+
+        /// Inserts the value if it's missing, and returns the entry.
+        pub const insert = fn(self): OccupiedEntry(K) {
+            return match (self) {
+                .occupied => |occupied| occupied,
+                .vacant => |vacant| vacant.insert(),
+            };
+        };
+
+        /// Inserts the value if it's missing.
+        pub const or_insert = fn(self): void {
+            _ = self.insert();
+        };
+
+        /// Returns a reference to the entry's value: the stored one if occupied, else the one
+        /// given to `HashSet.entry`.
+        pub const get = fn(&self): &K {
+            return match (self) {
+                .occupied => self.occupied.get(),
+                .vacant => &self.vacant.value,
+            };
+        };
+    };
+};
+
+/// A view into a full slot of a `HashSet`.
+///
+/// An entry is invalidated by any change to its set not made through the entry itself.
+pub const OccupiedEntry = fn(comptime K: type): type {
+    return struct {
+        inner: table_.OccupiedEntry(K),
+
+        /// Returns a reference to the stored value.
+        pub const get = fn(&self): &K {
+            return self.inner.get();
+        };
+
+        /// Removes and returns the stored value.
+        pub const remove = fn(self): K {
+            return self.inner.remove().0;
+        };
+    };
+};
+
+/// A view into an empty slot of a `HashSet`, with room reserved for the value.
+///
+/// An entry is invalidated by any change to its set not made through the entry itself.
+pub const VacantEntry = fn(comptime K: type): type {
+    return struct {
+        inner: table_.VacantEntry(K),
+        /// The value given to `HashSet.entry`.
+        pub value: K,
+
+        /// Returns the value without inserting it.
+        pub const into_value = fn(self): K {
+            return self.value;
+        };
+
+        /// Inserts the value and returns the now-occupied entry.
+        /// Room was reserved when the entry was made so this cannot fail.
+        pub const insert = fn(self): OccupiedEntry(K) {
+            return .{ .inner = self.inner.insert(self.value) };
+        };
+    };
+};
+
+/// Iterator over every value of a `HashSet`, from `HashSet.iter`.
+pub const Iter = fn(comptime K: type): type {
+    return struct {
+        inner: table_.Iter(K, &K),
+
+        /// The next value.
+        pub const next = fn(&mut self): Option(&K) {
+            return self.inner.next();
+        };
+
+        /// The number of values left to yield.
+        @[inline(.always)] pub const len = fn(&self): usize {
+            return self.inner.len();
+        };
+    };
+};
+
+/// Iterator that removes and returns every value of a `HashSet`, from `HashSet.drain`.
+pub const Drain = fn(comptime K: type): type {
+    return struct {
+        inner: table_.Drain(K),
+
+        /// Removes and returns the next value.
+        pub const next = fn(&mut self): Option(K) {
+            return self.inner.next();
+        };
+
+        /// The number of values left to yield.
+        @[inline(.always)] pub const len = fn(&self): usize {
+            return self.inner.len();
+        };
+    };
+};
+
+/// Iterator that removes and returns the values a predicate selects, from
+/// `HashSet.extract_if`.
+pub const ExtractIf = fn(comptime K: type): type {
+    return struct {
+        inner: table_.ExtractIf(K),
+
+        /// Removes and returns the next value `pred` selects, or `.none` once every value has
+        /// been checked.
+        pub const next = fn(&mut self, pred: impl Fn(value: &K): bool): Option(K) {
+            return self.inner.next(fn(value: &mut K): bool {
+                return pred(value);
+            });
+        };
+    };
+};
+
+/// Iterator over the values of one `HashSet` missing from another, from `HashSet.difference`.
+pub const Difference = fn(comptime K: type, comptime H: type): type {
+    return struct {
+        inner: table_.Iter(K, &K),
+        other: &HashSet(K, H),
+
+        /// The next value missing from the other set.
+        pub const next = fn(&mut self): Option(&K) {
+            while (self.inner.next()) |value| {
+                if (!self.other.has_value(value)) return .some(value);
+            }
+            return .none;
+        };
+    };
+};
+
+/// Iterator over the values in exactly one of two `HashSet`s, from
+/// `HashSet.symmetric_difference`.
+pub const SymmetricDifference = fn(comptime K: type, comptime H: type): type {
+    return struct {
+        first: Difference(K, H),
+        second: Difference(K, H),
+
+        /// The next value in only one of the sets.
+        pub const next = fn(&mut self): Option(&K) {
+            if (self.first.next()) |value| return .some(value);
+            return self.second.next();
+        };
+    };
+};
+
+/// Iterator over the values in both of two `HashSet`s, from `HashSet.intersection`.
+pub const Intersection = fn(comptime K: type, comptime H: type): type {
+    return struct {
+        inner: table_.Iter(K, &K),
+        other: &HashSet(K, H),
+
+        /// The next value in both sets.
+        pub const next = fn(&mut self): Option(&K) {
+            while (self.inner.next()) |value| {
+                if (self.other.has_value(value)) return .some(value);
+            }
+            return .none;
+        };
+    };
+};
+
+/// Iterator over the values in either of two `HashSet`s, each once, from `HashSet.union`.
+pub const Union = fn(comptime K: type, comptime H: type): type {
+    return struct {
+        first: Iter(K),
+        second: Difference(K, H),
+
+        /// The next value in either set.
+        pub const next = fn(&mut self): Option(&K) {
+            if (self.first.next()) |value| return .some(value);
+            return self.second.next();
+        };
+    };
+};
+
+const Set = HashSet(i32);
+
+/// A set of `items`.
+@[testing] const of = fn(items: []i32): Result(Set, AllocError) {
+    let mut set: Set = .empty;
+    for (items) |item| {
+        _ = set.insert(testing.allocator, item)?;
+    }
+    return .ok(set);
+};
+
+/// Checks that `it` yields exactly `expected`, each once, in any order.
+@[testing] const expect_yields = fn(it: &mut auto, expected: []i32): void {
+    let mut seen: usize = 0;
+    while (it.next()) |value| {
+        @expect(std.mem.contains(i32, .scalar, expected, value));
+        seen += 1;
+    }
+    @expect(seen == expected.len);
+};
+
+test HashSet "empty sets allocate nothing and hold nothing" {
+    let mut set: Set = .empty;
+    defer set.deinit(testing.allocator);
+    @expect(set.allocation_size() == 0 and set.capacity() == 0 and set.is_empty());
+    @expect(!set.contains(1i32) and set.get(1i32).is_none());
+    @expect(!set.remove(1i32) and set.take(1i32).is_none());
+    let mut it = set.iter();
+    @expect(it.next().is_none());
+
+    let mut sized = Set.with_capacity(testing.allocator, 0)?;
+    defer sized.deinit(testing.allocator);
+    sized.shrink_to_fit(testing.allocator)?;
+    @expect(sized.allocation_size() == 0);
+}
+
+test HashSet "insert, contains, get, remove and take" {
+    let mut set: Set = .empty;
+    defer set.deinit(testing.allocator);
+    @expect(set.insert(testing.allocator, 1)?);
+    @expect(set.insert(testing.allocator, 2)?);
+    @expect(!set.insert(testing.allocator, 1)?);
+    @expect(set.len() == 2 and set.contains(1i32) and !set.contains(3i32));
+    @expect(set.get(2i32).unwrap() == 2);
+
+    @expect(set.remove(1i32) and !set.remove(1i32));
+    @expect(set.take(2i32).unwrap() == 2 and set.is_empty());
+    set.verify();
+}
+
+test HashSet "grows through many insertions and removals" {
+    let mut set: HashSet(u64) = .empty;
+    defer set.deinit(testing.allocator);
+    for (0..2000) |k| {
+        @expect(set.insert(testing.allocator, @intCast(u64, k))?);
+    }
+    set.verify();
+    for (0..2000) |k| {
+        let value = @intCast(u64, k);
+        if (value % 2 == 1) @expect(set.remove(value));
+    }
+    @expect(set.len() == 1000);
+    for (0..2000) |k| {
+        let value = @intCast(u64, k);
+        @expect(set.contains(value) == (value % 2 == 0));
+    }
+    set.verify();
+}
+
+test HashSet "is_disjoint" {
+    let mut a: Set = .empty;
+    defer a.deinit(testing.allocator);
+    let mut b: Set = .empty;
+    defer b.deinit(testing.allocator);
+    @expect(a.is_disjoint(b) and b.is_disjoint(a));
+    _ = a.insert(testing.allocator, 0)?;
+    _ = a.insert(testing.allocator, 5)?;
+    _ = b.insert(testing.allocator, 2)?;
+    _ = b.insert(testing.allocator, 7)?;
+    @expect(a.is_disjoint(b) and b.is_disjoint(a));
+    _ = a.insert(testing.allocator, 7)?;
+    @expect(!a.is_disjoint(b) and !b.is_disjoint(a));
+}
+
+test HashSet "is_subset and is_superset" {
+    let mut a = of(&[_]i32{ 0, 5, 11, 7 })?;
+    defer a.deinit(testing.allocator);
+    let mut b = of(&[_]i32{ 0, 7, 19, 250, 11, 200 })?;
+    defer b.deinit(testing.allocator);
+    @expect(!a.is_subset(b) and !b.is_superset(a));
+    _ = b.insert(testing.allocator, 5)?;
+    @expect(a.is_subset(b) and b.is_superset(a));
+    @expect(!b.is_subset(a) and !a.is_superset(b));
+    @expect(a.is_subset(a) and a.is_superset(a));
+}
+
+test HashSet "iter" {
+    let mut set: Set = .empty;
+    defer set.deinit(testing.allocator);
+    for (0..32) |k| {
+        _ = set.insert(testing.allocator, @intCast(i32, k))?;
+    }
+    let mut seen: u32 = 0;
+    let mut it = set.iter();
+    @expect(it.len() == 32);
+    while (it.next()) |value| {
+        seen |= 1u32 << @intCast(u5, value);
+    }
+    @expect(seen == 0xFFFF_FFFF and it.len() == 0);
+}
+
+test HashSet "intersection" {
+    let mut a = of(&[_]i32{ 11, 1, 3, 77, 103, 5, -5 })?;
+    defer a.deinit(testing.allocator);
+    let mut b = of(&[_]i32{ 2, 11, 77, -9, -42, 5, 3 })?;
+    defer b.deinit(testing.allocator);
+    let expected = [_]i32{ 3, 5, 11, 77 };
+    let mut ab = a.intersection(b);
+    expect_yields(&mut ab, &expected);
+    let mut ba = b.intersection(a);
+    expect_yields(&mut ba, &expected);
+}
+
+test HashSet "difference" {
+    let mut a = of(&[_]i32{ 1, 3, 5, 9, 11 })?;
+    defer a.deinit(testing.allocator);
+    let mut b = of(&[_]i32{ 3, 9 })?;
+    defer b.deinit(testing.allocator);
+    let mut ab = a.difference(b);
+    expect_yields(&mut ab, &[_]i32{ 1, 5, 11 });
+    let mut ba = b.difference(a);
+    expect_yields(&mut ba, &[_]i32{});
+}
+
+test HashSet "symmetric_difference" {
+    let mut a = of(&[_]i32{ 1, 3, 5, 9, 11 })?;
+    defer a.deinit(testing.allocator);
+    let mut b = of(&[_]i32{ -2, 3, 9, 14, 22 })?;
+    defer b.deinit(testing.allocator);
+    let mut both = a.symmetric_difference(b);
+    expect_yields(&mut both, &[_]i32{ -2, 1, 5, 11, 14, 22 });
+}
+
+test HashSet "union" {
+    let mut a = of(&[_]i32{ 1, 3, 5, 9, 11, 16, 19, 24 })?;
+    defer a.deinit(testing.allocator);
+    let mut b = of(&[_]i32{ -2, 1, 5, 9, 13, 19 })?;
+    defer b.deinit(testing.allocator);
+    let expected = [_]i32{ -2, 1, 3, 5, 9, 11, 13, 16, 19, 24 };
+    let mut ab = a.union(b);
+    expect_yields(&mut ab, &expected);
+    let mut ba = b.union(a);
+    expect_yields(&mut ba, &expected);
+}
+
+test HashSet "eql ignores order and capacity" {
+    let mut a = of(&[_]i32{ 1, 2, 3 })?;
+    defer a.deinit(testing.allocator);
+    let mut b = Set.with_capacity(testing.allocator, 100)?;
+    defer b.deinit(testing.allocator);
+    for ([_]i32{ 3, 2, 1 }) |value| {
+        _ = b.insert(testing.allocator, value)?;
+    }
+    @expect(a.eql(b) and b.eql(a));
+    _ = b.insert(testing.allocator, 4)?;
+    @expect(!a.eql(b) and !b.eql(a));
+}
+
+test HashSet "retain, extract_if and drain" {
+    let mut set: Set = .empty;
+    defer set.deinit(testing.allocator);
+    for (0..12) |k| {
+        _ = set.insert(testing.allocator, @intCast(i32, k))?;
+    }
+
+    set.retain(fn(value: &i32): bool {
+        return value % 3 != 0;
+    });
+    @expect(set.len() == 8 and !set.contains(6i32) and set.contains(7i32));
+    set.verify();
+
+    let mut extract = set.extract_if();
+    let mut extracted: usize = 0;
+    while (extract.next(fn(value: &i32): bool {
+        return value % 2 == 0;
+    })) |value| {
+        @expect(value % 2 == 0);
+        extracted += 1;
+    }
+    @expect(extracted == 4 and set.len() == 4);
+    set.verify();
+
+    // Removals may leave tombstones that count against `capacity`, so the drain is checked to
+    // keep the allocation instead
+    let size = set.allocation_size();
+    let mut drain = set.drain();
+    @expect(drain.len() == 4);
+    let mut sum: i32 = 0;
+    while (drain.next()) |value| {
+        sum += value;
+    }
+    @expect(sum == 1 + 5 + 7 + 11 and set.is_empty() and set.allocation_size() == size);
+}
+
+test HashSet "entry, get_or_insert and get_or_insert_with" {
+    let mut set: Set = .empty;
+    defer set.deinit(testing.allocator);
+
+    match (set.entry(testing.allocator, 4)?) {
+        .occupied => @expect(false),
+        .vacant => |vacant| @expect(vacant.into_value() == 4),
+    }
+    @expect(set.is_empty());
+
+    set.entry(testing.allocator, 4)?.or_insert();
+    let entry = set.entry(testing.allocator, 4)?;
+    @expect(entry == .occupied and entry.get() == 4);
+    @expect(entry.insert().remove() == 4 and set.is_empty());
+
+    @expect(set.get_or_insert(testing.allocator, 5)? == 5);
+    @expect(set.get_or_insert(testing.allocator, 5)? == 5 and set.len() == 1);
+
+    let mut made: usize = 0;
+    for (0..2) |_| {
+        let got = set.get_or_insert_with(
+            testing.allocator,
+            6i32,
+            fn(): i32 {
+                made += 1;
+                return 6;
+            },
+        )?;
+        @expect(got == 6);
+    }
+    @expect(made == 1 and set.len() == 2);
+    set.verify();
+}
+
+test HashSet "reserve, shrink_to and clear" {
+    let mut set: HashSet(u64) = .empty;
+    defer set.deinit(testing.allocator);
+    set.reserve(testing.allocator, 100)?;
+    let cap = set.capacity();
+    @expect(cap >= 100);
+    for (0..100) |k| {
+        _ = set.insert(testing.allocator, @intCast(u64, k))?;
+    }
+    @expect(set.capacity() == cap);
+    set.retain(fn(value: &u64): bool {
+        return value < 10;
+    });
+    set.shrink_to(testing.allocator, 50)?;
+    @expect(set.capacity() >= 50 and set.capacity() < cap);
+    set.shrink_to_fit(testing.allocator)?;
+    @expect(set.capacity() >= 10 and set.capacity() < 50 and set.len() == 10);
+    set.verify();
+    set.clear();
+    @expect(set.is_empty() and set.capacity() > 0);
+}
+
+test HashSet "clone is independent" {
+    let mut set = of(&[_]i32{ 1, 2, 3 })?;
+    defer set.deinit(testing.allocator);
+    let mut copy = set.clone(testing.allocator)?;
+    defer copy.deinit(testing.allocator);
+    @expect(copy.eql(set) and copy.seed == set.seed);
+    _ = set.remove(2i32);
+    @expect(!set.contains(2i32) and copy.contains(2i32));
+    copy.verify();
+}
+
+test HashSet "a pinned seed hashes the same every run" {
+    let seed = NonZero(u64).new_unchecked(42);
+    let mut a = Set.with_seed(seed);
+    defer a.deinit(testing.allocator);
+    let mut b = Set.with_capacity(testing.allocator, 8, .some(seed))?;
+    defer b.deinit(testing.allocator);
+    _ = a.insert(testing.allocator, 5)?;
+    @expect(a.seed == .some(seed) and b.seed == .some(seed));
+    @expect(a.hash(5i32) == b.hash(5i32));
+    @expect(@sizeOf(Set) == @sizeOf(HashTable(i32)) + @sizeOf(u64));
+}
+
+test HashSet "looks up `[]mut u8` values with `[]u8`, through another hasher" {
+    let buf: [3]mut u8 = .{ 'a', 'b', 'c' };
+    let mut set: HashSet([]mut u8, std.hash.Wyhash) = .empty;
+    defer set.deinit(testing.allocator);
+    _ = set.insert(testing.allocator, buf[0..2])?;
+    _ = set.insert(testing.allocator, buf[1..3])?;
+    let ab: []u8 = "ab";
+    let ac: []u8 = "ac";
+    @expect(set.contains(ab) and !set.contains(ac));
+    @expect(set.remove(ab) and set.len() == 1);
+    set.verify();
+}
+
+test HashSet "void makes at most one value" {
+    let mut set: HashSet(void) = .empty;
+    defer set.deinit(testing.allocator);
+    @expect(set.insert(testing.allocator, {})? and !set.insert(testing.allocator, {})?);
+    @expect(set.len() == 1 and set.contains({}));
+}
+
+/// A set whose values are allocated, so the leak check catches any it drops.
+const Owned = HashSet([]mut u8);
+
+@[testing] const own = fn(s: []u8): Result([]mut u8, AllocError) {
+    return testing.allocator.dupe(u8, s);
+};
+
+/// Frees every value, leaving the set's own allocation.
+@[testing] const free_values = fn(set: &mut Owned): void {
+    let mut it = set.iter();
+    while (it.next()) |value| {
+        testing.allocator.free(value);
+    }
+    set.clear();
+};
+
+test HashSet "owned values: insert, replace and take" {
+    let mut set: Owned = .empty;
+    defer set.deinit(testing.allocator);
+    defer free_values(&mut set);
+    @expect(set.insert(testing.allocator, own("a")?)?);
+
+    // An equal value isn't stored, so it's the caller's to free
+    let again = own("a")?;
+    @expect(!set.insert(testing.allocator, again)?);
+    testing.allocator.free(again);
+
+    // `replace` stores the new value and hands back the old one
+    let fresh = own("a")?;
+    let old = set.replace(testing.allocator, fresh)?.unwrap();
+    @expect(old.ptr != fresh.ptr and set.get(fresh).unwrap().ptr == fresh.ptr);
+    testing.allocator.free(old);
+    @expect(set.replace(testing.allocator, own("b")?)?.is_none());
+
+    // `take` hands back the stored value
+    let b: []u8 = "b";
+    testing.allocator.free(set.take(b).unwrap());
+    @expect(set.len() == 1);
+    set.verify();
+}
+
+test HashSet "owned values: entries, retain and drain" {
+    let mut set: Owned = .empty;
+    defer set.deinit(testing.allocator);
+    let names = [_][]u8{ "a", "bb", "ccc", "dddd" };
+    for (names) |name| {
+        _ = set.insert(testing.allocator, own(name)?)?;
+    }
+
+    let key = own("a")?;
+    match (set.entry(testing.allocator, key)?) {
+        .occupied => |occupied| {
+            testing.allocator.free(key);
+            testing.allocator.free(occupied.remove());
+        },
+        .vacant => @expect(false),
+    }
+    match (set.entry(testing.allocator, own("e")?)?) {
+        .occupied => @expect(false),
+        .vacant => |vacant| testing.allocator.free(vacant.into_value()),
+    }
+
+    set.retain(fn(value: &[]mut u8): bool {
+        if (value.len != 2) return true;
+        testing.allocator.free(value);
+        return false;
+    });
+    @expect(set.len() == 2);
+
+    let mut drain = set.drain();
+    while (drain.next()) |value| {
+        testing.allocator.free(value);
+    }
+    @expect(set.is_empty());
+}
+
+test HashSet "a failed insert leaves the set unchanged" {
+    let mut failing: testing.FailingAllocator(.{ .fail_index = .some(1uz) }) =
+        .new(testing.allocator);
+    let allocator = failing.allocator();
+    let mut set = Set.with_capacity(allocator, 3)?;
+    defer set.deinit(allocator);
+    for (0..3) |k| {
+        _ = set.insert(allocator, @intCast(i32, k))?;
+    }
+
+    let size = set.allocation_size();
+    @expect(set.insert(allocator, 3).is_err_and(fn(err: &AllocError): bool {
+        return err == .out_of_memory;
+    }));
+    @expect(set.len() == 3 and set.allocation_size() == size and !set.contains(3i32));
+    set.verify();
+}
