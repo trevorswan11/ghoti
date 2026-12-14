@@ -47,7 +47,7 @@ namespace {
 
 } // namespace
 
-auto filter(module&                         translated,
+auto filter(module_t&                       translated,
             const std::vector<std::string>& allow,
             const std::vector<std::string>& block) -> void {
     if (allow.empty() && block.empty()) { return; }
