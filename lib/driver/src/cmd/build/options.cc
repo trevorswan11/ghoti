@@ -415,6 +415,7 @@ auto options::process_raw(const raw_options&   raw,
         .libraries         = raw.libraries,
         .forwarded_args    = raw.forwarded_args,
         .test_filters      = raw.test_filters,
+        .packages          = raw.packages,
         .enabled_features  = raw.enabled_features,
         .declared_features = raw.declared_features,
         .dynamic           = raw.dynamic,
@@ -457,6 +458,7 @@ compilation::compilation(options& opts, std::ostream& error_stream)
                  opts_.local_cache_dir()},
       ctx_{manager_, error_stream_, true, opts_.target_opts} {
     manager_.set_c_headers(c_headers_);
+    manager_.set_packages(opts_.packages);
     ctx_.runtime_safety    = opts_.runtime_safety;
     ctx_.warnings          = opts_.warnings;
     ctx_.test_filters      = opts_.test_filters;

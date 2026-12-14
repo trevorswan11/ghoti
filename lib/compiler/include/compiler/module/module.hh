@@ -235,6 +235,17 @@ struct module_t {
     stdx::box<lexed> lexed_{stdx::make_box<lexed>()};
 };
 
+// One package of a build: the folder its modules are in and what is its alone
+struct package_scope {
+    std::string           name;
+    std::filesystem::path root;
+    // The root file of each package it depends on, by the name it imports that package as
+    std::vector<std::pair<std::string, std::filesystem::path>> imports{};
+    // The features that are on in it, and every feature it declares
+    std::vector<std::string> features{};
+    std::vector<std::string> declared_features{};
+};
+
 // Can be constructed with as a layer over `parent`, which must outlive it and no longer load or
 // change modules. What the parent holds is found there and never loaded again.
 class module_manager {
@@ -277,9 +288,17 @@ class module_manager {
     [[nodiscard]] auto try_revise_file_module(const std::filesystem::path& path)
         -> stdx::result<gsl::not_null<module_t*>, diagnostic>;
 
-    // Attempts to load the module from the loader and parse its contents
-    [[nodiscard]] auto try_get_library_module(std::string_view name)
+    // Loads and parses the module, a dependency name of `importer_dir`'s package coming first
+    [[nodiscard]] auto try_get_library_module(std::string_view             name,
+                                              const std::filesystem::path& importer_dir = {})
         -> stdx::result<gsl::not_null<module_t*>, diagnostic>;
+
+    // The packages of the build, each of whose modules resolves imports and features through it
+    auto set_packages(std::vector<package_scope> packages) -> void;
+
+    // The package whose folder holds `path`, the innermost when one is inside another
+    [[nodiscard]] auto package_of(const std::filesystem::path& path) const
+        -> stdx::option<const package_scope&>;
 
     // Translates the C headers `import c` names, here and in every layer over this manager
     auto set_c_headers(c_header_source& source) noexcept -> void { c_headers_.emplace(source); }
@@ -440,6 +459,7 @@ class module_manager {
     source_loader&                 loader_;
     stdx::option<module_manager&>  parent_;
     stdx::option<c_header_source&> c_headers_;
+    std::vector<package_scope>     packages_;
     // The translation each C header import resolved to, by the header as its importer names it
     ankerl::unordered_dense::map<std::filesystem::path, std::filesystem::path> c_header_paths_;
     // Modules `parse_ahead` parsed that nothing has loaded yet, by normalized path

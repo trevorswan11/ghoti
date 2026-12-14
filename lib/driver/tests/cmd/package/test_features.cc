@@ -117,7 +117,8 @@ TEST_CASE("A feature nothing declares is refused, on the command line and in cod
 
     cmd::packages::options flagged;
     flagged.shared.enabled_features = {"smid"};
-    CHECK(refused(flagged).contains("has no feature named 'smid'; it has simd, wide, extra"));
+    CHECK(refused(flagged).contains("Package 'tide' has no feature named 'smid', which the "
+                                    "command line turns on; it has simd, wide, extra"));
 
     // An artifact that needs a feature is left out of a build of everything, and says so by name
     cmd::packages::options bench;

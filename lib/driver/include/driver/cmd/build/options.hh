@@ -60,6 +60,8 @@ struct raw_options {
     std::vector<std::string> test_filters;
     // `--feature`: what `@cfg(feature.name)` reports as on
     std::vector<std::string> enabled_features;
+    // The packages of a package build, which nothing on the command line names
+    std::vector<mod::package_scope> packages{};
     // Every feature the package being built declares, which only a package build knows
     stdx::option<std::vector<std::string>> declared_features{};
     bool                                   debug_passes{false};
@@ -105,6 +107,8 @@ struct options {
     std::vector<std::string>           libraries{};
     std::vector<std::string>           forwarded_args{};
     std::vector<std::string>           test_filters{}; // `--filter`: the tests a test build keeps
+    // The packages of the build, each of whose modules has its own imports and features
+    std::vector<mod::package_scope> packages{};
     // What `@cfg(feature.name)` reports as on, and every feature a package declares
     std::vector<std::string>               enabled_features{};
     stdx::option<std::vector<std::string>> declared_features{};

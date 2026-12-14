@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -24,6 +25,7 @@
 #include "driver/cmd/build/options.hh"
 #include "driver/cmd/build/run.hh"
 #include "driver/cmd/build/test.hh"
+#include "driver/package/graph.hh"
 #include "driver/package/manifest.hh"
 #include "support/file_cache.hh"
 
@@ -53,11 +55,12 @@ using package::artifact_kind;
 
 } // namespace
 
-auto package_cmd::chosen(const package::manifest&     manifest,
-                         gsl::span<const std::string> features) const
+auto package_cmd::chosen(const package::node& built, const codegen::target_facts& target) const
     -> stdx::result<std::vector<package::artifact>, clap::error> {
     using packages::action;
-    const auto refuse{[&](std::string message) {
+    const auto& manifest{built.declared};
+    const auto& features{built.features};
+    const auto  refuse{[&](std::string message) {
         return clap::fatal_error(error_stream_, std::move(message), clap::error::INVALID_MANIFEST);
     }};
     // The first feature `artifact` needs that isn't on
@@ -94,6 +97,9 @@ auto package_cmd::chosen(const package::manifest&     manifest,
         if (opts_.what == action::TEST && named->kind == artifact_kind::OBJECT) {
             return refuse(fmt::format("'{}' is an object, which has no tests to run", named->name));
         }
+        if (!named->when.holds(target)) {
+            return refuse(fmt::format("'{}' is not built for this target", named->name));
+        }
         if (const auto feature{lacking(*named)}) {
             return refuse(fmt::format("'{}' needs the feature '{}', which '--feature {}' turns on",
                                       named->name,
@@ -111,8 +117,10 @@ auto package_cmd::chosen(const package::manifest&     manifest,
         // Two artifacts with one root have the same tests, which run once
         const bool repeated{opts_.what == action::TEST &&
                             std::ranges::contains(picked, each.root, &package::artifact::root)};
-        // An artifact whose features are off is no part of this build
-        if (wanted && !repeated && !lacking(each)) { picked.emplace_back(each); }
+        // An artifact for another target, or whose features are off, is no part of this build
+        if (wanted && !repeated && each.when.holds(target) && !lacking(each)) {
+            picked.emplace_back(each);
+        }
     }
     if (opts_.what == action::RUN && picked.size() != 1) {
         const auto names{names_of([](const auto& a) { return a.kind == artifact_kind::EXE; })};
@@ -130,26 +138,33 @@ auto package_cmd::chosen(const package::manifest&     manifest,
     return picked;
 }
 
-auto package_cmd::flags_for(const package::manifest&     manifest,
-                            const package::artifact&     artifact,
-                            const package::profile&      profile,
-                            gsl::span<const std::string> features) const -> build::raw_options {
-    auto raw{opts_.shared};
-    raw.enabled_features.assign(features.begin(), features.end());
+auto package_cmd::flags_for(const package::graph&    packages,
+                            const package::artifact& artifact,
+                            const package::profile&  profile) const -> build::raw_options {
+    const auto& manifest{packages.root().declared};
+    auto        raw{opts_.shared};
+    raw.packages         = packages.scopes();
+    raw.enabled_features = packages.root().features;
     raw.declared_features.emplace();
     for (const auto& each : manifest.features) { raw.declared_features->emplace_back(each.name); }
     raw.input   = artifact.root.string();
     raw.mode    = mode_name(profile.mode);
     raw.strip   = profile.strip;
     raw.dynamic = artifact.kind == artifact_kind::DYNAMIC_LIB;
-    raw.c_headers.include_dirs.insert(raw.c_headers.include_dirs.end(),
-                                      artifact.include_dirs.begin(),
-                                      artifact.include_dirs.end());
-    raw.c_headers.defines.insert(
-        raw.c_headers.defines.end(), artifact.defines.begin(), artifact.defines.end());
-    raw.libraries.insert(raw.libraries.end(), artifact.libraries.begin(), artifact.libraries.end());
-    for (const auto& dir : artifact.search_dirs) { raw.library_paths.emplace_back(dir.string()); }
-    for (const auto& input : artifact.inputs) { raw.extra_objects.emplace_back(input.string()); }
+    // What a library a package imports needs to be read and linked, the artifact needs too
+    const auto take{[&](const package::artifact& from) {
+        auto& c{raw.c_headers};
+        c.include_dirs.insert(
+            c.include_dirs.end(), from.include_dirs.begin(), from.include_dirs.end());
+        c.defines.insert(c.defines.end(), from.defines.begin(), from.defines.end());
+        raw.libraries.insert(raw.libraries.end(), from.libraries.begin(), from.libraries.end());
+        for (const auto& dir : from.search_dirs) { raw.library_paths.emplace_back(dir.string()); }
+        for (const auto& input : from.inputs) { raw.extra_objects.emplace_back(input.string()); }
+    }};
+    take(artifact);
+    for (const auto& each : packages.packages | std::views::drop(1)) {
+        take(*each.declared.library());
+    }
 
     // A run or a test leaves nothing behind, so only a build has somewhere to write
     if (opts_.what != packages::action::BUILD) { return raw; }
@@ -192,25 +207,17 @@ auto package_cmd::execute() -> stdx::result<void, clap::error> {
                                  clap::error::INVALID_MANIFEST);
     }
 
-    const auto features{
-        manifest.enabled_features(opts_.shared.enabled_features, !opts_.no_default_features)};
-    if (!features) {
-        std::vector<std::string_view> names;
-        for (const auto& each : manifest.features) { names.emplace_back(each.name); }
-        return clap::fatal_error(
-            error_stream_,
-            names.empty() ? fmt::format("Package '{}' declares no features, so there is no '{}'",
-                                        manifest.name,
-                                        features.error())
-                          : fmt::format("Package '{}' has no feature named '{}'; it has {}",
-                                        manifest.name,
-                                        features.error(),
-                                        fmt::join(names, ", ")),
-            clap::error::INVALID_MANIFEST);
-    }
+    const auto target{codegen::target_facts::resolve(
+        opts_.shared.target.empty() ? stdx::none
+                                    : stdx::option<std::string_view>{opts_.shared.target})};
+    const auto packages{TRY(package::resolve(manifest,
+                                             {.features         = opts_.shared.enabled_features,
+                                              .default_features = !opts_.no_default_features,
+                                              .target           = target},
+                                             error_stream_))};
 
-    for (const auto& artifact : TRY(chosen(manifest, *features))) {
-        auto raw{flags_for(manifest, artifact, *profile, *features)};
+    for (const auto& artifact : TRY(chosen(packages.root(), target))) {
+        auto raw{flags_for(packages, artifact, *profile)};
         raw.forwarded_args = opts_.program_args;
         auto built{TRY(build::options::process_raw(raw,
                                                    opts_.what == action::BUILD

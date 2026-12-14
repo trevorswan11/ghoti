@@ -9,6 +9,7 @@ pub const Package = struct {
     pub ghoti: []u8,
     pub description: builtin.Option([]u8) = .none,
     pub license: builtin.Option([]u8) = .none,
+    pub dependencies: []Dependency = &.{},
     pub features: []Feature = &.{},
     /// The features that are on unless a build says `--no-default-features`
     pub default_features: [][]u8 = &.{},
@@ -16,10 +17,39 @@ pub const Package = struct {
     pub profiles: []Profile = &.{},
 };
 
+/// Another package, whose library the package's code imports as `name`
+pub const Dependency = struct {
+    pub name: []u8,
+    /// The folder its `ghoti.gh` is in, from this package's folder
+    pub path: builtin.Option([]u8) = .none,
+    /// Features of it to turn on
+    pub features: [][]u8 = &.{},
+    /// Whether its default features are on
+    pub default_features: bool = true,
+    /// Left out unless a feature of this package names it as `dep:<name>`
+    pub optional: bool = false,
+    pub when: Condition = .always,
+};
+
+/// When a dependency or an artifact is part of a build, by the target it is for
+pub const Condition = union(enum) {
+    always: void,
+    os: builtin.Os,
+    arch: builtin.Arch,
+    abi: builtin.Abi,
+    family: builtin.Family,
+    /// Every one holds
+    all: []Condition,
+    /// At least one holds
+    any: []Condition,
+    /// None holds
+    none_of: []Condition,
+};
+
 /// A named switch that code reads as `@cfg(feature.<name>)`
 pub const Feature = struct {
     pub name: []u8,
-    /// Other features this one turns on with it
+    /// What it turns on: a feature, `dep:<name>` for an optional dependency, or `<name>/<feature>`
     pub enables: [][]u8 = &.{},
 };
 
@@ -35,6 +65,7 @@ pub const Artifact = struct {
     pub emit_h: bool = false,
     /// The features that have to be on for it to be built
     pub required_features: [][]u8 = &.{},
+    pub when: Condition = .always,
 };
 
 pub const Kind = enum { exe, static_lib, dynamic_lib, object, tests };
