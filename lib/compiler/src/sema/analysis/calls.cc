@@ -574,7 +574,8 @@ auto analyzer::argument_place(ref arg, const source& src) -> result<stdx::option
         const auto base{TRY(through_pointer(stored, src))};
         // An array's `len` and `ptr` are computed, not stored
         if (base.pointee->get_kind() == sema::type_kind::ARRAY) { return stdx::option<place>{}; }
-        return usable(TRY(field_place(base, name, src)));
+        // Named where the field is written, not at the call it is an argument of
+        return usable(TRY(field_place(base, name, src_of(*inst))));
     }
     default: return stdx::option<place>{};
     }
