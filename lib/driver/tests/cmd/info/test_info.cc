@@ -106,6 +106,7 @@ TEST_CASE("targets and env print JSON for a program to read") {
         CHECK(parsed.value("version", "") == GHOTI_VERSION_STR);
         CHECK(parsed.value("host", "") == codegen::host_triple());
         CHECK(parsed.contains("cache_dir"));
+        CHECK(parsed.value("local_cache_dir", "").ends_with(".ghoti-cache"));
 
         std::ostringstream one;
         cmd::env_cmd       named{{"host"}, err, one, true};

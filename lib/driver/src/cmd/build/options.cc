@@ -43,6 +43,7 @@
 #include "driver/clap/error.hh"
 #include "ghoti/config.h"
 #include "support/env.hh"
+#include "support/file_cache.hh"
 #include "support/path_utils.hh"
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
@@ -240,6 +241,14 @@ using codegen::input_kind;
 
 } // namespace
 
+auto options::local_cache_dir() const -> std::filesystem::path {
+    std::error_code ec;
+    // A build of other files alone has no source to find a project from
+    const auto folder{input_path.empty() ? std::filesystem::current_path(ec)
+                                         : std::filesystem::absolute(input_path, ec).parent_path()};
+    return file_cache::local_dir(folder, cache_dir);
+}
+
 auto options::other_inputs() const -> std::vector<build_input> {
     std::vector<build_input> inputs;
     inputs.reserve(extra_objects.size() + assembly_inputs.size() + ir_inputs.size());
@@ -373,6 +382,8 @@ auto options::process_raw(const raw_options&   raw,
     if (!raw.emit_llvm_ir_path.empty()) { emit_llvm_ir_path.emplace(raw.emit_llvm_ir_path); }
     stdx::option<std::filesystem::path> emit_h_path;
     if (!raw.emit_h_path.empty()) { emit_h_path.emplace(raw.emit_h_path); }
+    stdx::option<std::filesystem::path> cache_dir;
+    if (!raw.cache_dir.empty()) { cache_dir.emplace(raw.cache_dir); }
     stdx::option<std::filesystem::path> emit_asm_path;
     if (!raw.emit_asm_path.empty()) { emit_asm_path.emplace(raw.emit_asm_path); }
 
@@ -401,6 +412,7 @@ auto options::process_raw(const raw_options&   raw,
         .emit_asm_path     = std::move(emit_asm_path),
         .emit_uir_path     = std::move(emit_uir_path),
         .emit_h_path       = std::move(emit_h_path),
+        .cache_dir         = std::move(cache_dir),
         .check_all         = raw.check_all,
         .recover_syntax    = raw.recover_syntax,
     };
@@ -821,6 +833,11 @@ auto setup_analysis_flags(CLI::App* subcmd, raw_options& opts) -> void {
                      opts.emit_h_path,
                      "Write a C header declaring the program's exports to the given file path")
         ->type_name("FILE");
+    subcmd
+        ->add_option("--cache-dir",
+                     opts.cache_dir,
+                     "Keep what the build derives from the project here, not in '.ghoti-cache'")
+        ->type_name("DIR");
     subcmd->add_flag("--check-all",
                      opts.check_all,
                      "Analyze every declaration, not only what main, exports and tests reach");

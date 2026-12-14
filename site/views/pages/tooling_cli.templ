@@ -176,6 +176,7 @@ error: unknown operating system 'linx' in target 'x86_64-unknown-linx-gnu'; did 
 			<ul>
 				<li><code>GHOTI_STDLIB</code>, <code>GHOTI_START</code>, <code>GHOTI_COMPILER_RT</code>: the standard library's root file, the entry code and the runtime library's root file</li>
 				<li><code>GHOTI_CACHE_DIR</code>: the directory the compiler keeps built runtime libraries in</li>
+				<li><code>GHOTI_LOCAL_CACHE_DIR</code>: the project's own cache folder, which is otherwise <code>.ghoti-cache</code> at the project's root; <code>--cache-dir</code> on a build command names it for that build</li>
 			</ul>
 		</li>
 	</ul>
