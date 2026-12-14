@@ -5,6 +5,7 @@
 
 #include "compiler/codegen/backend.hh"
 #include "compiler/codegen/error.hh"
+#include "compiler/codegen/target.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/options.hh"
 #include "support/env.hh"
@@ -17,6 +18,11 @@ auto build_lib::execute() -> stdx::result<void, clap::error> {
     // A one-shot command exits without tearing the analysis down
     exit_kept<build::compilation> kept{opts_, error_stream_};
     auto&                         compilation{*kept};
+    if (opts_.input_path.empty()) {
+        return compilation.build_without_source(opts_.dynamic
+                                                    ? codegen::output_type::DYNAMIC_LIBRARY
+                                                    : codegen::output_type::STATIC_LIBRARY);
+    }
     auto [module, gir_mod]{TRY(compilation.analyze())};
     auto& backend{compilation.get_backend()};
 
@@ -35,7 +41,7 @@ auto build_lib::execute() -> stdx::result<void, clap::error> {
                                                opts_.target_opts,
                                                opts_.opt_opts,
                                                opts_.output_path,
-                                               {.objects = opts_.extra_objects});
+                                               {.objects = compilation.linker_options().objects});
     }
 
     if (!emit_res) { return build::report_codegen_error(error_stream_, emit_res.error()); }

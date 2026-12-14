@@ -44,9 +44,16 @@ struct extra_linker_options {
                                    const extra_linker_options&  linker_opts = {})
     -> stdx::result<void, diagnostic>;
 
+// Archives `object_files`. An archive among them gives its members, not itself as one
 [[nodiscard]] auto create_static_library(const std::filesystem::path&           output_file,
                                          gsl::span<const std::filesystem::path> object_files,
                                          const target_options&                  target_opts)
+    -> stdx::result<void, diagnostic>;
+
+// Merges `object_files` into the one object at `output_file`, for ELF and wasm targets only
+[[nodiscard]] auto link_relocatable(gsl::span<const std::filesystem::path> object_files,
+                                    const std::filesystem::path&           output_file,
+                                    const target_options&                  target_opts)
     -> stdx::result<void, diagnostic>;
 
 [[nodiscard]] auto link_dynamic_library(const std::filesystem::path& object_file,

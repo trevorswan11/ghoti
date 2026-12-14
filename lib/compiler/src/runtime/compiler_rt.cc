@@ -21,7 +21,10 @@
 #include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
 #include <gsl/span>
+#include <llvm/Object/Archive.h>
+#include <llvm/Object/Binary.h>
 #include <llvm/Object/ObjectFile.h>
+#include <llvm/Support/Casting.h>
 #include <llvm/Support/Error.h>
 #include <llvm/TargetParser/Triple.h>
 #include <stdx/memory.hh>
@@ -395,27 +398,56 @@ auto compiler_rt_imports(const std::filesystem::path&   object,
                          const codegen::target_options& target_opts)
     -> stdx::result<std::vector<std::string>, codegen::diagnostic> {
     const auto triple{codegen::resolve_target_triple(target_opts.triple_str)};
-    auto       binary{llvm::object::ObjectFile::createObjectFile(object.string())};
-    if (!binary) {
+    const auto unreadable{[&](llvm::Error problem) {
         return codegen::make_codegen_err(fmt::format("failed to read object '{}': {}",
                                                      object.string(),
-                                                     llvm::toString(binary.takeError())),
+                                                     llvm::toString(std::move(problem))),
                                          codegen::error::OBJECT_READ_FAILED);
-    }
+    }};
+    auto       binary{llvm::object::createBinary(object.string())};
+    if (!binary) { return unreadable(binary.takeError()); }
 
     std::vector<std::string> imports;
-    for (const auto& symbol : binary->getBinary()->symbols()) {
-        auto flags{symbol.getFlags()};
-        if (!flags) { continue; }
-        if ((*flags & llvm::object::SymbolRef::SF_Undefined) == 0) { continue; }
-        auto name{symbol.getName()};
-        if (!name) { continue; }
-        // A view of the object's own symbol table, which outlives the loop
-        const auto source_name{
-            codegen::strip_global_prefix(triple, std::string_view{name->data(), name->size()})};
-        if (codegen::is_compiler_rt_symbol(triple, source_name)) {
-            imports.emplace_back(source_name);
+    const auto               scan{[&](const llvm::object::ObjectFile& file) {
+        for (const auto& symbol : file.symbols()) {
+            auto flags{symbol.getFlags()};
+            if (!flags) {
+                llvm::consumeError(flags.takeError());
+                continue;
+            }
+            if ((*flags & llvm::object::SymbolRef::SF_Undefined) == 0) { continue; }
+            auto name{symbol.getName()};
+            if (!name) {
+                llvm::consumeError(name.takeError());
+                continue;
+            }
+            // Copied out, since an archive member's symbol table goes when the member does
+            const auto source_name{
+                codegen::strip_global_prefix(triple, std::string_view{name->data(), name->size()})};
+            if (codegen::is_compiler_rt_symbol(triple, source_name)) {
+                imports.emplace_back(source_name);
+            }
         }
+    }};
+
+    // An archive's members are each searched, since any of them may be linked in
+    if (const auto* file{llvm::dyn_cast<llvm::object::ObjectFile>(binary->getBinary())}) {
+        scan(*file);
+    } else if (const auto* archive{llvm::dyn_cast<llvm::object::Archive>(binary->getBinary())}) {
+        llvm::Error problem{llvm::Error::success()};
+        for (const auto& child : archive->children(problem)) {
+            auto member{child.getAsBinary()};
+            if (!member) {
+                llvm::consumeError(member.takeError());
+                continue;
+            }
+            if (const auto* inner{llvm::dyn_cast<llvm::object::ObjectFile>(member->get())}) {
+                scan(*inner);
+            }
+        }
+        if (problem) { return unreadable(std::move(problem)); }
+    } else {
+        return unreadable(llvm::createStringError("it is neither an object nor an archive"));
     }
     std::ranges::sort(imports);
     const auto duplicates{std::ranges::unique(imports)};

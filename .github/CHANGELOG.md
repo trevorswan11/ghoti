@@ -1105,6 +1105,18 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `--json` prints any of these as one JSON object
 - `ghoti env` prints the compiler's version, build mode, LLVM version, host target, and where it finds `std`, the entry code, `core`, compiler_rt and its cache, as `name=value` lines (#303)
     - `ghoti env std host` prints only those values, one per line, and `--json` prints an object of name to value
+- `build-exe`, `build-lib` and `build-obj` take files that aren't ghoti source beside the source file, told apart by extension (#350)
+    - Objects (`.o`, `.obj`), archives (`.a`, `.lib`) and shared libraries (`.so`, `.so.1`, `.dylib`, `.dll`, `.tbd`) are linked, as `--object` links them
+    - Assembly (`.s`) is assembled for the target, and LLVM IR (`.ll`, `.bc`) is compiled for it at the build's mode, then linked; `--object` takes these too, which is how `run` and `test` get them
+    - `--assembly <file>` and `--llvm-ir <file>` take a file as that kind whatever its extension
+    - The ghoti source is optional: `ghoti build-obj impl.s` assembles one file, `ghoti build-lib a.o b.ll` archives, and `ghoti build-exe a.o b.o` links. With no ghoti source there is no entry code, so an executable is refused unless an input defines the entry point (`_start` on Linux, `main` elsewhere)
+    - `build-obj` given several inputs merges them into one object on ELF and WebAssembly targets; a COFF or Mach-O target's linker has no such step, which is an error
+    - A static library given an archive takes the archive's members as its own, so the result links on its own
+    - With no ghoti source, `--emit-llvm-ir` and `--emit-asm` show a single LLVM IR input as the build compiles it
+    - `.S` is refused, since ghoti has no C preprocessor, and so is source another compiler builds (`.c`, `.cpp`, `.rs`, ...), with what to do instead
+    - Every object and archive member a build is handed is searched for calls into compiler_rt, which is then built and linked as it is for ghoti's own code
+    - **Breaking:** `build-obj` no longer ignores `--object`: the object is merged in, or refused where it can't be
+    - Fixed: a static library given an archive nested it as a single member, which no linker reads
 - `--target` is checked before anything is compiled, so a misspelled triple or an architecture without a backend is an error that points at `ghoti targets` instead of a failure in code generation
     - An architecture, operating system or ABI nothing knows is named, with the closest known name: `unknown operating system 'linx' in target 'x86_64-unknown-linx-gnu'; did you mean 'linux'?`
     - `ghoti lsp --target` is checked the same way, and a `target` setting the editor sends that nothing builds for is left out

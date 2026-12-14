@@ -40,6 +40,7 @@
 #include <stdx/utility.hh>
 
 #include "compiler/codegen/error.hh"
+#include "compiler/codegen/foreign_input.hh"
 #include "compiler/codegen/linker.hh"
 #include "compiler/codegen/llvm_lowering.hh"
 #include "compiler/codegen/llvm_optimizer.hh"
@@ -576,6 +577,7 @@ auto backend::emit_dynamic_library(gir::module_t&               gir_module,
     effective_linker_opts.libraries = libraries;
     effective_linker_opts.imports   = imports;
     TRY(add_compiler_rt(effective_linker_opts, target_opts, temp_obj_path));
+    TRY(add_input_compiler_rt(effective_linker_opts, target_opts, linker_opts.objects));
     return link_dynamic_library(temp_obj_path, output_path, target_opts, effective_linker_opts);
 }
 
@@ -782,6 +784,7 @@ auto backend::link_artifact(gir::module_t&               gir_module,
         TRY(add_compiler_rt(effective_linker_opts, target_opts, unit->path));
         objects.emplace_back(unit->path);
     }
+    TRY(add_input_compiler_rt(effective_linker_opts, target_opts, linker_opts.objects));
     effective_linker_opts.objects = objects;
     return link_executable(temp_obj_path, output_path, target_opts, effective_linker_opts);
 }

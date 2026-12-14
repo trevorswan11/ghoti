@@ -41,6 +41,26 @@
 
 namespace ghoti::clap {
 
+namespace {
+
+constexpr auto INPUT_FILES_HELP{
+    "Input files: a source file (.gh), and objects (.o / .obj), archives (.a / .lib), shared "
+    "libraries (.so / .dylib / .dll), assembly (.s) or LLVM IR (.ll / .bc)"};
+constexpr auto OBJECT_HELP{"Link an object file or archive, or an assembly (.s) or LLVM IR "
+                           "(.ll / .bc) file compiled first"};
+
+// `run`, `test` and `analyze` start from ghoti source, which other inputs can't stand in for
+[[nodiscard]] auto require_source(const cmd::build::options& opts,
+                                  std::string_view           command,
+                                  std::ostream& error_stream) -> stdx::result<void, error> {
+    if (!opts.input_path.empty()) { return {}; }
+    return fatal_error(error_stream,
+                       fmt::format("'ghoti {}' needs a ghoti source file", command),
+                       error::MISSING_INPUT_FILE);
+}
+
+} // namespace
+
 parser::parser(i32 argc, char** argv, std::ostream& error_stream, bool ensure_utf8) noexcept
     : argc_{argc}, error_stream_{error_stream} {
     PROFILE_FUNCTION();
@@ -172,18 +192,21 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
     if (test_cmd->parsed()) {
         auto opts{TRY(cmd::build::options::process_raw(
             test_opts_, codegen::output_type::EXECUTABLE, error_stream_))};
+        TRY(require_source(opts, "test", error_stream_));
         return stdx::make_box<cmd::test_cmd>(std::move(opts), error_stream_);
     }
 
     if (run_cmd->parsed()) {
         auto opts{TRY(cmd::build::options::process_raw(
             run_opts_, codegen::output_type::EXECUTABLE, error_stream_))};
+        TRY(require_source(opts, "run", error_stream_));
         return stdx::make_box<cmd::run_cmd>(std::move(opts), error_stream_);
     }
 
     if (analyze_cmd->parsed()) {
         auto opts{TRY(cmd::build::options::process_raw(
             analyze_opts_, codegen::output_type::OBJECT, error_stream_))};
+        TRY(require_source(opts, "analyze", error_stream_));
         // Nothing is written but the requested dumps
         opts.output_path.clear();
         return stdx::make_box<cmd::analyze_cmd>(std::move(opts), analyze_as_test_, error_stream_);
@@ -245,14 +268,14 @@ auto parser::setup_lsp_subcmd() -> gsl::not_null<CLI::App*> {
 
 auto parser::setup_build_obj_subcmd() -> gsl::not_null<CLI::App*> {
     auto* sub{app_.add_subcommand("build-obj", "Build an object file from source")};
-    sub->add_option("input_file", build_obj_opts_.input, "Input source file (.gh)")->required();
+    sub->add_option("input_files", build_obj_opts_.inputs, INPUT_FILES_HELP)->required();
     cmd::build::setup_flags(sub, build_obj_opts_, "Output object file (.o / .obj)");
     return sub;
 }
 
 auto parser::setup_build_exe_subcmd() -> gsl::not_null<CLI::App*> {
     auto* sub{app_.add_subcommand("build-exe", "Build an executable binary from source")};
-    sub->add_option("input_file", build_exe_opts_.input, "Input source file (.gh)")->required();
+    sub->add_option("input_files", build_exe_opts_.inputs, INPUT_FILES_HELP)->required();
     cmd::build::setup_flags(sub, build_exe_opts_, "Output executable binary");
     cmd::build::add_compiler_rt_option(sub, build_exe_opts_);
     return sub;
@@ -260,7 +283,7 @@ auto parser::setup_build_exe_subcmd() -> gsl::not_null<CLI::App*> {
 
 auto parser::setup_build_lib_subcmd() -> gsl::not_null<CLI::App*> {
     auto* sub{app_.add_subcommand("build-lib", "Build a static or dynamic library from source")};
-    sub->add_option("input_file", build_lib_opts_.input, "Input source file (.gh)")->required();
+    sub->add_option("input_files", build_lib_opts_.inputs, INPUT_FILES_HELP)->required();
     sub->add_flag("--dynamic,--shared", build_lib_opts_.dynamic, "Build a dynamic / shared library")
         ->default_val(build_lib_opts_.dynamic);
     cmd::build::setup_flags(
@@ -276,7 +299,8 @@ auto parser::setup_run_subcmd() -> gsl::not_null<CLI::App*> {
     sub->add_option("-m,--module",
                     run_opts_.module_raw_args,
                     "Register a library module (format: <name>,<path>)");
-    sub->add_option("--object", run_opts_.extra_objects, "Link precompiled object file or library");
+    sub->add_option("--object", run_opts_.extra_objects, OBJECT_HELP);
+    cmd::build::add_input_kind_options(sub, run_opts_);
     sub->add_option(
         "-L,--library-path", run_opts_.library_paths, "Add directory to library search paths");
     sub->add_option("-l,--library", run_opts_.libraries, "Link against library name");
