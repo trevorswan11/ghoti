@@ -489,7 +489,8 @@ auto type_translator::translate_closure(const sema::types::closure_t& c, const s
     element_types.reserve(c.captures.size());
     wanted.reserve(c.captures.size());
     for (const auto& capture : c.captures) {
-        element_types.emplace_back(translate(*capture.storage_type));
+        // A `void` capture still takes its slot, as an empty struct, so the indices hold
+        element_types.emplace_back(translate_slot(*capture.storage_type));
         wanted.emplace_back(gir::align_of(*capture.storage_type, layout));
     }
     set_padded_body(closure_ty, element_types, wanted, false);

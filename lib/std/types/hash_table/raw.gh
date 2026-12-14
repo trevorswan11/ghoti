@@ -2359,6 +2359,11 @@ pub const RawExtractIf = fn(comptime T: type): type {
             }
             return .none;
         };
+
+        /// The number of elements left to check.
+        @[inline(.always)] pub const len = fn(&self): usize {
+            return self.iter.len();
+        };
     };
 };
 

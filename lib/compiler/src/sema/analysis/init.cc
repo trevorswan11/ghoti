@@ -174,8 +174,7 @@ auto analyzer::init_struct(inst_id inst, sema::type& type, const source& src) ->
     }
 
     // A field without `pub` is only written from the module declaring its type, as it is read
-    const auto n{comp_.nominal_of(type)};
-    if (!(n && n->in_call) && !may_read_private(st.enclosing)) {
+    if (!may_read_private(st.enclosing)) {
         for (const auto at : indices) {
             if (st.is_field_public(at)) { continue; }
             return comp_.report(u_,
@@ -510,8 +509,7 @@ auto analyzer::analyze_with_init(inst_id inst) -> result<operand> {
         warn_deprecated_field(type, indices.back(), src);
         note_init_field(inst, entry.name, type, indices.back());
     }
-    const auto n{comp_.nominal_of(type)};
-    if (!(n && n->in_call) && !may_read_private(st->enclosing)) {
+    if (!may_read_private(st->enclosing)) {
         for (const auto at : indices) {
             if (st->is_field_public(at)) { continue; }
             return comp_.report(u_,
