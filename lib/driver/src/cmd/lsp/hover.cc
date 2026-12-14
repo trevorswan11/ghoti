@@ -15,6 +15,7 @@
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 
+#include "compiler/ast/attribute_docs.hh"
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
@@ -153,7 +154,7 @@ auto attribute_card(const mod::module_t& entry, source_location target)
     -> stdx::option<hover_card> {
     const auto context{lsp::attribute_context_at(std::string_view{entry.source}, target)};
     if (!context || context->in_args_of || context->after_dot) { return stdx::none; }
-    const auto spec{ast::attribute_spec_of(context->word)};
+    const auto spec{ast::attribute_doc_of(context->word)};
     if (!spec) { return stdx::none; }
     const auto token{token_at(std::string_view{entry.source}, target)};
     return hover_card{

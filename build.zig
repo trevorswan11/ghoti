@@ -248,6 +248,10 @@ pub const ProjectPaths = struct {
     const keyword_table = site ++ "internal/keywords/keywords.json";
     const keyword_table_reader = "lib/compiler/src/syntax/keyword_docs.cc";
 
+    // The attribute table the docs site shares, and the one file that includes its rows
+    const attribute_table = site ++ "internal/attributes/attributes.json";
+    const attribute_table_reader = "lib/compiler/src/ast/attribute_docs.cc";
+
     // Header roots each artifact can see, hashed into its dependency stamp
     const support_deps = [_][]const u8{ support.inc, support.src };
     const compiler_deps = support_deps ++ [_][]const u8{ compiler.inc, compiler.src };
@@ -528,6 +532,16 @@ pub const BuildHelper = struct {
         return dir;
     }
 
+    /// An include directory holding `include_path`, the rows of the attribute table in `table`
+    pub fn attributeRows(b: *std.Build, include_path: []const u8, table: std.Build.LazyPath) std.Build.LazyPath {
+        const run = b.addRunArtifact(compile(b));
+        run.addArg("attributes");
+        const dir = run.addOutputDirectoryArg("include");
+        run.addArg(include_path);
+        run.addFileArg2(table, .{ .make_absolute = true });
+        return dir;
+    }
+
     /// An include directory holding `include_path`, the rows of the keyword table in `table`
     pub fn keywordRows(b: *std.Build, include_path: []const u8, table: std.Build.LazyPath) std.Build.LazyPath {
         const run = b.addRunArtifact(compile(b));
@@ -696,6 +710,7 @@ fn addArtifacts(
                         std.fs.path.basename(ProjectPaths.builtin_embedder),
                         std.fs.path.basename(ProjectPaths.builtin_table_reader),
                         std.fs.path.basename(ProjectPaths.keyword_table_reader),
+                        std.fs.path.basename(ProjectPaths.attribute_table_reader),
                     },
                 }),
                 .flags = config.cxx_flags,
@@ -715,12 +730,13 @@ fn addArtifacts(
                 b.path(ProjectPaths.support.inc),
                 BuildHelper.builtinRows(b, "ghoti/builtin_rows.inc", b.path(ProjectPaths.builtin_table)),
                 BuildHelper.keywordRows(b, "ghoti/keyword_rows.inc", b.path(ProjectPaths.keyword_table)),
+                BuildHelper.attributeRows(b, "ghoti/attribute_rows.inc", b.path(ProjectPaths.attribute_table)),
             },
             .system_include_paths = &.{ boost_int128_inc, incbin_inc },
             .config_headers = &.{config_h},
             .link_libraries = &.{libstdx},
             .cxx = .{
-                .files = &.{ ProjectPaths.builtin_table_reader, ProjectPaths.keyword_table_reader },
+                .files = &.{ ProjectPaths.builtin_table_reader, ProjectPaths.keyword_table_reader, ProjectPaths.attribute_table_reader },
                 .flags = config.cxx_flags,
             },
         }),
@@ -1233,6 +1249,7 @@ fn nameTablesInclude(b: *std.Build) !std.Build.LazyPath {
     const files = b.addWriteFiles();
     _ = files.add("ghoti/builtin_names.inc", try build_helper.builtinNames(b.allocator, ProjectPaths.builtin_table, try readTable(b, ProjectPaths.builtin_table)));
     _ = files.add("ghoti/keyword_names.inc", try build_helper.keywordNames(b.allocator, ProjectPaths.keyword_table, try readTable(b, ProjectPaths.keyword_table)));
+    _ = files.add("ghoti/attribute_names.inc", try build_helper.attributeNames(b.allocator, ProjectPaths.attribute_table, try readTable(b, ProjectPaths.attribute_table)));
     return files.getDirectory();
 }
 

@@ -35,22 +35,11 @@ enum class calling_convention : u8 {
     -> stdx::option<calling_convention>;
 [[nodiscard]] auto calling_convention_name(calling_convention conv) noexcept -> std::string_view;
 
+// What an `@[...]` list can name, from the table shared with the docs site
 enum class attribute_kind : u8 {
-    DISCARDABLE,
-    INLINE,
-    NAKED,
-    ALIGN,
-    DEPRECATED,
-    VISIBILITY,
-    TESTING,
-    NO_BUILTINS,
-    TARGET_FEATURES,
-    DERIVE,
-    MARK,
-    EXCLUDES,
-    FLATTEN,
-    LINK,
-    CFG,
+#define GHOTI_ATTRIBUTE(id, spelling, min_args, max_args, targets, repeatable) id,
+#include "ghoti/attribute_names.inc"
+#undef GHOTI_ATTRIBUTE
 };
 
 // Mirrors `builtin.BranchHint`
@@ -108,8 +97,6 @@ struct attribute_spec {
     u8               min_args;
     u8               max_args;
     attribute_target targets;
-    std::string_view signature; // For tooling, e.g. `visibility(builtin.Visibility)`
-    std::string_view doc;
     // Whether one list may name it more than once
     bool repeatable{false};
 };

@@ -1403,6 +1403,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - It goes on a declaration at module level, on a member and on a local, beside any other attribute, and on an import: `@[cfg(os == .windows)] import "windows.gh" as sys;`
     - On a field or a function literal it is an error that points at `@cfg(...) { ... }`
     - The language server fades a declaration or import its `@[cfg]` leaves out, as it does an arm of a `@cfg` chain
+- The attributes an `@[...]` list takes come from one table, `site/internal/attributes/attributes.json`: the compiler's list of them, what each may be written on and how many arguments it takes, and the text the language server completes and hovers with are all generated from it, and the build fails when an entry is malformed (#1230)
 - `@[flatten]` on a struct or union field makes that field's own fields reachable from the type holding it, as a C anonymous member's are: with `@[flatten] body: extern union { key: Key, mouse: Mouse }`, `event.key` is `event.body.key` (#1168)
     - The field keeps its name, and both spellings reach the same storage, through pointers and at compile time too; a flattened field's own flattened fields are reached as well
     - A name it brings in that the type already has, directly or through another flattened field, is an error at the declaration
