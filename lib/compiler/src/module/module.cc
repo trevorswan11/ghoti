@@ -329,6 +329,17 @@ auto module_manager::find_loaded_library_module(std::string_view name) const
     return find_loaded(*path);
 }
 
+auto module_manager::find_loaded_library_module(std::string_view             name,
+                                                const std::filesystem::path& importer_dir) const
+    -> stdx::option<const module_t&> {
+    if (const auto scope{importer_dir.empty() ? stdx::none : package_of(importer_dir)}) {
+        const auto named{std::ranges::find(
+            scope->imports, name, &std::pair<std::string, std::filesystem::path>::first)};
+        if (named != scope->imports.end()) { return find_loaded(named->second); }
+    }
+    return find_loaded_library_module(name);
+}
+
 auto module_manager::add_library_module(std::string_view name, const std::filesystem::path& path)
     -> stdx::result<void, diagnostic> {
     PROFILE_FUNCTION();

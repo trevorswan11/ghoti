@@ -65,6 +65,7 @@ analysis_session::analysis_session(mod::overlay_loader&            loader,
         : shared         ? *shared
                          : std::filesystem::temp_directory_path(ec) / "ghoti-cache");
     manager_.set_c_headers(*c_headers_);
+    manager_.set_packages(config.packages);
     if (const auto checked{mod::check_overrides()}; !checked) {
         fmt::println(error_stream, "{}", checked.error());
         return;

@@ -139,7 +139,9 @@ auto server_settings::read(json_view options, const std::filesystem::path& root)
     // An unchanged configuration keeps its object, so what was built for it stays usable
     if (!(config == *analysis)) { out.analysis = stdx::make_rc<const analysis_config>(config); }
 
-    out.inlay_hints = inlay_hint_kinds::from(options.member("inlayHints"), inlay_hints);
+    read_strings(options.member("features"), out.features);
+    out.default_features = options.value("defaultFeatures", default_features);
+    out.inlay_hints      = inlay_hint_kinds::from(options.member("inlayHints"), inlay_hints);
     const auto workspace{options.member("workspace")};
     if (const auto excludes{workspace.member("exclude")}; excludes.is_array()) {
         out.workspace_excludes.clear();

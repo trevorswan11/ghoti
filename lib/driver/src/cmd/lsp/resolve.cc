@@ -141,7 +141,7 @@ auto imported_module(const mod::module_manager& manager,
     }
     const auto library{from.ast.get_as_opt<ast::identifier_expr>(import_node.payload)};
     if (!library) { return stdx::none; }
-    return manager.find_loaded_library_module(library->name);
+    return manager.find_loaded_library_module(library->name, from.parent_path);
 }
 
 auto statement_of(const sema::index::symbol_ref& symbol) -> stdx::option<found_declaration> {

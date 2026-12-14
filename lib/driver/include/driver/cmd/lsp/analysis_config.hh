@@ -9,6 +9,7 @@
 #include <stdx/types.hh>
 
 #include "compiler/codegen/target.hh"
+#include "compiler/module/module.hh"
 #include "compiler/sema/context.hh"
 #include "compiler/sema/warnings.hh"
 #include "driver/cmd/build/options.hh"
@@ -28,6 +29,8 @@ struct analysis_config {
     stdx::option<std::filesystem::path> cache_dir{};
     // How many compile-time instructions one analysis may run, unbounded when none
     stdx::option<u64> comptime_step_limit{50'000'000};
+    // The workspace's package and each one it reaches, with its own imports and features
+    std::vector<mod::package_scope> packages{};
 
     [[nodiscard]] auto target_options() const -> codegen::target_options;
     [[nodiscard]] auto operator==(const analysis_config& other) const -> bool;

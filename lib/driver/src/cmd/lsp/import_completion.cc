@@ -162,6 +162,17 @@ auto importable_completions(const mod::module_manager& manager,
     if (std_root) { add_reachable(manager, *std_root, "std", in_std); }
     const auto std_folder{std_root ? std_root->parent_path : std::filesystem::path{}};
 
+    // What the file's package depends on is named through the dependency, as `std` is
+    module_paths in_dependencies;
+    const auto   package{manager.package_of(module.path)};
+    if (package) {
+        for (const auto& [name, root] : package->imports) {
+            if (const auto loaded{manager.find_loaded(root)}) {
+                add_reachable(manager, *loaded, name, in_dependencies);
+            }
+        }
+    }
+
     const std::string_view source{module.source};
     const source_location  top{import_line(module), 0};
     const auto             importing{[&](std::string statement) {
@@ -185,7 +196,15 @@ auto importable_completions(const mod::module_manager& manager,
             if (taken.contains("std")) { return; }
             prefix = found->second;
             edits  = importing("import std;");
+        } else if (const auto reach{in_dependencies.find(&other)}; reach != in_dependencies.end()) {
+            const auto dependency{stdx::string::substr(reach->second, 0, reach->second.find('.'))};
+            if (taken.contains(dependency)) { return; }
+            prefix = reach->second;
+            edits  = importing(fmt::format("import {};", dependency));
         } else {
+            // Another package's file is reached through that package, never by a path into it
+            const auto owner{manager.package_of(path)};
+            if (owner && (!package || owner.get() != package.get())) { return; }
             const auto relative{path.lexically_relative(module.parent_path)};
             const auto inside_std{!std_folder.empty() &&
                                   !path.lexically_relative(std_folder)
