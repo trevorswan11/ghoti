@@ -95,7 +95,7 @@ TEST_CASE("comptime-fits coercion diagnostics in type checker (D3)") {
     }
 }
 
-TEST_CASE("compile-time floats past their type's range round to infinity or zero, as in Zig") {
+TEST_CASE("compile-time floats past their type's range round to infinity or zero") {
     CHECK(helpers::compile_and_run(R"(
         const BIG = 1e300;
         const g = fn(x: f16): f16 { return x; };

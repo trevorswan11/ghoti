@@ -1212,11 +1212,11 @@ auto generator::lower_node(ast::node_id id, const ast::match_expr& node) -> ref 
             report(location_of(node.matcher),
                    sema::error::ILLEGAL_MATCH_PATTERN,
                    "A match on several values lists each one, so it can't spread a pack; bind "
-                   "them first, as in `let t = .{{ rest... }};`");
+                   "them first");
         } else if (listed->initializers.size() == 1) {
             report(location_of(node.matcher),
                    sema::error::ILLEGAL_MATCH_PATTERN,
-                   "A match on one value takes it alone, as in 'match (x)'");
+                   "A match on one value takes it alone");
         }
         for (const auto& entry : listed->initializers) {
             const auto name{

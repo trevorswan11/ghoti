@@ -306,9 +306,8 @@ auto parser::setup_lsp_subcmd() -> gsl::not_null<CLI::App*> {
         ->check(CLI::NonNegativeNumber);
     sub->add_flag("--supervised", lsp_supervised_, "Run as the server a supervisor restarts")
         ->group("");
-    sub->add_option("--log-file",
-                    lsp_log_file_,
-                    "Append what the server does to this file, as well as to stderr")
+    sub->add_option(
+           "--log-file", lsp_log_file_, "Append what the server does to this file tee'd to stderr")
         ->type_name("FILE");
     sub->add_option("-m,--module",
                     lsp_analysis_opts_.module_raw_args,

@@ -407,19 +407,18 @@ auto analyzer::pack_as_array(gsl::span<const operand> elements, const source& sr
     for (const auto& element : elements) {
         const auto index{comptime_value(element)};
         if (!index) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::TYPE_CAPTURES_RUNTIME_VALUE,
-                                "A type can only use a pack whose values are known at compile "
-                                "time, as a `comptime` pack's are");
+            return comp_.report(
+                u_,
+                src,
+                sema::error::TYPE_CAPTURES_RUNTIME_VALUE,
+                "A type can only use a pack whose values are known at compile time");
         }
         auto& type{type_of(element)};
         if (element_type && !sema::is_same_unqualified(*element_type, type)) {
             return comp_.report(u_,
                                 src,
                                 sema::error::TYPE_CAPTURES_RUNTIME_VALUE,
-                                "A type can't capture a pack of values of different types yet; "
-                                "give the pack a type, as in `comptime xs: T...`");
+                                "A type can't capture a pack of values of different types");
         }
         element_type.emplace(type);
         known.emplace_back(*index);
@@ -984,8 +983,7 @@ auto analyzer::resolve_enum(nominal& n) -> result<void> {
         return comp_.report(u_,
                             src,
                             sema::error::LITERAL_OUT_OF_RANGE,
-                            "An enum's values need a backing integer wider than 128 bits; write "
-                            "one, as in `enum : u256 { ... }`");
+                            "An enum's values need a backing integer wider than 128 bits");
     }
 
     auto&       underlying{*backing};
@@ -1134,8 +1132,7 @@ auto analyzer::member_of(sema::type& owner, std::string_view name, const source&
                 u_,
                 src,
                 sema::error::AMBIGUOUS_METHOD,
-                fmt::format("`{}` gets a member `{}` from both `{}` and `{}`; name the one meant, "
-                            "as in `{}.{}(...)`",
+                fmt::format("`{}` gets a member `{}` from both `{}` and `{}`",
                             ctx.type_display_name(owner),
                             name,
                             ctx.type_display_name(*found_in->interface),

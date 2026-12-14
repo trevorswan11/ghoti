@@ -81,8 +81,7 @@ TEST_CASE("An import takes only the attributes that say how a C header is linked
          {"@[link(3)] import c \"a.h\" as a;", "@[link(\"\")] import c \"a.h\" as a;"}) {
         helpers::test_parser_fail(
             source,
-            syntax::diagnostic{"Attribute 'link' takes the library's name as a string, as in "
-                               "'@[link(\"sqlite3\")]'",
+            syntax::diagnostic{"Attribute 'link' takes the library's name as a string",
                                syntax::error::ATTRIBUTE_ARITY,
                                std::pair{0UZ, std::string_view{source}.find("import")}});
     }

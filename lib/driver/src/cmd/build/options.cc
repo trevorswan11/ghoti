@@ -897,10 +897,8 @@ auto add_c_header_options(gsl::not_null<CLI::App*> subcmd, c_header_options& opt
                      opts.no_system_includes,
                      "Leave this machine's C library and SDK headers out of the search");
     subcmd
-        ->add_option("--c-flag",
-                     opts.flags,
-                     "Hand clang an argument as written when it compiles a C source, as "
-                     "'--c-flag=-fwrapv'; repeatable")
+        ->add_option(
+            "--c-flag", opts.flags, "Hand clang an argument as written when it compiles a C source")
         ->allow_extra_args(false)
         ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
 }

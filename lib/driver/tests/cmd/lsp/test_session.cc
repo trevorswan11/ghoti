@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -6,12 +7,14 @@
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <gsl/util>
+#include <stdx/option.hh>
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "catch2/catch_message.hpp"
 #include "driver/cmd/lsp/json.hh"
-#include "driver/cmd/lsp/server.hh"
+#include "driver/cmd/lsp/rpc.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 #include "helpers/json_read.hh"
 #include "helpers/lsp_session.hh"

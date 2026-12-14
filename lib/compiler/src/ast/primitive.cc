@@ -312,7 +312,7 @@ auto float_literal_expr::parse(syntax::parser& parser)
         dot != std::string_view::npos &&
         (dot + 1 >= mantissa.size() || !std::isxdigit(static_cast<u8>(mantissa[dot + 1])) ||
          (!hex && !std::isdigit(static_cast<u8>(mantissa[dot + 1]))))) {
-        return make_syntax_err("A '.' in a number needs a digit after it, as in `1.0e5`",
+        return make_syntax_err("A '.' in a number needs a digit after it",
                                syntax::error::INVALID_NUMBER_LITERAL,
                                start_token);
     }

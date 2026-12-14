@@ -678,8 +678,7 @@ auto import_stmt::parse(syntax::parser& parser, stdx::option<attribute_list> att
         }
         const auto name{parser.get_ast().get_as_opt<string_expr>(item.args.front())};
         if (!name || name->value.empty()) {
-            return make_syntax_err("Attribute 'link' takes the library's name as a string, as in "
-                                   "'@[link(\"sqlite3\")]'",
+            return make_syntax_err("Attribute 'link' takes the library's name as a string",
                                    syntax::error::ATTRIBUTE_ARITY,
                                    start_token);
         }

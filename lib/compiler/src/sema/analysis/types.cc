@@ -1002,7 +1002,7 @@ auto analyzer::analyze_func(inst_id inst) -> result<operand> {
                                 src_of(inst),
                                 sema::error::COMPTIME_EVALUATION_FAILED,
                                 "A function literal outside a function must be the value of a "
-                                "declaration, as in `const f = fn(...) ...;`");
+                                "declaration");
         }
         return declare_further_literal(inst, member_context_here());
     }

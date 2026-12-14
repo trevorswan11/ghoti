@@ -862,7 +862,7 @@ auto analyzer::builtin_overflow(syntax::builtin_t    which,
                             arg_src(src, 0).value_or(src),
                             sema::error::TYPE_MISMATCH,
                             fmt::format("'{}' needs an operand with an integer type to wrap in; "
-                                        "give one a type, as in `@as(u8, 250)`",
+                                        "give one a type",
                                         name));
     }
 

@@ -1269,11 +1269,8 @@ auto analyzer::literal_value(const enum_literal& literal) -> ip::index {
 auto analyzer::concrete(const operand& op, const source& src) -> result<operand> {
     if (const auto cast{op.as_opt<cast_ref>()}) { return cast_target_inferred(*cast, stdx::none); }
     if (op.is<slice_literal>()) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::TYPE_MISMATCH,
-                            "`&.{ ... }` needs a slice type to take, as in `const s: []T = &.{ ... "
-                            "};`");
+        return comp_.report(
+            u_, src, sema::error::TYPE_MISMATCH, "`&.{ ... }` needs a slice type to take");
     }
     if (const auto init{op.as_opt<anon_init>()}; init && mod().tag_of(init->inst) == tag::range) {
         return range_value(init->inst, stdx::none, src);
@@ -1446,16 +1443,14 @@ auto analyzer::as_runtime(const operand& op, const source& src) -> result<gir::v
                             src,
                             sema::error::TYPE_MISMATCH,
                             "This method comes from an impl its result type picks, so it needs "
-                            "a type to return here, as in `let y: T = x.f();`, or name the "
-                            "interface, as in `I(T).f(x)`");
+                            "a type to return here");
     }
     if (typed.is<anon_init>() || typed.is<enum_literal>() || typed.is<implicit_call>() ||
         typed.is<implicit_unwrap>()) {
         return comp_.report(u_,
                             src,
                             sema::error::TYPE_MISMATCH,
-                            "An untyped `.{ ... }` or `.name` needs a type to take here; write "
-                            "its type, as in `T{ ... }` or `T.name`");
+                            "An untyped `.{ ... }` or `.name` needs a type to take here");
     }
 
     // A function item's value is its code address, named by its symbol

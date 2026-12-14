@@ -230,7 +230,7 @@ class runner {
                 if (path.extension() != GHOTI_EXTENSION || !is_module_name(path.stem().string())) {
                     problems.emplace_back(sema::error::INVALID_MANIFEST,
                                           "A generated file is ghoti source the package imports "
-                                          "by its name, as 'tables.gh' is 'import tables;'",
+                                          "by its name",
                                           at);
                 } else if (!std::filesystem::is_regular_file(path, ec)) {
                     problems.emplace_back(

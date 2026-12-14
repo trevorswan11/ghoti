@@ -397,8 +397,7 @@ auto compilation::impl_params_for(const impl_entry&                     entry,
         record_reader p{m, m.data_of(*blanket).pl.extra};
         p.skip_str();
         if (written_type(m, p.body_field()) != well_known::type_type) {
-            return broken("A blanket impl targets a `type` parameter, as in "
-                          "`impl(T: type) I for T`");
+            return broken("A blanket impl targets a `type` parameter");
         }
         if (shape.interface.empty()) {
             return broken("A blanket impl implements an interface; `impl(T: type) T` would give "
@@ -407,9 +406,7 @@ auto compilation::impl_params_for(const impl_entry&                     entry,
         const auto at{std::ranges::find(shape.params, *blanket) - shape.params.begin()};
         unified.bound[static_cast<usize>(at)].emplace(target.get_ip_index());
     } else if (!pattern || !is_impl_shape(m, *pattern)) {
-        return broken("A parameterized impl's target calls a type constructor with its "
-                      "parameters, as in `impl(T: type) I for Box(T)`, or spells a slice, array, "
-                      "pointer, `@Int`, `@Float` or `@Vector` over them");
+        return broken("A parameterized impl's target calls a type constructor with its parameters");
     }
     if (!blanket) {
         const bool calls{m.tag_of(*pattern) == tag::call || m.tag_of(*pattern) == tag::field_call};
@@ -429,8 +426,7 @@ auto compilation::impl_params_for(const impl_entry&                     entry,
             if (unified.bound[k]) { continue; }
             if (!iface_pattern || !TRY(pattern_mentions(entry, *iface_pattern, shape.params[k]))) {
                 return broken("Each impl parameter must be an argument of a type constructor the "
-                              "target or the interface calls, as in `Pair(Box(T), i32)` or "
-                              "`Into(U)`");
+                              "target or the interface calls");
             }
         }
         if (!wanted) {

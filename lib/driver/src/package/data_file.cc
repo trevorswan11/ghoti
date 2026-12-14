@@ -260,7 +260,7 @@ auto data_file::check_shape(sema::diagnostics& found) const -> stdx::option<shap
             if (!library || library->name != SCHEMA_MODULE || import->alias ||
                 import->is_c_header || import->attributes || ast::import_stmt::is_public(root)) {
                 refuse_at(root,
-                          fmt::format("{} imports only 'build', as 'import build;'", kind_.file));
+                          fmt::format("{} imports only 'build' via 'import build;'", kind_.file));
             }
             imported = true;
             continue;

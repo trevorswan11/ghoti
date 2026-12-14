@@ -232,7 +232,7 @@ const foo = fn(): bool {
 };
 )",
         sema::diagnostic{"'@addWithOverflow' needs an operand with an integer type to wrap in; "
-                         "give one a type, as in `@as(u8, 250)`",
+                         "give one a type",
                          sema::error::TYPE_MISMATCH,
                          std::pair{2UZ, 29UZ}});
 }

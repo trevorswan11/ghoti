@@ -434,7 +434,7 @@ auto analyzer::analyze_binary(inst_id inst, tag t) -> result<operand> {
                                 src,
                                 sema::error::TYPE_MISMATCH,
                                 "An inferred cast compared with an untyped value has no type to "
-                                "take; write the type, as in `@as(T, ...)`");
+                                "take; write the type");
         }
 
         return cast_ref{inst};

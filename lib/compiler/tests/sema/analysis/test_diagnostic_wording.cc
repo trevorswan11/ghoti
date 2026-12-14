@@ -36,8 +36,7 @@ TEST_CASE("A naked function holds only inline assembly") {
                           sema::error::ILLEGAL_ATTRIBUTE));
 }
 
-TEST_CASE("A declaration exported as `main` beside a declared `main` is an error, as with "
-          "`@export`") {
+TEST_CASE("A declaration exported as `main` beside a declared `main` is an error") {
     CHECK(helpers::raised(R"(
         export("main") const a = fn(): i32 { return 0; };
         pub const main = fn(): i32 { return 1; };
