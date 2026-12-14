@@ -1,6 +1,8 @@
 #pragma once
 
+#include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <stdx/option.hh>
@@ -26,6 +28,8 @@ struct function_decl {
     std::vector<parameter> parameters{};
     std::string            result;
     bool                   variadic{false};
+    // The calling convention as `callconv(.name)` takes it, empty for C's own
+    std::string convention{};
 };
 
 // A C variable with external linkage
@@ -85,6 +89,8 @@ struct declaration {
     std::string c_name;
     origin      from{};
     body_t      body;
+    // The declarations its types name, by their ghoti names
+    std::vector<std::string> uses{};
 };
 
 // Something the header declares that isn't translated, or is only in part, and why
@@ -94,6 +100,14 @@ struct skipped {
     origin      from{};
 };
 
+// How C's declarations are read into ghoti's
+struct lower_options {
+    // Whether a name can't be written bare in ghoti, so it is quoted as `@"name"`
+    std::function<bool(std::string_view)> is_reserved{};
+    // Whether a pointer C marks `_Nonnull` is a reference, which is never null
+    bool nullability{true};
+};
+
 // Everything a header declares, in ghoti's terms
 struct module_t {
     std::vector<declaration> declarations{};
@@ -101,5 +115,10 @@ struct module_t {
     // The target the header was read for
     std::string triple{};
 };
+
+// Keeps the declarations `allow` names, all of them when it is empty, less the ones `block` names
+auto filter(module_t&                       translated,
+            const std::vector<std::string>& allow,
+            const std::vector<std::string>& block) -> void;
 
 } // namespace ghoti::translate_c

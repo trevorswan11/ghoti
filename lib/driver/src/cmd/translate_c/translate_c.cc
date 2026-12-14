@@ -100,7 +100,8 @@ auto translate_c_cmd::execute() -> stdx::result<void, clap::error> {
                                  clap::error::INVALID_TARGET);
     }
 
-    const auto result{translate_c::read({
+    const auto reserved{[](std::string_view name) { return syntax::identifier_needs_raw(name); }};
+    auto       result{translate_c::read({
         .header               = opts_.header,
         .triple               = opts_.target.value_or(std::string{}),
         .include_dirs         = opts_.include_dirs,
@@ -112,6 +113,7 @@ auto translate_c_cmd::execute() -> stdx::result<void, clap::error> {
         .builtin_include_dir  = mod::find_lib_path("libc/include"),
         .host_system_includes = !opts_.no_system_includes,
         .extra_args           = opts_.clang_args,
+        .lowering             = {.is_reserved = reserved, .nullability = !opts_.no_nullability},
     })};
 
     header_sources       sources;
@@ -148,15 +150,17 @@ auto translate_c_cmd::execute() -> stdx::result<void, clap::error> {
                                  clap::error::TRANSLATION_FAILED);
     }
 
-    const auto source{translate_c::write(
-        result.translated,
-        {
-            .banner      = fmt::format("Translated from {} by ghoti {} for {}",
-                                       opts_.header.filename().string(),
-                                       GHOTI_VERSION_STR,
-                                       result.translated.triple),
-            .is_reserved = [](std::string_view name) { return syntax::identifier_needs_raw(name); },
-        })};
+    translate_c::filter(result.translated, opts_.allow, opts_.block);
+    const auto source{
+        translate_c::write(result.translated,
+                           {
+                               .banner      = fmt::format("Translated from {} by ghoti {} for {}",
+                                                          opts_.header.filename().string(),
+                                                          GHOTI_VERSION_STR,
+                                                          result.translated.triple),
+                               .library     = opts_.library,
+                               .is_reserved = reserved,
+                           })};
     const auto text{formatted(source)};
     if (!text) {
         return clap::fatal_error(error_stream_,

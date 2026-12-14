@@ -33,6 +33,7 @@ struct read_options {
     bool host_system_includes{true};
     // Arguments handed to clang as they are, after every other
     std::vector<std::string> extra_args{};
+    lower_options            lowering{};
 };
 
 enum class severity : u8 {

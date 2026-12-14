@@ -34,10 +34,22 @@ class writer {
         return std::string{name};
     }
 
-    // The `extern` a symbol is declared with, naming it only where ghoti's name differs
-    [[nodiscard]] auto external(const declaration& decl) const -> std::string {
-        return decl.name == decl.c_name ? std::string{"extern"}
-                                        : fmt::format("extern(\"{}\")", decl.c_name);
+    // The `extern` and the name a symbol is declared with, where only a library lets one differ
+    struct linked {
+        std::string external;
+        std::string name;
+        // Whether the declaration carries the linker's name in place of C's
+        bool renamed{false};
+    };
+    [[nodiscard]] auto link(const declaration& decl) const -> linked {
+        if (options_.library.empty()) {
+            return {"extern", named(decl.c_name), decl.c_name != decl.name};
+        }
+        if (decl.c_name == decl.name) {
+            return {fmt::format("extern(\"{}\")", options_.library), named(decl.name)};
+        }
+        return {fmt::format("extern(\"{}\", \"{}\")", options_.library, decl.c_name),
+                named(decl.name)};
     }
 
     auto declare(const declaration& decl, const function_decl& fn) -> void {
@@ -47,18 +59,28 @@ class writer {
         }
         if (fn.variadic) { parameters += "..."; }
         if (parameters.ends_with(", ")) { parameters.resize(parameters.size() - 2); }
-        out_ += fmt::format("pub {} const {}: extern fn({}): {};\n",
-                            external(decl),
-                            named(decl.name),
+        const auto as{link(decl)};
+        out_ += fmt::format("pub {} const {}: extern fn({}){}: {};\n",
+                            as.external,
+                            as.name,
                             parameters,
+                            fn.convention.empty() ? std::string{}
+                                                  : fmt::format(" callconv(.{})", fn.convention),
                             fn.result);
+        // C's own name for it is the same function
+        if (as.renamed) { out_ += fmt::format("pub const {} = {};\n", named(decl.name), as.name); }
     }
 
     auto declare(const declaration& decl, const global_decl& global) -> void {
+        const auto as{link(decl)};
+        // A variable has the one name, so without a library it is the linker's
+        if (as.renamed) {
+            out_ += fmt::format("// C's '{}', under the name the linker knows it by\n", decl.name);
+        }
         out_ += fmt::format("pub {} let {}{}: {};\n",
-                            external(decl),
+                            as.external,
                             global.is_const ? "" : "mut ",
-                            named(decl.name),
+                            as.name,
                             global.type);
     }
 

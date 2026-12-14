@@ -383,6 +383,12 @@ auto parser::setup_translate_c_subcmd() -> gsl::not_null<CLI::App*> {
     sub->add_flag("--no-system-includes",
                   opts.no_system_includes,
                   "Leave this machine's C library and SDK headers out of the search");
+    sub->add_option("--allow", opts.allow, "Keep only the declarations a pattern names");
+    sub->add_option("--block", opts.block, "Leave out the declarations a pattern names");
+    sub->add_option("--lib", opts.library, "The library the declarations are linked from");
+    sub->add_flag("--no-nullability",
+                  opts.no_nullability,
+                  "Keep a '_Nonnull' pointer a pointer instead of a reference");
     sub->add_option("clang_args", opts.clang_args, "Arguments after '--', handed to clang as is");
     return sub;
 }

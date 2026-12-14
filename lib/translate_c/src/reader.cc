@@ -62,27 +62,32 @@ class collector final : public clang::DiagnosticConsumer {
 // Lowers the translation unit once clang has read all of it without an error
 class translating final : public clang::ASTFrontendAction {
   public:
-    explicit translating(module_t& out) noexcept : out_{out} {}
+    translating(module_t& out, const lower_options& options) noexcept
+        : out_{out}, options_{options} {}
 
   protected:
     auto CreateASTConsumer(clang::CompilerInstance&, llvm::StringRef)
         -> std::unique_ptr<clang::ASTConsumer> override {
         class consumer final : public clang::ASTConsumer {
           public:
-            explicit consumer(module_t& out) noexcept : out_{out} {}
+            consumer(module_t& out, const lower_options& options) noexcept
+                : out_{out}, options_{options} {}
 
             auto HandleTranslationUnit(clang::ASTContext& context) -> void override {
-                if (!context.getDiagnostics().hasErrorOccurred()) { out_ = lower(context); }
+                if (context.getDiagnostics().hasErrorOccurred()) { return; }
+                out_ = lower(context, options_);
             }
 
           private:
-            module_t& out_;
+            module_t&            out_;
+            const lower_options& options_;
         };
-        return std::make_unique<consumer>(out_);
+        return std::make_unique<consumer>(out_, options_);
     }
 
   private:
-    module_t& out_;
+    module_t&            out_;
+    const lower_options& options_;
 };
 
 // The arguments clang's frontend takes to read the header as `options` asks
@@ -152,7 +157,7 @@ auto read(const read_options& options) -> read_result {
     clang::CompilerInstance compiler{std::move(invocation)};
     compiler.createVirtualFileSystem(llvm::vfs::getRealFileSystem(), &consumer);
     compiler.createDiagnostics(&consumer, false);
-    translating action{result.translated};
+    translating action{result.translated, options.lowering};
     result.failed = !compiler.ExecuteAction(action) || compiler.getDiagnostics().hasErrorOccurred();
     return result;
 }

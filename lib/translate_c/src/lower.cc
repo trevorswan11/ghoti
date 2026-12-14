@@ -1,5 +1,6 @@
 #include "lower.hh"
 
+#include <algorithm>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -14,6 +15,7 @@
 #include <clang/Basic/SourceManager.h>
 #include <clang/Basic/TargetInfo.h>
 #include <fmt/format.h>
+#include <gsl/util>
 #include <llvm/ADT/SmallString.h>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
@@ -51,14 +53,28 @@ constexpr known_typedef KNOWN_TYPEDEFS[]{
     {"intptr_t", "isize", 0, true},
 };
 
+// What a typedef is written as where it is used, and the declaration that is when it is one
+struct named_type {
+    spelled                   text;
+    stdx::option<std::string> declared{};
+};
+
 class lowerer {
   public:
-    explicit lowerer(clang::ASTContext& context) noexcept : context_{context} {}
+    lowerer(clang::ASTContext& context, const lower_options& options) noexcept
+        : context_{context}, options_{options} {}
 
     [[nodiscard]] auto lower() -> module_t {
         const auto* unit{context_.getTranslationUnitDecl()};
         note_ordinary_names(*unit);
         for (const auto* decl : unit->decls()) { top_level(*decl); }
+        for (const auto& [name, alias] : field_aliases_) {
+            out_.declarations.emplace_back(alias,
+                                           alias,
+                                           origin{},
+                                           alias_decl{.type = quoted(name)},
+                                           std::vector<std::string>{name});
+        }
         out_.triple = context_.getTargetInfo().getTriple().str();
         return std::move(out_);
     }
@@ -84,6 +100,66 @@ class lowerer {
                 }
             }
         }
+    }
+
+    // `name` as ghoti writes it where a type is spelled
+    [[nodiscard]] auto quoted(std::string_view name) const -> std::string {
+        if (options_.is_reserved && options_.is_reserved(name)) {
+            return fmt::format("@\"{}\"", name);
+        }
+        return std::string{name};
+    }
+
+    // Notes that the declaration being read names `name`, and gives it as it is written
+    [[nodiscard]] auto use(const std::string& name) -> std::string {
+        // Inside a record a field's name hides a declaration's, which then goes by another
+        const bool  hidden{std::ranges::any_of(
+            shadowing_, [&](const auto& fields) { return fields.contains(name); })};
+        const auto& written{hidden ? alias_past_field(name) : name};
+        if (!using_.empty()) { using_.back().emplace_back(written); }
+        return quoted(written);
+    }
+
+    // The name a declaration goes by where a field of the record around it has its own
+    [[nodiscard]] auto alias_past_field(const std::string& name) -> const std::string& {
+        if (const auto found{field_aliases_.find(name)}; found != field_aliases_.end()) {
+            return found->second;
+        }
+        auto alias{name + "_type"};
+        while (ordinary_.contains(alias)) { alias += '_'; }
+        ordinary_.emplace(alias);
+        return field_aliases_.emplace(name, std::move(alias)).first->second;
+    }
+
+    // Adds a declaration read by `read`, with the declarations its types named
+    template <typename F>
+    auto declare(std::string name, const clang::NamedDecl& decl, F&& read) -> bool {
+        return declare(std::move(name), decl.getNameAsString(), decl, std::forward<F>(read));
+    }
+
+    // The same, for a declaration the linker knows as `symbol`
+    template <typename F>
+    auto declare(std::string name, std::string symbol, const clang::NamedDecl& decl, F&& read)
+        -> bool {
+        using_.emplace_back();
+        auto body{read()};
+        auto uses{std::move(using_.back())};
+        using_.pop_back();
+        if (!body) {
+            skip(decl, body.error());
+            return false;
+        }
+        out_.declarations.emplace_back(
+            std::move(name), std::move(symbol), origin_of(decl), std::move(*body), std::move(uses));
+        return true;
+    }
+
+    // The linker's name for a function or variable, which an `asm` label sets apart from C's
+    [[nodiscard]] static auto symbol_of(const clang::NamedDecl& decl) -> std::string {
+        if (const auto* label{decl.getAttr<clang::AsmLabelAttr>()}) {
+            return label->getLabel().str();
+        }
+        return decl.getNameAsString();
     }
 
     [[nodiscard]] auto origin_of(const clang::Decl& decl) const -> origin {
@@ -119,10 +195,12 @@ class lowerer {
         }
 
         const auto* type{fn.getType()->getAs<clang::FunctionType>()};
-        auto        signature{function_parts(*type, fn.parameters(), fn.isNoReturn())};
-        if (!signature) { return skip(fn, signature.error()); }
-        out_.declarations.emplace_back(
-            fn.getNameAsString(), fn.getNameAsString(), origin_of(fn), std::move(*signature));
+        declare(fn.getNameAsString(),
+                symbol_of(fn),
+                fn,
+                [&]() -> stdx::result<declaration::body_t, std::string> {
+                    return TRY(function_parts(*type, fn.parameters(), fn.isNoReturn()));
+                });
     }
 
     auto global(const clang::VarDecl& var) -> void {
@@ -131,57 +209,61 @@ class lowerer {
             return skip(var, "it is a 'static' variable, which no other object file holds");
         }
 
-        auto type{spell(var.getType())};
-        if (!type) { return skip(var, type.error()); }
-        out_.declarations.emplace_back(
-            var.getNameAsString(),
-            var.getNameAsString(),
-            origin_of(var),
-            global_decl{.type = std::move(*type), .is_const = var.getType().isConstQualified()});
+        declare(var.getNameAsString(),
+                symbol_of(var),
+                var,
+                [&]() -> stdx::result<declaration::body_t, std::string> {
+                    return global_decl{.type     = TRY(spell(var.getType())),
+                                       .is_const = var.getType().isConstQualified()};
+                });
     }
 
     // The ghoti type a typedef is written as where it is used, declaring it on first use
     [[nodiscard]] auto typedef_name(const clang::TypedefNameDecl& alias) -> spelled {
         const auto* canonical{alias.getCanonicalDecl()};
-        if (const auto found{typedef_names_.find(canonical)}; found != typedef_names_.end()) {
-            return found->second;
+        auto        found{typedef_names_.find(canonical)};
+        if (found == typedef_names_.end()) {
+            auto named{declare_typedef(alias)};
+            found = typedef_names_.insert_or_assign(canonical, std::move(named)).first;
         }
-        auto named{declare_typedef(alias)};
-        typedef_names_.insert_or_assign(canonical, named);
-        return named;
+        if (found->second.declared) { return use(*found->second.declared); }
+        return found->second.text;
     }
 
-    [[nodiscard]] auto declare_typedef(const clang::TypedefNameDecl& alias) -> spelled {
+    [[nodiscard]] auto declare_typedef(const clang::TypedefNameDecl& alias) -> named_type {
         const auto name{alias.getNameAsString()};
         const auto underlying{alias.getUnderlyingType()};
-        if (const auto known{known_typedef_of(name, underlying)}) { return std::string{*known}; }
+        if (const auto known{known_typedef_of(name, underlying)}) {
+            return {.text = std::string{*known}};
+        }
         if (name == "va_list" || name == "__builtin_va_list" || name == "__gnuc_va_list") {
-            return "c_va_list";
+            return {.text = std::string{"c_va_list"}};
         }
 
         // A tag the typedef names for the first time, or by its own name, is declared as the tag
         if (const auto* tag{underlying->getAsTagDecl()}) {
-            if (tag->getTypedefNameForAnonDecl() == &alias) { return tag_name(*tag); }
-            if (tag->hasNameForLinkage()) {
-                const auto tag_named{tag_name(*tag)};
-                if (tag_named && *tag_named == name) { return name; }
+            const auto tag_named{tag->hasNameForLinkage() ? tag_name(*tag) : std::string{}};
+            if (tag->getTypedefNameForAnonDecl() == &alias || tag_named == name) {
+                return {.text = quoted(tag_named), .declared = tag_named};
             }
         }
         // One the compiler declares for itself has no declaration to name
-        if (alias.isImplicit()) { return spell(underlying); }
+        if (alias.isImplicit()) { return {.text = spell(underlying)}; }
 
         // The name stands for the typedef while its own type is read, which may use it again
-        typedef_names_.insert_or_assign(alias.getCanonicalDecl(), name);
-        auto type{spell(underlying)};
-        if (!type) {
-            skip(alias, type.error());
-            return stdx::err{fmt::format("its type '{}' is not translated", name)};
+        typedef_names_.insert_or_assign(alias.getCanonicalDecl(),
+                                        named_type{.text = quoted(name), .declared = name});
+        const bool declared{
+            declare(name, alias, [&]() -> stdx::result<declaration::body_t, std::string> {
+                auto type{TRY(spell(underlying))};
+                // `typedef void nothing;` names no value's type, which only a pointer to it is
+                if (type == "void") { type = "opaque"; }
+                return alias_decl{.type = std::move(type)};
+            })};
+        if (!declared) {
+            return {.text = stdx::err{fmt::format("its type '{}' is not translated", name)}};
         }
-        // `typedef void nothing;` names no value's type, which only a pointer to it is
-        if (*type == "void") { *type = "opaque"; }
-        out_.declarations.emplace_back(
-            name, name, origin_of(alias), alias_decl{.type = std::move(*type)});
-        return name;
+        return {.text = quoted(name), .declared = name};
     }
 
     auto loose_enumerators(const clang::EnumDecl& en) -> void {
@@ -209,7 +291,7 @@ class lowerer {
     }
 
     // The name a `struct`, `union` or `enum` is declared under, declaring it on first use
-    [[nodiscard]] auto tag_name(const clang::TagDecl& tag) -> spelled {
+    [[nodiscard]] auto tag_name(const clang::TagDecl& tag) -> std::string {
         const auto* canonical{tag.getCanonicalDecl()};
         if (const auto found{tag_names_.find(canonical)}; found != tag_names_.end()) {
             return found->second;
@@ -220,6 +302,8 @@ class lowerer {
         // C keeps tags apart from other names, where ghoti has the one namespace
         if (!alias && ordinary_.contains(name)) {
             name = fmt::format("{}_{}", tag.getKindName().str(), name);
+            // Until nothing else has the name it is given
+            while (ordinary_.contains(name)) { name += '_'; }
         }
         tag_names_.emplace(canonical, name);
 
@@ -227,17 +311,19 @@ class lowerer {
         const auto slot{out_.declarations.size()};
         out_.declarations.emplace_back(
             name, tag.getNameAsString(), origin_of(tag), record_decl{.is_opaque = true});
+        using_.emplace_back();
+        declaration::body_t body{record_decl{.is_union = tag.isUnion(), .is_opaque = true}};
         if (const auto* en{llvm::dyn_cast<clang::EnumDecl>(&tag)}) {
-            out_.declarations[slot].body = enumeration(*en);
+            body = enumeration(*en);
+        } else if (auto record{record_body(*llvm::cast<clang::RecordDecl>(&tag))}) {
+            body = std::move(*record);
         } else {
-            auto record{record_body(*llvm::cast<clang::RecordDecl>(&tag))};
-            if (!record) {
-                out_.skipped.emplace_back(
-                    name, fmt::format("it is left opaque: {}", record.error()), origin_of(tag));
-                record = record_decl{.is_union = tag.isUnion(), .is_opaque = true};
-            }
-            out_.declarations[slot].body = std::move(*record);
+            out_.skipped.emplace_back(
+                name, fmt::format("it is left opaque: {}", record.error()), origin_of(tag));
         }
+        out_.declarations[slot].body = std::move(body);
+        out_.declarations[slot].uses = std::move(using_.back());
+        using_.pop_back();
         return name;
     }
 
@@ -282,6 +368,11 @@ class lowerer {
             .size      = static_cast<u64>(layout.getSize().getQuantity()),
             .alignment = static_cast<u64>(layout.getAlignment().getQuantity()),
         };
+        // A field's name is in scope where the fields' types are written
+        auto& hiding{shadowing_.emplace_back()};
+        for (const auto* member : defined->fields()) { hiding.emplace(member->getNameAsString()); }
+        const auto shown{gsl::finally([&] { shadowing_.pop_back(); })};
+
         usize unnamed{0};
         for (const auto* member : defined->fields()) {
             if (member->isBitField()) { return stdx::err{std::string{"it has bitfields"}}; }
@@ -310,8 +401,10 @@ class lowerer {
         if (body.is_opaque) { return stdx::err{std::string{"an unnamed record C never defines"}}; }
         std::string text{body.is_union ? "extern union { " : "extern struct { "};
         for (const auto& member : body.fields) {
-            text += fmt::format(
-                "{}{}: {}, ", member.flattened ? "@[flatten] " : "", member.name, member.type);
+            text += fmt::format("{}{}: {}, ",
+                                member.flattened ? "@[flatten] " : "",
+                                quoted(member.name),
+                                member.type);
         }
         return text + "}";
     }
@@ -366,6 +459,18 @@ class lowerer {
                                       llvm::ArrayRef<const clang::ParmVarDecl*> parameters,
                                       bool no_return) -> stdx::result<function_decl, std::string> {
         function_decl out;
+        switch (type.getCallConv()) {
+        case clang::CC_C:           break;
+        case clang::CC_X86StdCall:  out.convention = "stdcall"; break;
+        case clang::CC_X86FastCall: out.convention = "fastcall"; break;
+        case clang::CC_Win64:       out.convention = "win64"; break;
+        case clang::CC_X86_64SysV:  out.convention = "sysv"; break;
+        case clang::CC_AAPCS:       out.convention = "aapcs"; break;
+        default:
+            return stdx::err{
+                fmt::format("its calling convention '{}' is one ghoti has none for",
+                            clang::FunctionType::getNameForCallConv(type.getCallConv()).str())};
+        }
         if (no_return || type.getNoReturnAttr()) {
             out.result = "noreturn";
         } else {
@@ -394,11 +499,14 @@ class lowerer {
         const auto  parts{TRY(function_parts(type, {}, false))};
         std::string parameters;
         for (const auto& parameter : parts.parameters) {
-            parameters += fmt::format("{}: {}, ", parameter.name, parameter.type);
+            parameters += fmt::format("{}: {}, ", quoted(parameter.name), parameter.type);
         }
         if (parts.variadic) { parameters += "..."; }
         if (parameters.ends_with(", ")) { parameters.resize(parameters.size() - 2); }
-        return fmt::format("extern fn({}): {}", parameters, parts.result);
+        const auto convention{parts.convention.empty()
+                                  ? std::string{}
+                                  : fmt::format(" callconv(.{})", parts.convention)};
+        return fmt::format("extern fn({}){}: {}", parameters, convention, parts.result);
     }
 
     [[nodiscard]] auto pointer(clang::QualType pointee) -> spelled {
@@ -418,6 +526,26 @@ class lowerer {
 
     // The ghoti type for `type`, a trailing unsized array allowed where `in_record`
     [[nodiscard]] auto spell(clang::QualType type, bool in_record = false) -> spelled {
+        // A pointer C promises is never null is a reference, and a function not an `Option`
+        const auto promise{type->getNullability()};
+        if (options_.nullability && promise && *promise == clang::NullabilityKind::NonNull &&
+            type->getTypeClass() != clang::Type::Typedef) {
+            auto                       text{TRY(spell_nullable(type, in_record))};
+            constexpr std::string_view optional{"builtin.Option("};
+            if (text.starts_with(optional)) {
+                return text.substr(optional.size(), text.size() - optional.size() - 1);
+            }
+            // A reference can't be `volatile`, so such a pointer stays one
+            if (text.starts_with("^") && !text.starts_with("^volatile") &&
+                !text.starts_with("^mut volatile")) {
+                text.front() = '&';
+            }
+            return text;
+        }
+        return spell_nullable(type, in_record);
+    }
+
+    [[nodiscard]] auto spell_nullable(clang::QualType type, bool in_record) -> spelled {
         for (;;) {
             if (const auto* alias{type->getAs<clang::TypedefType>()};
                 alias && type->getTypeClass() == clang::Type::Typedef) {
@@ -443,7 +571,7 @@ class lowerer {
         }
         if (const auto* fn{llvm::dyn_cast<clang::FunctionType>(raw)}) { return function_type(*fn); }
         if (const auto* tag{raw->getAsTagDecl()}) {
-            if (tag->hasNameForLinkage()) { return tag_name(*tag); }
+            if (tag->hasNameForLinkage()) { return use(tag_name(*tag)); }
             // An unnamed enum is the integer it sits in
             if (const auto* en{llvm::dyn_cast<clang::EnumDecl>(tag)}) {
                 return spell(en->getIntegerType());
@@ -455,17 +583,25 @@ class lowerer {
     }
 
   private:
-    clang::ASTContext& context_;
-    module_t           out_;
+    clang::ASTContext&   context_;
+    const lower_options& options_;
+    module_t             out_;
+    // The declarations named while each declaration being read is, innermost last
+    std::vector<std::vector<std::string>> using_{};
+    // The field names of each record being read, innermost last, and the aliases they forced
+    std::vector<ankerl::unordered_dense::set<std::string>> shadowing_{};
+    ankerl::unordered_dense::map<std::string, std::string> field_aliases_{};
 
     ankerl::unordered_dense::set<std::string>                        ordinary_;
     ankerl::unordered_dense::set<const clang::Decl*>                 declared_;
     ankerl::unordered_dense::map<const clang::TagDecl*, std::string> tag_names_;
-    ankerl::unordered_dense::map<const clang::Decl*, spelled>        typedef_names_;
+    ankerl::unordered_dense::map<const clang::Decl*, named_type>     typedef_names_;
 };
 
 } // namespace
 
-auto lower(clang::ASTContext& context) -> module_t { return lowerer{context}.lower(); }
+auto lower(clang::ASTContext& context, const lower_options& options) -> module_t {
+    return lowerer{context, options}.lower();
+}
 
 } // namespace ghoti::translate_c
