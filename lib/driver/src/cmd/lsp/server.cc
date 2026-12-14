@@ -52,6 +52,7 @@
 #include "driver/cmd/lsp/member_completion.hh"
 #include "driver/cmd/lsp/navigation.hh"
 #include "driver/cmd/lsp/occurrences.hh"
+#include "driver/cmd/lsp/packages.hh"
 #include "driver/cmd/lsp/refactors.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/relations.hh"
@@ -70,6 +71,7 @@
 #include "ghoti/config.h"
 #include "support/diagnostic.hh"
 #include "support/env.hh"
+#include "support/file_cache.hh"
 #include "support/path_utils.hh"
 #include "support/source_file.hh"
 
@@ -1004,6 +1006,8 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
     initialization_options_ =
         lsp::json{options.contains("ghoti") ? options.member("ghoti") : options};
     settings_ = defaults_.read(initialization_options_, workspace_root());
+    configured_ = settings_.analysis;
+    load_packages(configured_);
 
     const auto encoding{negotiate_position_encoding(params)};
     lsp::set_position_encoding(encoding);
@@ -1103,6 +1107,7 @@ auto lsp_server::handle_workspace_folders(lsp::json_view message, state& server)
         }
     }
     scan_workspace(server);
+    reload_packages(server);
     note_edit(server);
 }
 
@@ -1151,6 +1156,32 @@ auto lsp_server::log(lsp::message_type type, std::string_view text) -> void {
     if (log_) { log_->log(type, text); }
 }
 
+auto lsp_server::load_packages(const stdx::rc<const lsp::analysis_config>& current) -> void {
+    PROFILE_FUNCTION();
+    auto loaded{lsp::with_packages(
+        *configured_, workspace_root(), settings_.features, settings_.default_features)};
+    if (loaded.problems != package_problems_) {
+        package_problems_ = std::move(loaded.problems);
+        if (log_ && !package_problems_.empty()) {
+            log_->show(lsp::message_type::WARNING,
+                       fmt::format("The package's 'ghoti.gh' couldn't be used, so what it depends "
+                                   "on won't resolve.\n{}",
+                                   package_problems_));
+        }
+    }
+    settings_.analysis = loaded.config == *current
+                             ? current
+                             : stdx::make_rc<const lsp::analysis_config>(std::move(loaded.config));
+}
+
+auto lsp_server::reload_packages(state& server) -> void {
+    const auto previous{settings_.analysis};
+    load_packages(previous);
+    if (previous == settings_.analysis) { return; }
+    server.store.configure(settings_.analysis);
+    note_edit(server);
+}
+
 auto lsp_server::workspace_root() const -> std::filesystem::path {
     return workspace_roots_.empty() ? std::filesystem::path{} : workspace_roots_.front();
 }
@@ -1182,6 +1213,8 @@ auto lsp_server::apply_settings(lsp::json_view configured, state& server) -> voi
     const auto root{workspace_root()};
     auto       next{defaults_.read(initialization_options_, root).read(configured, root)};
     const auto previous{std::exchange(settings_, std::move(next))};
+    configured_ = settings_.analysis;
+    load_packages(previous.analysis);
 
     // A new workspace scan, when what it skips or how far it goes changed
     const bool rescan{previous.workspace_excludes != settings_.workspace_excludes ||
@@ -2017,6 +2050,7 @@ auto lsp_server::handle_watched_files(lsp::json_view message, state& server) -> 
     constexpr i64                      DELETED{3};
     std::vector<std::filesystem::path> created, deleted;
     bool                               any{false};
+    bool                               manifest{false};
     for (const auto change : message.member("params").member("changes")) {
         const auto uri{change.member("uri").get_as_opt<std::string>()};
         const auto path{uri ? path_utils::uri_to_path(*uri) : stdx::none};
@@ -2026,12 +2060,15 @@ auto lsp_server::handle_watched_files(lsp::json_view message, state& server) -> 
             return std::ranges::contains(settings_.workspace_excludes, part.string());
         })};
         if (excluded) { continue; }
-        any = true;
+        any      = true;
+        manifest = manifest || path->filename() == file_cache::MANIFEST_NAME;
         const auto type{change.value("type", i64{0})};
         if (type == CREATED) { created.emplace_back(*path); }
         if (type == DELETED) { deleted.emplace_back(*path); }
     }
     if (!any) { return; }
+    // A manifest that changed is read again, since it says what the workspace's imports reach
+    if (manifest) { reload_packages(server); }
     server.store.disk_changed(created, deleted);
     note_edit(server);
 }

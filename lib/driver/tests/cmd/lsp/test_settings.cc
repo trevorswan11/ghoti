@@ -60,6 +60,8 @@ TEST_CASE("Settings are read over the defaults, each key left out keeping its va
           {"defines", lsp::json::array({"WIDE=1"})},
           {"std", "c11"},
           {"noSystemIncludes", true}}},
+        {"features", lsp::json::array({"fast"})},
+        {"defaultFeatures", false},
         {"inlayHints", {{"parameterNames", false}}},
         {"workspace", {{"exclude", lsp::json::array({"build"})}, {"fileCap", 7}}},
         {"format", {{"maxWidth", 80}}}};
@@ -83,6 +85,9 @@ TEST_CASE("Settings are read over the defaults, each key left out keeping its va
     CHECK(config.c_headers.defines == std::vector<std::string>{"WIDE=1"});
     CHECK(config.c_headers.standard == "c11");
     CHECK(config.c_headers.no_system_includes);
+    CHECK(read.features == std::vector<std::string>{"fast"});
+    CHECK_FALSE(read.default_features);
+    CHECK(defaults.default_features);
     CHECK_FALSE(read.inlay_hints.parameter_names);
     CHECK(read.inlay_hints.variable_types);
     CHECK(read.workspace_excludes == std::vector<std::string>{"build"});

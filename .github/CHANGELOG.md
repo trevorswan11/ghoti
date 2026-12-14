@@ -1179,6 +1179,11 @@ This is a heavily rust inspired release, sorry if that's not your thing!
         - `when` on a dependency or an artifact says which targets it is part of: `.{ .os = .linux }`, or `all`, `any` and `none_of` over other conditions
         - What a dependency's library needs to be read and linked (its include folders, macros, libraries and inputs) comes with it
         - A dependency with nothing at its path, with no library, without a feature asked of it, or that leads back to the package that depends on it, is an error that says which
+    - The language server loads the package of the `ghoti.gh` at or above the workspace's folder, and analyzes its files as a build of it does (#1224)
+        - An import of a dependency resolves by the name the manifest gives it, with go-to-definition, hover and links into the dependency's library, and a name a dependency declares is completed through it with the `import` it needs
+        - Each package's features are its own: the `features` and `defaultFeatures` settings say which of the workspace's package are on, as `--feature` and `--no-default-features` do
+        - Headers are read with the include folders and macros the package's artifacts and its dependencies' libraries give, after the ones the `c` setting gives
+        - The manifest is read again when it changes on disk, and one that can't be used is said once, the workspace analyzed as loose files until it can
     - `ghoti add --path <dir> [name]` adds a path dependency to the manifest, named after the package in that folder unless a name is given (#1208)
         - Only the dependency is written: comments, spacing and every other field stay as they were, and the new entry takes the indentation of the list it joins
         - A folder with no package, a package with no library, or a name already taken is refused, and an edit the manifest wouldn't load after is undone

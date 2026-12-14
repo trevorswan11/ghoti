@@ -244,6 +244,8 @@ struct package_scope {
     // The features that are on in it, and every feature it declares
     std::vector<std::string> features{};
     std::vector<std::string> declared_features{};
+
+    [[nodiscard]] auto operator==(const package_scope&) const -> bool = default;
 };
 
 // Can be constructed with as a layer over `parent`, which must outlive it and no longer load or
@@ -326,6 +328,11 @@ class module_manager {
     // The library module registered as `name`, if something has already loaded it
     [[nodiscard]] auto find_loaded_library_module(std::string_view name) -> stdx::option<module_t&>;
     [[nodiscard]] auto find_loaded_library_module(std::string_view name) const
+        -> stdx::option<const module_t&>;
+
+    // The loaded module a file in `importer_dir` imports as `name`, its package's names first
+    [[nodiscard]] auto find_loaded_library_module(std::string_view             name,
+                                                  const std::filesystem::path& importer_dir) const
         -> stdx::option<const module_t&>;
 
     // Adds a library module and its underlying path to the lookup table

@@ -23,6 +23,9 @@ struct server_settings {
     std::vector<std::string>        workspace_excludes{DEFAULT_WORKSPACE_EXCLUDES};
     usize                           workspace_file_cap{DEFAULT_WORKSPACE_FILE_CAP};
     u16                             max_width{100};
+    // The features turned on in the workspace's package, and whether its defaults are on too
+    std::vector<std::string> features{};
+    bool                     default_features{true};
     // How long an analysis may run before it's stopped, unbounded when zero
     std::chrono::seconds analysis_timeout{30};
 

@@ -136,6 +136,10 @@ class lsp_server final : public command {
     auto scan_workspace(state& server) -> void;
     // Tells the user once per configuration when std or a library module can't be found
     auto check_libraries() -> void;
+    // Adds the workspace's package to the configured analysis, `current` itself when it's the same
+    auto load_packages(const stdx::rc<const lsp::analysis_config>& current) -> void;
+    // Reads the workspace's package again, analyzing again when that changed anything
+    auto reload_packages(state& server) -> void;
     auto log(lsp::message_type type, std::string_view text) -> void;
     // Where a relative path in the settings is read from: the first workspace folder
     [[nodiscard]] auto workspace_root() const -> std::filesystem::path;
@@ -292,6 +296,10 @@ class lsp_server final : public command {
     lsp::server_settings                settings_;
     stdx::option<std::filesystem::path> log_file_;
     stdx::option<lsp::server_log&>      log_;
+    // The analysis as the settings give it, before the workspace's package is added
+    stdx::rc<const lsp::analysis_config> configured_{settings_.analysis};
+    // What the user was last told is wrong with the workspace's manifest
+    std::string package_problems_;
     // The configuration whose missing libraries the user was last told about
     stdx::rc<const lsp::analysis_config> libraries_checked_;
     // When the worker was given the revision it's analyzing
