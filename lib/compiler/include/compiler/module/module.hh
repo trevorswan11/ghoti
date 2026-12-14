@@ -289,6 +289,11 @@ class module_manager {
                                                const std::filesystem::path& parent_path)
         -> stdx::result<gsl::not_null<module_t*>, diagnostic>;
 
+    // The translation already loaded for the C header a file in `parent_path` imports as `header`
+    [[nodiscard]] auto find_loaded_c_header(const std::filesystem::path& header,
+                                            const std::filesystem::path& parent_path) const
+        -> stdx::option<const module_t&>;
+
     // The module `import` names from a file of `ast` in `parent_path`, whichever kind it is
     [[nodiscard]] auto try_get_import(const ast::AST&              ast,
                                       const ast::import_stmt&      import,
@@ -435,6 +440,8 @@ class module_manager {
     source_loader&                 loader_;
     stdx::option<module_manager&>  parent_;
     stdx::option<c_header_source&> c_headers_;
+    // The translation each C header import resolved to, by the header as its importer names it
+    ankerl::unordered_dense::map<std::filesystem::path, std::filesystem::path> c_header_paths_;
     // Modules `parse_ahead` parsed that nothing has loaded yet, by normalized path
     module_table ahead_;
     // The paths loaded here though a parent holds them

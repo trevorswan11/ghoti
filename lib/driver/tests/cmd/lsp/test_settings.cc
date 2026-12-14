@@ -11,6 +11,7 @@
 #include "driver/cmd/lsp/settings.hh"
 #include "helpers/json_read.hh"
 #include "helpers/lsp_session.hh"
+#include "support/file_cache.hh"
 #include "support/path_utils.hh"
 #include "support/tempfile.hh"
 
@@ -39,8 +40,12 @@ constexpr i64 WARNING{2};
 
 TEST_CASE("Settings are read over the defaults, each key left out keeping its value") {
     const lsp::server_settings defaults;
-    const auto                 same = defaults.read(lsp::json::object(), "C:/work");
+    const auto                 same = defaults.read(lsp::json::object(), {});
     CHECK(same.analysis == defaults.analysis);
+    // A workspace names the cache folder its translated C headers are kept in, once
+    const auto rooted = defaults.read(lsp::json::object(), "/work");
+    CHECK(rooted.analysis->cache_dir == file_cache::local_dir("/work"));
+    CHECK(rooted.read(lsp::json::object(), "/work").analysis == rooted.analysis);
     CHECK(same.workspace_file_cap == defaults.workspace_file_cap);
 
     const lsp::json options{
@@ -50,6 +55,11 @@ TEST_CASE("Settings are read over the defaults, each key left out keeping its va
         {"modules", {{"lib", "libs/lib.gh"}}},
         {"stdPath", "std/std.gh"},
         {"warnings", {{"all", "error"}, {"unused", "ignore"}, {"no-such-warning", "error"}}},
+        {"c",
+         {{"includeDirs", lsp::json::array({"inc", "/abs/inc"})},
+          {"defines", lsp::json::array({"WIDE=1"})},
+          {"std", "c11"},
+          {"noSystemIncludes", true}}},
         {"inlayHints", {{"parameterNames", false}}},
         {"workspace", {{"exclude", lsp::json::array({"build"})}, {"fileCap", 7}}},
         {"format", {{"maxWidth", 80}}}};
@@ -68,6 +78,11 @@ TEST_CASE("Settings are read over the defaults, each key left out keeping its va
     CHECK(config.warnings.of(sema::error::DEPRECATED_USE) == sema::warning_level::DENY);
     CHECK(config.warnings.of(sema::error::UNUSED_MUT) == sema::warning_level::DENY);
     CHECK(config.warnings.of(sema::error::UNUSED_DECLARATION) == sema::warning_level::ALLOW);
+    CHECK(config.c_headers.include_dirs ==
+          std::vector<std::string>{(std::filesystem::path{"/work"} / "inc").string(), "/abs/inc"});
+    CHECK(config.c_headers.defines == std::vector<std::string>{"WIDE=1"});
+    CHECK(config.c_headers.standard == "c11");
+    CHECK(config.c_headers.no_system_includes);
     CHECK_FALSE(read.inlay_hints.parameter_names);
     CHECK(read.inlay_hints.variable_types);
     CHECK(read.workspace_excludes == std::vector<std::string>{"build"});

@@ -49,6 +49,7 @@ The server is `ghoti-lsp` in Zed's `lsp` settings. Everything under `settings` r
         "mode": "release_safe",
         "modules": { "mylib": "libs/mylib.gh" },
         "warnings": { "all": "error", "unused-mut": "ignore" },
+        "c": { "includeDirs": ["vendor/include"], "defines": ["NDEBUG"] },
         "inlayHints": { "parameterNames": false, "implicitTypes": true },
         "workspace": { "exclude": ["build"], "fileCap": 2000 },
         "format": { "maxWidth": 120 }
@@ -60,6 +61,7 @@ The server is `ghoti-lsp` in Zed's `lsp` settings. Everything under `settings` r
 
 - `binary.path` and `binary.arguments` replace `ghoti` from `PATH` and its `lsp` argument; `binary.env` adds environment variables.
 - `initialization_options` takes the same keys as `settings`, read once when the server starts.
+- `c` says how the headers `import c` names are read: `includeDirs`, `systemIncludeDirs`, `defines`, `undefines`, `std` and `noSystemIncludes`, as the build commands' `-I`, `--isystem`, `-D`, `-U`, `--std` and `--no-system-includes`.
 - The other keys are `cpu`, `stdPath`, `comptimeStepLimit` and `analysisTimeoutSeconds`. Relative paths are read from the first workspace folder.
 
 Completion items and symbols are highlighted as ghoti: a constant shows `LIMIT: i32 = 3`, a function its type, and a builtin its signature.

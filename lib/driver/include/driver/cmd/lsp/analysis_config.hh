@@ -23,6 +23,9 @@ struct analysis_config {
     std::vector<cmd::build::module_binding> modules{};
     stdx::option<std::filesystem::path>     std_path{};
     sema::warning_levels                    warnings{};
+    // How the C headers a file imports are read, and the folder their translations are kept in
+    cmd::c_header_options               c_headers{};
+    stdx::option<std::filesystem::path> cache_dir{};
     // How many compile-time instructions one analysis may run, unbounded when none
     stdx::option<u64> comptime_step_limit{50'000'000};
 

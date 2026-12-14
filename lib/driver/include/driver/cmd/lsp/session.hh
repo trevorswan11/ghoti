@@ -23,6 +23,7 @@
 #include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/context.hh"
 #include "compiler/sema/sema.hh"
+#include "driver/cmd/c_headers.hh"
 #include "driver/cmd/lsp/analysis_config.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
 
@@ -130,7 +131,9 @@ class analysis_session {
   private:
     stdx::option<analysis_session&> parent_;
     mod::module_manager             manager_;
-    sema::context                   ctx_;
+    // Reads the C headers files import, for this session and every one built over it
+    stdx::nullable_box<cmd::c_header_translator> c_headers_;
+    sema::context                                ctx_;
     // The analysis itself, kept only by a session others are built over
     stdx::nullable_box<sema::layer> layer_;
     parent_report_map               parent_reports_;

@@ -12,6 +12,7 @@ inline const std::vector<std::string> DEFAULT_WORKSPACE_EXCLUDES{
     ".git",
     "zig-pkg",
     ".zig-cache",
+    ".ghoti-cache",
     "zig-out",
     "editors",
 };
