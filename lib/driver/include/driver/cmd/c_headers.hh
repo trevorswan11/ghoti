@@ -12,6 +12,9 @@
 
 #include "compiler/module/c_header_source.hh"
 #include "compiler/module/error.hh"
+#include "support/string_utils.hh"
+
+namespace ghoti::translate_c { struct read_options; } // namespace ghoti::translate_c
 
 namespace ghoti::cmd {
 
@@ -24,6 +27,8 @@ struct c_header_options {
     std::string              standard{"gnu17"};
     // Whether the host's own C library and SDK headers are left out of the search
     bool no_system_includes{false};
+    // Arguments clang takes as they are when it compiles a C source, after every other
+    std::vector<std::string> flags{};
 
     auto operator==(const c_header_options&) const -> bool = default;
 };
@@ -40,8 +45,20 @@ class c_header_translator final : public mod::c_header_source {
                                   std::string_view             library)
         -> stdx::result<std::filesystem::path, mod::diagnostic> override;
 
+    // The object the C source `source` compiles to at clang's `-O` `level`, kept in the cache
+    [[nodiscard]] auto compiled(const std::filesystem::path& source, std::string_view level)
+        -> stdx::result<std::filesystem::path, mod::diagnostic>;
+
     // How many headers were read with clang rather than found in the cache
     [[nodiscard]] auto translations() const noexcept -> usize { return translations_.load(); }
+    // How many C sources were compiled rather than found in the cache
+    [[nodiscard]] auto compilations() const noexcept -> usize { return compilations_.load(); }
+
+  private:
+    // How clang reads a file for this build, the file itself left to name
+    [[nodiscard]] auto reading() const -> translate_c::read_options;
+    // What a cached file made from `file` is named by, before what only its kind adds
+    [[nodiscard]] auto key_of(const std::filesystem::path& file) const -> string_utils::digest;
 
   private:
     c_header_options      opts_;
@@ -49,6 +66,7 @@ class c_header_translator final : public mod::c_header_source {
     std::filesystem::path cache_dir_;
     // Counted across the threads of an editor's analyses, which share a translator
     std::atomic<usize> translations_{0};
+    std::atomic<usize> compilations_{0};
 };
 
 } // namespace ghoti::cmd

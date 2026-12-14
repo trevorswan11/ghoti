@@ -779,6 +779,7 @@ fn addArtifacts(
                 .system_include_paths = system_includes.wrapped.items,
                 .config_headers = config_headers.wrapped.items,
                 .link_libraries = &.{
+                    parts.codegen,
                     parts.frontend.core_lib,
                     parts.serialization.core_lib,
                     parts.parse.core_lib,

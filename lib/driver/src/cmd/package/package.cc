@@ -158,9 +158,13 @@ auto package_cmd::flags_for(const package::graph&    packages,
         c.include_dirs.insert(
             c.include_dirs.end(), from.include_dirs.begin(), from.include_dirs.end());
         c.defines.insert(c.defines.end(), from.defines.begin(), from.defines.end());
+        c.flags.insert(c.flags.end(), from.c_flags.begin(), from.c_flags.end());
         raw.libraries.insert(raw.libraries.end(), from.libraries.begin(), from.libraries.end());
         for (const auto& dir : from.search_dirs) { raw.library_paths.emplace_back(dir.string()); }
         for (const auto& input : from.inputs) { raw.extra_objects.emplace_back(input.string()); }
+        for (const auto& source : from.c_sources) {
+            raw.extra_objects.emplace_back(source.string());
+        }
     }};
     take(artifact);
     for (const auto& each : packages.packages | std::views::drop(1)) {
@@ -173,9 +177,13 @@ auto package_cmd::flags_for(const package::graph&    packages,
         c.include_dirs.insert(
             c.include_dirs.end(), found.include_dirs.begin(), found.include_dirs.end());
         c.defines.insert(c.defines.end(), found.defines.begin(), found.defines.end());
+        c.flags.insert(c.flags.end(), found.c_flags.begin(), found.c_flags.end());
         raw.libraries.insert(raw.libraries.end(), found.libraries.begin(), found.libraries.end());
         for (const auto& dir : found.search_dirs) { raw.library_paths.emplace_back(dir.string()); }
         for (const auto& input : found.inputs) { raw.extra_objects.emplace_back(input.string()); }
+        for (const auto& source : found.c_sources) {
+            raw.extra_objects.emplace_back(source.string());
+        }
     }
 
     // A run or a test leaves nothing behind, so only a build has somewhere to write

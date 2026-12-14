@@ -15,6 +15,7 @@
 #include <clang/Basic/DiagnosticIDs.h>
 #include <clang/Basic/DiagnosticOptions.h>
 #include <clang/Basic/SourceManager.h>
+#include <clang/CodeGen/CodeGenAction.h>
 #include <clang/Frontend/CompilerInstance.h>
 #include <clang/Frontend/CompilerInvocation.h>
 #include <clang/Frontend/FrontendAction.h>
@@ -227,21 +228,36 @@ class translating final : public clang::ASTFrontendAction {
     const collector&     reported_;
 };
 
-// The arguments clang's frontend takes to read `input` as `options` asks
-[[nodiscard]] auto frontend_arguments(const read_options&   options,
-                                      const llvm::Triple&   triple,
-                                      const system_headers& system,
-                                      const std::string&    input) {
-    std::vector<std::string> args{"-triple",
-                                  triple.str(),
-                                  "-x",
-                                  "c",
-                                  "-std=" + options.standard,
-                                  "-fsyntax-only",
-                                  "-ferror-limit",
-                                  "0"};
-    // A C header documents with plain comments as often as with `/**` ones
-    if (options.lowering.documentation) { args.emplace_back("-fparse-all-comments"); }
+// An object clang's frontend writes in place of only reading its input
+struct emitted {
+    std::string object;
+    std::string level;
+};
+
+// The arguments clang's frontend takes to read `input` as `options` asks, or to compile it
+[[nodiscard]] auto frontend_arguments(const read_options&          options,
+                                      const llvm::Triple&          triple,
+                                      const system_headers&        system,
+                                      const std::string&           input,
+                                      const stdx::option<emitted>& emit = stdx::none) {
+    std::vector<std::string> args{
+        "-triple", triple.str(), "-x", "c", "-std=" + options.standard, "-ferror-limit", "0"};
+    if (emit) {
+        // Sections of their own let the link drop what the program never reaches
+        args.insert(args.end(),
+                    {"-emit-obj",
+                     "-O" + emit->level,
+                     "-ffunction-sections",
+                     "-fdata-sections",
+                     "-mrelocation-model",
+                     "pic",
+                     "-o",
+                     emit->object});
+    } else {
+        args.emplace_back("-fsyntax-only");
+        // A C header documents with plain comments as often as with `/**` ones
+        if (options.lowering.documentation) { args.emplace_back("-fparse-all-comments"); }
+    }
     // Visual Studio's headers are written for Microsoft's compiler, whatever the environment
     if (system.microsoft || triple.isWindowsMSVCEnvironment()) {
         args.insert(args.end(),
@@ -408,6 +424,32 @@ auto read(const read_options& options) -> read_result {
                          probes_path,
                          probes)};
     result.failed = !read || consumer.failed();
+    if (read) { result.included = std::move(*read); }
+    return result;
+}
+
+auto compile(const read_options&          options,
+             const std::filesystem::path& object,
+             std::string_view             level) -> read_result {
+    read_result        result;
+    const llvm::Triple triple{llvm::Triple::normalize(
+        options.triple.empty() ? llvm::sys::getDefaultTargetTriple() : options.triple)};
+    system_headers     system;
+    if (options.host_system_includes) { system = host_system_includes(triple); }
+    result.searched = system.dirs;
+
+    std::error_code      ec;
+    const auto           source{std::filesystem::absolute(options.header, ec).generic_string()};
+    collector            consumer{result.diagnostics, {}, {}};
+    clang::EmitObjAction action;
+    auto                 read{
+        run(action,
+            frontend_arguments(
+                options, triple, system, source, emitted{object.string(), std::string{level}}),
+            consumer,
+            {},
+            {})};
+    result.failed = !read || consumer.failed() || !std::filesystem::is_regular_file(object, ec);
     if (read) { result.included = std::move(*read); }
     return result;
 }

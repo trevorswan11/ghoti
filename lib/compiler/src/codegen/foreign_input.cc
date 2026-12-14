@@ -56,7 +56,6 @@ struct foreign_language {
 };
 
 constexpr std::array FOREIGN_LANGUAGES{
-    foreign_language{".c", "C"},
     foreign_language{".h", "a C header"},
     foreign_language{".cc", "C++"},
     foreign_language{".cpp", "C++"},
@@ -249,6 +248,7 @@ auto input_kind_of(const std::filesystem::path& path) -> input_kind {
     }
     if (ext == ".s") { return input_kind::ASSEMBLY; }
     if (ext == ".ll" || ext == ".bc") { return input_kind::LLVM_IR; }
+    if (ext == ".c") { return input_kind::C_SOURCE; }
     if (std::ranges::contains(FOREIGN_LANGUAGES, ext, &foreign_language::extension)) {
         return input_kind::FOREIGN_SOURCE;
     }
@@ -258,8 +258,8 @@ auto input_kind_of(const std::filesystem::path& path) -> input_kind {
 auto refused_input(const std::filesystem::path& path, input_kind kind)
     -> stdx::option<std::string> {
     if (kind == input_kind::PREPROCESSED_ASSEMBLY) {
-        return fmt::format("'{}' needs a C preprocessor, which ghoti doesn't have; preprocess it "
-                           "and pass the '.s' file",
+        return fmt::format("'{}' needs a C preprocessor, which assembly isn't run through; "
+                           "preprocess it and pass the '.s' file",
                            path.generic_string());
     }
     if (kind != input_kind::FOREIGN_SOURCE) { return stdx::none; }

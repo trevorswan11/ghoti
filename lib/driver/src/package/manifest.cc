@@ -166,6 +166,10 @@ class decoder {
             built.include_dirs.emplace_back(rooted(dir).string());
         }
         built.defines = texts_of(c, "defines");
+        for (const auto& source : texts_of(c, "sources")) {
+            built.c_sources.emplace_back(rooted(source));
+        }
+        built.c_flags = texts_of(c, "flags");
 
         const auto link{in.field("link")};
         built.libraries = texts_of(link, "libraries");

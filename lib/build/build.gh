@@ -72,12 +72,16 @@ pub const Artifact = struct {
 
 pub const Kind = enum { exe, static_lib, dynamic_lib, object, tests };
 
-/// How the C headers an artifact imports are read
+/// How the C headers an artifact imports are read, and the C it is built with
 pub const C = struct {
     /// Folders searched for a header, from the package's folder
     pub include_dirs: [][]u8 = &.{},
     /// Macros to define, each `name` or `name=value`
     pub defines: [][]u8 = &.{},
+    /// C source files the build compiles and links in, from the package's folder
+    pub sources: [][]u8 = &.{},
+    /// Arguments clang takes as written when it compiles a C source, such as `-fwrapv`
+    pub flags: [][]u8 = &.{},
 };
 
 pub const Link = struct {

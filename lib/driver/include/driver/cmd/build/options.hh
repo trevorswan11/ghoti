@@ -194,8 +194,11 @@ class compilation {
     [[nodiscard]] auto validate_input_path() -> stdx::result<void, clap::error>;
     [[nodiscard]] auto ensure_output_directory() -> stdx::result<void, clap::error>;
     [[nodiscard]] auto setup_module_manager() -> stdx::result<void, clap::error>;
-    // Compiles each assembly and LLVM IR input to a temporary object, once
+    // Compiles each assembly, LLVM IR and C input to an object, once
     [[nodiscard]] auto prepare_link_inputs() -> stdx::result<void, clap::error>;
+    // The object the C source `source` compiles to, optimized as the rest of the build is
+    [[nodiscard]] auto compile_c(const std::filesystem::path& source)
+        -> stdx::result<std::filesystem::path, clap::error>;
 
   private:
     options&            opts_;
@@ -208,6 +211,8 @@ class compilation {
     // What links beside the ghoti object, and the temporary objects among it
     stdx::option<std::vector<std::filesystem::path>> link_inputs_{};
     std::vector<stdx::box<tempfile>>                 compiled_inputs_{};
+    // The inputs that were compiled from C
+    std::vector<std::filesystem::path> c_objects_{};
 };
 
 [[nodiscard]] auto report_codegen_error(std::ostream& error_stream, const codegen::diagnostic& diag)

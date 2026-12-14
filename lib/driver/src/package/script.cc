@@ -247,6 +247,10 @@ class runner {
                     out.include_dirs.emplace_back(rooted(dir).string());
                 }
                 out.defines = c->texts_of("defines");
+                for (const auto& source : c->texts_of("sources")) {
+                    out.c_sources.emplace_back(rooted(source));
+                }
+                out.c_flags = c->texts_of("flags");
             }
             if (const auto link{output.field("link")}) {
                 out.libraries = link->texts_of("libraries");
