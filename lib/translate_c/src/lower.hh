@@ -34,6 +34,6 @@ struct macro {
 // Everything the translation unit declares, in ghoti's terms, with the `macros` it probes
 [[nodiscard]] auto lower(clang::ASTContext&        context,
                          const lower_options&      options,
-                         const std::vector<macro>& macros) -> module;
+                         const std::vector<macro>& macros) -> module_t;
 
 } // namespace ghoti::translate_c
