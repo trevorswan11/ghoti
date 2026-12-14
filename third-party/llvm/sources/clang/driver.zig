@@ -85,6 +85,9 @@ pub const sources = [_][]const u8{
 };
 
 /// https://github.com/llvm/llvm-project/blob/llvmorg-23.1.3/clang/include/clang/Options/CMakeLists.txt
+pub const options_include = "clang/include/clang/Options";
+
+/// https://github.com/llvm/llvm-project/blob/llvmorg-23.1.3/clang/include/clang/Options/CMakeLists.txt
 pub const synthesize_opts: SynthesizeHeaderConfig = .{
     .gen_conf = .{
         .name = "Options",
