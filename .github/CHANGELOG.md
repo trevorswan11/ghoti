@@ -1347,6 +1347,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - **Breaking:** `Option.as_ref` and `Result.as_ref` take `&mut? self`, so they give `Option(&mut T)` / `Result(&mut T, &mut E)` on a mutable value and read-only references otherwise; `as_mut` is gone. `std.HashTable.iter` does the same, yielding `&mut T` from a mutable table, and `iter_mut` is gone
 
 ## Language
+- `import c "header.h" as name;` is reserved for importing a C header directly: it parses, formats and highlights, and reports that nothing reads the header yet, pointing at `ghoti translate-c` (#1185)
+    - `import c;` and `import c as lib;` still import a module named `c`
 - `@[flatten]` on a struct or union field makes that field's own fields reachable from the type holding it, as a C anonymous member's are: with `@[flatten] body: extern union { key: Key, mouse: Mouse }`, `event.key` is `event.body.key` (#1168)
     - The field keeps its name, and both spellings reach the same storage, through pointers and at compile time too; a flattened field's own flattened fields are reached as well
     - A name it brings in that the type already has, directly or through another flattened field, is an error at the declaration

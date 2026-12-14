@@ -159,7 +159,8 @@ auto generator::declare_module_item(ast::stmt_handle item, std::vector<pending_d
     }
     case ast::node_kind::IMPORT_STATEMENT: {
         const auto& import{ast_.get_as<ast::import_stmt>(id)};
-        const auto  index{add_import_decl(id, import, stdx::none)};
+        if (refuse_c_header(id, import)) { break; }
+        const auto index{add_import_decl(id, import, stdx::none)};
         out_.root_namespace_mut().decls.emplace_back(index);
         if (const auto named{import.get_name(ast_)}) {
             note_declared(ast::node_id{named->first});
@@ -344,6 +345,15 @@ auto generator::add_value_decl(const ast::decl_stmt& decl,
         d.link_name = out_.intern(ast_.get_as<ast::string_expr>(*decl.link_name).value);
     }
     return out_.add_decl(d);
+}
+
+auto generator::refuse_c_header(ast::node_id node, const ast::import_stmt& import) -> bool {
+    if (!import.is_c_header) { return false; }
+    report(location_of(node),
+           sema::error::C_HEADER_IMPORT_UNAVAILABLE,
+           "A C header can't be imported yet; write its declarations with 'ghoti translate-c' and "
+           "import the file that gives");
+    return true;
 }
 
 auto generator::add_import_decl(ast::node_id            node,

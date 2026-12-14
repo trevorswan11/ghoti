@@ -2611,7 +2611,7 @@ auto formatter::format_before_semicolon(node_id expr, const std::function<syntax
 auto formatter::visit(node_id id, const import_stmt& node) -> syntax::doc_id {
     return doc_manager_.concat({
         import_stmt::is_public(id) ? doc_manager_.text("pub ") : doc_manager_.nil(),
-        doc_manager_.text("import "),
+        doc_manager_.text(node.is_c_header ? "import c " : "import "),
         format(node.payload),
         node.alias ? doc_manager_.concat({doc_manager_.text(" as "), format(*node.alias)})
                    : doc_manager_.nil(),

@@ -618,7 +618,20 @@ auto import_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, syn
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
     if (parser.current_token_is(syntax::token_type_t::PUBLIC)) { parser.advance(); }
-    auto imported_core{TRY(parse_import_payload(parser))};
+
+    // `c` before a file's name marks it a C header, where `import c;` is a module named `c`
+    const bool is_c_header{[&] {
+        if (!parser.peek_token_is(syntax::token_type_t::IDENT) ||
+            parser.get_peek_token().slice != "c") {
+            return false;
+        }
+        syntax::parser::transaction marker{parser};
+        parser.advance();
+        if (!parser.peek_token_is(syntax::token_type_t::STRING)) { return false; }
+        marker.commit();
+        return true;
+    }()};
+    auto       imported_core{TRY(parse_import_payload(parser))};
 
     stdx::option<discardable_ident_handle> imported_alias;
     if (parser.peek_token_is(syntax::token_type_t::AS)) {
@@ -632,14 +645,14 @@ auto import_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, syn
             imported_alias.emplace(discardable_ident_handle{TRY(identifier_expr::parse(parser))});
         }
     } else if (imported_core->get_kind() == node_kind::STRING_EXPRESSION &&
-               !parser.in_test_block()) {
+               (is_c_header || !parser.in_test_block())) {
         return make_syntax_err("All file imports must be aliased to an identifier",
                                syntax::error::FILE_IMPORT_MISSING_ALIAS,
                                start_token);
     }
 
     TRY(parser.expect_semicolon());
-    return parser.add_stmt<import_stmt>(start_token, imported_core, imported_alias);
+    return parser.add_stmt<import_stmt>(start_token, imported_core, imported_alias, is_c_header);
 }
 
 auto import_stmt::get_name(const AST& tree) const noexcept

@@ -447,6 +447,8 @@ auto module_manager::parse_ahead(gsl::span<const std::filesystem::path> roots) -
                 settle_parsed(*parsed,
                               parse_source(parsed->source, parsed->ast, *arena, syntax_recovery_));
                 for (const auto id : parsed->ast.nodes_of<ast::import_stmt>()) {
+                    // A C header is no ghoti module to parse ahead of its importer
+                    if (parsed->ast.get_as<ast::import_stmt>(id).is_c_header) { continue; }
                     const auto payload{parsed->ast.get_as<ast::import_stmt>(id).payload};
                     if (const auto file{parsed->ast.get_as_opt<ast::string_expr>(payload)}) {
                         const std::filesystem::path written{file->value};

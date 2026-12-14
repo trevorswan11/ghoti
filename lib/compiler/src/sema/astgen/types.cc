@@ -504,7 +504,8 @@ auto generator::namespace_members(inst_id                           inst,
             continue;
         }
         const auto& import{ast_.get_as<ast::import_stmt>(id)};
-        const auto  index{add_import_decl(id, import, inst)};
+        if (refuse_c_header(id, import)) { continue; }
+        const auto index{add_import_decl(id, import, inst)};
         decls.emplace_back(index);
         if (const auto named{import.get_name(ast_)}) {
             note_declared(ast::node_id{named->first});

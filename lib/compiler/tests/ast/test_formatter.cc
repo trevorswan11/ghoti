@@ -27,6 +27,15 @@ TEST_CASE("formatter round-trips simple declarations") {
     CHECK(format_source("let mut a = 'a';") == "let mut a = 'a';\n");
 }
 
+TEST_CASE("formatter keeps the 'c' of a C header import") {
+    CHECK(format_source("import   c  \"sqlite3.h\"   as sqlite;") ==
+          "import c \"sqlite3.h\" as sqlite;\n");
+    CHECK(format_source("pub import c \"api.h\" as api;") == "pub import c \"api.h\" as api;\n");
+    // Without a file after it, `c` is the module being imported
+    CHECK(format_source("import  c;") == "import c;\n");
+    CHECK(format_source("import c as lib;") == "import c as lib;\n");
+}
+
 TEST_CASE("formatter writes an opaque's body as it does a struct's members") {
     CHECK(format_source("const   File = opaque {\npub const close = fn(&mut self): void {};\n};") ==
           "const File = opaque {\n    pub const close = fn(&mut self): void {};\n};\n");
