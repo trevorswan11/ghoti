@@ -187,6 +187,9 @@ class analyzer {
         -> result<void>;
     // Reports a reference as an array or slice element
     [[nodiscard]] auto check_element(const sema::type& type, const source& src) -> result<void>;
+    // Reports an `opaque` where a size is needed, `use` finishing "so it can't be ..."
+    [[nodiscard]] auto check_sized(const sema::type& type, std::string_view use, const source& src)
+        -> result<void>;
     // Reports an `opaque` passed or returned by value
     [[nodiscard]] auto check_passable(const sema::type& type, const source& src) -> result<void>;
     // Reports a vector in an `extern` type that has no C ABI

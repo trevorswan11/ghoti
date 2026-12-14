@@ -135,10 +135,6 @@ auto analyzer::analyze_alloc_mut(inst_id inst, bool is_comptime_alloc) -> result
     }
     if (type) { TRY(check_storable(*type, src)); }
     if (type) { TRY(reject_type_holding(*type, src)); }
-    if (type && type->get_kind() == sema::type_kind::OPAQUE) {
-        return comp_.report(
-            u_, src, sema::error::ILLEGAL_OPAQUE_TYPE, "Cannot allocate variable of opaque type");
-    }
     if (type && sema::is_comptime_numeric(type->get_kind())) {
         return comp_.report(
             u_,

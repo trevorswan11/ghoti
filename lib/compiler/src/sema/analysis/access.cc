@@ -809,6 +809,7 @@ auto analyzer::elem_place(const place& object, ref index_ref, const source& src,
     const auto pointer{object.pointee->get_data().as_opt<sema::types::pointer>()};
     if (pointer && !pointer->underlying.get_data().is<sema::types::array>() &&
         !pointer->underlying.get_data().is<sema::types::slice>()) {
+        TRY(check_sized(pointer->underlying, "indexed through a pointer", src));
         const auto index{TRY(index_operand(index_ref, src))};
         const auto base{TRY(through_pointer(object, src))};
         auto&      elem{*base.pointee};
@@ -1539,6 +1540,9 @@ auto analyzer::analyze_deref(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
     const auto  ptr{TRY(resolve_value(d.un.operand, src))};
     const bool  as_place{(d.un.aux & flags::DEREF_PLACE) != 0};
+    if (const auto pointee{sema::pointee_of(type_of(ptr))}) {
+        TRY(check_sized(*pointee, "read or written through a pointer", src));
+    }
 
     // A `^fn` constant holds its function, which it dereferences to
     if (const auto index{comptime_value(ptr)}; index && !as_place && comp_.plain_function(*index)) {

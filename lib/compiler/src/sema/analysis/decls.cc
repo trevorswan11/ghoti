@@ -662,8 +662,8 @@ auto compilation::declare_function(const unit&           u,
 
         ASSERT(modifier == 0, "AstGen gives only a `self` parameter a modifier");
         auto& type{*TRY(sig.signature_type(type_body, param_src))};
-        TRY(sig.check_storable(type, param_src));
         TRY(sig.check_passable(type, param_src));
+        TRY(sig.check_storable(type, param_src));
         // A ctor instance's method taking an untyped number runs only at compile time
         const bool is_void{type.get_kind() == sema::type_kind::VOID_};
         const bool instance_member{!member.symbol_prefix.empty()};
@@ -687,8 +687,8 @@ auto compilation::declare_function(const unit&           u,
     // A `Ctor(auto)` return is inferred like `auto`, then checked against the pattern
     auto& return_type{*TRY(sig.signature_type(ret, src))};
     if (!return_type.get_data().is<sema::types::ctor_pattern>()) {
-        TRY(sig.check_storable(return_type, src));
         TRY(sig.check_passable(return_type, src));
+        TRY(sig.check_storable(return_type, src));
     }
 
     // With no parameter to bind, a `where` clause is checked once, where the function is

@@ -578,6 +578,40 @@ TEST_CASE("A function type can't pass or return 'opaque' by value") {
                                 sema::error::ILLEGAL_OPAQUE_TYPE));
 }
 
+TEST_CASE("An 'opaque' is refused wherever a size is needed") {
+    const auto source{GENERATE(
+        // Stored by value, the first two once reaching LLVM as an unsized field and element
+        "const S = struct { a: opaque, b: i32 }; pub const f = fn(s: ^S): void { _ = s; };",
+        "pub const f = fn(): void { let s: [4]opaque = undefined; _ = s; };",
+        "const U = extern union { a: opaque, b: i32 }; pub const f = fn(u: ^U): void { _ = u; };",
+        "pub const f = fn(s: []opaque): void { _ = s; };",
+        "pub const f = fn(t: ^struct { opaque, i32 }): void { _ = t; };",
+        "pub const f = fn(): void { let o: builtin.Option(opaque) = .none; _ = o; };",
+        "const A = opaque; pub const f = fn(): void { let a: A = undefined; _ = a; };",
+        // Read, written or stepped over through a pointer
+        "pub const f = fn(p: ^mut opaque): void { let v = *p; _ = v; };",
+        "pub const f = fn(p: ^mut opaque): void { *p = undefined; };",
+        "pub const f = fn(p: ^mut opaque): void { let v = p[1]; _ = v; };",
+        // Measured
+        "pub const n = @sizeOf(opaque);",
+        "pub const n = @alignOf(opaque);",
+        "pub const n = @bitSizeOf(opaque);")};
+    CAPTURE(source);
+    CHECK(helpers::raised(source, sema::error::ILLEGAL_OPAQUE_TYPE));
+}
+
+TEST_CASE("A pointer or reference to 'opaque' is a handle that needs no size") {
+    const auto source{
+        GENERATE("pub const f = fn(p: ^mut opaque): ^opaque { return p; };",
+                 "pub const f = fn(r: &mut opaque): &opaque { return r; };",
+                 "const S = extern struct { handle: ^mut opaque, next: builtin.Option(&opaque) };"
+                 " pub const f = fn(s: ^S): usize { _ = s; return @sizeOf(S); };",
+                 "pub const f = fn(p: ^mut ^mut opaque): ^mut opaque { return *p; };",
+                 "pub const f = fn(p: ^[2]^opaque): ^opaque { return p[1]; };")};
+    CAPTURE(source);
+    helpers::expect_accepted(source);
+}
+
 TEST_CASE("A mistyped argument to a call folded into a module constant is reported") {
     SECTION("A folded call never reaches the type checker") {
         helpers::expect_compile_error(R"(

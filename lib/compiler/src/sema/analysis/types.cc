@@ -775,6 +775,7 @@ auto analyzer::check_storable(const sema::type& type, const source& src) -> resu
     }
 
     TRY(reject_pattern(type, src));
+    TRY(check_sized(type, "stored by value; use a pointer to it instead", src));
 
     // Only a parameter infers its elements' type from what it is given
     const auto element{[](const sema::type& t) -> stdx::option<const sema::type&> {
@@ -892,13 +893,17 @@ auto analyzer::check_sentinel_element(const sema::type& type, const source& src)
                                     comp_.ctx().type_display_name(type)));
 }
 
-auto analyzer::check_passable(const sema::type& type, const source& src) -> result<void> {
+auto analyzer::check_sized(const sema::type& type, std::string_view use, const source& src)
+    -> result<void> {
     if (type.get_kind() != sema::type_kind::OPAQUE) { return {}; }
     return comp_.report(u_,
                         src,
                         sema::error::ILLEGAL_OPAQUE_TYPE,
-                        "An 'opaque' value has no size, so it can't be passed or returned; use a "
-                        "pointer to it instead");
+                        fmt::format("An 'opaque' value has no size, so it can't be {}", use));
+}
+
+auto analyzer::check_passable(const sema::type& type, const source& src) -> result<void> {
+    return check_sized(type, "passed or returned; use a pointer to it instead", src);
 }
 
 auto holds_poly(const sema::type& type) -> bool {
