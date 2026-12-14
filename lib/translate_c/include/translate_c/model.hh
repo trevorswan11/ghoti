@@ -50,14 +50,21 @@ struct field {
     bool flattened{false};
     // Where clang lays it out, in bytes from the record's start
     u64 offset{0};
+    // The alignment C gives it that its type alone wouldn't, in bytes, 0 for none
+    u64 alignment{0};
     // The comment C documents it with, a line to each entry
     std::vector<std::string> doc{};
 };
 
+// The attributes a field is written with, as `@[...] ` or nothing
+[[nodiscard]] auto field_attributes(const field& member) -> std::string;
+
 // A `struct` or `union`, opaque when C never defines it or ghoti can't lay it out
 struct record_decl {
-    bool               is_union{false};
-    bool               is_opaque{false};
+    bool is_union{false};
+    bool is_opaque{false};
+    // Whether its fields sit where the last ends unless one says otherwise, as C's `packed` are
+    bool               is_packed{false};
     std::vector<field> fields{};
     // What clang lays it out as, in bytes
     u64 size{0};

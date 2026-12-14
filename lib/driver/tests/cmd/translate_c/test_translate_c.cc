@@ -6,6 +6,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "compiler/codegen/llvm_scope.hh"
 #include "driver/clap/error.hh"
@@ -74,12 +75,14 @@ struct outcome {
     return out;
 }
 
-// Whether `source` is a ghoti module the compiler accepts
-[[nodiscard]] auto analyzes(std::string_view source) -> bool {
+// Whether `source` is a ghoti module the compiler accepts, for `target` when one is given
+[[nodiscard]] auto analyzes(std::string_view source, std::string_view target = {}) -> bool {
     codegen::llvm_scope scope;
     tempdir             dir{"translate_c_analyze"};
     dir.write("api.gh", source);
-    cmd::analyze_cmd cmd{{.input_path = dir.path / "api.gh"}, false};
+    cmd::build::options opts{.input_path = dir.path / "api.gh"};
+    if (!target.empty()) { opts.target_opts.triple_str.emplace(target); }
+    cmd::analyze_cmd cmd{std::move(opts), false};
     return cmd.execute().has_value();
 }
 
@@ -292,22 +295,25 @@ enum color pick(status s, enum wide w);
     CHECK(analyzes(source));
 }
 
-TEST_CASE("translate-c leaves opaque, and says so, what it can't lay out yet") {
+TEST_CASE("translate-c leaves opaque, and says so, what ghoti has no layout for") {
     const auto source{translated(R"(
-struct flags { unsigned ready : 1; unsigned level : 7; };
-struct __attribute__((packed)) wire { char tag; int value; };
+struct __attribute__((packed)) straddling { unsigned a : 20; unsigned b : 20; unsigned c : 30; };
+union __attribute__((aligned(16))) wide_union { int i; char c; };
 _Complex double spin(void);
-void use(struct flags *f, struct wire *w);
-)")};
+void use(struct straddling *s, union wide_union *u);
+)",
+                                 {.target = std::string{"x86_64-linux-gnu"}})};
     INFO(source);
     const auto flat{flattened(source)};
-    CHECK(flat.contains("pub const flags = opaque {};"));
-    CHECK(flat.contains("pub const wire = opaque {};"));
-    CHECK(flat.contains("// - flags: it is left opaque: it has bitfields"));
-    CHECK(flat.contains("// - wire: it is left opaque: it is packed or aligned by an attribute"));
+    CHECK(flat.contains("pub const straddling = opaque {};"));
+    CHECK(flat.contains("pub const wide_union = opaque {};"));
+    CHECK(
+        flat.contains("// - straddling: it is left opaque: its bitfields don't sit in an integer"));
+    CHECK(flat.contains(
+        "// - wide_union: it is left opaque: it is aligned past what its fields need"));
     CHECK(flat.contains("// - spin: its type '_Complex double' is one ghoti has no type for"));
-    CHECK(flat.contains("pub extern const use: extern fn(f: ^mut flags, w: ^mut wire): void;"));
-    CHECK(analyzes(source));
+    CHECK(flat.contains("extern fn(s: ^mut straddling, u: ^mut wide_union): void;"));
+    CHECK(analyzes(source, "x86_64-linux-gnu"));
 }
 
 TEST_CASE("translate-c quotes the names ghoti reserves, wherever they are written") {
@@ -621,7 +627,6 @@ struct bits { unsigned a : 3; };
         CHECK(flat.contains("@assert(@offsetOf(outer, \"m\") == 8);"));
         // A record with no layout of its own has none to assert
         CHECK_FALSE(flat.contains("@sizeOf(hidden)"));
-        CHECK_FALSE(flat.contains("@sizeOf(bits)"));
         // The compiler agrees with every one of them
         CHECK(analyzes(source));
     }
@@ -662,6 +667,76 @@ TEST_CASE("translate-c says what it left out, and '--strict' refuses to leave an
         CHECK(read.printed.empty());
         CHECK_FALSE(read.written.contains("Not translated"));
     }
+}
+
+constexpr std::string_view HARD_RECORDS{R"(
+struct flags { unsigned ready : 1; unsigned level : 7; };
+struct mixed { int kind; unsigned a : 3; signed b : 5; char c; unsigned d : 20; unsigned e : 20; };
+struct gaps { unsigned a : 3; unsigned : 2; unsigned b : 3; unsigned : 0; unsigned c : 4; };
+struct wide { unsigned long long lo : 40; unsigned long long hi : 24; int tail; };
+union ubits { unsigned flag : 1; unsigned byte : 8; int all; };
+struct __attribute__((packed)) wire { char tag; int value; short crc; };
+#pragma pack(push, 2)
+struct pack2 { char tag; int value; long long big; };
+#pragma pack(pop)
+struct over { char tag; _Alignas(16) int value; char end; };
+struct __attribute__((aligned(32))) cache { int a; char b; };
+struct __attribute__((packed)) pbits { char tag; unsigned a : 4; unsigned b : 12; int after; };
+struct nested { struct { unsigned x : 4; unsigned y : 4; } pair; struct wire w; };
+struct onefield { char c; int loose __attribute__((packed)); };
+void use(struct flags *a, struct mixed *b, struct gaps *c, struct wide *d, union ubits *e,
+         struct wire *f, struct pack2 *g, struct over *h, struct cache *i, struct pbits *j,
+         struct nested *k, struct onefield *l);
+)"};
+
+TEST_CASE("translate-c writes a run of bitfields as a flattened bit-packed field") {
+    const auto source{translated(HARD_RECORDS, {.target = std::string{"x86_64-linux-gnu"}})};
+    INFO(source);
+    const auto flat{flattened(source)};
+    CHECK(flat.contains("pub const flags = extern struct { @[flatten] bits0: packed struct(u32) { "
+                        "ready: u1, level: u7, _pad0: u24, }, };"));
+    // A signed bitfield keeps its sign, and one another field follows ends where that starts
+    CHECK(flat.contains("packed struct(u8) { a: u3, b: i5, }, c: c_char,"));
+    // One C left unnamed only keeps its neighbors apart, and a width of zero ends the unit
+    CHECK(flat.contains("a: u3, _pad"));
+    CHECK(flat.contains("packed struct(u64) { lo: u40, hi: u24, }, tail: c_int,"));
+    // Each of a union's bitfields is a field of its own
+    CHECK(flat.contains("pub const ubits = extern union { @[flatten] bits"));
+    CHECK(flat.contains("@assert(@offsetOf(mixed, \"c\") == 5);"));
+    CHECK_FALSE(flat.contains("opaque {}"));
+}
+
+TEST_CASE("translate-c writes packed and aligned records as C lays them out") {
+    const auto source{translated(HARD_RECORDS, {.target = std::string{"x86_64-linux-gnu"}})};
+    INFO(source);
+    const auto flat{flattened(source)};
+    CHECK(flat.contains(
+        "pub const wire = extern packed struct { tag: c_char, value: c_int, crc: c_short, };"));
+    // `#pragma pack(2)` aligns each field to no more than 2
+    CHECK(flat.contains("pub const pack2 = extern packed struct { tag: c_char, "
+                        "@[align(2)] value: c_int, @[align(2)] big: c_longlong, };"));
+    CHECK(flat.contains("tag: c_char, @[align(16)] value: c_int, end: c_char,"));
+    // An alignment the record is given is its first field's
+    CHECK(flat.contains("pub const cache = extern struct { @[align(32)] a: c_int, b: c_char, };"));
+    CHECK(flat.contains("pub const onefield = extern packed struct { c: c_char, loose: c_int, };"));
+    CHECK(flat.contains("@assert(@sizeOf(wire) == 7 and @alignOf(wire) == 1);"));
+    CHECK(flat.contains("@assert(@sizeOf(pack2) == 14 and @alignOf(pack2) == 2);"));
+    CHECK(flat.contains("@assert(@sizeOf(cache) == 32 and @alignOf(cache) == 32);"));
+}
+
+TEST_CASE("translate-c's records lay out as C's do on each ABI") {
+    const std::string target{GENERATE("x86_64-linux-gnu",
+                                      "x86_64-windows-gnu",
+                                      "x86_64-windows-msvc",
+                                      "aarch64-linux-gnu",
+                                      "aarch64-macos",
+                                      "i686-linux-gnu")};
+    CAPTURE(target);
+    const auto source{translated(HARD_RECORDS, {.target = target})};
+    INFO(source);
+    CHECK_FALSE(source.contains("opaque {}"));
+    // The compiler checks every assertion of size, alignment and offset for that target
+    CHECK(analyzes(source, target));
 }
 
 TEST_CASE("translate-c writes to the file '-o' names") {

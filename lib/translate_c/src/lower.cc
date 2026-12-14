@@ -562,21 +562,117 @@ class lowerer {
         return out;
     }
 
+    // A run of bitfields, to be written as one bit-packed field
+    struct bit_run {
+        std::vector<const clang::FieldDecl*> members{};
+        u64                                  low{0};
+        u64                                  high{0};
+    };
+
+    // A field as ghoti would lay it out: what it is aligned to and how many bytes it takes
+    struct shape {
+        u64 alignment;
+        u64 size;
+    };
+
+    // The alignment C's ABI gives an unsigned integer of `bits` bits, in bytes
+    [[nodiscard]] auto unit_alignment(u64 bits) const -> u64 {
+        const auto type{context_.getIntTypeForBitwidth(static_cast<unsigned>(bits), 0)};
+        return static_cast<u64>(context_.getTypeAlignInChars(type).getQuantity());
+    }
+
+    // The integer a run of bitfields sits in, written as the bit-packed struct of its members
+    [[nodiscard]] auto bit_unit(const bit_run&                run,
+                                const clang::ASTRecordLayout& layout,
+                                bool                          packed,
+                                u64                           after,
+                                u64 before) -> stdx::result<std::pair<field, shape>, std::string> {
+        // The width that starts where ghoti would, first one that ends where the next field starts
+        struct fit {
+            u64 bits;
+            u64 start;
+            u64 alignment;
+        };
+        stdx::option<fit> chosen;
+        for (const u64 bits : {u64{8}, u64{16}, u64{32}, u64{64}}) {
+            const auto align{packed ? u64{1} : unit_alignment(bits)};
+            const auto start{(after + align - 1) / align * align};
+            if (start * 8 > run.low || start * 8 + bits < run.high || start + bits / 8 > before ||
+                align > static_cast<u64>(layout.getAlignment().getQuantity())) {
+                continue;
+            }
+            if (start + bits / 8 == before) {
+                chosen.emplace(bits, start, align);
+                break;
+            }
+            if (!chosen) { chosen.emplace(bits, start, align); }
+        }
+        if (!chosen) {
+            return stdx::err{std::string{"its bitfields don't sit in an integer ghoti has"}};
+        }
+
+        const auto [bits, start, align]{*chosen};
+        std::string text{fmt::format("packed struct(u{}) {{ ", bits)};
+        auto        at{start * 8};
+        const auto  pad{[&](u64 to) {
+            if (to > at) { text += fmt::format("_pad{}: u{}, ", padding_++, to - at); }
+            at = to;
+        }};
+        for (const auto* member : run.members) {
+            const auto offset{layout.getFieldOffset(member->getFieldIndex())};
+            const auto width{static_cast<u64>(member->getBitWidthValue())};
+            pad(offset);
+            // One C left unnamed only keeps its neighbors apart
+            if (!member->getDeclName()) {
+                pad(offset + width);
+                continue;
+            }
+            const bool is_signed{member->getType()->isSignedIntegerOrEnumerationType()};
+            text += fmt::format(
+                "{}: {}{}, ", quoted(member->getNameAsString()), is_signed ? 'i' : 'u', width);
+            at = offset + width;
+        }
+        pad(start * 8 + bits);
+        return std::pair{field{.name      = fmt::format("bits{}", units_++),
+                               .type      = text + "}",
+                               .flattened = true,
+                               .offset    = start},
+                         shape{align, bits / 8}};
+    }
+
+    // What C aligns a field to: its type's alignment, as `packed`, `aligned` and a pack change it
+    [[nodiscard]] static auto field_alignment(const clang::RecordDecl& record,
+                                              const clang::FieldDecl&  member,
+                                              u64                      natural) -> u64 {
+        auto given{record.hasAttr<clang::PackedAttr>() || member.hasAttr<clang::PackedAttr>()
+                       ? u64{1}
+                       : natural};
+        if (member.hasAttr<clang::AlignedAttr>()) {
+            given = std::max(given, static_cast<u64>(member.getMaxAlignment()) / 8);
+        }
+        if (const auto* pack{record.getAttr<clang::MaxFieldAlignmentAttr>()}) {
+            given = std::min(given, static_cast<u64>(pack->getAlignment()) / 8);
+        }
+        return given;
+    }
+
     // A record's fields, or why ghoti can't lay it out as C does
     [[nodiscard]] auto record_body(const clang::RecordDecl& record)
         -> stdx::result<record_decl, std::string> {
         const auto* defined{record.getDefinition()};
         if (!defined) { return record_decl{.is_union = record.isUnion(), .is_opaque = true}; }
         if (defined->isInvalidDecl()) { return stdx::err{std::string{"C could not lay it out"}}; }
-        if (defined->hasAttr<clang::PackedAttr>() ||
-            defined->hasAttr<clang::MaxFieldAlignmentAttr>() ||
-            defined->hasAttr<clang::AlignedAttr>()) {
-            return stdx::err{std::string{"it is packed or aligned by an attribute"}};
-        }
 
         const auto& layout{context_.getASTRecordLayout(defined)};
+        const bool  packed{
+            defined->hasAttr<clang::PackedAttr>() ||
+            defined->hasAttr<clang::MaxFieldAlignmentAttr>() ||
+            std::ranges::any_of(defined->fields(), [](const clang::FieldDecl* member) {
+                return member->hasAttr<clang::PackedAttr>();
+            })};
         record_decl out{
             .is_union  = defined->isUnion(),
+            .is_packed = packed,
             .size      = static_cast<u64>(layout.getSize().getQuantity()),
             .alignment = static_cast<u64>(layout.getAlignment().getQuantity()),
         };
@@ -585,26 +681,114 @@ class lowerer {
         for (const auto* member : defined->fields()) { hiding.emplace(member->getNameAsString()); }
         const auto shown{gsl::finally([&] { shadowing_.pop_back(); })};
 
+        // Where the last field written ends, and how ghoti would lay each of them out
+        u64                end{0};
+        std::vector<shape> shapes;
+        bit_run            run;
+        const auto         flush{[&](u64 before) -> stdx::result<void, std::string> {
+            if (run.members.empty()) { return {}; }
+            auto [unit, laid]{TRY(bit_unit(run, layout, packed, out.is_union ? 0 : end, before))};
+            end = unit.offset + laid.size;
+            shapes.emplace_back(laid);
+            out.fields.emplace_back(std::move(unit));
+            run = {};
+            return {};
+        }};
+
         usize unnamed{0};
         for (const auto* member : defined->fields()) {
-            if (member->isBitField()) { return stdx::err{std::string{"it has bitfields"}}; }
-            if (member->hasAttr<clang::AlignedAttr>() || member->hasAttr<clang::PackedAttr>()) {
-                return stdx::err{fmt::format("field '{}' is packed or aligned by an attribute",
-                                             member->getNameAsString())};
+            const auto bit_offset{layout.getFieldOffset(member->getFieldIndex())};
+            if (member->isBitField()) {
+                if (context_.getTargetInfo().isBigEndian()) {
+                    return stdx::err{std::string{"its bitfields are laid out from the high bit"}};
+                }
+                const auto width{static_cast<u64>(member->getBitWidthValue())};
+                const auto unit{context_.getTypeSize(member->getType())};
+                // A zero width, a union's next bitfield and another storage unit each start a run
+                const bool joins{!run.members.empty() && width != 0 && !out.is_union &&
+                                 bit_offset / unit == run.low / unit &&
+                                 bit_offset + width - run.low / 8 * 8 <= 64};
+                if (!joins) { TRY(flush(out.is_union ? out.size : bit_offset / 8)); }
+                if (width == 0) { continue; }
+                if (run.members.empty()) { run.low = bit_offset; }
+                run.high = std::max(run.high, bit_offset + width);
+                run.members.emplace_back(member);
+                continue;
             }
+            TRY(flush(out.is_union ? out.size : bit_offset / 8));
 
             auto type{spell(member->getType(), true)};
             if (!type) {
                 return stdx::err{
                     fmt::format("field '{}': {}", member->getNameAsString(), type.error())};
             }
+            // What C aligns the field to, where its type alone would align it otherwise
+            const bool sized{!member->getType()->isIncompleteType()};
+            const auto natural{
+                sized ? static_cast<u64>(
+                            context_.getTypeAlignInChars(member->getType()).getQuantity())
+                      : u64{1}};
+            const auto given{field_alignment(*defined, *member, natural)};
+            const auto alignment{packed ? (given > 1 ? given : 0) : (given > natural ? given : 0)};
+            if (alignment != 0 && out.is_union) {
+                return stdx::err{fmt::format("field '{}' of a union is aligned by an attribute",
+                                             member->getNameAsString())};
+            }
+            const auto size{
+                sized
+                    ? static_cast<u64>(context_.getTypeSizeInChars(member->getType()).getQuantity())
+                    : u64{0}};
+            end = bit_offset / 8 + size;
+            shapes.emplace_back(packed ? std::max<u64>(alignment, 1) : std::max(given, natural),
+                                size);
+
             const bool anonymous{member->isAnonymousStructOrUnion()};
             out.fields.emplace_back(anonymous ? fmt::format("anon{}", unnamed++)
                                               : member->getNameAsString(),
                                     std::move(*type),
                                     anonymous,
-                                    layout.getFieldOffset(member->getFieldIndex()) / 8,
+                                    bit_offset / 8,
+                                    alignment,
                                     doc_of(*member));
+        }
+        TRY(flush(out.size));
+
+        // An alignment the record is given past its fields' is its first field's
+        u64 widest{1};
+        for (const auto& laid : shapes) { widest = std::max(widest, laid.alignment); }
+        if (out.alignment > widest) {
+            if (out.is_union || out.fields.empty()) {
+                return stdx::err{std::string{"it is aligned past what its fields need"}};
+            }
+            out.fields.front().alignment = out.alignment;
+            shapes.front().alignment     = out.alignment;
+            widest                       = out.alignment;
+        }
+
+        // Only a record ghoti lays out exactly as clang did is written with its fields
+        u64 at{0};
+        u64 extent{0};
+        for (usize i{0}; i < shapes.size(); ++i) {
+            const auto [align, size]{shapes[i]};
+            at = out.is_union ? 0 : (at + align - 1) / align * align;
+            if (at != out.fields[i].offset) {
+                return stdx::err{fmt::format("ghoti would put its field '{}' at byte {}, where C "
+                                             "has it at {}",
+                                             out.fields[i].name,
+                                             at,
+                                             out.fields[i].offset)};
+            }
+            extent = std::max(extent, at + size);
+            at += out.is_union ? 0 : size;
+        }
+        const auto total{(extent + widest - 1) / widest * widest};
+        if (widest != out.alignment || total != out.size) {
+            return stdx::err{fmt::format("ghoti would make it {} bytes aligned to {}, where C "
+                                         "makes it {} aligned to {}",
+                                         total,
+                                         widest,
+                                         out.size,
+                                         out.alignment)};
         }
         return out;
     }
@@ -613,12 +797,12 @@ class lowerer {
     [[nodiscard]] auto inline_record(const clang::RecordDecl& record) -> spelled {
         const auto body{TRY(record_body(record))};
         if (body.is_opaque) { return stdx::err{std::string{"an unnamed record C never defines"}}; }
-        std::string text{body.is_union ? "extern union { " : "extern struct { "};
+        std::string text{fmt::format("extern {}{} {{ ",
+                                     body.is_packed ? "packed " : "",
+                                     body.is_union ? "union" : "struct")};
         for (const auto& member : body.fields) {
-            text += fmt::format("{}{}: {}, ",
-                                member.flattened ? "@[flatten] " : "",
-                                quoted(member.name),
-                                member.type);
+            text += fmt::format(
+                "{}{}: {}, ", field_attributes(member), quoted(member.name), member.type);
         }
         return text + "}";
     }
@@ -806,6 +990,9 @@ class lowerer {
     ankerl::unordered_dense::map<usize, const clang::TypedefNameDecl*> macro_types_{};
     // The declarations named while each declaration being read is, innermost last
     std::vector<std::vector<std::string>> using_{};
+    // How many bitfield units and padding fields have been named, each apart from the last
+    usize units_{0};
+    usize padding_{0};
     // The field names of each record being read, innermost last, and the aliases they forced
     std::vector<ankerl::unordered_dense::set<std::string>> shadowing_{};
     ankerl::unordered_dense::map<std::string, std::string> field_aliases_{};

@@ -139,15 +139,14 @@ class writer {
             return;
         }
 
-        out_ += fmt::format("pub const {} = extern {} {{\n",
+        out_ += fmt::format("pub const {} = extern {}{} {{\n",
                             named(decl.name),
+                            record.is_packed ? "packed " : "",
                             record.is_union ? "union" : "struct");
         for (const auto& member : record.fields) {
             document(member.doc, "    ");
-            out_ += fmt::format("    {}{}: {},\n",
-                                member.flattened ? "@[flatten] " : "",
-                                named(member.name),
-                                member.type);
+            out_ += fmt::format(
+                "    {}{}: {},\n", field_attributes(member), named(member.name), member.type);
         }
         out_ += "};\n";
     }
@@ -209,6 +208,14 @@ class writer {
 };
 
 } // namespace
+
+auto field_attributes(const field& member) -> std::string {
+    if (member.alignment != 0 && member.flattened) {
+        return fmt::format("@[align({}), flatten] ", member.alignment);
+    }
+    if (member.alignment != 0) { return fmt::format("@[align({})] ", member.alignment); }
+    return member.flattened ? "@[flatten] " : "";
+}
 
 auto write(const module& translated, const write_options& options) -> std::string {
     return writer{translated, options}.write();
