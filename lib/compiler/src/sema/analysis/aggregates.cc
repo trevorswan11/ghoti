@@ -641,7 +641,8 @@ auto analyzer::check_flattened_field(sema::type&      field,
     const auto st{field.get_data().as_opt<sema::types::struct_t>()};
     const auto ut{field.get_data().as_opt<sema::types::union_t>()};
     TRY(comp_.require_fields(u_, src, field));
-    if ((!st && !ut) || (st && (st->is_tuple || st->is_bit_packed())) ||
+    // A bit-packed struct's fields are read out of it wherever it lies, which a union's aren't
+    if ((!st && !ut) || (st && st->is_tuple) ||
         (ut && (ut->is_bit_packed() || !ut->is_untagged))) {
         return refuse(fmt::format("'{}' is not a struct or an untagged union with named fields",
                                   comp_.ctx().type_display_name(field)));
