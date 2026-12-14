@@ -16,7 +16,8 @@ ghoti analyze file.gh                 # check a program without generating code
 ghoti fmt src/                        # format files or directories
 ghoti lsp                             # the language server, over stdio
 ghoti targets                         # what --target accepts
-ghoti env                             # the compiler's version and where it finds its libraries` }
+ghoti env                             # the compiler's version and where it finds its libraries
+ghoti build                           # every artifact of the package in this folder` }
 		</code>
 	</pre>
 	<h2>Build Options</h2>
@@ -161,6 +162,44 @@ uint32_t distance(const Point *a, const Point *b);` }
 		<li><code>--strict</code> makes it an error for anything the header declares to go untranslated</li>
 		<li>What isn't translated is listed in comments at the end with the reason: a <code>static</code> function, a function-like macro, a type ghoti has none for, or a record left <code>opaque</code> because ghoti would not lay it out as C does</li>
 		<li>This machine's C library headers are found from <code>C_INCLUDE_PATH</code>, Visual Studio and the Windows SDK, an Apple SDK, or <code>/usr/include</code>. Clang's own (<code>stddef.h</code>, <code>stdarg.h</code>) ship with the compiler, where <code>ghoti env c_headers</code> says</li>
+	</ul>
+	<h2 id="packages">Packages</h2>
+	<ul>
+		<li>A package is a folder with a <code>ghoti.gh</code> manifest: one constant of the type <code>build.Package</code>, naming the package and what it builds. A single file needs none, and every command above works without one</li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `import build;
+
+pub const package: build.Package = .{
+    .name = "tidepool",
+    .version = "0.3.1",
+    .ghoti = ">=0.4.0",
+    .artifacts = &.{
+        .{ .name = "tidepool", .kind = .static_lib, .root = "src/lib.gh", .emit_h = true },
+        .{
+            .name = "tide",
+            .kind = .exe,
+            .root = "src/main.gh",
+            .c = .{ .include_dirs = &.{"vendor/include"}, .defines = &.{"NDEBUG"} },
+            .link = .{ .libraries = &.{"m"} },
+        },
+    },
+    .profiles = &.{
+        .{ .name = "release", .strip = .some(true) },
+        .{ .name = "small", .inherits = .some("release"), .mode = .some(.release_small) },
+    },
+};` }
+		</code>
+	</pre>
+	<ul>
+		<li><code>ghoti build</code> builds every artifact of the package the working folder is in, into <code>ghoti-out/&lt;profile&gt;</code> at the package's root. <code>ghoti build tide</code> builds one, <code>--profile release</code> picks the profile, and <code>-o</code> writes somewhere else</li>
+		<li><code>ghoti run</code> with no file builds and runs the package's executable, <code>--bin &lt;name&gt;</code> naming it when there are several. <code>ghoti test</code> with no file runs the tests of every artifact's root, each root once</li>
+		<li>An artifact's <code>kind</code> is <code>exe</code>, <code>static_lib</code>, <code>dynamic_lib</code>, <code>object</code> or <code>tests</code>. Its <code>c</code> says how the headers it imports are read, its <code>link</code> names libraries, search folders and other inputs, and <code>emit_h</code> writes a header of its exports beside it. Paths are from the package's folder</li>
+		<li>The profiles <code>debug</code> and <code>release</code> exist without being declared, as <code>-M debug</code> and <code>-M release_fast</code>. A declared profile sets <code>mode</code> and <code>strip</code> over the profile it <code>inherits</code> from, and one named <code>debug</code> or <code>release</code> changes that profile</li>
+		<li>A manifest is data. It imports only <code>build</code>, declares only <code>package</code>, and its value is literals: text, numbers, <code>true</code> and <code>false</code>, <code>.name</code>, <code>.some(value)</code>, <code>{ ".{ ... }" }</code> and <code>{ "&.{ ... }" }</code>. Nothing in it runs, so an editor or any other tool can read a package without building it</li>
+		<li><code>ghoti</code> is the compiler versions the package builds with, as <code>&gt;=0.4.0</code>, <code>^0.4</code> or <code>&gt;=0.4, &lt;0.6</code>. It is read before anything else is checked, so an older compiler says which one is needed</li>
+		<li><code>build</code> ships with the compiler as <code>lib/build/build.gh</code>, where <code>ghoti env build</code> says. Fields are only ever added to it, each with a default</li>
 	</ul>
 	<h2 id="targets">Targets</h2>
 	<ul>

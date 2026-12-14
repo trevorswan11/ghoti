@@ -53,6 +53,12 @@ auto find_core() -> stdx::option<std::filesystem::path> {
     return stdx::none;
 }
 
+auto find_build() -> stdx::option<std::filesystem::path> {
+    const auto found{find_lib_path("build/build.gh")};
+    if (found && path_utils::is_file(*found)) { return found; }
+    return stdx::none;
+}
+
 auto find_lib_path(const std::filesystem::path& relative) -> stdx::option<std::filesystem::path> {
     // An overridden stdlib sits at `<lib>/std/std.gh`, so its `lib` holds the other resources too
     if (const auto env_path{get_env_path(GHOTI_STDLIB_ENV)}) {

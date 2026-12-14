@@ -1,0 +1,75 @@
+#pragma once
+
+#include <filesystem>
+#include <iostream>
+#include <ostream>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <stdx/option.hh>
+#include <stdx/result.hh>
+#include <stdx/types.hh>
+#include <stdx/utility.hh>
+
+#include "driver/clap/error.hh"
+#include "driver/cmd/build/options.hh"
+#include "driver/cmd/command.hh"
+#include "driver/package/manifest.hh"
+
+namespace ghoti::cmd {
+
+namespace packages {
+
+// What is done with the package's artifacts
+enum class action : u8 {
+    BUILD,
+    RUN,
+    TEST,
+};
+
+struct options {
+    action what{action::BUILD};
+    // The artifact to build, run or test, every one that applies when empty
+    std::string artifact{};
+    std::string profile{"debug"};
+    // Where built artifacts are written, `ghoti-out/<profile>` in the package when none is given
+    std::string out_dir{};
+    // The folder the package is looked for from, the working folder when empty
+    std::string from{};
+    // What every artifact's build shares: the target, the CPU, warnings and the cache folder
+    build::raw_options shared{};
+    // Arguments handed to the program `run` starts or the tests `test` runs
+    std::vector<std::string> program_args{};
+};
+
+} // namespace packages
+
+// Builds, runs or tests the artifacts of the package the working folder is in
+class package_cmd final : public command {
+  public:
+    static constexpr auto KIND{command_kind::PACKAGE};
+
+  public:
+    explicit package_cmd(packages::options opts, std::ostream& error_stream = std::cerr)
+        : command{error_stream}, opts_{std::move(opts)} {}
+
+    [[nodiscard]] auto execute() -> stdx::result<void, clap::error> override;
+    [[nodiscard]] auto get_kind() const noexcept -> command_kind override { return KIND; }
+
+    MAKE_GETTER(opts, const packages::options&);
+
+  private:
+    // The artifacts `opts_.what` is done with, in the order the manifest declares them
+    [[nodiscard]] auto chosen(const package::manifest& manifest) const
+        -> stdx::result<std::vector<package::artifact>, clap::error>;
+    // The command line flags a build of `artifact` under `profile` would be given by hand
+    [[nodiscard]] auto flags_for(const package::manifest& manifest,
+                                 const package::artifact& artifact,
+                                 const package::profile&  profile) const -> build::raw_options;
+
+  private:
+    packages::options opts_;
+};
+
+} // namespace ghoti::cmd

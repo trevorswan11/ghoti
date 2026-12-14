@@ -1157,6 +1157,16 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - compiler_rt is built once per target and kept in a per-user cache, so later builds link it without compiling it again (#451)
     - The cache is `%LOCALAPPDATA%\ghoti\cache` on Windows, `~/Library/Caches/ghoti` on macOS, and `$XDG_CACHE_HOME/ghoti` or `~/.cache/ghoti` elsewhere; `GHOTI_CACHE_DIR` moves it
     - An archive is named by the compiler that built it, its target and CPU features, and the bytes of compiler_rt's, std's and core's sources, so a changed source or compiler builds a new one
+- A package is a folder with a `ghoti.gh` manifest, and `ghoti build` builds it (#312, #1207)
+    - The manifest is `pub const package: build.Package = .{ ... };`: the package's name, version and the compiler versions it builds with, its artifacts (`exe`, `static_lib`, `dynamic_lib`, `object`, `tests`, each with a root file, C include folders and macros, libraries and other link inputs, and whether to write a header of its exports) and its profiles
+    - `ghoti build [artifact]` builds every artifact or one into `ghoti-out/<profile>` at the package's root; `--profile` picks a profile and `-o` another folder
+    - `ghoti run` and `ghoti test` with no file are the package's: its executable (`--bin <name>` when it has several), and the tests of each artifact's root
+    - `debug` and `release` exist without being declared; a declared profile sets `mode` and `strip` over the one it `inherits` from
+    - A manifest is data: it imports only `build`, declares only `package`, and holds literals and nothing that runs, each refusal an error at the spot
+    - A misspelled field or enumerator is the compiler's own error, and a version, a missing root file, a repeated name or a profile that inherits from nothing is reported at the value that says it
+    - `.ghoti` is read before anything is checked, so a compiler too old for a package says which one it needs
+    - `build` ships as `lib/build/build.gh`, imported like `core` with nothing to register, and `ghoti env build` prints where it is
+    - A single file needs no manifest, and every other command is unchanged
 - `--strip` on `build-exe`, `build-lib`, `run` and `test` links an image with no symbol table (#1206)
 - A project has a cache folder of its own, `.ghoti-cache`, for what a build derives from it (#1203)
     - It sits beside the nearest `ghoti.gh` at or above the root source file, else beside the root source file, and ignores itself with a `.gitignore` of its own

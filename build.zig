@@ -258,6 +258,7 @@ pub const ProjectPaths = struct {
     const darwin_sdk = "lib/libc/darwin/";
     const compiler_rt = "lib/compiler_rt/";
     const core = "lib/core/";
+    const build_module = "lib/build/";
     pub const stdlib_entry = "lib/std/std.gh";
     pub const core_entry = "lib/core/core.gh";
     pub const compiler_rt_entry = "lib/compiler_rt/compiler_rt.gh";
@@ -1149,6 +1150,7 @@ fn addPackageStep(b: *std.Build, config: struct {
             .{ .source = llvm.metadata.root.path(b, ProjectPaths.clang_headers), .destination = "lib/" ++ ProjectPaths.libc_include, .kind = .dir },
             .{ .source = b.path(ProjectPaths.compiler_rt), .destination = "lib/compiler_rt", .kind = .dir },
             .{ .source = b.path(ProjectPaths.core), .destination = "lib/core", .kind = .dir },
+            .{ .source = b.path(ProjectPaths.build_module), .destination = "lib/build", .kind = .dir },
         };
 
         packager.addArchives(.{

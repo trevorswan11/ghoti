@@ -89,6 +89,7 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
     const auto targets_cmd{setup_targets_subcmd()};
     const auto env_cmd{setup_env_subcmd()};
     const auto translate_c_cmd{setup_translate_c_subcmd()};
+    const auto build_cmd{setup_build_subcmd()};
 
     // No arguments should be handled by printing help and exiting
     if (argc_ == 1) {
@@ -191,6 +192,42 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
     if (fmt_cmd->parsed()) {
         auto opts{TRY(cmd::format::options::process_raw(fmt_opts_, error_stream_))};
         return stdx::make_box<cmd::formatter>(std::move(opts), error_stream_);
+    }
+
+    if (build_cmd->parsed()) {
+        return stdx::make_box<cmd::package_cmd>(package_opts_, error_stream_);
+    }
+
+    // With no file to start from, `test` and `run` are the package's
+    if (test_cmd->parsed() && test_opts_.input.empty()) {
+        return stdx::make_box<cmd::package_cmd>(
+            cmd::packages::options{.what         = cmd::packages::action::TEST,
+                                   .artifact     = {},
+                                   .profile      = test_profile_,
+                                   .out_dir      = {},
+                                   .from         = {},
+                                   .shared       = test_opts_,
+                                   .program_args = test_opts_.forwarded_args},
+            error_stream_);
+    }
+
+    if (run_cmd->parsed() && (run_opts_.input.empty() || !run_bin_.empty())) {
+        // Every positional is the program's once `--bin` names what runs
+        auto program_args{run_opts_.forwarded_args};
+        if (!run_opts_.input.empty()) {
+            program_args.insert(program_args.begin(), run_opts_.input);
+        }
+        auto shared{run_opts_};
+        shared.input.clear();
+        return stdx::make_box<cmd::package_cmd>(
+            cmd::packages::options{.what         = cmd::packages::action::RUN,
+                                   .artifact     = run_bin_,
+                                   .profile      = run_profile_,
+                                   .out_dir      = {},
+                                   .from         = {},
+                                   .shared       = std::move(shared),
+                                   .program_args = std::move(program_args)},
+            error_stream_);
     }
 
     if (test_cmd->parsed()) {
@@ -308,7 +345,12 @@ auto parser::setup_build_lib_subcmd() -> gsl::not_null<CLI::App*> {
 
 auto parser::setup_run_subcmd() -> gsl::not_null<CLI::App*> {
     auto* sub{app_.add_subcommand("run", "Build and run an executable from source")};
-    sub->add_option("input_file", run_opts_.input, "Input source file (.gh)")->required();
+    sub->add_option("input_file",
+                    run_opts_.input,
+                    "Input source file (.gh); the package's executable when none is given");
+    sub->add_option("--bin", run_bin_, "The package's executable to run, by artifact name");
+    sub->add_option("--profile", run_profile_, "The package profile to build with")
+        ->capture_default_str();
     sub->add_option("program_args", run_opts_.forwarded_args, "Arguments forwarded to the program");
     sub->add_option("-m,--module",
                     run_opts_.module_raw_args,
@@ -373,6 +415,23 @@ auto parser::setup_targets_subcmd() -> gsl::not_null<CLI::App*> {
     return sub;
 }
 
+auto parser::setup_build_subcmd() -> gsl::not_null<CLI::App*> {
+    auto* sub{app_.add_subcommand("build", "Build the artifacts of the package in this folder")};
+    auto& opts{package_opts_};
+    sub->add_option("artifact", opts.artifact, "The one artifact to build, by name");
+    sub->add_option("--profile", opts.profile, "The profile to build with")->capture_default_str();
+    sub->add_option("-o,--out-dir",
+                    opts.out_dir,
+                    "Write the artifacts here, not in the package's 'ghoti-out/<profile>'")
+        ->type_name("DIR");
+    sub->add_option("--target", opts.shared.target, "Target triple");
+    cmd::build::add_cpu_options(sub, opts.shared);
+    cmd::build::add_policy_options(sub, opts.shared);
+    cmd::build::add_error_limit_option(sub, opts.shared);
+    cmd::build::add_cache_dir_option(sub, opts.shared);
+    return sub;
+}
+
 auto parser::setup_translate_c_subcmd() -> gsl::not_null<CLI::App*> {
     auto* sub{app_.add_subcommand("translate-c",
                                   "Write the ghoti declarations for what a C header declares")};
@@ -417,7 +476,11 @@ auto parser::setup_env_subcmd() -> gsl::not_null<CLI::App*> {
 
 auto parser::setup_test_subcmd() -> gsl::not_null<CLI::App*> {
     auto* sub{app_.add_subcommand("test", "Run tests in ghoti source tree")};
-    sub->add_option("input_file", test_opts_.input, "Root source file (.gh)")->required();
+    sub->add_option("input_file",
+                    test_opts_.input,
+                    "Root source file (.gh); the package's tests when none is given");
+    sub->add_option("--profile", test_profile_, "The package profile to build with")
+        ->capture_default_str();
     cmd::build::setup_flags(sub, test_opts_, "Output test binary path");
     cmd::build::add_compiler_rt_option(sub, test_opts_);
     cmd::build::add_strip_option(sub, test_opts_);

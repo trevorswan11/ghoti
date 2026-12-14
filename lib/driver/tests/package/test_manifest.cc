@@ -1,0 +1,225 @@
+#include <filesystem>
+#include <sstream>
+#include <string>
+#include <string_view>
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
+
+#include "compiler/sema/context.hh"
+#include "driver/package/manifest.hh"
+#include "support/tempfile.hh"
+#include "support/test.hh"
+
+namespace ghoti::tests {
+
+namespace {
+
+// A package folder with `manifest` as its `ghoti.gh` and an empty file at each of `sources`
+struct package_dir {
+    tempdir dir{"manifest"};
+
+    package_dir(std::string_view manifest, std::initializer_list<std::string_view> sources = {}) {
+        dir.write("ghoti.gh", manifest);
+        for (const auto source : sources) { dir.write(source, ""); }
+    }
+
+    [[nodiscard]] auto path() const -> std::filesystem::path { return dir.path / "ghoti.gh"; }
+};
+
+// What loading `manifest` reports, which must be a failure
+[[nodiscard]] auto refused(std::string_view                        manifest,
+                           std::initializer_list<std::string_view> sources = {}) -> std::string {
+    const package_dir  package{manifest, sources};
+    std::ostringstream said;
+    REQUIRE_FALSE(package::load(package.path(), said));
+    return said.str();
+}
+
+// A manifest whose package holds `fields` after its name, version and compiler requirement
+[[nodiscard]] auto with(std::string_view fields) -> std::string {
+    return fmt::format("import build;\n\npub const package: build.Package = .{{\n"
+                       "    .name = \"tide\",\n    .version = \"0.3.1\",\n"
+                       "    .ghoti = \">=0.4.0\",\n{}\n}};\n",
+                       fields);
+}
+
+} // namespace
+
+TEST_CASE("A manifest is read into the package it declares") {
+    const package_dir  package{with(R"(
+    .description = .some("A tide table"),
+    .artifacts = &.{
+        .{ .name = "tidepool", .kind = .static_lib, .root = "src/lib.gh", .emit_h = true },
+        .{
+            .name = "tide",
+            .kind = .exe,
+            .root = "src/main.gh",
+            .c = .{ .include_dirs = &.{"vendor/include"}, .defines = &.{"WIDE=1"} },
+            .link = .{ .libraries = &.{"m"}, .search_dirs = &.{"vendor/lib"} },
+        },
+        .{ .name = "checks", .kind = .tests, .root = "src/lib.gh" },
+    },
+    .profiles = &.{
+        .{ .name = "release", .strip = .some(true) },
+        .{ .name = "small", .inherits = .some("release"), .mode = .some(.release_small) },
+        .{ .name = "checked", .mode = .some(.release_safe) },
+    },)"),
+                               {"src/lib.gh", "src/main.gh"}};
+    std::ostringstream said;
+    const auto         loaded{package::load(package.path(), said)};
+    INFO(said.str());
+    const auto& manifest{UNWRAP(loaded)};
+
+    CHECK(manifest.name == "tide");
+    CHECK(manifest.version == UNWRAP(package::version::parse("0.3.1")));
+    CHECK(manifest.description == "A tide table");
+    CHECK(manifest.license.empty());
+    CHECK(manifest.root == package.dir.path);
+
+    REQUIRE(manifest.artifacts.size() == 3);
+    const auto& library{manifest.artifacts[0]};
+    CHECK(library.kind == package::artifact_kind::STATIC_LIB);
+    CHECK(library.root == package.dir.path / "src" / "lib.gh");
+    CHECK(library.emit_h);
+    const auto& exe{UNWRAP(manifest.find_artifact("tide"))};
+    CHECK(exe.kind == package::artifact_kind::EXE);
+    CHECK(exe.include_dirs ==
+          std::vector<std::string>{(package.dir.path / "vendor" / "include").string()});
+    CHECK(exe.defines == std::vector<std::string>{"WIDE=1"});
+    CHECK(exe.libraries == std::vector<std::string>{"m"});
+    CHECK(exe.search_dirs ==
+          std::vector<std::filesystem::path>{package.dir.path / "vendor" / "lib"});
+    CHECK(manifest.artifacts[2].kind == package::artifact_kind::TESTS);
+
+    // `debug` and `release` come first, each declared profile over what it inherits
+    REQUIRE(manifest.profiles.size() == 4);
+    CHECK(manifest.profiles[0].name == "debug");
+    CHECK(manifest.profiles[0].mode == sema::optimize_mode::DEBUG);
+    const auto& release{UNWRAP(manifest.find_profile("release"))};
+    CHECK(release.mode == sema::optimize_mode::RELEASE_FAST);
+    CHECK(release.strip);
+    const auto& small{UNWRAP(manifest.find_profile("small"))};
+    CHECK(small.mode == sema::optimize_mode::RELEASE_SMALL);
+    CHECK(small.strip);
+    const auto& checked{UNWRAP(manifest.find_profile("checked"))};
+    CHECK(checked.mode == sema::optimize_mode::RELEASE_SAFE);
+    CHECK_FALSE(checked.strip);
+}
+
+TEST_CASE("A manifest holds data and nothing else") {
+    const auto bare{with("")};
+
+    SECTION("Only `build` is imported") {
+        CHECK(refused("import std;\n" + bare).contains("A manifest imports only 'build'"));
+        CHECK(refused("import build as b;\npub const package: b.Package = .{ .name = \"a\", "
+                      ".version = \"1.0.0\", .ghoti = \">=0.4.0\" };\n")
+                  .contains("A manifest imports only 'build'"));
+    }
+
+    SECTION("Nothing is declared beside the package") {
+        const std::string_view extra{
+            GENERATE("const helper = fn(): i32 { return 1; };\n",
+                     "const name = \"tide\";\n",
+                     "extern const getenv: extern fn(name: ^c_char): ^c_char;\n",
+                     "pub const other: build.Package = .{ .name = \"b\", .version = \"1.0.0\", "
+                     ".ghoti = \">=0.4.0\" };\n")};
+        CAPTURE(extra);
+        CHECK(refused(bare + std::string{extra})
+                  .contains("A manifest declares 'pub const package: build.Package' and nothing "
+                            "else"));
+    }
+
+    SECTION("The package is a public constant of the schema's type") {
+        const std::string_view declared{GENERATE(
+            "const package: build.Package", "pub let package: build.Package", "pub const package")};
+        CAPTURE(declared);
+        const auto text{fmt::format("import build;\n{} = .{{ .name = \"a\", .version = "
+                                    "\"1.0.0\", .ghoti = \">=0.4.0\" }};\n",
+                                    declared)};
+        CHECK(refused(text).contains("The package is declared 'pub const package: "
+                                     "build.Package"));
+    }
+
+    SECTION("Its value is literals all the way down") {
+        struct row {
+            std::string_view field;
+            std::string_view what;
+        };
+        const auto each{GENERATE(row{".description = .some(@typeName(u8)),", "a call"},
+                                 row{".description = other,", "a name"},
+                                 row{".description = .some(\"a\" ++ \"b\"),", "an operator"},
+                                 row{".artifacts = &.{ build.Artifact{ .name = \"a\", .kind = "
+                                     ".exe, .root = \"a.gh\" } },",
+                                     "this expression"},
+                                 row{".license = if (true) .none else .none,", "a branch"})};
+        CAPTURE(each.field);
+        const auto said{refused(with(each.field))};
+        CHECK(said.contains(fmt::format("A manifest is data, which {} is not", each.what)));
+        CHECK(said.contains("MANIFEST_NOT_DATA"));
+    }
+}
+
+TEST_CASE("What a manifest gets wrong is reported where it is written") {
+    SECTION("A field the schema doesn't have, by the compiler") {
+        const auto said{refused(with("    .licence = .some(\"MIT\"),"))};
+        CHECK(said.contains("unknown field: licence"));
+        CHECK(said.contains("ghoti.gh:3:"));
+    }
+
+    SECTION("A version or a requirement nothing can read") {
+        CHECK(refused("import build;\npub const package: build.Package = .{\n    .name = \"a\",\n"
+                      "    .version = \"1.0\",\n    .ghoti = \">=0.4.0\",\n};\n")
+                  .contains("'1.0' is not a version"));
+        const auto said{
+            refused("import build;\npub const package: build.Package = .{\n    .name = \"a\",\n"
+                    "    .version = \"1.0.0\",\n    .ghoti = \"newest\",\n};\n")};
+        CHECK(said.contains("'newest' is not a version requirement"));
+        CHECK(said.contains("ghoti.gh:5:"));
+    }
+
+    SECTION("A compiler the package doesn't build with") {
+        const auto said{
+            refused("import build;\npub const package: build.Package = .{\n    .name = \"a\",\n"
+                    "    .version = \"1.0.0\",\n    .ghoti = \">=99.0\",\n    .no_such_field = 1,\n"
+                    "};\n")};
+        // The requirement is read before anything is checked, so the unknown field isn't reached
+        CHECK(said.contains("This package needs ghoti >=99.0"));
+        CHECK_FALSE(said.contains("no_such_field"));
+    }
+
+    SECTION("An artifact with no source, or a name already taken") {
+        const auto missing{
+            refused(with("    .artifacts = &.{\n        .{ .name = \"tide\", .kind = .exe, .root = "
+                         "\"src/main.gh\" },\n    },"))};
+        CHECK(missing.contains("No source file 'src/main.gh' in the package's folder"));
+        CHECK(missing.contains("ghoti.gh:8:"));
+
+        const auto twice{refused(
+            with("    .artifacts = &.{\n        .{ .name = \"tide\", .kind = .exe, .root = "
+                 "\"a.gh\" },\n        .{ .name = \"tide\", .kind = .object, .root = \"a.gh\" },\n"
+                 "    },"),
+            {"a.gh"})};
+        CHECK(twice.contains("The package already has an artifact named 'tide'"));
+        CHECK(twice.contains("ghoti.gh:9:"));
+    }
+
+    SECTION("A profile that inherits from nothing, or from itself") {
+        CHECK(refused(with("    .profiles = &.{ .{ .name = \"fast\", .inherits = .some(\"quick\") "
+                           "} },"))
+                  .contains("The package has no profile named 'quick'"));
+        CHECK(refused(with("    .profiles = &.{\n        .{ .name = \"a\", .inherits = "
+                           ".some(\"b\") },\n        .{ .name = \"b\", .inherits = .some(\"a\") "
+                           "},\n    },"))
+                  .contains("inherits from itself"));
+    }
+}
+
+TEST_CASE("A package is found from any folder inside it") {
+    const package_dir package{with(""), {"src/deep/main.gh"}};
+    CHECK(UNWRAP(package::find_manifest(package.dir.path / "src" / "deep")) == package.path());
+    CHECK(UNWRAP(package::find_manifest(package.dir.path)) == package.path());
+}
+
+} // namespace ghoti::tests

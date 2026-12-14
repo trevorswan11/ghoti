@@ -23,6 +23,7 @@ enum class command_kind : u8 {
     TARGETS,
     ENV,
     TRANSLATE_C,
+    PACKAGE,
 };
 
 class command {
