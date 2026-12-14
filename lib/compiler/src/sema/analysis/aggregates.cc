@@ -564,8 +564,7 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
             TRY(check_packed_field(*field_types[i], name, "struct", field_src));
             if (resolved.alignment) { TRY(reject_packed_alignment(name, "struct", field_src)); }
         }
-        // Only an `extern packed` field sits below its type's alignment, so asking it of any
-        // other would be ignored
+        // Only an `extern packed` field sits below its type's alignment, so elsewhere it's refused
         if (resolved.alignment && !bit_packed && !(is_extern && is_packed)) {
             TRY(layout_ready(*field_types[i], field_src));
             const auto layout{codegen::type_layout::resolve(ctx.target_opts.triple_str)};
