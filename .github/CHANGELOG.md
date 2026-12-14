@@ -1325,6 +1325,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - **Breaking:** `Option.as_ref` and `Result.as_ref` take `&mut? self`, so they give `Option(&mut T)` / `Result(&mut T, &mut E)` on a mutable value and read-only references otherwise; `as_mut` is gone. `std.HashTable.iter` does the same, yielding `&mut T` from a mutable table, and `iter_mut` is gone
 
 ## Language
+- A string literal converts to `^c_char` and `^u8`, as the address of its zero-terminated bytes, so a C function takes one with no cast: `puts("hello")` (#1166)
+    - Only a string known at compile time, and only to a read-only pointer; a `[:0]u8` the running program holds still converts where it's written
 - `opaque { ... }` declares an opaque type of its own (#1163)
     - Each one is a distinct type named by its binding, where a bare `opaque` stays the one pointee of C's `void *`: `^File` isn't `^Socket`, and a type constructor returning one makes a type per argument
     - Its body holds declarations and no fields, so a handle has constants, methods taking `&self`, and `impl` blocks
@@ -1333,6 +1335,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `--emit-h` declares it as `typedef struct File File;`
 - Fixed: an `extern packed union` was sized and aligned as if it weren't packed, so `@sizeOf` and `@alignOf` disagreed with where its fields and neighbors really sit; it is as wide as its widest field and aligned to one byte, as C's is
 - Fixed: an `@[align(n)]` below a field's own alignment was silently ignored outside an `extern packed struct`, so `extern struct { a: u8, @[align(1)] b: u32 }` read as packed and wasn't; it is now an error that names `extern packed struct` (#1167)
+- Fixed: the `.ptr` of a string literal or any other `[n:0]T` known at compile time pointed at its elements without their terminator, so C read on into whatever lay next
 - Fixed: an `opaque` was only refused as a by-value parameter, return or annotated local; it is now refused wherever a size is needed (#1162)
     - As a struct, union or tuple field and as an array or slice element, the first two of which crashed the backend
     - Read, written or indexed through a `^opaque`, which compiled and ran
