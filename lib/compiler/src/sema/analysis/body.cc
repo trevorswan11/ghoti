@@ -128,6 +128,8 @@ auto analyzer::eval_comptime(gsl::span<const inst_id> body) -> result<operand> {
 auto analyzer::eval_type(gsl::span<const inst_id> body, const source& src)
     -> result<gsl::not_null<sema::type*>> {
     ASSERT(!body.empty(), "AstGen gives every written type a body");
+    const bool outer{std::exchange(typing_, true)};
+    const auto done{gsl::finally([&] { typing_ = outer; })};
     const auto value{TRY(eval_comptime(body))};
     return denoted_type(value, src);
 }
