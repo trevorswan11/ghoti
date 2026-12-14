@@ -63,8 +63,7 @@ struct read_result {
     std::vector<std::string> included{};
 };
 
-// The file `#include "written"` names from a file in `from`, searched for as `options` asks.
-// `options.header` is not read
+// The file `#include "written"` names from a file in `from`, ignoring `options.header`
 [[nodiscard]] auto find_header(const std::filesystem::path& written,
                                const std::filesystem::path& from,
                                const read_options& options) -> stdx::option<std::filesystem::path>;
