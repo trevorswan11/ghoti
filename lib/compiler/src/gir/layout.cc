@@ -114,6 +114,19 @@ auto struct_field_align(const sema::types::struct_t& st,
                     static_cast<usize>(sema::to_bytes_or_zero(st.explicit_field_alignment(idx))));
 }
 
+auto struct_field_offset(const sema::types::struct_t& st,
+                         usize                        idx,
+                         const codegen::type_layout&  layout) -> usize {
+    usize offset{0};
+    for (usize i{0}; i <= idx; ++i) {
+        if (!st.fields[i]) { continue; }
+        offset = round_up(offset, std::max<usize>(struct_field_align(st, i, layout), 1));
+        if (i < idx) { offset += size_of(*st.fields[i], layout); }
+    }
+
+    return offset;
+}
+
 auto niche_of(const sema::type& type, const codegen::type_layout& layout) -> stdx::option<niche> {
     PROFILE_FUNCTION();
     const auto ptr_bits{static_cast<u16>(layout.ptr_bytes * 8)};

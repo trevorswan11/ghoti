@@ -231,6 +231,20 @@
           ]
         },
         {
+          "name": "@offsetOf",
+          "signature": "@offsetOf(comptime T: type, comptime name: []u8): comptime_int",
+          "doc": [
+            "How many bytes into a `T` its field called `name` starts. An `extern` struct answers as C's `offsetof` does, and any other with the layout the compiler chose. Every field of a union starts where its payload does. A field of a bit-packed struct starts at a bit, so it is a compile error here: ask `@bitOffsetOf`."
+          ]
+        },
+        {
+          "name": "@bitOffsetOf",
+          "signature": "@bitOffsetOf(comptime T: type, comptime name: []u8): comptime_int",
+          "doc": [
+            "How many bits into a `T` its field called `name` starts: for a bit-packed struct the field's position in the backing integer, counted from the least significant bit, and for any other type `@offsetOf(T, name) * 8`."
+          ]
+        },
+        {
           "name": "@fieldDefault",
           "signature": "@fieldDefault(comptime T: type, comptime name: []u8): @fieldType(T, name)",
           "doc": [

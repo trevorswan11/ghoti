@@ -1716,6 +1716,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: `@fromBackingInt` of a constant into a packed struct with a reference field crashed the compiler
 - **Breaking:** a method that takes `&self` or `&mut self`, called through a null `^T`, panics with "dereference of null pointer" in safe builds, where the null pointer used to be passed on as the reference (#1002)
 ## Builtins
+- `@offsetOf(T, "field")` and `@bitOffsetOf(T, "field")` give where a field starts, in bytes and in bits, as a `comptime_int` (#1164)
+    - An `extern` struct answers as C's `offsetof` does, `extern packed` and `@[align(n)]` fields included; any other struct with the layout the compiler chose
+    - Every field of a union starts where its payload does, and a tuple's elements are named `"0"`, `"1"`, ...
+    - A field of a bit-packed struct starts at a bit of the backing integer, so `@offsetOf` refuses it and `@bitOffsetOf` answers
 - `@panic`, `@assert` and `@verify` take any `[]u8` as their message, not only a string known at compile time (#880)
     - A message known at compile time is still a constant; any other is passed to `panic_handler` or `assert_handler` as it is
     - An assertion's message is computed only when the check fails, so `@assert(x.is_some(), x.unwrap().name)` is safe, and with runtime safety off `@assert` computes neither

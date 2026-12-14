@@ -2150,7 +2150,7 @@ class analyzer {
     // A field name argument known at compile time, none when it isn't
     [[nodiscard]] auto field_name_arg(ref arg, const source& src)
         -> result<stdx::option<std::string>>;
-    // `@hasField`, `@fieldType` and `@fieldDefault`
+    // `@hasField`, `@fieldType`, `@fieldDefault`, `@offsetOf` and `@bitOffsetOf`
     [[nodiscard]] auto builtin_field_query(syntax::builtin_t    which,
                                            gsl::span<const ref> args,
                                            const source&        src) -> result<operand>;
