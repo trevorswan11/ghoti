@@ -150,7 +150,7 @@ TEST_CASE("A `|mut x|` capture nothing writes to warns wherever it is written") 
     while (o) |mut d| { _ = d; break; }
     for (0..2) |mut e| { _ = e; }
     let f = match (a + b) {
-        3 => |mut g| g,
+        3 |mut g| => g,
         _ => 0,
     };
     match (o) {

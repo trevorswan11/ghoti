@@ -21,7 +21,7 @@ pub const sqrt = fn(x: auto): Sqrt(@TypeOf(x)) {
                 return @as(T, sqrt_int(u128, x));
             }
         },
-        .int => |int| match (int.signedness) {
+        .int(|int|) => match (int.signedness) {
             .signed => @compileError("not implemented for signed integers"),
             .unsigned => return sqrt_int(T, x),
         },
@@ -75,7 +75,7 @@ test "sqrt_int" {
 /// Returns the return type `sqrt` will return given an operand of type `T`.
 pub const Sqrt = fn(comptime T: type): type {
     return match comptime (@typeInfo(T)) {
-        .int => |int| @Int(.unsigned, (int.bits + 1) / 2),
+        .int(|int|) => @Int(.unsigned, (int.bits + 1) / 2),
         _ => T,
     };
 };

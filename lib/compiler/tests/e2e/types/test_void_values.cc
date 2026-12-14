@@ -42,8 +42,8 @@ TEST_CASE("a generic union constructor taking T compiles when T is void") {
         };
         pub const main = fn(): i32 {
             let a: R(i32, bool) = .of(5);
-            let ok_val = match (a) { .ok => |v| v, .err => 0 };
-            let failed = match (run(true)) { .ok => 0, .err => |e| e };
+            let ok_val = match (a) { .ok(|v|) => v, .err => 0 };
+            let failed = match (run(true)) { .ok => 0, .err(|e|) => e };
             return if (run(false) == .ok) ok_val * 10 + failed else 1;
         };
     )") == 53);

@@ -63,7 +63,7 @@ constexpr std::string_view UNION_PROGRAM{R"(
         if (c) { u.val = 7; }
         return match (u) {
             .flag => 0,
-            .val => |v| v,
+            .val(|v|) => v,
         };
     };
 )"};

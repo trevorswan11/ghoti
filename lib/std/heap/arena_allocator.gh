@@ -111,11 +111,11 @@ pub const ArenaAllocator = struct {
         let limit: std.Option(usize) = match (mode) {
             .free_all => .some(0uz),
             .retain_capacity => .none,
-            .retain_with_limit => |l| .some(l),
+            .retain_with_limit(|l|) => .some(l),
         };
         let capacity = self.query_capacity();
         let new_capacity = match (limit) {
-            .some => |l| @min(l, capacity),
+            .some(|l|) => @min(l, capacity),
             .none => capacity,
         };
         if (new_capacity == 0uz) {
@@ -144,7 +144,7 @@ pub const ArenaAllocator = struct {
             return true;
         }
         match (self.backing.raw_alloc(new_size, node_alignment, @returnAddress())) {
-            .some => |p| {
+            .some(|p|) => {
                 self.backing.raw_free(node_slice(last), node_alignment, @returnAddress());
                 let addr = @intFromPtr(p);
                 *node_at(addr) = .{ .size = new_size, .end_index = 0uz, .next = 0uz };
@@ -310,7 +310,7 @@ test ArenaAllocator "every alignment" {
         let alignment = Alignment.from_byte_units(1uz << log2);
         for (1uz..4uz) |len| {
             let p = match (a.raw_alloc(len, alignment, 0uz)) {
-                .some => |p| p,
+                .some(|p|) => p,
                 .none => {
                     @fail("aligned allocation should succeed");
                 },
@@ -416,7 +416,7 @@ test ArenaAllocator "reset with preheating" {
             let size = 16uz + rng.below(usize, 241uz);
             let alignment = Alignment.from_byte_units(32uz);
             let p = match (a.raw_alloc(size, alignment, 0uz)) {
-                .some => |p| p,
+                .some(|p|) => p,
                 .none => {
                     @fail("allocation failed");
                 },
@@ -480,11 +480,11 @@ test ArenaAllocator "reset while retaining a buffer" {
     let mut failures = 0uz;
     for (0uz..32uz) |i| {
         match (a.alloc(u8, 4096uz * (i + 1uz))) {
-            .ok => |buf| {
+            .ok(|buf|) => {
                 buf[0] = 1u8;
                 buf[buf.len - 1uz] = 2u8;
             },
-            .err => |e| {
+            .err(|e|) => {
                 @expect(e == .out_of_memory);
                 failures += 1uz;
             },

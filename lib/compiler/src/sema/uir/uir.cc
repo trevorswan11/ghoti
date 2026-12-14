@@ -99,7 +99,6 @@ constexpr std::array INIT_ITEMS{field{STR, "name"}, field{REF, "value"}};
 constexpr std::array ASM_OPERAND_ITEMS{field{STR, "constraint"}, field{REF, "value"}};
 constexpr std::array ARM_ITEMS{field{REFS, "patterns"},
                                field{BODY, "pattern_body"},
-                               field{REF, "capture"},
                                field{BODY, "guard"},
                                field{BODY, "body"}};
 constexpr std::array PAT_INIT_ITEMS{field{STR, "name"}, field{REF, "pattern"}};

@@ -120,7 +120,7 @@ pub const trim_end = fn(
         return rest;
     }
     let end = match (rfind_item(T, pattern, true, slice, needle)) {
-        .some => |i| i + 1,
+        .some(|i|) => i + 1,
         .none => 0uz,
     };
     return slice[0..end];

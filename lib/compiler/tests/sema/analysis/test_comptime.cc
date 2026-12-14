@@ -646,8 +646,8 @@ constexpr std::string_view RESULT_WITH_IMPLS{R"(
         const Residual = E;
         pub const branch = fn(&mut? self): builtin.Flow(&mut? T, E) {
             return match (self) {
-                .ok => |&mut? v| .{ .@"continue" = v },
-                .err => |e| .{ .@"break" = e },
+                .ok(|&mut? v|) => .{ .@"continue" = v },
+                .err(|e|) => .{ .@"break" = e },
             };
         };
     }

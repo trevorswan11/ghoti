@@ -5,14 +5,14 @@ pub const Result = builtin.Result;
 test Result "constructors build each variant" {
     let a: Result(i32, bool) = .ok(1);
     @expect(match (a) {
-        .ok => |v| v == 1,
+        .ok(|v|) => v == 1,
         .err => false,
     });
 
     let b: Result(i32, bool) = .err(true);
     @expect(match (b) {
         .ok => false,
-        .err => |e| e,
+        .err(|e|) => e,
     });
 
     let c: Result(void, bool) = .ok;
@@ -171,7 +171,7 @@ test Result "and_then and or_else" {
 test Result "as_ref and flatten" {
     let mut r: Result(i32, u8) = .ok(1);
     match (r.as_ref()) {
-        .ok => |v| {
+        .ok(|v|) => {
             *v = 5;
         },
         .err => {},

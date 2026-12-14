@@ -31,7 +31,7 @@ TEST_CASE("`@typeInfo` reports a function's params/return/variadic/has_self/call
         pub const main = fn(): i32 {
             let mut result = 0;
             match comptime (@typeInfo(@TypeOf(add))) {
-                .function => |info| {
+                .function(|info|) => {
                     result = if (info.variadic) 100 else 1;
                     result = result + if (info.has_self) 100 else 0;
                 },

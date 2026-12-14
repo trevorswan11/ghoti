@@ -94,7 +94,7 @@ TEST_CASE("A match on a type picks its arm in a runtime body") {
         const auto body{GENERATE(as<std::string_view>{},
                                  "i32 => 1, bool => 2",
                                  "5 => 1, _ => 0",
-                                 "i32 => |x| 1, _ => 0")};
+                                 "i32 |x| => 1, _ => 0")};
         const auto run{helpers::analyze_rejected(fmt::format(
             "const T = i32; pub const f = fn(): i32 {{ return match (T) {{ {} }}; }};", body))};
         CHECK(only(run, sema::error::ILLEGAL_MATCH_PATTERN));
@@ -139,11 +139,11 @@ TEST_CASE("A capture by reference writes compile-time memory") {
                              "return a[0] + a[2];",
                              "let mut a = [_]mut i32{1, 2, 3}; for (a) |^mut e| { *e += 1; } "
                              "return a[2];",
-                             "let mut u: U = .{ .a = 4 }; match (u) { .a => |&mut x| { x = 9; }, "
-                             ".b => {} } return match (u) { .a => |x| x, .b => 0 };",
+                             "let mut u: U = .{ .a = 4 }; match (u) { .a(|&mut x|) => { x = 9; }, "
+                             ".b => {} } return match (u) { .a(|x|) => x, .b => 0 };",
                              "let mut p: P = .{ .x = 1, .y = 2 }; match (p) { .{ .y = |&mut y| } "
                              "=> { y = 5; } } return p.y;",
-                             "const v: i32 = 3; return match (v) { 3 => |&x| x + 1, _ => 0 };")};
+                             "const v: i32 = 3; return match (v) { 3 |&x| => x + 1, _ => 0 };")};
     const auto outcome{built_source(fmt::format(R"(
         const U = union(enum) {{ a: i32, b: void }};
         const P = struct {{ x: i32, y: i32 }};
@@ -179,7 +179,7 @@ TEST_CASE("A `for` capture by reference needs storage it may alias") {
     SECTION("a match capture of an immutable element") {
         const auto run{
             helpers::analyze_rejected("pub const f = fn(): void { let mut arr = [3]i32{1, 2, 3}; "
-                                      "match (arr[1]) { 2 => |&mut v| { v = 3; }, _ => {} } };")};
+                                      "match (arr[1]) { 2 |&mut v| => { v = 3; }, _ => {} } };")};
         CHECK(only(run, sema::error::ASSIGNMENT_TO_CONST));
     }
 }

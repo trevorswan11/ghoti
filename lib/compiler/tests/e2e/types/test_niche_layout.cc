@@ -53,7 +53,7 @@ TEST_CASE("A union falls back to a separate tag when its payload has too few spa
             let mut t: Three = .c;
             @expect(t == .c and t != .b);
             t = .{ .a = &x };
-            @expect(match (t) { .a => |r| *r == 3, .b => false, .c => false });
+            @expect(match (t) { .a(|r|) => *r == 3, .b => false, .c => false });
             let nested: Option(Option(&u8)) = .some(.none);
             @expect(nested.is_some() and nested.unwrap().is_none());
         }

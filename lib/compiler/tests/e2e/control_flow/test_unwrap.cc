@@ -21,7 +21,7 @@ TEST_CASE("`?` and `!` fold at compile time through places, temporaries, and ref
         const R = Result(i32, i32);
         const half = fn(n: i32): R { return if (n % 2 == 0) R{ .ok = n / 2 } else R{ .err = 7 }; };
         const chain = fn(n: i32): R { let h = half(n)?; let q = half(h)?; return R{ .ok = q + 100 }; };
-        const value = fn(r: R): i32 { return match (r) { .ok => |v| v, .err => |e| e }; };
+        const value = fn(r: R): i32 { return match (r) { .ok(|v|) => v, .err(|e|) => e }; };
         const t = fn(): i32 {
             let r = half(10);
             let by_ref = &r;
@@ -43,7 +43,7 @@ TEST_CASE("`?` and `!` on a `void` payload fold at compile time to `void`") {
             ok()!;
             return .{ .ok = 5 };
         };
-        const t = fn(): i32 { return match (steps()) { .ok => |v| v, .err => |e| e }; };
+        const t = fn(): i32 { return match (steps()) { .ok(|v|) => v, .err(|e|) => e }; };
     )"};
     CHECK(helpers::compile_and_run(defs + "pub const main = fn(): i32 { return t(); };") == 5);
     CHECK(helpers::compile_and_run(defs + "pub const main = fn(): i32 { return comptime t(); };") ==
@@ -63,8 +63,8 @@ TEST_CASE("`?` yields the ok payload and lets execution continue") {
         pub const main = fn(): i32 {
             let mut x: i32 = 20;
             return match (doubled(x)) {
-                .ok => |v| v,
-                .err => |e| e,
+                .ok(|v|) => v,
+                .err(|e|) => e,
             };
         };
     )") == 42);
@@ -83,8 +83,8 @@ TEST_CASE("`?` on the err variant propagates out of the enclosing function") {
         pub const main = fn(): i32 {
             let mut x: i32 = -5;
             return match (doubled(x)) {
-                .ok => |v| v,
-                .err => |e| e,
+                .ok(|v|) => v,
+                .err(|e|) => e,
             };
         };
     )") == 99);
@@ -102,8 +102,8 @@ TEST_CASE("`?` runs enclosing scope defers on the propagation path") {
             let mut counter: i32 = 0;
             let mut seed: i32 = -1;
             _ = match (inner(seed, ^mut counter)) {
-                .ok => |v| v,
-                .err => |e| e,
+                .ok(|v|) => v,
+                .err(|e|) => e,
             };
             return counter;
         };
@@ -123,7 +123,7 @@ TEST_CASE("`?` propagates an Optional's none out of the enclosing function") {
         pub const main = fn(): i32 {
             let mut a: i32 = 0;
             return match (add_one(a)) {
-                .some => |v| v,
+                .some(|v|) => v,
                 .none => 7,
             };
         };
@@ -158,7 +158,7 @@ TEST_CASE("`?` composes across call layers") {
         const c = fn(x: i32): R { let v = b(x)?; return R{ .ok = v + 1 }; };
         pub const main = fn(): i32 {
             let mut x: i32 = 40;
-            return match (c(x)) { .ok => |v| v, .err => |e| e };
+            return match (c(x)) { .ok(|v|) => v, .err(|e|) => e };
         };
     )") == 42);
 }
@@ -171,8 +171,8 @@ TEST_CASE("nominal `?` and `!` work on custom renamed-variant unions") {
             const Residual = u8;
             pub const branch = fn(&mut? self): builtin.Flow(&mut? i32, u8) {
                 return match (self) {
-                    .item => |&mut? v| .{ .@"continue" = v },
-                    .failure => |e| .{ .@"break" = e },
+                    .item(|&mut? v|) => .{ .@"continue" = v },
+                    .failure(|e|) => .{ .@"break" = e },
                 };
             };
         }
@@ -195,7 +195,7 @@ TEST_CASE("nominal `?` and `!` work on custom renamed-variant unions") {
             let bad = run(5);
             let err_code = match (bad) {
                 .item => 0,
-                .failure => |e| @intCast(i32, e),
+                .failure(|e|) => @intCast(i32, e),
             };
             return val + err_code; // 41 + 7 = 48
         };
@@ -216,8 +216,8 @@ TEST_CASE("`.name(args)?` calls the member of the payload type it is stored as")
             return .{ .ok = a.x + b.x };
         };
         pub const main = fn(): i32 {
-            let ok = match (total(3)) { .ok => |v| v, .err => |e| 100 + e };
-            let failed = match (total(-5)) { .ok => |v| v, .err => |e| 100 + e };
+            let ok = match (total(3)) { .ok(|v|) => v, .err(|e|) => 100 + e };
+            let failed = match (total(-5)) { .ok(|v|) => v, .err(|e|) => 100 + e };
             return ok * 10 + (failed - 100);
         };
     )"};

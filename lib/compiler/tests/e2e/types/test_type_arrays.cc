@@ -114,8 +114,8 @@ TEST_CASE("A generic signature's placeholder target never emits parameterized im
             const Residual = E;
             pub const branch = fn(&mut? self): builtin.Flow(&mut? T, E) {
                 return match (self) {
-                    .ok => |&mut? v| .{ .@"continue" = v },
-                    .err => |e| .{ .@"break" = e },
+                    .ok(|&mut? v|) => .{ .@"continue" = v },
+                    .err(|e|) => .{ .@"break" = e },
                 };
             };
         }
@@ -141,7 +141,7 @@ TEST_CASE("A generic signature's placeholder target never emits parameterized im
 
         pub const main = fn(): i32 {
             let miss: i32 = match (empty(u8)) { .ok => 100, .err => 0 };
-            return miss + match (add()) { .ok => |v| v, .err => 50 };
+            return miss + match (add()) { .ok(|v|) => v, .err => 50 };
         };
     )") == 3);
 }

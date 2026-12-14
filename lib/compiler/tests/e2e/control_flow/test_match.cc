@@ -61,8 +61,8 @@ TEST_CASE("A catch-all arm is tried last wherever it's written") {
                 let mut u = U{ .a = 4 };
                 u = U{ .b = 9 };
                 return match (u) {
-                    _ => |_| 1,
-                    .b => |v| v,
+                    _ => 1,
+                    .b(|v|) => v,
                 };
             };
         )") == 9);
@@ -103,7 +103,7 @@ TEST_CASE("A plain match arm capture reads the current field value") {
         pub const main = fn(): i32 {
             let u = U{ .a = 5 };
             return match (u) {
-                .a => |v| v + 10,
+                .a(|v|) => v + 10,
             };
         };
     )") == 15);
@@ -117,7 +117,7 @@ TEST_CASE("A plain match arm capture binds a pointer-typed payload by value") {
                 let mut x: u8 = 9u8;
                 let p: ^mut u8 = ^mut x;
                 let r: U = .{ .ok = p };
-                let q = match (r) { .ok => |v| v, .err => |_| nullptr };
+                let q = match (r) { .ok(|v|) => v, .err => nullptr };
                 return if (q == p) 1 else 0;
             };
         )") == 1);
@@ -130,7 +130,7 @@ TEST_CASE("A plain match arm capture binds a pointer-typed payload by value") {
             pub const main = fn(): i32 {
                 let mut x: u8 = 9u8;
                 let p: ^mut u8 = ^mut x;
-                let q = match (mk(p)) { .ok => |v| v, .err => |_| nullptr };
+                let q = match (mk(p)) { .ok(|v|) => v, .err => nullptr };
                 return if (q == p) 1 else 0;
             };
         )") == 1);
@@ -143,7 +143,7 @@ TEST_CASE("A plain match arm capture binds a pointer-typed payload by value") {
             pub const main = fn(): i32 {
                 let mut cell: i32 = 0;
                 let p: ^mut opaque = @ptrCast(^mut opaque, ^mut cell);
-                let q = match (mk(p)) { .ok => |h| h, .err => |_| nullptr };
+                let q = match (mk(p)) { .ok(|h|) => h, .err => nullptr };
                 let back: ^mut i32 = @ptrCast(^mut i32, q);
                 *back = 42;
                 return cell;
@@ -159,7 +159,7 @@ TEST_CASE("Match arm capture mutates the matched union field in place") {
             pub const main = fn(): i32 {
                 let mut u = U{ .a = 5 };
                 match (u) {
-                    .a => |&mut v| { v = v + 10; },
+                    .a(|&mut v|) => { v = v + 10; },
                     _ => {},
                 };
                 return u.a;
@@ -173,7 +173,7 @@ TEST_CASE("Match arm capture mutates the matched union field in place") {
             pub const main = fn(): i32 {
                 let mut u = U{ .a = 5 };
                 match (u) {
-                    .a => |^mut v| { *v = *v + 10; },
+                    .a(|^mut v|) => { *v = *v + 10; },
                     _ => {},
                 };
                 return u.a;
@@ -188,7 +188,7 @@ TEST_CASE("Match arm capture mutates a struct field matcher (dot_expr) in place"
         pub const main = fn(): i32 {
             let mut b = Box{ .val = 5 };
             match (b.val) {
-                5 => |&mut v| { v = v + 10; },
+                5 |&mut v| => { v = v + 10; },
                 _ => {},
             };
             return b.val;
@@ -201,7 +201,7 @@ TEST_CASE("Match arm capture mutates an array element matcher (index_expr) in pl
         pub const main = fn(): i32 {
             let mut arr = [3]mut i32{1, 2, 3};
             match (arr[1]) {
-                2 => |&mut v| { v = v + 10; },
+                2 |&mut v| => { v = v + 10; },
                 _ => {},
             };
             return arr[1];
@@ -217,7 +217,7 @@ TEST_CASE("A non-value capture over an rvalue match matcher is rejected") {
 
         pub const main = fn(): i32 {
             match (get_five()) {
-                5 => |&mut v| { v = v + 10; },
+                5 |&mut v| => { v = v + 10; },
                 _ => {},
             };
             return 0;
@@ -241,7 +241,7 @@ TEST_CASE("Match arm capture mutates a whole-value (non-union) scrutinee by muta
         pub const main = fn(): i32 {
             let mut x: i32 = 5;
             match (x) {
-                5 => |&mut v| { v = v + 10; },
+                5 |&mut v| => { v = v + 10; },
                 _ => {},
             };
             return x;
@@ -254,7 +254,7 @@ TEST_CASE("A range match arm dispatches on interval membership") {
         const classify = fn(n: i32): i32 {
             return match (n) {
                 0..10 => 1,
-                10..=20 => |v| v,
+                10..=20 |v| => v,
                 _ => -1,
             };
         };
@@ -283,8 +283,8 @@ TEST_CASE("'match comptime' arm binds a capture to the folded scrutinee") {
         const LEVEL = 2;
         pub const main = fn(): i32 {
             return match comptime (LEVEL) {
-                0 => |v| v,
-                1, 2, 3 => |v| v * 10,
+                0 |v| => v,
+                1 |v|, 2 |v|, 3 |v| => v * 10,
                 _ => -1,
             };
         };
@@ -295,7 +295,7 @@ TEST_CASE("'match comptime' capture works per generic instantiation") {
     constexpr std::string_view program{R"(
         const scaled = fn(comptime n: i32): i32 {
             return match comptime (n) {
-                1, 2 => |v| v * 10,
+                1 |v|, 2 |v| => v * 10,
                 _ => 0,
             };
         };
@@ -326,7 +326,7 @@ TEST_CASE("A multi-value match arm is taken when any listed pattern matches") {
     constexpr std::string_view program{R"(
         const kind = fn(n: i32): i32 {
             return match (n) {
-                0, 2, 4..8 => |v| v + 1,
+                0 |v|, 2 |v|, 4..8 |v| => v + 1,
                 1, 3 => 100,
                 _ => -1,
             };
@@ -372,8 +372,8 @@ TEST_CASE("A match arm with a diverging block body does not poison the result ty
             const U = union(enum) { ok: i32, err: i32 };
             const pick = fn(u: U): i32 {
                 let v = match (u) {
-                    .ok  => |h| h + 1,
-                    .err => |e| { return e * 100; },
+                    .ok(|h|)  => h + 1,
+                    .err(|e|) => { return e * 100; },
                 };
                 return v;
             };
@@ -405,7 +405,7 @@ TEST_CASE("An anonymous `|_|` match arm capture consumes the payload and binds n
                 return if (x < 0) U{ .err = x }; else U{ .ok = x };
             };
             pub const main = fn(): i32 {
-                return match (f(3)) { .ok => |_| 0, .err => |e| e };
+                return match (f(3)) { .ok => 0, .err(|e|) => e };
             };
         )") == 0);
     }
@@ -414,7 +414,7 @@ TEST_CASE("An anonymous `|_|` match arm capture consumes the payload and binds n
         CHECK(helpers::compile_and_run(R"(
             const U = union(enum) { ok: void, err: i32 };
             pub const main = fn(): i32 {
-                return match (U{ .ok = {} }) { .ok => |_| 7, .err => |e| e };
+                return match (U{ .ok = {} }) { .ok => 7, .err(|e|) => e };
             };
         )") == 7);
     }
@@ -425,8 +425,8 @@ TEST_CASE("An anonymous `|_|` match arm capture consumes the payload and binds n
             pub const main = fn(): i32 {
                 let mut out: i32 = 0;
                 match (U{ .ok = 9 }) {
-                    .ok => |_| { out = 5; },
-                    .err => |_| { out = 1; },
+                    .ok => { out = 5; },
+                    .err => { out = 1; },
                 };
                 return out;
             };
@@ -490,7 +490,7 @@ TEST_CASE("A direct `union == .field` comparison checks the active field") {
                     pub const get_or = fn(&self, default: T): T {
                         if (self == .none) { return default; }
                         return match (self) {
-                            .some => |s| s,
+                            .some(|s|) => s,
                             .none => default,
                         };
                     };
@@ -511,7 +511,7 @@ TEST_CASE("an `undefined` value arm/branch takes the surrounding result type, no
             const U = union(enum) { ok: i32, err: i32 };
             pub const main = fn(): i32 {
                 let u = U{ .ok = 40 };
-                let v = match (u) { .ok => |x| x, .err => undefined };
+                let v = match (u) { .ok(|x|) => x, .err => undefined };
                 return v + 2;
             };
         )") == 42);
@@ -536,7 +536,7 @@ TEST_CASE("a lone call in an `if`/`match` value arm is not a discarded result") 
             const positive = fn(n: i32): bool { return n > 0; };
             pub const main = fn(): i32 {
                 let u = U{ .ok = 5 };
-                let b = match (u) { .ok => |n| positive(n), .err => |_| false };
+                let b = match (u) { .ok(|n|) => positive(n), .err => false };
                 return if (b) 1 else 0;
             };
         )");
@@ -582,8 +582,8 @@ TEST_CASE("`match` capture of pointer union payload binds slot correctly") {
             let mut x: i32 = 7;
             let u: PtrUnion = .{ .ptr = ^x };
             return match (u) {
-                .ptr => |p| *p,
-                .val => |v| v,
+                .ptr(|p|) => *p,
+                .val(|v|) => v,
             };
         };
     )")};
@@ -596,8 +596,8 @@ TEST_CASE("Match directly on reference types without dereferencing") {
             const U = union(enum) { ok: i32, err: bool };
             const check = fn(u: &U): i32 {
                 return match (u) {
-                    .ok => |v| v * 2,
-                    .err => |_| -1,
+                    .ok(|v|) => v * 2,
+                    .err => -1,
                 };
             };
             pub const main = fn(): i32 {
@@ -612,7 +612,7 @@ TEST_CASE("Match directly on reference types without dereferencing") {
             const U = union(enum) { ok: i32, err: bool };
             const mutate = fn(u: &mut U): void {
                 match (u) {
-                    .ok => |&mut v| { v += 10; },
+                    .ok(|&mut v|) => { v += 10; },
                     .err => {},
                 };
             };
@@ -620,8 +620,8 @@ TEST_CASE("Match directly on reference types without dereferencing") {
                 let mut u = U{ .ok = 32 };
                 mutate(&mut u);
                 return match (u) {
-                    .ok => |v| v,
-                    .err => |_| 0,
+                    .ok(|v|) => v,
+                    .err => 0,
                 };
             };
         )") == 42);
@@ -686,7 +686,7 @@ TEST_CASE("A match with a void block arm and a bare `@panic` arm resolves to voi
             let r: R = .{ .ok = {} };
             match (r) {
                 .ok => {},
-                .err => |_| @panic("boom"),
+                .err => @panic("boom"),
             };
             return 0;
         };
@@ -699,8 +699,8 @@ TEST_CASE("A match with a value arm and a bare `@panic` arm resolves to the valu
         pub const main = fn(): i32 {
             let r: R = .{ .ok = 7 };
             return match (r) {
-                .ok => |v| v,
-                .err => |_| @panic("boom"),
+                .ok(|v|) => v,
+                .err => @panic("boom"),
             };
         };
     )") == 7);

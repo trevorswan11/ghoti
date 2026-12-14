@@ -43,8 +43,8 @@ pub const File = struct {
             // Permissive share mode to mirror posix
             let share: u32 = os.FILE_SHARE_READ | os.FILE_SHARE_WRITE | os.FILE_SHARE_DELETE;
             return match (os.open(path, access, share, disp, os.FILE_ATTRIBUTE_NORMAL)) {
-                .ok => |h| .ok(.{ .handle = h }),
-                .err => |e| .err(.from_os(e)),
+                .ok(|h|) => .ok(.{ .handle = h }),
+                .err(|e|) => .err(.from_os(e)),
             };
         } else {
             let mut oflags: i32 = match (flags.access) {
@@ -59,8 +59,8 @@ pub const File = struct {
             let mode: os.mode_t = if (flags.create) 0o666u16 else 0u16;
             return match (os.open(path, oflags, mode)) {
                 // umask applies
-                .ok => |h| .ok(.{ .handle = h }),
-                .err => |e| .err(.from_os(e)),
+                .ok(|h|) => .ok(.{ .handle = h }),
+                .err(|e|) => .err(.from_os(e)),
             };
         }
     };
@@ -69,7 +69,7 @@ pub const File = struct {
     @[discardable] pub const close = fn(&self): Result(void, io.Error) {
         return match (os.close(self.handle)) {
             .ok => .ok,
-            .err => |e| .err(.from_os(e)),
+            .err(|e|) => .err(.from_os(e)),
         };
     };
 };
@@ -78,8 +78,8 @@ impl io.Reader for File {
     const Error = io.Error;
     pub const read = fn(&mut self, buf: []mut u8): Result(usize, Error) {
         return match (os.read(self.handle, buf)) {
-            .ok => |n| .ok(n),
-            .err => |e| .err(.from_os(e)),
+            .ok(|n|) => .ok(n),
+            .err(|e|) => .err(.from_os(e)),
         };
     };
 }
@@ -88,8 +88,8 @@ impl io.Writer for File {
     const Error = io.Error;
     pub const write = fn(&mut self, bytes: []u8): Result(usize, Error) {
         return match (os.write(self.handle, bytes)) {
-            .ok => |n| .ok(n),
-            .err => |e| .err(.from_os(e)),
+            .ok(|n|) => .ok(n),
+            .err(|e|) => .err(.from_os(e)),
         };
     };
 }
@@ -98,8 +98,8 @@ impl io.Seeker for File {
     const Error = io.Error;
     pub const seek = fn(&mut self, offset: i64, whence: io.Whence): Result(i64, Error) {
         return match (os.lseek(self.handle, offset, @backingInt(whence))) {
-            .ok => |p| .ok(p),
-            .err => |e| .err(.from_os(e)),
+            .ok(|p|) => .ok(p),
+            .err(|e|) => .err(.from_os(e)),
         };
     };
 }

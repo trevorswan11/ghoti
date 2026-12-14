@@ -211,7 +211,7 @@ TEST_CASE("If expression inner shadowing") {
 }
 
 TEST_CASE("Match shadowing assignee") {
-    helpers::expect_diagnostics("const a = match (c) { b => |a| b, }; const b = 1; const c = 2;",
+    helpers::expect_diagnostics("const a = match (c) { b |a| => b, }; const b = 1; const c = 2;",
                                 expected_diag(28));
     helpers::expect_diagnostics(
         "const a = match (c) { b => { let mut a: i32 = undefined; } }; const b = 1; const c = 2;",
@@ -224,7 +224,7 @@ TEST_CASE("Match shadowing assignee") {
 
 TEST_CASE("Match dispatch shadowing") {
     helpers::expect_diagnostics(
-        "const a = match (e) { b => |c| { let mut c: i32 = undefined; } }; const b = 1; const e = "
+        "const a = match (e) { b |c| => { let mut c: i32 = undefined; } }; const b = 1; const e = "
         "2;",
         sema::diagnostic{"Attempt to shadow identifier 'c'",
                          sema::error::SHADOWING_DECLARATION,
@@ -372,8 +372,8 @@ TEST_CASE("A name matching a field or variant doesn't shadow it") {
                 square: i32,
                 pub const scaled = fn(&self, circle: i32): i32 {
                     return match (self) {
-                        .circle => |square| square * circle,
-                        .square => |s| s,
+                        .circle(|square|) => square * circle,
+                        .square(|s|) => s,
                     };
                 };
             };

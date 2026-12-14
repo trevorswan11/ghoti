@@ -78,8 +78,8 @@ TEST_CASE("`Result.map_err`-shaped comptime alias in a generic method (#334)") {
                     const NewRes = Result(T, NewErr);
 
                     return match (self) {
-                        .ok => |happy| NewRes{ .ok = happy },
-                        .err => |sad| NewRes{ .err = func(sad) },
+                        .ok(|happy|) => NewRes{ .ok = happy },
+                        .err(|sad|) => NewRes{ .err = func(sad) },
                     };
                 };
             };
@@ -93,8 +93,8 @@ TEST_CASE("`Result.map_err`-shaped comptime alias in a generic method (#334)") {
             let ma = a.map_err(widen);
             let mb = b.map_err(widen);
             let mut acc: i32 = 0;
-            match (ma) { .ok => |v| { acc += v; }, .err => |e| { acc += e; } }
-            match (mb) { .ok => |v| { acc += v; }, .err => |e| { acc += e; } }
+            match (ma) { .ok(|v|) => { acc += v; }, .err(|e|) => { acc += e; } }
+            match (mb) { .ok(|v|) => { acc += v; }, .err(|e|) => { acc += e; } }
             return acc;
         };
     )") == 42);

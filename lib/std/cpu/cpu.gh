@@ -288,7 +288,7 @@ const bit = fn(word: u64, n: u6): bool {
         const hwcaps = fn(): [2]u64 {
             let mut caps: [2]mut u64 = .{ 0, 0 };
             let handle = match (std.os.open("/proc/self/auxv", std.os.O_RDONLY, 0)) {
-                .ok => |h| h,
+                .ok(|h|) => h,
                 .err => return caps,
             };
             defer _ = std.os.close(handle);
@@ -297,7 +297,7 @@ const bit = fn(word: u64, n: u6): bool {
             let mut len: usize = 0;
             while (len < buf.len) {
                 let got = match (std.os.read(handle, buf[len..])) {
-                    .ok => |n| n,
+                    .ok(|n|) => n,
                     .err => break,
                 };
                 if (got == 0) {

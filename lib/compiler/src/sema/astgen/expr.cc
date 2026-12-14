@@ -1183,9 +1183,7 @@ auto generator::lower_node(ast::node_id id, const ast::match_expr& node) -> ref 
     const bool statement{std::exchange(statement_arms_, false)};
     // A capture by reference aliases a field, element or pointee where it lives
     const bool aliases{std::ranges::any_of(node.arms, [&](const auto& arm) {
-        return (arm.capture &&
-                (arm.capture->modifier.is_ref() || arm.capture->modifier.is_ptr())) ||
-               std::ranges::any_of(arm.patterns,
+        return std::ranges::any_of(arm.patterns,
                                    [&](ast::node_id p) { return pattern_aliases(ast_, p); });
     })};
     // A field, element or pointee is matched where it lives, so it isn't copied first
@@ -1228,17 +1226,7 @@ auto generator::lower_node(ast::node_id id, const ast::match_expr& node) -> ref 
         }
     }
     const auto operand{multi ? stdx::option<ref>{} : stdx::option<ref>{subject(node.matcher)}};
-    // What a compile-time match captures is a value, with no place to alias
-    if (node.is_comptime) {
-        for (const auto& arm : node.arms) {
-            if (arm.capture && (arm.capture->modifier.is_ref() || arm.capture->modifier.is_ptr())) {
-                report(location_of(arm.capture->payload),
-                       sema::error::ILLEGAL_MATCH_PATTERN,
-                       "'match comptime' captures cannot use a reference or pointer modifier");
-            }
-        }
-    }
-    u32 bits{0};
+    u32        bits{0};
     if (node.is_comptime) { bits |= flags::MATCH_COMPTIME; }
     if (node.is_binding) { bits |= flags::MATCH_BINDING; }
     if (multi) { bits |= flags::MATCH_SUBJECTS; }
@@ -1246,7 +1234,6 @@ auto generator::lower_node(ast::node_id id, const ast::match_expr& node) -> ref 
     struct arm_record {
         std::vector<ref>     roots;
         std::vector<inst_id> pattern_body;
-        ref                  capture{};
         std::vector<inst_id> guard;
         std::vector<inst_id> body;
     };
@@ -1260,7 +1247,7 @@ auto generator::lower_node(ast::node_id id, const ast::match_expr& node) -> ref 
         const scope_guard scoped{*this, scope_kind::BLOCK};
         arm_record        record;
         pattern_slots     slots;
-        // What the arm's `|mut x|` captures bind, each copied where its body starts
+        // What the pattern's `|mut x|` captures bind, each copied where its body starts
         std::vector<std::pair<ast::capture_t, ref>> copied;
         {
             const body_guard guard{*this, record.pattern_body};
@@ -1286,14 +1273,6 @@ auto generator::lower_node(ast::node_id id, const ast::match_expr& node) -> ref 
                                     {.kind      = binding_kind::VALUE,
                                      .value     = bound,
                                      .name_node = ast::node_id{named.capture.payload}}));
-                }
-            }
-            if (arm.capture) {
-                const auto slot{static_cast<u32>(slots.order.size())};
-                bind_capture(*arm.capture, slot, ast::node_id{arm.capture->payload}, false);
-                record.capture = inst_ref(record.pattern_body.back());
-                if (arm.capture->is_mut && !arm.capture->payload.is<ast::discarded>()) {
-                    copied.emplace_back(*arm.capture, record.capture);
                 }
             }
         }
@@ -1323,7 +1302,6 @@ auto generator::lower_node(ast::node_id id, const ast::match_expr& node) -> ref 
     for (const auto& arm : arms) {
         record.refs_field(arm.roots)
             .body_field(arm.pattern_body)
-            .ref_field(arm.capture)
             .body_field(arm.guard)
             .body_field(arm.body);
     }

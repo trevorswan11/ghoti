@@ -98,7 +98,7 @@ TEST_CASE("A match capture of a compile-time aggregate is read at runtime") {
         const Color = enum { red, green, blue };
         pub const main = fn(): i32 {
             return match comptime (@typeInfo(Color)) {
-                .@"enum" => |e| if (e.exhaustive) 1 else 0,
+                .@"enum"(|e|) => if (e.exhaustive) 1 else 0,
                 _ => -1,
             };
         };

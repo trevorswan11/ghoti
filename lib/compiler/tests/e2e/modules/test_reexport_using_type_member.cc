@@ -90,7 +90,7 @@ TEST_CASE("`alias.Enum.MEMBER` folds through a generic-union `match` capture and
             pub const main = fn(): i32 {
                 let miss = match (g()) {
                     .ok  => x.E.A,
-                    .err => |e| e,
+                    .err(|e|) => e,
                 };
                 return if (miss == x.E.B) 7 else 1;
             };
@@ -124,8 +124,8 @@ TEST_CASE(
             pub const main = fn(): i32 {
                 let r: R = .{ .ok = x.Alias.B };
                 return match (r) {
-                    .ok  => |v| if (v == x.Alias.B) 7 else 3,
-                    .err => |e| e,
+                    .ok(|v|)  => if (v == x.Alias.B) 7 else 3,
+                    .err(|e|) => e,
                 };
             };
         )",
@@ -199,7 +199,7 @@ TEST_CASE("A cross-module using alias of a union constructs and matches payload"
             pub const main = fn(): i32 {
                 let u: MyU = .{ .a = 7 };
                 return match (u) {
-                    .a => |val| val,
+                    .a(|val|) => val,
                     .b => 0,
                 };
             };

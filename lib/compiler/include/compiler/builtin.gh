@@ -173,7 +173,7 @@ pub const Option = fn(comptime T: type): type {
         /// Whether it holds a value that `pred` accepts
         pub const is_some_and = fn(&self, pred: impl Fn(val: &T): bool): bool {
             return match (self) {
-                .some => |&s| pred(s),
+                .some(|&s|) => pred(s),
                 .none => false,
             };
         };
@@ -181,7 +181,7 @@ pub const Option = fn(comptime T: type): type {
         /// Whether it holds nothing, or a value that `pred` accepts
         pub const is_none_or = fn(&self, pred: impl Fn(val: &T): bool): bool {
             return match (self) {
-                .some => |&s| pred(s),
+                .some(|&s|) => pred(s),
                 .none => true,
             };
         };
@@ -189,7 +189,7 @@ pub const Option = fn(comptime T: type): type {
         /// The value. Panics when it holds nothing.
         pub const unwrap = fn(&self): T {
             return match (self) {
-                .some => |s| s,
+                .some(|s|) => s,
                 .none => @panic("called `unwrap` on an empty Option"),
             };
         };
@@ -197,7 +197,7 @@ pub const Option = fn(comptime T: type): type {
         /// The value. Panics with `msg` when it holds nothing.
         pub const expect = fn(&self, msg: []u8): T {
             return match (self) {
-                .some => |s| s,
+                .some(|s|) => s,
                 .none => @panic(msg),
             };
         };
@@ -205,7 +205,7 @@ pub const Option = fn(comptime T: type): type {
         /// Returns the contained `some` value or a provided default.
         pub const unwrap_or = fn(&self, default: &T): T {
             return match (self) {
-                .some => |s| s,
+                .some(|s|) => s,
                 .none => *default,
             };
         };
@@ -213,7 +213,7 @@ pub const Option = fn(comptime T: type): type {
         /// The value, or what `func` computes when it holds nothing
         pub const unwrap_or_else = fn(&self, func: impl Fn(): T): T {
             return match (self) {
-                .some => |s| s,
+                .some(|s|) => s,
                 .none => func(),
             };
         };
@@ -221,7 +221,7 @@ pub const Option = fn(comptime T: type): type {
         /// Applies `func` to the contained `some` value, keeping `none` as `none`
         pub const map = fn(&self, func: impl Fn(val: T): auto): Option(return_type(@TypeOf(func))) {
             return match (self) {
-                .some => |s| .{ .some = func(s) },
+                .some(|s|) => .{ .some = func(s) },
                 .none => .{ .none = {} },
             };
         };
@@ -233,7 +233,7 @@ pub const Option = fn(comptime T: type): type {
             func: impl Fn(val: T): auto,
         ): return_type(@TypeOf(func)) {
             return match (self) {
-                .some => |s| func(s),
+                .some(|s|) => func(s),
                 .none => default,
             };
         };
@@ -245,7 +245,7 @@ pub const Option = fn(comptime T: type): type {
             func: impl Fn(val: T): auto,
         ): return_type(@TypeOf(func)) {
             return match (self) {
-                .some => |s| func(s),
+                .some(|s|) => func(s),
                 .none => default(),
             };
         };
@@ -253,7 +253,7 @@ pub const Option = fn(comptime T: type): type {
         /// Calls `func` with the value, if any, and returns the option unchanged
         pub const inspect = fn(&self, func: impl Fn(val: &T): void): @This() {
             match (self) {
-                .some => |&s| func(s),
+                .some(|&s|) => func(s),
                 .none => {},
             }
             return *self;
@@ -262,7 +262,7 @@ pub const Option = fn(comptime T: type): type {
         /// What `func` returns for the value, an option itself, or none when it holds nothing
         pub const and_then = fn(&self, func: impl Fn(val: T): auto): return_type(@TypeOf(func)) {
             return match (self) {
-                .some => |s| func(s),
+                .some(|s|) => func(s),
                 .none => .none,
             };
         };
@@ -278,7 +278,7 @@ pub const Option = fn(comptime T: type): type {
         /// The value if `pred` accepts it, else none
         pub const filter = fn(&self, pred: impl Fn(val: &T): bool): @This() {
             return match (self) {
-                .some => |&s| if (pred(s)) *self else .none,
+                .some(|&s|) => if (pred(s)) *self else .none,
                 .none => .none,
             };
         };
@@ -286,7 +286,7 @@ pub const Option = fn(comptime T: type): type {
         /// A result holding the value, or the error `err` when it holds nothing
         pub const ok_or = fn(&self, err: auto): Result(T, @TypeOf(err)) {
             return match (self) {
-                .some => |s| .{ .ok = s },
+                .some(|s|) => .{ .ok = s },
                 .none => .{ .err = err },
             };
         };
@@ -297,7 +297,7 @@ pub const Option = fn(comptime T: type): type {
             return_type(@TypeOf(func))
         ) {
             return match (self) {
-                .some => |s| .{ .ok = s },
+                .some(|s|) => .{ .ok = s },
                 .none => .{ .err = func() },
             };
         };
@@ -305,7 +305,7 @@ pub const Option = fn(comptime T: type): type {
         /// An option referring to the value in place
         pub const as_ref = fn(&mut? self): Option(&mut? T) {
             return match (self) {
-                .some => |&mut? s| .{ .some = s },
+                .some(|&mut? s|) => .{ .some = s },
                 .none => .none,
             };
         };
@@ -328,7 +328,7 @@ pub const Option = fn(comptime T: type): type {
         pub const get_or_insert = fn(&mut self, val: T): &mut T {
             if (*self == .none) *self = .some(val);
             return match (self) {
-                .some => |&mut s| s,
+                .some(|&mut s|) => s,
                 .none => unreachable,
             };
         };
@@ -337,7 +337,7 @@ pub const Option = fn(comptime T: type): type {
         pub const get_or_insert_with = fn(&mut self, func: impl Fn(): T): &mut T {
             if (*self == .none) *self = .some(func());
             return match (self) {
-                .some => |&mut s| s,
+                .some(|&mut s|) => s,
                 .none => unreachable,
             };
         };
@@ -345,7 +345,7 @@ pub const Option = fn(comptime T: type): type {
         /// An `Option(Option(U))` as an `Option(U)`
         pub const flatten = fn(&self): T {
             return match (self) {
-                .some => |inner| inner,
+                .some(|inner|) => inner,
                 .none => .none,
             };
         };
@@ -357,7 +357,7 @@ impl(T: type) Unwrappable for Option(T) {
     const Residual = void;
     pub const branch = fn(&mut? self): Flow(&mut? T, void) {
         return match (self) {
-            .some => |&mut? v| .{ .continue = v },
+            .some(|&mut? v|) => .{ .continue = v },
             .none => .{ .break = {} },
         };
     };
@@ -424,7 +424,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
         /// Whether it holds a success value that `pred` accepts
         pub const is_ok_and = fn(&self, pred: impl Fn(val: &T): bool): bool {
             return match (self) {
-                .ok => |&v| pred(v),
+                .ok(|&v|) => pred(v),
                 .err => false,
             };
         };
@@ -433,14 +433,14 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
         pub const is_err_and = fn(&self, pred: impl Fn(err: &E): bool): bool {
             return match (self) {
                 .ok => false,
-                .err => |&e| pred(e),
+                .err(|&e|) => pred(e),
             };
         };
 
         /// The success value as an option, none for an error
         pub const ok_value = fn(&self): Option(T) {
             return match (self) {
-                .ok => |v| .{ .some = v },
+                .ok(|v|) => .{ .some = v },
                 .err => .none,
             };
         };
@@ -449,14 +449,14 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
         pub const err_value = fn(&self): Option(E) {
             return match (self) {
                 .ok => .none,
-                .err => |e| .{ .some = e },
+                .err(|e|) => .{ .some = e },
             };
         };
 
         /// The success value. Panics on an error.
         pub const unwrap = fn(&self): T {
             return match (self) {
-                .ok => |v| v,
+                .ok(|v|) => v,
                 .err => @panic("called `unwrap` on an error Result"),
             };
         };
@@ -464,7 +464,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
         /// The success value. Panics with `msg` on an error.
         pub const expect = fn(&self, msg: []u8): T {
             return match (self) {
-                .ok => |v| v,
+                .ok(|v|) => v,
                 .err => @panic(msg),
             };
         };
@@ -473,7 +473,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
         pub const unwrap_err = fn(&self): E {
             return match (self) {
                 .ok => @panic("called `unwrap_err` on a successful Result"),
-                .err => |e| e,
+                .err(|e|) => e,
             };
         };
 
@@ -481,14 +481,14 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
         pub const expect_err = fn(&self, msg: []u8): E {
             return match (self) {
                 .ok => @panic(msg),
-                .err => |e| e,
+                .err(|e|) => e,
             };
         };
 
         /// The success value, or `default` on an error
         pub const unwrap_or = fn(&self, default: &T): T {
             return match (self) {
-                .ok => |v| v,
+                .ok(|v|) => v,
                 .err => *default,
             };
         };
@@ -496,8 +496,8 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
         /// The success value, or what `func` computes from the error
         pub const unwrap_or_else = fn(&self, func: impl Fn(err: E): T): T {
             return match (self) {
-                .ok => |v| v,
-                .err => |e| func(e),
+                .ok(|v|) => v,
+                .err(|e|) => func(e),
             };
         };
 
@@ -508,7 +508,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
             func: impl Fn(val: T): auto,
         ): return_type(@TypeOf(func)) {
             return match (self) {
-                .ok => |v| func(v),
+                .ok(|v|) => func(v),
                 .err => default,
             };
         };
@@ -520,15 +520,15 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
             func: impl Fn(val: T): auto,
         ): return_type(@TypeOf(func)) {
             return match (self) {
-                .ok => |v| func(v),
-                .err => |e| default(e),
+                .ok(|v|) => func(v),
+                .err(|e|) => default(e),
             };
         };
 
         /// Calls `func` with the success value, if any, and returns the result unchanged
         pub const inspect = fn(&self, func: impl Fn(val: &T): void): @This() {
             match (self) {
-                .ok => |&v| func(v),
+                .ok(|&v|) => func(v),
                 .err => {},
             }
             return *self;
@@ -538,7 +538,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
         pub const inspect_err = fn(&self, func: impl Fn(err: &E): void): @This() {
             match (self) {
                 .ok => {},
-                .err => |&e| func(e),
+                .err(|&e|) => func(e),
             }
             return *self;
         };
@@ -546,32 +546,32 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
         /// What `func` returns for the success value, a result itself, or the error
         pub const and_then = fn(&self, func: impl Fn(val: T): auto): return_type(@TypeOf(func)) {
             return match (self) {
-                .ok => |v| func(v),
-                .err => |e| .{ .err = e },
+                .ok(|v|) => func(v),
+                .err(|e|) => .{ .err = e },
             };
         };
 
         /// The success value, or the result `func` computes from the error
         pub const or_else = fn(&self, func: impl Fn(err: E): auto): return_type(@TypeOf(func)) {
             return match (self) {
-                .ok => |v| .{ .ok = v },
-                .err => |e| func(e),
+                .ok(|v|) => .{ .ok = v },
+                .err(|e|) => func(e),
             };
         };
 
         /// A result referring to the success value or error in place
         pub const as_ref = fn(&mut? self): Result(&mut? T, &mut? E) {
             return match (self) {
-                .ok => |&mut? v| .{ .ok = v },
-                .err => |&mut? e| .{ .err = e },
+                .ok(|&mut? v|) => .{ .ok = v },
+                .err(|&mut? e|) => .{ .err = e },
             };
         };
 
         /// A `Result(Result(U, E), E)` as a `Result(U, E)`
         pub const flatten = fn(&self): T {
             return match (self) {
-                .ok => |inner| inner,
-                .err => |e| .{ .err = e },
+                .ok(|inner|) => inner,
+                .err(|e|) => .{ .err = e },
             };
         };
 
@@ -580,8 +580,8 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
             E
         ) {
             return match (self) {
-                .ok => |happy| .{ .ok = func(happy) },
-                .err => |sad| .{ .err = sad },
+                .ok(|happy|) => .{ .ok = func(happy) },
+                .err(|sad|) => .{ .err = sad },
             };
         };
 
@@ -590,8 +590,8 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
             return_type(@TypeOf(func))
         ) {
             return match (self) {
-                .ok => |happy| .{ .ok = happy },
-                .err => |sad| .{ .err = func(sad) },
+                .ok(|happy|) => .{ .ok = happy },
+                .err(|sad|) => .{ .err = func(sad) },
             };
         };
     };
@@ -602,8 +602,8 @@ impl(T: type, E: type) Unwrappable for Result(T, E) {
     const Residual = E;
     pub const branch = fn(&mut? self): Flow(&mut? T, E) {
         return match (self) {
-            .ok => |&mut? v| .{ .continue = v },
-            .err => |e| .{ .break = e },
+            .ok(|&mut? v|) => .{ .continue = v },
+            .err(|e|) => .{ .break = e },
         };
     };
 }
@@ -734,7 +734,7 @@ pub const PartialComparable = interface : PartialEquatable {
                     let order =
                         field_partial_order(@field(self, field.name), @field(other, field.name));
                     let equal = match (order) {
-                        .some => |o| o == .eq,
+                        .some(|o|) => o == .eq,
                         .none => false,
                     };
                     if (!equal) return order;
@@ -961,7 +961,7 @@ const elements_order = fn(xs: auto, ys: auto): Option(Order) {
 /// Whether the ordering operator `op` holds for `order`. Nothing holds for an unordered pair.
 const order_holds = fn(comptime op: u8, order: Option(Order)): bool {
     let o = match (order) {
-        .some => |v| v,
+        .some(|v|) => v,
         .none => return false,
     };
 
@@ -978,8 +978,8 @@ const order_holds = fn(comptime op: u8, order: Option(Order)): bool {
 pub const callable = fn(comptime T: type): bool {
     return match comptime (@typeInfo(T)) {
         .function => true,
-        .pointer => |ptr| @typeInfo(ptr.child) == .function,
-        .reference => |ref| @typeInfo(ref.child) == .function,
+        .pointer(|ptr|) => @typeInfo(ptr.child) == .function,
+        .reference(|ref|) => @typeInfo(ref.child) == .function,
         _ => false,
     };
 };
@@ -1146,7 +1146,7 @@ const ErrorTable = fn(comptime E: type): type {
     /// The name of the error's variant, `_` for an unnamed value of a non-exhaustive enum
     pub const name = fn(self): []u8 {
         return match (self.info.name_of(self.value)) {
-            .some => |tag| tag,
+            .some(|tag|) => tag,
             .none => "_",
         };
     };

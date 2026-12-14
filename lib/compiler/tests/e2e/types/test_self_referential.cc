@@ -22,7 +22,7 @@ TEST_CASE("A constant's type may hold a slice of itself (#1216)") {
         pub const main = fn(): i32 {
             if (total(^root) != 6) { return 1; }
             match (both) {
-                .all => |items| { if (items.len != 2) { return 2; } },
+                .all(|items|) => { if (items.len != 2) { return 2; } },
                 _ => { return 3; },
             }
             return 0;

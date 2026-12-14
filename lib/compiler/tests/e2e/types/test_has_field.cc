@@ -18,7 +18,7 @@ TEST_CASE("`@fieldType` returns a struct field's declared type") {
         const Point = struct { x: i32, y: i32 };
         pub const main = fn(): i32 {
             return match comptime (@typeInfo(@fieldType(Point, "x"))) {
-                .int => |i| @intCast(i32, i.bits),
+                .int(|i|) => @intCast(i32, i.bits),
                 _ => 0,
             };
         };

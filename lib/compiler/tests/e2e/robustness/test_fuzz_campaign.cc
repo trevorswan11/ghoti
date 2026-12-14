@@ -153,8 +153,8 @@ TEST_CASE("A failing return value under errdefer is reported, not an assert (#63
             const Residual = u8;
             pub const branch = fn(&mut? self): builtin.Flow(&mut? i32, u8) {
                 return match (self) {
-                    .ok => |&mut? v| .{ .@"continue" = v },
-                    .err => |e| .{ .@"break" = e },
+                    .ok(|&mut? v|) => .{ .@"continue" = v },
+                    .err(|e|) => .{ .@"break" = e },
                 };
             };
         }
@@ -230,8 +230,8 @@ TEST_CASE("errdefer needs a result that can be tested for a failure (#652)") {
             const Residual = u8;
             pub const branch = fn(&mut? self): builtin.Flow(&mut? i32, u8) {{
                 return match (self) {{
-                    .ok => |&mut? v| .{{ .@"continue" = v }},
-                    .err => |e| .{{ .@"break" = e }},
+                    .ok(|&mut? v|) => .{{ .@"continue" = v }},
+                    .err(|e|) => .{{ .@"break" = e }},
                 }};
             }};
         }}

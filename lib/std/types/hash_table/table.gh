@@ -132,8 +132,8 @@ pub const HashTable = fn(comptime T: type): type {
         ): Result(Entry(T), AllocError) {
             let found = self.raw.find_or_find_insert_index(allocator, hash, eq, hasher)?;
             return .ok(match (found) {
-                .ok => |buck| .{ .occupied = .{ .bucket = buck, .table = ^mut *self } },
-                .err => |index| .{
+                .ok(|buck|) => .{ .occupied = .{ .bucket = buck, .table = ^mut *self } },
+                .err(|index|) => .{
                     .vacant = .{ .tag = .new(hash), .index = index, .table = ^mut *self },
                 },
             });
@@ -320,19 +320,19 @@ pub const Entry = fn(comptime T: type): type {
         /// Sets the element in the slot, replacing the one there if any, and returns its entry.
         pub const insert = fn(self, value: T): OccupiedEntry(T) {
             return match (self) {
-                .occupied => |entry| {
+                .occupied(|entry|) => {
                     entry.bucket.write(value);
                     return entry;
                 },
-                .vacant => |entry| entry.insert(value),
+                .vacant(|entry|) => entry.insert(value),
             };
         };
 
         /// Inserts `default` if the slot is empty, and returns the slot's entry.
         pub const or_insert = fn(self, default: T): OccupiedEntry(T) {
             return match (self) {
-                .occupied => |entry| entry,
-                .vacant => |entry| entry.insert(default),
+                .occupied(|entry|) => entry,
+                .vacant(|entry|) => entry.insert(default),
             };
         };
 
@@ -340,15 +340,15 @@ pub const Entry = fn(comptime T: type): type {
         /// `default` isn't called otherwise.
         pub const or_insert_with = fn(self, default: impl Fn(): T): OccupiedEntry(T) {
             return match (self) {
-                .occupied => |entry| entry,
-                .vacant => |entry| entry.insert(default()),
+                .occupied(|entry|) => entry,
+                .vacant(|entry|) => entry.insert(default()),
             };
         };
 
         /// Calls `f` on the element if the slot holds one, then returns the entry.
         pub const and_modify = fn(self, f: impl Fn(item: &mut T): void): Self {
             match (self) {
-                .occupied => |entry| f(entry.bucket.as_ref()),
+                .occupied(|entry|) => f(entry.bucket.as_ref()),
                 .vacant => {},
             }
             return self;
@@ -889,8 +889,8 @@ test HashTable "indexes a side list" {
 
         let entry = table.entry(testing.allocator, hash_str(s), eq, hasher)?;
         return match (entry) {
-            .occupied => |occupied| .ok(*occupied.get()),
-            .vacant => |vacant| {
+            .occupied(|occupied|) => .ok(*occupied.get()),
+            .vacant(|vacant|) => {
                 let index = strings.items.len;
                 strings.push(testing.allocator, s)?;
                 _ = vacant.insert(index);

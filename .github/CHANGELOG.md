@@ -1390,6 +1390,12 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - **Breaking:** `Option.as_ref` and `Result.as_ref` take `&mut? self`, so they give `Option(&mut T)` / `Result(&mut T, &mut E)` on a mutable value and read-only references otherwise; `as_mut` is gone. `std.HashTable.iter` does the same, yielding `&mut T` from a mutable table, and `iter_mut` is gone
 
 ## Language
+- **Breaking:** a `match` arm captures only in its pattern; the `=> |v|` capture after the arrow is gone (#1239)
+    - `.some => |v|` is `.some(|v|) =>`, and `.a, .b => |v|` is `.a(|v|), .b(|v|) =>`
+    - A capture of the whole value is a bound pattern: `_ => |v|` is `|v| =>`, `1..8 => |n|` is `1..8 |n| =>`, and a union variant's is `.v(_) |u|`, or `.v |u|` for a void variant
+    - A void payload is matched like any other: `.v(|x|)` binds the void and `.v(_)` ignores it, so generic code over `Result(void, E)` needs no special case
+    - The old spelling is a syntax error that writes out the new one
+    - A `match` on a compile-time number takes `|v|` and `pattern |v|` arms, as it took `=> |v|`
 - `import c "header.h" as name;` imports a C header: clang reads it and the program sees the declarations `ghoti translate-c` would write for it (#1185, #1204)
     - The header is looked for beside the importing file, then where `-I`, `--isystem` and the C library's headers are, as a quoted `#include` is
     - `-I`, `--isystem`, `-D`, `-U`, `--std` and `--no-system-includes` on `build-exe`, `build-lib`, `build-obj`, `run`, `test` and `analyze` say how every header the program imports is read

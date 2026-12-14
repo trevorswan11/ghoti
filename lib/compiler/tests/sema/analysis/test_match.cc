@@ -23,7 +23,7 @@ TEST_CASE("Mutating a plain match arm capture is always rejected") {
             const f = fn(): void {
                 let mut u = U{ .a = 5 };
                 match (u) {
-                    .a => |v| { v = 10; },
+                    .a(|v|) => { v = 10; },
                     _ => {},
                 };
             };
@@ -40,7 +40,7 @@ TEST_CASE("Mutating a plain match arm capture is always rejected") {
             const f = fn(): void {
                 let u = U{ .a = 5 };
                 match (u) {
-                    .a => |v| { v = 10; },
+                    .a(|v|) => { v = 10; },
                     _ => {},
                 };
             };
@@ -56,7 +56,7 @@ TEST_CASE("Mutating a plain match arm capture is always rejected") {
             const f = fn(): void {
                 let mut x: i32 = 1;
                 match (x) {
-                    1 => |v| { v = 2; },
+                    1 |v| => { v = 2; },
                     _ => {},
                 };
             };
@@ -72,7 +72,7 @@ TEST_CASE("Mutating a plain match arm capture is always rejected") {
             const f = fn(): void {
                 let x: i32 = 1;
                 match (x) {
-                    1 => |v| { v = 2; },
+                    1 |v| => { v = 2; },
                     _ => {},
                 };
             };
@@ -90,7 +90,7 @@ TEST_CASE("Mutating a match arm capture by reference/pointer") {
             const f = fn(): void {
                 let mut u = U{ .a = 5 };
                 match (u) {
-                    .a => |&mut v| { v = 10; },
+                    .a(|&mut v|) => { v = 10; },
                     _ => {},
                 };
             };
@@ -104,7 +104,7 @@ TEST_CASE("Mutating a match arm capture by reference/pointer") {
             const f = fn(): void {
                 let mut u = U{ .a = 5 };
                 match (u) {
-                    .a => |&v| { v = 10; },
+                    .a(|&v|) => { v = 10; },
                     _ => {},
                 };
             };
@@ -120,7 +120,7 @@ TEST_CASE("Mutating a match arm capture by reference/pointer") {
             const f = fn(): void {
                 let mut u = U{ .a = 5 };
                 match (u) {
-                    .a => |^mut v| { *v = 10; },
+                    .a(|^mut v|) => { *v = 10; },
                     _ => {},
                 };
             };
@@ -134,7 +134,7 @@ TEST_CASE("Mutating a match arm capture by reference/pointer") {
             const f = fn(): void {
                 let mut u = U{ .a = 5 };
                 match (u) {
-                    .a => |^v| { *v = 10; },
+                    .a(|^v|) => { *v = 10; },
                     _ => {},
                 };
             };
@@ -179,7 +179,7 @@ TEST_CASE("A match on a type rejects value patterns and captures") {
         sema::diagnostic{"A 'match' on a type expects every arm pattern to be a type",
                          sema::error::ILLEGAL_MATCH_PATTERN,
                          std::pair{0UZ, 31UZ}});
-    helpers::expect_diagnostics("const T = i32; _ = match (T) { i32 => |x| 1, _ => 0 };",
+    helpers::expect_diagnostics("const T = i32; _ = match (T) { i32 |x| => 1, _ => 0 };",
                                 sema::diagnostic{"A 'match' on a type cannot bind a capture",
                                                  sema::error::ILLEGAL_MATCH_PATTERN,
                                                  std::pair{0UZ, 39UZ}});
@@ -212,23 +212,23 @@ TEST_CASE("Resolving well-formed builtin-type matching") {
 
 TEST_CASE("Resolving match arm captures with reference/pointer modifiers") {
     helpers::expect_accepted("const U = union(enum) { a: i32 }; let mut u = U{ .a = 5 }; _ = "
-                             "match (u) { .a => |&v| v };");
+                             "match (u) { .a(|&v|) => v };");
     helpers::expect_accepted("const U = union(enum) { a: i32 }; let mut u = U{ .a = 5 }; _ = match "
-                             "(u) { .a => |&mut v| v };");
+                             "(u) { .a(|&mut v|) => v };");
     helpers::expect_accepted("const U = union(enum) { a: i32 }; let mut u = U{ .a = 5 }; _ = "
-                             "match (u) { .a => |^v| *v };");
+                             "match (u) { .a(|^v|) => *v };");
     helpers::expect_accepted("const U = union(enum) { a: i32 }; let mut u = U{ .a = 5 }; _ = match "
-                             "(u) { .a => |^mut v| *v };");
+                             "(u) { .a(|^mut v|) => *v };");
 
     // Whole-value (non-union) captures accept the same modifiers
-    helpers::expect_accepted("let mut x: i32 = 1; _ = match (x) { 1 => |&mut v| v, _ => 0 };");
+    helpers::expect_accepted("let mut x: i32 = 1; _ = match (x) { 1 |&mut v| => v, _ => 0 };");
 }
 
 TEST_CASE("Illegal mutable capture of an immutable match arm value") {
     SECTION("By mutable reference, union field") {
         helpers::expect_diagnostics(
-            "const U = union(enum) { a: i32 }; const u = U{ .a = 5 }; _ = match (u) { .a => |&mut "
-            "v| v "
+            "const U = union(enum) { a: i32 }; const u = U{ .a = 5 }; _ = match (u) { .a(|&mut "
+            "v|) => v "
             "};",
             sema::diagnostic{"Cannot capture an immutable value by mutable reference",
                              sema::error::ASSIGNMENT_TO_CONST,
@@ -237,8 +237,8 @@ TEST_CASE("Illegal mutable capture of an immutable match arm value") {
 
     SECTION("By mutable pointer, union field") {
         helpers::expect_diagnostics(
-            "const U = union(enum) { a: i32 }; const u = U{ .a = 5 }; _ = match (u) { .a => |^mut "
-            "v| *v "
+            "const U = union(enum) { a: i32 }; const u = U{ .a = 5 }; _ = match (u) { .a(|^mut "
+            "v|) => *v "
             "};",
             sema::diagnostic{"Cannot capture an immutable value by mutable pointer",
                              sema::error::ASSIGNMENT_TO_CONST,
@@ -247,7 +247,7 @@ TEST_CASE("Illegal mutable capture of an immutable match arm value") {
 
     SECTION("By mutable reference, whole value") {
         helpers::expect_diagnostics(
-            "const x: i32 = 1; _ = match (x) { 1 => |&mut v| v, _ => 0 };",
+            "const x: i32 = 1; _ = match (x) { 1 |&mut v| => v, _ => 0 };",
             sema::diagnostic{"Cannot capture an immutable value by mutable reference",
                              sema::error::ASSIGNMENT_TO_CONST,
                              std::pair{0UZ, 45UZ}});
@@ -443,7 +443,7 @@ TEST_CASE("Illegal resolved builtin matcher type") {
 TEST_CASE("Resolving well-formed range matching") {
     helpers::expect_accepted(
         "let mut x: i32 = 0; _ = match (x) { 0..5 => 1, 5..10 => 2, _ => 0 };");
-    helpers::expect_accepted("let mut x: u8 = 0; _ = match (x) { 0..=4 => |v| v, _ => 0 };");
+    helpers::expect_accepted("let mut x: u8 = 0; _ = match (x) { 0..=4 |v| => v, _ => 0 };");
     helpers::expect_accepted("let mut x: i32 = 0; let mut lo = 1; let mut hi = 8; _ = match "
                              "(x) { lo..hi => 1, _ => 0 };");
 }
@@ -453,7 +453,7 @@ TEST_CASE("Resolving a 'match comptime'") {
         "const T = i32; _ = match comptime (T) { i32 => 1, bool => not_real, _ => 0 };");
     helpers::expect_accepted(
         "const N = 2; _ = match comptime (N) { 1 => 10, 2 => 20, 3 => bad, _ => 0 };");
-    helpers::expect_accepted("const N = 2; _ = match comptime (N) { 1, 2 => |v| v, _ => 0 };");
+    helpers::expect_accepted("const N = 2; _ = match comptime (N) { 1 |v|, 2 |v| => v, _ => 0 };");
 }
 
 TEST_CASE("Illegal 'match comptime'") {
@@ -466,32 +466,43 @@ TEST_CASE("Illegal 'match comptime'") {
                                 sema::diagnostic{"No match arm matched the value",
                                                  sema::error::COMPTIME_EVALUATION_FAILED,
                                                  std::pair{0UZ, 17UZ}});
-    helpers::expect_diagnostics("const T = i32; _ = match comptime (T) { i32 => |t| 1, _ => 0 };",
+    helpers::expect_diagnostics("const T = i32; _ = match comptime (T) { i32 |t| => 1, _ => 0 };",
                                 sema::diagnostic{"A 'match' on a type cannot bind a capture",
                                                  sema::error::ILLEGAL_MATCH_PATTERN,
                                                  std::pair{0UZ, 48UZ}});
     helpers::expect_diagnostics(
-        "const N = 1; _ = match comptime (N) { 1 => |&mut v| v, _ => 0 };",
-        sema::diagnostic{"'match comptime' captures cannot use a reference or pointer modifier",
+        "const N = 1; _ = match comptime (N) { 1 |&mut v| => v, _ => 0 };",
+        sema::diagnostic{"A type or untyped value is captured as a value, without a reference "
+                         "or pointer modifier",
                          sema::error::ILLEGAL_MATCH_PATTERN,
                          std::pair{0UZ, 49UZ}});
 }
 
 TEST_CASE("Resolving multi-value match arms") {
-    helpers::expect_accepted("let mut x: i32 = 0; _ = match (x) { 1, 2, 3 => |v| v, _ => 0 };");
-    helpers::expect_accepted("let mut x: i32 = 0; _ = match (x) { 0, 5..9 => |v| v, _ => 0 };");
+    helpers::expect_accepted(
+        "let mut x: i32 = 0; _ = match (x) { 1 |v|, 2 |v|, 3 |v| => v, _ => 0 };");
+    helpers::expect_accepted("let mut x: i32 = 0; _ = match (x) { 0 |v|, 5..9 |v| => v, _ => 0 };");
     helpers::expect_accepted("const U = union(enum) { a: i32, b: i32 }; let mut u = U{ .a = 1 }; "
-                             "_ = match (u) { .a, .b => |v| v };");
+                             "_ = match (u) { .a(|v|), .b(|v|) => v };");
 }
 
 TEST_CASE("A multi-variant capture requires one shared payload type") {
     helpers::expect_diagnostics(
         "const U = union(enum) { a: i32, b: bool }; let mut u = U{ .a = 1 }; "
-        "_ = match (u) { .a, .b => |v| v };",
-        sema::diagnostic{"A capture on a multi-variant match arm requires every listed "
-                         "variant to carry the same payload type",
+        "_ = match (u) { .a(|v|), .b(|v|) => v };",
+        sema::diagnostic{"Every alternative of a match arm must bind the same names with the "
+                         "same types",
                          sema::error::ILLEGAL_MATCH_PATTERN,
                          std::pair{0UZ, 95UZ}});
+}
+
+TEST_CASE("A void variant's payload is matched like any other") {
+    constexpr std::string_view decls{"const U = union(enum) { a: i32, b: void }; "};
+    for (const std::string_view arm :
+         {".b(|x|) => { _ = x; }", ".b(_) => {}", ".b |x| => { _ = x; }"}) {
+        helpers::expect_accepted(fmt::format(
+            "{}const f = fn(u: U): void {{ match (u) {{ .a => {{}}, {} }} }};", decls, arm));
+    }
 }
 
 TEST_CASE("Arm patterns may partly overlap, taking the first") {

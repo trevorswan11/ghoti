@@ -82,8 +82,8 @@ TEST_CASE("`|&mut v|` and `|^mut p|` captures write into the operand") {
             if (r) |^mut p| { *p = 9; } else |_| {}
             let s = mk(6);
             let by_ref = if (s) |&v| v + 1 else 0;
-            return match (o) { .some => |v| v, .none => 0 } +
-                   match (r) { .ok => |v| v, .err => |e| @as(i32, e) } + by_ref;
+            return match (o) { .some(|v|) => v, .none => 0 } +
+                   match (r) { .ok(|v|) => v, .err(|e|) => @as(i32, e) } + by_ref;
         };
     )",
                51);

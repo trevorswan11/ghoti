@@ -152,13 +152,13 @@ ExpressionStatement
     ├─ Matcher: IdentifierExpression: a
     └─ Arms:
         ├─ Arm:
-        │   ├─ Pattern: IdentifierExpression: b
-        │   ├─ Capture: c (modifier: VALUE)
+        │   ├─ Pattern: BoundPatternExpression
+        │   │   ├─ Capture: c (modifier: VALUE)
+        │   │   └─ Pattern: IdentifierExpression: b
         │   └─ Dispatch: ExpressionStatement
         │       └─ Expr: IdentifierExpression: d
         ├─ Arm:
         │   ├─ Pattern: IdentifierExpression: e
-        │   ├─ Capture: <discarded>
         │   └─ Dispatch: ExpressionStatement
         │       └─ Expr: IdentifierExpression: f
         ├─ Arm:
@@ -174,8 +174,9 @@ ExpressionStatement
     ├─ Matcher: IdentifierExpression: a
     └─ Arms:
         ├─ Arm:
-        │   ├─ Pattern: IdentifierExpression: b
-        │   ├─ Capture: c (modifier: VALUE)
+        │   ├─ Pattern: BoundPatternExpression
+        │   │   ├─ Capture: c (modifier: VALUE)
+        │   │   └─ Pattern: IdentifierExpression: b
         │   └─ Dispatch: ExpressionStatement
         │       └─ Expr: IdentifierExpression: d
         └─ Catch-All Arm:
@@ -193,10 +194,11 @@ ExpressionStatement
         │   └─ Dispatch: ExpressionStatement
         │       └─ Expr: IdentifierExpression: f
         ├─ Arm:
-        │   ├─ Pattern: RangeExpression (DOT_DOT_EQ)
-        │   │   ├─ Lower: IntLiteralExpression: 8
-        │   │   └─ Upper: IntLiteralExpression: 16
-        │   ├─ Capture: g (modifier: VALUE)
+        │   ├─ Pattern: BoundPatternExpression
+        │   │   ├─ Capture: g (modifier: VALUE)
+        │   │   └─ Pattern: RangeExpression (DOT_DOT_EQ)
+        │   │       ├─ Lower: IntLiteralExpression: 8
+        │   │       └─ Upper: IntLiteralExpression: 16
         │   └─ Dispatch: ExpressionStatement
         │       └─ Expr: IdentifierExpression: h
         └─ Catch-All Arm:
@@ -208,12 +210,17 @@ ExpressionStatement
     ├─ Matcher: IdentifierExpression: a
     └─ Arms:
         ├─ Arm:
-        │   ├─ Pattern: IdentifierExpression: b
-        │   ├─ Pattern: IdentifierExpression: c
-        │   ├─ Pattern: RangeExpression (DOT_DOT)
-        │   │   ├─ Lower: IntLiteralExpression: 1
-        │   │   └─ Upper: IntLiteralExpression: 4
-        │   ├─ Capture: d (modifier: VALUE)
+        │   ├─ Pattern: BoundPatternExpression
+        │   │   ├─ Capture: d (modifier: VALUE)
+        │   │   └─ Pattern: IdentifierExpression: b
+        │   ├─ Pattern: BoundPatternExpression
+        │   │   ├─ Capture: d (modifier: VALUE)
+        │   │   └─ Pattern: IdentifierExpression: c
+        │   ├─ Pattern: BoundPatternExpression
+        │   │   ├─ Capture: d (modifier: VALUE)
+        │   │   └─ Pattern: RangeExpression (DOT_DOT)
+        │   │       ├─ Lower: IntLiteralExpression: 1
+        │   │       └─ Upper: IntLiteralExpression: 4
         │   └─ Dispatch: ExpressionStatement
         │       └─ Expr: IdentifierExpression: e
         └─ Catch-All Arm:

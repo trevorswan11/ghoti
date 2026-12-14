@@ -251,7 +251,7 @@ test is_digit "at compile time" {
 /// rejecting one too large for `usize`
 pub const parse_usize = fn(comptime digits: []u8): usize {
     return match comptime (std.fmt.parse_int(usize, digits, 10)) {
-        .ok => |n| n,
+        .ok(|n|) => n,
         .err => @compileError("bad spec: number does not fit in usize"),
     };
 };

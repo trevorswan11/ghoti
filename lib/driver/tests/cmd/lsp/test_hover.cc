@@ -232,14 +232,14 @@ TEST_CASE("hover on a capture says what binds it") {
         "    const maybe: builtin.Option(i32) = .{ .some = 3 };\n"
         "    if (maybe) |value| { total += value; }\n"
         "    const c: Color = .red;\n"
-        "    match (c) { .red => |tag| { _ = tag; }, _ => {} }\n"
+        "    match (c) { .red |tag| => { _ = tag; }, _ => {} }\n"
         "    return total;\n"
         "};\n"};
     CHECK(hover_text(source, {4, 22}).contains("Element of `items`, in a `for` loop"));
     CHECK(hover_text(source, {4, 28}).contains("Index in `0..`, in a `for` loop"));
     INFO(hover_text(source, {6, 16}));
     CHECK(hover_text(source, {6, 16}).contains("Payload of `maybe`, in `if`"));
-    CHECK(hover_text(source, {8, 25}).contains("Bound by a `match` arm on `c`"));
+    CHECK(hover_text(source, {8, 22}).contains("Bound by a `match` arm on `c`"));
     CHECK_FALSE(hover_text(source, {4, 22}).contains("Bound in"));
 }
 

@@ -106,12 +106,6 @@ struct row_input {
     bool                       guarded{false};
 };
 
-// Attaches a post-arrow `=> |v|`: a variant's payload, or the whole value of anything else
-auto attach_arm_capture(const ast::capture_t& capture, bool place_is_const, node& root) -> void;
-
-// Whether a tree holds a name bound through a `|...|` in the pattern itself
-[[nodiscard]] auto binds_any_name(const node& root) noexcept -> bool;
-
 // Every capture a tree binds, outermost first
 [[nodiscard]] auto captures_of(const node& root) -> std::vector<capture_site>;
 

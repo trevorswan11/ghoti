@@ -204,7 +204,7 @@ TEST_CASE("a labeled block breaking untyped literals takes the type of its sibli
                     unused += 1;
                     break :blk .b;
                 },
-                _ => |n| pick(n),
+                |n| => pick(n),
             };
         };
         const nested = fn(x: i32): E {

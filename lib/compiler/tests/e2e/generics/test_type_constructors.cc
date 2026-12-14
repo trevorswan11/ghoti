@@ -108,7 +108,7 @@ TEST_CASE("A type-constructor return type over a runtime parameter's element typ
         pub const main = fn(): i32 {
             let s: []mut u8 = [_]mut u8{ 5, 6 };
             let n: i32 = match (grow(s)) {
-                .some => |v| @as(i32, v[1]),
+                .some(|v|) => @as(i32, v[1]),
                 .none => 0,
             };
             return calls * 10 + n;
@@ -728,7 +728,7 @@ TEST_CASE("A generic union's own inline method still works after an explicit qua
 
                 pub const unwrap_or = fn(&self, default: T): T {
                     return match (self) {
-                        .some => |s| s,
+                        .some(|s|) => s,
                         .none => default,
                     };
                 };
@@ -740,7 +740,7 @@ TEST_CASE("A generic union's own inline method still works after an explicit qua
             const Residual = void;
             pub const branch = fn(&mut? self): builtin.Flow(&mut? T, void) {
                 return match (self) {
-                    .some => |&mut? v| .{ .@"continue" = v },
+                    .some(|&mut? v|) => .{ .@"continue" = v },
                     .none => .{ .@"break" = {} },
                 };
             };
@@ -817,7 +817,7 @@ constexpr std::string_view REJECTING_CTOR{R"(
         const Log2Int = fn(comptime T: type): type {
             return match comptime (@typeInfo(T)) {
                 .comptime_int => comptime_int,
-                .int => |info| blk: {
+                .int(|info|) => blk: {
                     const bits: u16 = @typeInfo(T).int.bits;
                     const log2_bits = if (bits <= 1) 1 else 16 - @clz(bits - 1);
                     break :blk @Int(.unsigned, log2_bits);
@@ -906,7 +906,7 @@ TEST_CASE("a type constructor member's signature may name its own constructor") 
                 pub const of = fn(v: T): @This() { return .{ .one = v }; };
                 pub const widen = fn(&self): Pair(i64) {
                     return match (self) {
-                        .one => |v| Pair(i64).of(@as(i64, v)),
+                        .one(|v|) => Pair(i64).of(@as(i64, v)),
                         .none => .{ .none = {} },
                     };
                 };
@@ -916,8 +916,8 @@ TEST_CASE("a type constructor member's signature may name its own constructor") 
             let a: Pair(u8) = .of(200);
             let b: Pair(i64) = a.widen();
             let c = Pair(i64).of(5).widen();
-            let x = match (b) { .one => |v| v - 190, .none => 99 };
-            let y = match (c) { .one => |v| v, .none => 99 };
+            let x = match (b) { .one(|v|) => v - 190, .none => 99 };
+            let y = match (c) { .one(|v|) => v, .none => 99 };
             return @intCast(x + y);
         };
     )") == 15);
@@ -937,8 +937,8 @@ TEST_CASE("a type constructor member's signature may name its own constructor") 
                 pub const map = fn(&self, func: impl Fn(val: T): auto)
                     : Res(ret(@TypeOf(func)), E) {
                     return match (self) {
-                        .ok => |happy| .{ .ok = func(happy) },
-                        .err => |sad| .{ .err = sad },
+                        .ok(|happy|) => .{ .ok = func(happy) },
+                        .err(|sad|) => .{ .err = sad },
                     };
                 };
             };
@@ -948,8 +948,8 @@ TEST_CASE("a type constructor member's signature may name its own constructor") 
             let a: Res(i32, bool) = .of(3);
             let b: Res(i64, bool) = a.map(fn(v: i32): i64 { return @as(i64, v) * 2; });
             let c: Res(u8, bool) = first.map(fn(v: u32): u8 { return @intCast(v + 1); });
-            let x = match (b) { .ok => |v| v, .err => 99 };
-            let y = match (c) { .ok => |v| v, .err => 99 };
+            let x = match (b) { .ok(|v|) => v, .err => 99 };
+            let y = match (c) { .ok(|v|) => v, .err => 99 };
             return @as(i32, @intCast(x)) + @as(i32, y);
         };
     )") == 11);

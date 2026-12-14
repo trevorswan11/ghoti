@@ -600,7 +600,7 @@ class generator {
     std::vector<function_state>          functions_;
     u64                                  seq_{0};
     std::vector<std::pair<u64, u64>>     hidden_; // seq ranges a defer copy can't see
-    ankerl::unordered_dense::map<usize, stdx::option<usize>>  cfg_arms_;
+    ankerl::unordered_dense::map<usize, stdx::option<usize>> cfg_arms_;
     // Whether each statement with a `@[cfg(...)]` is part of the build, by its node
     ankerl::unordered_dense::map<usize, bool>                 cfg_decls_;
     std::vector<std::pair<source_location, std::string_view>> mutation_sites_;

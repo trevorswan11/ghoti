@@ -88,8 +88,8 @@ TEST_CASE("the `?` operator works inside a generic function body") {
             const Residual = u8;
             pub const branch = fn(&mut? self): builtin.Flow(&mut? i32, u8) {
                 return match (self) {
-                    .ok => |&mut? v| .{ .@"continue" = v },
-                    .err => |e| .{ .@"break" = e },
+                    .ok(|&mut? v|) => .{ .@"continue" = v },
+                    .err(|e|) => .{ .@"break" = e },
                 };
             };
         }
@@ -103,7 +103,7 @@ TEST_CASE("the `?` operator works inside a generic function body") {
         };
         pub const main = fn(): i32 {
             let x = first(i32, .{ .ok = 7 });
-            return match (x) { .ok => |v| v, .err => 0 };
+            return match (x) { .ok(|v|) => v, .err => 0 };
         };
     )") == 8);
 }
@@ -120,8 +120,8 @@ TEST_CASE("a `using` alias inside a generic body re-resolves per instantiation")
                     const NewErr = fn_info.function.return_type;
                     const NewRes = Result(T, NewErr);
                     return match (self) {
-                        .ok => |happy| NewRes{ .ok = happy },
-                        .err => |sad| NewRes{ .err = func(sad) },
+                        .ok(|happy|) => NewRes{ .ok = happy },
+                        .err(|sad|) => NewRes{ .err = func(sad) },
                     };
                 };
             };
@@ -132,7 +132,7 @@ TEST_CASE("a `using` alias inside a generic body re-resolves per instantiation")
             let mapped_bool = a.mapErr(fn(val: i32): bool { return val != 0; });
             let bool_ok = match (mapped_bool) {
                 .ok => false,
-                .err => |e| e == true,
+                .err(|e|) => e == true,
             };
 
             const toU8 = fn(_: i32): u8 { return 7; };
@@ -140,7 +140,7 @@ TEST_CASE("a `using` alias inside a generic body re-resolves per instantiation")
             let mapped_u8 = b.mapErr(toU8);
             let u8_ok = match (mapped_u8) {
                 .ok => false,
-                .err => |e| e == 7,
+                .err(|e|) => e == 7,
             };
 
             return if (bool_ok and u8_ok) 1 else 0;
@@ -170,9 +170,9 @@ TEST_CASE("Multi-method struct with generic Result error checks compiles") {
         pub const main = fn(): i32 {
             let mut f1 = File.open(7);
             return match (f1) {
-                .ok => |f| {
+                .ok(|f|) => {
                     let r = f.read();
-                    return match (r) { .ok => |v| v, .err => 0 };
+                    return match (r) { .ok(|v|) => v, .err => 0 };
                 },
                 .err => 0,
             };
@@ -263,7 +263,7 @@ TEST_CASE("generic member functions in union and enum impl blocks") {
         impl Opt {
             pub const map_or = fn(&self, comptime U: type, default_val: U, f: fn(x: i32): U): U {
                 return match (*self) {
-                    .val => |v| f(v),
+                    .val(|v|) => f(v),
                     .none => default_val,
                 };
             };

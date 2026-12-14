@@ -664,10 +664,30 @@ auto binder_of(const mod::module_t& owner, ast::node_id name) -> stdx::option<st
             return found;
         }
     }
+    // An arm's own capture: `|v|`, `p |v|`, or a variant's payload `.a(|v|)`
+    const auto arm_capture{[&](ast::node_id pattern) -> stdx::option<ast::capture_t> {
+        if (const auto capture{tree.get_as_opt<ast::capture_pattern_expr>(pattern)}) {
+            return capture->capture;
+        }
+        if (const auto bound{tree.get_as_opt<ast::bound_pattern_expr>(pattern)}) {
+            return bound->capture;
+        }
+        const auto call{tree.get_as_opt<ast::call_expr>(pattern)};
+        if (!call || call->arguments.size() != 1) { return stdx::none; }
+        const auto payload{call->arguments.front().as_opt<ast::expr_handle>()};
+        if (!payload) { return stdx::none; }
+        if (const auto capture{
+                tree.get_as_opt<ast::capture_pattern_expr>(ast::node_id{*payload})}) {
+            return capture->capture;
+        }
+        return stdx::none;
+    }};
     for (const auto id : tree.nodes_of<ast::match_expr>()) {
         const auto& matched{tree.get_as<ast::match_expr>(id)};
         for (const auto& arm : matched.arms) {
-            if (names(arm.capture)) {
+            if (std::ranges::any_of(arm.patterns, [&](ast::match_pattern_handle p) {
+                    return names(arm_capture(ast::node_id{p}));
+                })) {
                 return fmt::format("Bound by a `match` arm on `{}`", written(matched.matcher));
             }
         }

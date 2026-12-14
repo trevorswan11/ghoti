@@ -116,7 +116,7 @@ TEST_CASE("A match at compile time binds a union's payload") {
         const U = union(enum) { a: i32, b: bool };
         const pick = fn(u: U): i32 {
             return match (u) {
-                .a => |v| v,
+                .a(|v|) => v,
                 .b => 0,
             };
         };

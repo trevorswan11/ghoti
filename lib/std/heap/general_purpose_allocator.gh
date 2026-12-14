@@ -341,7 +341,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
 
         const new_slab = fn(&mut self, ret_addr: usize): usize {
             return match (self.backing.raw_alloc(config.slab_len, slab_alignment, ret_addr)) {
-                .some => |p| @intFromPtr(p),
+                .some(|p|) => @intFromPtr(p),
                 .none => 0uz,
             };
         };
@@ -646,7 +646,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
                 backing_alignment(alignment),
                 ret_addr,
             )) {
-                .some => |p| @intFromPtr(p),
+                .some(|p|) => @intFromPtr(p),
                 .none => return 0uz,
             };
             let user = base + pad;
@@ -718,7 +718,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             ret_addr: usize,
         ): void {
             let h = match (self.large_locate(memory, alignment, ret_addr)) {
-                .some => |h| h,
+                .some(|h|) => h,
                 .none => return,
             };
             self.large_unlink(h);
@@ -767,7 +767,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
                 new_total,
                 ret_addr,
             )) {
-                .some => |p| @intFromPtr(p),
+                .some(|p|) => @intFromPtr(p),
                 .none => return 0uz,
             };
             let node = new_base + pad - @sizeOf(LargeHeader);
@@ -804,7 +804,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
                     ret_addr,
                     .use_after_free,
                 )) {
-                    .some => |i| i,
+                    .some(|i|) => i,
                     .none => return false,
                 };
             }
@@ -829,7 +829,7 @@ impl(comptime config: Config) mem.AllocatorVTable for GeneralPurposeAllocator(co
         @assert(len > 0uz, "len must be greater than zero");
         if (!self.limit_allows(len)) return .none;
         let addr = match (@This().size_class(len, alignment)) {
-            .some => |class| if comptime (config.safety)
+            .some(|class|) => if comptime (config.safety)
                 self.debug_alloc(class, len, alignment, ret_addr)
                 else self.fast_alloc(class, ret_addr),
             .none => self.large_alloc(len, alignment, ret_addr),
@@ -848,7 +848,7 @@ impl(comptime config: Config) mem.AllocatorVTable for GeneralPurposeAllocator(co
     ): bool {
         @assert(new_len > 0uz, "new_len must be greater than zero");
         return match (@This().size_class(memory.len, alignment)) {
-            .some => |class| self.small_resize(class, memory, alignment, new_len, ret_addr),
+            .some(|class|) => self.small_resize(class, memory, alignment, new_len, ret_addr),
             .none => self.large_resize(memory, alignment, new_len, ret_addr, false) != 0uz,
         };
     };
@@ -862,7 +862,7 @@ impl(comptime config: Config) mem.AllocatorVTable for GeneralPurposeAllocator(co
     ): std.Option(^mut u8) {
         @assert(new_len > 0uz, "new_len must be greater than zero");
         let addr = match (@This().size_class(memory.len, alignment)) {
-            .some => |class| if (self.small_resize(class, memory, alignment, new_len, ret_addr))
+            .some(|class|) => if (self.small_resize(class, memory, alignment, new_len, ret_addr))
                 @intFromPtr(memory.ptr)
                 else 0uz,
             .none => self.large_resize(memory, alignment, new_len, ret_addr, true),
@@ -879,7 +879,7 @@ impl(comptime config: Config) mem.AllocatorVTable for GeneralPurposeAllocator(co
     ): void {
         if (memory.len == 0uz) return;
         match (@This().size_class(memory.len, alignment)) {
-            .some => |class| {
+            .some(|class|) => {
                 if comptime (config.safety) {
                     self.debug_free(class, memory, alignment, ret_addr);
                 } else {
@@ -941,7 +941,7 @@ const Recording = GeneralPurposeAllocator(.{
 /// Allocates through the raw interface so tests choose the alignment at runtime
 const raw_alloc = fn(a: Allocator, len: usize, alignment: Alignment): []mut u8 {
     return match (a.raw_alloc(len, alignment, 0uz)) {
-        .some => |p| @sliceFromPtr(p, len),
+        .some(|p|) => @sliceFromPtr(p, len),
         .none => @panic("allocation failed"),
     };
 };
@@ -1269,7 +1269,7 @@ impl mem.AllocatorVTable for MovingAllocator {
         ret_addr: usize,
     ): std.Option(^mut u8) {
         let p = match (std.heap.page_allocator.raw_alloc(new_len, alignment, ret_addr)) {
-            .some => |p| p,
+            .some(|p|) => p,
             .none => return .none,
         };
         let n = @min(memory.len, new_len);
@@ -1299,7 +1299,7 @@ test GeneralPurposeAllocator "remap re-links a moved large allocation" {
     for ([3uz]usize{ 1uz, 2uz, 0uz }) |i| {
         let old = bufs[i];
         let moved = match (a.remap(old, 90000uz)) {
-            .some => |m| m,
+            .some(|m|) => m,
             .none => @fail("remap should move"),
         };
         @expect(moved.ptr != old.ptr);
@@ -1354,7 +1354,7 @@ test GeneralPurposeAllocator "remap re-links a moved large allocation" {
             _ => {
                 let new_len = 1uz + rng.below(usize, 2uz * buf.len);
                 match (a.raw_remap(buf, aligns[i], new_len, 0uz)) {
-                    .some => |p| {
+                    .some(|p|) => {
                         live[i] = @sliceFromPtr(p, new_len);
                         @memset(live[i], tag);
                     },

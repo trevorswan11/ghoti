@@ -112,8 +112,8 @@ test FixedBufferStream.write "is short when nearly full, then reports no_space" 
     @expect(s.pos == 4uz);
     @expect(backing[2] == 'c');
     @expect(backing[3] == 'd');
-    @expect(match (s.write("!")) { .ok => false, .err => |e| e == .no_space });
-    @expect(match (s.write_all("!")) { .ok => false, .err => |e| e == .no_space });
+    @expect(match (s.write("!")) { .ok => false, .err(|e|) => e == .no_space });
+    @expect(match (s.write_all("!")) { .ok => false, .err(|e|) => e == .no_space });
 }
 
 test FixedBufferStream.seek "from start, current, end; then read at the new pos" {
@@ -131,8 +131,8 @@ test FixedBufferStream.seek "from start, current, end; then read at the new pos"
 test FixedBufferStream.seek "out of range is invalid_input; one-past-end is allowed" {
     let backing: [4]mut u8 = undefined;
     let mut s: FixedBufferStream = .{ .buf = backing };
-    @expect(match (s.seek(-1i64, .start)) { .ok => false, .err => |e| e == .invalid_input });
-    @expect(match (s.seek(5i64, .start)) { .ok => false, .err => |e| e == .invalid_input });
-    @expect(match (s.seek(1i64, .end)) { .ok => false, .err => |e| e == .invalid_input });
+    @expect(match (s.seek(-1i64, .start)) { .ok => false, .err(|e|) => e == .invalid_input });
+    @expect(match (s.seek(5i64, .start)) { .ok => false, .err(|e|) => e == .invalid_input });
+    @expect(match (s.seek(1i64, .end)) { .ok => false, .err(|e|) => e == .invalid_input });
     @expect(s.seek(0i64, .end) == .ok(4i64)); // one-past OK
 }

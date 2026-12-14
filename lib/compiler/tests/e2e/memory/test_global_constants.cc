@@ -50,7 +50,7 @@ TEST_CASE("Top-level const initialized by a match with a capturing arm") {
         const Payload = union(enum) { A: i32, B: i32 };
         const u = Payload{ .A = 5 };
         const y = match (u) {
-            .A => |v| v,
+            .A(|v|) => v,
             .B => 0,
         };
         pub const main = fn(): i32 {
@@ -163,7 +163,7 @@ TEST_CASE("Module-scope union const lowering and matching") {
 
         pub const main = fn(): i32 {
             return match (DEF_VAL) {
-                .int_val => |v| v,
+                .int_val(|v|) => v,
                 .bool_val => 0,
             };
         };

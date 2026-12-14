@@ -1667,16 +1667,12 @@ make_path_access(syntax::parser& parser, ast::node_id root, const bound_name& na
     const auto tag{parser.get_current_token()};
 
     std::vector<match_expr::arm> arms;
-    arms.emplace_back(std::vector<match_pattern_handle>{pattern},
-                      stdx::option<capture_t>{},
-                      body,
-                      false,
-                      stdx::option<expr_handle>{});
+    arms.emplace_back(
+        std::vector<match_pattern_handle>{pattern}, body, false, stdx::option<expr_handle>{});
     stdx::opt_size catch_all;
     if (otherwise) {
         const auto discard{parser.add_node<discardable_ident_handle, ast::discarded>(tag)};
         arms.emplace_back(std::vector<match_pattern_handle>{match_pattern_handle{*discard}},
-                          stdx::option<capture_t>{},
                           *otherwise,
                           false,
                           stdx::option<expr_handle>{});
@@ -2747,6 +2743,30 @@ auto parse_arm_pattern(syntax::parser& parser)
     return match_pattern_handle{pattern};
 }
 
+// A capture after `=>` belongs in the pattern: `.v(|x|)` for a payload, `p |x|` for the whole value
+[[nodiscard]] auto stale_arm_capture_message(const AST&                               ast,
+                                             const std::vector<match_pattern_handle>& patterns,
+                                             std::string_view capture) -> std::string {
+    const auto first{ast::node_id{patterns.front()}};
+    if (first.is<implicit_access_expr>()) {
+        const auto& variant{ast.get_as<implicit_access_expr>(first)};
+        const auto  name{ast.get_as<identifier_expr>(variant.member).name};
+        return fmt::format("A match arm captures in its pattern: write `.{0}({1}) =>` for the "
+                           "payload, or `.{0}(_) {1} =>` for the whole value",
+                           name,
+                           capture);
+    }
+    if (first.get_kind() == node_kind::DISCARDED) {
+        return fmt::format(
+            "A match arm captures in its pattern: write `{}` in place of `_` to bind the whole "
+            "value",
+            capture);
+    }
+    return fmt::format("A match arm captures in its pattern: write `.v({0}) =>` for a payload, "
+                       "or `pattern {0} =>` for the whole value",
+                       capture);
+}
+
 } // namespace
 
 auto match_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
@@ -2836,19 +2856,32 @@ auto match_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, synt
         }
         TRY(parser.expect_peek(syntax::token_type_t::FAT_ARROW));
 
-        // There is an optional capture for every arm
-        auto cap{TRY(try_parse_capture(parser))};
-        if (cap && cap->pattern) {
-            return make_syntax_err("Take a payload apart in the pattern itself: `.ok(.{ ... })`",
+        // What an arm binds is named in its pattern, never after its `=>`
+        if (parser.peek_token_is(syntax::token_type_t::BW_OR)) {
+            const auto open{parser.get_peek_token()};
+            parser.advance();
+            while (!parser.peek_token_is(syntax::token_type_t::BW_OR) &&
+                   !parser.peek_token_is(syntax::token_type_t::END) &&
+                   parser.get_peek_token().line == open.line) {
+                parser.advance();
+            }
+            const bool closed{parser.peek_token_is(syntax::token_type_t::BW_OR)};
+            const auto written{
+                closed ? std::string_view{open.slice.data(),
+                                          static_cast<usize>(parser.get_peek_token().slice.data() -
+                                                             open.slice.data()) +
+                                              1}
+                       : std::string_view{"|x|"}};
+            return make_syntax_err(stale_arm_capture_message(parser.get_ast(), patterns, written),
                                    syntax::error::ILLEGAL_CAPTURE,
-                                   parser.get_current_token());
+                                   open);
         }
 
         // The resulting statement must be restricted like an if branch
         parser.advance();
         const auto consequence{TRY(parser.parse_restricted_statement(
             syntax::error::ILLEGAL_MATCH_ARM, syntax::semicolon_behavior::DISALLOW))};
-        arms.emplace_back(std::move(patterns), cap, consequence, trailing_comma, guard);
+        arms.emplace_back(std::move(patterns), consequence, trailing_comma, guard);
         arm_idx += 1;
 
         // The lack of a comma must mean we're at the end of the arm list

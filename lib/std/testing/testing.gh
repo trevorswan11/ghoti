@@ -257,7 +257,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         }
         // A test body's generated name adds nothing to the header
         let named = match (loc.function) {
-            .some => |function| !std.mem.starts_with(u8, function, "__ghoti_test_fn"),
+            .some(|function|) => !std.mem.starts_with(u8, function, "__ghoti_test_fn"),
             .none => false,
         };
         if (named) {

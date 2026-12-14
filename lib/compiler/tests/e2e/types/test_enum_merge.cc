@@ -95,14 +95,14 @@ TEST_CASE("`?` carries an enum residual into a merge built from it") {
             let mut r: i32 = 0;
             match (both(k, ^mut seen)) {
                 .ok => { r |= 1; },
-                .err => |e| { if (e != .denied or seen != 2) { r |= 2; } },
+                .err(|e|) => { if (e != .denied or seen != 2) { r |= 2; } },
             }
             match (both(k + 1, ^mut seen)) {
                 .ok => { r |= 4; },
-                .err => |e| { if (e != .worse or seen != 4) { r |= 8; } },
+                .err(|e|) => { if (e != .worse or seen != 4) { r |= 8; } },
             }
             match (both(k + 2, ^mut seen)) {
-                .ok => |v| { if (v != 4) { r |= 16; } },
+                .ok(|v|) => { if (v != 4) { r |= 16; } },
                 .err => { r |= 32; },
             }
             return r;

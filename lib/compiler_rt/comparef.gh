@@ -132,7 +132,7 @@ const __unordsf2 = fn(a: f32, b: f32) callconv(.c): Unordered {
 /// Whether a comparison found the two ordered as `want`; unordered ones never are
 @[inline(.always)] const is_order = fn(order: std.Option(Order), want: Order): bool {
     return match (order) {
-        .some => |o| o == want,
+        .some(|o|) => o == want,
         .none => false,
     };
 };

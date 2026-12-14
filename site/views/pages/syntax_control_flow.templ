@@ -91,7 +91,7 @@ pub const main = fn(args: [][:0]u8): std.Result(void, std.io.Error) {
 	<pre>
 		<code class="language-ghoti">
 			{ `const val: i32 = match (opt) {
-    .some => |v| v,
+    .some(|v|) => v,
     .none => unreachable, // Fulfills i32 return type for unreachable branch
 };` }
 		</code>

@@ -201,7 +201,7 @@ const check_fmt_err = fn(value: auto, spec: std.fmt.Spec, expected: std.fmt.Erro
         .ok => {
             @expect(false, "format succeeded");
         },
-        .err => |e| {
+        .err(|e|) => {
             @expect(e == expected);
         },
     }

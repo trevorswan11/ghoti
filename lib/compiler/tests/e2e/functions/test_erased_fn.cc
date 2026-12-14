@@ -143,7 +143,7 @@ TEST_CASE("A compile-time struct, array or union of functions keeps them callabl
             return ops[0](x) + ops[1](x);
         };
         const pick = fn(comptime p: Pick, x: i32): i32 {
-            return match (p) { .one => |f| f(x), .none => 0 };
+            return match (p) { .one(|f|) => f(x), .none => 0 };
         };
         pub const main = fn(): i32 {
             if (run(proc, 5) != -30) { return 1; }

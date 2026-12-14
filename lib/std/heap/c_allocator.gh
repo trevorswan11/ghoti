@@ -175,7 +175,7 @@ test CAllocator "allocator test framework sad paths" {
 /// Allocates through the raw interface so tests choose the alignment at runtime
 const raw_alloc = fn(len: usize, alignment: Alignment): ^mut u8 {
     return match (std.heap.c_allocator.raw_alloc(len, alignment, 0uz)) {
-        .some => |p| p,
+        .some(|p|) => p,
         .none => @panic("CAllocator test: allocation failed"),
     };
 };
@@ -217,7 +217,7 @@ test CAllocator "remap moves and keeps contents" {
         v = @intCast(u32, i) + 1u32;
     }
     let grown = match (a.remap(buf, 1uz << 16)) {
-        .some => |g| g,
+        .some(|g|) => g,
         .none => @panic("remap of a malloc block failed"),
     };
     @expect(grown.len == 1uz << 16);
@@ -233,7 +233,7 @@ test CAllocator "over-aligned blocks keep their alignment across remap" {
     let bytes = @sliceFromPtr(p, 64uz);
     bytes[0] = 0x42u8;
     match (std.heap.c_allocator.raw_remap(bytes, alignment, 1uz << 16, 0uz)) {
-        .some => |q| {
+        .some(|q|) => {
             @expect(alignment.check(@intFromPtr(q)), "still aligned after remap");
             @expect(q[0] == 0x42u8, "contents survive the remap");
             std.heap.c_allocator.raw_free(@sliceFromPtr(q, 1uz << 16), alignment, 0uz);

@@ -40,7 +40,7 @@ TEST_CASE("A union tagged by an enum reads as that enum") {
             let u: U = .{ .b = 2 };
             let k: K = u;
             const folded: K = U{ .c = true };
-            const payload = match (u) { .b => |x| @intCast(i32, x), _ => 0 };
+            const payload = match (u) { .b(|x|) => @intCast(i32, x), _ => 0 };
             return if (k == .b and folded == .c and payload == 2) 0 else 1;
         };
     )") == 0);
@@ -50,7 +50,7 @@ TEST_CASE("A union tagged by an enum reads as that enum") {
         const U = union(enum { x, y }) { x: i32, y: u8 };
         pub const main = fn(): i32 {
             let u: U = .{ .y = 4 };
-            return match (u) { .x => |v| v, .y => |v| @intCast(i32, v) };
+            return match (u) { .x(|v|) => v, .y(|v|) => @intCast(i32, v) };
         };
     )") == 4);
 }
@@ -64,7 +64,7 @@ TEST_CASE("A union may be tagged by a non-exhaustive enum") {
             u = .{ .b = 3 };
             let k: K = u;
             // The union only holds named variants, so its fields cover a `match`
-            return match (u) { .a => |v| v, .b => |v| @intCast(i32, v) + @intCast(i32, @backingInt(k)) };
+            return match (u) { .a(|v|) => v, .b(|v|) => @intCast(i32, v) + @intCast(i32, @backingInt(k)) };
         };
     )") == 4);
 }
@@ -142,14 +142,14 @@ TEST_CASE("A tagged union round trips an f128 payload") {
         const Wide = union(enum) { a: u8, b: f128, c: i64 };
         let mut global: Wide = .{ .b = 2.5 };
         pub const main = fn(): i32 {
-            let got = match (check(-1.5)) { .some => |v| v, .none => 0.0 };
+            let got = match (check(-1.5)) { .some(|v|) => v, .none => 0.0 };
             if (got != -1.5) { return 1; }
             if (match (check(3.0)) { .some => true, .none => false }) { return 2; }
             let mut w: Wide = .{ .c = 7 };
             w = global;
             global = .{ .b = -4.0 };
-            let a = match (w) { .b => |v| v, _ => 0.0 };
-            let b = match (global) { .b => |v| v, _ => 0.0 };
+            let a = match (w) { .b(|v|) => v, _ => 0.0 };
+            let b = match (global) { .b(|v|) => v, _ => 0.0 };
             return if (a == 2.5 and b == -4.0) 0 else 3;
         };
     )") == 0);

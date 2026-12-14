@@ -88,7 +88,7 @@ TEST_CASE("A union keeps its tag in the spare values of a bool, an enum, a tag o
             t = .no;
             @expect(t == .no and t != .maybe and t != .yes);
             t = .{ .yes = true };
-            @expect(match (t) { .yes => |b| b, .no => false, .maybe => false });
+            @expect(match (t) { .yes(|b|) => b, .no => false, .maybe => false });
             let mut b: Option(Option(u8)) = .some(.none);
             @expect(b.is_some() and b.unwrap().is_none());
             b = .none;
@@ -124,7 +124,7 @@ TEST_CASE("A `union(E)` whose tag is in a niche still tells its variants apart b
             @expect(@as(E, u) == .c);
             u = .{ .a = true };
             @expect(@as(E, u) == .a and u.a);
-            @expect(match (u) { .a => |v| v, .b => false, .c => false });
+            @expect(match (u) { .a(|v|) => v, .b => false, .c => false });
         }
     )") == 0);
 }

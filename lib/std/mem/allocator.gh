@@ -151,7 +151,7 @@ pub const Allocator = struct {
             return .ok(dangling(T));
         }
         return match (self.raw_alloc(@sizeOf(T), .of(T), ret_addr)) {
-            .some => |raw| .ok(@ptrCast(^mut T, raw)),
+            .some(|raw|) => .ok(@ptrCast(^mut T, raw)),
             .none => .err(.out_of_memory),
         };
     };
@@ -197,7 +197,7 @@ pub const Allocator = struct {
             return .ok(@sliceFromPtr(dangling(T), len));
         }
         return match (self.raw_alloc(size, .of(T), ret_addr)) {
-            .some => |raw| .ok(@sliceFromPtr(@ptrCast(^mut T, raw), len)),
+            .some(|raw|) => .ok(@sliceFromPtr(@ptrCast(^mut T, raw), len)),
             .none => .err(.out_of_memory),
         };
     };
@@ -223,7 +223,7 @@ pub const Allocator = struct {
             return .ok(@sliceFromPtr(@ptrFromInt(^mut u8, addr), 0uz));
         }
         return match (self.raw_alloc(layout.size, layout.align, ret_addr)) {
-            .some => |raw| .ok(@sliceFromPtr(raw, layout.size)),
+            .some(|raw|) => .ok(@sliceFromPtr(raw, layout.size)),
             .none => .err(.out_of_memory),
         };
     };
@@ -382,7 +382,7 @@ pub const Allocator = struct {
             return .ok(@sliceFromPtr(mem.ptr, new_len));
         }
         match (self.remap_with_ret_addr(mem, new_len, ret_addr)) {
-            .some => |remapped| return .ok(remapped),
+            .some(|remapped|) => return .ok(remapped),
             .none => {},
         }
         let new_mem = self.alloc_with_ret_addr(T, new_len, ret_addr)?;
@@ -452,7 +452,7 @@ pub const Allocator = struct {
             @expect(a.resize(buf, 8uz));
             sites.resize = self.last_resize;
             let shrunk = match (a.remap(buf[0uz..8uz], 4uz)) {
-                .some => |s| s,
+                .some(|s|) => s,
                 .none => {
                     a.free(buf);
                     @fail("shrinking remap should succeed");

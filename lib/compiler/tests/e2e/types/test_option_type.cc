@@ -93,7 +93,7 @@ TEST_CASE("A `let` of a type only compile time has binds its value as a `const` 
             let c: Option(comptime_int) = .{ .some = 30 };
             let t: Option(type) = .some(u16);
             let size: i32 = @intCast(@sizeOf(t.unwrap()));
-            return a.unwrap() + b.unwrap_or(4) + match (c) { .some => |v| v, .none => 0 } + size + 5;
+            return a.unwrap() + b.unwrap_or(4) + match (c) { .some(|v|) => v, .none => 0 } + size + 5;
         };
     )") == 42);
 }

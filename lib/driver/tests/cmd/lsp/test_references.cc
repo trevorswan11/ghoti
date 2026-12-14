@@ -261,7 +261,7 @@ impl builtin.Unwrappable for R {
     const Output = i32;
     const Residual = u8;
     pub const branch = fn(&mut? self): builtin.Flow(&mut? i32, u8) {
-        return match (self) { .ok => |&mut? v| .{ .@"continue" = v }, .err => |e| .{ .@"break" = e } };
+        return match (self) { .ok(|&mut? v|) => .{ .@"continue" = v }, .err(|e|) => .{ .@"break" = e } };
     };
 }
 pub const f = fn(r: R): i32 {

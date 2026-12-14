@@ -404,7 +404,7 @@ TEST_CASE("An `Option` of a struct holding one nonzero integer crosses the C ABI
     source += R"(
 const bump = fn(v: Option(NonZero)) callconv(.c): Option(NonZero) {
     return match (v) {
-        .some => |n| .some(.{ .value = n.value + 1 }),
+        .some(|n|) => .some(.{ .value = n.value + 1 }),
         .none => .none,
     };
 };
