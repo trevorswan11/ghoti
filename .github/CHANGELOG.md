@@ -1325,6 +1325,12 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - **Breaking:** `Option.as_ref` and `Result.as_ref` take `&mut? self`, so they give `Option(&mut T)` / `Result(&mut T, &mut E)` on a mutable value and read-only references otherwise; `as_mut` is gone. `std.HashTable.iter` does the same, yielding `&mut T` from a mutable table, and `iter_mut` is gone
 
 ## Language
+- `@[flatten]` on a struct or union field makes that field's own fields reachable from the type holding it, as a C anonymous member's are: with `@[flatten] body: extern union { key: Key, mouse: Mouse }`, `event.key` is `event.body.key` (#1168)
+    - The field keeps its name, and both spellings reach the same storage, through pointers and at compile time too; a flattened field's own flattened fields are reached as well
+    - A name it brings in that the type already has, directly or through another flattened field, is an error at the declaration
+    - Initializers and patterns name the field itself: `.{ .body = .{ .key = k } }`
+    - `@hasField`, `@fieldType`, `@offsetOf` and `@bitOffsetOf` take the names it brings in, and `@typeInfo` marks the field `is_flattened`
+    - It goes on a field of a struct or of an `extern union` whose type is a struct or an untagged union with named fields: not on a tagged union's variant, a tuple, or in a bit-packed type
 - A string literal converts to `^c_char` and `^u8`, as the address of its zero-terminated bytes, so a C function takes one with no cast: `puts("hello")` (#1166)
     - Only a string known at compile time, and only to a read-only pointer; a `[:0]u8` the running program holds still converts where it's written
 - `opaque { ... }` declares an opaque type of its own (#1163)

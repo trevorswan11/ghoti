@@ -1284,13 +1284,38 @@ auto analyzer::builtin_field_query(syntax::builtin_t    which,
 
         auto& type{pool.type_at(*owner_index)};
         if (comp_.nominal_of(type)) { TRY(comp_.require_fields(u_, src, type)); }
-        return operand{pool.intern(sema::find_aggregate_field(type, *name).has_value(),
-                                   builtin(sema::type_kind::BOOL))};
+        const bool has{sema::find_aggregate_field(type, *name).has_value() ||
+                       TRY(promoted_hop(type, *name, src)).has_value()};
+        return operand{pool.intern(has, builtin(sema::type_kind::BOOL))};
     }
 
-    auto&      type{*TRY(resolve_type(args[0], src))};
+    auto&      asked{*TRY(resolve_type(args[0], src))};
     const auto name{TRY(field_name_arg(args[1], src))};
-    if (comp_.nominal_of(type)) { TRY(comp_.require_fields(u_, src, type)); }
+    if (comp_.nominal_of(asked)) { TRY(comp_.require_fields(u_, src, asked)); }
+    const auto layout{codegen::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
+    // Where field `index` of a struct or union that isn't bit-packed starts, in bytes
+    const auto byte_offset{[&](sema::type& owner, usize index) -> usize {
+        if (const auto st{owner.get_data().as_opt<sema::types::struct_t>()}) {
+            return gir::struct_field_offset(*st, index, layout);
+        }
+        // Every field of a union starts where its payload does, after any tag kept apart
+        const auto& un{owner.get_data().as<sema::types::union_t>()};
+        if (un.is_untagged) { return 0; }
+        const auto laid{gir::union_layout_of(un, layout)};
+        const auto tag{laid.tag.as_opt<gir::separate_tag>()};
+        return tag ? tag->payload_offset : 0;
+    }};
+
+    // A name a `@[flatten]` field brings in is asked of the type that declares it
+    gsl::not_null<sema::type*> owner{&asked};
+    usize                      outer_bytes{0};
+    while (name) {
+        const auto hop{TRY(promoted_hop(*owner, *name, src))};
+        if (!hop) { break; }
+        outer_bytes += byte_offset(*owner, *hop);
+        owner = &field_type_at(*owner, *hop);
+    }
+    auto&      type{*owner};
     const auto field{name ? sema::find_aggregate_field(type, *name) : stdx::none};
     if (!field) {
         return comp_.report(u_,
@@ -1303,8 +1328,7 @@ auto analyzer::builtin_field_query(syntax::builtin_t    which,
 
     if (which == builtin_t::FIELD_TYPE) { return interned_type(field->field_type); }
     if (which == builtin_t::OFFSET_OF || which == builtin_t::BIT_OFFSET_OF) {
-        TRY(layout_ready(type, src));
-        const auto layout{codegen::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
+        TRY(layout_ready(asked, src));
         const auto ptr_bits{static_cast<u32>(layout.ptr_bytes) * 8};
         const bool in_bits{which == builtin_t::BIT_OFFSET_OF};
         // A bit-packed field starts at a bit of its backing integer, which only bits can say
@@ -1323,17 +1347,7 @@ auto analyzer::builtin_field_query(syntax::builtin_t    which,
                                             *name));
         }
 
-        const auto bytes{[&] -> usize {
-            if (const auto st{type.get_data().as_opt<sema::types::struct_t>()}) {
-                return gir::struct_field_offset(*st, field->index, layout);
-            }
-            // Every field of a union starts where its payload does, after any tag kept apart
-            const auto& un{type.get_data().as<sema::types::union_t>()};
-            if (un.is_untagged) { return 0; }
-            const auto laid{gir::union_layout_of(un, layout)};
-            const auto tag{laid.tag.as_opt<gir::separate_tag>()};
-            return tag ? tag->payload_offset : 0;
-        }};
+        const auto bytes{[&] { return outer_bytes + byte_offset(type, field->index); }};
         const u128 at{packed_at ? u128{*packed_at} : u128{bytes()} * (in_bits ? 8 : 1)};
         return intern_int(pool, big_int{at}, builtin(sema::type_kind::COMPTIME_INT));
     }

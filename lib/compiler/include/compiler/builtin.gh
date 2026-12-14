@@ -1357,6 +1357,8 @@ pub const StructFieldInfo = struct {
     pub markers: []type = &.{},
     /// The field's `@[excludes(...)]`, empty when it may hold every value of its type.
     pub excludes: Option(ExcludedRange) = .none,
+    /// Whether the field is `@[flatten]`, its own fields reachable from the struct.
+    pub is_flattened: bool = false,
 };
 
 /// `@Struct(fields, is_extern, is_packed, backing_bits)`'s shape
@@ -1378,6 +1380,8 @@ pub const UnionFieldInfo = struct {
     pub @"type": type,
     /// The variant's `@[mark(M)]` types, in written order.
     pub markers: []type = &.{},
+    /// Whether the field is `@[flatten]`, its own fields reachable from the union.
+    pub is_flattened: bool = false,
 };
 
 /// `@Union(fields, tagged, tag_type, is_extern, is_packed)`'s shape

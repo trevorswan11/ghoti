@@ -375,12 +375,37 @@ class member_list {
             }
         }};
 
+    // The fields a `@[flatten]` field of `holder` makes reachable from it
+    const auto promoted{[&](this const auto& self, const sema::type& holder) -> void {
+        const auto fields_of{
+            [](const sema::type& t) -> std::pair<gsl::span<const std::string_view>,
+                                                 gsl::span<const stdx::option<sema::type&>>> {
+                if (const auto s{t.get_data().as_opt<sema::types::struct_t>()}) {
+                    return {s->field_names, s->fields};
+                }
+                if (const auto u{t.get_data().as_opt<sema::types::union_t>()}) {
+                    return {u->field_names, u->fields};
+                }
+                return {};
+            }};
+        const auto [names, types]{fields_of(holder)};
+        for (usize i{0}; i < names.size(); ++i) {
+            if (!sema::is_flattened_field(holder, i) || !types[i]) { continue; }
+            const auto [inner_names, inner_types]{fields_of(*types[i])};
+            for (usize j{0}; j < inner_names.size(); ++j) {
+                members.add_field(inner_names[j], inner_types[j]);
+            }
+            self(*types[i]);
+        }
+    }};
+
     if (const auto st{data.as_opt<sema::types::struct_t>()}) {
         const bool foreign{&st->enclosing != &from};
         for (usize i{0}; i < st->field_names.size(); ++i) {
             if (foreign && !st->is_field_public(i)) { continue; }
             members.add_field(st->field_names[i], st->fields[i]);
         }
+        promoted(type);
         // A tuple's arity reads like a field too
         if (st->is_tuple) { members.add("len", completion_kind::FIELD, "usize"); }
         declared(st->enclosing, st->node, [&](ast::node_id node) -> const ast::member_list& {
@@ -392,6 +417,7 @@ class member_list {
         for (usize i{0}; i < un->field_names.size(); ++i) {
             members.add_field(un->field_names[i], un->fields[i]);
         }
+        promoted(type);
         declared(un->enclosing, un->node, [&](ast::node_id node) -> const ast::member_list& {
             return un->enclosing.ast.get_as<ast::union_expr>(node).members;
         });

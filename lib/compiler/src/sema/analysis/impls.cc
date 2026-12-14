@@ -897,7 +897,7 @@ namespace {
 // The type whose impls a `mut` view of a nominal type or a reference to one has
 [[nodiscard]] auto impl_subject(compilation& comp, sema::type& target) -> sema::type& {
     auto* subject{&target};
-    for (;;) {
+    while (true) {
         if (const auto n{comp.nominal_of(*subject)}; n && n->type.get() != subject) {
             subject = n->type.get();
             continue;

@@ -159,6 +159,16 @@ constexpr std::array ALL_ATTRIBUTES{
         .doc       = "Values an integer field never holds, checked wherever the field is written, "
                      "which a tagged union around the struct can keep its tag in",
     },
+    attribute_spec{
+        .name      = "flatten",
+        .kind      = attribute_kind::FLATTEN,
+        .min_args  = 0,
+        .max_args  = 0,
+        .targets   = attribute_target::FIELD,
+        .signature = "flatten",
+        .doc = "Makes the fields of a struct or union field reachable from the type that holds "
+               "it, as a C anonymous member's are: `outer.x` for `outer.inner.x`",
+    },
 };
 
 [[nodiscard]] auto parse_attribute_args(syntax::parser& parser)
