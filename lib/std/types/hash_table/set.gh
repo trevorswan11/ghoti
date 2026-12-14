@@ -4,8 +4,6 @@
 //! - https://github.com/rust-lang/hashbrown/blob/main/src/set.rs
 import std;
 
-import "bucket.gh" as bucket_;
-import "raw.gh" as raw;
 import "table.gh" as table_;
 
 const Option = std.Option;
@@ -19,7 +17,6 @@ const testing = std.testing;
 const Equivalent = std.cmp.Equivalent;
 
 const HashTable = table_.HashTable;
-const RawIter = raw.RawIter;
 
 /// A hash set implemented as a `HashTable` of its values.
 ///
@@ -94,27 +91,27 @@ pub const HashSet = fn(
             }
         };
 
-        /// The bucket holding the value equivalent to `q`.
-        const find_bucket = fn(
+        /// The stored value equivalent to `q`.
+        const find = fn(
             &self,
             q: &auto,
-        ): Option(bucket_.Bucket(K)) where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
+        ): Option(&K) where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
             if (self.table.is_empty()) return .none;
             let eq = fn(value: &K): bool {
                 return Equivalent(K).equivalent(q, value);
             };
 
-            return self.table.raw.find(self.hash(q), eq);
+            return self.table.find(self.hash(q), eq);
         };
 
-        /// The bucket holding a value equal to `value`, for lookups of the set's own values.
-        const find_value = fn(&self, value: &K): Option(bucket_.Bucket(K)) {
-            if (self.table.is_empty()) return .none;
+        /// Whether a value equal to `value` is stored, for lookups of the set's own values.
+        const has_value = fn(&self, value: &K): bool {
+            if (self.table.is_empty()) return false;
             let eq = fn(stored: &K): bool {
                 return stored == value;
             };
 
-            return self.table.raw.find(self.hash(value), eq);
+            return self.table.find_bucket_index(self.hash(value), eq).is_some();
         };
 
         /// Returns the number of values the set can hold without reallocating.
@@ -141,7 +138,7 @@ pub const HashSet = fn(
         ///
         /// The set must not change while the iterator is in use.
         pub const iter = fn(&self): Iter(K) {
-            return .{ .inner = self.table.raw.iter() };
+            return .{ .inner = self.table.iter() };
         };
 
         /// Returns an iterator that removes and returns every value.
@@ -218,7 +215,7 @@ pub const HashSet = fn(
         ///
         /// Neither set may change while the iterator is in use.
         pub const difference = fn(&self, other: &Self): Difference(K, H) {
-            return .{ .inner = self.table.raw.iter(), .other = other };
+            return .{ .inner = self.table.iter(), .other = other };
         };
 
         /// Returns an iterator over the values in exactly one of `self` and `other`.
@@ -234,9 +231,9 @@ pub const HashSet = fn(
         /// Neither set may change while the iterator is in use.
         pub const intersection = fn(&self, other: &Self): Intersection(K, H) {
             if (self.len() <= other.len()) {
-                return .{ .inner = self.table.raw.iter(), .other = other };
+                return .{ .inner = self.table.iter(), .other = other };
             }
-            return .{ .inner = other.table.raw.iter(), .other = self };
+            return .{ .inner = other.table.iter(), .other = self };
         };
 
         /// Returns an iterator over the values in `self` or `other`, each once, walking the
@@ -255,7 +252,7 @@ pub const HashSet = fn(
             &self,
             q: &auto,
         ): bool where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
-            return self.find_bucket(q).is_some();
+            return self.find(q).is_some();
         };
 
         /// Returns a reference to the stored value equivalent to `q`.
@@ -263,8 +260,7 @@ pub const HashSet = fn(
             &self,
             q: &auto,
         ): Option(&K) where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
-            let buck = self.find_bucket(q)?;
-            return .some(buck.as_ref());
+            return self.find(q);
         };
 
         /// Inserts `value` if an equal one isn't there yet, and returns a reference to the
@@ -291,7 +287,7 @@ pub const HashSet = fn(
             q: &auto,
             make: impl Fn(): K,
         ): Result(&K, AllocError) where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
-            if (self.find_bucket(q)) |buck| return .ok(buck.as_ref());
+            if (self.find(q)) |found| return .ok(found);
             let value = make();
             @assert(Equivalent(K).equivalent(q, value), "`make` returned a value not equal to `q`");
             return .ok(self.insert_new(allocator, value)?);
@@ -336,7 +332,7 @@ pub const HashSet = fn(
             if (self.len() > other.len()) return false;
             let mut it = self.iter();
             while (it.next()) |value| {
-                if (other.find_value(value).is_none()) return false;
+                if (!other.has_value(value)) return false;
             }
             return true;
         };
@@ -372,7 +368,7 @@ pub const HashSet = fn(
         ): Result(Option(K), AllocError) {
             return .ok(match (self.entry(allocator, value)?) {
                 .occupied => |occupied| {
-                    let slot = occupied.inner.bucket.as_ref();
+                    let slot = occupied.inner.into_mut();
                     let old = *slot;
                     slot = value;
                     return .ok(.some(old));
@@ -399,8 +395,13 @@ pub const HashSet = fn(
             &mut self,
             q: &auto,
         ): Option(K) where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
-            let buck = self.find_bucket(q)?;
-            return .some(self.table.raw.remove(buck).0);
+            if (self.table.is_empty()) return .none;
+            let eq = fn(value: &K): bool {
+                return Equivalent(K).equivalent(q, value);
+            };
+
+            let found = self.table.find_entry(self.hash(q), eq)?;
+            return .some(found.remove().0);
         };
 
         /// Returns a copy of the set in a new allocation with the same seed.
@@ -421,7 +422,7 @@ pub const HashSet = fn(
         /// Checks the table's structure and that each value sits under its hash.
         @[testing] pub const verify = fn(&self): void {
             let seed = self.hash_seed();
-            self.table.raw.verify(fn(value: &K): u64 {
+            self.table.verify(fn(value: &K): u64 {
                 return hash_value(seed, value);
             });
         };
@@ -435,7 +436,7 @@ pub const HashSet = fn(
             };
 
             let inserted = self.table.insert_unique(allocator, self.hash(value), value, hasher)?;
-            return .ok(inserted.bucket.as_ref());
+            return .ok(inserted.into_mut());
         };
 
         /// The hash of a stored value under `seed`.
@@ -490,7 +491,7 @@ pub const OccupiedEntry = fn(comptime K: type): type {
 
         /// Returns a reference to the stored value.
         pub const get = fn(&self): &K {
-            return self.inner.bucket.as_ref();
+            return self.inner.get();
         };
 
         /// Removes and returns the stored value.
@@ -507,7 +508,7 @@ pub const VacantEntry = fn(comptime K: type): type {
     return struct {
         inner: table_.VacantEntry(K),
         /// The value given to `HashSet.entry`.
-        value: K,
+        pub value: K,
 
         /// Returns the value without inserting it.
         pub const into_value = fn(self): K {
@@ -525,11 +526,11 @@ pub const VacantEntry = fn(comptime K: type): type {
 /// Iterator over every value of a `HashSet`, from `HashSet.iter`.
 pub const Iter = fn(comptime K: type): type {
     return struct {
-        inner: RawIter(K),
+        inner: table_.Iter(K, &K),
 
         /// The next value.
         pub const next = fn(&mut self): Option(&K) {
-            return .some(self.inner.next()?.as_ref());
+            return self.inner.next();
         };
 
         /// The number of values left to yield.
@@ -575,14 +576,13 @@ pub const ExtractIf = fn(comptime K: type): type {
 /// Iterator over the values of one `HashSet` missing from another, from `HashSet.difference`.
 pub const Difference = fn(comptime K: type, comptime H: type): type {
     return struct {
-        inner: RawIter(K),
+        inner: table_.Iter(K, &K),
         other: &HashSet(K, H),
 
         /// The next value missing from the other set.
         pub const next = fn(&mut self): Option(&K) {
-            while (self.inner.next()) |buck| {
-                let value: &K = buck.as_ref();
-                if (self.other.find_value(value).is_none()) return .some(value);
+            while (self.inner.next()) |value| {
+                if (!self.other.has_value(value)) return .some(value);
             }
             return .none;
         };
@@ -607,14 +607,13 @@ pub const SymmetricDifference = fn(comptime K: type, comptime H: type): type {
 /// Iterator over the values in both of two `HashSet`s, from `HashSet.intersection`.
 pub const Intersection = fn(comptime K: type, comptime H: type): type {
     return struct {
-        inner: RawIter(K),
+        inner: table_.Iter(K, &K),
         other: &HashSet(K, H),
 
         /// The next value in both sets.
         pub const next = fn(&mut self): Option(&K) {
-            while (self.inner.next()) |buck| {
-                let value: &K = buck.as_ref();
-                if (self.other.find_value(value).is_some()) return .some(value);
+            while (self.inner.next()) |value| {
+                if (self.other.has_value(value)) return .some(value);
             }
             return .none;
         };
@@ -827,14 +826,16 @@ test HashSet "retain, extract_if and drain" {
     @expect(extracted == 4 and set.len() == 4);
     set.verify();
 
-    let cap = set.capacity();
+    // Removals may leave tombstones that count against `capacity`, so the drain is checked to
+    // keep the allocation instead
+    let size = set.allocation_size();
     let mut drain = set.drain();
     @expect(drain.len() == 4);
     let mut sum: i32 = 0;
     while (drain.next()) |value| {
         sum += value;
     }
-    @expect(sum == 1 + 5 + 7 + 11 and set.is_empty() and set.capacity() == cap);
+    @expect(sum == 1 + 5 + 7 + 11 and set.is_empty() and set.allocation_size() == size);
 }
 
 test HashSet "entry, get_or_insert and get_or_insert_with" {
