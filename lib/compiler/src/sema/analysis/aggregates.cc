@@ -542,6 +542,7 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
     auto       alignments{ctx.arena.make_span<stdx::option<sema::alignment>>(count)};
     auto       markers{ctx.arena.make_span<gsl::span<const gsl::not_null<sema::type*>>>(count)};
     auto       valid{ctx.arena.make_span<stdx::option<sema::valid_range>>(count)};
+    auto       flattened{ctx.arena.make_span<bool>(count)};
     for (u32 i{0}; i < count; ++i) {
         const auto name{rec.str_field()};
         rec.skip_u32();
@@ -552,7 +553,11 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
         const auto  resolved{TRY(fold_attributes(attrs, {.target = ast::attribute_target::FIELD}))};
         alignments[i]  = resolved.alignment;
         markers[i]     = comp_.lasting_markers(resolved.markers);
+        flattened[i]   = resolved.flatten;
         field_types[i] = *TRY(field_type_of(type_body, default_body, name, field_src));
+        if (resolved.flatten) {
+            TRY(check_flattened_field(*field_types[i], name, bit_packed, field_src));
+        }
         TRY(check_storable(*field_types[i], field_src));
         TRY(check_inhabited(*field_types[i], field_src));
         // A type constructor's instance may hold a `mut?` view its call was given
@@ -614,11 +619,98 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
                                            src.as_opt<ast::node_id>().materialize(),
                                            false,
                                            false,
-                                           valid);
+                                           valid,
+                                           flattened);
+    TRY(check_promoted_names(*n.type, src));
     for (usize i{0}; i < fields.size() && i < count; ++i) {
         note_declared_name(ast::node_id{fields[i].name}, *field_types[i]);
     }
     return {};
+}
+
+auto analyzer::check_flattened_field(sema::type&      field,
+                                     std::string_view name,
+                                     bool             in_bit_packed,
+                                     const source&    src) -> result<void> {
+    const auto refuse{[&](std::string_view why) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::ILLEGAL_ATTRIBUTE,
+                            fmt::format("Field '{}' can't be '@[flatten]': {}", name, why));
+    }};
+    if (in_bit_packed) { return refuse("a bit-packed field has no fields of its own to reach"); }
+    const auto st{field.get_data().as_opt<sema::types::struct_t>()};
+    const auto ut{field.get_data().as_opt<sema::types::union_t>()};
+    TRY(comp_.require_fields(u_, src, field));
+    if ((!st && !ut) || (st && (st->is_tuple || st->is_bit_packed())) ||
+        (ut && (ut->is_bit_packed() || !ut->is_untagged))) {
+        return refuse(fmt::format("'{}' is not a struct or an untagged union with named fields",
+                                  comp_.ctx().type_display_name(field)));
+    }
+    return {};
+}
+
+auto analyzer::promoted_names(sema::type& type, std::vector<std::string_view>& out) -> void {
+    const auto count{[&] -> usize {
+        if (const auto st{type.get_data().as_opt<sema::types::struct_t>()}) {
+            return st->field_names.size();
+        }
+        const auto ut{type.get_data().as_opt<sema::types::union_t>()};
+        return ut ? ut->field_names.size() : 0;
+    }()};
+    for (usize i{0}; i < count; ++i) {
+        if (!sema::is_flattened_field(type, i)) { continue; }
+        auto& inner{field_type_at(type, i)};
+        if (const auto st{inner.get_data().as_opt<sema::types::struct_t>()}) {
+            out.insert(out.end(), st->field_names.begin(), st->field_names.end());
+        } else if (const auto ut{inner.get_data().as_opt<sema::types::union_t>()}) {
+            out.insert(out.end(), ut->field_names.begin(), ut->field_names.end());
+        }
+        promoted_names(inner, out);
+    }
+}
+
+auto analyzer::check_promoted_names(sema::type& type, const source& src) -> result<void> {
+    std::vector<std::string_view> promoted;
+    promoted_names(type, promoted);
+    if (promoted.empty()) { return {}; }
+    ankerl::unordered_dense::set<std::string_view> seen;
+    const auto                                     own{
+        type.get_data().visit([](const sema::types::struct_t& st) { return st.field_names; },
+                              [](const sema::types::union_t& ut) { return ut.field_names; },
+                              [](const auto&) { return gsl::span<const std::string_view>{}; })};
+    for (const auto name : own) { seen.emplace(name); }
+    for (const auto name : promoted) {
+        if (seen.emplace(name).second) { continue; }
+        return comp_.report(u_,
+                            src,
+                            sema::error::DUPLICATE_FIELD,
+                            fmt::format("'{}' is reached through a '@[flatten]' field and names "
+                                        "another field of '{}' too",
+                                        name,
+                                        comp_.ctx().type_display_name(type)));
+    }
+    return {};
+}
+
+auto analyzer::promoted_hop(sema::type& type, std::string_view name, const source& src)
+    -> result<stdx::option<usize>> {
+    const auto st{type.get_data().as_opt<sema::types::struct_t>()};
+    const auto ut{type.get_data().as_opt<sema::types::union_t>()};
+    if ((!st || st->field_flattened.empty()) && (!ut || ut->field_flattened.empty())) {
+        return stdx::option<usize>{};
+    }
+    if (sema::find_aggregate_field(type, name)) { return stdx::option<usize>{}; }
+    const auto count{st ? st->field_names.size() : ut->field_names.size()};
+    for (usize i{0}; i < count; ++i) {
+        if (!sema::is_flattened_field(type, i)) { continue; }
+        auto& inner{field_type_at(type, i)};
+        TRY(comp_.require_fields(u_, src, inner));
+        if (sema::find_aggregate_field(inner, name) || TRY(promoted_hop(inner, name, src))) {
+            return stdx::option<usize>{i};
+        }
+    }
+    return stdx::option<usize>{};
 }
 
 auto analyzer::field_valid_range(const stdx::option<sema::excluded_values>& excludes,
@@ -711,6 +803,7 @@ auto analyzer::resolve_union(nominal& n) -> result<void> {
     const auto count{rec.count()};
     auto       field_types{ctx.pool.get_many_pending(count)};
     auto       markers{ctx.arena.make_span<gsl::span<const gsl::not_null<sema::type*>>>(count)};
+    auto       flattened{ctx.arena.make_span<bool>(count)};
     for (u32 i{0}; i < count; ++i) {
         const auto  name{rec.str_field()};
         const auto  type_body{rec.body_field()};
@@ -718,7 +811,20 @@ auto analyzer::resolve_union(nominal& n) -> result<void> {
         const auto& field_src{type_body.empty() ? src : src_of(type_body.back())};
         const auto  resolved{TRY(fold_attributes(attrs, {.target = ast::attribute_target::FIELD}))};
         markers[i]     = comp_.lasting_markers(resolved.markers);
+        flattened[i]   = resolved.flatten;
         field_types[i] = *TRY(field_type_of(type_body, stdx::none, name, field_src));
+        if (resolved.flatten) {
+            // Reaching through a tagged union's variant would hide the check of which is active
+            if (!is_extern) {
+                return comp_.report(u_,
+                                    field_src,
+                                    sema::error::ILLEGAL_ATTRIBUTE,
+                                    fmt::format("Variant '{}' can't be '@[flatten]': only a field "
+                                                "of a struct or of an 'extern union' is flattened",
+                                                name));
+            }
+            TRY(check_flattened_field(*field_types[i], name, bit_packed, field_src));
+        }
         TRY(check_storable(*field_types[i], field_src));
         // A type constructor's instance may hold a `mut?` view its call was given
         if (!n.in_call && n.captures.empty()) {
@@ -796,7 +902,9 @@ auto analyzer::resolve_union(nominal& n) -> result<void> {
                                           sema::declared_names(ctx.arena, *u_.source, fields),
                                           markers,
                                           backing,
-                                          src.as_opt<ast::node_id>().materialize());
+                                          src.as_opt<ast::node_id>().materialize(),
+                                          flattened);
+    TRY(check_promoted_names(*n.type, src));
     for (usize i{0}; i < fields.size() && i < count; ++i) {
         note_declared_name(ast::node_id{fields[i].name}, *field_types[i]);
     }

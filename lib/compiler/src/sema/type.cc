@@ -315,6 +315,14 @@ auto packed_union_backing_bits(const types::union_t& u, u32 ptr_bits) noexcept
     return static_cast<u32>(widest);
 }
 
+auto is_flattened_field(const type& aggregate, usize idx) noexcept -> bool {
+    if (const auto st{aggregate.get_data().as_opt<types::struct_t>()}) {
+        return st->is_field_flattened(idx);
+    }
+    const auto ut{aggregate.get_data().as_opt<types::union_t>()};
+    return ut && ut->is_field_flattened(idx);
+}
+
 auto find_aggregate_field(type& denoted, std::string_view name) noexcept
     -> stdx::option<field_lookup_result> {
     if (const auto st{denoted.get_data().as_opt<types::struct_t>()}) {

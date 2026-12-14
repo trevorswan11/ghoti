@@ -317,6 +317,7 @@ auto analyzer::fold_attributes(gsl::span<const inst_id> body, const attribute_si
             resolved.markers.emplace_back(TRY(resolve_type(item.args.front(), item.src)));
             break;
         case attribute_kind::EXCLUDES: resolved.excludes = attribute_excludes(item); break;
+        case attribute_kind::FLATTEN:  resolved.flatten = true; break;
         }
     }
 

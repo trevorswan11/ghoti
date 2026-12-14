@@ -72,6 +72,8 @@ struct resolved_attributes {
     // A field's `@[mark(M)]` types, in written order
     std::vector<gsl::not_null<type*>> markers{};
     stdx::option<excluded_values>     excludes{};
+    // A field's `@[flatten]`
+    bool flatten{false};
 
     [[nodiscard]] auto operator==(const resolved_attributes&) const noexcept -> bool = default;
 };

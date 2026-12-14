@@ -356,6 +356,13 @@ auto analyzer::immutable_view(sema::type& field) -> sema::type& {
         sema::types::mut::CONSTANT, array->null_terminated, array->len, array->underlying);
 }
 
+auto analyzer::field_name_at(const sema::type& type, usize index) -> std::string_view {
+    if (const auto st{type.get_data().as_opt<sema::types::struct_t>()}) {
+        return st->field_names[index];
+    }
+    return type.get_data().as<sema::types::union_t>().field_names[index];
+}
+
 auto analyzer::field_place(const place& object, std::string_view name, const source& src)
     -> result<place> {
     const auto base{TRY(through_pointer(object, src))};
@@ -390,6 +397,13 @@ auto analyzer::field_place(const place& object, std::string_view name, const sou
     if (type.get_kind() != sema::type_kind::STRUCT && type.get_kind() != sema::type_kind::UNION) {
         if (type.is_poison()) { return stdx::err{stop::POISON}; }
         return no_field(type, name, src);
+    }
+
+    // A name a `@[flatten]` field brings in is that field's
+    TRY(comp_.require_fields(u_, src, type));
+    if (const auto hop{TRY(promoted_hop(type, name, src))}) {
+        const auto through{TRY(field_place(base, field_name_at(type, *hop), src))};
+        return field_place(through, name, src);
     }
 
     const auto index{TRY(field_index(type, name, src))};
@@ -695,7 +709,9 @@ auto analyzer::field_ptr(inst_id          inst,
     // A module initializer may name a field of a global to take its address
     if (const auto global{object.as_opt<global_ref>()}; global && is_comptime() && !gir_fn_) {
         auto& type{*global->type};
-        if (type.get_kind() == sema::type_kind::STRUCT && !is_bit_packed(type)) {
+        TRY(comp_.require_fields(u_, src, type));
+        if (type.get_kind() == sema::type_kind::STRUCT && !is_bit_packed(type) &&
+            !TRY(promoted_hop(type, name, src))) {
             const auto field_at{TRY(field_index(type, name, src))};
             auto& field{mutable_view(type.get_data().as<sema::types::struct_t>().type_at(field_at),
                                      !type.is_constant())};
@@ -1767,6 +1783,17 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
             auto bare{*address};
             bare.len.reset();
             return pool.intern(std::move(bare), ptr_type);
+        }
+    }
+
+    // A name a `@[flatten]` field brings in is read from that field's value
+    if (value.data.is<ip::aggregate_value>() || value.data.is<ip::union_value>()) {
+        TRY(comp_.require_fields(u_, src, type));
+        if (const auto hop{TRY(promoted_hop(type, name, src))}) {
+            const auto through{TRY(comptime_field(object, field_name_at(type, *hop), src))};
+            const auto known{comptime_value(through)};
+            if (!known) { return comp_.needs_runtime(u_, src); }
+            return comptime_field(*known, name, src);
         }
     }
 

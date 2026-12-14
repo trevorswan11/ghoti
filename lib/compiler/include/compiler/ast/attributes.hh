@@ -48,6 +48,7 @@ enum class attribute_kind : u8 {
     DERIVE,
     MARK,
     EXCLUDES,
+    FLATTEN,
 };
 
 // Mirrors `builtin.BranchHint`

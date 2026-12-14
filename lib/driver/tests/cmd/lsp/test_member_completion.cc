@@ -82,6 +82,10 @@ namespace {
         "    const fd = fn(&self): i32 { return 3; };\n"
         "    const fresh = fn(): i32 { return 0; };\n"
         "};\n"
+        "const Event = extern struct {\n"
+        "    kind: c_int,\n"
+        "    @[flatten] body: extern union { key: u32, wheel: i16 },\n"
+        "};\n"
         "impl Shape for Handle {\n"
         "    const area = fn(self): i32 { return 1; };\n"
         "}\n"
@@ -97,7 +101,8 @@ namespace {
         "    let rtup = &tup;\n"
         "    let nest: struct { struct { u8, f64 }, Color } = .{ .{ 1, 2.5 }, .red };\n"
         "    let anon = .{ .count = 1, .on = true, .box = b };\n"
-        "    let hd: ^mut Handle = nullptr;\n"};
+        "    let hd: ^mut Handle = nullptr;\n"
+        "    let ev: Event = undefined;\n"};
     constexpr std::string_view tail{"\n    return 0;\n};\n"};
 
     mod::overlay_loader         loader;
@@ -154,6 +159,16 @@ TEST_CASE("a pointer to an opaque type offers the type's methods and its impl bl
     CHECK(lsp::has_field(items, "label", "fd"));
     CHECK(lsp::has_field(items, "label", "area"));
     CHECK_FALSE(lsp::has_field(items, "label", "fresh"));
+}
+
+TEST_CASE("a value offers the fields its flattened fields bring in") {
+    const auto items = typed_in_main("ev.");
+    INFO(items.dump());
+    REQUIRE(items.is_array());
+    CHECK(lsp::has_field(items, "label", "kind"));
+    CHECK(lsp::has_field(items, "label", "body"));
+    CHECK(lsp::has_field(items, "label", "key"));
+    CHECK(lsp::has_field(items, "label", "wheel"));
 }
 
 TEST_CASE("a value of another module's type offers only what is pub") {

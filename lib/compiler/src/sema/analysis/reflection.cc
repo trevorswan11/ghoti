@@ -345,6 +345,7 @@ auto analyzer::struct_info(sema::type& type, const source& src) -> result<ip::in
                                       ? st.field_markers[i]
                                       : gsl::span<const gsl::not_null<sema::type*>>{})},
             info_field{"excludes", TRY(info_excludes(st.valid_of(i), st.type_at(i), src))},
+            info_field{"is_flattened", info_bool(st.is_field_flattened(i))},
         };
         fields.emplace_back(TRY(info_struct("StructFieldInfo", field, src)));
     }
@@ -376,6 +377,7 @@ auto analyzer::union_info(sema::type& type, const source& src) -> result<ip::ind
                        info_types(i < ut.field_markers.size()
                                       ? ut.field_markers[i]
                                       : gsl::span<const gsl::not_null<sema::type*>>{})},
+            info_field{"is_flattened", info_bool(ut.is_field_flattened(i))},
         };
         fields.emplace_back(TRY(info_struct("UnionFieldInfo", field, src)));
     }

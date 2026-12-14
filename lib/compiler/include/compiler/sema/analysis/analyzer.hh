@@ -187,6 +187,19 @@ class analyzer {
         -> result<void>;
     // Reports a reference as an array or slice element
     [[nodiscard]] auto check_element(const sema::type& type, const source& src) -> result<void>;
+    // Reports a `@[flatten]` on a field whose type has no named fields to reach
+    [[nodiscard]] auto check_flattened_field(sema::type&      field,
+                                             std::string_view name,
+                                             bool             in_bit_packed,
+                                             const source&    src) -> result<void>;
+    // Every name `type`'s `@[flatten]` fields make reachable from it
+    auto promoted_names(sema::type& type, std::vector<std::string_view>& out) -> void;
+    // Reports a name a `@[flatten]` field brings in that `type` already has
+    [[nodiscard]] auto check_promoted_names(sema::type& type, const source& src) -> result<void>;
+    // The `@[flatten]` field of `type` that `name` is reached through, when `type` has no field
+    // called `name` itself
+    [[nodiscard]] auto promoted_hop(sema::type& type, std::string_view name, const source& src)
+        -> result<stdx::option<usize>>;
     // Reports an `opaque` where a size is needed, `use` finishing "so it can't be ..."
     [[nodiscard]] auto check_sized(const sema::type& type, std::string_view use, const source& src)
         -> result<void>;
@@ -993,6 +1006,9 @@ class analyzer {
         -> result<place>;
     [[nodiscard]] auto comptime_field(ip::index object, std::string_view name, const source& src)
         -> result<operand>;
+    // The name of field `index` of a struct or union
+    [[nodiscard]] static auto field_name_at(const sema::type& type, usize index)
+        -> std::string_view;
     // Reports `name` read from a value of `type`, which has no such field
     [[nodiscard]] auto no_field(sema::type& type, std::string_view name, const source& src)
         -> stdx::err<stop>;

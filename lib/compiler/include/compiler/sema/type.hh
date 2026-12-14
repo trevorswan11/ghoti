@@ -387,9 +387,15 @@ struct union_t {
     stdx::option<type&> backing{};
     // The expression in `enclosing` that declares it, none for a type a builtin built
     stdx::option<ast::node_id> node{};
+    // Whether each field is `@[flatten]`, its own fields reachable from this union
+    gsl::span<const bool> field_flattened{};
 
     [[nodiscard]] constexpr auto is_bit_packed() const noexcept -> bool {
         return is_packed && !is_c_abi;
+    }
+
+    [[nodiscard]] constexpr auto is_field_flattened(usize idx) const noexcept -> bool {
+        return idx < field_flattened.size() && field_flattened[idx];
     }
 
     // The index location entirely depends on the number of fields which always come first
@@ -430,9 +436,15 @@ struct struct_t {
     bool is_anonymous{false};
     // The values each `@[excludes(...)]` field may hold
     gsl::span<const stdx::option<valid_range>> field_valid{};
+    // Whether each field is `@[flatten]`, its own fields reachable from this struct
+    gsl::span<const bool> field_flattened{};
 
     [[nodiscard]] constexpr auto is_bit_packed() const noexcept -> bool {
         return is_packed && !is_c_abi;
+    }
+
+    [[nodiscard]] constexpr auto is_field_flattened(usize idx) const noexcept -> bool {
+        return idx < field_flattened.size() && field_flattened[idx];
     }
 
     [[nodiscard]] constexpr auto is_field_public(usize idx) const noexcept -> bool {
@@ -887,6 +899,8 @@ struct field_lookup_result {
     usize index;
     type& field_type;
 };
+// Whether field `idx` of a struct or union is `@[flatten]`
+[[nodiscard]] auto is_flattened_field(const type& aggregate, usize idx) noexcept -> bool;
 [[nodiscard]] auto find_aggregate_field(type& denoted, std::string_view name) noexcept
     -> stdx::option<field_lookup_result>;
 
