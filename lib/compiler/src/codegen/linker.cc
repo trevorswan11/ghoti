@@ -83,7 +83,7 @@ struct darwin_sdk {
             if (!path.empty()) { return darwin_sdk{path}; }
         }
 
-        if (const auto bundled{mod::find_lib_path("darwin")}) {
+        if (const auto bundled{mod::find_lib_path("libc/darwin")}) {
             return darwin_sdk{bundled->string(), true};
         }
         return stdx::none;
@@ -441,7 +441,7 @@ auto add_elf_args(std::vector<std::string>&   args,
         }
         if (triple.isOSDarwin() && !resolve_darwin_sdk()) {
             add_hint("hint: no macOS SDK was found; set SDKROOT to one, or keep the "
-                     "`lib/darwin` directory that ships next to ghoti");
+                     "`lib/libc/darwin` directory that ships next to ghoti");
         }
         return make_codegen_err(std::move(message), error::LINKING_FAILED);
     }

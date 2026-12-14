@@ -243,7 +243,7 @@ pub const ProjectPaths = struct {
     const driver_deps = compiler_deps ++ [_][]const u8{ driver.inc, driver.src };
 
     const stdlib = "lib/std/";
-    const darwin_sdk = "lib/darwin/";
+    const darwin_sdk = "lib/libc/darwin/";
     const compiler_rt = "lib/compiler_rt/";
     const core = "lib/core/";
     pub const stdlib_entry = "lib/std/std.gh";
@@ -1063,7 +1063,7 @@ fn addPackageStep(b: *std.Build, config: struct {
             .{ .source = b.path("README.md"), .destination = "README.md" },
             .{ .source = b.path(".github/CHANGELOG.md"), .destination = "CHANGELOG.md" },
             .{ .source = b.path(ProjectPaths.stdlib), .destination = "lib/std", .kind = .dir },
-            .{ .source = b.path(ProjectPaths.darwin_sdk), .destination = "lib/darwin", .kind = .dir },
+            .{ .source = b.path(ProjectPaths.darwin_sdk), .destination = "lib/libc/darwin", .kind = .dir },
             .{ .source = b.path(ProjectPaths.compiler_rt), .destination = "lib/compiler_rt", .kind = .dir },
             .{ .source = b.path(ProjectPaths.core), .destination = "lib/core", .kind = .dir },
         };
