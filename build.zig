@@ -311,9 +311,24 @@ const TestArtifacts = struct {
         const cores = std.Thread.getCpuCount() catch 2;
         const shards = b.option(u32, "test-shards", "Processes `test` splits the compiler and driver suites across (default: half the cores, at most 8)") orelse @as(u32, @intCast(@max(1, @min(8, cores / 2))));
         const shard_seed = b.fmt("{d}", .{b.option(u32, "test-seed", "The order `test` shuffles the sharded suites into (default: 1)") orelse 1});
-        for (artifacts) |artifact| {
+        const SuiteStep = struct { name: []const u8, desc: []const u8 };
+        const suite_steps = [_]SuiteStep{
+            .{ .name = "test-support", .desc = "Build/run support's unit tests" },
+            .{ .name = "test-compiler", .desc = "Build/run compiler unit tests" },
+            .{ .name = "test-driver", .desc = "Build/run the driver's unit tests" },
+        };
+        for (artifacts, suite_steps) |artifact, suite| {
             _ = stdx.utils.ExecutableBehavior.installArtifact(b, artifact, test_step, install_dir, true);
+
+            // Each suite alone, with the same environment `test` gives it
+            const suite_step = b.step(suite.name, suite.desc);
+            _ = stdx.utils.ExecutableBehavior.installArtifact(b, artifact, suite_step, install_dir, true);
             if (install_only) continue;
+            const alone = BuildHelper.runArtifactWithEnv(b, artifact, stdlib_env);
+            alone.addPassthruArgs();
+            alone.step.dependOn(b.getInstallStep());
+            suite_step.dependOn(&alone.step);
+
             const count: u32 = if (artifact == self.support_tests) 1 else @max(1, shards);
             for (0..count) |index| {
                 const run = BuildHelper.runArtifactWithEnv(b, artifact, stdlib_env);
@@ -911,14 +926,7 @@ fn addArtifacts(
             .system_include_paths = &.{ cli11_inc, boost_int128_inc, incbin_inc },
             .executable_config = .{
                 .name = "support",
-                .behavior = config.behavior orelse .{
-                    .installable = .{
-                        .cmd_name = "test-support",
-                        .cmd_desc = "Build/run support's unit tests",
-                        .install_dir = test_install_dir,
-                        .install_only = config.install_tests_only,
-                    },
-                },
+                .behavior = .standalone,
             },
         });
 
@@ -941,14 +949,7 @@ fn addArtifacts(
             .fail_on_leak = false,
             .executable_config = .{
                 .name = "compiler",
-                .behavior = config.behavior orelse .{
-                    .installable = .{
-                        .cmd_name = "test-compiler",
-                        .cmd_desc = "Build/run compiler unit tests",
-                        .install_dir = test_install_dir,
-                        .install_only = config.install_tests_only,
-                    },
-                },
+                .behavior = .standalone,
             },
         });
         compiler_tests.root_module.linkLibrary(libcompiler);
@@ -1006,14 +1007,7 @@ fn addArtifacts(
             .system_include_paths = &.{ cli11_inc, boost_int128_inc, incbin_inc },
             .executable_config = .{
                 .name = "driver",
-                .behavior = config.behavior orelse .{
-                    .installable = .{
-                        .cmd_name = "test-driver",
-                        .cmd_desc = "Build/run the driver's unit tests",
-                        .install_dir = test_install_dir,
-                        .install_only = config.install_tests_only,
-                    },
-                },
+                .behavior = .standalone,
             },
         });
         // The C compiler the tests of `--emit-h` build its headers with: the one building this
