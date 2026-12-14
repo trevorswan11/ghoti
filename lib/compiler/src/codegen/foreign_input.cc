@@ -95,8 +95,7 @@ constexpr std::array FOREIGN_LANGUAGES{
     return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
 }
 
-// A file's assembly is the whole of an otherwise empty module, which the backend's own assembler
-// reads for the target as it would an `asm` block
+// A file's assembly is the module-level `asm` of an empty module, read by the backend's assembler
 [[nodiscard]] auto assemble(const std::filesystem::path& input_path,
                             llvm::TargetMachine&         target_machine,
                             const std::filesystem::path& output_path)
@@ -116,9 +115,7 @@ constexpr std::array FOREIGN_LANGUAGES{
     return make_codegen_err(std::move(message), error::OBJECT_EMISSION_FAILED);
 }
 
-// Reads an IR file and brings it to what the build's own code is before emission: the target's
-// layout, the rewrites a target without a native `f80` or wide division needs, and the build's
-// optimization level
+// Reads an IR file and gives it the target's layout, legalizing rewrites and optimization level
 [[nodiscard]] auto load_ir(const std::filesystem::path& input_path,
                            llvm::LLVMContext&           context,
                            llvm::TargetMachine&         target_machine,
@@ -168,8 +165,7 @@ constexpr std::array FOREIGN_LANGUAGES{
     return stdx::box<llvm::Module>{mod.release()};
 }
 
-// Calls `visit` on each object in `path`, which is one object or an archive of them. False when
-// the file is neither, as a shared or an import library isn't
+// Calls `visit` on each object in `path`, an object or an archive. False when it is neither
 template <typename Visit>
 [[nodiscard]] auto each_object(const std::filesystem::path& path, Visit&& visit) -> bool {
     auto binary{llvm::object::createBinary(path.string())};
