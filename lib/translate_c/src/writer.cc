@@ -145,8 +145,11 @@ class writer {
                             record.is_union ? "union" : "struct");
         for (const auto& member : record.fields) {
             document(member.doc, "    ");
-            out_ += fmt::format(
-                "    {}{}: {},\n", field_attributes(member), named(member.name), member.type);
+            out_ += fmt::format("    {}{}{}: {},\n",
+                                field_attributes(member),
+                                record.is_union ? "" : "pub ",
+                                named(member.name),
+                                member.type);
         }
         out_ += "};\n";
     }
@@ -178,7 +181,7 @@ class writer {
 
     // What the header declares that the output leaves out, as comments after the declarations
     auto report() -> void {
-        if (translated_.skipped.empty() && translated_.unlisted_macros == 0) { return; }
+        if (translated_.skipped.empty() && translated_.unlisted == 0) { return; }
         out_ += "\n// Not translated:\n";
         for (const auto& item : translated_.skipped) {
             out_ += fmt::format("// - {}: {}", item.c_name, item.reason);
@@ -192,9 +195,8 @@ class writer {
             }
             out_ += '\n';
         }
-        if (translated_.unlisted_macros != 0) {
-            out_ += fmt::format("// - {} macros of system headers that aren't constants or types\n",
-                                translated_.unlisted_macros);
+        if (translated_.unlisted != 0) {
+            out_ += fmt::format("// - {} more that system headers declare\n", translated_.unlisted);
         }
     }
 

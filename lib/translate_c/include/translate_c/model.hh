@@ -128,8 +128,8 @@ struct lower_options {
 struct module_t {
     std::vector<declaration> declarations{};
     std::vector<skipped>     skipped{};
-    // How many system header macros aren't translated, which are too many to list
-    usize unlisted_macros{0};
+    // How much of what system headers declare isn't translated, which is too much to list
+    usize unlisted{0};
     // The target the header was read for
     std::string triple{};
 };
