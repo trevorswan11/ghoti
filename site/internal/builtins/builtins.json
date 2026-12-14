@@ -1,6 +1,6 @@
 {
     "intro": [
-        "Ghoti has the following builtin functions that are provided by the compiler and can be called from any scope. They are typically functions that facilitate low-level control and often make use of dedicated hardware instructions when available."
+        "Builtin functions are provided by the compiler and can be called from any scope."
     ],
     "sections": [
         {
@@ -10,14 +10,14 @@
                     "name": "@alignCast",
                     "signature": "@alignCast(comptime T: type, expression: auto): T",
                     "doc": [
-                        "Casts the alignment of the expression's pointer value to that of the provided type. Both `T` and `expression` must be pointer types. `T` can be omitted when inferable from context, as in `let tight: ^u32 = @alignCast(loose)`."
+                        "Casts the alignment of the expression's pointer value to that of the provided type. Both `T` and `expression` must be pointer types. `T` can be omitted when inferable from context."
                     ]
                 },
                 {
                     "name": "@ptrCast",
                     "signature": "@ptrCast(comptime T: type, expression: auto): T",
                     "doc": [
-                        "Casts the pointer result of `expression` to pointer `T`. Both `T` and `expression` must be pointer types. `T` can be omitted when inferable from context, as in `let bytes: ^u8 = @ptrCast(p)`."
+                        "Casts the pointer result of `expression` to pointer `T`. Both `T` and `expression` must be pointer types. `T` can be omitted when inferable from context."
                     ]
                 },
                 {
@@ -45,7 +45,7 @@
                     "name": "@as",
                     "signature": "@as(comptime T: type, expression: auto): T",
                     "doc": [
-                        "Coerces the value of `expression` into a value of type `T`, which can be omitted when inferable from context. Conversions that have a dedicated builtin are rejected: use `@boolFromInt` / `@intFromBool` for `bool`, `@backingInt` / `@fromBackingInt` for enums, and `@intFromFloat` / `@floatFromInt` for float ↔ integer conversions that could lose information, and `@floatCast` to narrow a float. An integer whose every value the float represents exactly (e.g. `i32` to `f64`) still converts with `@as`, or implicitly."
+                        "Coerces the value of `expression` into a value of type `T`, which can be omitted when inferable from context. Conversions that have a dedicated builtin are rejected: use `@boolFromInt` / `@intFromBool` for `bool`, `@backingInt` / `@fromBackingInt` for enums, and `@intFromFloat` / `@floatFromInt` for float ↔ integer conversions that could lose information, and `@floatCast` to narrow a float. An integer whose every value the float represents exactly converts implicitly or with `@as`."
                     ]
                 },
                 {
@@ -73,7 +73,7 @@
                     "name": "@floatFromInt",
                     "signature": "@floatFromInt(comptime T: type, expression: auto): T",
                     "doc": [
-                        "Converts an integer to the float type `T`, rounding to the nearest representable value when it isn't exact (e.g. `16777217` becomes `16777216.0` as an `f32`). `T` can be omitted when inferable from context."
+                        "Converts an integer to the float type `T`, rounding to the nearest representable value when it isn't exact. `T` can be omitted when inferable from context."
                     ]
                 },
                 {
@@ -115,7 +115,7 @@
                     "name": "@dynCast",
                     "signature": "@dynCast(comptime T: type, expression: auto): T",
                     "doc": [
-                        "**Unsafe.** Recovers a concrete pointer or reference from a `&dyn I` / `^dyn I` fat pointer: `T` must be a pointer/reference type and `expression` a `&dyn` / `^dyn`. It reinterprets the erased `data` pointer with **no runtime type check**. If `expression` does not actually point at the underlying type of `T`, behavior is undefined. The caller acknowledges the risk. `T` can be omitted when inferable from context, as in `let t: ^T = @dynCast(w)`."
+                        "**Unsafe.** Recovers a concrete pointer or reference from a `&dyn I` / `^dyn I` fat pointer: `T` must be a pointer/reference type and `expression` a `&dyn` / `^dyn`. It reinterprets the erased `data` pointer with **no runtime type check**. If `expression` does not actually point at the underlying type of `T`, behavior is undefined. The caller acknowledges the risk. `T` can be omitted when inferable from context."
                     ]
                 }
             ]
@@ -134,7 +134,7 @@
                     "name": "@ptrFromInt",
                     "signature": "@ptrFromInt(comptime T: type, expression: usize): T",
                     "doc": [
-                        "Returns a pointer type `T` at the memory address represented by the `usize` integer. `T` must be a pointer type, and can be omitted when inferable from context, as in `let p: ^mut u8 = @ptrFromInt(address)`."
+                        "Returns a pointer type `T` at the memory address represented by the `usize` integer. `T` must be a pointer type, and can be omitted when inferable from context."
                     ]
                 },
                 {
@@ -192,7 +192,7 @@
                     "name": "@This",
                     "signature": "@This(): type",
                     "doc": [
-                        "Returns the type of the current enclosing structural type (i.e. struct, enum, union). Invalid in all other contexts."
+                        "Returns the type of the current enclosing structural type. Invalid in all other contexts."
                     ]
                 },
                 {
@@ -255,7 +255,7 @@
                     "name": "@field",
                     "signature": "@field(value: auto, comptime name: []u8): auto",
                     "doc": [
-                        "Accesses the field of `value` called `name`, a string known at compile time, as `value.name` would. It can be read or assigned to, which is how an `unroll for` over a type's fields reaches each one: `@field(value, f.name)`."
+                        "Accesses the field of `value` called `name`."
                     ]
                 },
                 {
@@ -283,7 +283,7 @@
                     "name": "@returnAddress",
                     "signature": "@returnAddress(): usize",
                     "doc": [
-                        "The address the current function returns to, as a `usize`. Only valid inside a function, and only at runtime."
+                        "The address the current function returns to. Only valid inside a runtime function context."
                     ]
                 }
             ]
@@ -391,21 +391,21 @@
         {
             "title": "Target Information",
             "intro": [
-                "These describe the target being compiled for and how, as compile-time constants for ordinary code. The enums they return are declared in the `builtin` module. To keep or drop whole declarations by target, use `@cfg` instead."
+                "These describe the target being compiled for and how as compile-time constants for ordinary code. The enums they return are declared in the `builtin` module.."
             ],
             "builtins": [
                 {
                     "name": "@targetOs",
                     "signature": "@targetOs(): builtin.Os",
                     "doc": [
-                        "The operating system of the compilation target (e.g. `.windows`, `.linux`, `.macos`)."
+                        "The operating system of the compilation target."
                     ]
                 },
                 {
                     "name": "@targetArch",
                     "signature": "@targetArch(): builtin.Arch",
                     "doc": [
-                        "The architecture of the compilation target (e.g. `.x86_64`, `.aarch64`)."
+                        "The architecture of the compilation target."
                     ]
                 },
                 {
@@ -440,7 +440,7 @@
                     "name": "@targetTriple",
                     "signature": "@targetTriple(): [:0]u8",
                     "doc": [
-                        "A null-terminated string holding the target triple (e.g. `\"x86_64-pc-windows-msvc\"`)."
+                        "A null-terminated string holding the target triple."
                     ]
                 },
                 {
@@ -462,7 +462,7 @@
         {
             "title": "Conditional Compilation",
             "intro": [
-                "A predicate is written with bare atoms rather than values: `os`, `arch`, `abi`, `family`, `endian`, `ptr_bits`, `optimize`, `safety`, and `testing`, as in `os == .windows` or `testing`."
+                "A predicate is written with bare atoms rather than values: `os`, `arch`, `abi`, `family`, `endian`, `ptr_bits`, `optimize`, `safety`, and `testing`."
             ],
             "builtins": [
                 {
@@ -555,7 +555,7 @@
                     "name": "@mulAdd",
                     "signature": "@mulAdd(comptime T: type, a: T, b: T, c: T): T",
                     "doc": [
-                        "Fused multiply-add, similar to `(a * b) + c`, except it only rounds once, and is thus more accurate. `T` must be a floating point type. `T` can be omitted, as the type of the operands: `@mulAdd(a, b, c)`. At least one operand must have a type of its own."
+                        "Fused multiply-add, similar to `(a * b) + c`, except it only rounds once, and is thus more accurate. At least one operand must have a strong type of its own."
                     ]
                 },
                 {
@@ -653,7 +653,7 @@
                     "name": "@addWithOverflow",
                     "signature": "@addWithOverflow(a: T, b: T): struct { T, bool }",
                     "doc": [
-                        "Integer-only. Returns a tuple of the wrapped sum, in the operands' peer type `T`, and whether the addition overflowed, as in `let .{ |sum|, |overflowed| } = @addWithOverflow(a, b);`. At least one operand needs a type, and vector operands give a vector of sums and a vector of flags. For the same wrapped value without the overflow flag, use the wrapping operator `+%` (see the [types](/doc/syntax/types) page), which never traps under `--runtime-safety`. To clamp to the type's range on overflow instead, use the saturating operator `+|`."
+                        "Integer-only. Returns a tuple of the wrapped sum, in the operands' peer type `T`, and whether the addition overflowed. At least one operand needs a type, and vector operands give a vector of sums and a vector of flags. For the same wrapped value without the overflow flag, use the wrapping operator `+%` (see the [types](/doc/syntax/types) page), which never traps under `--runtime-safety`. To clamp to the type's range on overflow instead, use the saturating operator `+|`."
                     ]
                 },
                 {
@@ -842,14 +842,14 @@
             "intro": [
                 "The order and (for `@atomicRmw`) op arguments below are `MemoryOrder` / `AtomicRmwOp` members, both compiler-provided enums in the `builtin` module. The argument already has that type, so a bare variant names it: `.seq_cst` and `.add` mean `builtin.MemoryOrder.seq_cst` and `builtin.AtomicRmwOp.add`, the same way `@Int(.unsigned, 8)` takes an implicit `Signedness`. Either way the argument must be a compile-time constant; a runtime value is a compile error.",
                 "```ghoti\npub const MemoryOrder = enum { relaxed, acquire, release, acq_rel, seq_cst };\npub const AtomicRmwOp = enum {\n    xchg, add, sub, band, nand, bor, bxor, max, min, umax, umin,\n};\n```",
-                "`ptr` is the atomic memory location itself (e.g. `^mut i32`), evaluated as a normal expression, so no `&` is needed. Every operand's width must be a native atomic width for the target: 8/16/32/64 bits always, 128 only on x86_64/aarch64. `ptr` must be aligned to the operand's size, even where the ABI aligns that type less (a `u64` on i686 Linux). A target with no instruction for a width (64 bits on riscv32 or thumb) calls compiler_rt's `__atomic_*` routines instead."
+                "`ptr` is the atomic memory location itself, evaluated as a normal expression, so no `&` is needed. Every operand's width must be a native atomic width for the target: 8/16/32/64 bits always, 128 only on x86_64/aarch64. `ptr` must be aligned to the operand's size, even where the ABI aligns that type less (a `u64` on i686 Linux). A target with no instruction for a width (64 bits on riscv32 or thumb) calls compiler_rt's `__atomic_*` routines instead."
             ],
             "builtins": [
                 {
                     "name": "@atomicLoad",
                     "signature": "@atomicLoad(comptime T: type, ptr: auto, order: MemoryOrder): T",
                     "doc": [
-                        "Atomically reads `*ptr`. Accepts `relaxed`, `acquire`, or `seq_cst`; any other order is a compile error. `T` can be omitted, as the pointee of `ptr`: `@atomicLoad(ptr, .acquire)`."
+                        "Atomically reads `*ptr`. Accepts `relaxed`, `acquire`, or `seq_cst`; any other order is a compile error. `T` can be omitted when used in a typed context."
                     ]
                 },
                 {
@@ -863,14 +863,14 @@
                     "name": "@atomicRmw",
                     "signature": "@atomicRmw(comptime T: type, ptr: auto, op: AtomicRmwOp, val: auto, order: MemoryOrder): T",
                     "doc": [
-                        "Atomically applies `op` to `*ptr` and `val`, storing the result and returning `*ptr`'s *previous* value. Any `MemoryOrder` is accepted. `T` can be omitted, as the pointee of `ptr`: `@atomicRmw(ptr, .add, 1, .seq_cst)`."
+                        "Atomically applies `op` to `*ptr` and `val`, storing the result and returning `*ptr`'s *previous* value. Any `MemoryOrder` is accepted. `T` can be omitted when used in a typed context."
                     ]
                 },
                 {
                     "name": "@cmpxchgWeak",
                     "signature": "@cmpxchgWeak(comptime T: type, ptr: auto, expected: auto, new: auto, succ_order: MemoryOrder, fail_order: MemoryOrder, out: auto): bool",
                     "doc": [
-                        "Compares `*ptr` against `expected`; if equal, atomically stores `new` and returns `true` (**success**). If not equal, no store happens and it returns `false`, the inverse sense of `@addWithOverflow`'s flag, which signals failure. Either way, `*ptr`'s current value (matched or not) is written through `out`, a `&mut T` or `^mut T`. `T` can be omitted, as the pointee of `ptr`.",
+                        "Compares `*ptr` against `expected`; if equal, atomically stores `new` and returns `true` (**success**). If not equal, no store happens and it returns `false`, the inverse sense of `@addWithOverflow`'s flag, which signals failure. Either way, `*ptr`'s current value (matched or not) is written through `out`, a `&mut T` or `^mut T`. `T` can be omitted when used in a typed context",
                         "`fail_order` may not be `release` or `acq_rel`, and may not be stronger than `succ_order`. The weak form may spuriously fail even when `*ptr` does equal `expected`, which is typically cheaper in a retry loop on some targets."
                     ]
                 },
@@ -878,7 +878,7 @@
                     "name": "@cmpxchgStrong",
                     "signature": "@cmpxchgStrong(comptime T: type, ptr: auto, expected: auto, new: auto, succ_order: MemoryOrder, fail_order: MemoryOrder, out: auto): bool",
                     "doc": [
-                        "Compares `*ptr` against `expected`; if equal, atomically stores `new` and returns `true` (**success**), and otherwise stores nothing and returns `false`. Either way, `*ptr`'s current value is written through `out`. Unlike `@cmpxchgWeak` it never fails spuriously. `T` can be omitted, as the pointee of `ptr`.",
+                        "Compares `*ptr` against `expected`; if equal, atomically stores `new` and returns `true` (**success**), and otherwise stores nothing and returns `false`. Either way, `*ptr`'s current value is written through `out`. Unlike `@cmpxchgWeak` it never fails spuriously. `T` can be omitted when used in a typed context",
                         "`fail_order` may not be `release` or `acq_rel`, and may not be stronger than `succ_order`."
                     ]
                 },
@@ -901,7 +901,7 @@
                     "name": "@setEvalRecursionLimit",
                     "signature": "@setEvalRecursionLimit(limit: usize): void",
                     "doc": [
-                        "Sets the maximum recursion depth limit for compile-time expression evaluation, for the rest of the enclosing block. The default is 256, and a limit above 1000 is held at 1000, since each compile-time call nests on the compiler's own stack. The same limit bounds a chain of generic instances each made by the one before, as `f(n)` calling `f(n + 1)`."
+                        "Sets the maximum recursion depth limit for compile-time expression evaluation for the rest of the enclosing block."
                     ]
                 },
                 {
@@ -936,7 +936,7 @@
                     "name": "@compileLog",
                     "signature": "@compileLog(message: []u8): void",
                     "doc": [
-                        "Prints `message`, a string known at compile time, as an `info` diagnostic at the call when the compiler analyzes it. Unlike `@compileError`, the build goes on. A call in a generic function logs once for each instantiation that reaches it, and a call reached again with the same text logs once. Build the message with `++`, `@typeName`, or `std.fmt.comptime_print`:",
+                        "Prints `message`, a string known at compile time, without failing the build. A call in a generic function logs once for each instantiation that reaches it, and a call reached again with the same text logs once. Build the message with `++`, `@typeName`, or `std.fmt.comptime_print`:",
                         "```ghoti\nconst Pair = fn(comptime T: type): type {\n    @compileLog(std.fmt.comptime_print(\"Pair({}) is {} bytes\", @typeName(T), 2 * @sizeOf(T)));\n    return struct { a: T, b: T };\n};\n```"
                     ]
                 },
@@ -951,7 +951,7 @@
                     "name": "@export",
                     "signature": "@export(function: auto, options: builtin.ExportOptions): void",
                     "doc": [
-                        "Defines `function`, a function declared with `const`, under the symbol `options.name`. `options.linkage` is `.strong` (the default) or `.weak`, which lets another definition of the symbol replace this one at link time, and `options.visibility` is `.default`, `.hidden`, or `.protected` (ELF only), as for the `@[visibility(...)]` attribute.",
+                        "Defines `function`, a function declared with `const`, under the symbol `options.name`. `options.linkage` is `.strong` (the default) or `.weak`, which lets another definition of the symbol replace this one at link time, and `options.visibility` is `.default`, `.hidden`, or `.protected` (ELF only).",
                         "```ghoti\nconst add = fn(a: f128, b: f128): f128 { ... };\n@export(add, .{ .name = \"__addtf3\", .linkage = .weak, .visibility = .hidden });\n@cfg(arch == .arm) { @export(add, .{ .name = \"__aeabi_addtf3\", .linkage = .weak, .visibility = .hidden }); }\n```",
                         "Export one function as many times as it needs names; each extra export is an alias of the same code. Every symbol name can be exported once, a generic function can't be exported (export a wrapper around one instantiation), and a declaration written `export(\"...\")` already has its symbol, so it can't also use `@export`. An exported function is kept even when nothing in the program calls it, in any module.",
                         "`@export` also takes a function passed to a `comptime` parameter, so one helper can fix the options for a whole library:",
@@ -963,7 +963,7 @@
                     "name": "@call",
                     "signature": "@call(comptime modifier: builtin.CallModifier, function: auto, args: auto...): auto",
                     "doc": [
-                        "Calls `function` with `args`, made the way `modifier` says: `.auto` is an ordinary call, `.never_tail` and `.never_inline` forbid a tail call or inlining at this call site, `.always_tail` and `.always_inline` require one, and `.compile_time` evaluates the call at compile time. A requirement that can't be met is a compile error, as is a modifier that conflicts with the function's own `@[inline(...)]`. `.always_tail` needs the call to be returned directly and the function's signature to match the caller's."
+                        "Calls `function` with `args`, made the way `modifier` says: `.auto` is an ordinary call, `.never_tail` and `.never_inline` forbid a tail call or inlining at this call site, `.always_tail` and `.always_inline` require one, and `.compile_time` evaluates the call at compile time. A requirement that can't be met is a compile error. `.always_tail` needs the call to be returned directly and the function's signature to match the caller's."
                     ]
                 },
                 {
@@ -1032,7 +1032,7 @@
                     "name": "@fail",
                     "signature": "@fail(message: []u8 = \"\"): noreturn",
                     "doc": [
-                        "Fails the test and stops it, as a failed `@require` does."
+                        "Fails the test and stops it."
                     ]
                 },
                 {
