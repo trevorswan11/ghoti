@@ -125,7 +125,7 @@ class collecting_macros final : public clang::PreprocessOnlyAction {
         std::vector<defined> found;
         for (const auto& entry : preprocessor.macros()) {
             const auto* info{preprocessor.getMacroInfo(entry.first)};
-            // The compiler's and the command line's own, and one that expands to nothing, are skipped
+            // The compiler's own, the command line's, and one that expands to nothing are skipped
             if (!info || info->isBuiltinMacro() || info->getNumTokens() == 0) { continue; }
             const auto at{info->getDefinitionLoc()};
             if (at.isInvalid() || sources.isWrittenInBuiltinFile(at) ||
