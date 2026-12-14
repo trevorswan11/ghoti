@@ -1157,6 +1157,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - compiler_rt is built once per target and kept in a per-user cache, so later builds link it without compiling it again (#451)
     - The cache is `%LOCALAPPDATA%\ghoti\cache` on Windows, `~/Library/Caches/ghoti` on macOS, and `$XDG_CACHE_HOME/ghoti` or `~/.cache/ghoti` elsewhere; `GHOTI_CACHE_DIR` moves it
     - An archive is named by the compiler that built it, its target and CPU features, and the bytes of compiler_rt's, std's and core's sources, so a changed source or compiler builds a new one
+- `--strip` on `build-exe`, `build-lib`, `run` and `test` links an image with no symbol table (#1206)
 - A project has a cache folder of its own, `.ghoti-cache`, for what a build derives from it (#1203)
     - It sits beside the nearest `ghoti.gh` at or above the root source file, else beside the root source file, and ignores itself with a `.gitignore` of its own
     - `--cache-dir` on the build commands and `GHOTI_LOCAL_CACHE_DIR` put it elsewhere, and `ghoti env local_cache_dir` prints where it is from the working folder

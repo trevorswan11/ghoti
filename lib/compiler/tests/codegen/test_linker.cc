@@ -257,6 +257,43 @@ TEST_CASE("A Windows import library that can't be found is written from what the
 #endif
 }
 
+TEST_CASE("A stripped executable keeps no symbol table and still links for every target") {
+    codegen::llvm_scope   scope;
+    stdx::untracked_scope untracked_guard;
+
+    constexpr auto input = R"(
+        const twice = fn(x: i32): i32 { return x * 2; };
+        pub const main = fn(): i32 { return twice(0); };
+    )";
+
+    const auto triple_str{GENERATE(as<std::string_view>{},
+                                   "x86_64-unknown-linux-gnu",
+                                   "x86_64-w64-windows-gnu",
+                                   "x86_64-pc-windows-msvc",
+                                   "arm64-apple-darwin",
+                                   "wasm32-unknown-unknown")};
+    CAPTURE(triple_str);
+    const codegen::target_options target_opts{.triple_str = std::string{triple_str}};
+
+    const auto size_of{[&](bool strip) {
+        llvm::LLVMContext context;
+        auto              ctx{helpers::checked_program(input)};
+        const tempfile    out_file{"test_strip_exe"};
+        auto              linker_opts{helpers::default_linker_options()};
+        linker_opts.strip = strip;
+        REQUIRE(helpers::emit_executable(*ctx, context, out_file, target_opts, {}, linker_opts));
+        return std::filesystem::file_size(out_file);
+    }};
+
+    // A PE image linked for MSVC has no symbol table to begin with
+    const llvm::Triple triple{std::string{triple_str}};
+    if (triple.isWindowsMSVCEnvironment()) {
+        CHECK(size_of(true) == size_of(false));
+    } else {
+        CHECK(size_of(true) < size_of(false));
+    }
+}
+
 TEST_CASE("An executable emitted as several code units runs like one emitted whole") {
     codegen::llvm_scope scope;
 

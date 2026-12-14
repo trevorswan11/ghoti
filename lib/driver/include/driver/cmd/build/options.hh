@@ -63,6 +63,7 @@ struct raw_options {
     u32                      codegen_units{0};
     bool                     dynamic{false};
     bool                     no_compiler_rt{false};
+    bool                     strip{false};
     std::vector<std::string> warnings;
     usize                    error_limit{0};
 
@@ -102,6 +103,7 @@ struct options {
     std::vector<std::string>           test_filters{}; // `--filter`: the tests a test build keeps
     bool                               dynamic{false};
     bool                               compiler_rt{true};
+    bool                               strip{false}; // `--strip`: no symbol table is linked in
     sema::optimize_mode                mode{sema::optimize_mode::DEBUG};
     bool                               runtime_safety{true};
     sema::warning_levels               warnings{};
@@ -227,6 +229,8 @@ auto add_mode_option(CLI::App* subcmd, raw_options& opts) -> void;
 auto add_input_kind_options(CLI::App* subcmd, raw_options& opts) -> void;
 // `--cpu` and `--features`
 auto add_cpu_options(CLI::App* subcmd, raw_options& opts) -> void;
+// `--strip`, shared by every subcommand that links
+auto add_strip_option(CLI::App* subcmd, raw_options& opts) -> void;
 // `--no-compiler-rt`, shared by every subcommand that links
 auto add_compiler_rt_option(CLI::App* subcmd, raw_options& opts) -> void;
 // `-I`, `--isystem`, `-D`, `-U`, `--std` and `--no-system-includes`, for the C headers imported

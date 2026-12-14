@@ -171,6 +171,8 @@ auto add_darwin_args(std::vector<std::string>&   args,
     args.emplace_back(out_path_str);
 
     args.emplace_back("-dead_strip");
+    // Local symbols and debug notes go, where what a dylib exports has to stay
+    if (linker_opts.strip) { args.insert(args.end(), {"-x", "-S"}); }
     if (sdk && sdk->bundled) {
         args.emplace_back(fmt::format("-L{}", sdk->path));
     } else if (sdk) {
@@ -266,6 +268,7 @@ auto add_mingw_args(std::vector<std::string>&   args,
     add_unix_libraries(args, linker_opts);
     add_builtins(args, linker_opts);
     args.emplace_back("--gc-sections");
+    if (linker_opts.strip) { args.emplace_back("--strip-all"); }
     args.emplace_back("-o");
     args.emplace_back(out_path_str);
     if (is_dylib) {
@@ -324,6 +327,7 @@ auto add_wasm_args(std::vector<std::string>&   args,
     add_unix_libraries(args, linker_opts);
     add_builtins(args, linker_opts);
     args.emplace_back("--gc-sections");
+    if (linker_opts.strip) { args.emplace_back("--strip-all"); }
     args.emplace_back("-o");
     args.emplace_back(out_path_str);
     if (!is_dylib) {
@@ -346,6 +350,7 @@ auto add_elf_args(std::vector<std::string>&   args,
     add_unix_libraries(args, linker_opts);
     add_builtins(args, linker_opts);
     args.emplace_back("--gc-sections");
+    if (linker_opts.strip) { args.emplace_back("--strip-all"); }
     args.emplace_back("-o");
     args.emplace_back(out_path_str);
     if (!is_dylib) {
