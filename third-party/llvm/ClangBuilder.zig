@@ -164,7 +164,7 @@ pub fn build(self: *Self) void {
         @panic("Misconfigured build script - LLVM was not built");
     }
 
-    self.clang_artifacts.support = self.buildSupport();
+    self.clang_artifacts.support = self.buildSupport(.target);
     self.clang_tblgen = self.buildTblgen();
     self.config_h = self.createConfigH();
 
@@ -279,18 +279,22 @@ fn createConfigH(self: *const Self) *std.Build.Step.ConfigHeader {
 }
 
 /// https://github.com/llvm/llvm-project/blob/llvmorg-23.1.3/clang/lib/Support/CMakeLists.txt
-fn buildSupport(self: *const Self) Artifact {
+fn buildSupport(self: *const Self, platform: enum { host, target }) Artifact {
     const b = self.b;
+    const for_host = platform == .host;
     return self.createClangLibrary(.{
         .name = "clangSupport",
         .cxx_source_files = .{
             .root = self.metadata.root.path(b, "clang/lib/Support"),
             .files = &.{"RISCVVIntrinsicUtils.cpp"},
         },
-        .link_libraries = &.{self.llvm.target_artifacts.support},
+        .link_libraries = &.{if (for_host) self.llvm.configure_phase_artifacts.support else self.llvm.target_artifacts.support},
+        .target_override = if (for_host) b.graph.host else null,
+        .optimize_override = if (for_host) .ReleaseFast else null,
     });
 }
 
+/// Runs on the machine that builds, whatever clang itself is built for
 /// https://github.com/llvm/llvm-project/blob/llvmorg-23.1.3/clang/utils/TableGen/CMakeLists.txt
 fn buildTblgen(self: *const Self) Artifact {
     const b = self.b;
@@ -301,10 +305,12 @@ fn buildTblgen(self: *const Self) Artifact {
             .files = &tblgen.sources,
         },
         .link_libraries = &.{
-            self.llvm.target_artifacts.support,
+            self.llvm.configure_phase_artifacts.support,
             self.llvm.configure_phase_artifacts.lib_full_tblgen,
-            self.clang_artifacts.support,
+            self.buildSupport(.host),
         },
+        .target_override = b.graph.host,
+        .optimize_override = .ReleaseFast,
     });
 }
 

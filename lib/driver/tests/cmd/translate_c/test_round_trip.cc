@@ -22,8 +22,6 @@
 
 namespace ghoti::tests {
 
-#if GHOTI_TRANSLATE_C
-
 namespace {
 
 // A library whose exports use each kind of type a C header can declare
@@ -172,7 +170,5 @@ TEST_CASE("Real C library headers read into modules the compiler accepts", "[.tr
     cmd::analyze_cmd analyze{{.input_path = dir.path / "api.gh"}, false};
     CHECK(analyze.execute());
 }
-
-#endif
 
 } // namespace ghoti::tests

@@ -29,7 +29,6 @@ pub fn build(b: *std.Build) !void {
     };
 
     const profile = b.option(bool, "profile", "Enable chromium tracing") orelse false;
-    const translate_c = b.option(bool, "translate-c", "Link clang for `ghoti translate-c` (default: true)") orelse true;
     const profile_fine = b.option(bool, "profile-fine", "With -Dprofile, also trace each token, node, instruction and allocation") orelse false;
     const stdx_dep = b.dependency("stdx", .{
         .target = b.graph.host,
@@ -93,7 +92,7 @@ pub fn build(b: *std.Build) !void {
         .optimize = optimize,
         .llvm = llvm,
         .lld = lld,
-        .clang = if (translate_c) clang else null,
+        .clang = clang,
         .cxx_flags = compiler_flags.wrapped.items,
         .cdb_steps = &cdb_steps,
         .install_tests_only = install_tests_only,
@@ -116,6 +115,7 @@ pub fn build(b: *std.Build) !void {
             .optimize = .ReleaseSafe,
             .llvm = fuzz_llvm,
             .lld = LLDBuilder.init(fuzz_llvm),
+            .clang = ClangBuilder.init(fuzz_llvm),
             .cxx_flags = fuzz_flags.wrapped.items,
             .cdb_steps = null,
             .behavior = .standalone,
@@ -127,7 +127,6 @@ pub fn build(b: *std.Build) !void {
         tests.addFuzzSteps(b, fuzz_artifacts.ghoti);
     }
 
-    if (!translate_c) clang.build();
     const cppcheck = stdx_dep.artifact("cppcheck");
     try addTooling(b, .{
         .cdb_gen = cdb_gen,
@@ -567,8 +566,7 @@ fn addArtifacts(
         optimize: std.builtin.OptimizeMode,
         llvm: *LLVMBuilder,
         lld: *LLDBuilder,
-        // Built here and linked for `translate-c` when given, which only the host build does
-        clang: ?*ClangBuilder = null,
+        clang: *ClangBuilder,
         cxx_flags: []const []const u8,
         cdb_steps: ?*stdx.ArrayList(*std.Build.Step),
         behavior: ?stdx.utils.ExecutableBehavior = null,
@@ -611,7 +609,6 @@ fn addArtifacts(
         .GHOTI_APPLE = target.result.os.tag == .macos,
         .GHOTI_ASM_HOST_X86_64 = target.result.cpu.arch == .x86_64,
         .GHOTI_ASM_HOST_AARCH64 = target.result.cpu.arch == .aarch64,
-        .GHOTI_TRANSLATE_C = config.clang != null,
     });
     const libstdx = config.stdx_dep.artifact("stdx");
     const building_for_host = config.target == null;
@@ -659,7 +656,7 @@ fn addArtifacts(
             .{ .allow_kaleidoscope = config.auto_install },
     });
     config.lld.build();
-    if (config.clang) |clang| clang.build();
+    config.clang.build();
 
     const name_tables_inc = try nameTablesInclude(b);
 
@@ -742,7 +739,8 @@ fn addArtifacts(
     if (config.cdb_steps) |cdb_steps| cdb_steps.append(&libcompiler.step);
 
     // Reads C headers through clang, which only this library's sources see
-    const libtranslate_c: ?*std.Build.Step.Compile = if (config.clang) |clang| blk: {
+    const libtranslate_c = blk: {
+        const clang = config.clang;
         const clang_includes = clang.allIncludePaths();
         var system_includes: stdx.ArrayList(std.Build.LazyPath) = .init(b);
         system_includes.appendSlice(llvm_includes.includes);
@@ -803,29 +801,24 @@ fn addArtifacts(
             lib.step.dependOn(&headers.step);
         }
         break :blk lib;
-    } else null;
+    };
 
     // The user-facing library
-    var driver_includes: stdx.ArrayList(std.Build.LazyPath) = .fromSlice(b, &.{
-        b.path(ProjectPaths.driver.inc),
-        b.path(ProjectPaths.compiler.inc),
-        name_tables_inc,
-        b.path(ProjectPaths.support.inc),
-    });
-    var driver_links: stdx.ArrayList(*std.Build.Step.Compile) = .fromSlice(b, &.{ libcompiler, libstdx, replxx_dep.artifact });
-    if (libtranslate_c) |lib| {
-        driver_includes.append(b.path(ProjectPaths.translate_c.inc));
-        driver_links.append(lib);
-    }
     const libdriver = b.addLibrary(.{
         .name = "driver",
         .root_module = stdx.utils.createModule(b, .{
             .target = target,
             .optimize = config.optimize,
-            .include_paths = driver_includes.wrapped.items,
+            .include_paths = &.{
+                b.path(ProjectPaths.driver.inc),
+                b.path(ProjectPaths.compiler.inc),
+                name_tables_inc,
+                b.path(ProjectPaths.support.inc),
+                b.path(ProjectPaths.translate_c.inc),
+            },
             .system_include_paths = &.{ cli11_inc, boost_int128_inc, incbin_inc },
             .config_headers = &.{config_h},
-            .link_libraries = driver_links.wrapped.items,
+            .link_libraries = &.{ libcompiler, libtranslate_c, libstdx, replxx_dep.artifact },
             .cxx = .{
                 .files = try stdx.utils.collectFiles(b, ProjectPaths.driver.src, .{}),
                 .flags = config.cxx_flags,
@@ -1135,6 +1128,7 @@ fn addPackageStep(b: *std.Build, config: struct {
             .optimize = .ReleaseFast,
             .llvm = llvm,
             .lld = LLDBuilder.init(llvm),
+            .clang = ClangBuilder.init(llvm),
             .cxx_flags = config.cxx_flags,
             .cdb_steps = null,
             .behavior = .standalone,
@@ -1152,6 +1146,7 @@ fn addPackageStep(b: *std.Build, config: struct {
             .{ .source = b.path(".github/CHANGELOG.md"), .destination = "CHANGELOG.md" },
             .{ .source = b.path(ProjectPaths.stdlib), .destination = "lib/std", .kind = .dir },
             .{ .source = b.path(ProjectPaths.darwin_sdk), .destination = "lib/libc/darwin", .kind = .dir },
+            .{ .source = llvm.metadata.root.path(b, ProjectPaths.clang_headers), .destination = "lib/" ++ ProjectPaths.libc_include, .kind = .dir },
             .{ .source = b.path(ProjectPaths.compiler_rt), .destination = "lib/compiler_rt", .kind = .dir },
             .{ .source = b.path(ProjectPaths.core), .destination = "lib/core", .kind = .dir },
         };
