@@ -1332,6 +1332,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - It has no size, so it is refused wherever an `opaque` is
     - `--emit-h` declares it as `typedef struct File File;`
 - Fixed: an `extern packed union` was sized and aligned as if it weren't packed, so `@sizeOf` and `@alignOf` disagreed with where its fields and neighbors really sit; it is as wide as its widest field and aligned to one byte, as C's is
+- Fixed: an `@[align(n)]` below a field's own alignment was silently ignored outside an `extern packed struct`, so `extern struct { a: u8, @[align(1)] b: u32 }` read as packed and wasn't; it is now an error that names `extern packed struct` (#1167)
 - Fixed: an `opaque` was only refused as a by-value parameter, return or annotated local; it is now refused wherever a size is needed (#1162)
     - As a struct, union or tuple field and as an array or slice element, the first two of which crashed the backend
     - Read, written or indexed through a `^opaque`, which compiled and ran

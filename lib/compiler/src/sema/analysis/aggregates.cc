@@ -22,6 +22,7 @@
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/gir/const_value.hh"
+#include "compiler/gir/layout.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/module/module.hh"
@@ -562,6 +563,26 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
         if (bit_packed) {
             TRY(check_packed_field(*field_types[i], name, "struct", field_src));
             if (resolved.alignment) { TRY(reject_packed_alignment(name, "struct", field_src)); }
+        }
+        // Only an `extern packed` field sits below its type's alignment, so elsewhere it's refused
+        if (resolved.alignment && !bit_packed && !(is_extern && is_packed)) {
+            TRY(layout_ready(*field_types[i], field_src));
+            const auto layout{codegen::type_layout::resolve(ctx.target_opts.triple_str)};
+            const auto natural{gir::align_of(*field_types[i], layout)};
+            const auto asked{static_cast<usize>(sema::to_bytes_or_zero(resolved.alignment))};
+            if (asked < natural) {
+                return comp_.report(
+                    u_,
+                    field_src,
+                    sema::error::ILLEGAL_ATTRIBUTE,
+                    fmt::format("Field '{}' can't be aligned to {}, below the {} its type '{}' "
+                                "needs; only an 'extern packed struct' places a field below its "
+                                "type's alignment",
+                                name,
+                                asked,
+                                natural,
+                                ctx.type_display_name(*field_types[i])));
+            }
         }
         valid[i] = field_valid_range(
             resolved.excludes, *field_types[i], !is_extern && !is_packed, field_src);
