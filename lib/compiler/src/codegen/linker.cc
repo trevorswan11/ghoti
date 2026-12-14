@@ -10,6 +10,7 @@
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -33,6 +34,7 @@
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/TargetParser/Triple.h>
 #include <llvm/WindowsDriver/MSVCPaths.h>
+#include <stdx/fixed/hash_table.hh>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
@@ -568,14 +570,20 @@ auto add_elf_args(std::vector<std::string>&   args,
 }
 
 // What ucrtbase.dll exports, which is where Windows keeps the C library
-constexpr std::string_view UCRT_EXPORTS[]{
+constexpr std::array UCRT_EXPORTS{
 #include "ucrt_exports.inc"
 };
+
+constexpr auto UCRT_EXPORT_SET{std::apply(
+    [](const auto&... exported) { return string_utils::make_constexpr_set(exported...); },
+    UCRT_EXPORTS)};
+
 constexpr std::string_view WINDOWS_C_RUNTIME{"ucrtbase"};
 constexpr std::string_view IMPORT_PREFIX{"__imp_"};
 
-// What `objects` call that the C runtime supplies, as imports of it. Ghoti links no C runtime
-// on Windows, so nothing else would say where a C object's `malloc` is
+// What `objects` call that the C runtime supplies, as imports of it.
+//
+// Ghoti links no C runtime on Windows, so nothing else would say where a C function lives
 [[nodiscard]] auto c_runtime_imports(const llvm::Triple&                    triple,
                                      gsl::span<const std::filesystem::path> objects)
     -> std::vector<library_import> {
@@ -602,7 +610,7 @@ constexpr std::string_view IMPORT_PREFIX{"__imp_"};
             if (triple.getArch() == llvm::Triple::x86 && name.starts_with('_')) {
                 name.remove_prefix(1);
             }
-            const bool known{std::ranges::binary_search(UCRT_EXPORTS, name)};
+            const bool known{UCRT_EXPORT_SET.contains(name)};
             if (known && !std::ranges::contains(imports, name, &library_import::symbol)) {
                 imports.emplace_back<library_import>(
                     {std::string{WINDOWS_C_RUNTIME}, std::string{name}, false});

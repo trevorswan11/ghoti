@@ -58,6 +58,18 @@ template <typename Value, typename... Entries>
     return map;
 }
 
+template <usize Size>
+using constexpr_set_t =
+    stdx::fixed::hash_set<std::string_view, Size, stdx::crc::hash, std::equal_to<>>;
+
+template <typename... Keys>
+[[nodiscard]] constexpr auto make_constexpr_set(Keys&&... keys) {
+    constexpr_set_t<sizeof...(Keys)> set;
+    using std::get;
+    (set.emplace(keys), ...);
+    return set;
+}
+
 auto to_u8string(std::string_view s) -> std::u8string;
 auto to_utf8(const std::u8string& s) -> std::string;
 

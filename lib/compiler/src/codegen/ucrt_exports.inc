@@ -1,4 +1,4 @@
-// What ucrtbase.dll exports, less its private `_o_` entries. Sorted, as the lookup needs
+// What ucrtbase.dll exports without its private `_o_` entries
 "_Cbuild",
 "_Cmulcc",
 "_Cmulcr",
