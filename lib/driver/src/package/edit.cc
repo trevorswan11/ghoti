@@ -56,8 +56,7 @@ class written_manifest {
         return {end, false};
     }
 
-    // Where a line of its own goes after `at`: the end of that line when only blanks or a comment
-    // are left on it, so a comment stays beside what it describes
+    // Where a new line goes after `at`: past a trailing comment, so it stays beside its subject
     [[nodiscard]] auto line_end_after(usize at) const -> usize {
         const std::string_view text{file_};
         const auto             end{std::min(text.find('\n', at), text.size())};

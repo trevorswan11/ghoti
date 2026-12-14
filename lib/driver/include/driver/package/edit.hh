@@ -7,8 +7,7 @@
 
 namespace ghoti::package {
 
-// The manifest `text` with a dependency called `name` at `path` added to it, everything else as
-// it was written. Fails with what about the text it couldn't follow
+// `text` with a dependency `name` at `path` added, the rest as written, or what it can't follow
 [[nodiscard]] auto with_dependency(std::string_view text,
                                    std::string_view name,
                                    std::string_view path) -> stdx::result<std::string, std::string>;
