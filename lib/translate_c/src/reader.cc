@@ -218,7 +218,7 @@ class translating final : public clang::ASTFrontendAction {
     }
 
   private:
-    module&              out_;
+    module_t&            out_;
     const lower_options& options_;
     std::vector<macro>&  macros_;
     const collector&     reported_;

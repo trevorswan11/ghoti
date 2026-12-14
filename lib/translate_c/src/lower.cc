@@ -71,7 +71,7 @@ class lowerer {
             const std::vector<macro>& macros) noexcept
         : context_{context}, options_{options}, macros_{macros} {}
 
-    [[nodiscard]] auto lower() -> module {
+    [[nodiscard]] auto lower() -> module_t {
         const auto* unit{context_.getTranslationUnitDecl()};
         note_ordinary_names(*unit);
         for (const auto* decl : unit->decls()) { top_level(*decl); }
