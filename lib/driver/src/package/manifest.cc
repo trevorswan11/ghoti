@@ -88,8 +88,7 @@ struct problem {
     }
 }
 
-// Where the value `at` leads to is written, or the nearest value around it when a default filled
-// it in
+// Where the value `at` leads to is written, or the nearest value around a filled-in default
 [[nodiscard]] auto written_at(const ast::AST& ast, ast::node_id root, gsl::span<const step> at)
     -> ast::node_id {
     auto node{root};
@@ -138,8 +137,7 @@ struct problem {
     }
 }
 
-// Checks that `node` is a literal: text, a number, a flag, `.name`, `.name(literal)`, `.{ ... }`
-// or `&.{ ... }` of literals. Anything else is reported, since a manifest is data
+// Reports `node` unless it is data: a literal, `.name`, `.name(x)`, `.{ ... }` or `&.{ ... }`
 auto check_literal(const ast::AST& ast, ast::node_id node, std::vector<ast::node_id>& refused)
     -> void {
     using enum ast::node_kind;
