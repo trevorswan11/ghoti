@@ -201,7 +201,7 @@ TEST_CASE("A type made by a call keeps its fields and members private to its mod
             };
         };
     )"};
-    const std::vector files{helpers::mock_file{"p.gh", other, "p"}};
+    const std::vector          files{helpers::mock_file{"p.gh", other, "p"}};
     CHECK(helpers::raised(R"(
         import "p.gh" as p;
         pub const main = fn(): i32 { return p.Box(i32).make(1).hidden; };
