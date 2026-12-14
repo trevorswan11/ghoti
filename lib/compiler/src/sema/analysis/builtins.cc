@@ -1348,7 +1348,9 @@ auto analyzer::builtin_field_query(syntax::builtin_t    which,
         }
 
         const auto bytes{[&] { return outer_bytes + byte_offset(type, field->index); }};
-        const u128 at{packed_at ? u128{*packed_at} : u128{bytes()} * (in_bits ? 8 : 1)};
+        // A bit-packed field reached through flattened ones starts that far into the last of them
+        const u128 at{packed_at ? u128{outer_bytes} * 8 + *packed_at
+                                : u128{bytes()} * (in_bits ? 8 : 1)};
         return intern_int(pool, big_int{at}, builtin(sema::type_kind::COMPTIME_INT));
     }
 
