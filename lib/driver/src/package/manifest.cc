@@ -312,6 +312,21 @@ struct value {
         return shape->variant_names[*ordinal];
     }
 
+    // A union's active variant, with what it holds unless that is nothing
+    [[nodiscard]] auto variant() const -> std::pair<std::string_view, stdx::option<value>> {
+        const auto held{data().as_opt<ip::union_value>()};
+        const auto shape{type ? type->get_data().as_opt<sema::types::union_t>() : stdx::none};
+        if (!held || !shape) { return {}; }
+        const auto found{std::ranges::find(shape->field_names, held->active_field)};
+        if (found == shape->field_names.end() || held->payload.empty()) {
+            return {held->active_field, stdx::none};
+        }
+        return {held->active_field,
+                value{pool,
+                      held->payload.front(),
+                      shape->fields[static_cast<usize>(found - shape->field_names.begin())]}};
+    }
+
     // What an `Option` holds, none for `.none`
     [[nodiscard]] auto some() const -> stdx::option<value> {
         const auto held{data().as_opt<ip::union_value>()};
@@ -347,6 +362,7 @@ class decoder {
         out_.description = optional_text(package, "description");
         out_.license     = optional_text(package, "license");
 
+        decode_dependencies(package);
         decode_features(package);
         const auto artifacts{package.field("artifacts")};
         usize      index{0};
@@ -446,6 +462,7 @@ class decoder {
 
         const auto emit_h{in.field("emit_h")};
         built.emit_h            = emit_h && emit_h->flag();
+        built.when              = condition_of(in.field("when"));
         built.required_features = texts_of(in, "required_features");
         check_declared(built.required_features, where("artifacts", index, "required_features"));
         out_.artifacts.emplace_back(std::move(built));
@@ -455,12 +472,99 @@ class decoder {
     auto check_declared(const std::vector<std::string>& names, const steps& at) -> void {
         for (usize i{0}; i < names.size(); ++i) {
             if (out_.find_feature(names[i])) { continue; }
-            auto here{at};
-            here.emplace_back(step_of(i));
-            problems_.emplace_back(
-                sema::error::INVALID_MANIFEST,
-                fmt::format("The package declares no feature named '{}'", names[i]),
-                std::move(here));
+            report_under(
+                at, i, fmt::format("The package declares no feature named '{}'", names[i]));
+        }
+    }
+
+    auto report_under(const steps& at, usize index, std::string message) -> void {
+        auto here{at};
+        here.emplace_back(step_of(index));
+        problems_.emplace_back(sema::error::INVALID_MANIFEST, std::move(message), std::move(here));
+    }
+
+    // What a feature enables: a feature, `dep:<name>` or `<dependency>/<feature>`
+    auto check_enables(const std::vector<std::string>& names, const steps& at) -> void {
+        for (usize i{0}; i < names.size(); ++i) {
+            const std::string_view written{names[i]};
+            const auto             slash{written.find('/')};
+            const auto named{written.starts_with("dep:")       ? written.substr(4)
+                             : slash != std::string_view::npos ? written.substr(0, slash)
+                                                               : std::string_view{}};
+            if (named.empty()) {
+                if (!out_.find_feature(written)) {
+                    report_under(
+                        at, i, fmt::format("The package declares no feature named '{}'", written));
+                }
+                continue;
+            }
+            const auto found{out_.find_dependency(named)};
+            if (!found) {
+                report_under(at, i, fmt::format("The package has no dependency named '{}'", named));
+            } else if (written.starts_with("dep:") && !found->optional) {
+                report_under(at,
+                             i,
+                             fmt::format("'{}' is always part of the package, so no feature "
+                                         "turns it on; make it '.optional = true'",
+                                         named));
+            }
+        }
+    }
+
+    // A `Condition` as the schema writes it, one that always holds when nothing was written
+    [[nodiscard]] static auto condition_of(const stdx::option<value>& in) -> condition {
+        using kind = condition::kind;
+        if (!in) { return {}; }
+        const auto [name, held]{in->variant()};
+        if (name == "all" || name == "any" || name == "none_of") {
+            condition out{.what = name == "all"   ? kind::ALL
+                                  : name == "any" ? kind::ANY
+                                                  : kind::NONE_OF};
+            for (const auto& each : held ? held->items() : std::vector<value>{}) {
+                out.parts.emplace_back(condition_of(each));
+            }
+            return out;
+        }
+        const auto what{name == "os"       ? kind::OS
+                        : name == "arch"   ? kind::ARCH
+                        : name == "abi"    ? kind::ABI
+                        : name == "family" ? kind::FAMILY
+                                           : kind::ALWAYS};
+        return {.what = what, .value = held ? std::string{held->enumerator()} : std::string{}};
+    }
+
+    auto decode_dependencies(const value& package) -> void {
+        const auto dependencies{package.field("dependencies")};
+        usize      index{0};
+        for (const auto& each : dependencies ? dependencies->items() : std::vector<value>{}) {
+            dependency read{.name = text_of(each, "name"), .folder = {}};
+            const auto path{optional_text(each, "path")};
+            if (!is_name(read.name)) {
+                report(where("dependencies", index, "name"),
+                       "A dependency's name is letters, digits, '_' and '-'");
+            } else if (out_.find_dependency(read.name)) {
+                report(where("dependencies", index, "name"),
+                       fmt::format("The package already has a dependency named '{}'", read.name));
+            } else if (path.empty()) {
+                report(where("dependencies", index),
+                       fmt::format("Dependency '{}' doesn't say where it is; give it a '.path'",
+                                   read.name));
+            } else if (read.folder = rooted(path);
+                       !path_utils::is_file(read.folder / file_cache::MANIFEST_NAME)) {
+                report(where("dependencies", index, "path"),
+                       fmt::format("No package at '{}': there is no '{}' in it",
+                                   path,
+                                   file_cache::MANIFEST_NAME));
+            } else {
+                read.features = texts_of(each, "features");
+                const auto defaults{each.field("default_features")};
+                const auto optional{each.field("optional")};
+                read.default_features = !defaults || defaults->flag();
+                read.optional         = optional && optional->flag();
+                read.when             = condition_of(each.field("when"));
+                out_.dependencies.emplace_back(std::move(read));
+            }
+            ++index;
         }
     }
 
@@ -482,7 +586,7 @@ class decoder {
         }
         // A feature may enable one declared after it, so every name is known first
         for (usize i{0}; i < out_.features.size(); ++i) {
-            check_declared(out_.features[i].enables, where("features", i, "enables"));
+            check_enables(out_.features[i].enables, where("features", i, "enables"));
         }
         out_.default_features = texts_of(package, "default_features");
         check_declared(out_.default_features, where("default_features"));
@@ -623,26 +727,33 @@ auto manifest::find_feature(std::string_view named) const -> stdx::option<const 
     return *found;
 }
 
-auto manifest::enabled_features(gsl::span<const std::string> asked, bool defaults) const
-    -> stdx::result<std::vector<std::string>, std::string> {
-    std::vector<std::string> pending{asked.begin(), asked.end()};
-    if (defaults) {
-        pending.insert(pending.end(), default_features.begin(), default_features.end());
-    }
+auto manifest::find_dependency(std::string_view named) const -> stdx::option<const dependency&> {
+    const auto found{std::ranges::find(dependencies, named, &dependency::name)};
+    if (found == dependencies.end()) { return stdx::none; }
+    return *found;
+}
 
-    // A feature may enable one that enables it back, so each is taken up once
-    std::vector<std::string> on;
-    while (!pending.empty()) {
-        auto next{std::move(pending.back())};
-        pending.pop_back();
-        if (std::ranges::contains(on, next)) { continue; }
-        const auto declared{find_feature(next)};
-        if (!declared) { return stdx::err{std::move(next)}; }
-        pending.insert(pending.end(), declared->enables.begin(), declared->enables.end());
-        on.emplace_back(std::move(next));
+auto manifest::library() const -> stdx::option<const artifact&> {
+    const auto found{std::ranges::find_if(artifacts, [](const artifact& each) {
+        return each.kind == artifact_kind::STATIC_LIB || each.kind == artifact_kind::DYNAMIC_LIB;
+    })};
+    if (found == artifacts.end()) { return stdx::none; }
+    return *found;
+}
+
+auto condition::holds(const codegen::target_facts& target) const -> bool {
+    const auto part_holds{[&](const condition& part) { return part.holds(target); }};
+    switch (what) {
+    case kind::ALWAYS:  return true;
+    case kind::OS:      return target.os == value;
+    case kind::ARCH:    return target.arch == value;
+    case kind::ABI:     return target.abi == value;
+    case kind::FAMILY:  return target.family == value;
+    case kind::ALL:     return std::ranges::all_of(parts, part_holds);
+    case kind::ANY:     return std::ranges::any_of(parts, part_holds);
+    case kind::NONE_OF: return std::ranges::none_of(parts, part_holds);
     }
-    std::ranges::sort(on);
-    return on;
+    return true;
 }
 
 auto find_manifest(const std::filesystem::path& folder) -> stdx::option<std::filesystem::path> {

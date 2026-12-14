@@ -408,15 +408,19 @@ auto cfg_evaluator::is_feature(ast::node_id dot) const -> bool {
 auto cfg_evaluator::feature_value(ast::node_id dot) -> stdx::option<cfg_value> {
     const auto& access{module_.ast.get_as<ast::dot_expr>(dot)};
     const auto& name{module_.ast.get_as<ast::identifier_expr>(access.member).name};
-    if (std::ranges::contains(cx_.features, name)) { return cfg_value{true}; }
+    // A module of a package reads that package's features, any other the build's own
+    using names = gsl::span<const std::string>;
+    const auto scope{cx_.modules.package_of(module_.path)};
+    const auto on{scope ? names{scope->features} : cx_.features};
+    const auto declared{scope ? stdx::option<names>{names{scope->declared_features}}
+                              : cx_.declared_features};
+    if (std::ranges::contains(on, name)) { return cfg_value{true}; }
     // Without a package to declare them, any feature that isn't on is off
-    if (!cx_.declared_features || std::ranges::contains(*cx_.declared_features, name)) {
-        return cfg_value{false};
-    }
+    if (!declared || std::ranges::contains(*declared, name)) { return cfg_value{false}; }
 
     std::string_view closest;
     usize            closest_dist{3}; // suggest only for distance <= 2
-    for (const auto& candidate : *cx_.declared_features) {
+    for (const auto& candidate : *declared) {
         const auto dist{string_utils::edit_distance(name, candidate)};
         if (dist < closest_dist) {
             closest_dist = dist;

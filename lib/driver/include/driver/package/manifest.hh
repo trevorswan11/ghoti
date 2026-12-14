@@ -11,6 +11,7 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
+#include "compiler/codegen/target.hh"
 #include "compiler/sema/context.hh"
 #include "driver/clap/error.hh"
 #include "driver/package/semver.hh"
@@ -23,6 +24,38 @@ enum class artifact_kind : u8 {
     DYNAMIC_LIB,
     OBJECT,
     TESTS,
+};
+
+// When a dependency or an artifact is part of a build, by the target the build is for
+struct condition {
+    enum class kind : u8 {
+        ALWAYS,
+        OS,
+        ARCH,
+        ABI,
+        FAMILY,
+        ALL,
+        ANY,
+        NONE_OF,
+    };
+
+    kind what{kind::ALWAYS};
+    // The name an `os`, `arch`, `abi` or `family` condition compares the target's with
+    std::string value{};
+    // What an `all`, `any` or `none_of` condition is made of
+    std::vector<condition> parts{};
+
+    [[nodiscard]] auto holds(const codegen::target_facts& target) const -> bool;
+};
+
+// Another package this one imports, its folder already made absolute
+struct dependency {
+    std::string              name;
+    std::filesystem::path    folder;
+    std::vector<std::string> features{};
+    bool                     default_features{true};
+    bool                     optional{false};
+    condition                when{};
 };
 
 // Something a package builds, its paths already made absolute from the package's folder
@@ -38,11 +71,13 @@ struct artifact {
     bool                               emit_h{false};
     // The features that have to be on for it to be built
     std::vector<std::string> required_features{};
+    condition                when{};
 };
 
-// A switch code reads as `@cfg(feature.<name>)`, and the features it turns on with it
+// A switch code reads as `@cfg(feature.<name>)`, and what it turns on with it
 struct feature {
-    std::string              name;
+    std::string name;
+    // Another feature, an optional dependency as `dep:<name>`, or `<dependency>/<feature>`
     std::vector<std::string> enables{};
 };
 
@@ -62,6 +97,7 @@ struct manifest {
     package::version         version;
     std::string              description{};
     std::string              license{};
+    std::vector<dependency>  dependencies{};
     std::vector<feature>     features{};
     std::vector<std::string> default_features{};
     std::vector<artifact>    artifacts{};
@@ -71,14 +107,14 @@ struct manifest {
     [[nodiscard]] auto find_artifact(std::string_view named) const -> stdx::option<const artifact&>;
     [[nodiscard]] auto find_profile(std::string_view named) const -> stdx::option<const profile&>;
     [[nodiscard]] auto find_feature(std::string_view named) const -> stdx::option<const feature&>;
-
-    // Every feature that is on once `asked` are, each with what it enables. An unknown name fails
-    // with that name
-    [[nodiscard]] auto enabled_features(gsl::span<const std::string> asked, bool defaults) const
-        -> stdx::result<std::vector<std::string>, std::string>;
+    [[nodiscard]] auto find_dependency(std::string_view named) const
+        -> stdx::option<const dependency&>;
+    // The artifact another package's `import` of this one reaches: its first library
+    [[nodiscard]] auto library() const -> stdx::option<const artifact&>;
 };
 
-// Whether `name` can name a package, an artifact or a profile: letters, digits, `_` and `-`
+// Whether `name` can name a package, an artifact, a feature or a profile: letters, digits, `_`
+// and `-`
 [[nodiscard]] auto is_name(std::string_view name) -> bool;
 
 // The nearest `ghoti.gh` in `folder` or a folder above it

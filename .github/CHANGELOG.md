@@ -1172,6 +1172,13 @@ This is a heavily rust inspired release, sorry if that's not your thing!
         - An artifact's `required_features` leave it out of a build that doesn't turn them on
         - A feature the package doesn't declare is an error wherever it is named: in the manifest, on the command line, and in a `@cfg`, with the closest name it does declare
         - Outside a package `--feature` works on every command that analyzes, and a feature that isn't on is off
+    - A package depends on others by path, and imports each one's library by the name it gives it (#1210)
+        - `.dependencies = &.{ .{ .name = "common", .path = .some("../common") } }` makes `import common;` the first library artifact of the package in that folder
+        - Names are per package: two packages can each import a different package as `util`
+        - Features are per package too. A dependency's `features` and `default_features` say which of its features are on, and a feature `enables` an optional dependency as `dep:<name>` or a dependency's feature as `<name>/<feature>`
+        - `when` on a dependency or an artifact says which targets it is part of: `.{ .os = .linux }`, or `all`, `any` and `none_of` over other conditions
+        - What a dependency's library needs to be read and linked (its include folders, macros, libraries and inputs) comes with it
+        - A dependency with nothing at its path, with no library, without a feature asked of it, or that leads back to the package that depends on it, is an error that says which
     - `ghoti new <name>` writes a package in a folder of that name: a manifest, `src/main.gh` with a test (`--lib` for `src/lib.gh` and a library), and a `.gitignore`; `--in` names another folder, and what is already there is kept (#1208)
 - `--strip` on `build-exe`, `build-lib`, `run` and `test` links an image with no symbol table (#1206)
 - A project has a cache folder of its own, `.ghoti-cache`, for what a build derives from it (#1203)

@@ -13,9 +13,11 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "compiler/codegen/target.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/options.hh"
 #include "driver/cmd/command.hh"
+#include "driver/package/graph.hh"
 #include "driver/package/manifest.hh"
 
 namespace ghoti::cmd {
@@ -72,15 +74,13 @@ class package_cmd final : public command {
     MAKE_GETTER(opts, const packages::options&);
 
   private:
-    // The artifacts `opts_.what` is done with while `features` are on, in the manifest's order
-    [[nodiscard]] auto chosen(const package::manifest&     manifest,
-                              gsl::span<const std::string> features) const
+    // The artifacts `opts_.what` is done with for `target`, in the manifest's order
+    [[nodiscard]] auto chosen(const package::node& built, const codegen::target_facts& target) const
         -> stdx::result<std::vector<package::artifact>, clap::error>;
     // The command line flags a build of `artifact` under `profile` would be given by hand
-    [[nodiscard]] auto flags_for(const package::manifest&     manifest,
-                                 const package::artifact&     artifact,
-                                 const package::profile&      profile,
-                                 gsl::span<const std::string> features) const -> build::raw_options;
+    [[nodiscard]] auto flags_for(const package::graph&    packages,
+                                 const package::artifact& artifact,
+                                 const package::profile&  profile) const -> build::raw_options;
 
   private:
     packages::options opts_;

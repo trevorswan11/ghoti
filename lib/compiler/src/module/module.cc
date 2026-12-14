@@ -179,9 +179,50 @@ auto module_manager::try_revise_file_module(const std::filesystem::path& path)
     return try_get(*normalized);
 }
 
-auto module_manager::try_get_library_module(std::string_view name)
+auto module_manager::set_packages(std::vector<package_scope> packages) -> void {
+    packages_ = std::move(packages);
+    // Compared against module paths, which are canonical
+    std::error_code ec;
+    for (auto& each : packages_) {
+        each.root = std::filesystem::weakly_canonical(each.root, ec);
+        for (auto& [name, path] : each.imports) {
+            if (auto normalized{loader_.normalize(path)}) { path = std::move(*normalized); }
+        }
+    }
+}
+
+auto module_manager::package_of(const std::filesystem::path& path) const
+    -> stdx::option<const package_scope&> {
+    // Whether every part of `root` leads `path`
+    const auto holds{[&](const std::filesystem::path& root) {
+        auto part{path.begin()};
+        for (const auto& each : root) {
+            if (part == path.end() || *part != each) { return false; }
+            ++part;
+        }
+        return true;
+    }};
+
+    stdx::option<const package_scope&> innermost;
+    for (const auto& each : packages_) {
+        const bool deeper{!innermost ||
+                          each.root.native().size() > innermost->root.native().size()};
+        if (deeper && holds(each.root)) { innermost.emplace(each); }
+    }
+    if (!innermost && parent_) { return std::as_const(*parent_).package_of(path); }
+    return innermost;
+}
+
+auto module_manager::try_get_library_module(std::string_view             name,
+                                            const std::filesystem::path& importer_dir)
     -> stdx::result<gsl::not_null<module_t*>, diagnostic> {
     PROFILE_FUNCTION();
+    // What the importing package names a dependency comes first, so two packages may differ
+    if (const auto scope{importer_dir.empty() ? stdx::none : package_of(importer_dir)}) {
+        const auto named{std::ranges::find(
+            scope->imports, name, &std::pair<std::string, std::filesystem::path>::first)};
+        if (named != scope->imports.end()) { return try_get(named->second); }
+    }
     auto registered{library_path(name)};
 
     // `core` and `build` ship with the compiler, so every program can import them unregistered
@@ -232,7 +273,8 @@ auto module_manager::try_get_import(const ast::AST&              ast,
         if (import.is_c_header) { return try_get_c_header_module(file->value, parent_path); }
         return try_get_file_module(file->value, parent_path);
     }
-    return try_get_library_module(ast.get_as<ast::identifier_expr>(import.payload).name);
+    return try_get_library_module(ast.get_as<ast::identifier_expr>(import.payload).name,
+                                  parent_path);
 }
 
 auto module_manager::library_path(std::string_view name) const
