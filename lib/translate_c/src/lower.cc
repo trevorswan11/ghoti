@@ -25,6 +25,7 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
+#include "nodes.hh"
 #include "translate_c/model.hh"
 
 namespace ghoti::translate_c {
@@ -74,9 +75,9 @@ class lowerer {
         : context_{context}, options_{options}, macros_{macros} {}
 
     [[nodiscard]] auto lower() -> module_t {
-        const auto* unit{context_.getTranslationUnitDecl()};
+        const node<clang::TranslationUnitDecl> unit{context_.getTranslationUnitDecl()};
         note_ordinary_names(*unit);
-        for (const auto* decl : unit->decls()) { top_level(*decl); }
+        for (const node<clang::Decl> decl : unit->decls()) { top_level(*decl); }
         for (usize i{0}; i < macros_.size(); ++i) { macro_constant(i); }
         for (const auto& [name, alias] : field_aliases_) {
             out_.declarations.emplace_back(alias,
@@ -92,20 +93,20 @@ class lowerer {
   private:
     // The names C's ordinary namespace holds, which a tag of the same name must stand apart from
     auto note_ordinary_names(const clang::TranslationUnitDecl& unit) -> void {
-        for (const auto* decl : unit.decls()) {
+        for (const node<clang::Decl> decl : unit.decls()) {
             if (decl->isImplicit()) { continue; }
-            if (const auto* fn{llvm::dyn_cast<clang::FunctionDecl>(decl)}) {
+            if (const auto fn{as<clang::FunctionDecl>(*decl)}) {
                 ordinary_.emplace(fn->getNameAsString());
-            } else if (const auto* var{llvm::dyn_cast<clang::VarDecl>(decl)}) {
+            } else if (const auto var{as<clang::VarDecl>(*decl)}) {
                 ordinary_.emplace(var->getNameAsString());
-            } else if (const auto* alias{llvm::dyn_cast<clang::TypedefNameDecl>(decl)}) {
+            } else if (const auto alias{as<clang::TypedefNameDecl>(*decl)}) {
                 // A typedef of a tag by the tag's own name is that tag, not another name
-                const auto* tag{alias->getUnderlyingType()->getAsTagDecl()};
+                const auto tag{maybe(alias->getUnderlyingType()->getAsTagDecl())};
                 if (!tag || tag->getNameAsString() != alias->getNameAsString()) {
                     ordinary_.emplace(alias->getNameAsString());
                 }
-            } else if (const auto* en{llvm::dyn_cast<clang::EnumDecl>(decl)}) {
-                for (const auto* item : en->enumerators()) {
+            } else if (const auto en{as<clang::EnumDecl>(*decl)}) {
+                for (const node<clang::EnumConstantDecl> item : en->enumerators()) {
                     ordinary_.emplace(item->getNameAsString());
                 }
             }
@@ -170,7 +171,7 @@ class lowerer {
 
     // The linker's name for a function or variable, which an `asm` label sets apart from C's
     [[nodiscard]] static auto symbol_of(const clang::NamedDecl& decl) -> std::string {
-        if (const auto* label{decl.getAttr<clang::AsmLabelAttr>()}) {
+        if (const auto label{maybe(decl.getAttr<clang::AsmLabelAttr>())}) {
             return label->getLabel().str();
         }
         return decl.getNameAsString();
@@ -179,7 +180,7 @@ class lowerer {
     // The lines of the comment C documents `decl` with, none when there is none
     [[nodiscard]] auto doc_of(const clang::Decl& decl) const -> std::vector<std::string> {
         if (!options_.documentation) { return {}; }
-        const auto* comment{context_.getRawCommentForAnyRedecl(&decl)};
+        const auto comment{maybe(context_.getRawCommentForAnyRedecl(&decl))};
         if (!comment) { return {}; }
         const auto text{
             comment->getFormattedText(context_.getSourceManager(), context_.getDiagnostics())};
@@ -226,27 +227,27 @@ class lowerer {
 
     auto top_level(const clang::Decl& decl) -> void {
         // What clang made of a macro is kept for when the macros are declared, after the rest
-        if (const auto* var{llvm::dyn_cast<clang::VarDecl>(&decl)}) {
+        if (const auto var{as<clang::VarDecl>(decl)}) {
             if (const auto index{probed(*var, VALUE_PROBE_PREFIX)}) {
-                if (!var->isInvalidDecl()) { macro_values_.emplace(*index, var); }
+                if (!var->isInvalidDecl()) { macro_values_.emplace(*index, var.get()); }
                 return;
             }
         }
-        if (const auto* alias{llvm::dyn_cast<clang::TypedefNameDecl>(&decl)}) {
+        if (const auto alias{as<clang::TypedefNameDecl>(decl)}) {
             if (const auto index{probed(*alias, TYPE_PROBE_PREFIX)}) {
-                if (!alias->isInvalidDecl()) { macro_types_.emplace(*index, alias); }
+                if (!alias->isInvalidDecl()) { macro_types_.emplace(*index, alias.get()); }
                 return;
             }
         }
         if (decl.isImplicit() || decl.isInvalidDecl()) { return; }
-        if (const auto* fn{llvm::dyn_cast<clang::FunctionDecl>(&decl)}) { return function(*fn); }
-        if (const auto* var{llvm::dyn_cast<clang::VarDecl>(&decl)}) { return global(*var); }
-        if (const auto* alias{llvm::dyn_cast<clang::TypedefNameDecl>(&decl)}) {
+        if (const auto fn{as<clang::FunctionDecl>(decl)}) { return function(*fn); }
+        if (const auto var{as<clang::VarDecl>(decl)}) { return global(*var); }
+        if (const auto alias{as<clang::TypedefNameDecl>(decl)}) {
             return void(typedef_name(*alias));
         }
-        if (const auto* tag{llvm::dyn_cast<clang::TagDecl>(&decl)}) {
+        if (const auto tag{as<clang::TagDecl>(decl)}) {
             // An unnamed enum declares only its enumerators
-            const auto* en{llvm::dyn_cast<clang::EnumDecl>(tag)};
+            const auto en{as<clang::EnumDecl>(*tag)};
             if (en && !tag->hasNameForLinkage()) {
                 // The one that marks where the header ends isn't the header's
                 const auto items{en->enumerators()};
@@ -265,7 +266,7 @@ class lowerer {
             return skip(fn, "it is a 'static' function, whose body isn't translated");
         }
 
-        const auto* type{fn.getType()->getAs<clang::FunctionType>()};
+        const auto type{maybe(fn.getType()->getAs<clang::FunctionType>())};
         declare(fn.getNameAsString(),
                 symbol_of(fn),
                 fn,
@@ -291,8 +292,8 @@ class lowerer {
 
     // The ghoti type a typedef is written as where it is used, declaring it on first use
     [[nodiscard]] auto typedef_name(const clang::TypedefNameDecl& alias) -> spelled {
-        const auto* canonical{alias.getCanonicalDecl()};
-        auto        found{typedef_names_.find(canonical)};
+        const node<clang::TypedefNameDecl> canonical{alias.getCanonicalDecl()};
+        auto                               found{typedef_names_.find(canonical)};
         if (found == typedef_names_.end()) {
             auto named{declare_typedef(alias)};
             found = typedef_names_.insert_or_assign(canonical, std::move(named)).first;
@@ -312,7 +313,7 @@ class lowerer {
         }
 
         // A tag the typedef names for the first time, or by its own name, is declared as the tag
-        if (const auto* tag{underlying->getAsTagDecl()}) {
+        if (const auto tag{maybe(underlying->getAsTagDecl())}) {
             const auto tag_named{tag->hasNameForLinkage() ? tag_name(*tag) : std::string{}};
             if (tag->getTypedefNameForAnonDecl() == &alias || tag_named == name) {
                 return {.text = quoted(tag_named), .declared = tag_named};
@@ -365,7 +366,7 @@ class lowerer {
     [[nodiscard]] static auto string_literal(llvm::StringRef bytes) -> std::string {
         std::string out{"\""};
         for (const char c : bytes) {
-            const auto byte{static_cast<unsigned char>(c)};
+            const auto byte{static_cast<u8>(c)};
             switch (c) {
             case '\\': out += "\\\\"; break;
             case '"':  out += "\\\""; break;
@@ -386,11 +387,11 @@ class lowerer {
     // The constant a macro's expansion folds to, typed where a literal of its own wouldn't be
     [[nodiscard]] auto macro_value(const clang::VarDecl& probe)
         -> stdx::result<constant_decl, std::string> {
-        const auto* value{probe.evaluateValue()};
+        const auto value{maybe(probe.evaluateValue())};
         if (!value) { return stdx::err{std::string{"its expansion is not a constant"}}; }
         const auto type{probe.getType().getCanonicalType().getUnqualifiedType()};
         if (value->isInt()) {
-            const auto* basic{llvm::dyn_cast<clang::BuiltinType>(type.getTypePtr())};
+            const auto basic{as<clang::BuiltinType>(*type.getTypePtr())};
             if (!basic) { return stdx::err{std::string{"its value is of a type no literal has"}}; }
             if (basic->getKind() == clang::BuiltinType::Bool) {
                 return constant_decl{.value = value->getInt().isZero() ? "false" : "true"};
@@ -412,7 +413,7 @@ class lowerer {
             number.toString(text);
             std::string written{text};
             if (written.find_first_of(".eE") == std::string::npos) { written += ".0"; }
-            const auto* basic{llvm::dyn_cast<clang::BuiltinType>(type.getTypePtr())};
+            const auto basic{as<clang::BuiltinType>(*type.getTypePtr())};
             if (basic && basic->getKind() == clang::BuiltinType::Double) {
                 return constant_decl{.value = std::move(written)};
             }
@@ -421,8 +422,9 @@ class lowerer {
         }
         if (value->isLValue()) {
             if (value->isNullPointer()) { return constant_decl{.value = "nullptr"}; }
-            const auto* base{value->getLValueBase().dyn_cast<const clang::Expr*>()};
-            const auto* text{base ? llvm::dyn_cast<clang::StringLiteral>(base) : nullptr};
+            const auto base{maybe(value->getLValueBase().dyn_cast<const clang::Expr*>())};
+            const auto text{base ? as<clang::StringLiteral>(*base)
+                                 : stdx::option<const clang::StringLiteral&>{}};
             if (text && (text->isOrdinary() || text->isUTF8()) &&
                 value->getLValueOffset().isZero()) {
                 return constant_decl{.value = string_literal(text->getBytes())};
@@ -484,9 +486,9 @@ class lowerer {
     }
 
     auto loose_enumerators(const clang::EnumDecl& en) -> void {
-        const auto* defined{en.getDefinition()};
+        const auto defined{maybe(en.getDefinition())};
         if (!defined || !declared_.emplace(en.getCanonicalDecl()).second) { return; }
-        for (const auto* item : defined->enumerators()) {
+        for (const node<clang::EnumConstantDecl> item : defined->enumerators()) {
             // An enumerator is an `int` wherever its value fits one
             const auto value{item->getInitVal()};
             const bool fits{value.isRepresentableByInt64() && value.getExtValue() >= INT32_MIN &&
@@ -509,13 +511,13 @@ class lowerer {
 
     // The name a `struct`, `union` or `enum` is declared under, declaring it on first use
     [[nodiscard]] auto tag_name(const clang::TagDecl& tag) -> std::string {
-        const auto* canonical{tag.getCanonicalDecl()};
+        const node<clang::TagDecl> canonical{tag.getCanonicalDecl()};
         if (const auto found{tag_names_.find(canonical)}; found != tag_names_.end()) {
             return found->second;
         }
 
-        const auto* alias{tag.getTypedefNameForAnonDecl()};
-        auto        name{alias ? alias->getNameAsString() : tag.getNameAsString()};
+        const auto alias{maybe(tag.getTypedefNameForAnonDecl())};
+        auto       name{alias ? alias->getNameAsString() : tag.getNameAsString()};
         // C keeps tags apart from other names, where ghoti has the one namespace
         if (!alias && ordinary_.contains(name)) {
             name = fmt::format("{}_{}", tag.getKindName().str(), name);
@@ -530,9 +532,9 @@ class lowerer {
             name, tag.getNameAsString(), origin_of(tag), record_decl{.is_opaque = true});
         using_.emplace_back();
         declaration::body_t body{record_decl{.is_union = tag.isUnion(), .is_opaque = true}};
-        if (const auto* en{llvm::dyn_cast<clang::EnumDecl>(&tag)}) {
+        if (const auto en{as<clang::EnumDecl>(tag)}) {
             body = enumeration(*en);
-        } else if (auto record{record_body(*llvm::cast<clang::RecordDecl>(&tag))}) {
+        } else if (auto record{record_body(llvm::cast<clang::RecordDecl>(tag))}) {
             body = std::move(*record);
         } else {
             skip(tag, name, fmt::format("it is left opaque: {}", record.error()));
@@ -552,7 +554,7 @@ class lowerer {
     }
 
     [[nodiscard]] auto enumeration(const clang::EnumDecl& en) -> declaration::body_t {
-        const auto* defined{en.getDefinition()};
+        const auto defined{maybe(en.getDefinition())};
         // An enum C never defines holds no value ghoti could name
         if (!defined) { return record_decl{.is_opaque = true}; }
         auto backing{spell(defined->getIntegerType())};
@@ -563,7 +565,7 @@ class lowerer {
 
         enum_decl                                              out{.backing = std::move(*backing)};
         ankerl::unordered_dense::map<std::string, std::string> by_value;
-        for (const auto* item : defined->enumerators()) {
+        for (const node<clang::EnumConstantDecl> item : defined->enumerators()) {
             auto       value{decimal(item->getInitVal())};
             const auto first{by_value.try_emplace(value, item->getNameAsString())};
             out.enumerators.emplace_back(
@@ -577,9 +579,9 @@ class lowerer {
 
     // A run of bitfields, to be written as one bit-packed field
     struct bit_run {
-        std::vector<const clang::FieldDecl*> members{};
-        u64                                  low{0};
-        u64                                  high{0};
+        std::vector<node<clang::FieldDecl>> members{};
+        u64                                 low{0};
+        u64                                 high{0};
     };
 
     // A field as ghoti would lay it out: what it is aligned to and how many bytes it takes
@@ -590,7 +592,7 @@ class lowerer {
 
     // The alignment C's ABI gives an unsigned integer of `bits` bits, in bytes
     [[nodiscard]] auto unit_alignment(u64 bits) const -> u64 {
-        const auto type{context_.getIntTypeForBitwidth(static_cast<unsigned>(bits), 0)};
+        const auto type{context_.getIntTypeForBitwidth(static_cast<u32>(bits), 0)};
         return static_cast<u64>(context_.getTypeAlignInChars(type).getQuantity());
     }
 
@@ -631,7 +633,7 @@ class lowerer {
             if (to > at) { text += fmt::format("_pad{}: u{}, ", padding_++, to - at); }
             at = to;
         }};
-        for (const auto* member : run.members) {
+        for (const node<clang::FieldDecl> member : run.members) {
             const auto offset{layout.getFieldOffset(member->getFieldIndex())};
             const auto width{static_cast<u64>(member->getBitWidthValue())};
             pad(offset);
@@ -663,7 +665,7 @@ class lowerer {
         if (member.hasAttr<clang::AlignedAttr>()) {
             given = std::max(given, static_cast<u64>(member.getMaxAlignment()) / 8);
         }
-        if (const auto* pack{record.getAttr<clang::MaxFieldAlignmentAttr>()}) {
+        if (const auto pack{maybe(record.getAttr<clang::MaxFieldAlignmentAttr>())}) {
             given = std::min(given, static_cast<u64>(pack->getAlignment()) / 8);
         }
         return given;
@@ -672,17 +674,16 @@ class lowerer {
     // A record's fields, or why ghoti can't lay it out as C does
     [[nodiscard]] auto record_body(const clang::RecordDecl& record)
         -> stdx::result<record_decl, std::string> {
-        const auto* defined{record.getDefinition()};
+        const auto defined{maybe(record.getDefinition())};
         if (!defined) { return record_decl{.is_union = record.isUnion(), .is_opaque = true}; }
         if (defined->isInvalidDecl()) { return stdx::err{std::string{"C could not lay it out"}}; }
 
-        const auto& layout{context_.getASTRecordLayout(defined)};
-        const bool  packed{
-            defined->hasAttr<clang::PackedAttr>() ||
-            defined->hasAttr<clang::MaxFieldAlignmentAttr>() ||
-            std::ranges::any_of(defined->fields(), [](const clang::FieldDecl* member) {
-                return member->hasAttr<clang::PackedAttr>();
-            })};
+        const auto& layout{context_.getASTRecordLayout(defined.get())};
+        const bool packed{defined->hasAttr<clang::PackedAttr>() ||
+                          defined->hasAttr<clang::MaxFieldAlignmentAttr>() ||
+                          std::ranges::any_of(defined->fields(), [](node<clang::FieldDecl> member) {
+                              return member->hasAttr<clang::PackedAttr>();
+                          })};
         record_decl out{
             .is_union  = defined->isUnion(),
             .is_packed = packed,
@@ -693,7 +694,9 @@ class lowerer {
         if (shadowing_.empty()) { units_ = padding_ = anonymous_ = 0; }
         // A field's name is in scope where the fields' types are written
         auto& hiding{shadowing_.emplace_back()};
-        for (const auto* member : defined->fields()) { hiding.emplace(member->getNameAsString()); }
+        for (const node<clang::FieldDecl> member : defined->fields()) {
+            hiding.emplace(member->getNameAsString());
+        }
         const auto shown{gsl::finally([&] { shadowing_.pop_back(); })};
 
         // Where the last field written ends, and how ghoti would lay each of them out
@@ -710,7 +713,7 @@ class lowerer {
             return {};
         }};
 
-        for (const auto* member : defined->fields()) {
+        for (const node<clang::FieldDecl> member : defined->fields()) {
             const auto bit_offset{layout.getFieldOffset(member->getFieldIndex())};
             if (member->isBitField()) {
                 if (context_.getTargetInfo().isBigEndian()) {
@@ -892,11 +895,11 @@ class lowerer {
             out.result = TRY(value(type.getReturnType()));
         }
 
-        const auto* prototype{llvm::dyn_cast<clang::FunctionProtoType>(&type)};
+        const auto prototype{as<clang::FunctionProtoType>(type)};
         if (!prototype) { return out; }
         out.variadic = prototype->isVariadic();
         ankerl::unordered_dense::set<std::string> taken;
-        for (unsigned i{0}; i < prototype->getNumParams(); ++i) {
+        for (u32 i{0}; i < prototype->getNumParams(); ++i) {
             auto parameter{value(prototype->getParamType(i))};
             if (!parameter) {
                 return stdx::err{fmt::format("parameter {}: {}", i + 1, parameter.error())};
@@ -931,8 +934,8 @@ class lowerer {
 
     // The ghoti type of a value of `type`, which a type with no size can't be
     [[nodiscard]] auto value(clang::QualType type, bool in_record = false) -> spelled {
-        auto        text{TRY(spell(type, in_record))};
-        const auto* tag{context_.getBaseElementType(type)->getAsTagDecl()};
+        auto       text{TRY(spell(type, in_record))};
+        const auto tag{maybe(context_.getBaseElementType(type)->getAsTagDecl())};
         if (tag && opaque_.contains(tag->getCanonicalDecl())) {
             return stdx::err{fmt::format("its type '{}' has no size ghoti knows, so only a "
                                          "pointer to one is written",
@@ -979,7 +982,7 @@ class lowerer {
 
     [[nodiscard]] auto spell_nullable(clang::QualType type, bool in_record) -> spelled {
         for (;;) {
-            if (const auto* alias{type->getAs<clang::TypedefType>()};
+            if (const auto alias{maybe(type->getAs<clang::TypedefType>())};
                 alias && type->getTypeClass() == clang::Type::Typedef) {
                 return typedef_name(*alias->getDecl());
             }
@@ -989,26 +992,22 @@ class lowerer {
             type = next;
         }
 
-        const auto* raw{type.getTypePtr()};
-        if (const auto* basic{llvm::dyn_cast<clang::BuiltinType>(raw)}) { return builtin(*basic); }
-        if (const auto* ptr{llvm::dyn_cast<clang::PointerType>(raw)}) {
-            return pointer(ptr->getPointeeType());
-        }
-        if (const auto* array{llvm::dyn_cast<clang::ConstantArrayType>(raw)}) {
+        const node<clang::Type> raw{type.getTypePtr()};
+        if (const auto basic{as<clang::BuiltinType>(*raw)}) { return builtin(*basic); }
+        if (const auto ptr{as<clang::PointerType>(*raw)}) { return pointer(ptr->getPointeeType()); }
+        if (const auto array{as<clang::ConstantArrayType>(*raw)}) {
             return fmt::format("[{}]{}", array->getZExtSize(), TRY(spell(array->getElementType())));
         }
-        if (const auto* array{llvm::dyn_cast<clang::IncompleteArrayType>(raw)}) {
+        if (const auto array{as<clang::IncompleteArrayType>(*raw)}) {
             if (!in_record) { return stdx::err{std::string{"it is an array of no known length"}}; }
             return fmt::format("[0]{}", TRY(spell(array->getElementType())));
         }
-        if (const auto* fn{llvm::dyn_cast<clang::FunctionType>(raw)}) { return function_type(*fn); }
-        if (const auto* tag{raw->getAsTagDecl()}) {
+        if (const auto fn{as<clang::FunctionType>(*raw)}) { return function_type(*fn); }
+        if (const auto tag{maybe(raw->getAsTagDecl())}) {
             if (tag->hasNameForLinkage()) { return use(tag_name(*tag)); }
             // An unnamed enum is the integer it sits in
-            if (const auto* en{llvm::dyn_cast<clang::EnumDecl>(tag)}) {
-                return spell(en->getIntegerType());
-            }
-            return inline_record(*llvm::cast<clang::RecordDecl>(tag));
+            if (const auto en{as<clang::EnumDecl>(*tag)}) { return spell(en->getIntegerType()); }
+            return inline_record(llvm::cast<clang::RecordDecl>(*tag));
         }
         return stdx::err{
             fmt::format("its type '{}' is one ghoti has no type for", type.getAsString())};
@@ -1020,8 +1019,8 @@ class lowerer {
     const std::vector<macro>& macros_;
     module_t                  out_;
     // What clang made of each macro's expansion as a value and as a type, by the macro's index
-    ankerl::unordered_dense::map<usize, const clang::VarDecl*>         macro_values_{};
-    ankerl::unordered_dense::map<usize, const clang::TypedefNameDecl*> macro_types_{};
+    ankerl::unordered_dense::map<usize, node<clang::VarDecl>>         macro_values_{};
+    ankerl::unordered_dense::map<usize, node<clang::TypedefNameDecl>> macro_types_{};
     // The declarations named while each declaration being read is, innermost last
     std::vector<std::vector<std::string>> using_{};
     // How many bitfield units and padding fields have been named, each apart from the last
@@ -1029,15 +1028,15 @@ class lowerer {
     usize padding_{0};
     usize anonymous_{0};
     // The records and enums written as `opaque`, which have no size to hold by value
-    ankerl::unordered_dense::set<const clang::TagDecl*> opaque_{};
+    ankerl::unordered_dense::set<node<clang::TagDecl>> opaque_{};
     // The field names of each record being read, innermost last, and the aliases they forced
     std::vector<ankerl::unordered_dense::set<std::string>> shadowing_{};
     ankerl::unordered_dense::map<std::string, std::string> field_aliases_{};
 
-    ankerl::unordered_dense::set<std::string>                        ordinary_;
-    ankerl::unordered_dense::set<const clang::Decl*>                 declared_;
-    ankerl::unordered_dense::map<const clang::TagDecl*, std::string> tag_names_;
-    ankerl::unordered_dense::map<const clang::Decl*, named_type>     typedef_names_;
+    ankerl::unordered_dense::set<std::string>                       ordinary_;
+    ankerl::unordered_dense::set<node<clang::Decl>>                 declared_;
+    ankerl::unordered_dense::map<node<clang::TagDecl>, std::string> tag_names_;
+    ankerl::unordered_dense::map<node<clang::Decl>, named_type>     typedef_names_;
 };
 
 } // namespace

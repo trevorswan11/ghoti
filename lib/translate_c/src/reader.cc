@@ -32,6 +32,7 @@
 #include <stdx/utility.hh>
 
 #include "lower.hh"
+#include "nodes.hh"
 #include "system_includes.hh"
 
 namespace ghoti::translate_c {
@@ -119,12 +120,12 @@ class collecting_macros final : public clang::PreprocessOnlyAction {
         auto& preprocessor{getCompilerInstance().getPreprocessor()};
         auto& sources{preprocessor.getSourceManager()};
         struct defined {
-            const clang::IdentifierInfo* name;
-            const clang::MacroInfo*      info;
+            node<clang::IdentifierInfo> name;
+            node<clang::MacroInfo>      info;
         };
         std::vector<defined> found;
         for (const auto& entry : preprocessor.macros()) {
-            const auto* info{preprocessor.getMacroInfo(entry.first)};
+            const auto info{maybe(preprocessor.getMacroInfo(entry.first))};
             // The compiler's own, the command line's, and one that expands to nothing are skipped
             if (!info || info->isBuiltinMacro() || info->getNumTokens() == 0) { continue; }
             const auto at{info->getDefinitionLoc()};
@@ -132,7 +133,7 @@ class collecting_macros final : public clang::PreprocessOnlyAction {
                 sources.isWrittenInCommandLineFile(at)) {
                 continue;
             }
-            found.emplace_back(entry.first, info);
+            found.emplace_back(entry.first, info.get());
         }
         std::ranges::sort(found, [&](const defined& lhs, const defined& rhs) {
             return sources.isBeforeInTranslationUnit(lhs.info->getDefinitionLoc(),

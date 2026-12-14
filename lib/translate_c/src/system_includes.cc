@@ -14,6 +14,7 @@
 #include <llvm/TargetParser/Host.h>
 #include <llvm/TargetParser/Triple.h>
 #include <llvm/WindowsDriver/MSVCPaths.h>
+#include <stdx/types.hh>
 
 #include "ghoti/config.h"
 #include "support/env.hh"
@@ -71,7 +72,7 @@ auto add_msvc(std::vector<std::string>& out, const llvm::Triple& target) -> bool
     std::string sdk;
     std::string include_version;
     std::string lib_version;
-    int         major{0};
+    i32         major{0};
     if (llvm::getWindowsSDKDir(vfs,
                                std::nullopt,
                                std::nullopt,
