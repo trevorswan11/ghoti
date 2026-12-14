@@ -184,10 +184,10 @@ auto module_manager::try_get_library_module(std::string_view name)
     PROFILE_FUNCTION();
     auto registered{library_path(name)};
 
-    // `core` ships with the compiler, so every program can import it unregistered
-    if (!registered && name == "core") {
-        if (const auto core{find_core()}) {
-            TRY(add_library_module(name, *core));
+    // `core` and `build` ship with the compiler, so every program can import them unregistered
+    if (!registered && (name == "core" || name == "build")) {
+        if (const auto shipped{name == "core" ? find_core() : find_build()}) {
+            TRY(add_library_module(name, *shipped));
             registered = library_path(name);
         }
     }

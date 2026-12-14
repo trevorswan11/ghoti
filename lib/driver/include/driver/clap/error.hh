@@ -25,6 +25,7 @@ enum class error : u64 {
     UNKNOWN_ENV_NAME,
     UNSUPPORTED_INPUT,
     TRANSLATION_FAILED,
+    INVALID_MANIFEST,
 };
 
 [[nodiscard]] auto fatal_error(std::ostream& os, std::string message, error code)

@@ -48,6 +48,7 @@ auto env_entries() -> std::vector<env_entry> {
         {"std", shown(mod::find_stdlib())},
         {"start", shown(mod::find_start())},
         {"core", shown(mod::find_core())},
+        {"build", shown(mod::find_build())},
         {"compiler_rt", shown(runtime::locate_compiler_rt({}))},
         {"c_headers", shown(mod::find_lib_path("libc/include"))},
         {"cache_dir", shown(user_cache_dir())},

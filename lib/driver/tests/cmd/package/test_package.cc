@@ -1,0 +1,201 @@
+#include <filesystem>
+#include <sstream>
+#include <string>
+#include <string_view>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "compiler/codegen/llvm_scope.hh"
+#include "compiler/codegen/target.hh"
+#include "driver/clap/error.hh"
+#include "driver/clap/parser.hh"
+#include "driver/cmd/package.hh"
+#include "support/path_utils.hh"
+#include "support/subprocess.hh"
+#include "support/tempfile.hh"
+#include "support/test.hh"
+
+namespace ghoti::tests {
+
+namespace {
+
+constexpr std::string_view MANIFEST{R"(import build;
+
+pub const package: build.Package = .{
+    .name = "tidepool",
+    .version = "0.3.1",
+    .ghoti = ">=0.4.0",
+    .artifacts = &.{
+        .{ .name = "tidepool", .kind = .static_lib, .root = "src/lib.gh", .emit_h = true },
+        .{ .name = "tide", .kind = .exe, .root = "src/main.gh" },
+        .{ .name = "checks", .kind = .tests, .root = "src/checks.gh" },
+    },
+    .profiles = &.{
+        .{ .name = "release", .strip = .some(true) },
+    },
+};
+)"};
+
+constexpr std::string_view LIBRARY{R"(
+pub const high_water = fn(day: i32): i32 {
+    return day * 2 + 1;
+};
+
+export const tide_high_water = fn(day: i32): i32 {
+    return high_water(day);
+};
+
+test "high water rises by the day" {
+    @assert(high_water(3) == 7);
+}
+)"};
+
+constexpr std::string_view PROGRAM{R"(
+import "lib.gh" as lib;
+
+pub const main = fn(): i32 {
+    return lib.high_water(3);
+};
+)"};
+
+constexpr std::string_view CHECKS{R"(
+import "lib.gh" as lib;
+
+test "the first day" {
+    @assert(lib.high_water(0) == 1);
+}
+)"};
+
+// A package folder with a library, a program and a test file
+struct package_fixture {
+    tempdir dir{"package_cmd"};
+
+    package_fixture() {
+        dir.write("ghoti.gh", MANIFEST);
+        dir.write("src/lib.gh", LIBRARY);
+        dir.write("src/main.gh", PROGRAM);
+        dir.write("src/checks.gh", CHECKS);
+    }
+
+    [[nodiscard]] auto options(cmd::packages::action what) const -> cmd::packages::options {
+        return {.what = what, .from = (dir.path / "src").string()};
+    }
+
+    [[nodiscard]] auto built(std::string_view profile, std::string_view name) const
+        -> std::filesystem::path {
+        return dir.path / "ghoti-out" / profile / name;
+    }
+};
+
+[[nodiscard]] auto exe_name(std::string_view name) -> std::string {
+    return std::string{name} +
+           std::string{codegen::get_default_output_extension(codegen::output_type::EXECUTABLE)};
+}
+
+} // namespace
+
+TEST_CASE("ghoti build builds every artifact of the package it is run in") {
+    codegen::llvm_scope   scope;
+    const package_fixture package;
+
+    std::ostringstream said;
+    cmd::package_cmd   build{package.options(cmd::packages::action::BUILD), said};
+    INFO(said.str());
+    REQUIRE(build.execute());
+
+    const auto exe{package.built("debug", exe_name("tide"))};
+    REQUIRE(path_utils::is_file(exe));
+    CHECK(UNWRAP(spawn_child(mock_argv{exe.string()})) == 7);
+    CHECK(path_utils::read_file(package.built("debug", "tidepool.h")).contains("high_water"));
+    // A tests artifact is `ghoti test`'s to build
+    CHECK_FALSE(path_utils::is_file(package.built("debug", exe_name("checks"))));
+}
+
+TEST_CASE("ghoti build takes one artifact, a profile and somewhere else to write") {
+    codegen::llvm_scope   scope;
+    const package_fixture package;
+
+    auto opts{package.options(cmd::packages::action::BUILD)};
+    opts.artifact = "tide";
+    opts.profile  = "release";
+    std::ostringstream said;
+    REQUIRE(cmd::package_cmd{opts, said}.execute());
+    const auto release{package.built("release", exe_name("tide"))};
+    REQUIRE(path_utils::is_file(release));
+    CHECK_FALSE(path_utils::is_file(package.built("release", "tidepool.h")));
+
+    opts.profile = "debug";
+    opts.out_dir = (package.dir.path / "elsewhere").string();
+    REQUIRE(cmd::package_cmd{opts, said}.execute());
+    const auto debug{package.dir.path / "elsewhere" / exe_name("tide")};
+    REQUIRE(path_utils::is_file(debug));
+    // The release profile strips, where debug keeps its symbols
+    CHECK(std::filesystem::file_size(release) <= std::filesystem::file_size(debug));
+}
+
+TEST_CASE("ghoti build says what it can't find") {
+    const package_fixture package;
+    const auto            refused{[&](cmd::packages::options opts) {
+        std::ostringstream said;
+        const auto         result{cmd::package_cmd{std::move(opts), said}.execute()};
+        REQUIRE_FALSE(result);
+        return said.str();
+    }};
+
+    auto unknown{package.options(cmd::packages::action::BUILD)};
+    unknown.artifact = "tied";
+    CHECK(refused(unknown).contains("has no artifact named 'tied'; it has tidepool, tide, checks"));
+
+    auto tests{package.options(cmd::packages::action::BUILD)};
+    tests.artifact = "checks";
+    CHECK(refused(tests).contains("'ghoti test checks' runs"));
+
+    auto profile{package.options(cmd::packages::action::BUILD)};
+    profile.profile = "fastest";
+    CHECK(refused(profile).contains("has no profile named 'fastest'; it has debug, release"));
+
+    const tempdir empty{"package_none"};
+    CHECK(refused({.from = empty.path.string()}).contains("No 'ghoti.gh' here or in a folder"));
+}
+
+TEST_CASE("ghoti run and ghoti test with no file are the package's") {
+    codegen::llvm_scope   scope;
+    const package_fixture package;
+
+    std::ostringstream said;
+    const auto ran{cmd::package_cmd{package.options(cmd::packages::action::RUN), said}.execute()};
+    // The program's exit status is the command's
+    REQUIRE_FALSE(ran);
+    CHECK(static_cast<u64>(ran.error()) == 7);
+
+    cmd::package_cmd test{package.options(cmd::packages::action::TEST), said};
+    INFO(said.str());
+    CHECK(test.execute());
+}
+
+TEST_CASE("build, and run and test with no file, parse to the package command") {
+    const auto parsed{[](std::vector<std::string> argv) {
+        mock_argv    args{std::move(argv)};
+        clap::parser parser{args.argc(), args.argv(), std::cerr, false};
+        auto         cmd{UNWRAP(parser.parse())};
+        return UNWRAP(cmd->as_opt<cmd::package_cmd>()).get_opts();
+    }};
+
+    const auto build{parsed({"ghoti", "build", "tide", "--profile", "release", "-o", "out"})};
+    CHECK(build.what == cmd::packages::action::BUILD);
+    CHECK(build.artifact == "tide");
+    CHECK(build.profile == "release");
+    CHECK(build.out_dir == "out");
+
+    const auto run{parsed({"ghoti", "run", "--bin", "tide", "first", "second"})};
+    CHECK(run.what == cmd::packages::action::RUN);
+    CHECK(run.artifact == "tide");
+    CHECK(run.program_args == std::vector<std::string>{"first", "second"});
+
+    CHECK(parsed({"ghoti", "run"}).what == cmd::packages::action::RUN);
+    const auto test{parsed({"ghoti", "test", "--profile", "release"})};
+    CHECK(test.what == cmd::packages::action::TEST);
+    CHECK(test.profile == "release");
+}
+
+} // namespace ghoti::tests

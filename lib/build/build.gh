@@ -1,0 +1,54 @@
+//! The schema a package's `ghoti.gh` is checked against. Data only: the compiler reads the value
+//! of `package`, so nothing here runs during a build
+
+/// A whole package, the value of `pub const package` in `ghoti.gh`
+pub const Package = struct {
+    pub name: []u8,
+    /// A semantic version, as `1.4.0`
+    pub version: []u8,
+    /// The compiler versions it builds with, as a requirement such as `>=0.4.0`
+    pub ghoti: []u8,
+    pub description: builtin.Option([]u8) = .none,
+    pub license: builtin.Option([]u8) = .none,
+    pub artifacts: []Artifact = &.{},
+    pub profiles: []Profile = &.{},
+};
+
+/// Something the package builds
+pub const Artifact = struct {
+    pub name: []u8,
+    pub kind: Kind,
+    /// The root source file, from the package's folder
+    pub root: []u8,
+    pub c: C = .{},
+    pub link: Link = .{},
+    /// Writes a C header of its exports beside it, as `--emit-h` does
+    pub emit_h: bool = false,
+};
+
+pub const Kind = enum { exe, static_lib, dynamic_lib, object, tests };
+
+/// How the C headers an artifact imports are read
+pub const C = struct {
+    /// Folders searched for a header, from the package's folder
+    pub include_dirs: [][]u8 = &.{},
+    /// Macros to define, each `name` or `name=value`
+    pub defines: [][]u8 = &.{},
+};
+
+pub const Link = struct {
+    /// Libraries by name, searched the way `-l` searches
+    pub libraries: [][]u8 = &.{},
+    pub search_dirs: [][]u8 = &.{},
+    /// Objects, archives, assembly or LLVM IR, from the package's folder
+    pub inputs: [][]u8 = &.{},
+};
+
+/// Build settings by name. `debug` and `release` exist without being declared
+pub const Profile = struct {
+    pub name: []u8,
+    /// The profile whose settings this one starts from, which the declared fields then replace
+    pub inherits: builtin.Option([]u8) = .none,
+    pub mode: builtin.Option(builtin.OptimizeMode) = .none,
+    pub strip: builtin.Option(bool) = .none,
+};

@@ -166,6 +166,8 @@ enum class error : u8 {
     UNUSED_DECLARATION,
     UNUSED_MUT,
     NO_C_REPRESENTATION,
+    MANIFEST_NOT_DATA,
+    INVALID_MANIFEST,
 };
 
 using diagnostic  = diagnostic<error>;

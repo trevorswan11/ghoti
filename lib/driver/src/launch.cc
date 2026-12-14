@@ -30,7 +30,8 @@ namespace {
     case ANALYZE:
     case TARGETS:
     case ENV:
-    case TRANSLATE_C: return true;
+    case TRANSLATE_C:
+    case PACKAGE:     return true;
     case SHELL:
     case LSP_SERVER:  return false;
     }

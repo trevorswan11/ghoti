@@ -1,0 +1,205 @@
+#include "driver/cmd/package.hh"
+
+#include <algorithm>
+#include <filesystem>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+#include <fmt/format.h>
+#include <fmt/ranges.h>
+#include <stdx/option.hh>
+#include <stdx/profiler.hh>
+#include <stdx/result.hh>
+#include <stdx/types.hh>
+
+#include "compiler/codegen/target.hh"
+#include "compiler/sema/context.hh"
+#include "driver/clap/error.hh"
+#include "driver/cmd/build/executable.hh"
+#include "driver/cmd/build/library.hh"
+#include "driver/cmd/build/object.hh"
+#include "driver/cmd/build/options.hh"
+#include "driver/cmd/build/run.hh"
+#include "driver/cmd/build/test.hh"
+#include "driver/package/manifest.hh"
+#include "support/file_cache.hh"
+
+namespace ghoti::cmd {
+
+namespace {
+
+using package::artifact_kind;
+
+[[nodiscard]] auto mode_name(sema::optimize_mode mode) -> std::string {
+    switch (mode) {
+    case sema::optimize_mode::RELEASE_SAFE:  return "release_safe";
+    case sema::optimize_mode::RELEASE_FAST:  return "release_fast";
+    case sema::optimize_mode::RELEASE_SMALL: return "release_small";
+    default:                                 return "debug";
+    }
+}
+
+[[nodiscard]] auto output_type_of(artifact_kind kind) -> codegen::output_type {
+    switch (kind) {
+    case artifact_kind::STATIC_LIB:  return codegen::output_type::STATIC_LIBRARY;
+    case artifact_kind::DYNAMIC_LIB: return codegen::output_type::DYNAMIC_LIBRARY;
+    case artifact_kind::OBJECT:      return codegen::output_type::OBJECT;
+    default:                         return codegen::output_type::EXECUTABLE;
+    }
+}
+
+} // namespace
+
+auto package_cmd::chosen(const package::manifest& manifest) const
+    -> stdx::result<std::vector<package::artifact>, clap::error> {
+    using packages::action;
+    const auto refuse{[&](std::string message) {
+        return clap::fatal_error(error_stream_, std::move(message), clap::error::INVALID_MANIFEST);
+    }};
+    const auto names_of{[&](auto&& keep) {
+        std::vector<std::string_view> names;
+        for (const auto& each : manifest.artifacts) {
+            if (keep(each)) { names.emplace_back(each.name); }
+        }
+        return names;
+    }};
+
+    if (!opts_.artifact.empty()) {
+        const auto named{manifest.find_artifact(opts_.artifact)};
+        if (!named) {
+            return refuse(fmt::format("Package '{}' has no artifact named '{}'; it has {}",
+                                      manifest.name,
+                                      opts_.artifact,
+                                      fmt::join(names_of([](const auto&) { return true; }), ", ")));
+        }
+        if (opts_.what == action::BUILD && named->kind == artifact_kind::TESTS) {
+            return refuse(fmt::format(
+                "'{}' is a tests artifact, which 'ghoti test {}' runs", named->name, named->name));
+        }
+        if (opts_.what == action::RUN && named->kind != artifact_kind::EXE) {
+            return refuse(
+                fmt::format("'{}' is not an executable, so there is nothing to run", named->name));
+        }
+        if (opts_.what == action::TEST && named->kind == artifact_kind::OBJECT) {
+            return refuse(fmt::format("'{}' is an object, which has no tests to run", named->name));
+        }
+        return std::vector{*named};
+    }
+
+    std::vector<package::artifact> picked;
+    for (const auto& each : manifest.artifacts) {
+        const bool wanted{opts_.what == action::BUILD ? each.kind != artifact_kind::TESTS
+                          : opts_.what == action::RUN ? each.kind == artifact_kind::EXE
+                                                      : each.kind != artifact_kind::OBJECT};
+        // Two artifacts with one root have the same tests, which run once
+        const bool repeated{opts_.what == action::TEST &&
+                            std::ranges::contains(picked, each.root, &package::artifact::root)};
+        if (wanted && !repeated) { picked.emplace_back(each); }
+    }
+    if (opts_.what == action::RUN && picked.size() != 1) {
+        const auto names{names_of([](const auto& a) { return a.kind == artifact_kind::EXE; })};
+        return refuse(picked.empty()
+                          ? fmt::format("Package '{}' has no executable to run", manifest.name)
+                          : fmt::format("Package '{}' has several executables; name one of {}",
+                                        manifest.name,
+                                        fmt::join(names, ", ")));
+    }
+    if (picked.empty()) {
+        return refuse(fmt::format("Package '{}' has nothing to {}",
+                                  manifest.name,
+                                  opts_.what == action::TEST ? "test" : "build"));
+    }
+    return picked;
+}
+
+auto package_cmd::flags_for(const package::manifest& manifest,
+                            const package::artifact& artifact,
+                            const package::profile&  profile) const -> build::raw_options {
+    auto raw{opts_.shared};
+    raw.input   = artifact.root.string();
+    raw.mode    = mode_name(profile.mode);
+    raw.strip   = profile.strip;
+    raw.dynamic = artifact.kind == artifact_kind::DYNAMIC_LIB;
+    raw.c_headers.include_dirs.insert(raw.c_headers.include_dirs.end(),
+                                      artifact.include_dirs.begin(),
+                                      artifact.include_dirs.end());
+    raw.c_headers.defines.insert(
+        raw.c_headers.defines.end(), artifact.defines.begin(), artifact.defines.end());
+    raw.libraries.insert(raw.libraries.end(), artifact.libraries.begin(), artifact.libraries.end());
+    for (const auto& dir : artifact.search_dirs) { raw.library_paths.emplace_back(dir.string()); }
+    for (const auto& input : artifact.inputs) { raw.extra_objects.emplace_back(input.string()); }
+
+    // A run or a test leaves nothing behind, so only a build has somewhere to write
+    if (opts_.what != packages::action::BUILD) { return raw; }
+    const auto out_dir{opts_.out_dir.empty() ? manifest.root / "ghoti-out" / profile.name
+                                             : std::filesystem::path{opts_.out_dir}};
+    const auto extension{codegen::get_default_output_extension(
+        output_type_of(artifact.kind),
+        raw.target.empty() ? stdx::none : stdx::option<std::string_view>{raw.target})};
+    raw.output = (out_dir / fmt::format("{}{}", artifact.name, extension)).string();
+    if (artifact.emit_h) { raw.emit_h_path = (out_dir / (artifact.name + ".h")).string(); }
+    return raw;
+}
+
+auto package_cmd::execute() -> stdx::result<void, clap::error> {
+    PROFILE_FUNCTION();
+    using packages::action;
+    std::error_code ec;
+    const auto      from{opts_.from.empty() ? std::filesystem::current_path(ec)
+                                            : std::filesystem::path{opts_.from}};
+    const auto      found{package::find_manifest(from)};
+    if (!found) {
+        return clap::fatal_error(
+            error_stream_,
+            fmt::format("No '{}' here or in a folder above; a single file builds with "
+                        "'ghoti build-exe <file>'",
+                        file_cache::MANIFEST_NAME),
+            clap::error::FILE_NOT_FOUND);
+    }
+    const auto manifest{TRY(package::load(*found, error_stream_))};
+
+    const auto profile{manifest.find_profile(opts_.profile)};
+    if (!profile) {
+        std::vector<std::string_view> names;
+        for (const auto& each : manifest.profiles) { names.emplace_back(each.name); }
+        return clap::fatal_error(error_stream_,
+                                 fmt::format("Package '{}' has no profile named '{}'; it has {}",
+                                             manifest.name,
+                                             opts_.profile,
+                                             fmt::join(names, ", ")),
+                                 clap::error::INVALID_MANIFEST);
+    }
+
+    for (const auto& artifact : TRY(chosen(manifest))) {
+        auto raw{flags_for(manifest, artifact, *profile)};
+        raw.forwarded_args = opts_.program_args;
+        auto built{TRY(build::options::process_raw(raw,
+                                                   opts_.what == action::BUILD
+                                                       ? output_type_of(artifact.kind)
+                                                       : codegen::output_type::EXECUTABLE,
+                                                   error_stream_))};
+
+        if (opts_.what == action::RUN) {
+            run_cmd run{std::move(built), error_stream_};
+            TRY(run.execute());
+        } else if (opts_.what == action::TEST) {
+            test_cmd test{std::move(built), error_stream_};
+            TRY(test.execute());
+        } else if (artifact.kind == artifact_kind::EXE) {
+            build_exe exe{std::move(built), error_stream_};
+            TRY(exe.execute());
+        } else if (artifact.kind == artifact_kind::OBJECT) {
+            build_obj object{std::move(built), error_stream_};
+            TRY(object.execute());
+        } else {
+            build_lib library{std::move(built), error_stream_};
+            TRY(library.execute());
+        }
+    }
+    return {};
+}
+
+} // namespace ghoti::cmd

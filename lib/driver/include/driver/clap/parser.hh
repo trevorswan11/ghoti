@@ -17,6 +17,7 @@
 #include "driver/cmd/command.hh"
 #include "driver/cmd/format/options.hh"
 #include "driver/cmd/lsp/workspace_scan.hh"
+#include "driver/cmd/package.hh"
 #include "driver/cmd/translate_c.hh"
 #include "driver/platform/win32.hh"
 
@@ -44,6 +45,7 @@ class parser {
     [[nodiscard]] auto setup_targets_subcmd() -> gsl::not_null<CLI::App*>;
     [[nodiscard]] auto setup_env_subcmd() -> gsl::not_null<CLI::App*>;
     [[nodiscard]] auto setup_translate_c_subcmd() -> gsl::not_null<CLI::App*>;
+    [[nodiscard]] auto setup_build_subcmd() -> gsl::not_null<CLI::App*>;
 
   private:
     i32           argc_;
@@ -68,6 +70,11 @@ class parser {
     cmd::translate::options  translate_c_opts_;
     std::string              translate_c_target_;
     std::string              translate_c_output_;
+    // `ghoti build`, and `run` and `test` when they are given no file
+    cmd::packages::options   package_opts_;
+    std::string              run_bin_;
+    std::string              run_profile_{"debug"};
+    std::string              test_profile_{"debug"};
     i32                      lsp_debounce_ms_{150};
     std::vector<std::string> lsp_workspace_excludes_{lsp::DEFAULT_WORKSPACE_EXCLUDES};
     i32 lsp_workspace_file_cap_{static_cast<i32>(lsp::DEFAULT_WORKSPACE_FILE_CAP)};
