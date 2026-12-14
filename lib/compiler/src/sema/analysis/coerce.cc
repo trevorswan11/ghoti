@@ -958,7 +958,8 @@ auto analyzer::read_through_reference(const operand& op, const source& src) -> r
         return operand{*referent};
     }
     if (is_comptime()) { return op; }
-    auto&      referent{*sema::pointee_of(type)};
+    auto& referent{*sema::pointee_of(type)};
+    TRY(check_sized(referent, "read or written through a pointer", src));
     const auto address{TRY(as_runtime(op, src))};
     return operand{
         gir::value{builder_.emit_load(gir::value{address.data, referent}, referent), referent}};

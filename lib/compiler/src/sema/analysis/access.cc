@@ -95,6 +95,7 @@ auto analyzer::read(const place& p, const source& src) -> result<gir::value> {
         TRY(check_active_field(p.pending->union_address, p.pending->index, p.pending->name, src));
     }
 
+    TRY(check_sized(*p.pointee, "read or written through a pointer", src));
     return load(settle(p));
 }
 
@@ -1540,7 +1541,8 @@ auto analyzer::analyze_deref(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
     const auto  ptr{TRY(resolve_value(d.un.operand, src))};
     const bool  as_place{(d.un.aux & flags::DEREF_PLACE) != 0};
-    if (const auto pointee{sema::pointee_of(type_of(ptr))}) {
+    // `^*r` only names where an opaque lies, which reading it would need a size for
+    if (const auto pointee{sema::pointee_of(type_of(ptr))}; pointee && !as_place) {
         TRY(check_sized(*pointee, "read or written through a pointer", src));
     }
 

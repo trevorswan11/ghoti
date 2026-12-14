@@ -592,6 +592,7 @@ TEST_CASE("An 'opaque' is refused wherever a size is needed") {
         "pub const f = fn(p: ^mut opaque): void { let v = *p; _ = v; };",
         "pub const f = fn(p: ^mut opaque): void { *p = undefined; };",
         "pub const f = fn(p: ^mut opaque): void { let v = p[1]; _ = v; };",
+        "pub const f = fn(r: &opaque): void { let v = *r; _ = v; };",
         // Measured
         "pub const n = @sizeOf(opaque);",
         "pub const n = @alignOf(opaque);",
@@ -607,6 +608,8 @@ TEST_CASE("A pointer or reference to 'opaque' is a handle that needs no size") {
                  "const S = extern struct { handle: ^mut opaque, next: builtin.Option(&opaque) };"
                  " pub const f = fn(s: ^S): usize { _ = s; return @sizeOf(S); };",
                  "pub const f = fn(p: ^mut ^mut opaque): ^mut opaque { return *p; };",
+        // Naming where one lies reads nothing
+        "pub const f = fn(r: &mut opaque): ^mut opaque { return ^mut *r; };",
                  "pub const f = fn(p: ^[2]^opaque): ^opaque { return p[1]; };")};
     CAPTURE(source);
     helpers::expect_accepted(source);

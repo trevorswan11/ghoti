@@ -1464,6 +1464,7 @@ auto analyzer::analyze_store(inst_id inst) -> result<operand> {
     }
 
     auto destination{TRY(store_destination(through, src))};
+    TRY(check_sized(*destination.pointee, "read or written through a pointer", src));
 
     // A `let mut` holding a reference has value semantics
     const auto lhs_inst{as_inst(d.bin.lhs)};
