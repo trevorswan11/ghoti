@@ -71,7 +71,7 @@ TEST_CASE("A directory is not a file for a path override") {
 }
 
 TEST_CASE("Shipped lib resources resolve next to the stdlib") {
-    const auto darwin{UNWRAP(mod::find_lib_path("darwin"))};
+    const auto darwin{UNWRAP(mod::find_lib_path("libc/darwin"))};
     CHECK(path_utils::exists(darwin / "libSystem.tbd"));
     CHECK(path_utils::exists(darwin / "SDKSettings.json"));
     CHECK_FALSE(mod::find_lib_path("no_such_resource_7c1d"));

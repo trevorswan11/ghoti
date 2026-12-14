@@ -1117,6 +1117,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Every object and archive member a build is handed is searched for calls into compiler_rt, which is then built and linked as it is for ghoti's own code
     - **Breaking:** `build-obj` no longer ignores `--object`: the object is merged in, or refused where it can't be
     - Fixed: a static library given an archive nested it as a single member, which no linker reads
+- **Breaking:** the bundled macOS SDK stubs moved from `lib/darwin` to `lib/libc/darwin`, beside the C headers the compiler ships
 - `--emit-h <file>` writes a C header declaring the program's exports: every `export` function and global, and every `@export` symbol (#1155)
     - The types they name are declared first: an `extern struct` or `extern union` with its fields, an enum as a `typedef` of its integer with a constant per variant, a bit-packed aggregate as its backing integer, and a type only pointed at that C can't lay out as an opaque `struct`
     - `&T`, `^T`, an `Option` of a reference or of an `extern fn`, and `extern fn` values are pointers and function pointers; `^opaque` is `const void *` and `^mut opaque` is `void *`; `c_int` and the other C types keep their C names
