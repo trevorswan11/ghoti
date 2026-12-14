@@ -20,8 +20,6 @@
 
 namespace ghoti::tests {
 
-#if GHOTI_TRANSLATE_C
-
 namespace {
 
 struct extra_file {
@@ -758,8 +756,6 @@ TEST_CASE("translate-c writes to the file '-o' names") {
     text << in.rdbuf();
     CHECK(text.str().contains("pub extern const answer: extern fn(): c_int;"));
 }
-
-#endif
 
 TEST_CASE("translate-c subcommand parser") {
     mock_argv    args{"ghoti",

@@ -1136,7 +1136,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `-I`, `--isystem`, `-D`, `-U`, `--include`, `--std` and `--target` set how it is read, and anything after `--` goes to clang as it is
     - Clang's own headers (`stddef.h`, `stdarg.h` and the rest) ship in `lib/libc/include`, which `ghoti env c_headers` prints
     - This machine's C library headers are found from `C_INCLUDE_PATH`, then Visual Studio and the Windows SDK, an Apple SDK, or `/usr/include`; `--no-system-includes` leaves them out
-    - `zig build -Dtranslate-c=false` builds a compiler without clang, whose `translate-c` says so
+    - Every build of the compiler links clang, the packaged ones included (#1202)
 - **Breaking:** the bundled macOS SDK stubs moved from `lib/darwin` to `lib/libc/darwin`, beside the C headers the compiler ships
 - `--emit-h <file>` writes a C header declaring the program's exports: every `export` function and global, and every `@export` symbol (#1155)
     - The types they name are declared first: an `extern struct` or `extern union` with its fields, an enum as a `typedef` of its integer with a constant per variant, a bit-packed aggregate as its backing integer, and a type only pointed at that C can't lay out as an opaque `struct`

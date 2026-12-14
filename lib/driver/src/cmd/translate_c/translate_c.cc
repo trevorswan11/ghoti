@@ -25,14 +25,10 @@
 #include "support/diagnostic_renderer.hh"
 #include "support/source_file.hh"
 
-#if GHOTI_TRANSLATE_C
-#    include "translate_c/reader.hh"
-#    include "translate_c/writer.hh"
-#endif
+#include "translate_c/reader.hh"
+#include "translate_c/writer.hh"
 
 namespace ghoti::cmd {
-
-#if GHOTI_TRANSLATE_C
 
 namespace {
 
@@ -204,20 +200,5 @@ auto translate_c_cmd::execute() -> stdx::result<void, clap::error> {
     }
     return {};
 }
-
-#else
-
-auto translate_c_cmd::formatted(std::string_view) -> stdx::option<std::string> {
-    return stdx::none;
-}
-
-auto translate_c_cmd::execute() -> stdx::result<void, clap::error> {
-    return clap::fatal_error(error_stream_,
-                             "This build of ghoti was made without 'translate-c' "
-                             "(-Dtranslate-c=false)",
-                             clap::error::UNSUPPORTED_INPUT);
-}
-
-#endif
 
 } // namespace ghoti::cmd
