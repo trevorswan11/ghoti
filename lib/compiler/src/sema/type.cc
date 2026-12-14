@@ -1142,8 +1142,7 @@ auto is_assignable(const type& src, const type& dest) noexcept -> bool {
             if (p_dest->underlying.get_kind() == type_kind::FUNCTION) {
                 return is_fn_assignable(p_src->underlying, p_dest->underlying);
             }
-            // Any data pointer forgets its pointee as `^opaque`, which a code pointer isn't. A
-            // declared `opaque { ... }` is a type of its own, which only itself converts to
+            // Only the bare `^opaque` takes any data pointer; a declared opaque takes its own
             if (p_dest->underlying.get_kind() == type_kind::OPAQUE &&
                 !p_dest->underlying.get_symbol_table_idx_opt()) {
                 return p_src->underlying.get_kind() != type_kind::FUNCTION;
