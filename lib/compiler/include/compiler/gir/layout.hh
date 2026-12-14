@@ -16,6 +16,11 @@ namespace ghoti::gir {
                                       usize                        idx,
                                       const codegen::type_layout&  layout) -> usize;
 
+// Where field `idx` of a struct that isn't bit-packed starts, in bytes
+[[nodiscard]] auto struct_field_offset(const sema::types::struct_t& st,
+                                       usize                        idx,
+                                       const codegen::type_layout&  layout) -> usize;
+
 // A slice lowers to { ptr: T*, len: usize } everywhere it is constructed or indexed.
 constexpr u64 SLICE_PTR_FIELD_INDEX{0};
 constexpr u64 SLICE_LEN_FIELD_INDEX{1};

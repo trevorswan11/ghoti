@@ -167,7 +167,9 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
     case builtin_t::FIELD:                    return builtin_field(args, src);
     case builtin_t::HAS_FIELD:
     case builtin_t::FIELD_TYPE:
-    case builtin_t::FIELD_DEFAULT:            return builtin_field_query(which, args, src);
+    case builtin_t::FIELD_DEFAULT:
+    case builtin_t::OFFSET_OF:
+    case builtin_t::BIT_OFFSET_OF:            return builtin_field_query(which, args, src);
     case builtin_t::FIELD_PARENT_PTR:         return builtin_field_parent_ptr(args, src);
     case builtin_t::TYPE_INFO:                return builtin_type_info(args, src);
     case builtin_t::ALIGN_OF:                 return builtin_layout(args, src, false);
@@ -1298,6 +1300,41 @@ auto analyzer::builtin_field_query(syntax::builtin_t    which,
     }
 
     if (which == builtin_t::FIELD_TYPE) { return interned_type(field->field_type); }
+    if (which == builtin_t::OFFSET_OF || which == builtin_t::BIT_OFFSET_OF) {
+        TRY(layout_ready(type, src));
+        const auto layout{codegen::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
+        const auto ptr_bits{static_cast<u32>(layout.ptr_bytes) * 8};
+        const bool in_bits{which == builtin_t::BIT_OFFSET_OF};
+        // A bit-packed field starts at a bit of its backing integer, which only bits can say
+        const auto packed_at{[&] -> stdx::option<u64> {
+            const auto st{type.get_data().as_opt<sema::types::struct_t>()};
+            if (!st || !st->is_bit_packed()) { return stdx::none; }
+            return sema::packed_field_offset(*st, field->index, ptr_bits);
+        }()};
+        if (packed_at && !in_bits) {
+            return comp_.report(u_,
+                                name_at,
+                                sema::error::ILLEGAL_PACKED_FIELD_ADDRESS,
+                                fmt::format("@offsetOf: '{}' is a field of a bit-packed struct, "
+                                            "which starts at a bit and not a byte; use "
+                                            "'@bitOffsetOf'",
+                                            *name));
+        }
+
+        const auto bytes{[&] -> usize {
+            if (const auto st{type.get_data().as_opt<sema::types::struct_t>()}) {
+                return gir::struct_field_offset(*st, field->index, layout);
+            }
+            // Every field of a union starts where its payload does, after any tag kept apart
+            const auto& un{type.get_data().as<sema::types::union_t>()};
+            if (un.is_untagged) { return 0; }
+            const auto laid{gir::union_layout_of(un, layout)};
+            const auto tag{laid.tag.as_opt<gir::separate_tag>()};
+            return tag ? tag->payload_offset : 0;
+        }};
+        const u128 at{packed_at ? u128{*packed_at} : u128{bytes()} * (in_bits ? 8 : 1)};
+        return intern_int(pool, big_int{at}, builtin(sema::type_kind::COMPTIME_INT));
+    }
 
     // `@fieldDefault` is the field's own default, of the field's type
     const auto defaults{type.get_data().is<sema::types::struct_t>()
