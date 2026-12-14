@@ -42,8 +42,7 @@ struct module_binding {
 struct raw_options {
     // The one file `run`, `test` and `analyze` start from
     std::string input;
-    // A build's positional files: at most one ghoti source, and objects, archives, assembly or
-    // LLVM IR
+    // A build's positional files: at most one ghoti source, plus objects, archives, assembly or IR
     std::vector<std::string> inputs;
     std::string              output;
     std::string              target;

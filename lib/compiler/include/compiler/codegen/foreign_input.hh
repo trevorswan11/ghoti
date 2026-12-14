@@ -53,15 +53,13 @@ enum class input_kind : u8 {
                                       const optimizer_options&     opt_options,
                                       bool assembly) -> stdx::result<std::string, diagnostic>;
 
-// Builds the compiler builtins archive if one of `objects` calls into it and none is set yet. An
-// input the object reader doesn't know, such as a shared library, is left for the linker to judge
+// Builds the compiler builtins archive if one of `objects` calls into it and none is set yet
 [[nodiscard]] auto add_input_compiler_rt(extra_linker_options&                  linker_opts,
                                          const target_options&                  target_opts,
                                          gsl::span<const std::filesystem::path> objects)
     -> stdx::result<void, diagnostic>;
 
-// Links or archives `objects` on their own into what `type` names, with no ghoti code among them.
-// An executable's entry point is one of theirs, and an object is all of them merged into one
+// Links, archives or merges `objects` into what `type` names, with no ghoti code among them
 [[nodiscard]] auto link_objects(gsl::span<const std::filesystem::path> objects,
                                 const std::filesystem::path&           output_path,
                                 output_type                            type,

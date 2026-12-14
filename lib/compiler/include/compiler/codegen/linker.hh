@@ -50,8 +50,7 @@ struct extra_linker_options {
                                          const target_options&                  target_opts)
     -> stdx::result<void, diagnostic>;
 
-// Merges `object_files` into the one object at `output_file`, which links as they would have. A
-// COFF or Mach-O target's linker has no such step
+// Merges `object_files` into the one object at `output_file`, for ELF and wasm targets only
 [[nodiscard]] auto link_relocatable(gsl::span<const std::filesystem::path> object_files,
                                     const std::filesystem::path&           output_file,
                                     const target_options&                  target_opts)
