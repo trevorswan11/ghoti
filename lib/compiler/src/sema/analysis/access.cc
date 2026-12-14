@@ -297,9 +297,7 @@ auto analyzer::field_index(sema::type& type, std::string_view name, const source
     if (const auto found{index_of(names, name)}) {
         // A field without `pub` is only reached from the module that declares its type
         const auto st{type.get_data().as_opt<sema::types::struct_t>()};
-        const auto n{st ? comp_.nominal_of(type) : stdx::none};
-        if (st && !(n && n->in_call) && !may_read_private(st->enclosing) &&
-            !st->is_field_public(*found)) {
+        if (st && !may_read_private(st->enclosing) && !st->is_field_public(*found)) {
             std::vector<diagnostic_fix> fixes;
             if (*found < st->ast_fields.size()) {
                 if (auto fix{sema::public_fix(

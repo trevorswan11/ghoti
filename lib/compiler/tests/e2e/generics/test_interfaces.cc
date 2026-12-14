@@ -358,7 +358,7 @@ TEST_CASE("a parameterized impl in a library module is used from the consumer") 
               helpers::make_vector<helpers::mock_file>(helpers::mock_file{
                   "shapes.gh",
                   R"(
-            pub const Scaled = fn(comptime T: type): type { return struct { base: T }; };
+            pub const Scaled = fn(comptime T: type): type { return struct { pub base: T }; };
             pub const Measure = interface { pub const size = fn(&self): i32; };
             impl(T: type) Measure for Scaled(T) {
                 pub const size = fn(&self): i32 { return self.base; };
