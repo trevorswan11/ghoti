@@ -1,0 +1,105 @@
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include <stdx/option.hh>
+#include <stdx/types.hh>
+#include <stdx/variant.hh>
+
+namespace ghoti::translate_c {
+
+// Where in the C sources something was declared, at a 1-based line
+struct origin {
+    std::string path{};
+    usize       line{0};
+};
+
+struct parameter {
+    std::string name;
+    // The ghoti type, as it is written
+    std::string type;
+};
+
+// A C function, declared `extern`
+struct function_decl {
+    std::vector<parameter> parameters{};
+    std::string            result;
+    bool                   variadic{false};
+};
+
+// A C variable with external linkage
+struct global_decl {
+    std::string type;
+    bool        is_const{false};
+};
+
+// A `typedef`, or anything else that only names a type
+struct alias_decl {
+    std::string type;
+};
+
+struct field {
+    std::string name;
+    std::string type;
+    // Whether its own fields are reached from the record, as a C anonymous member's are
+    bool flattened{false};
+};
+
+// A `struct` or `union`, opaque when C never defines it or ghoti can't lay it out
+struct record_decl {
+    bool               is_union{false};
+    bool               is_opaque{false};
+    std::vector<field> fields{};
+    // What clang lays it out as, in bytes
+    u64 size{0};
+    u64 alignment{0};
+};
+
+struct enumerator {
+    std::string name;
+    // The value in decimal, and the earlier enumerator of the same value when there is one
+    std::string               value;
+    stdx::option<std::string> alias_of{};
+};
+
+// An `enum`, whose enumerators are also names of the module as they are in C
+struct enum_decl {
+    std::string             backing;
+    std::vector<enumerator> enumerators{};
+};
+
+// A value known when the header is read, as an unnamed enum's enumerators are
+struct constant_decl {
+    // Empty for a value that takes its type from where it is used
+    std::string type{};
+    std::string value;
+};
+
+struct declaration {
+    using body_t = stdx::
+        variant<function_decl, global_decl, alias_decl, record_decl, enum_decl, constant_decl>;
+
+    // The name ghoti declares, and the one C links or spells it by
+    std::string name;
+    std::string c_name;
+    origin      from{};
+    body_t      body;
+};
+
+// Something the header declares that isn't translated, or is only in part, and why
+struct skipped {
+    std::string c_name;
+    std::string reason;
+    origin      from{};
+};
+
+// Everything a header declares, in ghoti's terms
+struct module_t {
+    std::vector<declaration> declarations{};
+    std::vector<skipped>     skipped{};
+    // The target the header was read for
+    std::string triple{};
+};
+
+} // namespace ghoti::translate_c

@@ -4,6 +4,7 @@
 #include <iostream>
 #include <ostream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -20,6 +21,8 @@ namespace translate {
 
 struct options {
     std::filesystem::path header{};
+    // Where the ghoti source is written, standard output when none is given
+    stdx::option<std::filesystem::path> output{};
     // The triple the header is read for, the host's when none is given
     stdx::option<std::string> target{};
     std::vector<std::string>  include_dirs{};
@@ -42,8 +45,10 @@ class translate_c_cmd final : public command {
     static constexpr auto KIND{command_kind::TRANSLATE_C};
 
   public:
-    explicit translate_c_cmd(translate::options opts, std::ostream& error_stream = std::cerr)
-        : command{error_stream}, opts_{std::move(opts)} {}
+    explicit translate_c_cmd(translate::options opts,
+                             std::ostream&      error_stream = std::cerr,
+                             std::ostream&      out_stream   = std::cout)
+        : command{error_stream}, out_stream_{out_stream}, opts_{std::move(opts)} {}
 
     [[nodiscard]] auto execute() -> stdx::result<void, clap::error> override;
     [[nodiscard]] auto get_kind() const noexcept -> command_kind override { return KIND; }
@@ -51,6 +56,11 @@ class translate_c_cmd final : public command {
     MAKE_GETTER(opts, const translate::options&);
 
   private:
+    // The formatted ghoti source for what was read, none when it doesn't parse as ghoti
+    [[nodiscard]] auto formatted(std::string_view source) -> stdx::option<std::string>;
+
+  private:
+    std::ostream&      out_stream_;
     translate::options opts_;
 };
 

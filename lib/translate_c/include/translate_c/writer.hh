@@ -1,0 +1,21 @@
+#pragma once
+
+#include <functional>
+#include <string>
+#include <string_view>
+
+#include "translate_c/model.hh"
+
+namespace ghoti::translate_c {
+
+struct write_options {
+    // The line the output opens with, saying what it was translated from and for
+    std::string banner{};
+    // Whether a name can't be written bare in ghoti, so it is quoted as `@"name"`
+    std::function<bool(std::string_view)> is_reserved{};
+};
+
+// The ghoti source declaring what `translated` holds, not yet formatted
+[[nodiscard]] auto write(const module_t& translated, const write_options& options) -> std::string;
+
+} // namespace ghoti::translate_c

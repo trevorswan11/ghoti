@@ -12,8 +12,13 @@
 #include <stdx/option.hh>
 #include <stdx/utility.hh>
 
+#include "compiler/arena.hh"
+#include "compiler/ast/ast.hh"
+#include "compiler/ast/formatter.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/module/stdlib.hh"
+#include "compiler/syntax/keywords.hh"
+#include "compiler/syntax/parser.hh"
 #include "driver/clap/error.hh"
 #include "ghoti/config.h"
 #include "support/diagnostic.hh"
@@ -22,6 +27,7 @@
 
 #if GHOTI_TRANSLATE_C
 #    include "translate_c/reader.hh"
+#    include "translate_c/writer.hh"
 #endif
 
 namespace ghoti::cmd {
@@ -64,6 +70,23 @@ class header_sources {
 }
 
 } // namespace
+
+auto translate_c_cmd::formatted(std::string_view source) -> stdx::option<std::string> {
+    syntax::parser parser{source};
+    ghoti::arena   arena;
+    ast::AST       ast;
+    const auto     diagnostics{parser.consume(ast, arena)};
+    if (diagnostics.empty()) { return ast::formatter::settled(ast, source); }
+
+    // What was written is the translator's, so a parse error in it is a bug to report
+    const source_file    file{source};
+    const render_options rendering{.color = stdx::is_tty()};
+    const render_source  shown{"<translated>", "<translated>", &file};
+    for (const auto& diagnostic : diagnostics) {
+        render_diagnostic(error_stream_, diagnostic.to_formattable(), shown, {}, rendering) << '\n';
+    }
+    return stdx::none;
+}
 
 auto translate_c_cmd::execute() -> stdx::result<void, clap::error> {
     if (!std::filesystem::is_regular_file(opts_.header)) {
@@ -124,10 +147,42 @@ auto translate_c_cmd::execute() -> stdx::result<void, clap::error> {
                                  fmt::format("'{}' could not be read as C", opts_.header.string()),
                                  clap::error::TRANSLATION_FAILED);
     }
+
+    const auto source{translate_c::write(
+        result.translated,
+        {
+            .banner      = fmt::format("Translated from {} by ghoti {} for {}",
+                                       opts_.header.filename().string(),
+                                       GHOTI_VERSION_STR,
+                                       result.translated.triple),
+            .is_reserved = [](std::string_view name) { return syntax::identifier_needs_raw(name); },
+        })};
+    const auto text{formatted(source)};
+    if (!text) {
+        return clap::fatal_error(error_stream_,
+                                 "The translation is not valid ghoti, which is a bug in "
+                                 "'translate-c': " GHOTI_ISSUES_URL,
+                                 clap::error::TRANSLATION_FAILED);
+    }
+
+    if (!opts_.output) {
+        out_stream_ << *text;
+        return {};
+    }
+    std::ofstream out{*opts_.output, std::ios::binary};
+    if (!out || !(out << *text)) {
+        return clap::fatal_error(error_stream_,
+                                 fmt::format("Could not write '{}'", opts_.output->string()),
+                                 clap::error::IO_ERROR);
+    }
     return {};
 }
 
 #else
+
+auto translate_c_cmd::formatted(std::string_view) -> stdx::option<std::string> {
+    return stdx::none;
+}
 
 auto translate_c_cmd::execute() -> stdx::result<void, clap::error> {
     return clap::fatal_error(error_stream_,
