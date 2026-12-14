@@ -46,6 +46,7 @@ class parser {
     [[nodiscard]] auto setup_env_subcmd() -> gsl::not_null<CLI::App*>;
     [[nodiscard]] auto setup_translate_c_subcmd() -> gsl::not_null<CLI::App*>;
     [[nodiscard]] auto setup_build_subcmd() -> gsl::not_null<CLI::App*>;
+    [[nodiscard]] auto setup_new_subcmd() -> gsl::not_null<CLI::App*>;
 
   private:
     i32           argc_;
@@ -71,12 +72,13 @@ class parser {
     std::string              translate_c_target_;
     std::string              translate_c_output_;
     // `ghoti build`, and `run` and `test` when they are given no file
-    cmd::packages::options   package_opts_;
-    std::string              run_bin_;
-    std::string              run_profile_{"debug"};
-    std::string              test_profile_{"debug"};
-    i32                      lsp_debounce_ms_{150};
-    std::vector<std::string> lsp_workspace_excludes_{lsp::DEFAULT_WORKSPACE_EXCLUDES};
+    cmd::packages::options     package_opts_;
+    cmd::packages::new_options new_opts_;
+    std::string                run_bin_;
+    std::string                run_profile_{"debug"};
+    std::string                test_profile_{"debug"};
+    i32                        lsp_debounce_ms_{150};
+    std::vector<std::string>   lsp_workspace_excludes_{lsp::DEFAULT_WORKSPACE_EXCLUDES};
     i32 lsp_workspace_file_cap_{static_cast<i32>(lsp::DEFAULT_WORKSPACE_FILE_CAP)};
     // The analysis flags `ghoti lsp` takes as defaults under the editor's settings
     cmd::build::raw_options lsp_analysis_opts_;

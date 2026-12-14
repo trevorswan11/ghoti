@@ -61,6 +61,9 @@ struct manifest {
     [[nodiscard]] auto find_profile(std::string_view named) const -> stdx::option<const profile&>;
 };
 
+// Whether `name` can name a package, an artifact or a profile: letters, digits, `_` and `-`
+[[nodiscard]] auto is_name(std::string_view name) -> bool;
+
 // The nearest `ghoti.gh` in `folder` or a folder above it
 [[nodiscard]] auto find_manifest(const std::filesystem::path& folder)
     -> stdx::option<std::filesystem::path>;

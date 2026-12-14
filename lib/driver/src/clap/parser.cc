@@ -90,6 +90,7 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
     const auto env_cmd{setup_env_subcmd()};
     const auto translate_c_cmd{setup_translate_c_subcmd()};
     const auto build_cmd{setup_build_subcmd()};
+    const auto new_cmd{setup_new_subcmd()};
 
     // No arguments should be handled by printing help and exiting
     if (argc_ == 1) {
@@ -197,6 +198,7 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
     if (build_cmd->parsed()) {
         return stdx::make_box<cmd::package_cmd>(package_opts_, error_stream_);
     }
+    if (new_cmd->parsed()) { return stdx::make_box<cmd::new_cmd>(new_opts_, error_stream_); }
 
     // With no file to start from, `test` and `run` are the package's
     if (test_cmd->parsed() && test_opts_.input.empty()) {
@@ -429,6 +431,15 @@ auto parser::setup_build_subcmd() -> gsl::not_null<CLI::App*> {
     cmd::build::add_policy_options(sub, opts.shared);
     cmd::build::add_error_limit_option(sub, opts.shared);
     cmd::build::add_cache_dir_option(sub, opts.shared);
+    return sub;
+}
+
+auto parser::setup_new_subcmd() -> gsl::not_null<CLI::App*> {
+    auto* sub{app_.add_subcommand("new", "Write a new package in a folder of its own")};
+    sub->add_option("name", new_opts_.name, "The package's name")->required();
+    sub->add_option("--in", new_opts_.folder, "The folder to write it in, not one named after it")
+        ->type_name("DIR");
+    sub->add_flag("--lib", new_opts_.library, "Start with a library rather than a program");
     return sub;
 }
 
