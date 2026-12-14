@@ -258,8 +258,8 @@ auto input_kind_of(const std::filesystem::path& path) -> input_kind {
 auto refused_input(const std::filesystem::path& path, input_kind kind)
     -> stdx::option<std::string> {
     if (kind == input_kind::PREPROCESSED_ASSEMBLY) {
-        return fmt::format("'{}' needs a C preprocessor, which ghoti doesn't have; preprocess it "
-                           "and pass the '.s' file",
+        return fmt::format("'{}' needs a C preprocessor, which assembly isn't run through; "
+                           "preprocess it and pass the '.s' file",
                            path.generic_string());
     }
     if (kind != input_kind::FOREIGN_SOURCE) { return stdx::none; }

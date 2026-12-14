@@ -1,3 +1,4 @@
+#include <chrono>
 #include <filesystem>
 #include <sstream>
 #include <string>
@@ -79,6 +80,28 @@ TEST_CASE("A C source among a build's inputs is compiled and linked into the pro
         {.output_path = object, .extra_objects = {dir.path / "helper.c"}, .c_headers = headers}};
     REQUIRE(alone.execute());
     CHECK(path_utils::is_file(object));
+}
+
+TEST_CASE("ghoti build-exe compiles a C input on its own command line") {
+    // A process of its own, where nothing has registered LLVM's targets ahead of clang
+    tempdir dir{"compile_c_cli"};
+    dir.write("inc/helper.h", HEADER);
+    dir.write("helper.c", SOURCE);
+    dir.write("main.gh", MAIN);
+    const auto exe{exe_in(dir)};
+    const auto built{spawn_child(mock_argv{ghoti_binary_path().string(),
+                                           "build-exe",
+                                           (dir.path / "main.gh").string(),
+                                           (dir.path / "helper.c").string(),
+                                           "-o",
+                                           exe.string(),
+                                           "-I",
+                                           (dir.path / "inc").string(),
+                                           "--no-system-includes",
+                                           "--c-flag=-DEXTRA=2"},
+                                 std::chrono::minutes{2})};
+    REQUIRE(UNWRAP(built) == 0);
+    CHECK(UNWRAP(spawn_child(mock_argv{exe.string()})) == 43);
 }
 
 TEST_CASE("A C source is compiled again only when what it was made from changes") {

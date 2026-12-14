@@ -1113,7 +1113,15 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `build-obj` given several inputs merges them into one object on ELF and WebAssembly targets; a COFF or Mach-O target's linker has no such step, which is an error
     - A static library given an archive takes the archive's members as its own, so the result links on its own
     - With no ghoti source, `--emit-llvm-ir` and `--emit-asm` show a single LLVM IR input as the build compiles it
-    - `.S` is refused, since ghoti has no C preprocessor, and so is source another compiler builds (`.c`, `.cpp`, `.rs`, ...), with what to do instead
+    - `.S` is refused, since assembly isn't run through a C preprocessor, and so is source another compiler builds (`.cpp`, `.rs`, ...), with what to do instead
+    - `.c` is compiled by the build itself, with the clang ghoti links for `import c` (#1236)
+        - `ghoti build-exe main.gh helper.c` compiles `helper.c` for the target at the build's mode and links it; `build-obj helper.c` writes its object, and `run` and `test` take it with `--object`
+        - It is compiled as headers are read: `-I`, `--isystem`, `-D`, `-U` and `--std` apply, and `--c-flag=<arg>` hands clang an argument as written
+        - A package's artifact lists its C in `c.sources` with `c.flags`, a dependency's library brings its own, and a build script's answer can name C it generated
+        - The object is kept under `.ghoti-cache/c`, compiled again only when the source, a file it includes, the flags, the target or the compiler change
+        - What clang reports is an error that stops the build, with its first errors quoted
+        - On Windows, where ghoti links no C runtime, what a C object calls from the C library is linked from `ucrtbase`: `malloc`, `puts`, `strlen` and the rest of what that DLL exports resolve with no SDK and no `-l`
+        - There is no `ghoti cc` and no C++. C that includes a C library header needs that library's headers found for the target, as `import c` does
     - Every object and archive member a build is handed is searched for calls into compiler_rt, which is then built and linked as it is for ghoti's own code
     - **Breaking:** `build-obj` no longer ignores `--object`: the object is merged in, or refused where it can't be
     - Fixed: a static library given an archive nested it as a single member, which no linker reads
