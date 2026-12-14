@@ -135,6 +135,15 @@ auto add_compiler_rt_option(CLI::App* subcmd, raw_options& opts) -> void {
         ->default_val(opts.no_compiler_rt);
 }
 
+auto add_feature_option(CLI::App* subcmd, raw_options& opts) -> void {
+    subcmd
+        ->add_option("--feature",
+                     opts.enabled_features,
+                     "Turn on a feature, which '@cfg(feature.<name>)' then reports; repeatable")
+        ->allow_extra_args(false)
+        ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
+}
+
 auto add_strip_option(CLI::App* subcmd, raw_options& opts) -> void {
     subcmd->add_flag("--strip",
                      opts.strip,
@@ -406,6 +415,8 @@ auto options::process_raw(const raw_options&   raw,
         .libraries         = raw.libraries,
         .forwarded_args    = raw.forwarded_args,
         .test_filters      = raw.test_filters,
+        .enabled_features  = raw.enabled_features,
+        .declared_features = raw.declared_features,
         .dynamic           = raw.dynamic,
         .compiler_rt       = !raw.no_compiler_rt,
         .strip             = raw.strip,
@@ -446,10 +457,12 @@ compilation::compilation(options& opts, std::ostream& error_stream)
                  opts_.local_cache_dir()},
       ctx_{manager_, error_stream_, true, opts_.target_opts} {
     manager_.set_c_headers(c_headers_);
-    ctx_.runtime_safety = opts_.runtime_safety;
-    ctx_.warnings       = opts_.warnings;
-    ctx_.test_filters   = opts_.test_filters;
-    ctx_.build_mode     = opts_.mode;
+    ctx_.runtime_safety    = opts_.runtime_safety;
+    ctx_.warnings          = opts_.warnings;
+    ctx_.test_filters      = opts_.test_filters;
+    ctx_.features          = opts_.enabled_features;
+    ctx_.declared_features = opts_.declared_features;
+    ctx_.build_mode        = opts_.mode;
     if (opts_.emit_h_path) { ctx_.c_header_name = opts_.emit_h_path->filename().string(); }
     ctx_.c_header_shared = opts_.dynamic;
     manager_.set_error_limit(opts_.error_limit);
@@ -869,6 +882,7 @@ auto setup_analysis_flags(CLI::App* subcmd, raw_options& opts) -> void {
         ->type_name("FILE");
     add_c_header_options(subcmd, opts.c_headers);
     add_cache_dir_option(subcmd, opts);
+    add_feature_option(subcmd, opts);
     subcmd->add_flag("--check-all",
                      opts.check_all,
                      "Analyze every declaration, not only what main, exports and tests reach");

@@ -1167,6 +1167,11 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `.ghoti` is read before anything is checked, so a compiler too old for a package says which one it needs
     - `build` ships as `lib/build/build.gh`, imported like `core` with nothing to register, and `ghoti env build` prints where it is
     - A single file needs no manifest, and every other command is unchanged
+    - A package declares features, which code reads as `@cfg(feature.<name>)` and `@cfgValue(feature.<name>)` (#1209)
+        - `features` lists each with the features it `enables`, `default_features` are on unless `--no-default-features` is given, and `--feature <name>` turns one on, repeatably
+        - An artifact's `required_features` leave it out of a build that doesn't turn them on
+        - A feature the package doesn't declare is an error wherever it is named: in the manifest, on the command line, and in a `@cfg`, with the closest name it does declare
+        - Outside a package `--feature` works on every command that analyzes, and a feature that isn't on is off
     - `ghoti new <name>` writes a package in a folder of that name: a manifest, `src/main.gh` with a test (`--lib` for `src/lib.gh` and a library), and a `.gitignore`; `--in` names another folder, and what is already there is kept (#1208)
 - `--strip` on `build-exe`, `build-lib`, `run` and `test` links an image with no symbol table (#1206)
 - A project has a cache folder of its own, `.ghoti-cache`, for what a build derives from it (#1203)

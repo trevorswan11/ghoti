@@ -1,5 +1,6 @@
 #pragma once
 
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -8,6 +9,7 @@
 #include <fmt/base.h>
 #include <fmt/format.h>
 #include <gsl/pointers>
+#include <gsl/span>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 #include <stdx/variant.hh>
@@ -53,6 +55,9 @@ struct cfg_context {
     bool                    runtime_safety{true};
     bool                    testing{false};
     mod::module_manager&    modules;
+    // The features that are on, and every feature there is when a package declares them
+    gsl::span<const std::string>               features{};
+    stdx::option<gsl::span<const std::string>> declared_features{};
 
     [[nodiscard]] static auto from(const context& ctx) -> cfg_context;
 };
@@ -158,6 +163,10 @@ class cfg_evaluator {
                                       std::string_view                     name,
                                       bool public_only) -> stdx::option<mod::module_t&>;
     [[nodiscard]] auto resolve_foreign_value(ast::node_id dot) -> stdx::option<cfg_value>;
+    // Whether `dot` is `feature.<name>`, which no import's name stands in for
+    [[nodiscard]] auto is_feature(ast::node_id dot) const -> bool;
+    // `feature.<name>`: whether the feature is on
+    [[nodiscard]] auto feature_value(ast::node_id dot) -> stdx::option<cfg_value>;
     [[nodiscard]] auto is_compile_error_call(ast::expr_handle h) -> bool;
     [[nodiscard]] auto check_guard_arm_types(ast::node_id node, const ast::cfg_value_expr& expr)
         -> bool;
