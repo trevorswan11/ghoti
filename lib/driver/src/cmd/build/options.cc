@@ -135,6 +135,12 @@ auto add_compiler_rt_option(CLI::App* subcmd, raw_options& opts) -> void {
         ->default_val(opts.no_compiler_rt);
 }
 
+auto add_strip_option(CLI::App* subcmd, raw_options& opts) -> void {
+    subcmd->add_flag("--strip",
+                     opts.strip,
+                     "Leave the symbol table out of the linked executable or dynamic library");
+}
+
 auto add_mode_option(CLI::App* subcmd, raw_options& opts) -> void {
     subcmd
         ->add_option("-M,--mode",
@@ -402,6 +408,7 @@ auto options::process_raw(const raw_options&   raw,
         .test_filters      = raw.test_filters,
         .dynamic           = raw.dynamic,
         .compiler_rt       = !raw.no_compiler_rt,
+        .strip             = raw.strip,
         .mode              = *mode,
         .runtime_safety    = mode_has_runtime_safety(*mode),
         .warnings          = std::move(*warnings),
@@ -689,6 +696,7 @@ auto compilation::linker_options() -> codegen::extra_linker_options {
         .library_paths = opts_.library_paths,
         .libraries     = opts_.libraries,
     };
+    linker_opts.strip = opts_.strip;
     if (opts_.compiler_rt) { linker_opts.compiler_rt.emplace(); }
     return linker_opts;
 }

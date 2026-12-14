@@ -36,6 +36,8 @@ struct extra_linker_options {
     stdx::option<compiler_rt_options> compiler_rt{};
     // What each library supplies; a Windows import library that can't be found is written from it
     gsl::span<const library_import> imports{};
+    // Whether the symbol table and anything else only a debugger reads is left out of the image
+    bool strip{false};
 };
 
 [[nodiscard]] auto link_executable(const std::filesystem::path& object_file,

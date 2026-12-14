@@ -240,7 +240,7 @@ TEST_CASE("build-exe subcommand parser") {
     }
 }
 
-TEST_CASE("--no-compiler-rt is accepted by every linking subcommand") {
+TEST_CASE("--no-compiler-rt and --strip are accepted by every linking subcommand") {
     const auto compiler_rt_of{[](std::vector<std::string> argv) -> bool {
         mock_argv    args{std::move(argv)};
         clap::parser parser{args.argc(), args.argv(), std::cerr, false};
@@ -254,6 +254,20 @@ TEST_CASE("--no-compiler-rt is accepted by every linking subcommand") {
     for (const std::string sub : {"build-exe", "build-lib", "run", "test"}) {
         CHECK(compiler_rt_of({"ghoti", sub, "main.gh"}));
         CHECK_FALSE(compiler_rt_of({"ghoti", sub, "--no-compiler-rt", "main.gh"}));
+    }
+
+    const auto strips{[](std::vector<std::string> argv) -> bool {
+        mock_argv    args{std::move(argv)};
+        clap::parser parser{args.argc(), args.argv(), std::cerr, false};
+        auto         cmd{UNWRAP(parser.parse())};
+        if (const auto exe{cmd->as_opt<cmd::build_exe>()}) { return exe->get_opts().strip; }
+        if (const auto lib{cmd->as_opt<cmd::build_lib>()}) { return lib->get_opts().strip; }
+        if (const auto run{cmd->as_opt<cmd::run_cmd>()}) { return run->get_opts().strip; }
+        return UNWRAP(cmd->as_opt<cmd::test_cmd>()).get_opts().strip;
+    }};
+    for (const std::string sub : {"build-exe", "build-lib", "run", "test"}) {
+        CHECK_FALSE(strips({"ghoti", sub, "main.gh"}));
+        CHECK(strips({"ghoti", sub, "--strip", "main.gh"}));
     }
 
     // An object file is never linked, so the flag means nothing there
