@@ -131,6 +131,14 @@ uint32_t distance(const Point *a, const Point *b);` }
 	</ul>
 	<h2 id="translate-c">Reading C Headers</h2>
 	<ul>
+		<li>
+			<code>import c "api.h" as api;</code> in a source file reads the header as part of the build, with nothing to run first
+			<ul>
+				<li><code>-I</code>, <code>--isystem</code>, <code>-D</code>, <code>-U</code>, <code>--std</code> and <code>--no-system-includes</code> on <code>build-exe</code>, <code>build-lib</code>, <code>build-obj</code>, <code>run</code>, <code>test</code> and <code>analyze</code> say how every imported header is read</li>
+				<li>Each translation is a file under <code>.ghoti-cache/c</code> at the project's root, read again only when the header, a file it includes, the flags, the target or the compiler changes</li>
+				<li>What clang reports about the header is an error at the import</li>
+			</ul>
+		</li>
 		<li><code>ghoti translate-c api.h -o api.gh</code> reads a C header with clang and writes the ghoti declarations for what it declares, to standard output without <code>-o</code></li>
 		<li><code>-I</code>, <code>--isystem</code>, <code>-D</code>, <code>-U</code>, <code>--include</code>, <code>--std</code> and <code>--target</code> set how the header is read, and anything after <code>--</code> goes to clang as it is. The output is for that one target</li>
 		<li>

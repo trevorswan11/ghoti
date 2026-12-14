@@ -19,6 +19,7 @@
 #include <clang/Frontend/CompilerInvocation.h>
 #include <clang/Frontend/FrontendAction.h>
 #include <clang/Frontend/FrontendActions.h>
+#include <clang/Frontend/Utils.h>
 #include <clang/Lex/MacroInfo.h>
 #include <clang/Lex/Preprocessor.h>
 #include <clang/Lex/PreprocessorOptions.h>
@@ -28,6 +29,7 @@
 #include <llvm/Support/VirtualFileSystem.h>
 #include <llvm/TargetParser/Host.h>
 #include <llvm/TargetParser/Triple.h>
+#include <stdx/option.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
@@ -283,12 +285,18 @@ class translating final : public clang::ASTFrontendAction {
     return end;
 }
 
-// Runs `action` on what `args` name, `probes` standing in for the file at `probes_path`
+// Keeps every file the preprocessor reads, a system header's as much as the project's
+class every_file final : public clang::DependencyCollector {
+  public:
+    auto needSystemDependencies() -> bool override { return true; }
+};
+
+// Runs `action` with `probes` standing in for `probes_path`, answering with the files read
 [[nodiscard]] auto run(clang::FrontendAction&          action,
                        const std::vector<std::string>& args,
                        collector&                      consumer,
                        const std::string&              probes_path,
-                       const std::string&              probes) -> bool {
+                       const std::string& probes) -> stdx::option<std::vector<std::string>> {
     std::vector<const char*> argv;
     for (const auto& arg : args) { argv.emplace_back(arg.c_str()); }
 
@@ -297,7 +305,7 @@ class translating final : public clang::ASTFrontendAction {
         clang::DiagnosticIDs::create(), argument_options, &consumer, false};
     auto invocation{std::make_shared<clang::CompilerInvocation>()};
     if (!clang::CompilerInvocation::CreateFromArgs(*invocation, argv, argument_diagnostics)) {
-        return false;
+        return stdx::none;
     }
 
     // Each diagnostic is reported by the caller, which needs no count after them
@@ -309,12 +317,51 @@ class translating final : public clang::ASTFrontendAction {
     clang::CompilerInstance compiler{std::move(invocation)};
     compiler.createVirtualFileSystem(llvm::vfs::getRealFileSystem(), &consumer);
     compiler.createDiagnostics(&consumer, false);
+    const auto files{std::make_shared<every_file>()};
+    compiler.addDependencyCollector(files);
     // Clang counts a probe it couldn't read as an error, which the consumer knows to leave out
     DISCARD(compiler.ExecuteAction(action));
-    return true;
+
+    std::vector<std::string> read;
+    for (const auto& file : files->getDependencies()) {
+        if (file != probes_path) { read.emplace_back(file); }
+    }
+    return read;
 }
 
 } // namespace
+
+auto find_header(const std::filesystem::path& written,
+                 const std::filesystem::path& from,
+                 const read_options&          options) -> stdx::option<std::filesystem::path> {
+    const auto found{
+        [](const std::filesystem::path& candidate) -> stdx::option<std::filesystem::path> {
+            std::error_code ec;
+            if (!std::filesystem::is_regular_file(candidate, ec)) { return stdx::none; }
+            return std::filesystem::absolute(candidate, ec).lexically_normal();
+        }};
+    if (written.is_absolute()) { return found(written); }
+
+    // The order clang searches for a quoted include in
+    if (auto beside{found(from / written)}) { return beside; }
+    for (const auto& dir : options.include_dirs) {
+        if (auto named{found(std::filesystem::path{dir} / written)}) { return named; }
+    }
+    for (const auto& dir : options.system_include_dirs) {
+        if (auto named{found(std::filesystem::path{dir} / written)}) { return named; }
+    }
+    if (options.builtin_include_dir) {
+        if (auto own{found(*options.builtin_include_dir / written)}) { return own; }
+    }
+    if (!options.host_system_includes) { return stdx::none; }
+
+    const llvm::Triple triple{llvm::Triple::normalize(
+        options.triple.empty() ? llvm::sys::getDefaultTargetTriple() : options.triple)};
+    for (const auto& dir : host_system_includes(triple).dirs) {
+        if (auto named{found(std::filesystem::path{dir} / written)}) { return named; }
+    }
+    return stdx::none;
+}
 
 auto read(const read_options& options) -> read_result {
     read_result        result;
@@ -355,12 +402,13 @@ auto read(const read_options& options) -> read_result {
 
     collector   consumer{result.diagnostics, probes_path, end_of(header)};
     translating action{result.translated, options.lowering, macros, consumer};
-    const bool  made{run(action,
+    auto        read{run(action,
                          frontend_arguments(options, triple, system, probes_path),
                          consumer,
                          probes_path,
                          probes)};
-    result.failed = !made || consumer.failed();
+    result.failed = !read || consumer.failed();
+    if (read) { result.included = std::move(*read); }
     return result;
 }
 

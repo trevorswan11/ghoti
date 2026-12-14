@@ -59,7 +59,14 @@ struct read_result {
     bool failed{false};
     // The system include directories that were given or found, in the order they are searched
     std::vector<std::string> searched{};
+    // Every file that was read: the header and whatever it includes, a system's too
+    std::vector<std::string> included{};
 };
+
+// The file `#include "written"` names from a file in `from`, ignoring `options.header`
+[[nodiscard]] auto find_header(const std::filesystem::path& written,
+                               const std::filesystem::path& from,
+                               const read_options& options) -> stdx::option<std::filesystem::path>;
 
 // Reads `options.header` as C
 [[nodiscard]] auto read(const read_options& options) -> read_result;

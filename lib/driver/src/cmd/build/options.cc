@@ -413,6 +413,7 @@ auto options::process_raw(const raw_options&   raw,
         .emit_uir_path     = std::move(emit_uir_path),
         .emit_h_path       = std::move(emit_h_path),
         .cache_dir         = std::move(cache_dir),
+        .c_headers         = raw.c_headers,
         .check_all         = raw.check_all,
         .recover_syntax    = raw.recover_syntax,
     };
@@ -433,7 +434,11 @@ auto options::make_output_path_absolute() -> void {
 
 compilation::compilation(options& opts, std::ostream& error_stream)
     : opts_{opts}, error_stream_{error_stream}, manager_{loader_},
+      c_headers_{opts_.c_headers,
+                 opts_.target_opts.triple_str.value_or(std::string{}),
+                 opts_.local_cache_dir()},
       ctx_{manager_, error_stream_, true, opts_.target_opts} {
+    manager_.set_c_headers(c_headers_);
     ctx_.runtime_safety = opts_.runtime_safety;
     ctx_.warnings       = opts_.warnings;
     ctx_.test_filters   = opts_.test_filters;
@@ -812,6 +817,27 @@ auto add_cpu_options(CLI::App* subcmd, raw_options& opts) -> void {
         "--features", opts.features, "Target CPU features to add or remove: `+avx2,-sse4.2`");
 }
 
+auto add_c_header_options(CLI::App* subcmd, c_header_options& opts) -> void {
+    subcmd->add_option("-I", opts.include_dirs, "Add a directory to the C include search");
+    subcmd->add_option(
+        "--isystem", opts.system_include_dirs, "Add a directory to the C system include search");
+    subcmd->add_option("-D", opts.defines, "Define a C macro, as 'name' or 'name=value'");
+    subcmd->add_option("-U", opts.undefines, "Undefine a C macro");
+    subcmd->add_option("--std", opts.standard, "The C standard imported headers are read as")
+        ->capture_default_str();
+    subcmd->add_flag("--no-system-includes",
+                     opts.no_system_includes,
+                     "Leave this machine's C library and SDK headers out of the search");
+}
+
+auto add_cache_dir_option(CLI::App* subcmd, raw_options& opts) -> void {
+    subcmd
+        ->add_option("--cache-dir",
+                     opts.cache_dir,
+                     "Keep what the build derives from the project here, not in '.ghoti-cache'")
+        ->type_name("DIR");
+}
+
 auto setup_analysis_flags(CLI::App* subcmd, raw_options& opts) -> void {
     subcmd->add_option(
         "-m,--module", opts.module_raw_args, "Register a library module (format: <name>,<path>)");
@@ -833,11 +859,8 @@ auto setup_analysis_flags(CLI::App* subcmd, raw_options& opts) -> void {
                      opts.emit_h_path,
                      "Write a C header declaring the program's exports to the given file path")
         ->type_name("FILE");
-    subcmd
-        ->add_option("--cache-dir",
-                     opts.cache_dir,
-                     "Keep what the build derives from the project here, not in '.ghoti-cache'")
-        ->type_name("DIR");
+    add_c_header_options(subcmd, opts.c_headers);
+    add_cache_dir_option(subcmd, opts);
     subcmd->add_flag("--check-all",
                      opts.check_all,
                      "Analyze every declaration, not only what main, exports and tests reach");

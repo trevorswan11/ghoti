@@ -1,0 +1,48 @@
+#pragma once
+
+#include <filesystem>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <stdx/result.hh>
+#include <stdx/types.hh>
+
+#include "compiler/module/c_header_source.hh"
+#include "compiler/module/error.hh"
+
+namespace ghoti::cmd {
+
+// How the C headers a build imports are read, as its command line says
+struct c_header_options {
+    std::vector<std::string> include_dirs{};
+    std::vector<std::string> system_include_dirs{};
+    std::vector<std::string> defines{};
+    std::vector<std::string> undefines{};
+    std::string              standard{"gnu17"};
+    // Whether the host's own C library and SDK headers are left out of the search
+    bool no_system_includes{false};
+};
+
+// Translates the C headers a build imports, keeping each translation in the project's cache
+class c_header_translator final : public mod::c_header_source {
+  public:
+    // `triple` is the target headers are read for, and `cache_dir` the project's cache folder
+    c_header_translator(c_header_options opts, std::string triple, std::filesystem::path cache_dir)
+        : opts_{std::move(opts)}, triple_{std::move(triple)}, cache_dir_{std::move(cache_dir)} {}
+
+    [[nodiscard]] auto translated(const std::filesystem::path& header,
+                                  const std::filesystem::path& importer_dir)
+        -> stdx::result<std::filesystem::path, mod::diagnostic> override;
+
+    // How many headers were read with clang rather than found in the cache
+    [[nodiscard]] auto translations() const noexcept -> usize { return translations_; }
+
+  private:
+    c_header_options      opts_;
+    std::string           triple_;
+    std::filesystem::path cache_dir_;
+    usize                 translations_{0};
+};
+
+} // namespace ghoti::cmd

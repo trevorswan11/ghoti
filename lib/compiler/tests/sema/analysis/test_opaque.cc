@@ -109,7 +109,7 @@ TEST_CASE("A function type is written inside a field's type, as a nullable callb
     )");
 }
 
-TEST_CASE("A C header import parses, and says it can't be read yet") {
+TEST_CASE("A C header import is an error where nothing in the build reads C") {
     CHECK(helpers::raised("import c \"sqlite3.h\" as sqlite;\npub const main = fn(): void {};",
                           sema::error::C_HEADER_IMPORT_UNAVAILABLE));
     // Inside a function and inside a type too

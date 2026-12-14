@@ -197,6 +197,29 @@ auto module_manager::try_get_library_module(std::string_view name)
     return try_get(*registered);
 }
 
+auto module_manager::try_get_c_header_module(const std::filesystem::path& header,
+                                             const std::filesystem::path& parent_path)
+    -> stdx::result<gsl::not_null<module_t*>, diagnostic> {
+    PROFILE_FUNCTION();
+    for (stdx::option<module_manager&> layer{*this}; layer; layer = layer->parent_) {
+        if (!layer->c_headers_) { continue; }
+        return try_get(TRY(layer->c_headers_->translated(header, parent_path)));
+    }
+    return make_mod_err("A C header can't be imported here: nothing in this build reads C",
+                        error::C_HEADER_UNAVAILABLE);
+}
+
+auto module_manager::try_get_import(const ast::AST&              ast,
+                                    const ast::import_stmt&      import,
+                                    const std::filesystem::path& parent_path)
+    -> stdx::result<gsl::not_null<module_t*>, diagnostic> {
+    if (const auto file{ast.get_as_opt<ast::string_expr>(import.payload)}) {
+        if (import.is_c_header) { return try_get_c_header_module(file->value, parent_path); }
+        return try_get_file_module(file->value, parent_path);
+    }
+    return try_get_library_module(ast.get_as<ast::identifier_expr>(import.payload).name);
+}
+
 auto module_manager::library_path(std::string_view name) const
     -> stdx::option<const std::filesystem::path&> {
     if (const auto it{module_lut_.find(name)}; it != module_lut_.end()) { return it->second; }

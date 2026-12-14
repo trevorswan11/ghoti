@@ -16,6 +16,9 @@ enum class error : u8 {
     NORMALIZATION_FAILED,
     MODULE_DOES_NOT_EXIST,
     MODULE_ALREADY_EXISTS,
+    C_HEADER_UNAVAILABLE,
+    C_HEADER_NOT_FOUND,
+    C_HEADER_UNREADABLE,
 };
 
 using diagnostic = diagnostic<error>;

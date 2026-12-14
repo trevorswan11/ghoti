@@ -261,13 +261,8 @@ auto cfg_evaluator::find_import_in(const std::vector<ast::stmt_handle>& items,
         if (!named || named->second != name) { continue; }
         if (public_only && !ast::import_stmt::is_public(id)) { return stdx::none; }
 
-        const auto loaded{[&] {
-            if (const auto path{module_.ast.get_as_opt<ast::string_expr>(import_node->payload)}) {
-                return cx_.modules.try_get_file_module(path->value, module_.parent_path);
-            }
-            return cx_.modules.try_get_library_module(
-                module_.ast.get_as<ast::identifier_expr>(import_node->payload).name);
-        }()};
+        const auto loaded{
+            cx_.modules.try_get_import(module_.ast, *import_node, module_.parent_path)};
         if (!loaded || (*loaded)->is_errored()) { return stdx::none; }
         return **loaded;
     }
