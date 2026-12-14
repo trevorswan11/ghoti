@@ -106,7 +106,7 @@ auto translate_c_cmd::execute() -> stdx::result<void, clap::error> {
         .undefines            = opts_.undefines,
         .forced_includes      = opts_.forced_includes,
         .standard             = opts_.standard,
-        .builtin_include_dir  = mod::find_lib_path("clang/include"),
+        .builtin_include_dir  = mod::find_clang_include(),
         .host_system_includes = !opts_.no_system_includes,
         .extra_args           = opts_.clang_args,
         .lowering             = {.is_reserved   = reserved,

@@ -30,15 +30,19 @@ namespace {
     return ss.str();
 }
 
-// The header `--emit-h` writes for `source` built as an object
-[[nodiscard]] auto header_of(std::string_view source, std::string_view name = "api.h")
-    -> std::string {
-    codegen::llvm_scope scope;
-    tempdir             dir{"emit_h"};
+// The header `--emit-h` writes for `source` built as an object, for `triple` when one is given
+[[nodiscard]] auto header_of(std::string_view source,
+                             std::string_view name   = "api.h",
+                             std::string_view triple = {}) -> std::string {
+    codegen::llvm_scope     scope;
+    tempdir                 dir{"emit_h"};
+    codegen::target_options target_opts{};
+    if (!triple.empty()) { target_opts.triple_str.emplace(triple); }
     dir.write("lib.gh", source);
     std::ostringstream err;
     cmd::build_obj     cmd{{.input_path  = dir.path / "lib.gh",
                             .output_path = dir.path / "lib.o",
+                            .target_opts = std::move(target_opts),
                             .emit_h_path = dir.path / name},
                            err};
     const auto         built{cmd.execute()};
@@ -458,7 +462,9 @@ export const win_api = fn(a: i32) callconv(.winapi): i32 { return a; };
 export const cb = fn(_f: extern fn(a: i32) callconv(.win64): i32): void {};
 export threadlocal let mut tls: i32 = 1;
 )",
-                                "my-lib.h")};
+                                "my-lib.h",
+                                // The x86 conventions are only there to spell on an x86 target
+                                "x86_64-unknown-linux-gnu")};
 
     CHECK(header.contains("#define MY_LIB_NORETURN [[noreturn]]\n"));
     CHECK(header.contains("#define MY_LIB_NORETURN _Noreturn\n"));

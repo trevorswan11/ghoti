@@ -288,6 +288,7 @@ const TestArtifacts = struct {
         cdb_steps: ?*stdx.ArrayList(*std.Build.Step),
         install_dir: ?[]const u8,
         install_only: bool,
+        clang_headers: std.Build.LazyPath,
     ) !void {
         if (cdb_steps) |cdb| {
             cdb.append(&self.support_tests.step);
@@ -303,6 +304,7 @@ const TestArtifacts = struct {
 
         const stdlib_env: []const BuildHelper.Pair = &.{
             .{ .name = "GHOTI_STDLIB", .value = .{ .file = b.path(ProjectPaths.stdlib_entry) } },
+            .{ .name = "GHOTI_CLANG_INCLUDE", .value = .{ .directory = clang_headers } },
         };
         const test_step = b.step("test", "Run all unit tests");
         // The compiler and driver suites are minutes of independent tests on one thread each
@@ -1026,7 +1028,7 @@ fn addArtifacts(
             .driver_tests = driver_tests,
             .ghoti = ghoti,
         };
-        try tests.?.configure(b, config.cdb_steps, test_install_dir, config.install_tests_only);
+        try tests.?.configure(b, config.cdb_steps, test_install_dir, config.install_tests_only, clangHeaders(b, config.clang.metadata.root));
     }
 
     return .{

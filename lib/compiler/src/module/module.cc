@@ -246,8 +246,11 @@ auto module_manager::try_get_c_header_module(const std::filesystem::path& header
     for (stdx::option<module_manager&> layer{*this}; layer; layer = layer->parent_) {
         if (!layer->c_headers_) { continue; }
         auto translated{TRY(layer->c_headers_->translated(header, parent_path, library))};
-        c_header_paths_.insert_or_assign((parent_path / header).lexically_normal(), translated);
-        return try_get(translated);
+        // Modules are kept by their canonical path, which the cache's isn't through a symlink
+        const auto normalized{loader_.normalize(translated)};
+        if (!normalized) { return make_mod_err(normalized.error()); }
+        c_header_paths_.insert_or_assign((parent_path / header).lexically_normal(), *normalized);
+        return try_get(*normalized);
     }
     return make_mod_err("A C header can't be imported here: nothing in this build reads C",
                         error::C_HEADER_UNAVAILABLE);
