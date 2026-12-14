@@ -1349,7 +1349,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A name it brings in that the type already has, directly or through another flattened field, is an error at the declaration
     - Initializers and patterns name the field itself: `.{ .body = .{ .key = k } }`
     - `@hasField`, `@fieldType`, `@offsetOf` and `@bitOffsetOf` take the names it brings in, and `@typeInfo` marks the field `is_flattened`
-    - It goes on a field of a struct or of an `extern union` whose type is a struct or an untagged union with named fields: not on a tagged union's variant, a tuple, or in a bit-packed type
+    - It goes on a field of a struct or of an `extern union` whose type is a struct, bit-packed or not, or an untagged union with named fields: not on a tagged union's variant, a tuple, or a field inside a bit-packed type
 - A string literal converts to `^c_char` and `^u8`, as the address of its zero-terminated bytes, so a C function takes one with no cast: `puts("hello")` (#1166)
     - Only a string known at compile time, and only to a read-only pointer; a `[:0]u8` the running program holds still converts where it's written
 - `opaque { ... }` declares an opaque type of its own (#1163)
