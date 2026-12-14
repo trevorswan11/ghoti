@@ -118,7 +118,7 @@ struct lower_options {
 };
 
 // Everything a header declares, in ghoti's terms
-struct module {
+struct module_t {
     std::vector<declaration> declarations{};
     std::vector<skipped>     skipped{};
     // How many system header macros aren't translated, which are too many to list
@@ -128,7 +128,7 @@ struct module {
 };
 
 // Keeps the declarations `allow` names, all of them when it is empty, less the ones `block` names
-auto filter(module&                         translated,
+auto filter(module_t&                       translated,
             const std::vector<std::string>& allow,
             const std::vector<std::string>& block) -> void;
 
