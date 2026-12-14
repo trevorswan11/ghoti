@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include <fmt/format.h>
@@ -18,6 +19,7 @@
 #include "driver/cmd/lsp/json.hh"
 #include "ghoti/config.h"
 #include "support/env.hh"
+#include "support/file_cache.hh"
 #include "support/subprocess.hh"
 
 namespace ghoti::cmd {
@@ -34,6 +36,8 @@ namespace {
 } // namespace
 
 auto env_entries() -> std::vector<env_entry> {
+    std::error_code ec;
+    const auto      working{std::filesystem::current_path(ec)};
     return {
         {"version", GHOTI_VERSION_STR},
         {"git", GHOTI_GIT_INFO},
@@ -47,6 +51,7 @@ auto env_entries() -> std::vector<env_entry> {
         {"compiler_rt", shown(runtime::locate_compiler_rt({}))},
         {"c_headers", shown(mod::find_lib_path("libc/include"))},
         {"cache_dir", shown(user_cache_dir())},
+        {"local_cache_dir", file_cache::local_dir(working).generic_string()},
     };
 }
 

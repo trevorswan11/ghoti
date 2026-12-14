@@ -70,6 +70,7 @@ struct raw_options {
     std::string emit_asm_path;
     std::string emit_uir_path;
     std::string emit_h_path;
+    std::string cache_dir;
     bool        check_all{false};
     bool        recover_syntax{false};
 };
@@ -110,10 +111,15 @@ struct options {
     stdx::option<std::filesystem::path> emit_uir_path{};
     // The C header declaring the program's exports
     stdx::option<std::filesystem::path> emit_h_path{};
+    // `--cache-dir`: where the build keeps what it derives, over the project's own cache folder
+    stdx::option<std::filesystem::path> cache_dir{};
     // Analyzes every declaration, not only what the build's roots reach
     bool check_all{false};
     // Reads past syntax errors as the editor does and analyzes what stands around them
     bool recover_syntax{false};
+
+    // The folder this build keeps what it derives from the project in
+    [[nodiscard]] auto local_cache_dir() const -> std::filesystem::path;
 
     // Every input beside the ghoti source with what it is, in the order it links
     [[nodiscard]] auto other_inputs() const -> std::vector<build_input>;
