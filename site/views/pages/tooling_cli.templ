@@ -140,6 +140,7 @@ uint32_t distance(const Point *a, const Point *b);` }
 				<li><code>int</code>, <code>long</code>, <code>char</code> and the rest: <code>c_int</code>, <code>c_long</code>, <code>c_char</code>. <code>int32_t</code>, <code>size_t</code> and the other fixed typedefs: <code>i32</code>, <code>usize</code></li>
 				<li><code>T *</code>: <code>^mut T</code>. <code>const T *</code>: <code>^T</code>. <code>void *</code>: <code>^mut opaque</code>. A function pointer: <code>builtin.Option(extern fn(...))</code>, since C may leave it null</li>
 				<li>A <code>struct</code> or <code>union</code>: an <code>extern struct</code> or <code>extern union</code>, one name for a tag and a typedef of it. One C never defines: an <code>opaque { "{}" }</code> type of its own. An anonymous member: a <code>{ "@[flatten]" }</code> field</li>
+				<li>A macro that folds to a number, a string or a null pointer: a constant, as <code>#define MAX ((size_t)1 &lt;&lt; 20)</code> is <code>pub const MAX: usize = 1048576;</code>. A macro that names a type, a function or an enumerator: another name for it. A function-like macro isn't translated</li>
 				<li>An <code>enum</code>: an enum with <code>_</code> last, so it holds values the header didn't name, and each enumerator again as a name of the module, as C has it. An unnamed <code>enum</code>: integer constants</li>
 			</ul>
 		</li>

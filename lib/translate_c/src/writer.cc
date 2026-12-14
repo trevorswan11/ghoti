@@ -3,6 +3,7 @@
 #include <string>
 #include <string_view>
 
+#include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
 
 #include "translate_c/model.hh"
@@ -18,6 +19,7 @@ class writer {
 
     [[nodiscard]] auto write() -> std::string {
         if (!options_.banner.empty()) { out_ += fmt::format("// {}\n\n", options_.banner); }
+        for (const auto& decl : translated_.declarations) { declared_.emplace(decl.name); }
         for (const auto& decl : translated_.declarations) {
             decl.body.visit([&](const auto& body) { declare(decl, body); });
         }
@@ -40,10 +42,15 @@ class writer {
         std::string name;
         // Whether the declaration carries the linker's name in place of C's
         bool renamed{false};
+        // Whether that name is declared already, so this is only another name for it
+        bool repeats{false};
     };
-    [[nodiscard]] auto link(const declaration& decl) const -> linked {
+    [[nodiscard]] auto link(const declaration& decl) -> linked {
         if (options_.library.empty()) {
-            return {"extern", named(decl.c_name), decl.c_name != decl.name};
+            const bool renamed{decl.c_name != decl.name};
+            const bool repeats{renamed && (declared_.contains(decl.c_name) ||
+                                           !linked_.emplace(decl.c_name).second)};
+            return {"extern", named(decl.c_name), renamed, repeats};
         }
         if (decl.c_name == decl.name) {
             return {fmt::format("extern(\"{}\")", options_.library), named(decl.name)};
@@ -60,19 +67,26 @@ class writer {
         if (fn.variadic) { parameters += "..."; }
         if (parameters.ends_with(", ")) { parameters.resize(parameters.size() - 2); }
         const auto as{link(decl)};
-        out_ += fmt::format("pub {} const {}: extern fn({}){}: {};\n",
+        if (!as.repeats) {
+            out_ +=
+                fmt::format("pub {} const {}: extern fn({}){}: {};\n",
                             as.external,
                             as.name,
                             parameters,
                             fn.convention.empty() ? std::string{}
                                                   : fmt::format(" callconv(.{})", fn.convention),
                             fn.result);
+        }
         // C's own name for it is the same function
         if (as.renamed) { out_ += fmt::format("pub const {} = {};\n", named(decl.name), as.name); }
     }
 
     auto declare(const declaration& decl, const global_decl& global) -> void {
         const auto as{link(decl)};
+        if (as.repeats) {
+            out_ += fmt::format("// C's '{}' is {}, which is declared\n", decl.name, as.name);
+            return;
+        }
         // A variable has the one name, so without a library it is the linker's
         if (as.renamed) {
             out_ += fmt::format("// C's '{}', under the name the linker knows it by\n", decl.name);
@@ -148,6 +162,9 @@ class writer {
     const module_t&      translated_;
     const write_options& options_;
     std::string          out_;
+    // Every declaration's name, and the linker names declared in place of C's so far
+    ankerl::unordered_dense::set<std::string_view> declared_{};
+    ankerl::unordered_dense::set<std::string_view> linked_{};
 };
 
 } // namespace
