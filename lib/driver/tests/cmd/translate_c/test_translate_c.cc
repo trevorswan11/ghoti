@@ -439,6 +439,120 @@ int step(stmt *_Nonnull s, const int *_Nonnull out, void (*_Nonnull done)(int), 
     }
 }
 
+TEST_CASE("translate-c declares the constants a header's macros fold to") {
+    const auto source{translated(R"(
+#include <stddef.h>
+#define VERSION 3
+#define NAME "widget \"one\"\n"
+#define MAX ((size_t)1 << 20)
+#define MASK 0xFFu
+#define BIG 0x100000000LL
+#define NEG (-5)
+#define SUM (VERSION + 2)
+#define RATIO 1.5
+#define HALF 0.5f
+#define LETTER 'a'
+#define NOTHING ((void *)0)
+#define IS_ON 1 == 1
+)")};
+    INFO(source);
+    const auto flat{flattened(source)};
+    // An `int` is the literal it was, which takes its type from where it is used
+    CHECK(flat.contains("pub const VERSION = 3;"));
+    CHECK(flat.contains("pub const NEG = -5;"));
+    CHECK(flat.contains("pub const SUM = 5;"));
+    CHECK(flat.contains("pub const LETTER = 97;"));
+    CHECK(flat.contains("pub const IS_ON = 1;"));
+    // Any other type is written, by the name the header gave it
+    CHECK(flat.contains("pub const MAX: usize = 1048576;"));
+    CHECK(flat.contains("pub const MASK: c_uint = 255;"));
+    CHECK(flat.contains("pub const BIG: c_longlong = 4294967296;"));
+    CHECK(flat.contains("pub const RATIO = 1.5;"));
+    CHECK(flat.contains("pub const HALF: f32 = 0.5;"));
+    CHECK(flat.contains(R"(pub const NAME = "widget \"one\"\n";)"));
+    CHECK(flat.contains("pub const NOTHING = nullptr;"));
+    CHECK(analyzes(source));
+}
+
+TEST_CASE("translate-c declares a macro that names a type or another declaration as that") {
+    const auto source{translated(R"(
+enum order { FIRST, SECOND };
+int real_fn(void);
+struct SELF { int x; };
+#define HANDLE void *
+#define uint unsigned int
+#define ROW struct SELF
+#define ALIAS_FN real_fn
+#define ALIAS_E SECOND
+#define SELF SELF
+)")};
+    INFO(source);
+    const auto flat{flattened(source)};
+    CHECK(flat.contains("pub const HANDLE = ^mut opaque;"));
+    CHECK(flat.contains("pub const uint = c_uint;"));
+    CHECK(flat.contains("pub const ROW = SELF;"));
+    CHECK(flat.contains("pub const ALIAS_FN = real_fn;"));
+    CHECK(flat.contains("pub const ALIAS_E = SECOND;"));
+    // A macro that only names itself leaves the declaration as it is
+    CHECK_FALSE(flat.contains("// - SELF"));
+    CHECK(analyzes(source));
+}
+
+TEST_CASE("translate-c says which macros it could not make constants of") {
+    const auto source{translated(R"(
+extern int counter;
+#define TWICE(x) ((x) * 2)
+#define STMT do { } while (0)
+#define RUNTIME (counter + 1)
+#define ATTR __attribute__((unused))
+#define counter counter_v2
+#define EMPTY
+#define GONE 1
+#undef GONE
+)")};
+    INFO(source);
+    const auto flat{flattened(source)};
+    CHECK(flat.contains("// - TWICE: it is a function-like macro"));
+    CHECK(flat.contains("// - STMT: its expansion is not a constant or a type"));
+    CHECK(flat.contains("// - RUNTIME: its expansion is not a constant"));
+    CHECK(flat.contains("// - ATTR: its expansion is not a constant or a type"));
+    CHECK(flat.contains("// - counter: a declaration already has its name"));
+    // One that expands to nothing, or is undefined again, says nothing
+    CHECK_FALSE(flat.contains("EMPTY"));
+    CHECK_FALSE(flat.contains("GONE"));
+    CHECK_FALSE(flat.contains("pub const TWICE"));
+    CHECK(analyzes(source));
+}
+
+TEST_CASE("translate-c leaves a system header's untranslated macros unlisted") {
+    tempdir system{"translate_c_system"};
+    system.write("sys.h", "#define SYS_LIMIT 64\n#define SYS_CALL(x) (x)\n#define SYS_RUN (f())\n");
+    const auto flat{flattened(translated("#include <sys.h>\n#define OWN_CALL(x) (x)\n",
+                                         {.system_include_dirs = {system.path.string()}}))};
+    INFO(flat);
+    CHECK(flat.contains("pub const SYS_LIMIT = 64;"));
+    CHECK(flat.contains("// - OWN_CALL: it is a function-like macro"));
+    CHECK_FALSE(flat.contains("SYS_CALL"));
+    CHECK_FALSE(flat.contains("SYS_RUN"));
+}
+
+TEST_CASE("translate-c declares a linker name once, however many C names share it") {
+    const auto source{translated(R"(
+int fprintf_like(const char *fmt, ...);
+int ms_fprintf(const char *fmt, ...) __asm__("fprintf_like");
+int first(void) __asm__("shared");
+int second(void) __asm__("shared");
+)")};
+    INFO(source);
+    const auto flat{flattened(source)};
+    CHECK(flat.contains("pub extern const fprintf_like: extern fn(fmt: ^c_char, ...): c_int;"));
+    CHECK(flat.contains("pub const ms_fprintf = fprintf_like;"));
+    CHECK(flat.contains("pub extern const shared: extern fn(): c_int;"));
+    CHECK(flat.contains("pub const first = shared;"));
+    CHECK(flat.contains("pub const second = shared;"));
+    CHECK(analyzes(source));
+}
+
 TEST_CASE("translate-c writes to the file '-o' names") {
     tempdir dir{"translate_c_out"};
     dir.write("api.h", "int answer(void);\n");

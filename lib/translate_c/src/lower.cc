@@ -7,9 +7,11 @@
 #include <vector>
 
 #include <ankerl/unordered_dense.h>
+#include <clang/AST/APValue.h>
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/Attr.h>
 #include <clang/AST/Decl.h>
+#include <clang/AST/Expr.h>
 #include <clang/AST/RecordLayout.h>
 #include <clang/AST/Type.h>
 #include <clang/Basic/SourceManager.h>
@@ -53,6 +55,9 @@ constexpr known_typedef KNOWN_TYPEDEFS[]{
     {"intptr_t", "isize", 0, true},
 };
 
+constexpr std::string_view VALUE_PROBE_PREFIX{"__ghoti_macro_value_"};
+constexpr std::string_view TYPE_PROBE_PREFIX{"__ghoti_macro_type_"};
+
 // What a typedef is written as where it is used, and the declaration that is when it is one
 struct named_type {
     spelled                   text;
@@ -61,13 +66,16 @@ struct named_type {
 
 class lowerer {
   public:
-    lowerer(clang::ASTContext& context, const lower_options& options) noexcept
-        : context_{context}, options_{options} {}
+    lowerer(clang::ASTContext&        context,
+            const lower_options&      options,
+            const std::vector<macro>& macros) noexcept
+        : context_{context}, options_{options}, macros_{macros} {}
 
     [[nodiscard]] auto lower() -> module {
         const auto* unit{context_.getTranslationUnitDecl()};
         note_ordinary_names(*unit);
         for (const auto* decl : unit->decls()) { top_level(*decl); }
+        for (usize i{0}; i < macros_.size(); ++i) { macro_constant(i); }
         for (const auto& [name, alias] : field_aliases_) {
             out_.declarations.emplace_back(alias,
                                            alias,
@@ -172,7 +180,28 @@ class lowerer {
         out_.skipped.emplace_back(decl.getNameAsString(), std::move(reason), origin_of(decl));
     }
 
+    // The macro a probing declaration asks about, when `decl` is one
+    [[nodiscard]] static auto probed(const clang::NamedDecl& decl, std::string_view prefix)
+        -> stdx::option<usize> {
+        const auto name{decl.getNameAsString()};
+        if (!name.starts_with(prefix)) { return stdx::none; }
+        return static_cast<usize>(std::stoull(name.substr(prefix.size())));
+    }
+
     auto top_level(const clang::Decl& decl) -> void {
+        // What clang made of a macro is kept for when the macros are declared, after the rest
+        if (const auto* var{llvm::dyn_cast<clang::VarDecl>(&decl)}) {
+            if (const auto index{probed(*var, VALUE_PROBE_PREFIX)}) {
+                if (!var->isInvalidDecl()) { macro_values_.emplace(*index, var); }
+                return;
+            }
+        }
+        if (const auto* alias{llvm::dyn_cast<clang::TypedefNameDecl>(&decl)}) {
+            if (const auto index{probed(*alias, TYPE_PROBE_PREFIX)}) {
+                if (!alias->isInvalidDecl()) { macro_types_.emplace(*index, alias); }
+                return;
+            }
+        }
         if (decl.isImplicit() || decl.isInvalidDecl()) { return; }
         if (const auto* fn{llvm::dyn_cast<clang::FunctionDecl>(&decl)}) { return function(*fn); }
         if (const auto* var{llvm::dyn_cast<clang::VarDecl>(&decl)}) { return global(*var); }
@@ -182,7 +211,13 @@ class lowerer {
         if (const auto* tag{llvm::dyn_cast<clang::TagDecl>(&decl)}) {
             // An unnamed enum declares only its enumerators
             const auto* en{llvm::dyn_cast<clang::EnumDecl>(tag)};
-            if (en && !tag->hasNameForLinkage()) { return loose_enumerators(*en); }
+            if (en && !tag->hasNameForLinkage()) {
+                // The one that marks where the header ends isn't the header's
+                const auto items{en->enumerators()};
+                const bool sentinel{items.begin() != items.end() &&
+                                    items.begin()->getName() == "__ghoti_end_of_header"};
+                return sentinel ? void() : loose_enumerators(*en);
+            }
             if (tag->hasNameForLinkage()) { DISCARD(tag_name(*tag)); }
         }
     }
@@ -264,6 +299,150 @@ class lowerer {
             return {.text = stdx::err{fmt::format("its type '{}' is not translated", name)}};
         }
         return {.text = quoted(name), .declared = name};
+    }
+
+    // Whether a function, type or constant is declared under `name`, which a macro may alias
+    [[nodiscard]] auto aliasable(std::string_view name) const -> bool {
+        for (const auto& decl : out_.declarations) {
+            if (decl.name == name) { return !decl.body.is<global_decl>(); }
+            const auto en{decl.body.as_opt<enum_decl>()};
+            if (en && std::ranges::any_of(en->enumerators, [&](const enumerator& item) {
+                    return item.name == name;
+                })) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    [[nodiscard]] auto taken(std::string_view name) const -> bool {
+        return std::ranges::any_of(out_.declarations, [&](const declaration& decl) {
+            const auto en{decl.body.as_opt<enum_decl>()};
+            return decl.name == name ||
+                   (en && std::ranges::any_of(en->enumerators, [&](const enumerator& item) {
+                        return item.name == name;
+                    }));
+        });
+    }
+
+    // A string's bytes as a ghoti literal writes them
+    [[nodiscard]] static auto string_literal(llvm::StringRef bytes) -> std::string {
+        std::string out{"\""};
+        for (const char c : bytes) {
+            const auto byte{static_cast<unsigned char>(c)};
+            switch (c) {
+            case '\\': out += "\\\\"; break;
+            case '"':  out += "\\\""; break;
+            case '\n': out += "\\n"; break;
+            case '\t': out += "\\t"; break;
+            case '\r': out += "\\r"; break;
+            default:
+                if (byte < 0x20 || byte >= 0x7f) {
+                    out += fmt::format("\\x{:02x}", byte);
+                } else {
+                    out += c;
+                }
+            }
+        }
+        return out + "\"";
+    }
+
+    // The constant a macro's expansion folds to, typed where a literal of its own wouldn't be
+    [[nodiscard]] auto macro_value(const clang::VarDecl& probe)
+        -> stdx::result<constant_decl, std::string> {
+        const auto* value{probe.evaluateValue()};
+        if (!value) { return stdx::err{std::string{"its expansion is not a constant"}}; }
+        const auto type{probe.getType().getCanonicalType().getUnqualifiedType()};
+        if (value->isInt()) {
+            const auto* basic{llvm::dyn_cast<clang::BuiltinType>(type.getTypePtr())};
+            if (!basic) { return stdx::err{std::string{"its value is of a type no literal has"}}; }
+            if (basic->getKind() == clang::BuiltinType::Bool) {
+                return constant_decl{.value = value->getInt().isZero() ? "false" : "true"};
+            }
+            // An `int` reads as the literal it was, which takes its type from where it is used
+            if (basic->getKind() == clang::BuiltinType::Int) {
+                return constant_decl{.value = decimal(value->getInt())};
+            }
+            // The type it was cast to is kept by its own name, as `size_t` is `usize`
+            return constant_decl{.type  = TRY(spell(probe.getType().getUnqualifiedType())),
+                                 .value = decimal(value->getInt())};
+        }
+        if (value->isFloat()) {
+            const auto& number{value->getFloat()};
+            if (!number.isFinite()) {
+                return stdx::err{std::string{"its value is not a finite number"}};
+            }
+            llvm::SmallString<40> text;
+            number.toString(text);
+            std::string written{text};
+            if (written.find_first_of(".eE") == std::string::npos) { written += ".0"; }
+            const auto* basic{llvm::dyn_cast<clang::BuiltinType>(type.getTypePtr())};
+            if (basic && basic->getKind() == clang::BuiltinType::Double) {
+                return constant_decl{.value = std::move(written)};
+            }
+            if (!basic) { return stdx::err{std::string{"its value is of a type no literal has"}}; }
+            return constant_decl{.type = TRY(builtin(*basic)), .value = std::move(written)};
+        }
+        if (value->isLValue()) {
+            if (value->isNullPointer()) { return constant_decl{.value = "nullptr"}; }
+            const auto* base{value->getLValueBase().dyn_cast<const clang::Expr*>()};
+            const auto* text{base ? llvm::dyn_cast<clang::StringLiteral>(base) : nullptr};
+            if (text && (text->isOrdinary() || text->isUTF8()) &&
+                value->getLValueOffset().isZero()) {
+                return constant_decl{.value = string_literal(text->getBytes())};
+            }
+        }
+        return stdx::err{std::string{"its value is not a number or a string"}};
+    }
+
+    auto macro_constant(usize index) -> void {
+        const auto& defined{macros_[index]};
+        // A system header's macros that aren't constants are too many to say each of
+        const auto refuse{[&](std::string reason) {
+            if (defined.in_system_header) { return; }
+            out_.skipped.emplace_back(defined.name, std::move(reason), defined.from);
+        }};
+        if (defined.unreadable) { return refuse(*defined.unreadable); }
+        // `#define name name` and a guard around a declaration leave the declaration as it is
+        if (taken(defined.name)) {
+            if (defined.names && *defined.names == defined.name) { return; }
+            return refuse("a declaration already has its name");
+        }
+
+        // Another name for a function, a type or a constant is that declaration again
+        if (defined.names && aliasable(*defined.names)) {
+            out_.declarations.emplace_back(defined.name,
+                                           defined.name,
+                                           defined.from,
+                                           alias_decl{.type = quoted(*defined.names)},
+                                           std::vector<std::string>{*defined.names});
+            return;
+        }
+
+        if (const auto found{macro_values_.find(index)};
+            found != macro_values_.end() && !defined.value_failed) {
+            auto constant{macro_value(*found->second)};
+            if (!constant) { return refuse(constant.error()); }
+            out_.declarations.emplace_back(
+                defined.name, defined.name, defined.from, std::move(*constant));
+            return;
+        }
+        if (const auto found{macro_types_.find(index)};
+            found != macro_types_.end() && !defined.type_failed) {
+            using_.emplace_back();
+            auto type{spell(found->second->getUnderlyingType())};
+            auto uses{std::move(using_.back())};
+            using_.pop_back();
+            if (!type) { return refuse(type.error()); }
+            if (*type == "void") { *type = "opaque"; }
+            out_.declarations.emplace_back(defined.name,
+                                           defined.name,
+                                           defined.from,
+                                           alias_decl{.type = std::move(*type)},
+                                           std::move(uses));
+            return;
+        }
+        refuse("its expansion is not a constant or a type");
     }
 
     auto loose_enumerators(const clang::EnumDecl& en) -> void {
@@ -583,9 +762,13 @@ class lowerer {
     }
 
   private:
-    clang::ASTContext&   context_;
-    const lower_options& options_;
-    module               out_;
+    clang::ASTContext&        context_;
+    const lower_options&      options_;
+    const std::vector<macro>& macros_;
+    module                    out_;
+    // What clang made of each macro's expansion as a value and as a type, by the macro's index
+    ankerl::unordered_dense::map<usize, const clang::VarDecl*>         macro_values_{};
+    ankerl::unordered_dense::map<usize, const clang::TypedefNameDecl*> macro_types_{};
     // The declarations named while each declaration being read is, innermost last
     std::vector<std::vector<std::string>> using_{};
     // The field names of each record being read, innermost last, and the aliases they forced
@@ -600,8 +783,18 @@ class lowerer {
 
 } // namespace
 
-auto lower(clang::ASTContext& context, const lower_options& options) -> module {
-    return lowerer{context, options}.lower();
+auto value_probe_name(usize index) -> std::string {
+    return fmt::format("{}{}", VALUE_PROBE_PREFIX, index);
+}
+
+auto type_probe_name(usize index) -> std::string {
+    return fmt::format("{}{}", TYPE_PROBE_PREFIX, index);
+}
+
+auto lower(clang::ASTContext&        context,
+           const lower_options&      options,
+           const std::vector<macro>& macros) -> module {
+    return lowerer{context, options, macros}.lower();
 }
 
 } // namespace ghoti::translate_c

@@ -1,10 +1,15 @@
 #include "translate_c/reader.hh"
 
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
 #include <clang/AST/ASTConsumer.h>
 #include <clang/Basic/Diagnostic.h>
 #include <clang/Basic/DiagnosticIDs.h>
@@ -13,10 +18,18 @@
 #include <clang/Frontend/CompilerInstance.h>
 #include <clang/Frontend/CompilerInvocation.h>
 #include <clang/Frontend/FrontendAction.h>
+#include <clang/Frontend/FrontendActions.h>
+#include <clang/Lex/MacroInfo.h>
+#include <clang/Lex/Preprocessor.h>
+#include <clang/Lex/PreprocessorOptions.h>
+#include <fmt/format.h>
 #include <llvm/ADT/SmallString.h>
+#include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/VirtualFileSystem.h>
 #include <llvm/TargetParser/Host.h>
 #include <llvm/TargetParser/Triple.h>
+#include <stdx/types.hh>
+#include <stdx/utility.hh>
 
 #include "lower.hh"
 #include "system_includes.hh"
@@ -25,10 +38,21 @@ namespace ghoti::translate_c {
 
 namespace {
 
-// Keeps what clang reports, each with the place in the header it names
+// The 0-based line of the declaration that follows the header in the file that probes it
+constexpr usize SENTINEL_LINE{1};
+
+// Keeps what clang reports, each with the place it names, less what it says of the probes
 class collector final : public clang::DiagnosticConsumer {
   public:
-    explicit collector(std::vector<read_diagnostic>& out) noexcept : out_{out} {}
+    collector(std::vector<read_diagnostic>& out, std::string probes, read_diagnostic end) noexcept
+        : out_{out}, probes_{std::move(probes)}, header_end_{std::move(end)} {}
+
+    // Whether clang found an error in what the caller wrote, so nothing can be translated
+    [[nodiscard]] auto failed() const noexcept -> bool { return failed_; }
+    // Whether clang took issue with the probe on a 0-based line: an error, or anything at all
+    [[nodiscard]] auto probe_failed(usize line, bool any) const -> bool {
+        return probe_errors_.contains(line) || (any && probe_warnings_.contains(line));
+    }
 
     auto HandleDiagnostic(clang::DiagnosticsEngine::Level level, const clang::Diagnostic& info)
         -> void override {
@@ -52,50 +76,167 @@ class collector final : public clang::DiagnosticConsumer {
                 diagnostic.column = at.getColumn() - 1;
             }
         }
+
+        // What the header left unfinished is only found past its end, where the sentinel is
+        if (!probes_.empty() && diagnostic.path == probes_ && diagnostic.line <= SENTINEL_LINE) {
+            diagnostic.path   = header_end_.path;
+            diagnostic.line   = header_end_.line;
+            diagnostic.column = header_end_.column;
+        }
+
+        // A probe clang can't make sense of only says its macro isn't a constant or a type
+        const bool probing{!probes_.empty() && diagnostic.path == probes_};
+        in_probe_ = level == Note ? in_probe_ : probing;
+        if (probing && diagnostic.level == severity::ERROR) {
+            probe_errors_.emplace(diagnostic.line);
+        } else if (probing && diagnostic.level == severity::WARNING) {
+            probe_warnings_.emplace(diagnostic.line);
+        }
+        if (in_probe_) { return; }
+        failed_ |= diagnostic.level == severity::ERROR;
         out_.emplace_back(std::move(diagnostic));
     }
 
   private:
     std::vector<read_diagnostic>& out_;
+    std::string                   probes_;
+    // Where the header's text ends, which an error past it is reported at
+    read_diagnostic header_end_;
+    bool            failed_{false};
+    // Whether the last diagnostic that wasn't a note was a probe's, whose notes go with it
+    bool                                in_probe_{false};
+    ankerl::unordered_dense::set<usize> probe_errors_{};
+    ankerl::unordered_dense::set<usize> probe_warnings_{};
+};
+
+// Notes each macro the header leaves defined, in the order they were
+class collecting_macros final : public clang::PreprocessOnlyAction {
+  public:
+    explicit collecting_macros(std::vector<macro>& out) noexcept : out_{out} {}
+
+  protected:
+    auto EndSourceFileAction() -> void override {
+        auto& preprocessor{getCompilerInstance().getPreprocessor()};
+        auto& sources{preprocessor.getSourceManager()};
+        struct defined {
+            const clang::IdentifierInfo* name;
+            const clang::MacroInfo*      info;
+        };
+        std::vector<defined> found;
+        for (const auto& entry : preprocessor.macros()) {
+            const auto* info{preprocessor.getMacroInfo(entry.first)};
+            // The compiler's and the command line's own, and one that expands to nothing, are skipped
+            if (!info || info->isBuiltinMacro() || info->getNumTokens() == 0) { continue; }
+            const auto at{info->getDefinitionLoc()};
+            if (at.isInvalid() || sources.isWrittenInBuiltinFile(at) ||
+                sources.isWrittenInCommandLineFile(at)) {
+                continue;
+            }
+            found.emplace_back(entry.first, info);
+        }
+        std::ranges::sort(found, [&](const defined& lhs, const defined& rhs) {
+            return sources.isBeforeInTranslationUnit(lhs.info->getDefinitionLoc(),
+                                                     rhs.info->getDefinitionLoc());
+        });
+
+        for (const auto& [name, info] : found) {
+            const auto at{sources.getPresumedLoc(info->getDefinitionLoc())};
+            macro      read{
+                .name = name->getName().str(),
+                .from = at.isValid() ? origin{at.getFilename(), at.getLine()} : origin{},
+                .in_system_header = sources.isInSystemHeader(info->getDefinitionLoc()),
+            };
+            if (info->isFunctionLike()) {
+                read.unreadable.emplace("it is a function-like macro");
+            } else if (!is_expression_shaped(info->tokens())) {
+                read.unreadable.emplace("its expansion is not a constant or a type");
+            } else if (info->getNumTokens() == 1 &&
+                       info->tokens().front().is(clang::tok::identifier)) {
+                read.names.emplace(info->tokens().front().getIdentifierInfo()->getName().str());
+            }
+            out_.emplace_back(std::move(read));
+        }
+    }
+
+  private:
+    // Whether the tokens could be one expression or type, so a probe of them ends where it should
+    [[nodiscard]] static auto is_expression_shaped(llvm::ArrayRef<clang::Token> tokens) -> bool {
+        i64 parens{0};
+        i64 brackets{0};
+        for (const auto& token : tokens) {
+            switch (token.getKind()) {
+            case clang::tok::l_brace:
+            case clang::tok::r_brace:
+            case clang::tok::semi:
+            case clang::tok::hash:
+            case clang::tok::hashhash: return false;
+            case clang::tok::l_paren:  ++parens; break;
+            case clang::tok::r_paren:  --parens; break;
+            case clang::tok::l_square: ++brackets; break;
+            case clang::tok::r_square: --brackets; break;
+            default:                   break;
+            }
+            if (parens < 0 || brackets < 0) { return false; }
+        }
+        return parens == 0 && brackets == 0;
+    }
+
+  private:
+    std::vector<macro>& out_;
 };
 
 // Lowers the translation unit once clang has read all of it without an error
 class translating final : public clang::ASTFrontendAction {
   public:
-    translating(module& out, const lower_options& options) noexcept
-        : out_{out}, options_{options} {}
+    translating(module&              out,
+                const lower_options& options,
+                std::vector<macro>&  macros,
+                const collector&     reported) noexcept
+        : out_{out}, options_{options}, macros_{macros}, reported_{reported} {}
 
   protected:
     auto CreateASTConsumer(clang::CompilerInstance&, llvm::StringRef)
         -> std::unique_ptr<clang::ASTConsumer> override {
         class consumer final : public clang::ASTConsumer {
           public:
-            consumer(module& out, const lower_options& options) noexcept
-                : out_{out}, options_{options} {}
+            explicit consumer(translating& action) noexcept : action_{action} {}
 
             auto HandleTranslationUnit(clang::ASTContext& context) -> void override {
-                if (context.getDiagnostics().hasErrorOccurred()) { return; }
-                out_ = lower(context, options_);
+                if (action_.reported_.failed()) { return; }
+                // A probe clang read with a complaint isn't what its macro means
+                for (auto& probed : action_.macros_) {
+                    probed.value_failed = action_.reported_.probe_failed(probed.value_line, false);
+                    probed.type_failed  = action_.reported_.probe_failed(probed.type_line, true);
+                }
+                action_.out_ = lower(context, action_.options_, action_.macros_);
             }
 
           private:
-            module&              out_;
-            const lower_options& options_;
+            translating& action_;
         };
-        return std::make_unique<consumer>(out_, options_);
+        return std::make_unique<consumer>(*this);
     }
 
   private:
     module&              out_;
     const lower_options& options_;
+    std::vector<macro>&  macros_;
+    const collector&     reported_;
 };
 
-// The arguments clang's frontend takes to read the header as `options` asks
+// The arguments clang's frontend takes to read `input` as `options` asks
 [[nodiscard]] auto frontend_arguments(const read_options&   options,
                                       const llvm::Triple&   triple,
-                                      const system_headers& system) {
-    std::vector<std::string> args{
-        "-triple", triple.str(), "-x", "c", "-std=" + options.standard, "-fsyntax-only"};
+                                      const system_headers& system,
+                                      const std::string&    input) {
+    std::vector<std::string> args{"-triple",
+                                  triple.str(),
+                                  "-x",
+                                  "c",
+                                  "-std=" + options.standard,
+                                  "-fsyntax-only",
+                                  "-ferror-limit",
+                                  "0"};
     // Visual Studio's headers are written for Microsoft's compiler, whatever the environment
     if (system.microsoft || triple.isWindowsMSVCEnvironment()) {
         args.insert(args.end(),
@@ -121,8 +262,53 @@ class translating final : public clang::ASTFrontendAction {
         args.insert(args.end(), {"-include", file});
     }
     args.insert(args.end(), options.extra_args.begin(), options.extra_args.end());
-    args.emplace_back(options.header.string());
+    args.emplace_back(input);
     return args;
+}
+
+// Where the text of the header at `path` ends, past any line breaks that close it
+[[nodiscard]] auto end_of(const std::string& path) -> read_diagnostic {
+    read_diagnostic end{.level = severity::ERROR, .message = {}, .path = path};
+    std::ifstream   in{path, std::ios::binary};
+    std::string     line;
+    for (usize at{0}; std::getline(in, line); ++at) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) { line.pop_back(); }
+        if (line.empty()) { continue; }
+        end.line   = at;
+        end.column = line.size();
+    }
+    return end;
+}
+
+// Runs `action` on what `args` name, `probes` standing in for the file at `probes_path`
+[[nodiscard]] auto run(clang::FrontendAction&          action,
+                       const std::vector<std::string>& args,
+                       collector&                      consumer,
+                       const std::string&              probes_path,
+                       const std::string&              probes) -> bool {
+    std::vector<const char*> argv;
+    for (const auto& arg : args) { argv.emplace_back(arg.c_str()); }
+
+    clang::DiagnosticOptions argument_options;
+    clang::DiagnosticsEngine argument_diagnostics{
+        clang::DiagnosticIDs::create(), argument_options, &consumer, false};
+    auto invocation{std::make_shared<clang::CompilerInvocation>()};
+    if (!clang::CompilerInvocation::CreateFromArgs(*invocation, argv, argument_diagnostics)) {
+        return false;
+    }
+
+    // Each diagnostic is reported by the caller, which needs no count after them
+    invocation->getDiagnosticOpts().ShowCarets = false;
+    if (!probes_path.empty()) {
+        invocation->getPreprocessorOpts().addRemappedFile(
+            probes_path, llvm::MemoryBuffer::getMemBufferCopy(probes, probes_path).release());
+    }
+    clang::CompilerInstance compiler{std::move(invocation)};
+    compiler.createVirtualFileSystem(llvm::vfs::getRealFileSystem(), &consumer);
+    compiler.createDiagnostics(&consumer, false);
+    // Clang counts a probe it couldn't read as an error, which the consumer knows to leave out
+    DISCARD(compiler.ExecuteAction(action));
+    return true;
 }
 
 } // namespace
@@ -138,27 +324,40 @@ auto read(const read_options& options) -> read_result {
                            options.system_include_dirs.begin(),
                            options.system_include_dirs.end());
 
-    const auto               args{frontend_arguments(options, triple, system)};
-    std::vector<const char*> argv;
-    for (const auto& arg : args) { argv.emplace_back(arg.c_str()); }
-
-    collector                consumer{result.diagnostics};
-    clang::DiagnosticOptions argument_options;
-    clang::DiagnosticsEngine argument_diagnostics{
-        clang::DiagnosticIDs::create(), argument_options, &consumer, false};
-    auto invocation{std::make_shared<clang::CompilerInvocation>()};
-    if (!clang::CompilerInvocation::CreateFromArgs(*invocation, argv, argument_diagnostics)) {
-        result.failed = true;
-        return result;
+    // What the header leaves defined is only known once it is preprocessed, so that is done first
+    std::error_code    ec;
+    const auto         header{std::filesystem::absolute(options.header, ec).generic_string()};
+    std::vector<macro> macros;
+    std::vector<read_diagnostic> preprocessing;
+    {
+        collector         ignored{preprocessing, {}, {}};
+        collecting_macros action{macros};
+        DISCARD(run(action, frontend_arguments(options, triple, system, header), ignored, {}, {}));
     }
 
-    // Each diagnostic is reported by the caller, which needs no count after them
-    invocation->getDiagnosticOpts().ShowCarets = false;
-    clang::CompilerInstance compiler{std::move(invocation)};
-    compiler.createVirtualFileSystem(llvm::vfs::getRealFileSystem(), &consumer);
-    compiler.createDiagnostics(&consumer, false);
-    translating action{result.translated, options.lowering};
-    result.failed = !compiler.ExecuteAction(action) || compiler.getDiagnostics().hasErrorOccurred();
+    // Clang folds each macro as an initializer and as a type, in a file that includes the header
+    const auto  probes_path{header + ".ghoti-translate-c.c"};
+    std::string probes{fmt::format("#include \"{}\"\nenum {{ __ghoti_end_of_header }};\n", header)};
+    usize       line{SENTINEL_LINE + 1};
+    for (usize i{0}; i < macros.size(); ++i) {
+        if (macros[i].unreadable) { continue; }
+        macros[i].value_line = line++;
+        macros[i].type_line  = line++;
+        probes += fmt::format("__auto_type {} = ({});\ntypedef {} {};\n",
+                              value_probe_name(i),
+                              macros[i].name,
+                              macros[i].name,
+                              type_probe_name(i));
+    }
+
+    collector   consumer{result.diagnostics, probes_path, end_of(header)};
+    translating action{result.translated, options.lowering, macros, consumer};
+    const bool  made{run(action,
+                         frontend_arguments(options, triple, system, probes_path),
+                         consumer,
+                         probes_path,
+                         probes)};
+    result.failed = !made || consumer.failed();
     return result;
 }
 
