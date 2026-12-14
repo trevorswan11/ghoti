@@ -66,6 +66,7 @@
 (parameter name: (identifier) @variable.parameter)
 (impl_parameter name: (identifier) @variable.parameter)
 (import_statement alias: (identifier) @type)
+(import_statement language: (identifier) @keyword)
 (errdefer_statement capture: (identifier) @variable.parameter)
 (capture (identifier) @variable.parameter)
 (field_shorthand_pattern name: (identifier) @variable.parameter)

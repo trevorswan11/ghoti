@@ -109,6 +109,23 @@ TEST_CASE("A function type is written inside a field's type, as a nullable callb
     )");
 }
 
+TEST_CASE("A C header import parses, and says it can't be read yet") {
+    CHECK(helpers::raised("import c \"sqlite3.h\" as sqlite;\npub const main = fn(): void {};",
+                          sema::error::C_HEADER_IMPORT_UNAVAILABLE));
+    // Inside a function and inside a type too
+    CHECK(helpers::raised("pub const f = fn(): void { import c \"a.h\" as a; };",
+                          sema::error::C_HEADER_IMPORT_UNAVAILABLE));
+    CHECK(helpers::raised("const S = struct { import c \"a.h\" as a; };\nconst v: S = .{};",
+                          sema::error::C_HEADER_IMPORT_UNAVAILABLE));
+    // It needs a name like any file import
+    helpers::test_parser_fail(
+        "import c \"sqlite3.h\";",
+        syntax::diagnostic{"All file imports must be aliased to an identifier",
+                           syntax::error::FILE_IMPORT_MISSING_ALIAS,
+                           0,
+                           0});
+}
+
 TEST_CASE("An opaque's body holds no fields") {
     helpers::test_parser_fail(
         "const File = opaque { fd: i32 };",

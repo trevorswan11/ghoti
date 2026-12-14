@@ -309,6 +309,8 @@ class generator {
     // `owner` is the namespace's instruction, none for the module
     auto add_value_decl(const ast::decl_stmt& decl, ast::node_id node, stdx::option<inst_id> owner)
         -> decl_id;
+    // Reports `import c "h.h"`, which nothing reads yet, and answers whether `import` is one
+    auto refuse_c_header(ast::node_id node, const ast::import_stmt& import) -> bool;
     auto add_import_decl(ast::node_id            node,
                          const ast::import_stmt& import,
                          stdx::option<inst_id>   owner) -> decl_id;

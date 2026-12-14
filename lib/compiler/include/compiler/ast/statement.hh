@@ -157,6 +157,8 @@ class AST;
 struct import_stmt {
     import_payload_handle                  payload;
     stdx::option<discardable_ident_handle> alias;
+    // `import c "header.h" as name;`: the file is a C header, to be read through translate-c
+    bool is_c_header{false};
 
     [[nodiscard]] static constexpr auto is_public(ast::node_id id) noexcept -> bool {
         return id.get_token_type() == syntax::token_type_t::PUBLIC;

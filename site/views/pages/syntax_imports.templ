@@ -13,6 +13,7 @@ templ SyntaxImportsPage() {
 		<li>The standard file extension for ghoti files is <code>.gh</code></li>
 		<li>Both file and library imports allow an identifier alias using the <code>as</code> keyword, with this being required for user imports</li>
 		<li>An import can be marked public in order to expose it to the outside world when the enclosing file is imported</li>
+		<li><code>import c "header.h" as name;</code> is the spelling reserved for importing a C header directly. It parses and formats, but nothing reads the header yet: write its declarations with <code>ghoti translate-c</code> and import the file that gives</li>
 		<li>Note that these statements are private by default and can be prefixed with <code>pub</code> to unrestrict visibility</li>
 	</ul>
 	<pre>

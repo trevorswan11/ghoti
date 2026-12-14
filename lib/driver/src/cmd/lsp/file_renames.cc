@@ -45,7 +45,7 @@ auto import_edits(const mod::module_manager& manager, gsl::span<const moved_path
         for (const auto id : m.ast.nodes_of<ast::import_stmt>()) {
             const auto& import_node{m.ast.get_as<ast::import_stmt>(id)};
             const auto  file{m.ast.get_as_opt<ast::string_expr>(import_node.payload)};
-            if (!file) { continue; }
+            if (!file || import_node.is_c_header) { continue; }
 
             // The same file, named from wherever the importer ends up
             const auto target{(m.parent_path / file->value).lexically_normal()};

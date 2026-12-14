@@ -1261,6 +1261,9 @@ auto dumper::visit(node_id id, const import_stmt& import_stmt) -> void {
     {
         const indent::guard g{indent_, false};
         fmt::println(out_, "{}Public: {}", indent_.current_branch(), import_stmt::is_public(id));
+        if (import_stmt.is_c_header) {
+            fmt::println(out_, "{}C header: true", indent_.current_branch());
+        }
     }
 
     const auto has_alias{import_stmt.alias.has_value()};
