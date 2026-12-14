@@ -1,5 +1,4 @@
-//! The schema a package's `ghoti.gh` is checked against. Data only: the compiler reads the value
-//! of `package`, so nothing here runs during a build
+//! The schema a package's `ghoti.gh` is checked against, data only since nothing here runs
 
 /// A whole package, the value of `pub const package` in `ghoti.gh`
 pub const Package = struct {

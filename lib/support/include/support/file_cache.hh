@@ -22,8 +22,7 @@ constexpr std::string_view LOCAL_DIR_ENV{"GHOTI_LOCAL_CACHE_DIR"};
 // The project `folder` belongs to: the nearest folder at or above it holding a manifest, else it
 [[nodiscard]] auto project_root(const std::filesystem::path& folder) -> std::filesystem::path;
 
-// Where a build started from `folder` keeps what it derives: `chosen`, else the environment's,
-// else the cache folder at the project's root
+// Where a build from `folder` keeps what it derives: `chosen`, the environment's, else the root's
 [[nodiscard]] auto local_dir(const std::filesystem::path&               folder,
                              const stdx::option<std::filesystem::path>& chosen = stdx::none)
     -> std::filesystem::path;
