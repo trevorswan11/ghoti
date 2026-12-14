@@ -1342,6 +1342,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - It has no size, so it is refused wherever an `opaque` is
     - `--emit-h` declares it as `typedef struct File File;`
 - Fixed: an `extern packed union` was sized and aligned as if it weren't packed, so `@sizeOf` and `@alignOf` disagreed with where its fields and neighbors really sit; it is as wide as its widest field and aligned to one byte, as C's is
+- Fixed: a function type nested in a field's type, as in `visit: builtin.Option(extern fn(node: ^Node): void)`, was refused as a function literal outside a function; a bodyless signature is the type it spells wherever a type is written (#1189)
 - Fixed: an `@[align(n)]` below a field's own alignment was silently ignored outside an `extern packed struct`, so `extern struct { a: u8, @[align(1)] b: u32 }` read as packed and wasn't; it is now an error that names `extern packed struct` (#1167)
 - Fixed: the `.ptr` of a string literal or any other `[n:0]T` known at compile time pointed at its elements without their terminator, so C read on into whatever lay next
 - Fixed: an `opaque` was only refused as a by-value parameter, return or annotated local; it is now refused wherever a size is needed (#1162)

@@ -2494,6 +2494,8 @@ class analyzer {
     // The declaration a module-level literal took, which any further literal in it is named for
     stdx::option<decl_id>                          declared_;
     stdx::option<decl_id>                          statement_;
+    // Whether a written type is being evaluated, where a bodyless signature is a function type
+    bool typing_{false};
     stdx::option<instance&>                        fn_;
     stdx::option<gir::function&>                   gir_fn_;
     gir::builder                                   builder_;
