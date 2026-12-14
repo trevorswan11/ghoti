@@ -988,6 +988,14 @@ auto analyzer::analyze_func(inst_id inst) -> result<operand> {
             return declared;
         }
 
+        // A bodyless signature is the type it spells wherever one is written, as in a field's type
+        record_reader shape{mod(), mod().data_of(inst).pl.extra};
+        shape.skip_body().skip_body().skip_body().skip_u32();
+        constexpr auto SPELLS_TYPE{flags::BODYLESS | flags::TYPE_EXPR};
+        if ((shape.u32_field() & SPELLS_TYPE) == SPELLS_TYPE && typing_) {
+            return comp_.function_type_of(u_, inst, member_context_here());
+        }
+
         // A literal after the first in a module-level declaration is a function of its own
         if (!declared_ || !is_comptime()) {
             return comp_.report(u_,

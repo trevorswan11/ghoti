@@ -94,6 +94,21 @@ TEST_CASE("A declared opaque has no size either") {
                           sema::error::ILLEGAL_OPAQUE_TYPE));
 }
 
+TEST_CASE("A function type is written inside a field's type, as a nullable callback is") {
+    helpers::expect_accepted(R"(
+        const Node = extern struct {
+            next: ^mut Node,
+            visit: builtin.Option(extern fn(node: ^Node, depth: c_int): void),
+            free: extern fn(node: ^mut Node): void,
+        };
+        const Table = extern union { each: builtin.Option(extern fn(): c_int), raw: usize };
+        comptime {
+            @assert(@sizeOf(Node) == 3 * @sizeOf(usize));
+            @assert(@sizeOf(Table) == @sizeOf(usize));
+        }
+    )");
+}
+
 TEST_CASE("An opaque's body holds no fields") {
     helpers::test_parser_fail(
         "const File = opaque { fd: i32 };",
