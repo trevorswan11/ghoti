@@ -113,8 +113,7 @@ struct manifest {
     [[nodiscard]] auto library() const -> stdx::option<const artifact&>;
 };
 
-// Whether `name` can name a package, an artifact, a feature or a profile: letters, digits, `_`
-// and `-`
+// Whether `name` can name a package, artifact, feature or profile: letters, digits, `_`, `-`
 [[nodiscard]] auto is_name(std::string_view name) -> bool;
 
 // The nearest `ghoti.gh` in `folder` or a folder above it

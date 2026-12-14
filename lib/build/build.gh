@@ -49,8 +49,7 @@ pub const Condition = union(enum) {
 /// A named switch that code reads as `@cfg(feature.<name>)`
 pub const Feature = struct {
     pub name: []u8,
-    /// What it turns on with it: another feature, an optional dependency as `dep:<name>`, or a
-    /// dependency's feature as `<name>/<feature>`
+    /// What it turns on: a feature, `dep:<name>` for an optional dependency, or `<name>/<feature>`
     pub enables: [][]u8 = &.{},
 };
 

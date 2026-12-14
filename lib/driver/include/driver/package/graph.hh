@@ -21,8 +21,7 @@ struct node {
     manifest declared;
     // The features that are on, in order
     std::vector<std::string> features{};
-    // Each dependency that is part of the build, by the name it is imported as and where it is in
-    // the graph
+    // Each dependency in the build, by the name it is imported as and its place in the graph
     std::vector<std::pair<std::string, usize>> imports{};
 };
 
@@ -44,8 +43,7 @@ struct resolve_options {
     codegen::target_facts target{};
 };
 
-// Loads every package `root` depends on for this target and settles each one's features.
-// What can't be settled is reported to `error_stream`
+// Loads what `root` depends on for this target and settles features, reporting to `error_stream`
 [[nodiscard]] auto resolve(manifest               root,
                            const resolve_options& options,
                            std::ostream&          error_stream) -> stdx::result<graph, clap::error>;

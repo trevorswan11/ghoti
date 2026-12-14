@@ -288,8 +288,7 @@ class module_manager {
     [[nodiscard]] auto try_revise_file_module(const std::filesystem::path& path)
         -> stdx::result<gsl::not_null<module_t*>, diagnostic>;
 
-    // Attempts to load the module from the loader and parse its contents. A name the package
-    // holding `importer_dir` imports a dependency by comes before one registered for every module
+    // Loads and parses the module, a dependency name of `importer_dir`'s package coming first
     [[nodiscard]] auto try_get_library_module(std::string_view             name,
                                               const std::filesystem::path& importer_dir = {})
         -> stdx::result<gsl::not_null<module_t*>, diagnostic>;
