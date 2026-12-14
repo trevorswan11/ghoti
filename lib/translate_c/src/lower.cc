@@ -585,7 +585,7 @@ class lowerer {
   private:
     clang::ASTContext&   context_;
     const lower_options& options_;
-    module               out_;
+    module_t             out_;
     // The declarations named while each declaration being read is, innermost last
     std::vector<std::vector<std::string>> using_{};
     // The field names of each record being read, innermost last, and the aliases they forced
@@ -600,7 +600,7 @@ class lowerer {
 
 } // namespace
 
-auto lower(clang::ASTContext& context, const lower_options& options) -> module {
+auto lower(clang::ASTContext& context, const lower_options& options) -> module_t {
     return lowerer{context, options}.lower();
 }
 

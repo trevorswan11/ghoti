@@ -62,7 +62,7 @@ class collector final : public clang::DiagnosticConsumer {
 // Lowers the translation unit once clang has read all of it without an error
 class translating final : public clang::ASTFrontendAction {
   public:
-    translating(module& out, const lower_options& options) noexcept
+    translating(module_t& out, const lower_options& options) noexcept
         : out_{out}, options_{options} {}
 
   protected:
@@ -70,7 +70,7 @@ class translating final : public clang::ASTFrontendAction {
         -> std::unique_ptr<clang::ASTConsumer> override {
         class consumer final : public clang::ASTConsumer {
           public:
-            consumer(module& out, const lower_options& options) noexcept
+            consumer(module_t& out, const lower_options& options) noexcept
                 : out_{out}, options_{options} {}
 
             auto HandleTranslationUnit(clang::ASTContext& context) -> void override {
@@ -79,14 +79,14 @@ class translating final : public clang::ASTFrontendAction {
             }
 
           private:
-            module&              out_;
+            module_t&            out_;
             const lower_options& options_;
         };
         return std::make_unique<consumer>(out_, options_);
     }
 
   private:
-    module&              out_;
+    module_t&            out_;
     const lower_options& options_;
 };
 
