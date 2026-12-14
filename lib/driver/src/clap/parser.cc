@@ -393,9 +393,8 @@ auto parser::setup_translate_c_subcmd() -> gsl::not_null<CLI::App*> {
     sub->add_flag("--no-layout-checks",
                   opts.no_layout_checks,
                   "Leave out the assertions that each record is laid out as C's is");
-    sub->add_flag("--strict",
-                  opts.strict,
-                  "Fail when anything the header declares can't be translated");
+    sub->add_flag(
+        "--strict", opts.strict, "Fail when anything the header declares can't be translated");
     sub->add_option("clang_args", opts.clang_args, "Arguments after '--', handed to clang as is");
     return sub;
 }
