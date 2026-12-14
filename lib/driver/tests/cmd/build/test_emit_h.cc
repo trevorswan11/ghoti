@@ -301,6 +301,18 @@ export const open = fn(_buffer: ^mut opaque): ^mut File {
     CHECK_FALSE(header.contains("struct File {"));
 }
 
+TEST_CASE("--emit-h spells 'c_va_list' as C's va_list") {
+    const auto header{header_of(R"(
+export const vlog = fn(_fmt: ^c_char, _ap: c_va_list): c_int {
+    return 0;
+};
+)")};
+
+    CHECK(header.contains("#include <stdarg.h>\n"));
+    CHECK(header.contains("int vlog(const char *_fmt, va_list _ap);\n"));
+    CHECK_FALSE(header.contains("VaList"));
+}
+
 TEST_CASE("--emit-h tells apart types that would share a C name") {
     codegen::llvm_scope scope;
     tempdir             dir{"emit_h_names"};

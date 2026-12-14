@@ -52,7 +52,7 @@ TEST_CASE("An asm input of an empty type is reported, not a null operand") {
 
 TEST_CASE("`@cVaCopy` declares the intrinsic LLVM expects") {
     CHECK(helpers::compile_and_run(R"(
-        const f = fn(ap: ^mut opaque, dest: ^mut opaque): void { @cVaCopy(dest, ap); };
+        const f = fn(ap: ^mut builtin.VaList, dest: ^mut builtin.VaList): void { @cVaCopy(dest, ap); };
         pub const main = fn(): i32 { _ = f; return 0; };
     )") == 0);
 }
@@ -67,8 +67,8 @@ TEST_CASE("An untyped `undefined` passed to a runtime `auto` parameter compiles 
 
 TEST_CASE("`@cVaStart` in a top-level statement is reported, not an empty optional (#613)") {
     CHECK(helpers::raised(R"(
-        let mut storage: [4]mut usize = undefined;
-        @cVaStart(@ptrCast(^mut opaque, ^mut storage));
+        let mut list: builtin.VaList = undefined;
+        @cVaStart(^mut list);
         pub const main = fn(): i32 { return 0; };
     )",
                           sema::error::TYPE_MISMATCH));

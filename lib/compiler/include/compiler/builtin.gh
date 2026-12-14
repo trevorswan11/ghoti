@@ -59,6 +59,35 @@ pub const Family = enum { unix, windows, wasm, other, _ };
 
 pub const Endian = enum { little, big };
 
+// `VaList` is C's `va_list` storage on the target, and `CVaList` what C passes for one
+@cfg (arch == .x86_64 and os != .windows and os != .uefi) {
+    /// The storage behind C's `va_list`, which `@cVaStart` fills and `@cVaArg` reads
+    pub const VaList = extern struct {
+        gp_offset: u32,
+        fp_offset: u32,
+        overflow_arg_area: ^mut opaque,
+        reg_save_area: ^mut opaque,
+    };
+    /// What C passes for a `va_list` parameter: a pointer, as C's `va_list` is an array of one
+    pub const CVaList = ^mut VaList;
+} else @cfg (arch == .aarch64 and os != .windows and os != .uefi and os != .macos and os != .ios) {
+    /// The storage behind C's `va_list`, which `@cVaStart` fills and `@cVaArg` reads
+    pub const VaList = extern struct {
+        stack: ^mut opaque,
+        gr_top: ^mut opaque,
+        vr_top: ^mut opaque,
+        gr_offs: i32,
+        vr_offs: i32,
+    };
+    /// What C passes for a `va_list` parameter, as `c_va_list` names it
+    pub const CVaList = VaList;
+} else {
+    /// The storage behind C's `va_list`, which `@cVaStart` fills and `@cVaArg` reads
+    pub const VaList = extern struct { next: ^mut opaque };
+    /// What C passes for a `va_list` parameter, as `c_va_list` names it
+    pub const CVaList = VaList;
+}
+
 /// How an atomic operation orders against others, as `@atomicLoad` and the rest take it
 pub const MemoryOrder = enum { relaxed, acquire, release, acq_rel, seq_cst };
 

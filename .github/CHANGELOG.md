@@ -1716,6 +1716,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: `@fromBackingInt` of a constant into a packed struct with a reference field crashed the compiler
 - **Breaking:** a method that takes `&self` or `&mut self`, called through a null `^T`, panics with "dereference of null pointer" in safe builds, where the null pointer used to be passed on as the reference (#1002)
 ## Builtins
+- **Breaking:** `@cVaStart`, `@cVaArg`, `@cVaCopy` and `@cVaEnd` take a `^mut builtin.VaList`, where they took any `^mut` pointer to storage sized by hand (#1165)
+    - `builtin.VaList` is the storage behind C's `va_list` on the target, with its size and alignment: `let mut ap: builtin.VaList = undefined;`
+    - `c_va_list` is what C passes for a `va_list` parameter, so `vprintf` can be declared: `^mut builtin.VaList` on x86-64 outside Windows, where C's `va_list` is an array of one, and `builtin.VaList` by value elsewhere
+    - `--emit-h` writes a `c_va_list` as `va_list` and includes `<stdarg.h>`
 - `@offsetOf(T, "field")` and `@bitOffsetOf(T, "field")` give where a field starts, in bytes and in bits, as a `comptime_int` (#1164)
     - An `extern` struct answers as C's `offsetof` does, `extern packed` and `@[align(n)]` fields included; any other struct with the layout the compiler chose
     - Every field of a union starts where its payload does, and a tuple's elements are named `"0"`, `"1"`, ...

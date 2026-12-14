@@ -109,11 +109,16 @@ class c_header_writer {
     [[nodiscard]] auto field_doc(const sema::type& type, std::string_view field) const
         -> std::string;
     [[nodiscard]] auto shown(const sema::type& type) const -> std::string;
+    // Whether `type` is `builtin.VaList`, the storage behind C's `va_list`
+    [[nodiscard]] auto is_va_list(const sema::type& type) const -> bool;
 
   private:
     compilation&         comp_;
     codegen::type_layout layout_;
     u32                  c_longdouble_bits_;
+    // Whether C's `va_list` is an array of one, so a parameter of it is a pointer to the storage
+    bool va_list_decays_{false};
+    bool uses_va_list_{false};
     // Every macro the header defines starts with this, taken from its file name
     std::string prefix_;
 

@@ -135,6 +135,7 @@ using syntax::token_type_t;
     if (name == "c_longlong") { return well_known::c_longlong_type; }
     if (name == "c_ulonglong") { return well_known::c_ulonglong_type; }
     if (name == "c_longdouble") { return well_known::c_longdouble_type; }
+    if (name == "c_va_list") { return well_known::c_va_list_type; }
     return stdx::none;
 }
 

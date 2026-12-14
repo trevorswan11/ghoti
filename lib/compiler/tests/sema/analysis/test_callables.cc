@@ -361,8 +361,8 @@ TEST_CASE("A null `^fn` is zeroed, and `*p` calls what it holds") {
 TEST_CASE("A C-variadic function reads its extra arguments through `va_list` storage") {
     const auto outcome{built_source(R"(
         const sum = fn(n: i32, ...): i32 {
-            let mut storage: [4]mut usize = undefined;
-            let ap = @ptrCast(^mut opaque, ^mut storage);
+            let mut list: builtin.VaList = undefined;
+            let ap = ^mut list;
             @cVaStart(ap);
             let mut total: i32 = 0;
             let mut i: i32 = 0;
@@ -376,8 +376,8 @@ TEST_CASE("A C-variadic function reads its extra arguments through `va_list` sto
 
     const auto outside{helpers::analyze_rejected(R"(
         pub const f = fn(n: i32): i32 {
-            let mut storage: [4]mut usize = undefined;
-            @cVaStart(@ptrCast(^mut opaque, ^mut storage));
+            let mut list: builtin.VaList = undefined;
+            @cVaStart(^mut list);
             return n;
         };
     )")};
