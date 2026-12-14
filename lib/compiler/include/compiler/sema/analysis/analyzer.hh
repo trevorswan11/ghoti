@@ -196,8 +196,7 @@ class analyzer {
     auto promoted_names(sema::type& type, std::vector<std::string_view>& out) -> void;
     // Reports a name a `@[flatten]` field brings in that `type` already has
     [[nodiscard]] auto check_promoted_names(sema::type& type, const source& src) -> result<void>;
-    // The `@[flatten]` field of `type` that `name` is reached through, when `type` has no field
-    // called `name` itself
+    // The `@[flatten]` field through which `name` is reached, when `type` has no such field
     [[nodiscard]] auto promoted_hop(sema::type& type, std::string_view name, const source& src)
         -> result<stdx::option<usize>>;
     // Reports an `opaque` where a size is needed, `use` finishing "so it can't be ..."
