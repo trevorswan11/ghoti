@@ -253,17 +253,17 @@ point midpoint(const node_t *a, union number n, handle *h, pair p, struct outer 
 )")};
     INFO(source);
     const auto flat{flattened(source)};
-    CHECK(flat.contains("pub const point = extern struct { x: c_int, y: c_int, };"));
+    CHECK(flat.contains("pub const point = extern struct { pub x: c_int, pub y: c_int, };"));
     CHECK(flat.contains("pub const pair = extern struct {"));
     CHECK(flat.contains("pub const node = extern struct {"));
-    CHECK(flat.contains(" next: ^mut node, at: point, name: [16]c_char,"));
-    CHECK(flat.contains(" tail: [0]c_int,"));
+    CHECK(flat.contains(" pub next: ^mut node, pub at: point, pub name: [16]c_char,"));
+    CHECK(flat.contains(" pub tail: [0]c_int,"));
     CHECK(flat.contains("pub const node_t = node;"));
     CHECK(flat.contains("pub const number = extern union {"));
     // A type C never defines is one nothing can be known of
     CHECK(flat.contains("pub const handle = opaque {};"));
-    CHECK(flat.contains("@[flatten] anon0: extern union {"));
-    CHECK(flat.contains("range: extern struct {"));
+    CHECK(flat.contains("@[flatten] pub anon0: extern union {"));
+    CHECK(flat.contains("pub range: extern struct {"));
     CHECK(flat.contains("pub const struct_stat = extern struct {"));
     CHECK(
         source.contains("pub extern const stat: extern fn(path: ^c_char, out: ^mut struct_stat)"));
@@ -326,11 +326,11 @@ type match(struct fn *comptime, void (*cb)(type));
     INFO(source);
     const auto flat{flattened(source)};
     CHECK(flat.contains("pub const @\"type\" = c_int;"));
-    CHECK(flat.contains("pub const @\"fn\" = extern struct { @\"mut\": @\"type\", };"));
+    CHECK(flat.contains("pub const @\"fn\" = extern struct { pub @\"mut\": @\"type\", };"));
     // A field named as its type is would hide the type, which goes by an alias there
-    CHECK(flat.contains("@\"fn\": fn_type,"));
+    CHECK(flat.contains("pub @\"fn\": fn_type,"));
     CHECK(flat.contains("pub const fn_type = @\"fn\";"));
-    CHECK(flat.contains("inner: extern struct { @\"let\": @\"type\", },"));
+    CHECK(flat.contains("pub inner: extern struct { pub @\"let\": @\"type\", },"));
     CHECK(flat.contains("pub extern const @\"match\": extern fn("));
     CHECK(flat.contains("@\"comptime\": ^mut @\"fn\""));
     CHECK(flat.contains("builtin.Option(extern fn(arg0: @\"type\"): void)"));
@@ -541,7 +541,7 @@ TEST_CASE("translate-c leaves a system header's untranslated macros unlisted") {
     CHECK_FALSE(flat.contains("SYS_CALL"));
     CHECK_FALSE(flat.contains("SYS_RUN"));
     // They are counted, there being too many in a real one to name
-    CHECK(flat.contains("// - 2 macros of system headers that aren't constants or types"));
+    CHECK(flat.contains("// - 2 more that system headers declare"));
 }
 
 TEST_CASE("translate-c declares a linker name once, however many C names share it") {
@@ -590,8 +590,8 @@ void *widget_open(const struct rect *bounds, style how);
         const auto source{translated(header)};
         INFO(source);
         CHECK(source.contains("/// A rectangle.\n///\n/// Measured in pixels.\npub const rect ="));
-        CHECK(
-            source.contains("    /// Left edge.\n    x: c_int,\n    /// Top edge.\n    y: c_int,"));
+        CHECK(source.contains(
+            "    /// Left edge.\n    pub x: c_int,\n    /// Top edge.\n    pub y: c_int,"));
         CHECK(source.contains("/// How a widget is drawn\npub const style ="));
         CHECK(source.contains("    /// Filled in\n    SOLID = 0,"));
         CHECK(source.contains("/// A pair, named by its typedef.\npub const pair ="));
@@ -637,8 +637,8 @@ struct bits { unsigned a : 3; };
 
     SECTION("A layout that isn't C's doesn't compile") {
         auto                   source{translated(header)};
-        const std::string_view field{"value: f64,"};
-        source.replace(source.find(field), field.size(), "value: f32,");
+        const std::string_view field{"pub value: f64,"};
+        source.replace(source.find(field), field.size(), "pub value: f32,");
         CHECK_FALSE(analyzes(source));
     }
 }
@@ -693,13 +693,13 @@ TEST_CASE("translate-c writes a run of bitfields as a flattened bit-packed field
     const auto source{translated(HARD_RECORDS, {.target = std::string{"x86_64-linux-gnu"}})};
     INFO(source);
     const auto flat{flattened(source)};
-    CHECK(flat.contains("pub const flags = extern struct { @[flatten] bits0: packed struct(u32) { "
-                        "ready: u1, level: u7, _pad0: u24, }, };"));
+    CHECK(flat.contains("pub const flags = extern struct { @[flatten] pub bits0: packed "
+                        "struct(u32) { pub ready: u1, pub level: u7, _pad0: u24, }, };"));
     // A signed bitfield keeps its sign, and one another field follows ends where that starts
-    CHECK(flat.contains("packed struct(u8) { a: u3, b: i5, }, c: c_char,"));
+    CHECK(flat.contains("packed struct(u8) { pub a: u3, pub b: i5, }, pub c: c_char,"));
     // One C left unnamed only keeps its neighbors apart, and a width of zero ends the unit
-    CHECK(flat.contains("a: u3, _pad"));
-    CHECK(flat.contains("packed struct(u64) { lo: u40, hi: u24, }, tail: c_int,"));
+    CHECK(flat.contains("pub a: u3, _pad"));
+    CHECK(flat.contains("packed struct(u64) { pub lo: u40, pub hi: u24, }, pub tail: c_int,"));
     // Each of a union's bitfields is a field of its own
     CHECK(flat.contains("pub const ubits = extern union { @[flatten] bits"));
     CHECK(flat.contains("@assert(@offsetOf(mixed, \"c\") == 5);"));
@@ -710,15 +710,17 @@ TEST_CASE("translate-c writes packed and aligned records as C lays them out") {
     const auto source{translated(HARD_RECORDS, {.target = std::string{"x86_64-linux-gnu"}})};
     INFO(source);
     const auto flat{flattened(source)};
-    CHECK(flat.contains(
-        "pub const wire = extern packed struct { tag: c_char, value: c_int, crc: c_short, };"));
+    CHECK(flat.contains("pub const wire = extern packed struct { pub tag: c_char, pub value: "
+                        "c_int, pub crc: c_short, };"));
     // `#pragma pack(2)` aligns each field to no more than 2
-    CHECK(flat.contains("pub const pack2 = extern packed struct { tag: c_char, "
-                        "@[align(2)] value: c_int, @[align(2)] big: c_longlong, };"));
-    CHECK(flat.contains("tag: c_char, @[align(16)] value: c_int, end: c_char,"));
+    CHECK(flat.contains("pub const pack2 = extern packed struct { pub tag: c_char, @[align(2)] pub "
+                        "value: c_int, @[align(2)] pub big: c_longlong, };"));
+    CHECK(flat.contains("pub tag: c_char, @[align(16)] pub value: c_int, pub end: c_char,"));
     // An alignment the record is given is its first field's
-    CHECK(flat.contains("pub const cache = extern struct { @[align(32)] a: c_int, b: c_char, };"));
-    CHECK(flat.contains("pub const onefield = extern packed struct { c: c_char, loose: c_int, };"));
+    CHECK(flat.contains(
+        "pub const cache = extern struct { @[align(32)] pub a: c_int, pub b: c_char, };"));
+    CHECK(flat.contains(
+        "pub const onefield = extern packed struct { pub c: c_char, pub loose: c_int, };"));
     CHECK(flat.contains("@assert(@sizeOf(wire) == 7 and @alignOf(wire) == 1);"));
     CHECK(flat.contains("@assert(@sizeOf(pack2) == 14 and @alignOf(pack2) == 2);"));
     CHECK(flat.contains("@assert(@sizeOf(cache) == 32 and @alignOf(cache) == 32);"));

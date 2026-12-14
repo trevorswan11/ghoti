@@ -204,7 +204,16 @@ class lowerer {
     }
 
     auto skip(const clang::NamedDecl& decl, std::string reason) -> void {
-        out_.skipped.emplace_back(decl.getNameAsString(), std::move(reason), origin_of(decl));
+        skip(decl, decl.getNameAsString(), std::move(reason));
+    }
+
+    // Lists `name` as not translated, or only counts it when a system header declares it
+    auto skip(const clang::Decl& decl, std::string name, std::string reason) -> void {
+        if (context_.getSourceManager().isInSystemHeader(decl.getLocation())) {
+            ++out_.unlisted;
+            return;
+        }
+        out_.skipped.emplace_back(std::move(name), std::move(reason), origin_of(decl));
     }
 
     // The macro a probing declaration asks about, when `decl` is one
@@ -275,7 +284,7 @@ class lowerer {
                 symbol_of(var),
                 var,
                 [&]() -> stdx::result<declaration::body_t, std::string> {
-                    return global_decl{.type     = TRY(spell(var.getType())),
+                    return global_decl{.type     = TRY(value(var.getType())),
                                        .is_const = var.getType().isConstQualified()};
                 });
     }
@@ -426,10 +435,12 @@ class lowerer {
         const auto& defined{macros_[index]};
         // A system header's macros that aren't constants are too many to say each of
         const auto refuse{[&](std::string reason) {
-            if (defined.in_system_header) { return void(++out_.unlisted_macros); }
+            if (defined.in_system_header) { return void(++out_.unlisted); }
             out_.skipped.emplace_back(defined.name, std::move(reason), defined.from);
         }};
         if (defined.unreadable) { return refuse(*defined.unreadable); }
+        // `<stdbool.h>` spells as macros what ghoti has as its own words
+        if (defined.name == "bool" || defined.name == "true" || defined.name == "false") { return; }
         // `#define name name` and a guard around a declaration leave the declaration as it is
         if (taken(defined.name)) {
             if (defined.names && *defined.names == defined.name) { return; }
@@ -524,9 +535,11 @@ class lowerer {
         } else if (auto record{record_body(*llvm::cast<clang::RecordDecl>(&tag))}) {
             body = std::move(*record);
         } else {
-            out_.skipped.emplace_back(
-                name, fmt::format("it is left opaque: {}", record.error()), origin_of(tag));
+            skip(tag, name, fmt::format("it is left opaque: {}", record.error()));
         }
+        // Nothing can hold by value a type with no layout ghoti knows
+        const auto laid{body.as_opt<record_decl>()};
+        if (laid && laid->is_opaque) { opaque_.emplace(canonical); }
         out_.declarations[slot].body = std::move(body);
         out_.declarations[slot].uses = std::move(using_.back());
         // A tag first named by a typedef is documented where the typedef is
@@ -629,7 +642,7 @@ class lowerer {
             }
             const bool is_signed{member->getType()->isSignedIntegerOrEnumerationType()};
             text += fmt::format(
-                "{}: {}{}, ", quoted(member->getNameAsString()), is_signed ? 'i' : 'u', width);
+                "pub {}: {}{}, ", quoted(member->getNameAsString()), is_signed ? 'i' : 'u', width);
             at = offset + width;
         }
         pad(start * 8 + bits);
@@ -676,6 +689,8 @@ class lowerer {
             .size      = static_cast<u64>(layout.getSize().getQuantity()),
             .alignment = static_cast<u64>(layout.getAlignment().getQuantity()),
         };
+        // The names made up inside a record are numbered from its outermost, so none repeats
+        if (shadowing_.empty()) { units_ = padding_ = anonymous_ = 0; }
         // A field's name is in scope where the fields' types are written
         auto& hiding{shadowing_.emplace_back()};
         for (const auto* member : defined->fields()) { hiding.emplace(member->getNameAsString()); }
@@ -695,7 +710,6 @@ class lowerer {
             return {};
         }};
 
-        usize unnamed{0};
         for (const auto* member : defined->fields()) {
             const auto bit_offset{layout.getFieldOffset(member->getFieldIndex())};
             if (member->isBitField()) {
@@ -717,7 +731,7 @@ class lowerer {
             }
             TRY(flush(out.is_union ? out.size : bit_offset / 8));
 
-            auto type{spell(member->getType(), true)};
+            auto type{value(member->getType(), true)};
             if (!type) {
                 return stdx::err{
                     fmt::format("field '{}': {}", member->getNameAsString(), type.error())};
@@ -743,7 +757,7 @@ class lowerer {
                                 size);
 
             const bool anonymous{member->isAnonymousStructOrUnion()};
-            out.fields.emplace_back(anonymous ? fmt::format("anon{}", unnamed++)
+            out.fields.emplace_back(anonymous ? fmt::format("anon{}", anonymous_++)
                                               : member->getNameAsString(),
                                     std::move(*type),
                                     anonymous,
@@ -801,8 +815,11 @@ class lowerer {
                                      body.is_packed ? "packed " : "",
                                      body.is_union ? "union" : "struct")};
         for (const auto& member : body.fields) {
-            text += fmt::format(
-                "{}{}: {}, ", field_attributes(member), quoted(member.name), member.type);
+            text += fmt::format("{}{}{}: {}, ",
+                                field_attributes(member),
+                                body.is_union ? "" : "pub ",
+                                quoted(member.name),
+                                member.type);
         }
         return text + "}";
     }
@@ -872,7 +889,7 @@ class lowerer {
         if (no_return || type.getNoReturnAttr()) {
             out.result = "noreturn";
         } else {
-            out.result = TRY(spell(type.getReturnType()));
+            out.result = TRY(value(type.getReturnType()));
         }
 
         const auto* prototype{llvm::dyn_cast<clang::FunctionProtoType>(&type)};
@@ -880,7 +897,7 @@ class lowerer {
         out.variadic = prototype->isVariadic();
         ankerl::unordered_dense::set<std::string> taken;
         for (unsigned i{0}; i < prototype->getNumParams(); ++i) {
-            auto parameter{spell(prototype->getParamType(i))};
+            auto parameter{value(prototype->getParamType(i))};
             if (!parameter) {
                 return stdx::err{fmt::format("parameter {}: {}", i + 1, parameter.error())};
             }
@@ -907,6 +924,23 @@ class lowerer {
         return fmt::format("extern fn({}){}: {}", parameters, convention, parts.result);
     }
 
+    // Whether what a pointer reaches is written `volatile`, which a pointer itself can't be
+    [[nodiscard]] static auto volatile_pointee(clang::QualType pointee) -> bool {
+        return pointee.isVolatileQualified() && !pointee->isPointerType();
+    }
+
+    // The ghoti type of a value of `type`, which a type with no size can't be
+    [[nodiscard]] auto value(clang::QualType type, bool in_record = false) -> spelled {
+        auto        text{TRY(spell(type, in_record))};
+        const auto* tag{context_.getBaseElementType(type)->getAsTagDecl()};
+        if (tag && opaque_.contains(tag->getCanonicalDecl())) {
+            return stdx::err{fmt::format("its type '{}' has no size ghoti knows, so only a "
+                                         "pointer to one is written",
+                                         text)};
+        }
+        return text;
+    }
+
     [[nodiscard]] auto pointer(clang::QualType pointee) -> spelled {
         // A function is reached through a pointer C may leave null
         if (pointee->isFunctionType()) {
@@ -915,7 +949,7 @@ class lowerer {
 
         const auto qualifiers{fmt::format("{}{}",
                                           pointee.isConstQualified() ? "" : "mut ",
-                                          pointee.isVolatileQualified() ? "volatile " : "")};
+                                          volatile_pointee(pointee) ? "volatile " : "")};
         auto       target{TRY(spell(pointee.getUnqualifiedType()))};
         // `void` behind a pointer is the type nothing is known of
         if (target == "void") { target = "opaque"; }
@@ -993,6 +1027,9 @@ class lowerer {
     // How many bitfield units and padding fields have been named, each apart from the last
     usize units_{0};
     usize padding_{0};
+    usize anonymous_{0};
+    // The records and enums written as `opaque`, which have no size to hold by value
+    ankerl::unordered_dense::set<const clang::TagDecl*> opaque_{};
     // The field names of each record being read, innermost last, and the aliases they forced
     std::vector<ankerl::unordered_dense::set<std::string>> shadowing_{};
     ankerl::unordered_dense::map<std::string, std::string> field_aliases_{};

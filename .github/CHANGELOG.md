@@ -1129,6 +1129,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Each record's size, alignment and field offsets are asserted in a `comptime` block to be what clang laid out, so a translation that is wrong doesn't compile; `--no-layout-checks` leaves the block out
     - `--strict` fails when anything the header declares can't be translated
     - A run of C bitfields is one `@[flatten]` field of a bit-packed struct, so `flags.ready` reads as it does in C; `packed` and `#pragma pack` records are `extern packed struct` with `@[align(n)]` fields, `_Alignas` and `aligned` are `@[align(n)]`, and a record ghoti would lay out differently from clang is left `opaque` with the reason (#1183)
+    - A record's fields are `pub`, so a program that imports the translation reaches them as C code does; a type left `opaque` makes whatever holds it by value untranslatable, rather than writing something that doesn't compile (#1184)
+    - What a system header declares that isn't translated is counted in one line, where the header's own is listed entry by entry
     - What isn't translated (a `static` function, a function-like macro, a type ghoti has none for, a record ghoti can't lay out as C does) is listed in comments at the end with the reason
     - What clang says about the header is reported in the compiler's own format
     - `-I`, `--isystem`, `-D`, `-U`, `--include`, `--std` and `--target` set how it is read, and anything after `--` goes to clang as it is
