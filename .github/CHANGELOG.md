@@ -1184,6 +1184,14 @@ This is a heavily rust inspired release, sorry if that's not your thing!
         - Each package's features are its own: the `features` and `defaultFeatures` settings say which of the workspace's package are on, as `--feature` and `--no-default-features` do
         - Headers are read with the include folders and macros the package's artifacts and its dependencies' libraries give, after the ones the `c` setting gives
         - The manifest is read again when it changes on disk, and one that can't be used is said once, the workspace analyzed as loose files until it can
+    - A package's `script` is a ghoti program the build runs before the package's artifacts, for what the manifest's data can't say (#1233)
+        - `.script = .some(.{ .root = "build.gh" })`. It is built for the machine doing the build and imports `script`, which ships with the compiler
+        - `script.Run.from(args)` is what the build tells it: the target, the profile, the package's folder, the features that are on, and a folder of its own to write into with `run.write(name, contents)`
+        - It ends with `script.emit(.{ ... })`, a `build.ScriptOutput`: ghoti files it `generated`, which the package imports by their names, `features` of the package to turn on, and `c` and `link` settings for every artifact that takes in the package's code. The build checks what it printed as it checks a manifest; anything it prints before that is shown
+        - It runs again only when its sources, a file among its `inputs`, a variable among its `env`, the manifest, the target, the profile, the features or the compiler change. Its answer is kept under `.ghoti-cache/script`
+        - A dependency's script runs too, and a feature a script turns on can bring in an optional dependency
+        - A script that exits with an error, prints no answer, or answers with a feature the package doesn't declare or a file it didn't write stops the build and says which
+        - The language server never runs a script. It reads the answer the last build kept, so a generated module resolves once the package has been built
     - `ghoti add --path <dir> [name]` adds a path dependency to the manifest, named after the package in that folder unless a name is given (#1208)
         - Only the dependency is written: comments, spacing and every other field stay as they were, and the new entry takes the indentation of the list it joins
         - A folder with no package, a package with no library, or a name already taken is refused, and an edit the manifest wouldn't load after is undone

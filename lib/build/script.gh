@@ -1,0 +1,93 @@
+//! What a package's build script reads and answers with, imported by a script as `script`
+import std;
+import build;
+
+/// What the build tells its script, read from the arguments it is run with
+pub const Run = struct {
+    /// The target the package is being built for, as a triple
+    pub target: []u8,
+    /// A folder of the script's own, where the files it generates go
+    pub out_dir: []u8,
+    /// The package's folder
+    pub root: []u8,
+    /// The profile being built, as `debug`
+    pub profile: []u8,
+    /// The features of the package that are on
+    pub features: [][:0]u8,
+
+    /// Reads what `main` was given
+    pub const from = fn(args: [][:0]u8): Run {
+        if (args.len < 5) @panic("a build script is run by 'ghoti build', not by hand");
+        return .{
+            .target = args[1],
+            .out_dir = args[2],
+            .root = args[3],
+            .profile = args[4],
+            .features = args[5..],
+        };
+    };
+
+    /// Writes `contents` as the file `name` in the script's output folder, over what was there
+    pub const write = fn(&self, name: []u8, contents: []u8): std.Result(void, std.io.Error) {
+        let mut buffer: [1024]mut u8 = undefined;
+        let len = self.out_dir.len + 1 + name.len;
+        if (len >= buffer.len) return .err(.invalid_input);
+        @memcpy(buffer[0uz..self.out_dir.len], self.out_dir);
+        buffer[self.out_dir.len] = '/';
+        @memcpy(buffer[self.out_dir.len + 1 .. len], name);
+        buffer[len] = 0;
+
+        const Raw = extern struct {
+            ptr: ^u8,
+            len: usize,
+        };
+        let raw = Raw{ .ptr = buffer[0uz..len].ptr, .len = len };
+        let path = *(@ptrCast(^[:0]u8, ^raw));
+        let mut file = std.io.File.open(
+            path,
+            .{ .access = .write, .create = true, .truncate = true },
+        )?;
+        defer file.close();
+        return file.write_all(contents);
+    };
+
+    /// Whether the feature `name` is on
+    pub const has_feature = fn(&self, name: []u8): bool {
+        for (self.features) |feature| {
+            if (std.mem.eql(u8, feature, name)) return true;
+        }
+        return false;
+    };
+};
+
+/// Answers the build with `output`, which a script does once as the last thing it prints
+pub const emit = fn(output: build.ScriptOutput): void {
+    write(".{ .generated = ");
+    list(output.generated);
+    write(", .features = ");
+    list(output.features);
+    write(", .c = .{ .include_dirs = ");
+    list(output.c.include_dirs);
+    write(", .defines = ");
+    list(output.c.defines);
+    write(" }, .link = .{ .libraries = ");
+    list(output.link.libraries);
+    write(", .search_dirs = ");
+    list(output.link.search_dirs);
+    write(", .inputs = ");
+    list(output.link.inputs);
+    write(" } }\n");
+};
+
+const write = fn(text: []u8): void {
+    _ = std.io.print("{}", text);
+};
+
+/// Writes `items` as the literal of a list of strings
+const list = fn(items: [][]u8): void {
+    write("&.{");
+    for (items) |item| {
+        _ = std.io.print("{:?}, ", item);
+    }
+    write("}");
+};

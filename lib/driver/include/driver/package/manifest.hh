@@ -74,6 +74,25 @@ struct artifact {
     condition                when{};
 };
 
+// A program the package runs before it is built, its paths already made absolute
+struct script {
+    std::filesystem::path              root;
+    std::vector<std::filesystem::path> inputs{};
+    std::vector<std::string>           env{};
+};
+
+// What a package's script answered with, its paths already made absolute
+struct script_output {
+    // Ghoti files it wrote, each imported by the package under its file's name
+    std::vector<std::filesystem::path> generated{};
+    std::vector<std::string>           features{};
+    std::vector<std::string>           include_dirs{};
+    std::vector<std::string>           defines{};
+    std::vector<std::string>           libraries{};
+    std::vector<std::filesystem::path> search_dirs{};
+    std::vector<std::filesystem::path> inputs{};
+};
+
 // A switch code reads as `@cfg(feature.<name>)`, and what it turns on with it
 struct feature {
     std::string name;
@@ -103,6 +122,7 @@ struct manifest {
     std::vector<artifact>    artifacts{};
     // `debug` and `release` first, as declared or as they are when nothing declares them
     std::vector<profile> profiles{};
+    stdx::option<script> build_script{};
 
     [[nodiscard]] auto find_artifact(std::string_view named) const -> stdx::option<const artifact&>;
     [[nodiscard]] auto find_profile(std::string_view named) const -> stdx::option<const profile&>;

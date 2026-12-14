@@ -15,6 +15,8 @@ pub const Package = struct {
     pub default_features: [][]u8 = &.{},
     pub artifacts: []Artifact = &.{},
     pub profiles: []Profile = &.{},
+    /// A program run before the package is built, for what the fields above can't say
+    pub script: builtin.Option(Script) = .none,
 };
 
 /// Another package, whose library the package's code imports as `name`
@@ -93,4 +95,24 @@ pub const Profile = struct {
     pub inherits: builtin.Option([]u8) = .none,
     pub mode: builtin.Option(builtin.OptimizeMode) = .none,
     pub strip: builtin.Option(bool) = .none,
+};
+
+/// A program run before the package's artifacts, built for the machine doing the build
+pub const Script = struct {
+    /// Its root source file, from the package's folder
+    pub root: []u8,
+    /// Files, from the package's folder, whose change runs it again
+    pub inputs: [][]u8 = &.{},
+    /// Environment variables it reads, whose change runs it again
+    pub env: [][]u8 = &.{},
+};
+
+/// What a script answers with. A path that isn't absolute is from the script's output folder
+pub const ScriptOutput = struct {
+    /// Ghoti files it wrote, each imported by the package under its file's name: `import tables;`
+    pub generated: [][]u8 = &.{},
+    /// Features of the package to turn on, such as from probing the system
+    pub features: [][]u8 = &.{},
+    pub c: C = .{},
+    pub link: Link = .{},
 };

@@ -27,6 +27,7 @@
 #include "driver/cmd/build/test.hh"
 #include "driver/package/graph.hh"
 #include "driver/package/manifest.hh"
+#include "driver/package/script.hh"
 #include "support/file_cache.hh"
 
 namespace ghoti::cmd {
@@ -165,6 +166,17 @@ auto package_cmd::flags_for(const package::graph&    packages,
     for (const auto& each : packages.packages | std::views::drop(1)) {
         take(*each.declared.library());
     }
+    // What a package's script found is needed wherever the package's code ends up
+    for (const auto& each : packages.packages) {
+        const auto& found{each.scripted};
+        auto&       c{raw.c_headers};
+        c.include_dirs.insert(
+            c.include_dirs.end(), found.include_dirs.begin(), found.include_dirs.end());
+        c.defines.insert(c.defines.end(), found.defines.begin(), found.defines.end());
+        raw.libraries.insert(raw.libraries.end(), found.libraries.begin(), found.libraries.end());
+        for (const auto& dir : found.search_dirs) { raw.library_paths.emplace_back(dir.string()); }
+        for (const auto& input : found.inputs) { raw.extra_objects.emplace_back(input.string()); }
+    }
 
     // A run or a test leaves nothing behind, so only a build has somewhere to write
     if (opts_.what != packages::action::BUILD) { return raw; }
@@ -210,11 +222,19 @@ auto package_cmd::execute() -> stdx::result<void, clap::error> {
     const auto target{codegen::target_facts::resolve(
         opts_.shared.target.empty() ? stdx::none
                                     : stdx::option<std::string_view>{opts_.shared.target})};
-    const auto packages{TRY(package::resolve(manifest,
-                                             {.features         = opts_.shared.enabled_features,
-                                              .default_features = !opts_.no_default_features,
-                                              .target           = target},
-                                             error_stream_))};
+    const auto cache_dir{
+        file_cache::local_dir(manifest.root,
+                              opts_.shared.cache_dir.empty()
+                                  ? stdx::none
+                                  : stdx::option<std::filesystem::path>{opts_.shared.cache_dir})};
+    const auto packages{TRY(package::resolve_with_scripts(
+        manifest,
+        {.features         = opts_.shared.enabled_features,
+         .default_features = !opts_.no_default_features,
+         .target           = target,
+         .script_features  = {}},
+        {.triple = opts_.shared.target, .profile = profile->name, .cache_dir = cache_dir},
+        error_stream_))};
 
     for (const auto& artifact : TRY(chosen(packages.root(), target))) {
         auto raw{flags_for(packages, artifact, *profile)};

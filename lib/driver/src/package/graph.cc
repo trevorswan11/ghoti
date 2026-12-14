@@ -46,6 +46,7 @@ class resolver {
             pending_.pop_back();
             TRY(enable(at, name));
         }
+        TRY(apply_script_features());
         TRY(check_acyclic());
         for (auto& each : out_.packages) { std::ranges::sort(each.features); }
         return std::move(out_);
@@ -60,11 +61,33 @@ class resolver {
         return out_.packages[at].declared.name;
     }
 
+    // Turns on what scripts asked for, which may bring in a package another script asked of
+    [[nodiscard]] auto apply_script_features() -> stdx::result<void, clap::error> {
+        for (bool changed{true}; changed;) {
+            changed = false;
+            for (const auto& each : options_.script_features) {
+                const auto known{std::ranges::find(paths_, each.manifest)};
+                if (known == paths_.end()) { continue; }
+                const auto at{static_cast<usize>(known - paths_.begin())};
+                if (std::ranges::contains(out_.packages[at].features, each.name)) { continue; }
+                TRY(turn_on(
+                    at, each.name, fmt::format("the build script of package '{}'", name_of(at))));
+                while (!pending_.empty()) {
+                    const auto [in, name]{std::move(pending_.back())};
+                    pending_.pop_back();
+                    TRY(enable(in, name));
+                }
+                changed = true;
+            }
+        }
+        return {};
+    }
+
     // Puts a package in the graph with the dependencies it always has
     [[nodiscard]] auto add(manifest declared) -> stdx::result<usize, clap::error> {
         const auto at{out_.packages.size()};
         paths_.emplace_back(declared.path);
-        out_.packages.emplace_back(node{std::move(declared), {}, {}});
+        out_.packages.emplace_back(node{std::move(declared), {}, {}, {}});
         // The node may move as others are added, so its dependencies are copied first
         const auto dependencies{out_.packages[at].declared.dependencies};
         for (const auto& each : dependencies) {
@@ -223,6 +246,10 @@ auto graph::scopes() const -> std::vector<mod::package_scope> {
         }
         for (const auto& [name, at] : each.imports) {
             scope.imports.emplace_back(name, packages[at].declared.library()->root);
+        }
+        // What its script generated is imported like a dependency, by the file's name
+        for (const auto& file : each.scripted.generated) {
+            scope.imports.emplace_back(file.stem().string(), file);
         }
         out.emplace_back(std::move(scope));
     }
