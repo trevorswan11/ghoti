@@ -169,6 +169,14 @@ auto translate_c_cmd::execute() -> stdx::result<void, clap::error> {
                                      "listed with its reason where the output ends",
                                      left_out));
     }
+    translate_c::assign_libraries(
+        result.translated,
+        {.header      = opts_.header,
+         .library     = opts_.library,
+         .runtime     = opts_.library.empty()
+                            ? std::string{}
+                            : translate_c::c_runtime_library(result.translated.triple),
+         .system_dirs = result.searched});
     const auto source{
         translate_c::write(result.translated,
                            {
@@ -176,7 +184,6 @@ auto translate_c_cmd::execute() -> stdx::result<void, clap::error> {
                                                             opts_.header.filename().string(),
                                                             GHOTI_VERSION_STR,
                                                             result.translated.triple),
-                               .library       = opts_.library,
                                .layout_checks = !opts_.no_layout_checks,
                                .is_reserved   = reserved,
                            })};

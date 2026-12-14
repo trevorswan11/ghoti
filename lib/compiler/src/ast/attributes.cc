@@ -169,6 +169,16 @@ constexpr std::array ALL_ATTRIBUTES{
         .doc = "Makes the fields of a struct or union field reachable from the type that holds "
                "it, as a C anonymous member's are: `outer.x` for `outer.inner.x`",
     },
+    attribute_spec{
+        .name      = "link",
+        .kind      = attribute_kind::LINK,
+        .min_args  = 1,
+        .max_args  = 1,
+        .targets   = attribute_target::IMPORT,
+        .signature = "link([]u8)",
+        .doc       = "Names the library an imported C header's declarations are linked from: "
+                     "`@[link(\"sqlite3\")] import c \"sqlite3.h\" as c;`",
+    },
 };
 
 [[nodiscard]] auto parse_attribute_args(syntax::parser& parser)

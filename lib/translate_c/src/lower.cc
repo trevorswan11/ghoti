@@ -201,7 +201,9 @@ class lowerer {
     [[nodiscard]] auto origin_of(const clang::Decl& decl) const -> origin {
         const auto at{context_.getSourceManager().getPresumedLoc(decl.getLocation())};
         if (at.isInvalid()) { return {}; }
-        return {.path = at.getFilename(), .line = at.getLine()};
+        return {.path   = at.getFilename(),
+                .line   = at.getLine(),
+                .system = context_.getSourceManager().isInSystemHeader(decl.getLocation())};
     }
 
     auto skip(const clang::NamedDecl& decl, std::string reason) -> void {

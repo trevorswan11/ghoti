@@ -36,6 +36,13 @@ TEST_CASE("formatter keeps the 'c' of a C header import") {
     CHECK(format_source("import c as lib;") == "import c as lib;\n");
 }
 
+TEST_CASE("formatter keeps the attribute list of an import beside it") {
+    CHECK(format_source("@[ link(\"sqlite3\") ]   import c \"sqlite3.h\" as sqlite;") ==
+          "@[link(\"sqlite3\")] import c \"sqlite3.h\" as sqlite;\n");
+    CHECK(format_source("@[link(\"z\")]\npub import c \"zlib.h\" as z;") ==
+          "@[link(\"z\")] pub import c \"zlib.h\" as z;\n");
+}
+
 TEST_CASE("formatter writes an opaque's body as it does a struct's members") {
     CHECK(format_source("const   File = opaque {\npub const close = fn(&mut self): void {};\n};") ==
           "const File = opaque {\n    pub const close = fn(&mut self): void {};\n};\n");

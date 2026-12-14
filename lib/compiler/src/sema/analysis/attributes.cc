@@ -318,6 +318,8 @@ auto analyzer::fold_attributes(gsl::span<const inst_id> body, const attribute_si
             break;
         case attribute_kind::EXCLUDES: resolved.excludes = attribute_excludes(item); break;
         case attribute_kind::FLATTEN:  resolved.flatten = true; break;
+        // Only an import takes it, which the parser reads it on
+        case attribute_kind::LINK:     break;
         }
     }
 

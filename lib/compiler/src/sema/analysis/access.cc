@@ -7,19 +7,23 @@
 #include <gsl/pointers>
 #include <gsl/span>
 #include <gsl/util>
+#include <stdx/assert.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "compiler/ast/id.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/layout.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
+#include "compiler/sema/alignment.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/messages.hh"
+#include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/context.hh"
@@ -27,7 +31,9 @@
 #include "compiler/sema/fixes.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/sema/valid_range.hh"
 #include "support/big_int.hh"
+#include "support/diagnostic.hh"
 #include "support/int128.hh"
 
 namespace ghoti::sema::analysis {
@@ -1186,7 +1192,7 @@ auto analyzer::addressed_local(ref operand_ref, const source& src) -> stdx::opti
             const auto value{known ? int_of(comp_.constants(), *known) : stdx::none};
             const auto step{value ? value->to_u128() : stdx::none};
             if (!step) { return stdx::none; }
-            path.push_back(static_cast<u64>(*step));
+            path.emplace_back(static_cast<u64>(*step));
             at = object_ref;
             continue;
         }
@@ -1200,7 +1206,7 @@ auto analyzer::addressed_local(ref operand_ref, const source& src) -> stdx::opti
             if (!st) { return stdx::none; }
             const auto field{std::ranges::find(st->field_names, name)};
             if (field == st->field_names.end()) { return stdx::none; }
-            path.push_back(static_cast<u64>(field - st->field_names.begin()));
+            path.emplace_back(static_cast<u64>(field - st->field_names.begin()));
             at = object_ref;
             continue;
         }
@@ -1225,9 +1231,10 @@ auto analyzer::local_constant_address(ref           operand_ref,
             const auto                 start{comp_.location_of(u_, src_of(*folding_local_))};
             const source_span          keyword{start, {start.line, start.column + CONST.size()}};
             if (u_.source->source_between(keyword.start, keyword.end) == CONST) {
-                fixes.push_back({.title         = "Declare it with 'let'",
-                                 .edits         = {{.span = keyword, .replacement = "let"}},
-                                 .applicability = fix_applicability::MACHINE});
+                fixes.emplace_back<diagnostic_fix>(
+                    {.title         = "Declare it with 'let'",
+                     .edits         = {{.span = keyword, .replacement = "let"}},
+                     .applicability = fix_applicability::MACHINE});
             }
         }
         return comp_.report(u_,

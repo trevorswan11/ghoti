@@ -19,7 +19,6 @@
 
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
-#include "compiler/ast/primitive.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
 #include "driver/cmd/lsp/completion.hh"

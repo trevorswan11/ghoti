@@ -265,12 +265,21 @@ auto decl_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, synta
     stdx::option<attribute_list> attributes;
     if (parser.current_token_is(syntax::token_type_t::AT_LBRACKET)) {
         attributes.emplace(TRY(parse_attribute_list(parser)));
+        // An import takes a list too, which says how what it brings in is linked
+        if (parser.peek_token_is(syntax::token_type_t::IMPORT)) {
+            parser.advance();
+            return import_stmt::parse(parser, std::move(attributes));
+        }
         if (!LEGAL_MODIFIERS[parser.get_peek_token().type]) {
-            return make_syntax_err("An attribute list must precede a declaration",
+            return make_syntax_err("An attribute list must precede a declaration or an import",
                                    syntax::error::MISPLACED_ATTRIBUTES,
                                    parser.get_peek_token());
         }
         parser.advance();
+        if (parser.current_token_is(syntax::token_type_t::PUBLIC) &&
+            parser.peek_token_is(syntax::token_type_t::IMPORT)) {
+            return import_stmt::parse(parser, std::move(attributes));
+        }
     }
 
     const auto start_token{parser.get_current_token()};
@@ -613,7 +622,8 @@ namespace {
 
 } // namespace
 
-auto import_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, syntax::diagnostic> {
+auto import_stmt::parse(syntax::parser& parser, stdx::option<attribute_list> attributes)
+    -> stdx::result<stmt_handle, syntax::diagnostic> {
     // A start token of public is guaranteed to be followed by an import
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
@@ -651,8 +661,39 @@ auto import_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, syn
                                start_token);
     }
 
+    for (const auto& item : attributes ? attributes->items : std::vector<attribute>{}) {
+        const auto& spec{attribute_spec_of(item.kind)};
+        if (!static_cast<bool>(spec.targets & attribute_target::IMPORT)) {
+            return make_syntax_err(
+                fmt::format("Attribute '{}' can't be applied to an import", spec.name),
+                syntax::error::MISPLACED_ATTRIBUTES,
+                start_token);
+        }
+        if (item.kind != attribute_kind::LINK) { continue; }
+        if (!is_c_header) {
+            return make_syntax_err("Attribute 'link' names the library a C header's declarations "
+                                   "are linked from, so it goes on an 'import c'",
+                                   syntax::error::MISPLACED_ATTRIBUTES,
+                                   start_token);
+        }
+        const auto name{parser.get_ast().get_as_opt<string_expr>(item.args.front())};
+        if (!name || name->value.empty()) {
+            return make_syntax_err("Attribute 'link' takes the library's name as a string, as in "
+                                   "'@[link(\"sqlite3\")]'",
+                                   syntax::error::ATTRIBUTE_ARITY,
+                                   start_token);
+        }
+    }
+
     TRY(parser.expect_semicolon());
-    return parser.add_stmt<import_stmt>(start_token, imported_core, imported_alias, is_c_header);
+    return parser.add_stmt<import_stmt>(
+        start_token, imported_core, imported_alias, is_c_header, std::move(attributes));
+}
+
+auto import_stmt::library(const AST& tree) const noexcept -> std::string_view {
+    const auto named{attribute_arg(attributes, attribute_kind::LINK)};
+    const auto name{named ? tree.get_as_opt<string_expr>(*named) : stdx::none};
+    return name ? name->value : std::string_view{};
 }
 
 auto import_stmt::get_name(const AST& tree) const noexcept

@@ -49,6 +49,7 @@ enum class attribute_kind : u8 {
     MARK,
     EXCLUDES,
     FLATTEN,
+    LINK,
 };
 
 // Mirrors `builtin.BranchHint`
@@ -95,6 +96,7 @@ enum class attribute_target : u8 {
     FN_DECL = 1 << 1,
     FN      = 1 << 2,
     FIELD   = 1 << 3,
+    IMPORT  = 1 << 4,
 };
 
 MAKE_ENUM_OPERATORS(attribute_target)

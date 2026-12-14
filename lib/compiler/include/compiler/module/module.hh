@@ -305,9 +305,10 @@ class module_manager {
     // Translates the C headers `import c` names, here and in every layer over this manager
     auto set_c_headers(c_header_source& source) noexcept -> void { c_headers_.emplace(source); }
 
-    // The translation of the C header `header`, as a file in `parent_path` includes it
+    // The translation of the C header a file in `parent_path` includes, linked from `library`
     [[nodiscard]] auto try_get_c_header_module(const std::filesystem::path& header,
-                                               const std::filesystem::path& parent_path)
+                                               const std::filesystem::path& parent_path,
+                                               std::string_view             library = {})
         -> stdx::result<gsl::not_null<module_t*>, diagnostic>;
 
     // The translation already loaded for the C header a file in `parent_path` imports as `header`

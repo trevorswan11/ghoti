@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -15,6 +16,8 @@ namespace ghoti::translate_c {
 struct origin {
     std::string path{};
     usize       line{0};
+    // Whether that file is a system header
+    bool system{false};
 };
 
 struct parameter {
@@ -105,6 +108,8 @@ struct declaration {
     std::vector<std::string> uses{};
     // The comment C documents it with, a line to each entry
     std::vector<std::string> doc{};
+    // The library an `extern` declaration of it is linked from, none named when empty
+    std::string library{};
 };
 
 // Something the header declares that isn't translated, or is only in part, and why
@@ -133,6 +138,23 @@ struct module_t {
     // The target the header was read for
     std::string triple{};
 };
+
+// Which library each header's declarations are linked from
+struct library_options {
+    // The header being translated, whose library is that of every header beside or below it
+    std::filesystem::path header{};
+    std::string           library{};
+    // The library the C library's own headers are linked from
+    std::string runtime{};
+    // The folders system headers were searched for in, should the header be one itself
+    std::vector<std::string> system_dirs{};
+};
+
+// Names the library each declaration of `translated` is linked from, where `options` has one
+auto assign_libraries(module_t& translated, const library_options& options) -> void;
+
+// The library a program for `triple` reaches the C library through when it has to name one
+[[nodiscard]] auto c_runtime_library(std::string_view triple) -> std::string;
 
 // Keeps the declarations `allow` names, all of them when it is empty, less the ones `block` names
 auto filter(module_t&                       translated,

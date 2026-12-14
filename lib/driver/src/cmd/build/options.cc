@@ -1,5 +1,6 @@
 #include "driver/cmd/build/options.hh"
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -41,6 +42,7 @@
 #include "compiler/sema/uir/dumper.hh"
 #include "compiler/sema/warnings.hh"
 #include "driver/clap/error.hh"
+#include "driver/cmd/c_headers.hh"
 #include "ghoti/config.h"
 #include "support/env.hh"
 #include "support/file_cache.hh"
@@ -127,7 +129,7 @@ auto parse_module_binding(std::string_view raw) -> stdx::option<module_binding> 
                           .path = std::filesystem::path{raw.substr(comma + 1)}};
 }
 
-auto add_compiler_rt_option(CLI::App* subcmd, raw_options& opts) -> void {
+auto add_compiler_rt_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void {
     subcmd
         ->add_flag("--no-compiler-rt",
                    opts.no_compiler_rt,
@@ -135,7 +137,7 @@ auto add_compiler_rt_option(CLI::App* subcmd, raw_options& opts) -> void {
         ->default_val(opts.no_compiler_rt);
 }
 
-auto add_feature_option(CLI::App* subcmd, raw_options& opts) -> void {
+auto add_feature_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void {
     subcmd
         ->add_option("--feature",
                      opts.enabled_features,
@@ -144,13 +146,13 @@ auto add_feature_option(CLI::App* subcmd, raw_options& opts) -> void {
         ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
 }
 
-auto add_strip_option(CLI::App* subcmd, raw_options& opts) -> void {
+auto add_strip_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void {
     subcmd->add_flag("--strip",
                      opts.strip,
                      "Leave the symbol table out of the linked executable or dynamic library");
 }
 
-auto add_mode_option(CLI::App* subcmd, raw_options& opts) -> void {
+auto add_mode_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void {
     subcmd
         ->add_option("-M,--mode",
                      opts.mode,
@@ -158,7 +160,7 @@ auto add_mode_option(CLI::App* subcmd, raw_options& opts) -> void {
         ->default_val(opts.mode);
 }
 
-auto add_policy_options(CLI::App* subcmd, raw_options& opts) -> void {
+auto add_policy_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void {
     subcmd->add_option("-W,--warning",
                        opts.warnings,
                        fmt::format("How a warning is reported, as '<warning>=warn|error|ignore'. "
@@ -167,7 +169,7 @@ auto add_policy_options(CLI::App* subcmd, raw_options& opts) -> void {
                                    warning_names()));
 }
 
-auto add_input_kind_options(CLI::App* subcmd, raw_options& opts) -> void {
+auto add_input_kind_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void {
     subcmd
         ->add_option("--assembly",
                      opts.assembly_inputs,
@@ -180,7 +182,7 @@ auto add_input_kind_options(CLI::App* subcmd, raw_options& opts) -> void {
         ->type_name("FILE");
 }
 
-auto add_error_limit_option(CLI::App* subcmd, raw_options& opts) -> void {
+auto add_error_limit_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void {
     subcmd
         ->add_option("--error-limit",
                      opts.error_limit,
@@ -829,7 +831,7 @@ auto run_built_executable(const options& opts, std::ostream& error_stream, bool 
     return {};
 }
 
-auto add_cpu_options(CLI::App* subcmd, raw_options& opts) -> void {
+auto add_cpu_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void {
     subcmd
         ->add_option("--cpu",
                      opts.cpu,
@@ -840,7 +842,7 @@ auto add_cpu_options(CLI::App* subcmd, raw_options& opts) -> void {
         "--features", opts.features, "Target CPU features to add or remove: `+avx2,-sse4.2`");
 }
 
-auto add_c_header_options(CLI::App* subcmd, c_header_options& opts) -> void {
+auto add_c_header_options(gsl::not_null<CLI::App*> subcmd, c_header_options& opts) -> void {
     subcmd->add_option("-I", opts.include_dirs, "Add a directory to the C include search");
     subcmd->add_option(
         "--isystem", opts.system_include_dirs, "Add a directory to the C system include search");
@@ -853,7 +855,7 @@ auto add_c_header_options(CLI::App* subcmd, c_header_options& opts) -> void {
                      "Leave this machine's C library and SDK headers out of the search");
 }
 
-auto add_cache_dir_option(CLI::App* subcmd, raw_options& opts) -> void {
+auto add_cache_dir_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void {
     subcmd
         ->add_option("--cache-dir",
                      opts.cache_dir,
@@ -861,7 +863,7 @@ auto add_cache_dir_option(CLI::App* subcmd, raw_options& opts) -> void {
         ->type_name("DIR");
 }
 
-auto setup_analysis_flags(CLI::App* subcmd, raw_options& opts) -> void {
+auto setup_analysis_flags(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void {
     subcmd->add_option(
         "-m,--module", opts.module_raw_args, "Register a library module (format: <name>,<path>)");
     subcmd->add_option("--target", opts.target, "Target triple");
@@ -890,8 +892,9 @@ auto setup_analysis_flags(CLI::App* subcmd, raw_options& opts) -> void {
                      "Analyze every declaration, not only what main, exports and tests reach");
 }
 
-auto setup_flags(CLI::App* subcmd, raw_options& opts, stdx::option<std::string_view> output_desc)
-    -> void {
+auto setup_flags(gsl::not_null<CLI::App*>       subcmd,
+                 raw_options&                   opts,
+                 stdx::option<std::string_view> output_desc) -> void {
     if (output_desc) { subcmd->add_option("-o,--output", opts.output, std::string{*output_desc}); }
     setup_analysis_flags(subcmd, opts);
     subcmd->add_option("--object",

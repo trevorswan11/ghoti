@@ -608,8 +608,8 @@ TEST_CASE("A pointer or reference to 'opaque' is a handle that needs no size") {
                  "const S = extern struct { handle: ^mut opaque, next: builtin.Option(&opaque) };"
                  " pub const f = fn(s: ^S): usize { _ = s; return @sizeOf(S); };",
                  "pub const f = fn(p: ^mut ^mut opaque): ^mut opaque { return *p; };",
-        // Naming where one lies reads nothing
-        "pub const f = fn(r: &mut opaque): ^mut opaque { return ^mut *r; };",
+                 // Naming where one lies reads nothing
+                 "pub const f = fn(r: &mut opaque): ^mut opaque { return ^mut *r; };",
                  "pub const f = fn(p: ^[2]^opaque): ^opaque { return p[1]; };")};
     CAPTURE(source);
     helpers::expect_accepted(source);

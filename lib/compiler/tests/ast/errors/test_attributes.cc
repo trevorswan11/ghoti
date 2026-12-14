@@ -1,3 +1,4 @@
+#include <string_view>
 #include <utility>
 
 #include <catch2/catch_test_macros.hpp>
@@ -48,7 +49,8 @@ TEST_CASE("An attribute list may not be empty") {
 
 TEST_CASE("An attribute list must precede a declaration or function literal") {
     helpers::test_parser_fail("@[discardable] 1 + 2;",
-                              syntax::diagnostic{"An attribute list must precede a declaration",
+                              syntax::diagnostic{"An attribute list must precede a declaration "
+                                                 "or an import",
                                                  syntax::error::MISPLACED_ATTRIBUTES,
                                                  std::pair{0UZ, 15UZ}});
     helpers::test_parser_fail(
@@ -62,6 +64,28 @@ TEST_CASE("An attribute list must precede a declaration or function literal") {
         syntax::diagnostic{"Attributes apply to function definitions, not function types",
                            syntax::error::MISPLACED_ATTRIBUTES,
                            std::pair{0UZ, 25UZ}});
+}
+
+TEST_CASE("An import takes only the attributes that say how a C header is linked") {
+    helpers::test_parser_fail("@[inline(.always)] import c \"a.h\" as a;",
+                              syntax::diagnostic{"Attribute 'inline' can't be applied to an import",
+                                                 syntax::error::MISPLACED_ATTRIBUTES,
+                                                 std::pair{0UZ, 19UZ}});
+    helpers::test_parser_fail(
+        "@[link(\"x\")] import \"a.gh\" as a;",
+        syntax::diagnostic{"Attribute 'link' names the library a C header's declarations are "
+                           "linked from, so it goes on an 'import c'",
+                           syntax::error::MISPLACED_ATTRIBUTES,
+                           std::pair{0UZ, 13UZ}});
+    for (const auto* source :
+         {"@[link(3)] import c \"a.h\" as a;", "@[link(\"\")] import c \"a.h\" as a;"}) {
+        helpers::test_parser_fail(
+            source,
+            syntax::diagnostic{"Attribute 'link' takes the library's name as a string, as in "
+                               "'@[link(\"sqlite3\")]'",
+                               syntax::error::ATTRIBUTE_ARITY,
+                               std::pair{0UZ, std::string_view{source}.find("import")}});
+    }
 }
 
 } // namespace ghoti::tests

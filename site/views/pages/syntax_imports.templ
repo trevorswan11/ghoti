@@ -18,7 +18,8 @@ templ SyntaxImportsPage() {
 			<ul>
 				<li>The header is looked for beside the importing file, then in the build's include directories and the C library's, as a quoted <code>#include</code> is</li>
 				<li>The same header read the same way is one module wherever it is imported. Two headers are two modules even where both include a third, so a program that mixes their types imports one header that includes both</li>
-				<li>Importing a header links nothing: name the library with <code>-l</code> or pass it as an input</li>
+				<li><code>{ "@[link(\"sqlite3\")] import c \"sqlite3.h\" as sqlite;" }</code> names the library the header is linked from, so no <code>-l</code> is needed for it. The name covers what the header declares and what the headers beside or below it do. Without it, the library comes from <code>-l</code> or an input file</li>
+				<li>What the C library's own headers declare is linked from the C runtime: <code>ucrtbase</code> on Windows, where no C runtime is linked otherwise, and nothing that needs naming elsewhere</li>
 			</ul>
 		</li>
 		<li>Note that these statements are private by default and can be prefixed with <code>pub</code> to unrestrict visibility</li>

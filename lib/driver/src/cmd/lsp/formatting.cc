@@ -98,7 +98,8 @@ struct root_lines {
     if (!parser.consume(ast, arena).empty()) { return stdx::none; }
     std::vector<root_lines> roots;
     for (const auto root : ast) {
-        roots.push_back({ast.location_of(root).line, ast.end_location_of(root).line});
+        roots.emplace_back<root_lines>(
+            {ast.location_of(root).line, ast.end_location_of(root).line});
     }
     return roots;
 }
