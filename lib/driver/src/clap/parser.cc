@@ -36,6 +36,7 @@
 #include "driver/cmd/lsp/server.hh"
 #include "driver/cmd/lsp/supervisor.hh"
 #include "driver/cmd/repl/shell.hh"
+#include "driver/cmd/translate_c.hh"
 #include "ghoti/config.h"
 #include "support/env.hh"
 
@@ -87,6 +88,7 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
     const auto analyze_cmd{setup_analyze_subcmd()};
     const auto targets_cmd{setup_targets_subcmd()};
     const auto env_cmd{setup_env_subcmd()};
+    const auto translate_c_cmd{setup_translate_c_subcmd()};
 
     // No arguments should be handled by printing help and exiting
     if (argc_ == 1) {
@@ -227,6 +229,12 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
         return stdx::make_box<cmd::env_cmd>(env_names_, error_stream_, std::cout, env_json_);
     }
 
+    if (translate_c_cmd->parsed()) {
+        auto opts{translate_c_opts_};
+        if (!translate_c_target_.empty()) { opts.target.emplace(translate_c_target_); }
+        return stdx::make_box<cmd::translate_c_cmd>(std::move(opts), error_stream_);
+    }
+
     return fatal_error(error_stream_, "expected command argument", error::MISSING_SUBCOMMAND);
 }
 
@@ -353,6 +361,27 @@ auto parser::setup_targets_subcmd() -> gsl::not_null<CLI::App*> {
     sub->add_flag(
         "--features", targets_features_, "List the CPU features '--features' accepts for it");
     sub->add_flag("--json", targets_json_, "Print one JSON object instead of text");
+    return sub;
+}
+
+auto parser::setup_translate_c_subcmd() -> gsl::not_null<CLI::App*> {
+    auto* sub{app_.add_subcommand("translate-c",
+                                  "Write the ghoti declarations for what a C header declares")};
+    auto& opts{translate_c_opts_};
+    sub->add_option("header", opts.header, "The C header to read")->required();
+    sub->add_option("--target", translate_c_target_, "Target triple to read the header for");
+    sub->add_option("-I", opts.include_dirs, "Add a directory to the include search");
+    sub->add_option(
+        "--isystem", opts.system_include_dirs, "Add a directory to the system include search");
+    sub->add_option("-D", opts.defines, "Define a macro, as 'name' or 'name=value'");
+    sub->add_option("-U", opts.undefines, "Undefine a macro");
+    sub->add_option("--include", opts.forced_includes, "Read a file before the header");
+    sub->add_option("--std", opts.standard, "The C standard to read the header as")
+        ->capture_default_str();
+    sub->add_flag("--no-system-includes",
+                  opts.no_system_includes,
+                  "Leave this machine's C library and SDK headers out of the search");
+    sub->add_option("clang_args", opts.clang_args, "Arguments after '--', handed to clang as is");
     return sub;
 }
 

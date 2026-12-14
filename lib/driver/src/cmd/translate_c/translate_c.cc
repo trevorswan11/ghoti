@@ -1,0 +1,141 @@
+#include "driver/cmd/translate_c.hh"
+
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <utility>
+
+#include <ankerl/unordered_dense.h>
+#include <fmt/format.h>
+#include <stdx/memory.hh>
+#include <stdx/option.hh>
+#include <stdx/utility.hh>
+
+#include "compiler/codegen/target.hh"
+#include "compiler/module/stdlib.hh"
+#include "driver/clap/error.hh"
+#include "ghoti/config.h"
+#include "support/diagnostic.hh"
+#include "support/diagnostic_renderer.hh"
+#include "support/source_file.hh"
+
+#if GHOTI_TRANSLATE_C
+#    include "translate_c/reader.hh"
+#endif
+
+namespace ghoti::cmd {
+
+#if GHOTI_TRANSLATE_C
+
+namespace {
+
+// The headers clang's diagnostics point into, each read once
+class header_sources {
+  public:
+    [[nodiscard]] auto find(const std::string& path) -> stdx::option<const source_file&> {
+        if (const auto found{files_.find(path)}; found != files_.end()) {
+            return found->second ? stdx::option<const source_file&>{*found->second} : stdx::none;
+        }
+
+        std::ifstream in{path, std::ios::binary};
+        if (!in) {
+            files_.emplace(path, stdx::nullable_box<source_file>{});
+            return stdx::none;
+        }
+        std::ostringstream text;
+        text << in.rdbuf();
+        const auto [slot,
+                    _]{files_.emplace(path, stdx::make_nullable_box<source_file>(text.str()))};
+        return *slot->second;
+    }
+
+  private:
+    ankerl::unordered_dense::map<std::string, stdx::nullable_box<source_file>> files_;
+};
+
+[[nodiscard]] constexpr auto level_of(translate_c::severity level) noexcept -> diagnostic_level {
+    switch (level) {
+    case translate_c::severity::ERROR:   return diagnostic_level::ERROR;
+    case translate_c::severity::WARNING: return diagnostic_level::WARNING;
+    case translate_c::severity::NOTE:    return diagnostic_level::INFO;
+    }
+    return diagnostic_level::ERROR;
+}
+
+} // namespace
+
+auto translate_c_cmd::execute() -> stdx::result<void, clap::error> {
+    if (!std::filesystem::is_regular_file(opts_.header)) {
+        return clap::fatal_error(error_stream_,
+                                 fmt::format("No such header: '{}'", opts_.header.string()),
+                                 clap::error::FILE_NOT_FOUND);
+    }
+    if (opts_.target && codegen::unsupported_target(*opts_.target)) {
+        return clap::fatal_error(error_stream_,
+                                 fmt::format("Unknown target '{}'", *opts_.target),
+                                 clap::error::INVALID_TARGET);
+    }
+
+    const auto result{translate_c::read({
+        .header               = opts_.header,
+        .triple               = opts_.target.value_or(std::string{}),
+        .include_dirs         = opts_.include_dirs,
+        .system_include_dirs  = opts_.system_include_dirs,
+        .defines              = opts_.defines,
+        .undefines            = opts_.undefines,
+        .forced_includes      = opts_.forced_includes,
+        .standard             = opts_.standard,
+        .builtin_include_dir  = mod::find_lib_path("libc/include"),
+        .host_system_includes = !opts_.no_system_includes,
+        .extra_args           = opts_.clang_args,
+    })};
+
+    header_sources       sources;
+    const render_options rendering{.color = stdx::is_tty()};
+    for (const auto& diagnostic : result.diagnostics) {
+        const auto                located{!diagnostic.path.empty()};
+        const diagnostic_snapshot shown{
+            .message       = diagnostic.message,
+            .span          = located ? stdx::option<source_span>{source_span::point(
+                                           {diagnostic.line, diagnostic.column})}
+                                     : stdx::none,
+            .error_name    = "C_HEADER",
+            .level         = level_of(diagnostic.level),
+            .primary_label = {},
+            .labels        = {},
+            .notes         = {},
+        };
+        const auto text{located ? sources.find(diagnostic.path) : stdx::none};
+        const auto source{text ? stdx::option<render_source>{render_source{
+                                     diagnostic.path, diagnostic.path, text.get()}}
+                               : stdx::none};
+        render_diagnostic(error_stream_, shown.to_formattable(), source, {}, rendering) << '\n';
+    }
+
+    if (result.failed) {
+        // A missing system header is most often a C library this machine has no headers for
+        if (result.searched.empty() && !opts_.no_system_includes) {
+            clap::warn_error(error_stream_,
+                             "No C library headers were found for the target; name their "
+                             "directories with '--isystem' or 'C_INCLUDE_PATH'");
+        }
+        return clap::fatal_error(error_stream_,
+                                 fmt::format("'{}' could not be read as C", opts_.header.string()),
+                                 clap::error::TRANSLATION_FAILED);
+    }
+    return {};
+}
+
+#else
+
+auto translate_c_cmd::execute() -> stdx::result<void, clap::error> {
+    return clap::fatal_error(error_stream_,
+                             "This build of ghoti was made without 'translate-c' "
+                             "(-Dtranslate-c=false)",
+                             clap::error::UNSUPPORTED_INPUT);
+}
+
+#endif
+
+} // namespace ghoti::cmd

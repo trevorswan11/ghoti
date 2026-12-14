@@ -545,7 +545,10 @@ fn buildOptions(self: *const Self) ArtifactWithGen {
 
     // https://github.com/llvm/llvm-project/blob/llvmorg-23.1.3/clang/include/clang/Options/CMakeLists.txt
     const registry = b.addWriteFiles();
-    self.llvm.synthesizeHeader(registry, driver.synthesize_opts);
+    // `Options.td` includes `FlangOptions.td` from beside itself
+    self.llvm.synthesizeHeader(registry, driver.synthesize_opts.with(.{
+        .extra_includes = &.{self.metadata.root.path(b, driver.options_include)},
+    }));
 
     // https://github.com/llvm/llvm-project/blob/llvmorg-23.1.3/clang/lib/Options/CMakeLists.txt
     const lib = self.createClangLibrary(.{
@@ -557,9 +560,10 @@ fn buildOptions(self: *const Self) ArtifactWithGen {
         .additional_include_paths = &.{
             registry.getDirectory(),
             self.clang_artifacts.basic.gen.getDirectory(),
+            self.clang_artifacts.static_analyzer.gen.getDirectory(),
             self.llvm.target_artifacts.target_backends.parser.gen.getDirectory(),
         },
-        .config_headers = &.{self.config_h},
+        .config_headers = &.{ self.config_h, self.clang_artifacts.basic.version_inc },
         .link_libraries = &.{
             self.clang_artifacts.basic.core_lib,
             self.llvm.target_artifacts.option,

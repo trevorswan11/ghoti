@@ -29,9 +29,10 @@ namespace {
     case FORMAT:
     case ANALYZE:
     case TARGETS:
-    case ENV:        return true;
+    case ENV:
+    case TRANSLATE_C: return true;
     case SHELL:
-    case LSP_SERVER: return false;
+    case LSP_SERVER:  return false;
     }
     return false;
 }
