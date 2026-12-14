@@ -11,6 +11,8 @@ namespace ghoti::translate_c {
 struct write_options {
     // The line the output opens with, saying what it was translated from and for
     std::string banner{};
+    // The library every `extern` declaration is linked from, none named when empty
+    std::string library{};
     // Whether a name can't be written bare in ghoti, so it is quoted as `@"name"`
     std::function<bool(std::string_view)> is_reserved{};
 };

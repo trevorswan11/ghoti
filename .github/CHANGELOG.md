@@ -1122,6 +1122,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - C's integer types are `c_int` and the rest, the fixed typedefs (`int32_t`, `size_t`) are `i32`, `usize`, a function pointer is `builtin.Option(extern fn(...))`, and `va_list` is `c_va_list`
     - An enum is a non-exhaustive enum with each enumerator again as a name of the module, as C has it; an unnamed enum is integer constants
     - A tag and a typedef of it are one name, and a tag that shares a name with a function, as `struct stat` does, is `struct_stat`
+    - `--allow <pattern>` keeps only the declarations a name pattern matches, with every type they name, and `--block <pattern>` leaves some out; `--lib <name>` names the library the declarations are linked from (#1180)
+    - A calling convention other than C's is carried as `callconv(...)`, an `asm` label is the name the declaration links by, and a pointer marked `_Nonnull` is a reference unless `--no-nullability` is given
     - What isn't translated (a `static` function, a type ghoti has none for, a record left opaque because it has bitfields or is packed) is listed in comments at the end with the reason
     - What clang says about the header is reported in the compiler's own format
     - `-I`, `--isystem`, `-D`, `-U`, `--include`, `--std` and `--target` set how it is read, and anything after `--` goes to clang as it is

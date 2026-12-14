@@ -33,6 +33,13 @@ struct options {
     std::string               standard{"gnu17"};
     // Whether the host's own C library and SDK headers are left out of the search
     bool no_system_includes{false};
+    // Name patterns of the declarations to keep, all when empty, and of the ones to leave out
+    std::vector<std::string> allow{};
+    std::vector<std::string> block{};
+    // The library every `extern` declaration is linked from
+    std::string library{};
+    // Whether `_Nonnull` pointers stay pointers, where they are references otherwise
+    bool no_nullability{false};
     // Arguments after `--`, handed to clang as they are
     std::vector<std::string> clang_args{};
 };

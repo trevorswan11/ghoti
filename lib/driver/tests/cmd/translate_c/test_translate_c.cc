@@ -55,8 +55,9 @@ struct outcome {
 }
 
 // The ghoti source `header` translates to
-[[nodiscard]] auto translated(std::string_view header) -> std::string {
-    const auto read{read_header(header)};
+[[nodiscard]] auto translated(std::string_view header, cmd::translate::options opts = {})
+    -> std::string {
+    const auto read{read_header(header, std::move(opts))};
     INFO(read.printed);
     REQUIRE_FALSE(read.error);
     return read.written;
@@ -309,6 +310,135 @@ void use(struct flags *f, struct wire *w);
     CHECK(analyzes(source));
 }
 
+TEST_CASE("translate-c quotes the names ghoti reserves, wherever they are written") {
+    const auto source{translated(R"(
+typedef int type;
+struct fn { type mut; };
+struct holder { struct fn fn; struct { type let; } inner; };
+type match(struct fn *comptime, void (*cb)(type));
+)")};
+    INFO(source);
+    const auto flat{flattened(source)};
+    CHECK(flat.contains("pub const @\"type\" = c_int;"));
+    CHECK(flat.contains("pub const @\"fn\" = extern struct { @\"mut\": @\"type\", };"));
+    // A field named as its type is would hide the type, which goes by an alias there
+    CHECK(flat.contains("@\"fn\": fn_type,"));
+    CHECK(flat.contains("pub const fn_type = @\"fn\";"));
+    CHECK(flat.contains("inner: extern struct { @\"let\": @\"type\", },"));
+    CHECK(flat.contains("pub extern const @\"match\": extern fn("));
+    CHECK(flat.contains("@\"comptime\": ^mut @\"fn\""));
+    CHECK(flat.contains("builtin.Option(extern fn(arg0: @\"type\"): void)"));
+    CHECK(analyzes(source));
+}
+
+TEST_CASE("translate-c keeps the declarations '--allow' names, and what their types need") {
+    constexpr std::string_view header{R"(
+typedef int code;
+struct inner { code value; };
+struct row { int id; struct inner in; };
+typedef struct db db;
+struct unused { int x; };
+int db_open(const char *path, db **out);
+int db_read(db *d, struct row *out);
+int db_hook(int kind);
+int other(struct unused u);
+static int db_hidden(void) { return 0; }
+static int far_hidden(void) { return 0; }
+)"};
+
+    SECTION("Allowed by pattern, less the blocked") {
+        const auto source{translated(header, {.allow = {"db_*"}, .block = {"db_h?ok"}})};
+        INFO(source);
+        const auto flat{flattened(source)};
+        CHECK(flat.contains("pub extern const db_open:"));
+        CHECK(flat.contains("pub extern const db_read:"));
+        // A kept declaration keeps each type it names, and those the types they name
+        CHECK(flat.contains("pub const db = opaque {};"));
+        CHECK(flat.contains("pub const row = extern struct"));
+        CHECK(flat.contains("pub const inner = extern struct"));
+        CHECK(flat.contains("pub const code = c_int;"));
+        CHECK_FALSE(flat.contains("db_hook"));
+        CHECK_FALSE(flat.contains("other"));
+        CHECK_FALSE(flat.contains("unused"));
+        // What wasn't translated is filtered by the same names
+        CHECK(flat.contains("// - db_hidden:"));
+        CHECK_FALSE(flat.contains("far_hidden"));
+        CHECK(analyzes(source));
+    }
+
+    SECTION("Blocked alone") {
+        const auto flat{flattened(translated(header, {.block = {"other", "db_*"}}))};
+        CHECK_FALSE(flat.contains("pub extern const"));
+        CHECK(flat.contains("pub const unused = extern struct"));
+    }
+}
+
+TEST_CASE("translate-c names the library and the linker's name of what it declares") {
+    constexpr std::string_view header{R"(
+int plain(void);
+int renamed(void) __asm__("renamed_v2");
+extern int flag __asm__("flag$v2");
+)"};
+
+    SECTION("With a library, where the declaration says both names") {
+        const auto source{translated(header, {.library = "sqlite3"})};
+        INFO(source);
+        const auto flat{flattened(source)};
+        CHECK(flat.contains("pub extern(\"sqlite3\") const plain: extern fn(): c_int;"));
+        CHECK(flat.contains("pub extern(\"sqlite3\", \"renamed_v2\") const renamed:"));
+        CHECK(flat.contains("pub extern(\"sqlite3\", \"flag$v2\") let mut flag: c_int;"));
+        CHECK(analyzes(source));
+    }
+
+    SECTION("Without one, under the linker's name") {
+        const auto source{translated(header)};
+        INFO(source);
+        const auto flat{flattened(source)};
+        CHECK(flat.contains("pub extern const renamed_v2: extern fn(): c_int;"));
+        CHECK(flat.contains("pub const renamed = renamed_v2;"));
+        CHECK(flat.contains("pub extern let mut @\"flag$v2\": c_int;"));
+        CHECK(analyzes(source));
+    }
+}
+
+TEST_CASE("translate-c carries a calling convention other than C's") {
+    const auto flat{flattened(translated(R"(
+int __attribute__((stdcall)) hook(int code);
+typedef void (__attribute__((fastcall)) *fast_cb)(int);
+int __attribute__((vectorcall)) wide(float x);
+)",
+                                         {.target = std::string{"i686-windows-gnu"}}))};
+    INFO(flat);
+    CHECK(flat.contains("const hook: extern fn(code: c_int) callconv(.stdcall): c_int;"));
+    CHECK(flat.contains("extern fn(arg0: c_int) callconv(.fastcall): void"));
+    CHECK(
+        flat.contains("// - wide: its calling convention 'vectorcall' is one ghoti has none for"));
+}
+
+TEST_CASE("translate-c reads '_Nonnull' as a reference") {
+    constexpr std::string_view header{R"(
+typedef struct stmt stmt;
+int step(stmt *_Nonnull s, const int *_Nonnull out, void (*_Nonnull done)(int), stmt *maybe,
+         volatile int *_Nonnull reg, int *_Nullable none);
+)"};
+
+    SECTION("By default") {
+        const auto source{translated(header)};
+        INFO(source);
+        const auto flat{flattened(source)};
+        CHECK(flat.contains("s: &mut stmt, out: &c_int, done: extern fn(arg0: c_int): void,"));
+        CHECK(flat.contains("maybe: ^mut stmt,"));
+        // A reference can't be volatile, so that one stays a pointer
+        CHECK(flat.contains("reg: ^mut volatile c_int, none: ^mut c_int"));
+        CHECK(analyzes(source));
+    }
+
+    SECTION("Turned off") {
+        const auto flat{flattened(translated(header, {.no_nullability = true}))};
+        CHECK(flat.contains("s: ^mut stmt, out: ^c_int, done: builtin.Option(extern fn("));
+    }
+}
+
 TEST_CASE("translate-c writes to the file '-o' names") {
     tempdir dir{"translate_c_out"};
     dir.write("api.h", "int answer(void);\n");
@@ -352,6 +482,13 @@ TEST_CASE("translate-c subcommand parser") {
                       "--target",
                       "aarch64-unknown-linux-gnu",
                       "--no-system-includes",
+                      "--allow",
+                      "db_*",
+                      "--block",
+                      "db_hook",
+                      "--lib",
+                      "sqlite3",
+                      "--no-nullability",
                       "--",
                       "-Wall",
                       "-fshort-enums"};
@@ -368,6 +505,10 @@ TEST_CASE("translate-c subcommand parser") {
     CHECK(opts.standard == "c11");
     CHECK(UNWRAP(opts.target) == "aarch64-unknown-linux-gnu");
     CHECK(opts.no_system_includes);
+    CHECK(opts.allow == std::vector<std::string>{"db_*"});
+    CHECK(opts.block == std::vector<std::string>{"db_hook"});
+    CHECK(opts.library == "sqlite3");
+    CHECK(opts.no_nullability);
     CHECK(opts.clang_args == std::vector<std::string>{"-Wall", "-fshort-enums"});
 }
 
