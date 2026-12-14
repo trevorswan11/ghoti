@@ -1167,6 +1167,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `.ghoti` is read before anything is checked, so a compiler too old for a package says which one it needs
     - `build` ships as `lib/build/build.gh`, imported like `core` with nothing to register, and `ghoti env build` prints where it is
     - A single file needs no manifest, and every other command is unchanged
+    - `ghoti new <name>` writes a package in a folder of that name: a manifest, `src/main.gh` with a test (`--lib` for `src/lib.gh` and a library), and a `.gitignore`; `--in` names another folder, and what is already there is kept (#1208)
 - `--strip` on `build-exe`, `build-lib`, `run` and `test` links an image with no symbol table (#1206)
 - A project has a cache folder of its own, `.ghoti-cache`, for what a build derives from it (#1203)
     - It sits beside the nearest `ghoti.gh` at or above the root source file, else beside the root source file, and ignores itself with a `.gitignore` of its own

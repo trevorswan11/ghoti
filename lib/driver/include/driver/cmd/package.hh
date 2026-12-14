@@ -28,6 +28,15 @@ enum class action : u8 {
     TEST,
 };
 
+// What `ghoti new` writes
+struct new_options {
+    // The package's name, and the folder it is made in unless `folder` names another
+    std::string name{};
+    std::string folder{};
+    // Whether the package starts as a library rather than a program
+    bool library{false};
+};
+
 struct options {
     action what{action::BUILD};
     // The artifact to build, run or test, every one that applies when empty
@@ -70,6 +79,22 @@ class package_cmd final : public command {
 
   private:
     packages::options opts_;
+};
+
+// Writes a new package: a manifest, a first source file and what git should leave out
+class new_cmd final : public command {
+  public:
+    static constexpr auto KIND{command_kind::NEW};
+
+  public:
+    explicit new_cmd(packages::new_options opts, std::ostream& error_stream = std::cerr)
+        : command{error_stream}, opts_{std::move(opts)} {}
+
+    [[nodiscard]] auto execute() -> stdx::result<void, clap::error> override;
+    [[nodiscard]] auto get_kind() const noexcept -> command_kind override { return KIND; }
+
+  private:
+    packages::new_options opts_;
 };
 
 } // namespace ghoti::cmd

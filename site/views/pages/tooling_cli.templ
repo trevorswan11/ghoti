@@ -193,6 +193,7 @@ pub const package: build.Package = .{
 		</code>
 	</pre>
 	<ul>
+		<li><code>ghoti new tidepool</code> writes a package in a folder of that name, with a program and a test to start from; <code>--lib</code> starts with a library and <code>--in</code> names another folder</li>
 		<li><code>ghoti build</code> builds every artifact of the package the working folder is in, into <code>ghoti-out/&lt;profile&gt;</code> at the package's root. <code>ghoti build tide</code> builds one, <code>--profile release</code> picks the profile, and <code>-o</code> writes somewhere else</li>
 		<li><code>ghoti run</code> with no file builds and runs the package's executable, <code>--bin &lt;name&gt;</code> naming it when there are several. <code>ghoti test</code> with no file runs the tests of every artifact's root, each root once</li>
 		<li>An artifact's <code>kind</code> is <code>exe</code>, <code>static_lib</code>, <code>dynamic_lib</code>, <code>object</code> or <code>tests</code>. Its <code>c</code> says how the headers it imports are read, its <code>link</code> names libraries, search folders and other inputs, and <code>emit_h</code> writes a header of its exports beside it. Paths are from the package's folder</li>

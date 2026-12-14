@@ -370,13 +370,6 @@ class decoder {
         problems_.emplace_back(sema::error::INVALID_MANIFEST, std::move(message), std::move(at));
     }
 
-    [[nodiscard]] static auto is_name(std::string_view name) -> bool {
-        return !name.empty() && std::ranges::all_of(name, [](char c) {
-            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-                   c == '_' || c == '-';
-        });
-    }
-
     [[nodiscard]] static auto text_of(const value& in, std::string_view name) -> std::string {
         const auto field{in.field(name)};
         return field ? field->text() : std::string{};
@@ -564,6 +557,13 @@ class decoder {
 }
 
 } // namespace
+
+auto is_name(std::string_view name) -> bool {
+    return !name.empty() && std::ranges::all_of(name, [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+               c == '_' || c == '-';
+    });
+}
 
 auto manifest::find_artifact(std::string_view named) const -> stdx::option<const artifact&> {
     const auto found{std::ranges::find(artifacts, named, &artifact::name)};
