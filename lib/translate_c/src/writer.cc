@@ -77,17 +77,16 @@ class writer {
         bool repeats{false};
     };
     [[nodiscard]] auto link(const declaration& decl) -> linked {
-        if (options_.library.empty()) {
+        if (decl.library.empty()) {
             const bool renamed{decl.c_name != decl.name};
             const bool repeats{renamed && (declared_.contains(decl.c_name) ||
                                            !linked_.emplace(decl.c_name).second)};
             return {"extern", named(decl.c_name), renamed, repeats};
         }
         if (decl.c_name == decl.name) {
-            return {fmt::format("extern(\"{}\")", options_.library), named(decl.name)};
+            return {fmt::format("extern(\"{}\")", decl.library), named(decl.name)};
         }
-        return {fmt::format("extern(\"{}\", \"{}\")", options_.library, decl.c_name),
-                named(decl.name)};
+        return {fmt::format("extern(\"{}\", \"{}\")", decl.library, decl.c_name), named(decl.name)};
     }
 
     auto declare(const declaration& decl, const function_decl& fn) -> void {

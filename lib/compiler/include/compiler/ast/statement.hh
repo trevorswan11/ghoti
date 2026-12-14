@@ -158,14 +158,20 @@ struct import_stmt {
     import_payload_handle                  payload;
     stdx::option<discardable_ident_handle> alias;
     // `import c "header.h" as name;`: the file is a C header, to be read through translate-c
-    bool is_c_header{false};
+    bool                         is_c_header{false};
+    stdx::option<attribute_list> attributes{};
 
     [[nodiscard]] static constexpr auto is_public(ast::node_id id) noexcept -> bool {
         return id.get_token_type() == syntax::token_type_t::PUBLIC;
     }
 
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    // `attributes` is the list already read ahead of the statement, when it has one
+    [[nodiscard]] static auto parse(syntax::parser&              parser,
+                                    stdx::option<attribute_list> attributes = stdx::none)
         -> stdx::result<stmt_handle, syntax::diagnostic>;
+
+    // The library `@[link("name")]` says a C header's declarations are linked from, else empty
+    [[nodiscard]] auto library(const AST& tree) const noexcept -> std::string_view;
 
     [[nodiscard]] auto get_name(const AST& tree) const noexcept
         -> stdx::option<std::pair<ast::identifier_handle, std::string_view>>;

@@ -239,12 +239,13 @@ auto module_manager::try_get_library_module(std::string_view             name,
 }
 
 auto module_manager::try_get_c_header_module(const std::filesystem::path& header,
-                                             const std::filesystem::path& parent_path)
+                                             const std::filesystem::path& parent_path,
+                                             std::string_view             library)
     -> stdx::result<gsl::not_null<module_t*>, diagnostic> {
     PROFILE_FUNCTION();
     for (stdx::option<module_manager&> layer{*this}; layer; layer = layer->parent_) {
         if (!layer->c_headers_) { continue; }
-        auto translated{TRY(layer->c_headers_->translated(header, parent_path))};
+        auto translated{TRY(layer->c_headers_->translated(header, parent_path, library))};
         c_header_paths_.insert_or_assign((parent_path / header).lexically_normal(), translated);
         return try_get(translated);
     }
@@ -270,7 +271,9 @@ auto module_manager::try_get_import(const ast::AST&              ast,
                                     const std::filesystem::path& parent_path)
     -> stdx::result<gsl::not_null<module_t*>, diagnostic> {
     if (const auto file{ast.get_as_opt<ast::string_expr>(import.payload)}) {
-        if (import.is_c_header) { return try_get_c_header_module(file->value, parent_path); }
+        if (import.is_c_header) {
+            return try_get_c_header_module(file->value, parent_path, import.library(ast));
+        }
         return try_get_file_module(file->value, parent_path);
     }
     return try_get_library_module(ast.get_as<ast::identifier_expr>(import.payload).name,

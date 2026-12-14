@@ -1264,6 +1264,9 @@ auto dumper::visit(node_id id, const import_stmt& import_stmt) -> void {
         if (import_stmt.is_c_header) {
             fmt::println(out_, "{}C header: true", indent_.current_branch());
         }
+        if (const auto library{import_stmt.library(ast_)}; !library.empty()) {
+            fmt::println(out_, "{}Linked from: {}", indent_.current_branch(), library);
+        }
     }
 
     const auto has_alias{import_stmt.alias.has_value()};

@@ -3,13 +3,16 @@
 #include <string>
 #include <string_view>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
 
 #include "compiler/codegen/llvm_scope.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/module/error.hh"
 #include "driver/cmd/build/analyze.hh"
 #include "driver/cmd/build/executable.hh"
+#include "driver/cmd/build/library.hh"
 #include "driver/cmd/build/object.hh"
 #include "driver/cmd/c_headers.hh"
 #include "support/path_utils.hh"
@@ -41,6 +44,12 @@ typedef int area_t;
 
 #define SIDES 4
 )"};
+
+#ifdef _WIN32
+constexpr bool HOST_IS_WINDOWS{true};
+#else
+constexpr bool HOST_IS_WINDOWS{false};
+#endif
 
 constexpr std::string_view POINT{"typedef struct Point { int x; int y; } Point;\n"};
 
@@ -180,22 +189,22 @@ TEST_CASE("A translated header is read again only when what it was made from cha
     const auto cache{dir.path / ".ghoti-cache"};
 
     cmd::c_header_translator first{ALONE, {}, cache};
-    const auto               translated{UNWRAP(first.translated("shapes.h", dir.path))};
+    const auto               translated{UNWRAP(first.translated("shapes.h", dir.path, {}))};
     CHECK(first.translations() == 1);
     CHECK(path_utils::read_file(translated).contains("pub const Rect = extern struct"));
-    CHECK(UNWRAP(first.translated("shapes.h", dir.path)) == translated);
+    CHECK(UNWRAP(first.translated("shapes.h", dir.path, {})) == translated);
     CHECK(first.translations() == 1);
 
     SECTION("A later build finds it") {
         cmd::c_header_translator later{ALONE, {}, cache};
-        CHECK(UNWRAP(later.translated("shapes.h", dir.path)) == translated);
+        CHECK(UNWRAP(later.translated("shapes.h", dir.path, {})) == translated);
         CHECK(later.translations() == 0);
     }
 
     SECTION("A header it includes changed") {
         dir.write("point.h", "typedef struct Point { long long x; long long y; } Point;\n");
         cmd::c_header_translator later{ALONE, {}, cache};
-        CHECK(UNWRAP(later.translated("shapes.h", dir.path)) == translated);
+        CHECK(UNWRAP(later.translated("shapes.h", dir.path, {})) == translated);
         CHECK(later.translations() == 1);
         CHECK(path_utils::read_file(translated).contains("c_longlong"));
     }
@@ -204,18 +213,115 @@ TEST_CASE("A translated header is read again only when what it was made from cha
         auto wide{ALONE};
         wide.defines.emplace_back("WIDE");
         cmd::c_header_translator other{wide, {}, cache};
-        CHECK(UNWRAP(other.translated("shapes.h", dir.path)) != translated);
+        CHECK(UNWRAP(other.translated("shapes.h", dir.path, {})) != translated);
         CHECK(other.translations() == 1);
 
         cmd::c_header_translator elsewhere{ALONE, "aarch64-unknown-linux-gnu", cache};
-        CHECK(UNWRAP(elsewhere.translated("shapes.h", dir.path)) != translated);
+        CHECK(UNWRAP(elsewhere.translated("shapes.h", dir.path, {})) != translated);
     }
 
     SECTION("A header that isn't there") {
-        const auto missing{first.translated("nothing.h", dir.path)};
+        const auto missing{first.translated("nothing.h", dir.path, {})};
         REQUIRE_FALSE(missing);
         CHECK(missing.error().get_error() == mod::error::C_HEADER_NOT_FOUND);
     }
+}
+
+TEST_CASE("An import names the library its header's declarations are linked from") {
+    tempdir dir{"import_c_library"};
+    dir.write("vendor/db.h",
+              "#include \"inner/types.h\"\n#include <stdio.h>\n#include <other.h>\n"
+              "int db_open(const char* path);\n");
+    dir.write("vendor/inner/types.h", "int db_version(void);\n");
+    // Stand-ins for a C library's header and another library's, both found as system headers
+    dir.write("sys/stdio.h", "int puts(const char* text);\n");
+    dir.write("sys/other.h", "int other_call(void);\n");
+    auto headers{ALONE};
+    headers.system_include_dirs.emplace_back((dir.path / "sys").string());
+    const auto cache{dir.path / ".ghoti-cache"};
+    const auto read{[&](std::string_view triple, std::string_view library) {
+        cmd::c_header_translator translator{headers, std::string{triple}, cache};
+        return UNWRAP(translator.translated("vendor/db.h", dir.path, library));
+    }};
+
+    // The header and what is beside or below it, and nothing another folder declares
+    const auto linux_path{read("x86_64-unknown-linux-gnu", "sqlite3")};
+    const auto on_linux{path_utils::read_file(linux_path)};
+    INFO(on_linux);
+    CHECK(on_linux.contains("pub extern(\"sqlite3\") const db_open:"));
+    CHECK(on_linux.contains("pub extern(\"sqlite3\") const db_version:"));
+    CHECK(on_linux.contains("pub extern const other_call:"));
+    // The C library is linked without being named, except where ghoti links none
+    CHECK(on_linux.contains("pub extern const puts:"));
+    const auto on_windows{path_utils::read_file(read("x86_64-pc-windows-msvc", "sqlite3"))};
+    INFO(on_windows);
+    CHECK(on_windows.contains("pub extern(\"sqlite3\") const db_open:"));
+    CHECK(on_windows.contains("pub extern(\"ucrtbase\") const puts:"));
+    CHECK(on_windows.contains("pub extern const other_call:"));
+
+    // Linked from somewhere else, or from nowhere named, it is another module
+    const auto unnamed_path{read("x86_64-unknown-linux-gnu", {})};
+    CHECK(unnamed_path != linux_path);
+    CHECK(read("x86_64-unknown-linux-gnu", "sqlite4") != linux_path);
+    CHECK(path_utils::read_file(unnamed_path).contains("pub extern const db_open:"));
+    const auto bare_windows{path_utils::read_file(read("x86_64-pc-windows-msvc", {}))};
+    CHECK(bare_windows.contains("pub extern const db_open:"));
+    CHECK(bare_windows.contains("pub extern(\"ucrtbase\") const puts:"));
+
+    // A C library header imported by its own name is the C library's too
+    cmd::c_header_translator direct{headers, "x86_64-pc-windows-msvc", cache};
+    const auto libc{path_utils::read_file(UNWRAP(direct.translated("stdio.h", dir.path, {})))};
+    INFO(libc);
+    CHECK(libc.contains("pub extern(\"ucrtbase\") const puts:"));
+}
+
+TEST_CASE("A header of the project's own is never taken for the C library's") {
+    tempdir dir{"import_c_own_string"};
+    dir.write("api.h", "#include \"string.h\"\nint api_call(void);\n");
+    dir.write("string.h", "int own_length(const char* text);\n");
+    cmd::c_header_translator translator{ALONE, "x86_64-pc-windows-msvc", dir.path / ".cache"};
+    const auto               source{
+        path_utils::read_file(UNWRAP(translator.translated("api.h", dir.path, "api")))};
+    INFO(source);
+    CHECK(source.contains("pub extern(\"api\") const own_length:"));
+    CHECK(source.contains("pub extern(\"api\") const api_call:"));
+}
+
+TEST_CASE("@[link] on an import links a program against the library it names") {
+    codegen::llvm_scope scope;
+    tempdir             dir{"import_c_link_attr"};
+    dir.write("lib.gh", "export const add = fn(a: i32, b: i32): i32 { return a +% b; };\n");
+    dir.write("main.gh", R"(
+@[link("adder")] import c "adder.h" as adder;
+
+pub const main = fn(): i32 {
+    return adder.add(40, 2);
+};
+)");
+    const auto     library{dir.path / fmt::format("{}adder{}",
+                                                  HOST_IS_WINDOWS ? "" : "lib",
+                                                  codegen::get_default_output_extension(
+                                                      codegen::output_type::DYNAMIC_LIBRARY))};
+    cmd::build_lib shared{{.input_path  = dir.path / "lib.gh",
+                           .output_path = library,
+                           .dynamic     = true,
+                           .emit_h_path = dir.path / "adder.h"}};
+    REQUIRE(shared.execute());
+
+    // No `-l` names the library: the import does, and the folder is only where to look for it
+    const auto     exe{exe_in(dir)};
+    cmd::build_exe client{{.input_path    = dir.path / "main.gh",
+                           .output_path   = exe,
+                           .library_paths = {dir.path.string()},
+                           .c_headers     = ALONE}};
+    REQUIRE(client.execute());
+    if (HOST_IS_WINDOWS) { CHECK(UNWRAP(spawn_child(mock_argv{exe.string()})) == 42); }
+
+    // On a declaration, or an import of ghoti source, the attribute has nothing to say
+    dir.write("main.gh", "@[link(\"adder\")] const one = 1;\npub const main = fn(): void {};\n");
+    std::ostringstream said;
+    CHECK_FALSE(analyzes(dir, said));
+    CHECK(said.str().contains("link"));
 }
 
 } // namespace ghoti::tests

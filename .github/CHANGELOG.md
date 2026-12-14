@@ -1388,7 +1388,13 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - The same header read the same way is one module wherever it is imported, so its types are the same types; two headers are two modules, even where both include a third
     - The translation is a file under `.ghoti-cache/c`, read again only when the header, a file it includes, the flags, the target or the compiler changes
     - What clang reports is an error at the import, with its first errors quoted
-    - Importing a header links nothing: the library still comes from `-l` or an input file
+    - `@[link("sqlite3")] import c "sqlite3.h" as sqlite;` names the library the header is linked from, so the program needs no `-l` for it (#1226)
+        - The name is for what the header declares and what the headers beside or below it do; what it includes from anywhere else is left unnamed
+        - What the C library's own headers declare is the C runtime's: `ucrtbase` on Windows, where ghoti links no C runtime, and unnamed everywhere else. `puts` from an imported `stdio.h` links there with no SDK and no flag
+        - On Windows a library with no import library to be found has one written from the symbols the program uses, as an `extern("lib", "name")` declaration's does
+        - An import linked from another library, or from none, is another module
+        - Without the attribute a header's own declarations are linked from whatever `-l` or an input file provides, as before
+    - `translate-c --lib <name>` names libraries the same way: the header's own declarations from `<name>`, the C library's from the target's C runtime
     - The language server reads the header too, so its names complete, hover and check, and go-to-definition on the import or on a name it declares opens the translation (#1205)
         - Its `c` setting (`includeDirs`, `systemIncludeDirs`, `defines`, `undefines`, `std`, `noSystemIncludes`) and `ghoti lsp -I ... -D ...` say how headers are read, and translations are shared with builds through the workspace's `.ghoti-cache`
     - `import c;` and `import c as lib;` still import a module named `c`

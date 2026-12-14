@@ -79,7 +79,8 @@ constexpr std::chrono::hours UNUSED_TRANSLATION_AGE{24 * 30};
 } // namespace
 
 auto c_header_translator::translated(const std::filesystem::path& header,
-                                     const std::filesystem::path& importer_dir)
+                                     const std::filesystem::path& importer_dir,
+                                     std::string_view             library)
     -> stdx::result<std::filesystem::path, mod::diagnostic> {
     PROFILE_FUNCTION();
     translate_c::read_options reading{
@@ -117,7 +118,7 @@ auto c_header_translator::translated(const std::filesystem::path& header,
         key.add(fmt::format("{}", list->size()));
         for (const auto& item : *list) { key.add(item); }
     }
-    key.add(file_cache::stamp_line(self_exe_path()));
+    key.add(file_cache::stamp_line(self_exe_path())).add(library);
     const auto cached{cache_dir_ / "c" /
                       fmt::format("{}-{:016x}.gh", found->stem().string(), key.value())};
 
@@ -138,10 +139,16 @@ auto c_header_translator::translated(const std::filesystem::path& header,
     if (reuse()) { return cached; }
 
     ++translations_;
-    const auto result{translate_c::read(reading)};
+    auto result{translate_c::read(reading)};
     if (result.failed) {
         return mod::make_mod_err(failure_message(*found, result), mod::error::C_HEADER_UNREADABLE);
     }
+    translate_c::assign_libraries(
+        result.translated,
+        {.header      = *found,
+         .library     = std::string{library},
+         .runtime     = translate_c::c_runtime_library(result.translated.triple),
+         .system_dirs = result.searched});
     const auto source{translate_c::write(
         result.translated,
         {
@@ -150,7 +157,6 @@ auto c_header_translator::translated(const std::filesystem::path& header,
                                    found->filename().string(),
                                    GHOTI_VERSION_STR,
                                    result.translated.triple),
-            .library = {},
             // The header was read for this very build, so there is no other layout to check
             .layout_checks = false,
             .is_reserved   = reading.lowering.is_reserved,

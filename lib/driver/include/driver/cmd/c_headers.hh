@@ -3,6 +3,7 @@
 #include <atomic>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -35,7 +36,8 @@ class c_header_translator final : public mod::c_header_source {
         : opts_{std::move(opts)}, triple_{std::move(triple)}, cache_dir_{std::move(cache_dir)} {}
 
     [[nodiscard]] auto translated(const std::filesystem::path& header,
-                                  const std::filesystem::path& importer_dir)
+                                  const std::filesystem::path& importer_dir,
+                                  std::string_view             library)
         -> stdx::result<std::filesystem::path, mod::diagnostic> override;
 
     // How many headers were read with clang rather than found in the cache
