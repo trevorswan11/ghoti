@@ -411,6 +411,10 @@ llvm_lowering::llvm_lowering(llvm::LLVMContext& context, std::string_view module
     : context_{context}, llvm_module_{stdx::make_box<llvm::Module>(module_name, context_)},
       builder_{context_}, types_{context_, *llvm_module_} {}
 
+auto llvm_lowering::enable_debug_info(bool optimized) -> void {
+    debug_ = stdx::make_nullable_box<debug_info>(*llvm_module_, llvm_module_->getName(), optimized);
+}
+
 auto llvm_lowering::to_ir_string(const llvm::Module& mod) -> std::string {
     PROFILE_FUNCTION();
     std::string              out;
@@ -460,6 +464,7 @@ auto llvm_lowering::finalize_runtime_support() -> void {
     maybe_emit_mingw_main_stub();
     // ghoti never unwinds; without this, ARM EHABI references libgcc's `__aeabi_unwind_cpp_pr*`
     for (auto& fn : *llvm_module_) { fn.addFnAttr(llvm::Attribute::NoUnwind); }
+    if (debug_) { debug_->finalize(); }
 }
 
 // MinGW codegen calls `__main` from `main`; this weak stub gives way to a linked runtime's own
@@ -590,8 +595,8 @@ auto llvm_lowering::emit_test_table() -> llvm::Value* {
 
         const auto& desc{fn->get_test_desc().empty() ? fn->get_name() : fn->get_test_desc()};
         const auto  file{source_file_of(*fn)};
-        auto*       line{llvm::ConstantInt::get(types_.get_int32_ty(), fn->get_test_line())};
-        auto*       col{llvm::ConstantInt::get(types_.get_int32_ty(), fn->get_test_column())};
+        auto*       line{llvm::ConstantInt::get(types_.get_int32_ty(), fn->get_line())};
+        auto*       col{llvm::ConstantInt::get(types_.get_int32_ty(), fn->get_column())};
         auto* loc{llvm::ConstantStruct::get(loc_struct_ty,
                                             {string_slice(file, fmt::format("str.test_file.{}", i)),
                                              line,
@@ -1627,6 +1632,12 @@ auto llvm_lowering::lower_function(const gir::function& fn) -> llvm::Function* {
         segment_blocks_[seg->get_id()] = bb;
     }
 
+    // What has no location of its own is placed at the declaration until an instruction says
+    if (debug_) {
+        scope_.emplace(debug_->define_function(*llvm_fn, fn));
+        builder_.SetCurrentDebugLocation(debug_->declaration(*scope_));
+    }
+
     // Bind parameters; spilled slots (if any) go at the top of the entry block
     builder_.SetInsertPoint(segment_blocks_[fn.get_segments()[0]->get_id()]);
     for (usize arg_idx{0}; const auto& param : fn.get_params()) {
@@ -1716,6 +1727,8 @@ auto llvm_lowering::lower_function(const gir::function& fn) -> llvm::Function* {
     }
     for (auto* load : dead_loads) { load->eraseFromParent(); }
 
+    scope_.reset();
+    builder_.SetCurrentDebugLocation(llvm::DebugLoc{});
     return llvm_fn;
 }
 
@@ -1865,6 +1878,9 @@ auto llvm_lowering::lower_constant(const gir::value&               val,
 
 auto llvm_lowering::lower_instruction(const gir::instruction& inst) -> void {
     PROFILE_FUNCTION();
+    if (scope_ && inst.location) {
+        builder_.SetCurrentDebugLocation(debug_->location(*scope_, inst.location));
+    }
     llvm::Value* result_val{nullptr};
 
     switch (inst.kind) {
@@ -3014,6 +3030,8 @@ auto llvm_lowering::get_or_create_fn_trampoline(const sema::types::function& fn)
 
     const llvm::IRBuilderBase::InsertPointGuard guard{builder_};
     builder_.SetInsertPoint(llvm::BasicBlock::Create(context_, "entry", trampoline));
+    // Made while another function is lowered, whose locations aren't this one's
+    builder_.SetCurrentDebugLocation(llvm::DebugLoc{});
     std::vector<llvm::Value*> forwarded;
     for (auto& arg : trampoline->args() | std::views::drop(1)) { forwarded.emplace_back(&arg); }
     auto* call{builder_.CreateCall(thin_ty, trampoline->getArg(0), forwarded)};

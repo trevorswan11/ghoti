@@ -159,6 +159,13 @@ auto add_lto_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void 
                      "mode. An object or static library is still native code");
 }
 
+auto add_debug_info_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void {
+    subcmd->add_flag("--debug-info",
+                     opts.debug_info,
+                     "Keep debug info for a debugger: on in debug mode, off in a release mode");
+    subcmd->add_flag("--no-debug-info", opts.no_debug_info, "Leave debug info out, in any mode");
+}
+
 auto add_c_runtime_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void {
     subcmd
         ->add_option("--c-runtime",
@@ -324,6 +331,19 @@ auto options::process_raw(const raw_options&   raw,
     const bool lto{raw.lto && links && opt_opts.level != codegen::opt_level::O0};
     opt_opts.lto = lto;
 
+    if (raw.debug_info && raw.no_debug_info) {
+        return clap::fatal_error(error_stream,
+                                 "--debug-info and --no-debug-info can't both be given",
+                                 clap::error::CONFLICTING_OPTIONS);
+    }
+    // A stripped image keeps nothing only a debugger reads, debug info least of all
+    if (raw.strip && raw.debug_info) {
+        clap::warn_error(error_stream, "--strip leaves out the debug info --debug-info asks for");
+    }
+    const bool debug_info{!raw.strip && !raw.no_debug_info &&
+                          (raw.debug_info || *mode == sema::optimize_mode::DEBUG)};
+    opt_opts.debug_info = debug_info;
+
     auto warnings{parse_warning_levels(raw.warnings)};
     if (!warnings) {
         return clap::fatal_error(error_stream, warnings.error(), clap::error::INVALID_WARNING);
@@ -455,6 +475,7 @@ auto options::process_raw(const raw_options&   raw,
         .compiler_rt       = !raw.no_compiler_rt,
         .strip             = raw.strip,
         .lto               = lto,
+        .debug_info        = debug_info,
         .c_runtime = codegen::parse_c_runtime(raw.c_runtime).value_or(codegen::c_runtime::DETECT),
         .mingw_dir = std::move(mingw_dir),
         .mode      = *mode,
@@ -477,7 +498,8 @@ auto options::process_raw(const raw_options&   raw,
 auto options::use_temp_executable_output(std::string_view tag) -> void {
     const auto default_ext{codegen::get_default_output_extension(codegen::output_type::EXECUTABLE,
                                                                  target_opts.triple_str)};
-    output_path = tempfile::make_temp_path(tag);
+    output_path  = tempfile::make_temp_path(tag);
+    keeps_output = false;
     if (!default_ext.empty()) { output_path.replace_extension(default_ext); }
 }
 
@@ -707,7 +729,9 @@ auto compilation::compile_c(const std::filesystem::path& source)
     }()};
     // Clang makes its own target machine, from the targets registered here
     codegen::initialize_all_targets();
-    auto object{c_headers_.compiled(source, level, opts_.lto)};
+    auto object{c_headers_.compiled(
+        source,
+        {.level = std::string{level}, .bitcode = opts_.lto, .debug_info = opts_.debug_info})};
     if (!object) {
         return clap::fatal_error(error_stream_,
                                  object.error().get_message().value_or(GHOTI_UNKNOWN_ERROR),
@@ -789,11 +813,13 @@ auto compilation::linker_options() -> codegen::extra_linker_options {
         .library_paths = opts_.library_paths,
         .libraries     = opts_.libraries,
     };
-    linker_opts.strip     = opts_.strip;
-    linker_opts.lto       = opts_.lto;
-    linker_opts.runtime   = opts_.c_runtime;
-    linker_opts.mingw_dir = opts_.mingw_dir;
-    linker_opts.c_objects = c_objects_;
+    linker_opts.strip = opts_.strip;
+    linker_opts.lto   = opts_.lto;
+    // A debug file beside an image deleted after it runs would be left behind
+    linker_opts.debug_info = opts_.debug_info && opts_.keeps_output;
+    linker_opts.runtime    = opts_.c_runtime;
+    linker_opts.mingw_dir  = opts_.mingw_dir;
+    linker_opts.c_objects  = c_objects_;
     if (opts_.compiler_rt) { linker_opts.compiler_rt.emplace(); }
     return linker_opts;
 }

@@ -484,7 +484,8 @@ TEST_CASE("Under link-time optimization a C function the program calls is inline
         const translate_c::read_options c_source{.header               = dir.path / "add.c",
                                                  .triple               = std::string{ELF},
                                                  .host_system_includes = false};
-        REQUIRE_FALSE(translate_c::compile(c_source, c_object, "2", lto).failed);
+        REQUIRE_FALSE(
+            translate_c::compile(c_source, c_object, {.level = "2", .bitcode = lto}).failed);
 
         llvm::LLVMContext                  context;
         auto                               ctx{helpers::checked_program(input, {}, ELF, false)};

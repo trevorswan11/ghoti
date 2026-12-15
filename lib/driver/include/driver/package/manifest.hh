@@ -118,6 +118,8 @@ struct profile {
     sema::optimize_mode mode{sema::optimize_mode::DEBUG};
     bool                strip{false};
     bool                lto{false};
+    // Left out, the mode decides: on in debug, off in a release mode
+    stdx::option<bool> debug_info{};
 };
 
 // A package as its `ghoti.gh` declares it

@@ -106,7 +106,8 @@ TEST_CASE("A build with --lto compiles its C sources to bitcode and links them w
 
     // The bitcode is kept in the project's cache, apart from the object a build without LTO makes
     cmd::c_header_translator later{headers, {}, dir.path / ".ghoti-cache"};
-    CHECK(UNWRAP(later.compiled(dir.path / "helper.c", "2", true)).extension() == ".bc");
+    CHECK(UNWRAP(later.compiled(dir.path / "helper.c", {.level = "2", .bitcode = true}))
+              .extension() == ".bc");
     CHECK(later.compilations() == 0);
 }
 
@@ -140,36 +141,38 @@ TEST_CASE("A C source is compiled again only when what it was made from changes"
     const auto cache{dir.path / ".ghoti-cache"};
 
     cmd::c_header_translator first{ALONE, {}, cache};
-    const auto               object{UNWRAP(first.compiled(dir.path / "helper.c", "0"))};
+    const auto               object{UNWRAP(first.compiled(dir.path / "helper.c", {.level = "0"}))};
     CHECK(first.compilations() == 1);
     CHECK(object.extension() == ".o");
-    CHECK(UNWRAP(first.compiled(dir.path / "helper.c", "0")) == object);
+    CHECK(UNWRAP(first.compiled(dir.path / "helper.c", {.level = "0"})) == object);
     CHECK(first.compilations() == 1);
 
     SECTION("A later build finds it") {
         cmd::c_header_translator later{ALONE, {}, cache};
-        CHECK(UNWRAP(later.compiled(dir.path / "helper.c", "0")) == object);
+        CHECK(UNWRAP(later.compiled(dir.path / "helper.c", {.level = "0"})) == object);
         CHECK(later.compilations() == 0);
     }
 
     SECTION("A header it includes changed") {
         dir.write("helper.h", "int add(int a, int b);\nint other(void);\n");
         cmd::c_header_translator later{ALONE, {}, cache};
-        CHECK(UNWRAP(later.compiled(dir.path / "helper.c", "0")) == object);
+        CHECK(UNWRAP(later.compiled(dir.path / "helper.c", {.level = "0"})) == object);
         CHECK(later.compilations() == 1);
     }
 
     SECTION("Compiled another way, it is another object") {
         cmd::c_header_translator faster{ALONE, {}, cache};
-        CHECK(UNWRAP(faster.compiled(dir.path / "helper.c", "2")) != object);
+        CHECK(UNWRAP(faster.compiled(dir.path / "helper.c", {.level = "2"})) != object);
+        CHECK(UNWRAP(faster.compiled(dir.path / "helper.c", {.level = "0", .debug_info = true})) !=
+              object);
 
         auto flagged{ALONE};
         flagged.flags.emplace_back("-fwrapv");
         cmd::c_header_translator wrapping{flagged, {}, cache};
-        CHECK(UNWRAP(wrapping.compiled(dir.path / "helper.c", "0")) != object);
+        CHECK(UNWRAP(wrapping.compiled(dir.path / "helper.c", {.level = "0"})) != object);
 
         cmd::c_header_translator elsewhere{ALONE, "aarch64-unknown-linux-gnu", cache};
-        CHECK(UNWRAP(elsewhere.compiled(dir.path / "helper.c", "0")) != object);
+        CHECK(UNWRAP(elsewhere.compiled(dir.path / "helper.c", {.level = "0"})) != object);
     }
 }
 

@@ -76,8 +76,9 @@ class function {
     MAKE_GETTER(calling_conv, ast::calling_convention);
     MAKE_GETTER(test_desc, std::string_view);
     MAKE_GETTER(source_file, std::string_view);
-    MAKE_GETTER(test_line, u32);
-    MAKE_GETTER(test_column, u32);
+    // Where the function is declared, 1-based, which a test's location and debug info report
+    MAKE_GETTER(line, u32);
+    MAKE_GETTER(column, u32);
     MAKE_DEDUCING_GETTER(params);
     MAKE_DEDUCING_GETTER(segments);
 
@@ -108,9 +109,9 @@ class function {
     auto set_test_desc(std::string desc) -> void { test_desc_ = std::move(desc); }
     // The file the function is written in, empty for code the compiler makes itself
     auto set_source_file(std::string file) -> void { source_file_ = std::move(file); }
-    auto set_test_location(u32 line, u32 col) -> void {
-        test_line_   = line;
-        test_column_ = col;
+    auto set_location(u32 line, u32 col) -> void {
+        line_   = line;
+        column_ = col;
     }
 
     auto add_param(std::string name, sema::type& param_type) -> parameter&;
@@ -163,8 +164,8 @@ class function {
     std::vector<alias>                     aliases_;
     std::string                            test_desc_;
     std::string                            source_file_;
-    u32                                    test_line_{1};
-    u32                                    test_column_{1};
+    u32                                    line_{1};
+    u32                                    column_{1};
 };
 
 } // namespace ghoti::gir

@@ -70,7 +70,7 @@ TEST_CASE("A manifest is read into the package it declares") {
     .profiles = &.{
         .{ .name = "release", .strip = .some(true), .lto = .some(true) },
         .{ .name = "small", .inherits = .some("release"), .mode = .some(.release_small) },
-        .{ .name = "checked", .mode = .some(.release_safe) },
+        .{ .name = "checked", .mode = .some(.release_safe), .debug_info = .some(true) },
     },)"),
                                {"src/lib.gh", "src/main.gh"}};
     std::ostringstream said;
@@ -120,6 +120,9 @@ TEST_CASE("A manifest is read into the package it declares") {
     CHECK(checked.mode == sema::optimize_mode::RELEASE_SAFE);
     CHECK_FALSE(checked.strip);
     CHECK_FALSE(checked.lto);
+    CHECK(UNWRAP(checked.debug_info));
+    // Left out, the mode decides
+    CHECK_FALSE(static_cast<bool>(release.debug_info));
 }
 
 TEST_CASE("A manifest holds data and nothing else") {

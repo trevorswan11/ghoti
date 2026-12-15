@@ -13,8 +13,7 @@
 #include "compiler/module/c_header_source.hh"
 #include "compiler/module/error.hh"
 #include "support/string_utils.hh"
-
-namespace ghoti::translate_c { struct read_options; } // namespace ghoti::translate_c
+#include "translate_c/reader.hh"
 
 namespace ghoti::cmd {
 
@@ -45,10 +44,9 @@ class c_header_translator final : public mod::c_header_source {
                                   std::string_view             library)
         -> stdx::result<std::filesystem::path, mod::diagnostic> override;
 
-    // The object the C source `source` compiles to at clang's `-O` `level`, kept in the cache.
-    // Bitcode for link-time optimization in its place when `bitcode`
-    [[nodiscard]] auto
-    compiled(const std::filesystem::path& source, std::string_view level, bool bitcode = false)
+    // The object the C source `source` compiles to as `how` says, kept in the cache
+    [[nodiscard]] auto compiled(const std::filesystem::path&        source,
+                                const translate_c::compile_options& how)
         -> stdx::result<std::filesystem::path, mod::diagnostic>;
 
     // How many headers were read with clang rather than found in the cache

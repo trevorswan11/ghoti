@@ -1221,6 +1221,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `--lto` on `build-exe`, `build-lib`, `run` and `test` optimizes an executable or dynamic library across its inputs as it links, in a release mode, so a C function the program calls can be inlined into it (#1206)
     - The program and its C sources are compiled to bitcode, which the linker optimizes and compiles. compiler_rt and other objects stay native, and an object or static library is still native code
     - A profile's `lto` sets it for a package build
+- A program carries debug info: line tables, and each function in the file and on the line it is declared, so a debugger steps through it and a backtrace names its source (#1259)
+    - On in debug mode and off in a release mode, with `--debug-info` and `--no-debug-info` on `build-exe`, `build-obj`, `build-lib`, `run` and `test` and `debug_info` on a profile to say otherwise. `--strip` leaves it out, and says so when `--debug-info` asked for it
+    - DWARF on Linux, macOS, wasm and windows-gnu, CodeView in a PDB beside an MSVC image. A program `run` or `test` builds to a temporary path gets no separate debug file
+    - C sources a build compiles carry it too
 - A project has a cache folder of its own, `.ghoti-cache`, for what a build derives from it (#1203)
     - It sits beside the nearest `ghoti.gh` at or above the root source file, else beside the root source file, and ignores itself with a `.gitignore` of its own
     - `--cache-dir` on the build commands and `GHOTI_LOCAL_CACHE_DIR` put it elsewhere, and `ghoti env local_cache_dir` prints where it is from the working folder

@@ -114,6 +114,8 @@ pub const Profile = struct {
     pub strip: builtin.Option(bool) = .none,
     /// Whether a linked artifact is optimized across its inputs as it links, in a release mode
     pub lto: builtin.Option(bool) = .none,
+    /// Whether the artifact keeps debug info for a debugger, which left out follows `mode`
+    pub debug_info: builtin.Option(bool) = .none,
 };
 
 /// A program run before the package's artifacts, built for the machine doing the build

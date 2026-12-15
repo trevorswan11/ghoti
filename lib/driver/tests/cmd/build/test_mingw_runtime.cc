@@ -110,8 +110,8 @@ auto run_with_runtime(const stdx::option<std::filesystem::path>& mingw_dir,
     cmd::c_header_options headers{.no_system_includes = true};
     headers.system_include_dirs.emplace_back(c_include.string());
     cmd::c_header_translator translator{headers, std::string{TRIPLE}, dir.path / ".ghoti-cache"};
-    const auto               object{UNWRAP(translator.compiled(dir.path / "fromc.c", "0"))};
-    const std::vector        members{object};
+    const auto        object{UNWRAP(translator.compiled(dir.path / "fromc.c", {.level = "0"}))};
+    const std::vector members{object};
     REQUIRE(codegen::create_static_library(dir.path / "libfromc.a", members, target_opts));
 
     const auto     exe{dir.path / "main.exe"};

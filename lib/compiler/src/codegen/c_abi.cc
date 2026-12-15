@@ -1240,6 +1240,8 @@ class abi_rewriter {
             new_fn->setAttributes(lowered_attributes(
                 old_fn->getAttributes(), plan, static_cast<u32>(old_fn->arg_size())));
             new_fn->takeName(old_fn);
+            // The body's locations name the old function's subprogram, which is now this one's
+            new_fn->setSubprogram(old_fn->getSubprogram());
 
             if (!old_fn->isDeclaration()) {
                 new_fn->splice(new_fn->end(), old_fn);

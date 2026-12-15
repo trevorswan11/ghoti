@@ -277,6 +277,45 @@ TEST_CASE("--no-compiler-rt and --strip are accepted by every linking subcommand
     CHECK_FALSE(parser.parse());
 }
 
+TEST_CASE("Debug info follows the mode unless a flag says otherwise, and never survives --strip") {
+    const auto debug_info_of{[](std::vector<std::string> argv) -> bool {
+        mock_argv    args{std::move(argv)};
+        clap::parser parser{args.argc(), args.argv(), std::cerr, false};
+        auto         cmd{UNWRAP(parser.parse())};
+        const auto   both{[](const cmd::build::options& opts) {
+            CHECK(opts.debug_info == opts.opt_opts.debug_info);
+            return opts.debug_info;
+        }};
+        if (const auto exe{cmd->as_opt<cmd::build_exe>()}) { return both(exe->get_opts()); }
+        if (const auto obj{cmd->as_opt<cmd::build_obj>()}) { return both(obj->get_opts()); }
+        if (const auto lib{cmd->as_opt<cmd::build_lib>()}) { return both(lib->get_opts()); }
+        if (const auto run{cmd->as_opt<cmd::run_cmd>()}) { return both(run->get_opts()); }
+        return both(UNWRAP(cmd->as_opt<cmd::test_cmd>()).get_opts());
+    }};
+
+    for (const std::string sub : {"build-exe", "build-obj", "build-lib", "run", "test"}) {
+        CAPTURE(sub);
+        CHECK(debug_info_of({"ghoti", sub, "main.gh"}));
+        CHECK_FALSE(debug_info_of({"ghoti", sub, "-M", "release_fast", "main.gh"}));
+        CHECK(debug_info_of({"ghoti", sub, "--debug-info", "-M", "release_fast", "main.gh"}));
+        CHECK_FALSE(debug_info_of({"ghoti", sub, "--no-debug-info", "main.gh"}));
+    }
+
+    // A stripped image has no place for it, and says so when it was asked for
+    CHECK_FALSE(debug_info_of({"ghoti", "build-exe", "--strip", "main.gh"}));
+    mock_argv          asked{"ghoti", "build-exe", "--strip", "--debug-info", "main.gh"};
+    std::ostringstream warned;
+    clap::parser       stripping{asked.argc(), asked.argv(), warned, false};
+    const auto         stripped{UNWRAP(stripping.parse())};
+    CHECK_FALSE(UNWRAP(stripped->as_opt<cmd::build_exe>()).get_opts().debug_info);
+    CHECK(warned.str().contains("--strip leaves out the debug info"));
+
+    mock_argv          both{"ghoti", "build-exe", "--debug-info", "--no-debug-info", "main.gh"};
+    std::ostringstream error_ss;
+    clap::parser       conflicting{both.argc(), both.argv(), error_ss, false};
+    CHECK_FALSE(conflicting.parse());
+}
+
 TEST_CASE("--lto holds for an image that links in a release mode, and for nothing else") {
     const auto lto_of{[](std::vector<std::string> argv) -> bool {
         mock_argv    args{std::move(argv)};
