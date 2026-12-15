@@ -2370,7 +2370,7 @@ auto llvm_lowering::with_scalar_at(llvm::Constant* whole, u64 offset, llvm::Cons
     }
     if (auto* arr{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
         const auto stride{dl.getTypeAllocSize(arr->getElementType()).getFixedValue()};
-        const auto i{offset / stride};
+        const auto i{static_cast<usize>(offset / stride)};
         auto       elems{elements(static_cast<u32>(arr->getNumElements()))};
         elems[i] = with_scalar_at(elems[i], offset - (i * stride), scalar);
         return llvm::ConstantArray::get(arr, elems);

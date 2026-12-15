@@ -38,7 +38,7 @@ auto file_loader::load(const std::filesystem::path& path) -> stdx::result<std::s
                             error::FAILED_TO_OPEN_FILE);
     }
     const auto  size{std::filesystem::file_size(path, ec)};
-    std::string text(ec ? 0 : size, '\0');
+    std::string text(ec ? 0 : static_cast<usize>(size), '\0');
     file.read(text.data(), static_cast<std::streamsize>(text.size()));
     text.resize(static_cast<usize>(file.gcount()));
 
