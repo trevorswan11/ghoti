@@ -36,6 +36,8 @@ struct optimizer_options {
     bool                 internalize{false}; // Run InternalizePass + GlobalDCEPass first
     // Optimized as the first half of link-time optimization, which the linker finishes
     bool lto{false};
+    // Whether the module carries debug info: line tables, functions and the rest
+    bool debug_info{false};
     // Objects an executable's code is emitted as, a thread each. None lets the build choose
     stdx::option<u32>        codegen_units{};
     std::vector<std::string> preserved_symbols{};

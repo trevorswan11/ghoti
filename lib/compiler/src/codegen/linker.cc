@@ -335,6 +335,8 @@ auto add_msvc_args(std::vector<std::string>&   args,
     add_builtins(args, linker_opts);
     args.emplace_back("/opt:ref");
     args.emplace_back("/opt:icf");
+    // CodeView goes to a PDB beside the image, which is where a debugger looks for it
+    if (linker_opts.debug_info) { args.emplace_back("/debug"); }
     args.emplace_back(fmt::format("/out:{}", out_path_str));
     if (is_dylib) {
         args.emplace_back("/noentry");

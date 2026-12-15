@@ -167,10 +167,14 @@ auto package_cmd::flags_for(const package::graph&    packages,
     raw.enabled_features = packages.root().features;
     raw.declared_features.emplace();
     for (const auto& each : manifest.features) { raw.declared_features->emplace_back(each.name); }
-    raw.input   = artifact.root.string();
-    raw.mode    = mode_name(profile.mode);
-    raw.strip   = profile.strip;
-    raw.lto     = profile.lto;
+    raw.input = artifact.root.string();
+    raw.mode  = mode_name(profile.mode);
+    raw.strip = profile.strip;
+    raw.lto   = profile.lto;
+    if (profile.debug_info) {
+        raw.debug_info    = *profile.debug_info;
+        raw.no_debug_info = !*profile.debug_info;
+    }
     raw.dynamic = artifact.kind == artifact_kind::DYNAMIC_LIB;
     // What a library a package imports needs to be read and linked, the artifact needs too
     const auto take{[&](const package::artifact& from) {

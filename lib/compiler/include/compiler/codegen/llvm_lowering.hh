@@ -26,6 +26,7 @@
 #include <stdx/utility.hh>
 
 #include "compiler/ast/expression.hh"
+#include "compiler/codegen/debug_info.hh"
 #include "compiler/codegen/type_translator.hh"
 #include "compiler/gir/const_value.hh"
 #include "compiler/gir/function.hh"
@@ -56,6 +57,9 @@ class llvm_lowering {
                                std::string_view user_main_name = "main") -> stdx::box<llvm::Module>;
 
     [[nodiscard]] static auto to_ir_string(const llvm::Module& mod) -> std::string;
+
+    // Gives every function lowered from here on debug info, for a module whose target is set
+    auto enable_debug_info(bool optimized) -> void;
 
     [[nodiscard]] auto context(this auto&& self) noexcept -> auto& { return self.context_; }
     [[nodiscard]] auto module(this auto&& self) noexcept -> auto& { return *self.llvm_module_; }
@@ -309,7 +313,10 @@ class llvm_lowering {
     type_translator                                           types_;
     ankerl::unordered_dense::map<gir::local_id, llvm::Value*> locals_;
     // The GIR function whose body is being lowered
-    stdx::option<const gir::function&>                                 lowering_fn_;
+    stdx::option<const gir::function&> lowering_fn_;
+    stdx::nullable_box<debug_info>     debug_;
+    // The subprogram of the function being lowered, when it has debug info
+    stdx::option<llvm::DISubprogram&>                                  scope_;
     ankerl::unordered_dense::map<gir::segment_id, llvm::BasicBlock*>   segment_blocks_;
     ankerl::unordered_dense::map<std::string_view, llvm::GlobalValue*> globals_;
     ankerl::unordered_dense::set<std::string>                          reserved_symbols_;

@@ -173,6 +173,8 @@ class aggregate_lowering {
             new_fn->setComdat(old_fn->getComdat());
             new_fn->setAttributes(rewritten_attributes(old_fn->getAttributes(), shape));
             new_fn->takeName(old_fn);
+            // The body's locations name the old function's subprogram, which is now this one's
+            new_fn->setSubprogram(old_fn->getSubprogram());
 
             if (shape.sret_type) {
                 new_fn->addParamAttr(

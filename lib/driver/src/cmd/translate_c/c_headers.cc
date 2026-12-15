@@ -116,9 +116,8 @@ auto c_header_translator::key_of(const std::filesystem::path& file) const -> str
     return key;
 }
 
-auto c_header_translator::compiled(const std::filesystem::path& source,
-                                   std::string_view             level,
-                                   bool                         bitcode)
+auto c_header_translator::compiled(const std::filesystem::path&        source,
+                                   const translate_c::compile_options& how)
     -> stdx::result<std::filesystem::path, mod::diagnostic> {
     PROFILE_FUNCTION();
     std::error_code ec;
@@ -133,12 +132,13 @@ auto c_header_translator::compiled(const std::filesystem::path& source,
 
     // One object per source, way of compiling it and compiler
     auto key{key_of(found)};
-    key.add(level);
-    key.add(bitcode ? "bitcode" : "object");
+    key.add(how.level);
+    key.add(how.bitcode ? "bitcode" : "object");
+    key.add(how.debug_info ? "debug" : "bare");
     for (const auto& flag : opts_.flags) { key.add(flag); }
     const auto cached{
         cache_dir_ / "c" /
-        fmt::format("{}-{:016x}.{}", found.stem().string(), key.value(), bitcode ? "bc" : "o")};
+        fmt::format("{}-{:016x}.{}", found.stem().string(), key.value(), how.bitcode ? "bc" : "o")};
     const auto reuse{[&] {
         if (!file_cache::is_current(cached)) { return false; }
         file_cache::mark_used(cached);
@@ -158,7 +158,7 @@ auto c_header_translator::compiled(const std::filesystem::path& source,
     std::filesystem::create_directories(cached.parent_path(), ec);
     auto built{cached};
     built += ".tmp";
-    const auto result{translate_c::compile(options, built, level, bitcode)};
+    const auto result{translate_c::compile(options, built, how)};
     if (result.failed) {
         std::filesystem::remove(built, ec);
         return mod::make_mod_err(failure_message(found, result), mod::error::C_HEADER_UNREADABLE);

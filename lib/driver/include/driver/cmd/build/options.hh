@@ -71,6 +71,9 @@ struct raw_options {
     bool                                   no_compiler_rt{false};
     bool                                   strip{false};
     bool                                   lto{false};
+    // `--debug-info` and `--no-debug-info`, which otherwise follow the mode
+    bool debug_info{false};
+    bool no_debug_info{false};
     // `--c-runtime`: whether a windows-gnu link brings the MinGW C runtime
     std::string c_runtime{"detect"};
     // `--mingw-dir`: the MinGW lib directory that runtime comes from, empty for the shipped one
@@ -121,7 +124,11 @@ struct options {
     bool                                   compiler_rt{true};
     bool                                   strip{false}; // `--strip`: no symbol table is linked in
     // `--lto`: the linker optimizes the build's code together, when it links with optimization
-    bool                                lto{false};
+    bool lto{false};
+    // Whether the program carries debug info, which a stripped image never does
+    bool debug_info{false};
+    // False for an image `run` and `test` build to a temporary path and delete afterwards
+    bool                                keeps_output{true};
     codegen::c_runtime                  c_runtime{codegen::c_runtime::DETECT};
     stdx::option<std::filesystem::path> mingw_dir{};
     sema::optimize_mode                 mode{sema::optimize_mode::DEBUG};
@@ -260,6 +267,8 @@ auto add_feature_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> v
 auto add_strip_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
 // `--lto`, shared by every subcommand that links
 auto add_lto_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
+// `--debug-info` and `--no-debug-info`, shared by every subcommand that compiles
+auto add_debug_info_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
 // `--c-runtime` and `--mingw-dir`, shared by every subcommand that links
 auto add_c_runtime_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
 // `--no-compiler-rt`, shared by every subcommand that links

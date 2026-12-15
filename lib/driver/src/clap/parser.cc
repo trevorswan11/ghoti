@@ -324,6 +324,7 @@ auto parser::setup_build_obj_subcmd() -> gsl::not_null<CLI::App*> {
     auto* sub{app_.add_subcommand("build-obj", "Build an object file from source")};
     sub->add_option("input_files", build_obj_opts_.inputs, INPUT_FILES_HELP)->required();
     cmd::build::setup_flags(sub, build_obj_opts_, "Output object file (.o / .obj)");
+    cmd::build::add_debug_info_options(sub, build_obj_opts_);
     return sub;
 }
 
@@ -334,6 +335,7 @@ auto parser::setup_build_exe_subcmd() -> gsl::not_null<CLI::App*> {
     cmd::build::add_compiler_rt_option(sub, build_exe_opts_);
     cmd::build::add_strip_option(sub, build_exe_opts_);
     cmd::build::add_lto_option(sub, build_exe_opts_);
+    cmd::build::add_debug_info_options(sub, build_exe_opts_);
     cmd::build::add_c_runtime_options(sub, build_exe_opts_);
     return sub;
 }
@@ -348,6 +350,7 @@ auto parser::setup_build_lib_subcmd() -> gsl::not_null<CLI::App*> {
     cmd::build::add_compiler_rt_option(sub, build_lib_opts_);
     cmd::build::add_strip_option(sub, build_lib_opts_);
     cmd::build::add_lto_option(sub, build_lib_opts_);
+    cmd::build::add_debug_info_options(sub, build_lib_opts_);
     cmd::build::add_c_runtime_options(sub, build_lib_opts_);
     return sub;
 }
@@ -380,6 +383,7 @@ auto parser::setup_run_subcmd() -> gsl::not_null<CLI::App*> {
     cmd::build::add_compiler_rt_option(sub, run_opts_);
     cmd::build::add_strip_option(sub, run_opts_);
     cmd::build::add_lto_option(sub, run_opts_);
+    cmd::build::add_debug_info_options(sub, run_opts_);
     cmd::build::add_c_runtime_options(sub, run_opts_);
     cmd::build::add_c_header_options(sub, run_opts_.c_headers);
     cmd::build::add_cache_dir_option(sub, run_opts_);
@@ -526,6 +530,7 @@ auto parser::setup_test_subcmd() -> gsl::not_null<CLI::App*> {
     cmd::build::add_compiler_rt_option(sub, test_opts_);
     cmd::build::add_strip_option(sub, test_opts_);
     cmd::build::add_lto_option(sub, test_opts_);
+    cmd::build::add_debug_info_options(sub, test_opts_);
     cmd::build::add_c_runtime_options(sub, test_opts_);
     sub->add_option("--filter",
                     test_opts_.test_filters,

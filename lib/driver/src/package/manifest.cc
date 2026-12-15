@@ -102,6 +102,7 @@ class decoder {
         stdx::option<sema::optimize_mode> mode;
         stdx::option<bool>                strip;
         stdx::option<bool>                lto;
+        stdx::option<bool>                debug_info;
         usize                             index{0};
     };
 
@@ -335,12 +336,13 @@ class decoder {
         std::vector<declared_profile> declared;
         usize                         index{0};
         for (const auto& each : in ? in->items() : std::vector<value>{}) {
-            declared_profile read{.name     = text_of(each, "name"),
-                                  .inherits = optional_text(each, "inherits"),
-                                  .mode     = stdx::none,
-                                  .strip    = stdx::none,
-                                  .lto      = stdx::none,
-                                  .index    = index};
+            declared_profile read{.name       = text_of(each, "name"),
+                                  .inherits   = optional_text(each, "inherits"),
+                                  .mode       = stdx::none,
+                                  .strip      = stdx::none,
+                                  .lto        = stdx::none,
+                                  .debug_info = stdx::none,
+                                  .index      = index};
             if (const auto mode{each.field("mode")}) {
                 if (const auto held{mode->some()}) {
                     read.mode = cmd::build::parse_optimize_mode(held->enumerator());
@@ -351,6 +353,9 @@ class decoder {
             }
             if (const auto lto{each.field("lto")}) {
                 if (const auto held{lto->some()}) { read.lto = held->flag(); }
+            }
+            if (const auto debug{each.field("debug_info")}) {
+                if (const auto held{debug->some()}) { read.debug_info = held->flag(); }
             }
 
             const bool repeated{
@@ -412,6 +417,7 @@ class decoder {
                 if (each->mode) { settled.mode = *each->mode; }
                 if (each->strip) { settled.strip = *each->strip; }
                 if (each->lto) { settled.lto = *each->lto; }
+                if (each->debug_info) { settled.debug_info = *each->debug_info; }
             }
             settled.name = from.name;
             return settled;

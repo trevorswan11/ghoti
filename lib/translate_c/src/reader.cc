@@ -230,10 +230,8 @@ class translating final : public clang::ASTFrontendAction {
 
 // An object clang's frontend writes in place of only reading its input
 struct emitted {
-    std::string object;
-    std::string level;
-    // Bitcode prepared for link-time optimization, in place of an object
-    bool bitcode{false};
+    std::string     object;
+    compile_options how;
 };
 
 // The arguments clang's frontend takes to read `input` as `options` asks, or to compile it
@@ -246,13 +244,22 @@ struct emitted {
         "-triple", triple.str(), "-x", "c", "-std=" + options.standard, "-ferror-limit", "0"};
     if (emit) {
         // Sections of their own let the link drop what the program never reaches
-        if (emit->bitcode) {
+        if (emit->how.bitcode) {
             args.insert(args.end(), {"-emit-llvm-bc", "-flto=full", "-flto-unit"});
         } else {
             args.emplace_back("-emit-obj");
         }
+        // The same format ghoti's own code is described in, so one debugger reads both
+        if (emit->how.debug_info) {
+            args.emplace_back("-debug-info-kind=constructor");
+            if (triple.isWindowsMSVCEnvironment()) {
+                args.emplace_back("-gcodeview");
+            } else {
+                args.emplace_back(triple.isOSDarwin() ? "-dwarf-version=4" : "-dwarf-version=5");
+            }
+        }
         args.insert(args.end(),
-                    {"-O" + emit->level,
+                    {"-O" + emit->how.level,
                      "-ffunction-sections",
                      "-fdata-sections",
                      "-mrelocation-model",
@@ -436,8 +443,7 @@ auto read(const read_options& options) -> read_result {
 
 auto compile(const read_options&          options,
              const std::filesystem::path& object,
-             std::string_view             level,
-             bool                         bitcode) -> read_result {
+             const compile_options&       how) -> read_result {
     read_result        result;
     const llvm::Triple triple{llvm::Triple::normalize(
         options.triple.empty() ? llvm::sys::getDefaultTargetTriple() : options.triple)};
@@ -448,12 +454,12 @@ auto compile(const read_options&          options,
     std::error_code      ec;
     const auto           source{std::filesystem::absolute(options.header, ec).generic_string()};
     collector            consumer{result.diagnostics, {}, {}};
-    const emitted        emit{object.string(), std::string{level}, bitcode};
+    const emitted        emit{object.string(), how};
     const auto           arguments{frontend_arguments(options, triple, system, source, emit)};
     clang::EmitObjAction to_object;
     clang::EmitBCAction  to_bitcode;
-    auto                 read{bitcode ? run(to_bitcode, arguments, consumer, {}, {})
-                                      : run(to_object, arguments, consumer, {}, {})};
+    auto                 read{how.bitcode ? run(to_bitcode, arguments, consumer, {}, {})
+                                          : run(to_object, arguments, consumer, {}, {})};
     result.failed = !read || consumer.failed() || !std::filesystem::is_regular_file(object, ec);
     if (read) { result.included = std::move(*read); }
     return result;
