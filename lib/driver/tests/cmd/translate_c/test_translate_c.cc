@@ -3,17 +3,20 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <stdx/option.hh>
 
 #include "compiler/codegen/llvm_scope.hh"
 #include "driver/clap/error.hh"
 #include "driver/clap/parser.hh"
 #include "driver/cmd/build/analyze.hh"
+#include "driver/cmd/build/options.hh"
 #include "driver/cmd/translate_c.hh"
-#include "ghoti/config.h"
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
