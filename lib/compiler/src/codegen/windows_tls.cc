@@ -1,5 +1,6 @@
 #include "compiler/codegen/windows_tls.hh"
 
+#include <algorithm>
 #include <filesystem>
 #include <string_view>
 #include <vector>
@@ -19,13 +20,11 @@
 
 namespace ghoti::codegen {
 
-auto write_windows_tls_archive(const target_options& target_opts, const std::filesystem::path& dir)
-    -> stdx::result<std::filesystem::path, diagnostic> {
-    const auto        machine{TRY(create_target_machine(target_opts))};
-    llvm::LLVMContext context;
-    llvm::Module      module{"ghoti_tls", context};
-    configure_module_for_target(module, *machine);
+namespace {
 
+// Defines in `module` the TLS directory, one copy per program however many objects carry it
+auto define_tls_directory(llvm::Module& module) -> void {
+    auto&      context{module.getContext()};
     auto*      i8_ty{llvm::Type::getInt8Ty(context)};
     auto*      i32_ty{llvm::Type::getInt32Ty(context)};
     auto*      ptr_ty{llvm::PointerType::getUnqual(context)};
@@ -37,16 +36,16 @@ auto write_windows_tls_archive(const target_options& target_opts, const std::fil
         auto* g{new llvm::GlobalVariable(module,
                                          type,
                                          constant,
-                                         llvm::GlobalValue::ExternalLinkage,
+                                         llvm::GlobalValue::LinkOnceODRLinkage,
                                          init,
                                          llvm::StringRef{name})};
+        g->setComdat(module.getOrInsertComdat(g->getName()));
         if (!section.empty()) { g->setSection(llvm::StringRef{section}); }
         return g;
     }};
 
-    // The loader writes the slot index here; the directory shares its section to stay linked
-    constexpr std::string_view shared{".data$T"};
-    auto* index{define("_tls_index", i32_ty, llvm::ConstantInt::get(i32_ty, 0), false, shared)};
+    // The loader writes this thread-local slot's index, which each access reads
+    auto* index{define("_tls_index", i32_ty, llvm::ConstantInt::get(i32_ty, 0), false, "")};
     // `.tls` sorts before the `.tls$` data and `.tls$ZZZ` after it, so these bound the template
     auto* start{define("_tls_start", i8_ty, llvm::ConstantInt::get(i8_ty, 0), false, ".tls")};
     auto* end{define("_tls_end", i8_ty, llvm::ConstantInt::get(i8_ty, 0), false, ".tls$ZZZ")};
@@ -62,10 +61,29 @@ auto write_windows_tls_archive(const target_options& target_opts, const std::fil
                                                       llvm::ConstantPointerNull::get(ptr_ty),
                                                       llvm::ConstantInt::get(i32_ty, 0),
                                                       llvm::ConstantInt::get(i32_ty, 0)}),
-                           false,
-                           shared)};
+                           true,
+                           ".rdata$T")};
     llvm::appendToUsed(module, {index, start, end, directory});
-    // 32-bit x86 reads the thread's TLS slots through `__tls_array`, the TIB's offset of them
+}
+
+} // namespace
+
+auto add_windows_tls_directory(llvm::Module& module) -> void {
+    const llvm::Triple triple{module.getTargetTriple()};
+    if (!triple.isOSWindows() || module.getNamedValue("_tls_used")) { return; }
+    const bool has_tls{std::ranges::any_of(
+        module.globals(), [](const auto& g) { return g.isThreadLocal() && !g.isDeclaration(); })};
+    if (has_tls) { define_tls_directory(module); }
+}
+
+auto write_windows_tls_archive(const target_options& target_opts, const std::filesystem::path& dir)
+    -> stdx::result<std::filesystem::path, diagnostic> {
+    const auto        machine{TRY(create_target_machine(target_opts))};
+    llvm::LLVMContext context;
+    llvm::Module      module{"ghoti_tls", context};
+    configure_module_for_target(module, *machine);
+    define_tls_directory(module);
+    // 32-bit x86 reads the thread's TLS slots through `__tls_array`, which a C runtime defines
     if (machine->getTargetTriple().getArch() == llvm::Triple::x86) {
         module.appendModuleInlineAsm(llvm::StringRef{".globl __tls_array\n.set __tls_array, 0x2C"});
     }

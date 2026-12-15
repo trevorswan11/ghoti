@@ -1132,7 +1132,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A build script's answer can set both, and `--c-runtime` and `--mingw-dir` on `ghoti build` win over the manifest
     - With the runtime, ghoti's builtins stand in for libgcc, the runtime's `__main` runs constructors in place of ghoti's weak stub, and what C objects call from the C library links from the runtime's C library instead of `ucrtbase`
     - A link that fails on a MinGW runtime name says how to name one
-- A Windows program's TLS directory is added by the link when an input holds thread-local data, rather than carried in every object, so a linked C runtime's own `tlssup` takes its place
+- An executable's Windows TLS directory is added by its link when an input holds thread-local data, so a linked C runtime's own `tlssup` takes its place. `build-obj` and `build-lib` output still carries one, for a linker that brings no C runtime
     - Fixed: thread-locals on 32-bit `i686-pc-windows-msvc` failed to link on an undefined `__tls_array`
 - `ghoti translate-c <header> [-o out.gh]` reads a C header with clang, which the compiler now links, and writes the ghoti declarations for what it declares (#1178, #1179)
     - Functions and variables with external linkage are `extern` declarations, records are `extern struct` / `extern union`, a record C never defines is an `opaque {}` type of its own, and an anonymous member is a `@[flatten]` field

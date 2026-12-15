@@ -48,6 +48,7 @@
 #include "compiler/codegen/soft_f80.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/codegen/wide_int_arith.hh"
+#include "compiler/codegen/windows_tls.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/module.hh"
 #include "compiler/module/module.hh"
@@ -420,6 +421,7 @@ auto backend::emit_object(gir::module_t&               gir_module,
     auto       target_machine{TRY(create_target_machine(target_opts))};
     const auto opts{with_target_machine(opt_options, target_opts, *target_machine)};
     auto       llvm_mod{TRY(lower_artifact(gir_module, context, opts, build_artifact::OBJECT))};
+    add_windows_tls_directory(*llvm_mod);
     const module_keeper kept{llvm_mod};
     return emit_object_file(*llvm_mod, *target_machine, output_path, verifies(opts));
 }
@@ -504,6 +506,7 @@ auto backend::emit_static_library(gir::module_t&               gir_module,
     auto       target_machine{TRY(create_target_machine(target_opts))};
     const auto opts{with_target_machine(opt_options, target_opts, *target_machine)};
     auto       llvm_mod{TRY(lower_artifact(gir_module, context, opts, build_artifact::LIBRARY))};
+    add_windows_tls_directory(*llvm_mod);
     const module_keeper kept{llvm_mod};
     const auto          temp_obj_path{make_tmp_obj(output_path)};
     TRY(emit_object_file(*llvm_mod, *target_machine, temp_obj_path, verifies(opts)));
@@ -527,6 +530,7 @@ auto backend::emit_inspected_static_library(gir::module_t&               gir_mod
     auto          target_machine{TRY(create_target_machine(target_opts))};
     const auto    opts{with_target_machine(opt_options, target_opts, *target_machine)};
     auto          llvm_mod{TRY(lower_artifact(gir_module, context, opts, build_artifact::LIBRARY))};
+    add_windows_tls_directory(*llvm_mod);
     const module_keeper kept{llvm_mod};
     {
         // Emission rewrites the module it is given, so the assembly comes from a copy
