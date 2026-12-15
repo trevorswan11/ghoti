@@ -260,6 +260,12 @@ class runner {
                 for (const auto& input : link->texts_of("inputs")) {
                     out.inputs.emplace_back(rooted(input));
                 }
+                if (const auto runtime{link->field("c_runtime")}) {
+                    out.c_runtime = std::string{runtime->enumerator()};
+                }
+                if (const auto mingw{link->field("mingw_dir")}) {
+                    if (const auto held{mingw->some()}) { out.mingw_dir = rooted(held->text()); }
+                }
             }
         }));
         TRY(file.settle(std::move(problems)));

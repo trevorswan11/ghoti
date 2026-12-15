@@ -91,6 +91,18 @@ pub const Link = struct {
     pub search_dirs: [][]u8 = &.{},
     /// Objects, archives, assembly or LLVM IR, from the package's folder
     pub inputs: [][]u8 = &.{},
+    pub c_runtime: CRuntime = .detect,
+    /// The MinGW lib folder (with `crt2.o`) the runtime comes from; `.none` is the shipped one
+    pub mingw_dir: builtin.Option([]u8) = .none,
+};
+
+/// Whether a link brings a C runtime of its own
+pub const CRuntime = enum {
+    /// The MinGW runtime on windows-gnu, when an archive the link names calls into it
+    detect,
+    none,
+    /// The MinGW runtime whether or not anything calls into it
+    mingw,
 };
 
 /// Build settings by name. `debug` and `release` exist without being declared

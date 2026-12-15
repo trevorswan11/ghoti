@@ -2,6 +2,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -15,6 +16,7 @@
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 
+#include "compiler/codegen/foreign_input.hh"
 #include "compiler/codegen/linker.hh"
 #include "compiler/codegen/llvm_scope.hh"
 #include "compiler/codegen/opt_level.hh"
@@ -254,6 +256,94 @@ TEST_CASE("A Windows import library that can't be found is written from what the
     REQUIRE(helpers::emit_executable(*ctx, context, exe.path, target_opts));
 #if GHOTI_WINDOWS
     CHECK(helpers::portable_exit_code(UNWRAP(spawn_child(mock_argv{exe.path.string()}))) == 7);
+#endif
+}
+
+TEST_CASE(
+    "Thread-locals keep their values and alignment on every Windows target with no C runtime") {
+    codegen::llvm_scope   scope;
+    stdx::untracked_scope untracked_guard;
+
+    // The link supplies the TLS directory, which an executable's accesses never name
+    constexpr auto input = R"(
+        threadlocal let mut counter: u64 = 41;
+        @[align(64)] threadlocal let mut aligned: u8 = 9;
+        pub const main = fn(): i32 {
+            counter += 1;
+            if (@intFromPtr(^aligned) % 64 != 0) return 1;
+            return @intCast(i32, counter) + aligned;
+        };
+    )";
+    const auto     triple{GENERATE(as<std::string_view>{},
+                                   "x86_64-pc-windows-msvc",
+                                   "x86_64-w64-windows-gnu",
+                                   "i686-pc-windows-msvc",
+                                   "i686-w64-windows-gnu")};
+    CAPTURE(triple);
+
+    llvm::LLVMContext context;
+    auto              ctx{helpers::checked_program(input, {}, triple, false)};
+    const tempfile    exe{
+        std::in_place,
+        fmt::format("{}.exe", tempfile::make_temp_path("test_windows_tls").string())};
+    REQUIRE(helpers::emit_executable(*ctx, context, exe.path, {.triple_str = std::string{triple}}));
+#if GHOTI_WINDOWS
+    CHECK(helpers::portable_exit_code(UNWRAP(spawn_child(mock_argv{exe.path.string()}))) == 51);
+#endif
+}
+
+TEST_CASE("Objects and static libraries with thread-locals carry their own Windows TLS directory") {
+    codegen::llvm_scope   scope;
+    stdx::untracked_scope untracked_guard;
+
+    // Another linker may take these with no C runtime, so they bring what the link would add
+    constexpr auto input = R"(
+        threadlocal let mut counter: u64 = 41;
+        pub const main = fn(): i32 {
+            counter += 1;
+            return @intCast(i32, counter);
+        };
+    )";
+    const auto     triple_str{GENERATE(as<std::string_view>{},
+                                       "x86_64-pc-windows-msvc",
+                                       "x86_64-w64-windows-gnu",
+                                       "i686-pc-windows-msvc",
+                                       "i686-w64-windows-gnu")};
+    CAPTURE(triple_str);
+    const llvm::Triple            triple{std::string{triple_str}};
+    const codegen::target_options target_opts{.triple_str = std::string{triple_str}};
+
+    llvm::LLVMContext context;
+    tempfile          object{"test_tls_object.o"};
+    tempfile          archive{"test_tls_library.a"};
+    tempfile          plain{"test_tls_plain.o"};
+    {
+        auto ctx{helpers::checked_program(input, {}, triple_str, false)};
+        REQUIRE(helpers::emit_object(*ctx, context, object, target_opts));
+    }
+    {
+        auto ctx{helpers::checked_program(input, {}, triple_str, false)};
+        REQUIRE(helpers::emit_static_lib(*ctx, context, archive, target_opts));
+    }
+    {
+        auto ctx{helpers::checked_program(
+            "pub const main = fn(): i32 { return 0; };", {}, triple_str, false)};
+        REQUIRE(helpers::emit_object(*ctx, context, plain, target_opts));
+    }
+    const std::vector<std::filesystem::path> objects{object.path};
+    const std::vector<std::filesystem::path> archives{archive.path};
+    const std::vector<std::filesystem::path> plains{plain.path};
+    CHECK(UNWRAP(codegen::defines_symbol(objects, triple, "_tls_used")));
+    CHECK(UNWRAP(codegen::defines_symbol(archives, triple, "_tls_used")));
+    CHECK_FALSE(UNWRAP(codegen::defines_symbol(plains, triple, "_tls_used")));
+
+    // Ghoti's own link of it adds a copy too, and the two are one
+    const tempfile exe{
+        std::in_place,
+        fmt::format("{}.exe", tempfile::make_temp_path("test_tls_object_exe").string())};
+    REQUIRE(codegen::link_executable(object, exe.path, target_opts));
+#if GHOTI_WINDOWS
+    CHECK(helpers::portable_exit_code(UNWRAP(spawn_child(mock_argv{exe.path.string()}))) == 42);
 #endif
 }
 

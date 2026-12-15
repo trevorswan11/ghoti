@@ -1125,6 +1125,15 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Every object and archive member a build is handed is searched for calls into compiler_rt, which is then built and linked as it is for ghoti's own code
     - **Breaking:** `build-obj` no longer ignores `--object`: the object is merged in, or refused where it can't be
     - Fixed: a static library given an archive nested it as a single member, which no linker reads
+- On windows-gnu, a library MinGW gcc built links with the MinGW C runtime it was built for: w64devkit's raylib, for one
+    - The runtime's `mainCRTStartup` enters the program and `main` returns through the runtime's `exit`, so C output is flushed and `atexit` handlers run. A program that needs no runtime still starts at ghoti's own entry, now `__ghoti_windows_start`
+    - `--c-runtime=detect|none|mingw` and the manifest's `link.c_runtime` say whether it links. `detect`, the default, links it when an archive the link names leaves undefined a symbol the runtime defines
+    - `--mingw-dir=<dir>` and `link.mingw_dir` name the MinGW lib folder it comes from, such as w64devkit's `lib`. A folder that isn't one for the target's machine is an error, and nothing on `PATH` or among the search folders is taken for one
+    - A build script's answer can set both, and `--c-runtime` and `--mingw-dir` on `ghoti build` win over the manifest
+    - With the runtime, ghoti's builtins stand in for libgcc, the runtime's `__main` runs constructors in place of ghoti's weak stub, and what C objects call from the C library links from the runtime's C library instead of `ucrtbase`
+    - A link that fails on a MinGW runtime name says how to name one
+- An executable's Windows TLS directory is added by its link when an input holds thread-local data, so a linked C runtime's own `tlssup` takes its place. `build-obj` and `build-lib` output still carries one for a linker that brings no C runtime, a weak one that a C runtime's `tlssup` replaces, so such output also links with MinGW's runtime or gcc
+    - Fixed: thread-locals on 32-bit `i686-pc-windows-msvc` failed to link on an undefined `__tls_array`
 - `ghoti translate-c <header> [-o out.gh]` reads a C header with clang, which the compiler now links, and writes the ghoti declarations for what it declares (#1178, #1179)
     - Functions and variables with external linkage are `extern` declarations, records are `extern struct` / `extern union`, a record C never defines is an `opaque {}` type of its own, and an anonymous member is a `@[flatten]` field
     - C's integer types are `c_int` and the rest, the fixed typedefs (`int32_t`, `size_t`) are `i32`, `usize`, a function pointer is `builtin.Option(extern fn(...))`, and `va_list` is `c_va_list`

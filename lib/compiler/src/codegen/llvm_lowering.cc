@@ -458,64 +458,11 @@ auto llvm_lowering::finalize_runtime_support() -> void {
     lower_c_abi(*llvm_module_, types_.union_members(), types_.padded_structs());
     lower_large_aggregates(*llvm_module_);
     maybe_emit_mingw_main_stub();
-    maybe_emit_windows_tls_directory();
     // ghoti never unwinds; without this, ARM EHABI references libgcc's `__aeabi_unwind_cpp_pr*`
     for (auto& fn : *llvm_module_) { fn.addFnAttr(llvm::Attribute::NoUnwind); }
 }
 
-auto llvm_lowering::maybe_emit_windows_tls_directory() -> void {
-    // No CRT is linked on Windows, so nothing else declares `_tls_used`, without which the loader
-    // gives threads no storage for thread-locals and every access reads through a null pointer
-    const llvm::Triple triple{llvm_module_->getTargetTriple()};
-    if (!triple.isOSWindows() || llvm_module_->getNamedValue("_tls_used")) { return; }
-    const bool has_tls{std::ranges::any_of(llvm_module_->globals(), [](const auto& g) {
-        return g.isThreadLocal() && !g.isDeclaration();
-    })};
-    if (!has_tls) { return; }
-
-    // One copy per program however many objects carry it, as `tlssup.obj` is linked once
-    auto*      i8_ty{llvm::Type::getInt8Ty(context_)};
-    auto*      i32_ty{llvm::Type::getInt32Ty(context_)};
-    auto*      ptr_ty{types_.get_ptr_ty()};
-    const auto define{[&](std::string_view name,
-                          llvm::Type*      type,
-                          llvm::Constant*  init,
-                          bool             constant,
-                          std::string_view section) {
-        auto* g{new llvm::GlobalVariable(*llvm_module_,
-                                         type,
-                                         constant,
-                                         llvm::GlobalValue::LinkOnceODRLinkage,
-                                         init,
-                                         llvm::StringRef{name})};
-        g->setComdat(llvm_module_->getOrInsertComdat(g->getName()));
-        if (!section.empty()) { g->setSection(llvm::StringRef{section}); }
-        return g;
-    }};
-
-    // The loader writes this thread-local slot's index, which each access reads
-    auto* index{define("_tls_index", i32_ty, llvm::ConstantInt::get(i32_ty, 0), false, "")};
-    // `.tls` sorts before the `.tls$` data and `.tls$ZZZ` after it, so these bound the template
-    auto* start{define("_tls_start", i8_ty, llvm::ConstantInt::get(i8_ty, 0), false, ".tls")};
-    auto* end{define("_tls_end", i8_ty, llvm::ConstantInt::get(i8_ty, 0), false, ".tls$ZZZ")};
-
-    // IMAGE_TLS_DIRECTORY: the template's bounds, the index's address, no callbacks
-    auto* dir_ty{llvm::StructType::get(context_, {ptr_ty, ptr_ty, ptr_ty, ptr_ty, i32_ty, i32_ty})};
-    auto* directory{define("_tls_used",
-                           dir_ty,
-                           llvm::ConstantStruct::get(dir_ty,
-                                                     {start,
-                                                      end,
-                                                      index,
-                                                      llvm::ConstantPointerNull::get(ptr_ty),
-                                                      llvm::ConstantInt::get(i32_ty, 0),
-                                                      llvm::ConstantInt::get(i32_ty, 0)}),
-                           true,
-                           ".rdata$T")};
-    llvm::appendToUsed(*llvm_module_, {index, start, end, directory});
-}
-
-// MinGW codegen injects a `__main` (static-ctor hook) call into any function named `main`
+// MinGW codegen calls `__main` from `main`; this weak stub gives way to a linked runtime's own
 auto llvm_lowering::maybe_emit_mingw_main_stub() -> void {
     const llvm::Triple triple{llvm_module_->getTargetTriple()};
     if (!triple.isWindowsGNUEnvironment() || llvm_module_->getFunction("__main")) { return; }
@@ -524,7 +471,7 @@ auto llvm_lowering::maybe_emit_mingw_main_stub() -> void {
 
     auto*             stub_ty{llvm::FunctionType::get(llvm::Type::getVoidTy(context_), false)};
     auto*             stub{llvm::Function::Create(
-        stub_ty, llvm::Function::ExternalLinkage, "__main", llvm_module_.get())};
+        stub_ty, llvm::Function::WeakAnyLinkage, "__main", llvm_module_.get())};
     llvm::IRBuilder<> stub_builder{llvm::BasicBlock::Create(context_, "entry", stub)};
     stub_builder.CreateRetVoid();
     llvm::appendToUsed(*llvm_module_, {stub});

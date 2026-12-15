@@ -15,6 +15,7 @@
 #include <gsl/pointers>
 #include <llvm/ADT/STLExtras.h>
 #include <llvm/ADT/StringExtras.h>
+#include <llvm/BinaryFormat/COFF.h>
 #include <llvm/Config/llvm-config.h>
 #include <llvm/IR/BasicBlock.h>
 #include <llvm/IR/DataLayout.h>
@@ -256,6 +257,16 @@ auto normalized_target_ptr_bits(const llvm::Triple& triple) -> u32 {
     if (triple.isArch64Bit()) { return 64U; }
     if (triple.isArch16Bit()) { return 16U; }
     return 32U;
+}
+
+auto coff_machine(const llvm::Triple& triple) -> u16 {
+    switch (triple.getArch()) {
+    case llvm::Triple::x86:     return llvm::COFF::IMAGE_FILE_MACHINE_I386;
+    case llvm::Triple::aarch64: return llvm::COFF::IMAGE_FILE_MACHINE_ARM64;
+    case llvm::Triple::arm:
+    case llvm::Triple::thumb:   return llvm::COFF::IMAGE_FILE_MACHINE_ARMNT;
+    default:                    return llvm::COFF::IMAGE_FILE_MACHINE_AMD64;
+    }
 }
 
 namespace {

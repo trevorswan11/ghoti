@@ -9,6 +9,7 @@
 #include <stdx/types.hh>
 
 #include "compiler/codegen/error.hh"
+#include "compiler/codegen/mingw_runtime.hh"
 #include "compiler/codegen/target.hh"
 
 namespace ghoti::codegen {
@@ -40,6 +41,12 @@ struct extra_linker_options {
     bool strip{false};
     // Objects the build compiled from C, whose C library calls link from the target's C runtime
     gsl::span<const std::filesystem::path> c_objects{};
+    // The symbol an executable starts at; unset is ghoti's own entry code for the target
+    stdx::option<std::string> entry{};
+    // Whether a windows-gnu link brings the MinGW C runtime, which then owns the entry
+    c_runtime runtime{c_runtime::DETECT};
+    // The MinGW lib directory that runtime comes from; unset is the one that ships with ghoti
+    stdx::option<std::filesystem::path> mingw_dir{};
 };
 
 [[nodiscard]] auto link_executable(const std::filesystem::path& object_file,

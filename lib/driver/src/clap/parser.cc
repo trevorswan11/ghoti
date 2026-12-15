@@ -333,6 +333,7 @@ auto parser::setup_build_exe_subcmd() -> gsl::not_null<CLI::App*> {
     cmd::build::setup_flags(sub, build_exe_opts_, "Output executable binary");
     cmd::build::add_compiler_rt_option(sub, build_exe_opts_);
     cmd::build::add_strip_option(sub, build_exe_opts_);
+    cmd::build::add_c_runtime_options(sub, build_exe_opts_);
     return sub;
 }
 
@@ -345,6 +346,7 @@ auto parser::setup_build_lib_subcmd() -> gsl::not_null<CLI::App*> {
         sub, build_lib_opts_, "Output library path (.a / .lib / .so / .dylib / .dll)");
     cmd::build::add_compiler_rt_option(sub, build_lib_opts_);
     cmd::build::add_strip_option(sub, build_lib_opts_);
+    cmd::build::add_c_runtime_options(sub, build_lib_opts_);
     return sub;
 }
 
@@ -375,6 +377,7 @@ auto parser::setup_run_subcmd() -> gsl::not_null<CLI::App*> {
     cmd::build::add_error_limit_option(sub, run_opts_);
     cmd::build::add_compiler_rt_option(sub, run_opts_);
     cmd::build::add_strip_option(sub, run_opts_);
+    cmd::build::add_c_runtime_options(sub, run_opts_);
     cmd::build::add_c_header_options(sub, run_opts_.c_headers);
     cmd::build::add_cache_dir_option(sub, run_opts_);
     cmd::build::add_feature_option(sub, run_opts_);
@@ -439,6 +442,7 @@ auto parser::setup_build_subcmd() -> gsl::not_null<CLI::App*> {
     cmd::build::add_error_limit_option(sub, opts.shared);
     cmd::build::add_cache_dir_option(sub, opts.shared);
     cmd::build::add_feature_option(sub, opts.shared);
+    cmd::build::add_c_runtime_options(sub, opts.shared);
     sub->add_flag("--no-default-features",
                   opts.no_default_features,
                   "Leave the package's default features off");
@@ -518,6 +522,7 @@ auto parser::setup_test_subcmd() -> gsl::not_null<CLI::App*> {
     cmd::build::setup_flags(sub, test_opts_, "Output test binary path");
     cmd::build::add_compiler_rt_option(sub, test_opts_);
     cmd::build::add_strip_option(sub, test_opts_);
+    cmd::build::add_c_runtime_options(sub, test_opts_);
     sub->add_option("--filter",
                     test_opts_.test_filters,
                     "Build only the tests whose name contains this text; repeatable")

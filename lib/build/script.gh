@@ -80,6 +80,15 @@ pub const emit = fn(output: build.ScriptOutput): void {
     list(output.link.search_dirs);
     write(", .inputs = ");
     list(output.link.inputs);
+    write(", .c_runtime = .");
+    write(@tagName(output.link.c_runtime));
+    write(", .mingw_dir = ");
+    match (output.link.mingw_dir) {
+        .some(|dir|) => {
+            _ = std.io.print(".some({:?})", dir);
+        },
+        .none => write(".none"),
+    }
     write(" } }\n");
 };
 

@@ -17,6 +17,7 @@
 #include "driver/cmd/lsp/packages.hh"
 #include "driver/cmd/lsp/session.hh"
 #include "driver/cmd/package.hh"
+#include "support/path_utils.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
 
@@ -118,6 +119,33 @@ TEST_CASE("A package's script generates a module and turns a feature on before i
     CHECK(third.said.contains("probing for debug"));
     const bool rewritten{std::filesystem::last_write_time(answer) != before};
     CHECK(rewritten);
+}
+
+TEST_CASE("A script answers with how the C runtime is linked, which the build reads back") {
+    codegen::llvm_scope scope;
+    tempdir             dir{"script_c_runtime"};
+    dir.write("app/ghoti.gh", manifest_of("app", PROGRAM));
+    dir.write("app/main.gh", "pub const main = fn(): i32 { return 42; };\n");
+    dir.write("app/data.txt", "");
+    // `none` links no runtime, so the folder it names is never looked at
+    dir.write("app/build.gh", R"(
+import script;
+
+pub const main = fn(args: [][:0]u8): void {
+    _ = script.Run.from(args);
+    script.emit(.{
+        .features = &.{"probed"},
+        .link = .{ .c_runtime = .none, .mingw_dir = .some("rt/lib") },
+    });
+};
+)");
+
+    const auto result{ran(dir)};
+    INFO(result.said);
+    CHECK(result.code == 42);
+    const auto answer{path_utils::read_file(answer_in(dir))};
+    CHECK(answer.contains(".c_runtime = .none"));
+    CHECK(answer.contains(R"(.mingw_dir = .some("rt/lib"))"));
 }
 
 TEST_CASE("A script that fails or answers with something else stops the build and says why") {

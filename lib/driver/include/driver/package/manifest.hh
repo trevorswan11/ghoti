@@ -71,7 +71,11 @@ struct artifact {
     std::vector<std::string>           libraries{};
     std::vector<std::filesystem::path> search_dirs{};
     std::vector<std::filesystem::path> inputs{};
-    bool                               emit_h{false};
+    // `link.c_runtime` by its enumerator, `detect` when the manifest leaves it out
+    std::string c_runtime{"detect"};
+    // `link.mingw_dir` from the package's folder, empty when the manifest leaves it out
+    std::filesystem::path mingw_dir{};
+    bool                  emit_h{false};
     // The features that have to be on for it to be built
     std::vector<std::string> required_features{};
     condition                when{};
@@ -97,6 +101,8 @@ struct script_output {
     std::vector<std::string>           libraries{};
     std::vector<std::filesystem::path> search_dirs{};
     std::vector<std::filesystem::path> inputs{};
+    std::string                        c_runtime{"detect"};
+    std::filesystem::path              mingw_dir{};
 };
 
 // A switch code reads as `@cfg(feature.<name>)`, and what it turns on with it
