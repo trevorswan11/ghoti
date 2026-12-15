@@ -105,6 +105,12 @@ struct arm_rows {
     return out;
 }
 
+// A destructuring's `else` arm, which has to leave since nothing its pattern binds has a value
+[[nodiscard]] auto binding_else(bool binding, const auto& arms) -> stdx::option<u32> {
+    if (!binding || arms.size() < 2) { return stdx::none; }
+    return 1U;
+}
+
 // The smallest and largest values of an integer type, for a range pattern with an open end
 [[nodiscard]] auto int_bounds(const sema::type& t, u32 ptr_bits) -> std::pair<big_int, big_int> {
     const u32  bits{t.get_kind() == sema::type_kind::INT ? sema::int_width(t) : ptr_bits};
@@ -1184,10 +1190,13 @@ auto analyzer::check_decision_tree(const pattern::decision_tree&          tree,
 
     if (!tree.missing.empty() && (match_flags & flags::MATCH_BINDING) != 0) {
         // A capture's `else` runs when its value can't be unwrapped, never when a pattern misses
-        const auto advice{(match_flags & flags::MATCH_CAPTURE) != 0
-                              ? "A capture's pattern must fit every value it takes apart; capture "
-                                "the value whole and `match` on it in the body"
-                              : "This pattern can fail, so it needs an `else` or a `match`"};
+        const auto advice{
+            (match_flags & flags::MATCH_CAPTURE) != 0
+                ? "A capture's pattern must fit every value it takes apart; capture the value "
+                  "whole and `match` on it in the body"
+            : arms.size() > 1
+                ? "An `else` capture's pattern must take every value the pattern before it leaves"
+                : "This pattern can fail, so it needs an `else` or a `match`"};
         return comp_.report(u_,
                             src_of(*as_inst(arms.front().patterns.front())),
                             sema::error::ILLEGAL_MATCH_PATTERN,
@@ -1336,8 +1345,7 @@ auto analyzer::analyze_match(inst_id inst) -> result<operand> {
         }
     }
 
-    return emit_match(
-        arms, rows, tree, {&subject, 1}, src, binding ? catch_all : stdx::option<u32>{});
+    return emit_match(arms, rows, tree, {&subject, 1}, src, binding_else(binding, arms));
 }
 
 auto analyzer::subjects_pattern(inst_id pat, gsl::span<const match_subject> subjects)
@@ -1644,7 +1652,7 @@ auto analyzer::analyze_subjects_match(inst_id                       inst,
         if (const auto folded{TRY(fold_match(arms, rows, operand_refs, src))}) { return *folded; }
     }
 
-    return emit_match(arms, rows, tree, subjects, src, binding ? catch_all : stdx::option<u32>{});
+    return emit_match(arms, rows, tree, subjects, src, binding_else(binding, arms));
 }
 
 auto analyzer::fold_match(const std::vector<match_arm>&                arms,
