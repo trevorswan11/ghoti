@@ -107,9 +107,9 @@ auto analyzer::reject_untyped_undefined(const operand& value, const source& src)
 }
 
 auto analyzer::analyze_alloc_mut(inst_id inst, bool is_comptime_alloc) -> result<operand> {
-    auto        rec{record(inst)};
-    const auto& src{src_of(inst)};
-    rec.skip_str();
+    auto                      rec{record(inst)};
+    const auto&               src{src_of(inst)};
+    const auto                name{rec.str_field()};
     const auto                type_ref{written_type_of(rec.ref_field())};
     const auto                alignment{TRY(local_alignment(rec.body_field()))};
     stdx::option<sema::type&> type;
@@ -166,6 +166,7 @@ auto analyzer::analyze_alloc_mut(inst_id inst, bool is_comptime_alloc) -> result
     }
 
     const auto slot{builder_.emit_alloca(*type, {}, false, alignment)};
+    name_variable(slot_value{.address = gir::value{slot, *type}, .type = type.get()}, name, src);
     return place{.address = gir::value{slot, *type}, .pointee = type.get(), .is_mutable = true};
 }
 
@@ -860,6 +861,28 @@ auto analyzer::comptime_field_place(const comptime_place& p,
     return operand{std::move(inner)};
 }
 
+auto analyzer::name_variable(const operand& bound, std::string_view name, const source& src)
+    -> void {
+    if (!gir_fn_ || name.empty() || name == "_") { return; }
+
+    // A slot is described by its address, and a value never stored by the value itself
+    const auto slot{bound.as_opt<slot_value>()};
+    const auto held{slot ? stdx::option<const gir::value&>{slot->address}
+                         : bound.as_opt<gir::value>()};
+    if (!held) { return; }
+    const auto local{held->data.as_opt<gir::local_id>()};
+    const auto type{slot ? stdx::option<sema::type&>{*slot->type} : held->type};
+    if (!local || !type) { return; }
+
+    const auto at{comp_.location_of(u_, src).one_based()};
+    gir_fn_->name_variable(*local,
+                           {.name       = std::string{name},
+                            .type       = *type,
+                            .line       = static_cast<u32>(at.line),
+                            .column     = static_cast<u32>(at.column),
+                            .is_address = static_cast<bool>(slot)});
+}
+
 auto analyzer::name_local_generic(const operand& value, std::string_view name) -> void {
     const auto generic{value.as_opt<generic_ref>().transform(
         [](const generic_ref& g) -> generic_fn& { return *g.fn; })};
@@ -1057,6 +1080,7 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
     if (!alignment &&
         ((!sema::is_structural(type.get_kind()) && !type.is_generic_value() && !place_reference) ||
          value.is<merge_ref>())) {
+        name_variable(value, name, src);
         return value;
     }
 
@@ -1070,6 +1094,7 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
     // An immutable binding of a known value reads as that value at compile time
     const bool undefined_init{init_index &&
                               known_is<ip::undefined_value>(comp_.constants(), *init_index)};
+    name_variable(slot_value{.address = gir::value{slot, type}, .type = &type}, name, src);
     // A closure's environment is a body's `&mut self`, so its binding is always writable
     return slot_value{.address    = gir::value{slot, type},
                       .type       = &type,

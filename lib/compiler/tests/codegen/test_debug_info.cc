@@ -1,16 +1,20 @@
 #include <algorithm>
 #include <filesystem>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <llvm/BinaryFormat/Dwarf.h>
 #include <llvm/DebugInfo/DIContext.h>
 #include <llvm/DebugInfo/DWARF/DWARFContext.h>
 #include <llvm/IR/DebugInfoMetadata.h>
+#include <llvm/IR/DebugProgramInstruction.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
@@ -220,6 +224,53 @@ TEST_CASE("A function's debug type gives each parameter the layout its type has"
     const auto& bytes{composite(6)};
     CHECK(member(bytes, 0).getName() == "ptr");
     CHECK(member(bytes, 1).getName() == "len");
+}
+
+TEST_CASE("Parameters, locals and captures are variables a debugger finds by name") {
+    llvm::LLVMContext context;
+    auto              ctx{helpers::checked_program(R"(
+        const Point = struct { x: i32, y: i32 };
+        export("sum") const sum = fn(a: i32, b: i32, items: []i32): i32 {
+            let mut count: i32 = 0;
+            let total = a + b;
+            let p = Point{ .x = total, .y = count };
+            for (items) |item| {
+                count += item;
+            }
+            return count + p.y;
+        };
+    )")};
+    auto              mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.debug_info = true}))};
+    REQUIRE(verifies(*mod));
+
+    // Each variable as its records say: a slot's address is declared, a value is given
+    struct seen {
+        bool declared{false};
+        bool valued{false};
+        u32  arg{0};
+    };
+    ankerl::unordered_dense::map<std::string, seen> variables;
+    for (const auto& block : UNWRAP(mod->getFunction("sum"))) {
+        for (const auto& inst : block) {
+            for (const auto& wrapped : llvm::filterDbgVars(inst.getDbgRecordRange())) {
+                const auto& record{wrapped.get()};
+                auto&       found{variables[record.getVariable()->getName().str()]};
+                found.declared = found.declared || record.isDbgDeclare();
+                found.valued   = found.valued || record.isDbgValue();
+                found.arg      = record.getVariable()->getArg();
+            }
+        }
+    }
+    INFO(fmt::format("{}", variables | std::views::keys));
+    CHECK(variables["a"].arg == 1);
+    CHECK(variables["b"].arg == 2);
+    // A slice parameter is spilled to be indexed, so it is found at its slot
+    CHECK(variables["items"].arg == 3);
+    CHECK(variables["items"].declared);
+    CHECK(variables["count"].declared);
+    CHECK(variables["total"].valued);
+    CHECK(variables["p"].declared);
+    CHECK(variables.contains("item"));
 }
 
 TEST_CASE("A vector's lanes are described at the width they are packed at") {
