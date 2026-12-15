@@ -1128,17 +1128,16 @@ auto analyzer::member_of(sema::type& owner, std::string_view name, const source&
         }
         if (found_in->interface && applied->interface) {
             auto& ctx{comp_.ctx()};
-            return comp_.report(
-                u_,
-                src,
-                sema::error::AMBIGUOUS_METHOD,
-                fmt::format("`{}` gets a member `{}` from both `{}` and `{}`",
-                            ctx.type_display_name(owner),
-                            name,
-                            ctx.type_display_name(*found_in->interface),
-                            ctx.type_display_name(*applied->interface),
-                            ctx.type_display_name(*found_in->interface),
-                            name));
+            return comp_.report(u_,
+                                src,
+                                sema::error::AMBIGUOUS_METHOD,
+                                fmt::format("`{}` gets a member `{}` from both `{}` and `{}`",
+                                            ctx.type_display_name(owner),
+                                            name,
+                                            ctx.type_display_name(*found_in->interface),
+                                            ctx.type_display_name(*applied->interface),
+                                            ctx.type_display_name(*found_in->interface),
+                                            name));
         }
     }
     if (found) {
