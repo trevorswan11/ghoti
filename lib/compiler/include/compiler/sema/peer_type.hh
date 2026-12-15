@@ -17,6 +17,8 @@ struct peer_operand {
     gsl::not_null<type*> type;
     // An array value only becomes a slice when it has an address to point at
     bool addressable{true};
+    // Text known at compile time, the one array value that meets a slice as a slice
+    bool is_text{false};
 };
 
 // The two operands that have no common type, and what to write instead when that is known

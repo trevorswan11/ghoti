@@ -106,7 +106,7 @@ TEST_CASE("A type-constructor return type over a runtime parameter's element typ
             return .{ .some = mem };
         };
         pub const main = fn(): i32 {
-            let s: []mut u8 = [_]mut u8{ 5, 6 };
+            let s: []mut u8 = [_]mut u8{ 5, 6 }[..];
             let n: i32 = match (grow(s)) {
                 .some(|v|) => @as(i32, v[1]),
                 .none => 0,
@@ -125,7 +125,7 @@ TEST_CASE("Instantiations over a mutable and a constant slice are distinct types
         const read = fn(o: Opt([]u8)): usize {{ return o.v.len; }};
         const write = fn(o: Opt([]mut u8)): void {{ o.v[0] = 9; }};
         pub const main = fn(): i32 {{
-            let x: []mut u8 = [_]mut u8{{ 1, 2 }};
+            let x: []mut u8 = [_]mut u8{{ 1, 2 }}[..];
             {}
             {}
             return @as(i32, x[0]) + @intCast(i32, read(.{{ .v = x }}));

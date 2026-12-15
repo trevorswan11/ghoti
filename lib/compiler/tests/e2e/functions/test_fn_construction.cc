@@ -11,7 +11,7 @@ TEST_CASE("`@Fn` constructs a function type from an `FnInfo` descriptor") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             const T = @Fn(builtin.FnInfo{
-                .params = [2]type{i32, i32},
+                .params = &.{i32, i32},
                 .return_type = i32,
                 .variadic = false,
                 .has_self = false,
@@ -66,7 +66,7 @@ TEST_CASE("`@Fn` round-trips erased and thin function types and defaults to eras
             if (@Fn(@typeInfo(Erased).function) == Erased) { score += 1; }
             if (@Fn(@typeInfo(Thin).function) == Thin) { score += 2; }
             const Default = @Fn(builtin.FnInfo{
-                .params = [2]type{i32, i32},
+                .params = &.{i32, i32},
                 .return_type = i32,
                 .variadic = false,
                 .has_self = false,
@@ -82,7 +82,7 @@ TEST_CASE("`@Fn` round-trips erased and thin function types and defaults to eras
 TEST_CASE("`@Fn` rejects an erased descriptor with a calling convention other than `.auto`") {
     CHECK(helpers::raised(R"(
         const F = @Fn(builtin.FnInfo{
-            .params = [0]type{},
+            .params = &.{},
             .return_type = void,
             .variadic = false,
             .has_self = false,

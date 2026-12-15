@@ -482,11 +482,6 @@ class analyzer {
     [[nodiscard]] auto
     super_dyn_type(sema::type& object_type, sema::type& from, sema::type& iface, const source& src)
         -> result<gsl::not_null<sema::type*>>;
-    // A compile-time `[]mut` view of the array in compile-time memory a coerced read came from
-    [[nodiscard]] auto memory_array_slice(const operand&  op,
-                                          sema::type&     target,
-                                          const use_site& site,
-                                          const source&   src) -> result<stdx::option<operand>>;
     // Instructions
     [[nodiscard]] auto analyze_body(gsl::span<const inst_id> body) -> result<flow>;
     [[nodiscard]] auto tested_call(inst_id inst) -> result<operand>;
@@ -1498,6 +1493,12 @@ class analyzer {
                                  const source&                  src,
                                  stdx::option<std::string_view> what = stdx::none)
         -> result<gsl::not_null<sema::type*>>;
+    // Whether `op` is text known at compile time, which converts to a slice as an array doesn't
+    [[nodiscard]] auto is_known_text(const operand& op) const -> bool;
+    // `op`, an array of type `from`, as the slice `target` of its elements, none when they disagree
+    [[nodiscard]] auto
+    array_to_slice(const operand& op, sema::type& from, sema::type& target, const source& src)
+        -> result<stdx::option<operand>>;
     // Views `from` array at `address` as element slice; `[]mut` requires `writable` storage
     [[nodiscard]] auto
     array_as_slice(const gir::value& address, sema::type& from, sema::type& target, bool writable)

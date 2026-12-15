@@ -85,11 +85,13 @@ let mut a: &[]&^mut T; // Analogous slice type` }
 	</pre>
 	<ul>
 		<li>
-			Arrays implicitly coerce to slices (but never to pointers)
+			Arrays are not slices, and never become one on their own
 			<ul>
-				<li>An array value (<code>[N]T</code>) or a reference to one (<code>&amp;[N]T</code>) can be used wherever a <code>[]T</code> is expected. The resulting slice points at the original array (it is not a copy) and its <code>len</code> is <code>N</code></li>
+				<li><code>arr[..]</code> slices the whole array, and is how an array is usually handed to a <code>[]T</code>. A reference to one (<code>&amp;arr</code>, a <code>&amp;[N]T</code>) also converts to a <code>[]T</code>. Either way the slice points at the original array (it is not a copy) and its <code>len</code> is <code>N</code></li>
+				<li>An array value given where a <code>[]T</code> is expected is an error: write <code>arr[..]</code>. A typed array literal given to a slice is written as a slice literal instead, <code>{ "&.{ 1, 2, 3 }" }</code></li>
+				<li>A string literal is the exception, and still converts to a <code>[]u8</code> or <code>[:0]u8</code> as it is: <code>{ "std.io.print(\"hi\")" }</code></li>
 				<li>The slice is only mutable when the array's elements are (<code>[N]mut T</code> -&gt; <code>[]mut T</code>). A <code>[N]mut T</code> array's elements are writable through the slice, an index, a pointer or a <code>for</code> capture alike, even under a <code>let</code>, which only keeps the whole array from being reassigned. A module-level <code>const</code> array and a string literal live in read-only memory, so neither gives a <code>[]mut T</code></li>
-				<li>Taking <code>&amp;arr</code> / <code>^arr</code> still yields a reference / pointer to the array itself (<code>&amp;[N]T</code> / <code>^[N]T</code>). The slice only appears when the destination is a slice type</li>
+				<li>Taking <code>&amp;arr</code> / <code>^arr</code> yields a reference / pointer to the array itself (<code>&amp;[N]T</code> / <code>^[N]T</code>). The slice only appears when the destination is a slice type</li>
 				<li>A raw pointer to an array (<code>^[N]T</code>) does not coerce to a slice. Use <code>{ "@sliceFromPtr" }</code> or slice the array with a range instead</li>
 			</ul>
 		</li>

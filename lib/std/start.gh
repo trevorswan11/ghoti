@@ -246,7 +246,11 @@ const no_args = fn(): []Arg {
         }
     };
 
+    /// The environment, the null-terminated list after `argv`'s
+    export let mut __ghoti_environ: ^^u8 = nullptr; // exported for `std.process`
+
     const linux_main = fn(argc: c_int, argv: ^^u8, slots: ^mut RawArg) callconv(.c): c_int {
+        __ghoti_environ = argv + @intCast(usize, argc) + 1;
         // `threadlocal` needs the thread pointer set before anything reads one
         @cfg (arch == .x86_64 or arch == .aarch64) {
             init_tls(@intCast(usize, argc), argv);

@@ -96,6 +96,12 @@ extern("System", "mkdir") const sys_mkdir: fn(path: ^u8, mode: mode_t): i32;
 extern("System", "stat") const sys_stat: fn(path: ^u8, stat: ^mut Stat): i32;
 extern("System", "sysconf") const sys_sysconf: fn(name: i32): isize;
 extern("System", "arc4random_buf") const sys_arc4random_buf: fn(buf: ^mut u8, len: usize): void;
+extern("System", "_NSGetEnviron") const sys_ns_get_environ: fn(): ^^^u8;
+
+/// The process's environment: `NAME=value` entries, ending at a null one
+pub const environ = fn(): ^^u8 {
+    return *sys_ns_get_environ();
+};
 
 pub const _SC_PAGESIZE: i32 = 29;
 

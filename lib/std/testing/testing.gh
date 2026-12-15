@@ -220,14 +220,14 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         let loc = current.loc;
         if (current.name.len > 0) {
             std.io.eprintln(
-                tag ++ " {} ({}:{}:{})",
+                (tag ++ " {} ({}:{}:{})")[..],
                 current.name,
                 loc.file,
                 loc.line,
                 loc.column,
             )!;
         } else {
-            std.io.eprintln(tag ++ " {}:{}:{}", loc.file, loc.line, loc.column)!;
+            std.io.eprintln((tag ++ " {}:{}:{}")[..], loc.file, loc.line, loc.column)!;
         }
     };
 

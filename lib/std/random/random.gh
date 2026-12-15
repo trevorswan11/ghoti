@@ -192,7 +192,7 @@ test Xorshift64 "boolean, fill and shuffle" {
     @expect(trues > 400uz and trues < 600uz);
 
     let bytes: [13uz]mut u8 = @splat(0u8);
-    rng.fill(bytes);
+    rng.fill(bytes[..]);
     let mut nonzero = 0uz;
     for (bytes) |b| {
         if (b != 0u8) nonzero += 1uz;

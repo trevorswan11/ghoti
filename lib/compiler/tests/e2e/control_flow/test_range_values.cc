@@ -42,7 +42,8 @@ TEST_CASE("a range value takes its element type from the expected type") {
             m[1] = 7;
             if (y[0] != 2 or y[3] != 5) { return 1; }
             if (m[1] != 7) { return 2; }
-            return @intCast(sum(0..8) + @as(usize, sum_u8(10..=12)));
+            let r: [3]u8 = 10..=12;
+            return @intCast(sum(0..8) + @as(usize, sum_u8(r[..])));
         };
     )") == 28 + 33);
     CHECK(helpers::compile_and_run(R"(

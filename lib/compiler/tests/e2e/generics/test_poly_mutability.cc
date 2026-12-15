@@ -72,10 +72,10 @@ TEST_CASE("a `mut?` slice parameter follows its argument") {
         const get = fn(s: []mut? i32, i: usize): &mut? i32 { return &mut? s[i]; };
         const t = fn(): i32 {
             let a = [_]mut i32{7, 8, 9};
-            let e = get(a, 2);
+            let e = get(a[..], 2);
             e = 90;
             let b = [_]i32{1, 2};
-            return a[2] + get(b, 1);
+            return a[2] + get(b[..], 1);
         };
     )",
                92);
@@ -183,7 +183,7 @@ TEST_CASE("a `mut?` view inside a ctor instance's arguments takes the call's mut
             v.nested().r.r = 10;
             v.opt()! = 30;
             let a = [_]mut i32{{4, 5}};
-            head(a).r[0] = 40;
+            head(a[..]).r[0] = 40;
             return v.items[0] + v.items[1] + v.items[2] + a[0];
         }};
     )",
@@ -195,7 +195,7 @@ TEST_CASE("a `mut?` view inside a ctor instance's arguments takes the call's mut
         const t = fn(): i32 {{
             let v: Vec = .{{ .items = .{{1, 2, 3}} }};
             const a = [_]i32{{4, 5}};
-            return v.at(1).r + v.nested().r.r + v.opt()! + head(a).r[0];
+            return v.at(1).r + v.nested().r.r + v.opt()! + head(a[..]).r[0];
         }};
     )",
                            BOXED),

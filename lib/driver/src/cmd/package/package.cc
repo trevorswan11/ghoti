@@ -74,18 +74,40 @@ auto package_cmd::chosen(const package::node& built, const codegen::target_facts
     const auto names_of{[&](auto&& keep) {
         std::vector<std::string_view> names;
         for (const auto& each : manifest.artifacts) {
-            if (keep(each)) { names.emplace_back(each.name); }
+            // Artifacts for different targets may share a name, which is listed once
+            if (keep(each) && !std::ranges::contains(names, each.name)) {
+                names.emplace_back(each.name);
+            }
         }
         return names;
     }};
 
+    // Artifacts that share a name are one per target, so a target may build only one of them
+    for (auto at{manifest.artifacts.begin()}; at != manifest.artifacts.end(); ++at) {
+        if (!at->when.holds(target)) { continue; }
+        const auto again{
+            std::ranges::find_if(std::next(at), manifest.artifacts.end(), [&](const auto& each) {
+                return each.name == at->name && each.when.holds(target);
+            })};
+        if (again != manifest.artifacts.end()) {
+            return refuse(fmt::format(
+                "Package '{}' has more than one artifact named '{}' for this target; their "
+                "'when' conditions have to leave one for each target",
+                manifest.name,
+                at->name));
+        }
+    }
+
     if (!opts_.artifact.empty()) {
-        const auto named{manifest.find_artifact(opts_.artifact)};
-        if (!named) {
+        if (!manifest.find_artifact(opts_.artifact)) {
             return refuse(fmt::format("Package '{}' has no artifact named '{}'; it has {}",
                                       manifest.name,
                                       opts_.artifact,
                                       fmt::join(names_of([](const auto&) { return true; }), ", ")));
+        }
+        const auto named{manifest.find_artifact(opts_.artifact, target)};
+        if (!named) {
+            return refuse(fmt::format("'{}' is not built for this target", opts_.artifact));
         }
         if (opts_.what == action::BUILD && named->kind == artifact_kind::TESTS) {
             return refuse(fmt::format(
@@ -97,9 +119,6 @@ auto package_cmd::chosen(const package::node& built, const codegen::target_facts
         }
         if (opts_.what == action::TEST && named->kind == artifact_kind::OBJECT) {
             return refuse(fmt::format("'{}' is an object, which has no tests to run", named->name));
-        }
-        if (!named->when.holds(target)) {
-            return refuse(fmt::format("'{}' is not built for this target", named->name));
         }
         if (const auto feature{lacking(*named)}) {
             return refuse(fmt::format("'{}' needs the feature '{}', which '--feature {}' turns on",
@@ -168,7 +187,7 @@ auto package_cmd::flags_for(const package::graph&    packages,
     }};
     take(artifact);
     for (const auto& each : packages.packages | std::views::drop(1)) {
-        take(*each.declared.library());
+        take(*each.declared.library(packages.target));
     }
     // What a package's script found is needed wherever the package's code ends up
     for (const auto& each : packages.packages) {

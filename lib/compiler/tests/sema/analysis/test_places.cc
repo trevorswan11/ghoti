@@ -162,7 +162,7 @@ TEST_CASE("`auto` patterns take nested arrays and slices of arrays") {
             let mut b: [3]mut u8 = .{ 1, 2, 3 };
             let a = [_]i32{ 1, 2, 3 };
             let t = total(&mut b) + sum3(b);
-            return @as(i64, t) + sum(a) + sum(&a);
+            return @as(i64, t) + sum(a[..]) + sum(&a);
         };
     )");
 }
@@ -177,7 +177,7 @@ TEST_CASE("An untyped array literal meeting a scalar takes the vector it is used
     )");
 }
 
-TEST_CASE("Runtime arrays meeting as a slice are sliced where they live") {
+TEST_CASE("Runtime arrays sliced to meet as a slice are sliced where they live") {
     check_match(R"(
         let mut flag: bool = true;
         let mut three: [3]i32 = .{ 1, 2, 3 };
@@ -185,8 +185,8 @@ TEST_CASE("Runtime arrays meeting as a slice are sliced where they live") {
         const mk3 = fn(): [3]i32 { return .{ 1, 2, 3 }; };
         const mk5 = fn(): [5]i32 { return .{ 10, 20, 30, 40, 50 }; };
         pub const main = fn(): i32 {
-            let a = if (flag) three else five;
-            let b = if (flag) mk3() else mk5();
+            let a = if (flag) three[..] else five[..];
+            let b = if (flag) mk3()[..] else mk5()[..];
             return @intCast(a.len + b.len);
         };
     )");

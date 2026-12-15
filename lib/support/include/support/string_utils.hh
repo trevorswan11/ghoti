@@ -62,8 +62,7 @@ template <usize Size>
 using constexpr_set_t =
     stdx::fixed::hash_set<std::string_view, Size, stdx::crc::hash, std::equal_to<>>;
 
-template <typename... Keys>
-[[nodiscard]] constexpr auto make_constexpr_set(Keys&&... keys) {
+template <typename... Keys> [[nodiscard]] constexpr auto make_constexpr_set(Keys&&... keys) {
     constexpr_set_t<sizeof...(Keys)> set;
     using std::get;
     (set.emplace(keys), ...);

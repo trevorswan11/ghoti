@@ -93,6 +93,14 @@ struct sequence_shape {
 
     for (const auto index : live) {
         const auto shape{sequence_shape_of(*operands[index].type)};
+        // An array is not a slice, unless it is text such as a string literal
+        if (shape->is_array_value && !operands[index].is_text) {
+            return peer_result{stdx::err{peer_error{
+                .first  = live.front(),
+                .second = index,
+                .hint   = "an array is not a slice; write `arr[..]` to meet as one",
+            }}};
+        }
         if (shape->is_array_value && !operands[index].addressable) {
             return peer_result{stdx::err{peer_error{
                 .first  = live.front(),

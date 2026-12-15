@@ -1206,18 +1206,6 @@ auto is_assignable(const type& src, const type& dest) noexcept -> bool {
         return is_array_vector_pair(src, dest);
     }
 
-    // Array to Slice coercion: [N]S / [N:0]S -> []T / [:0]T
-    if (src_kind == type_kind::ARRAY && dest_kind == type_kind::SLICE) {
-        const auto a_src{src.get_data().as_opt<types::array>()};
-        const auto s_dest{dest.get_data().as_opt<types::slice>()};
-        if (!a_src || !s_dest) { return false; }
-        if (s_dest->null_terminated && !a_src->null_terminated) { return false; }
-        if (a_src->underlying.is_constant() && !s_dest->underlying.is_constant()) { return false; }
-        if (src.is_constant() && !dest.is_constant()) { return false; }
-        return is_same_unqualified(a_src->underlying, s_dest->underlying) ||
-               ref_elem_decays_to_ptr(a_src->underlying, s_dest->underlying);
-    }
-
     // A closure erases into a `fn(...)` / `^fn(...)` of the same call shape
     if (src_kind == type_kind::CLOSURE && is_fat_callable(dest)) {
         const auto cl{src.get_data().as_opt<types::closure_t>()};

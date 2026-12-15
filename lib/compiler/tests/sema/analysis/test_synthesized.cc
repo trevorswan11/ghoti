@@ -68,7 +68,7 @@ TEST_CASE("`||` on something that isn't an enum is reported") {
 
 TEST_CASE("`@Enum` builds an enum from its descriptor") {
     const auto outcome{built_source(R"(
-        const Color = @Enum(u8, [2]builtin.EnumFieldInfo{
+        const Color = @Enum(u8, &.{
             .{ .name = "red", .value = 1 },
             .{ .name = "green", .value = 4 },
         });
@@ -82,11 +82,11 @@ TEST_CASE("`@Enum` builds an enum from its descriptor") {
 
 TEST_CASE("`@Struct` and `@Union` build types from their descriptors") {
     const auto outcome{built_source(R"(
-        const Pair = @Struct([2]builtin.StructFieldInfo{
+        const Pair = @Struct(&.{
             .{ .name = "a", .@"type" = i32, .is_pub = true },
             .{ .name = "b", .@"type" = u8, .is_pub = true, .alignment = .some(8) },
         });
-        const Either = @Union([2]builtin.UnionFieldInfo{
+        const Either = @Union(&.{
             .{ .name = "int", .@"type" = i64 },
             .{ .name = "flag", .@"type" = bool },
         }, true);
@@ -223,12 +223,12 @@ TEST_CASE("A typed local `const` takes a `.name(args)` call's value") {
 
 TEST_CASE("`@Struct` and `@Union` build packed and enum-tagged types") {
     const auto outcome{built_source(R"(
-        const Bits = @Struct([2]builtin.StructFieldInfo{
+        const Bits = @Struct(&.{
             .{ .name = "lo", .@"type" = u3, .is_pub = true },
             .{ .name = "hi", .@"type" = u5, .is_pub = true },
         }, false, true, .some(8));
         const K = enum { a, b };
-        const U = @Union([2]builtin.UnionFieldInfo{
+        const U = @Union(&.{
             .{ .name = "b", .@"type" = u8 },
             .{ .name = "a", .@"type" = i32 },
         }, true, .some(K));
@@ -244,7 +244,7 @@ TEST_CASE("`@Union` checks the enum its tag comes from") {
                               ".{ .name = \"a\", .@\"type\" = u8 }")};
     const auto run{helpers::analyze_rejected(fmt::format(R"(
         const K = enum {{ a, b }};
-        const U = @Union([1]builtin.UnionFieldInfo{{ {} }}, true, .some(K));
+        const U = @Union(&.{{ {} }}, true, .some(K));
         pub const f = fn(u: U): void {{ _ = u; }};
     )",
                                                          field))};

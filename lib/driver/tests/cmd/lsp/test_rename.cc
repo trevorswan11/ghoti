@@ -123,6 +123,17 @@ TEST_CASE("rename takes a type, its uses in type position, its impl and its docs
     CHECK(renamed.text.contains("impl Shape for Crate"));
 }
 
+TEST_CASE("rename of a type keeps the `&` a parameter takes it by") {
+    constexpr std::string_view source{
+        "const P = struct { v: i32 };\n"
+        "const lt = fn(a: &P, b: &mut P, c: ^P): bool { return a.v < b.v and c.v == 0; };\n"};
+    const auto renamed{rename_in(source, "P", "Point")};
+    INFO(renamed.refusal);
+    INFO(renamed.text);
+    CHECK(renamed.diagnostics == 0);
+    CHECK(renamed.text.contains("fn(a: &Point, b: &mut Point, c: ^Point): bool"));
+}
+
 TEST_CASE("rename takes a field, its initializers, its accesses and the @field string naming it") {
     const auto renamed{rename("w", "width", 1)};
     INFO(renamed.refusal);

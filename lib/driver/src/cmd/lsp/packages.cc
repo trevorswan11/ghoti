@@ -91,7 +91,7 @@ auto with_packages(analysis_config              config,
         if (each.when.holds(target)) { take(each); }
     }
     for (const auto& each : packages->packages | std::views::drop(1)) {
-        take(*each.declared.library());
+        take(*each.declared.library(target));
     }
     for (const auto& each : packages->packages) {
         add_missing(config.c_headers.include_dirs, each.scripted.include_dirs);

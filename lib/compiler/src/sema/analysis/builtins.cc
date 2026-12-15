@@ -330,7 +330,7 @@ auto analyzer::analyze_type_of(inst_id inst) -> result<operand> {
                        : *comp_.ctx().pool.value_type(type_of(value))};
         if (type.is_poison()) { return stdx::err{stop::POISON}; }
 
-        peers.emplace_back<sema::peer_operand>({.type = &type});
+        peers.emplace_back<sema::peer_operand>({.type = &type, .is_text = is_known_text(value)});
         sources.emplace_back(body.empty() ? src : src_of(body.back()));
     }
 

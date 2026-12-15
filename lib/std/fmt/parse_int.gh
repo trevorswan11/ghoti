@@ -248,11 +248,11 @@ test parse_int "round trips every u8 and i8 through formatting" {
     let mut i: u16 = 0;
     while (i <= 255) : (i += 1) {
         let n = @intCast(u8, i);
-        @expect(parse_int(u8, std.fmt.buf_print(buf, "{}", n)?, 10)? == n);
-        @expect(parse_int(u8, std.fmt.buf_print(buf, "{:x}", n)?, 16)? == n);
-        @expect(parse_int(u8, std.fmt.buf_print(buf, "{:b}", n)?, 2)? == n);
+        @expect(parse_int(u8, std.fmt.buf_print(buf[..], "{}", n)?, 10)? == n);
+        @expect(parse_int(u8, std.fmt.buf_print(buf[..], "{:x}", n)?, 16)? == n);
+        @expect(parse_int(u8, std.fmt.buf_print(buf[..], "{:b}", n)?, 2)? == n);
         let s = @bitCast(i8, n);
-        @expect(parse_int(i8, std.fmt.buf_print(buf, "{}", s)?, 10)? == s);
+        @expect(parse_int(i8, std.fmt.buf_print(buf[..], "{}", s)?, 10)? == s);
     }
 }
 

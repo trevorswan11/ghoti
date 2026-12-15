@@ -37,6 +37,8 @@ struct script_feature {
 // The package being built and every package it reaches, the one being built first
 struct graph {
     std::vector<node> packages;
+    // The target the graph was resolved for, which picks the library each dependency gives
+    codegen::target_facts target{};
 
     [[nodiscard]] auto root() const -> const node& { return packages.front(); }
 

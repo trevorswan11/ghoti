@@ -423,7 +423,7 @@
                     "name": "!",
                     "keyword": false,
                     "doc": [
-                        "Unwraps an aggregate, panicing when there's no payload."
+                        "Unwraps an aggregate, panicking when there's no payload."
                     ]
                 },
                 {

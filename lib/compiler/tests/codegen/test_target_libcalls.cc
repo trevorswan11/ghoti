@@ -183,7 +183,7 @@ TEST_CASE("A 64 KiB array viewed as a slice builds at O0 on x86-64 (#728)") {
     constexpr std::string_view source{R"(
         export const f = fn(): u8 {
             let mut buf: [65536uz]mut u8 = undefined;
-            let s: []mut u8 = buf;
+            let s: []mut u8 = buf[..];
             s[0] = 1;
             return s[0];
         };

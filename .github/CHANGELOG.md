@@ -1185,6 +1185,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
         - Names are per package: two packages can each import a different package as `util`
         - Features are per package too. A dependency's `features` and `default_features` say which of its features are on, and a feature `enables` an optional dependency as `dep:<name>` or a dependency's feature as `<name>/<feature>`
         - `when` on a dependency or an artifact says which targets it is part of: `.{ .os = .linux }`, or `all`, `any` and `none_of` over other conditions
+        - Artifacts may share a name when each has a `when`, one per target: `ghoti build tide` builds the one for the target, and a dependency gives the first library built for it. Two that are both built for a target are an error that names them
         - What a dependency's library needs to be read and linked (its include folders, macros, libraries and inputs) comes with it
         - A dependency with nothing at its path, with no library, without a feature asked of it, or that leads back to the package that depends on it, is an error that says which
     - The language server loads the package of the `ghoti.gh` at or above the workspace's folder, and analyzes its files as a build of it does (#1224)
@@ -1398,6 +1399,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - **Breaking:** `Option.as_ref` and `Result.as_ref` take `&mut? self`, so they give `Option(&mut T)` / `Result(&mut T, &mut E)` on a mutable value and read-only references otherwise; `as_mut` is gone. `std.HashTable.iter` does the same, yielding `&mut T` from a mutable table, and `iter_mut` is gone
 
 ## Language
+- **Breaking:** an array no longer converts to a slice on its own: `arr[..]` slices it, and `&arr` still converts to a `[]T`
+    - `f(buf)` for a `[]u8` parameter is `f(buf[..])`, and `.{ .buf = backing }` is `.{ .buf = backing[..] }`
+    - A typed array literal handed to a slice is a slice literal: `sum([_]i32{ 1, 2 })` is `sum(&.{ 1, 2 })`
+    - A string literal, and any other text known at compile time, still converts to `[]u8` and `[:0]u8` as it is. Text built with `++` is an array like any other, so it is sliced: `(tag ++ " done")[..]`
 - **Breaking:** a `match` arm captures only in its pattern; the `=> |v|` capture after the arrow is gone (#1239)
     - `.some => |v|` is `.some(|v|) =>`, and `.a, .b => |v|` is `.a(|v|), .b(|v|) =>`
     - A capture of the whole value is a bound pattern: `_ => |v|` is `|v| =>`, `1..8 => |n|` is `1..8 |n| =>`, and a union variant's is `.v(_) |u|`, or `.v |u|` for a void variant
@@ -1798,6 +1803,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - A `&dyn B` reaches the methods of every interface `B` requires and coerces to a `&dyn A` of each, as its vtable holds theirs. A required interface's by-value `self` makes `B` unsafe for `dyn` too
 - Fixed: a type declared by a member of a type constructor instance, as `Iter` in `fn(comptime T: type): type { return struct { pub const Iter = struct { ... }; }; }`, was one type shared by every instance and couldn't read the instance's members, so `const Self = @This()` read from it named the nested type. Each instance now has its own, named `Outer(u32).Iter`, which reads the instance's members by bare name. A type declared in a parameterized impl reads the impl's members the same way
 - Fixed: hovering a method an impl gives a type showed no signature
+- Fixed: a function with a defaulted parameter held none of the names written inside it, so hovering a field of a type constructor such as `HashSet` showed `Field of` with no type, and the instance's field type instead of the written one (#1252)
+- Fixed: renaming a type deleted the `&`, `&mut` or `^` a parameter took it by, as `fn(a: &P)` became `fn(a: Point)`
 - Fixed: a `threadlocal` global crashed every Linux program that read it and read garbage on Windows, as nothing set up thread-local storage without a C runtime. Linux's entry now maps each executable's TLS block and sets the thread pointer, and a Windows module with thread-locals carries the TLS directory a CRT would supply
 - Fixed: an error in `std/start.gh` failed the build with no message
 - Fixed: `.{}` didn't initialize a zero-length array
@@ -1944,3 +1951,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `std.HashMap` and `std.HashSet` are general purpose unmanaged hash tables over key-value pairs and keys, respectively
     - Ported from Rust's hashbrown/Google's SwissTable
     - Uses SIMD probing for efficiency and Rapidhash as its backing hasher by default
+- `std.process.env_var(allocator, name)` reads an environment variable into memory from `allocator`, or says it is `not_present`, its name `invalid_name`, the allocator `out_of_memory`, or the value `not_unicode` on Windows. A build script can read what its `env` names with it
+- `std.mem.join(T, alloc, separator, slices)` copies slices of any element type end to end into one from `alloc`, with `separator` between each two; an empty separator concatenates them

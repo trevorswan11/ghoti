@@ -236,19 +236,19 @@ TEST_CASE("pointers meet at the least mutable, and nullptr takes the pointer's t
         if (@TypeOf(c) != ^i32 or c != nullptr) { return 3; }
         if (@TypeOf(mutable, constant, nullptr) != ^i32) { return 4; }
 
-        let view: []i32 = three;
-        let writable: []mut i32 = five;
+        let view: []i32 = three[..];
+        let writable: []mut i32 = five[..];
         let d = if (flag) writable else view;
         if (@TypeOf(d) != []i32 or d.len != 5) { return 5; }
     )") == 0);
 }
 
-TEST_CASE("arrays of different lengths meet as a slice") {
+TEST_CASE("arrays of different lengths meet as a slice once sliced") {
     CHECK(runs(R"(
-        let a = if (flag) three else five;
+        let a = if (flag) three[..] else five[..];
         if (@TypeOf(a) != []i32) { return 1; }
         if (a.len != 3 or a[2] != 3) { return 2; }
-        let b = if (!flag) three else five;
+        let b = if (!flag) three[..] else five[..];
         if (b.len != 5 or b[4] != 50) { return 3; }
 
         let same = if (flag) three else three;
@@ -286,8 +286,8 @@ TEST_CASE("a slice of two array temporaries stays valid after the expression") {
         };
 
         pub const main = fn(): i32 {
-            let a = if (flag) three() else five();
-            let b = if (!flag) three() else five();
+            let a = if (flag) three()[..] else five()[..];
+            let b = if (!flag) three()[..] else five()[..];
             if (clobber() != -1) { return 1; }
             if (a.len != 3 or a[0] != 1 or a[2] != 3) { return 2; }
             if (b.len != 5 or b[4] != 50) { return 3; }
@@ -308,7 +308,7 @@ TEST_CASE("a local declared in a loop body reuses one stack slot") {
             let mut i: usize = 0;
             while (i < 200000) : (i += 1) {
                 let local = big();
-                let view = if (flag) big() else small();
+                let view = if (flag) big()[..] else small()[..];
                 total += view.len + local.len;
             }
             if (total != 200000 * 8192) { return 1; }

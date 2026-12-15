@@ -97,7 +97,7 @@ TEST_CASE("`for` captures by mutable reference or pointer write into the array")
 TEST_CASE("a slice of an array views its storage at compile time") {
     check_both(R"(
         const fill = fn(s: []mut i32): void { s[0] = 40; };
-        const t = fn(): i32 { let a = [_]mut i32{1, 2, 3}; fill(a); return a[0]; };
+        const t = fn(): i32 { let a = [_]mut i32{1, 2, 3}; fill(a[..]); return a[0]; };
     )",
                40);
     check_both(R"(
