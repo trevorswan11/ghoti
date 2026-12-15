@@ -589,8 +589,7 @@ auto llvm_lowering::emit_test_table() -> llvm::Value* {
         ASSERT(test_llvm_fn, "Test function must already be declared before the test table");
 
         const auto& desc{fn->get_test_desc().empty() ? fn->get_name() : fn->get_test_desc()};
-        const auto  file{fn->get_test_file().empty() ? gir_module_->get_ast_module().path.string()
-                                                     : fn->get_test_file()};
+        const auto  file{source_file_of(*fn)};
         auto*       line{llvm::ConstantInt::get(types_.get_int32_ty(), fn->get_test_line())};
         auto*       col{llvm::ConstantInt::get(types_.get_int32_ty(), fn->get_test_column())};
         auto* loc{llvm::ConstantStruct::get(loc_struct_ty,
@@ -792,6 +791,13 @@ auto llvm_lowering::text_slice(std::string_view text, llvm::Type* slice_ty) -> l
         slice, usize_const(text.size()), {static_cast<u32>(gir::SLICE_LEN_FIELD_INDEX)});
 }
 
+auto llvm_lowering::source_file_of(stdx::option<const gir::function&> fn) const
+    -> std::string_view {
+    if (fn && !fn->get_source_file().empty()) { return fn->get_source_file(); }
+    const auto root{llvm_module_->getName()};
+    return {root.data(), root.size()};
+}
+
 auto llvm_lowering::with_function(llvm::Value* location, llvm::StructType* location_ty)
     -> llvm::Value* {
     constexpr u32 FUNCTION_FIELD{3};
@@ -848,7 +854,7 @@ auto llvm_lowering::emit_lowered_panic(std::string_view message, const gir::inst
     const auto   loc{inst.location.value_or(source_location{}).one_based()};
     llvm::Value* loc_arg{llvm::UndefValue::get(loc_ty)};
     loc_arg = builder_.CreateInsertValue(
-        loc_arg, make_slice(llvm_module_->getName(), loc_ty->getElementType(0)), {0U});
+        loc_arg, make_slice(source_file_of(lowering_fn_), loc_ty->getElementType(0)), {0U});
     loc_arg =
         builder_.CreateInsertValue(loc_arg, builder_.getInt32(static_cast<u32>(loc.line)), {1U});
     loc_arg =
@@ -883,7 +889,7 @@ auto llvm_lowering::guard_panic_of(llvm::Function& fn) -> stdx::option<guard_pan
         builder_.CreateInsertValue(msg_arg, length, {static_cast<u32>(gir::SLICE_LEN_FIELD_INDEX)});
     llvm::Value* loc_arg{llvm::UndefValue::get(loc_ty)};
     loc_arg = builder_.CreateInsertValue(
-        loc_arg, text_slice(llvm_module_->getName(), loc_ty->getElementType(0)), {0U});
+        loc_arg, text_slice(source_file_of(lowering_fn_), loc_ty->getElementType(0)), {0U});
     loc_arg = builder_.CreateInsertValue(loc_arg, line, {1U});
     loc_arg = builder_.CreateInsertValue(loc_arg, column, {2U});
     loc_arg = with_function(loc_arg, loc_ty);
