@@ -184,7 +184,7 @@ TEST_CASE("Function call type checking") {
             };
             const f = fn(): i32 {
                 let arr: [3]i32 = [3]i32{1, 2, 3};
-                return sum(arr);
+                return sum(arr[..]);
             };
         )");
     }

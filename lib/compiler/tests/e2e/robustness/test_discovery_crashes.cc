@@ -80,7 +80,7 @@ TEST_CASE("A slice pattern binding the whole value lowers its arm in order (#571
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             let a = [_]i32{ 1, 2, 3 };
-            let s: []i32 = a;
+            let s: []i32 = a[..];
             return match (s) { .{ .len = 0 } => 1, .{ .len = 1.. } |w| => @intCast(w.len + 4) };
         };
     )") == 7);

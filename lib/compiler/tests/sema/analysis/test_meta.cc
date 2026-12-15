@@ -73,7 +73,7 @@ TEST_CASE("A module-level comptime block runs") {
 TEST_CASE("A compile-time slice reads like the array it views") {
     const auto run{helpers::analyze_accepted(R"(
         const items: [3]u8 = .{ 4, 5, 6 };
-        const view: []u8 = items;
+        const view: []u8 = items[..];
         const len = view.len;
         const second = view[1];
         const letter = "abc"[2];
@@ -86,7 +86,7 @@ TEST_CASE("A compile-time slice reads like the array it views") {
 TEST_CASE("A compile-time slice used at runtime is backed by a stack array") {
     const auto outcome{built_source(R"(
         const items: [3]u8 = .{ 4, 5, 6 };
-        const view: []u8 = items;
+        const view: []u8 = items[..];
         pub const main = fn(): i32 { let s: []u8 = view; return s[2]; };
     )")};
     CHECK(outcome.built);
@@ -260,7 +260,7 @@ TEST_CASE("Math builtins fold known operands and call the builtin otherwise") {
 
 TEST_CASE("`++` joins compile-time strings and `@panic` calls the handler") {
     const auto outcome{built_source(R"(
-        const greet = fn(comptime who: []u8): []u8 { return "hello " ++ who ++ "!"; };
+        const greet = fn(comptime who: []u8): []u8 { return ("hello " ++ who ++ "!")[..]; };
         const nums = [2]i32{ 1, 2 } ++ [1]i32{ 3 };
         pub const name = fn(): []u8 { return greet("there"); };
         pub const third = fn(): i32 { return nums[2]; };

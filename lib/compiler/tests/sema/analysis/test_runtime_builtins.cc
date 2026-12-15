@@ -149,7 +149,7 @@ TEST_CASE("`@Pointer`, `@Slice`, `@Array`, `@Reference` and `@Fn` build types") 
         const P = @Pointer(i32, true);
         const S = @Slice(u8);
         const A = @Array(3, u16);
-        const F = @Fn(builtin.FnInfo{ .params = [2]type{ i32, i32 }, .return_type = i32,
+        const F = @Fn(builtin.FnInfo{ .params = &.{ i32, i32 }, .return_type = i32,
                                       .variadic = false, .has_self = false, .@"callconv" = .auto });
         const add = fn(a: i32, b: i32): i32 { return a + b; };
         pub const f = fn(p: P, s: S): i32 {
@@ -241,7 +241,8 @@ TEST_CASE("A range value takes the element type it is used as") {
         pub const f = fn(): u32 {
             let y: [4]u8 = 2..6;
             let d = 3..0;
-            return sum(10..=12) + y[3] + @intCast(u32, d[0]);
+            let r: [3]u8 = 10..=12;
+            return sum(r[..]) + y[3] + @intCast(u32, d[0]);
         };
     )")};
     CHECK(outcome.built);

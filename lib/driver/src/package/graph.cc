@@ -116,13 +116,12 @@ class resolver {
             at = TRY(add(std::move(loaded)));
         }
         if (!out_.packages[at].declared.library(options_.target)) {
-            return refuse(fmt::format("Package '{}' has no library for '{}' to import as '{}'{}",
-                                      name_of(at),
-                                      name_of(from),
-                                      needed.name,
-                                      out_.packages[at].declared.library()
-                                          ? " on this target"
-                                          : ""));
+            return refuse(
+                fmt::format("Package '{}' has no library for '{}' to import as '{}'{}",
+                            name_of(at),
+                            name_of(from),
+                            needed.name,
+                            out_.packages[at].declared.library() ? " on this target" : ""));
         }
         out_.packages[from].imports.emplace_back(needed.name, at);
 

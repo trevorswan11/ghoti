@@ -103,9 +103,9 @@ impl TagSliceExt for []mut Tag {
 
 test TagSliceExt {
     let backing: [10]mut Tag = undefined;
-    let mut tags: []mut Tag = backing;
+    let mut tags: []mut Tag = backing[..];
     tags.fill_tag(.empty);
-    @expect(std.mem.eql(Tag, tags, @splat([10]mut Tag, Tag.empty)));
+    @expect(std.mem.eql(Tag, tags, @splat([10]mut Tag, Tag.empty)[..]));
 }
 
 test TagSliceExt "fills a temporary slice" {

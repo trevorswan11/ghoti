@@ -58,7 +58,7 @@ TEST_CASE("Signed and wide indices in range read their element") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             let a = [_]i32{ 11, 12, 13 };
-            let s: []i32 = a;
+            let s: []i32 = a[..];
             let mut i: i8 = 2;
             let mut w: u128 = 1;
             let mut n: i128 = 0;
@@ -94,7 +94,7 @@ TEST_CASE("An inclusive slice end in range keeps its last element") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             let a = [_]i32{ 1, 2, 3 };
-            let t: []i32 = a;
+            let t: []i32 = a[..];
             let mut j: usize = 2;
             j = j;
             let s = a[0..=j];

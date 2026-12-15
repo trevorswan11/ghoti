@@ -191,12 +191,12 @@ TEST_CASE("A compile-time slice or element pointer writes the array it views") {
         const get = fn(s: []mut? i32, i: usize): &mut? i32 { return &mut? s[i]; };
         const t = fn(): i32 {
             let a = [_]mut i32{1, 2, 3};
-            fill(a);
+            fill(a[..]);
             let s: []mut i32 = a[1..];
             s[0] = 50;
             let inner: []mut i32 = s[1..];
             inner[0] = 60;
-            let e = get(a, 2);
+            let e = get(a[..], 2);
             e += 1;
             let mut b = [3]mut i32{ 1, 2, 3 };
             let p: ^mut i32 = b.ptr;
@@ -212,7 +212,7 @@ TEST_CASE("A compile-time slice or element pointer writes the array it views") {
 
     const auto run{helpers::analyze_accepted(R"(
         const fill = fn(s: []mut i32): void { s[0] = 40; };
-        const t = fn(): i32 { let a = [_]mut i32{1, 2, 3}; fill(a); return a[0]; };
+        const t = fn(): i32 { let a = [_]mut i32{1, 2, 3}; fill(a[..]); return a[0]; };
         const folded = t();
         pub const main = fn(): i32 { return folded; };
     )")};
@@ -462,7 +462,7 @@ TEST_CASE("A compile-time `[]mut` coercion of a stored array writes the array") 
     const auto run{helpers::analyze_accepted(R"(
         const t = fn(): i32 {
             let mut a: [2]mut i32 = .{ 1, 2 };
-            let s: []mut i32 = a;
+            let s: []mut i32 = a[..];
             s[1] = 7;
             return a[1];
         };

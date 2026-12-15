@@ -123,7 +123,7 @@ TEST_CASE("an array passed for a `&[]T` lends its slice") {
             const xs = [_]i32{ 1, 2, 3 };
             const empty: builtin.Option([]u8) = .none;
             const n = len("abcde") + empty.unwrap_or("what").len;
-            return @as(i32, @intCast(n)) + sum(xs);
+            return @as(i32, @intCast(n)) + sum(xs[..]);
         };
     )",
                15);

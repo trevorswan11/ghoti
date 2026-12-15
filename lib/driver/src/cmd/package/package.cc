@@ -85,9 +85,10 @@ auto package_cmd::chosen(const package::node& built, const codegen::target_facts
     // Artifacts that share a name are one per target, so a target may build only one of them
     for (auto at{manifest.artifacts.begin()}; at != manifest.artifacts.end(); ++at) {
         if (!at->when.holds(target)) { continue; }
-        const auto again{std::ranges::find_if(std::next(at), manifest.artifacts.end(), [&](const auto& each) {
-            return each.name == at->name && each.when.holds(target);
-        })};
+        const auto again{
+            std::ranges::find_if(std::next(at), manifest.artifacts.end(), [&](const auto& each) {
+                return each.name == at->name && each.when.holds(target);
+            })};
         if (again != manifest.artifacts.end()) {
             return refuse(fmt::format(
                 "Package '{}' has more than one artifact named '{}' for this target; their "

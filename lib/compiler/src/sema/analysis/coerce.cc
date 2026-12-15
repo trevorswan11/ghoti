@@ -419,6 +419,12 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
         target.get_kind() != sema::type_kind::REFERENCE &&
         target.get_kind() != sema::type_kind::POINTER) {
         if (const auto referent{comptime_referent(op)}) {
+            // A reference to an array views it as a slice, as at runtime
+            auto& referent_type{*sema::pointee_of(from)};
+            if (referent_type.get_kind() == sema::type_kind::ARRAY &&
+                target.get_kind() == sema::type_kind::SLICE) {
+                return array_to_slice(operand{*referent}, referent_type, target, src);
+            }
             return operand{
                 TRY(coerce_to(operand{*referent}, target, src, {.what = use_site::kind::STORE}))};
         }
@@ -525,51 +531,10 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
             gir::value{builder_.emit_load(gir::value{base.address.data, target}, target), target}};
     }
 
-    if (from.get_kind() == sema::type_kind::ARRAY && target.get_kind() == sema::type_kind::SLICE) {
-        // A mutable slice would alias the array, which a compile-time slice value can't
-        if (const auto known{comptime_value(op)}; known && is_comptime()) {
-            if (!target.is_constant()) {
-                if (gir_fn_) { return comp_.needs_runtime(u_, src); }
-                return comp_.report(u_,
-                                    src,
-                                    sema::error::ASSIGNMENT_TO_CONST,
-                                    "A `[]mut` can't view a known array, which nothing may "
-                                    "write; declare the array `let mut`");
-            }
-
-            return comptime_slice_of(*known, from, target);
-        }
-
-        if (!comptime_value(op)) {
-            // A global just read is sliced where it lives, not through a copy
-            const auto v{op.as_opt<gir::value>()};
-            const bool bound{v && std::ranges::any_of(values_, [&](const auto& entry) {
-                                 const auto held{entry.second.template as_opt<gir::value>()};
-                                 const auto t{mod().tag_of(entry.first)};
-                                 return held && *held == *v && (is_binding(t) || t == tag::load);
-                             })};
-            if (const auto stored{v && !bound ? unload(*builder_.get_segment(), *v, from, true)
-                                              : stdx::none}) {
-                TRY(require_runtime(src));
-                return array_as_slice(*stored, from, target, !is_constant_global(*stored));
-            }
-
-            // `[N]mut` elements are writable wherever stored, except in read-only globals
-            const auto base{TRY(operand_address(op, src))};
-            return array_as_slice(base.address,
-                                  from,
-                                  target,
-                                  !op.is<global_const>() && !is_constant_global(base.address));
-        }
-
-        // A known array a runtime body slices is built, then copied into a slot of its own
-        if (const auto known{comptime_value(op)};
-            !comp_.constants().is_type(*known) &&
-            known_is<ip::aggregate_value>(comp_.constants(), *known)) {
-            const auto built{TRY(as_runtime(op, src))};
-            const auto slot{spill(built, from, false)};
-            return array_as_slice(slot.address, from, target, true);
-        }
+    // An array (non-comptime) is not an implicit slice: only `arr[..]` or `&arr` views one
+    if (from.get_kind() == sema::type_kind::ARRAY && target.get_kind() == sema::type_kind::SLICE &&
+        is_known_text(op)) {
+        if (auto sliced{TRY(array_to_slice(op, from, target, src))}) { return std::move(*sliced); }
     }
 
     // A runtime sentinel slice is a slice of the same elements, laid out the same
@@ -805,6 +770,63 @@ auto analyzer::effective_alignment(sema::type&                   pointee,
         gir::align_of(pointee, codegen::type_layout::resolve(comp_.ctx().target_opts.triple_str)));
 }
 
+auto analyzer::array_to_slice(const operand& op,
+                              sema::type&    from,
+                              sema::type&    target,
+                              const source&  src) -> result<stdx::option<operand>> {
+    // A mutable slice would alias the array, which a compile-time slice value can't
+    if (const auto known{comptime_value(op)}; known && is_comptime()) {
+        if (!target.is_constant()) {
+            if (gir_fn_) { return comp_.needs_runtime(u_, src); }
+            return comp_.report(u_,
+                                src,
+                                sema::error::ASSIGNMENT_TO_CONST,
+                                "A `[]mut` can't view a known array, which nothing may "
+                                "write; declare the array `let mut`");
+        }
+
+        return comptime_slice_of(*known, from, target);
+    }
+
+    if (!comptime_value(op)) {
+        // A global just read is sliced where it lives, not through a copy
+        const auto v{op.as_opt<gir::value>()};
+        const bool bound{v && std::ranges::any_of(values_, [&](const auto& entry) {
+                             const auto held{entry.second.template as_opt<gir::value>()};
+                             const auto t{mod().tag_of(entry.first)};
+                             return held && *held == *v && (is_binding(t) || t == tag::load);
+                         })};
+        if (const auto stored{v && !bound ? unload(*builder_.get_segment(), *v, from, true)
+                                          : stdx::none}) {
+            TRY(require_runtime(src));
+            return array_as_slice(*stored, from, target, !is_constant_global(*stored));
+        }
+
+        // `[N]mut` elements are writable wherever stored, except in read-only globals
+        const auto base{TRY(operand_address(op, src))};
+        return array_as_slice(base.address,
+                              from,
+                              target,
+                              !op.is<global_const>() && !is_constant_global(base.address));
+    }
+
+    // A known array a runtime body slices is built, then copied into a slot of its own
+    if (const auto known{comptime_value(op)};
+        !comp_.constants().is_type(*known) &&
+        known_is<ip::aggregate_value>(comp_.constants(), *known)) {
+        const auto built{TRY(as_runtime(op, src))};
+        const auto slot{spill(built, from, false)};
+        return array_as_slice(slot.address, from, target, true);
+    }
+    return stdx::option<operand>{};
+}
+
+auto analyzer::is_known_text(const operand& op) const -> bool {
+    const auto known{comptime_value(op)};
+    if (!known || comp_.constants().is_type(*known)) { return false; }
+    return comp_.constants().value_at(*known).data.is<std::string>();
+}
+
 auto analyzer::array_as_slice(const gir::value& address,
                               sema::type&       from,
                               sema::type&       target,
@@ -998,27 +1020,6 @@ auto analyzer::reject_runtime_to_comptime(const operand& op, sema::type& target,
                                     comp_.ctx().type_display_name(target)));
 }
 
-auto analyzer::memory_array_slice(const operand&  op,
-                                  sema::type&     target,
-                                  const use_site& site,
-                                  const source&   src) -> result<stdx::option<operand>> {
-    const auto slice{target.get_data().as_opt<sema::types::slice>()};
-    const auto inst{site.from ? as_inst(*site.from) : stdx::none};
-    if (!slice || target.is_constant() || !is_comptime() ||
-        type_of(op).get_kind() != sema::type_kind::ARRAY || !inst ||
-        mod().tag_of(*inst) != tag::load) {
-        return stdx::option<operand>{};
-    }
-
-    const auto held{TRY(resolve(mod().data_of(*inst).un.operand, src))};
-    const auto view{view_of(held)};
-    if (!view || !view->is_mutable || !sema::is_same_unqualified(*view->elem, slice->underlying)) {
-        return stdx::option<operand>{};
-    }
-
-    return stdx::option<operand>{operand{memory_slice(*view, 0, view->len)}};
-}
-
 auto analyzer::wrap_hint(const sema::type& from, sema::type& target, const source& src)
     -> result<std::string> {
     if (sema::is_generic_type(target) || !comp_.nominal_of(target)) { return std::string{}; }
@@ -1098,7 +1099,6 @@ auto analyzer::coerce_to(const operand&  op,
     TRY(reject_runtime_to_comptime(op, target, src));
 
     // A `[]mut` of an array in compile-time memory views it there, so writes through it reach it
-    if (const auto viewed{TRY(memory_array_slice(op, target, site, src))}) { return *viewed; }
 
     // A runtime integer converted to another integer type folds when it is known at compile time
     if (const auto value{op.as_opt<gir::value>()};
@@ -1238,7 +1238,7 @@ auto analyzer::peer_type(gsl::span<const operand>       ops,
     for (const auto& op : ops) {
         auto& t{type_of(op)};
         if (t.is_poison()) { return stdx::err{stop::POISON}; }
-        peers.emplace_back<sema::peer_operand>({.type = &t});
+        peers.emplace_back<sema::peer_operand>({.type = &t, .is_text = is_known_text(op)});
     }
 
     auto&      ctx{comp_.ctx()};

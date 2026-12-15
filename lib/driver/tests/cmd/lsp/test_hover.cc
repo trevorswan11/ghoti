@@ -366,7 +366,7 @@ TEST_CASE("hover answers on the names analysis gives no type, keywords and opera
     // A keyword, an integer type and an operator, but not a word in a string
     CHECK(hover_text(source, {5, 4}).contains("when the enclosing block exits"));
     CHECK(hover_text(source, {6, 11}).contains("unsigned integer of `N` bits"));
-    CHECK(hover_text(source, {9, 27}).contains("panics when there's no payload"));
+    CHECK(hover_text(source, {9, 27}).contains("panicking when there's no payload"));
     CHECK_FALSE(hover_text(source, {7, 13}).contains("enclosing block"));
 
     // An alias of a generic function shows the function it names
@@ -383,8 +383,8 @@ TEST_CASE("hover describes `with` where it's the operator and not where it's a n
                                       "    let q = p with .{ .x = 3 };\n"
                                       "    return q.x + q.with;\n"
                                       "};\n"};
-    CHECK(hover_text(source, {3, 15}).contains("a copy of the value with those fields replaced"));
-    CHECK_FALSE(hover_text(source, {4, 22}).contains("fields replaced"));
+    CHECK(hover_text(source, {3, 15}).contains("replacing the values of the fields listed"));
+    CHECK_FALSE(hover_text(source, {4, 22}).contains("fields listed"));
 }
 
 TEST_CASE(

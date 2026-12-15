@@ -102,9 +102,9 @@ TEST_CASE("a slice `auto` pattern takes an array or a reference to one, as a `[]
             let a = [_]i32{ 1, 2, 3 };
             let mut b: [3]mut u8 = .{ 0, 0, 0 };
             fill(&mut b, 4);
-            fill(b, 5);
+            fill(b[..], 5);
             const z = [_:0]u8{ 1, 2 };
-            return sum(a) + sum(&a) + sum(&b) + @as(i64, @intCast(i64, zlen(&z)));
+            return sum(a[..]) + sum(&a) + sum(&b) + @as(i64, @intCast(i64, zlen(&z)));
         };
     )") == 6 + 6 + 15 + 2);
 }

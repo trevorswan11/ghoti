@@ -130,7 +130,7 @@ TEST_CASE("Writing a struct field inside a mut slice element") {
             let mut arr: [2uz]mut Point = [2uz]mut Point{
                 Point{ .x = 1, .y = 2 }, Point{ .x = 3, .y = 4 }
             };
-            let mut sl: []mut Point = arr;
+            let mut sl: []mut Point = arr[..];
             const bump = fn(s: []mut Point): void {
                 s[0].y = s[0].y + 100;
             };

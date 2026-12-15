@@ -445,7 +445,7 @@ test format "keeps a comptime_int argument's full range" {
 
 test Formatter "keeps a comptime_int's full range" {
     let backing: [64]mut u8 = undefined;
-    let mut stream: std.io.FixedBufferStream = .{ .buf = backing };
+    let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
     let mut f: Formatter = .new(&mut stream, .{});
     @expect(f.value(340282366920938463463374607431768211455) == .ok);
     @expect(f.value(-9223372036854775809) == .ok);
@@ -794,7 +794,7 @@ test Display "is what {} needs, and Debug what {:?} needs" {
 
 test Formatter "value takes the interface a type has" {
     let backing: [64]mut u8 = undefined;
-    let mut stream: std.io.FixedBufferStream = .{ .buf = backing };
+    let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
     let mut f: Formatter = .new(&mut stream, .{});
     let c: Celsius = .{ .degrees = 1 };
     @expect(f.value(c) == .ok);

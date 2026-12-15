@@ -299,7 +299,7 @@ TEST_CASE(
             pub const main = fn(): i32 {
                 let mut s = m.Sink{ .total = 0 };
                 let buf = [3uz]u8{ 1, 2, 3 };
-                _ = s.writeAll(buf);
+                _ = s.writeAll(buf[..]);
                 return @intCast(i32, s.total);
             };
         )",
@@ -344,7 +344,7 @@ TEST_CASE("One inherited cross-module default method calls another through `self
             };
             pub const writeByte = fn(&mut self, b: u8): res.Result(void, Error) {
                 let one = [1uz]u8{ b };
-                return self.writeAll(one);
+                return self.writeAll(one[..]);
             };
         };
     )"};
@@ -449,9 +449,9 @@ TEST_CASE("A second impl of the same interface still inherits its default method
 
             pub const main = fn(): i32 {
                 let mut eb: [6]mut u8 = undefined;
-                let mut e = early.Early{ .data = eb };
+                let mut e = early.Early{ .data = eb[..] };
                 let mut lb: [6]mut u8 = undefined;
-                let mut l = Late{ .data = lb };
+                let mut l = Late{ .data = lb[..] };
                 let mut out: [4]mut u8 = undefined;
                 let en = match (e.readAll(out[..])) { .ok(|n|) => n, .err => 0uz };
                 let ln = match (l.readAll(out[..])) { .ok(|n|) => n, .err => 0uz };

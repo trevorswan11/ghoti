@@ -35,7 +35,7 @@ TEST_CASE("`slice[lo..=hi]` is inclusive and re-slices a slice") {
     CHECK(helpers::compile_and_run(std::string{SUM_HELPER} + R"(
         pub const main = fn(): i32 {
             let mut arr = [4uz]mut i32{5, 10, 20, 12};
-            let mut sl: []i32 = arr;
+            let mut sl: []i32 = arr[..];
             return sum(sl[1uz..=3uz]) + @intCast(i32, sl[0uz..2uz].len);
         };
     )") == 42 + 2);
@@ -59,7 +59,7 @@ TEST_CASE("open-ended range subscripts fill the missing endpoint from the operan
         CHECK(helpers::compile_and_run(std::string{SUM_HELPER} + R"(
             pub const main = fn(): i32 {
                 let mut arr = [4uz]mut i32{5, 10, 20, 7};
-                let mut sl: []i32 = arr;
+                let mut sl: []i32 = arr[..];
                 return sum(sl[1uz..])           // 10 + 20 + 7 = 37
                      + sum(sl[..=1uz]);         // 5 + 10 = 15
             };

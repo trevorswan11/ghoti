@@ -47,7 +47,7 @@ TEST_CASE("Wide enum values fold at compile time and reflect through `@typeInfo`
 
 TEST_CASE("`@Enum` builds an enum with values past 64 bits and checks they fit its tag") {
     CHECK(helpers::compile_and_run(R"(
-        const E = @Enum(u100, [2]builtin.EnumFieldInfo{
+        const E = @Enum(u100, &.{
             .{ .name = "x", .value = 1 << 90 },
             .{ .name = "y", .value = 3 },
         });
@@ -57,7 +57,7 @@ TEST_CASE("`@Enum` builds an enum with values past 64 bits and checks they fit i
         };
     )") == 7);
     CHECK(helpers::raised(R"(
-        const E = @Enum(u8, [1]builtin.EnumFieldInfo{.{ .name = "x", .value = 256 }});
+        const E = @Enum(u8, &.{.{ .name = "x", .value = 256 }});
         const v: E = .x;
     )",
                           sema::error::LITERAL_OUT_OF_RANGE));

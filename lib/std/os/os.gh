@@ -169,7 +169,7 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
     test "threadlocal storage starts from its initial values" {
         tls_counter += 1;
         @expect(tls_counter == 42);
-        @expect(std.mem.eql(u32, tls_zeroed, @splat(@TypeOf(tls_zeroed), 0)));
+        @expect(std.mem.eql(u32, tls_zeroed[..], @splat(@TypeOf(tls_zeroed), 0)[..]));
         tls_zeroed[2] = 7;
         @expect(tls_zeroed[2] == 7);
         @expect(tls_aligned == 9);

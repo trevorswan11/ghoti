@@ -48,7 +48,7 @@ TEST_CASE("A defaulted slice field is initialized, not garbage") {
         const room = fn(b: &Buf): usize { return b.data.len - b.pos; };
         pub const main = fn(): i32 {
             let mut backing: [16]mut u8 = undefined;
-            let mut b = Buf{ .data = backing };
+            let mut b = Buf{ .data = backing[..] };
             return @intCast(i32, b.pos) * 100 + @intCast(i32, room(&b));
         };
     )") == 16);

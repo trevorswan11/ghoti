@@ -22,6 +22,6 @@ pub const Writer = interface {
     /// Write a single byte
     pub const write_byte = fn(&mut self, b: u8): std.Result(void, Error) {
         let one = [1uz]u8{ b };
-        return self.write_all(one);
+        return self.write_all(one[..]);
     };
 };

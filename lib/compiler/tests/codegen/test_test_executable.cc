@@ -216,7 +216,7 @@ TEST_CASE("`?` in a test block fails the test on a residual, like `try` in Zig (
             let mut n: i32 = 8;
             n = n;
             let xs = [_]i32{ 3 };
-            @expect(half(n)? + first(xs)? == 7);
+            @expect(half(n)? + first(xs[..])? == 7);
         }
     )") == 0);
     CHECK(helpers::compile_and_run_tests(std::string{helpers_src} + R"(

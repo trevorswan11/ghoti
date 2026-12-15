@@ -140,9 +140,8 @@ class decoder {
         artifact built{.name = text_of(in, "name"), .root = {}};
         built.when = condition_of(in.field("when"));
         // One name may stand for an artifact per target, each saying with `when` which it is for
-        const auto conditional{[](const artifact& each) {
-            return each.when.what != condition::kind::ALWAYS;
-        }};
+        const auto conditional{
+            [](const artifact& each) { return each.when.what != condition::kind::ALWAYS; }};
         const auto taken{std::ranges::find(out_.artifacts, built.name, &artifact::name)};
         if (!is_name(built.name)) {
             report(where("artifacts", index, "name"),
@@ -489,10 +488,10 @@ auto manifest::library() const -> stdx::option<const artifact&> {
     return *found;
 }
 
-auto manifest::library(const codegen::target_facts& target) const
-    -> stdx::option<const artifact&> {
-    const auto found{std::ranges::find_if(
-        artifacts, [&](const artifact& each) { return is_library(each) && each.when.holds(target); })};
+auto manifest::library(const codegen::target_facts& target) const -> stdx::option<const artifact&> {
+    const auto found{std::ranges::find_if(artifacts, [&](const artifact& each) {
+        return is_library(each) && each.when.holds(target);
+    })};
     if (found == artifacts.end()) { return stdx::none; }
     return *found;
 }

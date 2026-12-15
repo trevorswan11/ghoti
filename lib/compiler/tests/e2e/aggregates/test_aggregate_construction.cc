@@ -16,7 +16,7 @@ TEST_CASE("`@Enum` constructs an enum type from an `EnumInfo` descriptor") {
         pub const main = fn(): i32 {
             const T = @Enum(builtin.EnumInfo{
                 .tag_type = i32,
-                .fields = [2]builtin.EnumFieldInfo{
+                .fields = &.{
                     .{ .name = "a", .value = 10 },
                     .{ .name = "b", .value = 20 },
                 },
@@ -33,7 +33,7 @@ TEST_CASE("`@Enum` variants are usable with `@tagName`") {
         pub const main = fn(): i32 {
             const T = @Enum(builtin.EnumInfo{
                 .tag_type = i32,
-                .fields = [2]builtin.EnumFieldInfo{
+                .fields = &.{
                     .{ .name = "a", .value = 10 },
                     .{ .name = "b", .value = 20 },
                 },
@@ -49,7 +49,7 @@ TEST_CASE("`@Struct` constructs a struct type from a `StructInfo` descriptor") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             const T = @Struct(builtin.StructInfo{
-                .fields = [2]builtin.StructFieldInfo{
+                .fields = &.{
                     .{ .name = "x", .@"type" = i32 },
                     .{ .name = "y", .@"type" = i32 },
                 },
@@ -81,7 +81,7 @@ TEST_CASE("`@Struct` applies a field's own `default_value`") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             const T = @Struct(builtin.StructInfo{
-                .fields = [2]builtin.StructFieldInfo{
+                .fields = &.{
                     .{ .name = "x", .@"type" = i32 },
                     .{ .name = "y", .@"type" = i32, .default_value = .some(@ptrCast(^opaque, ^99)) },
                 },
@@ -100,7 +100,7 @@ TEST_CASE("`@Struct`'s `default_value` accepts `^<module-scope const>`") {
         const DEFAULT_Y: i32 = 99;
         pub const main = fn(): i32 {
             const T = @Struct(builtin.StructInfo{
-                .fields = [2]builtin.StructFieldInfo{
+                .fields = &.{
                     .{ .name = "x", .@"type" = i32 },
                     .{ .name = "y", .@"type" = i32, .default_value = .some(@ptrCast(^opaque, ^DEFAULT_Y)) },
                 },
@@ -119,7 +119,7 @@ TEST_CASE("`@Struct`'s `default_value` accepts `^<local const>`") {
         pub const main = fn(): i32 {
             const local_default: i32 = 99;
             const T = @Struct(builtin.StructInfo{
-                .fields = [2]builtin.StructFieldInfo{
+                .fields = &.{
                     .{ .name = "x", .@"type" = i32 },
                     .{ .name = "y",
                        .@"type" = i32,
@@ -158,7 +158,7 @@ TEST_CASE("`@Struct`'s `default_value` accepts a struct-typed value") {
         const Point = struct { a: i32, b: i32 };
         pub const main = fn(): i32 {
             const T = @Struct(builtin.StructInfo{
-                .fields = [2]builtin.StructFieldInfo{
+                .fields = &.{
                     .{ .name = "x", .@"type" = i32 },
                     .{ .name = "pt",
                        .@"type" = Point,
@@ -178,7 +178,7 @@ TEST_CASE("`@Struct`'s `default_value` accepts an array-typed value") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             const T = @Struct(builtin.StructInfo{
-                .fields = [1]builtin.StructFieldInfo{
+                .fields = &.{
                     .{ .name = "arr",
                        .@"type" = [2]i32,
                        .default_value = .some(@ptrCast(^opaque, ^[2]i32{ 5, 6 })) },
@@ -199,7 +199,7 @@ TEST_CASE("`@Struct`'s `default_value` recurses through a nested aggregate") {
         const Outer = struct { inner: Inner, tag: i32 };
         pub const main = fn(): i32 {
             const T = @Struct(builtin.StructInfo{
-                .fields = [1]builtin.StructFieldInfo{
+                .fields = &.{
                     .{ .name = "o",
                        .@"type" = Outer,
                        .default_value = .some(@ptrCast(
@@ -225,7 +225,7 @@ TEST_CASE("`@Struct`'s `default_value` accepts `^<cross-module const>`") {
             import "defaults.gh" as defaults;
             pub const main = fn(): i32 {
                 const T = @Struct(builtin.StructInfo{
-                    .fields = [2]builtin.StructFieldInfo{
+                    .fields = &.{
                         .{ .name = "x", .@"type" = i32 },
                         .{ .name = "y",
                            .@"type" = i32,
@@ -246,7 +246,7 @@ TEST_CASE("`@Union` constructs an untagged union type from a `UnionInfo` descrip
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             const T = @Union(builtin.UnionInfo{
-                .fields = [2]builtin.UnionFieldInfo{
+                .fields = &.{
                     .{ .name = "i", .@"type" = i32 },
                     .{ .name = "f", .@"type" = f32 },
                 },
@@ -265,7 +265,7 @@ TEST_CASE("`@Struct` widens an unsuffixed float `default_value` to a narrower fi
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             const T = @Struct(builtin.StructInfo{
-                .fields = [2]builtin.StructFieldInfo{
+                .fields = &.{
                     .{ .name = "x", .@"type" = f32 },
                     .{ .name = "y", .@"type" = f32, .default_value = .some(@ptrCast(^opaque, ^1.0f32)) },
                 },
@@ -283,7 +283,7 @@ TEST_CASE("`@Struct` diagnoses a field descriptor with a typo'd key instead of c
     CHECK(helpers::raised(R"(
         pub const main = fn(): i32 {
             const T = @Struct(builtin.StructInfo{
-                .fields = [1]builtin.StructFieldInfo{
+                .fields = &.{
                     .{ .name = "x", .type_ = i32 },
                 },
                 .is_extern = false,
@@ -301,7 +301,7 @@ TEST_CASE("`@Struct`/`@Union`/`@Enum` infer an implicit `.{...}` descriptor's ty
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             const S = @Struct(.{
-                .fields = [1]builtin.StructFieldInfo{
+                .fields = &.{
                     .{ .name = "x", .@"type" = i32 },
                 },
                 .is_extern = false,
@@ -309,7 +309,7 @@ TEST_CASE("`@Struct`/`@Union`/`@Enum` infer an implicit `.{...}` descriptor's ty
                 .backing_bits = .none,
             });
             const U = @Union(.{
-                .fields = [1]builtin.UnionFieldInfo{
+                .fields = &.{
                     .{ .name = "x", .@"type" = i32 },
                 },
                 .is_extern = false,
@@ -318,7 +318,7 @@ TEST_CASE("`@Struct`/`@Union`/`@Enum` infer an implicit `.{...}` descriptor's ty
             });
             const E = @Enum(.{
                 .tag_type = i32,
-                .fields = [1]builtin.EnumFieldInfo{ .{ .name = "a", .value = 5 } },
+                .fields = &.{ .{ .name = "a", .value = 5 } },
                 .exhaustive = true,
             });
             let mut s: S = .{ .x = 1 };
@@ -333,7 +333,7 @@ TEST_CASE("`@Union` constructs a tagged union type from a `UnionInfo` descriptor
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             const T = @Union(builtin.UnionInfo{
-                .fields = [2]builtin.UnionFieldInfo{
+                .fields = &.{
                     .{ .name = "i", .@"type" = i32 },
                     .{ .name = "f", .@"type" = f32 },
                 },

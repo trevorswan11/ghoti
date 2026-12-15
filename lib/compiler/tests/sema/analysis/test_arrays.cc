@@ -24,6 +24,27 @@ TEST_CASE("Well-formed arrays with structural types") {
     helpers::expect_accepted("const A = union(enum) { a: []@This(), };");
 }
 
+TEST_CASE("an array is not a slice until it is sliced or referenced") {
+    // A bare array no longer converts, wherever a slice is expected
+    CHECK(helpers::raised("const f = fn(s: []i32): usize { return s.len; };\n"
+                          "const g = fn(): usize { let a = [_]i32{ 1, 2 }; return f(a); };",
+                          sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised("const g = fn(): usize { let a = [_]i32{ 1, 2 }; let s: []i32 = a; "
+                          "return s.len; };",
+                          sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised("const g = fn(c: bool): usize { let a = [_]i32{ 1 }; "
+                          "let b = [_]i32{ 1, 2 }; let s = if (c) a else b; return s.len; };",
+                          sema::error::NO_PEER_TYPE));
+
+    // `[..]`, a reference, a slice literal, and text known at compile time all do
+    helpers::expect_accepted("const f = fn(s: []i32): usize { return s.len; };\n"
+                             "const g = fn(): usize { let a = [_]i32{ 1, 2 }; "
+                             "return f(a[..]) + f(&a) + f(&.{ 3 }); };");
+    helpers::expect_accepted("const f = fn(s: []u8): usize { return s.len; };\n"
+                             "const g = fn(c: bool): usize { let s = if (c) \"ab\" else \"abc\"; "
+                             "return f(\"text\") + s.len; };");
+}
+
 TEST_CASE("an array or slice element cannot be a reference") {
     CHECK(helpers::raised("const f = fn(): void { let mut a: [2]&i32 = undefined; _ = a; };",
                           sema::error::ILLEGAL_REFERENCE_FIELD));
@@ -168,8 +189,8 @@ TEST_CASE("An array a slice initializer names is sliced where it lives") {
         let mut three: [3]i32 = .{ 1, 2, 3 };
         let mut five: [5]mut i32 = .{ 10, 20, 30, 40, 50 };
         pub const main = fn(): i32 {
-            let view: []i32 = three;
-            let writable: []mut i32 = five;
+            let view: []i32 = three[..];
+            let writable: []mut i32 = five[..];
             writable[0] = 7;
             return view[1] + five[0];
         };

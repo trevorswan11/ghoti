@@ -57,7 +57,7 @@ impl io.Seeker for FixedBufferStream {
 
 test FixedBufferStream "write, seek-to-start, read roundtrips the bytes" {
     let backing: [32]mut u8 = undefined;
-    let mut s: FixedBufferStream = .{ .buf = backing };
+    let mut s: FixedBufferStream = .{ .buf = backing[..] };
 
     @expect(s.write("hello") == .ok(5uz));
     @expect(s.pos == 5);
@@ -73,7 +73,7 @@ test FixedBufferStream "write, seek-to-start, read roundtrips the bytes" {
 
 test FixedBufferStream.read "past the end returns a short count, then zero" {
     let backing = [4]mut u8{ 1, 2, 3, 4 };
-    let mut s: FixedBufferStream = .{ .buf = backing };
+    let mut s: FixedBufferStream = .{ .buf = backing[..] };
 
     let out: [8]mut u8 = undefined;
     @expect(s.read(out[..]) == .ok(4uz)); // only 4 available
@@ -82,7 +82,7 @@ test FixedBufferStream.read "past the end returns a short count, then zero" {
 
 test FixedBufferStream "read_all fills the buffer and then stops at EOF" {
     let backing = [6]mut u8{ 'a', 'b', 'c', 'd', 'e', 'f' };
-    let mut s: FixedBufferStream = .{ .buf = backing };
+    let mut s: FixedBufferStream = .{ .buf = backing[..] };
 
     let out: [4]mut u8 = undefined;
     @expect(s.read_all(out[..]) == .ok(4uz));
@@ -94,7 +94,7 @@ test FixedBufferStream "read_all fills the buffer and then stops at EOF" {
 
 test FixedBufferStream "write_all writes every byte; write_byte appends one" {
     let backing: [16]mut u8 = undefined;
-    let mut s: FixedBufferStream = .{ .buf = backing };
+    let mut s: FixedBufferStream = .{ .buf = backing[..] };
     @expect(s.write_all("abcdefgh") == .ok);
     @expect(s.write_byte('!') == .ok);
     @expect(s.pos == 9);
@@ -130,7 +130,7 @@ test FixedBufferStream.seek "from start, current, end; then read at the new pos"
 
 test FixedBufferStream.seek "out of range is invalid_input; one-past-end is allowed" {
     let backing: [4]mut u8 = undefined;
-    let mut s: FixedBufferStream = .{ .buf = backing };
+    let mut s: FixedBufferStream = .{ .buf = backing[..] };
     @expect(match (s.seek(-1i64, .start)) { .ok => false, .err(|e|) => e == .invalid_input });
     @expect(match (s.seek(5i64, .start)) { .ok => false, .err(|e|) => e == .invalid_input });
     @expect(match (s.seek(1i64, .end)) { .ok => false, .err(|e|) => e == .invalid_input });

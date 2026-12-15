@@ -60,11 +60,11 @@ struct dependency {
 
 // Something a package builds, its paths already made absolute from the package's folder
 struct artifact {
-    std::string                        name;
-    artifact_kind                      kind{artifact_kind::EXE};
-    std::filesystem::path              root;
-    std::vector<std::string>           include_dirs{};
-    std::vector<std::string>           defines{};
+    std::string              name;
+    artifact_kind            kind{artifact_kind::EXE};
+    std::filesystem::path    root;
+    std::vector<std::string> include_dirs{};
+    std::vector<std::string> defines{};
     // C the build compiles and links in, and what clang is handed as written when it does
     std::vector<std::filesystem::path> c_sources{};
     std::vector<std::string>           c_flags{};
@@ -133,7 +133,8 @@ struct manifest {
     // The first artifact of that name, for whichever target
     [[nodiscard]] auto find_artifact(std::string_view named) const -> stdx::option<const artifact&>;
     // The artifact of that name built for `target`
-    [[nodiscard]] auto find_artifact(std::string_view named, const codegen::target_facts& target) const
+    [[nodiscard]] auto find_artifact(std::string_view             named,
+                                     const codegen::target_facts& target) const
         -> stdx::option<const artifact&>;
     [[nodiscard]] auto find_profile(std::string_view named) const -> stdx::option<const profile&>;
     [[nodiscard]] auto find_feature(std::string_view named) const -> stdx::option<const feature&>;
