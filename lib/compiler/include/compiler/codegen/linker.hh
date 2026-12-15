@@ -41,8 +41,7 @@ struct extra_linker_options {
     bool strip{false};
     // Whether bitcode among the inputs is optimized together and compiled by the linker
     bool lto{false};
-    // Whether the image gets a separate debug file: a PDB beside an MSVC image, a dSYM bundle
-    // beside a macOS one
+    // Whether the image gets a debug file beside it: a PDB for MSVC, a dSYM bundle for macOS
     bool debug_info{false};
     // Objects the build compiled from C, whose C library calls link from the target's C runtime
     gsl::span<const std::filesystem::path> c_objects{};

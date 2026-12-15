@@ -693,8 +693,7 @@ constexpr std::string_view IMPORT_PREFIX{"__imp_"};
     return stdx::none;
 }
 
-// Gathers the DWARF a Mach-O image's objects keep into a dSYM bundle beside it, since the image
-// only names the objects, which are gone once the build is
+// Gathers the DWARF a Mach-O image's objects hold, which go with the build, into a dSYM beside it
 [[nodiscard]] auto write_dsym(const std::filesystem::path& image)
     -> stdx::result<void, diagnostic> {
     PROFILE_FUNCTION();

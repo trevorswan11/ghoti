@@ -2513,7 +2513,6 @@ fn buildDWP(self: *const Self) Artifact {
 }
 
 /// https://github.com/llvm/llvm-project/blob/llvmorg-23.1.3/llvm/tools/dsymutil/CMakeLists.txt
-/// A tool, built as a library so its `dsymutil_main` runs in-process as lld's drivers do
 fn buildDsymutil(self: *const Self) ArtifactWithGen {
     const b = self.b;
     const registry = b.addWriteFiles();
@@ -2556,8 +2555,7 @@ fn buildDsymutil(self: *const Self) ArtifactWithGen {
         .link_libraries = link_libs.wrapped.items,
     });
 
-    // An app bundle's Info.plist is read through CoreFoundation, which only macOS has. What links
-    // this library links the framework, through linkSystemFrameworks
+    // Only macOS has CoreFoundation, for an app's Info.plist, which `linkSystemFrameworks` links
     if (self.target.result.os.tag == .macos) {
         if (b.lazyDependency("xcode_frameworks", .{})) |frameworks| {
             lib.root_module.addSystemFrameworkPath(frameworks.path("Frameworks"));
@@ -4518,9 +4516,7 @@ fn buildDeps(self: *const Self, platform: Platform) ThirdPartyDeps {
     };
 }
 
-/// Returns all artifacts for the target platform
-/// Links the Apple frameworks the target's libraries call into, which an executable has to name
-/// itself, since a static library carries no framework search path to it
+/// Links the Apple frameworks the libraries use into `compile`, as no static library carries one
 pub fn linkSystemFrameworks(self: *const Self, compile: *std.Build.Step.Compile) void {
     if (self.target.result.os.tag != .macos) return;
     if (self.b.lazyDependency("xcode_frameworks", .{})) |frameworks| {
@@ -4530,6 +4526,7 @@ pub fn linkSystemFrameworks(self: *const Self, compile: *std.Build.Step.Compile)
     compile.root_module.linkFramework("CoreFoundation", .{});
 }
 
+/// Returns all artifacts for the target platform
 pub fn allTargetArtifacts(self: *const Self) []Artifact {
     return stdx.ArrayList(Artifact).fromSlice(self.b, &.{
         self.target_artifacts.deps.zlib.artifact,
