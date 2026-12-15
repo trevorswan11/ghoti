@@ -261,6 +261,59 @@ TEST_CASE("A destructured capture can alias its place") {
     }
 }
 
+TEST_CASE("let-else captures the value its pattern missed") {
+    constexpr std::string_view types{R"(
+        const R = union(enum) { ok: i32, err: i32 };
+        const parse = fn(n: i32): R { return if (n > 0) R{ .ok = n } else R{ .err = -n }; };
+    )"};
+
+    SECTION("the whole value") {
+        CHECK(helpers::compile_and_run(fmt::format("{}{}", types, R"(
+            const f = fn(n: i32): i32 {
+                let .ok(|v|) = parse(n) else |r| {
+                    return match (r) { .ok => 0, .err(|e|) => 100 + e };
+                }
+                return v;
+            };
+            pub const main = fn(): i32 { return f(3) + f(-4); };
+        )")) == 107);
+    }
+
+    SECTION("a pattern that takes the rest apart") {
+        CHECK(helpers::compile_and_run(fmt::format("{}{}", types, R"(
+            const f = fn(n: i32): i32 {
+                let .ok(|v|) = parse(n) else |.err(|e|)| return 100 + e;
+                return v;
+            };
+            pub const main = fn(): i32 { return f(3) + f(-4); };
+        )")) == 107);
+    }
+
+    SECTION("a mutable copy and a discard") {
+        CHECK(helpers::compile_and_run(fmt::format("{}{}", types, R"(
+            const f = fn(n: i32): i32 {
+                let .ok(|v|) = parse(n) else |mut r| {
+                    r = R{ .ok = 1 };
+                    return match (r) { .ok(|x|) => x, .err => 0 };
+                }
+                let .ok(|w|) = parse(v) else |_| return 50;
+                return w;
+            };
+            pub const main = fn(): i32 { return f(3) + f(-4); };
+        )")) == 4);
+    }
+
+    SECTION("at compile time") {
+        CHECK(helpers::compile_and_run(fmt::format("{}{}", types, R"(
+            const f = fn(comptime n: i32): i32 {
+                const .ok(|v|) = parse(n) else |.err(|e|)| return 100 + e;
+                return v;
+            };
+            pub const main = fn(): i32 { return f(3) + f(-4); };
+        )")) == 107);
+    }
+}
+
 TEST_CASE("let-else takes a pattern that can fail") {
     SECTION("binding on success, leaving on failure") {
         CHECK(helpers::compile_and_run(R"(
@@ -534,6 +587,12 @@ TEST_CASE("Destructuring rejects what can't work") {
 
     SECTION("an else has to leave") {
         CHECK(rejects("let .ok(|v|) = r else { let n: i32 = 0; _ = n; }; return 0;", ILLEGAL));
+        CHECK(rejects("let .ok(|v|) = r else |e| { _ = e; } _ = v; return 0;", ILLEGAL));
+        CHECK(rejects("let .ok(|v|) = r else |.err(|e|)| { _ = e; } _ = v; return 0;", ILLEGAL));
+    }
+
+    SECTION("an else capture's pattern takes what the pattern before it leaves") {
+        CHECK(rejects("let .ok(.some(|v|)) = r else |.err(|e|)| return e; return v;", ILLEGAL));
     }
 
     SECTION("a folded value that doesn't fit") {

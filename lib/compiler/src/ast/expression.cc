@@ -849,6 +849,8 @@ namespace {
     -> stdx::result<capture_t, syntax::diagnostic>;
 [[nodiscard]] auto parse_capture_mut(syntax::parser& parser)
     -> stdx::result<bool, syntax::diagnostic>;
+[[nodiscard]] auto try_parse_capture(syntax::parser& parser)
+    -> stdx::result<stdx::option<capture_t>, syntax::diagnostic>;
 [[nodiscard]] auto wrap_captured_block(syntax::parser&                parser,
                                        const stdx::option<capture_t>& capture,
                                        block_handle                   block,
@@ -1656,14 +1658,27 @@ make_path_access(syntax::parser& parser, ast::node_id root, const bound_name& na
     return parser.add_expr<reference_expr>(loc, tag, place);
 }
 
-// `match [comptime] (whole) { pattern => body, [_ => otherwise] }`, standing for a binding
-[[nodiscard]] auto make_binding_match(syntax::parser&           parser,
-                                      ast::node_id              whole,
-                                      match_pattern_handle      pattern,
-                                      stmt_handle               body,
-                                      stdx::option<stmt_handle> otherwise,
-                                      bool                      is_comptime,
-                                      bool                      is_capture) -> expr_handle {
+// A binding's `else` arm: `_`, or its capture's pattern, a bare `|e|` binding the whole value
+[[nodiscard]] auto otherwise_pattern(syntax::parser&                parser,
+                                     const stdx::option<capture_t>& capture,
+                                     const syntax::token_t&         tag) -> match_pattern_handle {
+    if (!capture) {
+        return match_pattern_handle{
+            *parser.add_node<discardable_ident_handle, ast::discarded>(tag)};
+    }
+    if (capture->pattern) { return *capture->pattern; }
+    return match_pattern_handle{*parser.add_expr<capture_pattern_expr>(tag, *capture, false)};
+}
+
+// `match (whole) { pattern => body, [else_pattern => otherwise] }`, standing for a binding
+[[nodiscard]] auto make_binding_match(syntax::parser&                parser,
+                                      ast::node_id                   whole,
+                                      match_pattern_handle           pattern,
+                                      stmt_handle                    body,
+                                      stdx::option<stmt_handle>      otherwise,
+                                      const stdx::option<capture_t>& else_capture,
+                                      bool                           is_comptime,
+                                      bool                           is_capture) -> expr_handle {
     const auto loc{parser.get_location_of(*pattern)};
     const auto tag{parser.get_current_token()};
 
@@ -1672,12 +1687,13 @@ make_path_access(syntax::parser& parser, ast::node_id root, const bound_name& na
         std::vector<match_pattern_handle>{pattern}, body, false, stdx::option<expr_handle>{});
     stdx::opt_size catch_all;
     if (otherwise) {
-        const auto discard{parser.add_node<discardable_ident_handle, ast::discarded>(tag)};
-        arms.emplace_back(std::vector<match_pattern_handle>{match_pattern_handle{*discard}},
-                          *otherwise,
-                          false,
-                          stdx::option<expr_handle>{});
-        catch_all.emplace(1);
+        arms.emplace_back(
+            std::vector<match_pattern_handle>{otherwise_pattern(parser, else_capture, tag)},
+            *otherwise,
+            false,
+            stdx::option<expr_handle>{});
+        // Only a pattern can miss, so what the `else` binds whole catches everything left
+        if (!else_capture || !else_capture->pattern) { catch_all.emplace(1); }
     }
     const auto matcher{clone_field_chain(parser, whole, loc)};
     return parser.add_expr<match_expr>(
@@ -1755,6 +1771,7 @@ auto parse_destructure(syntax::parser&        parser,
     if (!value) { return stdx::err{value.error()}; }
 
     stdx::option<stmt_handle> otherwise;
+    stdx::option<capture_t>   else_capture;
     if (parser.peek_token_is(syntax::token_type_t::ELSE)) {
         if (!parser.in_function_body() && parser.synthesizes_default_wrappers()) {
             return make_syntax_err("A module-level destructuring can't have an `else`; its "
@@ -1762,11 +1779,21 @@ auto parse_destructure(syntax::parser&        parser,
                                    syntax::error::ILLEGAL_MATCH_PATTERN,
                                    parser.get_peek_token());
         }
-        parser.advance(2);
+        parser.advance(); // current == else
+        else_capture = TRY(try_parse_capture(parser));
+        parser.advance();
         otherwise.emplace(TRY(parser.parse_restricted_statement(
             syntax::error::ILLEGAL_IF_BRANCH, syntax::semicolon_behavior::ALLOWED)));
     }
-    TRY(parser.expect_semicolon());
+
+    // A block ends the declaration the way it ends an `if`, so the `;` after it is optional
+    const bool ends_in_block{otherwise &&
+                             ast::node_id{*otherwise}.get_kind() == node_kind::BLOCK_STATEMENT};
+    if (!ends_in_block) {
+        TRY(parser.expect_semicolon());
+    } else if (parser.peek_token_is(syntax::token_type_t::SEMICOLON)) {
+        parser.advance();
+    }
 
     auto&                   ast{parser.get_ast()};
     const auto              hidden_name{parser.next_hidden_name()};
@@ -1792,7 +1819,7 @@ auto parse_destructure(syntax::parser&        parser,
                                                                   stdx::none,
                                                                   stdx::none)};
         auto&      written{ast.get_as_mut<decl_stmt>(*source)};
-        written.destructure.emplace(pattern, otherwise);
+        written.destructure.emplace(pattern, otherwise, else_capture);
         return source;
     }
 
@@ -1866,8 +1893,14 @@ auto parse_destructure(syntax::parser&        parser,
     // Proves the pattern can't fail, or runs the `else` when it does
     const auto empty_body{
         parser.add_stmt<block_stmt>(pattern_tok, block_stmt::statements_t{}, false)};
-    const auto check{make_binding_match(
-        parser, root, pattern, empty_body, otherwise, at_module_scope || is_comptime_decl, false)};
+    const auto check{make_binding_match(parser,
+                                        root,
+                                        pattern,
+                                        empty_body,
+                                        otherwise,
+                                        else_capture,
+                                        at_module_scope || is_comptime_decl,
+                                        false)};
     if (at_module_scope) {
         add_statement(parser.add_stmt<discard_stmt>(pattern_tok, check));
     } else {
@@ -1956,8 +1989,14 @@ namespace {
                                       bool                           is_statement) -> stmt_handle {
     if (!capture || !capture->pattern || !parser.synthesizes_default_wrappers()) { return body; }
     const auto tok{parser.get_current_token()};
-    const auto matched{make_binding_match(
-        parser, *capture->payload, *capture->pattern, body, stdx::none, is_comptime, true)};
+    const auto matched{make_binding_match(parser,
+                                          *capture->payload,
+                                          *capture->pattern,
+                                          body,
+                                          stdx::none,
+                                          stdx::none,
+                                          is_comptime,
+                                          true)};
     return parser.add_stmt<expr_stmt>(tok, matched, is_statement);
 }
 

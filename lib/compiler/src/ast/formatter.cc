@@ -2550,14 +2550,17 @@ auto formatter::visit(node_id, const decl_stmt& node) -> syntax::doc_id {
                                       })
             : doc_manager_.nil(),
         node.destructure && node.destructure->otherwise
-            ? doc_manager_.concat(
-                  {doc_manager_.text(" else "), format(*node.destructure->otherwise)})
+            ? doc_manager_.concat({
+                  doc_manager_.text(" else "),
+                  node.destructure->else_capture
+                      ? format_capture(*node.destructure->else_capture, true)
+                      : doc_manager_.nil(),
+                  format(*node.destructure->otherwise),
+              })
             : doc_manager_.nil(),
-        // `else return;` and `else continue;` end in their own `;`, and only a block needs one
-        node.destructure && node.destructure->otherwise &&
-                node.destructure->otherwise->get_kind() != node_kind::BLOCK_STATEMENT
-            ? doc_manager_.nil()
-            : doc_manager_.text(";"),
+        // An `else` ends in its own `;` or its block, as an `if` does
+        node.destructure && node.destructure->otherwise ? doc_manager_.nil()
+                                                        : doc_manager_.text(";"),
     });
 }
 

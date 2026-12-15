@@ -82,10 +82,11 @@ enum class decl_modifiers : u16 {
 MAKE_ENUM_OPERATORS(decl_modifiers)
 
 struct decl_stmt {
-    // `let .{ .x = |x| } = v else { ... };` as written, kept for passes that only read the source
+    // `let pattern = v else |e| { ... }` as written, for passes that only read the source
     struct destructure_source {
         match_pattern_handle      pattern;
         stdx::option<stmt_handle> otherwise;
+        stdx::option<capture_t>   else_capture;
     };
 
     identifier_handle              name;
