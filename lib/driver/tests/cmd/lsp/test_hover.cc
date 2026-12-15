@@ -574,6 +574,33 @@ TEST_CASE("hover says what kind of member a name is and what holds it") {
     CHECK(hover_text(source, {1, 21}).contains("Variant of `Color`"));
 }
 
+TEST_CASE("hover on a field of a type constructor with a defaulted parameter names what holds it "
+          "(#1252)") {
+    constexpr std::string_view source{
+        "const Table = fn(comptime K: type): type {\n"
+        "    return struct { items: [4]K, pub const empty: @This() = .{ .items = undefined }; };\n"
+        "};\n"
+        "const Set = fn(comptime K: type, comptime H: type = u64): type {\n"
+        "    return struct {\n"
+        "        table: Table(K),\n"
+        "        seed: H,\n"
+        "        const Self = @This();\n"
+        "        pub const with_seed = fn(seed: H): Self {\n"
+        "            return .{ .table = .empty, .seed = seed };\n"
+        "        };\n"
+        "    };\n"
+        "};\n"
+        "pub const main = fn(): i32 { _ = Set(u8).with_seed(1); return 0; };\n"};
+    const auto literal{hover_text(source, {9, 23})};
+    INFO(literal);
+    CHECK(hover_code(source, {9, 23}) == "table: Table(K)");
+    CHECK(literal.contains("Field of `Set`"));
+    const auto declared{hover_text(source, {5, 9})};
+    INFO(declared);
+    CHECK(hover_code(source, {5, 9}) == "table: Table(K)");
+    CHECK(declared.contains("Field of `Set`"));
+}
+
 TEST_CASE("hover on a type shows its body, layout and the interfaces it implements") {
     constexpr std::string_view source{
         "const Shape = interface { pub const area = fn(&self): i32; };\n"

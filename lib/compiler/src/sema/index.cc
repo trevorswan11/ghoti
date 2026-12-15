@@ -281,7 +281,9 @@ symbol_table::symbol_table(const mod::module_t& m) {
         open_until(at(s));
         stdx::opt_size under{open.empty() ? stdx::opt_size{} : stdx::opt_size{open.back()}};
         const auto own{s.decl ? holder_of_decl.find(s.decl->get_index()) : holder_of_decl.end()};
-        const bool names_holder{own != holder_of_decl.end() && under && *under == own->second};
+        // A name opens its own declaration, even under a scope the parser wrote at it
+        const bool names_holder{own != holder_of_decl.end() &&
+                                std::ranges::contains(open, own->second)};
         if (names_holder) { under = holders[own->second].parent; }
 
         s.key   = child_key(key_under(under), name_of(s), seen);
@@ -512,8 +514,15 @@ auto name_span(const mod::module_t& m, const written_name& written) -> stdx::opt
     if (const auto node{written.as_opt<ast::node_id>()}) { return span_of(tree, *node); }
 
     const auto type{written.as<ast::explicit_type_id>()};
-    if (tree.get_as_opt<ast::identifier_expr>(type)) {
-        return source_span{tree.location_of(type), tree.end_location_of(type)};
+    if (const auto ident{tree.get_as_opt<ast::identifier_expr>(type)}) {
+        // A type written behind `&`, `&mut` or `^` starts at its modifier, so the name is its end
+        const auto            end{tree.end_location_of(type)};
+        const auto            length{ident->name.size()};
+        const source_location start{end.line, end.column >= length ? end.column - length : 0};
+        if (end.column >= length && m.source_between(start, end) == ident->name) {
+            return source_span{start, end};
+        }
+        return source_span{tree.location_of(type), end};
     }
     if (const auto dot{tree.get_as_opt<ast::dot_expr>(type)}) {
         return span_of(tree, ast::node_id{dot->member});

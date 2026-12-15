@@ -17,7 +17,7 @@ TEST_CASE("A negative signed index traps instead of reading before the array", "
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             let a = [_]i32{ 11, 12, 13 };
-            let s: []i32 = a;
+            let s: []i32 = a[..];
             let mut i: i8 = -1;
             i = i;
             return s[i];
@@ -46,7 +46,7 @@ TEST_CASE("An index wider than usize traps instead of being truncated", "[.panic
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             let a = [_]i32{ 11, 12, 13 };
-            let s: []i32 = a;
+            let s: []i32 = a[..];
             let mut w: i128 = -18446744073709551615;
             w = w;
             return s[w];
@@ -83,7 +83,7 @@ TEST_CASE("An inclusive slice end at the largest usize traps instead of wrapping
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             let a = [_]i32{ 1, 2, 3 };
-            let t: []i32 = a;
+            let t: []i32 = a[..];
             let s = t[0..=18446744073709551615];
             return @intCast(s.len);
         };
