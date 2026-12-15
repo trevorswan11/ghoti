@@ -28,6 +28,7 @@
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
 #include <stdx/string.hh>
+#include <stdx/utility.hh>
 
 #include "compiler/codegen/error.hh"
 #include "compiler/codegen/linker.hh"
@@ -201,10 +202,11 @@ template <typename Visit>
     return readable;
 }
 
-// Whether one of `objects` defines `symbol`, none when an input can't be read to tell
-[[nodiscard]] auto defines_symbol(gsl::span<const std::filesystem::path> objects,
-                                  const llvm::Triple&                    triple,
-                                  std::string_view symbol) -> stdx::option<bool> {
+} // namespace
+
+auto defines_symbol(gsl::span<const std::filesystem::path> objects,
+                    const llvm::Triple&                    triple,
+                    std::string_view                       symbol) -> stdx::option<bool> {
     bool found{false};
     bool all_read{true};
     for (const auto& path : objects) {
@@ -234,7 +236,23 @@ template <typename Visit>
     return all_read ? stdx::option<bool>{false} : stdx::none;
 }
 
-} // namespace
+auto uses_thread_locals(gsl::span<const std::filesystem::path> objects) -> bool {
+    bool found{false};
+    for (const auto& path : objects) {
+        DISCARD(each_object(path, [&](const llvm::object::ObjectFile& object) {
+            for (const auto& section : object.sections()) {
+                auto name{section.getName()};
+                if (!name) {
+                    llvm::consumeError(name.takeError());
+                    continue;
+                }
+                found = found || *name == ".tls" || name->starts_with(".tls$");
+            }
+        }));
+        if (found) { return true; }
+    }
+    return false;
+}
 
 auto input_kind_of(const std::filesystem::path& path) -> input_kind {
     // Only the capital tells preprocessed assembly from plain
@@ -353,6 +371,11 @@ auto link_objects(gsl::span<const std::filesystem::path> objects,
     }
 
     auto effective{linker_opts};
+    // With no ghoti entry code among them, a Windows program starts at the inputs' own `main`
+    if (type == output_type::EXECUTABLE &&
+        resolve_target_triple(target_opts.triple_str).isOSWindows()) {
+        effective.entry = std::string{entry_symbol_of(target_opts.triple_str)};
+    }
     TRY(add_input_compiler_rt(effective, target_opts, objects));
     std::vector<std::filesystem::path> rest{objects.begin() + 1, objects.end()};
     effective.objects = rest;

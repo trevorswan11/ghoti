@@ -257,6 +257,39 @@ TEST_CASE("A Windows import library that can't be found is written from what the
 #endif
 }
 
+TEST_CASE(
+    "Thread-locals keep their values and alignment on every Windows target with no C runtime") {
+    codegen::llvm_scope   scope;
+    stdx::untracked_scope untracked_guard;
+
+    // The link supplies the TLS directory, which an executable's accesses never name
+    constexpr auto input = R"(
+        threadlocal let mut counter: u64 = 41;
+        @[align(64)] threadlocal let mut aligned: u8 = 9;
+        pub const main = fn(): i32 {
+            counter += 1;
+            if (@intFromPtr(^aligned) % 64 != 0) return 1;
+            return @intCast(i32, counter) + aligned;
+        };
+    )";
+    const auto     triple{GENERATE(as<std::string_view>{},
+                                   "x86_64-pc-windows-msvc",
+                                   "x86_64-w64-windows-gnu",
+                                   "i686-pc-windows-msvc",
+                                   "i686-w64-windows-gnu")};
+    CAPTURE(triple);
+
+    llvm::LLVMContext context;
+    auto              ctx{helpers::checked_program(input, {}, triple, false)};
+    const tempfile    exe{
+        std::in_place,
+        fmt::format("{}.exe", tempfile::make_temp_path("test_windows_tls").string())};
+    REQUIRE(helpers::emit_executable(*ctx, context, exe.path, {.triple_str = std::string{triple}}));
+#if GHOTI_WINDOWS
+    CHECK(helpers::portable_exit_code(UNWRAP(spawn_child(mock_argv{exe.path.string()}))) == 51);
+#endif
+}
+
 TEST_CASE("A stripped executable keeps no symbol table and still links for every target") {
     codegen::llvm_scope   scope;
     stdx::untracked_scope untracked_guard;

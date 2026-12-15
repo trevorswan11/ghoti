@@ -22,6 +22,12 @@ namespace ghoti::runtime {
                                        const codegen::compiler_rt_options& options)
     -> stdx::result<stdx::option<std::filesystem::path>, codegen::diagnostic>;
 
+// The builtins archive for the target whatever calls into it, as a linked C runtime's archives do.
+// `none` when no compiler_rt sources exist
+[[nodiscard]] auto build_compiler_rt(const codegen::target_options&      target_opts,
+                                     const codegen::compiler_rt_options& options)
+    -> stdx::result<stdx::option<std::filesystem::path>, codegen::diagnostic>;
+
 // The root `compiler_rt.gh` that `options` selects, if it exists
 [[nodiscard]] auto locate_compiler_rt(const codegen::compiler_rt_options& options)
     -> stdx::option<std::filesystem::path>;

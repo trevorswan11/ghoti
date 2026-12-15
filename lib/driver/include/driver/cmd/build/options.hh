@@ -70,6 +70,10 @@ struct raw_options {
     bool                                   dynamic{false};
     bool                                   no_compiler_rt{false};
     bool                                   strip{false};
+    // `--c-runtime`: whether a windows-gnu link brings the MinGW C runtime
+    std::string c_runtime{"detect"};
+    // `--mingw-dir`: the MinGW lib directory that runtime comes from, empty for the shipped one
+    std::string                            mingw_dir;
     std::vector<std::string>               warnings;
     usize                                  error_limit{0};
 
@@ -115,6 +119,8 @@ struct options {
     bool                                   dynamic{false};
     bool                                   compiler_rt{true};
     bool                                   strip{false}; // `--strip`: no symbol table is linked in
+    codegen::c_runtime                     c_runtime{codegen::c_runtime::DETECT};
+    stdx::option<std::filesystem::path>    mingw_dir{};
     sema::optimize_mode                    mode{sema::optimize_mode::DEBUG};
     bool                                   runtime_safety{true};
     sema::warning_levels                   warnings{};
@@ -249,6 +255,8 @@ auto add_cpu_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void
 auto add_feature_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
 // `--strip`, shared by every subcommand that links
 auto add_strip_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
+// `--c-runtime` and `--mingw-dir`, shared by every subcommand that links
+auto add_c_runtime_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
 // `--no-compiler-rt`, shared by every subcommand that links
 auto add_compiler_rt_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
 // `-I`, `--isystem`, `-D`, `-U`, `--std` and `--no-system-includes`, for the C headers imported

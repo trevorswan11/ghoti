@@ -441,6 +441,7 @@ const no_args = fn(): []Arg {
 
     comptime {
         @export(windows_main, .{ .name = "main" });
+        @export(windows_start, .{ .name = "__ghoti_windows_start" });
     }
 
     const CP_UTF8: u32 = 65001;
@@ -601,17 +602,23 @@ const no_args = fn(): []Arg {
         return @sliceFromPtr(@ptrCast(^mut Arg, slots), count);
     };
 
-    /// The process entry, which Windows calls with no arguments
-    const windows_main = fn() callconv(.c): noreturn {
+    /// The program, returning its exit code. A linked MinGW runtime calls it from its own entry
+    /// and exits through `exit`, and the arguments it passes are read again from the command line
+    const windows_main = fn() callconv(.c): c_int {
         // `fninit` gives x87 the full 64-bit significand other targets start with
         @cfg (arch == .x86 or arch == .x86_64) {
             asm { template: "fninit", clobbers: ("fpsr", "fpcr", "dirflag"), options: (volatile) };
         }
         if comptime (wants_args) {
-            ExitProcess(@bitCast(u32, run(windows_args())));
+            return run(windows_args());
         } else {
-            ExitProcess(@bitCast(u32, run(no_args())));
+            return run(no_args());
         }
+    };
+
+    /// The process entry when no C runtime is linked, which Windows calls with no arguments
+    const windows_start = fn() callconv(.c): noreturn {
+        ExitProcess(@bitCast(u32, windows_main()));
     };
 } else @cfg (os == .freestanding or os == .uefi) {
     comptime {

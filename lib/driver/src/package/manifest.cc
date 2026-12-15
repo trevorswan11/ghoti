@@ -180,6 +180,12 @@ class decoder {
 
         const auto link{in.field("link")};
         built.libraries = texts_of(link, "libraries");
+        if (const auto runtime{link ? link->field("c_runtime") : stdx::none}) {
+            built.c_runtime = std::string{runtime->enumerator()};
+        }
+        if (const auto mingw{link ? link->field("mingw_dir") : stdx::none}) {
+            if (const auto held{mingw->some()}) { built.mingw_dir = rooted(held->text()); }
+        }
         for (const auto& dir : texts_of(link, "search_dirs")) {
             built.search_dirs.emplace_back(rooted(dir));
         }

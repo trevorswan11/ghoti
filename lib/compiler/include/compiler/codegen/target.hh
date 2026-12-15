@@ -138,6 +138,9 @@ struct type_layout {
 [[nodiscard]] auto normalized_target_endian(const llvm::Triple& triple) -> std::string_view;
 [[nodiscard]] auto normalized_target_ptr_bits(const llvm::Triple& triple) -> u32;
 
+// The COFF machine field of an object for `triple`
+[[nodiscard]] auto coff_machine(const llvm::Triple& triple) -> u16;
+
 [[nodiscard]] auto get_default_output_extension(
     output_type type, stdx::option<std::string_view> triple_str = stdx::none) -> std::string_view;
 [[nodiscard]] auto can_emit_freestanding_entry(const llvm::Triple& triple) -> bool;

@@ -58,7 +58,12 @@ TEST_CASE("A manifest is read into the package it declares") {
             .kind = .exe,
             .root = "src/main.gh",
             .c = .{ .include_dirs = &.{"vendor/include"}, .defines = &.{"WIDE=1"} },
-            .link = .{ .libraries = &.{"m"}, .search_dirs = &.{"vendor/lib"} },
+            .link = .{
+                .libraries = &.{"m"},
+                .search_dirs = &.{"vendor/lib"},
+                .c_runtime = .mingw,
+                .mingw_dir = .some("vendor/mingw/lib"),
+            },
         },
         .{ .name = "checks", .kind = .tests, .root = "src/lib.gh" },
     },
@@ -92,6 +97,11 @@ TEST_CASE("A manifest is read into the package it declares") {
     CHECK(exe.libraries == std::vector<std::string>{"m"});
     CHECK(exe.search_dirs ==
           std::vector<std::filesystem::path>{package.dir.path / "vendor" / "lib"});
+    CHECK(exe.c_runtime == "mingw");
+    CHECK(exe.mingw_dir == package.dir.path / "vendor" / "mingw" / "lib");
+    // Left out, the runtime is detected and comes from what ships with ghoti
+    CHECK(library.c_runtime == "detect");
+    CHECK(library.mingw_dir.empty());
     CHECK(manifest.artifacts[2].kind == package::artifact_kind::TESTS);
 
     // `debug` and `release` come first, each declared profile over what it inherits

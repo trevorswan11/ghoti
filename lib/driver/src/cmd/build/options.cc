@@ -152,6 +152,22 @@ auto add_strip_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> voi
                      "Leave the symbol table out of the linked executable or dynamic library");
 }
 
+auto add_c_runtime_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void {
+    subcmd
+        ->add_option("--c-runtime",
+                     opts.c_runtime,
+                     "Whether a windows-gnu link brings the MinGW C runtime: detect (when a linked "
+                     "archive calls into it), none or mingw")
+        ->check(CLI::IsMember({"detect", "none", "mingw"}))
+        ->default_val(opts.c_runtime);
+    subcmd
+        ->add_option("--mingw-dir",
+                     opts.mingw_dir,
+                     "The MinGW lib directory (holding crt2.o) that runtime comes from, in place "
+                     "of the one that ships with ghoti")
+        ->type_name("DIR");
+}
+
 auto add_mode_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void {
     subcmd
         ->add_option("-M,--mode",
@@ -404,6 +420,9 @@ auto options::process_raw(const raw_options&   raw,
     stdx::option<std::filesystem::path> emit_asm_path;
     if (!raw.emit_asm_path.empty()) { emit_asm_path.emplace(raw.emit_asm_path); }
 
+    stdx::option<std::filesystem::path> mingw_dir;
+    if (!raw.mingw_dir.empty()) { mingw_dir.emplace(std::filesystem::absolute(raw.mingw_dir)); }
+
     return options{
         .input_path        = std::move(input_path),
         .output_path       = std::move(output_path),
@@ -423,7 +442,9 @@ auto options::process_raw(const raw_options&   raw,
         .dynamic           = raw.dynamic,
         .compiler_rt       = !raw.no_compiler_rt,
         .strip             = raw.strip,
-        .mode              = *mode,
+        .c_runtime = codegen::parse_c_runtime(raw.c_runtime).value_or(codegen::c_runtime::DETECT),
+        .mingw_dir = std::move(mingw_dir),
+        .mode      = *mode,
         .runtime_safety    = mode_has_runtime_safety(*mode),
         .warnings          = std::move(*warnings),
         .error_limit       = error_limit_of(raw.error_limit),
@@ -756,6 +777,8 @@ auto compilation::linker_options() -> codegen::extra_linker_options {
         .libraries     = opts_.libraries,
     };
     linker_opts.strip     = opts_.strip;
+    linker_opts.runtime   = opts_.c_runtime;
+    linker_opts.mingw_dir = opts_.mingw_dir;
     linker_opts.c_objects = c_objects_;
     if (opts_.compiler_rt) { linker_opts.compiler_rt.emplace(); }
     return linker_opts;

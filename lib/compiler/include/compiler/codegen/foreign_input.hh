@@ -69,6 +69,14 @@ enum class input_kind : u8 {
                                 const extra_linker_options&            linker_opts = {})
     -> stdx::result<void, diagnostic>;
 
+// Whether one of `objects` defines `symbol`, none when an input can't be read to tell
+[[nodiscard]] auto defines_symbol(gsl::span<const std::filesystem::path> objects,
+                                  const llvm::Triple&                    triple,
+                                  std::string_view symbol) -> stdx::option<bool>;
+
+// Whether one of `objects` holds thread-local data, in a COFF `.tls` section
+[[nodiscard]] auto uses_thread_locals(gsl::span<const std::filesystem::path> objects) -> bool;
+
 // The symbol a program with no entry code of ghoti's starts at
 [[nodiscard]] auto entry_symbol_of(stdx::option<std::string_view> triple_str) -> std::string_view;
 

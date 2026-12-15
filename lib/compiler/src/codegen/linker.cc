@@ -16,6 +16,7 @@
 
 #include <fmt/format.h>
 #include <fmt/ranges.h>
+#include <fmt/std.h>
 #include <gsl/span>
 #include <lld/Common/CommonLinkerContext.h>
 #include <lld/Common/Driver.h>
@@ -42,9 +43,13 @@
 #include <stdx/types.hh>
 
 #include "compiler/codegen/error.hh"
+#include "compiler/codegen/foreign_input.hh"
+#include "compiler/codegen/mingw_runtime.hh"
 #include "compiler/codegen/runtime_libcalls.hh"
 #include "compiler/codegen/target.hh"
+#include "compiler/codegen/windows_tls.hh"
 #include "compiler/module/stdlib.hh"
+#include "compiler/runtime/compiler_rt.hh"
 #include "support/env.hh"
 #include "support/string_utils.hh"
 #include "support/subprocess.hh"
@@ -247,13 +252,22 @@ auto add_darwin_args(std::vector<std::string>&   args,
     return dirs;
 }
 
+// Where a Windows program starts when no C runtime is linked
+constexpr std::string_view GHOTI_WINDOWS_ENTRY{"__ghoti_windows_start"};
+
+// `name` as 32-bit x86 decorates a C symbol, which `-e`, `-u` and `/include:` are handed
+[[nodiscard]] auto c_symbol(const llvm::Triple& triple, std::string_view name) -> std::string {
+    return triple.getArch() == llvm::Triple::x86 ? fmt::format("_{}", name) : std::string{name};
+}
+
 // MinGW GCC/Clang environment on Windows
-auto add_mingw_args(std::vector<std::string>&   args,
-                    const llvm::Triple&         triple,
-                    const std::string&          obj_path_str,
-                    const std::string&          out_path_str,
-                    const extra_linker_options& linker_opts,
-                    bool                        is_dylib) -> void {
+auto add_mingw_args(std::vector<std::string>&          args,
+                    const llvm::Triple&                triple,
+                    const std::string&                 obj_path_str,
+                    const std::string&                 out_path_str,
+                    const extra_linker_options&        linker_opts,
+                    const stdx::option<mingw_runtime>& runtime,
+                    bool                               is_dylib) -> void {
     args.emplace_back("lld");
     if (is_dylib) { args.emplace_back("-shared"); }
     const std::string emulation{
@@ -262,27 +276,40 @@ auto add_mingw_args(std::vector<std::string>&   args,
             : (triple.getArch() == llvm::Triple::x86 ? "i386pe" : "arm64pe")};
     args.emplace_back("-m");
     args.emplace_back(emulation);
+    // The runtime's startup object comes first, as gcc puts it
+    if (runtime) { args.emplace_back(runtime->startup_object(is_dylib).string()); }
     args.emplace_back(obj_path_str);
     add_extra_inputs(args, linker_opts, "-L");
+    if (runtime && !std::ranges::contains(linker_opts.library_paths, runtime->dir)) {
+        args.emplace_back(fmt::format("-L{}", runtime->dir.string()));
+    }
     // Auto-detected Win32 import-lib directories, so `-l` names resolve with no manual `-L`.
     for (const auto& dir : windows_import_lib_dirs(triple)) {
         args.emplace_back(fmt::format("-L{}", dir));
     }
     add_unix_libraries(args, linker_opts);
     add_builtins(args, linker_opts);
+    if (runtime) {
+        for (const auto& library : runtime->libraries()) {
+            args.emplace_back(fmt::format("-l{}", library));
+        }
+    }
     args.emplace_back("--gc-sections");
     if (linker_opts.strip) { args.emplace_back("--strip-all"); }
     args.emplace_back("-o");
     args.emplace_back(out_path_str);
     if (is_dylib) {
-        // ghoti links no CRT, so there is no `DllMainCRTStartup` to default the entry to
-        args.emplace_back("--Xlink=-noentry");
-    } else {
-        args.emplace_back("-e");
-        args.emplace_back("main");
-        args.emplace_back("--subsystem");
-        args.emplace_back("console");
+        // With no runtime there is no `DllMainCRTStartup` to default the entry to
+        if (!runtime) { args.emplace_back("--Xlink=-noentry"); }
+        return;
     }
+    // The runtime enters at its own startup, which calls `main` and then `exit`
+    args.emplace_back("-e");
+    args.emplace_back(c_symbol(
+        triple,
+        runtime ? "mainCRTStartup" : linker_opts.entry.value_or(std::string{GHOTI_WINDOWS_ENTRY})));
+    args.emplace_back("--subsystem");
+    args.emplace_back("console");
 }
 
 // MSVC environment on Windows
@@ -310,7 +337,9 @@ auto add_msvc_args(std::vector<std::string>&   args,
     if (is_dylib) {
         args.emplace_back("/noentry");
     } else {
-        args.emplace_back("/entry:main");
+        // `/entry:` decorates the name itself, where `/include:` takes it as written
+        args.emplace_back(
+            fmt::format("/entry:{}", linker_opts.entry.value_or(std::string{GHOTI_WINDOWS_ENTRY})));
         args.emplace_back("/subsystem:console");
     }
 }
@@ -443,8 +472,17 @@ auto add_elf_args(std::vector<std::string>&   args,
                      "`LIB` is set), or set GHOTI_WIN_SYSROOT_LIB / pass -L pointing to a "
                      "directory that contains kernel32.lib");
         }
-        if (const auto builtins_hint{missing_builtins_hint(triple, error_output, linked_builtins)};
-            !builtins_hint.empty()) {
+        // A library MinGW gcc built also calls C math the runtime supplies, which isn't a builtin
+        const bool needs_mingw{
+            triple.isWindowsGNUEnvironment() &&
+            (error_output.contains("symbol: __mingw_") || error_output.contains("symbol: atexit"))};
+        if (needs_mingw) {
+            add_hint("hint: these come from the MinGW C runtime, which a library built by MinGW "
+                     "gcc needs; name a MinGW lib directory (such as w64devkit's `lib`) with "
+                     "--mingw-dir or the manifest's `link.mingw_dir`");
+        } else if (const auto builtins_hint{
+                       missing_builtins_hint(triple, error_output, linked_builtins)};
+                   !builtins_hint.empty()) {
             add_hint(builtins_hint);
         }
         if (triple.isOSDarwin() && !resolve_darwin_sdk()) {
@@ -460,16 +498,6 @@ auto add_elf_args(std::vector<std::string>&   args,
     return std::ranges::equal(a, b, [](char x, char y) {
         return std::tolower(static_cast<u8>(x)) == std::tolower(static_cast<u8>(y));
     });
-}
-
-[[nodiscard]] auto coff_machine(const llvm::Triple& triple) -> llvm::COFF::MachineTypes {
-    switch (triple.getArch()) {
-    case llvm::Triple::x86:     return llvm::COFF::IMAGE_FILE_MACHINE_I386;
-    case llvm::Triple::aarch64: return llvm::COFF::IMAGE_FILE_MACHINE_ARM64;
-    case llvm::Triple::arm:
-    case llvm::Triple::thumb:   return llvm::COFF::IMAGE_FILE_MACHINE_ARMNT;
-    default:                    return llvm::COFF::IMAGE_FILE_MACHINE_AMD64;
-    }
 }
 
 // Whether `dir` holds an import library the linker would take for `-l<library>`
@@ -554,11 +582,12 @@ auto add_elf_args(std::vector<std::string>&   args,
         if (exports.empty()) { continue; }
 
         const auto path{(dir / fmt::format("{}.lib", library)).string()};
-        if (auto error{llvm::object::writeImportLibrary(fmt::format("{}.dll", library),
-                                                        path,
-                                                        exports,
-                                                        coff_machine(triple),
-                                                        triple.isWindowsGNUEnvironment())}) {
+        if (auto error{llvm::object::writeImportLibrary(
+                fmt::format("{}.dll", library),
+                path,
+                exports,
+                static_cast<llvm::COFF::MachineTypes>(coff_machine(triple)),
+                triple.isWindowsGNUEnvironment())}) {
             return make_codegen_err(fmt::format("failed to write an import library for '{}': {}",
                                                 library,
                                                 llvm::toString(std::move(error))),
@@ -620,6 +649,55 @@ constexpr std::string_view IMPORT_PREFIX{"__imp_"};
     return imports;
 }
 
+// The MinGW runtime a windows-gnu link brings: the one asked for, or on `DETECT` the one an archive
+// it names calls into
+[[nodiscard]] auto resolve_mingw_runtime(const llvm::Triple&         triple,
+                                         const extra_linker_options& linker_opts)
+    -> stdx::result<stdx::option<mingw_runtime>, diagnostic> {
+    if (linker_opts.runtime == c_runtime::NONE) { return stdx::none; }
+    if (!triple.isWindowsGNUEnvironment()) {
+        if (linker_opts.runtime == c_runtime::MINGW) {
+            return make_codegen_err(
+                fmt::format("the MinGW C runtime links only for a windows-gnu target, not '{}'",
+                            triple.str()),
+                error::LINKING_FAILED);
+        }
+        return stdx::none;
+    }
+
+    // A named directory is used as named, otherwise the runtime that ships with ghoti
+    stdx::option<mingw_runtime> runtime;
+    if (linker_opts.mingw_dir) {
+        runtime = mingw_runtime_in(*linker_opts.mingw_dir, triple);
+        if (!runtime) {
+            return make_codegen_err(
+                fmt::format("{} is not a MinGW lib directory for '{}', which holds crt2.o, "
+                            "libmingw32.a and libmingwex.a built for its machine",
+                            *linker_opts.mingw_dir,
+                            triple.str()),
+                error::LINKING_FAILED);
+        }
+    } else {
+        runtime = shipped_mingw_runtime(triple);
+    }
+    if (linker_opts.runtime == c_runtime::MINGW && !runtime) {
+        return make_codegen_err(
+            fmt::format("no MinGW C runtime ships with ghoti for '{}'; name a MinGW lib directory "
+                        "with --mingw-dir",
+                        triple.str()),
+            error::LINKING_FAILED);
+    }
+    if (!runtime || linker_opts.runtime == c_runtime::MINGW) { return runtime; }
+
+    std::vector<std::filesystem::path> search{linker_opts.library_paths.begin(),
+                                              linker_opts.library_paths.end()};
+    search.emplace_back(runtime->dir);
+    if (find_runtime_need(*runtime, linker_opts.objects, linker_opts.libraries, search)) {
+        return runtime;
+    }
+    return stdx::none;
+}
+
 [[nodiscard]] auto link_image(const std::filesystem::path& object_file,
                               const std::filesystem::path& output_file,
                               const target_options&        target_opts,
@@ -637,7 +715,14 @@ constexpr std::string_view IMPORT_PREFIX{"__imp_"};
     auto                               effective_opts{linker_opts};
     std::vector<library_import> imports{linker_opts.imports.begin(), linker_opts.imports.end()};
     std::vector<std::string> libraries{linker_opts.libraries.begin(), linker_opts.libraries.end()};
-    if (triple.isOSWindows() && !linker_opts.c_objects.empty()) {
+    const auto               mingw{TRY(resolve_mingw_runtime(triple, linker_opts))};
+    // The runtime's archives call builtins such as `___chkstk_ms`, which gcc's libgcc would supply
+    if (mingw && !effective_opts.builtins && linker_opts.compiler_rt) {
+        effective_opts.builtins =
+            TRY(runtime::build_compiler_rt(target_opts, *linker_opts.compiler_rt));
+    }
+    // The runtime's C library supplies what C objects call, where otherwise ucrtbase is imported
+    if (triple.isOSWindows() && !mingw && !linker_opts.c_objects.empty()) {
         auto runtime{c_runtime_imports(triple, linker_opts.c_objects)};
         if (!runtime.empty()) {
             imports.insert(imports.end(),
@@ -658,18 +743,43 @@ constexpr std::string_view IMPORT_PREFIX{"__imp_"};
             effective_opts.library_paths = library_paths;
         }
     }
+    std::vector<std::filesystem::path> inputs{object_file};
+    inputs.insert(inputs.end(), linker_opts.objects.begin(), linker_opts.objects.end());
+    // A bare object brings no entry code of ghoti's, and starts at its own `main`
+    if (triple.isOSWindows() && !effective_opts.entry &&
+        !defines_symbol(inputs, triple, GHOTI_WINDOWS_ENTRY).value_or(false)) {
+        effective_opts.entry = "main";
+    }
+    // With no C runtime nothing else gives a program with thread-locals its TLS directory. An
+    // executable's accesses assume slot 0 and never name `_tls_index`, so `_tls_used` is rooted
+    std::vector<std::filesystem::path> objects{linker_opts.objects.begin(),
+                                               linker_opts.objects.end()};
+    const bool tls_support{triple.isOSWindows() && !mingw && uses_thread_locals(inputs)};
+    if (tls_support) {
+        if (!import_dir) { import_dir.emplace("ghoti_import_libs"); }
+        objects.emplace_back(TRY(write_windows_tls_archive(target_opts, import_dir->path)));
+        effective_opts.objects = objects;
+    }
     const auto& opts{effective_opts};
 
     if (triple.isOSDarwin()) {
         add_darwin_args(args, triple, obj_path_str, out_path_str, opts, is_dylib);
     } else if (triple.isWindowsGNUEnvironment()) {
-        add_mingw_args(args, triple, obj_path_str, out_path_str, opts, is_dylib);
+        add_mingw_args(args, triple, obj_path_str, out_path_str, opts, mingw, is_dylib);
     } else if (triple.isOSWindows()) {
         add_msvc_args(args, triple, obj_path_str, out_path_str, opts, is_dylib);
     } else if (triple.isWasm()) {
         add_wasm_args(args, obj_path_str, out_path_str, opts, is_dylib);
     } else {
         add_elf_args(args, triple, obj_path_str, out_path_str, opts, is_dylib);
+    }
+    if (tls_support) {
+        const auto directory{c_symbol(triple, "_tls_used")};
+        if (triple.isWindowsGNUEnvironment()) {
+            args.insert(args.end(), {"-u", directory});
+        } else {
+            args.emplace_back(fmt::format("/include:{}", directory));
+        }
     }
     TRY(run_link(triple, args, linker_opts.builtins.has_value()));
 

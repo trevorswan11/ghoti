@@ -488,29 +488,24 @@ TEST_CASE("A Linux executable sets the thread pointer before main runs") {
     CHECK(ir.contains(tc.sets_pointer));
 }
 
-TEST_CASE("A Windows module with thread-locals carries its own TLS directory") {
+TEST_CASE("A Windows module with thread-locals leaves its TLS directory to the link") {
     codegen::llvm_scope scope;
     llvm::LLVMContext   context;
     const auto          triple{GENERATE(std::string_view{"x86_64-pc-windows-msvc"},
                                         std::string_view{"x86_64-w64-windows-gnu"})};
 
+    // A linked C runtime's `tlssup` defines the directory, and a link with none adds ghoti's
     auto [ctx, llvm_mod]{lower_for_triple(R"(
         threadlocal let mut counter: u64 = 5;
         pub const main = fn(): i32 { counter += 1; return @intCast(i32, counter); };
     )",
                                           context,
                                           triple)};
-    auto& directory{UNWRAP(llvm_mod->getNamedGlobal("_tls_used"))};
-    CHECK(directory.getSection() == ".rdata$T");
-    CHECK(directory.hasComdat());
-    CHECK(UNWRAP(llvm_mod->getNamedGlobal("_tls_start")).getSection() == ".tls");
-    CHECK(UNWRAP(llvm_mod->getNamedGlobal("_tls_end")).getSection() == ".tls$ZZZ");
-    CHECK(llvm_mod->getNamedGlobal("_tls_index") != nullptr);
-
-    // A module with none needs no directory
-    auto [plain_ctx, plain_mod]{
-        lower_for_triple("pub const main = fn(): i32 { return 0; };", context, triple)};
-    CHECK(plain_mod->getNamedGlobal("_tls_used") == nullptr);
+    for (const auto* name : {"_tls_used", "_tls_index", "_tls_start", "_tls_end"}) {
+        CAPTURE(name);
+        const auto* global{llvm_mod->getNamedGlobal(name)};
+        CHECK((global == nullptr || global->isDeclaration()));
+    }
 }
 
 TEST_CASE("A Linux arch with no freestanding _start is rejected with a diagnostic") {

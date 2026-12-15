@@ -373,6 +373,13 @@ auto resolve_compiler_rt(const codegen::target_options&      target_opts,
     -> stdx::result<stdx::option<std::filesystem::path>, codegen::diagnostic> {
     PROFILE_FUNCTION();
     if (TRY(compiler_rt_imports(object, target_opts)).empty()) { return stdx::none; }
+    return build_compiler_rt(target_opts, options);
+}
+
+auto build_compiler_rt(const codegen::target_options&      target_opts,
+                       const codegen::compiler_rt_options& options)
+    -> stdx::result<stdx::option<std::filesystem::path>, codegen::diagnostic> {
+    PROFILE_FUNCTION();
     const auto root{locate_compiler_rt(options)};
     if (!root) { return stdx::none; }
 

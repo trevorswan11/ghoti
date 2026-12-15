@@ -189,6 +189,28 @@ auto package_cmd::flags_for(const package::graph&    packages,
     for (const auto& each : packages.packages | std::views::drop(1)) {
         take(*each.declared.library(packages.target));
     }
+    // `--c-runtime` and `--mingw-dir` win, then the artifact's own settings, then the first a
+    // script or a library it imports settles on
+    if (raw.c_runtime == "detect") {
+        raw.c_runtime = artifact.c_runtime;
+        for (const auto& each : packages.packages) {
+            if (raw.c_runtime != "detect") { break; }
+            raw.c_runtime = each.scripted.c_runtime;
+            if (raw.c_runtime == "detect" && &each != &packages.packages.front()) {
+                raw.c_runtime = each.declared.library(packages.target)->c_runtime;
+            }
+        }
+    }
+    if (raw.mingw_dir.empty()) {
+        raw.mingw_dir = artifact.mingw_dir.string();
+        for (const auto& each : packages.packages) {
+            if (!raw.mingw_dir.empty()) { break; }
+            raw.mingw_dir = each.scripted.mingw_dir.string();
+            if (raw.mingw_dir.empty() && &each != &packages.packages.front()) {
+                raw.mingw_dir = each.declared.library(packages.target)->mingw_dir.string();
+            }
+        }
+    }
     // What a package's script found is needed wherever the package's code ends up
     for (const auto& each : packages.packages) {
         const auto& found{each.scripted};
