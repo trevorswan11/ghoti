@@ -873,6 +873,17 @@ TEST_CASE("An unroll arm makes one arm per value the others leave") {
         )") == 41);
     }
 
+    SECTION("an integer wider than the unroll limit once it is raised") {
+        CHECK(helpers::compile_and_run(R"(
+            const half = fn(comptime n: u9): i32 { return @as(i32, n) / 2; };
+            const f = fn(n: u9): i32 {
+                @setEvalUnrollLimit(512);
+                return match (n) { unroll |x| => half(x) };
+            };
+            pub const main = fn(): i32 { return f(511) - f(300); };
+        )") == 105);
+    }
+
     SECTION("at compile time") {
         CHECK(helpers::compile_and_run(std::string{weights} + R"(
             const W = match comptime (Color.blue) { .red => 0, unroll |x| => weight(x) };
@@ -893,6 +904,7 @@ TEST_CASE("An unroll arm is one capture, after the arms it completes") {
                 let o: Open = .a;
                 let u = U{ .a = 1 };
                 let wide: u16 = 3;
+                let nine: u9 = 3;
                 )"} + std::string{body} +
                                    "\n};",
                                code);
@@ -901,6 +913,8 @@ TEST_CASE("An unroll arm is one capture, after the arms it completes") {
     CHECK(rejected("return match (c) { unroll |&x| => 0 };", sema::error::ILLEGAL_RVALUE_CAPTURE));
     CHECK(rejected("return match (o) { unroll |x| => 0 };", ILLEGAL));
     CHECK(rejected("return match (wide) { unroll |x| => 0 };", ILLEGAL));
+    CHECK(rejected("{ @setEvalUnrollLimit(512); } return match (nine) { unroll |x| => 0 };",
+                   ILLEGAL));
     CHECK(rejected("return match (.{ c, u }) { unroll |x| => 0 };", ILLEGAL));
     CHECK(rejected("return match (1.5) { unroll |x| => 0 };", ILLEGAL));
 

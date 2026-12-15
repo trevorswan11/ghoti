@@ -42,9 +42,6 @@ namespace pattern = sema::pattern;
 
 namespace {
 
-// The most copies an `unroll` arm makes, one per value
-constexpr usize MAX_UNROLLED_VALUES{256};
-
 // Whether any arm captures by reference or pointer, aliasing the scrutinee
 [[nodiscard]] auto holds_alias(const std::vector<pattern::row_input>& rows) -> bool {
     return std::ranges::any_of(rows, [](const pattern::row_input& row) {
@@ -1797,13 +1794,15 @@ auto analyzer::unroll_arm(std::vector<match_arm>&                      arms,
         }
     } else if (sema::is_integer(type.get_kind())) {
         const auto [lo, hi]{int_bounds(type, comp_.ptr_bits())};
-        if (hi - lo >= big_int{i128{MAX_UNROLLED_VALUES}}) {
+        const auto limit{comp_.limits().unroll};
+        if (hi - lo >= big_int{static_cast<i128>(limit)}) {
             return comp_.report(
                 u_,
                 src,
                 sema::error::ILLEGAL_MATCH_PATTERN,
-                fmt::format("An `unroll` arm takes at most {} values, more than '{}' holds",
-                            MAX_UNROLLED_VALUES,
+                fmt::format("An `unroll` arm takes at most {} values, fewer than '{}' holds; "
+                            "raise it with `@setEvalUnrollLimit`",
+                            limit,
                             comp_.ctx().type_display_name(type)));
         }
         for (auto v{lo}; v <= hi; v = v + big_int{i128{1}}) {

@@ -57,7 +57,7 @@ templ SyntaxMatchPage() {
 			<code>{ "unroll |x| => body" }</code> takes the place of <code>_</code> and becomes one arm for each value the other arms leave, like Zig's <code>inline else</code>
 			<ul>
 				<li>On a tagged union, <code>x</code> is that variant's payload, with its own type in each copy, and takes any capture form: <code>{ "unroll |&mut x| => x.reset()" }</code></li>
-				<li>On an enum, a <code>bool</code> or an integer of at most 256 values, <code>x</code> is the value itself, known at compile time, so it can be passed to a <code>comptime</code> parameter</li>
+				<li>On an enum, a <code>bool</code> or an integer with no more values than the unroll limit (256, raised by <code>{ "@setEvalUnrollLimit" }</code>), <code>x</code> is the value itself, known at compile time, so it can be passed to a <code>comptime</code> parameter</li>
 				<li>A value an earlier arm already takes gets no copy, and the arm can't have a guard or list other patterns</li>
 			</ul>
 		</li>
