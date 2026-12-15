@@ -29,6 +29,7 @@
 #include <llvm/Object/ObjectFile.h>
 #include <llvm/Support/Error.h>
 #include <llvm/Support/JSON.h>
+#include <llvm/Support/LLVMDriver.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/Path.h>
 #include <llvm/Support/VirtualFileSystem.h>
@@ -63,6 +64,9 @@ LLD_HAS_DRIVER(wasm)
 
 // Clears the flag wasm-ld leaves set after a link, in `third-party/llvm/shims/lld_wasm_relink.cpp`
 extern "C" void ghoti_lld_wasm_allow_lto();
+
+// LLVM's `dsymutil`, built as a library
+auto dsymutil_main(int argc, char** argv, const llvm::ToolContext& context) -> int;
 
 namespace ghoti::codegen {
 
@@ -689,6 +693,34 @@ constexpr std::string_view IMPORT_PREFIX{"__imp_"};
     return stdx::none;
 }
 
+// Gathers the DWARF a Mach-O image's objects keep into a dSYM bundle beside it, since the image
+// only names the objects, which are gone once the build is
+[[nodiscard]] auto write_dsym(const std::filesystem::path& image)
+    -> stdx::result<void, diagnostic> {
+    PROFILE_FUNCTION();
+    auto bundle{image};
+    bundle += ".dSYM";
+    std::vector<std::string> arg_strings{"dsymutil", image.string(), "-o", bundle.string()};
+    auto args{arg_strings |
+              std::views::transform([](std::string& str) -> char* { return str.data(); }) |
+              std::ranges::to<std::vector<char*>>()};
+
+    i32 status{1};
+    {
+        // A thread of its own, as each lld driver gets, for the stack it needs
+        std::jthread worker([&] {
+            status = dsymutil_main(static_cast<int>(args.size()), args.data(), llvm::ToolContext{});
+        });
+    }
+    if (status != 0) {
+        return make_codegen_err(fmt::format("could not write the debug info of '{}' to '{}'",
+                                            image.string(),
+                                            bundle.string()),
+                                error::LINKING_FAILED);
+    }
+    return {};
+}
+
 [[nodiscard]] auto link_image(const std::filesystem::path& object_file,
                               const std::filesystem::path& output_file,
                               const target_options&        target_opts,
@@ -774,6 +806,7 @@ constexpr std::string_view IMPORT_PREFIX{"__imp_"};
         }
     }
     TRY(run_link(triple, args, linker_opts.builtins.has_value()));
+    if (triple.isOSDarwin() && linker_opts.debug_info) { TRY(write_dsym(output_file)); }
 
     // Ensure the output carries executable permissions on POSIX systems
     std::error_code ec;
