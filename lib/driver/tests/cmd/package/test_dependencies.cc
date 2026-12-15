@@ -12,6 +12,7 @@
 #include "driver/cmd/package.hh"
 #include "driver/package/graph.hh"
 #include "driver/package/manifest.hh"
+#include "ghoti/config.h"
 #include "support/tempfile.hh"
 #include "support/test.hh"
 
@@ -193,6 +194,28 @@ TEST_CASE("A dependency's condition decides the targets it is part of") {
     CHECK(reached(dir, "x86_64-pc-windows-msvc") == names{"app"});
 }
 
+TEST_CASE("A dependency gives the library it builds for the target") {
+    codegen::llvm_scope scope;
+    tempdir             dir{"deps_per_target"};
+    dir.write("common/ghoti.gh",
+              manifest_of("common",
+                          "    .artifacts = &.{\n"
+                          "        .{ .name = \"lib\", .kind = .static_lib, .root = \"win.gh\", "
+                          ".when = .{ .os = .windows } },\n"
+                          "        .{ .name = \"lib\", .kind = .static_lib, .root = \"posix.gh\", "
+                          ".when = .{ .none_of = &.{ .{ .os = .windows } } } },\n"
+                          "    },"));
+    dir.write("common/win.gh", "pub const answer = fn(): i32 { return 2; };\n");
+    dir.write("common/posix.gh", "pub const answer = fn(): i32 { return 1; };\n");
+    dir.write("app/ghoti.gh",
+              manifest_of("app",
+                          std::string{PROGRAM} + "\n    .dependencies = &.{ .{ .name = "
+                                                 "\"common\", .path = .some(\"../common\") } },"));
+    dir.write("app/main.gh",
+              "import common;\npub const main = fn(): i32 { return common.answer(); };\n");
+    CHECK(ran(dir) == (GHOTI_WINDOWS ? 2 : 1));
+}
+
 TEST_CASE("What a dependency's library needs to be read and linked comes with it") {
     codegen::llvm_scope scope;
     tempdir             dir{"deps_flags"};
@@ -231,6 +254,17 @@ TEST_CASE("A dependency that can't be part of the build says why") {
         dir.write("tool/main.gh", "pub const main = fn(): i32 { return 0; };\n");
         app("    .dependencies = &.{ .{ .name = \"tool\", .path = .some(\"../tool\") } },");
         CHECK(refused(dir).contains("Package 'tool' has no library for 'app' to import as 'tool'"));
+    }
+
+    SECTION("A library only for other targets") {
+        dir.write("uefi/ghoti.gh",
+                  manifest_of("uefi",
+                              "    .artifacts = &.{ .{ .name = \"lib\", .kind = .static_lib, "
+                              ".root = \"lib.gh\", .when = .{ .os = .uefi } } },"));
+        dir.write("uefi/lib.gh", "");
+        app("    .dependencies = &.{ .{ .name = \"uefi\", .path = .some(\"../uefi\") } },");
+        CHECK(refused(dir).contains(
+            "Package 'uefi' has no library for 'app' to import as 'uefi' on this target"));
     }
 
     SECTION("A feature it doesn't have") {

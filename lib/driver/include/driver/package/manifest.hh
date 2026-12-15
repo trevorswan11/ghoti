@@ -130,13 +130,20 @@ struct manifest {
     std::vector<profile> profiles{};
     stdx::option<script> build_script{};
 
+    // The first artifact of that name, for whichever target
     [[nodiscard]] auto find_artifact(std::string_view named) const -> stdx::option<const artifact&>;
+    // The artifact of that name built for `target`
+    [[nodiscard]] auto find_artifact(std::string_view named, const codegen::target_facts& target) const
+        -> stdx::option<const artifact&>;
     [[nodiscard]] auto find_profile(std::string_view named) const -> stdx::option<const profile&>;
     [[nodiscard]] auto find_feature(std::string_view named) const -> stdx::option<const feature&>;
     [[nodiscard]] auto find_dependency(std::string_view named) const
         -> stdx::option<const dependency&>;
     // The artifact another package's `import` of this one reaches: its first library
     [[nodiscard]] auto library() const -> stdx::option<const artifact&>;
+    // Its first library built for `target`
+    [[nodiscard]] auto library(const codegen::target_facts& target) const
+        -> stdx::option<const artifact&>;
 };
 
 // Whether `name` can name a package, artifact, feature or profile: letters, digits, `_`, `-`

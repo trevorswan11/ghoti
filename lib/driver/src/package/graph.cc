@@ -32,6 +32,7 @@ class resolver {
         : options_{options}, error_stream_{error_stream} {}
 
     [[nodiscard]] auto run(manifest root) -> stdx::result<graph, clap::error> {
+        out_.target = options_.target;
         DISCARD(TRY(add(std::move(root))));
         std::vector<std::string> asked{options_.features.begin(), options_.features.end()};
         if (options_.default_features) {
@@ -114,11 +115,14 @@ class resolver {
             auto loaded{TRY(load(manifest_path, error_stream_))};
             at = TRY(add(std::move(loaded)));
         }
-        if (!out_.packages[at].declared.library()) {
-            return refuse(fmt::format("Package '{}' has no library for '{}' to import as '{}'",
+        if (!out_.packages[at].declared.library(options_.target)) {
+            return refuse(fmt::format("Package '{}' has no library for '{}' to import as '{}'{}",
                                       name_of(at),
                                       name_of(from),
-                                      needed.name));
+                                      needed.name,
+                                      out_.packages[at].declared.library()
+                                          ? " on this target"
+                                          : ""));
         }
         out_.packages[from].imports.emplace_back(needed.name, at);
 
@@ -245,7 +249,7 @@ auto graph::scopes() const -> std::vector<mod::package_scope> {
             scope.declared_features.emplace_back(declared.name);
         }
         for (const auto& [name, at] : each.imports) {
-            scope.imports.emplace_back(name, packages[at].declared.library()->root);
+            scope.imports.emplace_back(name, packages[at].declared.library(target)->root);
         }
         // What its script generated is imported like a dependency, by the file's name
         for (const auto& file : each.scripted.generated) {

@@ -212,6 +212,7 @@ pub const package: build.Package = .{
 			<ul>
 				<li>It is built for the machine doing the build and imports <code>script</code>. <code>script.Run.from(args)</code> gives it the target, the profile, the package's folder, the features that are on and a folder of its own, which <code>run.write(name, contents)</code> writes into</li>
 				<li>It ends by calling <code>{ "script.emit(.{ ... })" }</code> with a <code>build.ScriptOutput</code>: ghoti files it <code>generated</code>, each imported by the package under its file's name, <code>features</code> to turn on, and <code>c</code> and <code>link</code> settings</li>
+				<li><code>{ "std.process.env_var(allocator, \"RAYLIB_DIR\")" }</code> reads an environment variable, which belongs among the script's <code>env</code> so a change to it runs the script again</li>
 				<li>It runs again only when its sources, a file among its <code>inputs</code>, a variable among its <code>env</code>, the manifest, the target, the profile, the features or the compiler change</li>
 				<li>The language server never runs it, and reads what the last build's run answered</li>
 			</ul>
@@ -222,6 +223,7 @@ pub const package: build.Package = .{
 				<li>Names and features are each package's own: two packages may import different packages by one name, and <code>{ "@cfg(feature.fast)" }</code> reads the features of the package the file is in</li>
 				<li>A dependency's <code>features</code> turn its features on and <code>default_features = false</code> leaves its defaults off. An <code>optional</code> one is left out until a feature <code>enables</code> it as <code>dep:name</code>, and <code>name/feature</code> turns on a feature of it</li>
 				<li><code>when</code> on a dependency or an artifact names the targets it is part of: <code>{ ".{ .os = .linux }" }</code>, with <code>arch</code>, <code>abi</code>, <code>family</code>, and <code>all</code>, <code>any</code> and <code>none_of</code> over other conditions</li>
+				<li>Artifacts may share a name when each has a <code>when</code>, so one artifact can be built differently on each target: <code>{ ".{ .name = \"game\", ..., .when = .{ .os = .windows } }" }</code> beside another <code>game</code> whose <code>when</code> is <code>{ ".{ .none_of = &.{ .{ .os = .windows } } }" }</code>. A build takes the one its target matches, and two that both match it are an error</li>
 				<li>A dependency's library brings its own include folders, macros, libraries and link inputs to whatever is built with it</li>
 			</ul>
 		</li>

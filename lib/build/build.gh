@@ -57,6 +57,7 @@ pub const Feature = struct {
 
 /// Something the package builds
 pub const Artifact = struct {
+    /// Shared by artifacts only when each has a `when`, one for each target
     pub name: []u8,
     pub kind: Kind,
     /// The root source file, from the package's folder

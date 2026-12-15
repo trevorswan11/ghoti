@@ -1185,6 +1185,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
         - Names are per package: two packages can each import a different package as `util`
         - Features are per package too. A dependency's `features` and `default_features` say which of its features are on, and a feature `enables` an optional dependency as `dep:<name>` or a dependency's feature as `<name>/<feature>`
         - `when` on a dependency or an artifact says which targets it is part of: `.{ .os = .linux }`, or `all`, `any` and `none_of` over other conditions
+        - Artifacts may share a name when each has a `when`, one per target: `ghoti build tide` builds the one for the target, and a dependency gives the first library built for it. Two that are both built for a target are an error that names them
         - What a dependency's library needs to be read and linked (its include folders, macros, libraries and inputs) comes with it
         - A dependency with nothing at its path, with no library, without a feature asked of it, or that leads back to the package that depends on it, is an error that says which
     - The language server loads the package of the `ghoti.gh` at or above the workspace's folder, and analyzes its files as a build of it does (#1224)
@@ -1944,3 +1945,4 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `std.HashMap` and `std.HashSet` are general purpose unmanaged hash tables over key-value pairs and keys, respectively
     - Ported from Rust's hashbrown/Google's SwissTable
     - Uses SIMD probing for efficiency and Rapidhash as its backing hasher by default
+- `std.process.env_var(allocator, name)` reads an environment variable into memory from `allocator`, or says it is `not_present`, its name `invalid_name`, the allocator `out_of_memory`, or the value `not_unicode` on Windows. A build script can read what its `env` names with it

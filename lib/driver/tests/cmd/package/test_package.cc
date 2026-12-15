@@ -2,14 +2,17 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
 
 #include "compiler/codegen/llvm_scope.hh"
 #include "compiler/codegen/target.hh"
 #include "driver/clap/error.hh"
 #include "driver/clap/parser.hh"
 #include "driver/cmd/package.hh"
+#include "ghoti/config.h"
 #include "support/path_utils.hh"
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
@@ -156,6 +159,41 @@ TEST_CASE("ghoti build says what it can't find") {
 
     const tempdir empty{"package_none"};
     CHECK(refused({.from = empty.path.string()}).contains("No 'ghoti.gh' here or in a folder"));
+}
+
+TEST_CASE("Artifacts that share a name are built one per target") {
+    codegen::llvm_scope scope;
+    tempdir             dir{"package_per_target"};
+    dir.write("src/win.gh", "pub const main = fn(): i32 { return 2; };\n");
+    dir.write("src/posix.gh", "pub const main = fn(): i32 { return 1; };\n");
+    const auto manifest{[&](std::string_view win_when, std::string_view posix_when) {
+        dir.write("ghoti.gh",
+                  fmt::format("import build;\n\npub const package: build.Package = .{{\n"
+                              "    .name = \"tide\",\n    .version = \"0.1.0\",\n"
+                              "    .ghoti = \">=0.4.0\",\n    .artifacts = &.{{\n"
+                              "        .{{ .name = \"tide\", .kind = .exe, .root = "
+                              "\"src/win.gh\", .when = {} }},\n"
+                              "        .{{ .name = \"tide\", .kind = .exe, .root = "
+                              "\"src/posix.gh\", .when = {} }},\n    }},\n}};\n",
+                              win_when,
+                              posix_when));
+    }};
+    const auto run{[&](std::string artifact) {
+        cmd::packages::options opts{.what = cmd::packages::action::RUN, .from = dir.path.string()};
+        opts.artifact = std::move(artifact);
+        std::ostringstream said;
+        const auto         result{cmd::package_cmd{std::move(opts), said}.execute()};
+        return std::pair{result ? 0 : static_cast<u64>(result.error()), said.str()};
+    }};
+
+    manifest(".{ .os = .windows }", ".{ .none_of = &.{ .{ .os = .windows } } }");
+    const u64 expected{GHOTI_WINDOWS ? 2u : 1u};
+    CHECK(run("").first == expected);
+    CHECK(run("tide").first == expected);
+
+    // Both hold on every target but UEFI, so the host has two
+    manifest(".{ .none_of = &.{ .{ .os = .uefi } } }", ".{ .none_of = &.{ .{ .os = .uefi } } }");
+    CHECK(run("").second.contains("more than one artifact named 'tide' for this target"));
 }
 
 TEST_CASE("ghoti run and ghoti test with no file are the package's") {

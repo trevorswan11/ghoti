@@ -7,6 +7,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 
+#include "compiler/codegen/target.hh"
 #include "compiler/sema/context.hh"
 #include "driver/package/manifest.hh"
 #include "support/tempfile.hh"
@@ -203,6 +204,32 @@ TEST_CASE("What a manifest gets wrong is reported where it is written") {
             {"a.gh"})};
         CHECK(twice.contains("The package already has an artifact named 'tide'"));
         CHECK(twice.contains("ghoti.gh:9:"));
+
+        // One of the two says which targets it is for, and the other is for every target
+        const auto overlapping{refused(
+            with("    .artifacts = &.{\n        .{ .name = \"tide\", .kind = .exe, .root = "
+                 "\"a.gh\", .when = .{ .os = .windows } },\n        .{ .name = \"tide\", .kind = "
+                 ".exe, .root = \"a.gh\" },\n    },"),
+            {"a.gh"})};
+        CHECK(overlapping.contains("artifacts share a name only when each says with 'when'"));
+    }
+
+    SECTION("Artifacts that share a name, each for its own targets") {
+        const package_dir package{
+            with("    .artifacts = &.{\n        .{ .name = \"tide\", .kind = .exe, .root = "
+                 "\"win.gh\", .when = .{ .os = .windows } },\n        .{ .name = \"tide\", "
+                 ".kind = .exe, .root = \"posix.gh\", .when = .{ .none_of = &.{ .{ .os = "
+                 ".windows } } } },\n    },"),
+            {"win.gh", "posix.gh"}};
+        std::ostringstream said;
+        const auto         loaded{package::load(package.path(), said)};
+        INFO(said.str());
+        const auto& manifest{UNWRAP(loaded)};
+        REQUIRE(manifest.artifacts.size() == 2);
+        const auto windows{codegen::target_facts::resolve("x86_64-pc-windows-msvc")};
+        const auto linux{codegen::target_facts::resolve("x86_64-unknown-linux-gnu")};
+        CHECK(UNWRAP(manifest.find_artifact("tide", windows)).root.filename() == "win.gh");
+        CHECK(UNWRAP(manifest.find_artifact("tide", linux)).root.filename() == "posix.gh");
     }
 
     SECTION("A profile that inherits from nothing, or from itself") {

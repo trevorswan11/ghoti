@@ -138,12 +138,20 @@ class decoder {
 
     auto decode_artifact(const value& in, usize index) -> void {
         artifact built{.name = text_of(in, "name"), .root = {}};
+        built.when = condition_of(in.field("when"));
+        // One name may stand for an artifact per target, each saying with `when` which it is for
+        const auto conditional{[](const artifact& each) {
+            return each.when.what != condition::kind::ALWAYS;
+        }};
+        const auto taken{std::ranges::find(out_.artifacts, built.name, &artifact::name)};
         if (!is_name(built.name)) {
             report(where("artifacts", index, "name"),
                    "An artifact's name is letters, digits, '_' and '-'");
-        } else if (out_.find_artifact(built.name)) {
+        } else if (taken != out_.artifacts.end() && (!conditional(*taken) || !conditional(built))) {
             report(where("artifacts", index, "name"),
-                   fmt::format("The package already has an artifact named '{}'", built.name));
+                   fmt::format("The package already has an artifact named '{}'; artifacts share "
+                               "a name only when each says with 'when' which targets it is for",
+                               built.name));
         }
 
         const auto kind{in.field("kind")};
@@ -188,7 +196,6 @@ class decoder {
 
         const auto emit_h{in.field("emit_h")};
         built.emit_h            = emit_h && emit_h->flag();
-        built.when              = condition_of(in.field("when"));
         built.required_features = texts_of(in, "required_features");
         check_declared(built.required_features, where("artifacts", index, "required_features"));
         out_.artifacts.emplace_back(std::move(built));
@@ -459,10 +466,33 @@ auto manifest::find_dependency(std::string_view named) const -> stdx::option<con
     return *found;
 }
 
-auto manifest::library() const -> stdx::option<const artifact&> {
-    const auto found{std::ranges::find_if(artifacts, [](const artifact& each) {
-        return each.kind == artifact_kind::STATIC_LIB || each.kind == artifact_kind::DYNAMIC_LIB;
+auto manifest::find_artifact(std::string_view named, const codegen::target_facts& target) const
+    -> stdx::option<const artifact&> {
+    const auto found{std::ranges::find_if(artifacts, [&](const artifact& each) {
+        return each.name == named && each.when.holds(target);
     })};
+    if (found == artifacts.end()) { return stdx::none; }
+    return *found;
+}
+
+namespace {
+
+[[nodiscard]] auto is_library(const artifact& each) -> bool {
+    return each.kind == artifact_kind::STATIC_LIB || each.kind == artifact_kind::DYNAMIC_LIB;
+}
+
+} // namespace
+
+auto manifest::library() const -> stdx::option<const artifact&> {
+    const auto found{std::ranges::find_if(artifacts, is_library)};
+    if (found == artifacts.end()) { return stdx::none; }
+    return *found;
+}
+
+auto manifest::library(const codegen::target_facts& target) const
+    -> stdx::option<const artifact&> {
+    const auto found{std::ranges::find_if(
+        artifacts, [&](const artifact& each) { return is_library(each) && each.when.holds(target); })};
     if (found == artifacts.end()) { return stdx::none; }
     return *found;
 }
