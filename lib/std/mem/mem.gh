@@ -509,6 +509,85 @@ test ends_with {
     @expect(!ends_with(u8, "Bob", "Bobby"));
 }
 
+/// Copies `slices` end to end into one slice separated by `separator`.
+/// - The caller owns the returned slice
+/// - An empty `separator` concatenates them
+/// - Time complexity: O(total length)
+pub const join = fn(
+    comptime T: type,
+    alloc: Allocator,
+    separator: []T,
+    slices: [][]T,
+): std.Result([]mut T, AllocError) {
+    let mut len = 0uz;
+    for (slices) |slice| {
+        let .{ |sum|, |overflowed| } = @addWithOverflow(len, slice.len);
+        if (overflowed) return .err(.out_of_memory);
+        len = sum;
+    }
+    if (slices.len > 1uz) {
+        let .{ |seps|, |seps_overflowed| } = @mulWithOverflow(separator.len, slices.len - 1uz);
+        if (seps_overflowed) return .err(.out_of_memory);
+        let .{ |sum|, |overflowed| } = @addWithOverflow(len, seps);
+        if (overflowed) return .err(.out_of_memory);
+        len = sum;
+    }
+
+    let out = alloc.alloc(T, len)?;
+    let mut at = 0uz;
+    for (slices, 0..) |slice, i| {
+        if (i > 0uz) {
+            @memcpy(out[at..at + separator.len], separator);
+            at += separator.len;
+        }
+        @memcpy(out[at..at + slice.len], slice);
+        at += slice.len;
+    }
+    return .ok(out);
+};
+
+test join "puts the separator between each two" {
+    let alloc = std.testing.allocator;
+    let parts: [3][]u8 = .{ "/nix/store", "raylib", "include" };
+    let path = join(u8, alloc, "/", parts[0..])?;
+    defer alloc.free(path);
+    @expect(eql(u8, path, "/nix/store/raylib/include"));
+}
+
+test join "with no separator, concatenates" {
+    let alloc = std.testing.allocator;
+    let parts: [2][]u8 = .{ "abc", "def" };
+    let both = join(u8, alloc, "", parts[0..])?;
+    defer alloc.free(both);
+    @expect(eql(u8, both, "abcdef"));
+}
+
+test join "any element type, empty slices included" {
+    let alloc = std.testing.allocator;
+    let a: [2]i32 = .{ 1, 2 };
+    let b: [0]i32 = .{};
+    let c: [1]i32 = .{ 3 };
+    let sep: [1]i32 = .{ 0 };
+    let parts: [3][]i32 = .{ a[..], b[..], c[..] };
+    let joined = join(i32, alloc, sep[0..], parts[0..])?;
+    defer alloc.free(joined);
+    let want: [5]i32 = .{ 1, 2, 0, 0, 3 };
+    @expect(eql(i32, joined, want[0..]));
+}
+
+test join "nothing to join, or one slice" {
+    let alloc = std.testing.allocator;
+    let none: [0][]u8 = .{};
+    let empty = join(u8, alloc, ", ", none[0..])?;
+    defer alloc.free(empty);
+    @expect(empty.len == 0uz);
+
+    let one: [1][]u8 = .{ "solo" };
+    let solo = join(u8, alloc, ", ", one[0..])?;
+    defer alloc.free(solo);
+    @expect(eql(u8, solo, "solo"));
+}
+
 /// Reads an integer from the leading bytes of `bytes` in the given byte order.
 /// Asserts that `bytes` holds at least `(@bitSizeOf(T) + 7) / 8` bytes.
 pub const read_int = fn(comptime T: type, bytes: []u8, endian: std.target.Endian): T {

@@ -1946,3 +1946,4 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Ported from Rust's hashbrown/Google's SwissTable
     - Uses SIMD probing for efficiency and Rapidhash as its backing hasher by default
 - `std.process.env_var(allocator, name)` reads an environment variable into memory from `allocator`, or says it is `not_present`, its name `invalid_name`, the allocator `out_of_memory`, or the value `not_unicode` on Windows. A build script can read what its `env` names with it
+- `std.mem.join(T, alloc, separator, slices)` copies slices of any element type end to end into one from `alloc`, with `separator` between each two; an empty separator concatenates them
