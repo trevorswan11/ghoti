@@ -82,8 +82,7 @@ struct compile_options {
     bool debug_info{false};
 };
 
-// Compiles the C source `options.header` names into the object at `object`. Nothing is
-// translated. LLVM's targets are registered by whoever calls this
+// Compiles the C source `options.header` names into `object`, once its caller registered targets
 [[nodiscard]] auto compile(const read_options&          options,
                            const std::filesystem::path& object,
                            const compile_options&       how) -> read_result;

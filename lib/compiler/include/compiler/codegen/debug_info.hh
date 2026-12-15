@@ -17,8 +17,7 @@
 
 namespace ghoti::codegen {
 
-// The debug info of one LLVM module: its compile unit, a file per source and a subprogram per
-// function. The module's target triple is read when this is made, to pick DWARF or CodeView
+// One module's debug info, DWARF or CodeView by its target: its unit, files and subprograms
 class debug_info {
   public:
     debug_info(llvm::Module& mod, std::string_view root_file, bool optimized);

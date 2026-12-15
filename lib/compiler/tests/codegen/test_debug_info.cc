@@ -32,8 +32,7 @@ namespace ghoti::tests {
 
 namespace {
 
-// `twice` on line 2 with its body on line 3, `main` on line 3 with its body on line 4. The helpers
-// name the root `test.gh`
+// `twice` is on line 2 and its body on 3, `main` on 3 and its body on 4, in the root `test.gh`
 constexpr std::string_view MAIN{R"(
 import "helper.gh" as helper;
 pub const main = fn(): i32 {
@@ -112,8 +111,7 @@ TEST_CASE("Debug info survives closures and the C ABI's rewrites, unoptimized an
     codegen::llvm_scope   scope;
     stdx::untracked_scope untracked_guard;
 
-    // A thin function passed as an erased one goes through a trampoline made mid-function, and a
-    // struct passed by value to a C function is rewritten after lowering
+    // A thin fn passed as an erased one gets a trampoline, a C struct argument is rewritten later
     constexpr auto input = R"(
         const twice = fn(x: i32): i32 { return x * 2; };
         const apply = fn(f: fn(x: i32): i32, v: i32): i32 { return f(v); };
