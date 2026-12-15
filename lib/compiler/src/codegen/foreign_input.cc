@@ -169,8 +169,7 @@ constexpr std::array FOREIGN_LANGUAGES{
     return stdx::box<llvm::Module>{mod.release()};
 }
 
-// Calls `visit` on each object in `path`, an object, LLVM bitcode or an archive of them. False
-// when it is none of those
+// Calls `visit` on each object, archive, or LLVM bc in `path`. False when it is none of those
 template <typename Visit>
 [[nodiscard]] auto each_object(const std::filesystem::path& path, Visit&& visit) -> bool {
     // Bitcode, which LTO links, is only read in a context of its own
