@@ -1,6 +1,5 @@
 #pragma once
 
-#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -9,21 +8,14 @@
 #include <gsl/span>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
-#include <stdx/result.hh>
 #include <stdx/types.hh>
 
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
-#include "compiler/gir/const_value.hh"
-#include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
 #include "support/big_int.hh"
 
-namespace ghoti::mod { struct module_t; } // namespace ghoti::mod
-
 namespace ghoti::sema {
-
-struct context;
 
 namespace pattern {
 
@@ -79,24 +71,6 @@ struct node {
     big_int                    hi{};
     bool                       boolean{false};
     std::vector<capture_site>  captures{};
-};
-
-// What elaboration needs from the pass running it
-struct host {
-    // Types a value leaf against its column, reporting why it can't match. Absent once resolved
-    std::function<stdx::option<diagnostic>(ast::node_id, type&)> resolve_leaf;
-    std::function<stdx::option<gir::const_value>(ast::node_id)>  fold;
-    // Resolves a qualifier such as `Shape` in `Shape.circle(...)`, and gives the type it names
-    std::function<stdx::option<type&>(ast::node_id)> denoted_type_of;
-    // Sizes an array whose length was deferred until now
-    std::function<type&(type&)> concrete;
-};
-
-struct elaboration_context {
-    mod::module_t& mod;
-    context&       ctx;
-    const host&    callbacks;
-    u32            target_ptr_bits;
 };
 
 // One alternative of one arm, tried in the order given
