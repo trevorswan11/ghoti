@@ -691,6 +691,8 @@ class compilation {
     [[nodiscard]] auto
     enum_valid_range(const nominal& n, sema::type& underlying, bool non_exhaustive) const
         -> stdx::option<sema::valid_range>;
+    // `n`'s variant values as the type keeps them, for what reads it without the analysis
+    [[nodiscard]] auto enum_variant_values(const nominal& n) -> gsl::span<const u128>;
     // An enum with no declaration in any AST, its variants given here
     auto synthesize_enum(nominal&                                    n,
                          gsl::span<const std::string>                names,

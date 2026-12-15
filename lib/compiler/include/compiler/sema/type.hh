@@ -349,6 +349,8 @@ struct enum_t {
     stdx::option<ast::node_id> node{};
     // The values an exhaustive enum's backing integer may hold, which cover its declared ones
     stdx::option<valid_range> valid{};
+    // Each variant's value as 128 two's-complement bits, empty for an enum no declaration made
+    gsl::span<const u128> variant_values{};
 
     [[nodiscard]] auto variant_count() const noexcept -> usize { return variant_names.size(); }
 

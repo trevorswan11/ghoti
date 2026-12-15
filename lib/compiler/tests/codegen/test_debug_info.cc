@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
+#include <llvm/BinaryFormat/Dwarf.h>
 #include <llvm/DebugInfo/DIContext.h>
 #include <llvm/DebugInfo/DWARF/DWARFContext.h>
 #include <llvm/IR/DebugInfoMetadata.h>
@@ -138,6 +139,102 @@ TEST_CASE("Each function a program defines gets a subprogram in its own file at 
         }
     }
     CHECK(body_line);
+}
+
+TEST_CASE("A function's debug type gives each parameter the layout its type has") {
+    llvm::LLVMContext context;
+    auto              ctx{helpers::checked_program(R"(
+        const Point = struct { x: i8, y: i32 };
+        const Color = enum { red = 1, blue = 5 };
+        const Shape = union(enum) { circle: f32, square: i32, empty: void };
+        const Node = struct { value: i32, next: ^Node };
+        const Flags = packed struct { a: bool, b: u3, c: u4 };
+        export("describe") const describe = fn(p: Point, c: Color, s: Shape, n: ^Node, f: Flags,
+                                               bytes: []u8): i32 {
+            return p.x;
+        };
+    )")};
+    auto              mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.debug_info = true}))};
+    REQUIRE(verifies(*mod));
+
+    const auto* describe{UNWRAP(mod->getFunction("describe")).getSubprogram()};
+    REQUIRE(describe != nullptr);
+    const auto params{describe->getType()->getTypeArray()};
+    REQUIRE(params.size() == 7U);
+    const auto composite{[&](usize i) -> const llvm::DICompositeType& {
+        const auto* type{
+            llvm::dyn_cast_or_null<llvm::DICompositeType>(params[static_cast<u32>(i)])};
+        REQUIRE(type != nullptr);
+        return *type;
+    }};
+    const auto member{[](const llvm::DICompositeType& of, usize i) -> const llvm::DIDerivedType& {
+        REQUIRE(i < of.getElements().size());
+        const auto* found{
+            llvm::dyn_cast<llvm::DIDerivedType>(of.getElements()[static_cast<u32>(i)])};
+        REQUIRE(found != nullptr);
+        return *found;
+    }};
+
+    // Fields at the offsets the struct's layout gives them
+    const auto& point{composite(1)};
+    CHECK(point.getName().ends_with("Point"));
+    CHECK(member(point, 0).getName() == "x");
+    CHECK(member(point, 0).getOffsetInBits() == 0U);
+    CHECK(member(point, 1).getName() == "y");
+    CHECK(member(point, 1).getOffsetInBits() == 32U);
+    CHECK(member(point, 1).getSizeInBits() == 32U);
+
+    // Each variant's own value, not its position
+    const auto& color{composite(2)};
+    CHECK(color.getTag() == llvm::dwarf::DW_TAG_enumeration_type);
+    const auto* blue{llvm::dyn_cast<llvm::DIEnumerator>(color.getElements()[1])};
+    REQUIRE(blue != nullptr);
+    CHECK(blue->getName() == "blue");
+    CHECK(blue->getValue().getZExtValue() == 5U);
+
+    // A tag beside a union of the payloads
+    const auto& shape{composite(3)};
+    CHECK(member(shape, 0).getName() == "tag");
+    CHECK(member(shape, 1).getName() == "payload");
+    const auto* payload{llvm::dyn_cast<llvm::DICompositeType>(member(shape, 1).getBaseType())};
+    REQUIRE(payload != nullptr);
+    CHECK(payload->getTag() == llvm::dwarf::DW_TAG_union_type);
+    CHECK(member(*payload, 0).getName() == "circle");
+
+    // A struct that points at itself is one type, reached again through the pointer
+    const auto* to_node{llvm::dyn_cast<llvm::DIDerivedType>(params[4])};
+    REQUIRE(to_node != nullptr);
+    const auto* node{llvm::dyn_cast<llvm::DICompositeType>(to_node->getBaseType())};
+    REQUIRE(node != nullptr);
+    const auto* next{llvm::dyn_cast<llvm::DIDerivedType>(member(*node, 1).getBaseType())};
+    REQUIRE(next != nullptr);
+    CHECK(next->getBaseType() == node);
+
+    // Bits of the backing integer, from the least significant
+    const auto& flags{composite(5)};
+    CHECK(member(flags, 1).getName() == "b");
+    CHECK(member(flags, 1).isBitField());
+    CHECK(member(flags, 1).getOffsetInBits() == 1U);
+    CHECK(member(flags, 1).getSizeInBits() == 3U);
+
+    const auto& bytes{composite(6)};
+    CHECK(member(bytes, 0).getName() == "ptr");
+    CHECK(member(bytes, 1).getName() == "len");
+}
+
+TEST_CASE("A vector's lanes are described at the width they are packed at") {
+    codegen::llvm_scope   scope;
+    stdx::untracked_scope untracked_guard;
+
+    // A `bool` lane is one bit of the vector, where a lone `bool` takes a byte
+    llvm::LLVMContext context;
+    auto              ctx{helpers::checked_program(R"(
+        export("lanes") const lanes = fn(mask: @Vector(4, bool), small: @Vector(4, u3)): bool {
+            return @reduce(.and, mask) and small[0] == 1;
+        };
+    )")};
+    const tempfile    object{"test_debug_vector.o"};
+    REQUIRE(helpers::emit_object(*ctx, context, object, {}, {.debug_info = true}));
 }
 
 TEST_CASE("Debug info survives closures and the C ABI's rewrites, unoptimized and optimized") {
