@@ -61,6 +61,9 @@ LLD_HAS_DRIVER(mingw)
 LLD_HAS_DRIVER(elf)
 LLD_HAS_DRIVER(wasm)
 
+// Clears the flag wasm-ld leaves set after a link, in `third-party/llvm/shims/lld_wasm_relink.cpp`
+extern "C" void ghoti_lld_wasm_allow_lto();
+
 namespace ghoti::codegen {
 
 namespace {
@@ -468,6 +471,7 @@ auto add_lto_args(std::vector<std::string>& args, const llvm::Triple& triple, op
             } else if (triple.isOSWindows()) {
                 success = lld::coff::link(args, null_stream, error_stream, false, false);
             } else if (triple.isWasm()) {
+                ghoti_lld_wasm_allow_lto();
                 success = lld::wasm::link(args, null_stream, error_stream, false, false);
             } else {
                 success = lld::elf::link(args, null_stream, error_stream, false, false);
