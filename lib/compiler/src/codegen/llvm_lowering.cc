@@ -1661,6 +1661,21 @@ auto llvm_lowering::lower_function(const gir::function& fn) -> llvm::Function* {
         }
     }
 
+    // Each named parameter, numbered from 1 as the signature is written
+    if (scope_) {
+        for (u32 arg{0}; const auto& param : fn.get_params()) {
+            ++arg;
+            auto* held{get_local_opt(param->id).value_or(nullptr)};
+            if (held == nullptr || param->name.empty() || param->name == "_") { continue; }
+            const gir::function::variable var{.name       = param->name,
+                                              .type       = param->type,
+                                              .line       = fn.get_line(),
+                                              .column     = fn.get_column(),
+                                              .is_address = llvm::isa<llvm::AllocaInst>(held)};
+            debug_->describe_variable(*scope_, var, *held, arg, *builder_.GetInsertBlock());
+        }
+    }
+
     if (fn.get_is_test()) {
         builder_.CreateStore(builder_.getInt1(false), get_or_create_test_failed_flag());
         builder_.CreateStore(builder_.getInt1(false), get_or_create_test_skipped_flag());
@@ -1949,6 +1964,15 @@ auto llvm_lowering::lower_instruction(const gir::instruction& inst) -> void {
     }
 
     if (result_val && inst.result) { set_local(*inst.result, result_val); }
+    if (inst.result) { describe_variable(*inst.result); }
+}
+
+auto llvm_lowering::describe_variable(gir::local_id id) -> void {
+    if (!scope_ || !lowering_fn_) { return; }
+    const auto var{lowering_fn_->variable_of(id)};
+    auto*      place{var ? get_local_opt(id).value_or(nullptr) : nullptr};
+    if (place == nullptr) { return; }
+    debug_->describe_variable(*scope_, *var, *place, 0, *builder_.GetInsertBlock());
 }
 
 auto llvm_lowering::emit_alloca(const gir::instruction& inst) -> llvm::Value* {

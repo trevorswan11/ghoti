@@ -49,6 +49,14 @@ class debug_info {
     // The debug type of `type`, null for `void` and `noreturn`, which LLVM spells that way
     [[nodiscard]] auto type_of(const sema::type& type) -> llvm::DIType*;
 
+    // Describes `var`, held at `place`, as a variable of `scope` from the end of `block` on. `arg`
+    // numbers a parameter from 1, and is 0 for any other local
+    auto describe_variable(llvm::DISubprogram&            scope,
+                           const gir::function::variable& var,
+                           llvm::Value&                   place,
+                           u32                            arg,
+                           llvm::BasicBlock&              block) -> void;
+
     // Resolves what the subprograms left open, which the module needs before it is verified
     auto finalize() -> void;
 

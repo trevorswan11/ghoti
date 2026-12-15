@@ -228,6 +228,8 @@ class llvm_lowering {
     // `@byteSwap` of an integer or integer vector, widened a byte first when its byte count is odd
     auto emit_byte_swap(llvm::Value* value) -> llvm::Value*;
 
+    // Describes the source variable the local `id` holds, if it is one, where it was just defined
+    auto describe_variable(gir::local_id id) -> void;
     auto emit_ret(const gir::instruction& inst) -> void;
     auto emit_goto(const gir::instruction& inst) -> void;
     auto emit_cond_goto(const gir::instruction& inst) -> void;

@@ -111,11 +111,16 @@ auto debug_info::define_function(llvm::Function& fn, const gir::function& from)
         }
     }
 
-    // The linkage name only when it isn't the name written, as C's would be
-    const auto name{as_ref(from.get_source_name())};
-    const auto linkage{fn.getName() == name ? llvm::StringRef{} : fn.getName()};
-    auto*      subprogram{builder_.createFunction(
-        &file, name, linkage, &file, from.get_line(), type, from.get_line(), written, flags)};
+    // No linkage name, as a C unit has none: a debugger shows the one given over the name written
+    auto* subprogram{builder_.createFunction(&file,
+                                             as_ref(from.get_source_name()),
+                                             {},
+                                             &file,
+                                             from.get_line(),
+                                             type,
+                                             from.get_line(),
+                                             written,
+                                             flags)};
     fn.setSubprogram(subprogram);
     return *subprogram;
 }
@@ -130,6 +135,28 @@ auto debug_info::location(llvm::DISubprogram& scope, stdx::option<source_locatio
 
 auto debug_info::declaration(llvm::DISubprogram& scope) -> llvm::DILocation* {
     return llvm::DILocation::get(module_.getContext(), scope.getLine(), 0, &scope);
+}
+
+auto debug_info::describe_variable(llvm::DISubprogram&            scope,
+                                   const gir::function::variable& var,
+                                   llvm::Value&                   place,
+                                   u32                            arg,
+                                   llvm::BasicBlock&              block) -> void {
+    auto* type{type_of(var.type)};
+    if (type == nullptr) { return; }
+
+    // Unoptimized code keeps a variable even where nothing reads it, so a debugger can show it
+    auto* file{scope.getFile()};
+    auto* local{arg != 0 ? builder_.createParameterVariable(
+                               &scope, as_ref(var.name), arg, file, var.line, type, !optimized_)
+                         : builder_.createAutoVariable(
+                               &scope, as_ref(var.name), file, var.line, type, !optimized_)};
+    const auto* at{llvm::DILocation::get(module_.getContext(), var.line, var.column, &scope)};
+    if (var.is_address) {
+        builder_.insertDeclare(&place, local, builder_.createExpression(), at, &block);
+    } else {
+        builder_.insertDbgValueIntrinsic(&place, local, builder_.createExpression(), at, &block);
+    }
 }
 
 auto debug_info::finalize() -> void { builder_.finalize(); }

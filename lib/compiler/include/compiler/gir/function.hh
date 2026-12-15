@@ -5,6 +5,7 @@
 #include <utility>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
 #include <gsl/pointers>
 #include <gsl/span>
 #include <stdx/arena.hh>
@@ -35,6 +36,17 @@ class function {
         // Which argument this is as the call was written, when erased `comptime` parameters or a
         // hidden environment move it from its slot here
         stdx::opt_size source_position{};
+    };
+
+    // The source variable a local holds, for a debugger: its slot's address, or its value where it
+    // was never stored in one
+    struct variable {
+        std::string name;
+        sema::type& type;
+        // Where it is declared, 1-based
+        u32  line;
+        u32  column;
+        bool is_address;
     };
 
     // Another symbol for this function, from a second `@export`
@@ -115,6 +127,17 @@ class function {
     }
 
     auto add_param(std::string name, sema::type& param_type) -> parameter&;
+
+    // Names `id` as the source variable `var`, keeping the first name a local is given
+    auto name_variable(local_id id, variable var) -> void {
+        variables_.try_emplace(id, std::move(var));
+    }
+    [[nodiscard]] auto variable_of(local_id id) const -> stdx::option<const variable&> {
+        if (const auto found{variables_.find(id)}; found != variables_.end()) {
+            return found->second;
+        }
+        return stdx::none;
+    }
     auto add_segment() -> segment&;
 
     [[nodiscard]] auto get_segment(this auto&& self, segment_id id) -> auto& {
@@ -143,29 +166,30 @@ class function {
     [[nodiscard]] auto reachable_segments() const -> std::vector<bool>;
 
   private:
-    ghoti::arena&                          arena_;
-    const ip::pool&                        constants_;
-    std::string                            name_;
-    std::string                            qualified_name_;
-    std::string                            source_name_;
-    gsl::not_null<sema::type*>             type_;
-    std::vector<gsl::not_null<parameter*>> params_;
-    std::vector<gsl::not_null<segment*>>   segments_;
-    usize                                  next_local_index_{0};
-    bool                                   is_test_{false};
-    bool                                   is_comptime_{false};
-    bool                                   is_variadic_{false};
-    bool                                   is_weak_{false};
-    sema::resolved_attributes              attributes_{};
-    ast::calling_convention                calling_conv_{ast::calling_convention::C};
-    gir::linkage                           linkage_{linkage::INTERNAL};
-    std::string                            abi_name_{"c"};
-    std::string                            link_name_;
-    std::vector<alias>                     aliases_;
-    std::string                            test_desc_;
-    std::string                            source_file_;
-    u32                                    line_{1};
-    u32                                    column_{1};
+    ghoti::arena&                                    arena_;
+    const ip::pool&                                  constants_;
+    std::string                                      name_;
+    std::string                                      qualified_name_;
+    std::string                                      source_name_;
+    gsl::not_null<sema::type*>                       type_;
+    std::vector<gsl::not_null<parameter*>>           params_;
+    std::vector<gsl::not_null<segment*>>             segments_;
+    usize                                            next_local_index_{0};
+    bool                                             is_test_{false};
+    bool                                             is_comptime_{false};
+    bool                                             is_variadic_{false};
+    bool                                             is_weak_{false};
+    sema::resolved_attributes                        attributes_{};
+    ast::calling_convention                          calling_conv_{ast::calling_convention::C};
+    gir::linkage                                     linkage_{linkage::INTERNAL};
+    std::string                                      abi_name_{"c"};
+    std::string                                      link_name_;
+    std::vector<alias>                               aliases_;
+    ankerl::unordered_dense::map<local_id, variable> variables_;
+    std::string                                      test_desc_;
+    std::string                                      source_file_;
+    u32                                              line_{1};
+    u32                                              column_{1};
 };
 
 } // namespace ghoti::gir
