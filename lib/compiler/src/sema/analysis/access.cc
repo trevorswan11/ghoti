@@ -49,6 +49,10 @@ namespace {
 
 auto analyzer::spill(const gir::value& v, sema::type& type, bool to_entry) -> place {
     if (to_entry) {
+        // What is built on entry has no line, so a debugger stops after it as it does a prologue
+        const auto here{builder_.get_location()};
+        builder_.set_location(stdx::none);
+        const auto back{gsl::finally([&] { builder_.set_location(here); })};
         const auto slot{builder_.emit_alloca_in_entry(type)};
         builder_.emit_store_in_entry(slot, v);
         return place{.address = gir::value{slot, type}, .pointee = &type, .is_mutable = false};

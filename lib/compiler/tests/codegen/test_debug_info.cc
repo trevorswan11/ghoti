@@ -10,12 +10,16 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
+#include <llvm/Analysis/ValueTracking.h>
 #include <llvm/BinaryFormat/Dwarf.h>
 #include <llvm/DebugInfo/DIContext.h>
 #include <llvm/DebugInfo/DWARF/DWARFContext.h>
+#include <llvm/IR/Constants.h>
 #include <llvm/IR/DebugInfoMetadata.h>
 #include <llvm/IR/DebugProgramInstruction.h>
 #include <llvm/IR/Function.h>
+#include <llvm/IR/InstIterator.h>
+#include <llvm/IR/Instructions.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Verifier.h>
@@ -138,7 +142,8 @@ TEST_CASE("Each function a program defines gets a subprogram in its own file at 
         for (const auto& block : fn) {
             for (const auto& inst : block) {
                 const auto& at{inst.getDebugLoc()};
-                body_line = body_line || (at && at.getLine() == 3 && at->getScope() == twice);
+                body_line = body_line ||
+                            (at && at.getLine() == 3 && at->getScope()->getSubprogram() == twice);
             }
         }
     }
@@ -271,6 +276,148 @@ TEST_CASE("Parameters, locals and captures are variables a debugger finds by nam
     CHECK(variables["total"].valued);
     CHECK(variables["p"].declared);
     CHECK(variables.contains("item"));
+}
+
+TEST_CASE("A parameter the ABI passes in pieces or by pointer is found where it is rebuilt") {
+    llvm::LLVMContext context;
+    auto              ctx{helpers::checked_program(R"(
+        const Point = struct { x: i32, y: i32 };
+        const Shape = union(enum) { circle: u32, rect: Point, none: void };
+        const scale = fn(p: Point, by: i32): i32 { return p.x * by + p.y; };
+        const measure = fn(shape: Shape): i32 {
+            return match (shape) {
+                .circle(|r|) => @intCast(i32, r),
+                .rect(|p|) => p.x * p.y,
+                .none => 0,
+            };
+        };
+        pub const main = fn(): i32 {
+            return scale(Point{ .x = 4, .y = 5 }, 2) + measure(Shape{ .circle = 3 });
+        };
+    )")};
+    auto mod{UNWRAP(helpers::emit_llvm_ir_executable(*ctx, context, {.debug_info = true}))};
+    REQUIRE(verifies(*mod));
+
+    for (const auto [fn_name, param] : {std::pair{"scale", "p"}, std::pair{"measure", "shape"}}) {
+        CAPTURE(fn_name, param);
+        const auto&                    fn{UNWRAP(mod->getFunction(fn_name))};
+        const llvm::DbgVariableRecord* found{nullptr};
+        for (const auto& inst : llvm::instructions(fn)) {
+            for (const auto& wrapped : llvm::filterDbgVars(inst.getDbgRecordRange())) {
+                if (wrapped.get().getVariable()->getName() == param) { found = &wrapped.get(); }
+            }
+        }
+
+        // The rewrite takes the old argument away, so the record names the memory it is copied to
+        REQUIRE(found != nullptr);
+        CHECK(found->isDbgDeclare());
+        CHECK_FALSE(llvm::isa<llvm::UndefValue>(found->getAddress()));
+
+        // The copy has no line, so a debugger stopping after the prologue sees it made
+        const auto* home{found->getAddress()};
+        for (const auto& inst : llvm::instructions(fn)) {
+            const auto* store{llvm::dyn_cast<llvm::StoreInst>(&inst)};
+            if (store && llvm::getUnderlyingObject(store->getPointerOperand()) == home &&
+                inst.getDebugLoc()) {
+                CHECK(inst.getDebugLoc().getLine() == 0U);
+            }
+        }
+    }
+}
+
+TEST_CASE("A loop's step is placed at its loop, not at its body's last line") {
+    llvm::LLVMContext context;
+    auto              ctx{helpers::checked_program(R"(
+        export("total") const total = fn(items: []i32): i32 {
+            let mut sum: i32 = 0;
+            for (items) |item| {
+                sum += item;
+            }
+            return sum;
+        };
+    )")};
+    auto              mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.debug_info = true}))};
+    REQUIRE(verifies(*mod));
+
+    // Line 5 is the body's one statement, so everything on it is in the body's block
+    const llvm::DILocalScope* body{nullptr};
+    usize                     on_line{0};
+    for (const auto& inst : llvm::instructions(UNWRAP(mod->getFunction("total")))) {
+        for (const auto& wrapped : llvm::filterDbgVars(inst.getDbgRecordRange())) {
+            if (wrapped.get().getVariable()->getName() == "item") {
+                body = wrapped.get().getVariable()->getScope();
+            }
+        }
+        if (const auto& at{inst.getDebugLoc()}; at && at.getLine() == 5U) {
+            ++on_line;
+            CHECK(at->getScope() == body);
+        }
+    }
+    CHECK(on_line > 0U);
+}
+
+TEST_CASE("A known binding is a variable too, and each body's variables are scoped to it") {
+    llvm::LLVMContext context;
+    auto              ctx{helpers::checked_program(R"(
+        const Color = enum { red = 1, blue = 5 };
+        export("pick") const pick = fn(items: []i32, flag: bool): i32 {
+            let tint = Color.blue;
+            let limit: i32 = 10;
+            let scale = 3;
+            let mut total: i32 = 0;
+            for (items) |item| {
+                total += item;
+            }
+            if (flag) {
+                let step: i32 = total + 1;
+                total += step;
+            } else {
+                let step: i32 = total - 1;
+                total -= step;
+            }
+            if (tint == .blue) { total += limit * scale; }
+            return total;
+        };
+    )")};
+    auto              mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.debug_info = true}))};
+    REQUIRE(verifies(*mod));
+
+    std::vector<const llvm::DbgVariableRecord*> records;
+    for (const auto& block : UNWRAP(mod->getFunction("pick"))) {
+        for (const auto& inst : block) {
+            for (const auto& wrapped : llvm::filterDbgVars(inst.getDbgRecordRange())) {
+                records.emplace_back(&wrapped.get());
+            }
+        }
+    }
+    const auto named{[&](std::string_view name) {
+        return records | std::views::filter([&](const llvm::DbgVariableRecord* record) {
+                   return record->getVariable()->getName() == llvm::StringRef{name};
+               }) |
+               std::ranges::to<std::vector<const llvm::DbgVariableRecord*>>();
+    }};
+
+    // A value known as the binding is made is given as that value
+    for (const auto* known : {"tint", "limit", "scale"}) {
+        CAPTURE(known);
+        const auto found{named(known)};
+        REQUIRE_FALSE(found.empty());
+        CHECK(found.front()->isDbgValue());
+        CHECK(llvm::isa<llvm::Constant>(found.front()->getValue()));
+    }
+    const auto tint{named("tint")};
+    CHECK(llvm::cast<llvm::ConstantInt>(tint.front()->getValue())->getZExtValue() == 5U);
+
+    // A capture lives in its loop's body, not in the function's scope
+    const auto item{named("item")};
+    REQUIRE_FALSE(item.empty());
+    CHECK(llvm::isa<llvm::DILexicalBlock>(item.front()->getVariable()->getScope()));
+
+    // Each arm's `step` is a variable of its own arm
+    const auto step{named("step")};
+    REQUIRE(step.size() == 2U);
+    CHECK(step[0]->getVariable() != step[1]->getVariable());
+    CHECK(step[0]->getVariable()->getScope() != step[1]->getVariable()->getScope());
 }
 
 TEST_CASE("A vector's lanes are described at the width they are packed at") {

@@ -23,6 +23,7 @@ auto builder::emit_instruction(instruction_draft draft) -> instruction& {
     PROFILE_FINE_FUNCTION();
     ASSERT(segment_, "Cannot emit instruction without an active segment");
     if (!draft.location && location_) { draft.location = location_; }
+    if (!draft.scope && scope_) { draft.scope = scope_; }
     if (splice_) { return segment_->insert_before_terminator(draft); }
     return segment_->append(draft);
 }

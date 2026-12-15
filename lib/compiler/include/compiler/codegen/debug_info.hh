@@ -40,8 +40,12 @@ class debug_info {
     auto define_function(llvm::Function& fn, const gir::function& from) -> llvm::DISubprogram&;
 
     // `at`, a 0-based source location, in `scope`. Line 0 when the compiler made the code itself
-    [[nodiscard]] auto location(llvm::DISubprogram& scope, stdx::option<source_location> at)
+    [[nodiscard]] auto location(llvm::DILocalScope& scope, stdx::option<source_location> at)
         -> llvm::DILocation*;
+
+    // A block inside `parent` that starts at `line` and `column`
+    [[nodiscard]] auto lexical_block(llvm::DILocalScope& parent, u32 line, u32 column)
+        -> llvm::DILexicalBlock&;
 
     // Where `scope`'s function is declared
     [[nodiscard]] auto declaration(llvm::DISubprogram& scope) -> llvm::DILocation*;
@@ -50,7 +54,7 @@ class debug_info {
     [[nodiscard]] auto type_of(const sema::type& type) -> llvm::DIType*;
 
     // Describes `var` at `place` from the end of `block`, as parameter `arg` from 1, else a local
-    auto describe_variable(llvm::DISubprogram&            scope,
+    auto describe_variable(llvm::DILocalScope&            scope,
                            const gir::function::variable& var,
                            llvm::Value&                   place,
                            u32                            arg,
