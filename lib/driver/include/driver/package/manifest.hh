@@ -74,8 +74,8 @@ struct artifact {
     // `link.c_runtime` by its enumerator, `detect` when the manifest leaves it out
     std::string c_runtime{"detect"};
     // `link.mingw_dir` from the package's folder, empty when the manifest leaves it out
-    std::filesystem::path              mingw_dir{};
-    bool                               emit_h{false};
+    std::filesystem::path mingw_dir{};
+    bool                  emit_h{false};
     // The features that have to be on for it to be built
     std::vector<std::string> required_features{};
     condition                when{};

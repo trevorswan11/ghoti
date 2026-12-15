@@ -6,9 +6,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 #include <fmt/format.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/TargetParser/Triple.h>
+#include <stdx/enum.hh>
 #include <stdx/harness/hooks.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
@@ -31,13 +33,13 @@ namespace {
 constexpr std::string_view X86_64{"x86_64-w64-windows-gnu"};
 
 // A fake MinGW runtime: its `exit` adds 100, plus 10 when `libmingw32`'s `__main` ran
-constexpr auto CRT2    = R"(
+constexpr std::string_view CRT2{R"(
     extern("ghoti_fake_runtime", "main") const program: fn(): c_int;
     extern("ghoti_fake_runtime", "exit") const exit: fn(code: c_int): noreturn;
     export("mainCRTStartup") const start = fn(): noreturn { exit(program()); };
     export("atexit") const atexit = fn(): c_int { return 0; };
-)";
-constexpr auto MINGW32 = R"(
+)"};
+constexpr std::string_view MINGW32{R"(
     extern("kernel32", "ExitProcess") const ExitProcess: extern fn(
         code: u32,
     ) callconv(.winapi): noreturn;
@@ -46,19 +48,19 @@ constexpr auto MINGW32 = R"(
     export("exit") const exit = fn(code: c_int): noreturn {
         ExitProcess(@bitCast(u32, code + 100 + 10 * ran_main_hook));
     };
-)";
-constexpr auto MINGWEX = R"(
+)"};
+constexpr std::string_view MINGWEX{R"(
     export("__mingw_helper") const helper = fn(): c_int { return 3; };
-)";
+)"};
 // A library gcc built, which calls into the runtime
-constexpr auto GCC_LIBRARY = R"(
+constexpr std::string_view GCC_LIBRARY{R"(
     extern("ghoti_fake_runtime", "__mingw_helper") const helper: fn(): c_int;
     export("gccish_value") const value = fn(): c_int { return helper() + 2; };
-)";
+)"};
 // A library that calls nothing of the runtime's
-constexpr auto PLAIN_LIBRARY = R"(
+constexpr std::string_view PLAIN_LIBRARY{R"(
     export("plain_value") const value = fn(): c_int { return 5; };
-)";
+)"};
 
 auto emit_object_for(std::string_view             source,
                      const std::filesystem::path& path,
@@ -88,8 +90,7 @@ auto touch(const std::filesystem::path& path) -> void { std::ofstream{path} << "
 } // namespace
 
 TEST_CASE("A C runtime setting reads back as the name it is written with") {
-    const auto runtime{
-        GENERATE(codegen::c_runtime::DETECT, codegen::c_runtime::NONE, codegen::c_runtime::MINGW)};
+    const auto runtime{GENERATE(from_range(stdx::enum_range<codegen::c_runtime>()))};
     CHECK(codegen::parse_c_runtime(codegen::c_runtime_name(runtime)) == runtime);
     CHECK_FALSE(codegen::parse_c_runtime("glibc"));
 }
@@ -203,12 +204,12 @@ TEST_CASE("A program linking a library that calls into the MinGW runtime starts 
     write_fake_runtime(dir, X86_64);
 
     // Each library is named only by the program that calls it, as only a named one is looked at
-    constexpr auto program = R"(
+    constexpr std::string_view program{R"(
         extern("{0}", "{0}_value") const value: fn(): c_int;
         pub const main = fn(): u8 {{ return @intCast(u8, value()); }};
-    )";
-    const auto     runtime{GENERATE(codegen::c_runtime::DETECT, codegen::c_runtime::MINGW)};
-    const auto     use_gcc{GENERATE(true, false)};
+    )"};
+    const auto runtime{GENERATE(codegen::c_runtime::DETECT, codegen::c_runtime::MINGW)};
+    const auto use_gcc{GENERATE(true, false)};
     CAPTURE(codegen::c_runtime_name(runtime), use_gcc);
 
     llvm::LLVMContext context;
@@ -240,13 +241,13 @@ TEST_CASE("A library that calls into the MinGW runtime fails to link without it,
     tempdir               dir{"mingw_runtime_off"};
     write_fake_runtime(dir, X86_64);
 
-    constexpr auto    program = R"(
+    constexpr std::string_view program{R"(
         extern("gccish", "gccish_value") const gccish: fn(): c_int;
         pub const main = fn(): u8 { return @intCast(u8, gccish()); };
-    )";
-    llvm::LLVMContext context;
-    auto              ctx{helpers::checked_program(program, {}, X86_64, false)};
-    tempfile          exe{"test_mingw_runtime_off"};
+    )"};
+    llvm::LLVMContext          context;
+    auto                       ctx{helpers::checked_program(program, {}, X86_64, false)};
+    tempfile                   exe{"test_mingw_runtime_off"};
     // The runtime is in a search folder but not named, and a search folder is never taken for one
     codegen::extra_linker_options linker_opts{helpers::default_linker_options()};
     std::vector                   dirs{dir.path};

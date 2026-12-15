@@ -73,9 +73,9 @@ struct raw_options {
     // `--c-runtime`: whether a windows-gnu link brings the MinGW C runtime
     std::string c_runtime{"detect"};
     // `--mingw-dir`: the MinGW lib directory that runtime comes from, empty for the shipped one
-    std::string                            mingw_dir;
-    std::vector<std::string>               warnings;
-    usize                                  error_limit{0};
+    std::string              mingw_dir;
+    std::vector<std::string> warnings;
+    usize                    error_limit{0};
 
     std::string emit_gir_path;
     std::string emit_llvm_ir_path;
