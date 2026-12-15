@@ -289,10 +289,9 @@ auto add_mingw_args(std::vector<std::string>&          args,
     }
     add_unix_libraries(args, linker_opts);
     add_builtins(args, linker_opts);
+    // By path, so a search folder's own `libmingw32.a` is never taken for the runtime's
     if (runtime) {
-        for (const auto& library : runtime->libraries()) {
-            args.emplace_back(fmt::format("-l{}", library));
-        }
+        for (const auto& archive : runtime->archives()) { args.emplace_back(archive.string()); }
     }
     args.emplace_back("--gc-sections");
     if (linker_opts.strip) { args.emplace_back("--strip-all"); }

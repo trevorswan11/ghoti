@@ -51,6 +51,7 @@ auto env_entries() -> std::vector<env_entry> {
         {"build", shown(mod::find_build())},
         {"compiler_rt", shown(runtime::locate_compiler_rt({}))},
         {"c_headers", shown(mod::find_clang_include())},
+        {"mingw_runtime", shown(mod::find_mingw_runtimes())},
         {"cache_dir", shown(user_cache_dir())},
         {"local_cache_dir", file_cache::local_dir(working).generic_string()},
     };

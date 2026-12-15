@@ -14,6 +14,7 @@ const RemoveDir = stdx.RemoveDir;
 const LLVMBuilder = @import("third-party/llvm/LLVMBuilder.zig");
 const ClangBuilder = @import("third-party/llvm/ClangBuilder.zig");
 const LLDBuilder = @import("third-party/llvm/LLDBuilder.zig");
+const MingwRuntime = @import("third-party/mingw/MingwRuntime.zig");
 const SiteBuilder = @import("third-party/go/SiteBuilder.zig");
 const build_helper = @import("tools/build_helper.zig");
 
@@ -288,6 +289,7 @@ const TestArtifacts = struct {
         var env: stdx.ArrayList(BuildHelper.Pair) = .fromSlice(b, &.{
             .{ .name = "GHOTI_STDLIB", .value = .{ .file = b.path(ProjectPaths.stdlib_entry) } },
             .{ .name = "GHOTI_CLANG_INCLUDE", .value = .{ .directory = self.clang_headers } },
+            .{ .name = "GHOTI_MINGW_RUNTIME", .value = .{ .directory = MingwRuntime.build(b) } },
         });
         if (b.graph.host.result.os.tag == .windows and b.graph.environ_map.get("GHOTI_TEST_C_INCLUDE") == null) {
             const mingw = b.pathJoin(&.{ std.fs.path.dirname(b.graph.zig_exe) orelse ".", "lib", "libc", "include", "any-windows-any" });
@@ -911,7 +913,16 @@ fn addArtifacts(
         }));
     }
     try stdx.DepStamp.add(b, ghoti, &(ProjectPaths.driver_deps ++ .{ProjectPaths.ghoti_dir}));
-    if (config.auto_install) b.installArtifact(ghoti);
+    if (config.auto_install) {
+        b.installArtifact(ghoti);
+        // The MinGW runtime a windows-gnu link brings, found as `lib/libc/mingw` at run time
+        const mingw = b.addInstallDirectory(.{
+            .source_dir = MingwRuntime.build(b),
+            .install_dir = .lib,
+            .install_subdir = "libc/mingw",
+        });
+        b.getInstallStep().dependOn(&mingw.step);
+    }
     if (config.cdb_steps) |cdb_steps| cdb_steps.append(&ghoti.step);
 
     var tests: ?TestArtifacts = null;
@@ -1170,6 +1181,7 @@ fn addPackageStep(b: *std.Build, config: struct {
             .{ .source = b.path(".github/CHANGELOG.md"), .destination = "CHANGELOG.md" },
             .{ .source = b.path(ProjectPaths.stdlib), .destination = "lib/std", .kind = .dir },
             .{ .source = b.path(ProjectPaths.darwin_sdk), .destination = "lib/libc/darwin", .kind = .dir },
+            .{ .source = MingwRuntime.build(b), .destination = "lib/libc/mingw", .kind = .dir },
             .{ .source = clangHeaders(b, llvm.metadata.root), .destination = "lib/" ++ ProjectPaths.clang_include, .kind = .dir },
             .{ .source = b.path(ProjectPaths.compiler_rt), .destination = "lib/compiler_rt", .kind = .dir },
             .{ .source = b.path(ProjectPaths.core), .destination = "lib/core", .kind = .dir },

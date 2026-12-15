@@ -80,16 +80,9 @@ pub const main = fn(): u8 {
 };
 )"};
 
-} // namespace
-
-// Opt-in: links against the MinGW lib folder `GHOTI_TEST_MINGW_DIR` names, `include` beside it
-TEST_CASE("A library MinGW's headers built runs with the MinGW runtime", "[.mingw-runtime]") {
-    const auto named{get_env_path("GHOTI_TEST_MINGW_DIR")};
-    if (!named) { SKIP("name a MinGW lib folder in GHOTI_TEST_MINGW_DIR"); }
-#if !GHOTI_WINDOWS
-    SKIP("the program this links only runs on Windows");
-#endif
-    // The thread-locals are the program's own, or also a ghoti object's or static library's
+// Links the C library built against `c_include` with the runtime in `mingw_dir`, then runs it
+auto run_with_runtime(const stdx::option<std::filesystem::path>& mingw_dir,
+                      const std::filesystem::path&               c_include) -> void {
     const std::string_view counter{GENERATE(as<std::string_view>{}, "none", "object", "library")};
     CAPTURE(counter);
     codegen::llvm_scope           scope;
@@ -113,9 +106,9 @@ TEST_CASE("A library MinGW's headers built runs with the MinGW runtime", "[.ming
         REQUIRE(built.execute());
     }
 
-    // The C library, compiled against the install's own headers and archived as gcc would
+    // The C library, compiled against MinGW headers and archived as gcc would
     cmd::c_header_options headers{.no_system_includes = true};
-    headers.system_include_dirs.emplace_back((named->parent_path() / "include").string());
+    headers.system_include_dirs.emplace_back(c_include.string());
     cmd::c_header_translator translator{headers, std::string{TRIPLE}, dir.path / ".ghoti-cache"};
     const auto               object{UNWRAP(translator.compiled(dir.path / "fromc.c", "0"))};
     const std::vector        members{object};
@@ -127,7 +120,7 @@ TEST_CASE("A library MinGW's headers built runs with the MinGW runtime", "[.ming
                           .target_opts   = target_opts,
                           .extra_objects = counted,
                           .library_paths = {dir.path},
-                          .mingw_dir     = *named}};
+                          .mingw_dir     = mingw_dir}};
     REQUIRE(build.execute());
 
     piped_process     run{mock_argv{exe.string()}};
@@ -137,6 +130,26 @@ TEST_CASE("A library MinGW's headers built runs with the MinGW runtime", "[.ming
     CHECK(UNWRAP(code) == 42U);
     CHECK(printed.contains("from c 41"));
     CHECK(printed.contains("bye from atexit"));
+}
+
+} // namespace
+
+#if GHOTI_WINDOWS
+TEST_CASE("A library MinGW's headers built runs with the MinGW runtime ghoti ships") {
+    // The build names Zig's MinGW headers here, which match the runtime it ships
+    run_with_runtime(stdx::none, UNWRAP(get_env_path("GHOTI_TEST_C_INCLUDE")));
+}
+#endif
+
+// Opt-in: links against the MinGW lib folder `GHOTI_TEST_MINGW_DIR` names, `include` beside it
+TEST_CASE("A library MinGW's headers built runs with an installed MinGW runtime",
+          "[.mingw-runtime]") {
+    const auto named{get_env_path("GHOTI_TEST_MINGW_DIR")};
+    if (!named) { SKIP("name a MinGW lib folder in GHOTI_TEST_MINGW_DIR"); }
+#if !GHOTI_WINDOWS
+    SKIP("the program this links only runs on Windows");
+#endif
+    run_with_runtime(*named, named->parent_path() / "include");
 }
 
 } // namespace ghoti::tests

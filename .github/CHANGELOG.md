@@ -1128,7 +1128,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - On windows-gnu, a library MinGW gcc built links with the MinGW C runtime it was built for: w64devkit's raylib, for one
     - The runtime's `mainCRTStartup` enters the program and `main` returns through the runtime's `exit`, so C output is flushed and `atexit` handlers run. A program that needs no runtime still starts at ghoti's own entry, now `__ghoti_windows_start`
     - `--c-runtime=detect|none|mingw` and the manifest's `link.c_runtime` say whether it links. `detect`, the default, links it when an archive the link names leaves undefined a symbol the runtime defines
-    - `--mingw-dir=<dir>` and `link.mingw_dir` name the MinGW lib folder it comes from, such as w64devkit's `lib`. A folder that isn't one for the target's machine is an error, and nothing on `PATH` or among the search folders is taken for one
+    - Ghoti ships the runtime for x86_64, x86 and aarch64 in `lib/libc/mingw`, built from the mingw-w64 15 sources Zig bundles: the startup objects, a `libmingw32.a` holding mingwex, the ucrt compatibility code and winpthreads too, and import libraries for the ucrt and common Win32 DLLs. `ghoti env mingw_runtime` prints where it is
+    - `--mingw-dir=<dir>` and `link.mingw_dir` use another MinGW lib folder in its place, such as w64devkit's `lib`. A folder that isn't one for the target's machine is an error, and nothing on `PATH` or among the search folders is taken for one
     - A build script's answer can set both, and `--c-runtime` and `--mingw-dir` on `ghoti build` win over the manifest
     - With the runtime, ghoti's builtins stand in for libgcc, the runtime's `__main` runs constructors in place of ghoti's weak stub, and what C objects call from the C library links from the runtime's C library instead of `ucrtbase`
     - A link that fails on a MinGW runtime name says how to name one

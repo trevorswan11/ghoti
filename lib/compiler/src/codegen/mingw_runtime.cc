@@ -120,20 +120,24 @@ auto mingw_runtime::startup_object(bool is_dylib) const -> std::filesystem::path
     return dir / (is_dylib ? "dllcrt2.o" : "crt2.o");
 }
 
-auto mingw_runtime::libraries() const -> std::vector<std::string> {
-    std::vector<std::string> found;
-    for (const std::string_view name : {"mingw32", "mingwex", "moldname"}) {
-        if (is_file(dir / fmt::format("lib{}.a", name))) { found.emplace_back(name); }
-    }
-    if (is_file(dir / fmt::format("lib{}.a", c_library))) { found.emplace_back(c_library); }
-    for (const std::string_view name : {"kernel32", "advapi32", "shell32", "user32"}) {
-        if (is_file(dir / fmt::format("lib{}.a", name))) { found.emplace_back(name); }
+auto mingw_runtime::archives() const -> std::vector<std::filesystem::path> {
+    std::vector<std::filesystem::path> found;
+    const auto                         add{[&](std::string_view name) {
+        if (auto path{dir / fmt::format("lib{}.a", name)}; is_file(path)) {
+            found.emplace_back(std::move(path));
+        }
+    }};
+    for (const std::string_view name : {"mingw32", "mingwex", "moldname"}) { add(name); }
+    add(c_library);
+    for (const std::string_view name : {"kernel32", "advapi32", "shell32", "user32", "ntdll"}) {
+        add(name);
     }
     return found;
 }
 
 auto is_mingw_runtime_dir(const std::filesystem::path& dir, const llvm::Triple& triple) -> bool {
-    for (const auto* file : {"crt2.o", "libmingw32.a", "libmingwex.a"}) {
+    // A gcc toolchain splits out `libmingwex.a`, where the runtime ghoti ships folds it in
+    for (const auto* file : {"crt2.o", "libmingw32.a"}) {
         if (!is_file(dir / file)) { return false; }
     }
 
@@ -156,10 +160,9 @@ auto mingw_runtime_in(const std::filesystem::path& dir, const llvm::Triple& trip
 }
 
 auto shipped_mingw_runtime(const llvm::Triple& triple) -> stdx::option<mingw_runtime> {
-    const auto dir{mod::find_lib_path(std::filesystem::path{"libc"} / "mingw" /
-                                      std::string{normalized_target_arch(triple)})};
-    if (!dir) { return stdx::none; }
-    return mingw_runtime_in(*dir, triple);
+    const auto runtimes{mod::find_mingw_runtimes()};
+    if (!runtimes) { return stdx::none; }
+    return mingw_runtime_in(*runtimes / std::string{normalized_target_arch(triple)}, triple);
 }
 
 auto find_library_archive(std::string_view                       library,

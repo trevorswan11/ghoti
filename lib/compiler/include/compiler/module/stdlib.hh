@@ -30,6 +30,9 @@ inline constexpr std::array<std::string_view, 3> PATH_OVERRIDES{
 // GHOTI_CLANG_INCLUDE when it is set, else `lib/clang/include` found like `find_lib_path`
 [[nodiscard]] auto find_clang_include() -> stdx::option<std::filesystem::path>;
 
+// The shipped MinGW runtimes' folder: GHOTI_MINGW_RUNTIME, else `lib/libc/mingw` like the others
+[[nodiscard]] auto find_mingw_runtimes() -> stdx::option<std::filesystem::path>;
+
 // The program entry code: the GHOTI_START file when it is set, else found like `find_lib_path`
 [[nodiscard]] auto find_start() -> stdx::option<std::filesystem::path>;
 

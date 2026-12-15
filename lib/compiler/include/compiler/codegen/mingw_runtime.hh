@@ -32,8 +32,8 @@ struct mingw_runtime {
 
     // The startup object an executable or a DLL begins with
     [[nodiscard]] auto startup_object(bool is_dylib) const -> std::filesystem::path;
-    // The libraries gcc links after a program's own, those of them `dir` has
-    [[nodiscard]] auto libraries() const -> std::vector<std::string>;
+    // The archives gcc links after a program's own, those of them `dir` has, by path
+    [[nodiscard]] auto archives() const -> std::vector<std::filesystem::path>;
 };
 
 // Whether `dir` is a MinGW lib directory whose objects are for `triple`'s machine
