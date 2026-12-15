@@ -38,8 +38,7 @@ class function {
         stdx::opt_size source_position{};
     };
 
-    // The source variable a local holds, for a debugger: its slot's address, or its value where it
-    // was never stored in one
+    // The source variable a local holds, for a debugger: its slot's address, else its value
     struct variable {
         std::string name;
         sema::type& type;
