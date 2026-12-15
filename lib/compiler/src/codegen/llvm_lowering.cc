@@ -1902,7 +1902,8 @@ auto llvm_lowering::lower_constant(const gir::value&               val,
 
 auto llvm_lowering::lower_instruction(const gir::instruction& inst) -> void {
     PROFILE_FUNCTION();
-    if (scope_ && inst.location) {
+    // An instruction with no location of its own is on line 0, which a debugger steps past
+    if (scope_) {
         builder_.SetCurrentDebugLocation(debug_->location(debug_scope(inst.scope), inst.location));
     }
     llvm::Value* result_val{nullptr};

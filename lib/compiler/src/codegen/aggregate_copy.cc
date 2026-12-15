@@ -10,6 +10,8 @@
 #include <llvm/IR/Constant.h>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/DataLayout.h>
+#include <llvm/IR/DebugInfo.h>
+#include <llvm/IR/DebugProgramInstruction.h>
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/GlobalValue.h>
@@ -37,6 +39,20 @@ namespace {
         if (inst->mayWriteToMemory()) { return false; }
     }
     return true;
+}
+
+// A parameter's debug record follows it into the memory `store` writes it to, ahead of `store`
+auto declare_at(llvm::Argument& param, llvm::StoreInst& store) -> void {
+    llvm::SmallVector<llvm::DbgVariableRecord*> records;
+    llvm::findDbgValues(&param, records);
+    for (auto* record : records) {
+        auto* declare{llvm::DbgVariableRecord::createDVRDeclare(store.getPointerOperand(),
+                                                                record->getVariable(),
+                                                                record->getExpression(),
+                                                                record->getDebugLoc().get())};
+        store.getParent()->insertDbgRecordBefore(declare, store.getIterator());
+        record->eraseFromParent();
+    }
 }
 
 } // namespace
@@ -154,6 +170,7 @@ auto aggregate_copier::redirect_split_param(llvm::Argument&                  old
     for (auto* user : llvm::make_early_inc_range(old_arg.users())) {
         if (auto* store{llvm::dyn_cast<llvm::StoreInst>(user)};
             store && !store->isVolatile() && store->getValueOperand() == &old_arg) {
+            declare_at(old_arg, *store);
             llvm::IRBuilder<> builder{store};
             for (usize i{0}; i < leaves.size(); ++i) {
                 auto* to{builder.CreateConstInBoundsGEP1_64(
@@ -295,6 +312,7 @@ auto aggregate_copier::redirect_indirect_param(llvm::Argument& old_arg,
                             slot->getAllocatedType() == ty &&
                             slot->getAlign() <= layout_.getABITypeAlign(ty)};
         if (reusable) {
+            declare_at(old_arg, *store);
             store->eraseFromParent();
             slot->replaceAllUsesWith(&pointer);
             slot->eraseFromParent();
@@ -304,6 +322,7 @@ auto aggregate_copier::redirect_indirect_param(llvm::Argument& old_arg,
     for (auto* user : llvm::make_early_inc_range(old_arg.users())) {
         auto* store{llvm::dyn_cast<llvm::StoreInst>(user)};
         if (!store || store->isVolatile() || store->getValueOperand() != &old_arg) { continue; }
+        declare_at(old_arg, *store);
         llvm::IRBuilder<> builder{store};
         copy_bytes(builder, store->getPointerOperand(), &pointer, ty);
         store->eraseFromParent();

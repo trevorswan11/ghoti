@@ -348,13 +348,18 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
 
     // A runtime body is a lexical block, whose variables a debugger shows only while inside it
     const auto outer_block{builder_.get_scope()};
+    const auto outer_location{builder_.get_location()};
     if (gir_fn_ && !is_comptime() && !body.empty()) {
         const auto at{comp_.location_of(u_, src_of(body.front())).one_based()};
         builder_.set_scope(gir_fn_->add_block({.parent = outer_block,
                                                .line   = static_cast<u32>(at.line),
                                                .column = static_cast<u32>(at.column)}));
     }
-    const auto pop_block{gsl::finally([&] { builder_.set_scope(outer_block); })};
+    // What follows the body, such as a loop's step, is placed at the statement that holds it
+    const auto pop_block{gsl::finally([&] {
+        builder_.set_scope(outer_block);
+        builder_.set_location(outer_location);
+    })};
 
     if (!gir_fn_) { note_addressed_decls(body); }
 
