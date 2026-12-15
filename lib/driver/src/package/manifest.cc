@@ -101,6 +101,7 @@ class decoder {
         std::string                       inherits;
         stdx::option<sema::optimize_mode> mode;
         stdx::option<bool>                strip;
+        stdx::option<bool>                lto;
         usize                             index{0};
     };
 
@@ -338,6 +339,7 @@ class decoder {
                                   .inherits = optional_text(each, "inherits"),
                                   .mode     = stdx::none,
                                   .strip    = stdx::none,
+                                  .lto      = stdx::none,
                                   .index    = index};
             if (const auto mode{each.field("mode")}) {
                 if (const auto held{mode->some()}) {
@@ -346,6 +348,9 @@ class decoder {
             }
             if (const auto strip{each.field("strip")}) {
                 if (const auto held{strip->some()}) { read.strip = held->flag(); }
+            }
+            if (const auto lto{each.field("lto")}) {
+                if (const auto held{lto->some()}) { read.lto = held->flag(); }
             }
 
             const bool repeated{
@@ -406,6 +411,7 @@ class decoder {
             for (const auto& each : chain | std::views::reverse) {
                 if (each->mode) { settled.mode = *each->mode; }
                 if (each->strip) { settled.strip = *each->strip; }
+                if (each->lto) { settled.lto = *each->lto; }
             }
             settled.name = from.name;
             return settled;

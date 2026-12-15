@@ -32,6 +32,7 @@
 #include <llvm/Target/TargetMachine.h>
 #include <llvm/TargetParser/Triple.h>
 #include <llvm/Transforms/Utils/Cloning.h>
+#include <llvm/Transforms/Utils/ModuleUtils.h>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
@@ -149,6 +150,23 @@ auto prune_to_test_reachable(gir::module_t& gir_module) -> void {
     if (opts.level == opt_level::O0 && target_opts.level != opt_level::O0) {
         opts.level = target_opts.level;
     }
+    return opts;
+}
+
+// LTO keeps only what it sees used outside the bitcode, missing calls from asm such as `_start`'s
+auto keep_exports(llvm::Module& llvm_mod, const gir::module_t& gir_module) -> void {
+    std::vector<llvm::GlobalValue*> kept;
+    for (const auto& name : exported_symbol_names(gir_module)) {
+        if (auto* value{llvm_mod.getNamedValue(name)}; value && !value->isDeclaration()) {
+            kept.emplace_back(value);
+        }
+    }
+    llvm::appendToUsed(llvm_mod, kept);
+}
+
+// An object or an archive holds native code, which any linker reads, so neither is left to LTO
+[[nodiscard]] auto native_only(optimizer_options opts) -> optimizer_options {
+    opts.lto = false;
     return opts;
 }
 
@@ -419,7 +437,7 @@ auto backend::emit_object(gir::module_t&               gir_module,
     -> stdx::result<void, diagnostic> {
     PROFILE_FUNCTION();
     auto       target_machine{TRY(create_target_machine(target_opts))};
-    const auto opts{with_target_machine(opt_options, target_opts, *target_machine)};
+    const auto opts{native_only(with_target_machine(opt_options, target_opts, *target_machine))};
     auto       llvm_mod{TRY(lower_artifact(gir_module, context, opts, build_artifact::OBJECT))};
     add_windows_tls_directory(*llvm_mod);
     const module_keeper kept{llvm_mod};
@@ -504,7 +522,7 @@ auto backend::emit_static_library(gir::module_t&               gir_module,
     -> stdx::result<void, diagnostic> {
     PROFILE_FUNCTION();
     auto       target_machine{TRY(create_target_machine(target_opts))};
-    const auto opts{with_target_machine(opt_options, target_opts, *target_machine)};
+    const auto opts{native_only(with_target_machine(opt_options, target_opts, *target_machine))};
     auto       llvm_mod{TRY(lower_artifact(gir_module, context, opts, build_artifact::LIBRARY))};
     add_windows_tls_directory(*llvm_mod);
     const module_keeper kept{llvm_mod};
@@ -528,7 +546,7 @@ auto backend::emit_inspected_static_library(gir::module_t&               gir_mod
     build_context owned{opt_options};
     auto&         context{owned.get()};
     auto          target_machine{TRY(create_target_machine(target_opts))};
-    const auto    opts{with_target_machine(opt_options, target_opts, *target_machine)};
+    const auto    opts{native_only(with_target_machine(opt_options, target_opts, *target_machine))};
     auto          llvm_mod{TRY(lower_artifact(gir_module, context, opts, build_artifact::LIBRARY))};
     add_windows_tls_directory(*llvm_mod);
     const module_keeper kept{llvm_mod};
@@ -574,13 +592,19 @@ auto backend::emit_dynamic_library(gir::module_t&               gir_module,
     const module_keeper kept{llvm_mod};
     if (target_machine->getTargetTriple().isOSBinFormatCOFF()) { mark_dll_exports(*llvm_mod); }
     const auto temp_obj_path{make_tmp_obj(output_path)};
-    TRY(emit_object_file(*llvm_mod, *target_machine, temp_obj_path, verifies(opts)));
+    if (opts.lto) {
+        keep_exports(*llvm_mod, gir_module);
+        TRY(emit_lto_bitcode_file(*llvm_mod, *target_machine, temp_obj_path.path));
+    } else {
+        TRY(emit_object_file(*llvm_mod, *target_machine, temp_obj_path, verifies(opts)));
+    }
     auto       libraries{merged_libraries(linker_opts, gir_module)};
     const auto imports{library_imports(gir_module)};
     auto       effective_linker_opts{linker_opts};
     effective_linker_opts.libraries = libraries;
     effective_linker_opts.imports   = imports;
-    TRY(add_compiler_rt(effective_linker_opts, target_opts, temp_obj_path));
+    effective_linker_opts.lto       = linker_opts.lto || opts.lto;
+    if (!opts.lto) { TRY(add_compiler_rt(effective_linker_opts, target_opts, temp_obj_path)); }
     TRY(add_input_compiler_rt(effective_linker_opts, target_opts, linker_opts.objects));
     return link_dynamic_library(temp_obj_path, output_path, target_opts, effective_linker_opts);
 }
@@ -772,18 +796,25 @@ auto backend::link_artifact(gir::module_t&               gir_module,
     auto                llvm_mod{TRY(lower_artifact(gir_module, context, opts, artifact))};
     const module_keeper kept{llvm_mod};
     const auto          temp_obj_path{make_tmp_obj(output_path)};
-    const auto more{TRY(emit_units(*llvm_mod, *target_machine, target_opts, opts, temp_obj_path))};
+    std::vector<stdx::box<tempfile>> more;
+    if (opts.lto) {
+        keep_exports(*llvm_mod, gir_module);
+        TRY(emit_lto_bitcode_file(*llvm_mod, *target_machine, temp_obj_path.path));
+    } else {
+        more = TRY(emit_units(*llvm_mod, *target_machine, target_opts, opts, temp_obj_path));
+    }
 
     auto       libraries{merged_libraries(linker_opts, gir_module)};
     const auto imports{library_imports(gir_module)};
     auto       effective_linker_opts{linker_opts};
     effective_linker_opts.libraries = libraries;
     effective_linker_opts.imports   = imports;
+    effective_linker_opts.lto       = linker_opts.lto || opts.lto;
 
     // The other units link like objects the build was handed, and any may call a builtin
     std::vector<std::filesystem::path> objects{linker_opts.objects.begin(),
                                                linker_opts.objects.end()};
-    TRY(add_compiler_rt(effective_linker_opts, target_opts, temp_obj_path));
+    if (!opts.lto) { TRY(add_compiler_rt(effective_linker_opts, target_opts, temp_obj_path)); }
     for (const auto& unit : more) {
         TRY(add_compiler_rt(effective_linker_opts, target_opts, unit->path));
         objects.emplace_back(unit->path);

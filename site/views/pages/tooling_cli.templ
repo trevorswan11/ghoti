@@ -31,6 +31,7 @@ ghoti build                           # every artifact of the package in this fo
 		<li><code>-l, --library &lt;name&gt;</code> and <code>-L, --library-path &lt;dir&gt;</code>: link a library by name, and add a directory to search for one</li>
 		<li><code>--no-compiler-rt</code>: links without the compiler's own runtime library</li>
 		<li><code>--strip</code>: leaves the symbol table out of the linked executable or dynamic library</li>
+		<li><code>--lto</code>: in a release mode, optimizes the program and its C sources together as an executable or dynamic library links. An object or static library is still native code</li>
 	</ul>
 	<h2>Inputs That Aren't Ghoti Source</h2>
 	<ul>
@@ -228,7 +229,7 @@ pub const package: build.Package = .{
 			</ul>
 		</li>
 		<li><code>ghoti add --path ../common</code> writes that dependency into the manifest, named after the package in the folder, or <code>ghoti add util --path ../common</code> to import it as <code>util</code>. Nothing else in the file changes</li>
-		<li>The profiles <code>debug</code> and <code>release</code> exist without being declared, as <code>-M debug</code> and <code>-M release_fast</code>. A declared profile sets <code>mode</code> and <code>strip</code> over the profile it <code>inherits</code> from, and one named <code>debug</code> or <code>release</code> changes that profile</li>
+		<li>The profiles <code>debug</code> and <code>release</code> exist without being declared, as <code>-M debug</code> and <code>-M release_fast</code>. A declared profile sets <code>mode</code>, <code>strip</code> and <code>lto</code> over the profile it <code>inherits</code> from, and one named <code>debug</code> or <code>release</code> changes that profile</li>
 		<li>A manifest is data. It imports only <code>build</code>, declares only <code>package</code>, and its value is literals: text, numbers, <code>true</code> and <code>false</code>, <code>.name</code>, <code>.some(value)</code>, <code>{ ".{ ... }" }</code> and <code>{ "&.{ ... }" }</code>. Nothing in it runs, so an editor or any other tool can read a package without building it</li>
 		<li><code>ghoti</code> is the compiler versions the package builds with, as <code>&gt;=0.4.0</code>, <code>^0.4</code> or <code>&gt;=0.4, &lt;0.6</code>. It is read before anything else is checked, so an older compiler says which one is needed</li>
 		<li><code>build</code> ships with the compiler as <code>lib/build/build.gh</code>, where <code>ghoti env build</code> says. Fields are only ever added to it, each with a default</li>

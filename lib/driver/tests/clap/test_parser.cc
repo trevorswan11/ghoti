@@ -277,6 +277,41 @@ TEST_CASE("--no-compiler-rt and --strip are accepted by every linking subcommand
     CHECK_FALSE(parser.parse());
 }
 
+TEST_CASE("--lto holds for an image that links in a release mode, and for nothing else") {
+    const auto lto_of{[](std::vector<std::string> argv) -> bool {
+        mock_argv    args{std::move(argv)};
+        clap::parser parser{args.argc(), args.argv(), std::cerr, false};
+        auto         cmd{UNWRAP(parser.parse())};
+        if (const auto exe{cmd->as_opt<cmd::build_exe>()}) {
+            return exe->get_opts().lto && exe->get_opts().opt_opts.lto;
+        }
+        if (const auto lib{cmd->as_opt<cmd::build_lib>()}) {
+            return lib->get_opts().lto && lib->get_opts().opt_opts.lto;
+        }
+        if (const auto run{cmd->as_opt<cmd::run_cmd>()}) {
+            return run->get_opts().lto && run->get_opts().opt_opts.lto;
+        }
+        const auto& opts{UNWRAP(cmd->as_opt<cmd::test_cmd>()).get_opts()};
+        return opts.lto && opts.opt_opts.lto;
+    }};
+
+    for (const std::string sub : {"build-exe", "run", "test"}) {
+        CHECK(lto_of({"ghoti", sub, "--lto", "-M", "release_fast", "main.gh"}));
+        CHECK_FALSE(lto_of({"ghoti", sub, "-M", "release_fast", "main.gh"}));
+        // Unoptimized code has nothing for the linker to finish
+        CHECK_FALSE(lto_of({"ghoti", sub, "--lto", "main.gh"}));
+    }
+
+    // A dynamic library links, where a static one holds native objects for any linker
+    CHECK(lto_of({"ghoti", "build-lib", "--dynamic", "--lto", "-M", "release_fast", "main.gh"}));
+    CHECK_FALSE(lto_of({"ghoti", "build-lib", "--lto", "-M", "release_fast", "main.gh"}));
+
+    mock_argv          args{"ghoti", "build-obj", "--lto", "main.gh"};
+    std::ostringstream error_ss;
+    clap::parser       parser{args.argc(), args.argv(), error_ss, false};
+    CHECK_FALSE(parser.parse());
+}
+
 TEST_CASE("Every subcommand that analyzes takes the flags C headers are read with") {
     const auto options_of{[](const std::string& sub) -> cmd::build::options {
         mock_argv    args{{"ghoti",

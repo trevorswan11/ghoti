@@ -170,6 +170,7 @@ auto package_cmd::flags_for(const package::graph&    packages,
     raw.input   = artifact.root.string();
     raw.mode    = mode_name(profile.mode);
     raw.strip   = profile.strip;
+    raw.lto     = profile.lto;
     raw.dynamic = artifact.kind == artifact_kind::DYNAMIC_LIB;
     // What a library a package imports needs to be read and linked, the artifact needs too
     const auto take{[&](const package::artifact& from) {

@@ -68,7 +68,7 @@ TEST_CASE("A manifest is read into the package it declares") {
         .{ .name = "checks", .kind = .tests, .root = "src/lib.gh" },
     },
     .profiles = &.{
-        .{ .name = "release", .strip = .some(true) },
+        .{ .name = "release", .strip = .some(true), .lto = .some(true) },
         .{ .name = "small", .inherits = .some("release"), .mode = .some(.release_small) },
         .{ .name = "checked", .mode = .some(.release_safe) },
     },)"),
@@ -111,12 +111,15 @@ TEST_CASE("A manifest is read into the package it declares") {
     const auto& release{UNWRAP(manifest.find_profile("release"))};
     CHECK(release.mode == sema::optimize_mode::RELEASE_FAST);
     CHECK(release.strip);
+    CHECK(release.lto);
     const auto& small{UNWRAP(manifest.find_profile("small"))};
     CHECK(small.mode == sema::optimize_mode::RELEASE_SMALL);
     CHECK(small.strip);
+    CHECK(small.lto);
     const auto& checked{UNWRAP(manifest.find_profile("checked"))};
     CHECK(checked.mode == sema::optimize_mode::RELEASE_SAFE);
     CHECK_FALSE(checked.strip);
+    CHECK_FALSE(checked.lto);
 }
 
 TEST_CASE("A manifest holds data and nothing else") {

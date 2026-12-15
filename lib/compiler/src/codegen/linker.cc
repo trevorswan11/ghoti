@@ -391,6 +391,24 @@ auto add_elf_args(std::vector<std::string>&   args,
     }
 }
 
+// How hard the linker optimizes bitcode, which it takes as a level from 0 to 3
+auto add_lto_args(std::vector<std::string>& args, const llvm::Triple& triple, opt_level level)
+    -> void {
+    const auto lto_level{[&] {
+        switch (level) {
+        case opt_level::O0: return 0;
+        case opt_level::O1: return 1;
+        case opt_level::O3: return 3;
+        default:            return 2;
+        }
+    }()};
+    if (triple.isOSWindows() && !triple.isWindowsGNUEnvironment()) {
+        args.emplace_back(fmt::format("/opt:lldlto={}", lto_level));
+    } else {
+        args.emplace_back(fmt::format("--lto-O{}", lto_level));
+    }
+}
+
 // Names the compiler builtins among lld's undefined symbols, which lib/compiler_rt should provide
 [[nodiscard]] auto missing_builtins_hint(const llvm::Triple& triple,
                                          std::string_view    error_output,
@@ -539,24 +557,7 @@ auto add_elf_args(std::vector<std::string>&   args,
     for (auto& found : windows_import_lib_dirs(triple)) { search.emplace_back(std::move(found)); }
 
     std::vector<std::string> undefined;
-    if (triple.getArch() == llvm::Triple::x86) {
-        if (auto object{llvm::object::ObjectFile::createObjectFile(object_file.string())}) {
-            for (const auto& sym : object->getBinary()->symbols()) {
-                auto flags{sym.getFlags()};
-                auto name{sym.getName()};
-                if (!flags || !name) {
-                    llvm::consumeError(flags.takeError());
-                    llvm::consumeError(name.takeError());
-                    continue;
-                }
-                if (*flags & llvm::object::SymbolRef::SF_Undefined) {
-                    undefined.emplace_back(name->str());
-                }
-            }
-        } else {
-            llvm::consumeError(object.takeError());
-        }
-    }
+    if (triple.getArch() == llvm::Triple::x86) { undefined = undefined_symbols(object_file); }
 
     bool wrote{false};
     for (const auto& library : linker_opts.libraries) {
@@ -617,22 +618,8 @@ constexpr std::string_view IMPORT_PREFIX{"__imp_"};
     -> std::vector<library_import> {
     std::vector<library_import> imports;
     for (const auto& path : objects) {
-        auto object{llvm::object::ObjectFile::createObjectFile(path.string())};
-        if (!object) {
-            llvm::consumeError(object.takeError());
-            continue;
-        }
-        for (const auto& symbol : object->getBinary()->symbols()) {
-            auto flags{symbol.getFlags()};
-            auto named{symbol.getName()};
-            if (!flags || !named) {
-                llvm::consumeError(flags.takeError());
-                llvm::consumeError(named.takeError());
-                continue;
-            }
-            if (!(*flags & llvm::object::SymbolRef::SF_Undefined)) { continue; }
-
-            std::string_view name{named->data(), named->size()};
+        for (const auto& undefined : undefined_symbols(path)) {
+            std::string_view name{undefined};
             if (name.starts_with(IMPORT_PREFIX)) { name.remove_prefix(IMPORT_PREFIX.size()); }
             // 32-bit x86 puts an underscore ahead of every C name
             if (triple.getArch() == llvm::Triple::x86 && name.starts_with('_')) {
@@ -714,8 +701,9 @@ constexpr std::string_view IMPORT_PREFIX{"__imp_"};
     std::vector<library_import> imports{linker_opts.imports.begin(), linker_opts.imports.end()};
     std::vector<std::string> libraries{linker_opts.libraries.begin(), linker_opts.libraries.end()};
     const auto               mingw{TRY(resolve_mingw_runtime(triple, linker_opts))};
-    // The runtime's archives call builtins such as `___chkstk_ms`, which gcc's libgcc would supply
-    if (mingw && !effective_opts.builtins && linker_opts.compiler_rt) {
+    // The runtime's archives call builtins such as `___chkstk_ms`, which gcc's libgcc would supply,
+    // and code the linker compiles from bitcode calls whichever builtins its codegen picks
+    if ((mingw || linker_opts.lto) && !effective_opts.builtins && linker_opts.compiler_rt) {
         effective_opts.builtins =
             TRY(runtime::build_compiler_rt(target_opts, *linker_opts.compiler_rt));
     }
@@ -770,6 +758,7 @@ constexpr std::string_view IMPORT_PREFIX{"__imp_"};
     } else {
         add_elf_args(args, triple, obj_path_str, out_path_str, opts, is_dylib);
     }
+    if (linker_opts.lto) { add_lto_args(args, triple, target_opts.level); }
     if (tls_support) {
         const auto directory{c_symbol(triple, "_tls_used")};
         if (triple.isWindowsGNUEnvironment()) {
