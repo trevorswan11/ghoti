@@ -1849,6 +1849,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `@bitCast` and `@fromBackingInt` into a packed struct check each exhaustive enum field and each reference field: bits known at compile time are an error, and others panic in safe builds with "invalid enum value" or "null reference"
 - Fixed: `@fromBackingInt` of a constant into a packed struct with a reference field crashed the compiler
 - **Breaking:** a method that takes `&self` or `&mut self`, called through a null `^T`, panics with "dereference of null pointer" in safe builds, where the null pointer used to be passed on as the reference (#1002)
+- A `match` arm `unroll |x| => body` takes the place of `_` and becomes one arm for each value the other arms leave, like Zig's `inline else` (#1270)
+    - On a tagged union `x` is that variant's payload, typed per variant and in any capture form (`unroll |&mut x|`); on an enum, a `bool` or an integer with no more values than the unroll limit (256, raised by `@setEvalUnrollLimit`) it is the value, known at compile time
+    - It can't have a guard or list other patterns, and a value an earlier arm takes gets no copy
 - A let-else captures the value its pattern missed: `let .ok(|v|) = parse(s) else |r| { ... }` binds the whole value, in any capture form, and `else |.err(|e|)| return e;` takes it apart with a pattern that has to take every value the first one leaves (#1269)
     - An `else` block ends the declaration as it ends an `if`, so the `;` after it is optional, and `ghoti fmt` drops it
 - Fixed: a `match` whose decision tree outgrew its node budget compiled the cases it never reached to unreachable code, with no error and sometimes a wrong "can never match"; it is now reported as too complex to check (#1265)

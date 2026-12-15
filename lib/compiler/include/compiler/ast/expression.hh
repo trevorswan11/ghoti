@@ -487,6 +487,7 @@ struct match_expr {
         stmt_handle                       dispatch;
         bool                              force_break{false};
         stdx::option<expr_handle>         guard{}; // `pattern if cond => ...`
+        bool                              is_unrolled{false}; // `unroll |x| => ...`
 
         // The canonical pattern used for side-table keying and diagnostic locations.
         [[nodiscard]] auto primary_pattern() const noexcept -> match_pattern_handle {

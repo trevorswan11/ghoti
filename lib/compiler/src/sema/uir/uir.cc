@@ -71,7 +71,7 @@ constexpr auto RANGE_FLAGS{std::to_array<std::string_view>({"inclusive", "", "",
 constexpr auto LOOP_FLAGS{
     std::to_array<std::string_view>({"unroll", "do_while", "unwraps", "has_cond"})};
 constexpr auto MATCH_FLAGS{
-    std::to_array<std::string_view>({"comptime", "binding", "subjects", "capture"})};
+    std::to_array<std::string_view>({"comptime", "binding", "subjects", "capture", "unroll"})};
 constexpr auto PUBLIC_FLAGS{std::to_array<std::string_view>({"pub"})};
 constexpr auto SIGNED_FLAGS{std::to_array<std::string_view>({"signed"})};
 constexpr auto ASM_OPTIONS{

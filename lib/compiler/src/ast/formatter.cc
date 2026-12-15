@@ -2098,7 +2098,12 @@ auto formatter::visit(node_id id, const match_expr& node) -> syntax::doc_id {
         std::vector<syntax::doc_id> parts;
         std::vector<syntax::doc_id> pattern_docs;
         pattern_docs.reserve(arm.patterns.size());
-        for (const auto& pattern : arm.patterns) { pattern_docs.emplace_back(format(pattern)); }
+        for (const auto& pattern : arm.patterns) {
+            pattern_docs.emplace_back(
+                arm.is_unrolled
+                    ? doc_manager_.concat({doc_manager_.text("unroll "), format(pattern)})
+                    : format(pattern));
+        }
         const auto guard{arm.guard ? stdx::option<syntax::doc_id>{format(*arm.guard)} : stdx::none};
         parts.emplace_back(
             alternatives_head(std::move(pattern_docs), written(arm.force_break), guard));

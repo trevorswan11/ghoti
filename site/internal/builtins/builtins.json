@@ -908,7 +908,7 @@
                     "name": "@setEvalUnrollLimit",
                     "signature": "@setEvalUnrollLimit(limit: usize): void",
                     "doc": [
-                        "Caps the number of iterations a loop evaluated at compile time may run, for the rest of the enclosing block, so a condition that never turns false is a compile error instead of a hang."
+                        "Caps the number of iterations a loop evaluated at compile time may run, for the rest of the enclosing block, so a condition that never turns false is a compile error instead of a hang. It also caps how many values of an integer a `match` arm `unroll |x|` may copy itself for."
                     ]
                 },
                 {

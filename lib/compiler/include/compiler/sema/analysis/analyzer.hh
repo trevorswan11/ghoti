@@ -325,6 +325,10 @@ class analyzer {
         gsl::span<const inst_id> pattern_body;
         gsl::span<const inst_id> guard;
         gsl::span<const inst_id> body;
+        // One value's copy of an `unroll |x|` arm, naming `x` as a constant when it has no payload
+        bool                    unrolled{false};
+        stdx::option<ip::index> unrolled_value{};
+        std::string_view        unrolled_name{};
     };
 
     // A name a `match` arm binds, held in its own slot
@@ -1094,6 +1098,12 @@ class analyzer {
     // A pattern's value as written, which must be known at compile time
     [[nodiscard]] auto pattern_operand(gsl::span<const inst_id> body, const source& src)
         -> result<operand>;
+    // Replaces an `unroll |x|` arm with one arm per value of `type`, the copies after every arm
+    [[nodiscard]] auto unroll_arm(std::vector<match_arm>&                            arms,
+                                  std::vector<std::vector<sema::pattern::node_ptr>>& patterns,
+                                  u32                                                arm,
+                                  sema::type&                                        type,
+                                  const source& src) -> result<void>;
     // A match on a type takes no guard or capture, and needs a catch-all arm
     [[nodiscard]] auto check_type_match(stdx::option<u32> catch_all, const source& src)
         -> result<void>;

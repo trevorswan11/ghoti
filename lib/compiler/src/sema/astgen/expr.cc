@@ -1230,6 +1230,9 @@ auto generator::lower_node(ast::node_id id, const ast::match_expr& node) -> ref 
     if (node.is_comptime) { bits |= flags::MATCH_COMPTIME; }
     if (node.is_binding) { bits |= flags::MATCH_BINDING; }
     if (node.is_capture) { bits |= flags::MATCH_CAPTURE; }
+    if (node.catch_all_idx && node.arms[*node.catch_all_idx].is_unrolled) {
+        bits |= flags::MATCH_UNROLL;
+    }
     if (multi) { bits |= flags::MATCH_SUBJECTS; }
 
     struct arm_record {

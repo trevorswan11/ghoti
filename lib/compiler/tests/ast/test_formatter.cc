@@ -415,6 +415,13 @@ TEST_CASE("formatter round-trips destructuring") {
     round_trips(src);
 }
 
+TEST_CASE("formatter round-trips an unroll arm") {
+    const auto src{GENERATE(as<std::string_view>{},
+                            "_ = match (c) {\n    .red => 1,\n    unroll |x| => weight(x),\n};",
+                            "match (u) {\n    unroll |&mut x| => x.reset(),\n}")};
+    round_trips(src);
+}
+
 TEST_CASE("formatter does not double-terminate a jump-statement match arm") {
     round_trips("match (u) { .a => return 1, .b => return 2 };");
     round_trips("match (u) { .a => break :l 1, .b => continue, };");

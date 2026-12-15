@@ -1,8 +1,12 @@
+#include <string>
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
+#include <stdx/arena.hh>
 
+#include "compiler/ast/ast.hh"
 #include "compiler/sema/error.hh"
+#include "compiler/syntax/parser.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
@@ -811,6 +815,124 @@ TEST_CASE("A variant pattern needs a tagged union and a guard can't leave the ma
         const res = t();
     )",
                           sema::error::ILLEGAL_CONTROL_FLOW));
+}
+
+TEST_CASE("An unroll arm makes one arm per value the others leave") {
+    constexpr std::string_view weights{R"(
+        const Color = enum { red, green, blue };
+        const weight = fn(comptime c: Color): i32 {
+            return match comptime (c) { .red => 1, .green => 2, .blue => 3 };
+        };
+    )"};
+
+    SECTION("an enum's values, each known at compile time") {
+        CHECK(helpers::compile_and_run(std::string{weights} + R"(
+            const f = fn(c: Color): i32 {
+                return match (c) {
+                    .red => 4,
+                    unroll |x| => weight(x),
+                };
+            };
+            pub const main = fn(): i32 { return f(.red) * 16 + f(.green) * 4 + f(.blue); };
+        )") == 75);
+    }
+
+    SECTION("a tagged union's payloads, each with its own type") {
+        CHECK(helpers::compile_and_run(R"(
+            const U = union(enum) { small: u8, wide: u64, none: void };
+            const size = fn(u: U): usize {
+                return match (u) { unroll |x| => @sizeOf(@TypeOf(x)) };
+            };
+            pub const main = fn(): i32 {
+                return @intCast(i32, size(U{ .small = 1 }) * 100 + size(U{ .wide = 2 }) * 10 +
+                                     size(.none));
+            };
+        )") == 180);
+    }
+
+    SECTION("a payload written in place") {
+        CHECK(helpers::compile_and_run(R"(
+            const U = union(enum) { a: i32, b: i64 };
+            pub const main = fn(): i32 {
+                let mut u = U{ .b = 4 };
+                match (u) { unroll |&mut x| => x = x * 10 }
+                return match (u) { .a(|v|) => v, .b(|v|) => @intCast(i32, v) };
+            };
+        )") == 40);
+    }
+
+    SECTION("a bool and a small integer") {
+        CHECK(helpers::compile_and_run(R"(
+            const pick = fn(comptime b: bool): i32 { return if comptime (b) 1 else 2; };
+            const scale = fn(comptime n: u2): i32 { return @as(i32, n) * 2; };
+            const f = fn(b: bool, n: u2): i32 {
+                return match (b) { unroll |x| => pick(x) } * 10 +
+                       match (n) { 0 => 5, unroll |x| => scale(x) };
+            };
+            pub const main = fn(): i32 { return f(false, 3) + f(true, 0); };
+        )") == 41);
+    }
+
+    SECTION("an integer wider than the unroll limit once it is raised") {
+        CHECK(helpers::compile_and_run(R"(
+            const half = fn(comptime n: u9): i32 { return @as(i32, n) / 2; };
+            const f = fn(n: u9): i32 {
+                @setEvalUnrollLimit(512);
+                return match (n) { unroll |x| => half(x) };
+            };
+            pub const main = fn(): i32 { return f(511) - f(300); };
+        )") == 105);
+    }
+
+    SECTION("at compile time") {
+        CHECK(helpers::compile_and_run(std::string{weights} + R"(
+            const W = match comptime (Color.blue) { .red => 0, unroll |x| => weight(x) };
+            pub const main = fn(): i32 { return W; };
+        )") == 3);
+    }
+}
+
+TEST_CASE("An unroll arm is one capture, after the arms it completes") {
+    constexpr auto ILLEGAL{sema::error::ILLEGAL_MATCH_PATTERN};
+    const auto     rejected{[](std::string_view body, sema::error code) {
+        return helpers::raised(std::string{R"(
+            const Color = enum { red, green, blue };
+            const Open = enum : u8 { a, b, _ };
+            const U = union(enum) { a: i32, b: i64 };
+            pub const main = fn(): i32 {
+                let c: Color = .red;
+                let o: Open = .a;
+                let u = U{ .a = 1 };
+                let wide: u16 = 3;
+                let nine: u9 = 3;
+                )"} + std::string{body} +
+                                   "\n};",
+                               code);
+    }};
+
+    CHECK(rejected("return match (c) { unroll |&x| => 0 };", sema::error::ILLEGAL_RVALUE_CAPTURE));
+    CHECK(rejected("return match (o) { unroll |x| => 0 };", ILLEGAL));
+    CHECK(rejected("return match (wide) { unroll |x| => 0 };", ILLEGAL));
+    CHECK(rejected("{ @setEvalUnrollLimit(512); } return match (nine) { unroll |x| => 0 };",
+                   ILLEGAL));
+    CHECK(rejected("return match (.{ c, u }) { unroll |x| => 0 };", ILLEGAL));
+    CHECK(rejected("return match (1.5) { unroll |x| => 0 };", ILLEGAL));
+
+    const auto parse_fails{[](std::string_view arms) {
+        const auto     source{std::string{"pub const main = fn(): i32 { let c = 1; return match "
+                                          "(c) { "} +
+                              std::string{arms} + " }; };"};
+        syntax::parser parser{source};
+        parser.enable_default_wrappers();
+        ghoti::arena arena;
+        ast::AST     ast;
+        return !parser.consume(ast, arena).empty();
+    }};
+    CHECK(parse_fails("unroll |x| if x > 0 => 0"));
+    CHECK(parse_fails("unroll |x|, 1 => 0"));
+    CHECK(parse_fails("unroll _ => 0"));
+    CHECK(parse_fails("unroll |.a(|x|)| => 0"));
+    CHECK(parse_fails("_ => 1, unroll |x| => 0"));
 }
 
 } // namespace ghoti::tests
