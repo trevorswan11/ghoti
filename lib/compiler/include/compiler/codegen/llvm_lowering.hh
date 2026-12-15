@@ -230,10 +230,14 @@ class llvm_lowering {
 
     // Describes the source variable the local `id` holds, if it is one, where it was just defined
     auto describe_variable(gir::local_id id) -> void;
-    auto emit_ret(const gir::instruction& inst) -> void;
-    auto emit_goto(const gir::instruction& inst) -> void;
-    auto emit_cond_goto(const gir::instruction& inst) -> void;
-    auto emit_unreachable() -> void;
+    // Describes the known variables bound after `after` of `segment`'s instructions
+    auto describe_constants(gir::segment_id segment, usize after) -> void;
+    // The debug scope of the function's lexical block `block`, its subprogram for none
+    [[nodiscard]] auto debug_scope(stdx::option<u32> block) -> llvm::DILocalScope&;
+    auto               emit_ret(const gir::instruction& inst) -> void;
+    auto               emit_goto(const gir::instruction& inst) -> void;
+    auto               emit_cond_goto(const gir::instruction& inst) -> void;
+    auto               emit_unreachable() -> void;
 
     // `@testFunctions()`
     auto emit_test_table() -> llvm::Value*;
@@ -319,7 +323,9 @@ class llvm_lowering {
     stdx::option<const gir::function&> lowering_fn_;
     stdx::nullable_box<debug_info>     debug_;
     // The subprogram of the function being lowered, when it has debug info
-    stdx::option<llvm::DISubprogram&>                                  scope_;
+    stdx::option<llvm::DISubprogram&> scope_;
+    // Each of the function's lexical blocks, made when something is first placed in it
+    std::vector<llvm::DILocalScope*>                                   lexical_blocks_;
     ankerl::unordered_dense::map<gir::segment_id, llvm::BasicBlock*>   segment_blocks_;
     ankerl::unordered_dense::map<std::string_view, llvm::GlobalValue*> globals_;
     ankerl::unordered_dense::set<std::string>                          reserved_symbols_;

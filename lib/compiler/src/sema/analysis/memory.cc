@@ -863,24 +863,44 @@ auto analyzer::comptime_field_place(const comptime_place& p,
 
 auto analyzer::name_variable(const operand& bound, std::string_view name, const source& src)
     -> void {
-    if (!gir_fn_ || name.empty() || name == "_") { return; }
+    if (!gir_fn_ || is_comptime() || name.empty() || name == "_") { return; }
+    const auto at{comp_.location_of(u_, src).one_based()};
+    const auto described{[&](sema::type& type, bool is_address) {
+        return gir::function::variable{.name       = std::string{name},
+                                       .type       = type,
+                                       .line       = static_cast<u32>(at.line),
+                                       .column     = static_cast<u32>(at.column),
+                                       .is_address = is_address,
+                                       .scope      = builder_.get_scope()};
+    }};
 
     // A slot is described by its address, and a value never stored by the value itself
     const auto slot{bound.as_opt<slot_value>()};
     const auto held{slot ? stdx::option<const gir::value&>{slot->address}
                          : bound.as_opt<gir::value>()};
-    if (!held) { return; }
-    const auto local{held->data.as_opt<gir::local_id>()};
-    const auto type{slot ? stdx::option<sema::type&>{*slot->type} : held->type};
-    if (!local || !type) { return; }
+    const auto local{held ? held->data.as_opt<gir::local_id>() : stdx::none};
+    if (local) {
+        const auto type{slot ? stdx::option<sema::type&>{*slot->type} : held->type};
+        if (type) { gir_fn_->name_variable(*local, described(*type, static_cast<bool>(slot))); }
+        return;
+    }
 
-    const auto at{comp_.location_of(u_, src).one_based()};
-    gir_fn_->name_variable(*local,
-                           {.name       = std::string{name},
-                            .type       = *type,
-                            .line       = static_cast<u32>(at.line),
-                            .column     = static_cast<u32>(at.column),
-                            .is_address = static_cast<bool>(slot)});
+    // A known scalar has no local, so it is described as its value from where it is bound
+    const auto known{slot ? stdx::none : comptime_value(bound)};
+    if (!known) { return; }
+    gsl::not_null<sema::type*> type{&type_of(bound)};
+    if (sema::is_comptime_numeric(type->get_kind())) {
+        type = &comp_.ctx().default_concrete(*type);
+    }
+    const auto kind{type->get_kind()};
+    if (!sema::is_numeric(kind) && kind != sema::type_kind::BOOL && kind != sema::type_kind::ENUM) {
+        return;
+    }
+    const auto& here{*builder_.get_segment()};
+    gir_fn_->name_constant({.var     = described(*type, false),
+                            .value   = *known,
+                            .segment = here.get_id(),
+                            .after   = here.get_instructions().size()});
 }
 
 auto analyzer::name_local_generic(const operand& value, std::string_view name) -> void {

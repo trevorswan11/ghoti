@@ -125,7 +125,7 @@ auto debug_info::define_function(llvm::Function& fn, const gir::function& from)
     return *subprogram;
 }
 
-auto debug_info::location(llvm::DISubprogram& scope, stdx::option<source_location> at)
+auto debug_info::location(llvm::DILocalScope& scope, stdx::option<source_location> at)
     -> llvm::DILocation* {
     if (!at) { return llvm::DILocation::get(module_.getContext(), 0, 0, &scope); }
     const auto shown{at->one_based()};
@@ -133,11 +133,16 @@ auto debug_info::location(llvm::DISubprogram& scope, stdx::option<source_locatio
         module_.getContext(), static_cast<u32>(shown.line), static_cast<u32>(shown.column), &scope);
 }
 
+auto debug_info::lexical_block(llvm::DILocalScope& parent, u32 line, u32 column)
+    -> llvm::DILexicalBlock& {
+    return *builder_.createLexicalBlock(&parent, parent.getFile(), line, column);
+}
+
 auto debug_info::declaration(llvm::DISubprogram& scope) -> llvm::DILocation* {
     return llvm::DILocation::get(module_.getContext(), scope.getLine(), 0, &scope);
 }
 
-auto debug_info::describe_variable(llvm::DISubprogram&            scope,
+auto debug_info::describe_variable(llvm::DILocalScope&            scope,
                                    const gir::function::variable& var,
                                    llvm::Value&                   place,
                                    u32                            arg,

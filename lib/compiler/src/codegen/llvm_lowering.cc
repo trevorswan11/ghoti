@@ -1626,6 +1626,7 @@ auto llvm_lowering::lower_function(const gir::function& fn) -> llvm::Function* {
     }
     clear_locals();
     lowering_fn_.emplace(fn);
+    lexical_blocks_.assign(fn.get_blocks().size(), nullptr);
 
     // Pre-allocate basic blocks for all segments
     for (const auto seg : fn.get_segments()) {
@@ -1693,8 +1694,14 @@ auto llvm_lowering::lower_function(const gir::function& fn) -> llvm::Function* {
             continue;
         }
 
-        for (const auto inst : seg->get_instructions()) { lower_instruction(*inst); }
-        if (!bb->getTerminator()) {
+        // A known variable is described between the instructions its binding came between
+        const auto instructions{seg->get_instructions()};
+        for (usize at{0}; at < instructions.size(); ++at) {
+            describe_constants(seg->get_id(), at);
+            lower_instruction(*instructions[at]);
+        }
+        describe_constants(seg->get_id(), instructions.size());
+        if (!bb->hasTerminator()) {
             gsl::not_null<const sema::type*> target_ret{&fn.get_type()};
             if (const auto ref{target_ret->get_data().as_opt<sema::types::reference>()}) {
                 target_ret = &ref->underlying;
@@ -1896,7 +1903,7 @@ auto llvm_lowering::lower_constant(const gir::value&               val,
 auto llvm_lowering::lower_instruction(const gir::instruction& inst) -> void {
     PROFILE_FUNCTION();
     if (scope_ && inst.location) {
-        builder_.SetCurrentDebugLocation(debug_->location(*scope_, inst.location));
+        builder_.SetCurrentDebugLocation(debug_->location(debug_scope(inst.scope), inst.location));
     }
     llvm::Value* result_val{nullptr};
 
@@ -1971,8 +1978,32 @@ auto llvm_lowering::describe_variable(gir::local_id id) -> void {
     if (!scope_ || !lowering_fn_) { return; }
     const auto var{lowering_fn_->variable_of(id)};
     auto*      place{var ? get_local_opt(id).value_or(nullptr) : nullptr};
-    if (place == nullptr) { return; }
-    debug_->describe_variable(*scope_, *var, *place, 0, *builder_.GetInsertBlock());
+    auto*      block{builder_.GetInsertBlock()};
+    if (place == nullptr || block->hasTerminator()) { return; }
+    debug_->describe_variable(debug_scope(var->scope), *var, *place, 0, *block);
+}
+
+auto llvm_lowering::describe_constants(gir::segment_id segment, usize after) -> void {
+    if (!scope_ || !lowering_fn_) { return; }
+    auto* block{builder_.GetInsertBlock()};
+    if (block->hasTerminator()) { return; }
+    for (const auto& known : lowering_fn_->get_constant_variables()) {
+        if (known.segment != segment || known.after != after) { continue; }
+        if (auto* value{const_to_llvm(known.value, types_.translate(known.var.type))}) {
+            debug_->describe_variable(debug_scope(known.var.scope), known.var, *value, 0, *block);
+        }
+    }
+}
+
+auto llvm_lowering::debug_scope(stdx::option<u32> block) -> llvm::DILocalScope& {
+    if (!block) { return *scope_; }
+    auto*& made{lexical_blocks_[*block]};
+    if (made == nullptr) {
+        const auto& lexical{lowering_fn_->get_blocks()[*block]};
+        auto&       parent{debug_scope(lexical.parent)};
+        made = &debug_->lexical_block(parent, lexical.line, lexical.column);
+    }
+    return *made;
 }
 
 auto llvm_lowering::emit_alloca(const gir::instruction& inst) -> llvm::Value* {

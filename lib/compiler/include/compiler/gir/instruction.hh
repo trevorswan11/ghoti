@@ -277,15 +277,17 @@ struct inline_asm {
 
 // An instruction owns nothing: what it refers to lives in its function's arena
 struct instruction {
-    instruction_kind                kind{instruction_kind::UNREACHABLE};
-    stdx::option<sema::type&>       type{stdx::none};
-    stdx::option<local_id>          result{stdx::none};
-    gsl::span<value>                operands{};
-    stdx::option<segment_id>        target_segment{stdx::none};
-    stdx::option<segment_id>        true_segment{stdx::none};
-    stdx::option<segment_id>        false_segment{stdx::none};
-    stdx::option<std::string_view>  callee_name{stdx::none};
-    stdx::option<source_location>   location{stdx::none};
+    instruction_kind               kind{instruction_kind::UNREACHABLE};
+    stdx::option<sema::type&>      type{stdx::none};
+    stdx::option<local_id>         result{stdx::none};
+    gsl::span<value>               operands{};
+    stdx::option<segment_id>       target_segment{stdx::none};
+    stdx::option<segment_id>       true_segment{stdx::none};
+    stdx::option<segment_id>       false_segment{stdx::none};
+    stdx::option<std::string_view> callee_name{stdx::none};
+    stdx::option<source_location>  location{stdx::none};
+    // The lexical block it is in, by its index among its function's blocks
+    stdx::option<u32>               scope{stdx::none};
     stdx::option<const inline_asm&> asm_info{stdx::none};
     bool                            is_const{false};
     bool                            is_initializer{false};
@@ -354,6 +356,7 @@ struct instruction_draft {
     stdx::option<segment_id>      false_segment{stdx::none};
     stdx::option<std::string>     callee_name{stdx::none};
     stdx::option<source_location> location{stdx::none};
+    stdx::option<u32>             scope{stdx::none};
     stdx::option<inline_asm>      asm_info{stdx::none};
     bool                          is_const{false};
     bool                          is_initializer{false};

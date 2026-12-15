@@ -1228,6 +1228,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - C sources a build compiles carry it too
     - A debugger shows each value as its type is laid out: a struct's fields at their offsets, a bit-packed struct's as bit fields, an enum's variants by their own values, a tagged union as its tag beside a union of its payloads, a slice as `ptr` and `len`, and a closure as what it captured (#1261)
     - Parameters, `let` and `let mut` locals and the values a construct binds (`|v|`) are variables a debugger finds by name. One kept in a slot is found at its address, and any other by its value, which unoptimized code keeps live (#1262)
+    - A `let` of a value known at compile time, as `let tint = Color.blue`, is a variable too, given as that value from where it is bound
+    - Each body is a lexical block: a debugger shows a loop's captures and a block's locals only while inside it, and two locals of one name in sibling blocks are two variables
 - A project has a cache folder of its own, `.ghoti-cache`, for what a build derives from it (#1203)
     - It sits beside the nearest `ghoti.gh` at or above the root source file, else beside the root source file, and ignores itself with a `.gitignore` of its own
     - `--cache-dir` on the build commands and `GHOTI_LOCAL_CACHE_DIR` put it elsewhere, and `ghoti env local_cache_dir` prints where it is from the working folder

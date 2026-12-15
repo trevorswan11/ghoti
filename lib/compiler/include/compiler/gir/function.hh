@@ -46,6 +46,24 @@ class function {
         u32  line;
         u32  column;
         bool is_address;
+        // The lexical block it is declared in, none for the function's own scope
+        stdx::option<u32> scope{};
+    };
+
+    // A variable whose value is known, described from where its binding is in `segment`
+    struct constant_variable {
+        variable   var;
+        ip::index  value;
+        segment_id segment;
+        // How many of the segment's instructions come before the binding
+        usize after;
+    };
+
+    // A braced body, whose variables a debugger shows only while inside it
+    struct lexical_block {
+        stdx::option<u32> parent;
+        u32               line;
+        u32               column;
     };
 
     // Another symbol for this function, from a second `@export`
@@ -131,6 +149,21 @@ class function {
     auto name_variable(local_id id, variable var) -> void {
         variables_.try_emplace(id, std::move(var));
     }
+    auto name_constant(constant_variable var) -> void {
+        constant_variables_.emplace_back(std::move(var));
+    }
+    [[nodiscard]] auto get_constant_variables() const noexcept
+        -> gsl::span<const constant_variable> {
+        return constant_variables_;
+    }
+    // A lexical block inside `block.parent`, by the index instructions name it with
+    auto add_block(lexical_block block) -> u32 {
+        blocks_.emplace_back(block);
+        return static_cast<u32>(blocks_.size() - 1);
+    }
+    [[nodiscard]] auto get_blocks() const noexcept -> gsl::span<const lexical_block> {
+        return blocks_;
+    }
     [[nodiscard]] auto variable_of(local_id id) const -> stdx::option<const variable&> {
         if (const auto found{variables_.find(id)}; found != variables_.end()) {
             return found->second;
@@ -185,6 +218,8 @@ class function {
     std::string                                      link_name_;
     std::vector<alias>                               aliases_;
     ankerl::unordered_dense::map<local_id, variable> variables_;
+    std::vector<constant_variable>                   constant_variables_;
+    std::vector<lexical_block>                       blocks_;
     std::string                                      test_desc_;
     std::string                                      source_file_;
     u32                                              line_{1};

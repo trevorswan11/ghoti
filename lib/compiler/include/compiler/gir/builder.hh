@@ -30,6 +30,7 @@ class builder {
     MAKE_GETTER(function, stdx::option<function&>);
     MAKE_GETTER(segment, stdx::option<segment&>);
     MAKE_GETTER(location, stdx::option<source_location>);
+    MAKE_GETTER(scope, stdx::option<u32>);
 
     constexpr auto set_insert_point(function& fn, segment& seg) noexcept -> void {
         function_.emplace(fn);
@@ -40,6 +41,8 @@ class builder {
     constexpr auto set_location(stdx::option<source_location> loc) noexcept -> void {
         location_ = loc;
     }
+    // The lexical block every instruction emitted from here on is in
+    constexpr auto set_scope(stdx::option<u32> scope) noexcept -> void { scope_ = scope; }
     // While set, instructions go in just before the active segment's terminator
     constexpr auto               set_splice(bool splice) noexcept -> void { splice_ = splice; }
     [[nodiscard]] constexpr auto is_splicing() const noexcept -> bool { return splice_; }
@@ -122,6 +125,7 @@ class builder {
     stdx::option<function&>       function_;
     stdx::option<segment&>        segment_;
     stdx::option<source_location> location_;
+    stdx::option<u32>             scope_;
     bool                          splice_{false};
 };
 
