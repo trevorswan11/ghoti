@@ -42,6 +42,9 @@ namespace pattern = sema::pattern;
 
 namespace {
 
+// The most copies an `unroll` arm makes, one per value
+constexpr usize MAX_UNROLLED_VALUES{256};
+
 // Whether any arm captures by reference or pointer, aliasing the scrutinee
 [[nodiscard]] auto holds_alias(const std::vector<pattern::row_input>& rows) -> bool {
     return std::ranges::any_of(rows, [](const pattern::row_input& row) {
@@ -103,6 +106,13 @@ struct arm_rows {
     }
     if (catch_all) { add_arm(*catch_all); }
     return out;
+}
+
+// The value an `unroll` arm's copy names as a constant, when `name` is its capture
+[[nodiscard]] auto unrolled_constant(const auto& arm, std::string_view name)
+    -> stdx::option<operand> {
+    if (!arm.unrolled_value || arm.unrolled_name != name) { return stdx::none; }
+    return operand{*arm.unrolled_value};
 }
 
 // A destructuring's `else` arm, which has to leave since nothing its pattern binds has a value
@@ -1220,7 +1230,11 @@ auto analyzer::check_decision_tree(const pattern::decision_tree&          tree,
 
     // A written arm an earlier one already covers never runs, unlike a catch-all left over
     for (usize i{0}; i < rows.size() && i < tree.row_reached.size(); ++i) {
-        if (tree.row_reached[i] || (catch_all && rows[i].arm == *catch_all)) { continue; }
+        // A catch-all left over, or a value an `unroll` arm had nothing left to take, is no mistake
+        const auto arm{rows[i].arm};
+        if (tree.row_reached[i] || (catch_all && arm == *catch_all) || arms[arm].unrolled) {
+            continue;
+        }
         return comp_.report(u_,
                             src_of(row_patterns[i]),
                             sema::error::ILLEGAL_MATCH_PATTERN,
@@ -1245,11 +1259,18 @@ auto analyzer::analyze_match(inst_id inst) -> result<operand> {
     const bool binding{(match_flags & flags::MATCH_BINDING) != 0};
 
     const bool  comptime_match{(match_flags & flags::MATCH_COMPTIME) != 0};
-    const auto  arms{match_arms(inst)};
+    const bool  unrolled{(match_flags & flags::MATCH_UNROLL) != 0};
+    auto        arms{match_arms(inst)};
     const auto& ast_match{u_.source->ast.get_as<ast::match_expr>(*src.as_opt<ast::node_id>())};
 
     // Each value listed is resolved in order, before any pattern is tested
     if ((match_flags & flags::MATCH_SUBJECTS) != 0) {
+        if (unrolled) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::ILLEGAL_MATCH_PATTERN,
+                                "An `unroll` arm takes the values of one subject, not several");
+        }
         const auto& values{
             u_.source->ast.get_as<ast::initializer_expr>(ast::node_id{ast_match.matcher})
                 .initializers};
@@ -1289,6 +1310,15 @@ auto analyzer::analyze_match(inst_id inst) -> result<operand> {
                         sema::is_comptime_numeric(type.get_kind())};
     if (by_value && (comptime_match || is_comptime() || comptime_value(scrutinee) ||
                      scrutinee.is<enum_literal>())) {
+        if (unrolled) {
+            return comp_.report(
+                u_,
+                src,
+                sema::error::ILLEGAL_MATCH_PATTERN,
+                fmt::format(
+                    "An `unroll` arm can't list the values of '{}'; give the subject a type",
+                    comp_.ctx().type_display_name(type)));
+        }
         if (type.get_kind() == sema::type_kind::TYPE) { TRY(check_type_match(catch_all, src)); }
         return match_by_value(arms, catch_all, scrutinee, type, src);
     }
@@ -1326,6 +1356,7 @@ auto analyzer::analyze_match(inst_id inst) -> result<operand> {
         }
     }
 
+    if (unrolled) { TRY(unroll_arm(arms, patterns, *catch_all, type, src)); }
     const auto [rows, row_patterns]{rows_in_order(arms, patterns, catch_all)};
 
     if (comptime_match || is_comptime()) {
@@ -1690,6 +1721,127 @@ auto analyzer::fold_match(const std::vector<match_arm>&                arms,
     }
 
     return stdx::option<operand>{*folded};
+}
+
+auto analyzer::unroll_arm(std::vector<match_arm>&                      arms,
+                          std::vector<std::vector<pattern::node_ptr>>& patterns,
+                          u32                                          arm,
+                          sema::type&                                  type,
+                          const source&                                src) -> result<void> {
+    auto&       pool{comp_.constants()};
+    const auto& written{*patterns[arm].front()};
+    const auto  site{written.captures.empty()
+                         ? stdx::option<pattern::capture_site>{}
+                         : stdx::option<pattern::capture_site>{written.captures.front()}};
+    const bool  named{site && ast::node_id{*site->capture.payload}.is<ast::identifier_expr>()};
+    const auto  name{named ? capture_name(site->capture) : std::string_view{}};
+
+    // Each value with the constant its arm names, or none when the arm binds a payload
+    std::vector<std::pair<pattern::node_ptr, stdx::option<ip::index>>> copies;
+    const auto constant{[&](pattern::node_ptr node, ip::index value) -> result<void> {
+        if (site && (site->capture.modifier.is_ref() || site->capture.modifier.is_ptr())) {
+            return comp_.report(u_,
+                                *site->capture.payload,
+                                sema::error::ILLEGAL_RVALUE_CAPTURE,
+                                "An `unroll` arm names each value as a constant, so it captures "
+                                "by value");
+        }
+        copies.emplace_back(std::move(node), value);
+        return {};
+    }};
+
+    const auto ut{type.get_data().as_opt<sema::types::union_t>()};
+    if (ut && !ut->is_untagged) {
+        TRY(comp_.require_fields(u_, src, type));
+        for (usize i{0}; i < ut->field_names.size(); ++i) {
+            auto& payload{ut->type_at(i)};
+            auto  sub{make_node(pattern::node_kind::WILDCARD, payload)};
+            if (site) {
+                sub->captures.emplace_back<pattern::capture_site>({
+                    .capture             = site->capture,
+                    .value_type          = payload,
+                    .place_is_const      = site->place_is_const,
+                    .place_is_bit_packed = site->place_is_bit_packed,
+                    .behind_deref        = site->behind_deref,
+                });
+            }
+            auto variant{make_node(pattern::node_kind::VARIANT, type)};
+            variant->index = i;
+            variant->name  = ut->field_names[i];
+            variant->children.emplace_back(i, variant->name, payload, false, std::move(sub));
+            copies.emplace_back(std::move(variant), stdx::none);
+        }
+    } else if (type.get_kind() == sema::type_kind::ENUM) {
+        const auto& et{type.get_data().as<sema::types::enum_t>()};
+        if (et.non_exhaustive) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::ILLEGAL_MATCH_PATTERN,
+                                "An `unroll` arm can't list every value of a non-exhaustive enum");
+        }
+        const auto n{comp_.nominal_of(type)};
+        ASSERT(n, "Sema declares every nominal type it reaches");
+        for (usize i{0}; i < n->enum_values.size(); ++i) {
+            auto value{make_node(pattern::node_kind::ENUM_VALUE, type)};
+            value->index = i;
+            value->name  = et.variant_names[i];
+            value->lo    = n->enum_values[i];
+            value->hi    = n->enum_values[i];
+            TRY(constant(std::move(value), pool.intern(n->enum_values[i], type)));
+        }
+    } else if (type.get_kind() == sema::type_kind::BOOL) {
+        for (const bool b : {true, false}) {
+            auto value{make_node(pattern::node_kind::BOOL_VALUE, type)};
+            value->boolean = b;
+            TRY(constant(std::move(value), pool.intern(b, type)));
+        }
+    } else if (sema::is_integer(type.get_kind())) {
+        const auto [lo, hi]{int_bounds(type, comp_.ptr_bits())};
+        if (hi - lo >= big_int{i128{MAX_UNROLLED_VALUES}}) {
+            return comp_.report(
+                u_,
+                src,
+                sema::error::ILLEGAL_MATCH_PATTERN,
+                fmt::format("An `unroll` arm takes at most {} values, more than '{}' holds",
+                            MAX_UNROLLED_VALUES,
+                            comp_.ctx().type_display_name(type)));
+        }
+        for (auto v{lo}; v <= hi; v = v + big_int{i128{1}}) {
+            auto value{make_node(pattern::node_kind::INT_RANGE, type)};
+            value->lo = v;
+            value->hi = v;
+            TRY(constant(std::move(value), intern_int(pool, v, type)));
+        }
+    } else {
+        return comp_.report(u_,
+                            src,
+                            sema::error::ILLEGAL_MATCH_PATTERN,
+                            fmt::format("An `unroll` arm lists the values of an enum, a tagged "
+                                        "union, a `bool` or a small integer, not of '{}'",
+                                        comp_.ctx().type_display_name(type)));
+    }
+
+    // The first copy keeps the written arm's place, the catch-all tried last; the rest follow it
+    auto       base{arms[arm]};
+    const auto mark{[&](match_arm& copy, const stdx::option<ip::index>& value) {
+        copy.unrolled       = true;
+        copy.unrolled_value = value;
+        copy.unrolled_name  = name;
+    }};
+    for (usize i{0}; i < copies.size(); ++i) {
+        auto& [node, value]{copies[i]};
+        if (i == 0) {
+            mark(arms[arm], value);
+            patterns[arm].clear();
+            patterns[arm].emplace_back(std::move(node));
+            continue;
+        }
+        auto copy{base};
+        mark(copy, value);
+        arms.emplace_back(copy);
+        patterns.emplace_back().emplace_back(std::move(node));
+    }
+    return {};
 }
 
 auto analyzer::check_type_match(stdx::option<u32> catch_all, const source& src) -> result<void> {
@@ -2117,7 +2269,7 @@ auto analyzer::run_match(const std::vector<match_arm>&                 arms,
         bind_arm_names(arm, [&](std::string_view name) -> stdx::option<operand> {
             const auto found{std::ranges::find_if(
                 bound_names, [&](const auto& entry) { return entry.first == name; })};
-            if (found == bound_names.end()) { return stdx::none; }
+            if (found == bound_names.end()) { return unrolled_constant(arm, name); }
             return operand{found->second};
         });
 
@@ -2499,7 +2651,7 @@ void analyzer::bind_slots(const match_lowering& m, usize arm, bool read_only) {
     bind_arm_names(m.arms[arm], [&](std::string_view name) -> stdx::option<operand> {
         const auto slot{std::ranges::find_if(
             m.slots[arm], [&](const capture_slot& s) { return s.name == name; })};
-        if (slot == m.slots[arm].end()) { return stdx::none; }
+        if (slot == m.slots[arm].end()) { return unrolled_constant(m.arms[arm], name); }
 
         // A guard only reads, so an alias capture is a read-only view while it runs
         auto&      type{*slot->type};

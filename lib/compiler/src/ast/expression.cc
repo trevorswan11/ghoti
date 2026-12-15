@@ -2783,6 +2783,26 @@ auto parse_arm_pattern(syntax::parser& parser)
     return match_pattern_handle{pattern};
 }
 
+// `unroll |x|`, with the current token on `unroll`: a capture that names the value of each arm
+auto parse_unrolled_arm_pattern(syntax::parser& parser)
+    -> stdx::result<match_pattern_handle, syntax::diagnostic> {
+    const auto unroll_token{parser.get_current_token()};
+    if (!parser.peek_token_is(syntax::token_type_t::BW_OR)) {
+        return make_syntax_err("An `unroll` arm names what it binds: `unroll |x| => ...`",
+                               syntax::error::ILLEGAL_MATCH_PATTERN,
+                               parser.get_peek_token());
+    }
+    parser.advance(); // current == |
+    const auto capture{TRY(parse_capture_body(parser))};
+    if (capture.pattern) {
+        return make_syntax_err("An `unroll` arm binds a name; take its value apart in the body",
+                               syntax::error::ILLEGAL_CAPTURE,
+                               unroll_token);
+    }
+    return match_pattern_handle{
+        *parser.add_expr<capture_pattern_expr>(unroll_token, capture, false)};
+}
+
 // A capture after `=>` belongs in the pattern: `.v(|x|)` for a payload, `p |x|` for the whole value
 [[nodiscard]] auto stale_arm_capture_message(const AST&                               ast,
                                              const std::vector<match_pattern_handle>& patterns,
@@ -2851,7 +2871,16 @@ auto match_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, synt
         parser.advance();
 
         stdx::option<match_pattern_handle> pattern_opt;
-        if (parser.current_token_is(syntax::token_type_t::UNDERSCORE)) {
+        const bool is_unrolled{parser.current_token_is(syntax::token_type_t::UNROLL)};
+        if (is_unrolled) {
+            if (catch_all_idx) {
+                return make_syntax_err("Duplicate catch-all match arm",
+                                       syntax::error::ILLEGAL_MATCH_CATCH_ALL,
+                                       parser.get_current_token());
+            }
+            pattern_opt.emplace(TRY(parse_unrolled_arm_pattern(parser)));
+            catch_all_idx.emplace(arm_idx);
+        } else if (parser.current_token_is(syntax::token_type_t::UNDERSCORE)) {
             if (catch_all_idx) {
                 return make_syntax_err("Duplicate catch-all match arm",
                                        syntax::error::ILLEGAL_MATCH_CATCH_ALL,
@@ -2878,6 +2907,11 @@ auto match_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, synt
                 break;
             }
             parser.advance(); // current == the extra pattern's first token
+            if (is_unrolled) {
+                return make_syntax_err("An `unroll` arm cannot list additional patterns",
+                                       syntax::error::ILLEGAL_MATCH_CATCH_ALL,
+                                       parser.get_current_token());
+            }
             if (is_catch_all_arm || parser.current_token_is(syntax::token_type_t::UNDERSCORE)) {
                 return make_syntax_err("A catch-all '_' arm cannot list additional patterns",
                                        syntax::error::ILLEGAL_MATCH_CATCH_ALL,
@@ -2889,6 +2923,12 @@ auto match_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, synt
 
         stdx::option<expr_handle> guard;
         if (parser.peek_token_is(syntax::token_type_t::IF)) {
+            if (is_unrolled) {
+                return make_syntax_err("An `unroll` arm takes every value left, so it can't have a "
+                                       "guard",
+                                       syntax::error::ILLEGAL_MATCH_CATCH_ALL,
+                                       parser.get_peek_token());
+            }
             parser.advance(2);
             guard.emplace(TRY(parser.parse_expression()));
             // A guarded `_` can still fall through, so it doesn't catch everything
@@ -2921,7 +2961,7 @@ auto match_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, synt
         parser.advance();
         const auto consequence{TRY(parser.parse_restricted_statement(
             syntax::error::ILLEGAL_MATCH_ARM, syntax::semicolon_behavior::DISALLOW))};
-        arms.emplace_back(std::move(patterns), consequence, trailing_comma, guard);
+        arms.emplace_back(std::move(patterns), consequence, trailing_comma, guard, is_unrolled);
         arm_idx += 1;
 
         // The lack of a comma must mean we're at the end of the arm list
