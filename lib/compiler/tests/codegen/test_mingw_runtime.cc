@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -131,10 +132,12 @@ TEST_CASE("A MinGW lib directory is one for the machine its startup object was b
     CHECK(found.startup_object(false) == dir.path / "crt2.o");
     CHECK(found.startup_object(true) == dir.path / "dllcrt2.o");
     // Only what the folder has is linked
-    CHECK(found.libraries() == std::vector<std::string>{"mingw32", "mingwex"});
+    CHECK(found.archives() == std::vector{dir.path / "libmingw32.a", dir.path / "libmingwex.a"});
 
-    SECTION("A folder missing one of its parts is not one") {
+    SECTION("A folder missing one of its parts is not one, though libmingwex.a can be folded in") {
         std::filesystem::remove(dir.path / "libmingwex.a");
+        CHECK(codegen::is_mingw_runtime_dir(dir.path, llvm::Triple{"x86_64-w64-windows-gnu"}));
+        std::filesystem::remove(dir.path / "libmingw32.a");
         CHECK_FALSE(
             codegen::is_mingw_runtime_dir(dir.path, llvm::Triple{"x86_64-w64-windows-gnu"}));
     }
@@ -143,6 +146,22 @@ TEST_CASE("A MinGW lib directory is one for the machine its startup object was b
         CHECK(UNWRAP(codegen::mingw_runtime_in(dir.path, llvm::Triple{std::string{X86_64}}))
                   .c_library == "ucrt");
     }
+}
+
+TEST_CASE("The runtime ghoti ships is found for every Windows architecture") {
+    // The build points GHOTI_MINGW_RUNTIME at the runtimes it builds
+    const auto triple{GENERATE(as<std::string_view>{},
+                               "x86_64-w64-windows-gnu",
+                               "i686-w64-windows-gnu",
+                               "aarch64-w64-windows-gnu")};
+    CAPTURE(triple);
+    const auto runtime{UNWRAP(codegen::shipped_mingw_runtime(llvm::Triple{std::string{triple}}))};
+    CHECK(runtime.c_library == "ucrt");
+    const auto archives{runtime.archives()};
+    CHECK(std::ranges::contains(archives, runtime.dir / "libmingw32.a"));
+    CHECK(std::ranges::contains(archives, runtime.dir / "libucrt.a"));
+    CHECK(std::ranges::contains(archives, runtime.dir / "libkernel32.a"));
+    CHECK(std::filesystem::is_regular_file(runtime.startup_object(true)));
 }
 
 TEST_CASE("Only an archive calling into the runtime needs it") {
