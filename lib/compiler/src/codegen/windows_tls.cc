@@ -22,10 +22,9 @@ namespace ghoti::codegen {
 
 namespace {
 
-// Defines in `module` the TLS directory, one copy per program however many objects carry it
-auto define_tls_directory(llvm::Module& module) -> void {
+// Defines in `module` the TLS directory with `linkage`. A weak copy gives way to a C runtime's
+auto define_tls_directory(llvm::Module& module, llvm::GlobalValue::LinkageTypes linkage) -> void {
     auto&      context{module.getContext()};
-    auto*      i8_ty{llvm::Type::getInt8Ty(context)};
     auto*      i32_ty{llvm::Type::getInt32Ty(context)};
     auto*      ptr_ty{llvm::PointerType::getUnqual(context)};
     const auto define{[&](std::string_view name,
@@ -33,22 +32,22 @@ auto define_tls_directory(llvm::Module& module) -> void {
                           llvm::Constant*  init,
                           bool             constant,
                           std::string_view section) {
-        auto* g{new llvm::GlobalVariable(module,
-                                         type,
-                                         constant,
-                                         llvm::GlobalValue::LinkOnceODRLinkage,
-                                         init,
-                                         llvm::StringRef{name})};
-        g->setComdat(module.getOrInsertComdat(g->getName()));
+        auto* g{
+            new llvm::GlobalVariable(module, type, constant, linkage, init, llvm::StringRef{name})};
         if (!section.empty()) { g->setSection(llvm::StringRef{section}); }
         return g;
     }};
 
     // The loader writes this thread-local slot's index, which each access reads
     auto* index{define("_tls_index", i32_ty, llvm::ConstantInt::get(i32_ty, 0), false, "")};
-    // `.tls` sorts before the `.tls$` data and `.tls$ZZZ` after it, so these bound the template
-    auto* start{define("_tls_start", i8_ty, llvm::ConstantInt::get(i8_ty, 0), false, ".tls")};
-    auto* end{define("_tls_end", i8_ty, llvm::ConstantInt::get(i8_ty, 0), false, ".tls$ZZZ")};
+    // Zero-size labels bound the template, so a copy the runtime's replaces moves no thread-local
+    auto* bound_ty{llvm::ArrayType::get(llvm::Type::getInt8Ty(context), 0)};
+    auto* start{
+        define("_tls_start", bound_ty, llvm::ConstantAggregateZero::get(bound_ty), false, ".tls")};
+    auto* end{define(
+        "_tls_end", bound_ty, llvm::ConstantAggregateZero::get(bound_ty), false, ".tls$ZZZ")};
+    start->setAlignment(llvm::Align{1});
+    end->setAlignment(llvm::Align{1});
 
     // IMAGE_TLS_DIRECTORY: the template's bounds, the index's address, no callbacks
     auto* dir_ty{llvm::StructType::get(context, {ptr_ty, ptr_ty, ptr_ty, ptr_ty, i32_ty, i32_ty})};
@@ -73,7 +72,7 @@ auto add_windows_tls_directory(llvm::Module& module) -> void {
     if (!triple.isOSWindows() || module.getNamedValue("_tls_used")) { return; }
     const bool has_tls{std::ranges::any_of(
         module.globals(), [](const auto& g) { return g.isThreadLocal() && !g.isDeclaration(); })};
-    if (has_tls) { define_tls_directory(module); }
+    if (has_tls) { define_tls_directory(module, llvm::GlobalValue::WeakAnyLinkage); }
 }
 
 auto write_windows_tls_archive(const target_options& target_opts, const std::filesystem::path& dir)
@@ -82,7 +81,7 @@ auto write_windows_tls_archive(const target_options& target_opts, const std::fil
     llvm::LLVMContext context;
     llvm::Module      module{"ghoti_tls", context};
     configure_module_for_target(module, *machine);
-    define_tls_directory(module);
+    define_tls_directory(module, llvm::GlobalValue::ExternalLinkage);
     // 32-bit x86 reads the thread's TLS slots through `__tls_array`, which a C runtime defines
     if (machine->getTargetTriple().getArch() == llvm::Triple::x86) {
         module.appendModuleInlineAsm(llvm::StringRef{".globl __tls_array\n.set __tls_array, 0x2C"});

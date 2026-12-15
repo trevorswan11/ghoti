@@ -6,12 +6,15 @@
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 
 #include "compiler/codegen/linker.hh"
 #include "compiler/codegen/llvm_scope.hh"
 #include "compiler/codegen/target.hh"
 #include "driver/cmd/build/executable.hh"
+#include "driver/cmd/build/library.hh"
+#include "driver/cmd/build/object.hh"
 #include "driver/cmd/c_headers.hh"
 #include "ghoti/config.h"
 #include "support/env.hh"
@@ -45,9 +48,34 @@ constexpr std::string_view PROGRAM{R"(
 extern("fromc", "from_c") const from_c: fn(x: c_int): c_int;
 
 threadlocal let mut seed: c_int = 40;
+@[align(64)] threadlocal let mut aligned: u8 = 0;
 
 pub const main = fn(): u8 {
+    if (@intFromPtr(^aligned) % 64 != 0) return 1;
     seed += 1;
+    return @intCast(u8, from_c(seed));
+};
+)"};
+
+// A ghoti library with a thread-local, whose `build-obj` or `build-lib` output brings a weak copy
+constexpr std::string_view COUNTER{R"(
+threadlocal let mut hits: c_int = 40;
+
+export("bump") const bump = fn(): c_int {
+    hits += 1;
+    return hits;
+};
+)"};
+constexpr std::string_view COUNTED_PROGRAM{R"(
+extern("fromc", "from_c") const from_c: fn(x: c_int): c_int;
+extern("fromc", "bump") const bump: fn(): c_int;
+
+threadlocal let mut seed: c_int = 0;
+@[align(64)] threadlocal let mut aligned: u8 = 0;
+
+pub const main = fn(): u8 {
+    if (@intFromPtr(^aligned) % 64 != 0) return 1;
+    seed += bump();
     return @intCast(u8, from_c(seed));
 };
 )"};
@@ -61,10 +89,29 @@ TEST_CASE("A library MinGW's headers built runs with the MinGW runtime", "[.ming
 #if !GHOTI_WINDOWS
     SKIP("the program this links only runs on Windows");
 #endif
-    codegen::llvm_scope scope;
-    tempdir             dir{"mingw_runtime_e2e"};
+    // The thread-locals are the program's own, or also a ghoti object's or static library's
+    const std::string_view counter{GENERATE(as<std::string_view>{}, "none", "object", "library")};
+    CAPTURE(counter);
+    codegen::llvm_scope           scope;
+    tempdir                       dir{"mingw_runtime_e2e"};
+    const codegen::target_options target_opts{.triple_str = std::string{TRIPLE}};
     dir.write("fromc.c", LIBRARY);
-    dir.write("main.gh", PROGRAM);
+    dir.write("main.gh", counter == "none" ? PROGRAM : COUNTED_PROGRAM);
+    dir.write("counter.gh", COUNTER);
+    std::vector<std::filesystem::path> counted;
+    if (counter == "object") {
+        counted.emplace_back(dir.path / "counter.o");
+        cmd::build_obj built{{.input_path  = dir.path / "counter.gh",
+                              .output_path = counted.back(),
+                              .target_opts = target_opts}};
+        REQUIRE(built.execute());
+    } else if (counter == "library") {
+        counted.emplace_back(dir.path / "libcounter.a");
+        cmd::build_lib built{{.input_path  = dir.path / "counter.gh",
+                              .output_path = counted.back(),
+                              .target_opts = target_opts}};
+        REQUIRE(built.execute());
+    }
 
     // The C library, compiled against the install's own headers and archived as gcc would
     cmd::c_header_options headers{.no_system_includes = true};
@@ -72,13 +119,13 @@ TEST_CASE("A library MinGW's headers built runs with the MinGW runtime", "[.ming
     cmd::c_header_translator translator{headers, std::string{TRIPLE}, dir.path / ".ghoti-cache"};
     const auto               object{UNWRAP(translator.compiled(dir.path / "fromc.c", "0"))};
     const std::vector        members{object};
-    REQUIRE(codegen::create_static_library(
-        dir.path / "libfromc.a", members, {.triple_str = std::string{TRIPLE}}));
+    REQUIRE(codegen::create_static_library(dir.path / "libfromc.a", members, target_opts));
 
     const auto     exe{dir.path / "main.exe"};
     cmd::build_exe build{{.input_path    = dir.path / "main.gh",
                           .output_path   = exe,
-                          .target_opts   = {.triple_str = std::string{TRIPLE}},
+                          .target_opts   = target_opts,
+                          .extra_objects = counted,
                           .library_paths = {dir.path},
                           .mingw_dir     = *named}};
     REQUIRE(build.execute());
