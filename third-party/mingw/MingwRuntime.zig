@@ -62,12 +62,25 @@ pub fn build(b: *std.Build) std.Build.LazyPath {
 
 /// A path under the `lib` folder of the Zig building ghoti
 fn zigLib(b: *std.Build, parts: []const []const u8) []const u8 {
-    const root = std.fs.path.dirname(b.graph.zig_exe) orelse ".";
     var all: std.ArrayList([]const u8) = .empty;
-    all.append(b.allocator, root) catch @panic("OOM");
-    all.append(b.allocator, "lib") catch @panic("OOM");
+    all.append(b.allocator, libDir(b)) catch @panic("OOM");
     all.appendSlice(b.allocator, parts) catch @panic("OOM");
     return b.pathJoin(all.items);
+}
+
+/// Zig's `lib` folder: beside the executable in a release archive, `../lib` in Nix, `../lib/zig` in Homebrew
+fn libDir(b: *std.Build) []const u8 {
+    const bin = std.fs.path.dirname(b.graph.zig_exe) orelse ".";
+    const layouts = [_][]const []const u8{ &.{"lib"}, &.{ "..", "lib" }, &.{ "..", "lib", "zig" } };
+    for (layouts) |layout| {
+        var parts: std.ArrayList([]const u8) = .empty;
+        parts.append(b.allocator, bin) catch @panic("OOM");
+        parts.appendSlice(b.allocator, layout) catch @panic("OOM");
+        const dir = b.pathJoin(parts.items);
+        const marker = b.pathJoin(&.{ dir, "std", "std.zig" });
+        if (std.Io.Dir.cwd().access(b.graph.io, marker, .{})) |_| return dir else |_| {}
+    }
+    std.debug.panic("no Zig lib folder found near {s}", .{b.graph.zig_exe});
 }
 
 fn addArch(b: *std.Build, files: *std.Build.Step.WriteFile, mingw: []const u8, arch: Arch) void {
