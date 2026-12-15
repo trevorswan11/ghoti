@@ -1223,7 +1223,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A profile's `lto` sets it for a package build
 - A program carries debug info: line tables, and each function in the file and on the line it is declared, so a debugger steps through it and a backtrace names its source (#1259)
     - On in debug mode and off in a release mode, with `--debug-info` and `--no-debug-info` on `build-exe`, `build-obj`, `build-lib`, `run` and `test` and `debug_info` on a profile to say otherwise. `--strip` leaves it out, and says so when `--debug-info` asked for it
-    - DWARF on Linux, macOS, wasm and windows-gnu, CodeView in a PDB beside an MSVC image. A program `run` or `test` builds to a temporary path gets no separate debug file
+    - DWARF on Linux, wasm and windows-gnu, CodeView in a PDB beside an MSVC image. A program `run` or `test` builds to a temporary path gets no separate debug file
+    - A macOS image gets a `<image>.dSYM` bundle beside it, written by LLVM's `dsymutil`, which the compiler now links, while the objects it gathers the DWARF from still exist (#1260)
     - C sources a build compiles carry it too
 - A project has a cache folder of its own, `.ghoti-cache`, for what a build derives from it (#1203)
     - It sits beside the nearest `ghoti.gh` at or above the root source file, else beside the root source file, and ignores itself with a `.gitignore` of its own

@@ -14,6 +14,7 @@
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Verifier.h>
+#include <llvm/Object/MachO.h>
 #include <llvm/Object/ObjectFile.h>
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/TargetParser/Triple.h>
@@ -64,6 +65,38 @@ pub const twice = fn(x: i32): i32 {
         if (auto name{section.getName()}) { names.emplace_back(name->str()); }
     }
     return names;
+}
+
+// Whether a row of the line table in the image or object at `path` is `line` of `file`
+[[nodiscard]] auto has_line(const std::filesystem::path& path, std::string_view file, u32 line)
+    -> bool {
+    auto object{llvm::object::ObjectFile::createObjectFile(path.string())};
+    REQUIRE(object);
+    const auto dwarf{llvm::DWARFContext::create(*object->getBinary())};
+    for (const auto& unit : dwarf->compile_units()) {
+        const auto* table{dwarf->getLineTableForUnit(unit.get())};
+        if (table == nullptr) { continue; }
+        for (const auto& row : table->Rows) {
+            std::string named;
+            DISCARD(table->getFileNameByIndex(
+                row.File,
+                "",
+                llvm::DILineInfoSpecifier::FileLineInfoKind::AbsoluteFilePath,
+                named));
+            if (row.Line == line && named.ends_with(file)) { return true; }
+        }
+    }
+    return false;
+}
+
+// The UUID of the Mach-O file at `path`
+[[nodiscard]] auto uuid_of(const std::filesystem::path& path) -> std::vector<u8> {
+    auto object{llvm::object::ObjectFile::createObjectFile(path.string())};
+    REQUIRE(object);
+    const auto* macho{llvm::dyn_cast<llvm::object::MachOObjectFile>(object->getBinary())};
+    REQUIRE(macho != nullptr);
+    const auto uuid{macho->getUuid()};
+    return {uuid.begin(), uuid.end()};
 }
 
 } // namespace
@@ -203,21 +236,38 @@ TEST_CASE("The line table of an image leads back to the line a function's code i
     const codegen::target_options target_opts{.triple_str = "x86_64-unknown-linux-gnu"};
     REQUIRE(helpers::emit_executable(*ctx, context, exe.path, target_opts, {.debug_info = true}));
 
-    auto object{llvm::object::ObjectFile::createObjectFile(exe.path.string())};
-    REQUIRE(object);
-    const auto dwarf{llvm::DWARFContext::create(*object->getBinary())};
-    bool       found{false};
-    for (const auto& unit : dwarf->compile_units()) {
-        const auto* table{dwarf->getLineTableForUnit(unit.get())};
-        if (table == nullptr) { continue; }
-        for (const auto& row : table->Rows) {
-            std::string file;
-            DISCARD(table->getFileNameByIndex(
-                row.File, "", llvm::DILineInfoSpecifier::FileLineInfoKind::AbsoluteFilePath, file));
-            found = found || (row.Line == 3 && file.ends_with("helper.gh"));
-        }
-    }
-    CHECK(found);
+    CHECK(has_line(exe.path, "helper.gh", 3));
+}
+
+TEST_CASE("A macOS image gets a dSYM beside it, which matches it and leads back to its lines") {
+    codegen::llvm_scope   scope;
+    stdx::untracked_scope untracked_guard;
+
+    const tempdir dir{"test_debug_dsym"};
+    const auto    exe{dir.path / "program"};
+    auto          bundle{exe};
+    bundle += ".dSYM";
+    const auto dwarf_file{bundle / "Contents" / "Resources" / "DWARF" / "program"};
+    const codegen::target_options target_opts{.triple_str = "arm64-apple-macos"};
+    const auto                    build{[&](bool debug_info) {
+        llvm::LLVMContext context;
+        auto              ctx{helpers::checked_program(MAIN, {{"helper.gh", HELPER}})};
+        auto              linker_opts{helpers::default_linker_options()};
+        linker_opts.debug_info = debug_info;
+        REQUIRE(helpers::emit_executable(
+            *ctx, context, exe, target_opts, {.debug_info = debug_info}, linker_opts));
+    }};
+
+    build(true);
+    REQUIRE(std::filesystem::exists(dwarf_file));
+    CHECK(std::ranges::contains(section_names(dwarf_file), "__debug_info"));
+    CHECK(has_line(dwarf_file, "helper.gh", 3));
+    // A debugger pairs the two by the UUID each carries
+    CHECK(uuid_of(dwarf_file) == uuid_of(exe));
+
+    std::filesystem::remove_all(bundle);
+    build(false);
+    CHECK_FALSE(std::filesystem::exists(bundle));
 }
 
 } // namespace ghoti::tests

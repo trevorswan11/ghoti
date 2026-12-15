@@ -902,6 +902,7 @@ fn addArtifacts(
     });
     // Deeply nested (or recursively instantiated) source recurses deeply through every pass
     ghoti.stack_size = 64 * 1024 * 1024;
+    config.llvm.linkSystemFrameworks(ghoti);
     if (config.stack_traces) {
         ghoti.root_module.addObject(b.addObject(.{
             .name = "stack_trace",
@@ -977,6 +978,7 @@ fn addArtifacts(
         // C compiled by clang, for the tests of linking it with ghoti code
         compiler_tests.root_module.linkLibrary(libtranslate_c);
         compiler_tests.stack_size = 64 * 1024 * 1024;
+        config.llvm.linkSystemFrameworks(compiler_tests);
 
         // Real C on the other side of the C ABI interop tests, installed where the tests find it
         const cabi_fixture = b.addObject(.{
@@ -1038,6 +1040,7 @@ fn addArtifacts(
             .{ .name = "GHOTI_ZIG_EXE", .value = .{ .string = b.graph.zig_exe } },
         }));
 
+        config.llvm.linkSystemFrameworks(driver_tests);
         try stdx.DepStamp.add(b, driver_tests, &(ProjectPaths.driver_deps ++ .{ProjectPaths.driver.tests}));
 
         tests = .{

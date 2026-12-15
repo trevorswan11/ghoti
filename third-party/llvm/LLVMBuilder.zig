@@ -7,6 +7,7 @@ const bitcode = @import("sources/llvm/bitcode.zig");
 const codegen = @import("sources/llvm/codegen.zig");
 const dbg_info = @import("sources/llvm/dbg_info.zig");
 const demangle = @import("sources/llvm/demangle.zig");
+const dsymutil = @import("sources/llvm/dsymutil.zig");
 const execution_engine = @import("sources/llvm/execution_engine.zig");
 const frontend = @import("sources/llvm/frontend.zig");
 const ir = @import("sources/llvm/ir.zig");
@@ -250,6 +251,8 @@ const LLVMTargetArtifacts = struct {
     obj_copy: Artifact = undefined,
     dwarf_linker: DwarfLinker = .{},
     dwp: Artifact = undefined,
+    /// The `dsymutil` tool as a library, whose `dsymutil_main` the compiler calls in-process
+    dsymutil: ArtifactWithGen = .{},
     file_check: Artifact = undefined,
     extensions: Artifact = undefined,
     plugins: Artifact = undefined,
@@ -576,6 +579,7 @@ fn buildTargetLLVM(self: *Self) void {
     self.target_artifacts.target_backends.loong_arch = self.buildLoongArch();
 
     self.target_artifacts.execution_engine = self.buildExecutionEngine();
+    self.target_artifacts.dsymutil = self.buildDsymutil();
 
     // Now this can be used for whatever
     self.complete = true;
@@ -2506,6 +2510,67 @@ fn buildDWP(self: *const Self) Artifact {
             self.target_artifacts.support,
         },
     });
+}
+
+/// https://github.com/llvm/llvm-project/blob/llvmorg-23.1.3/llvm/tools/dsymutil/CMakeLists.txt
+fn buildDsymutil(self: *const Self) ArtifactWithGen {
+    const b = self.b;
+    const registry = b.addWriteFiles();
+    self.synthesizeHeader(registry, dsymutil.synthesize_options);
+
+    var link_libs = self.target_artifacts.target_backends.targetsToBuild();
+    link_libs.appendSlice(&.{
+        self.target_artifacts.codegen.asm_printer,
+        self.target_artifacts.bitcode.reader,
+        self.target_artifacts.bitstream_reader,
+        self.target_artifacts.codegen.core_lib,
+        self.target_artifacts.codegen.types,
+        self.target_artifacts.dwarf_linker.core_lib,
+        self.target_artifacts.dwarf_linker.classic,
+        self.target_artifacts.dwarf_linker.parallel,
+        self.target_artifacts.debug_info.dwarf.core_lib,
+        self.target_artifacts.debug_info.dwarf.low_level,
+        self.target_artifacts.machine_code.core_lib,
+        self.target_artifacts.object,
+        self.target_artifacts.option,
+        self.target_artifacts.remarks,
+        self.target_artifacts.support,
+        self.target_artifacts.target_backends.core_lib,
+        self.target_artifacts.target_backends.parser.core_lib,
+    });
+
+    const root = self.metadata.root.path(b, dsymutil.root);
+    const lib = self.createLLVMLibrary(.{
+        .name = "LLVMDsymutil",
+        .cxx_source_files = .{
+            .root = root,
+            .files = &dsymutil.sources,
+        },
+        .additional_include_paths = &.{
+            root,
+            registry.getDirectory(),
+            self.configure_phase_artifacts.gen_vt.getDirectory(),
+            self.target_artifacts.intrinsics_gen.getDirectory(),
+        },
+        .link_libraries = link_libs.wrapped.items,
+    });
+
+    if (self.target.result.os.tag == .macos) {
+        if (b.lazyDependency("xcode_frameworks", .{})) |frameworks| {
+            lib.root_module.addSystemFrameworkPath(frameworks.path("Frameworks"));
+            lib.root_module.addSystemIncludePath(frameworks.path("include"));
+        }
+        lib.root_module.addCSourceFile(.{
+            .file = root.path(b, dsymutil.bundle_source),
+            .flags = &common_llvm_cxx_flags,
+        });
+    } else {
+        lib.root_module.addCSourceFile(.{
+            .file = b.path("third-party/llvm/shims/dsymutil_bundle.cpp"),
+            .flags = &common_llvm_cxx_flags,
+        });
+    }
+    return .{ .gen = registry, .core_lib = lib };
 }
 
 /// https://github.com/llvm/llvm-project/blob/llvmorg-23.1.3/llvm/lib/FileCheck/CMakeLists.txt
@@ -4450,6 +4515,16 @@ fn buildDeps(self: *const Self, platform: Platform) ThirdPartyDeps {
     };
 }
 
+/// Links the Apple frameworks the libraries use into `compile`, as no static library carries one
+pub fn linkSystemFrameworks(self: *const Self, compile: *std.Build.Step.Compile) void {
+    if (self.target.result.os.tag != .macos) return;
+    if (self.b.lazyDependency("xcode_frameworks", .{})) |frameworks| {
+        compile.root_module.addSystemFrameworkPath(frameworks.path("Frameworks"));
+        compile.root_module.addLibraryPath(frameworks.path("lib"));
+    }
+    compile.root_module.linkFramework("CoreFoundation", .{});
+}
+
 /// Returns all artifacts for the target platform
 pub fn allTargetArtifacts(self: *const Self) []Artifact {
     return stdx.ArrayList(Artifact).fromSlice(self.b, &.{
@@ -4522,6 +4597,7 @@ pub fn allTargetArtifacts(self: *const Self) []Artifact {
         self.target_artifacts.dwarf_linker.classic,
         self.target_artifacts.dwarf_linker.parallel,
         self.target_artifacts.dwp,
+        self.target_artifacts.dsymutil.core_lib,
         self.target_artifacts.file_check,
         self.target_artifacts.extensions,
         self.target_artifacts.plugins,

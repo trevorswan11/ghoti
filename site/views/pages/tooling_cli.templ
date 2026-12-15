@@ -32,7 +32,7 @@ ghoti build                           # every artifact of the package in this fo
 		<li><code>--no-compiler-rt</code>: links without the compiler's own runtime library</li>
 		<li><code>--strip</code>: leaves the symbol table out of the linked executable or dynamic library</li>
 		<li><code>--lto</code>: in a release mode, optimizes the program and its C sources together as an executable or dynamic library links. An object or static library is still native code</li>
-		<li><code>--debug-info</code> and <code>--no-debug-info</code>: whether the program carries debug info for a debugger. On in debug mode and off in a release mode by default, and always off with <code>--strip</code>. ELF, wasm and windows-gnu images keep DWARF in the image, and an MSVC image gets a PDB beside it. A program built by <code>run</code> or <code>test</code> to a temporary path gets no separate debug file</li>
+		<li><code>--debug-info</code> and <code>--no-debug-info</code>: whether the program carries debug info for a debugger. On in debug mode and off in a release mode by default, and always off with <code>--strip</code>. ELF, wasm and windows-gnu images keep DWARF in the image, an MSVC image gets a PDB beside it, and a macOS image a <code>.dSYM</code> bundle. A program built by <code>run</code> or <code>test</code> to a temporary path gets no separate debug file</li>
 	</ul>
 	<h2>Inputs That Aren't Ghoti Source</h2>
 	<ul>
