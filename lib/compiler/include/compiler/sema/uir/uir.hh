@@ -290,6 +290,7 @@ enum : u32 {
     MATCH_COMPTIME = 1U << 0,
     MATCH_BINDING  = 1U << 1, // a destructuring's pattern
     MATCH_SUBJECTS = 1U << 2, // `match (.{ a, b })` matches each value listed in `subjects`
+    MATCH_CAPTURE  = 1U << 3, // with `MATCH_BINDING`: a capture's pattern, not a declaration's
 
     // field public, struct field
     PUBLIC = 1U << 0,

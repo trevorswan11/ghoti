@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <string>
 #include <string_view>
+#include <tuple>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -79,6 +80,50 @@ TEST_CASE("A destructuring checks its pattern and binds its names") {
         )")};
         CHECK(only(run, sema::error::ILLEGAL_MATCH_PATTERN));
     }
+}
+
+TEST_CASE("A capture's pattern that can fail says to match in the body, not to add an else") {
+    static constexpr std::string_view CAPTURE_ADVICE{
+        "A capture's pattern must fit every value it takes apart; capture the value whole and "
+        "`match` on it in the body; missing: .b"};
+    const auto [body, expected]{GENERATE(
+        std::tuple{"let .a(|v|) = u; return v;",
+                   std::string_view{"This pattern can fail, so it needs an `else` or a `match`; "
+                                    "missing: .b"}},
+        std::tuple{"if (o) |.a(|v|)| { return v; } return 0;", CAPTURE_ADVICE},
+        std::tuple{"while (o) |.a(|v|)| { return v; } return 0;", CAPTURE_ADVICE},
+        std::tuple{"if (r) |_| {} else |.a(|v|)| { return v; } return 0;", CAPTURE_ADVICE},
+        std::tuple{"for (us) |.a(|v|)| { return v; } return 0;", CAPTURE_ADVICE})};
+    CAPTURE(body);
+    const auto run{helpers::analyze_rejected(fmt::format(R"(
+        const U = union(enum) {{ a: i32, b: void }};
+        const Opt = union(enum) {{ some: U, none: void }};
+        impl builtin.Unwrappable for Opt {{
+            const Output = U;
+            const Residual = void;
+            pub const branch = fn(&mut? self): builtin.Flow(&mut? U, void) {{
+                return match (self) {{
+                    .some(|&mut? v|) => .{{ .@"continue" = v }},
+                    .none => .{{ .@"break" = {{}} }},
+                }};
+            }};
+        }}
+        const Res = union(enum) {{ ok: i32, err: U }};
+        impl builtin.Unwrappable for Res {{
+            const Output = i32;
+            const Residual = U;
+            pub const branch = fn(&mut? self): builtin.Flow(&mut? i32, U) {{
+                return match (self) {{
+                    .ok(|&mut? v|) => .{{ .@"continue" = v }},
+                    .err(|e|) => .{{ .@"break" = e }},
+                }};
+            }};
+        }}
+        pub const f = fn(u: U, o: Opt, r: Res, us: [2]U): i32 {{ {} }};
+    )",
+                                                         body))};
+    const auto messages{run.messages()};
+    CHECK(std::ranges::contains(messages, std::string{expected}));
 }
 
 TEST_CASE("A match on a type picks its arm in a runtime body") {

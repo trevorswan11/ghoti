@@ -1084,7 +1084,7 @@ class analyzer {
                                            gsl::span<const inst_id>      row_patterns,
                                            const std::vector<match_arm>& arms,
                                            stdx::option<u32>             catch_all,
-                                           bool                          binding,
+                                           u32                           match_flags,
                                            const source&                 src) -> result<void>;
     // Warns when one place is listed twice and a `&mut` capture of it can change the other
     void               warn_aliased_subjects(gsl::span<const match_subject>               subjects,

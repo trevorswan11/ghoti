@@ -1172,7 +1172,7 @@ auto analyzer::check_decision_tree(const pattern::decision_tree&          tree,
                                    gsl::span<const inst_id>               row_patterns,
                                    const std::vector<match_arm>&          arms,
                                    stdx::option<u32>                      catch_all,
-                                   bool                                   binding,
+                                   u32                                    match_flags,
                                    const source&                          src) -> result<void> {
     // A tree cut short has paths that never reached a test, so nothing below can be trusted
     if (tree.too_complex) {
@@ -1182,13 +1182,16 @@ auto analyzer::check_decision_tree(const pattern::decision_tree&          tree,
                             "This match is too complex to check; split it into smaller matches");
     }
 
-    if (!tree.missing.empty() && binding) {
+    if (!tree.missing.empty() && (match_flags & flags::MATCH_BINDING) != 0) {
+        // A capture's `else` runs when its value can't be unwrapped, never when a pattern misses
+        const auto advice{(match_flags & flags::MATCH_CAPTURE) != 0
+                              ? "A capture's pattern must fit every value it takes apart; capture "
+                                "the value whole and `match` on it in the body"
+                              : "This pattern can fail, so it needs an `else` or a `match`"};
         return comp_.report(u_,
                             src_of(*as_inst(arms.front().patterns.front())),
                             sema::error::ILLEGAL_MATCH_PATTERN,
-                            fmt::format("This pattern can fail, so it needs an `else` or a "
-                                        "`match`; missing: {}",
-                                        fmt::join(tree.missing, ", ")));
+                            fmt::format("{}; missing: {}", advice, fmt::join(tree.missing, ", ")));
     }
 
     if (!tree.missing.empty()) {
@@ -1324,7 +1327,7 @@ auto analyzer::analyze_match(inst_id inst) -> result<operand> {
     }
 
     const auto tree{pattern::compile(rows, type, comp_.ptr_bits())};
-    TRY(check_decision_tree(tree, rows, row_patterns, arms, catch_all, binding, src));
+    TRY(check_decision_tree(tree, rows, row_patterns, arms, catch_all, match_flags, src));
 
     // A capture that may write through the scrutinee keeps the match at runtime
     if (!subject.through_ref && !holds_mutable_alias(rows)) {
@@ -1632,7 +1635,7 @@ auto analyzer::analyze_subjects_match(inst_id                       inst,
         columns.emplace_back<pattern::subject>({.value_type = s.type, .name = s.name});
     }
     const auto tree{pattern::compile(rows, columns, comp_.ptr_bits())};
-    TRY(check_decision_tree(tree, rows, row_patterns, arms, catch_all, binding, src));
+    TRY(check_decision_tree(tree, rows, row_patterns, arms, catch_all, match_flags, src));
 
     // A capture that may write through a value keeps the match at runtime
     const bool through_ref{
