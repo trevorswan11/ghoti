@@ -1003,7 +1003,8 @@ auto analyzer::resolve_enum(nominal& n) -> result<void> {
                                          gsl::span<const gsl::not_null<sema::type*>>{},
                                          sema::declared_names(ctx.arena, *u_.source, values),
                                          src.as_opt<ast::node_id>().materialize(),
-                                         comp_.enum_valid_range(n, underlying, non_exhaustive));
+                                         comp_.enum_valid_range(n, underlying, non_exhaustive),
+                                         comp_.enum_variant_values(n));
     for (const auto& value : values) { note_declared_name(ast::node_id{value.name}, *n.type); }
     return {};
 }

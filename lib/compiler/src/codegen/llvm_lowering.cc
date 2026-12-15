@@ -411,8 +411,10 @@ llvm_lowering::llvm_lowering(llvm::LLVMContext& context, std::string_view module
     : context_{context}, llvm_module_{stdx::make_box<llvm::Module>(module_name, context_)},
       builder_{context_}, types_{context_, *llvm_module_} {}
 
-auto llvm_lowering::enable_debug_info(bool optimized) -> void {
-    debug_ = stdx::make_nullable_box<debug_info>(*llvm_module_, llvm_module_->getName(), optimized);
+auto llvm_lowering::enable_debug_info(bool                                     optimized,
+                                      stdx::option<const sema::type_name_map&> names) -> void {
+    debug_ = stdx::make_nullable_box<debug_info>(
+        *llvm_module_, llvm_module_->getName(), optimized, types_, names);
 }
 
 auto llvm_lowering::to_ir_string(const llvm::Module& mod) -> std::string {

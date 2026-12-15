@@ -48,6 +48,15 @@ auto compilation::enum_valid_range(const nominal& n,
     return sema::covering_range(n.enum_values, bits);
 }
 
+auto compilation::enum_variant_values(const nominal& n) -> gsl::span<const u128> {
+    auto bits{make_uninit_span<u128>(ctx_.arena, n.enum_values.size())};
+    for (usize i{0}; i < n.enum_values.size(); ++i) {
+        const auto words{n.enum_values[i].to_words(128)};
+        bits[i] = (static_cast<u128>(words[1]) << 64U) | words[0];
+    }
+    return bits;
+}
+
 auto compilation::synthesize_enum(nominal&                                    n,
                                   gsl::span<const std::string>                names,
                                   std::vector<big_int>                        values,
@@ -69,7 +78,8 @@ auto compilation::synthesize_enum(nominal&                                    n,
                                          gsl::span<const gsl::not_null<sema::type*>>{sources},
                                          gsl::span<const std::string_view>{variant_names},
                                          stdx::option<ast::node_id>{},
-                                         enum_valid_range(n, underlying, non_exhaustive));
+                                         enum_valid_range(n, underlying, non_exhaustive),
+                                         enum_variant_values(n));
     n.state       = nominal_state::RESOLVED;
     n.synthesized = true;
 }

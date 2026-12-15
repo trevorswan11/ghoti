@@ -322,7 +322,9 @@ auto backend::emit_llvm_ir(gir::module_t&           gir_module,
     if (options.target_machine) {
         configure_module_for_target(lowering.module(), *options.target_machine);
     }
-    if (options.debug_info) { lowering.enable_debug_info(options.level != opt_level::O0); }
+    if (options.debug_info) {
+        lowering.enable_debug_info(options.level != opt_level::O0, ctx_.user_type_names);
+    }
     auto llvm_mod{lowering.lower(gir_module)};
     TRY(verify_and_optimize(*llvm_mod, options));
     return llvm_mod;
@@ -347,7 +349,9 @@ auto backend::emit_llvm_ir_executable(gir::module_t&           gir_module,
         TRY(check_freestanding_entry(triple, "an executable"));
         configure_module_for_target(lowering.module(), *options.target_machine);
     }
-    if (options.debug_info) { lowering.enable_debug_info(options.level != opt_level::O0); }
+    if (options.debug_info) {
+        lowering.enable_debug_info(options.level != opt_level::O0, ctx_.user_type_names);
+    }
     auto llvm_mod{lowering.lower_executable(gir_module, effective_main_name)};
 
     optimizer_options exe_opts{options};
@@ -372,7 +376,9 @@ auto backend::emit_llvm_ir_test_executable(gir::module_t&           gir_module,
         TRY(check_freestanding_entry(triple, "a test executable"));
         configure_module_for_target(lowering.module(), *options.target_machine);
     }
-    if (options.debug_info) { lowering.enable_debug_info(options.level != opt_level::O0); }
+    if (options.debug_info) {
+        lowering.enable_debug_info(options.level != opt_level::O0, ctx_.user_type_names);
+    }
     auto llvm_mod{lowering.lower_test_executable(gir_module, ctx_.user_main_name)};
     TRY(verify_and_optimize(*llvm_mod, options));
     return llvm_mod;

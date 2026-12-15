@@ -58,8 +58,9 @@ class llvm_lowering {
 
     [[nodiscard]] static auto to_ir_string(const llvm::Module& mod) -> std::string;
 
-    // Gives every function lowered from here on debug info, for a module whose target is set
-    auto enable_debug_info(bool optimized) -> void;
+    // Gives each function lowered from here on debug info, its types named as `names` names them
+    auto enable_debug_info(bool                                     optimized,
+                           stdx::option<const sema::type_name_map&> names = stdx::none) -> void;
 
     [[nodiscard]] auto context(this auto&& self) noexcept -> auto& { return self.context_; }
     [[nodiscard]] auto module(this auto&& self) noexcept -> auto& { return *self.llvm_module_; }
