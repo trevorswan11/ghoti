@@ -6,9 +6,11 @@
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <stdx/types.hh>
 
 #include "compiler/codegen/llvm_scope.hh"
+#include "compiler/codegen/opt_level.hh"
 #include "compiler/codegen/target.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/executable.hh"
@@ -80,6 +82,32 @@ TEST_CASE("A C source among a build's inputs is compiled and linked into the pro
         {.output_path = object, .extra_objects = {dir.path / "helper.c"}, .c_headers = headers}};
     REQUIRE(alone.execute());
     CHECK(path_utils::is_file(object));
+}
+
+TEST_CASE("A build with --lto compiles its C sources to bitcode and links them with the program") {
+    codegen::llvm_scope scope;
+    tempdir             dir{"compile_c_lto"};
+    dir.write("inc/helper.h", HEADER);
+    dir.write("helper.c", SOURCE);
+    dir.write("main.gh", MAIN);
+    auto headers{ALONE};
+    headers.include_dirs.emplace_back((dir.path / "inc").string());
+
+    const auto     exe{exe_in(dir)};
+    cmd::build_exe build{{.input_path    = dir.path / "main.gh",
+                          .output_path   = exe,
+                          .target_opts   = {.level = codegen::opt_level::O2},
+                          .opt_opts      = {.level = codegen::opt_level::O2, .lto = true},
+                          .extra_objects = {dir.path / "helper.c"},
+                          .lto           = true,
+                          .c_headers     = headers}};
+    REQUIRE(build.execute());
+    CHECK(UNWRAP(spawn_child(mock_argv{exe.string()})) == 41);
+
+    // The bitcode is kept in the project's cache, apart from the object a build without LTO makes
+    cmd::c_header_translator later{headers, {}, dir.path / ".ghoti-cache"};
+    CHECK(UNWRAP(later.compiled(dir.path / "helper.c", "2", true)).extension() == ".bc");
+    CHECK(later.compilations() == 0);
 }
 
 TEST_CASE("ghoti build-exe compiles a C input on its own command line") {
@@ -201,7 +229,10 @@ pub const package: build.Package = .{
 #ifdef _WIN32
 TEST_CASE("What a C object calls from the C library is linked from the C runtime on Windows") {
     codegen::llvm_scope scope;
-    tempdir             dir{"compile_c_runtime"};
+    // Under LTO the object is bitcode, read for its calls all the same
+    const bool lto{GENERATE(false, true)};
+    CAPTURE(lto);
+    tempdir dir{"compile_c_runtime"};
     // Declared by hand, since the machine may have no C library headers to include
     dir.write("measure.c", R"(
 unsigned long long strlen(const char* text);
@@ -223,9 +254,13 @@ pub const main = fn(): i32 {
 };
 )");
     const auto     exe{exe_in(dir)};
+    const auto     level{lto ? codegen::opt_level::O2 : codegen::opt_level::O0};
     cmd::build_exe build{{.input_path    = dir.path / "main.gh",
                           .output_path   = exe,
+                          .target_opts   = {.level = level},
+                          .opt_opts      = {.level = level, .lto = lto},
                           .extra_objects = {dir.path / "measure.c"},
+                          .lto           = lto,
                           .c_headers     = ALONE}};
     REQUIRE(build.execute());
     CHECK(UNWRAP(spawn_child(mock_argv{exe.string()})) == 4);

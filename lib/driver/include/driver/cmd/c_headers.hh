@@ -45,8 +45,10 @@ class c_header_translator final : public mod::c_header_source {
                                   std::string_view             library)
         -> stdx::result<std::filesystem::path, mod::diagnostic> override;
 
-    // The object the C source `source` compiles to at clang's `-O` `level`, kept in the cache
-    [[nodiscard]] auto compiled(const std::filesystem::path& source, std::string_view level)
+    // The object the C source `source` compiles to at clang's `-O` `level`, kept in the cache.
+    // Bitcode for link-time optimization in its place when `bitcode`
+    [[nodiscard]] auto
+    compiled(const std::filesystem::path& source, std::string_view level, bool bitcode = false)
         -> stdx::result<std::filesystem::path, mod::diagnostic>;
 
     // How many headers were read with clang rather than found in the cache

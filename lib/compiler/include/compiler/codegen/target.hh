@@ -194,6 +194,13 @@ auto emit_object_file(llvm::Module&                module,
                       const std::filesystem::path& output_path,
                       bool verify = VERIFY_MODULES) -> stdx::result<void, diagnostic>;
 
+// Writes `module` as bitcode for the linker to optimize and compile, with what it needs to compile
+// it for `target_machine` the way `emit_object_file` would
+auto emit_lto_bitcode_file(llvm::Module&                module,
+                           const llvm::TargetMachine&   target_machine,
+                           const std::filesystem::path& output_path)
+    -> stdx::result<void, diagnostic>;
+
 // Lowers `module` to native assembly for `target_machine` and returns it as text.
 auto emit_asm_string(llvm::Module&        module,
                      llvm::TargetMachine& target_machine,

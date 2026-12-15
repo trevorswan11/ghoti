@@ -16,6 +16,7 @@
 #include <llvm/ADT/STLExtras.h>
 #include <llvm/ADT/StringExtras.h>
 #include <llvm/BinaryFormat/COFF.h>
+#include <llvm/Bitcode/BitcodeWriter.h>
 #include <llvm/Config/llvm-config.h>
 #include <llvm/IR/BasicBlock.h>
 #include <llvm/IR/DataLayout.h>
@@ -1053,6 +1054,40 @@ auto emit_object_file(llvm::Module&                module,
     if (const auto message{diagnostics.first_error()}) {
         return make_codegen_err(*message, error::OBJECT_EMISSION_FAILED);
     }
+    return {};
+}
+
+auto emit_lto_bitcode_file(llvm::Module&                module,
+                           const llvm::TargetMachine&   target_machine,
+                           const std::filesystem::path& output_path)
+    -> stdx::result<void, diagnostic> {
+    PROFILE_FUNCTION();
+    module.setDataLayout(target_machine.createDataLayout());
+    module.setTargetTriple(target_machine.getTargetTriple());
+
+    // The linker compiles with a target machine of its own, which takes the CPU from each function
+    const auto cpu{target_machine.getTargetCPU()};
+    const auto features{target_machine.getTargetFeatureString()};
+    for (auto& fn : module) {
+        if (fn.isDeclaration()) { continue; }
+        if (!fn.hasFnAttribute("target-cpu")) { fn.addFnAttr("target-cpu", cpu); }
+        if (!features.empty() && !fn.hasFnAttribute("target-features")) {
+            fn.addFnAttr("target-features", features);
+        }
+        // Ghoti links no C library, so the linker's optimizer may not introduce calls into one
+        fn.addFnAttr("no-builtins");
+    }
+
+    const auto           output_path_str{output_path.string()};
+    std::error_code      ec;
+    llvm::raw_fd_ostream dest{output_path_str, ec, llvm::sys::fs::OF_None};
+    if (ec) {
+        return make_codegen_err(
+            fmt::format("Could not open file '{}' for writing: {}", output_path_str, ec.message()),
+            error::OBJECT_EMISSION_FAILED);
+    }
+    llvm::WriteBitcodeToFile(module, dest);
+    dest.flush();
     return {};
 }
 

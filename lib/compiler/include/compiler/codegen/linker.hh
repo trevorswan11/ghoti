@@ -39,6 +39,8 @@ struct extra_linker_options {
     gsl::span<const library_import> imports{};
     // Whether the symbol table and anything else only a debugger reads is left out of the image
     bool strip{false};
+    // Whether bitcode among the inputs is optimized together and compiled by the linker
+    bool lto{false};
     // Objects the build compiled from C, whose C library calls link from the target's C runtime
     gsl::span<const std::filesystem::path> c_objects{};
     // The symbol an executable starts at; unset is ghoti's own entry code for the target

@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <gsl/span>
 #include <stdx/option.hh>
@@ -74,7 +75,11 @@ enum class input_kind : u8 {
                                   const llvm::Triple&                    triple,
                                   std::string_view symbol) -> stdx::option<bool>;
 
-// Whether one of `objects` holds thread-local data, in a COFF `.tls` section
+// The symbols the object, bitcode or archive at `object` leaves undefined, as written there
+[[nodiscard]] auto undefined_symbols(const std::filesystem::path& object)
+    -> std::vector<std::string>;
+
+// Whether one of `objects` holds thread-local data, in a COFF `.tls` section or as bitcode
 [[nodiscard]] auto uses_thread_locals(gsl::span<const std::filesystem::path> objects) -> bool;
 
 // The symbol a program with no entry code of ghoti's starts at

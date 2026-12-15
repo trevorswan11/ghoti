@@ -961,6 +961,7 @@ fn addArtifacts(
                 b.path(ProjectPaths.compiler.inc),
                 name_tables_inc,
                 b.path(ProjectPaths.support.inc),
+                b.path(ProjectPaths.translate_c.inc),
                 b.path(ProjectPaths.compiler.tests),
             },
             .system_include_paths = compiler_system_includes.wrapped.items,
@@ -973,6 +974,8 @@ fn addArtifacts(
             },
         });
         compiler_tests.root_module.linkLibrary(libcompiler);
+        // C compiled by clang, for the tests of linking it with ghoti code
+        compiler_tests.root_module.linkLibrary(libtranslate_c);
         compiler_tests.stack_size = 64 * 1024 * 1024;
 
         // Real C on the other side of the C ABI interop tests, installed where the tests find it
@@ -1000,7 +1003,7 @@ fn addArtifacts(
             .{ .name = "GHOTI_CABI_FIXTURE", .value = .{ .file = fixture_archive } },
         }));
         try stdx.DepStamp.add(b, support_tests, &(ProjectPaths.support_deps ++ .{ProjectPaths.support.tests}));
-        try stdx.DepStamp.add(b, compiler_tests, &(ProjectPaths.compiler_deps ++ .{ProjectPaths.compiler.tests}));
+        try stdx.DepStamp.add(b, compiler_tests, &(ProjectPaths.compiler_deps ++ .{ ProjectPaths.translate_c.inc, ProjectPaths.compiler.tests }));
 
         const driver_tests = stdx.builders.strappedTest(b, .{
             .target = target,

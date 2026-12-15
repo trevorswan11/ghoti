@@ -1217,6 +1217,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
         - A folder with no package, a package with no library, or a name already taken is refused, and an edit the manifest wouldn't load after is undone
     - `ghoti new <name>` writes a package in a folder of that name: a manifest, `src/main.gh` with a test (`--lib` for `src/lib.gh` and a library), and a `.gitignore`; `--in` names another folder, and what is already there is kept (#1208)
 - `--strip` on `build-exe`, `build-lib`, `run` and `test` links an image with no symbol table (#1206)
+- `--lto` on `build-exe`, `build-lib`, `run` and `test` optimizes an executable or dynamic library across its inputs as it links, in a release mode, so a C function the program calls can be inlined into it (#1206)
+    - The program and its C sources are compiled to bitcode, which the linker optimizes and compiles. compiler_rt and other objects stay native, and an object or static library is still native code
+    - A profile's `lto` sets it for a package build
 - A project has a cache folder of its own, `.ghoti-cache`, for what a build derives from it (#1203)
     - It sits beside the nearest `ghoti.gh` at or above the root source file, else beside the root source file, and ignores itself with a `.gitignore` of its own
     - `--cache-dir` on the build commands and `GHOTI_LOCAL_CACHE_DIR` put it elsewhere, and `ghoti env local_cache_dir` prints where it is from the working folder

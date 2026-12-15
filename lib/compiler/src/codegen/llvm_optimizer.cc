@@ -13,6 +13,7 @@
 #include <llvm/IR/PassManager.h>
 #include <llvm/IR/PassTimingInfo.h>
 #include <llvm/IR/Verifier.h>
+#include <llvm/Pass.h>
 #include <llvm/Passes/OptimizationLevel.h>
 #include <llvm/Passes/PassBuilder.h>
 #include <llvm/Passes/StandardInstrumentations.h>
@@ -137,8 +138,13 @@ auto llvm_optimizer::optimize(llvm::Module& module, const optimizer_options& opt
             mpm.addPass(llvm::GlobalDCEPass());
         }
 
+        // The pre-link half leaves inlining across inputs and the late passes to the linker
+        const auto phase{options.lto ? llvm::ThinOrFullLTOPhase::FullLTOPreLink
+                                     : llvm::ThinOrFullLTOPhase::None};
         if (options.level == opt_level::O0) {
-            mpm.addPass(pb.buildO0DefaultPipeline(llvm_level));
+            mpm.addPass(pb.buildO0DefaultPipeline(llvm_level, phase));
+        } else if (options.lto) {
+            mpm.addPass(pb.buildLTOPreLinkDefaultPipeline(llvm_level));
         } else {
             mpm.addPass(pb.buildPerModuleDefaultPipeline(llvm_level));
         }

@@ -11,13 +11,17 @@
 
 #include <fmt/format.h>
 #include <gsl/span>
+#include <llvm/ADT/STLExtras.h>
+#include <llvm/IR/GlobalVariable.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Verifier.h>
 #include <llvm/IRReader/IRReader.h>
 #include <llvm/Object/Archive.h>
 #include <llvm/Object/Binary.h>
+#include <llvm/Object/IRObjectFile.h>
 #include <llvm/Object/ObjectFile.h>
+#include <llvm/Object/SymbolicFile.h>
 #include <llvm/Support/Error.h>
 #include <llvm/Support/SourceMgr.h>
 #include <llvm/Support/raw_ostream.h>
@@ -165,15 +169,18 @@ constexpr std::array FOREIGN_LANGUAGES{
     return stdx::box<llvm::Module>{mod.release()};
 }
 
-// Calls `visit` on each object in `path`, an object or an archive. False when it is neither
+// Calls `visit` on each object in `path`, an object, LLVM bitcode or an archive of them. False
+// when it is none of those
 template <typename Visit>
 [[nodiscard]] auto each_object(const std::filesystem::path& path, Visit&& visit) -> bool {
-    auto binary{llvm::object::createBinary(path.string())};
+    // Bitcode, which LTO links, is only read in a context of its own
+    llvm::LLVMContext context;
+    auto              binary{llvm::object::createBinary(path.string(), &context)};
     if (!binary) {
         llvm::consumeError(binary.takeError());
         return false;
     }
-    if (auto* object{llvm::dyn_cast<llvm::object::ObjectFile>(binary->getBinary())}) {
+    if (auto* object{llvm::dyn_cast<llvm::object::SymbolicFile>(binary->getBinary())}) {
         visit(*object);
         return true;
     }
@@ -183,13 +190,13 @@ template <typename Visit>
     bool        readable{true};
     llvm::Error problem{llvm::Error::success()};
     for (const auto& child : archive->children(problem)) {
-        auto member{child.getAsBinary()};
+        auto member{child.getAsBinary(&context)};
         if (!member) {
             llvm::consumeError(member.takeError());
             readable = false;
             continue;
         }
-        if (auto* object{llvm::dyn_cast<llvm::object::ObjectFile>(member->get())}) {
+        if (auto* object{llvm::dyn_cast<llvm::object::SymbolicFile>(member->get())}) {
             visit(*object);
         } else {
             readable = false;
@@ -202,6 +209,49 @@ template <typename Visit>
     return readable;
 }
 
+// Calls `each` with the name of every symbol `file` defines globally, or leaves undefined
+template <typename Each>
+auto each_symbol(const llvm::object::SymbolicFile& file, bool undefined, Each&& each) -> void {
+    for (const auto& symbol : file.symbols()) {
+        auto flags{symbol.getFlags()};
+        if (!flags) {
+            llvm::consumeError(flags.takeError());
+            continue;
+        }
+        const bool is_undefined{(*flags & llvm::object::BasicSymbolRef::SF_Undefined) != 0};
+        if (is_undefined != undefined) { continue; }
+        if (!undefined && (*flags & llvm::object::BasicSymbolRef::SF_Global) == 0) { continue; }
+        std::string              name;
+        llvm::raw_string_ostream out{name};
+        if (auto failed{symbol.printName(out)}) {
+            llvm::consumeError(std::move(failed));
+            continue;
+        }
+        each(std::string_view{name});
+    }
+}
+
+// Whether `file` holds thread-local data: a COFF `.tls` section, or a `thread_local` global
+[[nodiscard]] auto holds_thread_locals(const llvm::object::SymbolicFile& file) -> bool {
+    if (const auto* ir{llvm::dyn_cast<llvm::object::IRObjectFile>(&file)}) {
+        return llvm::any_of(ir->modules(), [](const llvm::Module& mod) {
+            return llvm::any_of(mod.globals(), [](const llvm::GlobalVariable& global) {
+                return global.isThreadLocal();
+            });
+        });
+    }
+    const auto* object{llvm::dyn_cast<llvm::object::ObjectFile>(&file)};
+    if (object == nullptr) { return false; }
+    return llvm::any_of(object->sections(), [](const llvm::object::SectionRef& section) {
+        auto name{section.getName()};
+        if (!name) {
+            llvm::consumeError(name.takeError());
+            return false;
+        }
+        return *name == ".tls" || name->starts_with(".tls$");
+    });
+}
+
 } // namespace
 
 auto defines_symbol(gsl::span<const std::filesystem::path> objects,
@@ -210,25 +260,10 @@ auto defines_symbol(gsl::span<const std::filesystem::path> objects,
     bool found{false};
     bool all_read{true};
     for (const auto& path : objects) {
-        const bool read{each_object(path, [&](const llvm::object::ObjectFile& object) {
-            for (const auto& entry : object.symbols()) {
-                auto flags{entry.getFlags()};
-                if (!flags) {
-                    llvm::consumeError(flags.takeError());
-                    continue;
-                }
-                if ((*flags & llvm::object::SymbolRef::SF_Undefined) != 0 ||
-                    (*flags & llvm::object::SymbolRef::SF_Global) == 0) {
-                    continue;
-                }
-                auto name{entry.getName()};
-                if (!name) {
-                    llvm::consumeError(name.takeError());
-                    continue;
-                }
-                const std::string_view written{name->data(), name->size()};
+        const bool read{each_object(path, [&](const llvm::object::SymbolicFile& file) {
+            each_symbol(file, false, [&](std::string_view written) {
                 found = found || strip_global_prefix(triple, written) == symbol;
-            }
+            });
         })};
         all_read = all_read && read;
     }
@@ -236,18 +271,19 @@ auto defines_symbol(gsl::span<const std::filesystem::path> objects,
     return all_read ? stdx::option<bool>{false} : stdx::none;
 }
 
+auto undefined_symbols(const std::filesystem::path& object) -> std::vector<std::string> {
+    std::vector<std::string> names;
+    DISCARD(each_object(object, [&](const llvm::object::SymbolicFile& file) {
+        each_symbol(file, true, [&](std::string_view name) { names.emplace_back(name); });
+    }));
+    return names;
+}
+
 auto uses_thread_locals(gsl::span<const std::filesystem::path> objects) -> bool {
     bool found{false};
     for (const auto& path : objects) {
-        DISCARD(each_object(path, [&](const llvm::object::ObjectFile& object) {
-            for (const auto& section : object.sections()) {
-                auto name{section.getName()};
-                if (!name) {
-                    llvm::consumeError(name.takeError());
-                    continue;
-                }
-                found = found || *name == ".tls" || name->starts_with(".tls$");
-            }
+        DISCARD(each_object(path, [&](const llvm::object::SymbolicFile& file) {
+            found = found || holds_thread_locals(file);
         }));
         if (found) { return true; }
     }

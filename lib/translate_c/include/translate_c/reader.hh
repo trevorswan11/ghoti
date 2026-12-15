@@ -73,9 +73,11 @@ struct read_result {
 [[nodiscard]] auto read(const read_options& options) -> read_result;
 
 // Compiles the C source `options.header` names into the object at `object`, at clang's `-O`
-// `level`. Nothing is translated. LLVM's targets are registered by whoever calls this
+// `level`, or into bitcode for link-time optimization when `bitcode`. Nothing is translated.
+// LLVM's targets are registered by whoever calls this
 [[nodiscard]] auto compile(const read_options&          options,
                            const std::filesystem::path& object,
-                           std::string_view             level) -> read_result;
+                           std::string_view             level,
+                           bool                         bitcode = false) -> read_result;
 
 } // namespace ghoti::translate_c

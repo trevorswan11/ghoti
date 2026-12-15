@@ -152,6 +152,13 @@ auto add_strip_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> voi
                      "Leave the symbol table out of the linked executable or dynamic library");
 }
 
+auto add_lto_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void {
+    subcmd->add_flag("--lto",
+                     opts.lto,
+                     "Optimize the program and its C sources together as they link, in a release "
+                     "mode. An object or static library is still native code");
+}
+
 auto add_c_runtime_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void {
     subcmd
         ->add_option("--c-runtime",
@@ -311,6 +318,11 @@ auto options::process_raw(const raw_options&   raw,
                                  clap::error::INVALID_OPTIMIZATION);
     }
     opt_opts.level = mode_opt_level(*mode);
+    // Only a linked image is optimized across its inputs, and only when it is optimized at all
+    const bool links{type == codegen::output_type::EXECUTABLE ||
+                     type == codegen::output_type::DYNAMIC_LIBRARY};
+    const bool lto{raw.lto && links && opt_opts.level != codegen::opt_level::O0};
+    opt_opts.lto = lto;
 
     auto warnings{parse_warning_levels(raw.warnings)};
     if (!warnings) {
@@ -442,6 +454,7 @@ auto options::process_raw(const raw_options&   raw,
         .dynamic           = raw.dynamic,
         .compiler_rt       = !raw.no_compiler_rt,
         .strip             = raw.strip,
+        .lto               = lto,
         .c_runtime = codegen::parse_c_runtime(raw.c_runtime).value_or(codegen::c_runtime::DETECT),
         .mingw_dir = std::move(mingw_dir),
         .mode      = *mode,
@@ -694,7 +707,7 @@ auto compilation::compile_c(const std::filesystem::path& source)
     }()};
     // Clang makes its own target machine, from the targets registered here
     codegen::initialize_all_targets();
-    auto object{c_headers_.compiled(source, level)};
+    auto object{c_headers_.compiled(source, level, opts_.lto)};
     if (!object) {
         return clap::fatal_error(error_stream_,
                                  object.error().get_message().value_or(GHOTI_UNKNOWN_ERROR),
@@ -777,6 +790,7 @@ auto compilation::linker_options() -> codegen::extra_linker_options {
         .libraries     = opts_.libraries,
     };
     linker_opts.strip     = opts_.strip;
+    linker_opts.lto       = opts_.lto;
     linker_opts.runtime   = opts_.c_runtime;
     linker_opts.mingw_dir = opts_.mingw_dir;
     linker_opts.c_objects = c_objects_;

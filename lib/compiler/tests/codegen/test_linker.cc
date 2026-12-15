@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -9,6 +10,8 @@
 #include <catch2/generators/catch_generators_range.hpp>
 #include <fmt/format.h>
 #include <llvm/IR/LLVMContext.h>
+#include <llvm/IR/Module.h>
+#include <llvm/Target/TargetMachine.h>
 #include <llvm/TargetParser/Triple.h>
 #include <stdx/enum.hh>
 #include <stdx/harness/hooks.hh>
@@ -28,6 +31,7 @@
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
+#include "translate_c/reader.hh"
 
 namespace ghoti::tests {
 
@@ -382,6 +386,139 @@ TEST_CASE("A stripped executable keeps no symbol table and still links for every
     } else {
         CHECK(size_of(true) < size_of(false));
     }
+}
+
+TEST_CASE("An executable built for link-time optimization links for every target") {
+    codegen::llvm_scope   scope;
+    stdx::untracked_scope untracked_guard;
+
+    constexpr auto input = R"(
+        const twice = fn(x: i32): i32 { return x * 2; };
+        pub const main = fn(): i32 { return twice(0); };
+    )";
+
+    const auto triple_str{GENERATE(as<std::string_view>{},
+                                   "x86_64-unknown-linux-gnu",
+                                   "aarch64-unknown-linux-gnu",
+                                   "x86_64-w64-windows-gnu",
+                                   "x86_64-pc-windows-msvc",
+                                   "arm64-apple-darwin",
+                                   "wasm32-unknown-unknown")};
+    CAPTURE(triple_str);
+    const codegen::target_options    target_opts{.triple_str = std::string{triple_str},
+                                                 .level      = codegen::opt_level::O2};
+    const codegen::optimizer_options opt_opts{.level = codegen::opt_level::O2, .lto = true};
+
+    llvm::LLVMContext context;
+    auto              ctx{helpers::checked_program(input)};
+    const tempfile    out_file{"test_lto_exe"};
+    const auto built{helpers::emit_executable(*ctx, context, out_file, target_opts, opt_opts)};
+    INFO((built ? std::string{} : built.error().get_message().value_or(std::string{})));
+    REQUIRE(built);
+    CHECK(std::filesystem::file_size(out_file) > 0);
+}
+
+TEST_CASE("An executable built for link-time optimization runs, calling into compiler_rt") {
+    codegen::llvm_scope   scope;
+    stdx::untracked_scope untracked_guard;
+
+    // A 128-bit division the linker's codegen turns into a builtin call, after the scan for them
+    constexpr auto input = R"(
+        const divide = fn(a: u128, b: u128): u128 { return a / b; };
+        pub const main = fn(args: [][:0]u8): i32 {
+            let wide: u128 = @intCast(u128, args.len) * 1000000000000000000000000;
+            return 41 + @intCast(i32, divide(wide, wide));
+        };
+    )";
+
+    const codegen::target_options    target_opts{.level = codegen::opt_level::O2};
+    const codegen::optimizer_options opt_opts{.level = codegen::opt_level::O2, .lto = true};
+    llvm::LLVMContext                context;
+    auto                             ctx{helpers::checked_program(input)};
+    const tempfile exe{std::in_place,
+                       fmt::format("{}.exe", tempfile::make_temp_path("test_lto_run").string())};
+    REQUIRE(helpers::emit_executable(*ctx, context, exe.path, target_opts, opt_opts));
+    CHECK(helpers::portable_exit_code(UNWRAP(spawn_child(mock_argv{exe.path.string()}))) == 42);
+}
+
+TEST_CASE("Under link-time optimization a C function the program calls is inlined into it") {
+    codegen::llvm_scope   scope;
+    stdx::untracked_scope untracked_guard;
+
+    constexpr auto input = R"(
+        extern const add: extern fn(a: c_int, b: c_int): c_int;
+        pub const main = fn(): i32 { return add(40, 2); };
+    )";
+    tempdir        dir{"test_lto_c"};
+    dir.write("add.c", "int add(int a, int b) { return a + b; }\n");
+
+    // An ELF image keeps a symbol table to look in, whichever machine builds it
+    constexpr std::string_view    ELF{"x86_64-unknown-linux-gnu"};
+    const codegen::target_options target_opts{.triple_str = std::string{ELF},
+                                              .level      = codegen::opt_level::O2};
+    const auto                    links_add{[&](bool lto) {
+        const auto                      c_object{dir.path / (lto ? "add.bc" : "add.o")};
+        const translate_c::read_options c_source{.header               = dir.path / "add.c",
+                                                 .triple               = std::string{ELF},
+                                                 .host_system_includes = false};
+        REQUIRE_FALSE(translate_c::compile(c_source, c_object, "2", lto).failed);
+
+        llvm::LLVMContext                  context;
+        auto                               ctx{helpers::checked_program(input, {}, ELF, false)};
+        const tempfile                     exe{"test_lto_c_exe"};
+        std::vector<std::filesystem::path> objects{c_object};
+        auto                               linker_opts{helpers::default_linker_options()};
+        linker_opts.objects = objects;
+        const codegen::optimizer_options opt_opts{.level = codegen::opt_level::O2, .lto = lto};
+        const auto                       built{
+            helpers::emit_executable(*ctx, context, exe, target_opts, opt_opts, linker_opts)};
+        INFO((built ? std::string{} : built.error().get_message().value_or(std::string{})));
+        REQUIRE(built);
+
+        const std::vector<std::filesystem::path> image{exe.path};
+        return UNWRAP(codegen::defines_symbol(image, llvm::Triple{std::string{ELF}}, "add"));
+    }};
+    CHECK(links_add(false));
+    CHECK_FALSE(links_add(true));
+}
+
+TEST_CASE("Bitcode is read for the symbols and thread-locals a link looks for") {
+    codegen::llvm_scope   scope;
+    stdx::untracked_scope untracked_guard;
+
+    constexpr auto input = R"(
+        extern("c", "calloc") const calloc: fn(n: usize, size: usize): ^mut u8;
+        threadlocal let mut counter: u64 = 41;
+        export("scan_entry") const entry = fn(): i32 { return 0; };
+        pub const main = fn(): i32 {
+            counter += 1;
+            _ = calloc(1uz, 4uz);
+            return @intCast(i32, counter);
+        };
+    )";
+    const auto     triple_str{
+        GENERATE(as<std::string_view>{}, "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu")};
+    CAPTURE(triple_str);
+    const llvm::Triple            triple{std::string{triple_str}};
+    const codegen::target_options target_opts{.triple_str = std::string{triple_str}};
+
+    llvm::LLVMContext context;
+    auto              ctx{helpers::checked_program(input, {}, triple_str, false)};
+    auto              mod{UNWRAP(helpers::emit_llvm_ir_executable(*ctx, context))};
+    auto              machine{UNWRAP(codegen::create_target_machine(target_opts))};
+    const tempfile    bitcode{"test_lto_scan.bc"};
+    REQUIRE(codegen::emit_lto_bitcode_file(*mod, *machine, bitcode.path));
+
+    const std::vector<std::filesystem::path> inputs{bitcode.path};
+    CHECK(UNWRAP(codegen::defines_symbol(inputs, triple, "scan_entry")));
+    CHECK_FALSE(UNWRAP(codegen::defines_symbol(inputs, triple, "calloc")));
+    CHECK(codegen::uses_thread_locals(inputs));
+    CHECK(std::ranges::contains(codegen::undefined_symbols(bitcode.path), "calloc"));
+
+    // The linker compiles each function for the build's machine, calling no C library it adds
+    const auto& entry_fn{UNWRAP(mod->getFunction("scan_entry"))};
+    CHECK(entry_fn.hasFnAttribute("target-cpu"));
+    CHECK(entry_fn.hasFnAttribute("no-builtins"));
 }
 
 TEST_CASE("An executable emitted as several code units runs like one emitted whole") {

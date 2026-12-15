@@ -117,6 +117,7 @@ struct profile {
     std::string         name;
     sema::optimize_mode mode{sema::optimize_mode::DEBUG};
     bool                strip{false};
+    bool                lto{false};
 };
 
 // A package as its `ghoti.gh` declares it

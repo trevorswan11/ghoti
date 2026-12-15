@@ -112,6 +112,8 @@ pub const Profile = struct {
     pub inherits: builtin.Option([]u8) = .none,
     pub mode: builtin.Option(builtin.OptimizeMode) = .none,
     pub strip: builtin.Option(bool) = .none,
+    /// Whether a linked artifact is optimized across its inputs as it links, in a release mode
+    pub lto: builtin.Option(bool) = .none,
 };
 
 /// A program run before the package's artifacts, built for the machine doing the build
