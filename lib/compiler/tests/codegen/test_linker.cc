@@ -418,6 +418,29 @@ TEST_CASE("An executable built for link-time optimization links for every target
     CHECK(std::filesystem::file_size(out_file) > 0);
 }
 
+TEST_CASE("A wasm image links for link-time optimization after another wasm link") {
+    codegen::llvm_scope   scope;
+    stdx::untracked_scope untracked_guard;
+
+    constexpr auto input = R"(
+        pub const main = fn(): i32 { return 0; };
+    )";
+
+    // wasm-ld once refused any LTO link after its first link in a process
+    const codegen::target_options target_opts{.triple_str = "wasm32-unknown-unknown",
+                                              .level      = codegen::opt_level::O2};
+    for (const bool lto : {false, true, true}) {
+        CAPTURE(lto);
+        llvm::LLVMContext context;
+        auto              ctx{helpers::checked_program(input)};
+        const tempfile    out_file{"test_wasm_relink"};
+        const auto        built{helpers::emit_executable(
+            *ctx, context, out_file, target_opts, {.level = codegen::opt_level::O2, .lto = lto})};
+        INFO((built ? std::string{} : built.error().get_message().value_or(std::string{})));
+        CHECK(built);
+    }
+}
+
 TEST_CASE("An executable built for link-time optimization runs, calling into compiler_rt") {
     codegen::llvm_scope   scope;
     stdx::untracked_scope untracked_guard;

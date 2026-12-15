@@ -363,6 +363,10 @@ fn buildWasm(self: *const Self) ArtifactWithGen {
         },
         .link_libraries = link_libs.wrapped.items,
     });
+    lib.root_module.addCSourceFile(.{
+        .file = b.path("third-party/llvm/shims/lld_wasm_relink.cpp"),
+        .flags = &LLVMBuilder.common_llvm_cxx_flags,
+    });
 
     return .{ .gen = registry, .core_lib = lib };
 }
