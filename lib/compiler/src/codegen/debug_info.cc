@@ -459,8 +459,7 @@ auto debug_info::union_type_of(const sema::type& type, const sema::types::union_
                                                                  align)};
     made_.insert_or_assign(&type, composite);
 
-    // C-mode debuggers read neither variant parts nor a tag that picks one, so the tag and the
-    // payloads are shown side by side, as a C tagged union is written
+    // C-mode debuggers read no variant parts, so the tag sits beside the payloads, as in C
     llvm::DIType* tag_type{u.tag_enum ? type_of(*u.tag_enum) : nullptr};
     if (tag_type == nullptr) {
         std::vector<llvm::Metadata*> variants;
