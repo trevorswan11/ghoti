@@ -1093,6 +1093,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `builtin.SourceLocation` has a `function: Option([]u8)` field naming the function it's in, as `module.Type.name`, and empty outside one, so the panic, assert and test handlers report where a check failed without the message spelling it (#506)
     - std's handlers print `function (file:line:column): message`, and its assertion messages drop their hand-written `"os.shrink: "` prefixes
     - `@src()` fills it in too, and leaves it empty outside a function
+    - Fixed: an overflow, division, shift or float-to-int cast check, or a `@verify`, in an imported file reported the program's root file with the imported file's line and column
 - A `const` that names a `@[testing]` function, as in `pub const test_allocator = suite.test_allocator;`, is an alias of it, and calls through the alias are held to the same rule (#457)
 
 ## Tooling

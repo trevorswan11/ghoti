@@ -1,11 +1,13 @@
 #include <algorithm>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <llvm/IR/Attributes.h>
 #include <llvm/IR/CallingConv.h>
 #include <llvm/IR/Constant.h>
+#include <llvm/IR/Constants.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/GlobalValue.h>
 #include <llvm/IR/GlobalVariable.h>
@@ -224,6 +226,43 @@ TEST_CASE("@panic hands a runtime message to panic_handler as it is") {
                !llvm::isa<llvm::Constant>(call->getArgOperand(0));
     })};
     CHECK(runtime_message);
+}
+
+TEST_CASE("A check codegen adds reports the file its function is written in") {
+    llvm::LLVMContext context;
+
+    auto ctx{helpers::checked_program(R"(
+        import "helper.gh" as helper;
+        pub const main = fn(args: [][:0]u8): void {
+            _ = helper.add(args.len);
+            _ = helper.div(args.len);
+            _ = helper.checked(args.len);
+        };
+    )",
+                                      {{"helper.gh", R"(
+        pub const add = fn(n: usize): usize { return n + 1uz; };
+        pub const div = fn(n: usize): usize { return 7uz / n; };
+        pub const checked = fn(n: usize): usize {
+            @verify(n > 1uz, "too few");
+            return n;
+        };
+    )"}})};
+
+    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
+    CHECK_FALSE(llvm::verifyModule(*llvm_mod));
+
+    // Every file a location names is the helper's, which holds all three checks
+    std::vector<std::string> files;
+    for (const auto& global : llvm_mod->globals()) {
+        if (!global.hasInitializer()) { continue; }
+        const auto* data{llvm::dyn_cast<llvm::ConstantDataSequential>(global.getInitializer())};
+        if (!data || !data->isString()) { continue; }
+        const auto text{data->getAsCString()};
+        if (text.ends_with(".gh")) { files.emplace_back(text.str()); }
+    }
+    CAPTURE(files);
+    REQUIRE_FALSE(files.empty());
+    CHECK(std::ranges::all_of(files, [](std::string_view f) { return f.ends_with("helper.gh"); }));
 }
 
 TEST_CASE("Naked function carries the naked attribute and no synthesized return") {

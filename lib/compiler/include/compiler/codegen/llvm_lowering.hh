@@ -266,6 +266,9 @@ class llvm_lowering {
     auto guard_panic_of(llvm::Function& fn) -> stdx::option<guard_panic&>;
     // `text` as a `[]u8` of type `slice_ty`
     auto text_slice(std::string_view text, llvm::Type* slice_ty) -> llvm::Value*;
+    // The file `fn` is written in, else the root module's for code the compiler makes itself
+    [[nodiscard]] auto source_file_of(stdx::option<const gir::function&> fn) const
+        -> std::string_view;
     // Fills a `SourceLocation`'s `function` with the function being lowered, when it has one
     auto with_function(llvm::Value* location, llvm::StructType* location_ty) -> llvm::Value*;
     // `text` as an `Option([]u8)` of type `option_ty`, empty when there is none

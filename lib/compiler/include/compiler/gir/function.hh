@@ -75,7 +75,7 @@ class function {
     MAKE_GETTER(attributes, const sema::resolved_attributes&);
     MAKE_GETTER(calling_conv, ast::calling_convention);
     MAKE_GETTER(test_desc, std::string_view);
-    MAKE_GETTER(test_file, std::string_view);
+    MAKE_GETTER(source_file, std::string_view);
     MAKE_GETTER(test_line, u32);
     MAKE_GETTER(test_column, u32);
     MAKE_DEDUCING_GETTER(params);
@@ -106,8 +106,9 @@ class function {
     }
     auto set_calling_conv(ast::calling_convention conv) -> void { calling_conv_ = conv; }
     auto set_test_desc(std::string desc) -> void { test_desc_ = std::move(desc); }
-    auto set_test_location(std::string file, u32 line, u32 col) -> void {
-        test_file_   = std::move(file);
+    // The file the function is written in, empty for code the compiler makes itself
+    auto set_source_file(std::string file) -> void { source_file_ = std::move(file); }
+    auto set_test_location(u32 line, u32 col) -> void {
         test_line_   = line;
         test_column_ = col;
     }
@@ -161,7 +162,7 @@ class function {
     std::string                            link_name_;
     std::vector<alias>                     aliases_;
     std::string                            test_desc_;
-    std::string                            test_file_;
+    std::string                            source_file_;
     u32                                    test_line_{1};
     u32                                    test_column_{1};
 };

@@ -361,8 +361,8 @@ auto compilation::analyze_test(const unit& u, decl_id decl) -> void {
     auto& gir_fn{gir_.add_function(fn.symbol, fn_type, true)};
     gir_fn.set_test_desc(std::move(desc));
     const auto at{location_of(u, *d.node).one_based()};
-    gir_fn.set_test_location(
-        u.source->path.string(), static_cast<u32>(at.line), static_cast<u32>(at.column));
+    gir_fn.set_source_file(u.source->path.string());
+    gir_fn.set_test_location(static_cast<u32>(at.line), static_cast<u32>(at.column));
 
     analyzer a{*this, u, fn, gir_fn};
     DISCARD(a.analyze_test(body));

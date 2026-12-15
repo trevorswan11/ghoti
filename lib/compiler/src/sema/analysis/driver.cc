@@ -897,6 +897,7 @@ auto compilation::analyze_body(instance& fn) -> result<void> {
     }
     if (!fn.source_name.empty()) { gir_fn.set_source_name(fn.source_name); }
     gir_fn.set_qualified_name(qualified_name(fn));
+    gir_fn.set_source_file(fn.owner->source->path.string());
     const auto pattern{fn.return_type->get_data().as_opt<sema::types::ctor_pattern>()};
     analyzer   a{*this, *fn.owner, fn, gir_fn};
     const auto analyzed{a.analyze_function()};
