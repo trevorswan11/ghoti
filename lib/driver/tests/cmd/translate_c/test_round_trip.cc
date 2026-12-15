@@ -1,21 +1,20 @@
 #include <filesystem>
-#include <iostream>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include "catch2/catch_message.hpp"
 #include "compiler/codegen/llvm_scope.hh"
 #include "compiler/codegen/target.hh"
 #include "driver/cmd/build/analyze.hh"
 #include "driver/cmd/build/executable.hh"
 #include "driver/cmd/build/object.hh"
 #include "driver/cmd/translate_c.hh"
-#include "ghoti/config.h"
 #include "support/env.hh"
-#include "support/path_utils.hh"
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"

@@ -604,7 +604,7 @@ auto analyzer::call_by_result(inst_id inst, sema::type& wanted, const source& sr
                             call_src,
                             sema::error::AMBIGUOUS_METHOD,
                             fmt::format("`{}` returning '{}' comes from both `{}` and `{}`; name "
-                                        "the one meant, as in `{}.{}(...)`",
+                                        "the one meant",
                                         name,
                                         ctx.type_display_name(wanted),
                                         ctx.type_display_name(*found[0]->interface),

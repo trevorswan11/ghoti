@@ -143,8 +143,7 @@ TEST_CASE("a tuple literal lists one value per element, by position") {
     const auto named{first_error(in_main("    let t: struct { i32 } = .{ .a = 1 };\n    _ = t;"),
                                  sema::error::TYPE_MISMATCH)};
     REQUIRE(named);
-    CHECK(named->get_message() ==
-          "A tuple is initialized by position, as in `.{ a, b }`, not by field names");
+    CHECK(named->get_message() == "A tuple is initialized by position");
 }
 
 TEST_CASE("a tuple holding a type or an unplaced number only exists at compile time") {

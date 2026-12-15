@@ -31,9 +31,9 @@ TEST_CASE("Removed and malformed literal suffixes are rejected") {
     helpers::test_parser_fail("1e2u8;", err(int_on_float, syntax::error::INVALID_NUMBER_LITERAL));
 
     // A `.` needs a digit after it, as in Zig
-    helpers::test_parser_fail("1.e5;",
-                              err("A '.' in a number needs a digit after it, as in `1.0e5`",
-                                  syntax::error::INVALID_NUMBER_LITERAL));
+    helpers::test_parser_fail(
+        "1.e5;",
+        err("A '.' in a number needs a digit after it", syntax::error::INVALID_NUMBER_LITERAL));
 }
 
 TEST_CASE("`u0` is a literal suffix, since `u0` is a type") {

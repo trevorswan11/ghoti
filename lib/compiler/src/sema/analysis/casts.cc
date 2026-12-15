@@ -165,8 +165,7 @@ auto analyzer::cast_target_inferred(cast_ref cast, stdx::option<sema::type&> tar
             return comp_.report(u_,
                                 src,
                                 sema::error::TYPE_MISMATCH,
-                                "'@splat': needs a vector or array result type, as in "
-                                "'let v: @Vector(4, f32) = @splat(x)' or '@splat([4]f32, x)'");
+                                "'@splat': needs a vector or array result type");
         }
 
         return comp_.report(
@@ -252,7 +251,7 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, sema::type& target, ref
                             src,
                             sema::error::TYPE_MISMATCH,
                             fmt::format("'{}' gives its operand no type to take; write the inner "
-                                        "cast's type, as in `@as(T, x)`",
+                                        "cast's type`",
                                         name));
     }
     if (const auto known{comptime_value(value)};

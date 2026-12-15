@@ -172,8 +172,7 @@ pub const main = fn(): i32 { return f(1, 2); };
                                   sema::error::ILLEGAL_MATCH_PATTERN)};
     REQUIRE(listed);
     CHECK(listed->get_message() ==
-          "A match on several values lists each one, so it can't spread a pack; bind them first, "
-          "as in `let t = .{ rest... };`");
+          "A match on several values lists each one, so it can't spread a pack; bind them first");
 }
 
 } // namespace ghoti::tests

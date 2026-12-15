@@ -281,6 +281,25 @@ const TestArtifacts = struct {
     compiler_tests: *std.Build.Step.Compile = undefined,
     driver_tests: *std.Build.Step.Compile = undefined,
     ghoti: *std.Build.Step.Compile = undefined,
+    clang_headers: std.Build.LazyPath = undefined,
+
+    // What every test runner is given
+    fn baseEnv(self: *const TestArtifacts, b: *std.Build) []const BuildHelper.Pair {
+        var env: stdx.ArrayList(BuildHelper.Pair) = .fromSlice(b, &.{
+            .{ .name = "GHOTI_STDLIB", .value = .{ .file = b.path(ProjectPaths.stdlib_entry) } },
+            .{ .name = "GHOTI_CLANG_INCLUDE", .value = .{ .directory = self.clang_headers } },
+        });
+        if (b.graph.host.result.os.tag == .windows and b.graph.environ_map.get("GHOTI_TEST_C_INCLUDE") == null) {
+            const mingw = b.pathJoin(&.{ std.fs.path.dirname(b.graph.zig_exe) orelse ".", "lib", "libc", "include", "any-windows-any" });
+            env.append(.{ .name = "GHOTI_TEST_C_INCLUDE", .value = .{ .string = mingw } });
+        }
+        return env.wrapped.items;
+    }
+
+    // The base environment with `extra` after it
+    fn envWith(self: *const TestArtifacts, b: *std.Build, extra: []const BuildHelper.Pair) []const BuildHelper.Pair {
+        return std.mem.concat(b.allocator, BuildHelper.Pair, &.{ self.baseEnv(b), extra }) catch @panic("OOM");
+    }
 
     pub fn configure(
         self: *const TestArtifacts,
@@ -288,7 +307,6 @@ const TestArtifacts = struct {
         cdb_steps: ?*stdx.ArrayList(*std.Build.Step),
         install_dir: ?[]const u8,
         install_only: bool,
-        clang_headers: std.Build.LazyPath,
     ) !void {
         if (cdb_steps) |cdb| {
             cdb.append(&self.support_tests.step);
@@ -302,21 +320,33 @@ const TestArtifacts = struct {
             self.driver_tests,
         };
 
-        const stdlib_env: []const BuildHelper.Pair = &.{
-            .{ .name = "GHOTI_STDLIB", .value = .{ .file = b.path(ProjectPaths.stdlib_entry) } },
-            .{ .name = "GHOTI_CLANG_INCLUDE", .value = .{ .directory = clang_headers } },
-        };
+        const base_env = self.baseEnv(b);
         const test_step = b.step("test", "Run all unit tests");
         // The compiler and driver suites are minutes of independent tests on one thread each
         const cores = std.Thread.getCpuCount() catch 2;
         const shards = b.option(u32, "test-shards", "Processes `test` splits the compiler and driver suites across (default: half the cores, at most 8)") orelse @as(u32, @intCast(@max(1, @min(8, cores / 2))));
         const shard_seed = b.fmt("{d}", .{b.option(u32, "test-seed", "The order `test` shuffles the sharded suites into (default: 1)") orelse 1});
-        for (artifacts) |artifact| {
+        const SuiteStep = struct { name: []const u8, desc: []const u8 };
+        const suite_steps = [_]SuiteStep{
+            .{ .name = "test-support", .desc = "Build/run support's unit tests" },
+            .{ .name = "test-compiler", .desc = "Build/run compiler unit tests" },
+            .{ .name = "test-driver", .desc = "Build/run the driver's unit tests" },
+        };
+        for (artifacts, suite_steps) |artifact, suite| {
             _ = stdx.utils.ExecutableBehavior.installArtifact(b, artifact, test_step, install_dir, true);
+
+            // Each suite alone, with the same environment `test` gives it
+            const suite_step = b.step(suite.name, suite.desc);
+            _ = stdx.utils.ExecutableBehavior.installArtifact(b, artifact, suite_step, install_dir, true);
             if (install_only) continue;
+            const alone = BuildHelper.runArtifactWithEnv(b, artifact, base_env);
+            alone.addPassthruArgs();
+            alone.step.dependOn(b.getInstallStep());
+            suite_step.dependOn(&alone.step);
+
             const count: u32 = if (artifact == self.support_tests) 1 else @max(1, shards);
             for (0..count) |index| {
-                const run = BuildHelper.runArtifactWithEnv(b, artifact, stdlib_env);
+                const run = BuildHelper.runArtifactWithEnv(b, artifact, base_env);
                 // Shards only split the suite between them when they shuffle it the same way
                 if (count > 1) run.addArgs(&.{ "--shard-count", b.fmt("{d}", .{count}), "--shard-index", b.fmt("{d}", .{index}), "--rng-seed", shard_seed });
                 run.step.dependOn(b.getInstallStep());
@@ -333,7 +363,7 @@ const TestArtifacts = struct {
         };
         const ghoti_step = b.step("test-ghoti", "Run the std, core and compiler_rt tests with `ghoti test`");
         for (suites) |suite| {
-            const run = BuildHelper.runArtifactWithEnv(b, self.ghoti, stdlib_env);
+            const run = BuildHelper.runArtifactWithEnv(b, self.ghoti, base_env);
             run.addArg("test");
             run.addFileArg2(b.path(suite.root), .{ .make_absolute = true });
             run.has_side_effects = true;
@@ -344,24 +374,23 @@ const TestArtifacts = struct {
         }
 
         // The differential suite over every type and boundary value: slow, for release prep
-        const full = BuildHelper.runArtifactWithEnv(b, self.compiler_tests, &.{
-            stdlib_env[0],
+        const full = BuildHelper.runArtifactWithEnv(b, self.compiler_tests, self.envWith(b, &.{
             .{ .name = "GHOTI_DIFF_FULL", .value = .{ .string = "1" } },
-        });
+        }));
         full.addArgs(&.{ "-#", "[#test_semantics_differential]" });
         full.has_side_effects = true;
         const full_step = b.step("test-semantics", "Run the compile-time vs runtime differential suite over every type and boundary value");
         full_step.dependOn(&full.step);
 
         // The language server's answers over all of std: slow, for changes to the index or rename
-        const lsp_std = BuildHelper.runArtifactWithEnv(b, self.driver_tests, stdlib_env);
+        const lsp_std = BuildHelper.runArtifactWithEnv(b, self.driver_tests, base_env);
         lsp_std.addArg("[.lsp-std]");
         lsp_std.has_side_effects = true;
         const lsp_std_step = b.step("test-lsp-std", "Check the language server's hover, definitions and renames over all of std");
         lsp_std_step.dependOn(&lsp_std.step);
 
         // Edit scripts over a workspace that reads much of std, each revision also analyzed afresh
-        const lsp_incremental = BuildHelper.runArtifactWithEnv(b, self.driver_tests, stdlib_env);
+        const lsp_incremental = BuildHelper.runArtifactWithEnv(b, self.driver_tests, base_env);
         lsp_incremental.addArg("[.lsp-incremental]");
         lsp_incremental.has_side_effects = true;
         const lsp_incremental_step = b.step("test-lsp-incremental", "Check the language server's layered analyses against fresh ones over scripted edits (use --release)");
@@ -369,11 +398,10 @@ const TestArtifacts = struct {
 
         // A long editing session over the repo, failing if the server's memory keeps climbing
         const soak_minutes = b.option(u32, "soak-minutes", "How long soak-lsp edits for (default: 120)") orelse 120;
-        const soak = BuildHelper.runArtifactWithEnv(b, self.driver_tests, &.{
-            stdlib_env[0],
+        const soak = BuildHelper.runArtifactWithEnv(b, self.driver_tests, self.envWith(b, &.{
             .{ .name = "GHOTI_REPO_ROOT", .value = .{ .directory = b.path(".") } },
             .{ .name = "GHOTI_SOAK_MINUTES", .value = .{ .string = b.fmt("{d}", .{soak_minutes}) } },
-        });
+        }));
         soak.addArg("[.lsp-soak]");
         soak.has_side_effects = true;
         soak.step.dependOn(b.getInstallStep());
@@ -383,12 +411,11 @@ const TestArtifacts = struct {
         // The language server's latency, held to a baseline kept in zig-out/bench-lsp
         const bench_record = b.option(bool, "bench-record", "Make this bench-lsp run the baseline later runs are held to") orelse false;
         const bench_budget = b.option([]const u8, "bench-budget", "Also hold bench-lsp to the plan's budgets after a phase: none, phase1 or phase2 (default: none)") orelse "none";
-        const bench = BuildHelper.runArtifactWithEnv(b, self.driver_tests, &.{
-            stdlib_env[0],
+        const bench = BuildHelper.runArtifactWithEnv(b, self.driver_tests, self.envWith(b, &.{
             .{ .name = "GHOTI_REPO_ROOT", .value = .{ .directory = b.path(".") } },
             .{ .name = "GHOTI_BENCH_RECORD", .value = .{ .string = if (bench_record) "1" else "0" } },
             .{ .name = "GHOTI_BENCH_BUDGET", .value = .{ .string = bench_budget } },
-        });
+        }));
         bench.addArg("[.bench-lsp]");
         bench.has_side_effects = true;
         bench.step.dependOn(b.getInstallStep());
@@ -408,11 +435,9 @@ const TestArtifacts = struct {
         const fuzz_case = b.option([]const u8, "fuzz-case", "The crashing .gh file or .lsp session fuzz-reduce shrinks");
 
         // Random-seed differential rounds for a time budget
-        const stdlib: BuildHelper.Pair = .{ .name = "GHOTI_STDLIB", .value = .{ .file = b.path(ProjectPaths.stdlib_entry) } };
-        const semantics = BuildHelper.runArtifactWithEnv(b, self.compiler_tests, &.{
-            stdlib,
+        const semantics = BuildHelper.runArtifactWithEnv(b, self.compiler_tests, self.envWith(b, &.{
             .{ .name = "GHOTI_DIFF_FUZZ_MINUTES", .value = .{ .string = b.fmt("{d}", .{fuzz_minutes}) } },
-        });
+        }));
         semantics.addArg("[.fuzz-semantics]");
         semantics.has_side_effects = true;
         const semantics_step = b.step("fuzz-semantics", "Check compile-time folding against runtime results on random operands");
@@ -447,13 +472,12 @@ const TestArtifacts = struct {
             },
         };
         for (runners) |runner| {
-            var env: stdx.ArrayList(BuildHelper.Pair) = .fromSlice(b, &.{
-                stdlib,
+            var env: stdx.ArrayList(BuildHelper.Pair) = .fromSlice(b, self.envWith(b, &.{
                 .{ .name = "GHOTI_REPO_ROOT", .value = .{ .directory = b.path(".") } },
                 .{ .name = "GHOTI", .value = .{ .artifact = fuzz_ghoti } },
                 .{ .name = "GHOTI_FUZZ_MINUTES", .value = .{ .string = b.fmt("{d}", .{fuzz_minutes}) } },
                 .{ .name = "GHOTI_FUZZ_DIR", .value = .{ .string = absoluteFromRoot(b, fuzz_dir orelse "zig-out/fuzz") } },
-            });
+            }));
             if (fuzz_replay) |dir| env.append(.{ .name = "GHOTI_FUZZ_REPLAY", .value = .{ .string = absoluteFromRoot(b, dir) } });
             if (fuzz_case) |file| env.append(.{ .name = "GHOTI_FUZZ_CASE", .value = .{ .string = absoluteFromRoot(b, file) } });
             const run = BuildHelper.runArtifactWithEnv(b, self.driver_tests, env.wrapped.items);
@@ -911,14 +935,7 @@ fn addArtifacts(
             .system_include_paths = &.{ cli11_inc, boost_int128_inc, incbin_inc },
             .executable_config = .{
                 .name = "support",
-                .behavior = config.behavior orelse .{
-                    .installable = .{
-                        .cmd_name = "test-support",
-                        .cmd_desc = "Build/run support's unit tests",
-                        .install_dir = test_install_dir,
-                        .install_only = config.install_tests_only,
-                    },
-                },
+                .behavior = .standalone,
             },
         });
 
@@ -941,14 +958,7 @@ fn addArtifacts(
             .fail_on_leak = false,
             .executable_config = .{
                 .name = "compiler",
-                .behavior = config.behavior orelse .{
-                    .installable = .{
-                        .cmd_name = "test-compiler",
-                        .cmd_desc = "Build/run compiler unit tests",
-                        .install_dir = test_install_dir,
-                        .install_only = config.install_tests_only,
-                    },
-                },
+                .behavior = .standalone,
             },
         });
         compiler_tests.root_module.linkLibrary(libcompiler);
@@ -1006,14 +1016,7 @@ fn addArtifacts(
             .system_include_paths = &.{ cli11_inc, boost_int128_inc, incbin_inc },
             .executable_config = .{
                 .name = "driver",
-                .behavior = config.behavior orelse .{
-                    .installable = .{
-                        .cmd_name = "test-driver",
-                        .cmd_desc = "Build/run the driver's unit tests",
-                        .install_dir = test_install_dir,
-                        .install_only = config.install_tests_only,
-                    },
-                },
+                .behavior = .standalone,
             },
         });
         // The C compiler the tests of `--emit-h` build its headers with: the one building this
@@ -1028,8 +1031,9 @@ fn addArtifacts(
             .compiler_tests = compiler_tests,
             .driver_tests = driver_tests,
             .ghoti = ghoti,
+            .clang_headers = clangHeaders(b, config.clang.metadata.root),
         };
-        try tests.?.configure(b, config.cdb_steps, test_install_dir, config.install_tests_only, clangHeaders(b, config.clang.metadata.root));
+        try tests.?.configure(b, config.cdb_steps, test_install_dir, config.install_tests_only);
     }
 
     return .{

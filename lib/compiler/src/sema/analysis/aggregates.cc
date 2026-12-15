@@ -178,10 +178,10 @@ auto compilation::declare_nominal(const unit&            u,
     const sema::types::key_t type_key{
         kind, sema::types::mut::CONSTANT, NOMINAL_MARKER, ctx_.declared_types++};
     auto& type{*ctx_.pool[type_key]};
-    type.set_symbol_table_idx(NOMINAL_TABLE_BASE + nominal_base_ + id);
+    type.set_symbol_table_idx(static_cast<usize>(NOMINAL_TABLE_BASE + nominal_base_ + id));
     ++ctx_.nominals_declared;
     auto& n{*nominals_.emplace_back(arena_.make<nominal>(nominal{
-        .owner       = units_[u.index],
+        .owner       = units_[static_cast<usize>(u.index)],
         .inst        = inst,
         .type        = &type,
         .name        = std::string{default_name(kind)},
@@ -241,7 +241,7 @@ auto compilation::nominal_of(const sema::type& t) -> stdx::option<nominal&> {
         return stdx::none;
     }
 
-    return *nominals_[*table - NOMINAL_TABLE_BASE - nominal_base_];
+    return *nominals_[static_cast<usize>(*table - NOMINAL_TABLE_BASE - nominal_base_)];
 }
 
 auto compilation::name_nominal(sema::type& t, std::string_view name) -> void {
@@ -407,19 +407,18 @@ auto analyzer::pack_as_array(gsl::span<const operand> elements, const source& sr
     for (const auto& element : elements) {
         const auto index{comptime_value(element)};
         if (!index) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::TYPE_CAPTURES_RUNTIME_VALUE,
-                                "A type can only use a pack whose values are known at compile "
-                                "time, as a `comptime` pack's are");
+            return comp_.report(
+                u_,
+                src,
+                sema::error::TYPE_CAPTURES_RUNTIME_VALUE,
+                "A type can only use a pack whose values are known at compile time");
         }
         auto& type{type_of(element)};
         if (element_type && !sema::is_same_unqualified(*element_type, type)) {
             return comp_.report(u_,
                                 src,
                                 sema::error::TYPE_CAPTURES_RUNTIME_VALUE,
-                                "A type can't capture a pack of values of different types yet; "
-                                "give the pack a type, as in `comptime xs: T...`");
+                                "A type can't capture a pack of values of different types");
         }
         element_type.emplace(type);
         known.emplace_back(*index);
@@ -984,8 +983,7 @@ auto analyzer::resolve_enum(nominal& n) -> result<void> {
         return comp_.report(u_,
                             src,
                             sema::error::LITERAL_OUT_OF_RANGE,
-                            "An enum's values need a backing integer wider than 128 bits; write "
-                            "one, as in `enum : u256 { ... }`");
+                            "An enum's values need a backing integer wider than 128 bits");
     }
 
     auto&       underlying{*backing};
@@ -1130,18 +1128,16 @@ auto analyzer::member_of(sema::type& owner, std::string_view name, const source&
         }
         if (found_in->interface && applied->interface) {
             auto& ctx{comp_.ctx()};
-            return comp_.report(
-                u_,
-                src,
-                sema::error::AMBIGUOUS_METHOD,
-                fmt::format("`{}` gets a member `{}` from both `{}` and `{}`; name the one meant, "
-                            "as in `{}.{}(...)`",
-                            ctx.type_display_name(owner),
-                            name,
-                            ctx.type_display_name(*found_in->interface),
-                            ctx.type_display_name(*applied->interface),
-                            ctx.type_display_name(*found_in->interface),
-                            name));
+            return comp_.report(u_,
+                                src,
+                                sema::error::AMBIGUOUS_METHOD,
+                                fmt::format("`{}` gets a member `{}` from both `{}` and `{}`",
+                                            ctx.type_display_name(owner),
+                                            name,
+                                            ctx.type_display_name(*found_in->interface),
+                                            ctx.type_display_name(*applied->interface),
+                                            ctx.type_display_name(*found_in->interface),
+                                            name));
         }
     }
     if (found) {

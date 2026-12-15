@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <functional>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -16,6 +15,7 @@
 #include <stdx/utility.hh>
 
 #include "compiler/ast/attributes.hh"
+#include "compiler/ast/expression.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
@@ -242,12 +242,11 @@ auto analyzer::store_comptime(const comptime_place& p, const operand& value, con
         // A bare `undefined` gives no type to hold what is written later
         if (type_of(value).get_kind() == sema::type_kind::UNDEFINED) {
             const auto binding{alloc.keeps_comptime_type ? "comptime let mut" : "let mut"};
-            return comp_.report(u_,
-                                src,
-                                sema::error::TYPE_MISMATCH,
-                                fmt::format("A `{0}` set to `undefined` needs a type written, as "
-                                            "in `{0} x: T = undefined;`",
-                                            binding));
+            return comp_.report(
+                u_,
+                src,
+                sema::error::TYPE_MISMATCH,
+                fmt::format("A `{0}` set to `undefined` needs a type written", binding));
         }
 
         // An untyped `comptime let mut` stays comptime_int, an untyped `let mut` takes a type
@@ -892,8 +891,7 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
                             src_of(call->inst),
                             sema::error::TYPE_MISMATCH,
                             "This method comes from an impl its result type picks, so the "
-                            "binding needs a type, as in `let y: T = x.f();`, or name the "
-                            "interface, as in `I(T).f(x)`");
+                            "binding needs a type");
     }
 
     // A runtime choice between untyped integers is stored in their default type
@@ -909,8 +907,7 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
                     arrival.src,
                     sema::error::LITERAL_OUT_OF_RANGE,
                     fmt::format("integer value {} is out of range for '{}', the type an untyped "
-                                "integer chosen at runtime is stored as; give it a type, as in "
-                                "`let y: i64 = ...`",
+                                "integer chosen at runtime is stored as; give it a type",
                                 value->to_string(),
                                 comp_.ctx().type_display_name(stored_as)));
             }

@@ -527,7 +527,7 @@ auto c_header_writer::define_enum(const sema::type&          type,
     auto integer{base_name(en.underlying)};
     if (!integer) {
         return stdx::err{fmt::format("the integer behind '{}': {}; give the enum a C integer "
-                                     "to sit in, as 'enum : c_int' does",
+                                     "to back it",
                                      shown(type),
                                      integer.error())};
     }

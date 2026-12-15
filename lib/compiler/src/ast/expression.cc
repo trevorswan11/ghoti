@@ -3001,9 +3001,7 @@ parse_backing_type(syntax::parser& parser, std::string_view keyword, bool is_ext
     if (!parser.peek_token_is(syntax::token_type_t::LPAREN)) { return stdx::none; }
     if (!is_packed || is_extern) {
         return make_syntax_err(
-            fmt::format("Only a `packed {0}` can declare a backing integer, as in "
-                        "`packed {0}(u8)`",
-                        keyword),
+            fmt::format("Only a `packed {0}` can declare a backing integer", keyword),
             syntax::error::ILLEGAL_EXPLICIT_TYPE,
             parser.get_peek_token());
     }
@@ -3254,7 +3252,7 @@ auto union_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)
         }()};
         if (names_tag) {
             return make_syntax_err("A `packed` union has no tag, so it cannot name one; its "
-                                   "`(...)` names a backing integer, as in `packed union(u8)`",
+                                   "`(...)` names a backing integer",
                                    syntax::error::ILLEGAL_UNION_TAG,
                                    parser.get_peek_token());
         }

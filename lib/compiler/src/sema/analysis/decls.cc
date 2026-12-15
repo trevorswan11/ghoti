@@ -907,8 +907,7 @@ auto analyzer::comptime_global(const decl& d, const source& src) -> result<opera
         return comp_.report(u_,
                             src,
                             sema::error::TYPE_MISMATCH,
-                            "A `comptime let mut` set to `undefined` needs a type written, as in "
-                            "`comptime let mut x: T = undefined;`");
+                            "A `comptime let mut` set to `undefined` needs a type written");
     }
     const auto known{comptime_value(value)};
     if (!known) {
@@ -1153,11 +1152,11 @@ auto analyzer::analyze_global(decl_id                          decl,
             const bool is_mut{d.has(decl_flags::LET) || d.has(decl_flags::MUT)};
             if (!declared && value.is<enum_literal>() && !is_mut) { return value; }
             if (!declared) {
-                return comp_.report(u_,
-                                    src,
-                                    sema::error::TYPE_MISMATCH,
-                                    "A module-level declaration of an untyped value needs a type "
-                                    "written, as in `const x: T = ...;`");
+                return comp_.report(
+                    u_,
+                    src,
+                    sema::error::TYPE_MISMATCH,
+                    "A module-level declaration of an untyped value needs a type written");
             }
 
             return analyze_global(

@@ -156,8 +156,7 @@ auto analyzer::address_of(ref r, const source& src) -> result<place> {
         return comp_.report(u_,
                             src,
                             sema::error::TYPE_MISMATCH,
-                            "an enum literal has no address; give it its enum type first, as in "
-                            "`const e: E = .a;`");
+                            "an enum literal has no address; give it its enum type first");
     }
 
     if (op.is<anon_init>()) { return untyped_address(src); }
@@ -1914,8 +1913,7 @@ auto analyzer::untyped_address(const source& src) -> stdx::err<stop> {
     return comp_.report(u_,
                         src,
                         sema::error::TYPE_MISMATCH,
-                        "an untyped `.{ ... }` has no address; give it a type first, as in "
-                        "`const v: T = .{ ... };`");
+                        "an untyped `.{ ... }` has no address; give it a type first");
 }
 
 auto analyzer::no_field(sema::type& type, std::string_view name, const source& src)

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -7,6 +8,7 @@
 #include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
+#include <gsl/pointers>
 #include <gsl/span>
 #include <stdx/assert.hh>
 #include <stdx/option.hh>
@@ -18,7 +20,6 @@
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/analyzer.hh"
-#include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
@@ -306,11 +307,8 @@ auto analyzer::positional_values(inst_id inst) -> stdx::option<gsl::span<const r
 auto analyzer::init_tuple(inst_id inst, sema::type& type, const source& src) -> result<operand> {
     const auto refs{positional_values(inst)};
     if (!refs) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::TYPE_MISMATCH,
-                            "A tuple is initialized by position, as in `.{ a, b }`, not by field "
-                            "names");
+        return comp_.report(
+            u_, src, sema::error::TYPE_MISMATCH, "A tuple is initialized by position");
     }
 
     const auto values{TRY(positional_operands(inst, src))};
@@ -732,11 +730,8 @@ auto analyzer::init_array(inst_id inst, sema::type& type, const source& src) -> 
     // `T{ a, b }` and `.{ a, b }` list their values, `[N]T{ a, b }` its items
     const bool array_lit{mod().tag_of(inst) == tag::array_lit};
     if (!array_lit && !positional_values(inst)) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::TYPE_MISMATCH,
-                            "An array is initialized by position, as in `.{ a, b }`, not by field "
-                            "names");
+        return comp_.report(
+            u_, src, sema::error::TYPE_MISMATCH, "An array is initialized by position");
     }
     const auto  values{TRY([&]() -> result<std::vector<operand>> {
         if (!array_lit) { return positional_operands(inst, src); }
