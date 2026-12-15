@@ -22,7 +22,7 @@
 #include "ghoti/config.h"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
-#include "support/subprocess.hh"
+#include "support/subprocess.hh" // IWYU pragma: keep
 #include "support/tempfile.hh"
 #include "support/test.hh"
 
