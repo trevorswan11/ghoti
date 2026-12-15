@@ -649,8 +649,7 @@ constexpr std::string_view IMPORT_PREFIX{"__imp_"};
     return imports;
 }
 
-// The MinGW runtime a windows-gnu link brings: the one asked for, or on `DETECT` the one an archive
-// it names calls into
+// The MinGW runtime a windows-gnu link brings: as asked, or on `DETECT` when an archive needs it
 [[nodiscard]] auto resolve_mingw_runtime(const llvm::Triple&         triple,
                                          const extra_linker_options& linker_opts)
     -> stdx::result<stdx::option<mingw_runtime>, diagnostic> {
@@ -750,8 +749,7 @@ constexpr std::string_view IMPORT_PREFIX{"__imp_"};
         !defines_symbol(inputs, triple, GHOTI_WINDOWS_ENTRY).value_or(false)) {
         effective_opts.entry = "main";
     }
-    // With no C runtime nothing else gives a program with thread-locals its TLS directory. An
-    // executable's accesses assume slot 0 and never name `_tls_index`, so `_tls_used` is rooted
+    // A runtime-free link brings the TLS directory, rooted since exe accesses skip `_tls_index`
     std::vector<std::filesystem::path> objects{linker_opts.objects.begin(),
                                                linker_opts.objects.end()};
     const bool tls_support{triple.isOSWindows() && !mingw && uses_thread_locals(inputs)};

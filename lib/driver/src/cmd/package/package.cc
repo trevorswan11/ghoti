@@ -189,8 +189,7 @@ auto package_cmd::flags_for(const package::graph&    packages,
     for (const auto& each : packages.packages | std::views::drop(1)) {
         take(*each.declared.library(packages.target));
     }
-    // `--c-runtime` and `--mingw-dir` win, then the artifact's own settings, then the first a
-    // script or a library it imports settles on
+    // The flags win, then the artifact's settings, then the first a script or library gives
     if (raw.c_runtime == "detect") {
         raw.c_runtime = artifact.c_runtime;
         for (const auto& each : packages.packages) {

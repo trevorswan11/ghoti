@@ -44,8 +44,7 @@ auto write_windows_tls_archive(const target_options& target_opts, const std::fil
         return g;
     }};
 
-    // The loader writes this thread-local slot's index, which each access reads. The directory
-    // shares its section, so the reference that pulls the member in keeps the directory too
+    // The loader writes the slot index here; the directory shares its section to stay linked
     constexpr std::string_view shared{".data$T"};
     auto* index{define("_tls_index", i32_ty, llvm::ConstantInt::get(i32_ty, 0), false, shared)};
     // `.tls` sorts before the `.tls$` data and `.tls$ZZZ` after it, so these bound the template

@@ -53,8 +53,7 @@ struct runtime_need {
     std::string           symbol;
 };
 
-// The first archive among `inputs` and the `-l` names in `libraries` (found in `search_dirs`)
-// with an undefined symbol `runtime` defines
+// The first archive in `inputs` or `-l libraries` with an undefined symbol `runtime` defines
 [[nodiscard]] auto find_runtime_need(const mingw_runtime&                   runtime,
                                      gsl::span<const std::filesystem::path> inputs,
                                      gsl::span<const std::string>           libraries,

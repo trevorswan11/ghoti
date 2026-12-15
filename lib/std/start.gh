@@ -602,8 +602,7 @@ const no_args = fn(): []Arg {
         return @sliceFromPtr(@ptrCast(^mut Arg, slots), count);
     };
 
-    /// The program, returning its exit code. A linked MinGW runtime calls it from its own entry
-    /// and exits through `exit`, and the arguments it passes are read again from the command line
+    /// The program's exit code; a linked MinGW runtime calls it and exits through `exit`
     const windows_main = fn() callconv(.c): c_int {
         // `fninit` gives x87 the full 64-bit significand other targets start with
         @cfg (arch == .x86 or arch == .x86_64) {

@@ -92,8 +92,7 @@ pub const Link = struct {
     /// Objects, archives, assembly or LLVM IR, from the package's folder
     pub inputs: [][]u8 = &.{},
     pub c_runtime: CRuntime = .detect,
-    /// The MinGW lib directory (holding `crt2.o`) the MinGW runtime comes from, from the package's
-    /// folder; `.none` is the one that ships with ghoti
+    /// The MinGW lib folder (with `crt2.o`) the runtime comes from; `.none` is the shipped one
     pub mingw_dir: builtin.Option([]u8) = .none,
 };
 

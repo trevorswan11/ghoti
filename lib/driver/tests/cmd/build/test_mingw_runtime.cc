@@ -25,8 +25,7 @@ namespace {
 
 constexpr std::string_view TRIPLE{"x86_64-w64-windows-gnu"};
 
-// What MinGW gcc makes of a C library: `printf` is `__mingw_printf` from libmingwex, and the
-// handler runs only if the runtime's `exit` ends the program
+// As MinGW gcc builds C: `printf` is libmingwex's `__mingw_printf`, flushed only by `exit`
 constexpr std::string_view LIBRARY{R"(
 #define __USE_MINGW_ANSI_STDIO 1
 #include <stdio.h>
@@ -55,8 +54,7 @@ pub const main = fn(): u8 {
 
 } // namespace
 
-// Opt-in: links against the MinGW install whose lib folder `GHOTI_TEST_MINGW_DIR` names, such as
-// w64devkit's `lib`, with its headers in the `include` beside it
+// Opt-in: links against the MinGW lib folder `GHOTI_TEST_MINGW_DIR` names, `include` beside it
 TEST_CASE("A library MinGW's headers built runs with the MinGW runtime", "[.mingw-runtime]") {
     const auto named{get_env_path("GHOTI_TEST_MINGW_DIR")};
     if (!named) { SKIP("name a MinGW lib folder in GHOTI_TEST_MINGW_DIR"); }

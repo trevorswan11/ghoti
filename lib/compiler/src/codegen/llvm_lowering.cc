@@ -462,8 +462,7 @@ auto llvm_lowering::finalize_runtime_support() -> void {
     for (auto& fn : *llvm_module_) { fn.addFnAttr(llvm::Attribute::NoUnwind); }
 }
 
-// MinGW codegen injects a `__main` (static-ctor hook) call into any function named `main`. The stub
-// is weak, so a linked MinGW runtime's own `__main`, which runs the constructors, takes its place
+// MinGW codegen calls `__main` from `main`; this weak stub gives way to a linked runtime's own
 auto llvm_lowering::maybe_emit_mingw_main_stub() -> void {
     const llvm::Triple triple{llvm_module_->getTargetTriple()};
     if (!triple.isWindowsGNUEnvironment() || llvm_module_->getFunction("__main")) { return; }

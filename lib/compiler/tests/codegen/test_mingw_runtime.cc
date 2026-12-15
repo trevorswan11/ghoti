@@ -30,8 +30,7 @@ namespace {
 
 constexpr std::string_view X86_64{"x86_64-w64-windows-gnu"};
 
-// A stand-in for a MinGW lib directory. Its startup enters `main` and exits through `exit`, which
-// adds 100, and 10 more when `libmingw32`'s `__main` ran, so the exit code says which ran
+// A fake MinGW runtime: its `exit` adds 100, plus 10 when `libmingw32`'s `__main` ran
 constexpr auto CRT2    = R"(
     extern("ghoti_fake_runtime", "main") const program: fn(): c_int;
     extern("ghoti_fake_runtime", "exit") const exit: fn(code: c_int): noreturn;
