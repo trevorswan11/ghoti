@@ -2555,7 +2555,6 @@ fn buildDsymutil(self: *const Self) ArtifactWithGen {
         .link_libraries = link_libs.wrapped.items,
     });
 
-    // Only macOS has CoreFoundation, for an app's Info.plist, which `linkSystemFrameworks` links
     if (self.target.result.os.tag == .macos) {
         if (b.lazyDependency("xcode_frameworks", .{})) |frameworks| {
             lib.root_module.addSystemFrameworkPath(frameworks.path("Frameworks"));
