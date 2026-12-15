@@ -500,6 +500,7 @@ struct match_expr {
     bool             is_comptime{false};
     bool             arms_force_break{false}; // trailing comma after the last arm
     bool             is_binding{false};       // stands for a destructuring's pattern
+    bool             is_capture{false};       // a capture's destructuring, not a declaration's
 
     [[nodiscard]] static auto parse(syntax::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic>;

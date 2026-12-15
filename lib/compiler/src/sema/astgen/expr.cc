@@ -1229,6 +1229,7 @@ auto generator::lower_node(ast::node_id id, const ast::match_expr& node) -> ref 
     u32        bits{0};
     if (node.is_comptime) { bits |= flags::MATCH_COMPTIME; }
     if (node.is_binding) { bits |= flags::MATCH_BINDING; }
+    if (node.is_capture) { bits |= flags::MATCH_CAPTURE; }
     if (multi) { bits |= flags::MATCH_SUBJECTS; }
 
     struct arm_record {

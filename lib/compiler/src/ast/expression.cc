@@ -1662,7 +1662,8 @@ make_path_access(syntax::parser& parser, ast::node_id root, const bound_name& na
                                       match_pattern_handle      pattern,
                                       stmt_handle               body,
                                       stdx::option<stmt_handle> otherwise,
-                                      bool                      is_comptime) -> expr_handle {
+                                      bool                      is_comptime,
+                                      bool                      is_capture) -> expr_handle {
     const auto loc{parser.get_location_of(*pattern)};
     const auto tag{parser.get_current_token()};
 
@@ -1680,7 +1681,7 @@ make_path_access(syntax::parser& parser, ast::node_id root, const bound_name& na
     }
     const auto matcher{clone_field_chain(parser, whole, loc)};
     return parser.add_expr<match_expr>(
-        loc, tag, matcher, std::move(arms), catch_all, is_comptime, false, true);
+        loc, tag, matcher, std::move(arms), catch_all, is_comptime, false, true, is_capture);
 }
 
 [[nodiscard]] auto is_place_shaped(expr_handle value) noexcept -> bool {
@@ -1866,7 +1867,7 @@ auto parse_destructure(syntax::parser&        parser,
     const auto empty_body{
         parser.add_stmt<block_stmt>(pattern_tok, block_stmt::statements_t{}, false)};
     const auto check{make_binding_match(
-        parser, root, pattern, empty_body, otherwise, at_module_scope || is_comptime_decl)};
+        parser, root, pattern, empty_body, otherwise, at_module_scope || is_comptime_decl, false)};
     if (at_module_scope) {
         add_statement(parser.add_stmt<discard_stmt>(pattern_tok, check));
     } else {
@@ -1956,7 +1957,7 @@ namespace {
     if (!capture || !capture->pattern || !parser.synthesizes_default_wrappers()) { return body; }
     const auto tok{parser.get_current_token()};
     const auto matched{make_binding_match(
-        parser, *capture->payload, *capture->pattern, body, stdx::none, is_comptime)};
+        parser, *capture->payload, *capture->pattern, body, stdx::none, is_comptime, true)};
     return parser.add_stmt<expr_stmt>(tok, matched, is_statement);
 }
 

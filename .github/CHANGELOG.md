@@ -1086,6 +1086,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - An error inside a generic's instance notes each call that made the instances on the way, down to the code that started it: `note: in the instance of 'stdio.print' called here`
     - A compile-time call note names the function as written, like `'spec.validate'`, instead of its mangled symbol
 - A global set by a compile-time labeled block that left through an early `break` notes that `break` when it is indexed or has a field read with the wrong type, since the `break`s after it are never checked, as in Zig (#762)
+- Fixed: a capture pattern that can fail, in an `if`, `while`, `for` or `else` capture, said it needed an `else`, which runs only when the value can't be unwrapped; it now says to capture the value whole and `match` on it in the body (#1272)
 
 ## Testing
 - `@fail(msg)` fails the test, like `@require(false, msg)`, and is `noreturn`, so no `unreachable` has to follow it (#499)
