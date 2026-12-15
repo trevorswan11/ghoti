@@ -1848,6 +1848,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `@bitCast` and `@fromBackingInt` into a packed struct check each exhaustive enum field and each reference field: bits known at compile time are an error, and others panic in safe builds with "invalid enum value" or "null reference"
 - Fixed: `@fromBackingInt` of a constant into a packed struct with a reference field crashed the compiler
 - **Breaking:** a method that takes `&self` or `&mut self`, called through a null `^T`, panics with "dereference of null pointer" in safe builds, where the null pointer used to be passed on as the reference (#1002)
+- Fixed: a `match` whose decision tree outgrew its node budget compiled the cases it never reached to unreachable code, with no error and sometimes a wrong "can never match"; it is now reported as too complex to check (#1265)
 ## Builtins
 - **Breaking:** `@cVaStart`, `@cVaArg`, `@cVaCopy` and `@cVaEnd` take a `^mut builtin.VaList`, where they took any `^mut` pointer to storage sized by hand (#1165)
     - `builtin.VaList` is the storage behind C's `va_list` on the target, with its size and alignment: `let mut ap: builtin.VaList = undefined;`

@@ -152,7 +152,7 @@ struct decision_tree {
     std::vector<std::string> missing; // Witnesses to what no arm covers: `.ok(.none)`, `0..=9`
     std::vector<bool>        row_reached{};
     bool                     missing_is_flat{true}; // `missing` holds only names
-    bool                     too_complex{false};
+    bool                     too_complex{false}; // the node budget ran out, leaving paths untested
 };
 
 // One of the values a match on several values lists, named when the list names them

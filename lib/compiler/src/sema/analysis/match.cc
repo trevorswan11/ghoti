@@ -1174,6 +1174,14 @@ auto analyzer::check_decision_tree(const pattern::decision_tree&          tree,
                                    stdx::option<u32>                      catch_all,
                                    bool                                   binding,
                                    const source&                          src) -> result<void> {
+    // A tree cut short has paths that never reached a test, so nothing below can be trusted
+    if (tree.too_complex) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::ILLEGAL_MATCH_PATTERN,
+                            "This match is too complex to check; split it into smaller matches");
+    }
+
     if (!tree.missing.empty() && binding) {
         return comp_.report(u_,
                             src_of(*as_inst(arms.front().patterns.front())),

@@ -1,4 +1,5 @@
 #include <sstream>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -561,6 +562,26 @@ TEST_CASE("Illegal resolved arbitrary matcher type") {
         helpers::make_vector<mock_file>(mock_file{"std.gh", "pub extern let mut a: i32;", "std"}),
         sema::diagnostic{
             "Empty types cannot be matched on", sema::error::TYPE_MISMATCH, std::pair{0UZ, 16UZ}});
+}
+
+TEST_CASE("A match whose decision tree outgrows its budget is reported instead of lowered") {
+    // Each row's ranges cut every column again, so the tree grows with the cube of the rows
+    std::string rows;
+    for (usize i{0}; i < 120; ++i) {
+        rows += fmt::format("        .{{ .a = {0}.., .b = {0}.., .c = {0}.. }} => {0},\n", i);
+    }
+    helpers::expect_diagnostics(
+        fmt::format(R"(const P = struct {{ pub a: u8, pub b: u8, pub c: u8 }};
+const f = fn(p: P): i32 {{
+    return match (p) {{
+{}        _ => 0,
+    }};
+}};
+)",
+                    rows),
+        sema::diagnostic{"This match is too complex to check; split it into smaller matches",
+                         sema::error::ILLEGAL_MATCH_PATTERN,
+                         std::pair{2UZ, 11UZ}});
 }
 
 } // namespace ghoti::tests
