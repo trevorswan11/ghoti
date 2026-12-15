@@ -6,6 +6,14 @@
 import std;
 pub import "errno.gh" as errno;
 
+/// Where `std/start.gh` found the environment
+extern let __ghoti_environ: ^^u8;
+
+/// The process's environment: `NAME=value` entries, ending at a null one
+pub const environ = fn(): ^^u8 {
+    return __ghoti_environ;
+};
+
 pub const Handle = i32;
 pub const Errno = errno.Errno;
 pub const mode_t = u16; /// matches the darwin backend so `io/file.gh`'s mode literals coerce

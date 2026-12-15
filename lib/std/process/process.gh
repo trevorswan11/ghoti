@@ -1,4 +1,5 @@
-//! The running process: how a program reports how it went.
+//! Utilities for interacting with processes, including the currently running one..
+import std;
 
 /// What a value means as the process's exit code, so `main` can return it. Every sized integer
 /// implements it; see `builtin.ExitCode`.
@@ -15,4 +16,171 @@ test {
     @expect(d.to_exit_code() == -1);
     @expect(@implements(i16, ExitCode));
     @expect(!@implements(bool, ExitCode));
+}
+
+/// Why `env_var` has no value to give
+pub const EnvVarError = enum : u8 {
+    /// The environment has no variable by that name
+    not_present,
+    /// The name is empty or holds `=` or a NUL, which no variable's name does
+    invalid_name,
+    /// The allocator had no memory for the value
+    out_of_memory,
+    /// The value isn't valid UTF-16, so it has no UTF-8 spelling (Windows only)
+    not_unicode,
+};
+
+/// Whether `name` can name an environment variable
+const is_valid_name = fn(name: []u8): bool {
+    if (name.len == 0) return false;
+    for (name) |byte| {
+        if (byte == '=' or byte == 0) return false;
+    }
+    return true;
+};
+
+@cfg (std.os.HAS_BACKEND) {
+    /// The value of the environment variable `name`, copied into memory from `allocator`, which
+    /// the caller frees. Names are case-sensitive, except on Windows.
+    pub const env_var = fn(allocator: std.mem.Allocator, name: []u8): std.Result([]mut u8, EnvVarError) {
+        if (!is_valid_name(name)) return .err(.invalid_name);
+        @cfg (os == .windows) {
+            return windows_env_var(allocator, name);
+        } else {
+            return posix_env_var(allocator, name);
+        }
+    };
+
+    test env_var "a variable the test's environment has" {
+        let alloc = std.testing.allocator;
+        let path = env_var(alloc, "PATH");
+        @expect(path == .ok, "PATH is set wherever tests run");
+        let .ok(|value|) = path else @fail();
+        defer alloc.free(value);
+        @expect(value.len > 0uz);
+    }
+
+    test env_var "a variable nothing sets" {
+        let missing = env_var(std.testing.allocator, "GHOTI_STD_TEST_SURELY_UNSET_VARIABLE");
+        @expect(missing == .err);
+        let .err(|why|) = missing else @fail();
+        @expect(why == .not_present);
+    }
+
+    test env_var "a name no variable has" {
+        let names: [3][]u8 = .{ "", "A=B", "=" };
+        for (names) |name| {
+            let got = env_var(std.testing.allocator, name);
+            let .err(|why|) = got else @fail();
+            @expect(why == .invalid_name);
+        }
+    }
+}
+
+@cfg (std.os.HAS_BACKEND and os != .windows) {
+    // Finds `name=` among the `NAME=value` entries and copies what follows it
+    const posix_env_var = fn(allocator: std.mem.Allocator, name: []u8): std.Result([]mut u8, EnvVarError) {
+        let env = std.os.backend.environ();
+        if (env == nullptr) return .err(.not_present);
+        let mut i = 0uz;
+        while (env[i] != nullptr) : (i += 1) {
+            let entry = env[i];
+            // `name` holds no NUL, so a shorter entry stops the match at its end
+            let mut at = 0uz;
+            while (at < name.len and entry[at] == name[at]) : (at += 1) {}
+            if (at != name.len or entry[at] != '=') continue;
+
+            let start = at + 1uz;
+            let mut end = start;
+            while (entry[end] != 0) : (end += 1) {}
+            let .ok(|out|) = allocator.alloc(u8, end - start) else return .err(.out_of_memory);
+            for (0uz..out.len) |k| {
+                out[k] = entry[start + k];
+            }
+            return .ok(out);
+        }
+        return .err(.not_present);
+    };
+}
+
+@cfg (os == .windows) {
+    const CP_UTF8: u32 = 65001u32;
+    const MB_ERR_INVALID_CHARS: u32 = 0x00000008u32;
+    const WC_ERR_INVALID_CHARS: u32 = 0x00000080u32;
+    const ERROR_ENVVAR_NOT_FOUND: u32 = 203u32;
+    /// The longest name or value Windows keeps
+    const ENV_MAX: usize = 32767uz;
+
+    extern("kernel32") const GetEnvironmentVariableW: extern fn(
+        name: ^u16,
+        buffer: ^mut u16,
+        size: u32,
+    ) callconv(.winapi): u32;
+    extern("kernel32") const GetLastError: extern fn() callconv(.winapi): u32;
+    extern("kernel32") const SetLastError: extern fn(code: u32) callconv(.winapi): void;
+    extern("kernel32") const MultiByteToWideChar: extern fn(
+        code_page: u32,
+        flags: u32,
+        mb_str: ^u8,
+        mb_len: i32,
+        wide_str: ^mut u16,
+        wide_cap: i32,
+    ) callconv(.winapi): i32;
+    extern("kernel32") const WideCharToMultiByte: extern fn(
+        code_page: u32,
+        flags: u32,
+        wide: ^u16,
+        wide_len: i32,
+        out: ^mut u8,
+        out_len: i32,
+        default_char: ^u8,
+        used_default: ^mut i32,
+    ) callconv(.winapi): i32;
+
+    // Asks Windows for `name` in UTF-16 and gives its value back in UTF-8
+    const windows_env_var = fn(allocator: std.mem.Allocator, name: []u8): std.Result([]mut u8, EnvVarError) {
+        if (name.len > ENV_MAX) return .err(.not_present);
+        let name_len = @intCast(i32, name.len);
+        let wide_len = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name.ptr, name_len, nullptr, 0);
+        if (wide_len <= 0) return .err(.invalid_name);
+        let .ok(|wide_name|) = allocator.alloc(u16, @intCast(usize, wide_len) + 1uz) else {
+            return .err(.out_of_memory);
+        };
+        defer allocator.free(wide_name);
+        _ = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name.ptr, name_len, wide_name.ptr, wide_len);
+        wide_name[@intCast(usize, wide_len)] = 0;
+
+        // The size asked for counts the NUL. It can grow between asking and reading, so read again
+        let mut cap = GetEnvironmentVariableW(wide_name.ptr, nullptr, 0u32);
+        loop {
+            if (cap == 0u32) return .err(.not_present);
+            let .ok(|wide_value|) = allocator.alloc(u16, @as(usize, cap)) else {
+                return .err(.out_of_memory);
+            };
+            defer allocator.free(wide_value);
+            SetLastError(0u32);
+            let got = GetEnvironmentVariableW(wide_name.ptr, wide_value.ptr, cap);
+            if (got >= cap) {
+                cap = got;
+                continue;
+            }
+            // Nothing read is an empty value unless the variable went away in between
+            if (got == 0u32 and GetLastError() == ERROR_ENVVAR_NOT_FOUND) return .err(.not_present);
+            return utf8_of(allocator, wide_value[0uz..@as(usize, got)]);
+        }
+    };
+
+    // `wide` as UTF-8, in memory from `allocator`
+    const utf8_of = fn(allocator: std.mem.Allocator, wide: []u16): std.Result([]mut u8, EnvVarError) {
+        if (wide.len == 0uz) {
+            let .ok(|empty|) = allocator.alloc(u8, 0uz) else return .err(.out_of_memory);
+            return .ok(empty);
+        }
+        let wide_len = @intCast(i32, wide.len);
+        let len = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.ptr, wide_len, nullptr, 0, nullptr, nullptr);
+        if (len <= 0) return .err(.not_unicode);
+        let .ok(|out|) = allocator.alloc(u8, @intCast(usize, len)) else return .err(.out_of_memory);
+        _ = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.ptr, wide_len, out.ptr, len, nullptr, nullptr);
+        return .ok(out);
+    };
 }
