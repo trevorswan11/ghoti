@@ -2556,14 +2556,13 @@ fn buildDsymutil(self: *const Self) ArtifactWithGen {
         .link_libraries = link_libs.wrapped.items,
     });
 
-    // An app bundle's Info.plist is read through CoreFoundation, which only macOS has
+    // An app bundle's Info.plist is read through CoreFoundation, which only macOS has. What links
+    // this library links the framework, through linkSystemFrameworks
     if (self.target.result.os.tag == .macos) {
         if (b.lazyDependency("xcode_frameworks", .{})) |frameworks| {
             lib.root_module.addSystemFrameworkPath(frameworks.path("Frameworks"));
             lib.root_module.addSystemIncludePath(frameworks.path("include"));
-            lib.root_module.addLibraryPath(frameworks.path("lib"));
         }
-        lib.root_module.linkFramework("CoreFoundation", .{});
         lib.root_module.addCSourceFile(.{
             .file = root.path(b, dsymutil.bundle_source),
             .flags = &common_llvm_cxx_flags,
@@ -4520,6 +4519,17 @@ fn buildDeps(self: *const Self, platform: Platform) ThirdPartyDeps {
 }
 
 /// Returns all artifacts for the target platform
+/// Links the Apple frameworks the target's libraries call into, which an executable has to name
+/// itself, since a static library carries no framework search path to it
+pub fn linkSystemFrameworks(self: *const Self, compile: *std.Build.Step.Compile) void {
+    if (self.target.result.os.tag != .macos) return;
+    if (self.b.lazyDependency("xcode_frameworks", .{})) |frameworks| {
+        compile.root_module.addSystemFrameworkPath(frameworks.path("Frameworks"));
+        compile.root_module.addLibraryPath(frameworks.path("lib"));
+    }
+    compile.root_module.linkFramework("CoreFoundation", .{});
+}
+
 pub fn allTargetArtifacts(self: *const Self) []Artifact {
     return stdx.ArrayList(Artifact).fromSlice(self.b, &.{
         self.target_artifacts.deps.zlib.artifact,
