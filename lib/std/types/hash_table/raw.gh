@@ -14,7 +14,7 @@ const Layout = mem.Layout;
 const Allocator = mem.Allocator;
 const AllocError = mem.AllocError;
 const math = std.math;
-const testing = std.testing;
+@[testing] const testing = std.testing;
 
 const Tag = control.Tag;
 const Group = control.Group;
@@ -504,7 +504,7 @@ pub const RawTable = fn(comptime T: type): type {
 };
 
 /// The element type for `RawTable` tests.
-const Entry = struct {
+@[testing] const Entry = struct {
     key: u64,
     value: u32,
 

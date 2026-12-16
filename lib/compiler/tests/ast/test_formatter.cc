@@ -50,6 +50,12 @@ TEST_CASE("formatter keeps a @[cfg] predicate as @cfg's is written") {
           "@[cfg(feature.fast and ptr_bits == 64)] import \"fast.gh\" as fast;\n");
 }
 
+TEST_CASE("formatter keeps the attribute list of an impl beside it") {
+    CHECK(format_source("@[ testing ]\nimpl  Show for P {\npub const show = fn(self): void {};\n}") ==
+          "@[testing] impl Show for P {\n    pub const show = fn(self): void {};\n}\n");
+    CHECK(format_source("@[cfg(os == .linux)] impl P {}") == "@[cfg(os == .linux)] impl P {}\n");
+}
+
 TEST_CASE("formatter writes an opaque's body as it does a struct's members") {
     CHECK(format_source("const   File = opaque {\npub const close = fn(&mut self): void {};\n};") ==
           "const File = opaque {\n    pub const close = fn(&mut self): void {};\n};\n");

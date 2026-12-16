@@ -177,4 +177,43 @@ TEST_CASE("A `const` naming a `@[testing]` function aliases it, keeping its rest
           std::vector{error::TESTING_FN_OUTSIDE_TEST});
 }
 
+TEST_CASE("A `@[testing]` declaration that isn't a function is only left out of other builds") {
+    // Its uses are a non-test build's to reject, by its name being undeclared there
+    CHECK(testing_errors(R"(
+        @[testing] const N: i32 = 3;
+        @[testing] const Pair = struct { a: i32 };
+        @[testing] impl Pair {
+            pub const sum = fn(self): i32 { return self.a + N; };
+        }
+        const plain = fn(): i32 { return N; };
+        test { let p: Pair = .{ .a = plain() }; @expect(p.sum() == 6); }
+    )").empty());
+}
+
+TEST_CASE("Anything only test builds compile may use a `@[testing]` function") {
+    constexpr std::string_view HELPER{"@[testing] const helper = fn(): i32 { return 1; };\n"};
+    const auto                 errors{
+        [&](std::string_view rest) { return testing_errors(fmt::format("{}{}", HELPER, rest)); }};
+    CHECK(errors(R"(@[testing] const K = helper(); test { @expect(K == 1); })").empty());
+    CHECK(errors(R"(
+        @[testing] const P = struct { a: i32 };
+        @[testing] impl P {
+            pub const get = fn(self): i32 { return self.a + helper(); };
+        }
+        test { let p: P = .{ .a = 1 }; @expect(p.get() == 2); }
+    )").empty());
+    CHECK(errors(R"(
+        const run = fn(): i32 {
+            @cfg(testing) {
+                return helper();
+            } else {
+                return 0;
+            }
+        };
+        test { @expect(run() == 1); }
+    )").empty());
+    CHECK(errors(R"(const K = helper(); test { @expect(K == 1); })") ==
+          std::vector{error::TESTING_FN_OUTSIDE_TEST});
+}
+
 } // namespace ghoti::tests

@@ -4,7 +4,7 @@
 //! Ported from unlicensed implementation: https://github.com/wangyi-fudan/wyhash
 import std;
 
-import "verify.gh" as verify;
+@[testing] import "verify.gh" as verify;
 
 /// The default secret parameters
 const secret = [_]u64{
@@ -175,7 +175,7 @@ test Wyhash "hashing folds at compile time" {
     @expect(key == key_hash(seven));
 }
 
-const key_hash = fn(key: u64): u64 {
+@[testing] const key_hash = fn(key: u64): u64 {
     let mut h: Wyhash = .new(0);
     key.hash(&mut h);
     return h.finish();

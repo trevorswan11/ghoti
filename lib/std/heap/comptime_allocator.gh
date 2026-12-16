@@ -199,9 +199,9 @@ test ComptimeAllocator "an empty HashMap's shared table is read at compile time"
     @expect(n == 0uz);
 }
 
-const Keyword = enum { @"if", @"else", @"while", @"fn", @"return" };
+@[testing] const Keyword = enum { @"if", @"else", @"while", @"fn", @"return" };
 
-const keywords_of = fn(allocator: std.mem.Allocator): std.HashMap([]u8, Keyword).Frozen {
+@[testing] const keywords_of = fn(allocator: std.mem.Allocator): std.HashMap([]u8, Keyword).Frozen {
     let mut map: std.HashMap([]u8, Keyword) = .empty;
     _ = map.insert(allocator, "if", .if)!;
     _ = map.insert(allocator, "else", .else)!;
@@ -211,7 +211,7 @@ const keywords_of = fn(allocator: std.mem.Allocator): std.HashMap([]u8, Keyword)
     return map.frozen();
 };
 
-const keywords = keywords_of(std.heap.comptime_allocator);
+@[testing] const keywords = keywords_of(std.heap.comptime_allocator);
 
 @[testing] const classify = fn(word: []u8): std.Option(Keyword) {
     if (keywords.get(&word)) |found| return .some(*found);

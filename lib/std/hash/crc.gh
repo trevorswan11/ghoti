@@ -6,7 +6,7 @@
 //! - https://reveng.sourceforge.io/crc-catalogue/all.htm
 import std;
 
-import "verify.gh" as verify;
+@[testing] import "verify.gh" as verify;
 
 /// The backing algorithm parameters for `crc`
 const Algorithm = fn(comptime W: type): type {

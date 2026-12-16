@@ -4,7 +4,7 @@
 import std;
 
 const mem = std.mem;
-const eql = mem.eql;
+@[testing] const eql = mem.eql;
 const starts_with = mem.starts_with;
 const DelimiterType = mem.DelimiterType;
 

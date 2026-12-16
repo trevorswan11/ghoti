@@ -34,7 +34,7 @@ const __mulsf3 = fn(a: f32, b: f32) callconv(.c): f32 {
     return mul_f32(a, b);
 };
 
-const nan_rep_f32: u32 = @bitCast(math.nan(f32));
+@[testing] const nan_rep_f32: u32 = @bitCast(math.nan(f32));
 
 @[testing] const test__mulsf3 = fn(a: u32, b: u32, expected: u32): bool {
     let rep: u32 = @bitCast(__mulsf3(@bitCast(a), @bitCast(b)));
@@ -62,7 +62,7 @@ const __muldf3 = fn(a: f64, b: f64) callconv(.c): f64 {
     return mul_f64(a, b);
 };
 
-const nan_rep_f64: u64 = @bitCast(math.nan(f64));
+@[testing] const nan_rep_f64: u64 = @bitCast(math.nan(f64));
 
 @[testing] const test__muldf3 = fn(a: u64, b: u64, expected: u64): bool {
     let rep: u64 = @bitCast(__muldf3(@bitCast(a), @bitCast(b)));
@@ -91,7 +91,7 @@ const __mulxf3 = fn(a: compiler_rt.f80, b: compiler_rt.f80) callconv(.c): compil
     return @bitCast(mul_f80(@bitCast(a), @bitCast(b)));
 };
 
-const qnan80 = math.nan(f80);
+@[testing] const qnan80 = math.nan(f80);
 
 @[testing] const test__mulxf3 = fn(a: f80, b: f80, expected: u80): bool {
     let x = mul_f80(a, b);
@@ -187,7 +187,7 @@ const __multf3 = fn(a: f128, b: f128) callconv(.c): f128 {
     return mul_f128(a, b);
 };
 
-const qnan128: f128 = @bitCast(0x7fff800000000000u128 << 64);
+@[testing] const qnan128: f128 = @bitCast(0x7fff800000000000u128 << 64);
 
 @[testing] const test__multf3 = fn(a: f128, b: f128, expected_hi: u64, expected_lo: u64): bool {
     let rep: u128 = @bitCast(__multf3(a, b));

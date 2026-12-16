@@ -122,7 +122,7 @@ test Alignment "orders by strictness, with max and min" {
 }
 
 /// The answer `forward` must give, computed by division instead of masking
-const ref_forward = fn(address: usize, bytes: usize): usize {
+@[testing] const ref_forward = fn(address: usize, bytes: usize): usize {
     return ((address + bytes - 1uz) / bytes) * bytes;
 };
 

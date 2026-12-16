@@ -380,4 +380,125 @@ TEST_CASE("@[cfg] goes on a declaration, and its predicate is checked as @cfg's 
     CHECK_FALSE(unknown.diagnostics.empty());
 }
 
+namespace {
+
+[[nodiscard]] auto impl_count(const sema::astgen::lowered& lowered) -> usize {
+    return static_cast<usize>(std::ranges::count_if(lowered.uir.decls(), [](const auto& d) {
+        return d.kind == sema::uir::decl_kind::IMPL;
+    }));
+}
+
+// The one diagnostic `source` lowers with, whose code must be `code`
+[[nodiscard]] auto only_diagnostic(std::string_view source, sema::error code, bool testing)
+    -> sema::diagnostic {
+    const auto lowered{helpers::lower_uir(source, {}, testing)};
+    REQUIRE(lowered.diagnostics.size() == 1);
+    CHECK(lowered.diagnostics[0].get_error() == code);
+    return lowered.diagnostics[0];
+}
+
+constexpr std::string_view TEST_ONLY_ITEMS{R"(
+@[testing] import "no_such_file.gh" as fixtures;
+@[testing] const Pair = struct { a: i32 };
+@[testing] impl Pair {
+    pub const sum = fn(self): i32 { return self.a + missing; };
+}
+@[testing] const helper = fn(): void { @expect(true); };
+const wrapped = @[testing] fn(): void { @expect(true); };
+const S = struct {
+    @[testing] pub const k = nothing;
+    pub const j = 2;
+};
+const f = fn(): i32 {
+    @[testing] let x = nothing;
+    return S.j;
+};
+)"};
+
+} // namespace
+
+TEST_CASE("@[testing] leaves a declaration, import or impl out of a build that isn't a test's") {
+    const auto lowered{helpers::lower_uir(TEST_ONLY_ITEMS, {}, false)};
+    INFO(fmt::format("{}", fmt::join(decl_names(lowered), ", ")));
+    CHECK(lowered.diagnostics.empty());
+    const auto names{decl_names(lowered)};
+    for (const auto gone : {"fixtures", "Pair", "helper", "wrapped", "k"}) {
+        CHECK_FALSE(std::ranges::contains(names, gone));
+    }
+    CHECK(std::ranges::contains(names, "j"));
+    CHECK(impl_count(lowered) == 0);
+}
+
+TEST_CASE("@[testing] keeps a declaration, import or impl in a test build") {
+    const auto lowered{helpers::lower_uir(R"(
+@[testing] const Pair = struct { a: i32 };
+@[testing] impl Pair {
+    pub const sum = fn(self): i32 { return self.a; };
+}
+@[testing, discardable] const helper = fn(): i32 { @expect(true); return 1; };
+test { let p: Pair = .{ .a = 1 }; _ = p.sum(); helper(); }
+)",
+                                          {},
+                                          true)};
+    CHECK(lowered.diagnostics.empty());
+    const auto names{decl_names(lowered)};
+    CHECK(std::ranges::contains(names, "Pair"));
+    CHECK(std::ranges::contains(names, "helper"));
+    CHECK(impl_count(lowered) == 1);
+}
+
+TEST_CASE("@[cfg] gates an impl") {
+    const auto lowered{helpers::lower_uir(R"(
+const P = struct { a: i32 };
+@[cfg(ptr_bits == 1)] impl P { pub const gone = fn(self): i32 { return missing; }; }
+@[cfg(ptr_bits != 1)] impl P { pub const kept = fn(self): i32 { return self.a; }; }
+)")};
+    CHECK(lowered.diagnostics.empty());
+    CHECK(impl_count(lowered) == 1);
+}
+
+TEST_CASE("A name only a @[testing] declaration declares says why it's gone") {
+    const auto d{only_diagnostic("@[testing] const Pair = struct {};\nconst user = Pair;",
+                                 sema::error::UNDECLARED_IDENTIFIER,
+                                 false)};
+    REQUIRE(d.get_notes().size() == 1);
+    CHECK(d.get_notes().front().text ==
+          "'Pair' is declared `@[testing]`, so only test builds compile it");
+}
+
+TEST_CASE("@[cfg(testing)] is written @[testing]") {
+    for (const bool testing : {false, true}) {
+        const auto d{only_diagnostic(
+            "@[cfg(testing)] const a = 1;", sema::error::ILLEGAL_ATTRIBUTE, testing)};
+        REQUIRE(d.get_fixes().size() == 1);
+        const auto& edits{d.get_fixes().front().edits};
+        REQUIRE(edits.size() == 1);
+        CHECK(edits.front().replacement == "testing");
+        CHECK(edits.front().span == source_span{{0, 2}, {0, 14}});
+    }
+    // A predicate saying more than `testing` is a real condition
+    CHECK(helpers::lower_uir("@[cfg(testing and ptr_bits != 1)] const a = 1;").diagnostics.empty());
+    CHECK(helpers::lower_uir("@[cfg(!testing)] const a = 1;").diagnostics.empty());
+}
+
+TEST_CASE("@[testing] beside cfg(testing) or cfg(!testing) is reported") {
+    for (const bool testing : {false, true}) {
+        const auto twice{only_diagnostic(
+            "@[testing, cfg(testing)] const a = 1;", sema::error::ILLEGAL_ATTRIBUTE, testing)};
+        REQUIRE(twice.get_fixes().size() == 1);
+        const auto& drop{twice.get_fixes().front().edits.front()};
+        CHECK(drop.replacement.empty());
+        CHECK(drop.span == source_span{{0, 9}, {0, 23}});
+
+        const auto first{only_diagnostic(
+            "@[cfg(testing), testing] const a = 1;", sema::error::ILLEGAL_ATTRIBUTE, testing)};
+        REQUIRE(first.get_fixes().size() == 1);
+        CHECK(first.get_fixes().front().edits.front().span == source_span{{0, 2}, {0, 16}});
+
+        const auto never{only_diagnostic(
+            "@[testing, cfg(!testing)] const a = 1;", sema::error::ILLEGAL_ATTRIBUTE, testing)};
+        CHECK(never.get_message()->contains("no build would compile it"));
+    }
+}
+
 } // namespace ghoti::tests

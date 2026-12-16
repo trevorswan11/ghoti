@@ -1,7 +1,7 @@
-import std;
+@[testing] import std;
 
-const Allocator = std.mem.Allocator;
-const max_int = std.math.max_int;
+@[testing] const Allocator = std.mem.Allocator;
+@[testing] const max_int = std.math.max_int;
 
 /// Test framework for testing standard allocator happy paths.
 /// Verifies standard allocator operations: alloc, free, create, destroy,

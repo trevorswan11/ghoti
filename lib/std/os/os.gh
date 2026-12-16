@@ -155,11 +155,11 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
 
 @cfg (HAS_BACKEND) {
     // The thread-local storage the entry sets up: initial values, zeroed storage, an aligned block
-    threadlocal let mut tls_counter: u64 = 41;
-    threadlocal let mut tls_zeroed: [4]mut u32 = @splat(0);
-    @[align(64)] threadlocal let mut tls_aligned: u8 = 9;
+    @[testing] threadlocal let mut tls_counter: u64 = 41;
+    @[testing] threadlocal let mut tls_zeroed: [4]mut u32 = @splat(0);
+    @[testing, align(64)] threadlocal let mut tls_aligned: u8 = 9;
 
-    const TLS_ALIGN_GUARANTEE: usize = @cfgValue(
+    @[testing] const TLS_ALIGN_GUARANTEE: usize = @cfgValue(
         // dyld mallocs each thread's TLV block and ignores `__thread_data` alignment,
         // so Darwin only guarantees malloc's 16
         os == .macos => 16,

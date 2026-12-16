@@ -161,14 +161,18 @@ export const x = 1;                     // Illegal, a const has no symbol to exp
 			<ul>
 				<li><code>{ "@[cfg(os == .windows)] const open = fn(): void { ... };" }</code> beside <code>{ "@[cfg(os != .windows)] const open = ..." }</code> declares one <code>open</code> per build</li>
 				<li>A declaration left out is never analyzed, so it may name what only another configuration has</li>
-				<li>It goes on a declaration at any level, a member or a local included, and on an import. A field or a function literal is gated with <code>{ "@cfg(...) { ... }" }</code></li>
+				<li>It goes on a declaration at any level, a member or a local included, on an import, and on an <code>impl</code>. A field or a function literal is gated with <code>{ "@cfg(...) { ... }" }</code></li>
+				<li>For test builds alone, write <code>testing</code>: <code>{ "@[cfg(testing)]" }</code> is an error, and so is <code>cfg(testing)</code> or <code>cfg(!testing)</code> beside <code>testing</code></li>
 			</ul>
 		</li>
 		<li>
-			<code>testing</code>: a test helper that may use
-			<code>
-				{ "@expect" }
-			</code>, <code>{ "@require" }</code>, and <code>{ "@skip" }</code> (see Testing Statements)
+			<code>testing</code>: compiled only in test builds, as <code>{ "@[cfg(testing)]" }</code> would make it, wherever <code>cfg</code> goes
+			<ul>
+				<li>Mark everything only tests use, types and their <code>impl</code>s included, so other builds never analyze it</li>
+				<li>
+					A <code>testing</code> function may also use <code>{ "@expect" }</code>, <code>{ "@require" }</code>, and <code>{ "@skip" }</code>, and only tests and what only test builds compile may use it (see Testing Statements)
+				</li>
+			</ul>
 		</li>
 		<li>
 			<code>visibility(.default | .hidden | .protected)</code>: who outside the linked image sees the symbol
@@ -207,7 +211,7 @@ export const x = 1;                     // Illegal, a const has no symbol to exp
 			A function marked <code>{ "@[testing]" }</code> may use them too, so a check too involved for one expression can live in a helper
 			<ul>
 				<li>A <code>{ "@require" }</code> or <code>{ "@skip" }</code> in a helper stops the test that called it, through any helpers in between</li>
-				<li>A helper is only called directly, from a test or another <code>{ "@[testing]" }</code> function</li>
+				<li>A helper is only called directly, from a test, another <code>{ "@[testing]" }</code> declaration or <code>impl</code>, or a <code>{ "@cfg(testing)" }</code> arm</li>
 			</ul>
 		</li>
 	</ul>
@@ -232,6 +236,18 @@ const check_sum = fn(a: i32, b: i32, expected: i32): void {
 test "sums" {
     check_sum(1, 2, 3);
     check_sum(40, 2, 42);
+}
+
+// Only test builds have Pair or its impl
+@[testing] const Pair = struct { a: i32, b: i32 };
+
+@[testing] impl Pair {
+    pub const sum = fn(self): i32 { return self.a + self.b; };
+}
+
+test "pairs" {
+    let p: Pair = .{ .a = 1, .b = 2 };
+    @expect(p.sum() == 3);
 }` }
 		</code>
 	</pre>

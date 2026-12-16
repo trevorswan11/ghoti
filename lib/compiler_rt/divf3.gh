@@ -33,9 +33,9 @@ const __divsf3 = fn(a: f32, b: f32) callconv(.c): f32 {
     return div_f32(a, b);
 };
 
-const nan_rep_f32: u32 = @bitCast(math.nan(f32));
-const inf_rep_f32: u32 = @bitCast(math.inf(f32));
-const neg_inf_rep_f32: u32 = @bitCast(-math.inf(f32));
+@[testing] const nan_rep_f32: u32 = @bitCast(math.nan(f32));
+@[testing] const inf_rep_f32: u32 = @bitCast(math.inf(f32));
+@[testing] const neg_inf_rep_f32: u32 = @bitCast(-math.inf(f32));
 
 @[testing] const test__divsf3 = fn(a: f32, b: f32, expected: u32): bool {
     let x = __divsf3(a, b);
@@ -92,9 +92,9 @@ const __divdf3 = fn(a: f64, b: f64) callconv(.c): f64 {
     return div_f64(a, b);
 };
 
-const nan_rep_f64: u64 = @bitCast(math.nan(f64));
-const inf_rep_f64: u64 = @bitCast(math.inf(f64));
-const neg_inf_rep_f64: u64 = @bitCast(-math.inf(f64));
+@[testing] const nan_rep_f64: u64 = @bitCast(math.nan(f64));
+@[testing] const inf_rep_f64: u64 = @bitCast(math.inf(f64));
+@[testing] const neg_inf_rep_f64: u64 = @bitCast(-math.inf(f64));
 
 @[testing] const test__divdf3 = fn(a: f64, b: f64, expected: u64): bool {
     let x = __divdf3(a, b);

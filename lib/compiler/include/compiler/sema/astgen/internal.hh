@@ -326,8 +326,14 @@ class generator {
     // The selected items of a `@cfg` chain, chosen once per node
     [[nodiscard]] auto selected_items(ast::node_id id, const ast::cfg_stmt& cfg)
         -> const std::vector<ast::stmt_handle>&;
-    // Whether the build keeps the statement `id`, which `@[cfg(...)]` on it decides
+    // Whether the build keeps the statement `id`
     [[nodiscard]] auto configured_in(ast::node_id id) -> bool;
+    // Reports a `cfg(testing)` or `cfg(!testing)` that `@[testing]` says better or contradicts
+    auto check_testing_predicate(const ast::attribute_list& attributes,
+                                 ast::expr_handle           predicate,
+                                 bool                       test_only) -> void;
+    // Remembers the name a `@[testing]` item left out of this build declares
+    auto note_test_only(ast::node_id id) -> void;
     // Statements with each `@cfg` chain replaced by its selected items
     [[nodiscard]] auto spliced(const std::vector<ast::stmt_handle>& items)
         -> std::vector<ast::stmt_handle>;
@@ -603,6 +609,8 @@ class generator {
     ankerl::unordered_dense::map<usize, stdx::option<usize>> cfg_arms_;
     // Whether each statement with a `@[cfg(...)]` is part of the build, by its node
     ankerl::unordered_dense::map<usize, bool>                 cfg_decls_;
+    // Names a `@[testing]` item would declare, so a use outside a test build says why it's gone
+    ankerl::unordered_dense::set<std::string_view>            test_only_names_;
     std::vector<std::pair<source_location, std::string_view>> mutation_sites_;
     std::vector<receiver_site>                                receiver_sites_;
 
