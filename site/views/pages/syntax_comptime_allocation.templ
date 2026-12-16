@@ -116,6 +116,35 @@ const start: ^Node = ring(std.heap.comptime_allocator); // two globals, pointing
 		<li><code>std.HashMap</code> and <code>std.HashSet</code> lay their tables out this way, and run at compile time. A map made there hashes with a fixed seed, since compile time has no randomness</li>
 		<li><code>{ "@intFromPtr" }</code> of heap memory gives a number that only compile-time code can use to compare and subtract addresses in one block</li>
 	</ul>
+	<h2>Lookup tables</h2>
+	<p>
+		<code>{ "map.frozen()" }</code> gives a <code>{ "std.HashMap(K, V).Frozen" }</code>, a read-only view of the map with no mutable pointers, so a table built at compile time can be a <code>const</code> that runtime code searches. <code>std.HashSet</code> has the same.
+	</p>
+	<pre>
+		<code class="language-ghoti">
+			{ `const Keyword = enum { @"if", @"else", @"while" };
+
+const keywords_of = fn(alloc: std.mem.Allocator): std.HashMap([]u8, Keyword).Frozen {
+    let mut map: std.HashMap([]u8, Keyword) = .empty;
+    _ = map.insert(alloc, "if", .@"if")!;
+    _ = map.insert(alloc, "else", .@"else")!;
+    _ = map.insert(alloc, "while", .@"while")!;
+    return map.frozen();
+};
+
+const keywords = keywords_of(std.heap.comptime_allocator); // the table is in the program
+
+pub const classify = fn(word: []u8): std.Option(Keyword) {
+    if (keywords.get(&word)) |found| return .some(*found);
+    return .none;
+};` }
+		</code>
+	</pre>
+	<ul>
+		<li>The view has <code>get</code>, <code>contains_key</code> (<code>contains</code> on a set), <code>len</code>, <code>is_empty</code> and <code>iter</code>, and nothing that writes or frees</li>
+		<li>It works at compile time too, and on a map built at runtime, where it borrows the map's memory and the map must not change while it's in use</li>
+		<li>A map built at compile time hashes with a fixed seed, so runtime lookups find what compile time stored</li>
+	</ul>
 	<h2>Limits</h2>
 	<ul>
 		<li>
@@ -125,7 +154,7 @@ const start: ^Node = ring(std.heap.comptime_allocator); // two globals, pointing
 				<li>An address has to point at the start of a value or between values, not into the middle of one</li>
 			</ul>
 		</li>
-		<li>A <code>std.HashMap</code> can't itself be a <code>const</code>, since it holds mutable pointers, but a reference to a value in it can: <code>{ "const seven: &u64 = map.get(&k).unwrap();" }</code> inside a compile-time function keeps the whole table</li>
+		<li>A <code>std.HashMap</code> or <code>std.HashSet</code> can't itself be a <code>const</code>, since it holds mutable pointers. Keep its read-only view instead, below</li>
 		<li>A block over 2<sup>24</sup> elements can't become a global</li>
 	</ul>
 }

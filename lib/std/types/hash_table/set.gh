@@ -70,6 +70,61 @@ pub const HashSet = fn(
             self.table.deinit(allocator);
         };
 
+        /// A read-only view of the set, which a `const` can hold to keep a table built at
+        /// compile time and search it at runtime.
+        ///
+        /// The view doesn't own the memory, and the set must not change while it's in use.
+        pub const Frozen = struct {
+            table: table_.FrozenTable(K),
+            seed: u64,
+
+            /// Returns `true` if the set holds a value equivalent to `q`.
+            pub const contains = fn(
+                &self,
+                q: &auto,
+            ): bool where
+                std.meta.Child(@TypeOf(q)): Equivalent(K),
+                std.meta.Child(@TypeOf(q)): Hashable {
+                return self.get(q).is_some();
+            };
+
+            /// Returns a reference to the stored value equivalent to `q`.
+            pub const get = fn(
+                &self,
+                q: &auto,
+            ): Option(&K) where
+                std.meta.Child(@TypeOf(q)): Equivalent(K),
+                std.meta.Child(@TypeOf(q)): Hashable {
+                let mut h = H.new(self.seed);
+                q.hash(&mut h);
+                let eq = fn(value: &K): bool {
+                    return Equivalent(K).equivalent(q, value);
+                };
+
+                return self.table.find(h.finish(), eq);
+            };
+
+            /// Returns the number of values in the set.
+            pub const len = fn(&self): usize {
+                return self.table.len();
+            };
+
+            /// Returns `true` if the set holds no values.
+            pub const is_empty = fn(&self): bool {
+                return self.table.len() == 0;
+            };
+
+            /// Returns an iterator over every value, in no particular order.
+            pub const iter = fn(&self): table_.FrozenIter(K) {
+                return self.table.iter();
+            };
+        };
+
+        /// A read-only view of the set, which a `const` can hold.
+        pub const frozen = fn(&self): Frozen {
+            return .{ .table = self.table.frozen(), .seed = self.hash_seed() };
+        };
+
         /// The hash of a value.
         pub const hash = fn(&self, value: &auto): u64 where
             std.meta.Child(@TypeOf(value)): Hashable {
@@ -1047,4 +1102,28 @@ test HashSet "a failed insert leaves the set unchanged" {
     }));
     @expect(set.len() == 3 and set.allocation_size() == size and !set.contains(3i32));
     set.verify();
+}
+
+test HashSet "a frozen view reads what the set holds" {
+    let allocator = testing.allocator;
+    let mut set: HashSet(u32) = .empty;
+    defer set.deinit(allocator);
+    for (0u32..10u32) |i| {
+        _ = set.insert(allocator, i * 2)?;
+    }
+
+    let view = set.frozen();
+    let even: u32 = 8;
+    let odd: u32 = 9;
+    @expect(view.contains(&even));
+    @expect(!view.contains(&odd));
+    @expect(*view.get(&even).unwrap() == 8);
+    @expect(view.len() == 10uz);
+
+    let mut count: usize = 0;
+    let mut values = view.iter();
+    while (values.next()) |_| {
+        count += 1;
+    }
+    @expect(count == 10uz);
 }

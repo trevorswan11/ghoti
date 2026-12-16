@@ -198,3 +198,60 @@ test ComptimeAllocator "an empty HashMap's shared table is read at compile time"
     const n = count_empty();
     @expect(n == 0uz);
 }
+
+const Keyword = enum { @"if", @"else", @"while", @"fn", @"return" };
+
+const keywords_of = fn(allocator: std.mem.Allocator): std.HashMap([]u8, Keyword).Frozen {
+    let mut map: std.HashMap([]u8, Keyword) = .empty;
+    _ = map.insert(allocator, "if", .@"if")!;
+    _ = map.insert(allocator, "else", .@"else")!;
+    _ = map.insert(allocator, "while", .@"while")!;
+    _ = map.insert(allocator, "fn", .@"fn")!;
+    _ = map.insert(allocator, "return", .@"return")!;
+    return map.frozen();
+};
+
+const keywords = keywords_of(std.heap.comptime_allocator);
+
+const classify = fn(word: []u8): std.Option(Keyword) {
+    if (keywords.get(&word)) |found| return .some(*found);
+    return .none;
+};
+
+const primes_of = fn(allocator: std.mem.Allocator): std.HashSet(u32).Frozen {
+    @setEvalUnrollLimit(10000);
+    let mut set: std.HashSet(u32) = .empty;
+    for (2u32..100u32) |n| {
+        let mut prime = true;
+        for (2u32..n) |d| {
+            if (d * d > n) break;
+            if (n % d == 0) {
+                prime = false;
+                break;
+            }
+        }
+        if (prime) {
+            _ = set.insert(allocator, n)!;
+        }
+    }
+    return set.frozen();
+};
+
+const small_primes = primes_of(std.heap.comptime_allocator);
+
+test ComptimeAllocator "a HashMap built at compile time is a const searched at runtime" {
+    @expect(classify("while") == .some(.@"while"));
+    @expect(classify("struct") == .none);
+    @expect(keywords.len() == 5uz);
+
+    const at_compile_time = classify("fn");
+    @expect(at_compile_time == .some(.@"fn"));
+}
+
+test ComptimeAllocator "a HashSet built at compile time is a const searched at runtime" {
+    let seven: u32 = 7;
+    let nine: u32 = 9;
+    @expect(small_primes.contains(&seven));
+    @expect(!small_primes.contains(&nine));
+    @expect(small_primes.len() == 25uz);
+}
