@@ -1390,6 +1390,9 @@ auto analyzer::reference_to(ref operand_ref, u32 bits, bool is_pointer, const so
         }
 
         if (symbol.empty()) {
+            if (const auto element{TRY(global_element_address(operand_ref, address_type, src))}) {
+                return *element;
+            }
             if (auto local{TRY(local_constant_address(operand_ref, *known, address_type, src))}) {
                 return std::move(*local);
             }
@@ -1556,6 +1559,12 @@ auto analyzer::comptime_deref(const operand& ptr, const source& src)
 
     // An `undefined` pointer reads an `undefined` value
     const auto pointee{sema::pointee_of(type)};
+    if (const auto address{known && !pool.is_type(*known)
+                               ? known_as<ip::address_value>(pool, *known)
+                               : stdx::none};
+        address && pointee) {
+        if (const auto read{TRY(read_address(*address, *pointee, src))}) { return operand{*read}; }
+    }
     if (known && pointee && !pool.is_type(*known) && known_is<ip::undefined_value>(pool, *known)) {
         return operand{pool.intern(ip::undefined_value{}, *pointee)};
     }

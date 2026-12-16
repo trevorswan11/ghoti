@@ -723,7 +723,12 @@ auto analyzer::masked_load_comptime(gsl::span<const operand> given,
     const auto mask_vec{sema::vector_of(type_of(given[1]))};
     const auto mask{comptime_value(given[1])};
     const auto view{TRY(pointed_view(given[0], src))};
-    if (!mask_vec || !mask || !view) { return comp_.needs_runtime(u_, src); }
+    const auto known_ptr{comptime_value(given[0])};
+    const auto address{!view && known_ptr && !pool.is_type(*known_ptr)
+                           ? known_as<ip::address_value>(pool, *known_ptr)
+                           : stdx::none};
+    const auto elements{address ? address_elements(*address, lane) : std::vector<ip::index>{}};
+    if (!mask_vec || !mask || (!view && elements.empty())) { return comp_.needs_runtime(u_, src); }
 
     auto& result_type{ctx.get_vector(sema::types::mut::CONSTANT, mask_vec->len, ctx.as_lane(lane))};
     const auto kept{type_of(given[2]).get_kind() == sema::type_kind::UNDEFINED
@@ -738,13 +743,22 @@ auto analyzer::masked_load_comptime(gsl::span<const operand> given,
                            ? known_as<bool>(pool, *bits->elements[i])
                            : stdx::none};
         if (bit && *bit) {
-            if (i >= view->len) {
+            if (i >= (view ? view->len : elements.size())) {
                 return comp_.report(u_,
                                     src,
                                     sema::error::COMPTIME_EVALUATION_FAILED,
                                     "'@maskedLoad' reads a lane past the end of its memory");
             }
-            lanes.emplace_back(comptime_value(load_comptime(view_element(*view, i))));
+            if (view) {
+                lanes.emplace_back(comptime_value(load_comptime(view_element(*view, i))));
+                continue;
+            }
+
+            // A known address's values are read as the lane type
+            const ip::address_value from{.symbol = {}, .pointee = {elements[i]}};
+            const auto              lane_value{TRY(read_address(from, lane, src))};
+            if (!lane_value) { return comp_.needs_runtime(u_, src); }
+            lanes.emplace_back(*lane_value);
             continue;
         }
 

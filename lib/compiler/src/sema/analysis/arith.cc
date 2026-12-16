@@ -504,6 +504,9 @@ auto analyzer::analyze_binary(inst_id inst, tag t) -> result<operand> {
                 if (const auto moved{TRY(step_memory(*known, signed_by, src))}) {
                     return operand{*moved};
                 }
+                if (const auto moved{TRY(step_address(*known, signed_by, src))}) {
+                    return operand{*moved};
+                }
             }
 
             TRY(require_runtime(src));
