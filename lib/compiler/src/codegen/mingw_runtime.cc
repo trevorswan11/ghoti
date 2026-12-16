@@ -129,14 +129,16 @@ auto mingw_runtime::archives() const -> std::vector<std::filesystem::path> {
     }};
     for (const std::string_view name : {"mingw32", "mingwex", "moldname"}) { add(name); }
     add(c_library);
-    for (const std::string_view name : {"kernel32", "advapi32", "shell32", "user32", "ntdll"}) {
+    // gcc's set, then the two a gcc-built archive most often needs without naming them
+    for (const std::string_view name :
+         {"winpthread", "kernel32", "advapi32", "shell32", "user32", "ntdll", "uuid"}) {
         add(name);
     }
     return found;
 }
 
 auto is_mingw_runtime_dir(const std::filesystem::path& dir, const llvm::Triple& triple) -> bool {
-    // A gcc toolchain splits out `libmingwex.a`, where the runtime ghoti ships folds it in
+    // A runtime with mingwex folded into `libmingw32.a`, as Zig builds one, has no `libmingwex.a`
     for (const auto* file : {"crt2.o", "libmingw32.a"}) {
         if (!is_file(dir / file)) { return false; }
     }
