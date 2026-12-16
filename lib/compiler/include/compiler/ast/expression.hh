@@ -399,6 +399,7 @@ DECLARE_INFIX_EXPRESSION(binary_expr)
 struct dot_expr {
     expr_handle       object;
     identifier_handle member;
+    bool              is_proven{false}; // a destructuring's step into the variant its match proved
 
     [[nodiscard]] static auto parse(syntax::parser& parser, expr_handle outer)
         -> stdx::result<expr_handle, syntax::diagnostic>;

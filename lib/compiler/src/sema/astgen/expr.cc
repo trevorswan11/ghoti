@@ -524,7 +524,8 @@ auto generator::place(ast::expr_handle h, use u, bool assigned) -> place_result 
                            .ref_field(object.value)
                            .str_field(name_of(dot->member))
                            .u32_field((object.is_place ? flags::PLACE : 0U) |
-                                      (assigned ? flags::ASSIGNED : 0U) | mutated),
+                                      (assigned ? flags::ASSIGNED : 0U) | mutated |
+                                      (dot->is_proven ? flags::PROVEN : 0U)),
                        id),
                 true};
     }
@@ -809,17 +810,20 @@ auto generator::lower_node(ast::node_id id, const ast::dot_expr& node) -> ref {
     const auto outer_len{std::exchange(reading_len_, len)};
     const auto object{place(node.object, use::PLACE)};
     reading_len_ = outer_len;
+    const u32 proven{node.is_proven ? flags::PROVEN : 0U};
     if (object.is_place) {
         const auto ptr{add_pl(tag::field_ptr,
                               writer()
                                   .ref_field(object.value)
                                   .str_field(name_of(node.member))
-                                  .u32_field(flags::PLACE),
+                                  .u32_field(flags::PLACE | proven),
                               id)};
         return add_un(tag::load, ptr, 0, id);
     }
     return add_pl(
-        tag::field_val, writer().ref_field(object.value).str_field(name_of(node.member)), id);
+        tag::field_val,
+        writer().ref_field(object.value).str_field(name_of(node.member)).u32_field(proven),
+        id);
 }
 
 auto generator::lower_node(ast::node_id id, const ast::index_expr& node) -> ref {

@@ -49,7 +49,7 @@ using enum field_kind;
 // Bit names, indexed by bit position
 constexpr auto INT_FLAGS{std::to_array<std::string_view>({"signed", "size", "char", "big"})};
 constexpr auto PTR_FLAGS{std::to_array<std::string_view>(
-    {"mut", "volatile", "poly", "sentinel", "place", "len_absent"})};
+    {"mut", "volatile", "poly", "sentinel", "place", "len_absent", "", "", "proven"})};
 constexpr auto FN_FLAGS{std::to_array<std::string_view>({"variadic",
                                                          "extern",
                                                          "dyn_fn",
@@ -147,7 +147,8 @@ constexpr std::array INTERFACE_DECL{field{LIST, "captures", CAPTURE_ITEMS},
                                     field{LIST, "assoc_consts", ASSOC_ITEMS},
                                     field{LIST, "methods", METHOD_ITEMS},
                                     field{LIST, "requirements", REQUIREMENT_ITEMS}};
-constexpr std::array FIELD_ACCESS{field{REF, "object"}, field{STR, "name"}};
+constexpr std::array FIELD_ACCESS{
+    field{REF, "object"}, field{STR, "name"}, field{U32, "flags", {}, PTR_FLAGS}};
 constexpr std::array FIELD_PTR{
     field{REF, "object"}, field{STR, "name"}, field{U32, "flags", {}, PTR_FLAGS}};
 constexpr std::array ELEM_PTR{

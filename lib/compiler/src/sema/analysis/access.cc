@@ -467,9 +467,10 @@ auto analyzer::analyze_field_val(inst_id inst) -> result<operand> {
     auto       rec{record(inst)};
     const auto object_ref{*rec.ref_field()};
     const auto name{rec.str_field()};
+    const bool proven{(rec.u32_field() & flags::PROVEN) != 0};
     const auto value{TRY([&] {
         const auto origin{break_origin_scope(object_ref, src_of(inst))};
-        return field_value(object_ref, name, src_of(inst));
+        return field_value(object_ref, name, src_of(inst), !proven);
     }())};
 
     // A module's `@[testing]` function may only be named to be called
@@ -643,8 +644,13 @@ auto analyzer::analyze_field_ptr(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
     const auto  object_ref{*rec.ref_field()};
     const auto  name{rec.str_field()};
-    const bool  assigned{(rec.u32_field() & flags::ASSIGNED) != 0};
-    return field_ptr(inst, object_ref, name, assigned, src);
+    const auto  bits{rec.u32_field()};
+    const auto  out{TRY(field_ptr(inst, object_ref, name, (bits & flags::ASSIGNED) != 0, src))};
+
+    // A destructuring's match proved this variant active, so its payload needs no check
+    const auto field{out.as_opt<place>()};
+    if ((bits & flags::PROVEN) != 0 && field && field->pending) { return operand{settle(*field)}; }
+    return out;
 }
 
 auto analyzer::field_ptr(inst_id          inst,

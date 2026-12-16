@@ -112,6 +112,11 @@ struct arm_rows {
     return operand{*arm.unrolled_value};
 }
 
+// A destructuring's first arm binds names it declares again after the match from their paths
+[[nodiscard]] auto destructures(u32 match_flags) -> bool {
+    return (match_flags & flags::MATCH_BINDING) != 0 && (match_flags & flags::MATCH_CAPTURE) == 0;
+}
+
 // A destructuring's `else` arm, which has to leave since nothing its pattern binds has a value
 [[nodiscard]] auto binding_else(bool binding, const auto& arms) -> stdx::option<u32> {
     if (!binding || arms.size() < 2) { return stdx::none; }
@@ -1375,7 +1380,13 @@ auto analyzer::analyze_match(inst_id inst) -> result<operand> {
         }
     }
 
-    return emit_match(arms, rows, tree, {&subject, 1}, src, binding_else(binding, arms));
+    return emit_match(arms,
+                      rows,
+                      tree,
+                      {&subject, 1},
+                      src,
+                      binding_else(binding, arms),
+                      destructures(match_flags));
 }
 
 auto analyzer::subjects_pattern(inst_id pat, gsl::span<const match_subject> subjects)
@@ -1682,7 +1693,8 @@ auto analyzer::analyze_subjects_match(inst_id                       inst,
         if (const auto folded{TRY(fold_match(arms, rows, operand_refs, src))}) { return *folded; }
     }
 
-    return emit_match(arms, rows, tree, subjects, src, binding_else(binding, arms));
+    return emit_match(
+        arms, rows, tree, subjects, src, binding_else(binding, arms), destructures(match_flags));
 }
 
 auto analyzer::fold_match(const std::vector<match_arm>&                arms,
@@ -2529,7 +2541,7 @@ auto analyzer::emit_decision(const match_lowering& m, usize node) -> result<void
             const auto name{capture_name(bind.capture)};
             const auto slot{std::ranges::find_if(
                 m.slots[d.arm], [&](const capture_slot& s) { return s.name == name; })};
-            if (slot == m.slots[d.arm].end() || slot->is_void) { continue; }
+            if (slot == m.slots[d.arm].end() || slot->is_void || slot->is_unread) { continue; }
             const auto address{TRY(occurrence_address(m, bind.occ))};
             if (slot->is_alias) {
                 builder_.emit_store(slot->address, gir::value{address.data, *slot->type})
@@ -2545,7 +2557,7 @@ auto analyzer::emit_decision(const match_lowering& m, usize node) -> result<void
 
         const auto& arm{m.arms[d.arm]};
         if (arm.guard.empty()) {
-            emit_goto(m.bodies[d.arm]);
+            emit_goto(*m.bodies[d.arm]);
             return {};
         }
 
@@ -2559,7 +2571,7 @@ auto analyzer::emit_decision(const match_lowering& m, usize node) -> result<void
                                 sema::error::ILLEGAL_CONTROL_FLOW,
                                 "A match guard yields a `bool`; it can't return or break");
         }
-        builder_.emit_cond_goto(TRY(condition(*out.yielded, m.src)), m.bodies[d.arm], on_fail);
+        builder_.emit_cond_goto(TRY(condition(*out.yielded, m.src)), *m.bodies[d.arm], on_fail);
         switch_to(on_fail);
         return emit_decision(m, *d.fallthrough);
     }
@@ -2712,7 +2724,8 @@ auto analyzer::emit_match(const std::vector<match_arm>&          arms,
                           const pattern::decision_tree&          tree,
                           gsl::span<const match_subject>         subjects,
                           const source&                          src,
-                          stdx::option<u32>                      binding_else) -> result<operand> {
+                          stdx::option<u32>                      binding_else,
+                          bool                                   destructures) -> result<operand> {
     TRY(require_runtime(src));
     const auto merge{new_segment()};
 
@@ -2755,10 +2768,19 @@ auto analyzer::emit_match(const std::vector<match_arm>&          arms,
                      .slots  = std::vector<std::vector<capture_slot>>(arms.size()),
                      .src    = src};
     for (const auto& root : roots) { m.roots.emplace_back(root.address); }
-    for (usize a{0}; a < arms.size(); ++a) { m.bodies.emplace_back(new_segment()); }
+    // Only an arm the tree reaches gets a body
+    std::vector<bool> reached(arms.size(), false);
+    for (usize i{0}; i < rows.size(); ++i) {
+        if (tree.row_reached[i]) { reached[rows[i].arm] = true; }
+    }
+    for (usize a{0}; a < arms.size(); ++a) {
+        m.bodies.emplace_back(reached[a] ? stdx::option<gir::segment_id>{new_segment()}
+                                         : stdx::none);
+    }
 
     // One slot per captured name per arm
     for (const auto& row : rows) {
+        if (!reached[row.arm]) { continue; }
         for (const auto& [at, site] : under(row)) {
             auto&      slots{m.slots[row.arm]};
             const auto name{capture_name(site.capture)};
@@ -2769,22 +2791,20 @@ auto analyzer::emit_match(const std::vector<match_arm>&          arms,
             auto&      cap_type{*TRY(capture_type(site, roots[at].access))};
             const bool is_alias{site.capture.modifier.is_ref() || site.capture.modifier.is_ptr()};
             const bool is_void{cap_type.get_kind() == sema::type_kind::VOID_};
-            const auto slot{is_void ? gir::value{}
-                                    : gir::value{builder_.emit_alloca(cap_type), cap_type}};
-            slots.emplace_back<capture_slot>({.name     = name,
-                                              .type     = &cap_type,
-                                              .address  = slot,
-                                              .is_void  = is_void,
-                                              .is_alias = is_alias});
+            const bool unread{destructures && row.arm == 0};
+            const auto slot{is_void || unread
+                                ? gir::value{}
+                                : gir::value{builder_.emit_alloca(cap_type), cap_type}};
+            slots.emplace_back<capture_slot>({.name      = name,
+                                              .type      = &cap_type,
+                                              .address   = slot,
+                                              .is_void   = is_void,
+                                              .is_alias  = is_alias,
+                                              .is_unread = unread});
         }
     }
 
     TRY(emit_decision(m, tree.root));
-
-    std::vector<bool> reached(arms.size(), false);
-    for (usize i{0}; i < rows.size(); ++i) {
-        if (tree.row_reached[i]) { reached[rows[i].arm] = true; }
-    }
 
     const auto ruled_out{subjects.size() == 1
                              ? arms_ruled_out(arms.size(), rows, subjects.front().scrutinee)
@@ -2792,7 +2812,7 @@ auto analyzer::emit_match(const std::vector<match_arm>&          arms,
     std::vector<incoming> arrivals;
     for (usize a{0}; a < arms.size(); ++a) {
         if (!reached[a]) { continue; }
-        switch_to(m.bodies[a]);
+        switch_to(*m.bodies[a]);
         bind_slots(m, a);
         // An arm a known subject never reaches keeps its type errors but runs no checks
         untaken_ += ruled_out[a] ? 1 : 0;

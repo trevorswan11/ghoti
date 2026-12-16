@@ -244,6 +244,7 @@ enum : u32 {
     LEN_ABSENT = 1U << 5, // `[]T{...}` sized by its items
     ASSIGNED   = 1U << 6, // field_ptr: the place an assignment writes, which may switch a union
     MUTATED    = 1U << 7, // field_ptr, elem_ptr: a place that may be written through
+    PROVEN     = 1U << 8, // field_val, field_ptr: a variant a destructuring's match proved active
 
     // fn_type, func
     VARIADIC      = 1U << 0,

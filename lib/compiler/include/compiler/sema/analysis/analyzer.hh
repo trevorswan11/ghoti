@@ -339,6 +339,8 @@ class analyzer {
         bool                       is_void;
         // A `&v` or `^v` capture holds the address of what it names
         bool is_alias;
+        // A destructuring's name, declared again from its path after the match, so never stored
+        bool is_unread{false};
     };
 
     // Where a `&v` or `^v` capture's value is reached
@@ -432,7 +434,7 @@ class analyzer {
         const std::vector<match_arm>&       arms;
         // One per value a match lists
         std::vector<gir::value>                roots;
-        std::vector<gir::segment_id>           bodies;
+        std::vector<stdx::option<gir::segment_id>> bodies;
         std::vector<std::vector<capture_slot>> slots;
         source                                 src;
     };
@@ -1191,7 +1193,8 @@ class analyzer {
                                   const sema::pattern::decision_tree&          tree,
                                   gsl::span<const match_subject>               subjects,
                                   const source&                                src,
-                                  stdx::option<u32> binding_else) -> result<operand>;
+                                  stdx::option<u32>                            binding_else,
+                                  bool destructures) -> result<operand>;
     [[nodiscard]] auto scrutinee_address(ref            operand_ref,
                                          const operand& scrutinee,
                                          sema::type&    type,
