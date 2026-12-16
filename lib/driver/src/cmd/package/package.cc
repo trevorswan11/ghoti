@@ -254,8 +254,7 @@ auto package_cmd::execute() -> stdx::result<void, clap::error> {
     if (!found) {
         return clap::fatal(
             error_stream_,
-            fmt::format("No '{}' here or in a folder above; a single file builds with "
-                        "'ghoti build-exe <file>'",
+            fmt::format("No '{}' here or in a parent directory",
                         file_cache::MANIFEST_NAME),
             clap::error::FILE_NOT_FOUND);
     }
