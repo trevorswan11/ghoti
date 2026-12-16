@@ -143,6 +143,10 @@ pub fn build(b: *std.Build) !void {
         .cxx_flags = package_flags.wrapped.items,
         .compressor = stdx_dep.artifact("compressor"),
     });
+    try addInstallGhotiStep(b, .{
+        .llvm = llvm,
+        .cxx_flags = package_flags.wrapped.items,
+    });
 
     // Last, so the keep-list sees every install step. LLVM, LLD and Clang are protected.
     const llvm_root = try b.dependency("llvm", .{}).builder.root.joinString(b.graph.arena, ".");
@@ -1155,34 +1159,97 @@ fn addPackageStep(b: *std.Build, config: struct {
     });
 
     for (minimal_target_queries) |query| {
-        const target = b.resolveTargetQuery(query);
-        const stdx_dep = b.dependency("stdx", .{
-            .target = target,
-            .optimize = .ReleaseFast,
-            .building_for_dep = true,
-            .run_cdb_gen = false,
-            .packaging = true,
-        });
+        const dist = try addDistBuild(b, query, config.llvm, config.cxx_flags);
+        var copy_paths: stdx.ArrayList(stdx.Packager.CopyPath) = .init(b);
+        copy_paths.append(.{ .source = dist.ghoti.getEmittedBin(), .destination = dist.ghoti.out_filename });
+        copy_paths.appendSlice(&dist.resources);
 
-        const llvm = config.llvm.clone(.{ .optimize = .ReleaseFast });
-        const artifacts = try addArtifacts(b, .{
-            .target = target,
-            .optimize = .ReleaseFast,
-            .llvm = llvm,
-            .lld = LLDBuilder.init(llvm),
-            .clang = ClangBuilder.init(llvm),
-            .cxx_flags = config.cxx_flags,
-            .cdb_steps = null,
-            .behavior = .standalone,
-            .auto_install = false,
-            .packaging = true,
-            .stdx_dep = stdx_dep,
+        packager.addArchives(.{
+            .target = dist.ghoti.root_module.resolved_target.?,
+            .copy_paths = copy_paths.wrapped.items,
+            .output_dir_basename = b.fmt("ghoti-{s}-{s}", .{ try query.zigTriple(b.allocator), version_str }),
         });
-        artifacts.ghoti.root_module.strip = true;
+    }
+}
 
-        const package_artifact_dirname = b.fmt("ghoti-{s}-{s}", .{ try query.zigTriple(b.allocator), version_str });
-        const copy_paths = [_]stdx.Packager.CopyPath{
-            .{ .source = artifacts.ghoti.getEmittedBin(), .destination = artifacts.ghoti.out_filename },
+/// Installs the host's packaged build, uncompressed, as `<prefix>/ghoti` with `bin/` and `lib/`
+fn addInstallGhotiStep(b: *std.Build, config: struct {
+    llvm: *LLVMBuilder,
+    cxx_flags: []const []const u8,
+}) !void {
+    const install_ghoti = b.step("install-ghoti", "Install a packaged build for the host to <prefix>/ghoti");
+    const dest_dir = "ghoti";
+
+    // Only the host's arch and OS so the build matches the shipped one
+    const host = b.graph.host.result;
+    const dist = try addDistBuild(b, .{
+        .cpu_arch = host.cpu.arch,
+        .os_tag = host.os.tag, // Linux will be built with musl
+    }, config.llvm, config.cxx_flags);
+
+    // Cleared first so files removed from the tree don't linger in the install
+    const cleaner: *RemoveDir = .init(b, RemoveDir.installPath(dest_dir));
+
+    const exe = b.addInstallArtifact(dist.ghoti, .{
+        .dest_dir = .{ .override = .{ .custom = dest_dir ++ "/bin" } },
+        .pdb_dir = .disabled,
+        .implib_dir = .disabled,
+    });
+    exe.step.dependOn(cleaner.step);
+    install_ghoti.dependOn(&exe.step);
+
+    for (dist.resources) |resource| {
+        const install = switch (resource.kind) {
+            .file => &b.addInstallFileWithDir(resource.source, .{ .custom = dest_dir }, resource.destination).step,
+            .dir => &b.addInstallDirectory(.{
+                .source_dir = resource.source,
+                .install_dir = .{ .custom = dest_dir },
+                .install_subdir = resource.destination,
+            }).step,
+        };
+        install.dependOn(cleaner.step);
+        install_ghoti.dependOn(install);
+    }
+}
+
+/// A stripped ReleaseFast ghoti for a target with the files shipped beside it
+fn addDistBuild(
+    b: *std.Build,
+    query: std.Target.Query,
+    base_llvm: *LLVMBuilder,
+    cxx_flags: []const []const u8,
+) !struct {
+    ghoti: *std.Build.Step.Compile,
+    resources: [11]stdx.Packager.CopyPath,
+} {
+    const target = b.resolveTargetQuery(query);
+    const stdx_dep = b.dependency("stdx", .{
+        .target = target,
+        .optimize = .ReleaseFast,
+        .building_for_dep = true,
+        .run_cdb_gen = false,
+        .packaging = true,
+    });
+
+    const llvm = base_llvm.clone(.{ .optimize = .ReleaseFast });
+    const artifacts = try addArtifacts(b, .{
+        .target = target,
+        .optimize = .ReleaseFast,
+        .llvm = llvm,
+        .lld = LLDBuilder.init(llvm),
+        .clang = ClangBuilder.init(llvm),
+        .cxx_flags = cxx_flags,
+        .cdb_steps = null,
+        .behavior = .standalone,
+        .auto_install = false,
+        .packaging = true,
+        .stdx_dep = stdx_dep,
+    });
+    artifacts.ghoti.root_module.strip = true;
+
+    return .{
+        .ghoti = artifacts.ghoti,
+        .resources = .{
             .{ .source = b.path("LICENSE"), .destination = "LICENSE" },
             .{ .source = licenses.build(b, stdx_dep), .destination = "licenses", .kind = .dir },
             .{ .source = b.path("README.md"), .destination = "README.md" },
@@ -1194,14 +1261,8 @@ fn addPackageStep(b: *std.Build, config: struct {
             .{ .source = b.path(ProjectPaths.compiler_rt), .destination = "lib/compiler_rt", .kind = .dir },
             .{ .source = b.path(ProjectPaths.core), .destination = "lib/core", .kind = .dir },
             .{ .source = b.path(ProjectPaths.build_module), .destination = "lib/build", .kind = .dir },
-        };
-
-        packager.addArchives(.{
-            .target = target,
-            .copy_paths = &copy_paths,
-            .output_dir_basename = package_artifact_dirname,
-        });
-    }
+        },
+    };
 }
 
 /// Clang's headers nothing ghoti reads can reach: GPU and shader languages', and build files
