@@ -414,6 +414,22 @@ auto backend::emit_llvm_ir_text(gir::module_t&           gir_module,
     return llvm_lowering::to_ir_string(*llvm_mod);
 }
 
+auto backend::emit_llvm_bc(gir::module_t&           gir_module,
+                           const target_options&    target_opts,
+                           const optimizer_options& opt_options,
+                           build_artifact artifact) -> stdx::result<std::string, diagnostic> {
+    PROFILE_FUNCTION();
+    llvm::LLVMContext        context;
+    auto                     target_machine{TRY(create_target_machine(target_opts))};
+    const auto               opts{with_target_machine(opt_options, target_opts, *target_machine)};
+    auto                     llvm_mod{TRY(lower_artifact(gir_module, context, opts, artifact))};
+    std::string              bitcode;
+    llvm::raw_string_ostream out{bitcode};
+    llvm::WriteBitcodeToFile(*llvm_mod, out);
+    out.flush();
+    return bitcode;
+}
+
 auto backend::emit_asm_text(gir::module_t&           gir_module,
                             const target_options&    target_opts,
                             const optimizer_options& opt_options,

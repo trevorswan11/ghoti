@@ -187,18 +187,18 @@ TEST_CASE("Build inputs are sorted into the source and what links beside it") {
     }
 
     SECTION("With no source, LLVM IR and assembly are shown of one LLVM IR input only") {
-        mock_argv    shown{"ghoti", "build-obj", "impl.ll", "--emit-asm", "impl.s"};
+        mock_argv    shown{"ghoti", "build-obj", "impl.ll", "--emit-asm=impl.s"};
         clap::parser shows{shown.argc(), shown.argv(), err, false};
         CHECK(UNWRAP(shows.parse())->is<cmd::build_obj>());
 
-        mock_argv    args{"ghoti", "build-obj", "impl.s", "--emit-llvm-ir", "impl.ll"};
+        mock_argv    args{"ghoti", "build-obj", "impl.s", "--emit-llvm-ir=impl.ll"};
         clap::parser parser{args.argc(), args.argv(), err, false};
         CHECK(UNWRAP_ERR(parser.parse()) == clap::error::CONFLICTING_OPTIONS);
         CHECK(err.view().contains("'--emit-llvm-ir' shows one program's code"));
     }
 
     SECTION("A dump needs a ghoti program") {
-        mock_argv    args{"ghoti", "build-obj", "impl.ll", "--emit-gir", "out.gir"};
+        mock_argv    args{"ghoti", "build-obj", "impl.ll", "--emit-gir=out.gir"};
         clap::parser parser{args.argc(), args.argv(), err, false};
         CHECK(UNWRAP_ERR(parser.parse()) == clap::error::CONFLICTING_OPTIONS);
         CHECK(err.view().contains("'--emit-gir' dumps a ghoti program"));
@@ -400,7 +400,7 @@ pub const main = fn(): i32 {
     }
 }
 
-TEST_CASE("With no ghoti source, the one LLVM IR input's IR and assembly can be written") {
+TEST_CASE("With no ghoti source, the one LLVM IR input's IR, bitcode and assembly can be written") {
     codegen::llvm_scope scope;
     tempdir             dir{"foreign_dumps"};
     dir.write("add.ll", ADD_IR);
@@ -408,6 +408,7 @@ TEST_CASE("With no ghoti source, the one LLVM IR input's IR and assembly can be 
     cmd::build_obj cmd{{.output_path       = dir.path / "add.o",
                         .extra_objects     = {dir.path / "add.ll"},
                         .emit_llvm_ir_path = dir.path / "out.ll",
+                        .emit_llvm_bc_path = dir.path / "out.bc",
                         .emit_asm_path     = dir.path / "out.s"}};
     REQUIRE(cmd.execute());
     CHECK(path_utils::is_file(dir.path / "add.o"));
@@ -420,6 +421,8 @@ TEST_CASE("With no ghoti source, the one LLVM IR input's IR and assembly can be 
     }};
     CHECK(slurp(dir.path / "out.ll").contains("define i32 @add("));
     CHECK(slurp(dir.path / "out.s").contains("add"));
+    const auto bitcode{slurp(dir.path / "out.bc")};
+    CHECK((bitcode.starts_with("BC\xC0\xDE") || bitcode.starts_with("\xDE\xC0\x17\x0B")));
 }
 
 TEST_CASE("An executable of inputs alone needs one of them to bring the entry point") {

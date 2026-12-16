@@ -50,11 +50,18 @@ enum class input_kind : u8 {
                                          const std::filesystem::path& output_path)
     -> stdx::result<void, diagnostic>;
 
-// An `LLVM_IR` input as the build compiles it: its optimized IR, or its assembly when `assembly`
-[[nodiscard]] auto foreign_input_text(const std::filesystem::path& input_path,
+// What `foreign_input_dump` shows of an input
+enum class foreign_dump : u8 {
+    LLVM_IR,
+    LLVM_BITCODE,
+    ASSEMBLY,
+};
+
+// An `LLVM_IR` input as the build compiles it: its optimized IR as text or bitcode, or its assembly
+[[nodiscard]] auto foreign_input_dump(const std::filesystem::path& input_path,
                                       const target_options&        target_opts,
                                       const optimizer_options&     opt_options,
-                                      bool assembly) -> stdx::result<std::string, diagnostic>;
+                                      foreign_dump what) -> stdx::result<std::string, diagnostic>;
 
 // Builds the compiler builtins archive if one of `objects` calls into it and none is set yet
 [[nodiscard]] auto add_input_compiler_rt(extra_linker_options&                  linker_opts,

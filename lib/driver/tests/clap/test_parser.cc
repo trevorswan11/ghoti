@@ -149,7 +149,7 @@ TEST_CASE("build-obj subcommand parser") {
         }
     }
 
-    SECTION("--emit-gir / --emit-llvm-ir / --emit-asm capture a file path, absent by default") {
+    SECTION("--emit-* capture a file path after `=`, absent by default") {
         {
             mock_argv    args{"ghoti", "build-obj", "main.gh"};
             clap::parser parser{args.argc(), args.argv(), std::cerr, false};
@@ -157,30 +157,56 @@ TEST_CASE("build-obj subcommand parser") {
             auto&        build_cmd{UNWRAP(cmd->as_opt<cmd::build_obj>())};
             CHECK_FALSE(build_cmd.get_opts().emit_gir_path);
             CHECK_FALSE(build_cmd.get_opts().emit_llvm_ir_path);
+            CHECK_FALSE(build_cmd.get_opts().emit_llvm_bc_path);
             CHECK_FALSE(build_cmd.get_opts().emit_asm_path);
         }
         {
             mock_argv    args{"ghoti",
-                              "build-obj",
-                              "--emit-gir",
-                              "a.gir",
-                              "--emit-llvm-ir",
-                              "b.ll",
-                              "--emit-asm",
-                              "c.s",
-                              "main.gh"};
+                           "build-obj",
+                           "--emit-gir=a.gir",
+                           "--emit-llvm-ir=b.ll",
+                           "--emit-llvm-bc=b.bc",
+                           "--emit-asm=c.s",
+                           "main.gh"};
             clap::parser parser{args.argc(), args.argv(), std::cerr, false};
             auto         cmd{UNWRAP(parser.parse())};
             auto&        build_cmd{UNWRAP(cmd->as_opt<cmd::build_obj>())};
             const auto&  opts{build_cmd.get_opts()};
             CHECK(UNWRAP(opts.emit_gir_path) == "a.gir");
             CHECK(UNWRAP(opts.emit_llvm_ir_path) == "b.ll");
+            CHECK(UNWRAP(opts.emit_llvm_bc_path) == "b.bc");
             CHECK(UNWRAP(opts.emit_asm_path) == "c.s");
         }
     }
 
-    SECTION("--emit-gir without a path argument is rejected") {
-        mock_argv          args{"ghoti", "build-obj", "main.gh", "--emit-gir"};
+    SECTION("A bare --emit-* writes beside the program, named for it") {
+        const auto parsed{[](std::vector<std::string> argv) {
+            mock_argv    args{std::move(argv)};
+            clap::parser parser{args.argc(), args.argv(), std::cerr, false};
+            auto         cmd{UNWRAP(parser.parse())};
+            return UNWRAP(cmd->as_opt<cmd::build_obj>()).get_opts();
+        }};
+
+        // The input before it is still the input, not its file
+        const auto beside{
+            parsed({"ghoti", "build-obj", "--emit-llvm-ir", "--emit-llvm-bc", "src/main.gh"})};
+        CHECK(beside.input_path == "src/main.gh");
+        CHECK(UNWRAP(beside.emit_llvm_ir_path) == std::filesystem::path{"ghoti-out"} / "main.ll");
+        CHECK(UNWRAP(beside.emit_llvm_bc_path) == std::filesystem::path{"ghoti-out"} / "main.bc");
+
+        const auto moved{
+            parsed({"ghoti", "build-obj", "--out-dir", "build", "main.gh", "--emit-asm"})};
+        CHECK(moved.output_path.parent_path() == "build");
+        CHECK(UNWRAP(moved.emit_asm_path) == std::filesystem::path{"build"} / "main.s");
+
+        // A named output names its dumps too
+        const auto named{
+            parsed({"ghoti", "build-obj", "-o", "bin/prog.o", "main.gh", "--emit-gir"})};
+        CHECK(UNWRAP(named.emit_gir_path) == std::filesystem::path{"bin"} / "prog.gir");
+    }
+
+    SECTION("--emit-gir takes its file only after `=`") {
+        mock_argv          args{"ghoti", "build-obj", "main.gh", "--emit-gir", "a.gir"};
         std::ostringstream error_ss;
         clap::parser       parser{args.argc(), args.argv(), error_ss, false};
         CHECK_FALSE(parser.parse());
@@ -505,17 +531,15 @@ TEST_CASE("analyze subcommand parser") {
 
     SECTION("--test, the dumps, and the analysis options are accepted") {
         mock_argv    args{"ghoti",
-                          "analyze",
-                          "--test",
-                          "--emit-gir",
-                          "a.gir",
-                          "--emit-uir",
-                          "a.uir",
-                          "-M",
-                          "release_fast",
-                          "-m",
-                          "lib,lib/lib.gh",
-                          "main.gh"};
+                       "analyze",
+                       "--test",
+                       "--emit-gir=a.gir",
+                       "--emit-uir=a.uir",
+                       "-M",
+                       "release_fast",
+                       "-m",
+                       "lib,lib/lib.gh",
+                       "main.gh"};
         clap::parser p{args.argc(), args.argv(), std::cerr, false};
         auto         cmd{UNWRAP(p.parse())};
         const auto&  analyze{UNWRAP(cmd->as_opt<cmd::analyze_cmd>())};
@@ -529,8 +553,13 @@ TEST_CASE("analyze subcommand parser") {
     }
 
     SECTION("Code generation and linking flags are rejected") {
-        const auto         flag{GENERATE(
-            as<std::string_view>{}, "-o", "--emit-llvm-ir", "--emit-asm", "--object", "-l")};
+        const auto         flag{GENERATE(as<std::string_view>{},
+                                 "-o",
+                                 "--emit-llvm-ir",
+                                 "--emit-llvm-bc",
+                                 "--emit-asm",
+                                 "--object",
+                                 "-l")};
         mock_argv          args{"ghoti", "analyze", "main.gh", flag, "x"};
         std::ostringstream error_ss;
         clap::parser       parser{args.argc(), args.argv(), error_ss, false};

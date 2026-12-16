@@ -23,6 +23,7 @@ ghoti build                           # every artifact of the package in this fo
 	<h2>Build Options</h2>
 	<ul>
 		<li><code>-o, --output &lt;file&gt;</code>: where the result is written. Without it the result goes in <code>ghoti-out</code> in the working folder, named after the first input, and so does what is written beside it, as its debug info</li>
+		<li><code>--out-dir &lt;dir&gt;</code>: the folder an output <code>-o</code> doesn't name, and the dumps given no file, go to, in place of <code>ghoti-out</code></li>
 		<li><code>-M, --mode debug|release_safe|release_fast|release_small</code>: the build mode, <code>debug</code> by default</li>
 		<li><code>--target &lt;triple&gt;</code>, <code>--cpu &lt;model&gt;</code>, <code>--features +a,-b</code>: what to build for. See <a href="#targets">Targets</a></li>
 		<li><code>-m, --module &lt;name&gt;,&lt;path&gt;</code>: registers a library module, so the program can <code>import name;</code></li>
@@ -77,12 +78,13 @@ ghoti run main.gh --object impl.s --llvm-ir generated.txt` }
 	</ul>
 	<h2>Inspecting A Build</h2>
 	<ul>
-		<li><code>--emit-uir &lt;file&gt;</code>, <code>--emit-gir &lt;file&gt;</code>, <code>--emit-llvm-ir &lt;file&gt;</code>, <code>--emit-asm &lt;file&gt;</code>: write the program at each stage of compilation</li>
-		<li>With no ghoti source, <code>--emit-llvm-ir</code> and <code>--emit-asm</code> show a single LLVM IR input as the build compiles it</li>
+		<li><code>--emit-uir</code>, <code>--emit-gir</code>, <code>--emit-llvm-ir</code>, <code>--emit-llvm-bc</code>, <code>--emit-asm</code>: write the program at each stage of compilation, as LLVM bitcode too</li>
+		<li>Each writes beside the program, named for it: <code>ghoti build-exe main.gh --emit-llvm-ir</code> writes <code>ghoti-out/main.ll</code>, and with <code>-o bin/app</code> it writes <code>bin/app.ll</code>. <code>--emit-llvm-ir=out.ll</code> names the file, which is only ever given after <code>=</code>, so a bare flag never takes the input after it</li>
+		<li>With no ghoti source, <code>--emit-llvm-ir</code>, <code>--emit-llvm-bc</code> and <code>--emit-asm</code> show a single LLVM IR input as the build compiles it</li>
 	</ul>
 	<h2 id="c-headers">C Headers</h2>
 	<ul>
-		<li><code>--emit-h &lt;file&gt;</code> writes a C header declaring the program's exports: every <code>export</code> function and global, and every <code>{ "@export" }</code> symbol, with the types they name</li>
+		<li><code>--emit-h</code> writes a C header, beside the program or to <code>--emit-h=&lt;file&gt;</code>, declaring the program's exports: every <code>export</code> function and global, and every <code>{ "@export" }</code> symbol, with the types they name</li>
 		<li>The header is guarded, includes only <code>stdbool.h</code>, <code>stddef.h</code> and <code>stdint.h</code>, and reads as C and as C++</li>
 	</ul>
 	<pre>
@@ -140,7 +142,7 @@ uint32_t distance(const Point *a, const Point *b);` }
 				<li>A vector of another width, an aligned field inside a packed aggregate, and an aggregate with no fields, by value</li>
 			</ul>
 		</li>
-		<li>Hidden exports and the entry code's own are left out. <code>ghoti analyze lib.gh --emit-h lib.h</code> writes the header without building anything</li>
+		<li>Hidden exports and the entry code's own are left out. <code>ghoti analyze lib.gh --emit-h=lib.h</code> writes the header without building anything</li>
 	</ul>
 	<h2 id="translate-c">Reading C Headers</h2>
 	<ul>

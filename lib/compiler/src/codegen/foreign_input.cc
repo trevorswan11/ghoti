@@ -12,6 +12,7 @@
 #include <fmt/format.h>
 #include <gsl/span>
 #include <llvm/ADT/STLExtras.h>
+#include <llvm/Bitcode/BitcodeWriter.h>
 #include <llvm/IR/GlobalVariable.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
@@ -343,15 +344,25 @@ auto compile_foreign_input(const std::filesystem::path& input_path,
     return emit_object_file(*mod, *target_machine, output_path, false);
 }
 
-auto foreign_input_text(const std::filesystem::path& input_path,
+auto foreign_input_dump(const std::filesystem::path& input_path,
                         const target_options&        target_opts,
                         const optimizer_options&     opt_options,
-                        bool assembly) -> stdx::result<std::string, diagnostic> {
+                        foreign_dump what) -> stdx::result<std::string, diagnostic> {
     PROFILE_FUNCTION();
     auto              target_machine{TRY(create_target_machine(target_opts))};
     llvm::LLVMContext context;
     auto              mod{TRY(load_ir(input_path, context, *target_machine, opt_options))};
-    if (assembly) { return emit_asm_string(*mod, *target_machine, false); }
+    switch (what) {
+    case foreign_dump::ASSEMBLY:     return emit_asm_string(*mod, *target_machine, false);
+    case foreign_dump::LLVM_BITCODE: {
+        std::string              bitcode;
+        llvm::raw_string_ostream out{bitcode};
+        llvm::WriteBitcodeToFile(*mod, out);
+        out.flush();
+        return bitcode;
+    }
+    case foreign_dump::LLVM_IR: break;
+    }
     return llvm_lowering::to_ir_string(*mod);
 }
 

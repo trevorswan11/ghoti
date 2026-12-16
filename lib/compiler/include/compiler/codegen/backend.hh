@@ -60,6 +60,12 @@ class backend {
                                          const optimizer_options& opt_options,
                                          build_artifact           artifact)
         -> stdx::result<std::string, diagnostic>;
+    // LLVM bitcode of `gir_module`, from the same module `emit_llvm_ir_text` prints
+    [[nodiscard]] auto emit_llvm_bc(gir::module_t&           gir_module,
+                                    const target_options&    target_opts,
+                                    const optimizer_options& opt_options,
+                                    build_artifact           artifact)
+        -> stdx::result<std::string, diagnostic>;
     [[nodiscard]] auto emit_asm_text(gir::module_t&           gir_module,
                                      const target_options&    target_opts,
                                      const optimizer_options& opt_options,

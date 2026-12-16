@@ -277,6 +277,7 @@ using codegen::input_kind;
     // LLVM IR is the one other input there is IR and assembly of to show
     const bool one_module{others.size() == 1 && others[0].kind == input_kind::LLVM_IR};
     for (const auto& [flag, path] : {std::pair{"--emit-llvm-ir", &raw.emit_llvm_ir_path},
+                                     std::pair{"--emit-llvm-bc", &raw.emit_llvm_bc_path},
                                      std::pair{"--emit-asm", &raw.emit_asm_path}}) {
         if (path->empty() || one_module) { continue; }
         return conflict(fmt::format("'{}' shows one program's code, which with no ghoti source "
@@ -402,11 +403,13 @@ auto options::process_raw(const raw_options&   raw,
     const auto others{inputs_only.other_inputs()};
     TRY(check_inputs(input_path, others, raw, type, error_stream));
 
-    std::filesystem::path output_path;
+    // An artifact and what's written beside it, as its debug info, go to `ghoti-out` here
+    const auto& named{input_path.empty() && !others.empty() ? others.front().path : input_path};
+    const std::filesystem::path out_dir{raw.out_dir.empty() ? std::string{DEFAULT_OUTPUT_DIR}
+                                                            : raw.out_dir};
+    std::filesystem::path       output_path;
     if (raw.output.empty()) {
-        // An artifact and what's written beside it, as its debug info, go to `ghoti-out` here
-        const auto& named{input_path.empty() && !others.empty() ? others.front().path : input_path};
-        output_path = std::filesystem::path{DEFAULT_OUTPUT_DIR} / named.filename();
+        output_path = out_dir / named.filename();
         const auto default_ext{codegen::get_default_output_extension(
             type, raw.target.empty() ? stdx::none : stdx::option<std::string_view>{raw.target})};
         if (default_ext.empty()) {
@@ -441,18 +444,23 @@ auto options::process_raw(const raw_options&   raw,
     library_paths.reserve(raw.library_paths.size());
     for (const auto& dir : raw.library_paths) { library_paths.emplace_back(dir); }
 
-    stdx::option<std::filesystem::path> emit_gir_path;
-    if (!raw.emit_gir_path.empty()) { emit_gir_path.emplace(raw.emit_gir_path); }
-    stdx::option<std::filesystem::path> emit_uir_path;
-    if (!raw.emit_uir_path.empty()) { emit_uir_path.emplace(raw.emit_uir_path); }
-    stdx::option<std::filesystem::path> emit_llvm_ir_path;
-    if (!raw.emit_llvm_ir_path.empty()) { emit_llvm_ir_path.emplace(raw.emit_llvm_ir_path); }
-    stdx::option<std::filesystem::path> emit_h_path;
-    if (!raw.emit_h_path.empty()) { emit_h_path.emplace(raw.emit_h_path); }
+    // A dump named with no file goes beside the program, named for it
+    using emit_path = stdx::option<std::filesystem::path>;
+    const auto emitted{[&](const std::string& written, std::string_view extension) -> emit_path {
+        if (written.empty()) { return stdx::none; }
+        if (written != EMIT_BESIDE_OUTPUT) { return std::filesystem::path{written}; }
+        const auto program{raw.output.empty() ? named.stem() : output_path.stem()};
+        return output_path.parent_path() / fmt::format("{}{}", program.string(), extension);
+    }};
+    emit_path  emit_gir_path{emitted(raw.emit_gir_path, ".gir")};
+    emit_path  emit_uir_path{emitted(raw.emit_uir_path, ".uir")};
+    emit_path  emit_llvm_ir_path{emitted(raw.emit_llvm_ir_path, ".ll")};
+    emit_path  emit_llvm_bc_path{emitted(raw.emit_llvm_bc_path, ".bc")};
+    emit_path  emit_asm_path{emitted(raw.emit_asm_path, ".s")};
+    emit_path  emit_h_path{emitted(raw.emit_h_path, ".h")};
+
     stdx::option<std::filesystem::path> cache_dir;
     if (!raw.cache_dir.empty()) { cache_dir.emplace(raw.cache_dir); }
-    stdx::option<std::filesystem::path> emit_asm_path;
-    if (!raw.emit_asm_path.empty()) { emit_asm_path.emplace(raw.emit_asm_path); }
 
     stdx::option<std::filesystem::path> mingw_dir;
     if (!raw.mingw_dir.empty()) { mingw_dir.emplace(std::filesystem::absolute(raw.mingw_dir)); }
@@ -487,6 +495,7 @@ auto options::process_raw(const raw_options&   raw,
         .output_explicit   = !raw.output.empty(),
         .emit_gir_path     = std::move(emit_gir_path),
         .emit_llvm_ir_path = std::move(emit_llvm_ir_path),
+        .emit_llvm_bc_path = std::move(emit_llvm_bc_path),
         .emit_asm_path     = std::move(emit_asm_path),
         .emit_uir_path     = std::move(emit_uir_path),
         .emit_h_path       = std::move(emit_h_path),
@@ -755,10 +764,10 @@ auto compilation::build_without_source(codegen::output_type type)
 
     // The one LLVM IR input is shown as the build compiles it
     const auto dump{[&](const stdx::option<std::filesystem::path>& path,
-                        bool assembly) -> stdx::result<void, clap::error> {
+                        codegen::foreign_dump what) -> stdx::result<void, clap::error> {
         if (!path) { return {}; }
-        auto text{codegen::foreign_input_text(
-            others.front().path, opts_.target_opts, opts_.opt_opts, assembly)};
+        auto text{codegen::foreign_input_dump(
+            others.front().path, opts_.target_opts, opts_.opt_opts, what)};
         if (!text) { return report_codegen_error(error_stream_, text.error()); }
         std::ofstream out{*path, std::ios::binary | std::ios::trunc};
         fmt::print(out, "{}", *text);
@@ -770,8 +779,9 @@ auto compilation::build_without_source(codegen::output_type type)
         }
         return {};
     }};
-    TRY(dump(opts_.emit_llvm_ir_path, false));
-    TRY(dump(opts_.emit_asm_path, true));
+    TRY(dump(opts_.emit_llvm_ir_path, codegen::foreign_dump::LLVM_IR));
+    TRY(dump(opts_.emit_llvm_bc_path, codegen::foreign_dump::LLVM_BITCODE));
+    TRY(dump(opts_.emit_asm_path, codegen::foreign_dump::ASSEMBLY));
 
     // One input that is compiled is the object, with nothing to merge it with
     if (type == codegen::output_type::OBJECT && others.size() == 1) {
@@ -846,7 +856,21 @@ auto compilation::validate_input_path() -> stdx::result<void, clap::error> {
 }
 
 auto compilation::ensure_output_directory() -> stdx::result<void, clap::error> {
-    const auto parent{opts_.output_path.parent_path()};
+    TRY(ensure_directory(opts_.output_path.parent_path()));
+    // A dump goes to `ghoti-out` too, which even `analyze` may be the first to need
+    for (const auto* emitted : {&opts_.emit_gir_path,
+                                &opts_.emit_uir_path,
+                                &opts_.emit_llvm_ir_path,
+                                &opts_.emit_llvm_bc_path,
+                                &opts_.emit_asm_path,
+                                &opts_.emit_h_path}) {
+        if (*emitted) { TRY(ensure_directory((*emitted)->parent_path())); }
+    }
+    return {};
+}
+
+auto compilation::ensure_directory(const std::filesystem::path& parent)
+    -> stdx::result<void, clap::error> {
     if (parent.empty()) { return {}; }
     std::error_code ec;
     if (std::filesystem::is_directory(parent, ec)) { return {}; }
@@ -984,19 +1008,18 @@ auto setup_analysis_flags(gsl::not_null<CLI::App*> subcmd, raw_options& opts) ->
     add_mode_option(subcmd, opts);
     add_policy_options(subcmd, opts);
     add_error_limit_option(subcmd, opts);
-    subcmd
-        ->add_option("--emit-gir", opts.emit_gir_path, "Write the GIR dump to the given file path")
-        ->type_name("FILE");
-    subcmd
-        ->add_option("--emit-uir",
-                     opts.emit_uir_path,
-                     "Write the UIR every module of the program lowers to, to the given file path")
-        ->type_name("FILE");
-    subcmd
-        ->add_option("--emit-h",
-                     opts.emit_h_path,
-                     "Write a C header declaring the program's exports to the given file path")
-        ->type_name("FILE");
+    add_out_dir_option(subcmd, opts);
+    add_emit_flag(subcmd, opts.emit_gir_path, "--emit-gir", "Write the GIR dump", ".gir");
+    add_emit_flag(subcmd,
+                  opts.emit_uir_path,
+                  "--emit-uir",
+                  "Write the UIR every module of the program lowers to",
+                  ".uir");
+    add_emit_flag(subcmd,
+                  opts.emit_h_path,
+                  "--emit-h",
+                  "Write a C header declaring the program's exports",
+                  ".h");
     add_c_header_options(subcmd, opts.c_headers);
     add_cache_dir_option(subcmd, opts);
     add_feature_option(subcmd, opts);
@@ -1032,14 +1055,36 @@ auto setup_flags(gsl::not_null<CLI::App*>       subcmd,
                      "a debug build, one in an optimized build)")
         ->type_name("N")
         ->default_val(opts.codegen_units);
+    add_emit_flag(subcmd, opts.emit_llvm_ir_path, "--emit-llvm-ir", "Write the LLVM IR", ".ll");
+    add_emit_flag(
+        subcmd, opts.emit_llvm_bc_path, "--emit-llvm-bc", "Write the LLVM bitcode", ".bc");
+    add_emit_flag(subcmd, opts.emit_asm_path, "--emit-asm", "Write the native assembly", ".s");
+}
+
+auto add_out_dir_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void {
     subcmd
-        ->add_option(
-            "--emit-llvm-ir", opts.emit_llvm_ir_path, "Write the LLVM IR to the given file path")
-        ->type_name("FILE");
+        ->add_option("--out-dir",
+                     opts.out_dir,
+                     fmt::format("Write the output, when -o doesn't name it, and the --emit-* "
+                                 "files given no FILE to DIR (default: {})",
+                                 DEFAULT_OUTPUT_DIR))
+        ->type_name("DIR");
+}
+
+auto add_emit_flag(gsl::not_null<CLI::App*> subcmd,
+                   std::string&             path,
+                   std::string_view         name,
+                   std::string_view         what,
+                   std::string_view         extension) -> void {
+    // A flag, not an option, so a bare one never takes the input after it as its file
     subcmd
-        ->add_option(
-            "--emit-asm", opts.emit_asm_path, "Write the native assembly to the given file path")
-        ->type_name("FILE");
+        ->add_flag(fmt::format("{}{{{}}}", name, EMIT_BESIDE_OUTPUT),
+                   path,
+                   fmt::format("{} beside the program, as <program>{}, or to FILE with {}=FILE",
+                               what,
+                               extension,
+                               name))
+        ->option_text("[=FILE]");
 }
 
 auto options::emit_debug_artifacts(codegen::backend&       backend,
@@ -1077,6 +1122,16 @@ auto options::emit_debug_artifacts(codegen::backend&       backend,
                                      clap::error::COMPILATION_FAILED);
         }
         TRY(write_file(*emit_llvm_ir_path, *ir, "LLVM IR"));
+    }
+
+    if (emit_llvm_bc_path) {
+        auto bitcode{backend.emit_llvm_bc(gir_mod, target_opts, opt_opts, artifact)};
+        if (!bitcode) {
+            return clap::fatal_error(error_stream,
+                                     bitcode.error().get_message().value_or(GHOTI_UNKNOWN_ERROR),
+                                     clap::error::COMPILATION_FAILED);
+        }
+        TRY(write_file(*emit_llvm_bc_path, *bitcode, "LLVM bitcode"));
     }
 
     if (emit_asm_path) {

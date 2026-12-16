@@ -72,7 +72,6 @@ parser::parser(i32 argc, char** argv, std::ostream& error_stream, bool ensure_ut
 
 auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
     PROFILE_FUNCTION();
-    app_.usage("Usage: ghoti [command] [options]");
     app_.set_version_flag("-v,--version",
                           fmt::format("ghoti v{} ({})", GHOTI_VERSION_STR, GHOTI_GIT_INFO));
     app_.require_subcommand(1);
@@ -92,6 +91,8 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
     const auto build_cmd{setup_build_subcmd()};
     const auto new_cmd{setup_new_subcmd()};
     const auto add_cmd{setup_add_subcmd()};
+    // Set after the subcommands, which copy their parent's usage when made and so build their own
+    app_.usage("Usage: ghoti [command] [options]");
 
     // No arguments should be handled by printing help and exiting
     if (argc_ == 1) {
@@ -369,10 +370,12 @@ auto parser::setup_run_subcmd() -> gsl::not_null<CLI::App*> {
                     "Register a library module (format: <name>,<path>)");
     sub->add_option("--object", run_opts_.extra_objects, OBJECT_HELP);
     cmd::build::add_input_kind_options(sub, run_opts_);
-    sub->add_option("--emit-h",
-                    run_opts_.emit_h_path,
-                    "Write a C header declaring the program's exports to the given file path")
-        ->type_name("FILE");
+    cmd::build::add_out_dir_option(sub, run_opts_);
+    cmd::build::add_emit_flag(sub,
+                              run_opts_.emit_h_path,
+                              "--emit-h",
+                              "Write a C header declaring the program's exports",
+                              ".h");
     sub->add_option(
         "-L,--library-path", run_opts_.library_paths, "Add directory to library search paths");
     sub->add_option("-l,--library", run_opts_.libraries, "Link against library name");

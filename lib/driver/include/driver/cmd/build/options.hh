@@ -36,6 +36,8 @@ namespace ghoti::cmd::build {
 
 // Where a build writes what it makes when not told where, relative to the folder it runs in
 constexpr std::string_view DEFAULT_OUTPUT_DIR{"ghoti-out"};
+// What a bare `--emit-*` flag holds, for a file beside the program named for it
+constexpr std::string_view EMIT_BESIDE_OUTPUT{"@beside-output"};
 
 struct module_binding {
     std::string           name;
@@ -84,8 +86,11 @@ struct raw_options {
     std::vector<std::string> warnings;
     usize                    error_limit{0};
 
+    // `--out-dir`: where an unnamed output and dumps go, `ghoti-out` when empty
+    std::string out_dir;
     std::string emit_gir_path;
     std::string emit_llvm_ir_path;
+    std::string emit_llvm_bc_path;
     std::string emit_asm_path;
     std::string emit_uir_path;
     std::string emit_h_path;
@@ -142,6 +147,7 @@ struct options {
 
     stdx::option<std::filesystem::path> emit_gir_path{};
     stdx::option<std::filesystem::path> emit_llvm_ir_path{};
+    stdx::option<std::filesystem::path> emit_llvm_bc_path{};
     stdx::option<std::filesystem::path> emit_asm_path{};
     stdx::option<std::filesystem::path> emit_uir_path{};
     // The C header declaring the program's exports
@@ -212,6 +218,8 @@ class compilation {
         -> stdx::result<analyzed_module, clap::error>;
     [[nodiscard]] auto validate_input_path() -> stdx::result<void, clap::error>;
     [[nodiscard]] auto ensure_output_directory() -> stdx::result<void, clap::error>;
+    [[nodiscard]] auto ensure_directory(const std::filesystem::path& parent)
+        -> stdx::result<void, clap::error>;
     [[nodiscard]] auto setup_module_manager() -> stdx::result<void, clap::error>;
     // Compiles each assembly, LLVM IR and C input to an object, once
     [[nodiscard]] auto prepare_link_inputs() -> stdx::result<void, clap::error>;
@@ -262,6 +270,14 @@ auto add_mode_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void
 
 // `--assembly` and `--llvm-ir`, which name an input's kind where its extension doesn't
 auto add_input_kind_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
+// `--out-dir`, the folder an output or dump goes to when it isn't named
+auto add_out_dir_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
+// `name` with an optional `=FILE`, which with none writes `<program><extension>` beside it
+auto add_emit_flag(gsl::not_null<CLI::App*> subcmd,
+                   std::string&             path,
+                   std::string_view         name,
+                   std::string_view         what,
+                   std::string_view         extension) -> void;
 // `--cpu` and `--features`
 auto add_cpu_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
 // `--feature`, shared by every subcommand that analyzes
