@@ -1,6 +1,7 @@
 #pragma once
 
 #include <limits>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -33,6 +34,10 @@ struct heap_block {
     u64 alignment;
     // Where `@comptimeFree` freed it, for the notes of a later use
     stdx::option<diagnostic_note> freed{};
+    // The read-only global it became when it reached a `const` or runtime code
+    stdx::option<std::string> frozen{};
+    // What the global holds, none while its contents are still being frozen
+    stdx::option<ip::index> frozen_value{};
 };
 
 // Mutable compile-time state, which only stores change

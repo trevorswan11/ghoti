@@ -1104,7 +1104,8 @@ auto analyzer::comptime_argument(const call_arg&           arg,
         if (const auto g{value.as_opt<generic_ref>()}; g && !g->fn->env) {
             return operand{TRY(comp_.generic_value(*g->fn))};
         }
-        const auto known{TRY(require_comptime(value, src))};
+        // An instance is named by what heap memory holds, which is frozen so it can't change
+        const auto known{TRY(freeze_heap(TRY(require_comptime(value, src)), src))};
 
         // A `comptime` parameter takes a function as a copy of it
         if (const auto fn{comp_.plain_function(known)}; fn && fn->bindings.empty()) {
