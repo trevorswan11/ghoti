@@ -119,6 +119,8 @@ struct context {
     usize eval_unroll_limit{256};
     // How many compile-time instructions one analysis may run, as the editor bounds it
     stdx::option<u64> eval_step_limit{};
+    // How many bytes compile-time allocations not yet freed may hold, as the editor bounds it
+    stdx::option<u64> eval_heap_limit{};
 
     // The prelude's C types (`c_int`, `c_long`, ...), sized for the target
     ankerl::unordered_dense::map<std::string_view, gsl::not_null<type*>> c_types;

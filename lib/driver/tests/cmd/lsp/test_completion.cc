@@ -417,6 +417,21 @@ TEST_CASE("completion_items replaces the `@` a builtin was typed with") {
     CHECK(lsp::has_field(items, "label", "@intCast"));
 }
 
+TEST_CASE("completion_items offers the compile-time heap builtins") {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_completion_heap.gh"};
+    CHECK(loader.add(path,
+                     "pub const main = fn(): i32 {\n"
+                     "    @compti\n"
+                     "};\n"));
+
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+    const auto items = lsp::completion_items(*module, {1, 11});
+    CHECK(lsp::has_field(items, "label", "@comptimeAlloc"));
+    CHECK(lsp::has_field(items, "label", "@comptimeFree"));
+}
+
 TEST_CASE("completion_items offers the variants a match pattern position can name") {
     constexpr std::string_view pair{
         "    return match (.{ a, c }) { .{ .some(.re), .gr } => 1, _ => 0 };"};

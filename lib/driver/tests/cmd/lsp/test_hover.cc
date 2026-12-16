@@ -96,6 +96,18 @@ TEST_CASE("hover on a builtin shows its signature and documentation") {
     CHECK_FALSE(hover_text(source, {0, 5}).contains("comptime_int"));
 }
 
+TEST_CASE("hover on the compile-time heap builtins shows their signatures") {
+    const std::string_view source{"const f = fn(): void {\n"
+                                  "    if comptime { @comptimeFree(@comptimeAlloc(8, 8)); }\n"
+                                  "};\n"};
+    const auto             alloc{hover_text(source, {1, 35})};
+    INFO(alloc);
+    CHECK(alloc.contains("@comptimeAlloc(len: usize, alignment: usize): ^mut u8"));
+    const auto free{hover_text(source, {1, 22})};
+    INFO(free);
+    CHECK(free.contains("@comptimeFree(ptr: ^mut u8): void"));
+}
+
 TEST_CASE("hover shows a generic function's where clause") {
     const auto text{hover_text("const pick = fn(comptime T: type, a: T, b: T): T where T: "
                                "builtin.Comparable {\n"

@@ -580,6 +580,18 @@ class compilation {
     [[nodiscard]] auto over_step_limit() const noexcept -> bool {
         return limits_.steps && evaluated_ > *limits_.steps;
     }
+    // Counts a heap block's bytes against `eval_limits::heap_bytes`, false when they don't fit
+    [[nodiscard]] auto take_heap_bytes(u64 bytes) noexcept -> bool {
+        if (limits_.heap_bytes &&
+            bytes > *limits_.heap_bytes - std::min(heap_bytes_, *limits_.heap_bytes)) {
+            return false;
+        }
+        heap_bytes_ += bytes;
+        return true;
+    }
+    auto give_heap_bytes(u64 bytes) noexcept -> void {
+        heap_bytes_ -= std::min(heap_bytes_, bytes);
+    }
     // Whether going over the step limit was already reported, marking it reported
     [[nodiscard]] auto take_step_limit_report() noexcept -> bool {
         return !std::exchange(step_limit_reported_, true);
@@ -1162,6 +1174,8 @@ class compilation {
     // Each module's `NOLINT` comments, read the first time one of its warnings is reported
     ankerl::unordered_dense::map<const mod::module_t*, sema::suppressions> suppressions_;
     bool                                               step_limit_reported_{false};
+    // The bytes `@comptimeAlloc` blocks not yet freed hold
+    u64                                                heap_bytes_{0};
     stdx::option<runtime_site>                         runtime_site_;
     ankerl::unordered_dense::map<u64, diagnostic_note> break_origins_;
     stdx::option<origin_hint>                          origin_hint_;

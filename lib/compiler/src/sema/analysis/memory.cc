@@ -76,6 +76,14 @@ constexpr u64 MAX_MATERIALIZED_ELEMENTS{u64{1} << 24};
     return 1;
 }
 
+// Whether two slice types differ only in a sentinel, which a pointer cast moves between
+[[nodiscard]] auto sentinel_twins(const sema::type& a, const sema::type& b) -> bool {
+    const auto x{a.get_data().as_opt<sema::types::slice>()};
+    const auto y{b.get_data().as_opt<sema::types::slice>()};
+    return x && y && a.is_constant() == b.is_constant() &&
+           sema::is_same_unqualified(x->underlying, y->underlying);
+}
+
 // A binding's written type, none when it is `auto` and takes its initializer's
 [[nodiscard]] auto written_type_of(stdx::option<ref> type) -> stdx::option<ref> {
     if (type && as_well_known(*type) == well_known::auto_type) { return stdx::none; }
@@ -613,7 +621,9 @@ auto analyzer::memory_place(const operand& op, const source& src)
     TRY(check_heap_use(*alloc, src));
 
     const auto p{named_place(*memory)};
-    if (p && memory->is_recast) {
+    const auto through{sema::pointee_of(type_of(op))};
+    const bool twins{p && through && sentinel_twins(type_of(operand{*p}), *through)};
+    if (p && memory->is_recast && !twins) {
         return comp_.report(
             u_,
             src,
@@ -823,6 +833,16 @@ auto analyzer::builtin_comptime_alloc(gsl::span<const ref> args, const source& s
                             "`@comptimeAlloc` needs an alignment that is a power of two");
     }
 
+    if (!comp_.take_heap_bytes(static_cast<u64>(*len))) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            fmt::format("Compile-time allocations ran past the editor's limit of "
+                                        "{} bytes; raise `comptimeHeapLimit` if they are meant to "
+                                        "grow this large",
+                                        *comp_.limits().heap_bytes));
+    }
+
     const auto block{comp_.new_alloc({
         .type                = stdx::none,
         .contents            = {},
@@ -894,6 +914,7 @@ auto analyzer::builtin_comptime_free(gsl::span<const ref> args, const source& sr
                             std::string{STORE_UNDER_RUNTIME});
     }
 
+    comp_.give_heap_bytes(block->heap->len);
     block->contents    = {};
     block->heap->freed = comp_.located_note(u_, src, "freed here");
     comp_.note_store(p);

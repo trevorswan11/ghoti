@@ -291,6 +291,8 @@ struct eval_limits {
     usize unroll;
     // How many compile-time instructions one analysis may run, unbounded when none
     stdx::option<u64> steps{};
+    // How many bytes `@comptimeAlloc` blocks not yet freed may hold, unbounded when none
+    stdx::option<u64> heap_bytes{};
 };
 
 } // namespace ghoti::sema::analysis

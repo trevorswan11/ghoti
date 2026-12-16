@@ -30,6 +30,21 @@ TEST_CASE("ghoti lsp stops a compile-time evaluation past its step limit with on
     CHECK(read<std::string>(diagnostics[0]["message"]).contains("`comptimeStepLimit`"));
 }
 
+TEST_CASE("ghoti lsp stops compile-time allocations past its byte limit with one error") {
+    lsp_session session{{.initialization_options = {{"comptimeHeapLimit", 1'000}}}};
+    const auto  uri{lsp_session::document_uri("budget_heap.gh")};
+    session.open(uri,
+                 "const take = fn(n: usize): usize {\n"
+                 "    if comptime { _ = @comptimeAlloc(n, 1); }\n"
+                 "    return n;\n"
+                 "};\n"
+                 "pub const small = take(600);\n"
+                 "pub const large = take(601);\n");
+    const auto diagnostics = session.diagnostics(uri);
+    REQUIRE(diagnostics.size() == 1);
+    CHECK(read<std::string>(diagnostics[0]["message"]).contains("`comptimeHeapLimit`"));
+}
+
 TEST_CASE("ghoti lsp stops an analysis past its time limit, and analyzes the next edit") {
     lsp_session session{
         {.initialization_options = {{"comptimeStepLimit", 0}, {"analysisTimeoutSeconds", 1}}}};
