@@ -40,13 +40,18 @@ Zig is used as the primary orchestrator for all things ghoti. Ghoti uses Zig's `
 <summary><b>Full dependency breakdown</b></summary>
 
 The following are "standalone" dependencies, required and manually fetched by ghoti's build system.
-1. [stdx](https://github.com/trevorswan11/stdx.git) is a C++ standard library and zig build system extension library that drives multiple dependencies. A full breakdown of dependencies can be found at the library's github repository. All dependencies transitively brought in by this library are open source and those and linked to `ghoti` artifacts  are permissively licensed 
-2. [CLI11](https://github.com/CLIUtils/CLI11) is a command line parser for C++ that provides a rich feature set with a simple and intuitive interface. Is is licensed under the permissive 3-Clause BSD License.
-3. [replxx](https://github.com/AmokHuginnsson/replxx) is a read evaluate print loop (REPL) library that provides a cross platform interactive shell that powers terminal debugging support. Is is licensed under the permissive BSD License.
-4. [LLVM 23.1.3](https://releases.llvm.org/23.1.0/docs/ReleaseNotes.html) is used as ghoti's compilation backend. It is manually compiled and statically linked against ghoti through the build system. It is licensed under the permissive Apache License 2.0, and has the following dependencies:
+1. [stdx](https://github.com/trevorswan11/stdx.git) is a C++ standard library and zig build system extension library that drives multiple dependencies. A full breakdown of dependencies can be found at the library's github repository. All dependencies transitively brought in by this library are open source, and those linked to `ghoti` artifacts are permissively licensed.
+2. [CLI11](https://github.com/CLIUtils/CLI11) is a command line parser for C++ that provides a rich feature set with a simple and intuitive interface. It is licensed under the permissive 3-Clause BSD License.
+3. [replxx](https://github.com/AmokHuginnsson/replxx) is a read evaluate print loop (REPL) library that provides a cross platform interactive shell that powers terminal debugging support. It is licensed under the permissive BSD License.
+4. [LLVM 23.1.3](https://releases.llvm.org/23.1.0/docs/ReleaseNotes.html) is used as ghoti's compilation backend. It is manually compiled and statically linked against ghoti through the build system. It is licensed under the permissive Apache License 2.0 with LLVM Exceptions, and has the following dependencies:
     - [libxml2](https://gitlab.gnome.org/GNOME/libxml2), licensed under the MIT License
-    - [zlib](https://github.com/madler/zlib), licensed under the MIT License
+    - [zlib](https://github.com/madler/zlib), licensed under the zlib License
     - [zstd](https://github.com/facebook/zstd), licensed under the BSD License
+5. [MinGW-w64](https://www.mingw-w64.org) is the C runtime ghoti ships for windows-gnu programs. It is licensed under the permissive Zope Public License 2.1, with parts under other permissive licenses.
+6. [Boost.Int128](https://github.com/boostorg/int128) provides 128-bit integers, licensed under the permissive Boost Software License.
+7. [incbin](https://github.com/graphitemaster/incbin) embeds files in the compiler. It is released into the public domain.
+
+A release carries the notices of everything in it, including any code ghoti's libraries are ported from, in its `licenses` folder.
 
 Many build functions heavily reference [allyourcodebase](https://github.com/allyourcodebase)'s implementations. Links to specific repositories can be found as a documentation comment above respective `build` functions.
 

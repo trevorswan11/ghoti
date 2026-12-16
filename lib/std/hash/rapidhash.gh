@@ -2,7 +2,7 @@
 //!
 //! This should be the default hashing function reached for in almost all scenarios.
 //!
-//! Ported from unlicensed implementation: https://github.com/Nicoshev/rapidhash
+//! Ported from MIT licensed implementation: https://github.com/Nicoshev/rapidhash
 import std;
 
 @[testing] import "verify.gh" as verify;

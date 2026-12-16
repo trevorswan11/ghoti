@@ -16,6 +16,7 @@ const ClangBuilder = @import("third-party/llvm/ClangBuilder.zig");
 const LLDBuilder = @import("third-party/llvm/LLDBuilder.zig");
 const MingwRuntime = @import("third-party/mingw/MingwRuntime.zig");
 const SiteBuilder = @import("third-party/go/SiteBuilder.zig");
+const licenses = @import("third-party/licenses.zig");
 const build_helper = @import("tools/build_helper.zig");
 
 pub fn build(b: *std.Build) !void {
@@ -1182,6 +1183,7 @@ fn addPackageStep(b: *std.Build, config: struct {
         const copy_paths = [_]stdx.Packager.CopyPath{
             .{ .source = artifacts.ghoti.getEmittedBin(), .destination = artifacts.ghoti.out_filename },
             .{ .source = b.path("LICENSE"), .destination = "LICENSE" },
+            .{ .source = licenses.build(b, stdx_dep), .destination = "licenses", .kind = .dir },
             .{ .source = b.path("README.md"), .destination = "README.md" },
             .{ .source = b.path(".github/CHANGELOG.md"), .destination = "CHANGELOG.md" },
             .{ .source = b.path(ProjectPaths.stdlib), .destination = "lib/std", .kind = .dir },
