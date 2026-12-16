@@ -3,6 +3,8 @@
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
 #include <stdx/option.hh>
 
 #include "compiler/ip/pool.hh"
@@ -571,6 +573,198 @@ TEST_CASE("A compile-time call given a `dyn` reads what its object holds now") {
         const total = t();
     )")};
     CHECK(run.int_value("total") == 11);
+}
+
+TEST_CASE("A compile-time address is an error once its memory has ended") {
+    // Stored through a parameter, so it outlives the call that made it
+    CHECK(helpers::raised(R"(
+        const S = struct { p: ^mut i32 };
+        const keep = fn(s: &mut S): void { let mut x: i32 = 5; x += 1; s.p = ^mut x; };
+        const t = fn(): i32 {
+            let mut z: i32 = 1;
+            let mut s: S = .{ .p = ^mut z };
+            keep(&mut s);
+            let mut y: i32 = 9;
+            *s.p = 77;
+            y += 1;
+            return y;
+        };
+        const v = t();
+    )",
+                          sema::error::ESCAPING_LOCAL_REFERENCE));
+}
+
+TEST_CASE("A cast compile-time pointer is used only as the type its memory has") {
+    const auto run{helpers::analyze_accepted(R"(
+        const back = fn(): i32 {
+            let mut a: [3]mut i32 = .{ 1, 2, 3 };
+            let raw = @ptrCast(^mut u8, ^mut a[1]);
+            let p = @ptrCast(^mut i32, raw);
+            p[1] = 30;
+            return p[0] + a[2];
+        };
+        const first = fn(): i32 {
+            let mut a: [3]mut i32 = .{ 1, 2, 3 };
+            let p = @ptrCast(^mut i32, ^mut a);
+            p[2] = 9;
+            let whole = @ptrCast(^mut [3]mut i32, p);
+            return whole[2];
+        };
+        const bytes = fn(): i32 {
+            let mut a: [3]mut i32 = .{ 1, 2, 3 };
+            let raw = @sliceFromPtr(@ptrCast(^mut u8, ^mut a[0]), 12uz);
+            let p = @ptrCast(^mut i32, raw.ptr);
+            return p[1] + @as(i32, @intCast(raw.len));
+        };
+        const there_and_back = back();
+        const as_first = first();
+        const from_bytes = bytes();
+    )")};
+    CHECK(run.int_value("there_and_back") == 32);
+    CHECK(run.int_value("as_first") == 9);
+    CHECK(run.int_value("from_bytes") == 14);
+
+    CHECK(helpers::raised(R"(
+        const t = fn(): i32 {
+            let mut buf: [16]mut u8 = undefined;
+            let p = @ptrCast(^mut i32, ^mut buf[0]);
+            *p = 7;
+            return *p;
+        };
+        const v = t();
+    )",
+                          sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised(R"(
+        const t = fn(): u8 {
+            let mut a: [2]mut i32 = .{ 1, 2 };
+            let raw = @sliceFromPtr(@ptrCast(^mut u8, ^mut a[0]), 8uz);
+            return raw[0];
+        };
+        const v = t();
+    )",
+                          sema::error::TYPE_MISMATCH));
+}
+
+TEST_CASE("`@sliceFromPtr` makes a slice at compile time") {
+    const auto run{helpers::analyze_accepted(R"(
+        const written = fn(): i32 {
+            let mut a: [4]mut i32 = .{ 1, 2, 3, 4 };
+            let s = @sliceFromPtr(a[1..2].ptr, 3uz);
+            s[2] = 40;
+            return a[3] + @as(i32, @intCast(s.len));
+        };
+        const none = fn(): usize {
+            return @sliceFromPtr(@ptrFromInt(^mut i32, 16uz), 0uz).len;
+        };
+        const constant = fn(): i32 {
+            let a: [3]i32 = .{ 5, 6, 7 };
+            let s = @sliceFromPtr(a[..].ptr, 2uz);
+            return s[1] + @as(i32, @intCast(s.len));
+        };
+        const through = written();
+        const empty: i32 = @intCast(none());
+        const copied = constant();
+    )")};
+    CHECK(run.int_value("through") == 43);
+    CHECK(run.int_value("empty") == 0);
+    CHECK(run.int_value("copied") == 8);
+
+    const auto past_end{GENERATE(as<std::string_view>{},
+                                 "let s = @sliceFromPtr(^mut a[1], 4uz);",
+                                 "let mut x: i32 = 1; let s = @sliceFromPtr(^mut x, 2uz);",
+                                 "let s = @sliceFromPtr(@ptrFromInt(^mut i32, 16uz), 1uz);")};
+    CAPTURE(past_end);
+    CHECK(helpers::raised(fmt::format(R"(
+        const t = fn(): usize {{
+            let mut a: [4]mut i32 = .{{ 1, 2, 3, 4 }};
+            a[0] = 2;
+            {}
+            return s.len;
+        }};
+        const v = t();
+    )",
+                                      past_end),
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+}
+
+TEST_CASE("A compile-time slice's length is assigned") {
+    const auto run{helpers::analyze_accepted(R"(
+        const List = struct {
+            items: []mut i32,
+            pub const push = fn(&mut self, item: i32): void {
+                self.items.len += 1;
+                self.items[self.items.len - 1] = item;
+            };
+        };
+        const local = fn(): i32 {
+            let mut a: [4]mut i32 = .{ 1, 2, 3, 4 };
+            let mut s: []mut i32 = a[..];
+            s.len = 2;
+            s.len += 1;
+            s[2] = 30;
+            return a[2] + @as(i32, @intCast(s.len));
+        };
+        const field = fn(): i32 {
+            let mut a: [4]mut i32 = undefined;
+            let mut list: List = .{ .items = a[..0] };
+            list.push(5);
+            list.push(6);
+            return a[0] * 10 + a[1] + @as(i32, @intCast(list.items.len)) * 100;
+        };
+        const known = fn(): i32 {
+            let mut s: []i32 = &.{ 1, 2, 3 };
+            s.len = 2;
+            return s[1] + @as(i32, @intCast(s.len));
+        };
+        const in_local = local();
+        const in_field = field();
+        const of_constant = known();
+    )")};
+    CHECK(run.int_value("in_local") == 33);
+    CHECK(run.int_value("in_field") == 256);
+    CHECK(run.int_value("of_constant") == 4);
+
+    CHECK(helpers::raised(R"(
+        const t = fn(): usize {
+            let mut a: [4]mut i32 = .{ 1, 2, 3, 4 };
+            let mut s: []mut i32 = a[1..];
+            s.len = 4;
+            return s.len;
+        };
+        const v = t();
+    )",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+}
+
+TEST_CASE("`@returnAddress()` is zero at compile time") {
+    const auto run{helpers::analyze_accepted(R"(
+        const t = fn(): usize { return @returnAddress(); };
+        const address: i32 = @intCast(t());
+    )")};
+    CHECK(run.int_value("address") == 0);
+}
+
+TEST_CASE("A compile-time `dyn` made from a pointer is called") {
+    const auto run{helpers::analyze_accepted(R"(
+        const V = interface { pub const add = fn(&mut self, n: i32): i32; };
+        const A = struct { n: i32 };
+        impl V for A { pub const add = fn(&mut self, n: i32): i32 { self.n += n; return self.n; }; }
+        const H = struct { vtable: ^mut dyn V };
+        comptime let mut lasting: A = .{ .n = 1 };
+        const held: H = .{ .vtable = ^mut lasting };
+        const use = fn(h: H): i32 { return h.vtable.add(5); };
+        const t = fn(): i32 {
+            let mut a: A = .{ .n = 100 };
+            let h: H = .{ .vtable = ^mut a };
+            return use(h) + a.n;
+        };
+        const in_local = t();
+        comptime let mut total: i32 = 0;
+        comptime { total = use(held) + use(held); }
+        const in_lasting = total;
+    )")};
+    CHECK(run.int_value("in_local") == 210);
+    CHECK(run.int_value("in_lasting") == 17);
 }
 
 } // namespace ghoti::tests

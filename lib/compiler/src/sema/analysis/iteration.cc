@@ -246,7 +246,7 @@ auto analyzer::comptime_slice(ref               object_ref,
 
     // A slice of comptime memory views it, so writes through the slice reach the memory
     const auto viewed{TRY(resolve(object_ref, src))};
-    if (const auto view{view_of(viewed)}) {
+    if (const auto view{TRY(view_of(viewed, src))}) {
         const auto [lo, hi]{TRY(range(static_cast<usize>(view->len)))};
         return operand{memory_slice(*view, lo, hi)};
     }
@@ -273,14 +273,14 @@ auto analyzer::comptime_slice(ref               object_ref,
     const auto pointee{sema::pointee_of(type_of(held))};
     if (type_of(held).get_kind() == sema::type_kind::POINTER && pointee &&
         !pointee->get_data().is<sema::types::array>()) {
-        if (const auto view{pointed_view(held)}) {
+        if (const auto view{TRY(pointed_view(held, src))}) {
             const auto [lo, hi]{TRY(range(static_cast<usize>(view->len)))};
             return operand{memory_slice(*view, lo, hi)};
         }
     }
 
     const auto object{TRY(resolve_value(object_ref, src))};
-    auto       known{comptime_referent(object)};
+    auto       known{TRY(comptime_referent(object, src))};
     if (!known) { known = comptime_value(object); }
     if (!known) { return comp_.needs_runtime(u_, src); }
 
@@ -714,7 +714,7 @@ auto analyzer::run_for(inst_id                  inst,
             const bool reads{iterable_inst && mod().tag_of(*iterable_inst) == tag::load};
             const auto held{
                 TRY(resolve(reads ? mod().data_of(*iterable_inst).un.operand : iterable_ref, src))};
-            const auto view{view_of(held)};
+            const auto view{TRY(view_of(held, src))};
             const auto elem{view ? stdx::option<sema::type&>{*view->elem}
                                  : element_type_of(type_of(held))};
             if (!elem) {
@@ -804,7 +804,7 @@ auto analyzer::run_for(inst_id                  inst,
         }
 
         // A view of compile-time memory iterates the elements it reaches
-        if (const auto view{view_of(given)}) {
+        if (const auto view{TRY(view_of(given, src))}) {
             source_values values{
                 .start = stdx::none, .descending = false, .elem = view->elem.get(), .elements = {}};
             for (u64 i{0}; i < view->len; ++i) {

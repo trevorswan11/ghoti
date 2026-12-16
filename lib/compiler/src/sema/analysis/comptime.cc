@@ -47,7 +47,7 @@ template <typename Match>
     if (pool.is_type(at)) { return false; }
     const auto  holds{[&](ip::index e) { return any_memory(pool, e, matches); }};
     const auto& data{pool.value_at(at).data};
-    if (const auto memory{data.as_opt<ip::memory_value>()}) { return matches(memory->alloc); }
+    if (const auto memory{data.as_opt<ip::memory_value>()}) { return matches(*memory); }
     if (const auto agg{data.as_opt<ip::aggregate_value>()}) {
         return std::ranges::any_of(agg->elements,
                                    [&](stdx::option<ip::index> e) { return e && holds(*e); });
@@ -64,12 +64,13 @@ template <typename Match>
 } // namespace
 
 auto holds_memory(const ip::pool& pool, ip::index at) -> bool {
-    return any_memory(pool, at, [](u32) { return true; });
+    return any_memory(pool, at, [](const ip::memory_value&) { return true; });
 }
 
 auto compilation::holds_memory_from(ip::index value, u32 base) -> bool {
-    return any_memory(constants(), value, [&](u32 alloc) {
-        return alloc >= base && (alloc >= allocs_.size() || !allocs_[alloc].lasting);
+    return any_memory(constants(), value, [&](const ip::memory_value& memory) {
+        const auto alloc{alloc_of(memory)};
+        return !alloc || (memory.alloc >= base && !alloc->lasting);
     });
 }
 
@@ -93,8 +94,13 @@ auto compilation::call_comptime(const unit&            caller,
     const bool borrows{std::ranges::any_of(
         key.args, [&](ip::index arg) { return holds_memory(constants(), arg); })};
     if (const auto found{memo_.find(key)}; !borrows && found != memo_.end()) {
-        if (!found->second) { return stdx::err{stop::POISON}; }
-        return *found->second;
+        const auto& memo{found->second};
+        if (!memo.value) { return stdx::err{stop::POISON}; }
+        if (memo.differs_at_runtime) {
+            if (folds_for_runtime_) { return needs_runtime(caller, src); }
+            note_differs_at_runtime();
+        }
+        return *memo.value;
     }
 
     if (calls_.size() >= limits_.recursion) {
@@ -117,18 +123,21 @@ auto compilation::call_comptime(const unit&            caller,
     }()};
     limits_ = saved;
     const bool impure{calls_.back().impure};
+    const bool differs_at_runtime{calls_.back().differs_at_runtime};
     calls_.pop_back();
 
     // A call that needed a runtime value or stopped early is retried by its next use
     if (!impure && !borrows && (value || value.error() == stop::POISON)) {
-        memo_.emplace(std::move(key), value ? memo_entry{*value} : memo_entry{});
+        memo_.emplace(std::move(key),
+                      memo_entry{.value = value ? stdx::option<operand>{*value} : stdx::none,
+                                 .differs_at_runtime = differs_at_runtime});
     }
 
     return value;
 }
 
 auto compilation::new_alloc(const comptime_alloc& alloc) -> comptime_place {
-    allocs_.emplace_back(alloc);
+    allocs_.emplace_back(alloc).serial = next_alloc_++;
     return comptime_place{static_cast<u32>(allocs_.size() - 1)};
 }
 
@@ -202,7 +211,7 @@ auto compilation::abandon(const speculation& s) -> void {
     // A call that failed here lost its error with the diagnostics, so its next use runs it again
     std::vector<memo_key> failed;
     for (usize i{s.memo}; i < memo_.values().size(); ++i) {
-        if (!memo_.values()[i].second) { failed.emplace_back(memo_.values()[i].first); }
+        if (!memo_.values()[i].second.value) { failed.emplace_back(memo_.values()[i].first); }
     }
     for (const auto& key : failed) { memo_.erase(key); }
 

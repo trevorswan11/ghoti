@@ -266,7 +266,7 @@ auto analyzer::store_comptime(const comptime_place& p, const operand& value, con
 
 auto analyzer::comptime_range(const operand& dest, std::string_view what, const source& src)
     -> result<memory_view> {
-    const auto into{view_of(dest)};
+    const auto into{TRY(view_of(dest, src))};
     if (!into && !element_type_of(sema::pointee_of(type_of(dest)).value_or(type_of(dest)))) {
         return comp_.report(u_,
                             src,
@@ -300,7 +300,7 @@ auto analyzer::comptime_range_copy(const operand&   dest,
 
     // The source is read whole before any element is written, so the two may overlap
     std::vector<operand> elements;
-    if (const auto view{view_of(from)}) {
+    if (const auto view{TRY(view_of(from, src))}) {
         for (u64 i{0}; i < view->len; ++i) {
             auto element{view->array};
             element.path.emplace_back(
@@ -421,6 +421,20 @@ auto analyzer::contents_element(stdx::option<ip::index> whole,
     if (!whole || pool.is_type(*whole)) { return pool.intern(ip::undefined_value{}, *step.type); }
     const auto& data{pool.value_at(*whole).data};
 
+    // A slice's length is the only part of it stores reach
+    if (container.get_kind() == sema::type_kind::SLICE) {
+        ASSERT(step.index == SLICE_LEN_FIELD, "a compile-time path steps only to a slice's length");
+        const auto len{[&]() -> stdx::option<u64> {
+            if (const auto memory{data.as_opt<ip::memory_value>()}) { return memory->len; }
+            if (const auto address{data.as_opt<ip::address_value>()}) { return address->len; }
+            if (const auto agg{data.as_opt<ip::aggregate_value>()}) { return agg->elements.size(); }
+            if (const auto text{data.as_opt<std::string>()}) { return text->size(); }
+            return stdx::none;
+        }()};
+        if (!len) { return pool.intern(ip::undefined_value{}, *step.type); }
+        return pool.intern(u64{*len}, *step.type);
+    }
+
     // A union's field holds its payload while it is the active one
     const auto ut{container.get_data().as_opt<sema::types::union_t>()};
     if (const auto un{data.as_opt<ip::union_value>()}; un && ut) {
@@ -456,6 +470,13 @@ auto analyzer::store_contents(comptime_contents&             node,
         const auto whole{materialize(node, type)};
         node = comptime_contents{.whole = TRY(with_element(whole, type, path, value, src)),
                                  .parts = {}};
+        return {};
+    }
+
+    // A slice with another length is another value
+    if (type.get_kind() == sema::type_kind::SLICE) {
+        const auto resized{TRY(with_length(materialize(node, type), value, src))};
+        node = comptime_contents{.whole = resized, .parts = {}};
         return {};
     }
 
@@ -524,21 +545,20 @@ auto analyzer::memory_address(const comptime_place& p, sema::type& type) -> ip::
     std::vector<u32> path;
     path.reserve(p.path.size());
     for (const auto& step : p.path) { path.emplace_back(step.index); }
-    return comp_.constants().intern(ip::memory_value{.alloc = p.alloc, .path = std::move(path)},
+    return comp_.constants().intern(ip::memory_value{.alloc  = p.alloc,
+                                                     .path   = std::move(path),
+                                                     .serial = comp_.alloc_at(p).serial},
                                     type);
 }
 
-auto analyzer::memory_place(const operand& op) -> stdx::option<comptime_place> {
-    const auto index{comptime_value(op)};
-    auto&      pool{comp_.constants()};
-    if (!index || pool.is_type(*index)) { return stdx::none; }
-    const auto memory{known_as<ip::memory_value>(pool, *index)};
-    if (!memory) { return stdx::none; }
+auto analyzer::named_place(const ip::memory_value& memory) -> stdx::option<comptime_place> {
+    const auto alloc{comp_.alloc_of(memory)};
+    if (!alloc) { return stdx::none; }
 
-    // Each step's type, from the array, struct or union holding it
-    comptime_place p{.alloc = memory->alloc, .path = {}, .borrowed = true};
-    auto           type{comp_.alloc_at(p).type};
-    for (const auto i : memory->path) {
+    // Each step's type, from the array, struct, union or slice holding it
+    comptime_place p{.alloc = memory.alloc, .path = {}, .borrowed = true};
+    auto           type{alloc->type};
+    for (const auto i : memory.path) {
         if (!type) { return stdx::none; }
         stdx::option<sema::type&> next;
         if (const auto arr{type->get_data().as_opt<sema::types::array>()}) {
@@ -549,6 +569,8 @@ auto analyzer::memory_place(const operand& op) -> stdx::option<comptime_place> {
         } else if (const auto ut{type->get_data().as_opt<sema::types::union_t>()};
                    ut && i < ut->field_names.size()) {
             next.emplace(ut->type_at(i));
+        } else if (type->get_kind() == sema::type_kind::SLICE && i == SLICE_LEN_FIELD) {
+            next.emplace(builtin(sema::type_kind::USIZE));
         }
 
         if (!next) { return stdx::none; }
@@ -559,13 +581,74 @@ auto analyzer::memory_place(const operand& op) -> stdx::option<comptime_place> {
     return p;
 }
 
-auto analyzer::memory_target(const operand& object) -> stdx::option<comptime_place> {
-    if (const auto p{object.as_opt<comptime_place>()}) {
-        if (!sema::pointee_of(type_of(object))) { return stdx::none; }
-        return memory_place(load_comptime(*p));
+auto analyzer::memory_place(const operand& op, const source& src)
+    -> result<stdx::option<comptime_place>> {
+    const auto index{comptime_value(op)};
+    auto&      pool{comp_.constants()};
+    if (!index || pool.is_type(*index)) { return stdx::none; }
+    const auto memory{known_as<ip::memory_value>(pool, *index)};
+    if (!memory) { return stdx::none; }
+    if (!comp_.alloc_of(*memory)) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::ESCAPING_LOCAL_REFERENCE,
+                            "This address refers to a compile-time local that has ended");
     }
 
-    return memory_place(object);
+    const auto p{named_place(*memory)};
+    if (p && memory->is_recast) {
+        return comp_.report(
+            u_,
+            src,
+            sema::error::TYPE_MISMATCH,
+            fmt::format("Compile-time memory holding '{}' can't be used through a '{}'; cast the "
+                        "pointer back to the type it was made with",
+                        comp_.ctx().type_display_name(type_of(operand{*p})),
+                        comp_.ctx().type_display_name(type_of(op))));
+    }
+
+    return p;
+}
+
+auto analyzer::recast_memory(ip::memory_value memory, sema::type& target) -> ip::index {
+    const auto& pointee{*sema::pointee_of(target)};
+    auto        at{named_place(memory)};
+    memory.is_recast = false;
+    if (at && pointee.get_kind() != sema::type_kind::OPAQUE) {
+        const auto names_pointee{
+            [&] { return sema::is_same_unqualified(type_of(operand{*at}), pointee); }};
+
+        // An array and its first element share an address, so either names the other
+        auto outer{*at};
+        while (!names_pointee()) {
+            const auto arr{type_of(operand{*at}).get_data().as_opt<sema::types::array>()};
+            if (!arr || arr->len == 0) { break; }
+            at->path.emplace_back<comptime_step>({.index = 0, .type = &arr->underlying});
+        }
+        while (!names_pointee() && !outer.path.empty() && outer.path.back().index == 0) {
+            outer.path.pop_back();
+            if (!type_of(operand{outer}).get_data().is<sema::types::array>()) { break; }
+            at = outer;
+        }
+
+        memory.is_recast = !names_pointee();
+        if (!memory.is_recast) {
+            memory.path.clear();
+            for (const auto& step : at->path) { memory.path.emplace_back(step.index); }
+        }
+    }
+
+    return comp_.constants().intern(std::move(memory), target);
+}
+
+auto analyzer::memory_target(const operand& object, const source& src)
+    -> result<stdx::option<comptime_place>> {
+    if (const auto p{object.as_opt<comptime_place>()}) {
+        if (!sema::pointee_of(type_of(object))) { return stdx::none; }
+        return TRY(memory_place(load_comptime(*p), src));
+    }
+
+    return TRY(memory_place(object, src));
 }
 
 auto analyzer::held_address(const operand& object) -> operand {
@@ -576,7 +659,8 @@ auto analyzer::held_address(const operand& object) -> operand {
     return load_comptime(*p);
 }
 
-auto analyzer::view_of(const operand& object) -> stdx::option<memory_view> {
+auto analyzer::view_of(const operand& object, const source& src)
+    -> result<stdx::option<memory_view>> {
     const auto array_view{[&](const comptime_place& p,
                               u64                   offset,
                               stdx::option<u64>     len) -> stdx::option<memory_view> {
@@ -594,7 +678,7 @@ auto analyzer::view_of(const operand& object) -> stdx::option<memory_view> {
     if (const auto p{held.as_opt<comptime_place>()}) { return array_view(*p, 0, stdx::none); }
 
     const auto index{comptime_value(held)};
-    const auto place{memory_place(held)};
+    const auto place{TRY(memory_place(held, src))};
     if (!index || !place) { return stdx::none; }
     const auto& memory{comp_.constants().value_at(*index).data.as<ip::memory_value>()};
     auto&       type{type_of(held)};
@@ -615,16 +699,109 @@ auto analyzer::memory_slice(const memory_view& view, u64 lo, u64 hi) -> ip::inde
     return comp_.constants().intern(ip::memory_value{.alloc  = view.array.alloc,
                                                      .path   = std::move(path),
                                                      .offset = view.offset + lo,
-                                                     .len    = hi - lo},
+                                                     .len    = hi - lo,
+                                                     .serial = comp_.alloc_at(view.array).serial},
                                     slice_type);
 }
 
-auto analyzer::pointed_view(const operand& held) -> stdx::option<memory_view> {
-    const auto at{memory_place(held)};
+auto analyzer::slice_from(ip::index ptr, u64 len, sema::type& slice_type, const source& src)
+    -> result<ip::index> {
+    auto&      pool{comp_.constants()};
+    const auto past_end{[&](u64 available) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            fmt::format("A compile-time slice of {} elements runs past the {} its "
+                                        "pointer reaches",
+                                        len,
+                                        available));
+    }};
+
+    if (known_is<ip::nullptr_value>(pool, ptr)) {
+        return comp_.report(
+            u_, src, sema::error::COMPTIME_EVALUATION_FAILED, "A slice's pointer can't be null");
+    }
+
+    if (const auto memory{known_as<ip::memory_value>(pool, ptr)}) {
+        // Recast memory has no elements of this type, so its slice only carries the address
+        if (memory->is_recast) {
+            auto raw{*memory};
+            raw.len = len;
+            return pool.intern(std::move(raw), slice_type);
+        }
+
+        const auto view{TRY(pointed_view(operand{ptr}, src))};
+        if (view) {
+            if (len > view->len) { return past_end(view->len); }
+            return pool.intern(ip::value_data{pool.value_at(memory_slice(*view, 0, len)).data},
+                               slice_type);
+        }
+        if (len > 1) { return past_end(1); }
+        if (len == 1) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::COMPTIME_EVALUATION_FAILED,
+                                "A compile-time slice views an array's elements, so it can't be "
+                                "made of a single value");
+        }
+    }
+
+    if (len == 0) { return pool.intern(ip::aggregate_value{}, slice_type); }
+
+    // A constant's elements are copied out, as nothing writes through their address
+    const auto address{known_as<ip::address_value>(pool, ptr)};
+    if (!address || address->pointee.empty()) { return comp_.needs_runtime(u_, src); }
+    if (len > address->pointee.size()) { return past_end(address->pointee.size()); }
+    const std::vector<stdx::option<ip::index>> elements{
+        address->pointee.begin(), address->pointee.begin() + static_cast<isize>(len)};
+    return pool.intern(ip::aggregate_value{elements}, slice_type);
+}
+
+auto analyzer::with_length(ip::index slice, ip::index len, const source& src) -> result<ip::index> {
+    auto&      pool{comp_.constants()};
+    const auto count{int_of(pool, len)};
+    const auto small{count ? count->to_u128() : stdx::none};
+    if (!small || *small > std::numeric_limits<u64>::max()) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            "A slice's length must be known, not undefined");
+    }
+
+    auto& slice_type{type_of(operand{slice})};
+    if (known_is<ip::undefined_value>(pool, slice)) { return comp_.needs_runtime(u_, src); }
+
+    // A view is measured against the whole array, which a shorter slice may grow back into
+    if (const auto memory{known_as<ip::memory_value>(pool, slice)}) {
+        const auto at{memory->is_recast ? stdx::none : TRY(memory_place(operand{slice}, src))};
+        const auto arr{at ? type_of(operand{*at}).get_data().as_opt<sema::types::array>()
+                          : stdx::none};
+        if (arr && *small > arr->len - memory->offset) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::COMPTIME_EVALUATION_FAILED,
+                                fmt::format("A compile-time slice can't hold {} elements, as its "
+                                            "memory ends after {}",
+                                            *small,
+                                            arr->len - memory->offset));
+        }
+
+        auto resized{*memory};
+        resized.len = static_cast<u64>(*small);
+        return pool.intern(std::move(resized), slice_type);
+    }
+
+    const auto ptr{TRY(comptime_field(slice, "ptr", src))};
+    return slice_from(TRY(require_comptime(ptr, src)), static_cast<u64>(*small), slice_type, src);
+}
+
+auto analyzer::pointed_view(const operand& held, const source& src)
+    -> result<stdx::option<memory_view>> {
+    const auto at{TRY(memory_place(held, src))};
     if (!at || at->path.empty()) { return stdx::none; }
     auto parent{*at};
     parent.path.pop_back();
-    auto view{view_of(operand{parent})};
+    auto view{TRY(view_of(operand{parent}, src))};
     if (!view) { return stdx::none; }
     view->offset = at->path.back().index;
     view->len    = view->len - view->offset;
@@ -642,7 +819,7 @@ auto analyzer::memory_element(const operand& object, ref index_ref, const source
     if (!slice && !element_pointer) { return stdx::option<comptime_place>{}; }
 
     // A slice indexes the array it views, an element pointer the elements around it
-    const auto view{slice ? view_of(held) : pointed_view(held)};
+    const auto view{slice ? TRY(view_of(held, src)) : TRY(pointed_view(held, src))};
     if (!view) { return stdx::option<comptime_place>{}; }
 
     const auto at{comptime_value(TRY(resolve_value(index_ref, src)))};
@@ -660,11 +837,31 @@ auto analyzer::memory_element(const operand& object, ref index_ref, const source
     return stdx::option<comptime_place>{std::move(element)};
 }
 
-auto analyzer::memory_field(const operand& object, std::string_view name) -> stdx::option<operand> {
+auto analyzer::memory_field(const operand& object, std::string_view name, const source& src)
+    -> result<stdx::option<operand>> {
     if (name != "len" && name != "ptr") { return stdx::none; }
     const auto held{held_address(object)};
-    if (!held.is<comptime_place>() && !memory_place(held)) { return stdx::none; }
-    const auto view{view_of(held)};
+
+    // A slice of recast memory still has its length and address
+    const auto known{comptime_value(held)};
+    if (const auto memory{known && !comp_.constants().is_type(*known)
+                              ? known_as<ip::memory_value>(comp_.constants(), *known)
+                              : stdx::none};
+        memory && memory->is_recast && type_of(held).get_kind() == sema::type_kind::SLICE) {
+        if (name == "len") {
+            return operand{comp_.constants().intern(memory->len, builtin(sema::type_kind::USIZE))};
+        }
+
+        auto& slice_type{type_of(held)};
+        auto  bare{*memory};
+        bare.len = 0;
+        return operand{comp_.constants().intern(
+            std::move(bare),
+            comp_.ctx().get_pointer(slice_type.get_key().get_mut(), *element_type_of(slice_type)))};
+    }
+
+    if (!held.is<comptime_place>() && !TRY(memory_place(held, src))) { return stdx::none; }
+    const auto view{TRY(view_of(held, src))};
     if (!view) { return stdx::none; }
     if (name == "len") {
         return operand{comp_.constants().intern(view->len, builtin(sema::type_kind::USIZE))};
@@ -677,15 +874,16 @@ auto analyzer::memory_field(const operand& object, std::string_view name) -> std
     return operand{memory_address(first, ptr_type)};
 }
 
-auto analyzer::comptime_destination(const operand& target) -> stdx::option<comptime_place> {
+auto analyzer::comptime_destination(const operand& target, const source& src)
+    -> result<stdx::option<comptime_place>> {
     // Assigning to a reference writes what it refers to
-    const auto through{[&](const operand& held) -> stdx::option<comptime_place> {
+    const auto through{[&](const operand& held) -> result<stdx::option<comptime_place>> {
         if (type_of(held).get_kind() != sema::type_kind::REFERENCE) { return stdx::none; }
-        return memory_place(held);
+        return TRY(memory_place(held, src));
     }};
 
     if (const auto p{target.as_opt<comptime_place>()}) {
-        if (const auto referent{through(load_comptime(*p))}) { return referent; }
+        if (const auto referent{TRY(through(load_comptime(*p)))}) { return referent; }
         return *p;
     }
 
@@ -719,6 +917,11 @@ auto analyzer::with_element(stdx::option<ip::index>        current,
         if (step.type->get_kind() != sema::type_kind::VOID_) { payload.emplace_back(inner); }
         return pool.intern(ip::union_value{.active_field = name, .payload = std::move(payload)},
                            type);
+    }
+
+    if (type.get_kind() == sema::type_kind::SLICE) {
+        if (!current) { return comp_.needs_runtime(u_, src); }
+        return with_length(*current, value, src);
     }
 
     // Each element's type, from the array or struct holding them
@@ -838,7 +1041,7 @@ auto analyzer::comptime_field_place(const comptime_place& p,
     // A stored slice's `len` and `ptr` are part of its value, read from what the memory holds
     if (container.get_kind() == sema::type_kind::SLICE) {
         const auto held{load_comptime(p)};
-        if (const auto field{memory_field(held, name)}) { return *field; }
+        if (const auto field{TRY(memory_field(held, name, src))}) { return *field; }
         if (const auto known{comptime_value(held)}) { return comptime_field(*known, name, src); }
     }
 
@@ -1454,7 +1657,7 @@ auto analyzer::analyze_store(inst_id inst) -> result<operand> {
 
     const auto value{TRY(resolve_value(d.bin.rhs, src))};
 
-    if (const auto comptime_slot{comptime_destination(target)}) {
+    if (const auto comptime_slot{TRY(comptime_destination(target, src))}) {
         // A runtime function's store into comptime memory runs its value at compile time
         auto known{[&] -> result<operand> {
             if (comptime_value(value)) { return value; }

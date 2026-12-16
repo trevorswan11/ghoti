@@ -177,6 +177,8 @@ auto compilation::resolve_decl(
     state_of().status = decl_status::IN_PROGRESS;
     analyzer a{*this, u, decl};
     setup(a);
+    // A declaration is compile-time code of its own, whatever reads it
+    const auto folding{folding_scope(false)};
     initializers_.emplace_back(d.kind == decl_kind::VALUE);
     const auto value{a.analyze_decl(decl)};
     initializers_.pop_back();

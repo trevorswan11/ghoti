@@ -675,6 +675,13 @@ class compilation {
     auto release_allocs(u32 base) -> void {
         while (allocs_.size() > base && !allocs_.back().lasting) { allocs_.pop_back(); }
     }
+    // The allocation an address names, none once it has ended
+    [[nodiscard]] auto alloc_of(const ip::memory_value& memory) -> stdx::option<comptime_alloc&> {
+        if (memory.alloc >= allocs_.size() || allocs_[memory.alloc].serial != memory.serial) {
+            return stdx::none;
+        }
+        return allocs_[memory.alloc];
+    }
     // Whether `value` holds an address in an allocation made from `base` on, which won't last
     [[nodiscard]] auto holds_memory_from(ip::index value, u32 base) -> bool;
     // A store makes impure every call in progress that didn't make the allocation
@@ -748,6 +755,17 @@ class compilation {
     [[nodiscard]] auto speculate() -> speculation;
     // Whether a speculative attempt is in progress, which never builds a compile-time closure
     [[nodiscard]] auto speculating() const noexcept -> bool { return speculating_ > 0; }
+    // Whether the evaluation stands in for code that runs later, so must answer as that would
+    [[nodiscard]] auto folds_for_runtime() const noexcept -> bool { return folds_for_runtime_; }
+    [[nodiscard]] auto folding_scope(bool for_runtime) {
+        return gsl::finally([this, outer = std::exchange(folds_for_runtime_, for_runtime)] {
+            folds_for_runtime_ = outer;
+        });
+    }
+    // Every call in progress now has an answer only a compile-time call gets
+    auto note_differs_at_runtime() -> void {
+        for (auto& frame : calls_) { frame.differs_at_runtime = true; }
+    }
     // Drops the value errors reported since `from`, which an arm that never runs can't have
     [[nodiscard]] auto diagnostic_count() const noexcept -> usize { return diagnostics_.size(); }
     // Every report made, a repeat of an earlier one included
@@ -824,7 +842,10 @@ class compilation {
     };
 
     // A finished call's value, or none for one whose failure was already reported
-    using memo_entry = stdx::option<operand>;
+    struct memo_entry {
+        stdx::option<operand> value; // None for a call that failed
+        bool                  differs_at_runtime;
+    };
 
     // An impl's target and interface with a stand-in for each type parameter, which coherence
     // compares
@@ -1054,6 +1075,7 @@ class compilation {
     function_names plain_functions_;
     u32            local_count_{0};
     u32            speculating_{0};
+    bool           folds_for_runtime_{false};
     // Declarations that failed while speculating, resolved again if their errors are abandoned
     std::vector<std::function<decl_state&()>>              failed_decls_;
     ankerl::unordered_dense::map<u32, std::array<f128, 4>> literal_digits_;
@@ -1096,6 +1118,7 @@ class compilation {
     usize                                                               evaluated_{0};
     u32                                                                 ptr_bits_;
     std::vector<comptime_alloc>                                         allocs_;
+    u64                                                                 next_alloc_{0};
     // Per declaration being resolved, whether it is a value's initializer rather than a block
     std::vector<bool>           initializers_;
     std::vector<comptime_frame> calls_;

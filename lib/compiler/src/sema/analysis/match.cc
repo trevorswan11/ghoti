@@ -1121,12 +1121,14 @@ auto analyzer::match_subject_of(ref operand_ref, bool comptime_match, const sour
 
     // A reference is matched on what it refers to, a compile-time one by the value it holds
     const auto given{scrutinee};
-    if (const auto referent{comptime_referent(scrutinee)}) { scrutinee = operand{*referent}; }
+    if (const auto referent{TRY(comptime_referent(scrutinee, src))}) {
+        scrutinee = operand{*referent};
+    }
 
     // A compile-time reference into compile-time memory is matched on what the memory holds
     if (type_of(scrutinee).get_kind() == sema::type_kind::REFERENCE &&
         (comptime_match || is_comptime())) {
-        const auto at{memory_place(scrutinee)};
+        const auto at{TRY(memory_place(scrutinee, src))};
         if (!at) { return comp_.needs_runtime(u_, src); }
         scrutinee = load_comptime(*at);
     }
@@ -1689,6 +1691,7 @@ auto analyzer::fold_match(const std::vector<match_arm>&                arms,
                           const source& src) -> result<stdx::option<operand>> {
     // A failure only means the match runs at runtime, so nothing it records is kept
     const auto before{comp_.speculate()};
+    const auto folding{comp_.folding_scope(comp_.folds_for_runtime() || !is_comptime())};
     const auto folded{[&] -> result<operand> {
         const auto                                scope{comptime_scope()};
         std::vector<operand>                      scrutinees;
@@ -2193,7 +2196,7 @@ auto analyzer::known_match(const pattern::node&                                 
         }
         case pattern::node_kind::DEREF: {
             // A reference field is matched on what it refers to
-            const auto referent{comptime_referent(operand{value})};
+            const auto referent{TRY(comptime_referent(operand{value}, src))};
             if (!referent) { return stdx::err{comp_.needs_runtime(u_, src).error()}; }
             return std::vector<stdx::option<ip::index>>{*referent};
         }
@@ -2307,7 +2310,7 @@ auto analyzer::comptime_scrutinee(ref operand_ref, const operand& scrutinee, con
     // A reference is taken apart in the memory it refers to
     auto& type{type_of(scrutinee)};
     if (type.get_kind() == sema::type_kind::REFERENCE) {
-        const auto memory{memory_place(scrutinee)};
+        const auto memory{TRY(memory_place(scrutinee, src))};
         if (!memory) { return stdx::none; }
         const bool is_poly{type.is_poly() || TRY(names_poly_param(operand_ref, src))};
         return comptime_alias{

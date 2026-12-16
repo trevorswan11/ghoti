@@ -949,6 +949,7 @@ auto analyzer::folded_condition(ref cond, const source& src) -> stdx::option<boo
 auto analyzer::speculated_value(ref r, const source& src) -> stdx::option<ip::index> {
     // A failure only means the value stays at runtime, so nothing it records is kept
     const auto before{comp_.speculate()};
+    const auto folding{comp_.folding_scope(comp_.folds_for_runtime() || !is_comptime())};
     const auto folded{[&] {
         const auto scope{comptime_scope()};
         return reevaluate(r, src);
@@ -1192,6 +1193,10 @@ auto analyzer::analyze_eval_branch(inst_id inst) -> result<operand> {
     auto       rec{record(inst)};
     const auto comptime_arm{rec.body_field()};
     const auto runtime_arm{rec.body_field()};
+    if (is_comptime()) {
+        if (comp_.folds_for_runtime()) { return comp_.needs_runtime(u_, src_of(inst)); }
+        comp_.note_differs_at_runtime();
+    }
     const auto out{TRY(analyze_body(is_comptime() ? comptime_arm : runtime_arm))};
     if (jump_ || (!is_comptime() && terminated())) { return void_value(); }
     return out.yielded.value_or(void_value());

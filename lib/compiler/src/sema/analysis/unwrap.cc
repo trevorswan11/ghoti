@@ -298,8 +298,9 @@ auto analyzer::unwrap_value(inst_id inst, const operand& op) -> result<operand> 
     // At compile time the `continue` payload is a reference to the result, and `void` has one value
     if (flow.known && !flow.known->is_break) {
         if (shape->output->get_kind() == sema::type_kind::VOID_) { return void_value(); }
-        const auto referent{flow.known->payload ? comptime_referent(operand{*flow.known->payload})
-                                                : stdx::none};
+        const auto referent{flow.known->payload
+                                ? TRY(comptime_referent(operand{*flow.known->payload}, src))
+                                : stdx::none};
         if (!referent) { return comp_.needs_runtime(u_, src); }
         return operand{*referent};
     }
@@ -357,7 +358,7 @@ auto analyzer::comptime_flow(ref                 operand_ref,
     stdx::option<comptime_place> place;
     bool                         is_const{true};
     if (operand_type.get_kind() == sema::type_kind::REFERENCE) {
-        place    = memory_place(op);
+        place    = TRY(memory_place(op, src));
         is_const = operand_type.is_constant();
     } else if (auto inst{as_inst(operand_ref)}) {
         if (mod().tag_of(*inst) == tag::load) { inst = as_inst(mod().data_of(*inst).un.operand); }
@@ -442,13 +443,15 @@ auto analyzer::known_capture(const ast::capture_t& capture,
     const source src{*capture.payload};
     const auto   payload{flow.known->payload ? operand{*flow.known->payload} : void_value()};
     if (capture.modifier.is_value()) {
-        const auto referent{comptime_referent(payload)};
+        const auto referent{TRY(comptime_referent(payload, src))};
         if (!referent) { return comp_.needs_runtime(u_, src); }
         return operand{*referent};
     }
 
     // A capture by reference is the payload's address, at the capture's type
-    if (const auto at{memory_place(payload)}) { return operand{memory_address(*at, cap_type)}; }
+    if (const auto at{TRY(memory_place(payload, src))}) {
+        return operand{memory_address(*at, cap_type)};
+    }
     auto&      pool{comp_.constants()};
     const auto known{comptime_value(payload)};
     const auto address{known && !pool.is_type(*known) ? known_as<ip::address_value>(pool, *known)

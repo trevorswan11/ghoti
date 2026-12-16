@@ -34,6 +34,8 @@ struct comptime_alloc {
     bool keeps_comptime_type;
     // A module-level `comptime let mut`, kept when the analysis that made it ends
     bool lasting{false};
+    // Never reused, so an address of an ended allocation can't reach another
+    u64 serial{0};
 };
 
 struct memo_key;
@@ -46,6 +48,8 @@ struct comptime_frame {
     // Allocations from here on belong to the call, so storing below it makes the call impure
     u32  alloc_base;
     bool impure{false};
+    // It took an arm or a value only a compile-time call gets
+    bool differs_at_runtime{false};
 };
 
 // A memoized compile-time call

@@ -1616,27 +1616,43 @@ class analyzer {
     // The compile-time address of a place in comptime memory as a value of `type`
     [[nodiscard]] auto memory_address(const comptime_place& p, sema::type& type) -> ip::index;
     // The place a compile-time address names
-    [[nodiscard]] auto memory_place(const operand& op) -> stdx::option<comptime_place>;
+    [[nodiscard]] auto memory_place(const operand& op, const source& src)
+        -> result<stdx::option<comptime_place>>;
+    // The place an address names whatever type it was cast to, none once the memory has ended
+    [[nodiscard]] auto named_place(const ip::memory_value& memory) -> stdx::option<comptime_place>;
+    // A compile-time address cast to `target`, usable only where that is the memory's own type
+    [[nodiscard]] auto recast_memory(ip::memory_value memory, sema::type& target) -> ip::index;
     // The memory an object's compile-time address names, held directly or in comptime memory
-    [[nodiscard]] auto memory_target(const operand& object) -> stdx::option<comptime_place>;
+    [[nodiscard]] auto memory_target(const operand& object, const source& src)
+        -> result<stdx::option<comptime_place>>;
     // The address an object holds, read from comptime memory when it is kept there
     [[nodiscard]] auto held_address(const operand& object) -> operand;
     // The elements an array in comptime memory, or a compile-time slice of one, views
-    [[nodiscard]] auto view_of(const operand& object) -> stdx::option<memory_view>;
+    [[nodiscard]] auto view_of(const operand& object, const source& src)
+        -> result<stdx::option<memory_view>>;
     // A compile-time slice of a view's elements from `lo` up to `hi`
     [[nodiscard]] auto memory_slice(const memory_view& view, u64 lo, u64 hi) -> ip::index;
+    // The `len` elements from where a compile-time pointer points
+    [[nodiscard]] auto slice_from(ip::index ptr, u64 len, sema::type& slice_type, const source& src)
+        -> result<ip::index>;
+    // A compile-time slice with its length set to `len`
+    [[nodiscard]] auto with_length(ip::index slice, ip::index len, const source& src)
+        -> result<ip::index>;
     // The elements from where a compile-time element pointer points to the end of its array
-    [[nodiscard]] auto pointed_view(const operand& held) -> stdx::option<memory_view>;
+    [[nodiscard]] auto pointed_view(const operand& held, const source& src)
+        -> result<stdx::option<memory_view>>;
     // The element a compile-time slice or element pointer reaches at an index
     [[nodiscard]] auto memory_element(const operand& object, ref index_ref, const source& src)
         -> result<stdx::option<comptime_place>>;
     // What a known pointer or slice holds
-    [[nodiscard]] auto comptime_deref(const operand& ptr) -> stdx::option<operand>;
+    [[nodiscard]] auto comptime_deref(const operand& ptr, const source& src)
+        -> result<stdx::option<operand>>;
     // `.ptr` or `.len` of comptime memory or a compile-time slice
-    [[nodiscard]] auto memory_field(const operand& object, std::string_view name)
-        -> stdx::option<operand>;
+    [[nodiscard]] auto memory_field(const operand& object, std::string_view name, const source& src)
+        -> result<stdx::option<operand>>;
     // Where a store to a comptime place or reference writes, through any reference it holds
-    [[nodiscard]] auto comptime_destination(const operand& target) -> stdx::option<comptime_place>;
+    [[nodiscard]] auto comptime_destination(const operand& target, const source& src)
+        -> result<stdx::option<comptime_place>>;
     // `current` with the element `path` leads to replaced by `value`
     [[nodiscard]] auto with_element(stdx::option<ip::index>        current,
                                     sema::type&                    type,
@@ -1704,7 +1720,8 @@ class analyzer {
     [[nodiscard]] auto analyze_ret(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_ret_value(inst_id inst) -> result<operand>;
     // What a compile-time reference refers to, none for any other operand
-    [[nodiscard]] auto comptime_referent(const operand& op) -> stdx::option<ip::index>;
+    [[nodiscard]] auto comptime_referent(const operand& op, const source& src)
+        -> result<stdx::option<ip::index>>;
     // Whether this analysis may reach the private fields of a type declared in `enclosing`: in
     // that module, or in an interface's default method for an impl that module writes
     [[nodiscard]] auto may_read_private(const mod::module_t& enclosing) const -> bool {

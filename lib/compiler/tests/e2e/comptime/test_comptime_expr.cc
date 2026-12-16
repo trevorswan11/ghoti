@@ -1,4 +1,8 @@
+#include <string_view>
+
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
 
 #include "compiler/sema/error.hh"
 #include "compiler/syntax/error.hh"
@@ -136,6 +140,35 @@ TEST_CASE("a condition-less `if comptime` in the operand takes the compile-time 
             return folded * 10 + runtime;
         };
     )") == 12);
+}
+
+TEST_CASE("a call runtime code tests takes the runtime arm of an `if comptime`") {
+    constexpr std::string_view SITE{
+        "const site = fn(): bool { return if comptime true else false; };\n"};
+    const auto body{GENERATE(
+        as<std::string_view>{},
+        // A condition, alone and compared, in an `if`, a `while` and a `match`
+        "if (site()) { return 1; } return 2;",
+        "if (site() == true) { return 1; } return 2;",
+        "let held = site(); if (held) { return 1; } return 2;",
+        "let mut n: i32 = 2; while (site()) { n = 1; break; } return n;",
+        "return match (site()) { true => 1, false => 2 };",
+        // An element of a slice literal, which is hoisted when its elements are known
+        "let s: []bool = &.{ site(), true }; if (s[0]) { return 1; } return 2;",
+        // The same call made at compile time first
+        "if (!(comptime site())) { return 3; } if (site()) { return 1; } return 2;",
+        // One through another call
+        "const outer = fn(): bool { return site(); }; if comptime (!outer()) { return 3; } "
+        "if (outer()) { return 1; } return 2;")};
+    CAPTURE(body);
+    CHECK(helpers::compile_and_run(
+              fmt::format("{}pub const main = fn(): i32 {{ {} }};", SITE, body)) == 2);
+
+    // A condition that is compile-time code takes the other
+    CHECK(helpers::compile_and_run(
+              fmt::format("{}pub const main = fn(): i32 {{ if comptime (site()) {{ return 1; }} "
+                          "return 2; }};",
+                          SITE)) == 1);
 }
 
 TEST_CASE("`comptime <expr>` feeds a `comptime` parameter and an array size") {

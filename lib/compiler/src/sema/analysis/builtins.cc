@@ -1431,8 +1431,14 @@ auto analyzer::builtin_return_address(gsl::span<const ref> args, const source& s
                             sema::error::ILLEGAL_RETURN_ADDRESS_USAGE,
                             "@returnAddress() may only be used inside of a function");
     }
+    auto& usize_type{builtin(sema::type_kind::USIZE)};
+    // A compile-time call has no code to return to, but a call only tried there has
+    if (comp_.speculating()) { return comp_.needs_runtime(u_, src); }
+    if (is_comptime()) {
+        comp_.note_differs_at_runtime();
+        return comp_.constants().intern(u64{0}, usize_type);
+    }
     TRY(require_runtime(src));
-    auto&      usize_type{builtin(sema::type_kind::USIZE)};
     const auto result{builder_.emit_builtin_call("@returnAddress", {}, usize_type)};
     return gir::value{*result, usize_type};
 }
