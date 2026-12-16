@@ -150,8 +150,8 @@ pub const classify = fn(word: []u8): std.Option(Keyword) {
 		<li>
 			<code>{ "@comptimeSeed()" }</code> is the build's one compile-time seed, a <code>u64</code> that is the same everywhere in the build, so a build with the same seed is the same binary
 			<ul>
-				<li>It is a fixed default unless <code>{ "--comptime-seed N" }</code> names one. <code>{ "--comptime-seed random" }</code> draws one from the OS and prints it, so the build can be repeated</li>
-				<li>The language server takes the <code>comptimeSeed</code> setting, which should match the builds</li>
+				<li>It is a fixed default unless the package's <code>ghoti.gh</code> sets <code>comptime_seed</code> or <code>{ "--comptime-seed N" }</code> names one, the flag winning. <code>{ "--comptime-seed random" }</code> draws one from the OS and prints it, so the build can be repeated</li>
+				<li>The language server takes the <code>comptimeSeed</code> setting, or else the workspace manifest's seed</li>
 			</ul>
 		</li>
 		<li><code>{ "std.random.comptime_stream(salt)" }</code> is a generator over the seed, the salt telling apart different uses, and <code>{ "std.random.comptime_value(salt)" }</code> its first value. They give the same values whatever order compile-time code runs in</li>
