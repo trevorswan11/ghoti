@@ -45,9 +45,17 @@ constexpr std::string_view OS_BACKEND_WINDOWS{R"(
     pub const WHENCE_END: i32 = 2;
 )"};
 
+constexpr std::string_view OS_BACKEND_LINUX{R"(
+    pub const Errno = enum : i32 { OK = 0, NOPE = 1, _ };
+    pub const Handle = i32;
+    pub const answer = fn(): i32 { return 7; };
+    pub const WHENCE_END: i32 = 2;
+)"};
+
 constexpr std::string_view OS_SELECT{R"(
     @cfg(os == .macos) import "os_darwin.gh" as backend;
     else @cfg(os == .windows) import "os_windows.gh" as backend;
+    else @cfg(os == .linux) import "os_linux.gh" as backend;
     else @compileError("unsupported target OS");
 
     pub const Handle = backend.Handle;
@@ -72,6 +80,7 @@ TEST_CASE("A @cfg-selected backend flat-re-exports its type / fn / const through
         {
             helpers::mock_file{"os_darwin.gh", OS_BACKEND_DARWIN, "os_darwin"},
             helpers::mock_file{"os_windows.gh", OS_BACKEND_WINDOWS, "os_windows"},
+            helpers::mock_file{"os_linux.gh", OS_BACKEND_LINUX, "os_linux"},
             helpers::mock_file{"os_select.gh", OS_SELECT, "os_select"},
             helpers::mock_file{"std.gh", OS_STD, "std"},
         })};

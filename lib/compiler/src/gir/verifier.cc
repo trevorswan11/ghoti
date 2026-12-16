@@ -493,12 +493,17 @@ auto verify(const module_t& mod) -> std::vector<violation> {
     }
     // Codegen emits the `dyn` vtables the root module records
     for (const auto& vtable : mod.get_ast_module().dyn_vtables) { symbols.insert(vtable.symbol); }
+    // Like functions, an `extern` global may name a symbol another module defines
+    ankerl::unordered_dense::set<std::string_view> extern_globals;
     for (const auto g : mod.get_globals()) {
-        if (!symbols.insert(g->name).second) {
+        if (g->linkage == linkage::EXTERN) {
+            extern_globals.insert(g->name);
+        } else if (!symbols.insert(g->name).second) {
             found.emplace_back(violation{.function = g->name,
                                          .message  = "a global sharing another item's symbol"});
         }
     }
+    symbols.insert(extern_globals.begin(), extern_globals.end());
 
     for (const auto fn : mod.get_functions()) { function_verifier{mod, *fn, symbols, found}.run(); }
     return found;

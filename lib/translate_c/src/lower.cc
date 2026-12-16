@@ -310,9 +310,7 @@ class lowerer {
         if (const auto known{known_typedef_of(name, underlying)}) {
             return {.text = std::string{*known}};
         }
-        if (name == "va_list" || name == "__builtin_va_list" || name == "__gnuc_va_list") {
-            return {.text = std::string{"c_va_list"}};
-        }
+        if (is_va_list_name(name)) { return {.text = std::string{"c_va_list"}}; }
 
         // A tag the typedef names for the first time, or by its own name, is declared as the tag
         if (const auto tag{maybe(underlying->getAsTagDecl())}) {
@@ -982,8 +980,19 @@ class lowerer {
         return spell_nullable(type, in_record);
     }
 
+    [[nodiscard]] static auto is_va_list_name(std::string_view name) -> bool {
+        return name == "va_list" || name == "__builtin_va_list" || name == "__gnuc_va_list";
+    }
+
     [[nodiscard]] auto spell_nullable(clang::QualType type, bool in_record) -> spelled {
         for (;;) {
+            // Where `va_list` is an array, a parameter decays it to a pointer, but it's still one
+            if (const auto* decayed{llvm::dyn_cast<clang::DecayedType>(type.getTypePtr())}) {
+                const auto* alias{decayed->getOriginalType()->getAs<clang::TypedefType>()};
+                if (alias && is_va_list_name(alias->getDecl()->getName())) {
+                    return std::string{"c_va_list"};
+                }
+            }
             if (const auto alias{maybe(type->getAs<clang::TypedefType>())};
                 alias && type->getTypeClass() == clang::Type::Typedef) {
                 return typedef_name(*alias->getDecl());

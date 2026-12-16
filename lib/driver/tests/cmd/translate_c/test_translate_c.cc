@@ -236,6 +236,25 @@ static int counter;
     CHECK(analyzes(source));
 }
 
+TEST_CASE("translate-c writes a 'va_list' parameter as 'c_va_list' on every target") {
+    // x86-64 SysV's `va_list` is an array, which a parameter decays to a pointer
+    const std::string target{
+        GENERATE("x86_64-linux-gnu", "aarch64-linux-gnu", "x86_64-windows-msvc", "aarch64-macos")};
+    CAPTURE(target);
+    const auto source{translated(R"(
+#include <stdarg.h>
+int log_list(const char *fmt, va_list args);
+void each(void (*visit)(va_list args));
+)",
+                                 {.target = target})};
+    INFO(source);
+    const auto flat{flattened(source)};
+    CHECK(flat.contains("pub extern const log_list: extern fn(fmt: ^c_char, args: c_va_list)"));
+    CHECK(flat.contains("visit: builtin.Option(extern fn(arg0: c_va_list): void)"));
+    CHECK_FALSE(flat.contains("__va_list_tag"));
+    CHECK(analyzes(source, target));
+}
+
 TEST_CASE("translate-c declares records, with C's tags and typedefs as one name each") {
     const auto source{translated(R"(
 struct point { int x, y; };

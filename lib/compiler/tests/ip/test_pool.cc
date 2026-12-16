@@ -1,8 +1,10 @@
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
@@ -120,24 +122,29 @@ TEST_CASE("Evaluator values come back from the pool as they went in") {
     auto&           i32_type{*types[int_key(32, true)]};
     using gir::const_value;
 
-    const auto& value{
-        GENERATE_REF(const_value{i64{-3}, i32_type},
-                     const_value{u64{7}},
-                     const_value{i128{-1} << 100},
-                     const_value{u128{1} << 120},
-                     const_value{big_int::parse("1" + std::string(50, '0'), 10).value()},
-                     const_value{true},
-                     const_value{std::string{"text"}},
-                     const_value{gir::const_enum{"red", big_int{i128{2}}}, i32_type},
-                     const_value{gir::const_union{"some", {const_value{i64{4}}}}},
-                     const_value{gir::const_addr{"global", {}}},
-                     const_value{gir::const_dyn_fat_ptr{"data", "vtable"}},
-                     const_value{gir::const_array{{const_value{i64{1}}, const_value{i64{2}}}}},
-                     const_value{gir::void_val{}},
-                     const_value{gir::undefined_val{}},
-                     const_value{gir::nullptr_val{}},
-                     const_value{gir::poison_val{}},
-                     const_value{i32_type})};
+    // Built on each run, since a generator keeps its values across runs and the types are per run
+    const std::vector<const_value> values{
+        const_value{i64{-3}, i32_type},
+        const_value{u64{7}},
+        const_value{i128{-1} << 100},
+        const_value{u128{1} << 120},
+        const_value{big_int::parse("1" + std::string(50, '0'), 10).value()},
+        const_value{true},
+        const_value{std::string{"text"}},
+        const_value{gir::const_enum{"red", big_int{i128{2}}}, i32_type},
+        const_value{gir::const_union{"some", {const_value{i64{4}}}}},
+        const_value{gir::const_addr{"global", {}}},
+        const_value{gir::const_dyn_fat_ptr{"data", "vtable"}},
+        const_value{gir::const_array{{const_value{i64{1}}, const_value{i64{2}}}}},
+        const_value{gir::void_val{}},
+        const_value{gir::undefined_val{}},
+        const_value{gir::nullptr_val{}},
+        const_value{gir::poison_val{}},
+        const_value{i32_type},
+    };
+    const auto  which{GENERATE_COPY(range(usize{0}, values.size()))};
+    const auto& value{values[which]};
+    CAPTURE(which);
 
     const auto back{round_trip(pool, value)};
     CHECK(back.identical(value));

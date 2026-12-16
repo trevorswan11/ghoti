@@ -1428,6 +1428,14 @@ auto llvm_lowering::const_to_llvm(ip::index at, llvm::Type* ty) -> llvm::Constan
 
 auto llvm_lowering::lower_global(const gir::global_decl& g) -> llvm::GlobalVariable* {
     PROFILE_FUNCTION();
+    // An `extern` global the module also defines lowers as that definition, whichever comes first
+    if (g.linkage == gir::linkage::EXTERN && gir_module_) {
+        for (const auto other : gir_module_->get_globals()) {
+            if (other->linkage != gir::linkage::EXTERN && other->name == g.name) {
+                return lower_global(*other);
+            }
+        }
+    }
     if (const auto it{globals_.find(g.name)}; it != globals_.end()) {
         if (auto* existing{llvm::dyn_cast<llvm::GlobalVariable>(it->second)}) { return existing; }
     }
@@ -1447,7 +1455,7 @@ auto llvm_lowering::lower_global(const gir::global_decl& g) -> llvm::GlobalVaria
 
     std::string sym_name{g.link_name.empty() ? g.name : g.link_name};
     // A plain (INTERNAL/PUBLIC) ghoti global whose name collides with a C-ABI symbol
-    if (g.link_name.empty() && !g.is_weak &&
+    if (g.link_name.empty() && !g.is_weak && g.linkage != gir::linkage::EXPORT &&
         (llvm_module_->getNamedValue(sym_name) || reserved_symbols_.contains(sym_name))) {
         sym_name  = private_symbol_name(sym_name);
         g_linkage = llvm::GlobalValue::InternalLinkage;
