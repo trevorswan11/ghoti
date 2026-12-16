@@ -49,6 +49,30 @@ const system_dlls = [_][]const u8{
 };
 
 var built: ?std.Build.LazyPath = null;
+var configured_headers: ?std.Build.LazyPath = null;
+
+/// mingw-w64's headers configured for the ucrt, in one folder as its install lays them out
+pub fn headers(b: *std.Build) std.Build.LazyPath {
+    if (configured_headers) |dir| return dir;
+    const upstream = b.dependency("mingw_w64", .{});
+    const tree = b.addWriteFiles();
+    const header_files: []const []const u8 = &.{ ".h", ".hxx", ".inl" };
+    _ = tree.addCopyDirectory(upstream.path("mingw-w64-headers/include"), "", .{ .include_extensions = header_files });
+    _ = tree.addCopyDirectory(upstream.path("mingw-w64-headers/crt"), "", .{ .include_extensions = header_files });
+    _ = tree.addCopyDirectory(upstream.path("mingw-w64-headers/ddk/include/ddk"), "ddk", .{ .include_extensions = header_files });
+
+    // As mingw-w64-headers' configure sets them by default for a ucrt toolchain
+    const mingw_h = b.addConfigHeader(.{
+        .style = .{ .autoconf_at = upstream.path("mingw-w64-headers/crt/_mingw.h.in") },
+        .include_path = "_mingw.h",
+    }, .{});
+    mingw_h.addIdent("DEFAULT_MSVCRT_VERSION", "0xE00");
+    mingw_h.addIdent("DEFAULT_WIN32_WINNT", "0xa00");
+    _ = tree.addCopyFile(mingw_h.getOutputFile(), "_mingw.h");
+
+    configured_headers = tree.getDirectory();
+    return configured_headers.?;
+}
 
 /// A folder of `<arch>/` runtimes: startup objects, `libmingw32.a`, `libucrt.a`, DLL import libraries
 pub fn build(b: *std.Build) std.Build.LazyPath {
@@ -86,10 +110,10 @@ fn libDir(b: *std.Build) []const u8 {
 fn addArch(b: *std.Build, files: *std.Build.Step.WriteFile, mingw: []const u8, arch: Arch) void {
     const target = b.resolveTargetQuery(.{ .cpu_arch = arch.cpu, .os_tag = .windows, .abi = .gnu });
     const root: std.Build.LazyPath = .{ .cwd_relative = mingw };
-    const headers = zigLib(b, &.{ "libc", "include", "any-windows-any" });
+    const zig_headers = zigLib(b, &.{ "libc", "include", "any-windows-any" });
 
     // As Zig's `addCcArgs` and `addCrtCcArgs` give them
-    const base_flags: []const []const u8 = &.{ "-w", "-std=gnu11", "-D__USE_MINGW_ANSI_STDIO=0", "-isystem", headers };
+    const base_flags: []const []const u8 = &.{ "-w", "-std=gnu11", "-D__USE_MINGW_ANSI_STDIO=0", "-isystem", zig_headers };
     const crt_flags = std.mem.concat(b.allocator, []const u8, &.{ base_flags, &.{
         "-D__MSVCRT_VERSION__=0x700",
         "-D_CRTBLD",
