@@ -1940,11 +1940,17 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
         kind != sema::type_kind::POINTER && kind != sema::type_kind::REFERENCE) {
         return no_field(type, name, src);
     }
-    // A known address with what it points at reads the field from there
+    // A known address with what it points at reads the field from there, an element's from the
+    // first of the elements it knows
     if (const auto address{value.data.as_opt<ip::address_value>()};
-        address && address->pointee.size() == 1) {
+        address && !address->pointee.empty()) {
         const auto pointee{address->pointee.front()};
-        return comptime_field(pointee, name, src);
+        const auto pointed{sema::pointee_of(type)};
+        const bool single{address->pointee.size() == 1};
+        if (single || (pointed && sema::is_same_unqualified(
+                                      *comp_.constants().value_at(pointee).type, *pointed))) {
+            return comptime_field(pointee, name, src);
+        }
     }
     return comp_.needs_runtime(u_, src);
 }

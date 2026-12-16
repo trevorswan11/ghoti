@@ -143,6 +143,30 @@ auto analyzer::step_address(ip::index ptr, const big_int& by, const source& src)
         return stdx::option<ip::index>{pool.intern(std::move(moved), type)};
     }
 
+    // A frozen byte-addressed block moves by bytes, found again among its global's fields
+    if (const auto alloc{comp_.frozen_block_of(address->symbol)}) {
+        const auto& fields{comp_.alloc_at(comptime_place{*alloc}).heap->frozen_fields};
+        if (address->path.empty() || address->path.front() >= fields.size()) { return stdx::none; }
+        const auto& field{fields[address->path.front()]};
+        if (address->path.size() != (field.cell ? 1U : 2U)) { return stdx::none; }
+        const auto from{field.byte + (field.cell ? 0 : address->path.back())};
+        const auto to{big_int{u128{from}} + (by * big_int{u128{size}})};
+        const auto byte{to.to_u128()};
+        if (to.is_negative() || !byte || *byte > comp_.alloc_at(comptime_place{*alloc}).heap->len) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::COMPTIME_EVALUATION_FAILED,
+                                "This moves a compile-time pointer outside its memory");
+        }
+        const ip::memory_value at{.alloc     = *alloc,
+                                  .path      = {},
+                                  .offset    = static_cast<u64>(*byte),
+                                  .len       = 0,
+                                  .serial    = comp_.alloc_at(comptime_place{*alloc}).serial,
+                                  .is_recast = false};
+        return stdx::option<ip::index>{TRY(frozen_byte_address(at, type, address->symbol, src))};
+    }
+
     // A global's part is found by its path, and moves through the array holding it
     const auto global{comp_.global_named(address->symbol)};
     if (!global) { return stdx::none; }
