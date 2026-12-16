@@ -34,6 +34,9 @@ namespace CLI { class App; } // namespace CLI
 
 namespace ghoti::cmd::build {
 
+// Where a build writes what it makes when not told where, relative to the folder it runs in
+constexpr std::string_view DEFAULT_OUTPUT_DIR{"ghoti-out"};
+
 struct module_binding {
     std::string           name;
     std::filesystem::path path;

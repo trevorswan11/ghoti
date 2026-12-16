@@ -53,8 +53,9 @@ TEST_CASE("build-obj subcommand parser") {
 
         const auto& opts{build_cmd.get_opts()};
         CHECK(opts.input_path == "src/main.gh");
-        const auto expected_default{fmt::format(
-            "src/main{}", codegen::get_default_output_extension(codegen::output_type::OBJECT))};
+        const auto expected_default{
+            fmt::format("ghoti-out/main{}",
+                        codegen::get_default_output_extension(codegen::output_type::OBJECT))};
         CHECK(opts.output_path == expected_default);
         CHECK(opts.opt_opts.level == codegen::opt_level::O0);
     }
@@ -403,7 +404,7 @@ TEST_CASE("build-lib subcommand parser") {
         const auto& opts{build_cmd.get_opts()};
         CHECK(opts.input_path == "src/lib.gh");
         const auto expected_default{fmt::format(
-            "src/lib{}",
+            "ghoti-out/lib{}",
             codegen::get_default_output_extension(codegen::output_type::STATIC_LIBRARY))};
         CHECK(opts.output_path == expected_default);
         CHECK(opts.opt_opts.level == codegen::opt_level::O0);

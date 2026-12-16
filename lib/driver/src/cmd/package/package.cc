@@ -233,8 +233,9 @@ auto package_cmd::flags_for(const package::graph&    packages,
 
     // A run or a test leaves nothing behind, so only a build has somewhere to write
     if (opts_.what != packages::action::BUILD) { return raw; }
-    const auto out_dir{opts_.out_dir.empty() ? manifest.root / "ghoti-out" / profile.name
-                                             : std::filesystem::path{opts_.out_dir}};
+    const auto out_dir{opts_.out_dir.empty()
+                           ? manifest.root / build::DEFAULT_OUTPUT_DIR / profile.name
+                           : std::filesystem::path{opts_.out_dir}};
     const auto extension{codegen::get_default_output_extension(
         output_type_of(artifact.kind),
         raw.target.empty() ? stdx::none : stdx::option<std::string_view>{raw.target})};

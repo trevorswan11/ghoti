@@ -22,7 +22,7 @@ ghoti build                           # every artifact of the package in this fo
 	</pre>
 	<h2>Build Options</h2>
 	<ul>
-		<li><code>-o, --output &lt;file&gt;</code>: where the result is written. Without it the result is named after the first input</li>
+		<li><code>-o, --output &lt;file&gt;</code>: where the result is written. Without it the result goes in <code>ghoti-out</code> in the working folder, named after the first input, and so does what is written beside it, as its debug info</li>
 		<li><code>-M, --mode debug|release_safe|release_fast|release_small</code>: the build mode, <code>debug</code> by default</li>
 		<li><code>--target &lt;triple&gt;</code>, <code>--cpu &lt;model&gt;</code>, <code>--features +a,-b</code>: what to build for. See <a href="#targets">Targets</a></li>
 		<li><code>-m, --module &lt;name&gt;,&lt;path&gt;</code>: registers a library module, so the program can <code>import name;</code></li>

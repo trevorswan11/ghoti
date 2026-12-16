@@ -1217,6 +1217,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
         - Only the dependency is written: comments, spacing and every other field stay as they were, and the new entry takes the indentation of the list it joins
         - A folder with no package, a package with no library, or a name already taken is refused, and an edit the manifest wouldn't load after is undone
     - `ghoti new <name>` writes a package in a folder of that name: a manifest, `src/main.gh` with a test (`--lib` for `src/lib.gh` and a library), and a `.gitignore`; `--in` names another folder, and what is already there is kept (#1208)
+- **Breaking:** `build-exe`, `build-obj` and `build-lib` write into `ghoti-out` in the working folder when no `-o` is given, where they wrote beside the input: `ghoti build-exe src/main.gh` makes `ghoti-out/main`, with its debug info beside it (#1283)
 - `--strip` on `build-exe`, `build-lib`, `run` and `test` links an image with no symbol table (#1206)
 - `--lto` on `build-exe`, `build-lib`, `run` and `test` optimizes an executable or dynamic library across its inputs as it links, in a release mode, so a C function the program calls can be inlined into it (#1206)
     - The program and its C sources are compiled to bitcode, which the linker optimizes and compiles. compiler_rt and other objects stay native, and an object or static library is still native code

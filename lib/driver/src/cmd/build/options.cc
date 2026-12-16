@@ -404,7 +404,9 @@ auto options::process_raw(const raw_options&   raw,
 
     std::filesystem::path output_path;
     if (raw.output.empty()) {
-        output_path = input_path.empty() && !others.empty() ? others.front().path : input_path;
+        // An artifact and what's written beside it, as its debug info, go to `ghoti-out` here
+        const auto& named{input_path.empty() && !others.empty() ? others.front().path : input_path};
+        output_path = std::filesystem::path{DEFAULT_OUTPUT_DIR} / named.filename();
         const auto default_ext{codegen::get_default_output_extension(
             type, raw.target.empty() ? stdx::none : stdx::option<std::string_view>{raw.target})};
         if (default_ext.empty()) {

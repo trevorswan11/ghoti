@@ -88,12 +88,13 @@ TEST_CASE("Build inputs are sorted into the source and what links beside it") {
               std::vector<std::filesystem::path>{"first.o", "impl.s", "last.ll"});
     }
 
-    SECTION("Without a source, the output is named after the first input") {
+    SECTION("Without a source, the output is named after the first input, in `ghoti-out`") {
         mock_argv    args{"ghoti", "build-obj", "impl.s"};
         clap::parser parser{args.argc(), args.argv(), err, false};
         auto         cmd{UNWRAP(parser.parse())};
         const auto&  opts{UNWRAP(cmd->as_opt<cmd::build_obj>()).get_opts()};
         CHECK(opts.input_path.empty());
+        CHECK(opts.output_path.parent_path() == "ghoti-out");
         CHECK(opts.output_path.stem() == "impl");
         CHECK(opts.output_path.extension() ==
               codegen::get_default_output_extension(codegen::output_type::OBJECT));
