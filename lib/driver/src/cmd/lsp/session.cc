@@ -54,7 +54,7 @@ analysis_session::analysis_session(mod::overlay_loader&            loader,
     ctx_.warnings        = config.warnings;
     ctx_.eval_step_limit = config.comptime_step_limit;
     ctx_.eval_heap_limit = config.comptime_heap_limit;
-    ctx_.comptime_seed   = config.comptime_seed;
+    ctx_.comptime_seed   = config.comptime_seed.value_or(sema::DEFAULT_COMPTIME_SEED);
 
     // Translations go in the workspace's cache, or the user's where no workspace says which
     std::error_code ec;

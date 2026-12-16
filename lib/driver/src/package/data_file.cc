@@ -183,6 +183,14 @@ auto value::flag() const -> bool {
     return held && *held;
 }
 
+auto value::number() const -> stdx::option<u64> {
+    return data().visit([](u64 v) -> stdx::option<u64> { return v; },
+                        [](i64 v) -> stdx::option<u64> {
+                            return v < 0 ? stdx::none : stdx::option<u64>{static_cast<u64>(v)};
+                        },
+                        [](const auto&) -> stdx::option<u64> { return stdx::none; });
+}
+
 auto value::enumerator() const -> std::string_view {
     if (const auto named{data().as_opt<ip::enum_value>()}) { return named->name; }
     const auto shape{type ? type->get_data().as_opt<sema::types::enum_t>() : stdx::none};

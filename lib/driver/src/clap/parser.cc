@@ -128,6 +128,7 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
         }
         const auto comptime_seed{cmd::build::comptime_seed_of(raw.comptime_seed, error_stream_)};
         if (!comptime_seed) { return stdx::err{comptime_seed.error()}; }
+        const bool           seeded{!raw.comptime_seed.empty()};
         lsp::analysis_config config{
             .target    = raw.target.empty() ? stdx::none : stdx::option<std::string>{raw.target},
             .cpu       = raw.cpu.empty() ? "generic" : raw.cpu,
@@ -138,7 +139,7 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
             .c_headers = raw.c_headers,
             .cache_dir = stdx::none,
         };
-        config.comptime_seed = *comptime_seed;
+        if (seeded) { config.comptime_seed = *comptime_seed; }
         for (const auto& written : raw.module_raw_args) {
             auto binding{cmd::build::parse_module_binding(written)};
             if (!binding) {

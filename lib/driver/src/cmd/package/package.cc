@@ -290,8 +290,16 @@ auto package_cmd::execute() -> stdx::result<void, clap::error> {
         {.triple = opts_.shared.target, .profile = profile->name, .cache_dir = cache_dir},
         error_stream_))};
 
+    // One seed for every artifact, the flag's over the manifest's, drawn once for `random`
+    auto seed{opts_.shared.comptime_seed};
+    if (seed.empty() && manifest.comptime_seed) { seed = std::to_string(*manifest.comptime_seed); }
+    if (seed == "random") {
+        seed = std::to_string(TRY(build::comptime_seed_of(seed, error_stream_)));
+    }
+
     for (const auto& artifact : TRY(chosen(packages.root(), target))) {
         auto raw{flags_for(packages, artifact, *profile)};
+        raw.comptime_seed  = seed;
         raw.forwarded_args = opts_.program_args;
         auto built{TRY(build::options::process_raw(raw,
                                                    opts_.what == action::BUILD

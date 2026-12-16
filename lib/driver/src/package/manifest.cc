@@ -82,6 +82,9 @@ class decoder {
             decode_artifact(each, index++);
         }
         decode_profiles(package.field("profiles"));
+        if (const auto seed{package.field("comptime_seed")}) {
+            if (const auto held{seed->some()}) { out_.comptime_seed = held->number(); }
+        }
 
         const auto declared{package.field("script")};
         if (const auto held{declared ? declared->some() : stdx::none}) {

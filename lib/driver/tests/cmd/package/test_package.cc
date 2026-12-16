@@ -211,6 +211,35 @@ TEST_CASE("ghoti run and ghoti test with no file are the package's") {
     CHECK(test.execute());
 }
 
+TEST_CASE("ghoti run gives compile-time code the manifest's seed, unless the flag gives one") {
+    codegen::llvm_scope scope;
+    tempdir             dir{"package_seed"};
+    dir.write("ghoti.gh", R"(import build;
+
+pub const package: build.Package = .{
+    .name = "seeded",
+    .version = "0.1.0",
+    .ghoti = ">=0.4.0",
+    .artifacts = &.{ .{ .name = "seeded", .kind = .exe, .root = "src/main.gh" } },
+    .comptime_seed = .some(21),
+};
+)");
+    dir.write("src/main.gh",
+              "pub const main = fn(): i32 { return @intCast(@comptimeSeed() & 0x7f); };\n");
+
+    std::ostringstream     said;
+    cmd::packages::options opts{.what = cmd::packages::action::RUN, .from = dir.path.string()};
+    const auto             from_manifest{cmd::package_cmd{opts, said}.execute()};
+    INFO(said.str());
+    REQUIRE_FALSE(from_manifest);
+    CHECK(static_cast<u64>(from_manifest.error()) == 21);
+
+    opts.shared.comptime_seed = "5";
+    const auto from_flag{cmd::package_cmd{opts, said}.execute()};
+    REQUIRE_FALSE(from_flag);
+    CHECK(static_cast<u64>(from_flag.error()) == 5);
+}
+
 TEST_CASE("build, and run and test with no file, parse to the package command") {
     const auto parsed{[](std::vector<std::string> argv) {
         mock_argv    args{std::move(argv)};
