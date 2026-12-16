@@ -1176,7 +1176,7 @@ fn addPackageStep(b: *std.Build, config: struct {
             .packaging = true,
             .stdx_dep = stdx_dep,
         });
-        stdx.Packager.configureExe(b, target, version_str, artifacts.ghoti);
+        artifacts.ghoti.root_module.strip = true;
 
         const package_artifact_dirname = b.fmt("ghoti-{s}-{s}", .{ try query.zigTriple(b.allocator), version_str });
         const copy_paths = [_]stdx.Packager.CopyPath{

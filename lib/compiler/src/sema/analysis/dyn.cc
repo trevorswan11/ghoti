@@ -466,10 +466,13 @@ auto analyzer::comptime_dyn_table(const operand& op, u64 slot) -> stdx::option<s
     if (!dyn || dyn->object || dyn->data_symbol.empty()) { return stdx::none; }
     const auto& tables{comp_.root_source().dyn_vtables};
     const auto  table{std::ranges::find(tables, dyn->vtable_symbol, &mod::dyn_vtable::symbol)};
-    if (table == tables.end() || slot >= table->slots.size() || table->slots[slot].empty()) {
+
+    const auto slot_idx{static_cast<usize>(slot)};
+    if (table == tables.end() || slot_idx >= table->slots.size() ||
+        table->slots[slot_idx].empty()) {
         return stdx::none;
     }
-    return table->slots[slot];
+    return table->slots[slot_idx];
 }
 
 auto analyzer::runtime_dyn(const ip::dyn_value& dyn, sema::type& type, const source& src)
@@ -1045,7 +1048,7 @@ auto analyzer::dyn_cast_to(sema::type&   target,
     TRY(require_runtime(src));
     // A `dyn` holds a `T` exactly when its vtable is the one `T`'s program-wide impl made
     auto&      opaque_ptr{ctx.get_pointer(sema::types::mut::CONSTANT,
-                                     ctx.get_builtin_resolved_type(sema::type_kind::OPAQUE))};
+                                          ctx.get_builtin_resolved_type(sema::type_kind::OPAQUE))};
     auto&      bool_type{builtin(sema::type_kind::BOOL)};
     const auto vtable{TRY(comp_.vtable_for(*applied))};
     const auto spilled{TRY(spill_dyn(object, *dyn, src))};
