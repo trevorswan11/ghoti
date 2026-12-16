@@ -71,7 +71,8 @@ pub const HashSet = fn(
         };
 
         /// The hash of a value.
-        pub const hash = fn(&self, value: &auto): u64 where @TypeOf(*value): Hashable {
+        pub const hash = fn(&self, value: &auto): u64 where
+            std.meta.Child(@TypeOf(value)): Hashable {
             let mut h = H.new(self.hash_seed());
             value.hash(&mut h);
             return h.finish();
@@ -84,6 +85,11 @@ pub const HashSet = fn(
         /// Settles the seed before the first value goes in.
         const settle_seed = fn(&mut self): void {
             if (self.seed.is_some()) return;
+            // Compile time has no randomness, and its tables are the same in every build
+            if comptime {
+                self.seed = .some(NonZero(u64).new_unchecked(table_.comptime_seed));
+                return;
+            }
             @cfg (std.os.HAS_BACKEND) {
                 // A random 0 can't be a `NonZero`, so it's taken as 1
                 let fresh = NonZero(u64).new(std.hash.random_seed());
@@ -95,7 +101,9 @@ pub const HashSet = fn(
         const find = fn(
             &self,
             q: &auto,
-        ): Option(&K) where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
+        ): Option(&K) where
+            std.meta.Child(@TypeOf(q)): Equivalent(K),
+            std.meta.Child(@TypeOf(q)): Hashable {
             if (self.table.is_empty()) return .none;
             let eq = fn(value: &K): bool {
                 return Equivalent(K).equivalent(q, value);
@@ -251,7 +259,9 @@ pub const HashSet = fn(
         pub const contains = fn(
             &self,
             q: &auto,
-        ): bool where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
+        ): bool where
+            std.meta.Child(@TypeOf(q)): Equivalent(K),
+            std.meta.Child(@TypeOf(q)): Hashable {
             return self.find(q).is_some();
         };
 
@@ -259,7 +269,9 @@ pub const HashSet = fn(
         pub const get = fn(
             &self,
             q: &auto,
-        ): Option(&K) where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
+        ): Option(&K) where
+            std.meta.Child(@TypeOf(q)): Equivalent(K),
+            std.meta.Child(@TypeOf(q)): Hashable {
             return self.find(q);
         };
 
@@ -286,7 +298,9 @@ pub const HashSet = fn(
             allocator: Allocator,
             q: &auto,
             make: impl Fn(): K,
-        ): Result(&K, AllocError) where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
+        ): Result(&K, AllocError) where
+            std.meta.Child(@TypeOf(q)): Equivalent(K),
+            std.meta.Child(@TypeOf(q)): Hashable {
             if (self.find(q)) |found| return .ok(found);
             let value = make();
             @assert(Equivalent(K).equivalent(q, value), "`make` returned a value not equal to `q`");
@@ -386,7 +400,9 @@ pub const HashSet = fn(
         pub const remove = fn(
             &mut self,
             q: &auto,
-        ): bool where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
+        ): bool where
+            std.meta.Child(@TypeOf(q)): Equivalent(K),
+            std.meta.Child(@TypeOf(q)): Hashable {
             return self.take(q).is_some();
         };
 
@@ -394,7 +410,9 @@ pub const HashSet = fn(
         pub const take = fn(
             &mut self,
             q: &auto,
-        ): Option(K) where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
+        ): Option(K) where
+            std.meta.Child(@TypeOf(q)): Equivalent(K),
+            std.meta.Child(@TypeOf(q)): Hashable {
             if (self.table.is_empty()) return .none;
             let eq = fn(value: &K): bool {
                 return Equivalent(K).equivalent(q, value);

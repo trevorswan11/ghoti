@@ -103,9 +103,23 @@ const ring = fn(alloc: std.mem.Allocator): ^Node {
 const start: ^Node = ring(std.heap.comptime_allocator); // two globals, pointing at each other` }
 		</code>
 	</pre>
+	<h2>Blocks used as bytes</h2>
+	<ul>
+		<li>
+			A block that is used as bytes before any cast, as <code>{ "std.mem.Allocator.alloc_layout" }</code> does, holds a value of any type at any offset instead of one array
+			<ul>
+				<li>Pointer arithmetic moves through it, and a cast pointer reads and writes the type it points at</li>
+				<li>A read of a different type than was written is assembled from the bytes of what is there, when those values have a bit layout, as integers, enums, packed types and vectors do</li>
+				<li>Copying bytes copies whole values, so a <code>{ "@memcpy" }</code> of a struct's bytes copies the struct</li>
+			</ul>
+		</li>
+		<li><code>std.HashMap</code> and <code>std.HashSet</code> lay their tables out this way, and run at compile time. A map made there hashes with a fixed seed, since compile time has no randomness</li>
+		<li><code>{ "@intFromPtr" }</code> of heap memory gives a number that only compile-time code can use to compare and subtract addresses in one block</li>
+	</ul>
 	<h2>Limits</h2>
 	<ul>
-		<li><code>std.HashMap</code> and <code>std.HashSet</code> lay out several arrays in one allocation and compute on addresses, so they don't run at compile time yet</li>
+		<li>A block used as bytes can't become a global yet, so a table a map built can't be kept in a <code>const</code>. Copy what it holds into a slice, as <code>std.ArrayList</code>'s owned slice can be</li>
+		<li>A <code>std.HashMap</code> can't itself be a <code>const</code> in any case, since it holds mutable pointers</li>
 		<li>A block over 2<sup>24</sup> elements can't become a global</li>
 	</ul>
 }

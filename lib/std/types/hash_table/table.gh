@@ -8,6 +8,9 @@ import "control.gh" as control;
 import "bucket.gh" as bucket_;
 import "raw.gh" as raw;
 
+/// The seed a map or set made at compile time hashes with, which has no randomness to draw on.
+pub const comptime_seed: u64 = 0x9e37_79b9_7f4a_7c15;
+
 const Option = std.Option;
 const Result = std.Result;
 const Allocator = std.mem.Allocator;

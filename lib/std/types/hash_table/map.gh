@@ -85,7 +85,7 @@ pub const HashMap = fn(
         };
 
         /// The hash of a key.
-        pub const hash = fn(&self, key: &auto): u64 where @TypeOf(*key): Hashable {
+        pub const hash = fn(&self, key: &auto): u64 where std.meta.Child(@TypeOf(key)): Hashable {
             let mut h = H.new(self.hash_seed());
             key.hash(&mut h);
             return h.finish();
@@ -98,6 +98,11 @@ pub const HashMap = fn(
         /// Settles the seed before the first entry goes in.
         const settle_seed = fn(&mut self): void {
             if (self.seed.is_some()) return;
+            // Compile time has no randomness, and its tables are the same in every build
+            if comptime {
+                self.seed = .some(NonZero(u64).new_unchecked(table_.comptime_seed));
+                return;
+            }
             @cfg (std.os.HAS_BACKEND) {
                 // A random 0 can't be a `NonZero`, so it's taken as 1
                 let fresh = NonZero(u64).new(std.hash.random_seed());
@@ -109,7 +114,9 @@ pub const HashMap = fn(
         const find_pair = fn(
             &mut? self,
             q: &auto,
-        ): Option(&mut? Pair) where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
+        ): Option(&mut? Pair) where
+            std.meta.Child(@TypeOf(q)): Equivalent(K),
+            std.meta.Child(@TypeOf(q)): Hashable {
             if (self.table.is_empty()) return .none;
             let eq = fn(kv: &Pair): bool {
                 return Equivalent(K).equivalent(q, kv.0);
@@ -263,7 +270,9 @@ pub const HashMap = fn(
         pub const get = fn(
             &mut? self,
             q: &auto,
-        ): Option(&mut? V) where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
+        ): Option(&mut? V) where
+            std.meta.Child(@TypeOf(q)): Equivalent(K),
+            std.meta.Child(@TypeOf(q)): Hashable {
             let kv = self.find_pair(q)?;
             return .some(&mut? kv.1);
         };
@@ -272,7 +281,9 @@ pub const HashMap = fn(
         pub const get_key_value = fn(
             &mut? self,
             q: &auto,
-        ): Option(struct { &K, &mut? V }) where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
+        ): Option(struct { &K, &mut? V }) where
+            std.meta.Child(@TypeOf(q)): Equivalent(K),
+            std.meta.Child(@TypeOf(q)): Hashable {
             let kv = self.find_pair(q)?;
             return .some(.{ &kv.0, &mut? kv.1 });
         };
@@ -281,7 +292,9 @@ pub const HashMap = fn(
         pub const contains_key = fn(
             &self,
             q: &auto,
-        ): bool where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
+        ): bool where
+            std.meta.Child(@TypeOf(q)): Equivalent(K),
+            std.meta.Child(@TypeOf(q)): Hashable {
             return self.find_pair(q).is_some();
         };
 
@@ -324,7 +337,9 @@ pub const HashMap = fn(
         pub const remove = fn(
             &mut self,
             q: &auto,
-        ): Option(V) where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
+        ): Option(V) where
+            std.meta.Child(@TypeOf(q)): Equivalent(K),
+            std.meta.Child(@TypeOf(q)): Hashable {
             let kv = self.remove_entry(q)?;
             return .some(kv.1);
         };
@@ -333,7 +348,9 @@ pub const HashMap = fn(
         pub const remove_entry = fn(
             &mut self,
             q: &auto,
-        ): Option(Pair) where @TypeOf(*q): Equivalent(K), @TypeOf(*q): Hashable {
+        ): Option(Pair) where
+            std.meta.Child(@TypeOf(q)): Equivalent(K),
+            std.meta.Child(@TypeOf(q)): Hashable {
             if (self.table.is_empty()) return .none;
             let eq = fn(kv: &Pair): bool {
                 return Equivalent(K).equivalent(q, kv.0);

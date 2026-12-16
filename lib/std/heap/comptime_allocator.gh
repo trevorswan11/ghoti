@@ -124,3 +124,49 @@ test ComptimeAllocator "std's allocating functions run at compile time" {
     @expect(text.len == 3uz);
     @expect(std.mem.eql(u8, sum, "2 + 40 = 42"));
 }
+
+const squares_kept = fn(allocator: std.mem.Allocator, n: u32): u64 {
+    @setEvalUnrollLimit(10000);
+    let mut map: std.HashMap(u32, u64) = .empty;
+    for (0u32..n) |i| {
+        _ = map.insert(allocator, i, @as(u64, i) * i)!;
+    }
+    for (0u32..n) |i| {
+        if (i % 3 == 0) {
+            _ = map.remove(&i);
+        }
+    }
+
+    let mut total: u64 = 0;
+    let mut entries = map.iter();
+    while (entries.next()) |pair| {
+        total += pair.1;
+    }
+    let seven: u32 = 7;
+    total += *map.get(&seven).unwrap() * 1000;
+    map.deinit(allocator);
+    return total;
+};
+
+const distinct = fn(allocator: std.mem.Allocator, values: []u32): usize {
+    let mut set: std.HashSet(u32) = .empty;
+    for (values) |v| {
+        _ = set.insert(allocator, v)!;
+    }
+    let n = set.len();
+    set.deinit(allocator);
+    return n;
+};
+
+test ComptimeAllocator "a HashMap and a HashSet grow, are read and freed at compile time" {
+    const total = squares_kept(std.heap.comptime_allocator, 50);
+    let mut want: u64 = 49 * 1000;
+    for (0u64..50u64) |i| {
+        if (i % 3 != 0) want += i * i;
+    }
+    @expect(total == want);
+
+    const values = [_]u32{ 5, 3, 5, 9, 3, 1 };
+    const count = distinct(std.heap.comptime_allocator, values[0..]);
+    @expect(count == 4uz);
+}

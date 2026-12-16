@@ -1894,6 +1894,14 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - At compile time a pointer may be cast between a slice and its sentinel form, as `*@ptrCast(^mut [:0]mut T, ^mut s)`, and a known `[:0]T` that isn't a string coerces to `[]T`
 - The language server stops compile-time allocations past `comptimeHeapLimit`, 256 MiB of blocks not yet freed by default (#1295)
 - A "Compile-time Allocation" docs page (#1295)
+- `std.HashMap` and `std.HashSet` run at compile time with `std.heap.comptime_allocator`, hashing with a fixed seed there (#1296)
+    - A heap block used as bytes before any cast, as `std.mem.Allocator.alloc_layout` gives, holds a value of any type at any offset; reads of another type are assembled from the bytes of values with a bit layout, and byte copies copy whole values
+    - Pointer arithmetic, `@maskedLoad` and `@intFromPtr` of heap memory work at compile time
+    - A table such a block holds can't be kept in a `const` yet
+- `std.meta.Child(T)` is the type a pointer or reference type points at, and `std.meta.Elem` takes vectors too; std uses them in place of `@TypeOf(*p)` and `@TypeOf(s[0])`, which read memory when they run at compile time (#1296)
+- Fixed: a closure made at compile time that captured the address of an immutable local saw the first such capture in every later call (#1296)
+- Fixed: a closure made at compile time that captured an address of compile-time memory crashed the compiler, or failed with "a compile-time local that has ended" (#1296)
+- Fixed: a closure made at compile time inside a generic body could run another instance's copy of it when their captures matched (#1296)
 - `@addWithOverflow`, `@subWithOverflow`, `@mulWithOverflow` and `@shlWithOverflow` work at compile time, where they needed runtime, so `std.math.checked_add` and its kin fold (#1293)
 - Fixed: compile-time code storing through a reference from inside a runtime branch, as `if (x) { comptime { bump(&mut n); } }`, changed `n` as if the branch always ran; it is now the error a direct store there gives (#1293)
 - Fixed: runtime code the compiler tried at compile time and then gave up on could keep its stores to compile-time memory made before it (#1293)
