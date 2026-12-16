@@ -1691,6 +1691,7 @@ auto analyzer::fold_match(const std::vector<match_arm>&                arms,
                           const source& src) -> result<stdx::option<operand>> {
     // A failure only means the match runs at runtime, so nothing it records is kept
     const auto before{comp_.speculate()};
+    const auto folding{comp_.folding_scope(comp_.folds_for_runtime() || !is_comptime())};
     const auto folded{[&] -> result<operand> {
         const auto                                scope{comptime_scope()};
         std::vector<operand>                      scrutinees;

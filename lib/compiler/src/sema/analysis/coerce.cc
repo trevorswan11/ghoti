@@ -931,6 +931,7 @@ auto analyzer::slice_literal_as(slice_literal lit, sema::type& target, const sou
     // A known array lives in a hidden read-only global, so the slice may outlive the expression
     const auto before{comp_.speculate()};
     const auto folded{[&] {
+        const auto folding{comp_.folding_scope(comp_.folds_for_runtime() || !is_comptime())};
         const auto scope{comptime_scope()};
         return init_as(lit.init, array, src);
     }()};

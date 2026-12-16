@@ -94,8 +94,13 @@ auto compilation::call_comptime(const unit&            caller,
     const bool borrows{std::ranges::any_of(
         key.args, [&](ip::index arg) { return holds_memory(constants(), arg); })};
     if (const auto found{memo_.find(key)}; !borrows && found != memo_.end()) {
-        if (!found->second) { return stdx::err{stop::POISON}; }
-        return *found->second;
+        const auto& memo{found->second};
+        if (!memo.value) { return stdx::err{stop::POISON}; }
+        if (memo.differs_at_runtime) {
+            if (folds_for_runtime_) { return needs_runtime(caller, src); }
+            note_differs_at_runtime();
+        }
+        return *memo.value;
     }
 
     if (calls_.size() >= limits_.recursion) {
@@ -118,11 +123,14 @@ auto compilation::call_comptime(const unit&            caller,
     }()};
     limits_ = saved;
     const bool impure{calls_.back().impure};
+    const bool differs_at_runtime{calls_.back().differs_at_runtime};
     calls_.pop_back();
 
     // A call that needed a runtime value or stopped early is retried by its next use
     if (!impure && !borrows && (value || value.error() == stop::POISON)) {
-        memo_.emplace(std::move(key), value ? memo_entry{*value} : memo_entry{});
+        memo_.emplace(std::move(key),
+                      memo_entry{.value = value ? stdx::option<operand>{*value} : stdx::none,
+                                 .differs_at_runtime = differs_at_runtime});
     }
 
     return value;
@@ -203,7 +211,7 @@ auto compilation::abandon(const speculation& s) -> void {
     // A call that failed here lost its error with the diagnostics, so its next use runs it again
     std::vector<memo_key> failed;
     for (usize i{s.memo}; i < memo_.values().size(); ++i) {
-        if (!memo_.values()[i].second) { failed.emplace_back(memo_.values()[i].first); }
+        if (!memo_.values()[i].second.value) { failed.emplace_back(memo_.values()[i].first); }
     }
     for (const auto& key : failed) { memo_.erase(key); }
 

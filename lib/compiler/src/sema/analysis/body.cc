@@ -476,6 +476,9 @@ auto analyzer::tested_call(inst_id inst) -> result<operand> {
     // Run again like an analyzed instruction so operands are read at comptime too
     values_.insert_or_assign(inst, operand{gir::value{}});
     const auto folded{[&] {
+        // An `if comptime` condition is compile-time code, any other stands in for a runtime call
+        const bool for_runtime{!is_comptime() && !comptime_tests_.contains(inst)};
+        const auto folding{comp_.folding_scope(comp_.folds_for_runtime() || for_runtime)};
         const auto scope{comptime_scope()};
         return reevaluate(inst_ref(inst), src_of(inst));
     }()};

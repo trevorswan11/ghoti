@@ -48,6 +48,8 @@ struct comptime_frame {
     // Allocations from here on belong to the call, so storing below it makes the call impure
     u32  alloc_base;
     bool impure{false};
+    // It took an arm or a value only a compile-time call gets
+    bool differs_at_runtime{false};
 };
 
 // A memoized compile-time call
