@@ -446,8 +446,8 @@ context::context(mod::module_manager& modules,
       build_mode{parent.build_mode}, warnings{parent.warnings},
       user_type_names{*arena.make<type_name_map>(parent.user_type_names)},
       applied_impls{parent.applied_impls}, eval_unroll_limit{parent.eval_unroll_limit},
-      eval_step_limit{parent.eval_step_limit}, c_types{parent.c_types},
-      prelude_injected{parent.prelude_injected} {}
+      eval_step_limit{parent.eval_step_limit}, eval_heap_limit{parent.eval_heap_limit},
+      c_types{parent.c_types}, prelude_injected{parent.prelude_injected} {}
 
 auto context::freeze() -> void { pool.intern().freeze(); }
 

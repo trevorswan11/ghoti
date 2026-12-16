@@ -99,3 +99,28 @@ const created = fn(allocator: std.mem.Allocator): i32 {
 test ComptimeAllocator "create and destroy" {
     @expect(comptime created(std.heap.comptime_allocator) == 42);
 }
+
+const joined = fn(allocator: std.mem.Allocator): []u8 {
+    let parts: [3][]u8 = .{ "a", "bc", "def" };
+    return std.mem.join(u8, allocator, "/", parts[0..])!;
+};
+
+const duped = fn(allocator: std.mem.Allocator): [:0]u8 {
+    let plain = allocator.dupe(u8, "hey")!;
+    defer allocator.free(plain);
+    return allocator.dupeZ(u8, plain)!;
+};
+
+const printed = fn(allocator: std.mem.Allocator): []u8 {
+    return std.fmt.alloc_print(allocator, "{} + {} = {}", 2, 40, 42)!;
+};
+
+test ComptimeAllocator "std's allocating functions run at compile time" {
+    const path = joined(std.heap.comptime_allocator);
+    const text = duped(std.heap.comptime_allocator);
+    const sum = printed(std.heap.comptime_allocator);
+    @expect(std.mem.eql(u8, path, "a/bc/def"));
+    @expect(std.mem.eql(u8, text, "hey"));
+    @expect(text.len == 3uz);
+    @expect(std.mem.eql(u8, sum, "2 + 40 = 42"));
+}

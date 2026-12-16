@@ -27,6 +27,7 @@ var Nav = []NavSection{
 		Items: []NavItem{
 			{Title: "Arrays", Slug: "syntax/arrays", Component: pages.SyntaxArraysPage},
 			{Title: "Comparisons", Slug: "syntax/comparisons", Component: pages.SyntaxComparisonsPage},
+			{Title: "Compile-time Allocation", Slug: "syntax/comptime_allocation", Component: pages.SyntaxComptimeAllocationPage},
 			{Title: "Control Flow", Slug: "syntax/control_flow", Component: pages.SyntaxControlFlowPage},
 			{Title: "Declarations", Slug: "syntax/declarations", Component: pages.SyntaxDeclarationsPage},
 			{Title: "Enums", Slug: "syntax/enums", Component: pages.SyntaxEnumsPage},

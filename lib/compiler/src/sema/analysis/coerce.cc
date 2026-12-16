@@ -637,6 +637,18 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
             return operand{gir::value::constant(pool, *f, target).constant_index()};
         }
 
+        // A known sentinel slice is the plain slice of the same elements
+        const auto from_slice{from.get_data().as_opt<sema::types::slice>()};
+        const auto to_slice{target.get_data().as_opt<sema::types::slice>()};
+        const bool held{v.data.is<ip::address_value>() || v.data.is<ip::memory_value>() ||
+                        v.data.is<ip::aggregate_value>()};
+        if (held && from_slice && to_slice && from_slice->null_terminated &&
+            !to_slice->null_terminated &&
+            sema::is_same_unqualified(from_slice->underlying, to_slice->underlying) &&
+            (target.is_constant() || !from.is_constant())) {
+            return operand{pool.intern(ip::value_data{v.data}, target)};
+        }
+
         // A string's bytes view as a read-only slice, a sentinel one only from a sentinel string
         if (const auto text{v.data.as_opt<std::string>()};
             text && target.get_kind() == sema::type_kind::SLICE && target.is_constant()) {

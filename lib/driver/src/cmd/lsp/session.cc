@@ -53,6 +53,7 @@ analysis_session::analysis_session(mod::overlay_loader&            loader,
     ctx_.runtime_safety  = cmd::build::mode_has_runtime_safety(config.mode);
     ctx_.warnings        = config.warnings;
     ctx_.eval_step_limit = config.comptime_step_limit;
+    ctx_.eval_heap_limit = config.comptime_heap_limit;
 
     // Translations go in the workspace's cache, or the user's where no workspace says which
     std::error_code ec;

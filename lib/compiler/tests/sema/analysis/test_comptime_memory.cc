@@ -1023,4 +1023,18 @@ TEST_CASE("Indexing a slice of a `let mut` global at compile time needs runtime"
                           sema::error::COMPTIME_EVALUATION_FAILED));
 }
 
+TEST_CASE("A compile-time slice is cast to its sentinel form and coerces back") {
+    const auto run{helpers::analyze_accepted(R"(
+        const t = fn(): usize {
+            let mut buf: [4]mut u8 = .{ 1, 2, 3, 0 };
+            let mut plain: []mut u8 = buf[0..3];
+            let z: [:0]mut u8 = *@ptrCast(^mut [:0]mut u8, ^mut plain);
+            let back: []u8 = z;
+            return back.len * 10 + @as(usize, z[2]);
+        };
+        const v: i32 = @intCast(t());
+    )")};
+    CHECK(run.int_value("v") == 33);
+}
+
 } // namespace ghoti::tests
