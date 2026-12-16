@@ -66,7 +66,7 @@ Many build functions heavily reference [allyourcodebase](https://github.com/ally
 ```ghoti
 import std;
 
-pub const main = fn(_args: [][:0]u8): std.Result(void, std.fmt.Error) {
+pub const main = fn(): std.Result(void, std.fmt.Error) {
     return std.io.println("Hello, world!");
 };
 ```
@@ -78,12 +78,14 @@ This is by far the easiest way to get started with development. Just run `nix de
 ### For Others
 All you need to get started with ghoti development is git and a valid 0.17.1 Zig installation, which can be found [here](https://ziglang.org/download/).
 
-In either case, assuming you have the git and Zig prerequisites on your system, building ghoti is as easy as running:
+### Installing the Compiler
+Installing the compiler itself is as easy as running:
 ```sh
 git clone https://github.com/trevorswan11/ghoti
 cd ghoti
-zig build --release
+zig build install-ghoti
 ```
+This installs an optimized compiler to `zig-out/ghoti` and its libraries to that directory's `lib`. The installation prefix can be modified through the build system's args with the `-p <prefix>` flag. Once built, add the installed `bin` directory to your `PATH` and `ghoti` will find its standard library and other dependencies in the `lib` directory automatically. You can verify the compiler's configuration with `ghoti env`.
 
 ## Language Website
 The language's website is written with [Go](https://go.dev/), [HTMX](https://htmx.org/), and [templ](https://github.com/a-h/templ). To build the website, you'll need [go1.26.3](https://go.dev/dl/) on top of the aforementioned Zig version. Once these dependencies are installed, you simply have to run `zig build site`, producing a binary in the `zig-out` directory. 
