@@ -2,7 +2,7 @@ import std;
 
 test "compile-time concatenation" {
     const combined = "a" ++ "b" ++ "c";
-    @expect(std.mem.eql(u8, combined, "abc"));
+    @expect(std.mem.eql(u8, combined[..], "abc"));
 }
 
 const plain: [2]u8 = .{ 1, 2 };
