@@ -1209,9 +1209,12 @@ auto analyzer::analyze_global(decl_id                          decl,
     // An `undefined` that isn't given a storable type has nothing to store
     const bool undefined_type{!declared || declared->get_kind() == sema::type_kind::UNDEFINED};
     if (undefined_type && type_of(value).get_kind() == sema::type_kind::UNDEFINED) { return value; }
-    const auto stored{
+    const auto coerced{
         declared ? TRY(coerce_to(value, *declared, src, {.what = use_site::kind::STORE})) : value};
-    const auto  index{*comptime_value(stored)};
+
+    // Heap memory it holds becomes read-only globals, which outlast the compilation
+    const auto  index{TRY(freeze_heap(*comptime_value(coerced), src))};
+    const auto  stored{index == *comptime_value(coerced) ? coerced : operand{index}};
     auto&       type{declared ? *declared : type_of(stored)};
     const bool  is_mutable{d.has(decl_flags::MUT)};
     const auto& data{pool.value_at(index).data};

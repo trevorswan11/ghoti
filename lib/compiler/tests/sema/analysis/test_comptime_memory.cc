@@ -945,4 +945,82 @@ pub const main = fn(): i32 {
     }));
 }
 
+TEST_CASE("Heap memory a `const` holds becomes read-only") {
+    const auto first{[](std::string_view program) -> std::string {
+        const auto found{
+            helpers::analysis_run{std::string{HEAP} + std::string{program}}.messages()};
+        return found.empty() ? std::string{} : found.front();
+    }};
+
+    // A mutable pointer can't point into a read-only global, even inside what is kept
+    CHECK(first(R"(
+        const make = fn(): []mut u32 { return @sliceFromPtr(@ptrCast(^mut u32, heap(4, 4)), 1uz); };
+        const kept: []mut u32 = make();
+    )")
+              .starts_with("Compile-time heap memory becomes a read-only global here, so a "
+                           "'[]mut u32' can't point into it"));
+    CHECK(first(R"(
+        const List = struct { items: []mut u32 };
+        const make = fn(): List {
+            return .{ .items = @sliceFromPtr(@ptrCast(^mut u32, heap(4, 4)), 1uz) };
+        };
+        const kept: List = make();
+    )")
+              .starts_with("Compile-time heap memory becomes a read-only global here"));
+
+    // A block given as a comptime argument is frozen, so the caller can't change it after
+    const auto after{helpers::analysis_run{std::string{HEAP} + R"(
+        const first_of = fn(comptime s: []u32): u32 { return s[0]; };
+        const t = fn(): u32 {
+            let s = @sliceFromPtr(@ptrCast(^mut u32, heap(8, 4)), 2uz);
+            s[0] = 1;
+            s[1] = 2;
+            let got = first_of(s);
+            s[0] = 5;
+            return got;
+        };
+        const v = t();
+    )"}
+                         .messages()};
+    CHECK(std::ranges::contains(
+        after, "This compile-time memory became a read-only global, so it can't be written"));
+}
+
+TEST_CASE("A compile-time block given as a comptime argument names its instance by contents") {
+    const auto run{helpers::analyze_accepted(std::string{HEAP} + R"(
+        const sum = fn(comptime s: []u32): u32 { return s[0] + s[1]; };
+        const make = fn(a: u32, b: u32): []u32 {
+            let s = @sliceFromPtr(@ptrCast(^mut u32, heap(8, 4)), 2uz);
+            s[0] = a;
+            s[1] = b;
+            return s;
+        };
+        const t = fn(): u32 { return sum(make(1, 2)) * 10 + sum(make(3, 4)); };
+        const v: i32 = @intCast(t());
+    )")};
+    CHECK(run.int_value("v") == 37);
+}
+
+TEST_CASE("An escaping compile-time local suggests the compile-time allocator") {
+    const auto found{helpers::analysis_run{R"(
+        const t = fn(): []i32 {
+            let mut buf: [2]mut i32 = .{ 1, 2 };
+            return buf[0..2];
+        };
+        const v = t();
+    )"}
+                         .messages()};
+    REQUIRE(!found.empty());
+    CHECK(found.front().ends_with("or allocate it with `std.heap.comptime_allocator`"));
+}
+
+TEST_CASE("Indexing a slice of a `let mut` global at compile time needs runtime") {
+    CHECK(helpers::raised(R"(
+        let mut g: [3]u32 = .{ 1, 2, 3 };
+        const s: []u32 = g[0..2];
+        const x = s[1];
+    )",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+}
+
 } // namespace ghoti::tests

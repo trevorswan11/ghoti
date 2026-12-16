@@ -136,14 +136,15 @@ auto module_t::prune_unreachable(gsl::span<const std::string_view> roots) -> voi
         if (global_names.contains(name)) { referenced_globals.insert(name); }
         enqueue_fn(name);
     }};
-    const auto scan_value{[&](const value& v) {
-        if (const auto s{v.literal_opt<std::string>(constants_)}) { note_symbol(*s); }
-    }};
-    const auto scan_constant{[&](this auto&& self, ip::index at) -> void {
-        if (constants_.is_type(at)) { return; }
+    ankerl::unordered_dense::set<u32> scanned;
+    const auto                        scan_constant{[&](this auto&& self, ip::index at) -> void {
+        if (constants_.is_type(at) || !scanned.insert(std::to_underlying(at)).second) { return; }
         const auto& data{constants_.value_at(at).data};
         if (const auto s{data.as_opt<std::string>()}) { note_symbol(*s); }
-        if (const auto addr{data.as_opt<ip::address_value>()}) { note_symbol(addr->symbol); }
+        if (const auto addr{data.as_opt<ip::address_value>()}) {
+            note_symbol(addr->symbol);
+            for (const auto p : addr->pointee) { self(p); }
+        }
         if (const auto dyn{data.as_opt<ip::dyn_value>()}) {
             if (!dyn->data_symbol.empty()) { note_symbol(dyn->data_symbol); }
             if (!dyn->vtable_symbol.empty()) { note_symbol(dyn->vtable_symbol); }
@@ -155,6 +156,10 @@ auto module_t::prune_unreachable(gsl::span<const std::string_view> roots) -> voi
         } else if (const auto un{data.as_opt<ip::union_value>()}) {
             for (const auto p : un->payload) { self(p); }
         }
+    }};
+    // A constant operand names the symbols its addresses and functions are at
+    const auto scan_value{[&](const value& v) {
+        if (const auto at{v.data.as_opt<ip::index>()}) { scan_constant(*at); }
     }};
 
     // Roots: caller entry points + every non-extern root-module function, and everything exported

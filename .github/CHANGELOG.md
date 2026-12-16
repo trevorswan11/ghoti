@@ -1884,6 +1884,12 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A block takes its type from its first `@ptrCast`: `@ptrCast(^mut T, p)` makes it an array of `T`, and a size or alignment that doesn't fit `T` is an error
     - Using a block after `@comptimeFree`, freeing it twice, or freeing what isn't a block's start is an error, with a note at the `free`
     - A block lasts until it is freed, past the call that made it; one never freed isn't an error
+- Heap memory that reaches a `const`, runtime code through a `comptime` expression, or a `comptime` argument is frozen into hidden read-only globals, one per block, so `const primes: []u32 = primes_below(std.heap.comptime_allocator, 1000);` builds a table runtime code reads (#1294)
+    - Addresses into one block share its global, and blocks that point at each other link up
+    - A `[]mut T` or `^mut T` into frozen memory is an error, as are writing or freeing a block once frozen. A `std.ArrayList` can't itself be a `const`; its owned slice can
+    - An instance given a block as a `comptime` argument is named by the block's contents
+- Fixed: a module-level `const` holding the address of part of another global, like a slice of it, was emitted zeroed when nothing else named that global (#1294)
+- Fixed: indexing a slice of a `let mut` global at compile time crashed the compiler; it is now the error a runtime value there gives (#1294)
 - `@addWithOverflow`, `@subWithOverflow`, `@mulWithOverflow` and `@shlWithOverflow` work at compile time, where they needed runtime, so `std.math.checked_add` and its kin fold (#1293)
 - Fixed: compile-time code storing through a reference from inside a runtime branch, as `if (x) { comptime { bump(&mut n); } }`, changed `n` as if the branch always ran; it is now the error a direct store there gives (#1293)
 - Fixed: runtime code the compiler tried at compile time and then gave up on could keep its stores to compile-time memory made before it (#1293)

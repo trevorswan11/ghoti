@@ -1394,6 +1394,13 @@ auto analyzer::as_runtime(const operand& op, const source& src) -> result<gir::v
                             comp_.ctx().type_display_name(comp_.constants().type_at(*index))));
         }
 
+        // Heap memory reaching runtime code becomes read-only globals, which the code reads
+        if (comp_.holds_heap_memory(*index)) {
+            TRY(require_runtime(src));
+            if (comp_.speculating_runtime()) { return comp_.needs_runtime(u_, src); }
+            return as_runtime(operand{TRY(freeze_heap(*index, src))}, src);
+        }
+
         const auto& data{comp_.constants().value_at(*index).data};
 
         // A compile-time `dyn` reaches runtime code as the fat pointer it stands for

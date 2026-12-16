@@ -74,6 +74,13 @@ auto compilation::holds_memory_from(ip::index value, u32 base) -> bool {
     });
 }
 
+auto compilation::holds_heap_memory(ip::index value) -> bool {
+    return any_memory(constants(), value, [&](const ip::memory_value& memory) {
+        const auto alloc{alloc_of(memory)};
+        return alloc && alloc->heap;
+    });
+}
+
 auto memo_key_hash::operator()(const memo_key& key) const noexcept -> u64 {
     stdx::hasher h{static_cast<u64>(std::bit_cast<uptr>(key.fn))};
     for (const auto arg : key.args) { h.combine(std::to_underlying(arg)); }
@@ -128,10 +135,7 @@ auto compilation::call_comptime(const unit&            caller,
 
     // Two equal calls returning heap memory each have their own block
     const auto returned{value ? value->as_opt<ip::index>() : stdx::none};
-    const bool holds_heap{returned && any_memory(constants(), *returned, [&](const auto& memory) {
-                              const auto alloc{alloc_of(memory)};
-                              return alloc && alloc->heap;
-                          })};
+    const bool holds_heap{returned && holds_heap_memory(*returned)};
 
     // A call that needed a runtime value or stopped early is retried by its next use
     if (!impure && !borrows && !holds_heap && (value || value.error() == stop::POISON)) {
@@ -434,7 +438,8 @@ auto analyzer::reject_escaping_memory(ip::index value, const source& src) -> res
                         src,
                         sema::error::ESCAPING_LOCAL_REFERENCE,
                         "This value refers to a compile-time local, which ends with the evaluation "
-                        "that made it; return a copy instead, such as an array");
+                        "that made it; return a copy instead, such as an array, or allocate it "
+                        "with `std.heap.comptime_allocator`");
 }
 
 auto analyzer::require_comptime_int(const operand& op, const source& src) -> result<big_int> {

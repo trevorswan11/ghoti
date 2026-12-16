@@ -211,6 +211,13 @@ auto analyzer::store_comptime(const comptime_place& p, const operand& value, con
 
     // Runtime code tried at compile time may be abandoned, and its stores with it
     if (comp_.outlasts_speculation(p)) { return comp_.needs_runtime(u_, src); }
+    if (alloc.heap && alloc.heap->frozen) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::ASSIGNMENT_TO_CONST,
+                            "This compile-time memory became a read-only global, so it can't be "
+                            "written");
+    }
 
     // An element or field is stored in place, over what the memory held
     if (!p.path.empty()) {
@@ -640,6 +647,159 @@ auto analyzer::check_heap_use(const comptime_alloc& block, const source& src) ->
     return {};
 }
 
+auto analyzer::freeze_heap(ip::index value, const source& src) -> result<ip::index> {
+    if (!comp_.holds_heap_memory(value)) { return value; }
+    frozen_values done;
+    return freeze_value(value, done, src);
+}
+
+auto analyzer::freeze_value(ip::index value, frozen_values& done, const source& src)
+    -> result<ip::index> {
+    auto& pool{comp_.constants()};
+    if (pool.is_type(value)) { return value; }
+    if (const auto found{done.find(std::to_underlying(value))}; found != done.end()) {
+        return found->second;
+    }
+
+    // Interning may move the pool's storage, so what is read is copied out first
+    const auto data{pool.value_at(value).data};
+    const auto held_type{pool.value_at(value).type};
+    if (!held_type) { return value; }
+    auto&      type{*held_type};
+    const auto each{[&](std::vector<stdx::option<ip::index>> elements) -> result<ip::index> {
+        for (auto& element : elements) {
+            if (element) { element = TRY(freeze_value(*element, done, src)); }
+        }
+        return pool.intern(ip::aggregate_value{std::move(elements)}, type);
+    }};
+
+    auto frozen{value};
+    if (const auto memory{data.as_opt<ip::memory_value>()}) {
+        frozen = TRY(frozen_address(*memory, type, done, src));
+    } else if (const auto agg{data.as_opt<ip::aggregate_value>()}) {
+        frozen = TRY(each(agg->elements));
+    } else if (const auto un{data.as_opt<ip::union_value>()}) {
+        auto changed{*un};
+        for (auto& payload : changed.payload) { payload = TRY(freeze_value(payload, done, src)); }
+        frozen = pool.intern(std::move(changed), type);
+    } else if (const auto address{data.as_opt<ip::address_value>()}) {
+        auto changed{*address};
+        for (auto& pointee : changed.pointee) { pointee = TRY(freeze_value(pointee, done, src)); }
+        frozen = pool.intern(std::move(changed), type);
+    }
+
+    done.insert_or_assign(std::to_underlying(value), frozen);
+    return frozen;
+}
+
+auto analyzer::frozen_address(const ip::memory_value& memory,
+                              sema::type&             type,
+                              frozen_values&          done,
+                              const source&           src) -> result<ip::index> {
+    auto&      pool{comp_.constants()};
+    const auto block{comp_.alloc_of(memory)};
+    if (!block) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::ESCAPING_LOCAL_REFERENCE,
+                            "This address refers to a compile-time local that has ended");
+    }
+    if (!block->heap) { return pool.intern(memory, type); }
+    TRY(check_heap_use(*block, src));
+
+    const bool addresses{type.get_kind() == sema::type_kind::POINTER ||
+                         type.get_kind() == sema::type_kind::SLICE ||
+                         type.get_kind() == sema::type_kind::REFERENCE};
+    if (addresses && !type.is_constant()) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::ASSIGNMENT_TO_CONST,
+                            fmt::format("Compile-time heap memory becomes a read-only global here, "
+                                        "so a '{}' can't point into it; drop the `mut`",
+                                        comp_.ctx().type_display_name(type)));
+    }
+
+    const auto       symbol{TRY(frozen_block(memory.alloc, done, src))};
+    std::vector<u64> path{memory.path.begin(), memory.path.end()};
+    const bool       slice{type.get_kind() == sema::type_kind::SLICE};
+    if (slice && !memory.is_recast) { path.emplace_back(memory.offset); }
+
+    // What it points at, from the global's value, so compile-time code still reads through it
+    std::vector<ip::index> pointee;
+    const auto             whole{comp_.alloc_of(memory)->heap->frozen_value};
+    const auto             at{named_place(memory)};
+    if (whole && at && !memory.is_recast) {
+        const auto element_at{[&](ip::index from, u32 i) -> stdx::option<ip::index> {
+            const auto agg{known_as<ip::aggregate_value>(pool, from)};
+            if (!agg || i >= agg->elements.size()) { return stdx::none; }
+            return agg->elements[i];
+        }};
+        const auto reach{[&](gsl::span<const u32> steps) -> stdx::option<ip::index> {
+            stdx::option<ip::index> reached{*whole};
+            for (const auto i : steps) { reached = reached ? element_at(*reached, i) : stdx::none; }
+            return reached;
+        }};
+        const auto run{[&](gsl::span<const u32> array, u64 from, u64 count) {
+            const auto held{reach(array)};
+            for (u64 i{from}; held && i < from + count; ++i) {
+                const auto element{element_at(*held, static_cast<u32>(i))};
+                if (!element) {
+                    pointee.clear();
+                    return;
+                }
+                pointee.emplace_back(*element);
+            }
+        }};
+
+        const gsl::span<const u32> steps{memory.path};
+        auto&                      parent{at->path.size() > 1 ? *at->path[at->path.size() - 2].type
+                                                              : *comp_.alloc_of(memory)->type};
+        if (slice) {
+            run(steps, memory.offset, memory.len);
+        } else if (!steps.empty() && parent.get_data().is<sema::types::array>()) {
+            const auto len{parent.get_data().as<sema::types::array>().len};
+            run(steps.first(steps.size() - 1), steps.back(), len - steps.back());
+        } else if (const auto reached{reach(steps)}) {
+            pointee.emplace_back(*reached);
+        }
+    }
+
+    return pool.intern(ip::address_value{.symbol  = symbol,
+                                         .pointee = std::move(pointee),
+                                         .path    = std::move(path),
+                                         .len = slice ? stdx::option<u64>{memory.len} : stdx::none},
+                       type);
+}
+
+auto analyzer::frozen_block(u32 alloc, frozen_values& done, const source& src)
+    -> result<std::string> {
+    const comptime_place p{alloc};
+    if (const auto& symbol{comp_.alloc_at(p).heap->frozen}) { return *symbol; }
+
+    auto&       type{*comp_.alloc_at(p).type};
+    const auto& arr{type.get_data().as<sema::types::array>()};
+    if (arr.len > MAX_MATERIALIZED_ELEMENTS) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            fmt::format("A compile-time block of {} '{}' is too long to become a "
+                                        "global",
+                                        arr.len,
+                                        comp_.ctx().type_display_name(arr.underlying)));
+    }
+
+    // Named before its contents are frozen, so a block that reaches itself ends there
+    auto name{comp_.literal_global_name("comptime_heap")};
+    comp_.alloc_at(p).heap->frozen = name;
+    const auto contents{materialize(comp_.alloc_at(p).contents, type)};
+    const auto frozen{TRY(freeze_value(contents, done, src))};
+    comp_.alloc_at(p).heap->frozen_value = frozen;
+
+    auto& global{comp_.gir().add_global(name, type, true, stdx::none, gir::linkage::INTERNAL)};
+    global.const_init.emplace(frozen);
+    return name;
+}
+
 auto analyzer::builtin_comptime_alloc(gsl::span<const ref> args, const source& src)
     -> result<operand> {
     TRY(expect_arity(args, 2, src));
@@ -706,6 +866,14 @@ auto analyzer::builtin_comptime_free(gsl::span<const ref> args, const source& sr
                             sema::error::COMPTIME_EVALUATION_FAILED,
                             "This compile-time memory was already freed",
                             block->heap->freed);
+    }
+
+    if (block->heap->frozen) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            "This compile-time memory became a read-only global, so it can't be "
+                            "freed");
     }
 
     // A block's start is its first element, however deep the arrays it begins with go

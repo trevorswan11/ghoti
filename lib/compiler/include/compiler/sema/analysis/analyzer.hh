@@ -1631,6 +1631,19 @@ class analyzer {
     // Reports a use of a freed or untyped heap block
     [[nodiscard]] auto check_heap_use(const comptime_alloc& block, const source& src)
         -> result<void>;
+    // What freezing made of each value it has met, by index
+    using frozen_values = ankerl::unordered_dense::map<u32, ip::index>;
+    // `value` with each address into a heap block made an address of the global the block becomes
+    [[nodiscard]] auto freeze_heap(ip::index value, const source& src) -> result<ip::index>;
+    [[nodiscard]] auto freeze_value(ip::index value, frozen_values& done, const source& src)
+        -> result<ip::index>;
+    [[nodiscard]] auto frozen_address(const ip::memory_value& memory,
+                                      sema::type&             type,
+                                      frozen_values&          done,
+                                      const source&           src) -> result<ip::index>;
+    // The read-only global a heap block becomes, made the first time it is frozen
+    [[nodiscard]] auto frozen_block(u32 alloc, frozen_values& done, const source& src)
+        -> result<std::string>;
     // The memory an object's compile-time address names, held directly or in comptime memory
     [[nodiscard]] auto memory_target(const operand& object, const source& src)
         -> result<stdx::option<comptime_place>>;

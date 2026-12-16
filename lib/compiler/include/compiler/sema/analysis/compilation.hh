@@ -683,6 +683,8 @@ class compilation {
     }
     // Whether `value` holds an address in an allocation made from `base` on, which won't last
     [[nodiscard]] auto holds_memory_from(ip::index value, u32 base) -> bool;
+    // Whether `value` holds an address in a `@comptimeAlloc` block
+    [[nodiscard]] auto holds_heap_memory(ip::index value) -> bool;
     // A store makes impure every call in progress that didn't make the allocation
     auto note_store(const comptime_place& p) -> void;
     // Reads a module-level `comptime let mut` (mutable later), preventing call memoization
