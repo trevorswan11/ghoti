@@ -93,7 +93,10 @@ TEST_CASE("A capture's pattern that can fail says to match in the body, not to a
         std::tuple{"if (o) |.a(|v|)| { return v; } return 0;", CAPTURE_ADVICE},
         std::tuple{"while (o) |.a(|v|)| { return v; } return 0;", CAPTURE_ADVICE},
         std::tuple{"if (r) |_| {} else |.a(|v|)| { return v; } return 0;", CAPTURE_ADVICE},
-        std::tuple{"for (us) |.a(|v|)| { return v; } return 0;", CAPTURE_ADVICE})};
+        std::tuple{"for (us) |.a(|v|)| { return v; } return 0;", CAPTURE_ADVICE},
+        std::tuple{"const g = fn(): builtin.Result(i32, U) { errdefer |.a(|v|)| { _ = v; } "
+                   "return .{ .ok = 1 }; }; _ = g(); return 0;",
+                   CAPTURE_ADVICE})};
     CAPTURE(body);
     const auto run{helpers::analyze_rejected(fmt::format(R"(
         const U = union(enum) {{ a: i32, b: void }};

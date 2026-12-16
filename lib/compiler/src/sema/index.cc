@@ -203,7 +203,7 @@ class collector {
             return;
         case node_kind::ERRDEFER_STATEMENT: {
             const auto& deferred{tree_.get_as<ast::errdefer_stmt>(id)};
-            if (deferred.capture) { declare(*deferred.capture, symbol_kind::BINDING); }
+            if (deferred.capture) { declare(*deferred.capture); }
             return;
         }
         case node_kind::LABEL_EXPRESSION: {

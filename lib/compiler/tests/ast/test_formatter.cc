@@ -1515,6 +1515,10 @@ TEST_CASE("formatter formats errdefer statements") {
     CHECK(format_source("const f = fn(): void { errdefer |^e| cleanup(e); };\n") ==
           "const f = fn(): void {\n    errdefer |^e| cleanup(e);\n};\n");
     round_trips("const f = fn(): void {\n    errdefer |e| cleanup(e);\n};\n");
+    round_trips("const f = fn(): void {\n    errdefer |mut e| cleanup(e);\n};\n");
+    round_trips("const f = fn(): void {\n    errdefer |.{ .code = |c|, .line = |&l| }| "
+                "cleanup(c, l);\n};\n");
+    round_trips("const f = fn(): void {\n    errdefer |.{ |a|, _ }| cleanup(a);\n};\n");
 }
 
 TEST_CASE("formatter round-trips multiline string literals") {

@@ -123,9 +123,8 @@ struct defer_stmt {
 };
 
 struct errdefer_stmt {
-    stmt_handle                            deferred;
-    stdx::option<discardable_ident_handle> capture;
-    type_modifier                          modifier;
+    stmt_handle             deferred;
+    stdx::option<capture_t> capture;
 
     [[nodiscard]] static auto parse(syntax::parser& parser)
         -> stdx::result<stmt_handle, syntax::diagnostic>;

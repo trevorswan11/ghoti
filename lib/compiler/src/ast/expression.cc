@@ -849,8 +849,6 @@ namespace {
     -> stdx::result<capture_t, syntax::diagnostic>;
 [[nodiscard]] auto parse_capture_mut(syntax::parser& parser)
     -> stdx::result<bool, syntax::diagnostic>;
-[[nodiscard]] auto try_parse_capture(syntax::parser& parser)
-    -> stdx::result<stdx::option<capture_t>, syntax::diagnostic>;
 [[nodiscard]] auto wrap_captured_block(syntax::parser&                parser,
                                        const stdx::option<capture_t>& capture,
                                        block_handle                   block,
@@ -1981,12 +1979,13 @@ namespace {
     };
 }
 
-// A captured body runs inside the single arm that takes its capture's pattern apart
-[[nodiscard]] auto wrap_captured_body(syntax::parser&                parser,
-                                      const stdx::option<capture_t>& capture,
-                                      stmt_handle                    body,
-                                      bool                           is_comptime,
-                                      bool                           is_statement) -> stmt_handle {
+} // namespace
+
+auto wrap_captured_body(syntax::parser&                parser,
+                        const stdx::option<capture_t>& capture,
+                        stmt_handle                    body,
+                        bool                           is_comptime,
+                        bool                           is_statement) -> stmt_handle {
     if (!capture || !capture->pattern || !parser.synthesizes_default_wrappers()) { return body; }
     const auto tok{parser.get_current_token()};
     const auto matched{make_binding_match(parser,
@@ -1999,6 +1998,8 @@ namespace {
                                           true)};
     return parser.add_stmt<expr_stmt>(tok, matched, is_statement);
 }
+
+namespace {
 
 [[nodiscard]] auto wrap_captured_block(syntax::parser&                parser,
                                        const stdx::option<capture_t>& capture,
@@ -2058,13 +2059,16 @@ auto parse_capture_body(syntax::parser& parser) -> stdx::result<capture_t, synta
     return capture_t{.modifier = modifier, .payload = payload, .is_mut = is_mut};
 }
 
-// A capture after the current token, or none when no `|` follows
+} // namespace
+
 auto try_parse_capture(syntax::parser& parser)
     -> stdx::result<stdx::option<capture_t>, syntax::diagnostic> {
     if (!parser.peek_token_is(syntax::token_type_t::BW_OR)) { return stdx::none; }
     parser.advance(); // current == |
     return stdx::option<capture_t>{TRY(parse_capture_body(parser))};
 }
+
+namespace {
 
 struct capturing_alternate {
     stdx::option<stmt_handle> body;

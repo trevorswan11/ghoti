@@ -492,22 +492,7 @@ auto errdefer_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, s
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
 
-    stdx::option<discardable_ident_handle> capture;
-    type_modifier                          modifier;
-    if (parser.peek_token_is(syntax::token_type_t::BW_OR)) {
-        parser.advance();
-        if (parser.peek_token_is(syntax::token_type_t::UNDERSCORE)) {
-            parser.advance();
-            capture.emplace(parser.add_node<discardable_ident_handle, ast::discarded>(
-                parser.get_current_token()));
-        } else {
-            parser.advance();
-            modifier = type_modifier{parser.get_current_token()};
-            if (!modifier.is_value()) { parser.advance(); }
-            capture.emplace(TRY(identifier_expr::parse(parser)));
-        }
-        TRY(parser.expect_peek(syntax::token_type_t::BW_OR));
-    }
+    auto capture{TRY(try_parse_capture(parser))};
 
     if (parser.peek_token_is(syntax::token_type_t::END) ||
         parser.peek_token_is(syntax::token_type_t::SEMICOLON)) {
@@ -523,7 +508,8 @@ auto errdefer_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, s
                                syntax::error::ILLEGAL_DEFERRED_STATEMENT,
                                parser.get_span_of(*stmt));
     }
-    return parser.add_stmt<errdefer_stmt>(start_token, stmt, capture, modifier);
+    const auto deferred{wrap_captured_body(parser, capture, stmt, false, true)};
+    return parser.add_stmt<errdefer_stmt>(start_token, deferred, std::move(capture));
 }
 
 auto discard_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, syntax::diagnostic> {

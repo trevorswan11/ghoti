@@ -204,6 +204,17 @@ namespace ghoti::ast {
 [[nodiscard]] auto try_parse_variadic_fn(syntax::parser& parser)
     -> stdx::result<bool, syntax::diagnostic>;
 
+// A capture after the current token, or none when no `|` follows
+[[nodiscard]] auto try_parse_capture(syntax::parser& parser)
+    -> stdx::result<stdx::option<capture_t>, syntax::diagnostic>;
+
+// A captured body runs inside the single arm that takes its capture's pattern apart
+[[nodiscard]] auto wrap_captured_body(syntax::parser&                parser,
+                                      const stdx::option<capture_t>& capture,
+                                      stmt_handle                    body,
+                                      bool                           is_comptime,
+                                      bool                           is_statement) -> stmt_handle;
+
 // Optional `callconv(.ident)` between the parameter list and the return-type colon
 [[nodiscard]] auto try_parse_callconv(syntax::parser& parser)
     -> stdx::result<calling_convention, syntax::diagnostic>;
