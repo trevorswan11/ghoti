@@ -292,8 +292,7 @@ const TestArtifacts = struct {
             .{ .name = "GHOTI_MINGW_RUNTIME", .value = .{ .directory = MingwRuntime.build(b) } },
         });
         if (b.graph.host.result.os.tag == .windows and b.graph.environ_map.get("GHOTI_TEST_C_INCLUDE") == null) {
-            const mingw = b.pathJoin(&.{ std.fs.path.dirname(b.graph.zig_exe) orelse ".", "lib", "libc", "include", "any-windows-any" });
-            env.append(.{ .name = "GHOTI_TEST_C_INCLUDE", .value = .{ .string = mingw } });
+            env.append(.{ .name = "GHOTI_TEST_C_INCLUDE", .value = .{ .directory = MingwRuntime.headers(b) } });
         }
         return env.wrapped.items;
     }
