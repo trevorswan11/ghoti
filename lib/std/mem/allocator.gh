@@ -411,14 +411,9 @@ pub const Allocator = struct {
         @memcpy(new_buf[0uz..slice.len], slice);
         new_buf[slice.len] = @bitCast(0);
 
-        const Raw = extern struct {
-            ptr: ^mut T,
-            len: usize,
-        };
-
-        let mut raw = Raw{ .ptr = new_buf.ptr, .len = slice.len };
-        let z_slice = *(@ptrCast(^mut [:0]mut T, ^mut raw));
-        return .ok(z_slice);
+        // The same slice without the terminator in its length, which `[:0]` promises follows
+        let mut terminated = new_buf[0uz..slice.len];
+        return .ok(*@ptrCast(^mut [:0]mut T, ^mut terminated));
     };
 };
 

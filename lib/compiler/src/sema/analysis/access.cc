@@ -1594,7 +1594,19 @@ auto analyzer::analyze_deref(inst_id inst) -> result<operand> {
     // A compile-time address reads or writes the memory it names
     if (const auto memory{TRY(memory_place(ptr, src))}) {
         if (as_place) { return operand{*memory}; }
-        return load_comptime(*memory);
+
+        // A slice read through a pointer cast to or from its sentinel form takes that form
+        const auto loaded{load_comptime(*memory)};
+        auto&      pointee{*sema::pointee_of(type_of(ptr))};
+        const auto known{comptime_value(loaded)};
+        const auto want{pointee.get_data().as_opt<sema::types::slice>()};
+        const auto have{type_of(loaded).get_data().as_opt<sema::types::slice>()};
+        if (known && !comp_.constants().is_type(*known) && want && have &&
+            want->null_terminated != have->null_terminated) {
+            auto& pool{comp_.constants()};
+            return operand{pool.intern(ip::value_data{pool.value_at(*known).data}, pointee)};
+        }
+        return loaded;
     }
 
     // A known address holds a value nothing writes through, so its place reads as the value
