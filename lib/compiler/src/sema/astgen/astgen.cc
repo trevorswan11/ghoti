@@ -6,7 +6,6 @@
 #include <concepts>
 #include <fstream>
 #include <ios>
-#include <iterator>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -34,11 +33,13 @@
 #include "compiler/ast/kind.hh"
 #include "compiler/ast/primitive.hh"
 #include "compiler/ast/statement.hh"
+#include "compiler/module/error.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/stdlib.hh"
 #include "compiler/sema/astgen/internal.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/fixes.hh"
+#include "compiler/sema/index.hh"
 #include "compiler/sema/side_tables.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/keywords.hh"
@@ -1166,8 +1167,8 @@ auto lower_start(const settings& cx, std::vector<lowered_module>& lowered)
         return stdx::err{fmt::format("cannot read the program entry code '{}'", path->string())};
     }
 
-    const std::string source{std::istreambuf_iterator<char>{file}, {}};
-    auto&             start{cx.modules.get_or_create_start_module(*path, source)};
+    const auto source{string_utils::read_stream(file)};
+    auto&      start{cx.modules.get_or_create_start_module(*path, source)};
     if (start.is_errored()) {
         return stdx::err{
             std::string{"the program entry code `lib/std/start.gh` failed to compile"}};

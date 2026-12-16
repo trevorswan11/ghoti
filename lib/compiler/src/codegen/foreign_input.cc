@@ -4,7 +4,7 @@
 #include <array>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
+#include <ios>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -23,6 +23,7 @@
 #include <llvm/Object/IRObjectFile.h>
 #include <llvm/Object/ObjectFile.h>
 #include <llvm/Object/SymbolicFile.h>
+#include <llvm/Support/Casting.h>
 #include <llvm/Support/Error.h>
 #include <llvm/Support/SourceMgr.h>
 #include <llvm/Support/raw_ostream.h>
@@ -45,6 +46,7 @@
 #include "compiler/codegen/target.hh"
 #include "compiler/codegen/wide_int_arith.hh"
 #include "compiler/runtime/compiler_rt.hh"
+#include "support/string_utils.hh"
 
 namespace ghoti::codegen {
 
@@ -97,7 +99,7 @@ constexpr std::array FOREIGN_LANGUAGES{
         return make_codegen_err(fmt::format("could not read '{}'", path.generic_string()),
                                 error::MODULE_LOAD_ERROR);
     }
-    return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+    return string_utils::read_stream(in);
 }
 
 // A file's assembly is the module-level `asm` of an empty module, read by the backend's assembler

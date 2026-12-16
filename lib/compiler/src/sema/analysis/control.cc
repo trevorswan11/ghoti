@@ -825,8 +825,8 @@ auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
         auto&      pool{comp_.constants()};
         const auto index{TRY(require_comptime(returned, src))};
         TRY(reject_escaping_memory(index, src));
-        auto&      type{type_of(returned)};
-        auto       kept{returned};
+        auto& type{type_of(returned)};
+        auto  kept{returned};
         if (&type != &ret && !pool.is_type(index) && sema::is_same_unqualified(type, ret)) {
             kept = operand{pool.intern(ip::value_data{pool.value_at(index).data}, ret)};
         }
