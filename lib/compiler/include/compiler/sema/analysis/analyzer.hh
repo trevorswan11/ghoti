@@ -746,11 +746,11 @@ class analyzer {
         -> result<operand>;
     [[nodiscard]] auto builtin_shuffle(gsl::span<const ref> args, const source& src)
         -> result<operand>;
-    // `@maskedLoad`, `@maskedStore`, `@gather` and `@scatter`, which touch only the masked lanes
     // `@maskedLoad` from compile-time memory, lane by lane
     [[nodiscard]] auto masked_load_comptime(gsl::span<const operand> given,
                                             sema::type&              lane,
                                             const source&            src) -> result<operand>;
+    // `@maskedLoad`, `@maskedStore`, `@gather` and `@scatter`, which touch only the masked lanes
     [[nodiscard]] auto builtin_masked(syntax::builtin_t    which,
                                       gsl::span<const ref> args,
                                       const source&        src) -> result<operand>;
