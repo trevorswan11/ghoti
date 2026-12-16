@@ -1864,6 +1864,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - A let-else captures the value its pattern missed: `let .ok(|v|) = parse(s) else |r| { ... }` binds the whole value, in any capture form, and `else |.err(|e|)| return e;` takes it apart with a pattern that has to take every value the first one leaves (#1269)
     - An `else` block ends the declaration as it ends an `if`, so the `;` after it is optional, and `ghoti fmt` drops it
 - Fixed: a `match` whose decision tree outgrew its node budget compiled the cases it never reached to unreachable code, with no error and sometimes a wrong "can never match"; it is now reported as too complex to check (#1265)
+- Fixed: a `dyn` over a global couldn't become a `dyn` of an interface its own requires at compile time, so `const db: &dyn B = da;` was "not a constant expression"; the vtable it names gives the required interface's table
 - Fixed: inside a `mut?` function, a method of an `Option(&mut? T)` that gives its payload back, as `unwrap`, was rejected with "a `mut?` result needs a `mut?` parameter", because a union's payload wasn't looked at for the `mut?` it holds
 ## Builtins
 - **Breaking:** `@cVaStart`, `@cVaArg`, `@cVaCopy` and `@cVaEnd` take a `^mut builtin.VaList`, where they took any `^mut` pointer to storage sized by hand (#1165)
@@ -1920,6 +1921,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - The reference is as mutable as `w`: a `&dyn I` gives an `Option(&T)`, a `&mut dyn I` an `Option(&mut T)` and a `&mut? dyn I` an `Option(&mut? T)`, so a read-only `dyn` no longer gives a reference that writes
     - A `T` with no impl of `I` is an error, since `w` can never hold one
     - The check compares `w`'s vtable with the one `T`'s impl of `I` made, in every build mode; an interface with no methods gets a vtable of one slot, so two of them never share an address
+    - A `w` known at compile time, as a `dyn` over a global or one built during compile-time evaluation, is answered at compile time
 
 ## Standard Library
 - `Option` and `Result` are declared in `builtin`, beside the `?` protocols they implement; `std.Option` and `std.Result` name the same types (#771)

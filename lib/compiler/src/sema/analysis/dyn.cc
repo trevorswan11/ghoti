@@ -459,6 +459,19 @@ auto analyzer::comptime_dyn_object(const operand& op) -> stdx::option<ip::index>
     return dyn ? dyn->object : stdx::none;
 }
 
+auto analyzer::comptime_dyn_table(const operand& op, u64 slot) -> stdx::option<std::string> {
+    const auto known{comptime_value(op)};
+    if (!known || comp_.constants().is_type(*known)) { return stdx::none; }
+    const auto dyn{known_as<ip::dyn_value>(comp_.constants(), *known)};
+    if (!dyn || dyn->object || dyn->data_symbol.empty()) { return stdx::none; }
+    const auto& tables{comp_.root_source().dyn_vtables};
+    const auto  table{std::ranges::find(tables, dyn->vtable_symbol, &mod::dyn_vtable::symbol)};
+    if (table == tables.end() || slot >= table->slots.size() || table->slots[slot].empty()) {
+        return stdx::none;
+    }
+    return table->slots[slot];
+}
+
 auto analyzer::runtime_dyn(const ip::dyn_value& dyn, sema::type& type, const source& src)
     -> result<gir::value> {
     if (dyn.object) {
@@ -671,8 +684,17 @@ auto analyzer::upcast_dyn(const operand& object, gsl::span<const usize> path, co
             continue;
         }
 
-        TRY(require_runtime(src));
+        // One over a global keeps the global, and its vtable names the table of the requirement
         const auto index{static_cast<u64>(comp_.interface_methods(*iface).size() + step)};
+        if (const auto table{comptime_dyn_table(current, index)}) {
+            auto fixed{*known_as<ip::dyn_value>(comp_.constants(), *comptime_value(current))};
+            current = comp_.constants().intern(
+                ip::dyn_value{.data_symbol = std::move(fixed.data_symbol), .vtable_symbol = *table},
+                target);
+            continue;
+        }
+
+        TRY(require_runtime(src));
         const auto loaded{TRY(load_dyn_entry(current, dyn, index, src))};
         current = operand{fat_dyn_with(loaded.data, loaded.entry, target)};
     }
@@ -997,6 +1019,28 @@ auto analyzer::dyn_cast_to(sema::type&   target,
     const auto  variant{[&](std::string_view name) {
         return static_cast<usize>(std::ranges::find(ut.field_names, name) - ut.field_names.begin());
     }};
+
+    // A `dyn` known at compile time names its vtable, so the answer is known too
+    const auto known{comptime_value(object)};
+    if (const auto fixed{known && !comp_.constants().is_type(*known)
+                             ? known_as<ip::dyn_value>(comp_.constants(), *known)
+                             : stdx::none}) {
+        const auto vtable{TRY(comp_.vtable_for(*applied))};
+        const auto made{TRY([&] -> result<operand> {
+            if (fixed->vtable_symbol != vtable) {
+                return union_of(option, variant("none"), void_value(), src);
+            }
+            // The object is the address it was built from, or the global it names
+            const auto payload{
+                fixed->object
+                    ? *fixed->object
+                    : comp_.constants().intern(
+                          ip::address_value{.symbol = fixed->data_symbol, .pointee = {}}, held)};
+            return union_of(option, variant("some"), operand{payload}, src);
+        }())};
+        if (!inferred) { return made; }
+        return coerce_to(made, target, src, {.what = use_site::kind::STORE});
+    }
 
     TRY(require_runtime(src));
     // A `dyn` holds a `T` exactly when its vtable is the one `T`'s program-wide impl made

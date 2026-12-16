@@ -980,6 +980,60 @@ TEST_CASE("`@dynCast` knows a type from another module") {
               {mock_file{"shapes.gh", SHAPES, "shapes"}}) == 6);
 }
 
+TEST_CASE("`@dynCast` is answered at compile time for a `dyn` known there") {
+    CHECK(helpers::compile_and_run(R"(
+        const N = interface { pub const v = fn(&self): i32; };
+        const T = struct { a: i32 };
+        const U = struct { a: i32 };
+        impl N for T { pub const v = fn(&self): i32 { return self.a; }; }
+        impl N for U { pub const v = fn(&self): i32 { return self.a; }; }
+
+        let gt: T = .{ .a = 5 };
+        const dg: &dyn N = &gt;
+
+        const probe = fn(w: &dyn N): i32 {
+            return match (@dynCast(T, w)) { .some(|t|) => t.a, .none => -1 };
+        };
+        const local = fn(): i32 {
+            let t = T{ .a = 7 };
+            let u = U{ .a = 8 };
+            return probe(&t) * 10 + (if (probe(&u) == -1) 1 else 0);
+        };
+
+        const folded = local();
+        const from_global = @dynCast(T, dg).is_some();
+        const not_u = @dynCast(U, dg).is_none();
+
+        pub const main = fn(): i32 {
+            if (folded != 71) return 1;
+            if (!from_global or !not_u) return 2;
+            if (@dynCast(T, dg).unwrap().a != 5 or @dynCast(U, dg).is_some()) return 3;
+            return 0;
+        };
+    )") == 0);
+}
+
+TEST_CASE("A `dyn` over a global becomes one of a required interface at compile time") {
+    CHECK(helpers::compile_and_run(R"(
+        const B = interface { pub const b = fn(&self): i32; };
+        const A = interface : B { pub const a = fn(&self): i32; };
+        const T = struct { x: i32 };
+        const U = struct { x: i32 };
+        impl B for T { pub const b = fn(&self): i32 { return self.x; }; }
+        impl A for T { pub const a = fn(&self): i32 { return self.x * 2; }; }
+        impl B for U { pub const b = fn(&self): i32 { return self.x; }; }
+        let gt: T = .{ .x = 5 };
+        const da: &dyn A = &gt;
+        const db: &dyn B = da;
+        const is_t = @dynCast(T, db).is_some();
+        const is_u = @dynCast(U, db).is_some();
+        pub const main = fn(): i32 {
+            if (!is_t or is_u) return 1;
+            return db.b() + da.a();
+        };
+    )") == 15);
+}
+
 TEST_CASE("Two impls in separate modules sharing an interface") {
     constexpr std::string_view IFACE_MOD{R"(
         pub const Adder = interface {

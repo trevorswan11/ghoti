@@ -474,6 +474,8 @@ class analyzer {
     // A compile-time `dyn`'s object and vtable as the runtime fat pointer
     [[nodiscard]] auto runtime_dyn(const ip::dyn_value& dyn, sema::type& type, const source& src)
         -> result<gir::value>;
+    // The vtable in `slot` of a compile-time `dyn` over a global, which names its own table
+    [[nodiscard]] auto comptime_dyn_table(const operand& op, u64 slot) -> stdx::option<std::string>;
     // `{ data, vtable }` as a value of the `dyn` reference or pointer `target`
     [[nodiscard]] auto fat_dyn(const gir::value& data, std::string_view vtable, sema::type& target)
         -> gir::value;
