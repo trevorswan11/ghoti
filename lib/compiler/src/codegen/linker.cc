@@ -144,6 +144,18 @@ auto add_unix_libraries(std::vector<std::string>& args, const extra_linker_optio
     for (const auto& lib : linker_opts.libraries) { args.emplace_back(fmt::format("-l{}", lib)); }
 }
 
+// Where a Windows program starts when no C runtime is linked
+constexpr std::string_view GHOTI_WINDOWS_ENTRY{"__ghoti_windows_start"};
+
+// The symbol an executable starts at, which ghoti's entry code defines unless the options name one
+[[nodiscard]] auto entry_point(const llvm::Triple& triple, const extra_linker_options& linker_opts)
+    -> std::string {
+    if (linker_opts.entry) { return *linker_opts.entry; }
+    if (triple.isOSWindows()) { return std::string{GHOTI_WINDOWS_ENTRY}; }
+    // Linux enters at `std/start.gh`'s freestanding `_start` (no crt/libc)
+    return triple.isOSLinux() ? "_start" : "main";
+}
+
 auto add_darwin_args(std::vector<std::string>&   args,
                      const llvm::Triple&         triple,
                      const std::string&          obj_path_str,
@@ -184,6 +196,11 @@ auto add_darwin_args(std::vector<std::string>&   args,
 
     args.emplace_back("-o");
     args.emplace_back(out_path_str);
+    // ld64 starts at `_main` by default, and takes another entry as Mach-O spells the symbol
+    if (!is_dylib && linker_opts.entry) {
+        args.emplace_back("-e");
+        args.emplace_back(fmt::format("_{}", *linker_opts.entry));
+    }
 
     args.emplace_back("-dead_strip");
     // Local symbols and debug notes go, where what a dylib exports has to stay
@@ -259,9 +276,6 @@ auto add_darwin_args(std::vector<std::string>&   args,
     return dirs;
 }
 
-// Where a Windows program starts when no C runtime is linked
-constexpr std::string_view GHOTI_WINDOWS_ENTRY{"__ghoti_windows_start"};
-
 // `name` as 32-bit x86 decorates a C symbol, which `-e`, `-u` and `/include:` are handed
 [[nodiscard]] auto c_symbol(const llvm::Triple& triple, std::string_view name) -> std::string {
     return triple.getArch() == llvm::Triple::x86 ? fmt::format("_{}", name) : std::string{name};
@@ -311,9 +325,8 @@ auto add_mingw_args(std::vector<std::string>&          args,
     }
     // The runtime enters at its own startup, which calls `main` and then `exit`
     args.emplace_back("-e");
-    args.emplace_back(c_symbol(
-        triple,
-        runtime ? "mainCRTStartup" : linker_opts.entry.value_or(std::string{GHOTI_WINDOWS_ENTRY})));
+    args.emplace_back(
+        c_symbol(triple, runtime ? "mainCRTStartup" : entry_point(triple, linker_opts)));
     args.emplace_back("--subsystem");
     args.emplace_back("console");
 }
@@ -346,13 +359,13 @@ auto add_msvc_args(std::vector<std::string>&   args,
         args.emplace_back("/noentry");
     } else {
         // `/entry:` decorates the name itself, where `/include:` takes it as written
-        args.emplace_back(
-            fmt::format("/entry:{}", linker_opts.entry.value_or(std::string{GHOTI_WINDOWS_ENTRY})));
+        args.emplace_back(fmt::format("/entry:{}", entry_point(triple, linker_opts)));
         args.emplace_back("/subsystem:console");
     }
 }
 
 auto add_wasm_args(std::vector<std::string>&   args,
+                   const llvm::Triple&         triple,
                    const std::string&          obj_path_str,
                    const std::string&          out_path_str,
                    const extra_linker_options& linker_opts,
@@ -372,7 +385,7 @@ auto add_wasm_args(std::vector<std::string>&   args,
     args.emplace_back(out_path_str);
     if (!is_dylib) {
         args.emplace_back("-e");
-        args.emplace_back("main");
+        args.emplace_back(entry_point(triple, linker_opts));
     }
 }
 
@@ -394,9 +407,8 @@ auto add_elf_args(std::vector<std::string>&   args,
     args.emplace_back("-o");
     args.emplace_back(out_path_str);
     if (!is_dylib) {
-        // Linux enters at `std/start.gh`'s freestanding `_start` (no crt/libc)
         args.emplace_back("-e");
-        args.emplace_back(triple.isOSLinux() ? "_start" : "main");
+        args.emplace_back(entry_point(triple, linker_opts));
     }
 }
 
@@ -773,6 +785,18 @@ constexpr std::string_view IMPORT_PREFIX{"__imp_"};
         !defines_symbol(inputs, triple, GHOTI_WINDOWS_ENTRY).value_or(false)) {
         effective_opts.entry = "main";
     }
+    // A linker only warns when nothing defines the entry, and the program then can't start
+    if (!is_dylib) {
+        const auto entry{mingw ? std::string{"main"} : entry_point(triple, effective_opts)};
+        if (defines_symbol(inputs, triple, entry) == false) {
+            return make_codegen_err(
+                fmt::format("none of the inputs defines '{}', where a program for '{}' starts; an "
+                            "object built without ghoti's entry code needs another that brings it",
+                            entry,
+                            triple.str()),
+                error::LINKING_FAILED);
+        }
+    }
     // A runtime-free link brings the TLS directory, rooted since exe accesses skip `_tls_index`
     std::vector<std::filesystem::path> objects{linker_opts.objects.begin(),
                                                linker_opts.objects.end()};
@@ -791,7 +815,7 @@ constexpr std::string_view IMPORT_PREFIX{"__imp_"};
     } else if (triple.isOSWindows()) {
         add_msvc_args(args, triple, obj_path_str, out_path_str, opts, is_dylib);
     } else if (triple.isWasm()) {
-        add_wasm_args(args, obj_path_str, out_path_str, opts, is_dylib);
+        add_wasm_args(args, triple, obj_path_str, out_path_str, opts, is_dylib);
     } else {
         add_elf_args(args, triple, obj_path_str, out_path_str, opts, is_dylib);
     }

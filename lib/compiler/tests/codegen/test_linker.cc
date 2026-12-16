@@ -136,9 +136,9 @@ TEST_CASE("a builtins archive fills symbols that nothing else defines") {
     codegen::llvm_scope   scope;
     stdx::untracked_scope untracked_guard;
 
-    // Linking the object directly skips the `extern` library, so only the archive can satisfy it
+    // A C symbol names no library, so only the archive can satisfy it
     constexpr auto user     = R"(
-        extern("ghoti_unused_lib", "ghoti_builtins_probe") const probe: fn(): i32;
+        extern("c", "ghoti_builtins_probe") const probe: fn(): i32;
         pub const main = fn(): i32 {
             return probe();
         };
@@ -148,20 +148,23 @@ TEST_CASE("a builtins archive fills symbols that nothing else defines") {
     )";
 
     llvm::LLVMContext context;
-    tempfile          user_obj{"test_builtins_user.o"};
     tempfile          archive{"test_builtins.a"};
-    {
-        auto ctx{helpers::checked_program(user)};
-        REQUIRE(helpers::emit_object(*ctx, context, user_obj));
-    }
     {
         auto ctx{helpers::checked_program(builtins)};
         REQUIRE(helpers::emit_static_lib(*ctx, context, archive));
     }
 
     tempfile out_file{"test_builtins_exe"};
-    CHECK_FALSE(codegen::link_executable(user_obj, out_file, {}));
-    CHECK(codegen::link_executable(user_obj, out_file, {}, {.builtins = archive.path}));
+    auto     linker_opts{helpers::default_linker_options()};
+    {
+        auto ctx{helpers::checked_program(user)};
+        CHECK_FALSE(helpers::emit_executable(*ctx, context, out_file, {}, {}, linker_opts));
+    }
+    linker_opts.builtins = archive.path;
+    {
+        auto ctx{helpers::checked_program(user)};
+        CHECK(helpers::emit_executable(*ctx, context, out_file, {}, {}, linker_opts));
+    }
     CHECK(std::filesystem::file_size(out_file) > 0);
 }
 
@@ -170,7 +173,7 @@ TEST_CASE("a builtins archive wins over the platform library's copy of a routine
     stdx::untracked_scope untracked_guard;
 
     constexpr auto user     = R"(
-        extern("ghoti_unused_lib", "abs") const c_abs: fn(x: c_int): c_int;
+        extern("c", "abs") const c_abs: fn(x: c_int): c_int;
         pub const main = fn(): i32 {
             return c_abs(-1);
         };
@@ -184,12 +187,7 @@ TEST_CASE("a builtins archive wins over the platform library's copy of a routine
     )";
 
     llvm::LLVMContext context;
-    tempfile          user_obj{"test_builtins_precedence_user.o"};
     tempfile          archive{"test_builtins_precedence.a"};
-    {
-        auto ctx{helpers::checked_program(user)};
-        REQUIRE(helpers::emit_object(*ctx, context, user_obj));
-    }
     {
         auto ctx{helpers::checked_program(builtins)};
         REQUIRE(helpers::emit_static_lib(*ctx, context, archive));
@@ -200,8 +198,43 @@ TEST_CASE("a builtins archive wins over the platform library's copy of a routine
                        fmt::format("{}{}",
                                    tempfile::make_temp_path("test_builtins_precedence").string(),
                                    extension)};
-    REQUIRE(codegen::link_executable(user_obj, exe.path, {}, {.builtins = archive.path}));
+    auto           linker_opts{helpers::default_linker_options()};
+    linker_opts.builtins = archive.path;
+    auto ctx{helpers::checked_program(user)};
+    REQUIRE(helpers::emit_executable(*ctx, context, exe.path, {}, {}, linker_opts));
     CHECK(helpers::portable_exit_code(UNWRAP(spawn_child(mock_argv{exe.path.string()}))) == 42);
+}
+
+TEST_CASE("an executable starts at an entry its inputs define") {
+    codegen::llvm_scope   scope;
+    stdx::untracked_scope untracked_guard;
+
+    const auto triple_str{GENERATE(as<std::string_view>{},
+                                   "x86_64-unknown-linux-gnu",
+                                   "x86_64-apple-macos",
+                                   "x86_64-pc-windows-msvc")};
+
+    // An object built on its own has none of ghoti's entry code
+    llvm::LLVMContext             context;
+    auto                          ctx{helpers::checked_program(R"(
+        export("ghoti_named_entry") const go = fn(): void {};
+    )")};
+    tempfile                      object{"test_entry_object.o"};
+    const codegen::target_options target_opts{.triple_str = std::string{triple_str}};
+    REQUIRE(helpers::emit_object(*ctx, context, object, target_opts));
+    tempfile out_file{"test_entry_exe"};
+
+    SECTION("ghoti's own entry, which nothing defines") {
+        const auto& diag{UNWRAP_ERR(codegen::link_executable(object, out_file, target_opts))};
+        REQUIRE(diag.get_message());
+        CHECK(diag.get_message()->contains(
+            fmt::format("none of the inputs defines '{}'", codegen::entry_symbol_of(triple_str))));
+    }
+
+    SECTION("an entry the options name") {
+        CHECK(codegen::link_executable(
+            object, out_file, target_opts, {.entry = std::string{"ghoti_named_entry"}}));
+    }
 }
 
 TEST_CASE("windows entry point argv link failure includes sysroot hint") {
