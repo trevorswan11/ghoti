@@ -180,7 +180,7 @@ namespace detail {
     switch (level) {
     case diagnostic_level::ERROR:   return style::RED_BOLD;
     case diagnostic_level::WARNING: return style::YELLOW_BOLD;
-    case diagnostic_level::INFO:    return style::GREEN_BOLD;
+    case diagnostic_level::INFO:    return style::LIGHT_GREEN_BOLD;
     default:                        return style::BASE;
     }
 }
