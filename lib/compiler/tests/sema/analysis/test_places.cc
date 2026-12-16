@@ -57,16 +57,16 @@ TEST_CASE("`@embed` is a file's bytes as a constant array") {
     CHECK(missing.messages().front().starts_with("failed to read embedded file"));
 }
 
-TEST_CASE("`@dynCast` reads a `dyn` object's data pointer") {
+TEST_CASE("`@dynCast` gives a `dyn` object as an `Option` of a reference to its type") {
     check_match(R"(
         const N = interface { pub const get = fn(&self): i32; };
         const Cell = struct { n: i32 };
         impl N for Cell { pub const get = fn(&self): i32 { return self.n; }; }
         const bump = fn(w: &mut dyn N): i32 {
-            let mut c: &mut Cell = @dynCast(&mut Cell, w);
+            let .some(|c|) = @dynCast(Cell, w) else return 0;
             c.n = c.n + 1;
-            let p: ^Cell = @dynCast(^Cell, w);
-            return p.n;
+            let read: builtin.Option(&Cell) = @dynCast(w);
+            return read.unwrap().n;
         };
         pub const main = fn(): i32 {
             let mut cell = Cell{ .n = 41 };
@@ -75,9 +75,58 @@ TEST_CASE("`@dynCast` reads a `dyn` object's data pointer") {
     )");
 
     const auto run{helpers::analyze_rejected(R"(
-        const f = fn(x: &i32): i32 { let p: ^i32 = @dynCast(^i32, x); return *p; };
+        const f = fn(x: &i32): i32 { _ = @dynCast(i32, x); return 0; };
     )")};
     CHECK(run.codes() == std::vector{error::TYPE_MISMATCH});
+}
+
+TEST_CASE("`@dynCast` rejects a type the `dyn` can never hold") {
+    const auto none{helpers::analyze_rejected(R"(
+        const N = interface { pub const get = fn(&self): i32; };
+        const Cell = struct { n: i32 };
+        impl N for Cell { pub const get = fn(&self): i32 { return self.n; }; }
+        const f = fn(w: &dyn N): bool { return @dynCast(i32, w).is_some(); };
+    )")};
+    CHECK(none.codes() == std::vector{error::TYPE_MISMATCH});
+    CHECK(none.messages().front().contains("`i32` does not implement `N`"));
+
+    // The old form named a pointer, and is pointed at the new one
+    const auto old{helpers::analyze_rejected(R"(
+        const N = interface { pub const get = fn(&self): i32; };
+        const Cell = struct { n: i32 };
+        impl N for Cell { pub const get = fn(&self): i32 { return self.n; }; }
+        const f = fn(w: &dyn N): bool { return @dynCast(^Cell, w).is_some(); };
+    )")};
+    CHECK(old.codes() == std::vector{error::TYPE_MISMATCH});
+    CHECK(old.messages().front().contains("write `@dynCast(Cell, w)`"));
+
+    const auto dyn{helpers::analyze_rejected(R"(
+        const N = interface { pub const get = fn(&self): i32; };
+        const f = fn(w: &dyn N): bool { return @dynCast(dyn N, w).is_some(); };
+    )")};
+    CHECK(dyn.codes() == std::vector{error::TYPE_MISMATCH});
+}
+
+TEST_CASE("`@dynCast` keeps the source's mutability") {
+    // A read-only `dyn` gives a read-only reference
+    const auto written{helpers::analyze_rejected(R"(
+        const N = interface { pub const get = fn(&self): i32; };
+        const Cell = struct { n: i32 };
+        impl N for Cell { pub const get = fn(&self): i32 { return self.n; }; }
+        const f = fn(w: &dyn N): void {
+            let .some(|c|) = @dynCast(Cell, w) else return;
+            c.n = 1;
+        };
+    )")};
+    CHECK(written.codes() == std::vector{error::ASSIGNMENT_TO_CONST});
+
+    const auto inferred{helpers::analyze_rejected(R"(
+        const N = interface { pub const get = fn(&self): i32; };
+        const Cell = struct { n: i32 };
+        impl N for Cell { pub const get = fn(&self): i32 { return self.n; }; }
+        const f = fn(w: &dyn N): void { let o: builtin.Option(&mut Cell) = @dynCast(w); _ = o; };
+    )")};
+    CHECK(inferred.codes() == std::vector{error::TYPE_MISMATCH});
 }
 
 TEST_CASE("`@typeInfo` of a generic function reflects the attributes no parameter decides") {

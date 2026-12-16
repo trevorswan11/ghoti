@@ -177,7 +177,7 @@ auto analyzer::cast_target_inferred(cast_ref cast, stdx::option<sema::type&> tar
 
     if (which == builtin_t::AS) { return as_to(*target, operand_ref, src); }
     if (which == builtin_t::DYN_CAST) {
-        return dyn_cast_to(*target, src, operand_ref, arg_src(src, 0).value_or(src), src);
+        return dyn_cast_to(*target, true, src, operand_ref, arg_src(src, 0).value_or(src), src);
     }
     return apply_cast(cast.inst, which, *target, operand_ref);
 }

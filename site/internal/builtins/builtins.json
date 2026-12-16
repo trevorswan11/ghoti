@@ -113,9 +113,9 @@
                 },
                 {
                     "name": "@dynCast",
-                    "signature": "@dynCast(comptime T: type, expression: auto): T",
+                    "signature": "@dynCast(comptime T: type, expression: auto): Option(&mut? T)",
                     "doc": [
-                        "**Unsafe.** Recovers a concrete pointer or reference from a `&dyn I` / `^dyn I` fat pointer: `T` must be a pointer/reference type and `expression` a `&dyn` / `^dyn`. It reinterprets the erased `data` pointer with **no runtime type check**. If `expression` does not actually point at the underlying type of `T`, behavior is undefined. The caller acknowledges the risk. `T` can be omitted when inferable from context."
+                        "Asks whether the `&dyn I` / `^dyn I` `expression` holds a `T`: `.some` with a reference to the object when it does, `.none` otherwise. The reference is as mutable as `expression`, so a `&mut dyn I` gives an `Option(&mut T)`, a `&dyn I` an `Option(&T)`, and a `&mut? dyn I` an `Option(&mut? T)`. The check compares `expression`'s vtable with the one `T`'s impl of `I` made: one comparison, and no type information beyond the vtable. A `T` with no impl of `I` is a compile error, since `expression` can never hold one. `T` can be omitted when the context wants an `Option(&T)`."
                     ]
                 }
             ]

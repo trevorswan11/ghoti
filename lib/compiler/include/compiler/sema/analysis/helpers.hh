@@ -37,6 +37,8 @@ namespace ghoti::sema::analysis {
 [[nodiscard]] auto float_of_int(const big_int& value, float_format format) -> f128;
 // Whether a type is `mut?` itself or views a `mut?` place
 [[nodiscard]] auto holds_poly(const sema::type& type) -> bool;
+// `holds_poly`, also looking into a union's payloads
+[[nodiscard]] auto carries_poly(const sema::type& type) -> bool;
 
 // Whether a value holds a compile-time address, whose memory a call may read or change
 [[nodiscard]] auto holds_memory(const ip::pool& pool, ip::index at) -> bool;

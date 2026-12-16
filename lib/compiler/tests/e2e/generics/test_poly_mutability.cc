@@ -385,4 +385,28 @@ TEST_CASE("A `mut?` method forwards its mutability to a `mut?` method of a field
                           sema::error::ASSIGNMENT_TO_CONST));
 }
 
+TEST_CASE("an `Option(&mut? T)` gives its payload back inside a `mut?` function") {
+    CHECK(helpers::compile_and_run(R"(
+        const T = struct { x: i32 };
+        const first = fn(w: &mut? T): &mut? T {
+            let o: builtin.Option(&mut? T) = .some(w);
+            return o.unwrap();
+        };
+        pub const main = fn(): i32 {
+            let mut t = T{ .x = 1 };
+            first(&mut t).x = 4;
+            return first(&t).x;
+        };
+    )") == 4);
+    CHECK(helpers::raised(R"(
+        const T = struct { x: i32 };
+        const first = fn(w: &mut? T): &mut? T {
+            let o: builtin.Option(&mut? T) = .some(w);
+            return o.unwrap();
+        };
+        pub const main = fn(): void { let t = T{ .x = 1 }; first(&t).x = 4; };
+    )",
+                          sema::error::ASSIGNMENT_TO_CONST));
+}
+
 } // namespace ghoti::tests

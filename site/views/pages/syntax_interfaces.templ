@@ -303,7 +303,7 @@ pub const main = fn(): i32 {
 			An interface is <strong><code>dyn</code>-safe</strong> only if every method, its required interfaces' included, takes <code>self</code> by <code>&amp;</code> / <code>^</code> and names <code>{ "@This()" }</code> only behind <code>&amp;</code> / <code>^</code>. A by-value <code>self</code> (or a bare <code>{ "@This()" }</code> parameter / return) makes the interface not <code>dyn</code>-safe; it is still usable for static dispatch
 		</li>
 		<li>
-			<code>{ "@dynCast(^T | &mut T, w)" }</code> recovers a concrete pointer/reference from a <code>&amp;dyn I</code> / <code>^dyn I</code>. It is <strong>unsafe and unchecked</strong>: it reinterprets <code>w</code>'s erased <code>data</code> pointer with no RTTI. If <code>w</code> does not actually point at a <code>T</code>, behavior is undefined
+			<code>{ "@dynCast(T, w)" }</code> asks whether the <code>&amp;dyn I</code> / <code>^dyn I</code> <code>w</code> holds a <code>T</code>, and gives an <code>Option(&amp;T)</code>: <code>.some</code> with a reference to the object when it is one, <code>.none</code> otherwise. The reference is as mutable as <code>w</code>, so a <code>&amp;mut dyn I</code> gives an <code>Option(&amp;mut T)</code> and a <code>&amp;mut? dyn I</code> an <code>Option(&amp;mut? T)</code>. It compares <code>w</code>'s vtable with the one <code>T</code>'s impl of <code>I</code> made, so it needs no type information beyond the vtable and costs one comparison. A <code>T</code> with no impl of <code>I</code> is an error, since <code>w</code> can never hold one. <code>T</code> may be left out when the context wants an <code>Option(&amp;T)</code>
 		</li>
 		<li>A <code>dyn</code> fat pointer has <strong>no C ABI</strong> and hence is rejected in every <code>extern</code> struct / union field, in any nesting</li>
 	</ul>
@@ -317,7 +317,8 @@ pub const main = fn(): i32 {
     let mut f = File{ .fd = 1 };
     let mut n = write_all(&mut f, "hi");   // &mut File -> &mut dyn Writer
 
-    let mut again: ^File = @dynCast(^File, &f);   // unsafe recovery
+    let w: &dyn Writer = &f;
+    let again = @dynCast(File, w).unwrap();   // a File is behind `w`
     return @as(i32, n + again.fd);
 };` }
 		</code>

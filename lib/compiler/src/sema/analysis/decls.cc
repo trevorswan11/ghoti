@@ -732,7 +732,7 @@ auto compilation::declare_function(const unit&           u,
                          (*self_modifier == ast::type_modifier::modifier::POLY_REF ||
                           *self_modifier == ast::type_modifier::modifier::POLY_PTR)};
     if (holds_poly(return_type) && !poly_self &&
-        std::ranges::none_of(param_types, [](const auto& t) { return holds_poly(*t); })) {
+        std::ranges::none_of(param_types, [](const auto& t) { return carries_poly(*t); })) {
         return report(u,
                       src,
                       sema::error::ILLEGAL_POLY_MUTABILITY,
