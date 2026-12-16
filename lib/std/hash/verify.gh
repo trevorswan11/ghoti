@@ -9,7 +9,7 @@ import std;
     comptime T: type,
     value: &auto,
     seed: u64 = 0,
-): u64 where T: std.hash.Hasher, @TypeOf(*value): std.hash.Hashable {
+): u64 where T: std.hash.Hasher, std.meta.Child(@TypeOf(value)): std.hash.Hashable {
     let mut h = T.new(seed);
     value.hash(&mut h);
     return h.finish();

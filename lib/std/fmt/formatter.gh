@@ -480,7 +480,7 @@ const format_vector = fn(
     comptime len: usize,
     comptime mode: Mode,
 ): Result(void, Error) {
-    let mut each: [len]mut @TypeOf(lanes[0]) = undefined;
+    let mut each: [len]mut std.meta.Elem(@TypeOf(lanes)) = undefined;
     unroll for (0..len) |i| {
         each[i] = lanes[i];
     }

@@ -238,7 +238,7 @@ impl(T: type) Hashable for T where (std.meta.anonymous_with(T, Hashable)) {}
 
 import "verify.gh" as verify;
 
-@[testing] const hash_of = fn(value: &auto): u64 where @TypeOf(*value): Hashable {
+@[testing] const hash_of = fn(value: &auto): u64 where std.meta.Child(@TypeOf(value)): Hashable {
     return verify.hash_of(Fnv1a_64, value);
 };
 

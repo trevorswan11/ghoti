@@ -77,13 +77,18 @@ test marker "finds the first marker a type constructor made" {
     @expect(marker(fields[1], Timing).is_none());
 }
 
-/// The element type of a slice or array type
+/// The element type of a slice, array or vector type
+///
+/// Prefer this to `@TypeOf(s[0])`, which reads an element when it runs at compile time.
 pub const Elem = fn(
     comptime T: type,
-): type where (@typeInfo(T) == .slice or @typeInfo(T) == .array) {
+): type where (@typeInfo(T) == .slice or @typeInfo(T) == .array or @typeInfo(T) == .vector) {
     const info = @typeInfo(T);
     if comptime (info == .slice) {
         return info.slice.child;
+    }
+    if comptime (info == .vector) {
+        return info.vector.child;
     }
     return info.array.child;
 };
@@ -92,6 +97,27 @@ test Elem "of slices and arrays" {
     @expect(Elem([]u8) == u8);
     @expect(Elem([]mut i32) == i32);
     @expect(Elem([4uz]u64) == u64);
+    @expect(Elem(@Vector(4, f32)) == f32);
+}
+
+/// The type a pointer or reference type points at.
+///
+/// Prefer this to `@TypeOf(*p)`, which reads through `p` when it runs at compile time.
+pub const Child = fn(
+    comptime T: type,
+): type where (@typeInfo(T) == .pointer or @typeInfo(T) == .reference) {
+    const info = @typeInfo(T);
+    if comptime (info == .pointer) {
+        return info.pointer.child;
+    }
+    return info.reference.child;
+};
+
+test Child "of pointers and references" {
+    @expect(Child(^u8) == u8);
+    @expect(Child(^mut [4]i32) == [4]i32);
+    @expect(Child(&mut u64) == u64);
+    @expect(Child(&[]u8) == []u8);
 }
 
 test return_type "of global functions" {
