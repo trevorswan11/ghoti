@@ -87,10 +87,9 @@ auto new_cmd::execute() -> stdx::result<void, clap::error> {
         std::filesystem::path{opts_.folder.empty() ? opts_.name : opts_.folder}, ec)};
     const auto      manifest{folder / file_cache::MANIFEST_NAME};
     if (path_utils::exists(manifest)) {
-        return clap::fatal(
-            error_stream_,
-            fmt::format("'{}' already holds a package", folder.generic_string()),
-            clap::error::CONFLICTING_OPTIONS);
+        return clap::fatal(error_stream_,
+                           fmt::format("'{}' already holds a package", folder.generic_string()),
+                           clap::error::CONFLICTING_OPTIONS);
     }
 
     const std::string_view root{opts_.library ? "src/lib.gh" : "src/main.gh"};

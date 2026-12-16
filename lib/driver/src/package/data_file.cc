@@ -328,8 +328,8 @@ auto data_file::read(const std::filesystem::path& path) -> stdx::result<void, cl
     const auto loaded{manager_.try_get_file_module(path)};
     if (!loaded) {
         return clap::fatal(error_stream_,
-                                 loaded.error().get_message().value_or(GHOTI_UNKNOWN_ERROR),
-                                 kind_.failure);
+                           loaded.error().get_message().value_or(GHOTI_UNKNOWN_ERROR),
+                           kind_.failure);
     }
     module_.emplace(**loaded);
     if (module_->is_errored()) { return failed(); }

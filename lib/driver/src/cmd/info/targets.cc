@@ -73,8 +73,8 @@ auto targets_cmd::execute() -> stdx::result<void, clap::error> {
         const auto shown{opts_.target.value_or(host)};
         const auto fail{[&](const auto& diag) {
             return clap::fatal(error_stream_,
-                                     diag.get_message().value_or("the target is not usable"),
-                                     clap::error::INVALID_TARGET);
+                               diag.get_message().value_or("the target is not usable"),
+                               clap::error::INVALID_TARGET);
         }};
         lsp::json  out{{"target", shown}};
         if (opts_.cpus) {

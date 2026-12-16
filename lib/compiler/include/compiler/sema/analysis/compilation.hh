@@ -1124,10 +1124,10 @@ class compilation {
     u32            local_count_{0};
     u32            speculating_{0};
     // The allocations made before the innermost speculation began
-    u32            speculation_allocs_{0};
-    u32            speculation_floor_{0};
-    u32            runtime_depth_base_{0};
-    bool           folds_for_runtime_{false};
+    u32  speculation_allocs_{0};
+    u32  speculation_floor_{0};
+    u32  runtime_depth_base_{0};
+    bool folds_for_runtime_{false};
     // Declarations that failed while speculating, resolved again if their errors are abandoned
     std::vector<std::function<decl_state&()>>              failed_decls_;
     ankerl::unordered_dense::map<u32, std::array<f128, 4>> literal_digits_;
@@ -1182,7 +1182,7 @@ class compilation {
     eval_limits                                                       limits_;
     // Each module's `NOLINT` comments, read the first time one of its warnings is reported
     ankerl::unordered_dense::map<const mod::module_t*, sema::suppressions> suppressions_;
-    bool                                               step_limit_reported_{false};
+    bool step_limit_reported_{false};
     // The bytes `@comptimeAlloc` blocks not yet freed hold
     u64                                                heap_bytes_{0};
     ankerl::unordered_dense::map<std::string, u32>     frozen_blocks_;

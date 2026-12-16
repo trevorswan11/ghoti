@@ -56,8 +56,8 @@ constexpr auto OBJECT_HELP{"Link an object file or archive, or an assembly (.s) 
                                   std::ostream& error_stream) -> stdx::result<void, error> {
     if (!opts.input_path.empty()) { return {}; }
     return fatal(error_stream,
-                       fmt::format("'ghoti {}' needs a ghoti source file", command),
-                       error::MISSING_INPUT_FILE);
+                 fmt::format("'ghoti {}' needs a ghoti source file", command),
+                 error::MISSING_INPUT_FILE);
 }
 
 } // namespace
@@ -109,23 +109,20 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
         const auto& raw{lsp_analysis_opts_};
         if (!raw.target.empty()) {
             if (const auto problem{codegen::unsupported_target(raw.target)}) {
-                return fatal(
-                    error_stream_,
-                    fmt::format("{}; 'ghoti targets' lists what this compiler builds for",
-                                *problem),
-                    error::INVALID_TARGET);
+                return fatal(error_stream_,
+                             fmt::format("{}; 'ghoti targets' lists what this compiler builds for",
+                                         *problem),
+                             error::INVALID_TARGET);
             }
         }
         const auto mode{cmd::build::parse_optimize_mode(raw.mode)};
         if (!mode) {
             return fatal(error_stream_,
-                               fmt::format("unknown build mode '{}'", raw.mode),
-                               error::INVALID_OPTIMIZATION);
+                         fmt::format("unknown build mode '{}'", raw.mode),
+                         error::INVALID_OPTIMIZATION);
         }
         auto warnings{cmd::build::parse_warning_levels(raw.warnings)};
-        if (!warnings) {
-            return fatal(error_stream_, warnings.error(), error::INVALID_WARNING);
-        }
+        if (!warnings) { return fatal(error_stream_, warnings.error(), error::INVALID_WARNING); }
         const auto comptime_seed{cmd::build::comptime_seed_of(raw.comptime_seed, error_stream_)};
         if (!comptime_seed) { return stdx::err{comptime_seed.error()}; }
         const bool           seeded{!raw.comptime_seed.empty()};

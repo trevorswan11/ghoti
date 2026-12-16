@@ -31,8 +31,7 @@ enum class error : u64 {
     INVALID_COMPTIME_SEED,
 };
 
-[[nodiscard]] auto fatal(std::ostream& os, std::string message, error code)
-    -> stdx::err<error>;
+[[nodiscard]] auto fatal(std::ostream& os, std::string message, error code) -> stdx::err<error>;
 
 auto warning(std::ostream& os, std::string message) -> void;
 

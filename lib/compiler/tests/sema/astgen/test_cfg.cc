@@ -383,9 +383,8 @@ TEST_CASE("@[cfg] goes on a declaration, and its predicate is checked as @cfg's 
 namespace {
 
 [[nodiscard]] auto impl_count(const sema::astgen::lowered& lowered) -> usize {
-    return static_cast<usize>(std::ranges::count_if(lowered.uir.decls(), [](const auto& d) {
-        return d.kind == sema::uir::decl_kind::IMPL;
-    }));
+    return static_cast<usize>(std::ranges::count_if(
+        lowered.uir.decls(), [](const auto& d) { return d.kind == sema::uir::decl_kind::IMPL; }));
 }
 
 // The one diagnostic `source` lowers with, whose code must be `code`

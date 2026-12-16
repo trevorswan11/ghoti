@@ -565,8 +565,8 @@ auto analyzer::coerce_to_dyn(const operand& op, sema::type& target, const source
         if (!memory && !address) { return comp_.needs_runtime(u_, src); }
 
         // A value with no symbol of its own is kept whole, its calls dispatched to the impl
-        const auto  vtable{TRY(comp_.vtable_for(*applied))};
-        const bool  symbolic{address && !address->symbol.empty()};
+        const auto vtable{TRY(comp_.vtable_for(*applied))};
+        const bool symbolic{address && !address->symbol.empty()};
         // Methods take the object by reference, whichever way its address was written
         auto&       object_type{comp_.ctx().get_reference(from.get_key().get_mut(), *concrete)};
         const auto  object{comp_.constants().intern(
