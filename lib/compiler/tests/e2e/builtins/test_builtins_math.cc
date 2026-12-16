@@ -56,6 +56,25 @@ TEST_CASE("previously compile-time-only integer bit builtins now lower at runtim
     )") == 27 + 4 + 1 + 9);
 }
 
+TEST_CASE("@abs of a runtime unsigned value is the value itself") {
+    CHECK(helpers::compile_and_run(R"(
+        const abs_of = fn(v: auto): @TypeOf(v) { return @abs(v); };
+        pub const main = fn(): i32 {
+            let mut a: u6 = 38;
+            let mut b: u8 = 200;
+            let mut c: u32 = 3000000000;
+            let mut v: @Vector(2, u8) = .{ 200, 1 };
+            a += 0;
+            b += 0;
+            c += 0;
+            v += @splat(0);
+            let w = @abs(v);
+            if (abs_of(a) != 38 or @abs(b) != 200 or abs_of(c) != 3000000000) return 1;
+            return if (w[0] == 200 and w[1] == 1) 42; else 2;
+        };
+    )") == 42);
+}
+
 TEST_CASE("@addWithOverflow / @mulWithOverflow return the wrapped value and the flag") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {

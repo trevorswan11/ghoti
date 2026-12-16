@@ -210,6 +210,9 @@ auto analyzer::abs_of(const operand& arg, const source& src) -> result<operand> 
                                         comp_.ctx().type_display_name(type)));
     }
 
+    // An unsigned value is its own magnitude, and `llvm.abs` would read it as signed
+    if (sema::is_unsigned_integer(type)) { return arg; }
+
     if (const auto known{comptime_value(arg)}) {
         const auto& value{pool.value_at(*known)};
         if (const auto f{value.data.as_opt<f128>()}) {
@@ -726,6 +729,7 @@ auto analyzer::vector_math(syntax::builtin_t         which,
     case builtin_t::MOD:         TRY(lanes_must_be(is_int, "integer")); break;
     default:                     TRY(lanes_must_be(is_float, "float")); break;
     }
+    if (which == builtin_t::ABS && sema::is_unsigned_integer(lane)) { return values.front(); }
 
     // Every operand is the vector itself, a scalar operand splat into its lanes
     std::vector<operand> widened;

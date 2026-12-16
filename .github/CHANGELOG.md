@@ -1935,6 +1935,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)
     - `std.mem.read_int` loads its bytes in one go and swaps them only when the byte order isn't the target's
 - Fixed: indexing with an unsigned integer narrower than `usize` at or past its top bit, as a `u8` of `0x80` or more, read before the start instead of forward, since the index reached the address arithmetic unwidened and was taken as negative
+- Fixed: `@abs` of a runtime unsigned integer at or past its top bit, as a `u6` of 38 or a `u32` of 3000000000, read it as signed and gave the wrong magnitude (26 for the `u6`), which also broke `std.math.shl` with a narrow unsigned shift. `@abs` of an unsigned integer or vector is now the value itself
 - `@bitReverse(x)` reverses the bits of an integer of any width, or of each lane of an integer vector, and folds at compile time
 - `@setEvalRecursionLimit` and `@setEvalUnrollLimit` work in a top-level `comptime` block, and last until the end of the block they're written in
 - `@trunc(x)` rounds a float, or each lane of a float vector, toward zero (#435)
