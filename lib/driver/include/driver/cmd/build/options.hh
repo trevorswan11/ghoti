@@ -85,14 +85,14 @@ struct raw_options {
     usize                    error_limit{0};
 
     // `--out-dir`: where an unnamed output and dumps go, `ghoti-out` when empty
-    std::string out_dir;
+    std::string               out_dir;
     stdx::option<std::string> emit_gir_path;
     stdx::option<std::string> emit_llvm_ir_path;
     stdx::option<std::string> emit_llvm_bc_path;
     stdx::option<std::string> emit_asm_path;
     stdx::option<std::string> emit_uir_path;
     stdx::option<std::string> emit_h_path;
-    std::string cache_dir;
+    std::string               cache_dir;
     // How the C headers the program imports are read
     c_header_options c_headers;
     bool             check_all{false};

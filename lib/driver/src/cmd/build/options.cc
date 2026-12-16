@@ -453,12 +453,12 @@ auto options::process_raw(const raw_options&   raw,
             const auto program{raw.output.empty() ? named.stem() : output_path.stem()};
             return output_path.parent_path() / fmt::format("{}{}", program.string(), extension);
         }};
-    emit_path  emit_gir_path{emitted(raw.emit_gir_path, ".gir")};
-    emit_path  emit_uir_path{emitted(raw.emit_uir_path, ".uir")};
-    emit_path  emit_llvm_ir_path{emitted(raw.emit_llvm_ir_path, ".ll")};
-    emit_path  emit_llvm_bc_path{emitted(raw.emit_llvm_bc_path, ".bc")};
-    emit_path  emit_asm_path{emitted(raw.emit_asm_path, ".s")};
-    emit_path  emit_h_path{emitted(raw.emit_h_path, ".h")};
+    emit_path emit_gir_path{emitted(raw.emit_gir_path, ".gir")};
+    emit_path emit_uir_path{emitted(raw.emit_uir_path, ".uir")};
+    emit_path emit_llvm_ir_path{emitted(raw.emit_llvm_ir_path, ".ll")};
+    emit_path emit_llvm_bc_path{emitted(raw.emit_llvm_bc_path, ".bc")};
+    emit_path emit_asm_path{emitted(raw.emit_asm_path, ".s")};
+    emit_path emit_h_path{emitted(raw.emit_h_path, ".h")};
 
     stdx::option<std::filesystem::path> cache_dir;
     if (!raw.cache_dir.empty()) { cache_dir.emplace(raw.cache_dir); }

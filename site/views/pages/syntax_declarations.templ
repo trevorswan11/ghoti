@@ -298,7 +298,8 @@ const p: ^i32 = P;                  // Illegal: 'P' is a type, not a '^i32' valu
 		<li>The value is evaluated once, and each <code>|name|</code> becomes a declaration of its own. <code>let mut</code> makes mutable copies</li>
 		<li><code>{ "|mut x|" }</code> makes that one name a mutable copy and leaves the rest as the declaration has them: <code>{ "let .{ |mut sum|, |overflowed| } = @addWithOverflow(a, b);" }</code>. A <code>const</code> pattern can't hold one</li>
 		<li>A capture such as <code>|&amp;mut x|</code> aliases the place being taken apart instead of copying it</li>
-		<li>A pattern that can fail needs an <code>else</code> that leaves the enclosing block
+		<li>
+			A pattern that can fail needs an <code>else</code> that leaves the enclosing block
 			<ul>
 				<li>The <code>else</code> is a jump, like <code>else return;</code>, or a block, which ends the declaration as it ends an <code>if</code>, with no <code>;</code> after it</li>
 				<li>{ "else |v|" } captures the value the pattern missed, in any capture form, and { "else |.err(|e|)|" } takes it apart with a pattern of its own, which has to take every value the first pattern leaves</li>

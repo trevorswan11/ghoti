@@ -486,7 +486,7 @@ struct match_expr {
         std::vector<match_pattern_handle> patterns;
         stmt_handle                       dispatch;
         bool                              force_break{false};
-        stdx::option<expr_handle>         guard{}; // `pattern if cond => ...`
+        stdx::option<expr_handle>         guard{};            // `pattern if cond => ...`
         bool                              is_unrolled{false}; // `unroll |x| => ...`
 
         // The canonical pattern used for side-table keying and diagnostic locations.

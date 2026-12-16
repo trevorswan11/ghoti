@@ -318,7 +318,7 @@ pub const main = fn(): i32 {
     let mut n = write_all(&mut f, "hi");   // &mut File -> &mut dyn Writer
 
     let w: &dyn Writer = &f;
-    let again = @dynCast(File, w).unwrap();   // a File is behind `w`
+    let again = @dynCast(File, w).unwrap();   // a File is behind w
     return @as(i32, n + again.fd);
 };` }
 		</code>

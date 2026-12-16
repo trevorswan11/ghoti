@@ -162,12 +162,12 @@ TEST_CASE("build-obj subcommand parser") {
         }
         {
             mock_argv    args{"ghoti",
-                           "build-obj",
-                           "--emit-gir=a.gir",
-                           "--emit-llvm-ir=b.ll",
-                           "--emit-llvm-bc=b.bc",
-                           "--emit-asm=c.s",
-                           "main.gh"};
+                              "build-obj",
+                              "--emit-gir=a.gir",
+                              "--emit-llvm-ir=b.ll",
+                              "--emit-llvm-bc=b.bc",
+                              "--emit-asm=c.s",
+                              "main.gh"};
             clap::parser parser{args.argc(), args.argv(), std::cerr, false};
             auto         cmd{UNWRAP(parser.parse())};
             auto&        build_cmd{UNWRAP(cmd->as_opt<cmd::build_obj>())};
@@ -531,15 +531,15 @@ TEST_CASE("analyze subcommand parser") {
 
     SECTION("--test, the dumps, and the analysis options are accepted") {
         mock_argv    args{"ghoti",
-                       "analyze",
-                       "--test",
-                       "--emit-gir=a.gir",
-                       "--emit-uir=a.uir",
-                       "-M",
-                       "release_fast",
-                       "-m",
-                       "lib,lib/lib.gh",
-                       "main.gh"};
+                          "analyze",
+                          "--test",
+                          "--emit-gir=a.gir",
+                          "--emit-uir=a.uir",
+                          "-M",
+                          "release_fast",
+                          "-m",
+                          "lib,lib/lib.gh",
+                          "main.gh"};
         clap::parser p{args.argc(), args.argv(), std::cerr, false};
         auto         cmd{UNWRAP(p.parse())};
         const auto&  analyze{UNWRAP(cmd->as_opt<cmd::analyze_cmd>())};
@@ -554,12 +554,12 @@ TEST_CASE("analyze subcommand parser") {
 
     SECTION("Code generation and linking flags are rejected") {
         const auto         flag{GENERATE(as<std::string_view>{},
-                                 "-o",
-                                 "--emit-llvm-ir",
-                                 "--emit-llvm-bc",
-                                 "--emit-asm",
-                                 "--object",
-                                 "-l")};
+                                         "-o",
+                                         "--emit-llvm-ir",
+                                         "--emit-llvm-bc",
+                                         "--emit-asm",
+                                         "--object",
+                                         "-l")};
         mock_argv          args{"ghoti", "analyze", "main.gh", flag, "x"};
         std::ostringstream error_ss;
         clap::parser       parser{args.argc(), args.argv(), error_ss, false};
