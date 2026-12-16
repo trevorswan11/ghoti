@@ -804,7 +804,7 @@
                     "name": "@splat",
                     "signature": "@splat(comptime V: type, x: auto): V",
                     "doc": [
-                        "A vector with every lane set to `x`. `V` can be omitted when inferable from context, which is the usual form: `let b: V = @splat(10);`."
+                        "A vector or array with every slot set to `x`. `V` can be omitted when inferable from context, which is the usual form: `let b: V = @splat(10);`."
                     ]
                 },
                 {

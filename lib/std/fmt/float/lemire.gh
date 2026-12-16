@@ -1,0 +1,146 @@
+//! The Eisel-Lemire algorithm, which rounds nearly every decimal to `f16`, `f32` or `f64` from a
+//! 128-bit approximation of its power of five
+//! Paper: https://arxiv.org/abs/2101.11408 ("Number Parsing at a Gigabyte per Second", sections 5-6)
+//! References: https://codeberg.org/ziglang/zig/src/tag/0.17.1/lib/std/fmt/parse_float/convert_eisel_lemire.zig
+//!             https://github.com/rust-lang/rust/blob/1.88.0/library/core/src/num/dec2flt/lemire.rs
+//! Rust is licensed under the MIT license, Zig is licensed under the MIT license
+import std;
+
+import "parse.gh" as parse;
+import "lemire_tables.gh" as tables;
+
+const Option = std.Option;
+const Fp = parse.BiasedFp(u64);
+
+/// Decimal exponent bounds for float type `T`
+const Limits = fn(comptime T: type): type {
+    return match comptime (@bitSizeOf(T)) {
+        16 => struct {
+            pub const SMALLEST_POWER_OF_TEN = -26;
+            pub const LARGEST_POWER_OF_TEN = 4;
+            pub const MIN_EXPONENT_ROUND_TO_EVEN = -22;
+            pub const MAX_EXPONENT_ROUND_TO_EVEN = 5;
+        },
+        32 => struct {
+            pub const SMALLEST_POWER_OF_TEN = -65;
+            pub const LARGEST_POWER_OF_TEN = 38;
+            pub const MIN_EXPONENT_ROUND_TO_EVEN = -17;
+            pub const MAX_EXPONENT_ROUND_TO_EVEN = 10;
+        },
+        64 => struct {
+            pub const SMALLEST_POWER_OF_TEN = -342;
+            pub const LARGEST_POWER_OF_TEN = 308;
+            pub const MIN_EXPONENT_ROUND_TO_EVEN = -4;
+            pub const MAX_EXPONENT_ROUND_TO_EVEN = 23;
+        },
+        _ => @compileError("Eisel-Lemire handles f16, f32 and f64, not " ++ @typeName(T)),
+    };
+};
+
+/// Rounds `w * 10^q` to `T`, or returns `none` when it is too close to halfway between two
+/// floats to tell from 128 bits. Exactly halfway values round to even
+pub const convert = fn(comptime T: type, q: i64, w: u64): Option(Fp) {
+    const L = Limits(T);
+    const explicit_bits = std.math.float_fractional_bits(T);
+    const exp_bits = std.math.float_exponent_bits(T);
+    const minimum_exponent = 1 - (1 << (exp_bits - 1));
+    const infinite_power = (1 << exp_bits) - 1;
+
+    // Short-circuit values that can only be 0 or infinity
+    if (w == 0 or q < L.SMALLEST_POWER_OF_TEN) return .some(Fp.zero());
+    if (q > L.LARGEST_POWER_OF_TEN) return .some(Fp.inf(T));
+
+    // Normalize the digits so the most significant bit is set
+    let lz = @clz(w);
+    let normalized = w << @intCast(u6, lz);
+
+    let r = product_approx(q, normalized, explicit_bits + 3);
+    // Adding 1 to a truncated product could carry past halfway. That can't happen for q in
+    // [-27, 55], where the product is exact or 5^-q fits in 64 bits. See sections 8 and 9.1
+    if (r.lo == 0xffff_ffff_ffff_ffff and (q < -27 or q > 55)) return .none;
+
+    let upper_bit = @intCast(i32, r.hi >> 63);
+    let shift = @intCast(u6, upper_bit + 64 - explicit_bits - 3);
+    let mut mantissa = r.hi >> shift;
+    let mut power2 = power(@intCast(i32, q)) + upper_bit - @intCast(i32, lz) - minimum_exponent;
+
+    if (power2 <= 0) {
+        // More than 64 bits below the smallest exponent is 0
+        if (-power2 + 1 >= 64) return .some(Fp.zero());
+        // A subnormal
+        mantissa >>= @intCast(u6, -power2 + 1);
+        mantissa += mantissa & 1;
+        mantissa >>= 1;
+        power2 = @intFromBool(i32, mantissa >= (1 << explicit_bits));
+        return .some(.{ .f = mantissa, .e = power2 });
+    }
+
+    // Exactly halfway between two floats rounds down to the even one. That is when 5^q fits in
+    // 64 bits, the bit below the kept ones is set, and every bit truncated past it is 0
+    if (r.lo <= 1 and q >= L.MIN_EXPONENT_ROUND_TO_EVEN and q <= L.MAX_EXPONENT_ROUND_TO_EVEN and
+        mantissa & 3 == 1 and (mantissa << shift) == r.hi) {
+        mantissa &= ~1u64;
+    }
+
+    // Round to even, then drop the rounding bit
+    mantissa += mantissa & 1;
+    mantissa >>= 1;
+    if (mantissa >= (2 << explicit_bits)) {
+        // Rounding up carried into the next power of two
+        mantissa = 1 << explicit_bits;
+        power2 += 1;
+    }
+
+    // Clear the hidden bit
+    mantissa &= ~(1u64 << explicit_bits);
+    if (power2 >= infinite_power) return .some(Fp.inf(T));
+    return .some(.{ .f = mantissa, .e = power2 });
+};
+
+/// `floor(log2(10^q)) + 63`, from `217706 / 2^16` approximating log2(10) over every finite exponent
+const power = fn(q: i32): i32 {
+    return ((q *% (152170 + 65536)) >> 16) + 63;
+};
+
+/// A 128-bit product as its high and low words
+const Product = struct {
+    lo: u64,
+    hi: u64,
+};
+
+const full_mul = fn(a: u64, b: u64): Product {
+    let x = @as(u128, a) * b;
+    return .{ .lo = @truncate(u64, x), .hi = @truncate(u64, x >> 64) };
+};
+
+/// Approximates `w * 5^q` in 128 bits, the high word holding the most significant bits.
+/// Only the top `precision` bits of the high word need to be right
+const product_approx = fn(q: i64, w: u64, comptime precision: comptime_int): Product {
+    @assert(q >= tables.SMALLEST_POWER_OF_FIVE and q <= tables.LARGEST_POWER_OF_FIVE);
+    const mask: u64 = 0xffff_ffff_ffff_ffff >> precision;
+
+    let pow5 = tables.POWERS_OF_FIVE_128[@intCast(usize, q - tables.SMALLEST_POWER_OF_FIVE)];
+    let mut first = full_mul(w, pow5[0]);
+    // Bits below `precision` that are all set may be about to carry, so the low word of the
+    // power decides. The product is exact for q < 55, since 5^55 < 2^128
+    if ((first.hi & mask) == mask) {
+        let second = full_mul(w, pow5[1]);
+        first.lo +%= second.hi;
+        if (second.hi > first.lo) first.hi += 1;
+    }
+    return first;
+};
+
+test convert "an exact tie rounds to even" {
+    // 2^24 + 1 is halfway between the f32s 2^24 and 2^24 + 2
+    let fp = convert(f32, 0, 16777217).unwrap();
+    @expect(fp.f == 0 and fp.e == 127 + 24);
+    let up = convert(f32, 0, 16777219).unwrap();
+    @expect(up.f == 2 and up.e == 127 + 24);
+}
+
+test convert "out of range" {
+    @expect(convert(f64, -400, 1).unwrap().f == 0);
+    @expect(convert(f64, 400, 1).unwrap().e == 0x7ff);
+    @expect(convert(f64, 0, 0).unwrap().e == 0);
+}

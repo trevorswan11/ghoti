@@ -20,6 +20,10 @@ pub const binary_to_decimal = ryu.binary_to_decimal;
 test {
     import "ryu.gh";
     import "backend.gh";
+    import "parse.gh";
+    import "exact.gh";
+    import "lemire.gh";
+    import "decimal.gh";
 }
 
 /// Any buffer passed to `render` must be at least this large
@@ -379,10 +383,17 @@ pub const format_decimal = fn(
 
 /// Renders `value` at full precision in scientific mode and expects `expected`
 @[testing] const check = fn(comptime T: type, value: T, expected: []u8): void {
+    const Bits = @Int(.unsigned, @bitSizeOf(T));
     let buf: [6000]mut u8 = undefined;
-    match (render(buf[..], value, .{})) {
-        .ok(|s|) => @expect(expected == s),
-        .err => @expect(false, "render failed"),
+    let s = render(buf[..], value, .{}).unwrap();
+    @expect(expected == s);
+
+    // What is rendered parses back to the same float
+    let parsed = std.fmt.parse_float(T, s).unwrap();
+    if (std.math.is_nan(value)) {
+        @expect(std.math.is_nan(parsed));
+    } else {
+        @expect(@bitCast(Bits, parsed) == @bitCast(Bits, value));
     }
 };
 

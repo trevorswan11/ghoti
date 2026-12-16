@@ -1,0 +1,131 @@
+//! The conversions that need no rounding analysis: decimals the float arithmetic computes
+//! exactly, and hex floats, whose digits are already binary
+//! References: https://codeberg.org/ziglang/zig/src/tag/0.17.1/lib/std/fmt/parse_float/convert_fast.zig
+//!             https://codeberg.org/ziglang/zig/src/tag/0.17.1/lib/std/fmt/parse_float/convert_hex.zig
+//!             https://github.com/rust-lang/rust/blob/1.88.0/library/core/src/num/dec2flt/decimal.rs
+//! The hex conversion derives from Go's strconv/atof.go
+//! Rust is licensed under the MIT license, Zig is licensed under the MIT license
+import std;
+
+import "parse.gh" as parse;
+
+const Option = std.Option;
+const Number = parse.Number;
+const Mantissa = parse.Mantissa;
+const FastPath = parse.FastPath;
+
+/// Converts `n` with one float multiply or divide when its mantissa and power of ten are both
+/// exact in `T`, so IEEE-754 rounds the result correctly.
+/// A disguised fast path first moves powers of ten from a large exponent into the mantissa
+pub const convert_fast = fn(comptime T: type, n: Number(T)): Option(T) {
+    const L = FastPath(T);
+    if (n.many_digits or n.mantissa > L.MAX_MANTISSA) return .none;
+    if (n.exponent < L.MIN_EXPONENT or n.exponent > L.MAX_EXPONENT_DISGUISED) return .none;
+
+    let mut value: T = undefined;
+    if (n.exponent <= L.MAX_EXPONENT) {
+        value = @floatFromInt(T, n.mantissa);
+        value = if (n.exponent < 0) value / pow10(T, @intCast(usize, -n.exponent))
+            else value * pow10(T, @intCast(usize, n.exponent));
+    } else {
+        let shift = @intCast(usize, n.exponent - L.MAX_EXPONENT);
+        let mut scale: Mantissa(T) = 1;
+        for (0..shift) |_| {
+            scale *= 10;
+        }
+        let mantissa = std.math.checked_mul(n.mantissa, scale)?;
+        if (mantissa > L.MAX_MANTISSA) return .none;
+        value = @floatFromInt(T, mantissa) * pow10(T, L.MAX_EXPONENT);
+    }
+    return .some(if (n.negative) -value else value);
+};
+
+// ghoti fmt: off
+/// `10^i`, exact in `T` up to the fast path's largest exponent
+const pow10 = fn(comptime T: type, i: usize): T {
+    return match comptime (@bitSizeOf(T)) {
+        16 => [_]T{ 1e0, 1e1, 1e2, 1e3, 1e4 }[i],
+        32 => [_]T{ 1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10 }[i],
+        64 => [_]T{
+            1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,
+            1e8,  1e9,  1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+            1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+        }[i],
+        80 => [_]T{
+            1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,
+            1e8,  1e9,  1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+            1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22, 1e23,
+            1e24, 1e25, 1e26, 1e27,
+        }[i],
+        128 => [_]T{
+            1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,
+            1e8,  1e9,  1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+            1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22, 1e23,
+            1e24, 1e25, 1e26, 1e27, 1e28, 1e29, 1e30, 1e31,
+            1e32, 1e33, 1e34, 1e35, 1e36, 1e37, 1e38, 1e39,
+            1e40, 1e41, 1e42, 1e43, 1e44, 1e45, 1e46, 1e47,
+            1e48,
+        }[i],
+        _ => @compileError("unknown floating point type " ++ @typeName(T)),
+    };
+};
+// ghoti fmt: on
+
+/// Rounds the hex float `n`, `mantissa * 2^exponent`, to `T` with ties to even
+pub const convert_hex = fn(comptime T: type, n: Number(T)): T {
+    const M = Mantissa(T);
+    const Bits = @Int(.unsigned, @bitSizeOf(T));
+    const max_exp = std.math.float_exponent_max(T);
+    const min_exp = std.math.float_exponent_min(T);
+    const mantissa_bits = std.math.float_mantissa_bits(T);
+    const fractional_bits = std.math.float_fractional_bits(T);
+    const exp_bits = std.math.float_exponent_bits(T);
+    const exp_bias = min_exp - 1;
+
+    let zero: T = 0;
+    if (n.mantissa == 0) return if (n.negative) -zero else zero;
+
+    // The mantissa now reads as a fixed point number with `fractional_bits` bits after the point
+    let mut mantissa: M = n.mantissa;
+    let mut exponent = n.exponent + fractional_bits;
+
+    // Bring the leading 1 to the bit above the fraction, keeping two more bits for rounding.
+    // The lowest of them is sticky and stays set once any bit shifted out was set
+    while (mantissa >> (fractional_bits + 2) == 0) {
+        mantissa <<= 1;
+        exponent -= 1;
+    }
+    if (n.many_digits) mantissa |= 1;
+    while (mantissa >> (fractional_bits + 3) != 0) {
+        mantissa = (mantissa >> 1) | (mantissa & 1);
+        exponent += 1;
+    }
+
+    // Too small for a normal, so denormalize in hope of a subnormal
+    while (mantissa > 1 and exponent < min_exp - 2) {
+        mantissa = (mantissa >> 1) | (mantissa & 1);
+        exponent += 1;
+    }
+
+    // Round on the two bottom bits, up when past half or at half with an odd mantissa
+    let mut round = mantissa & 3;
+    mantissa >>= 2;
+    round |= mantissa & 1;
+    exponent += 2;
+    if (round == 3) {
+        mantissa += 1;
+        if (mantissa == 1 << (fractional_bits + 1)) {
+            mantissa >>= 1;
+            exponent += 1;
+        }
+    }
+
+    if (mantissa >> fractional_bits == 0) exponent = exp_bias;
+    if (exponent > max_exp) return if (n.negative) -std.math.inf(T) else std.math.inf(T);
+
+    // `f80`'s explicit integer bit is inside `mantissa_bits`, so it is kept here
+    let mut bits = mantissa & ((1 << mantissa_bits) - 1);
+    bits |= @intCast(M, (exponent - exp_bias) & ((1 << exp_bits) - 1)) << mantissa_bits;
+    if (n.negative) bits |= 1 << (mantissa_bits + exp_bits);
+    return @bitCast(T, @truncate(Bits, bits));
+};

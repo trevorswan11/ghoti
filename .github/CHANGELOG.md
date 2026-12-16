@@ -1935,6 +1935,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)
     - `std.mem.read_int` loads its bytes in one go and swaps them only when the byte order isn't the target's
 - Fixed: indexing with an unsigned integer narrower than `usize` at or past its top bit, as a `u8` of `0x80` or more, read before the start instead of forward, since the index reached the address arithmetic unwidened and was taken as negative
+- Fixed: `@abs` of a runtime unsigned integer at or past its top bit, as a `u6` of 38 or a `u32` of 3000000000, read it as signed and gave the wrong magnitude (26 for the `u6`), which also broke `std.math.shl` with a narrow unsigned shift. `@abs` of an unsigned integer or vector is now the value itself
 - `@bitReverse(x)` reverses the bits of an integer of any width, or of each lane of an integer vector, and folds at compile time
 - `@setEvalRecursionLimit` and `@setEvalUnrollLimit` work in a top-level `comptime` block, and last until the end of the block they're written in
 - `@trunc(x)` rounds a float, or each lane of a float vector, toward zero (#435)
@@ -2037,3 +2038,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Uses SIMD probing for efficiency and Rapidhash as its backing hasher by default
 - `std.process.env_var(allocator, name)` reads an environment variable into memory from `allocator`, or says it is `not_present`, its name `invalid_name`, the allocator `out_of_memory`, or the value `not_unicode` on Windows. A build script can read what its `env` names with it
 - `std.mem.join(T, alloc, separator, slices)` copies slices of any element type end to end into one from `alloc`, with `separator` between each two; an empty separator concatenates them
+- `std.fmt.parse_float(T, s)` parses a float of any width correctly rounded, ties to even, next to `parse_int` (#1315)
+    - Ported from Zig's and Rust's fast_float lineage: an exact fast path, Eisel-Lemire for `f16`, `f32` and `f64`, and a big-decimal slow path for the cases it can't decide and for `f80` and `f128`
+    - It takes an optional sign, digits with an optional '.', an optional exponent, and `inf`, `infinity` or `nan` in any case. Out of range values become infinity or zero
+    - `std.fmt.parse_float_literal(T, s)` also takes '_' separators and hex floats such as `0x1.8p3`, as `parse_int_literal` does for integers
+    - Both fail with a `std.fmt.ParseFloatError`, `empty` or `invalid`, which `std.fmt.Error` includes

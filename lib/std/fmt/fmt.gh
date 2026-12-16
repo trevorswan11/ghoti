@@ -36,6 +36,16 @@ test {
     import "parse_int.gh";
 }
 
+import "parse_float.gh" as parse_float_;
+
+pub const ParseFloatError = parse_float_.ParseFloatError;
+pub const parse_float = parse_float_.parse_float;
+pub const parse_float_literal = parse_float_.parse_float_literal;
+
+test {
+    import "parse_float.gh";
+}
+
 pub import "float/float.gh" as float;
 
 test {
@@ -47,7 +57,7 @@ const Result = std.Result;
 
 /// Every `std.io.Error`, so a failed write keeps its cause, and the failures of formatting itself
 pub const Error =
-    ParseIntError || std.io.Error || enum { overflow, bad_spec, bad_arg, unsupported };
+    ParseIntError || ParseFloatError || std.io.Error || enum { overflow, bad_spec, bad_arg, unsupported };
 
 import "formatter.gh" as formatter_;
 

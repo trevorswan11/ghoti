@@ -1,0 +1,463 @@
+//! The slow path of `parse_float`: a big decimal that rounds any input correctly, used when
+//! Eisel-Lemire can't decide or for `f80` and `f128`, which it doesn't cover
+//! Method: "Simple Decimal Conversion" by Nigel Tao and Ken Thompson,
+//!         https://nigeltao.github.io/blog/2020/parse-number-f64-simple.html
+//! References: https://codeberg.org/ziglang/zig/src/tag/0.17.1/lib/std/fmt/parse_float/decimal.zig
+//!             https://codeberg.org/ziglang/zig/src/tag/0.17.1/lib/std/fmt/parse_float/convert_slow.zig
+//!             https://github.com/rust-lang/rust/blob/1.88.0/library/core/src/num/dec2flt/decimal_seq.rs
+//!             https://github.com/rust-lang/rust/blob/1.88.0/library/core/src/num/dec2flt/slow.rs
+//! Rust is licensed under the MIT license, Zig is licensed under the MIT license
+import std;
+
+import "parse.gh" as parse_;
+
+const Mantissa = parse_.Mantissa;
+const BiasedFp = parse_.BiasedFp;
+const Stream = parse_.Stream;
+
+/// Shifts big enough to move the decimal point by `n` digits, indexed by `n`
+const POWERS = [_]u8{ 0, 3, 6, 9, 13, 16, 19, 23, 26, 29, 33, 36, 39, 43, 46, 49, 53, 56, 59 };
+const MAX_SHIFT = 60;
+
+const get_shift = fn(n: usize): usize {
+    return if (n < POWERS.len) POWERS[n] else MAX_SHIFT;
+};
+
+/// Rounds the decimal float `s`, with its sign already taken off, to `T`.
+/// It handles the near-halfway values that need many digits to decide which way they round,
+/// such as `16777217.0`, exactly halfway between two `f32`s.
+/// See https://arxiv.org/pdf/2101.11408.pdf#section.11
+pub const convert_slow = fn(comptime T: type, s: []u8): BiasedFp(Mantissa(T)) {
+    @branchHint(.cold);
+    const M = Mantissa(T);
+    const Fp = BiasedFp(M);
+    const D = Decimal(T);
+    const exp_bits = std.math.float_exponent_bits(T);
+    const min_exponent = 1 - (1 << (exp_bits - 1));
+    const infinite_power = (1 << exp_bits) - 1;
+    const fractional_bits = std.math.float_fractional_bits(T);
+
+    let mut d = D.parse(s);
+    if (d.num_digits == 0 or d.decimal_point < D.MIN_EXPONENT) return Fp.zero();
+    if (d.decimal_point >= D.MAX_EXPONENT) return Fp.inf(T);
+
+    // Shift right toward (1/2 .. 1]
+    let mut exp2: i32 = 0;
+    while (d.decimal_point > 0) {
+        let shift = get_shift(@intCast(usize, d.decimal_point));
+        d.right_shift(shift);
+        if (d.decimal_point < -D.DECIMAL_POINT_RANGE) return Fp.zero();
+        exp2 += @intCast(i32, shift);
+    }
+
+    // Shift left toward (1/2 .. 1]
+    while (d.decimal_point <= 0) {
+        let mut shift: usize = undefined;
+        if (d.decimal_point == 0) {
+            if (d.digits[0] >= 5) break;
+            shift = if (d.digits[0] <= 1) 2 else 1;
+        } else {
+            shift = get_shift(@intCast(usize, -d.decimal_point));
+        }
+        d.left_shift(shift);
+        if (d.decimal_point > D.DECIMAL_POINT_RANGE) return Fp.inf(T);
+        exp2 -= @intCast(i32, shift);
+    }
+
+    // The value is in [1/2 .. 1], but the binary format wants [1 .. 2]
+    exp2 -= 1;
+    while (min_exponent + 1 > exp2) {
+        let n = @min(@intCast(usize, (min_exponent + 1) - exp2), MAX_SHIFT);
+        d.right_shift(n);
+        exp2 += @intCast(i32, n);
+    }
+    if (exp2 - min_exponent >= infinite_power) return Fp.inf(T);
+
+    // Shift the leading digit up to the hidden bit and round off what is left
+    d.left_shift(fractional_bits + 1);
+    let mut mantissa = d.round();
+    if (mantissa >= (@as(M, 1) << (fractional_bits + 1))) {
+        // Rounding up carried past the hidden bit, so shift back down
+        d.right_shift(1);
+        exp2 += 1;
+        mantissa = d.round();
+        if (exp2 - min_exponent >= infinite_power) return Fp.inf(T);
+    }
+    let mut power2 = exp2 - min_exponent;
+    if (mantissa < (@as(M, 1) << fractional_bits)) power2 -= 1;
+
+    // Keep only the bits stored in the float, which for `f80` include its integer bit
+    mantissa &= (@as(M, 1) << std.math.float_mantissa_bits(T)) - 1;
+    return .{ .f = mantissa, .e = power2 };
+};
+
+/// A big decimal, `0.d1d2d3... * 10^decimal_point`, holding as many digits as rounding to `T`
+/// can depend on
+pub const Decimal = fn(comptime T: type): type {
+    const M = Mantissa(T);
+    const wide = M == u128;
+
+    return struct {
+        /// The significant digits, each in [0, 9]
+        digits: [MAX_DIGITS]mut u8 = @splat(0),
+        /// How many digits there are, which can be more than `digits` holds while parsing
+        num_digits: usize = 0,
+        /// Where the decimal point sits relative to the first digit
+        decimal_point: i32 = 0,
+        /// Whether nonzero digits past `MAX_DIGITS` were dropped
+        truncated: bool = false,
+
+        const Self = @This();
+
+        /// The most digits rounding can depend on, plus one. For IEEE-754 with smallest exponent
+        /// `emin` and precision `p2` that is `-emin + p2 + floor((emin + 1)·log10(2) - log10(1 - 2^-p2))`,
+        /// 767 for `f64` and 11563 for `f128`
+        pub const MAX_DIGITS = if comptime (wide) 11564 else 768;
+        /// The digits a decimal can be rounded to without overflowing the mantissa
+        pub const MAX_DECIMAL_DIGITS = if comptime (wide) 37 else 18;
+        pub const DECIMAL_POINT_RANGE = if comptime (wide) 32767 else 2047;
+        /// Below `10^MIN_EXPONENT` every value rounds to 0
+        pub const MIN_EXPONENT = if comptime (wide) -4966 else -324;
+        /// From `10^MAX_EXPONENT` up every value rounds to infinity
+        pub const MAX_EXPONENT = if comptime (wide) 4934 else 310;
+
+        /// Appends a digit, only counting it once the buffer is full
+        const try_add_digit = fn(&mut self, digit: u8): void {
+            if (self.num_digits < MAX_DIGITS) self.digits[self.num_digits] = digit;
+            self.num_digits += 1;
+        };
+
+        const trim = fn(&mut self): void {
+            @assert(self.num_digits <= MAX_DIGITS);
+            while (self.num_digits != 0 and self.digits[self.num_digits - 1] == 0) {
+                self.num_digits -= 1;
+            }
+        };
+
+        /// The integer part, rounded half to even
+        pub const round = fn(&mut self): M {
+            if (self.num_digits == 0 or self.decimal_point < 0) return 0;
+            if (self.decimal_point > MAX_DECIMAL_DIGITS) return std.math.max_int(M);
+
+            let dp = @intCast(usize, self.decimal_point);
+            let mut n: M = 0;
+            for (0..dp) |i| {
+                n *= 10;
+                if (i < self.num_digits) n += self.digits[i];
+            }
+
+            let mut round_up = false;
+            if (dp < self.num_digits) {
+                round_up = self.digits[dp] >= 5;
+                if (self.digits[dp] == 5 and dp + 1 == self.num_digits) {
+                    round_up = self.truncated or (dp != 0 and (self.digits[dp - 1] & 1) != 0);
+                }
+            }
+            if (round_up) n += 1;
+            return n;
+        };
+
+        /// Multiplies by `2^shift`
+        pub const left_shift = fn(&mut self, shift: usize): void {
+            if (self.num_digits == 0) return;
+            let num_new_digits = self.number_of_digits_left_shift(shift);
+            let mut read_index = self.num_digits;
+            let mut write_index = self.num_digits + num_new_digits;
+            let mut n: M = 0;
+            while (read_index != 0) {
+                read_index -= 1;
+                write_index -= 1;
+                n += std.math.shl(M, self.digits[read_index], shift);
+                self.write_digit(write_index, n % 10);
+                n /= 10;
+            }
+            while (n > 0) {
+                write_index -= 1;
+                self.write_digit(write_index, n % 10);
+                n /= 10;
+            }
+
+            self.num_digits = @min(self.num_digits + num_new_digits, MAX_DIGITS);
+            self.decimal_point += @intCast(i32, num_new_digits);
+            self.trim();
+        };
+
+        /// Stores a digit a left shift produced, or notes that a nonzero one fell off the end
+        const write_digit = fn(&mut self, index: usize, digit: M): void {
+            if (index < MAX_DIGITS) {
+                self.digits[index] = @intCast(u8, digit);
+            } else if (digit > 0) {
+                self.truncated = true;
+            }
+        };
+
+        /// Divides by `2^shift`
+        pub const right_shift = fn(&mut self, shift: usize): void {
+            let mut read_index: usize = 0;
+            let mut write_index: usize = 0;
+            let mut n: M = 0;
+            while (n >> @intCast(std.math.Log2Int(M), shift) == 0) {
+                if (read_index < self.num_digits) {
+                    n = 10 * n + self.digits[read_index];
+                    read_index += 1;
+                } else if (n == 0) {
+                    return;
+                } else {
+                    while (n >> @intCast(std.math.Log2Int(M), shift) == 0) {
+                        n *= 10;
+                        read_index += 1;
+                    }
+                    break;
+                }
+            }
+
+            self.decimal_point -= @intCast(i32, read_index) - 1;
+            if (self.decimal_point < -DECIMAL_POINT_RANGE) {
+                self.num_digits = 0;
+                self.decimal_point = 0;
+                self.truncated = false;
+                return;
+            }
+
+            let mask = (@as(M, 1) << @intCast(std.math.Log2Int(M), shift)) - 1;
+            while (read_index < self.num_digits) {
+                let new_digit = @intCast(u8, n >> @intCast(std.math.Log2Int(M), shift));
+                n = 10 * (n & mask) + self.digits[read_index];
+                read_index += 1;
+                self.digits[write_index] = new_digit;
+                write_index += 1;
+            }
+            while (n > 0) {
+                let new_digit = @intCast(u8, n >> @intCast(std.math.Log2Int(M), shift));
+                n = 10 * (n & mask);
+                if (write_index < MAX_DIGITS) {
+                    self.digits[write_index] = new_digit;
+                    write_index += 1;
+                } else if (new_digit > 0) {
+                    self.truncated = true;
+                }
+            }
+            self.num_digits = write_index;
+            self.trim();
+        };
+
+        /// Parses the digits and exponent of a decimal float `parse_number` already accepted
+        pub const parse = fn(s: []u8): Self {
+            let mut d: Self = .{};
+            let mut stream = Stream.new(s);
+
+            stream.skip_zeros();
+            while (stream.scan_digit(10)) |digit| {
+                d.try_add_digit(digit);
+            }
+
+            if (stream.first_is('.')) {
+                stream.advance(1);
+                let marker = stream.digits_read();
+                if (d.num_digits == 0) stream.skip_zeros();
+
+                while (stream.has_len(8) and d.num_digits + 8 < MAX_DIGITS) {
+                    let v = stream.read_u64();
+                    if (!parse_.is_eight_digits(v)) break;
+                    for (0..8) |i| {
+                        d.digits[d.num_digits + i] = s[stream.offset + i] - '0';
+                    }
+                    d.num_digits += 8;
+                    stream.advance(8);
+                }
+                while (stream.scan_digit(10)) |digit| {
+                    d.try_add_digit(digit);
+                }
+                d.decimal_point = @intCast(i32, marker) - @intCast(i32, stream.digits_read());
+            }
+
+            if (d.num_digits != 0) {
+                // Trailing zeros were stored as digits but add nothing, so drop them
+                let mut trailing_zeros: usize = 0;
+                let mut i = stream.offset;
+                while (i > 0) {
+                    i -= 1;
+                    let c = s[i];
+                    if (c == '0') {
+                        trailing_zeros += 1;
+                    } else if (c != '.' and c != '_') {
+                        break;
+                    }
+                }
+                d.num_digits -= trailing_zeros;
+                d.decimal_point += @intCast(i32, trailing_zeros + d.num_digits);
+                if (d.num_digits > MAX_DIGITS) {
+                    d.truncated = true;
+                    d.num_digits = MAX_DIGITS;
+                }
+            }
+
+            if (stream.first_is_lower('e')) {
+                stream.advance(1);
+                let negative = stream.first_is('-');
+                if (negative or stream.first_is('+')) stream.advance(1);
+                let mut exponent: i32 = 0;
+                while (stream.scan_digit(10)) |digit| {
+                    if (exponent < 0x10000) exponent = 10 * exponent + digit;
+                }
+                d.decimal_point += if (negative) -exponent else exponent;
+            }
+            return d;
+        };
+
+        /// How many digits a left shift by `shift` adds: the digits of `2^shift`, or one fewer
+        /// when the leading digits are below those of `5^shift`. See Go's strconv/decimal.go
+        const number_of_digits_left_shift = fn(&self, shift: usize): usize {
+            @assert(shift < SHIFT_CUTOFFS.len);
+            let x = SHIFT_CUTOFFS[shift];
+            for (x.cutoff, 0..) |p5, i| {
+                if (i >= self.num_digits) return x.delta - 1;
+                let digit = p5 - '0';
+                if (self.digits[i] != digit) {
+                    return if (self.digits[i] < digit) x.delta - 1 else x.delta;
+                }
+            }
+            return x.delta;
+        };
+    };
+};
+
+const ShiftCutoff = struct {
+    delta: u8,
+    cutoff: []u8,
+};
+
+/// For each shift `i`, the digits `2^i` adds and the leading digits of `5^i`, generated with
+/// `for i in range(128): print(int(math.log10(2) * i + 1), 5**i)`
+// ghoti fmt: off
+const SHIFT_CUTOFFS = [_]ShiftCutoff{
+    .{ .delta = 0, .cutoff = "" },
+    .{ .delta = 1, .cutoff = "5" },
+    .{ .delta = 1, .cutoff = "25" },
+    .{ .delta = 1, .cutoff = "125" },
+    .{ .delta = 2, .cutoff = "625" },
+    .{ .delta = 2, .cutoff = "3125" },
+    .{ .delta = 2, .cutoff = "15625" },
+    .{ .delta = 3, .cutoff = "78125" },
+    .{ .delta = 3, .cutoff = "390625" },
+    .{ .delta = 3, .cutoff = "1953125" },
+    .{ .delta = 4, .cutoff = "9765625" },
+    .{ .delta = 4, .cutoff = "48828125" },
+    .{ .delta = 4, .cutoff = "244140625" },
+    .{ .delta = 4, .cutoff = "1220703125" },
+    .{ .delta = 5, .cutoff = "6103515625" },
+    .{ .delta = 5, .cutoff = "30517578125" },
+    .{ .delta = 5, .cutoff = "152587890625" },
+    .{ .delta = 6, .cutoff = "762939453125" },
+    .{ .delta = 6, .cutoff = "3814697265625" },
+    .{ .delta = 6, .cutoff = "19073486328125" },
+    .{ .delta = 7, .cutoff = "95367431640625" },
+    .{ .delta = 7, .cutoff = "476837158203125" },
+    .{ .delta = 7, .cutoff = "2384185791015625" },
+    .{ .delta = 7, .cutoff = "11920928955078125" },
+    .{ .delta = 8, .cutoff = "59604644775390625" },
+    .{ .delta = 8, .cutoff = "298023223876953125" },
+    .{ .delta = 8, .cutoff = "1490116119384765625" },
+    .{ .delta = 9, .cutoff = "7450580596923828125" },
+    .{ .delta = 9, .cutoff = "37252902984619140625" },
+    .{ .delta = 9, .cutoff = "186264514923095703125" },
+    .{ .delta = 10, .cutoff = "931322574615478515625" },
+    .{ .delta = 10, .cutoff = "4656612873077392578125" },
+    .{ .delta = 10, .cutoff = "23283064365386962890625" },
+    .{ .delta = 10, .cutoff = "116415321826934814453125" },
+    .{ .delta = 11, .cutoff = "582076609134674072265625" },
+    .{ .delta = 11, .cutoff = "2910383045673370361328125" },
+    .{ .delta = 11, .cutoff = "14551915228366851806640625" },
+    .{ .delta = 12, .cutoff = "72759576141834259033203125" },
+    .{ .delta = 12, .cutoff = "363797880709171295166015625" },
+    .{ .delta = 12, .cutoff = "1818989403545856475830078125" },
+    .{ .delta = 13, .cutoff = "9094947017729282379150390625" },
+    .{ .delta = 13, .cutoff = "45474735088646411895751953125" },
+    .{ .delta = 13, .cutoff = "227373675443232059478759765625" },
+    .{ .delta = 13, .cutoff = "1136868377216160297393798828125" },
+    .{ .delta = 14, .cutoff = "5684341886080801486968994140625" },
+    .{ .delta = 14, .cutoff = "28421709430404007434844970703125" },
+    .{ .delta = 14, .cutoff = "142108547152020037174224853515625" },
+    .{ .delta = 15, .cutoff = "710542735760100185871124267578125" },
+    .{ .delta = 15, .cutoff = "3552713678800500929355621337890625" },
+    .{ .delta = 15, .cutoff = "17763568394002504646778106689453125" },
+    .{ .delta = 16, .cutoff = "88817841970012523233890533447265625" },
+    .{ .delta = 16, .cutoff = "444089209850062616169452667236328125" },
+    .{ .delta = 16, .cutoff = "2220446049250313080847263336181640625" },
+    .{ .delta = 16, .cutoff = "11102230246251565404236316680908203125" },
+    .{ .delta = 17, .cutoff = "55511151231257827021181583404541015625" },
+    .{ .delta = 17, .cutoff = "277555756156289135105907917022705078125" },
+    .{ .delta = 17, .cutoff = "1387778780781445675529539585113525390625" },
+    .{ .delta = 18, .cutoff = "6938893903907228377647697925567626953125" },
+    .{ .delta = 18, .cutoff = "34694469519536141888238489627838134765625" },
+    .{ .delta = 18, .cutoff = "173472347597680709441192448139190673828125" },
+    .{ .delta = 19, .cutoff = "867361737988403547205962240695953369140625" },
+    .{ .delta = 19, .cutoff = "4336808689942017736029811203479766845703125" },
+    .{ .delta = 19, .cutoff = "21684043449710088680149056017398834228515625" },
+    .{ .delta = 19, .cutoff = "108420217248550443400745280086994171142578125" },
+    .{ .delta = 20, .cutoff = "542101086242752217003726400434970855712890625" },
+    .{ .delta = 20, .cutoff = "2710505431213761085018632002174854278564453125" },
+    .{ .delta = 20, .cutoff = "13552527156068805425093160010874271392822265625" },
+    .{ .delta = 21, .cutoff = "67762635780344027125465800054371356964111328125" },
+    .{ .delta = 21, .cutoff = "338813178901720135627329000271856784820556640625" },
+    .{ .delta = 21, .cutoff = "1694065894508600678136645001359283924102783203125" },
+    .{ .delta = 22, .cutoff = "8470329472543003390683225006796419620513916015625" },
+    .{ .delta = 22, .cutoff = "42351647362715016953416125033982098102569580078125" },
+    .{ .delta = 22, .cutoff = "211758236813575084767080625169910490512847900390625" },
+    .{ .delta = 22, .cutoff = "1058791184067875423835403125849552452564239501953125" },
+    .{ .delta = 23, .cutoff = "5293955920339377119177015629247762262821197509765625" },
+    .{ .delta = 23, .cutoff = "26469779601696885595885078146238811314105987548828125" },
+    .{ .delta = 23, .cutoff = "132348898008484427979425390731194056570529937744140625" },
+    .{ .delta = 24, .cutoff = "661744490042422139897126953655970282852649688720703125" },
+    .{ .delta = 24, .cutoff = "3308722450212110699485634768279851414263248443603515625" },
+    .{ .delta = 24, .cutoff = "16543612251060553497428173841399257071316242218017578125" },
+    .{ .delta = 25, .cutoff = "82718061255302767487140869206996285356581211090087890625" },
+    .{ .delta = 25, .cutoff = "413590306276513837435704346034981426782906055450439453125" },
+    .{ .delta = 25, .cutoff = "2067951531382569187178521730174907133914530277252197265625" },
+    .{ .delta = 25, .cutoff = "10339757656912845935892608650874535669572651386260986328125" },
+    .{ .delta = 26, .cutoff = "51698788284564229679463043254372678347863256931304931640625" },
+    .{ .delta = 26, .cutoff = "258493941422821148397315216271863391739316284656524658203125" },
+    .{ .delta = 26, .cutoff = "1292469707114105741986576081359316958696581423282623291015625" },
+    .{ .delta = 27, .cutoff = "6462348535570528709932880406796584793482907116413116455078125" },
+    .{ .delta = 27, .cutoff = "32311742677852643549664402033982923967414535582065582275390625" },
+    .{ .delta = 27, .cutoff = "161558713389263217748322010169914619837072677910327911376953125" },
+    .{ .delta = 28, .cutoff = "807793566946316088741610050849573099185363389551639556884765625" },
+    .{ .delta = 28, .cutoff = "4038967834731580443708050254247865495926816947758197784423828125" },
+    .{ .delta = 28, .cutoff = "20194839173657902218540251271239327479634084738790988922119140625" },
+    .{ .delta = 28, .cutoff = "100974195868289511092701256356196637398170423693954944610595703125" },
+    .{ .delta = 29, .cutoff = "504870979341447555463506281780983186990852118469774723052978515625" },
+    .{ .delta = 29, .cutoff = "2524354896707237777317531408904915934954260592348873615264892578125" },
+    .{ .delta = 29, .cutoff = "12621774483536188886587657044524579674771302961744368076324462890625" },
+    .{ .delta = 30, .cutoff = "63108872417680944432938285222622898373856514808721840381622314453125" },
+    .{ .delta = 30, .cutoff = "315544362088404722164691426113114491869282574043609201908111572265625" },
+    .{ .delta = 30, .cutoff = "1577721810442023610823457130565572459346412870218046009540557861328125" },
+    .{ .delta = 31, .cutoff = "7888609052210118054117285652827862296732064351090230047702789306640625" },
+    .{ .delta = 31, .cutoff = "39443045261050590270586428264139311483660321755451150238513946533203125" },
+    .{ .delta = 31, .cutoff = "197215226305252951352932141320696557418301608777255751192569732666015625" },
+    .{ .delta = 32, .cutoff = "986076131526264756764660706603482787091508043886278755962848663330078125" },
+    .{ .delta = 32, .cutoff = "4930380657631323783823303533017413935457540219431393779814243316650390625" },
+    .{ .delta = 32, .cutoff = "24651903288156618919116517665087069677287701097156968899071216583251953125" },
+    .{ .delta = 32, .cutoff = "123259516440783094595582588325435348386438505485784844495356082916259765625" },
+    .{ .delta = 33, .cutoff = "616297582203915472977912941627176741932192527428924222476780414581298828125" },
+    .{ .delta = 33, .cutoff = "3081487911019577364889564708135883709660962637144621112383902072906494140625" },
+    .{ .delta = 33, .cutoff = "15407439555097886824447823540679418548304813185723105561919510364532470703125" },
+    .{ .delta = 34, .cutoff = "77037197775489434122239117703397092741524065928615527809597551822662353515625" },
+    .{ .delta = 34, .cutoff = "385185988877447170611195588516985463707620329643077639047987759113311767578125" },
+    .{ .delta = 34, .cutoff = "1925929944387235853055977942584927318538101648215388195239938795566558837890625" },
+    .{ .delta = 35, .cutoff = "9629649721936179265279889712924636592690508241076940976199693977832794189453125" },
+    .{ .delta = 35, .cutoff = "48148248609680896326399448564623182963452541205384704880998469889163970947265625" },
+    .{ .delta = 35, .cutoff = "240741243048404481631997242823115914817262706026923524404992349445819854736328125" },
+    .{ .delta = 35, .cutoff = "1203706215242022408159986214115579574086313530134617622024961747229099273681640625" },
+    .{ .delta = 36, .cutoff = "6018531076210112040799931070577897870431567650673088110124808736145496368408203125" },
+    .{ .delta = 36, .cutoff = "30092655381050560203999655352889489352157838253365440550624043680727481842041015625" },
+    .{ .delta = 36, .cutoff = "150463276905252801019998276764447446760789191266827202753120218403637409210205078125" },
+    .{ .delta = 37, .cutoff = "752316384526264005099991383822237233803945956334136013765601092018187046051025390625" },
+    .{ .delta = 37, .cutoff = "3761581922631320025499956919111186169019729781670680068828005460090935230255126953125" },
+    .{ .delta = 37, .cutoff = "18807909613156600127499784595555930845098648908353400344140027300454676151275634765625" },
+    .{ .delta = 38, .cutoff = "94039548065783000637498922977779654225493244541767001720700136502273380756378173828125" },
+    .{ .delta = 38, .cutoff = "470197740328915003187494614888898271127466222708835008603500682511366903781890869140625" },
+    .{ .delta = 38, .cutoff = "2350988701644575015937473074444491355637331113544175043017503412556834518909454345703125" },
+    .{ .delta = 38, .cutoff = "11754943508222875079687365372222456778186655567720875215087517062784172594547271728515625" },
+    .{ .delta = 39, .cutoff = "58774717541114375398436826861112283890933277838604376075437585313920862972736358642578125" },
+};
+// ghoti fmt: on

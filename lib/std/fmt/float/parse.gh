@@ -1,0 +1,395 @@
+//! Splits float text into its significant digits and exponent, the first step of `parse_float`
+//! References: https://codeberg.org/ziglang/zig/src/tag/0.17.1/lib/std/fmt/parse_float/parse.zig
+//!             https://github.com/rust-lang/rust/blob/1.88.0/library/core/src/num/dec2flt/parse.rs
+//! Rust is licensed under the MIT license, Zig is licensed under the MIT license
+import std;
+
+const Option = std.Option;
+const char_to_digit = std.fmt.char_to_digit;
+
+/// The unsigned integer the significant digits of float type `T` are gathered in
+pub const Mantissa = fn(comptime T: type): type {
+    if comptime (@bitSizeOf(T) > 64) return u128;
+    return u64;
+};
+
+/// A float as `f * 2^e`, with `e` biased so it shifts straight into the exponent bits
+pub const BiasedFp = fn(comptime M: type): type {
+    return struct {
+        pub f: M,
+        pub e: i32,
+
+        const Self = @This();
+
+        pub const zero = fn(): Self {
+            return .{ .f = 0, .e = 0 };
+        };
+
+        /// Infinity in float type `F`, whose explicit integer bit is set for `f80`
+        pub const inf = fn(comptime F: type): Self {
+            const e = (1 << std.math.float_exponent_bits(F)) - 1;
+            const f = if comptime (@bitSizeOf(F) == 80) 1 << 63 else 0;
+            return .{ .f = f, .e = e };
+        };
+
+        pub const to_float = fn(self, comptime F: type, negative: bool): F {
+            const Bits = @Int(.unsigned, @bitSizeOf(F));
+            let word = self.f | (@intCast(M, self.e) << std.math.float_mantissa_bits(F));
+            let value = @bitCast(F, @truncate(Bits, word));
+            return if (negative) -value else value;
+        };
+    };
+};
+
+/// A parsed float, `mantissa * 10^exponent` or for a hex float `mantissa * 2^exponent`
+pub const Number = fn(comptime T: type): type {
+    return struct {
+        pub exponent: i64,
+        pub mantissa: Mantissa(T),
+        pub negative: bool,
+        /// There were more digits than `mantissa` holds, so the ones past it were dropped
+        pub many_digits: bool,
+        /// A hex float such as `0x1.8p3`
+        pub hex: bool,
+    };
+};
+
+/// Exponent bounds of the fast path, where both the mantissa and the power of ten are exact
+pub const FastPath = fn(comptime T: type): type {
+    return struct {
+        /// `-floor((fractional bits + 1) / log2(5))`
+        pub const MIN_EXPONENT = by_width(T, -4, -10, -22, -27, -48);
+        /// `floor((fractional bits + 1) / log2(5))`
+        pub const MAX_EXPONENT = by_width(T, 4, 10, 22, 27, 48);
+        /// `MAX_EXPONENT + floor((fractional bits + 1) / log2(10))`, past which no power of ten can be
+        /// moved into the mantissa
+        pub const MAX_EXPONENT_DISGUISED = by_width(T, 7, 17, 37, 46, 82);
+        /// The largest mantissa that is exact in `T`
+        pub const MAX_MANTISSA = 2 << std.math.float_fractional_bits(T);
+    };
+};
+
+/// Picks the value for `T` from one per float width
+const by_width = fn(
+    comptime T: type,
+    comptime w16: comptime_int,
+    comptime w32: comptime_int,
+    comptime w64: comptime_int,
+    comptime w80: comptime_int,
+    comptime w128: comptime_int,
+): comptime_int {
+    return match comptime (@bitSizeOf(T)) {
+        16 => w16,
+        32 => w32,
+        64 => w64,
+        80 => w80,
+        128 => w128,
+        _ => @compileError("unknown floating point type " ++ @typeName(T)),
+    };
+};
+
+/// A cursor over float text that steps over '_' separators.
+/// `parse_float` rejects '_' up front, so only `parse_float_literal` input ever has them
+pub const Stream = struct {
+    pub s: []u8,
+    pub offset: usize = 0,
+    /// The separators stepped over so far
+    underscores: usize = 0,
+
+    pub const new = fn(s: []u8): Stream {
+        return .{ .s = s };
+    };
+
+    /// The offset not counting separators, which differences of make digit counts
+    pub const digits_read = fn(self): usize {
+        return self.offset - self.underscores;
+    };
+
+    pub const reset = fn(&mut self): void {
+        self.offset = 0;
+        self.underscores = 0;
+    };
+
+    pub const has_len = fn(self, n: usize): bool {
+        return self.offset + n <= self.s.len;
+    };
+
+    pub const done = fn(self): bool {
+        return self.offset == self.s.len;
+    };
+
+    pub const first_is = fn(self, c: u8): bool {
+        return self.has_len(1) and self.s[self.offset] == c;
+    };
+
+    /// Whether the next byte is the lowercase letter `lower` in either case
+    pub const first_is_lower = fn(self, lower: u8): bool {
+        return self.has_len(1) and (self.s[self.offset] | 0x20) == lower;
+    };
+
+    pub const first_is_digit = fn(self, comptime base: u8): bool {
+        return self.has_len(1) and is_digit(self.s[self.offset], base);
+    };
+
+    pub const advance = fn(&mut self, n: usize): void {
+        self.offset += n;
+    };
+
+    /// The next 8 bytes as a little-endian word. Asserts they are there
+    pub const read_u64 = fn(self): u64 {
+        return std.mem.read_int(u64, self.s[self.offset..], .little);
+    };
+
+    /// Reads the next digit in `base`, stepping over separators
+    pub const scan_digit = fn(&mut self, comptime base: u8): Option(u8) {
+        while (self.has_len(1)) {
+            let c = self.s[self.offset];
+            if (c == '_') {
+                self.offset += 1;
+                self.underscores += 1;
+                continue;
+            }
+            let digit = char_to_digit(c, base)?;
+            self.offset += 1;
+            return .some(digit);
+        }
+        return .none;
+    };
+
+    /// Steps over '0's and separators
+    pub const skip_zeros = fn(&mut self): void {
+        while (self.has_len(1)) {
+            let c = self.s[self.offset];
+            if (c == '_') {
+                self.underscores += 1;
+            } else if (c != '0') {
+                return;
+            }
+            self.offset += 1;
+        }
+    };
+};
+
+pub const is_digit = fn(c: u8, base: u8): bool {
+    return char_to_digit(c, base) != .none;
+};
+
+/// Whether all 8 bytes of `v` are decimal digits, in whichever order they were loaded
+pub const is_eight_digits = fn(v: u64): bool {
+    let a = v +% 0x4646_4646_4646_4646;
+    let b = v -% 0x3030_3030_3030_3030;
+    return ((a | b) & 0x8080_8080_8080_8080) == 0;
+};
+
+/// Folds 8 decimal digits loaded little-endian into their value with 3 multiplies instead of 8.
+/// See https://johnnylee-sde.github.io/Fast-numeric-string-to-int/
+const parse_eight_digits = fn(v: u64): u64 {
+    const mask = 0x0000_00ff_0000_00ff;
+    const mul1 = 0x000f_4240_0000_0064;
+    const mul2 = 0x0000_2710_0000_0001;
+    let mut x = v - 0x3030_3030_3030_3030;
+    // Fits in 63 bits, so it can't overflow
+    x = (x * 10) + (x >> 8);
+    let v1 = (x & mask) *% mul1;
+    let v2 = ((x >> 16) & mask) *% mul2;
+    return @truncate(u32, (v1 +% v2) >> 32);
+};
+
+/// The most digits in `base` that the mantissa `M` always holds, and the smallest value with
+/// that many digits
+const MantissaDigits = fn(comptime M: type, comptime base: u8): type {
+    if comptime (base == 16) {
+        return struct {
+            pub const COUNT = @bitSizeOf(M) / 4;
+            pub const MIN = 1 << (@bitSizeOf(M) - 4);
+        };
+    } else if comptime (M == u64) {
+        return struct {
+            pub const COUNT = 19;
+            pub const MIN = 1_000_000_000_000_000_000;
+        };
+    } else {
+        return struct {
+            pub const COUNT = 38;
+            pub const MIN = 10_000_000_000_000_000_000_000_000_000_000_000_000;
+        };
+    }
+};
+
+/// Folds every digit up to the first non-digit onto `start`, wrapping on overflow.
+/// The caller sees the overflow from the digit count
+const parse_digits = fn(comptime M: type, stream: &mut Stream, start: M, comptime base: u8): M {
+    let mut x = start;
+    if comptime (base == 10) {
+        while (stream.has_len(8)) {
+            let v = stream.read_u64();
+            if (!is_eight_digits(v)) break;
+            x = x *% 100_000_000 +% parse_eight_digits(v);
+            stream.advance(8);
+        }
+    }
+    while (stream.scan_digit(base)) |digit| {
+        x = x *% base +% digit;
+    }
+    return x;
+};
+
+/// Folds digits onto `start` until it has as many as `M` always holds
+const parse_digits_to_fill = fn(
+    comptime M: type,
+    stream: &mut Stream,
+    start: M,
+    comptime base: u8,
+): M {
+    let mut x = start;
+    while (x < MantissaDigits(M, base).MIN) {
+        let digit = match (stream.scan_digit(base)) {
+            .some(|d|) => d,
+            .none => break,
+        };
+        x = x * base + digit;
+    }
+    return x;
+};
+
+/// Parses the exponent after the 'e' or 'p': an optional sign and at least one decimal digit
+const parse_exponent = fn(stream: &mut Stream): Option(i64) {
+    let negative = stream.first_is('-');
+    if (negative or stream.first_is('+')) stream.advance(1);
+    if (!stream.first_is_digit(10)) return .none;
+
+    let mut exponent: i64 = 0;
+    while (stream.scan_digit(10)) |digit| {
+        // Saturates long before overflowing, which is still far out of any float's range
+        if (exponent < 0x1000_0000) exponent = 10 * exponent + digit;
+    }
+    return .some(if (negative) -exponent else exponent);
+};
+
+/// Parses `s`, with its sign already taken off, as a decimal float. A hex float is accepted
+/// too when `hex` is set. All of `s` must be the number
+pub const parse_number = fn(
+    comptime T: type,
+    s: []u8,
+    negative: bool,
+    comptime hex: bool,
+): Option(Number(T)) {
+    if comptime (hex) {
+        if (s.len >= 2 and s[0] == '0' and (s[1] | 0x20) == 'x') {
+            return parse_number_in(T, s[2..], negative, 16);
+        }
+    }
+    return parse_number_in(T, s, negative, 10);
+};
+
+const parse_number_in = fn(
+    comptime T: type,
+    s: []u8,
+    negative: bool,
+    comptime base: u8,
+): Option(Number(T)) {
+    const M = Mantissa(T);
+    const Digits = MantissaDigits(M, base);
+    // A hex digit is 4 bits and its exponent is binary
+    const digit_scale = if comptime (base == 16) 4 else 1;
+    const exponent_char = if comptime (base == 16) 'p' else 'e';
+
+    let mut stream = Stream.new(s);
+    let mut mantissa = parse_digits(M, &mut stream, 0, base);
+    let int_end = stream.digits_read();
+    let mut n_digits = @intCast(i64, int_end);
+
+    let mut exponent: i64 = 0;
+    if (stream.first_is('.')) {
+        stream.advance(1);
+        let marker = stream.digits_read();
+        mantissa = parse_digits(M, &mut stream, mantissa, base);
+        let n_after_dot = @intCast(i64, stream.digits_read() - marker);
+        exponent = -n_after_dot * digit_scale;
+        n_digits += n_after_dot;
+    }
+    if (n_digits == 0) return .none;
+
+    let mut exp_number: i64 = 0;
+    if (stream.first_is_lower(exponent_char)) {
+        stream.advance(1);
+        exp_number = parse_exponent(&mut stream)?;
+        exponent += exp_number;
+    }
+
+    if (!stream.done()) return .none;
+    if (stream.underscores > 0 and !valid_underscores(s, base)) return .none;
+
+    let number: Number(T) = .{
+        .exponent = exponent,
+        .mantissa = mantissa,
+        .negative = negative,
+        .many_digits = false,
+        .hex = base == 16,
+    };
+    if (n_digits <= Digits.COUNT) return .some(number);
+
+    // Leading zeros don't take room in the mantissa
+    n_digits -= Digits.COUNT;
+    stream.reset();
+    while (stream.has_len(1)) {
+        let c = stream.s[stream.offset];
+        if (c == '0') {
+            n_digits -= 1;
+        } else if (c != '.' and c != '_') {
+            break;
+        }
+        stream.advance(1);
+    }
+    if (n_digits <= 0) return .some(number);
+
+    // Too many digits wrapped the mantissa, so parse again keeping only the leading ones
+    stream.reset();
+    let mut truncated = parse_digits_to_fill(M, &mut stream, 0, base);
+    let mut truncated_exponent: i64 = 0;
+    if (truncated >= Digits.MIN) {
+        // The integer part alone filled the mantissa
+        truncated_exponent = @intCast(i64, int_end) - @intCast(i64, stream.digits_read());
+    } else {
+        // The integer part was too short to overflow, so a '.' and fraction digits follow
+        stream.advance(1);
+        let marker = stream.digits_read();
+        truncated = parse_digits_to_fill(M, &mut stream, truncated, base);
+        truncated_exponent = @intCast(i64, marker) - @intCast(i64, stream.digits_read());
+    }
+
+    return .some(.{
+        .exponent = truncated_exponent * digit_scale + exp_number,
+        .mantissa = truncated,
+        .negative = negative,
+        .many_digits = true,
+        .hex = base == 16,
+    });
+};
+
+/// Every '_' must sit between two digits of `base`
+const valid_underscores = fn(s: []u8, base: u8): bool {
+    for (s, 0..) |c, i| {
+        if (c != '_') continue;
+        if (i == 0 or i + 1 == s.len) return false;
+        if (!is_digit(s[i - 1], base) or !is_digit(s[i + 1], base)) return false;
+    }
+    return true;
+};
+
+/// Parses `inf`, `infinity` or `nan` in any case, with its sign already taken off
+pub const parse_special = fn(comptime T: type, s: []u8, negative: bool): Option(T) {
+    let value = if (eql_lower(s, "inf") or eql_lower(s, "infinity")) std.math.inf(T)
+        else if (eql_lower(s, "nan")) std.math.nan(T)
+        else return .none;
+    return .some(if (negative) -value else value);
+};
+
+/// Whether `s` is the lowercase `word` in any case
+const eql_lower = fn(s: []u8, word: []u8): bool {
+    if (s.len != word.len) return false;
+    for (s, word) |c, w| {
+        if ((c | 0x20) != w) return false;
+    }
+    return true;
+};
