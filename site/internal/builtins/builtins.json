@@ -551,6 +551,13 @@
                     ]
                 },
                 {
+                    "name": "@comptimeSeed",
+                    "signature": "@comptimeSeed(): u64",
+                    "doc": [
+                        "The build's compile-time seed acting as the single source of entropy for compile-time code. It is the same everywhere in one build so that a build is repeatable. The seed is either a fixed default, the number `--comptime-seed N` gives, oen provided by the build system, or one drawn from the OS with `--comptime-seed random` which the compiler prints so the build can be repeated."
+                    ]
+                },
+                {
                     "name": "@comptimeFree",
                     "signature": "@comptimeFree(ptr: ^mut u8): void",
                     "doc": [

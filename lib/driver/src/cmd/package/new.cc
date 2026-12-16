@@ -75,7 +75,7 @@ pub const package: build.Package = .{{
 
 auto new_cmd::execute() -> stdx::result<void, clap::error> {
     if (!package::is_name(opts_.name)) {
-        return clap::fatal_error(
+        return clap::fatal(
             error_stream_,
             fmt::format("'{}' can't name a package: a name is letters, digits, '_' and '-'",
                         opts_.name),
@@ -87,7 +87,7 @@ auto new_cmd::execute() -> stdx::result<void, clap::error> {
         std::filesystem::path{opts_.folder.empty() ? opts_.name : opts_.folder}, ec)};
     const auto      manifest{folder / file_cache::MANIFEST_NAME};
     if (path_utils::exists(manifest)) {
-        return clap::fatal_error(
+        return clap::fatal(
             error_stream_,
             fmt::format("'{}' already holds a package", folder.generic_string()),
             clap::error::CONFLICTING_OPTIONS);
@@ -101,7 +101,7 @@ auto new_cmd::execute() -> stdx::result<void, clap::error> {
                        (path_utils::exists(folder / ".gitignore") ||
                         write(folder / ".gitignore", "ghoti-out/\n.ghoti-cache/\n"))};
     if (!written) {
-        return clap::fatal_error(
+        return clap::fatal(
             error_stream_,
             fmt::format("Could not write the package to '{}'", folder.generic_string()),
             clap::error::IO_ERROR);

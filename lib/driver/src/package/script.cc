@@ -166,7 +166,7 @@ class runner {
 
   private:
     [[nodiscard]] auto refuse(std::string_view why) const -> stdx::err<clap::error> {
-        return clap::fatal_error(
+        return clap::fatal(
             error_stream_,
             fmt::format("The build script of package '{}' failed: {}", package_.declared.name, why),
             clap::error::SCRIPT_FAILED);

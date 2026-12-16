@@ -87,7 +87,7 @@ auto formatter::execute() -> stdx::result<void, clap::error> {
     if (opts_.reading_stdin) {
         auto source_code{string_utils::read_stream(std::cin)};
         if (std::cin.bad()) {
-            return clap::fatal_error(
+            return clap::fatal(
                 error_stream_, "failed to read from stdin", clap::error::STDIN_LOAD_FAILED);
         }
 
@@ -101,7 +101,7 @@ auto formatter::execute() -> stdx::result<void, clap::error> {
     for (const auto& path : opts_.input_paths) {
         std::ifstream file{path, std::ios::binary};
         if (!file) {
-            clap::warn_error(error_stream_, fmt::format("could not open file '{}'", path.string()));
+            clap::warning(error_stream_, fmt::format("could not open file '{}'", path.string()));
             success = false;
             continue;
         }
@@ -117,7 +117,7 @@ auto formatter::execute() -> stdx::result<void, clap::error> {
 auto formatter::failed() -> stdx::result<void, clap::error> {
     // A formatter that would change a file's meaning has a bug, which the warnings alone undersell
     if (changed_meaning_) {
-        return clap::fatal_error(
+        return clap::fatal(
             error_stream_,
             fmt::format("the formatter would have changed a file's meaning, which is a bug in the "
                         "formatter. Submit a bug report with the file at {}",
@@ -159,14 +159,14 @@ auto formatter::process_target(std::string_view                           source
         const auto target{display_name ? fmt::format("file '{}'", *display_name)
                                        : std::string{"stdin"}};
         if (!opts_.verbose) {
-            clap::warn_error(error_stream_,
+            clap::warning(error_stream_,
                              fmt::format("{} was not formatted, since formatting it would change "
                                          "its meaning; rerun with --verbose for details",
                                          target));
             return false;
         }
 
-        clap::warn_error(error_stream_,
+        clap::warning(error_stream_,
                          fmt::format("{} was not formatted, since formatting it would change its "
                                      "meaning: {}",
                                      target,
@@ -176,7 +176,7 @@ auto formatter::process_target(std::string_view                           source
 
     if (opts_.check_only) {
         if (is_different) {
-            clap::warn_error(error_stream_,
+            clap::warning(error_stream_,
                              display_name ? fmt::format("file '{}' is not formatted", *display_name)
                                           : "stdin is not formatted");
         }
@@ -187,14 +187,14 @@ auto formatter::process_target(std::string_view                           source
         if (is_different && file_path) {
             std::ofstream file{*file_path, std::ios::binary | std::ios::trunc};
             if (!file) {
-                clap::warn_error(
+                clap::warning(
                     error_stream_,
                     fmt::format("could not open file '{}' for writing", file_path->string()));
                 return false;
             }
             fmt::print(file, "{}", formatted_code);
             if (!file) {
-                clap::warn_error(error_stream_,
+                clap::warning(error_stream_,
                                  fmt::format("failed to write to file '{}'", file_path->string()));
                 return false;
             }

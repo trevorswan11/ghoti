@@ -138,6 +138,8 @@ struct manifest {
     // `debug` and `release` first, as declared or as they are when nothing declares them
     std::vector<profile> profiles{};
     stdx::option<script> build_script{};
+    // What `@comptimeSeed()` gives in the package's builds, unless `--comptime-seed` says
+    stdx::option<u64> comptime_seed{};
 
     // The first artifact of that name, for whichever target
     [[nodiscard]] auto find_artifact(std::string_view named) const -> stdx::option<const artifact&>;

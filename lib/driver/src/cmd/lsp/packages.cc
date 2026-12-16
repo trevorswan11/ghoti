@@ -82,6 +82,7 @@ auto with_packages(analysis_config              config,
     if (!packages) { return {.config = std::move(config), .problems = plain(said.str())}; }
 
     config.packages = packages->scopes();
+    if (!config.comptime_seed) { config.comptime_seed = packages->root().declared.comptime_seed; }
     // A header is read as any artifact of the package reads it, and as its dependencies ask
     const auto take{[&](const package::artifact& from) {
         add_missing(config.c_headers.include_dirs, from.include_dirs);

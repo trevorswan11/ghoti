@@ -28,6 +28,9 @@
 
 namespace ghoti::sema {
 
+// The compile-time seed a build uses unless set explicitly by the programmer
+constexpr u64 DEFAULT_COMPTIME_SEED{0x9e3779b97f4a7c15};
+
 // Mirrors `builtin.OptimizeMode`
 enum class optimize_mode : u8 {
     DEBUG,
@@ -121,6 +124,8 @@ struct context {
     stdx::option<u64> eval_step_limit{};
     // How many bytes compile-time allocations not yet freed may hold, as the editor bounds it
     stdx::option<u64> eval_heap_limit{};
+    // What `@comptimeSeed()` gives: the build's one source of compile-time entropy
+    u64 comptime_seed{DEFAULT_COMPTIME_SEED};
 
     // The prelude's C types (`c_int`, `c_long`, ...), sized for the target
     ankerl::unordered_dense::map<std::string_view, gsl::not_null<type*>> c_types;

@@ -83,6 +83,8 @@ struct raw_options {
     std::string              mingw_dir;
     std::vector<std::string> warnings;
     usize                    error_limit{0};
+    // `--comptime-seed`: a number, `random`, or empty for the default
+    std::string comptime_seed;
 
     // `--out-dir`: where an unnamed output and dumps go, `ghoti-out` when empty
     std::string               out_dir;
@@ -141,6 +143,7 @@ struct options {
     bool                                runtime_safety{true};
     sema::warning_levels                warnings{};
     stdx::option<usize>                 error_limit{};
+    u64                                 comptime_seed{sema::DEFAULT_COMPTIME_SEED};
     bool output_explicit{false}; // `ghoti test` only: true when `-o/--output` was given
 
     stdx::option<std::filesystem::path> emit_gir_path{};
@@ -261,6 +264,10 @@ class compilation {
 // Helper to register standard build options into CLI subcommands
 // `-W family=warn|error|ignore`, shared by every subcommand that runs sema
 auto add_policy_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
+// The seed `--comptime-seed` names, drawing one from the OS for `random` and printing it
+[[nodiscard]] auto comptime_seed_of(std::string_view raw, std::ostream& error_stream)
+    -> stdx::result<u64, clap::error>;
+
 // `--error-limit N`, shared by every subcommand that prints compile errors
 auto add_error_limit_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
 // `-M,--mode debug|release_safe|release_fast|release_small`, shared by every compiling subcommand

@@ -1894,12 +1894,13 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - At compile time a pointer may be cast between a slice and its sentinel form, as `*@ptrCast(^mut [:0]mut T, ^mut s)`, and a known `[:0]T` that isn't a string coerces to `[]T`
 - The language server stops compile-time allocations past `comptimeHeapLimit`, 256 MiB of blocks not yet freed by default (#1295)
 - A "Compile-time Allocation" docs page (#1295)
-- `std.HashMap` and `std.HashSet` run at compile time with `std.heap.comptime_allocator`, hashing with a fixed seed there (#1296)
+- `std.HashMap` and `std.HashSet` run at compile time with `std.heap.comptime_allocator`, hashing with a seed from the build's compile-time seed there (#1296)
     - A heap block used as bytes before any cast, as `std.mem.Allocator.alloc_layout` gives, holds a value of any type at any offset; reads of another type are assembled from the bytes of values with a bit layout, and byte copies copy whole values
     - Pointer arithmetic, `@maskedLoad` and `@intFromPtr` of heap memory work at compile time
 - At compile time, pointer arithmetic moves through a constant global's array, as `^words[1] + 2` and `@ptrCast(^u8, ^tags) + 3` do, and reading through such an address in another type, a `@Vector` or a `@maskedLoad` reads the values there (#1296)
     - Such a block becomes a global too when it reaches a `const` or runtime code, with its values as fields, so a reference into a compile-time `HashMap`'s table can be kept
 - `HashMap.frozen()` and `HashSet.frozen()` give a read-only `Frozen` view with `get`, `contains_key` / `contains`, `len`, `is_empty` and `iter`, so a table built at compile time can be a `const` that runtime code searches (#1296)
+- `@comptimeSeed()` is the build's compile-time seed, the same everywhere in a build: a fixed default, or the number `--comptime-seed N` gives, or one `--comptime-seed random` draws and prints, or a package's `.comptime_seed` in `ghoti.gh` when no flag gives one. `std.random.comptime_stream(salt)` and `comptime_value(salt)` derive values from it, and the language server takes a `comptimeSeed` setting, or else the workspace manifest's
 - `std.meta.Child(T)` is the type a pointer or reference type points at, and `std.meta.Elem` takes vectors too; std uses them in place of `@TypeOf(*p)` and `@TypeOf(s[0])`, which read memory when they run at compile time (#1296)
 - Fixed: a closure made at compile time that captured the address of an immutable local saw the first such capture in every later call (#1296)
 - Fixed: a closure made at compile time that captured an address of compile-time memory crashed the compiler, or failed with "a compile-time local that has ended" (#1296)

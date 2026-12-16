@@ -37,6 +37,8 @@ struct analysis_settings {
     sema::warning_level unused_mut_policy{sema::warning_level::ALLOW};
     // How many compile-time instructions the analysis may run, unbounded when none
     stdx::option<u64> eval_step_limit{};
+    // What `@comptimeSeed()` gives
+    u64 comptime_seed{sema::DEFAULT_COMPTIME_SEED};
     // Records names and types into the modules' LSP tables, as the language server asks
     bool index{false};
     // Every declaration is analyzed, not only what the program's roots reach

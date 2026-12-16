@@ -31,6 +31,8 @@ struct analysis_config {
     stdx::option<u64> comptime_step_limit{50'000'000};
     // How many bytes compile-time allocations not yet freed may hold, unbounded when none
     stdx::option<u64> comptime_heap_limit{u64{256} << 20U};
+    // What `@comptimeSeed()` gives, the setting's or else the workspace manifest's
+    stdx::option<u64> comptime_seed{};
     // The workspace's package and each one it reaches, with its own imports and features
     std::vector<mod::package_scope> packages{};
 

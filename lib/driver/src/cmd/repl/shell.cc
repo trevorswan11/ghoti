@@ -40,7 +40,7 @@ auto shell::execute() -> stdx::result<void, clap::error> {
 
         const auto stdin_mod{manager.try_get_file_module(stdin_path)};
         if (!stdin_mod) {
-            return clap::fatal_error(
+            return clap::fatal(
                 error_stream_, "failed to load input from stdin", clap::error::STDIN_LOAD_FAILED);
         }
         if ((*stdin_mod)->is_errored()) {

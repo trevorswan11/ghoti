@@ -31,6 +31,38 @@ test SplitMix64 "matches the reference stream" {
     @expect(rng.next() == 9817491932198370423u64);
 }
 
+/// The build's compile-time seed as provided by `@comptimeSeed()`.
+///
+/// This is fixed across builds from the compiler unless altering through build config.
+pub const comptime_seed = fn(): u64 {
+    return @comptimeSeed();
+};
+
+/// A stream of values from the compile-time seed.
+/// `salt` is used to tell apart the streams and get different ordering
+pub const comptime_stream = fn(salt: u64): SplitMix64 {
+    let mut mixer: SplitMix64 = .new(salt);
+    return .new(@comptimeSeed() ^ mixer.next());
+};
+
+/// The first value of `comptime_stream(salt)`.
+pub const comptime_value = fn(salt: u64): u64 {
+    let mut stream = comptime_stream(salt);
+    return stream.next();
+};
+
+test comptime_seed "is one value, which streams build on" {
+    const seed = comptime_seed();
+    @expect(seed == @comptimeSeed());
+
+    // Each salt gives its own stream, and a stream is the same every time it is made
+    const first = comptime_value(1);
+    const again = comptime_value(1);
+    const other = comptime_value(2);
+    @expect(first == again);
+    @expect(first != other);
+}
+
 /// Marsaglia's xorshift64 (shifts 13, 7, 17): one `u64` of state, period
 /// 2^64 - 1. A state of 0 after initialization traps the generator.
 pub const Xorshift64 = struct {

@@ -55,7 +55,7 @@ class resolver {
 
   private:
     [[nodiscard]] auto refuse(std::string message) const -> stdx::err<clap::error> {
-        return clap::fatal_error(error_stream_, std::move(message), clap::error::INVALID_MANIFEST);
+        return clap::fatal(error_stream_, std::move(message), clap::error::INVALID_MANIFEST);
     }
 
     [[nodiscard]] auto name_of(usize at) const -> const std::string& {

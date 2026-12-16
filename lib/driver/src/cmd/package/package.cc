@@ -62,7 +62,7 @@ auto package_cmd::chosen(const package::node& built, const codegen::target_facts
     const auto& manifest{built.declared};
     const auto& features{built.features};
     const auto  refuse{[&](std::string message) {
-        return clap::fatal_error(error_stream_, std::move(message), clap::error::INVALID_MANIFEST);
+        return clap::fatal(error_stream_, std::move(message), clap::error::INVALID_MANIFEST);
     }};
     // The first feature `artifact` needs that isn't on
     const auto lacking{[&](const package::artifact& artifact) -> stdx::option<std::string_view> {
@@ -252,7 +252,7 @@ auto package_cmd::execute() -> stdx::result<void, clap::error> {
                                             : std::filesystem::path{opts_.from}};
     const auto      found{package::find_manifest(from)};
     if (!found) {
-        return clap::fatal_error(
+        return clap::fatal(
             error_stream_,
             fmt::format("No '{}' here or in a folder above; a single file builds with "
                         "'ghoti build-exe <file>'",
@@ -265,7 +265,7 @@ auto package_cmd::execute() -> stdx::result<void, clap::error> {
     if (!profile) {
         std::vector<std::string_view> names;
         for (const auto& each : manifest.profiles) { names.emplace_back(each.name); }
-        return clap::fatal_error(error_stream_,
+        return clap::fatal(error_stream_,
                                  fmt::format("Package '{}' has no profile named '{}'; it has {}",
                                              manifest.name,
                                              opts_.profile,
@@ -290,8 +290,16 @@ auto package_cmd::execute() -> stdx::result<void, clap::error> {
         {.triple = opts_.shared.target, .profile = profile->name, .cache_dir = cache_dir},
         error_stream_))};
 
+    // One seed for every artifact, the flag's over the manifest's, drawn once for `random`
+    auto seed{opts_.shared.comptime_seed};
+    if (seed.empty() && manifest.comptime_seed) { seed = std::to_string(*manifest.comptime_seed); }
+    if (seed == "random") {
+        seed = std::to_string(TRY(build::comptime_seed_of(seed, error_stream_)));
+    }
+
     for (const auto& artifact : TRY(chosen(packages.root(), target))) {
         auto raw{flags_for(packages, artifact, *profile)};
+        raw.comptime_seed  = seed;
         raw.forwarded_args = opts_.program_args;
         auto built{TRY(build::options::process_raw(raw,
                                                    opts_.what == action::BUILD

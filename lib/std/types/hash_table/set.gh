@@ -140,9 +140,8 @@ pub const HashSet = fn(
         /// Settles the seed before the first value goes in.
         const settle_seed = fn(&mut self): void {
             if (self.seed.is_some()) return;
-            // TODO: Compile time has no randomness, and its tables are the same in every build
             if comptime {
-                self.seed = .some(NonZero(u64).new_unchecked(table_.comptime_seed));
+                self.seed = .some(NonZero(u64).new_unchecked(table_.comptime_seed()));
                 return;
             }
             @cfg (std.os.HAS_BACKEND) {

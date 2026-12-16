@@ -114,7 +114,8 @@ namespace {
     case builtin_t::SET_EVAL_UNROLL_LIMIT:
     case builtin_t::RETURN_ADDRESS:
     case builtin_t::COMPTIME_ALLOC:
-    case builtin_t::COMPTIME_FREE:            return 0UZ;
+    case builtin_t::COMPTIME_FREE:
+    case builtin_t::COMPTIME_SEED:            return 0UZ;
     default:                                  return stdx::none;
     }
 }
@@ -179,6 +180,11 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
     case builtin_t::RETURN_ADDRESS:           return builtin_return_address(args, src);
     case builtin_t::COMPTIME_ALLOC:           return builtin_comptime_alloc(args, src);
     case builtin_t::COMPTIME_FREE:            return builtin_comptime_free(args, src);
+    case builtin_t::COMPTIME_SEED:            {
+        TRY(expect_arity(args, 0, src));
+        return operand{
+            comp_.constants().intern(comp_.ctx().comptime_seed, comp_.ctx().get_int(64, false))};
+    }
     case builtin_t::ENTRY_MAIN:               return builtin_entry_main(src);
     case builtin_t::ENTRY_TEST_RUNNER:        return builtin_entry_test_runner(src);
     case builtin_t::TEST_FUNCTIONS:           return builtin_test_functions(src);

@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iostream>
 #include <ostream>
+#include <random>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -47,6 +48,7 @@
 #include "support/env.hh"
 #include "support/file_cache.hh"
 #include "support/path_utils.hh"
+#include "support/string_utils.hh"
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
 
@@ -190,7 +192,38 @@ auto add_mode_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void
         ->default_val(opts.mode);
 }
 
+auto comptime_seed_of(std::string_view raw, std::ostream& error_stream)
+    -> stdx::result<u64, clap::error> {
+    if (raw.empty()) { return sema::DEFAULT_COMPTIME_SEED; }
+    if (raw == "random") {
+        std::random_device device;
+        const auto         seed{(u64{device()} << 32U) | u64{device()}};
+        clap::information(
+            error_stream,
+            fmt::format("info: the compile-time seed is {0}; pass `--comptime-seed {0}` "
+                        "to repeat this build",
+                        seed));
+        return seed;
+    }
+
+    const bool hex{raw.starts_with("0x") || raw.starts_with("0X")};
+    if (const auto seed{
+            string_utils::parse_int<u64>(hex ? raw.substr(2) : raw, hex ? u8{16} : u8{10})}) {
+        return *seed;
+    }
+    return clap::fatal(
+        error_stream,
+        fmt::format("invalid compile-time seed '{}'; expected a number or 'random'", raw),
+        clap::error::INVALID_COMPTIME_SEED);
+}
+
 auto add_policy_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void {
+    subcmd
+        ->add_option("--comptime-seed",
+                     opts.comptime_seed,
+                     "The seed `@comptimeSeed()` gives compile-time code: a number, or 'random' "
+                     "to draw one and print it")
+        ->type_name("N|random");
     subcmd->add_option("-W,--warning",
                        opts.warnings,
                        fmt::format("How a warning is reported, as '<warning>=warn|error|ignore'. "
@@ -232,8 +265,7 @@ using codegen::input_kind;
                                 codegen::output_type         type,
                                 std::ostream& error_stream) -> stdx::result<void, clap::error> {
     const auto conflict{[&](std::string message) {
-        return clap::fatal_error(
-            error_stream, std::move(message), clap::error::CONFLICTING_OPTIONS);
+        return clap::fatal(error_stream, std::move(message), clap::error::CONFLICTING_OPTIONS);
     }};
     const auto first_of{[&](input_kind kind) -> stdx::option<const build_input&> {
         const auto at{std::ranges::find(others, kind, &build_input::kind)};
@@ -319,13 +351,14 @@ auto options::process_raw(const raw_options&   raw,
 
     const auto mode{parse_optimize_mode(raw.mode)};
     if (!mode) {
-        return clap::fatal_error(error_stream,
-                                 fmt::format("invalid build mode '{}'; expected debug, "
-                                             "release_safe, release_fast, or release_small",
-                                             raw.mode),
-                                 clap::error::INVALID_OPTIMIZATION);
+        return clap::fatal(error_stream,
+                           fmt::format("invalid build mode '{}'; expected debug, "
+                                       "release_safe, release_fast, or release_small",
+                                       raw.mode),
+                           clap::error::INVALID_OPTIMIZATION);
     }
     opt_opts.level = mode_opt_level(*mode);
+    const auto comptime_seed{TRY(comptime_seed_of(raw.comptime_seed, error_stream))};
     // Only a linked image is optimized across its inputs, and only when it is optimized at all
     const bool links{type == codegen::output_type::EXECUTABLE ||
                      type == codegen::output_type::DYNAMIC_LIBRARY};
@@ -333,13 +366,13 @@ auto options::process_raw(const raw_options&   raw,
     opt_opts.lto = lto;
 
     if (raw.debug_info && raw.no_debug_info) {
-        return clap::fatal_error(error_stream,
-                                 "--debug-info and --no-debug-info can't both be given",
-                                 clap::error::CONFLICTING_OPTIONS);
+        return clap::fatal(error_stream,
+                           "--debug-info and --no-debug-info can't both be given",
+                           clap::error::CONFLICTING_OPTIONS);
     }
     // A stripped image keeps nothing only a debugger reads, debug info least of all
     if (raw.strip && raw.debug_info) {
-        clap::warn_error(error_stream, "--strip leaves out the debug info --debug-info asks for");
+        clap::warning(error_stream, "--strip leaves out the debug info --debug-info asks for");
     }
     const bool debug_info{!raw.strip && !raw.no_debug_info &&
                           (raw.debug_info || *mode == sema::optimize_mode::DEBUG)};
@@ -347,12 +380,12 @@ auto options::process_raw(const raw_options&   raw,
 
     auto warnings{parse_warning_levels(raw.warnings)};
     if (!warnings) {
-        return clap::fatal_error(error_stream, warnings.error(), clap::error::INVALID_WARNING);
+        return clap::fatal(error_stream, warnings.error(), clap::error::INVALID_WARNING);
     }
 
     if (!raw.target.empty()) {
         if (const auto problem{codegen::unsupported_target(raw.target)}) {
-            return clap::fatal_error(
+            return clap::fatal(
                 error_stream,
                 fmt::format("{}; 'ghoti targets' lists what this compiler builds for", *problem),
                 clap::error::INVALID_TARGET);
@@ -360,7 +393,7 @@ auto options::process_raw(const raw_options&   raw,
     }
 
     const auto refuse{[&](const std::string& message) {
-        return clap::fatal_error(error_stream, message, clap::error::UNSUPPORTED_INPUT);
+        return clap::fatal(error_stream, message, clap::error::UNSUPPORTED_INPUT);
     }};
 
     // Positional inputs link ahead of `--object` ones, in the order written
@@ -378,7 +411,7 @@ auto options::process_raw(const raw_options&   raw,
             continue;
         }
         if (!input_path.empty()) {
-            return clap::fatal_error(
+            return clap::fatal(
                 error_stream,
                 fmt::format("'{}' and '{}' are both ghoti source files, and a build starts "
                             "from one; the rest of a program is reached by its imports",
@@ -432,7 +465,7 @@ auto options::process_raw(const raw_options&   raw,
     for (const auto& raw_mod : raw.module_raw_args) {
         auto binding{parse_module_binding(raw_mod)};
         if (!binding) {
-            return clap::fatal_error(
+            return clap::fatal(
                 error_stream,
                 fmt::format("invalid module format '{}', expected '<name>,<path>'", raw_mod),
                 clap::error::INVALID_MODULE_SPEC);
@@ -493,6 +526,7 @@ auto options::process_raw(const raw_options&   raw,
         .runtime_safety    = mode_has_runtime_safety(*mode),
         .warnings          = std::move(*warnings),
         .error_limit       = error_limit_of(raw.error_limit),
+        .comptime_seed     = comptime_seed,
         .output_explicit   = !raw.output.empty(),
         .emit_gir_path     = std::move(emit_gir_path),
         .emit_llvm_ir_path = std::move(emit_llvm_ir_path),
@@ -535,6 +569,7 @@ compilation::compilation(options& opts, std::ostream& error_stream)
     ctx_.features          = opts_.enabled_features;
     ctx_.declared_features = opts_.declared_features;
     ctx_.build_mode        = opts_.mode;
+    ctx_.comptime_seed     = opts_.comptime_seed;
     if (opts_.emit_h_path) { ctx_.c_header_name = opts_.emit_h_path->filename().string(); }
     ctx_.c_header_shared = opts_.dynamic;
     manager_.set_error_limit(opts_.error_limit);
@@ -562,9 +597,9 @@ auto compilation::run_astgen(bool for_test_executable)
 
     auto root{manager_.try_get_file_module(opts_.input_path)};
     if (!root) {
-        return clap::fatal_error(error_stream_,
-                                 root.error().get_message().value_or(GHOTI_UNKNOWN_ERROR),
-                                 clap::error::COMPILATION_FAILED);
+        return clap::fatal(error_stream_,
+                           root.error().get_message().value_or(GHOTI_UNKNOWN_ERROR),
+                           clap::error::COMPILATION_FAILED);
     }
     if ((*root)->is_errored()) {
         if (!opts_.recover_syntax) {
@@ -583,8 +618,7 @@ auto compilation::run_astgen(bool for_test_executable)
     if (for_test_executable || ctx_.entry_point) {
         if (auto attached{sema::astgen::lower_start({.cfg = cfg, .modules = manager_}, lowered)};
             !attached) {
-            return clap::fatal_error(
-                error_stream_, attached.error(), clap::error::COMPILATION_FAILED);
+            return clap::fatal(error_stream_, attached.error(), clap::error::COMPILATION_FAILED);
         }
     }
 
@@ -598,10 +632,10 @@ auto compilation::run_astgen(bool for_test_executable)
         std::ofstream out{*opts_.emit_uir_path, std::ios::binary | std::ios::trunc};
         fmt::print(out, "{}", text);
         if (!out) {
-            return clap::fatal_error(error_stream_,
-                                     fmt::format("could not write UIR to '{}'",
-                                                 path_utils::display(*opts_.emit_uir_path)),
-                                     clap::error::IO_ERROR);
+            return clap::fatal(error_stream_,
+                               fmt::format("could not write UIR to '{}'",
+                                           path_utils::display(*opts_.emit_uir_path)),
+                               clap::error::IO_ERROR);
         }
     }
 
@@ -660,10 +694,10 @@ auto compilation::run_sema(gsl::span<const sema::astgen::lowered_module> lowered
         std::ofstream header{*opts_.emit_h_path, std::ios::binary | std::ios::trunc};
         fmt::print(header, "{}", *out.c_header);
         if (!header) {
-            return clap::fatal_error(error_stream_,
-                                     fmt::format("could not write the C header to '{}'",
-                                                 path_utils::display(*opts_.emit_h_path)),
-                                     clap::error::IO_ERROR);
+            return clap::fatal(error_stream_,
+                               fmt::format("could not write the C header to '{}'",
+                                           path_utils::display(*opts_.emit_h_path)),
+                               clap::error::IO_ERROR);
         }
     }
     return std::make_pair(root, std::move(*out.gir));
@@ -701,9 +735,9 @@ auto compilation::prepare_link_inputs() -> stdx::result<void, clap::error> {
             continue;
         }
         if (!path_utils::is_file(input.path)) {
-            return clap::fatal_error(error_stream_,
-                                     fmt::format("file '{}' not found", input.path.string()),
-                                     clap::error::FILE_NOT_FOUND);
+            return clap::fatal(error_stream_,
+                               fmt::format("file '{}' not found", input.path.string()),
+                               clap::error::FILE_NOT_FOUND);
         }
         if (input.kind == codegen::input_kind::C_SOURCE) {
             inputs.emplace_back(TRY(compile_c(input.path)));
@@ -745,9 +779,9 @@ auto compilation::compile_c(const std::filesystem::path& source)
         source,
         {.level = std::string{level}, .bitcode = opts_.lto, .debug_info = opts_.debug_info})};
     if (!object) {
-        return clap::fatal_error(error_stream_,
-                                 object.error().get_message().value_or(GHOTI_UNKNOWN_ERROR),
-                                 clap::error::C_SOURCE_FAILED);
+        return clap::fatal(error_stream_,
+                           object.error().get_message().value_or(GHOTI_UNKNOWN_ERROR),
+                           clap::error::C_SOURCE_FAILED);
     }
     return std::move(*object);
 }
@@ -773,10 +807,9 @@ auto compilation::build_without_source(codegen::output_type type)
         std::ofstream out{*path, std::ios::binary | std::ios::trunc};
         fmt::print(out, "{}", *text);
         if (!out) {
-            return clap::fatal_error(
-                error_stream_,
-                fmt::format("could not write to '{}'", path_utils::display(*path)),
-                clap::error::IO_ERROR);
+            return clap::fatal(error_stream_,
+                               fmt::format("could not write to '{}'", path_utils::display(*path)),
+                               clap::error::IO_ERROR);
         }
         return {};
     }};
@@ -788,9 +821,9 @@ auto compilation::build_without_source(codegen::output_type type)
     if (type == codegen::output_type::OBJECT && others.size() == 1) {
         const auto& input{others.front()};
         if (!path_utils::is_file(input.path)) {
-            return clap::fatal_error(error_stream_,
-                                     fmt::format("file '{}' not found", input.path.string()),
-                                     clap::error::FILE_NOT_FOUND);
+            return clap::fatal(error_stream_,
+                               fmt::format("file '{}' not found", input.path.string()),
+                               clap::error::FILE_NOT_FOUND);
         }
         if (input.kind == codegen::input_kind::C_SOURCE) {
             const auto      object{TRY(compile_c(input.path))};
@@ -798,7 +831,7 @@ auto compilation::build_without_source(codegen::output_type type)
             std::filesystem::copy_file(
                 object, opts_.output_path, std::filesystem::copy_options::overwrite_existing, ec);
             if (ec) {
-                return clap::fatal_error(
+                return clap::fatal(
                     error_stream_,
                     fmt::format("could not write to '{}'", path_utils::display(opts_.output_path)),
                     clap::error::IO_ERROR);
@@ -839,12 +872,12 @@ auto compilation::linker_options() -> codegen::extra_linker_options {
 
 auto compilation::validate_input_path() -> stdx::result<void, clap::error> {
     if (!path_utils::exists(opts_.input_path)) {
-        return clap::fatal_error(error_stream_,
-                                 fmt::format("file '{}' not found", opts_.input_path.string()),
-                                 clap::error::FILE_NOT_FOUND);
+        return clap::fatal(error_stream_,
+                           fmt::format("file '{}' not found", opts_.input_path.string()),
+                           clap::error::FILE_NOT_FOUND);
     }
     if (!std::filesystem::is_regular_file(opts_.input_path)) {
-        return clap::fatal_error(
+        return clap::fatal(
             error_stream_,
             fmt::format("input path '{}' is not a regular file", opts_.input_path.string()),
             clap::error::FILE_NOT_FOUND);
@@ -876,37 +909,35 @@ auto compilation::ensure_directory(const std::filesystem::path& parent)
     std::error_code ec;
     if (std::filesystem::is_directory(parent, ec)) { return {}; }
     if (path_utils::exists(parent)) {
-        return clap::fatal_error(
-            error_stream_,
-            fmt::format("output location '{}' is not a directory", parent.string()),
-            clap::error::IO_ERROR);
+        return clap::fatal(error_stream_,
+                           fmt::format("output location '{}' is not a directory", parent.string()),
+                           clap::error::IO_ERROR);
     }
     if (!std::filesystem::create_directories(parent, ec) || ec) {
-        return clap::fatal_error(error_stream_,
-                                 fmt::format("could not create output directory '{}': {}",
-                                             parent.string(),
-                                             ec.message()),
-                                 clap::error::IO_ERROR);
+        return clap::fatal(error_stream_,
+                           fmt::format("could not create output directory '{}': {}",
+                                       parent.string(),
+                                       ec.message()),
+                           clap::error::IO_ERROR);
     }
     return {};
 }
 
 auto compilation::setup_module_manager() -> stdx::result<void, clap::error> {
     if (const auto checked{mod::check_overrides()}; !checked) {
-        return clap::fatal_error(error_stream_, checked.error(), clap::error::COMPILATION_FAILED);
+        return clap::fatal(error_stream_, checked.error(), clap::error::COMPILATION_FAILED);
     }
 
     if (opts_.recover_syntax) { manager_.enable_syntax_recovery(); }
     if (const auto stdlib_path{mod::find_stdlib()}) {
         if (auto res{manager_.add_library_module("std", *stdlib_path)}; !res) {
-            return clap::fatal_error(
-                error_stream_,
-                fmt::format("failed to register stdlib: {}",
-                            res.error().get_message().value_or(GHOTI_UNKNOWN_ERROR)),
-                clap::error::COMPILATION_FAILED);
+            return clap::fatal(error_stream_,
+                               fmt::format("failed to register stdlib: {}",
+                                           res.error().get_message().value_or(GHOTI_UNKNOWN_ERROR)),
+                               clap::error::COMPILATION_FAILED);
         }
     } else {
-        return clap::fatal_error(
+        return clap::fatal(
             error_stream_,
             fmt::format("could not locate the ghoti standard library; set {} to its std.gh "
                         "path, or run from within a source checkout",
@@ -916,19 +947,18 @@ auto compilation::setup_module_manager() -> stdx::result<void, clap::error> {
 
     for (const auto& mod : opts_.modules) {
         if (!path_utils::exists(mod.path)) {
-            return clap::fatal_error(
+            return clap::fatal(
                 error_stream_,
                 fmt::format("module '{}' root path '{}' not found", mod.name, mod.path.string()),
                 clap::error::FILE_NOT_FOUND);
         }
 
         if (auto res{manager_.add_library_module(mod.name, mod.path)}; !res) {
-            return clap::fatal_error(
-                error_stream_,
-                fmt::format("failed to register module '{}': {}",
-                            mod.name,
-                            res.error().get_message().value_or(GHOTI_UNKNOWN_ERROR)),
-                clap::error::COMPILATION_FAILED);
+            return clap::fatal(error_stream_,
+                               fmt::format("failed to register module '{}': {}",
+                                           mod.name,
+                                           res.error().get_message().value_or(GHOTI_UNKNOWN_ERROR)),
+                               clap::error::COMPILATION_FAILED);
         }
     }
     return {};
@@ -936,9 +966,9 @@ auto compilation::setup_module_manager() -> stdx::result<void, clap::error> {
 
 auto report_codegen_error(std::ostream& error_stream, const codegen::diagnostic& diag)
     -> stdx::err<clap::error> {
-    return clap::fatal_error(error_stream,
-                             diag.get_message().value_or(GHOTI_UNKNOWN_ERROR),
-                             clap::error::COMPILATION_FAILED);
+    return clap::fatal(error_stream,
+                       diag.get_message().value_or(GHOTI_UNKNOWN_ERROR),
+                       clap::error::COMPILATION_FAILED);
 }
 
 auto run_built_executable(const options& opts, std::ostream& error_stream, bool cleanup_output)
@@ -953,9 +983,9 @@ auto run_built_executable(const options& opts, std::ostream& error_stream, bool 
     const auto exit_code_opt{
         spawn_child(mock_argv{std::move(child_argv)}, std::chrono::milliseconds::max())};
     if (!exit_code_opt) {
-        return clap::fatal_error(error_stream,
-                                 fmt::format("failed to execute '{}'", opts.output_path.string()),
-                                 clap::error::UNEXPECTED_ERROR);
+        return clap::fatal(error_stream,
+                           fmt::format("failed to execute '{}'", opts.output_path.string()),
+                           clap::error::UNEXPECTED_ERROR);
     }
 
     if (const auto exit_code{*exit_code_opt}; exit_code != 0) {
@@ -1097,17 +1127,15 @@ auto options::emit_debug_artifacts(codegen::backend&       backend,
                               std::string_view label) -> stdx::result<void, clap::error> {
         std::ofstream out{path, std::ios::binary | std::ios::trunc};
         if (!out) {
-            return clap::fatal_error(
-                error_stream,
-                fmt::format("could not open '{}' to write {}", path.string(), label),
-                clap::error::IO_ERROR);
+            return clap::fatal(error_stream,
+                               fmt::format("could not open '{}' to write {}", path.string(), label),
+                               clap::error::IO_ERROR);
         }
         fmt::print(out, "{}", contents);
         if (!out) {
-            return clap::fatal_error(
-                error_stream,
-                fmt::format("failed to write {} to '{}'", label, path.string()),
-                clap::error::IO_ERROR);
+            return clap::fatal(error_stream,
+                               fmt::format("failed to write {} to '{}'", label, path.string()),
+                               clap::error::IO_ERROR);
         }
         return {};
     }};
@@ -1117,9 +1145,9 @@ auto options::emit_debug_artifacts(codegen::backend&       backend,
     if (emit_llvm_ir_path) {
         auto ir{backend.emit_llvm_ir_text(gir_mod, target_opts, opt_opts, artifact)};
         if (!ir) {
-            return clap::fatal_error(error_stream,
-                                     ir.error().get_message().value_or(GHOTI_UNKNOWN_ERROR),
-                                     clap::error::COMPILATION_FAILED);
+            return clap::fatal(error_stream,
+                               ir.error().get_message().value_or(GHOTI_UNKNOWN_ERROR),
+                               clap::error::COMPILATION_FAILED);
         }
         TRY(write_file(*emit_llvm_ir_path, *ir, "LLVM IR"));
     }
@@ -1127,9 +1155,9 @@ auto options::emit_debug_artifacts(codegen::backend&       backend,
     if (emit_llvm_bc_path) {
         auto bitcode{backend.emit_llvm_bc(gir_mod, target_opts, opt_opts, artifact)};
         if (!bitcode) {
-            return clap::fatal_error(error_stream,
-                                     bitcode.error().get_message().value_or(GHOTI_UNKNOWN_ERROR),
-                                     clap::error::COMPILATION_FAILED);
+            return clap::fatal(error_stream,
+                               bitcode.error().get_message().value_or(GHOTI_UNKNOWN_ERROR),
+                               clap::error::COMPILATION_FAILED);
         }
         TRY(write_file(*emit_llvm_bc_path, *bitcode, "LLVM bitcode"));
     }
@@ -1137,9 +1165,9 @@ auto options::emit_debug_artifacts(codegen::backend&       backend,
     if (emit_asm_path) {
         auto asm_text{backend.emit_asm_text(gir_mod, target_opts, opt_opts, artifact)};
         if (!asm_text) {
-            return clap::fatal_error(error_stream,
-                                     asm_text.error().get_message().value_or(GHOTI_UNKNOWN_ERROR),
-                                     clap::error::COMPILATION_FAILED);
+            return clap::fatal(error_stream,
+                               asm_text.error().get_message().value_or(GHOTI_UNKNOWN_ERROR),
+                               clap::error::COMPILATION_FAILED);
         }
         TRY(write_file(*emit_asm_path, *asm_text, "assembly"));
     }

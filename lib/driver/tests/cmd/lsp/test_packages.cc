@@ -138,6 +138,20 @@ TEST_CASE("The editor's features are the package's, each package with its own") 
     CHECK(refused.config.packages.empty());
 }
 
+TEST_CASE("The editor takes the package's compile-time seed unless its settings name one") {
+    codegen::llvm_scope scope;
+    tempdir             dir{"lsp_package_seed"};
+    fill(dir, "\n    .comptime_seed = .some(42),");
+
+    const auto from_manifest{lsp::with_packages({}, dir.path / "app", {}, true)};
+    CHECK(from_manifest.config.comptime_seed == stdx::option<u64>{42});
+
+    lsp::analysis_config set{};
+    set.comptime_seed = 7;
+    const auto from_setting{lsp::with_packages(set, dir.path / "app", {}, true)};
+    CHECK(from_setting.config.comptime_seed == stdx::option<u64>{7});
+}
+
 TEST_CASE("A workspace without a usable manifest is analyzed as loose files") {
     codegen::llvm_scope scope;
     tempdir             dir{"lsp_package_none"};

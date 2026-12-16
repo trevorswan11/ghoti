@@ -62,6 +62,8 @@ struct value {
     [[nodiscard]] auto items() const -> std::vector<value>;
     [[nodiscard]] auto text() const -> std::string;
     [[nodiscard]] auto flag() const -> bool;
+    // An unsigned integer that fits 64 bits, none for anything else
+    [[nodiscard]] auto number() const -> stdx::option<u64>;
     // The name of the enumerator an enum's value is
     [[nodiscard]] auto enumerator() const -> std::string_view;
     // A union's active variant, with what it holds unless that is nothing

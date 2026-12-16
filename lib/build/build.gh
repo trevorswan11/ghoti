@@ -17,6 +17,9 @@ pub const Package = struct {
     pub profiles: []Profile = &.{},
     /// A program run before the package is built, for what the fields above can't say
     pub script: builtin.Option(Script) = .none,
+    /// What `@comptimeSeed()` gives the package's builds. `--comptime-seed` overrides it, and only
+    /// the package being built sets it: a dependency's is not read
+    pub comptime_seed: builtin.Option(u64) = .none,
 };
 
 /// Another package, whose library the package's code imports as `name`

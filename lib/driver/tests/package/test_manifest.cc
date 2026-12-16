@@ -125,6 +125,18 @@ TEST_CASE("A manifest is read into the package it declares") {
     CHECK_FALSE(static_cast<bool>(release.debug_info));
 }
 
+TEST_CASE("A manifest may set the compile-time seed") {
+    const package_dir  seeded{with("    .comptime_seed = .some(42),")};
+    std::ostringstream said;
+    const auto         read{package::load(seeded.path(), said)};
+    INFO(said.str());
+    REQUIRE(read);
+    CHECK(read->comptime_seed == stdx::option<u64>{42});
+
+    const package_dir unseeded{with("")};
+    CHECK_FALSE(UNWRAP(package::load(unseeded.path(), said)).comptime_seed);
+}
+
 TEST_CASE("A manifest holds data and nothing else") {
     const auto bare{with("")};
 

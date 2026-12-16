@@ -45,6 +45,16 @@ TEST_CASE("ghoti lsp stops compile-time allocations past its byte limit with one
     CHECK(read<std::string>(diagnostics[0]["message"]).contains("`comptimeHeapLimit`"));
 }
 
+TEST_CASE("ghoti lsp gives compile-time code the seed its settings name") {
+    lsp_session session{{.initialization_options = {{"comptimeSeed", 42}}}};
+    const auto  uri{lsp_session::document_uri("comptime_seed.gh")};
+    session.open(uri,
+                 "comptime {\n"
+                 "    if (@comptimeSeed() != 42) { @compileError(\"not the setting seed\"); }\n"
+                 "}\n");
+    CHECK(session.diagnostics(uri).empty());
+}
+
 TEST_CASE("ghoti lsp stops an analysis past its time limit, and analyzes the next edit") {
     lsp_session session{
         {.initialization_options = {{"comptimeStepLimit", 0}, {"analysisTimeoutSeconds", 1}}}};
