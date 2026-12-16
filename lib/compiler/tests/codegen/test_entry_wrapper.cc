@@ -26,6 +26,7 @@
 #include <stdx/types.hh>
 
 #include "compiler/codegen/error.hh"
+#include "compiler/codegen/foreign_input.hh"
 #include "compiler/codegen/llvm_scope.hh"
 #include "compiler/codegen/opt_level.hh"
 #include "compiler/codegen/target.hh"
@@ -608,7 +609,8 @@ TEST_CASE("@export as 'main' picks the entry point") {
     auto& ghoti_main_fn{UNWRAP(llvm_mod->getFunction("_ghoti_main"))};
     CHECK(ghoti_main_fn.getReturnType()->isIntegerTy(32));
     CHECK(ghoti_main_fn.arg_size() == 0);
-    CHECK(llvm_mod->getFunction("main"));
+    // Linux enters at `start.gh`'s `_start`, which calls the picked function
+    CHECK(llvm_mod->getFunction(codegen::entry_symbol_of(stdx::none)));
 }
 
 TEST_CASE("std/start.gh analyzes on its own") {
