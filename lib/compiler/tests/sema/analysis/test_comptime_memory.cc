@@ -744,4 +744,27 @@ TEST_CASE("`@returnAddress()` is zero at compile time") {
     CHECK(run.int_value("address") == 0);
 }
 
+TEST_CASE("A compile-time `dyn` made from a pointer is called") {
+    const auto run{helpers::analyze_accepted(R"(
+        const V = interface { pub const add = fn(&mut self, n: i32): i32; };
+        const A = struct { n: i32 };
+        impl V for A { pub const add = fn(&mut self, n: i32): i32 { self.n += n; return self.n; }; }
+        const H = struct { vtable: ^mut dyn V };
+        comptime let mut lasting: A = .{ .n = 1 };
+        const held: H = .{ .vtable = ^mut lasting };
+        const use = fn(h: H): i32 { return h.vtable.add(5); };
+        const t = fn(): i32 {
+            let mut a: A = .{ .n = 100 };
+            let h: H = .{ .vtable = ^mut a };
+            return use(h) + a.n;
+        };
+        const in_local = t();
+        comptime let mut total: i32 = 0;
+        comptime { total = use(held) + use(held); }
+        const in_lasting = total;
+    )")};
+    CHECK(run.int_value("in_local") == 210);
+    CHECK(run.int_value("in_lasting") == 17);
+}
+
 } // namespace ghoti::tests

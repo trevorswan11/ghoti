@@ -567,11 +567,15 @@ auto analyzer::coerce_to_dyn(const operand& op, sema::type& target, const source
         // A value with no symbol of its own is kept whole, its calls dispatched to the impl
         const auto  vtable{TRY(comp_.vtable_for(*applied))};
         const bool  symbolic{address && !address->symbol.empty()};
+        // Methods take the object by reference, whichever way its address was written
+        auto&       object_type{comp_.ctx().get_reference(from.get_key().get_mut(), *concrete)};
+        const auto  object{comp_.constants().intern(
+            ip::value_data{comp_.constants().value_at(*known).data}, object_type)};
         std::string data_symbol{symbolic ? address->symbol : std::string{}};
         return stdx::option<operand>{comp_.constants().intern(
             ip::dyn_value{.data_symbol   = std::move(data_symbol),
                           .vtable_symbol = std::string{vtable},
-                          .object        = symbolic ? stdx::none : stdx::option<ip::index>{*known}},
+                          .object        = symbolic ? stdx::none : stdx::option<ip::index>{object}},
             target)};
     }
 

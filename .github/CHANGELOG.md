@@ -1878,6 +1878,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `@sliceFromPtr` and assigning a slice's `.len` work at compile time, checked against the memory the slice views, and `@returnAddress()` is 0 there (#1292)
 - **Breaking:** at compile time, loading or storing through a pointer cast to a type its memory doesn't have is an error, where the cast was ignored: `*@ptrCast(^mut i32, ^mut bytes[0]) = 7` stored a `u8`. Casting back to the memory's own type is fine (#1292)
 - Fixed: the address of a compile-time local kept past its call, as through an out-parameter, could still be used; using it is now an `ESCAPING_LOCAL_REFERENCE` error (#1292)
+- Fixed: a compile-time call through a `dyn` made from `^mut x`, where `&mut x` worked, failed with "not assignable to parameter type" (#1292)
 ## Builtins
 - **Breaking:** `@cVaStart`, `@cVaArg`, `@cVaCopy` and `@cVaEnd` take a `^mut builtin.VaList`, where they took any `^mut` pointer to storage sized by hand (#1165)
     - `builtin.VaList` is the storage behind C's `va_list` on the target, with its size and alignment: `let mut ap: builtin.VaList = undefined;`
