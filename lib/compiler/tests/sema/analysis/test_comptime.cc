@@ -17,6 +17,7 @@
 #include "compiler/gir/dumper.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
+#include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/sema.hh"
 #include "compiler/sema/type.hh"
@@ -1391,6 +1392,22 @@ TEST_CASE("A compile-time closure over an address reads what it points at when c
     CHECK(run.int_value("indices") == 12);
     CHECK(run.int_value("via_self") == 1);
     CHECK(run.int_value("per_instance") == 2'211);
+}
+
+TEST_CASE("`@comptimeSeed()` is the build's seed, the same everywhere in it") {
+    constexpr std::string_view  SOURCE{R"(
+        const half = fn(): u64 { return @comptimeSeed() >> 32; };
+        const high: i64 = @intCast(half());
+        const whole = @comptimeSeed();
+        const same: i32 = if (whole == @comptimeSeed()) 1 else 0;
+        pub const main = fn(): i32 { return @intCast(@comptimeSeed() & 0x7f); };
+    )"};
+    const helpers::analysis_run fixed{SOURCE};
+    CHECK(fixed.int_value("high") == static_cast<i64>(sema::DEFAULT_COMPTIME_SEED >> 32U));
+    CHECK(fixed.int_value("same") == 1);
+
+    const helpers::analysis_run given{SOURCE, {.comptime_seed = 0x123456789abcdef0}};
+    CHECK(given.int_value("high") == 0x12345678);
 }
 
 } // namespace ghoti::tests
