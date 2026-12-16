@@ -136,6 +136,9 @@ auto server_settings::read(json_view options, const std::filesystem::path& root)
     if (const auto steps{options.member("comptimeStepLimit").get_as_opt<u64>()}) {
         config.comptime_step_limit = *steps == 0 ? stdx::none : stdx::option<u64>{*steps};
     }
+    if (const auto seed{options.member("comptimeSeed").get_as_opt<u64>()}) {
+        config.comptime_seed = *seed;
+    }
     if (const auto bytes{options.member("comptimeHeapLimit").get_as_opt<u64>()}) {
         config.comptime_heap_limit = *bytes == 0 ? stdx::none : stdx::option<u64>{*bytes};
     }

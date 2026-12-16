@@ -28,6 +28,7 @@ enum class error : u64 {
     INVALID_MANIFEST,
     SCRIPT_FAILED,
     C_SOURCE_FAILED,
+    INVALID_COMPTIME_SEED,
 };
 
 [[nodiscard]] auto fatal_error(std::ostream& os, std::string message, error code)
