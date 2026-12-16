@@ -4,7 +4,7 @@ import std;
 const mem = std.mem;
 const Allocator = mem.Allocator;
 const AllocError = mem.AllocError;
-const math = std.math;
+@[testing] const math = std.math;
 
 /// A contiguous, growable list of items in memory.
 // TODO(tcs): Support void?

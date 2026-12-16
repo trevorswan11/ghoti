@@ -263,7 +263,7 @@ impl mem.AllocatorVTable for ArenaAllocator {
     };
 }
 
-const FailingAllocator = std.testing.FailingAllocator;
+@[testing] const FailingAllocator = std.testing.FailingAllocator;
 
 test ArenaAllocator "allocator test framework happy paths" {
     let mut arena: ArenaAllocator = .new(std.testing.allocator);

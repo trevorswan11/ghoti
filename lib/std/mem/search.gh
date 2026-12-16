@@ -841,9 +841,9 @@ test find "agrees with a plain loop across block boundaries" {
 }
 
 /// A type `==` reaches through `PartialEquatable`, which the vector loops can't scan
-const Point = struct { x: i32 };
+@[testing] const Point = struct { x: i32 };
 
-impl std.cmp.PartialEquatable for Point {
+@[testing] impl std.cmp.PartialEquatable for Point {
     pub const eq = fn(&self, other: &Point): bool {
         return self.x == other.x;
     };

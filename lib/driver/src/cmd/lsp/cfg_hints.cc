@@ -50,11 +50,16 @@ class hint_writer {
         }
     }
 
-    // Hints the statement `id` when the `@[cfg(...)]` among `attributes` leaves it out
-    auto add_gated(ast::node_id id, const stdx::option<ast::attribute_list>& attributes) -> void {
-        const auto predicate{ast::attribute_arg(attributes, ast::attribute_kind::CFG)};
-        const auto kept{predicate ? evaluator_.eval_predicate(*predicate) : stdx::none};
-        if (!kept || *kept) { return; }
+    // Hints the statement `id` when its `@[testing]` or `@[cfg(...)]` leaves it out
+    auto add_gated(ast::node_id id) -> void {
+        const auto& tree{module_.ast};
+        const bool  dropped_by_testing{!cx_.testing && ast::is_test_only(tree, id)};
+        if (!dropped_by_testing) {
+            const auto predicate{
+                ast::attribute_arg(ast::gating_attributes(tree, id), ast::attribute_kind::CFG)};
+            const auto kept{predicate ? evaluator_.eval_predicate(*predicate) : stdx::none};
+            if (!kept || *kept) { return; }
+        }
         add(source_span{module_.ast.location_of(id), module_.ast.end_location_of(id)});
     }
 
@@ -90,13 +95,10 @@ auto inactive_cfg_hints(const mod::module_t& module, const sema::context& ctx) -
     for (const auto id : tree.nodes_of<ast::cfg_stmt>()) {
         hints.add_chain(tree.get_as<ast::cfg_stmt>(id).arms, of_node);
     }
-    // A declaration or an import gates itself with `@[cfg(...)]`
-    for (const auto id : tree.nodes_of<ast::decl_stmt>()) {
-        hints.add_gated(id, tree.get_as<ast::decl_stmt>(id).attributes);
-    }
-    for (const auto id : tree.nodes_of<ast::import_stmt>()) {
-        hints.add_gated(id, tree.get_as<ast::import_stmt>(id).attributes);
-    }
+    // A declaration, an import or an impl gates itself with `@[testing]` or `@[cfg(...)]`
+    for (const auto id : tree.nodes_of<ast::decl_stmt>()) { hints.add_gated(id); }
+    for (const auto id : tree.nodes_of<ast::import_stmt>()) { hints.add_gated(id); }
+    for (const auto id : tree.nodes_of<ast::impl_stmt>()) { hints.add_gated(id); }
     // An aggregate gates its fields, variants and members in groups of its own
     const auto add_groups{[&](const auto& aggregate, const auto& items) {
         for (const auto& group : items) { hints.add_chain(group.arms, of_name); }

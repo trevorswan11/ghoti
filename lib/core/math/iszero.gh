@@ -1,7 +1,7 @@
 //! Ported from:
 //!
 //! https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/std/math/iszero.zig
-import "float.gh" as float;
+@[testing] import "float.gh" as float;
 
 /// Returns whether x is positive zero.
 @[inline(.always)] pub const is_positive_zero = fn(x: auto): bool {

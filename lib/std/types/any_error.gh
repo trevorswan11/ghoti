@@ -1,27 +1,27 @@
-import std;
+@[testing] import std;
 
 pub const AnyError = builtin.AnyError;
 pub const ErrorInfo = builtin.ErrorInfo;
 
-const IoError = enum : u8 { not_found = 1, denied };
+@[testing] const IoError = enum : u8 { not_found = 1, denied };
 
-const ParseError = enum { empty, bad_digit };
+@[testing] const ParseError = enum { empty, bad_digit };
 
-const Signed = enum : i8 { low = -3, high = 4 };
+@[testing] const Signed = enum : i8 { low = -3, high = 4 };
 
-const ConfigError = ParseError || enum { missing };
+@[testing] const ConfigError = ParseError || enum { missing };
 
-const read = fn(n: i32): std.Result(i32, IoError) {
+@[testing] const read = fn(n: i32): std.Result(i32, IoError) {
     if (n == 0) return .err(.denied);
     return .ok(n);
 };
 
-const parse = fn(n: i32): std.Result(i32, ParseError) {
+@[testing] const parse = fn(n: i32): std.Result(i32, ParseError) {
     if (n == 1) return .err(.bad_digit);
     return .ok(n * 2);
 };
 
-const load = fn(n: i32): std.Result(i32, AnyError) {
+@[testing] const load = fn(n: i32): std.Result(i32, AnyError) {
     let raw = read(n)?;
     return .ok(parse(raw)?);
 };

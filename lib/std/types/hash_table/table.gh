@@ -18,7 +18,7 @@ const Option = std.Option;
 const Result = std.Result;
 const Allocator = std.mem.Allocator;
 const AllocError = std.mem.AllocError;
-const testing = std.testing;
+@[testing] const testing = std.testing;
 
 const Tag = control.Tag;
 const Bucket = bucket_.Bucket;
@@ -482,7 +482,7 @@ pub const Drain = fn(comptime T: type): type {
 };
 
 /// A key-value element: `.0` is the key, `.1` the value.
-const KeyValue = struct { u64, u32 };
+@[testing] const KeyValue = struct { u64, u32 };
 
 @[testing] const hash_kv = fn(kv: &KeyValue): u64 {
     return hash_of(kv.0);

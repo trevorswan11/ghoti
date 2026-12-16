@@ -462,7 +462,7 @@ test detect "finds every feature the code was compiled for" {
 }
 
 @cfg (arch == .x86_64) {
-    @[target_features(.avx2)] const sum_avx2 = fn(xs: []i32): i32 {
+    @[testing, target_features(.avx2)] const sum_avx2 = fn(xs: []i32): i32 {
         let mut total: i32 = 0;
         for (xs) |x| {
             total += x;

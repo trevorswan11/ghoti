@@ -5,7 +5,7 @@
 //! Ported from unlicensed implementation: https://github.com/Nicoshev/rapidhash
 import std;
 
-import "verify.gh" as verify;
+@[testing] import "verify.gh" as verify;
 
 /// The default secret parameters
 const secret = [_]u64{
@@ -170,7 +170,7 @@ impl(lanes: Lanes) std.hash.Hasher for Rapid(lanes) {
     };
 }
 
-const vector_inputs = [_][]u8{
+@[testing] const vector_inputs = [_][]u8{
     "",
     "a",
     "abc",
@@ -251,7 +251,7 @@ test RapidhashNano {
     verify.int_distribution(RapidhashNano);
 }
 
-const key_hash = fn(comptime T: type, key: u64): u64 {
+@[testing] const key_hash = fn(comptime T: type, key: u64): u64 {
     let mut h: T = .new(0);
     key.hash(&mut h);
     return h.finish();

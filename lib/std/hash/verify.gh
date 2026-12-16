@@ -2,7 +2,7 @@
 //!
 //! Based on MIT licensed implementations:
 //! - https://codeberg.org/ziglang/zig/src/branch/master/lib/std/hash/crc.zig
-import std;
+@[testing] import std;
 
 /// The hash of `value` from a fresh `T`
 @[testing] pub const hash_of = fn(

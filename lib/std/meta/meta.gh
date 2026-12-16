@@ -29,9 +29,9 @@ pub const has_marker = builtin.has_marker;
 pub const callable = builtin.callable;
 pub const return_type = builtin.return_type;
 
-const Units = struct {};
+@[testing] const Units = struct {};
 
-const Reading = struct { @[mark(Units)] value: i32, plain: i32 };
+@[testing] const Reading = struct { @[mark(Units)] value: i32, plain: i32 };
 
 test has_marker "finds a field's markers" {
     const fields = @typeInfo(Reading).struct.fields;
@@ -52,17 +52,17 @@ pub const marker = fn(comptime field: auto, comptime Ctor: auto): std.Option(typ
     return .none;
 };
 
-const TimeUnit = enum { ms, us };
+@[testing] const TimeUnit = enum { ms, us };
 
-const Timing = fn(comptime u: TimeUnit): type {
+@[testing] const Timing = fn(comptime u: TimeUnit): type {
     return struct {
         pub const unit = u;
     };
 };
 
-const Plain = struct {};
+@[testing] const Plain = struct {};
 
-const Timed = struct {
+@[testing] const Timed = struct {
     @[mark(Plain), mark(Timing(.ms)), mark(Timing(.us))] latency: u64,
     plain: u64,
 };
