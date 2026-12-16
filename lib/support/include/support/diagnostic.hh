@@ -179,7 +179,7 @@ namespace detail {
 [[nodiscard]] constexpr auto level_style(diagnostic_level level) noexcept {
     switch (level) {
     case diagnostic_level::ERROR:   return style::RED_BOLD;
-    case diagnostic_level::WARNING: return style::LIGHT_YELLOW_BOLD;
+    case diagnostic_level::WARNING: return style::YELLOW_BOLD;
     case diagnostic_level::INFO:    return style::LIGHT_GREEN_BOLD;
     default:                        return style::BASE;
     }
