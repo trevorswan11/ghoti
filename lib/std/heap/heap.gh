@@ -1,9 +1,9 @@
 import std;
 
-import "allocator_test_suite.gh" as allocator_test_suite;
+@[testing] import "allocator_test_suite.gh" as allocator_test_suite;
 
-pub const test_allocator = allocator_test_suite.test_allocator;
-pub const test_allocator_errors = allocator_test_suite.test_allocator_errors;
+@[testing] pub const test_allocator = allocator_test_suite.test_allocator;
+@[testing] pub const test_allocator_errors = allocator_test_suite.test_allocator_errors;
 
 import "fixed_buffer_allocator.gh" as fixed_buffer_alloc;
 
