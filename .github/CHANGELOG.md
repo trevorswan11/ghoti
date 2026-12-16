@@ -1897,6 +1897,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `std.HashMap` and `std.HashSet` run at compile time with `std.heap.comptime_allocator`, hashing with a fixed seed there (#1296)
     - A heap block used as bytes before any cast, as `std.mem.Allocator.alloc_layout` gives, holds a value of any type at any offset; reads of another type are assembled from the bytes of values with a bit layout, and byte copies copy whole values
     - Pointer arithmetic, `@maskedLoad` and `@intFromPtr` of heap memory work at compile time
+- At compile time, pointer arithmetic moves through a constant global's array, as `^words[1] + 2` and `@ptrCast(^u8, ^tags) + 3` do, and reading through such an address in another type, a `@Vector` or a `@maskedLoad` reads the values there (#1296)
     - Such a block becomes a global too when it reaches a `const` or runtime code, with its values as fields, so a reference into a compile-time `HashMap`'s table can be kept
 - `std.meta.Child(T)` is the type a pointer or reference type points at, and `std.meta.Elem` takes vectors too; std uses them in place of `@TypeOf(*p)` and `@TypeOf(s[0])`, which read memory when they run at compile time (#1296)
 - Fixed: a closure made at compile time that captured the address of an immutable local saw the first such capture in every later call (#1296)

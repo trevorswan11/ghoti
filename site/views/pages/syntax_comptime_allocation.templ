@@ -108,7 +108,7 @@ const start: ^Node = ring(std.heap.comptime_allocator); // two globals, pointing
 		<li>
 			A block that is used as bytes before any cast, as <code>{ "std.mem.Allocator.alloc_layout" }</code> does, holds a value of any type at any offset instead of one array
 			<ul>
-				<li>Pointer arithmetic moves through it, and a cast pointer reads and writes the type it points at</li>
+				<li>Pointer arithmetic moves through it, and a cast pointer reads and writes the type it points at. The same works for the address of a constant global's array</li>
 				<li>A read of a different type than was written is assembled from the bytes of what is there, when those values have a bit layout, as integers, enums, packed types and vectors do</li>
 				<li>Copying bytes copies whole values, so a <code>{ "@memcpy" }</code> of a struct's bytes copies the struct</li>
 			</ul>

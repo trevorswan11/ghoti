@@ -183,3 +183,18 @@ test ComptimeAllocator "a value in a HashMap's table is kept in a const" {
     const seven = value_of(std.heap.comptime_allocator, 7);
     @expect(*seven == 700);
 }
+
+const count_empty = fn(): usize {
+    let mut map: std.HashMap(u32, u64) = .empty;
+    let mut n: usize = 0;
+    let mut entries = map.iter();
+    while (entries.next()) |_| {
+        n += 1;
+    }
+    return n;
+};
+
+test ComptimeAllocator "an empty HashMap's shared table is read at compile time" {
+    const n = count_empty();
+    @expect(n == 0uz);
+}
