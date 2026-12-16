@@ -1683,6 +1683,14 @@ class analyzer {
     [[nodiscard]] auto heap_address(const ip::memory_value& memory) -> stdx::option<u64>;
     // Reports a dereference of a pointer past the end of its memory
     [[nodiscard]] auto check_in_bounds(const comptime_place& p, const source& src) -> result<void>;
+    // The global a byte-addressed block becomes: its values in place, the bytes between as `[k]u8`
+    [[nodiscard]] auto frozen_bytes(u32 alloc, frozen_values& done, const source& src)
+        -> result<std::string>;
+    // An address into a frozen byte-addressed block, as a path through its global's fields
+    [[nodiscard]] auto frozen_byte_address(const ip::memory_value& memory,
+                                           sema::type&             type,
+                                           const std::string&      symbol,
+                                           const source&           src) -> result<ip::index>;
     // The read-only global a heap block becomes, made the first time it is frozen
     [[nodiscard]] auto frozen_block(u32 alloc, frozen_values& done, const source& src)
         -> result<std::string>;

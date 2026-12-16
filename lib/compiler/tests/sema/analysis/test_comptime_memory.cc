@@ -1114,18 +1114,32 @@ TEST_CASE("A compile-time pointer moves within its memory") {
     }));
 }
 
-TEST_CASE("A heap block used as bytes can't become a global") {
+TEST_CASE("A heap block used as bytes becomes a global compile-time code reads through") {
+    const auto run{helpers::analyze_accepted(std::string{HEAP} + R"(
+        const table = fn(): []u32 {
+            let raw = @sliceFromPtr(heap(24, 8), 24uz);
+            let words = @ptrCast(^mut u32, raw.ptr + 8);
+            for (0..4) |i| { *(words + i) = @intCast(i * 3); }
+            raw[0] = 7;
+            return @sliceFromPtr(words, 4uz);
+        };
+        const kept: []u32 = table();
+        const third: i32 = @intCast(kept[2]);
+    )")};
+    CHECK(run.int_value("third") == 6);
+
+    // A value has to sit where its alignment puts it to be a field of the global
     const auto messages{helpers::analysis_run{std::string{HEAP} + R"(
         const make = fn(): []u8 {
-            let raw = @sliceFromPtr(heap(8, 1), 8uz);
-            @memset(raw, 1);
+            let raw = @sliceFromPtr(heap(16, 8), 16uz);
+            *@ptrCast(^mut u32, raw.ptr + 1) = 5;
             return raw;
         };
         const kept: []u8 = make();
     )"}
                             .messages()};
     CHECK(std::ranges::any_of(messages, [](const std::string& m) {
-        return m.starts_with("Compile-time memory used as bytes");
+        return m.starts_with("A 'u32' at byte 1 of compile-time memory isn't aligned");
     }));
 }
 

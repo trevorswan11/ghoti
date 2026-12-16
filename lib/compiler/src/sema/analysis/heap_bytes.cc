@@ -14,6 +14,7 @@
 #include "compiler/gir/layout.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
+#include "compiler/sema/alignment.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/comptime.hh"
 #include "compiler/sema/analysis/helpers.hh"
@@ -445,6 +446,135 @@ auto analyzer::check_in_bounds(const comptime_place& p, const source& src) -> re
         container.emplace(*step.type);
     }
     return {};
+}
+
+auto analyzer::frozen_bytes(u32 alloc, frozen_values& done, const source& src)
+    -> result<std::string> {
+    const comptime_place p{alloc};
+    auto&                pool{comp_.constants()};
+    auto&                ctx{comp_.ctx()};
+    auto&                byte_type{ctx.get_int(8, false)};
+    const auto           block_len{comp_.alloc_at(p).heap->len};
+
+    // Named before its values are frozen, so a block that reaches itself ends there
+    auto name{comp_.literal_global_name("comptime_heap")};
+    comp_.alloc_at(p).heap->frozen = name;
+
+    // The layout comes first, so a block holding its own addresses finds their fields
+    std::vector<frozen_field> layout;
+    const auto                gap{[&](u64 byte, u64 size) {
+        auto& bytes{ctx.get_array(sema::types::mut::CONSTANT, false, size, byte_type)};
+        layout.emplace_back<frozen_field>(
+            {.byte = byte, .size = size, .type = &bytes, .cell = false});
+    }};
+    u64                       at{0};
+    for (const auto& cell : *comp_.alloc_at(p).heap->cells) {
+        if (cell.byte > at) { gap(at, cell.byte - at); }
+        layout.emplace_back<frozen_field>(
+            {.byte = cell.byte, .size = cell.size, .type = cell.type, .cell = true});
+        at = cell.byte + cell.size;
+    }
+
+    // The last field reaches the block's end, so an address one past it has a place too
+    gap(at, block_len - at);
+
+    // A value off its natural alignment would move once laid out as a field
+    std::vector<gsl::not_null<sema::type*>> fields;
+    for (const auto& field : layout) { fields.emplace_back(field.type); }
+    auto&       type{*TRY(tuple_type(fields, true, src))};
+    const auto& st{type.get_data().as<sema::types::struct_t>()};
+    const auto  target_layout{codegen::type_layout::resolve(ctx.target_opts.triple_str)};
+    for (usize i{0}; i < layout.size(); ++i) {
+        if (gir::struct_field_offset(st, i, target_layout) == layout[i].byte) { continue; }
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            fmt::format("A '{}' at byte {} of compile-time memory isn't aligned "
+                                        "for its type, so the memory can't become a global",
+                                        ctx.type_display_name(*fields[i]),
+                                        layout[i].byte));
+    }
+    comp_.alloc_at(p).heap->frozen_fields = std::move(layout);
+
+    std::vector<stdx::option<ip::index>> values;
+    usize                                cell_index{0};
+    for (usize i{0}; i < comp_.alloc_at(p).heap->frozen_fields.size(); ++i) {
+        const auto field{comp_.alloc_at(p).heap->frozen_fields[i]};
+        if (!field.cell) {
+            values.emplace_back(pool.intern(ip::undefined_value{}, *field.type));
+            continue;
+        }
+
+        auto&      cell{(*comp_.alloc_at(p).heap->cells)[cell_index++]};
+        const auto held{materialize(cell.contents, *field.type)};
+        const auto frozen{TRY(freeze_value(held, done, src))};
+        comp_.alloc_at(p).heap->frozen_fields[i].value = frozen;
+        values.emplace_back(frozen);
+    }
+
+    auto& global{comp_.gir().add_global(name, type, true, stdx::none, gir::linkage::INTERNAL)};
+    global.const_init.emplace(pool.intern(ip::aggregate_value{std::move(values)}, type));
+    global.alignment = sema::make_alignment(comp_.alloc_at(p).heap->alignment);
+    return name;
+}
+
+auto analyzer::frozen_byte_address(const ip::memory_value& memory,
+                                   sema::type&             type,
+                                   const std::string&      symbol,
+                                   const source&           src) -> result<ip::index> {
+    const auto& fields{comp_.alloc_of(memory)->heap->frozen_fields};
+    const auto  after{std::ranges::upper_bound(fields, memory.offset, {}, &frozen_field::byte)};
+    ASSERT(after != fields.begin(), "a frozen block's first field starts at its first byte");
+    const auto& field{*(after - 1)};
+    const auto  index{static_cast<u64>((after - 1) - fields.begin())};
+
+    // A value is reached by its field, and bytes between values as elements of theirs
+    std::vector<u64> path{index};
+    if (field.cell) {
+        if (memory.offset != field.byte) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::COMPTIME_EVALUATION_FAILED,
+                                "An address inside a value of compile-time memory can't become "
+                                "part of a global");
+        }
+        path.insert(path.end(), memory.path.begin(), memory.path.end());
+    } else {
+        path.emplace_back(memory.offset - field.byte);
+    }
+
+    // What it points at, from the frozen values, so compile-time code still reads through it
+    const bool             slice{type.get_kind() == sema::type_kind::SLICE};
+    const auto             elem{slice ? element_type_of(type) : sema::pointee_of(type)};
+    std::vector<ip::index> pointee;
+    if (elem && memory.path.empty()) {
+        const auto stride{byte_size(*elem)};
+        for (auto at{after - 1}; at != fields.end() && stride != 0; ++at) {
+            const bool next{at->byte == memory.offset + (pointee.size() * stride)};
+            if (!at->cell || !next || !at->value || !sema::is_same_unqualified(*at->type, *elem)) {
+                break;
+            }
+            pointee.emplace_back(*at->value);
+            if (slice && pointee.size() == memory.len) { break; }
+        }
+        if (slice && pointee.size() != memory.len) { pointee.clear(); }
+    } else if (field.cell && field.value) {
+        // A part of a value is found by its path through the value
+        auto& pool{comp_.constants()};
+        auto  reached{stdx::option<ip::index>{*field.value}};
+        for (const auto step : memory.path) {
+            const auto agg{reached ? known_as<ip::aggregate_value>(pool, *reached) : stdx::none};
+            reached = agg && step < agg->elements.size() ? agg->elements[step] : stdx::none;
+        }
+        if (reached) { pointee.emplace_back(*reached); }
+    }
+
+    return comp_.constants().intern(
+        ip::address_value{.symbol  = symbol,
+                          .pointee = std::move(pointee),
+                          .path    = std::move(path),
+                          .len     = slice ? stdx::option<u64>{memory.len} : stdx::none},
+        type);
 }
 
 } // namespace ghoti::sema::analysis
