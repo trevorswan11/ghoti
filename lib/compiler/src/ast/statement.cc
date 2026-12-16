@@ -874,8 +874,7 @@ auto impl_stmt::parse(syntax::parser& parser, stdx::option<attribute_list> attri
                                       std::move(attributes));
 }
 
-auto gating_attributes(const AST& ast, node_id id) noexcept
-    -> const stdx::option<attribute_list>& {
+auto gating_attributes(const AST& ast, node_id id) noexcept -> const stdx::option<attribute_list>& {
     static const stdx::option<attribute_list> NONE;
     if (const auto decl{ast.get_as_opt<decl_stmt>(id)}) { return decl->attributes; }
     if (const auto import{ast.get_as_opt<import_stmt>(id)}) { return import->attributes; }

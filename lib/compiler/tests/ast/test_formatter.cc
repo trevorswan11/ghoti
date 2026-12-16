@@ -51,8 +51,9 @@ TEST_CASE("formatter keeps a @[cfg] predicate as @cfg's is written") {
 }
 
 TEST_CASE("formatter keeps the attribute list of an impl beside it") {
-    CHECK(format_source("@[ testing ]\nimpl  Show for P {\npub const show = fn(self): void {};\n}") ==
-          "@[testing] impl Show for P {\n    pub const show = fn(self): void {};\n}\n");
+    CHECK(
+        format_source("@[ testing ]\nimpl  Show for P {\npub const show = fn(self): void {};\n}") ==
+        "@[testing] impl Show for P {\n    pub const show = fn(self): void {};\n}\n");
     CHECK(format_source("@[cfg(os == .linux)] impl P {}") == "@[cfg(os == .linux)] impl P {}\n");
 }
 

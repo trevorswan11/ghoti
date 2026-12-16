@@ -64,8 +64,8 @@ auto env_cmd::execute() -> stdx::result<void, clap::error> {
     const auto entries{info::env_entries()};
     const auto unknown{[&](const std::string& name) {
         return clap::fatal(error_stream_,
-                                 fmt::format("'{}' is not a name 'ghoti env' prints", name),
-                                 clap::error::UNKNOWN_ENV_NAME);
+                           fmt::format("'{}' is not a name 'ghoti env' prints", name),
+                           clap::error::UNKNOWN_ENV_NAME);
     }};
 
     if (json_) {

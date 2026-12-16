@@ -160,25 +160,25 @@ auto formatter::process_target(std::string_view                           source
                                        : std::string{"stdin"}};
         if (!opts_.verbose) {
             clap::warning(error_stream_,
-                             fmt::format("{} was not formatted, since formatting it would change "
-                                         "its meaning; rerun with --verbose for details",
-                                         target));
+                          fmt::format("{} was not formatted, since formatting it would change "
+                                      "its meaning; rerun with --verbose for details",
+                                      target));
             return false;
         }
 
         clap::warning(error_stream_,
-                         fmt::format("{} was not formatted, since formatting it would change its "
-                                     "meaning: {}",
-                                     target,
-                                     format::describe_ast_difference(ast, formatted_code)));
+                      fmt::format("{} was not formatted, since formatting it would change its "
+                                  "meaning: {}",
+                                  target,
+                                  format::describe_ast_difference(ast, formatted_code)));
         return false;
     }
 
     if (opts_.check_only) {
         if (is_different) {
             clap::warning(error_stream_,
-                             display_name ? fmt::format("file '{}' is not formatted", *display_name)
-                                          : "stdin is not formatted");
+                          display_name ? fmt::format("file '{}' is not formatted", *display_name)
+                                       : "stdin is not formatted");
         }
         return !is_different;
     }
@@ -195,7 +195,7 @@ auto formatter::process_target(std::string_view                           source
             fmt::print(file, "{}", formatted_code);
             if (!file) {
                 clap::warning(error_stream_,
-                                 fmt::format("failed to write to file '{}'", file_path->string()));
+                              fmt::format("failed to write to file '{}'", file_path->string()));
                 return false;
             }
         }

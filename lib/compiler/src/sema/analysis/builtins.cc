@@ -185,43 +185,43 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
         return operand{
             comp_.constants().intern(comp_.ctx().comptime_seed, comp_.ctx().get_int(64, false))};
     }
-    case builtin_t::ENTRY_MAIN:               return builtin_entry_main(src);
-    case builtin_t::ENTRY_TEST_RUNNER:        return builtin_entry_test_runner(src);
-    case builtin_t::TEST_FUNCTIONS:           return builtin_test_functions(src);
-    case builtin_t::EXPORT:                   return builtin_export(args, src);
-    case builtin_t::SRC:                      return builtin_src(src);
-    case builtin_t::SKIP:                     return builtin_skip(args, src);
-    case builtin_t::EXPECT:                   return builtin_expect(args, src, false);
-    case builtin_t::REQUIRE:                  return builtin_expect(args, src, true);
-    case builtin_t::FAIL:                     return builtin_fail(args, src);
-    case builtin_t::ASSERT:                   return builtin_assert(args, src, false);
-    case builtin_t::VERIFY:                   return builtin_assert(args, src, true);
-    case builtin_t::TRAP:                     return builtin_trap(src);
+    case builtin_t::ENTRY_MAIN:         return builtin_entry_main(src);
+    case builtin_t::ENTRY_TEST_RUNNER:  return builtin_entry_test_runner(src);
+    case builtin_t::TEST_FUNCTIONS:     return builtin_test_functions(src);
+    case builtin_t::EXPORT:             return builtin_export(args, src);
+    case builtin_t::SRC:                return builtin_src(src);
+    case builtin_t::SKIP:               return builtin_skip(args, src);
+    case builtin_t::EXPECT:             return builtin_expect(args, src, false);
+    case builtin_t::REQUIRE:            return builtin_expect(args, src, true);
+    case builtin_t::FAIL:               return builtin_fail(args, src);
+    case builtin_t::ASSERT:             return builtin_assert(args, src, false);
+    case builtin_t::VERIFY:             return builtin_assert(args, src, true);
+    case builtin_t::TRAP:               return builtin_trap(src);
     case builtin_t::C_VA_START:
     case builtin_t::C_VA_COPY:
     case builtin_t::C_VA_END:
-    case builtin_t::C_VA_ARG:                 return builtin_c_va(which, args, src);
-    case builtin_t::PANIC:                    return builtin_panic(args, src);
-    case builtin_t::IMPLEMENTS:               return builtin_implements(args, src);
-    case builtin_t::INSTANCE_OF:              return builtin_instance_of(args, src);
-    case builtin_t::AS:                       return builtin_as(inst, args, src);
-    case builtin_t::THIS:                     return builtin_this(src);
-    case builtin_t::INT:                      return builtin_int_type(args, src);
+    case builtin_t::C_VA_ARG:           return builtin_c_va(which, args, src);
+    case builtin_t::PANIC:              return builtin_panic(args, src);
+    case builtin_t::IMPLEMENTS:         return builtin_implements(args, src);
+    case builtin_t::INSTANCE_OF:        return builtin_instance_of(args, src);
+    case builtin_t::AS:                 return builtin_as(inst, args, src);
+    case builtin_t::THIS:               return builtin_this(src);
+    case builtin_t::INT:                return builtin_int_type(args, src);
     case builtin_t::CLZ:
     case builtin_t::CTZ:
     case builtin_t::POP_COUNT:
     case builtin_t::BYTE_SWAP:
-    case builtin_t::BIT_REVERSE:              return builtin_bit_count(which, args, src);
-    case builtin_t::ABS:                      return builtin_abs(args, src);
-    case builtin_t::MUL_ADD:                  return builtin_mul_add(args, src);
+    case builtin_t::BIT_REVERSE:        return builtin_bit_count(which, args, src);
+    case builtin_t::ABS:                return builtin_abs(args, src);
+    case builtin_t::MUL_ADD:            return builtin_mul_add(args, src);
     case builtin_t::ATOMIC_LOAD:
     case builtin_t::ATOMIC_STORE:
     case builtin_t::ATOMIC_RMW:
     case builtin_t::CMPXCHG_WEAK:
     case builtin_t::CMPXCHG_STRONG:
-    case builtin_t::FENCE:                    return builtin_atomic(which, args, src);
-    case builtin_t::BRANCH_HINT:              return builtin_branch_hint(inst, args, src);
-    case builtin_t::SET_RUNTIME_SAFETY:       return builtin_set_runtime_safety(args, src);
+    case builtin_t::FENCE:              return builtin_atomic(which, args, src);
+    case builtin_t::BRANCH_HINT:        return builtin_branch_hint(inst, args, src);
+    case builtin_t::SET_RUNTIME_SAFETY: return builtin_set_runtime_safety(args, src);
     case builtin_t::RUNTIME_SAFETY:
         return operand{comp_.constants().intern(runtime_safety(), builtin(sema::type_kind::BOOL))};
     case builtin_t::ADD_WITH_OVERFLOW:

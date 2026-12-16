@@ -721,15 +721,14 @@ auto generator::check_testing_predicate(const ast::attribute_list& attributes,
                                         ast::expr_handle           predicate,
                                         bool                       test_only) -> void {
     // `testing` or `!testing`, alone, since anything more is a real condition
-    const auto names_testing{[&](ast::node_id at) {
+    const auto         names_testing{[&](ast::node_id at) {
         const auto ident{ast_.get_as_opt<ast::identifier_expr>(at)};
         return ident && ident->name == "testing";
     }};
     const ast::node_id written{predicate};
     const bool         is_testing{names_testing(written)};
     const auto         unary{ast_.get_as_opt<ast::unary_expr>(written)};
-    const bool         is_not_testing{unary &&
-                              written.get_token_type() == syntax::token_type_t::BANG &&
+    const bool is_not_testing{unary && written.get_token_type() == syntax::token_type_t::BANG &&
                               names_testing(unary->rhs)};
     if (!is_testing && !is_not_testing) { return; }
 
@@ -756,13 +755,12 @@ auto generator::check_testing_predicate(const ast::attribute_list& attributes,
         // Its `, ` separator goes with it, on whichever side the list writes one
         const source_location after{span.end.line, span.end.column + 2};
         const source_location before{at.line, at.column >= 2 ? at.column - 2 : 0};
-        const auto            removed{
-            !canonical ? stdx::option<source_span>{}
-            : mod_.source_between(span.end, after) == ", "
-                ? stdx::option<source_span>{source_span{at, after}}
-            : at.column >= 2 && mod_.source_between(before, at) == ", "
-                ? stdx::option<source_span>{source_span{before, span.end}}
-                : stdx::none};
+        const auto            removed{!canonical ? stdx::option<source_span>{}
+                                      : mod_.source_between(span.end, after) == ", "
+                                          ? stdx::option<source_span>{source_span{at, after}}
+                                      : at.column >= 2 && mod_.source_between(before, at) == ", "
+                                          ? stdx::option<source_span>{source_span{before, span.end}}
+                                          : stdx::none};
         if (removed) {
             d.with_fix("Drop 'cfg(testing)'",
                        {{.span = *removed, .replacement = ""}},

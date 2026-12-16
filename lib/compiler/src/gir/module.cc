@@ -127,12 +127,12 @@ auto module_t::prune_unreachable(gsl::span<const std::string_view> roots) -> voi
     ankerl::unordered_dense::set<std::string_view> reachable_fns, referenced_globals;
     std::vector<gsl::not_null<const function*>>    worklist;
 
-    const auto enqueue_fn{[&](std::string_view name) {
+    const auto                        enqueue_fn{[&](std::string_view name) {
         if (const auto it{fn_by_name.find(name)}; it != fn_by_name.end()) {
             if (reachable_fns.insert(it->first).second) { worklist.emplace_back(it->second); }
         }
     }};
-    const auto note_symbol{[&](std::string_view name) {
+    const auto                        note_symbol{[&](std::string_view name) {
         if (global_names.contains(name)) { referenced_globals.insert(name); }
         enqueue_fn(name);
     }};

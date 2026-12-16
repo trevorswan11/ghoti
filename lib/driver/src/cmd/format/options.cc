@@ -73,8 +73,8 @@ auto options::process_raw(const raw_options& raw, std::ostream& error_stream)
         std::filesystem::path path{input_path};
         if (!path_utils::exists(path)) {
             return clap::fatal(error_stream,
-                                     fmt::format("path '{}' does not exist", path.string()),
-                                     clap::error::FILE_NOT_FOUND);
+                               fmt::format("path '{}' does not exist", path.string()),
+                               clap::error::FILE_NOT_FOUND);
         }
 
         std::error_code ec;
@@ -91,10 +91,9 @@ auto options::process_raw(const raw_options& raw, std::ostream& error_stream)
     // Only an empty argument list means stdin; a directory holding no `.gh` files is a no-op
     const auto reading_stdin{raw.input_paths.empty()};
     if (reading_stdin && raw.write_in_place) {
-        return clap::fatal(
-            error_stream,
-            fmt::format("cannot use in-place formatting when reading from stdin"),
-            clap::error::CONFLICTING_OPTIONS);
+        return clap::fatal(error_stream,
+                           fmt::format("cannot use in-place formatting when reading from stdin"),
+                           clap::error::CONFLICTING_OPTIONS);
     }
 
     if (raw.write_in_place && raw.check_only) {
@@ -105,10 +104,9 @@ auto options::process_raw(const raw_options& raw, std::ostream& error_stream)
     }
 
     if (raw.max_width < 20) {
-        return clap::fatal(
-            error_stream,
-            fmt::format("--max-width must be at least 20; got {}", raw.max_width),
-            clap::error::CONFLICTING_OPTIONS);
+        return clap::fatal(error_stream,
+                           fmt::format("--max-width must be at least 20; got {}", raw.max_width),
+                           clap::error::CONFLICTING_OPTIONS);
     }
     if (raw.indent_spaces < 1 || raw.indent_spaces > 16) {
         return clap::fatal(

@@ -88,10 +88,11 @@ TEST_CASE("An import takes only the attributes that say how a C header is linked
 }
 
 TEST_CASE("An impl takes only the attributes that keep or drop it") {
-    helpers::test_parser_fail("@[discardable] impl P {}",
-                              syntax::diagnostic{"Attribute 'discardable' can't be applied to an impl",
-                                                 syntax::error::MISPLACED_ATTRIBUTES,
-                                                 std::pair{0UZ, 15UZ}});
+    helpers::test_parser_fail(
+        "@[discardable] impl P {}",
+        syntax::diagnostic{"Attribute 'discardable' can't be applied to an impl",
+                           syntax::error::MISPLACED_ATTRIBUTES,
+                           std::pair{0UZ, 15UZ}});
 }
 
 } // namespace ghoti::tests

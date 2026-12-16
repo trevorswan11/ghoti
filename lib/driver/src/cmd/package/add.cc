@@ -68,10 +68,9 @@ auto add_cmd::execute() -> stdx::result<void, clap::error> {
         return static_cast<bool>(out << text);
     }};
     if (!write(*after)) {
-        return clap::fatal(
-            error_stream_,
-            fmt::format("Could not write '{}'", manifest.path.generic_string()),
-            clap::error::IO_ERROR);
+        return clap::fatal(error_stream_,
+                           fmt::format("Could not write '{}'", manifest.path.generic_string()),
+                           clap::error::IO_ERROR);
     }
     // What was written is read back, and an edit that broke the manifest is undone
     if (!package::load(manifest.path, error_stream_)) {

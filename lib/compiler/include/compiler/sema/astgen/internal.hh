@@ -608,7 +608,7 @@ class generator {
     std::vector<std::pair<u64, u64>>     hidden_; // seq ranges a defer copy can't see
     ankerl::unordered_dense::map<usize, stdx::option<usize>> cfg_arms_;
     // Whether each statement with a `@[cfg(...)]` is part of the build, by its node
-    ankerl::unordered_dense::map<usize, bool>                 cfg_decls_;
+    ankerl::unordered_dense::map<usize, bool> cfg_decls_;
     // Names a `@[testing]` item would declare, so a use outside a test build says why it's gone
     ankerl::unordered_dense::set<std::string_view>            test_only_names_;
     std::vector<std::pair<source_location, std::string_view>> mutation_sites_;

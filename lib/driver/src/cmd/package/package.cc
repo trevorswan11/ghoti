@@ -266,11 +266,11 @@ auto package_cmd::execute() -> stdx::result<void, clap::error> {
         std::vector<std::string_view> names;
         for (const auto& each : manifest.profiles) { names.emplace_back(each.name); }
         return clap::fatal(error_stream_,
-                                 fmt::format("Package '{}' has no profile named '{}'; it has {}",
-                                             manifest.name,
-                                             opts_.profile,
-                                             fmt::join(names, ", ")),
-                                 clap::error::INVALID_MANIFEST);
+                           fmt::format("Package '{}' has no profile named '{}'; it has {}",
+                                       manifest.name,
+                                       opts_.profile,
+                                       fmt::join(names, ", ")),
+                           clap::error::INVALID_MANIFEST);
     }
 
     const auto target{codegen::target_facts::resolve(

@@ -57,6 +57,7 @@ pub fn build(b: *std.Build) !void {
         "-DINCBIN_PREFIX=g_",
         "-DINCBIN_STYLE=1",
         "-DINCBIN_SILENCE_BITCODE_WARNING",
+        "-DSPDLOG_COMPILED_LIB",
     });
     const dist_flags: []const []const u8 = &.{ "-DNDEBUG", "-DGHOTI_DIST" };
 

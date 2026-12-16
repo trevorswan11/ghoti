@@ -1339,7 +1339,7 @@ auto analyzer::memory_field(const operand& object, std::string_view name, const 
     }
 
     const auto first{view_element(*view, 0)};
-    auto& ptr_type{comp_.ctx().get_pointer(
+    auto&      ptr_type{comp_.ctx().get_pointer(
         view->is_mutable ? sema::types::mut::MUTABLE : sema::types::mut::CONSTANT, *view->elem)};
     return operand{memory_address(first, ptr_type)};
 }

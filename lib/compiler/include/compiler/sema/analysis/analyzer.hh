@@ -433,10 +433,10 @@ class analyzer {
         const sema::pattern::decision_tree& tree;
         const std::vector<match_arm>&       arms;
         // One per value a match lists
-        std::vector<gir::value>                roots;
+        std::vector<gir::value>                    roots;
         std::vector<stdx::option<gir::segment_id>> bodies;
-        std::vector<std::vector<capture_slot>> slots;
-        source                                 src;
+        std::vector<std::vector<capture_slot>>     slots;
+        source                                     src;
     };
 
     // Where a value is converted to a known type, which names the mismatch when it can't be

@@ -187,7 +187,8 @@ TEST_CASE("A `@[testing]` declaration that isn't a function is only left out of 
         }
         const plain = fn(): i32 { return N; };
         test { let p: Pair = .{ .a = plain() }; @expect(p.sum() == 6); }
-    )").empty());
+    )")
+              .empty());
 }
 
 TEST_CASE("Anything only test builds compile may use a `@[testing]` function") {
@@ -201,7 +202,8 @@ TEST_CASE("Anything only test builds compile may use a `@[testing]` function") {
             pub const get = fn(self): i32 { return self.a + helper(); };
         }
         test { let p: P = .{ .a = 1 }; @expect(p.get() == 2); }
-    )").empty());
+    )")
+              .empty());
     CHECK(errors(R"(
         const run = fn(): i32 {
             @cfg(testing) {
@@ -211,7 +213,8 @@ TEST_CASE("Anything only test builds compile may use a `@[testing]` function") {
             }
         };
         test { @expect(run() == 1); }
-    )").empty());
+    )")
+              .empty());
     CHECK(errors(R"(const K = helper(); test { @expect(K == 1); })") ==
           std::vector{error::TESTING_FN_OUTSIDE_TEST});
 }
