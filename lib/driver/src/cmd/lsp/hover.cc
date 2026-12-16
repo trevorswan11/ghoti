@@ -694,7 +694,8 @@ auto binder_of(const mod::module_t& owner, ast::node_id name) -> stdx::option<st
     }
     for (const auto id : tree.nodes_of<ast::errdefer_stmt>()) {
         const auto& deferred{tree.get_as<ast::errdefer_stmt>(id)};
-        if (deferred.capture && ast::node_id{*deferred.capture}.get_index() == name.get_index()) {
+        if (deferred.capture &&
+            ast::node_id{deferred.capture->payload}.get_index() == name.get_index()) {
             return std::string{"The error an `errdefer` runs for"};
         }
     }

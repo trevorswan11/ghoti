@@ -190,7 +190,9 @@ template <typename Params>
     }
     for (const auto id : tree.nodes_of<ast::errdefer_stmt>()) {
         const auto& deferred{tree.get_as<ast::errdefer_stmt>(id)};
-        if (deferred.capture && same_node(ast::node_id{*deferred.capture}, name)) { return true; }
+        if (deferred.capture && same_node(ast::node_id{deferred.capture->payload}, name)) {
+            return true;
+        }
     }
     return false;
 }

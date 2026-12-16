@@ -29,7 +29,7 @@ auto generator::push_defer(ast::node_id id, bool is_errdefer) -> void {
     state.has_errdefer = state.has_errdefer || is_errdefer;
     if (is_errdefer) {
         const auto& errdefer{ast_.get_as<ast::errdefer_stmt>(id)};
-        const auto  how{errdefer.modifier};
+        const auto  how{errdefer.capture ? errdefer.capture->modifier : ast::type_modifier{}};
         if (how.is_mutable_ref() || how.is_mutable_ptr() || how.is_volatile() || how.is_poly()) {
             report(location_of(id),
                    sema::error::ERRDEFER_MUTABLE_CAPTURE,
@@ -82,20 +82,28 @@ auto generator::emit_defer(const defer_entry& entry, stdx::option<ref> residual)
     state.copied_errdefers.emplace_back(entry.stmt.get_index());
     const auto&       errdefer{ast_.get_as<ast::errdefer_stmt>(entry.stmt)};
     const scope_guard scoped{*this, scope_kind::BLOCK};
-    if (errdefer.capture && errdefer.capture->is<ast::identifier_expr>()) {
+    const auto        name{errdefer.capture
+                               ? ast_.get_as_opt<ast::identifier_expr>(errdefer.capture->payload)
+                               : stdx::none};
+    if (name) {
         // `|&e|` and `|^e|` borrow the residual instead of copying it
         auto       value{*residual};
-        const auto how{errdefer.modifier};
+        const auto how{errdefer.capture->modifier};
         if (how.is_ref() || how.is_ptr()) {
             const u32 bits{how.is_mutable_ref() || how.is_mutable_ptr() ? flags::MUT : 0U};
             value = add_pl(how.is_ref() ? tag::ref_of : tag::address_of,
                            writer().ref_field(value).u32_field(bits),
-                           **errdefer.capture);
+                           *errdefer.capture->payload);
         }
 
-        DISCARD(declare(ast_.get_as<ast::identifier_expr>(**errdefer.capture).name,
-                        location_of(**errdefer.capture),
-                        {.kind = binding_kind::VALUE, .value = value}));
+        // A pattern's hidden name is matched by the body, which takes it apart
+        if (errdefer.capture->is_mut) {
+            mutable_copy(name->name, value, ast::node_id{errdefer.capture->payload}, false);
+        } else {
+            DISCARD(declare(name->name,
+                            location_of(*errdefer.capture->payload),
+                            {.kind = binding_kind::VALUE, .value = value}));
+        }
     }
     DISCARD(stmt(errdefer.deferred));
 }

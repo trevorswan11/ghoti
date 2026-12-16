@@ -3,7 +3,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "compiler/sema/error.hh"
 #include "helpers/codegen.hh"
+#include "helpers/sema.hh"
 
 namespace ghoti::tests {
 
@@ -181,6 +183,69 @@ TEST_CASE("errdefer alias captures read error payload") {
                 return log;
             };
         )") == 66);
+    }
+}
+
+TEST_CASE("errdefer takes its residual apart with a pattern that fits every value") {
+    constexpr std::string_view failing{R"(
+        const P = struct { code: i32, line: i32 };
+        const R = Result(i32, P);
+        const fail = fn(x: i32): R {
+            return if (x < 0) R{ .err = P{ .code = 4, .line = 7 } }; else R{ .ok = x };
+        };
+    )"};
+    const auto                 run{[&](std::string_view errdefer) {
+        return helpers::compile_and_run(std::string{RESULT_PRELUDE} + std::string{failing} +
+                                        "const run = fn(x: i32, log: ^mut i32): R {\n" +
+                                        std::string{errdefer} + R"(
+                let v = fail(x)?;
+                return R{ .ok = v };
+            };
+            pub const main = fn(): i32 {
+                let mut log: i32 = 0;
+                _ = run(-1, ^mut log);
+                _ = run(1, ^mut log);
+                return log;
+            };
+        )");
+    }};
+
+    SECTION("a struct's fields") {
+        CHECK(run("errdefer |.{ .code = |c|, .line = |l| }| *log = c * 10 + l;") == 47);
+    }
+
+    SECTION("a field by reference") {
+        CHECK(run("errdefer |.{ .code = |&c|, .line = _ }| *log = *c;") == 4);
+    }
+
+    SECTION("a copy the body may change") {
+        CHECK(run("errdefer |mut e| { e.code = e.code + 1; *log = e.code; }") == 5);
+    }
+
+    SECTION("a tuple's elements") {
+        CHECK(helpers::compile_and_run(std::string{RESULT_PRELUDE} + R"(
+            const R = Result(i32, struct { i32, i32 });
+            const run = fn(log: ^mut i32): R {
+                errdefer |.{ |a|, |b| }| *log = a - b;
+                return .{ .err = .{ 9, 3 } };
+            };
+            pub const main = fn(): i32 {
+                let mut log: i32 = 0;
+                _ = run(^mut log);
+                return log;
+            };
+        )") == 6);
+    }
+
+    SECTION("a mutable view is still refused") {
+        CHECK(helpers::raised(std::string{RESULT_PRELUDE} + std::string{failing} + R"(
+            const run = fn(x: i32): R {
+                errdefer |.{ .code = |&mut c|, .line = _ }| c = 0;
+                return R{ .ok = fail(x)? };
+            };
+            pub const main = fn(): i32 { _ = run(1); return 0; };
+        )",
+                              sema::error::ERRDEFER_MUTABLE_CAPTURE));
     }
 }
 
