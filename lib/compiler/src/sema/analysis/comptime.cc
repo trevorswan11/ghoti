@@ -126,8 +126,15 @@ auto compilation::call_comptime(const unit&            caller,
     const bool differs_at_runtime{calls_.back().differs_at_runtime};
     calls_.pop_back();
 
+    // Two equal calls returning heap memory each have their own block
+    const auto returned{value ? value->as_opt<ip::index>() : stdx::none};
+    const bool holds_heap{returned && any_memory(constants(), *returned, [&](const auto& memory) {
+                              const auto alloc{alloc_of(memory)};
+                              return alloc && alloc->heap;
+                          })};
+
     // A call that needed a runtime value or stopped early is retried by its next use
-    if (!impure && !borrows && (value || value.error() == stop::POISON)) {
+    if (!impure && !borrows && !holds_heap && (value || value.error() == stop::POISON)) {
         memo_.emplace(std::move(key),
                       memo_entry{.value = value ? stdx::option<operand>{*value} : stdx::none,
                                  .differs_at_runtime = differs_at_runtime});
@@ -141,14 +148,32 @@ auto compilation::new_alloc(const comptime_alloc& alloc) -> comptime_place {
     return comptime_place{static_cast<u32>(allocs_.size() - 1)};
 }
 
+auto compilation::release_allocs(u32 base) -> void {
+    // One that lasts keeps its index, so those below it end in place
+    for (auto& alloc : allocs_ | std::views::drop(base)) {
+        if (!alloc.lasting) {
+            alloc = comptime_alloc{.type                = stdx::none,
+                                   .contents            = {},
+                                   .frame               = 0,
+                                   .runtime_depth       = 0,
+                                   .keeps_comptime_type = false,
+                                   .serial              = ENDED_ALLOC};
+        }
+    }
+    while (allocs_.size() > base && allocs_.back().serial == ENDED_ALLOC) { allocs_.pop_back(); }
+}
+
 auto compilation::note_read(const comptime_place& p) -> void {
-    if (!allocs_[p.alloc].lasting) { return; }
-    for (auto& frame : calls_) { frame.impure = true; }
+    const auto& alloc{allocs_[p.alloc]};
+    if (!alloc.lasting) { return; }
+    for (auto& frame : calls_) {
+        if (!alloc.heap || p.alloc < frame.alloc_base) { frame.impure = true; }
+    }
 }
 
 auto compilation::note_store(const comptime_place& p) -> void {
     // A module-level `comptime let mut` outlives every call, however late it was made
-    const bool lasting{allocs_[p.alloc].lasting};
+    const bool lasting{allocs_[p.alloc].lasting && !allocs_[p.alloc].heap};
     for (auto& frame : calls_) {
         if (lasting || p.alloc < frame.alloc_base) { frame.impure = true; }
     }
@@ -157,11 +182,13 @@ auto compilation::note_store(const comptime_place& p) -> void {
 compilation::speculation::speculation(compilation& comp) noexcept
     : diagnostics{comp.diagnostics_.size()}, logs{comp.logs_.size()}, memo{comp.memo_.size()},
       failed_decls{comp.failed_decls_.size()}, broken_impls{comp.broken_order_.size()},
-      runtime_site{comp.runtime_site_.has_value()}, owner{comp} {
+      runtime_site{comp.runtime_site_.has_value()},
+      outer_allocs{std::exchange(comp.speculation_allocs_, comp.alloc_count())}, owner{comp} {
     ++comp.speculating_;
 }
 
 compilation::speculation::~speculation() {
+    owner.speculation_allocs_ = outer_allocs;
     if (--owner.speculating_ == 0) { owner.failed_decls_.clear(); }
 }
 
@@ -374,7 +401,7 @@ auto analyzer::eval_call(gsl::span<const ip::index> args) -> result<operand> {
                                          .type                = type,
                                          .contents            = {.whole = index, .parts = {}},
                                          .frame               = frame_,
-                                         .runtime_depth       = runtime_depth_,
+                                         .runtime_depth       = absolute_runtime_depth(),
                                          .keeps_comptime_type = false,
                                      })});
             continue;

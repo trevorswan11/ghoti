@@ -2336,7 +2336,7 @@ auto analyzer::comptime_scrutinee(ref operand_ref, const operand& scrutinee, con
     return comptime_alias{.place  = comp_.new_alloc({.type          = type,
                                                      .contents      = {.whole = *value, .parts = {}},
                                                      .frame         = frame_,
-                                                     .runtime_depth = runtime_depth_,
+                                                     .runtime_depth = absolute_runtime_depth(),
                                                      .keeps_comptime_type = false}),
                           .access = {.is_const = true, .is_addressable = false, .is_poly = false}};
 }

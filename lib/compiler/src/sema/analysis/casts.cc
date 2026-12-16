@@ -1167,7 +1167,7 @@ auto analyzer::fold_cast(builtin_t         which,
 
     // An address of compile-time memory keeps the memory under its new type
     if (const auto memory{v.data.as_opt<ip::memory_value>()}) {
-        return recast_memory(*memory, target);
+        return recast_memory(*memory, target, src);
     }
     return comp_.needs_runtime(u_, src);
 }

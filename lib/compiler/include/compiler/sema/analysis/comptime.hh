@@ -1,5 +1,6 @@
 #pragma once
 
+#include <limits>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -12,6 +13,7 @@
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "support/diagnostic.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -20,6 +22,17 @@ namespace ghoti::sema::analysis {
 struct comptime_contents {
     stdx::option<ip::index>                        whole;
     std::vector<std::pair<u32, comptime_contents>> parts; // sorted by element
+};
+
+// The serial of an allocation that has ended, which no address carries
+constexpr u64 ENDED_ALLOC{std::numeric_limits<u64>::max()};
+
+// A `@comptimeAlloc` block, which lasts until the compilation ends
+struct heap_block {
+    u64 len;
+    u64 alignment;
+    // Where `@comptimeFree` freed it, for the notes of a later use
+    stdx::option<diagnostic_note> freed{};
 };
 
 // Mutable compile-time state, which only stores change
@@ -35,7 +48,8 @@ struct comptime_alloc {
     // A module-level `comptime let mut`, kept when the analysis that made it ends
     bool lasting{false};
     // Never reused, so an address of an ended allocation can't reach another
-    u64 serial{0};
+    u64                      serial{0};
+    stdx::option<heap_block> heap{};
 };
 
 struct memo_key;

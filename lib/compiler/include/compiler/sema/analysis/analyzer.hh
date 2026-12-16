@@ -1621,7 +1621,16 @@ class analyzer {
     // The place an address names whatever type it was cast to, none once the memory has ended
     [[nodiscard]] auto named_place(const ip::memory_value& memory) -> stdx::option<comptime_place>;
     // A compile-time address cast to `target`, usable only where that is the memory's own type
-    [[nodiscard]] auto recast_memory(ip::memory_value memory, sema::type& target) -> ip::index;
+    [[nodiscard]] auto recast_memory(ip::memory_value memory, sema::type& target, const source& src)
+        -> result<ip::index>;
+    // An untyped heap block made an array of what `target` points at, by its first cast
+    [[nodiscard]] auto type_heap_block(const ip::memory_value& memory,
+                                       comptime_alloc&         block,
+                                       sema::type&             target,
+                                       const source&           src) -> result<ip::index>;
+    // Reports a use of a freed or untyped heap block
+    [[nodiscard]] auto check_heap_use(const comptime_alloc& block, const source& src)
+        -> result<void>;
     // The memory an object's compile-time address names, held directly or in comptime memory
     [[nodiscard]] auto memory_target(const operand& object, const source& src)
         -> result<stdx::option<comptime_place>>;
@@ -1764,6 +1773,10 @@ class analyzer {
     [[nodiscard]] auto runtime_branch() {
         ++runtime_depth_;
         return gsl::finally([this] { --runtime_depth_; });
+    }
+    // The runtime branches around here, counting those around the compile-time call it is in
+    [[nodiscard]] auto absolute_runtime_depth() const noexcept -> u32 {
+        return comp_.runtime_depth_base() + runtime_depth_;
     }
     // Notes the early `break` that gave a used global its value on type errors until the guard ends
     [[nodiscard]] auto break_origin_scope(ref object, const source& src) {
@@ -2178,6 +2191,12 @@ class analyzer {
     [[nodiscard]] auto builtin_overflow(syntax::builtin_t    which,
                                         gsl::span<const ref> args,
                                         const source&        src) -> result<operand>;
+    // The `.{ result, overflowed }` of known operands, none unless both are known
+    [[nodiscard]] auto fold_overflow(syntax::builtin_t which,
+                                     const operand&    lhs,
+                                     const operand&    rhs,
+                                     sema::type&       wrapped,
+                                     const source&     src) -> result<stdx::option<operand>>;
 
     // Weights a two-way branch by the hints its sides start with
     auto               apply_branch_hints(gir::instruction&        branch,
@@ -2317,6 +2336,13 @@ class analyzer {
                                              const source&        src) -> result<void>;
     [[nodiscard]] auto builtin_return_address(gsl::span<const ref> args, const source& src)
         -> result<operand>;
+    [[nodiscard]] auto builtin_comptime_alloc(gsl::span<const ref> args, const source& src)
+        -> result<operand>;
+    [[nodiscard]] auto builtin_comptime_free(gsl::span<const ref> args, const source& src)
+        -> result<operand>;
+    // Reports a builtin that only compile-time code may call
+    [[nodiscard]] auto require_comptime_code(std::string_view what, const source& src)
+        -> result<void>;
     [[nodiscard]] auto builtin_entry_main(const source& src) -> result<operand>;
     // An entry point whose body made a parameter compile-time, reported with why
     [[nodiscard]] auto entry_runtime_params(operand entry, std::string_view name)

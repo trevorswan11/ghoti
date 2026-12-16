@@ -104,6 +104,8 @@ struct program_diagnostics {
 [[nodiscard]] auto diagnostics_of(mod::module_manager&         manager,
                                   const std::filesystem::path& root_path,
                                   const analysis_settings&     settings) -> program_diagnostics;
+// The error messages of a program whose root is `source`, built with std available
+[[nodiscard]] auto messages_with_std(std::string_view source) -> std::vector<std::string>;
 // The GIR dump, with instruction flags, of a program Sema must accept
 [[nodiscard]] auto analyzed_gir(std::string_view source) -> std::string;
 

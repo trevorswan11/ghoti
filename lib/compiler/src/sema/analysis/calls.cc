@@ -747,6 +747,7 @@ auto analyzer::call_with(instance&            target,
                 values.emplace_back(TRY(require_comptime(coerced, src)));
             }
 
+            const auto depth{comp_.runtime_depth_scope(absolute_runtime_depth())};
             return comp_.call_comptime(u_, src, target, std::move(values));
         }()};
         if (is_comptime()) { return value; }

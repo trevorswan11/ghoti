@@ -80,6 +80,7 @@ class compilation {
         usize        failed_decls;
         usize        broken_impls;
         bool         runtime_site;
+        u32          outer_allocs;
         compilation& owner;
 
         speculation(compilation& comp) noexcept;
@@ -671,10 +672,8 @@ class compilation {
     [[nodiscard]] auto alloc_count() const noexcept -> u32 {
         return static_cast<u32>(allocs_.size());
     }
-    // Drops the allocations from `base` on, once the analysis that made them ends
-    auto release_allocs(u32 base) -> void {
-        while (allocs_.size() > base && !allocs_.back().lasting) { allocs_.pop_back(); }
-    }
+    // Ends the allocations from `base` on that don't last, once the analysis that made them ends
+    auto release_allocs(u32 base) -> void;
     // The allocation an address names, none once it has ended
     [[nodiscard]] auto alloc_of(const ip::memory_value& memory) -> stdx::option<comptime_alloc&> {
         if (memory.alloc >= allocs_.size() || allocs_[memory.alloc].serial != memory.serial) {
@@ -689,6 +688,32 @@ class compilation {
     // Reads a module-level `comptime let mut` (mutable later), preventing call memoization
     auto               note_read(const comptime_place& p) -> void;
     [[nodiscard]] auto next_frame() noexcept -> u32 { return next_frame_++; }
+    // The runtime branches around the compile-time call in progress, in the body that made it
+    [[nodiscard]] auto runtime_depth_base() const noexcept -> u32 { return runtime_depth_base_; }
+    [[nodiscard]] auto runtime_depth_scope(u32 base) {
+        return gsl::finally([this, outer = std::exchange(runtime_depth_base_, base)] {
+            runtime_depth_base_ = outer;
+        });
+    }
+    // Whether runtime code is being tried at compile time, outside a declaration it reached
+    [[nodiscard]] auto speculating_runtime() const noexcept -> bool {
+        return speculating_ > speculation_floor_;
+    }
+    // Whether a store to `p` would outlast the speculation in progress, which may be abandoned
+    [[nodiscard]] auto outlasts_speculation(const comptime_place& p) const -> bool {
+        const auto& alloc{allocs_[p.alloc]};
+        return speculating_runtime() &&
+               (p.alloc < speculation_allocs_ || (alloc.lasting && !alloc.heap));
+    }
+    // A declaration's own analysis until the guard ends, which no speculation around it undoes
+    [[nodiscard]] auto declaration_scope() {
+        return gsl::finally([this,
+                             floor  = std::exchange(speculation_floor_, speculating_),
+                             allocs = std::exchange(speculation_allocs_, alloc_count())] {
+            speculation_floor_  = floor;
+            speculation_allocs_ = allocs;
+        });
+    }
 
     // The struct, union or enum `inst` declares, created the first time the current comptime call
     // reaches it
@@ -1075,6 +1100,10 @@ class compilation {
     function_names plain_functions_;
     u32            local_count_{0};
     u32            speculating_{0};
+    // The allocations made before the innermost speculation began
+    u32            speculation_allocs_{0};
+    u32            speculation_floor_{0};
+    u32            runtime_depth_base_{0};
     bool           folds_for_runtime_{false};
     // Declarations that failed while speculating, resolved again if their errors are abandoned
     std::vector<std::function<decl_state&()>>              failed_decls_;

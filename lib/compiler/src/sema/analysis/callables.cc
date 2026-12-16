@@ -557,7 +557,7 @@ auto analyzer::comptime_closure(inst_id inst) -> result<operand> {
                 .type                = type_of(at ? load_comptime(*at) : target),
                 .contents            = {.whole = *held, .parts = {}},
                 .frame               = frame_,
-                .runtime_depth       = runtime_depth_,
+                .runtime_depth       = absolute_runtime_depth(),
                 .keeps_comptime_type = false,
             })});
             known.emplace_back(placeholder);
