@@ -170,3 +170,16 @@ test ComptimeAllocator "a HashMap and a HashSet grow, are read and freed at comp
     const count = distinct(std.heap.comptime_allocator, values[0..]);
     @expect(count == 4uz);
 }
+
+const value_of = fn(allocator: std.mem.Allocator, key: u32): &u64 {
+    let mut map: std.HashMap(u32, u64) = .empty;
+    for (0u32..20u32) |i| {
+        _ = map.insert(allocator, i, @as(u64, i) * 100)!;
+    }
+    return map.get(&key).unwrap();
+};
+
+test ComptimeAllocator "a value in a HashMap's table is kept in a const" {
+    const seven = value_of(std.heap.comptime_allocator, 7);
+    @expect(*seven == 700);
+}
