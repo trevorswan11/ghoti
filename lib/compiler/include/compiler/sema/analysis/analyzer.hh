@@ -1776,6 +1776,8 @@ class analyzer {
     [[nodiscard]] auto reject_unlabeled_loop(ref value, const source& src) -> result<void>;
     // Whether `returned` is an `&` or `^` of a local or parameter, or of a field or element of one
     [[nodiscard]] auto addresses_frame(ref returned) -> bool;
+    // Rejects a value leaving this evaluation with an address of memory the evaluation owns
+    [[nodiscard]] auto reject_escaping_memory(ip::index value, const source& src) -> result<void>;
     [[nodiscard]] auto is_comptime_param(inst_id param) const -> bool;
     // A runtime condition's value when running it again at compile time knows it
     [[nodiscard]] auto folded_condition(ref cond, const source& src) -> stdx::option<bool>;

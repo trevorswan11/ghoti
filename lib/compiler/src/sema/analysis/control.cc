@@ -824,6 +824,7 @@ auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
         // A `let mut` returned as an immutable type takes that type, which its readers fold
         auto&      pool{comp_.constants()};
         const auto index{TRY(require_comptime(returned, src))};
+        TRY(reject_escaping_memory(index, src));
         auto&      type{type_of(returned)};
         auto       kept{returned};
         if (&type != &ret && !pool.is_type(index) && sema::is_same_unqualified(type, ret)) {

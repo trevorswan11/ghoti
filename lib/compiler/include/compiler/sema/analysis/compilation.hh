@@ -675,6 +675,8 @@ class compilation {
     auto release_allocs(u32 base) -> void {
         while (allocs_.size() > base && !allocs_.back().lasting) { allocs_.pop_back(); }
     }
+    // Whether `value` holds an address in an allocation made from `base` on, which won't last
+    [[nodiscard]] auto holds_memory_from(ip::index value, u32 base) -> bool;
     // A store makes impure every call in progress that didn't make the allocation
     auto note_store(const comptime_place& p) -> void;
     // Reads a module-level `comptime let mut` (mutable later), preventing call memoization

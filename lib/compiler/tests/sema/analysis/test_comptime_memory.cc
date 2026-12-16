@@ -471,4 +471,89 @@ TEST_CASE("A compile-time `[]mut` coercion of a stored array writes the array") 
     CHECK(run.int_value("written") == 7);
 }
 
+TEST_CASE("A compile-time address can't outlive the local it names") {
+    // A slice of a callee's local
+    CHECK(helpers::raised(R"(
+        const t = fn(): []i32 {
+            let mut buf: [4]mut i32 = .{ 1, 2, 3, 4 };
+            return buf[0..2];
+        };
+        const v = t();
+        pub const main = fn(): i32 { return v[1]; };
+    )",
+                          sema::error::ESCAPING_LOCAL_REFERENCE));
+
+    // One held in a struct, whose other fields are fine
+    CHECK(helpers::raised(R"(
+        const S = struct { p: ^mut i32, n: i32 };
+        const t = fn(): S { let mut x: i32 = 5; x += 1; return .{ .p = ^mut x, .n = 3 }; };
+        const v = t();
+        pub const main = fn(): i32 { return v.n; };
+    )",
+                          sema::error::ESCAPING_LOCAL_REFERENCE));
+
+    // One a module-level block yields, with no call around it
+    CHECK(helpers::raised(R"(
+        const v = blk: {
+            let mut buf: [4]mut i32 = .{ 1, 2, 3, 4 };
+            break :blk buf[0..2];
+        };
+        pub const main = fn(): i32 { return v[1]; };
+    )",
+                          sema::error::ESCAPING_LOCAL_REFERENCE));
+}
+
+TEST_CASE("A compile-time call returns addresses its caller gave it, and copies of its locals") {
+    const auto run{helpers::analyze_accepted(R"(
+        const tail = fn(s: []mut i32): []mut i32 { return s[1..]; };
+        const through = fn(): i32 {
+            let mut buf: [3]mut i32 = .{ 1, 2, 3 };
+            tail(buf[..])[0] = 20;
+            return buf[1];
+        };
+        const copied = fn(): [2]i32 {
+            let mut buf: [2]mut i32 = undefined;
+            buf[0] = 4;
+            buf[1] = 5;
+            return buf;
+        };
+        const fixed = fn(): []i32 {
+            let buf: [4]i32 = .{ 1, 2, 3, 4 };
+            return buf[0..2];
+        };
+        const written = through();
+        const array = copied();
+        const element: i32 = array[1];
+        const slice = fixed();
+        const sliced: i32 = slice[1];
+    )")};
+    CHECK(run.int_value("written") == 20);
+    CHECK(run.int_value("element") == 5);
+    CHECK(run.int_value("sliced") == 2);
+}
+
+TEST_CASE("A module-level address of a `comptime let mut` stays at compile time") {
+    const auto outcome{built_source(R"(
+        comptime let mut n: i32 = 4;
+        const p = &mut n;
+        comptime { p = 6; }
+        const v: i32 = n;
+        pub const main = fn(): i32 { return v; };
+    )")};
+    CHECK(builds(outcome));
+
+    CHECK(helpers::raised(R"(
+        comptime let mut n: i32 = 4;
+        let p = ^mut n;
+    )",
+                          sema::error::COMPTIME_MUT_ADDRESS_OF));
+    CHECK(helpers::raised(R"(
+        comptime let mut n: i32 = 4;
+        const p = ^mut n;
+        const get = fn(q: ^mut i32): i32 { return *q; };
+        pub const main = fn(): i32 { return get(p); };
+    )",
+                          sema::error::COMPTIME_MUT_ADDRESS_OF));
+}
+
 } // namespace ghoti::tests
