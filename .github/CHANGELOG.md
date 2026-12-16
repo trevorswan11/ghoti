@@ -1239,6 +1239,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - A project has a cache folder of its own, `.ghoti-cache`, for what a build derives from it (#1203)
     - It sits beside the nearest `ghoti.gh` at or above the root source file, else beside the root source file, and ignores itself with a `.gitignore` of its own
     - `--cache-dir` on the build commands and `GHOTI_LOCAL_CACHE_DIR` put it elsewhere, and `ghoti env local_cache_dir` prints where it is from the working folder
+- Releases ship a `licenses` folder with the notices of the software in the compiler and its libraries, where they had only ghoti's own `LICENSE`
 - Releases ship `lib/core`, a library that imports no other, which every program can `import core;` without registering it
     - It holds the float helpers `std.math` re-exports (`is_nan`, `ldexp`, `ilogb`, the constants, the float exception raisers, ...), `do_not_optimize_away`, and the math kernels compiler_rt exports and the compiler folds with
     - `std.math` and `std.mem` keep every name they had
