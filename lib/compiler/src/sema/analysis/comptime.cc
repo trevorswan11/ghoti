@@ -47,7 +47,7 @@ template <typename Match>
     if (pool.is_type(at)) { return false; }
     const auto  holds{[&](ip::index e) { return any_memory(pool, e, matches); }};
     const auto& data{pool.value_at(at).data};
-    if (const auto memory{data.as_opt<ip::memory_value>()}) { return matches(memory->alloc); }
+    if (const auto memory{data.as_opt<ip::memory_value>()}) { return matches(*memory); }
     if (const auto agg{data.as_opt<ip::aggregate_value>()}) {
         return std::ranges::any_of(agg->elements,
                                    [&](stdx::option<ip::index> e) { return e && holds(*e); });
@@ -64,12 +64,13 @@ template <typename Match>
 } // namespace
 
 auto holds_memory(const ip::pool& pool, ip::index at) -> bool {
-    return any_memory(pool, at, [](u32) { return true; });
+    return any_memory(pool, at, [](const ip::memory_value&) { return true; });
 }
 
 auto compilation::holds_memory_from(ip::index value, u32 base) -> bool {
-    return any_memory(constants(), value, [&](u32 alloc) {
-        return alloc >= base && (alloc >= allocs_.size() || !allocs_[alloc].lasting);
+    return any_memory(constants(), value, [&](const ip::memory_value& memory) {
+        const auto alloc{alloc_of(memory)};
+        return !alloc || (memory.alloc >= base && !alloc->lasting);
     });
 }
 
@@ -128,7 +129,7 @@ auto compilation::call_comptime(const unit&            caller,
 }
 
 auto compilation::new_alloc(const comptime_alloc& alloc) -> comptime_place {
-    allocs_.emplace_back(alloc);
+    allocs_.emplace_back(alloc).serial = next_alloc_++;
     return comptime_place{static_cast<u32>(allocs_.size() - 1)};
 }
 

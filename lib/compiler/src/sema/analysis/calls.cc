@@ -684,7 +684,8 @@ auto analyzer::call_function(instance&            target,
         if (is_comptime() && i < target.params.size() &&
             target.params[i]->get_kind() == sema::type_kind::SLICE) {
             const auto given{TRY(resolve(args[i], src))};
-            if (const auto view{given.is<comptime_place>() ? view_of(given) : stdx::none}) {
+            if (const auto view{given.is<comptime_place>() ? TRY(view_of(given, src))
+                                                           : stdx::none}) {
                 values.emplace_back(memory_slice(*view, 0, view->len));
                 continue;
             }

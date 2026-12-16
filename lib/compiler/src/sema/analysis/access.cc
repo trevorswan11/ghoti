@@ -517,12 +517,12 @@ auto analyzer::field_value(ref object_ref, std::string_view name, const source& 
     }
 
     // A field through a compile-time address reads the memory it names
-    if (const auto field{memory_field(object, name)}) { return *field; }
-    if (const auto memory{memory_target(object)}) {
+    if (const auto field{TRY(memory_field(object, name, src))}) { return *field; }
+    if (const auto memory{TRY(memory_target(object, src))}) {
         // A pointer or reference to a stored slice reads the slice's own fields
         const auto held{load_comptime(*memory)};
         if (type_of(held).get_kind() == sema::type_kind::SLICE) {
-            if (const auto field{memory_field(held, name)}) { return *field; }
+            if (const auto field{TRY(memory_field(held, name, src))}) { return *field; }
             if (const auto known{comptime_value(held)}) {
                 return comptime_field(*known, name, src);
             }
@@ -533,9 +533,11 @@ auto analyzer::field_value(ref object_ref, std::string_view name, const source& 
 
     // A known address's field at compile time is the field of the value it holds
     if (is_comptime() && sema::pointee_of(type_of(object))) {
-        if (const auto referent{comptime_referent(object)}) {
+        if (const auto referent{TRY(comptime_referent(object, src))}) {
             // A referent slice viewing comptime memory reads its view
-            if (const auto field{memory_field(operand{*referent}, name)}) { return *field; }
+            if (const auto field{TRY(memory_field(operand{*referent}, name, src))}) {
+                return *field;
+            }
             return comptime_field(*referent, name, src);
         }
     }
@@ -681,14 +683,25 @@ auto analyzer::field_ptr(inst_id          inst,
         return member;
     }
 
+    // A stored slice's length is assigned where the slice is kept
+    if (assigned && name == "len") {
+        auto slot{TRY(memory_target(object, src))};
+        if (const auto p{object.as_opt<comptime_place>()}; p && !slot) { slot = *p; }
+        if (slot && type_of(operand{*slot}).get_kind() == sema::type_kind::SLICE) {
+            slot->path.emplace_back<comptime_step>({.index = static_cast<u32>(SLICE_LEN_FIELD),
+                                                    .type  = &builtin(sema::type_kind::USIZE)});
+            return operand{std::move(*slot)};
+        }
+    }
+
     // A field through a compile-time address is a field of the memory it names
-    if (const auto field{memory_field(object, name)}) { return *field; }
-    if (const auto memory{memory_target(object)}) {
+    if (const auto field{TRY(memory_field(object, name, src))}) { return *field; }
+    if (const auto memory{TRY(memory_target(object, src))}) {
         return comptime_field_place(*memory, name, src);
     }
 
     // A compile-time reference's field is the field of what it holds
-    if (const auto referent{comptime_referent(object)}; referent && !assigned) {
+    if (const auto referent{TRY(comptime_referent(object, src))}; referent && !assigned) {
         return comptime_field(*referent, name, src);
     }
 
@@ -951,7 +964,7 @@ auto analyzer::analyze_elem_val(inst_id inst) -> result<operand> {
         return load_comptime(*element);
     }
 
-    if (const auto memory{memory_target(object)}) {
+    if (const auto memory{TRY(memory_target(object, src))}) {
         const auto element{TRY(pointee_elem_place(*memory, d.bin.rhs, src))};
         return load_comptime(element.as<comptime_place>());
     }
@@ -969,7 +982,7 @@ auto analyzer::analyze_elem_val(inst_id inst) -> result<operand> {
     if (const auto pointee{sema::pointee_of(type_of(object))};
         pointee && type_of(object).get_kind() == sema::type_kind::REFERENCE &&
         pointee->get_kind() == sema::type_kind::SLICE) {
-        if (const auto referent{comptime_referent(object)}) {
+        if (const auto referent{TRY(comptime_referent(object, src))}) {
             const auto slice{comptime_value(*referent)};
             const auto at{comptime_value(TRY(resolve_value(d.bin.rhs, src)))};
             if (slice && at) { return comptime_elem(*slice, *at, src); }
@@ -1035,7 +1048,7 @@ auto analyzer::analyze_elem_ptr(inst_id inst) -> result<operand> {
     if (const auto element{TRY(memory_element(object, index_ref, src))}) {
         return operand{*element};
     }
-    if (const auto memory{memory_target(object)}) {
+    if (const auto memory{TRY(memory_target(object, src))}) {
         return pointee_elem_place(*memory, index_ref, src);
     }
 
@@ -1510,7 +1523,8 @@ auto analyzer::pointer_place(const operand& ptr, const source& src) -> result<pl
                  .alignment  = aligned ? aligned->alignment : stdx::none};
 }
 
-auto analyzer::comptime_deref(const operand& ptr) -> stdx::option<operand> {
+auto analyzer::comptime_deref(const operand& ptr, const source& src)
+    -> result<stdx::option<operand>> {
     auto&      pool{comp_.constants()};
     auto&      type{type_of(ptr)};
     const auto known{comptime_value(ptr)};
@@ -1518,7 +1532,7 @@ auto analyzer::comptime_deref(const operand& ptr) -> stdx::option<operand> {
     // `*s` of a known slice is the array of its elements
     if (const auto slice{type.get_data().as_opt<sema::types::slice>()}) {
         std::vector<stdx::option<ip::index>> elements;
-        if (const auto view{view_of(ptr)}) {
+        if (const auto view{TRY(view_of(ptr, src))}) {
             for (u64 i{0}; i < view->len; ++i) {
                 auto element{view->array};
                 element.path.emplace_back(
@@ -1553,10 +1567,10 @@ auto analyzer::comptime_deref(const operand& ptr) -> stdx::option<operand> {
 }
 
 auto analyzer::read_through_pointer(const operand& ptr, const source& src) -> result<operand> {
-    if (const auto memory{memory_place(ptr)}) { return load_comptime(*memory); }
+    if (const auto memory{TRY(memory_place(ptr, src))}) { return load_comptime(*memory); }
     if (is_comptime()) {
-        if (const auto referent{comptime_referent(ptr)}) { return operand{*referent}; }
-        if (const auto value{comptime_deref(ptr)}) { return *value; }
+        if (const auto referent{TRY(comptime_referent(ptr, src))}) { return operand{*referent}; }
+        if (const auto value{TRY(comptime_deref(ptr, src))}) { return *value; }
         return comp_.needs_runtime(u_, src);
     }
     return operand{TRY(read(TRY(pointer_place(ptr, src)), src))};
@@ -1578,13 +1592,13 @@ auto analyzer::analyze_deref(inst_id inst) -> result<operand> {
     }
 
     // A compile-time address reads or writes the memory it names
-    if (const auto memory{memory_place(ptr)}) {
+    if (const auto memory{TRY(memory_place(ptr, src))}) {
         if (as_place) { return operand{*memory}; }
         return load_comptime(*memory);
     }
 
     // A known address holds a value nothing writes through, so its place reads as the value
-    if (const auto referent{comptime_referent(ptr)}; referent && is_comptime()) {
+    if (const auto referent{TRY(comptime_referent(ptr, src))}; referent && is_comptime()) {
         // The value of a global is still addressed at it, so `^*p` is `p`
         const auto index{comptime_value(ptr)};
         const auto address{index
@@ -1597,7 +1611,7 @@ auto analyzer::analyze_deref(inst_id inst) -> result<operand> {
     }
 
     if (is_comptime() && !as_place) {
-        if (const auto value{comptime_deref(ptr)}) { return *value; }
+        if (const auto value{TRY(comptime_deref(ptr, src))}) { return *value; }
     }
 
     // An address of storage only the running program has, or one made from an integer

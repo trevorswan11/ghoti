@@ -90,6 +90,8 @@ class key_writer {
         items(v.path);
         raw(v.offset);
         raw(v.len);
+        raw(v.serial);
+        raw(v.is_recast);
     }
     auto write(const dyn_value& v) -> void {
         text(v.data_symbol);

@@ -82,6 +82,10 @@ struct memory_value {
     // A slice's elements of the array `path` leads to
     u64                offset{0};
     u64                len{0};
+    // Which allocation it is, since a later one may take an ended one's index
+    u64 serial{0};
+    // A cast gave it another type than the memory has, so only a cast back may use it
+    bool               is_recast{false};
     [[nodiscard]] auto operator==(const memory_value&) const noexcept -> bool = default;
 };
 

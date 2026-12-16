@@ -418,7 +418,7 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
     if (from.get_kind() == sema::type_kind::REFERENCE &&
         target.get_kind() != sema::type_kind::REFERENCE &&
         target.get_kind() != sema::type_kind::POINTER) {
-        if (const auto referent{comptime_referent(op)}) {
+        if (const auto referent{TRY(comptime_referent(op, src))}) {
             // A reference to an array views it as a slice, as at runtime
             auto& referent_type{*sema::pointee_of(from)};
             if (referent_type.get_kind() == sema::type_kind::ARRAY &&
@@ -975,8 +975,11 @@ auto analyzer::assemble_slice(const gir::value& ptr, const gir::value& len, sema
     return gir::value{builder_.emit_load(gir::value{slot, slice_type}, slice_type), slice_type};
 }
 
-auto analyzer::comptime_referent(const operand& op) -> stdx::option<ip::index> {
-    if (const auto memory{memory_place(op)}) { return comptime_value(load_comptime(*memory)); }
+auto analyzer::comptime_referent(const operand& op, const source& src)
+    -> result<stdx::option<ip::index>> {
+    if (const auto memory{TRY(memory_place(op, src))}) {
+        return comptime_value(load_comptime(*memory));
+    }
     const auto known{comptime_value(op)};
     if (!known || comp_.constants().is_type(*known)) { return stdx::none; }
     const auto address{known_as<ip::address_value>(comp_.constants(), *known)};
@@ -989,8 +992,8 @@ auto analyzer::read_through_reference(const operand& op, const source& src) -> r
     if (type.get_kind() != sema::type_kind::REFERENCE) { return op; }
 
     // A compile-time reference holds what it refers to, which runtime code reads where it lives
-    const bool stored_address{!is_comptime() && !memory_place(op) && comptime_value(op)};
-    if (const auto referent{comptime_referent(op)}; referent && !stored_address) {
+    const bool stored_address{!is_comptime() && !TRY(memory_place(op, src)) && comptime_value(op)};
+    if (const auto referent{TRY(comptime_referent(op, src))}; referent && !stored_address) {
         return operand{*referent};
     }
     if (is_comptime()) { return op; }

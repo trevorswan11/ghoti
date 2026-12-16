@@ -1875,6 +1875,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a compile-time value holding a slice, pointer or reference into a `let mut` local of the call or block that made it, as `return buf[0..2];` folded into a `const`, crashed the compiler or kept a dead address; it is now an `ESCAPING_LOCAL_REFERENCE` error
 - Fixed: a module-level `const` holding the address of a `comptime let mut` crashed the compiler; compile-time code can write through it, and runtime code using the address is an error
 - Fixed: a compile-time call given a `dyn` kept its first result after the object changed, so reading it again gave the old value
+- `@sliceFromPtr` and assigning a slice's `.len` work at compile time, checked against the memory the slice views, and `@returnAddress()` is 0 there (#1292)
+- **Breaking:** at compile time, loading or storing through a pointer cast to a type its memory doesn't have is an error, where the cast was ignored: `*@ptrCast(^mut i32, ^mut bytes[0]) = 7` stored a `u8`. Casting back to the memory's own type is fine (#1292)
+- Fixed: the address of a compile-time local kept past its call, as through an out-parameter, could still be used; using it is now an `ESCAPING_LOCAL_REFERENCE` error (#1292)
 ## Builtins
 - **Breaking:** `@cVaStart`, `@cVaArg`, `@cVaCopy` and `@cVaEnd` take a `^mut builtin.VaList`, where they took any `^mut` pointer to storage sized by hand (#1165)
     - `builtin.VaList` is the storage behind C's `va_list` on the target, with its size and alignment: `let mut ap: builtin.VaList = undefined;`

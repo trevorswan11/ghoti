@@ -675,6 +675,13 @@ class compilation {
     auto release_allocs(u32 base) -> void {
         while (allocs_.size() > base && !allocs_.back().lasting) { allocs_.pop_back(); }
     }
+    // The allocation an address names, none once it has ended
+    [[nodiscard]] auto alloc_of(const ip::memory_value& memory) -> stdx::option<comptime_alloc&> {
+        if (memory.alloc >= allocs_.size() || allocs_[memory.alloc].serial != memory.serial) {
+            return stdx::none;
+        }
+        return allocs_[memory.alloc];
+    }
     // Whether `value` holds an address in an allocation made from `base` on, which won't last
     [[nodiscard]] auto holds_memory_from(ip::index value, u32 base) -> bool;
     // A store makes impure every call in progress that didn't make the allocation
@@ -1096,6 +1103,7 @@ class compilation {
     usize                                                               evaluated_{0};
     u32                                                                 ptr_bits_;
     std::vector<comptime_alloc>                                         allocs_;
+    u64                                                                 next_alloc_{0};
     // Per declaration being resolved, whether it is a value's initializer rather than a block
     std::vector<bool>           initializers_;
     std::vector<comptime_frame> calls_;

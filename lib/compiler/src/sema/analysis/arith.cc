@@ -259,7 +259,7 @@ auto analyzer::ranged_arithmetic(const binary_info& info,
 
 auto analyzer::read_reference(const operand& op, const source& src) -> result<operand> {
     if (type_of(op).get_kind() != sema::type_kind::REFERENCE) { return op; }
-    if (const auto referent{comptime_referent(op)}) { return operand{*referent}; }
+    if (const auto referent{TRY(comptime_referent(op, src))}) { return operand{*referent}; }
     if (is_comptime()) { return op; }
     return read_through_reference(TRY(as_runtime(op, src)), src);
 }
@@ -304,11 +304,11 @@ auto analyzer::analyze_binary(inst_id inst, tag t) -> result<operand> {
     // A compile-time reference is read for what it refers to
     for (auto* side : {&lhs, &rhs}) {
         if (type_of(*side).get_kind() != sema::type_kind::REFERENCE ||
-            (!memory_place(*side) && !is_comptime())) {
+            (!TRY(memory_place(*side, src)) && !is_comptime())) {
             continue;
         }
 
-        if (const auto referent{comptime_referent(*side)}) { *side = operand{*referent}; }
+        if (const auto referent{TRY(comptime_referent(*side, src))}) { *side = operand{*referent}; }
     }
 
     // An enum literal names a variant of the other side's enum

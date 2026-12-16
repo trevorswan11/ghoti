@@ -253,7 +253,7 @@ auto analyzer::receiver(modifier how, sema::type& self_type, ref object_ref, con
 
     // A pointer to a pointer to the receiver is read through to the one that points at it
     if (const auto inner{TRY(inner_pointer(object_ref, *sema::pointee_of(self_type), src))}) {
-        if (const auto memory{memory_target(*inner)}) {
+        if (const auto memory{TRY(memory_target(*inner, src))}) {
             return receiver_arg{.value = memory_address(*memory, self_type),
                                 .mut   = sema::types::mut::MUTABLE};
         }
@@ -303,7 +303,7 @@ auto analyzer::receiver(modifier how, sema::type& self_type, ref object_ref, con
         // A method of the pointer type itself refers to the pointer, not to what it points at
         const bool of_pointer{sema::pointee_of(type_of(object)) &&
                               sema::is_same_unqualified(pointee, type_of(object))};
-        const auto held{of_pointer ? *known : comptime_referent(object).value_or(*known)};
+        const auto held{of_pointer ? *known : TRY(comptime_referent(object, src)).value_or(*known)};
         return receiver_arg{.value = comp_.constants().intern(
                                 ip::address_value{.symbol = {}, .pointee = {held}}, ref_type),
                             .mut = sema::types::mut::CONSTANT};
@@ -412,7 +412,7 @@ auto analyzer::inner_pointer(ref object_ref, sema::type& receiver, const source&
 auto analyzer::memory_receiver(ref object_ref, const source& src)
     -> result<stdx::option<comptime_place>> {
     const auto object{TRY(resolve(object_ref, src))};
-    if (const auto through{memory_target(object)}) { return through; }
+    if (const auto through{TRY(memory_target(object, src))}) { return through; }
     if (const auto p{object.as_opt<comptime_place>()}) { return *p; }
     return stdx::none;
 }
@@ -715,8 +715,8 @@ auto analyzer::call_method(sema::type&               owner,
         for (auto& arg : TRY(spread())) { values.emplace_back(std::move(arg)); }
 
         receiver_first_ = true;
-        const auto result{TRY([&] {
-            if (!memory_place(values.front().value) || is_comptime()) {
+        const auto result{TRY([&] -> analysis::result<operand> {
+            if (!TRY(memory_place(values.front().value, src)) || is_comptime()) {
                 return call_generic(g, std::move(values), src, src);
             }
 
@@ -782,9 +782,9 @@ auto analyzer::call_method(sema::type&               owner,
     }
 
     // A method given compile-time memory runs at compile time, where alone it may write it
-    const auto result{TRY([&] {
+    const auto result{TRY([&] -> analysis::result<operand> {
         receiver_first_ = true;
-        if (!memory_place(self.value) || is_comptime()) {
+        if (!TRY(memory_place(self.value, src)) || is_comptime()) {
             return call_with(method, std::move(values), src, false);
         }
 

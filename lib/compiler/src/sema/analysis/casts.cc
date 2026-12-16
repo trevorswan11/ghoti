@@ -1167,7 +1167,7 @@ auto analyzer::fold_cast(builtin_t         which,
 
     // An address of compile-time memory keeps the memory under its new type
     if (const auto memory{v.data.as_opt<ip::memory_value>()}) {
-        return pool.intern(ip::memory_value{*memory}, target);
+        return recast_memory(*memory, target);
     }
     return comp_.needs_runtime(u_, src);
 }
@@ -1395,6 +1395,14 @@ auto analyzer::slice_from_ptr(inst_id inst, ref ptr_ref, ref len_ref) -> result<
     auto&      slice_type{ctx.get_slice(mut, false, data->underlying)};
     auto&      usize_type{builtin(sema::type_kind::USIZE)};
     const auto len{TRY(resolve_value(len_ref, src))};
+    // Speculating, the slice only means the value is computed at runtime
+    if (const auto known{comptime_value(ptr)}; known && is_comptime() && !comp_.speculating()) {
+        const auto count{TRY(coerce_to(len, usize_type, src, {.what = use_site::kind::STORE}))};
+        const auto exact{TRY(require_comptime_int(count, src)).to_u128()};
+        ASSERT(exact && *exact <= std::numeric_limits<u64>::max(), "a 'usize' fits 64 bits");
+        return operand{TRY(slice_from(*known, static_cast<u64>(*exact), slice_type, src))};
+    }
+
     TRY(require_runtime(src));
     const auto ptr_value{TRY(as_runtime(ptr, src))};
     // A slice's data pointer is never null, even when it holds nothing

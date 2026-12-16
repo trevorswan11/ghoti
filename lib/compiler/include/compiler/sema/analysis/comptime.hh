@@ -34,6 +34,8 @@ struct comptime_alloc {
     bool keeps_comptime_type;
     // A module-level `comptime let mut`, kept when the analysis that made it ends
     bool lasting{false};
+    // Never reused, so an address of an ended allocation can't reach another
+    u64 serial{0};
 };
 
 struct memo_key;
