@@ -107,7 +107,10 @@ auto generator::type_inner(ast::explicit_type_id id) -> ref {
     case explicit_type_kind::DOT: {
         const auto& dot{ast_.get_as<ast::dot_expr>(id)};
         return add_pl(tag::field_val,
-                      writer().ref_field(expr(dot.object)).str_field(name_of(dot.member)),
+                      writer()
+                          .ref_field(expr(dot.object))
+                          .str_field(name_of(dot.member))
+                          .u32_field(dot.is_proven ? flags::PROVEN : 0U),
                       id);
     }
     case explicit_type_kind::CALL:

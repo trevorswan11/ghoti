@@ -12,6 +12,7 @@
 #include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
 #include "helpers/common.hh"
+#include "helpers/gir.hh"
 #include "helpers/sema.hh"
 
 namespace ghoti::tests {
@@ -582,6 +583,58 @@ const f = fn(p: P): i32 {{
         sema::diagnostic{"This match is too complex to check; split it into smaller matches",
                          sema::error::ILLEGAL_MATCH_PATTERN,
                          std::pair{2UZ, 11UZ}});
+}
+
+TEST_CASE("A match's GIR keeps only the copies, checks and arms it uses") {
+    const auto count{[](std::string_view text, std::string_view what) {
+        usize n{0};
+        for (auto at{text.find(what)}; at != std::string_view::npos; at = text.find(what, at + 1)) {
+            ++n;
+        }
+        return n;
+    }};
+
+    SECTION("a destructuring declares its names from their paths, so its match copies none") {
+        auto ctx{helpers::checked_program(R"(
+            const P = struct { x: i32, y: i32 };
+            pub const f = fn(point: P): i32 {
+                let .{ .x = |x|, .y = |y| } = point;
+                return x * y;
+            };
+        )")};
+        CHECK(count(helpers::dump_named_fn(*ctx, "f"), "alloca i32") == 0);
+    }
+
+    SECTION("a let-else reads the payload its match proved without checking the tag again") {
+        auto ctx{helpers::checked_program(R"(
+            const R = builtin.Result(i32, i32);
+            pub const f = fn(r: R): i32 {
+                let .ok(|n|) = r else |.err(|e|)| return e;
+                return n;
+            };
+            pub const g = fn(r: R): i32 { return r.ok; };
+        )")};
+        CHECK(count(helpers::dump_named_fn(*ctx, "f"), "inactive union field") == 0);
+        CHECK(count(helpers::dump_named_fn(*ctx, "g"), "inactive union field") == 1);
+    }
+
+    SECTION("an arm the tree never reaches gets no body") {
+        auto ctx{helpers::checked_program(R"(
+            const Color = enum { red, green, blue };
+            const weight = fn(comptime c: Color): i32 {
+                return match comptime (c) { .red => 1, .green => 2, .blue => 3 };
+            };
+            pub const f = fn(c: Color): i32 {
+                return match (c) { .red => 4, unroll |x| => weight(x) };
+            };
+        )")};
+        for (const auto& fn : helpers::program_gir(*ctx).get_functions()) {
+            for (const auto& seg : fn->get_segments()) {
+                CAPTURE(fn->get_name());
+                CHECK(seg->has_terminator());
+            }
+        }
+    }
 }
 
 } // namespace ghoti::tests

@@ -1526,6 +1526,7 @@ namespace {
 struct pattern_path_step {
     std::string_view member;  // The name bound by the pattern
     stdx::opt_size   element; // How to reach the name from the whole
+    bool             variant{false};
 };
 
 struct bound_name {
@@ -1571,7 +1572,7 @@ auto collect_bound_names(const AST&                      ast,
         const auto arg{call->arguments.front().template as_opt<expr_handle>()};
         if (!arg) { return; }
         const auto& member{implicit ? implicit->member : dot->member};
-        path.emplace_back(ast.get_as<identifier_expr>(member).name, stdx::none);
+        path.emplace_back(ast.get_as<identifier_expr>(member).name, stdx::none, true);
         collect_bound_names(ast, **arg, path, out);
         path.pop_back();
     }
@@ -1632,7 +1633,7 @@ make_path_access(syntax::parser& parser, ast::node_id root, const bound_name& na
             access = parser.add_expr<index_expr>(loc, tag, access, index);
         } else {
             const identifier_handle member{parser.add_written_identifier(loc, step.member)};
-            access = parser.add_expr<dot_expr>(loc, tag, access, member);
+            access = parser.add_expr<dot_expr>(loc, tag, access, member, step.variant);
         }
     }
     return access;
