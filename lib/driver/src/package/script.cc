@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -198,10 +199,18 @@ class runner {
                                       package_.declared.root.string(),
                                       options_.profile};
         args.insert(args.end(), package_.features.begin(), package_.features.end());
-        piped_process     child{mock_argv{std::move(args)}};
-        const std::string printed{std::istreambuf_iterator<char>{child.stdout_stream()},
-                                  std::istreambuf_iterator<char>{}};
-        const auto        code{child.close_stdin_and_wait()};
+        piped_process child{mock_argv{std::move(args)}};
+        // Both pipes are read at once, or a script filling one blocks while this waits on the other
+        std::string warned;
+        std::string printed;
+        {
+            const std::jthread drain{
+                [&] { warned.assign(string_utils::read_stream(child.stderr_stream())); }};
+            printed.assign(string_utils::read_stream(child.stdout_stream()));
+        }
+        const auto code{child.close_stdin_and_wait()};
+        // Its stderr is the script talking to whoever builds, whether or not it failed
+        error_stream_ << warned;
         if (!code) { return refuse("it could not be run"); }
         if (*code != 0) { return refuse(fmt::format("it exited with {}", *code)); }
         return printed;

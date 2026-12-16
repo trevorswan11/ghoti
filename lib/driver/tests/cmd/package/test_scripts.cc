@@ -179,6 +179,45 @@ TEST_CASE("A script that fails or answers with something else stops the build an
     CHECK(ran(dir).said.contains("The script didn't write"));
 }
 
+TEST_CASE("What a script writes to stderr reaches whoever builds, however much there is") {
+    codegen::llvm_scope scope;
+    tempdir             dir{"script_stderr"};
+    dir.write("app/ghoti.gh", manifest_of("app", PROGRAM));
+    dir.write("app/data.txt", "one");
+    dir.write("app/main.gh", "pub const main = fn(): i32 { return 7; };\n");
+    // About 150 KB, more than a pipe holds on any platform
+    dir.write("app/build.gh", R"(
+import std;
+import script;
+
+pub const main = fn(args: [][:0]u8): void {
+    _ = script.Run.from(args);
+    for (0..4000) |i| { _ = std.io.eprintln("warning number {} from the script", i); }
+    script.emit(.{ .features = &.{"probed"} });
+};
+)");
+
+    const auto result{ran(dir)};
+    CHECK(result.code == 7);
+    CHECK(result.said.contains("warning number 0 from the script\n"));
+    CHECK(result.said.contains("warning number 3999 from the script\n"));
+
+    // A failing script's stderr is how it says why
+    dir.write("app/build.gh", R"(
+import std;
+import script;
+
+pub const main = fn(args: [][:0]u8): i32 {
+    _ = script.Run.from(args);
+    _ = std.io.eprintln("no compiler was found");
+    return 2;
+};
+)");
+    const auto failed{ran(dir)};
+    CHECK(failed.said.contains("no compiler was found"));
+    CHECK(failed.said.contains("it exited with 2"));
+}
+
 TEST_CASE("A dependency's script runs for the package that depends on it") {
     codegen::llvm_scope scope;
     tempdir             dir{"script_dependency"};

@@ -1,5 +1,4 @@
 #include <filesystem>
-#include <iterator>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -8,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
+#include <stdx/option.hh>
 
 #include "compiler/codegen/linker.hh"
 #include "compiler/codegen/llvm_scope.hh"
@@ -18,6 +18,7 @@
 #include "driver/cmd/c_headers.hh"
 #include "ghoti/config.h"
 #include "support/env.hh"
+#include "support/string_utils.hh"
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
@@ -125,7 +126,7 @@ auto run_with_runtime(const stdx::option<std::filesystem::path>& mingw_dir,
 
     piped_process     run{mock_argv{exe.string()}};
     const auto        code{run.close_stdin_and_wait()};
-    const std::string printed{std::istreambuf_iterator<char>{run.stdout_stream()}, {}};
+    const std::string printed{string_utils::read_stream(run.stdout_stream())};
     INFO(printed);
     CHECK(UNWRAP(code) == 42U);
     CHECK(printed.contains("from c 41"));

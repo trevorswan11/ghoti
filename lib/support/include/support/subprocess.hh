@@ -88,7 +88,9 @@ struct child_setup {
 // zig-out/tests/*.exe -> zig-out/bin/ghoti(.exe)
 [[nodiscard]] auto ghoti_binary_path() -> std::filesystem::path;
 
-// A child process with its stdin/stdout piped through streams and stderr inherited
+// A child process with its stdin, stdout and stderr piped through streams.
+//
+// A pipe left unread fills up and then the child blocks writes to it.
 class piped_process {
   public:
     explicit piped_process(const mock_argv& args);

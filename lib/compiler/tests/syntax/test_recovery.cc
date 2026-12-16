@@ -1,9 +1,10 @@
 #include <filesystem>
 #include <fstream>
-#include <iterator>
+#include <ios>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_message.hpp>
@@ -18,10 +19,13 @@
 #include "compiler/ast/ast.hh"
 #include "compiler/ast/dumper.hh"
 #include "compiler/ast/expression.hh"
+#include "compiler/ast/handle.hh"
+#include "compiler/ast/id.hh"
 #include "compiler/ast/primitive.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/module/stdlib.hh"
 #include "compiler/syntax/parser.hh"
+#include "support/string_utils.hh"
 #include "support/test.hh"
 
 namespace ghoti::tests {
@@ -308,8 +312,8 @@ TEST_CASE("Recovery changes nothing about text that parses") {
     usize      files{0};
     for (const auto& entry : std::filesystem::recursive_directory_iterator{std_root}) {
         if (entry.path().extension() != ".gh") { continue; }
-        std::ifstream     in{entry.path(), std::ios::binary};
-        const std::string source{std::istreambuf_iterator<char>{in}, {}};
+        std::ifstream in{entry.path(), std::ios::binary};
+        const auto    source{string_utils::read_stream(in)};
         CAPTURE(entry.path().generic_string());
 
         parsed strict;
