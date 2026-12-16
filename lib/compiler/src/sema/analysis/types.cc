@@ -906,21 +906,43 @@ auto analyzer::check_passable(const sema::type& type, const source& src) -> resu
     return check_sized(type, "passed or returned; use a pointer to it instead", src);
 }
 
-auto holds_poly(const sema::type& type) -> bool {
+namespace {
+
+auto holds_poly_in(const sema::type& type, bool payloads, std::vector<const sema::type*>& seen)
+    -> bool {
     if (type.is_poly()) { return true; }
     if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
-        return holds_poly(arr->underlying);
+        return holds_poly_in(arr->underlying, payloads, seen);
     }
     if (const auto slice{type.get_data().as_opt<sema::types::slice>()}) {
-        return holds_poly(slice->underlying);
+        return holds_poly_in(slice->underlying, payloads, seen);
     }
-    if (const auto fields{sema::structural_of(type)}) {
-        return std::ranges::any_of(fields->fields,
-                                   [](stdx::option<sema::type&> e) { return e && holds_poly(*e); });
+    const auto any_field{[&](const auto& fields) {
+        return std::ranges::any_of(fields, [&](stdx::option<sema::type&> e) {
+            return e && holds_poly_in(*e, payloads, seen);
+        });
+    }};
+    if (const auto fields{sema::structural_of(type)}) { return any_field(fields->fields); }
+    if (const auto ut{type.get_data().as_opt<sema::types::union_t>()}; ut && payloads) {
+        if (std::ranges::contains(seen, &type)) { return false; }
+        seen.emplace_back(&type);
+        return any_field(ut->fields);
     }
 
     const auto inner{sema::pointee_of(type)};
-    return inner && holds_poly(*inner);
+    return inner && holds_poly_in(*inner, payloads, seen);
+}
+
+} // namespace
+
+auto holds_poly(const sema::type& type) -> bool {
+    std::vector<const sema::type*> seen;
+    return holds_poly_in(type, false, seen);
+}
+
+auto carries_poly(const sema::type& type) -> bool {
+    std::vector<const sema::type*> seen;
+    return holds_poly_in(type, true, seen);
 }
 
 auto analyzer::check_unpolymorphic(const sema::type& type, const source& src) -> result<void> {

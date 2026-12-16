@@ -900,6 +900,7 @@ auto analyzer::builtin_dyn_cast(inst_id inst, gsl::span<const ref> args, const s
     if (args.size() == 1) { return cast_ref{inst}; }
     const auto target_at{arg_src(src, 0).value_or(src)};
     return dyn_cast_to(*TRY(resolve_type(args[0], target_at)),
+                       false,
                        target_at,
                        args[1],
                        arg_src(src, 1).value_or(src),
@@ -907,18 +908,12 @@ auto analyzer::builtin_dyn_cast(inst_id inst, gsl::span<const ref> args, const s
 }
 
 auto analyzer::dyn_cast_to(sema::type&   target,
+                           bool          inferred,
                            const source& target_at,
                            ref           object_ref,
                            const source& object_at,
                            const source& src) -> result<operand> {
-    if (target.get_kind() != sema::type_kind::POINTER &&
-        target.get_kind() != sema::type_kind::REFERENCE) {
-        return comp_.report(u_,
-                            target_at,
-                            sema::error::TYPE_MISMATCH,
-                            "`@dynCast` target must be a pointer or reference type (`^T` / `&T`)");
-    }
-
+    auto&      ctx{comp_.ctx()};
     const auto object{TRY(resolve(object_ref, object_at))};
     auto&      from{type_of(object)};
     const auto dyn{dyn_behind(from)};
@@ -928,17 +923,136 @@ auto analyzer::dyn_cast_to(sema::type&   target,
             object_at,
             sema::error::TYPE_MISMATCH,
             fmt::format("`@dynCast` source must be a `&dyn I` / `^dyn I`; found `{}`",
-                        comp_.ctx().type_display_name(from)));
+                        ctx.type_display_name(from)));
     }
 
+    // An inferred cast finds its concrete type in the `Option(&T)` the context wants
+    if (inferred) { TRY(comp_.require_fields(u_, target_at, target)); }
+    const auto wanted{[&] -> stdx::option<sema::type&> {
+        if (!inferred) { return stdx::none; }
+        const auto ut{target.get_data().as_opt<sema::types::union_t>()};
+        if (!ut || ut->is_untagged) { return stdx::none; }
+        const auto some{std::ranges::find(ut->field_names, "some")};
+        if (some == ut->field_names.end()) { return stdx::none; }
+        auto& held{ut->type_at(static_cast<usize>(some - ut->field_names.begin()))};
+        if (held.get_kind() != sema::type_kind::REFERENCE) { return stdx::none; }
+        return held;
+    }()};
+    auto       concrete{[&] -> stdx::option<sema::type&> {
+        if (!inferred) { return target; }
+        return wanted ? sema::pointee_of(*wanted) : stdx::none;
+    }()};
+    if (!concrete) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            fmt::format("`@dynCast` gives an `Option(&T)`, not a `{}`; write "
+                                        "`@dynCast(T, w)`",
+                                        ctx.type_display_name(target)));
+    }
+
+    // The object a `dyn` erased is a concrete type, never another `dyn`
+    auto& iface{dyn->get_data().as<sema::types::dyn_t>().interface};
+    if (concrete->get_kind() == sema::type_kind::DYN) {
+        return comp_.report(u_,
+                            target_at,
+                            sema::error::TYPE_MISMATCH,
+                            fmt::format("`@dynCast` recovers the concrete type behind a `dyn`, not "
+                                        "`{}`; a `dyn` becomes one of an interface it requires "
+                                        "by coercion",
+                                        ctx.type_display_name(*concrete)));
+    }
+
+    // A type with no impl of the interface is never behind the `dyn`
+    const auto applied{TRY(comp_.impl_for(*concrete, iface))};
+    if (!applied) {
+        // `@dynCast(^T, w)` was the old form, which named the pointer and not the type
+        const auto pointee{sema::pointee_of(*concrete)};
+        const bool old_form{pointee && pointee->get_kind() != sema::type_kind::DYN &&
+                            (concrete->get_kind() == sema::type_kind::POINTER ||
+                             concrete->get_kind() == sema::type_kind::REFERENCE) &&
+                            TRY(comp_.impl_for(*pointee, iface))};
+        return comp_.report(u_,
+                            target_at,
+                            sema::error::TYPE_MISMATCH,
+                            old_form
+                                ? fmt::format("`@dynCast` takes the concrete type and gives an "
+                                              "`Option(&T)`; write `@dynCast({}, w)`",
+                                              ctx.type_display_name(*pointee))
+                                : fmt::format("`{}` does not implement `{}`, so a `{}` never "
+                                              "holds one",
+                                              ctx.type_display_name(*concrete),
+                                              ctx.type_display_name(iface),
+                                              ctx.type_display_name(from)));
+    }
+
+    // The reference keeps the source's mutability or gives up writing when the context only reads
+    const auto mutability{from.is_poly()       ? sema::types::mut::CONSTANT | sema::types::mut::POLY
+                          : from.is_constant() ? sema::types::mut::CONSTANT
+                                               : sema::types::mut::mutability_modifiers{}};
+    const bool reads_only{wanted && wanted->is_constant() && !wanted->is_poly()};
+    auto& held{ctx.get_reference(reads_only ? sema::types::mut::CONSTANT : mutability, *concrete)};
+    auto& option{*TRY(option_of(held, src))};
+    const auto& ut{option.get_data().as<sema::types::union_t>()};
+    const auto  variant{[&](std::string_view name) {
+        return static_cast<usize>(std::ranges::find(ut.field_names, name) - ut.field_names.begin());
+    }};
+
     TRY(require_runtime(src));
-    auto&      ctx{comp_.ctx()};
+    // A `dyn` holds a `T` exactly when its vtable is the one `T`'s program-wide impl made
     auto&      opaque_ptr{ctx.get_pointer(sema::types::mut::CONSTANT,
-                                          ctx.get_builtin_resolved_type(sema::type_kind::OPAQUE))};
+                                     ctx.get_builtin_resolved_type(sema::type_kind::OPAQUE))};
+    auto&      bool_type{builtin(sema::type_kind::BOOL)};
+    const auto vtable{TRY(comp_.vtable_for(*applied))};
     const auto spilled{TRY(spill_dyn(object, *dyn, src))};
     const auto data_at{
         builder_.emit_get_element_ptr(spilled, {usize_constant(DYN_DATA_FIELD)}, opaque_ptr)};
-    return gir::value{builder_.emit_load(gir::value{data_at, opaque_ptr}, target), target};
+    const auto table_at{
+        builder_.emit_get_element_ptr(spilled, {usize_constant(DYN_VTABLE_FIELD)}, opaque_ptr)};
+    const auto table{
+        gir::value{builder_.emit_load(gir::value{table_at, opaque_ptr}, opaque_ptr), opaque_ptr}};
+    const auto expected{
+        gir::value{builder_.emit_global_addr(std::string{vtable}, opaque_ptr, true), opaque_ptr}};
+    const auto holds{gir::value{
+        builder_.emit_binary(gir::instruction_kind::EQ, table, expected, bool_type), bool_type}};
+
+    const auto slot{builder_.emit_alloca(option)};
+    const auto some_seg{new_segment()};
+    const auto none_seg{new_segment()};
+    const auto done{new_segment()};
+    builder_.emit_cond_goto(holds, some_seg, none_seg);
+
+    switch_to(some_seg);
+    const auto data{gir::value{builder_.emit_load(gir::value{data_at, opaque_ptr}, held), held}};
+    const auto some{TRY(as_runtime(TRY(union_of(option, variant("some"), data, src)), src))};
+    builder_.emit_store(gir::value{slot, option}, some);
+    emit_goto(done);
+
+    switch_to(none_seg);
+    const auto none{
+        TRY(as_runtime(TRY(union_of(option, variant("none"), void_value(), src)), src))};
+    builder_.emit_store(gir::value{slot, option}, none);
+    emit_goto(done);
+
+    switch_to(done);
+    const auto result{gir::value{builder_.emit_load(gir::value{slot, option}, option), option}};
+    if (!inferred) { return result; }
+    return coerce_to(result, target, src, {.what = use_site::kind::STORE});
+}
+
+auto analyzer::option_of(sema::type& held, const source& src)
+    -> result<gsl::not_null<sema::type*>> {
+    const auto ctor{TRY(comp_.prelude_decl("Option", u_, src))};
+    const auto generic{ctor.as_opt<generic_ref>()};
+    ASSERT(generic, "`builtin.Option` is a generic function");
+    std::vector<call_arg> args;
+    args.emplace_back(call_arg{.value = operand{interned_type(held)}});
+    const auto made{TRY(call_generic(*generic->fn, std::move(args), src, src))};
+    const auto index{comptime_value(made)};
+    ASSERT(index && comp_.constants().is_type(*index), "`builtin.Option(T)` is a type");
+    auto& type{comp_.constants().type_at(*index)};
+    TRY(comp_.require_fields(u_, src, type));
+    return &type;
 }
 
 void analyzer::prepare_dyn_call(inst_id call) {

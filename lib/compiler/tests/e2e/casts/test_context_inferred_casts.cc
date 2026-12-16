@@ -150,8 +150,8 @@ TEST_CASE("Casts and atomics leave out the type when context or their operands g
         const T = struct { a: i32, b: i32 };
         impl N for T { pub const v = fn(&self): i32 { return self.a; }; }
         const back = fn(w: &dyn N): i32 {
-            let t: ^T = @dynCast(w);
-            return t.a + t.b;
+            let t: builtin.Option(&T) = @dynCast(w);
+            return t.unwrap().a + t.unwrap().b;
         };
 
         pub const main = fn(): i32 {

@@ -853,37 +853,131 @@ TEST_CASE("`impl` works on every aggregate kind (enum, union, extern, packed)") 
     )") == 2 + 5 + 6 + 7 + 8 + 3);
 }
 
-TEST_CASE("`@dynCast` recovers a concrete pointer from a `&dyn I`") {
+TEST_CASE("`@dynCast` gives the object behind a `&dyn I` when it is the type asked for") {
     CHECK(helpers::compile_and_run(R"(
         const N = interface { pub const v = fn(&self): i32; };
         const T = struct { a: i32, b: i32 };
+        const U = struct { a: i32, b: i32 };
         impl N for T { pub const v = fn(&self): i32 { return self.a; }; }
+        impl N for U { pub const v = fn(&self): i32 { return self.a; }; }
         const back = fn(w: &dyn N): i32 {
-            let mut t: ^T = @dynCast(^T, w);
-            return t.a + t.b;
+            return match (@dynCast(T, w)) {
+                .some(|t|) => t.a + t.b,
+                .none => -1,
+            };
         };
         pub const main = fn(): i32 {
-            let mut x = T{ .a = 20, .b = 22 };
+            let x = T{ .a = 20, .b = 22 };
+            let y = U{ .a = 20, .b = 22 };
+            if (back(&y) != -1) return 1;
             return back(&x);
         };
     )") == 42);
 }
 
-TEST_CASE("`@dynCast` to `&mut T` allows mutating through the recovered reference") {
+TEST_CASE("`@dynCast` from a `&mut dyn I` gives a `&mut T`") {
     CHECK(helpers::compile_and_run(R"(
         const N = interface { pub const get = fn(&self): i32; };
         const Cell = struct { n: i32 };
+        const Other = struct { n: i32 };
         impl N for Cell { pub const get = fn(&self): i32 { return self.n; }; }
+        impl N for Other { pub const get = fn(&self): i32 { return self.n; }; }
         const bump = fn(w: &mut dyn N): void {
-            let mut c: &mut Cell = @dynCast(&mut Cell, w);
+            let .some(|c|) = @dynCast(Cell, w) else return;
             c.n = c.n + 1;
         };
         pub const main = fn(): i32 {
             let mut cell = Cell{ .n = 41 };
+            let mut other = Other{ .n = 7 };
             bump(&mut cell);
-            return cell.n;
+            bump(&mut other);
+            return if (other.n == 7) cell.n else 0;
         };
     )") == 42);
+}
+
+TEST_CASE("`@dynCast` tells apart impls with identical bodies and empty interfaces") {
+    CHECK(helpers::compile_and_run(R"(
+        const N = interface { pub const v = fn(&self): i32; };
+        const E = interface {};
+        const A = struct { x: i32 };
+        const B = struct { x: i32 };
+        impl N for A { pub const v = fn(&self): i32 { return self.x; }; }
+        impl N for B { pub const v = fn(&self): i32 { return self.x; }; }
+        impl E for A {}
+        impl E for B {}
+        const is_a = fn(w: &dyn N): bool { return @dynCast(A, w).is_some(); };
+        const empty_a = fn(w: &dyn E): bool { return @dynCast(A, w).is_some(); };
+        pub const main = fn(): i32 {
+            let a = A{ .x = 1 };
+            let b = B{ .x = 1 };
+            if (!is_a(&a) or is_a(&b)) return 1;
+            if (!empty_a(&a) or empty_a(&b)) return 2;
+            return 0;
+        };
+    )") == 0);
+}
+
+TEST_CASE("`@dynCast` after an upcast, to a generic type, and through `mut?` and `^dyn`") {
+    CHECK(helpers::compile_and_run(R"(
+        const B = interface { pub const b = fn(&self): i32; };
+        const A = interface : B { pub const a = fn(&self): i32; };
+        const T = struct { x: i32 };
+        const U = struct { x: i32 };
+        impl B for T { pub const b = fn(&self): i32 { return self.x; }; }
+        impl A for T { pub const a = fn(&self): i32 { return self.x; }; }
+        impl B for U { pub const b = fn(&self): i32 { return self.x; }; }
+        impl A for U { pub const a = fn(&self): i32 { return self.x; }; }
+        const Box = fn(comptime X: type): type { return struct { v: X }; };
+        impl(X: type) B for Box(X) { pub const b = fn(&self): i32 { return 7; }; }
+
+        const is = fn(comptime X: type, w: &dyn B): bool { return @dynCast(X, w).is_some(); };
+        const via = fn(w: &dyn A): i32 {
+            let up: &dyn B = w;
+            return @dynCast(T, up).unwrap().x;
+        };
+        const poly = fn(w: &mut? dyn B): &mut? T { return @dynCast(T, w).unwrap(); };
+
+        pub const main = fn(): i32 {
+            let mut t = T{ .x = 5 };
+            let u = U{ .x = 6 };
+            let bi = Box(i32){ .v = 1 };
+            let bu = Box(u8){ .v = 1 };
+            if (via(&t) != 5) return 1;
+            if (!is(T, &t) or is(T, &u) or !is(U, &u)) return 2;
+            if (!is(Box(i32), &bi) or is(Box(i32), &bu) or !is(Box(u8), &bu)) return 3;
+            poly(&mut t).x = 9;
+            if (t.x != 9 or poly(&t).x != 9) return 4;
+            let p: ^dyn B = ^t;
+            if (@dynCast(T, p).is_none() or @dynCast(U, p).is_some()) return 5;
+            return 0;
+        };
+    )") == 0);
+}
+
+TEST_CASE("`@dynCast` knows a type from another module") {
+    constexpr std::string_view SHAPES{R"(
+        pub const Shape = interface { pub const area = fn(&self): i32; };
+        pub const Square = struct { pub side: i32 };
+        impl Shape for Square { pub const area = fn(&self): i32 { return self.side * self.side; }; }
+        pub const square = fn(side: i32): Square { return .{ .side = side }; };
+    )"};
+    CHECK(helpers::compile_and_run(
+              R"(
+            import "shapes.gh" as s;
+            const Circle = struct { r: i32 };
+            impl s.Shape for Circle { pub const area = fn(&self): i32 { return 3 * self.r * self.r; }; }
+            const side = fn(w: &dyn s.Shape): i32 {
+                let .some(|sq|) = @dynCast(s.Square, w) else return -1;
+                return sq.side;
+            };
+            pub const main = fn(): i32 {
+                let sq = s.square(6);
+                let c = Circle{ .r = 1 };
+                return if (side(&c) == -1) side(&sq) else 0;
+            };
+        )",
+              {mock_file{"shapes.gh", SHAPES, "shapes"}}) == 6);
 }
 
 TEST_CASE("Two impls in separate modules sharing an interface") {

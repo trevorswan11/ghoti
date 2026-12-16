@@ -1864,6 +1864,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - A let-else captures the value its pattern missed: `let .ok(|v|) = parse(s) else |r| { ... }` binds the whole value, in any capture form, and `else |.err(|e|)| return e;` takes it apart with a pattern that has to take every value the first one leaves (#1269)
     - An `else` block ends the declaration as it ends an `if`, so the `;` after it is optional, and `ghoti fmt` drops it
 - Fixed: a `match` whose decision tree outgrew its node budget compiled the cases it never reached to unreachable code, with no error and sometimes a wrong "can never match"; it is now reported as too complex to check (#1265)
+- Fixed: inside a `mut?` function, a method of an `Option(&mut? T)` that gives its payload back, as `unwrap`, was rejected with "a `mut?` result needs a `mut?` parameter", because a union's payload wasn't looked at for the `mut?` it holds
 ## Builtins
 - **Breaking:** `@cVaStart`, `@cVaArg`, `@cVaCopy` and `@cVaEnd` take a `^mut builtin.VaList`, where they took any `^mut` pointer to storage sized by hand (#1165)
     - `builtin.VaList` is the storage behind C's `va_list` on the target, with its size and alignment: `let mut ap: builtin.VaList = undefined;`
@@ -1914,6 +1915,11 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `StructFieldInfo.default_value` is an `Option(^opaque)`, empty for a field with no default where it was `nullptr`, so a field whose default is itself a null pointer is told apart: `.default_value = .of(@ptrCast(^opaque, ^x))`
 - **Breaking:** `@sliceFromPtr` panics on a null pointer in safe builds, even for a length of 0, since a slice's data pointer is never null (#1002)
 - **Breaking:** `@bitCast` to an array of `bool` is rejected, as it is to a `bool`, since any byte but 0 or 1 would become a `bool`
+- **Breaking:** `@dynCast(T, w)` is checked: it gives an `Option(&T)` holding the object behind the `&dyn I` / `^dyn I` `w` when it is a `T`, and `.none` when it isn't, where it used to read `w`'s data pointer as any pointer type with no check
+    - `T` is the concrete type, not a pointer to it: `@dynCast(^File, w)` is `@dynCast(File, w).unwrap()`, and the old form is reported with the new one to write
+    - The reference is as mutable as `w`: a `&dyn I` gives an `Option(&T)`, a `&mut dyn I` an `Option(&mut T)` and a `&mut? dyn I` an `Option(&mut? T)`, so a read-only `dyn` no longer gives a reference that writes
+    - A `T` with no impl of `I` is an error, since `w` can never hold one
+    - The check compares `w`'s vtable with the one `T`'s impl of `I` made, in every build mode; an interface with no methods gets a vtable of one slot, so two of them never share an address
 
 ## Standard Library
 - `Option` and `Result` are declared in `builtin`, beside the `?` protocols they implement; `std.Option` and `std.Result` name the same types (#771)

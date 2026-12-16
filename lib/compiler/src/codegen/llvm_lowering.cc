@@ -491,7 +491,8 @@ auto llvm_lowering::lower_dyn_vtables(const gir::module_t& gir_mod) -> void {
     std::vector<std::pair<const mod::dyn_vtable*, llvm::GlobalVariable*>> declared;
     for (const auto& vt : gir_mod.get_ast_module().dyn_vtables) {
         if (llvm_module_->getNamedGlobal(vt.symbol)) { continue; }
-        auto* arr_ty{llvm::ArrayType::get(ptr_ty, vt.slots.size())};
+        // `@dynCast` tells types apart by their table's address, so an empty one still takes a slot
+        auto* arr_ty{llvm::ArrayType::get(ptr_ty, std::max<usize>(1, vt.slots.size()))};
         declared.emplace_back(&vt,
                               new llvm::GlobalVariable(*llvm_module_,
                                                        arr_ty,
@@ -512,6 +513,7 @@ auto llvm_lowering::lower_dyn_vtables(const gir::module_t& gir_mod) -> void {
                 slots.emplace_back(llvm::ConstantPointerNull::get(ptr_ty));
             }
         }
+        if (slots.empty()) { slots.emplace_back(llvm::ConstantPointerNull::get(ptr_ty)); }
         global->setInitializer(
             llvm::ConstantArray::get(llvm::cast<llvm::ArrayType>(global->getValueType()), slots));
     }

@@ -797,14 +797,19 @@ class analyzer {
     // A `dyn` object's `{ data, vtable }` stored in a slot typed by the bare `dyn`
     [[nodiscard]] auto spill_dyn(const operand& object, sema::type& dyn, const source& src)
         -> result<gir::value>;
-    // `@dynCast(^T, w)` reads `w`'s data pointer as a `^T`, unchecked, or with an inferred dest
+    // `@dynCast(T, w)` is `w`'s object as an `Option(&T)` holding it when it is a `T`
     [[nodiscard]] auto builtin_dyn_cast(inst_id inst, gsl::span<const ref> args, const source& src)
         -> result<operand>;
+    // `target` is `T`, or when `inferred` the type the context wants
     [[nodiscard]] auto dyn_cast_to(sema::type&   target,
+                                   bool          inferred,
                                    const source& target_at,
                                    ref           object_ref,
                                    const source& object_at,
                                    const source& src) -> result<operand>;
+    // `builtin.Option(held)`
+    [[nodiscard]] auto option_of(sema::type& held, const source& src)
+        -> result<gsl::not_null<sema::type*>>;
     [[nodiscard]] auto captured_values(inst_id inst, sema::type_kind kind) -> result<captured>;
     // A compile-time pack's values as one array, which a type captures it as
     [[nodiscard]] auto pack_as_array(gsl::span<const operand> elements, const source& src)
