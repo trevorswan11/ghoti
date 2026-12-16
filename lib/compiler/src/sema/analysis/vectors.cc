@@ -715,11 +715,50 @@ auto analyzer::builtin_shuffle(gsl::span<const ref> args, const source& src) -> 
         result_type}};
 }
 
+auto analyzer::masked_load_comptime(gsl::span<const operand> given,
+                                    sema::type&              lane,
+                                    const source&            src) -> result<operand> {
+    auto&      pool{comp_.constants()};
+    auto&      ctx{comp_.ctx()};
+    const auto mask_vec{sema::vector_of(type_of(given[1]))};
+    const auto mask{comptime_value(given[1])};
+    const auto view{TRY(pointed_view(given[0], src))};
+    if (!mask_vec || !mask || !view) { return comp_.needs_runtime(u_, src); }
+
+    auto& result_type{ctx.get_vector(sema::types::mut::CONSTANT, mask_vec->len, ctx.as_lane(lane))};
+    const auto kept{type_of(given[2]).get_kind() == sema::type_kind::UNDEFINED
+                        ? stdx::option<ip::index>{}
+                        : comptime_value(TRY(coerce_to(
+                              given[2], result_type, src, {.what = use_site::kind::STORE})))};
+    const auto bits{known_as<ip::aggregate_value>(pool, *mask)};
+    const auto kept_lanes{kept ? known_as<ip::aggregate_value>(pool, *kept) : stdx::none};
+    std::vector<stdx::option<ip::index>> lanes;
+    for (u32 i{0}; i < mask_vec->len; ++i) {
+        const auto bit{bits && i < bits->elements.size() && bits->elements[i]
+                           ? known_as<bool>(pool, *bits->elements[i])
+                           : stdx::none};
+        if (bit && *bit) {
+            if (i >= view->len) {
+                return comp_.report(u_,
+                                    src,
+                                    sema::error::COMPTIME_EVALUATION_FAILED,
+                                    "'@maskedLoad' reads a lane past the end of its memory");
+            }
+            lanes.emplace_back(comptime_value(load_comptime(view_element(*view, i))));
+            continue;
+        }
+
+        lanes.emplace_back(kept_lanes && i < kept_lanes->elements.size()
+                               ? kept_lanes->elements[i]
+                               : stdx::option<ip::index>{pool.intern(ip::undefined_value{}, lane)});
+    }
+    return operand{pool.intern(ip::aggregate_value{std::move(lanes)}, result_type)};
+}
+
 auto analyzer::builtin_masked(syntax::builtin_t which, gsl::span<const ref> args, const source& src)
     -> result<operand> {
     using syntax::builtin_t;
     TRY(expect_arity(args, 3, src));
-    TRY(require_runtime(src));
     auto&      ctx{comp_.ctx()};
     auto&      pool{comp_.constants()};
     const auto fail{[&](usize arg, std::string message) {
@@ -759,6 +798,12 @@ auto analyzer::builtin_masked(syntax::builtin_t which, gsl::span<const ref> args
         return fail(ptr_i,
                     "a 'bool' lane has no memory form; load 'u8' lanes and compare them instead");
     }
+
+    // A load from compile-time memory reads each lane the mask keeps where it lives
+    if (which == builtin_t::MASKED_LOAD && is_comptime()) {
+        return masked_load_comptime(given, *lane, src);
+    }
+    TRY(require_runtime(src));
 
     auto&      bool_type{builtin(sema::type_kind::BOOL)};
     const auto mask_of{[&](usize i, u32 len) -> result<gir::value> {

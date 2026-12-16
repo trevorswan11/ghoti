@@ -495,6 +495,17 @@ auto analyzer::analyze_binary(inst_id inst, tag t) -> result<operand> {
         }
 
         if (is_int_like(type_of(count))) {
+            // A pointer into compile-time memory moves there, by a known count
+            const auto known{comptime_value(ptr)};
+            const auto steps{comptime_value(count).and_then(
+                [&](ip::index n) { return int_of(comp_.constants(), n); })};
+            if (known && steps && !comp_.constants().is_type(*known)) {
+                const auto signed_by{info.kind == instruction_kind::SUB ? -*steps : *steps};
+                if (const auto moved{TRY(step_memory(*known, signed_by, src))}) {
+                    return operand{*moved};
+                }
+            }
+
             TRY(require_runtime(src));
             const auto at{TRY(as_runtime(ptr, src))};
             const auto typed{sema::is_comptime_numeric(type_of(count).get_kind())

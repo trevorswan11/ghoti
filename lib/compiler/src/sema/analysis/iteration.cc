@@ -761,10 +761,8 @@ auto analyzer::run_for(inst_id                  inst,
             source_values values{
                 .start = stdx::none, .descending = false, .elem = &alias, .elements = {}};
             for (u64 i{0}; i < view->len; ++i) {
-                auto element{view->array};
-                element.path.emplace_back<comptime_step>(
-                    {.index = static_cast<u32>(view->offset + i), .type = view->elem});
-                values.elements.emplace_back<operand>({memory_address(element, alias)});
+                values.elements.emplace_back<operand>(
+                    {memory_address(view_element(*view, i), alias)});
             }
 
             TRY(bound_by(values.elements.size()));
@@ -808,10 +806,7 @@ auto analyzer::run_for(inst_id                  inst,
             source_values values{
                 .start = stdx::none, .descending = false, .elem = view->elem.get(), .elements = {}};
             for (u64 i{0}; i < view->len; ++i) {
-                auto element{view->array};
-                element.path.emplace_back<comptime_step>(
-                    {.index = static_cast<u32>(view->offset + i), .type = view->elem});
-                values.elements.emplace_back(load_comptime(element));
+                values.elements.emplace_back(load_comptime(view_element(*view, i)));
             }
 
             TRY(bound_by(values.elements.size()));

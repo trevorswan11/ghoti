@@ -1534,10 +1534,7 @@ auto analyzer::comptime_deref(const operand& ptr, const source& src)
         std::vector<stdx::option<ip::index>> elements;
         if (const auto view{TRY(view_of(ptr, src))}) {
             for (u64 i{0}; i < view->len; ++i) {
-                auto element{view->array};
-                element.path.emplace_back(
-                    comptime_step{static_cast<u32>(view->offset + i), view->elem});
-                elements.emplace_back(comptime_value(load_comptime(element)));
+                elements.emplace_back(comptime_value(load_comptime(view_element(*view, i))));
             }
         } else if (!known) {
             return stdx::none;
@@ -1593,6 +1590,7 @@ auto analyzer::analyze_deref(inst_id inst) -> result<operand> {
 
     // A compile-time address reads or writes the memory it names
     if (const auto memory{TRY(memory_place(ptr, src))}) {
+        TRY(check_in_bounds(*memory, src));
         if (as_place) { return operand{*memory}; }
 
         // A slice read through a pointer cast to or from its sentinel form takes that form
