@@ -482,6 +482,36 @@ auto analyzer::testing_name(const unit& owner, decl_id decl) -> stdx::option<std
     return std::string{owner.uir->string(d.name)};
 }
 
+auto analyzer::written_in_test_only(const source& src) const -> bool {
+    const auto& tree{u_.source->ast};
+    const auto  at{comp_.location_of(u_, src)};
+    const auto  within{[&](ast::node_id id) {
+        return tree.location_of(id) <= at && at <= tree.end_location_of(id);
+    }};
+
+    for (const auto id : tree.nodes_of<ast::test_stmt>()) {
+        if (within(id)) { return true; }
+    }
+    for (const auto id : tree.nodes_of<ast::decl_stmt>()) {
+        if (ast::is_test_only(tree, id) && within(id)) { return true; }
+    }
+    for (const auto id : tree.nodes_of<ast::impl_stmt>()) {
+        if (ast::is_test_only(tree, id) && within(id)) { return true; }
+    }
+    // An arm only a test build takes, its predicate `testing` alone
+    for (const auto id : tree.nodes_of<ast::cfg_stmt>()) {
+        for (const auto& arm : tree.get_as<ast::cfg_stmt>(id).arms) {
+            if (!arm.predicate || arm.items.empty() || !arm.close) { continue; }
+            const auto ident{tree.get_as_opt<ast::identifier_expr>(ast::node_id{*arm.predicate})};
+            if (!ident || ident->name != "testing") { continue; }
+            if (tree.location_of(ast::node_id{arm.items.front()}) <= at && at <= *arm.close) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 auto analyzer::testing_use_name(const unit& owner, decl_id decl, const operand& value)
     -> stdx::option<std::string> {
     if (auto marked{testing_name(owner, decl)}) { return marked; }
@@ -493,7 +523,7 @@ auto analyzer::testing_use_name(const unit& owner, decl_id decl, const operand& 
 auto analyzer::check_testing_use(std::string_view name, bool called, const source& src)
     -> result<void> {
     // A test may call it, pass it along or capture it, since all of that stays in the test
-    if (in_testing_context()) { return {}; }
+    if (in_testing_context() || written_in_test_only(src)) { return {}; }
     if (!called) {
         return comp_.report(
             u_,

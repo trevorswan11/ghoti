@@ -699,17 +699,96 @@ auto generator::selected_items(ast::node_id id, const ast::cfg_stmt& cfg)
 }
 
 auto generator::configured_in(ast::node_id id) -> bool {
-    const auto decl{ast_.get_as_opt<ast::decl_stmt>(id)};
-    const auto import{ast_.get_as_opt<ast::import_stmt>(id)};
-    const auto predicate{ast::attribute_arg(decl     ? decl->attributes
-                                            : import ? import->attributes
-                                                     : stdx::none,
-                                            ast::attribute_kind::CFG)};
-    if (!predicate) { return true; }
+    const auto& attributes{ast::gating_attributes(ast_, id)};
+    const bool  test_only{ast::is_test_only(ast_, id)};
+    const auto  predicate{ast::attribute_arg(attributes, ast::attribute_kind::CFG)};
+    if (!test_only && !predicate) { return true; }
     auto [it, inserted]{cfg_decls_.try_emplace(id.get_index(), false)};
+    if (!inserted) { return it->second; }
+
+    if (predicate) { check_testing_predicate(*attributes, *predicate, test_only); }
+    // A `@[testing]` item is left out of every other build without reading its predicate
+    if (test_only && !cx_.cfg.testing) {
+        note_test_only(id);
+        return false;
+    }
     // A predicate that can't be read is reported, and its declaration left out
-    if (inserted) { it->second = cfg_.eval_predicate(*predicate).value_or(false); }
+    it->second = !predicate || cfg_.eval_predicate(*predicate).value_or(false);
     return it->second;
+}
+
+auto generator::check_testing_predicate(const ast::attribute_list& attributes,
+                                        ast::expr_handle           predicate,
+                                        bool                       test_only) -> void {
+    // `testing` or `!testing`, alone, since anything more is a real condition
+    const auto names_testing{[&](ast::node_id at) {
+        const auto ident{ast_.get_as_opt<ast::identifier_expr>(at)};
+        return ident && ident->name == "testing";
+    }};
+    const ast::node_id written{predicate};
+    const bool         is_testing{names_testing(written)};
+    const auto         unary{ast_.get_as_opt<ast::unary_expr>(written)};
+    const bool         is_not_testing{unary &&
+                              written.get_token_type() == syntax::token_type_t::BANG &&
+                              names_testing(unary->rhs)};
+    if (!is_testing && !is_not_testing) { return; }
+
+    const auto& item{*attributes.find(ast::attribute_kind::CFG)};
+    const auto  at{location_of(item.name)};
+    if (is_not_testing && test_only) {
+        report(at,
+               sema::error::ILLEGAL_ATTRIBUTE,
+               "Attribute 'testing' keeps this only in test builds and 'cfg(!testing)' only in "
+               "the others, so no build would compile it");
+        return;
+    }
+    if (!is_testing) { return; }
+
+    // `cfg(testing)` is the spelling the fix removes or replaces, when that's how it's written
+    constexpr std::string_view WRITTEN{"cfg(testing)"};
+    const source_span          span{at, {at.line, at.column + WRITTEN.size()}};
+    const bool                 canonical{mod_.source_between(span.start, span.end) == WRITTEN};
+    if (test_only) {
+        sema::diagnostic d{"Attribute 'testing' already keeps this only in test builds, so "
+                           "'cfg(testing)' says it again; drop it",
+                           sema::error::ILLEGAL_ATTRIBUTE,
+                           at};
+        // Its `, ` separator goes with it, on whichever side the list writes one
+        const source_location after{span.end.line, span.end.column + 2};
+        const source_location before{at.line, at.column >= 2 ? at.column - 2 : 0};
+        const auto            removed{
+            !canonical ? stdx::option<source_span>{}
+            : mod_.source_between(span.end, after) == ", "
+                ? stdx::option<source_span>{source_span{at, after}}
+            : at.column >= 2 && mod_.source_between(before, at) == ", "
+                ? stdx::option<source_span>{source_span{before, span.end}}
+                : stdx::none};
+        if (removed) {
+            d.with_fix("Drop 'cfg(testing)'",
+                       {{.span = *removed, .replacement = ""}},
+                       fix_applicability::MACHINE);
+        }
+        diags_.emplace_back(std::move(d));
+        return;
+    }
+    sema::diagnostic d{"What only test builds compile is marked `@[testing]`; write 'testing' "
+                       "for 'cfg(testing)'",
+                       sema::error::ILLEGAL_ATTRIBUTE,
+                       at};
+    if (canonical) {
+        d.with_fix("Write 'testing'",
+                   {{.span = span, .replacement = "testing"}},
+                   fix_applicability::MACHINE);
+    }
+    diags_.emplace_back(std::move(d));
+}
+
+auto generator::note_test_only(ast::node_id id) -> void {
+    if (const auto decl{ast_.get_as_opt<ast::decl_stmt>(id)}; decl && !decl->destructure) {
+        test_only_names_.insert(name_of(decl->name));
+    } else if (const auto import{ast_.get_as_opt<ast::import_stmt>(id)}) {
+        if (const auto named{import->get_name(ast_)}) { test_only_names_.insert(named->second); }
+    }
 }
 
 auto generator::spliced(const std::vector<ast::stmt_handle>& items)

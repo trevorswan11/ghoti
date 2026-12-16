@@ -2098,6 +2098,8 @@ class analyzer {
     // Checks a use of the reference `inst` made, when it names a `@[testing]` function
     [[nodiscard]] auto check_testing_ref(inst_id inst, bool called) -> result<void>;
     [[nodiscard]] auto in_testing_context() const -> bool;
+    // Whether `src` is written inside something only test builds compile
+    [[nodiscard]] auto written_in_test_only(const source& src) const -> bool;
     auto check_visibility_linkage(gsl::span<const attribute_item> items, const attribute_site& site)
         -> void;
     auto report_misplaced(const attribute_item& item, const attribute_site& site) -> void;

@@ -474,7 +474,8 @@ auto analyzer::analyze_field_val(inst_id inst) -> result<operand> {
 
     // A module's `@[testing]` function may only be named to be called
     const auto object{TRY(resolve(object_ref, src_of(inst)))};
-    if (const auto m{object.as_opt<module_ref>()}) {
+    if (const auto m{object.as_opt<module_ref>()};
+        m && (value.is<function_ref>() || value.is<generic_ref>())) {
         const auto decl{module_decl(*m, name)};
         if (auto testing{decl ? testing_use_name(*m->target, *decl, value) : stdx::none}) {
             testing_refs_.insert_or_assign(inst, std::move(*testing));

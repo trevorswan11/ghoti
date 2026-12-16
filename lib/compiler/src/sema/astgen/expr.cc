@@ -354,7 +354,12 @@ auto generator::identifier(source src, source_location at, std::string_view name
                               sema::error::UNDECLARED_IDENTIFIER,
                               at};
     const auto help{spelling_help_for(name, {at, {at.line, at.column + name.size()}}, candidates)};
-    if (help.note) { reported.with_note(help.note->text); }
+    if (test_only_names_.contains(name)) {
+        reported.with_note(
+            fmt::format("'{}' is declared `@[testing]`, so only test builds compile it", name));
+    } else if (help.note) {
+        reported.with_note(help.note->text);
+    }
     for (const auto& fix : help.fixes) {
         reported.with_fix(fix.title, fix.edits, fix.applicability);
     }
