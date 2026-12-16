@@ -2694,9 +2694,11 @@ auto formatter::visit(node_id, const impl_stmt& node) -> syntax::doc_id {
     std::vector<syntax::doc_id>                entries;
     std::vector<cfg_item_group<member_handle>> no_cfg;
     format_members(entries, node.members, no_cfg, {});
-    head.emplace_back(force_broken_body(doc_manager_, std::move(entries)));
-
-    return doc_manager_.concat(std::move(head));
+    // The body always breaks, so only the head is measured beside an attribute list
+    return doc_manager_.concat({
+        with_attributes(node.attributes, doc_manager_.concat(std::move(head))),
+        force_broken_body(doc_manager_, std::move(entries)),
+    });
 }
 
 auto formatter::visit(node_id, stdx::monostate) -> syntax::doc_id { return doc_manager_.text("_"); }

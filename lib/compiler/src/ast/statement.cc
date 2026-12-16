@@ -270,8 +270,14 @@ auto decl_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, synta
             parser.advance();
             return import_stmt::parse(parser, std::move(attributes));
         }
+        // So does an impl, which `@[testing]` or `@[cfg(...)]` can leave out
+        if (parser.peek_token_is(syntax::token_type_t::IMPL)) {
+            parser.advance();
+            return impl_stmt::parse(parser, std::move(attributes));
+        }
         if (!LEGAL_MODIFIERS[parser.get_peek_token().type]) {
-            return make_syntax_err("An attribute list must precede a declaration or an import",
+            return make_syntax_err("An attribute list must precede a declaration, an import or "
+                                   "an impl",
                                    syntax::error::MISPLACED_ATTRIBUTES,
                                    parser.get_peek_token());
         }
@@ -802,10 +808,20 @@ namespace {
 
 } // namespace
 
-auto impl_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, syntax::diagnostic> {
+auto impl_stmt::parse(syntax::parser& parser, stdx::option<attribute_list> attributes)
+    -> stdx::result<stmt_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     using tt = syntax::token_type_t;
     const auto start_token{parser.get_current_token()};
+    for (const auto& item : attributes ? attributes->items : std::vector<attribute>{}) {
+        const auto& spec{attribute_spec_of(item.kind)};
+        if (!static_cast<bool>(spec.targets & attribute_target::IMPL)) {
+            return make_syntax_err(
+                fmt::format("Attribute '{}' can't be applied to an impl", spec.name),
+                syntax::error::MISPLACED_ATTRIBUTES,
+                start_token);
+        }
+    }
 
     bool impl_params_force_break{false};
     auto impl_params{TRY(parse_impl_params(parser, impl_params_force_break))};
@@ -854,7 +870,28 @@ auto impl_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, synta
                                       target_type,
                                       std::move(members),
                                       impl_params_force_break,
-                                      std::move(where_clause));
+                                      std::move(where_clause),
+                                      std::move(attributes));
+}
+
+auto gating_attributes(const AST& ast, node_id id) noexcept
+    -> const stdx::option<attribute_list>& {
+    static const stdx::option<attribute_list> NONE;
+    if (const auto decl{ast.get_as_opt<decl_stmt>(id)}) { return decl->attributes; }
+    if (const auto import{ast.get_as_opt<import_stmt>(id)}) { return import->attributes; }
+    if (const auto impl{ast.get_as_opt<impl_stmt>(id)}) { return impl->attributes; }
+    return NONE;
+}
+
+auto is_test_only(const AST& ast, node_id id) noexcept -> bool {
+    const auto marked{[](const stdx::option<attribute_list>& list) {
+        return list && list->find(attribute_kind::TESTING).has_value();
+    }};
+    if (marked(gating_attributes(ast, id))) { return true; }
+    const auto decl{ast.get_as_opt<decl_stmt>(id)};
+    if (!decl || !decl->value) { return false; }
+    const auto literal{ast.get_as_opt<function_expr>(**decl->value)};
+    return literal && marked(literal->attributes);
 }
 
 } // namespace ghoti::ast

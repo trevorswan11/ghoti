@@ -22,25 +22,25 @@ test Order "then chains keys and reverse flips" {
     @expect(Order.eq.is_le() and Order.eq.is_ge() and !Order.eq.is_gt());
 }
 
-const Version = struct { major: u32, minor: u32 };
+@[testing] const Version = struct { major: u32, minor: u32 };
 
-impl PartialEquatable for Version {
+@[testing] impl PartialEquatable for Version {
     pub const eq = fn(&self, other: &Version): bool {
         return self.major == other.major and self.minor == other.minor;
     };
 }
 
-impl Equatable for Version {}
+@[testing] impl Equatable for Version {}
 
-impl PartialComparable for Version {}
+@[testing] impl PartialComparable for Version {}
 
-impl Comparable for Version {
+@[testing] impl Comparable for Version {
     pub const cmp = fn(&self, other: &Version): Order {
         return order_of(self.major, other.major).then(order_of(self.minor, other.minor));
     };
 }
 
-const order_of = fn(a: u32, b: u32): Order {
+@[testing] const order_of = fn(a: u32, b: u32): Order {
     if (a < b) return .lt;
     if (a > b) return .gt;
     return .eq;
@@ -88,7 +88,7 @@ test Comparable "an anonymous struct compares field by field, in the order it li
     @expect(!@implements(@TypeOf(.{ .f = fn(): void {} }), PartialEquatable));
 }
 
-@[derive(Comparable)] const Entry = struct { key: u32, @[mark(Skip)] hits: u32 };
+@[testing, derive(Comparable)] const Entry = struct { key: u32, @[mark(Skip)] hits: u32 };
 
 test Skip "a skipped field is left out of derived comparisons" {
     const a = Entry{ .key = 1, .hits = 5 };

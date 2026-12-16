@@ -88,11 +88,14 @@
             "min_args": 0,
             "max_args": 0,
             "targets": [
+                "decl",
                 "fn_decl",
-                "fn"
+                "fn",
+                "import",
+                "impl"
             ],
             "doc": [
-                "A test helper that may use test builtins and may only be called by tests and other `testing` functions."
+                "Compiles the declaration, import or impl only in test builds, like `@[cfg(testing)]`. A `testing` function may also use the test builtins, and only tests and what only test builds compile may use it."
             ]
         },
         {
@@ -177,10 +180,11 @@
             "targets": [
                 "decl",
                 "fn_decl",
-                "import"
+                "import",
+                "impl"
             ],
             "doc": [
-                "Keeps the declaration or import only in builds the predicate holds for."
+                "Keeps the declaration, import or impl only in builds the predicate holds for. For test builds alone, write `testing` instead of `cfg(testing)`."
             ]
         },
         {

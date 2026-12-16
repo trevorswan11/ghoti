@@ -1,9 +1,9 @@
 //! Ported from:
 //!
 //! https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/std/math/copysign.zig
-import std;
+@[testing] import std;
 
-const math = std.math;
+@[testing] const math = std.math;
 
 /// Returns a value with the magnitude of `magnitude` and the sign of `sign`.
 pub const copysign = fn(magnitude: auto, sign: @TypeOf(magnitude)): @TypeOf(magnitude) {

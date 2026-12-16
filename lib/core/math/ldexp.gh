@@ -3,7 +3,7 @@
 //! https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/std/math/ldexp.zig
 import "float.gh" as float;
 import "isinf.gh" as isinf;
-import "limits.gh" as limits;
+@[testing] import "limits.gh" as limits;
 import "log2.gh" as log2;
 const Log2Int = log2.Log2Int;
 

@@ -13,7 +13,7 @@ const Allocator = std.mem.Allocator;
 const AllocError = std.mem.AllocError;
 const Hasher = std.hash.Hasher;
 const Hashable = std.hash.Hashable;
-const testing = std.testing;
+@[testing] const testing = std.testing;
 const Equivalent = std.cmp.Equivalent;
 
 const HashTable = table_.HashTable;
@@ -706,7 +706,7 @@ pub const Union = fn(comptime K: type, comptime H: type): type {
     };
 };
 
-const Set = HashSet(i32);
+@[testing] const Set = HashSet(i32);
 
 /// A set of `items`.
 @[testing] const of = fn(items: []i32): Result(Set, AllocError) {
@@ -1010,7 +1010,7 @@ test HashSet "void makes at most one value" {
 }
 
 /// A set whose values are allocated, so the leak check catches any it drops.
-const Owned = HashSet([]mut u8);
+@[testing] const Owned = HashSet([]mut u8);
 
 @[testing] const own = fn(s: []u8): Result([]mut u8, AllocError) {
     return testing.allocator.dupe(u8, s);

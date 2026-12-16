@@ -173,7 +173,7 @@ test CAllocator "allocator test framework sad paths" {
 }
 
 /// Allocates through the raw interface so tests choose the alignment at runtime
-const raw_alloc = fn(len: usize, alignment: Alignment): ^mut u8 {
+@[testing] const raw_alloc = fn(len: usize, alignment: Alignment): ^mut u8 {
     return match (std.heap.c_allocator.raw_alloc(len, alignment, 0uz)) {
         .some(|p|) => p,
         .none => @panic("CAllocator test: allocation failed"),

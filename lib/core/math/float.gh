@@ -1,4 +1,4 @@
-import "sqrt.gh" as sqrt;
+@[testing] import "sqrt.gh" as sqrt;
 
 @[inline(.always)] pub const is_nan = fn(val: auto): bool {
     return val != val;

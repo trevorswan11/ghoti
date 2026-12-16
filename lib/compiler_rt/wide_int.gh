@@ -1,5 +1,5 @@
 //! Multiplication and division of integers too wide for LLVM to expand inline
-import std;
+@[testing] import std;
 import "compiler_rt.gh" as compiler_rt;
 
 const symbol = compiler_rt.symbol;
@@ -291,7 +291,7 @@ const __ghoti_smodei = fn(r: ^mut Limb, a: ^Limb, b: ^Limb, bits: usize) callcon
 };
 
 /// xorshift64, so the tests cover the same operands everywhere
-const Rng = struct {
+@[testing] const Rng = struct {
     state: u64,
 
     pub const next = fn(self: ^mut Rng): u64 {

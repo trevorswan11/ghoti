@@ -204,10 +204,21 @@ struct impl_stmt {
     bool impl_params_force_break{false}; // trailing comma before `)`
     // `where T: A + B, (cond)`, which limits the instantiations the impl applies to
     std::vector<where_item> where_clause{};
+    // `@[testing]` or `@[cfg(...)]`, which keep or drop the whole impl
+    stdx::option<attribute_list> attributes{};
 
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    // `attributes` is the list already read ahead of the statement, when it has one
+    [[nodiscard]] static auto parse(syntax::parser&              parser,
+                                    stdx::option<attribute_list> attributes = stdx::none)
         -> stdx::result<stmt_handle, syntax::diagnostic>;
 };
+
+// The `@[...]` list of a declaration, an import or an impl, which may keep or drop it whole
+[[nodiscard]] auto gating_attributes(const AST& ast, node_id id) noexcept
+    -> const stdx::option<attribute_list>&;
+
+// Whether `id` is compiled only in test builds
+[[nodiscard]] auto is_test_only(const AST& ast, node_id id) noexcept -> bool;
 
 } // namespace ast
 

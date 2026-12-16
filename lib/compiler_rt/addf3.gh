@@ -292,7 +292,7 @@ const __subtf3 = fn(a: f128, b: f128) callconv(.c): f128 {
     return false;
 };
 
-const qnan128 = math.nan(f128);
+@[testing] const qnan128 = math.nan(f128);
 
 test __addtf3 {
     @expect(test__addtf3(qnan128, 0x1.23456789abcdefp+5, 0x7fff800000000000, 0x0));
@@ -381,7 +381,7 @@ test __subtf3 {
     ));
 }
 
-const qnan80 = math.nan(f80);
+@[testing] const qnan80 = math.nan(f80);
 
 @[testing] const test__addxf3 = fn(a: f80, b: f80, expected: u80): bool {
     let x = add_f80(a, b);

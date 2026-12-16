@@ -906,32 +906,32 @@ test GeneralPurposeAllocator "allocator test suite, fast" {
     @expect(!gpa.deinit());
 }
 
-const FailingAllocator = std.testing.FailingAllocator;
+@[testing] const FailingAllocator = std.testing.FailingAllocator;
 
 /// Records safety errors so tests can provoke them without panicking
-let mut safety_errors: usize = 0uz;
-let mut last_report: SafetyReport = undefined;
-const record_safety_error = fn(report: SafetyReport): void {
+@[testing] let mut safety_errors: usize = 0uz;
+@[testing] let mut last_report: SafetyReport = undefined;
+@[testing] const record_safety_error = fn(report: SafetyReport): void {
     safety_errors += 1uz;
     last_report = report;
 };
 
-let mut leaks: usize = 0uz;
-let mut leaked_bytes: usize = 0uz;
-let mut last_leak: Leak = undefined;
-const record_leak = fn(leak: Leak): void {
+@[testing] let mut leaks: usize = 0uz;
+@[testing] let mut leaked_bytes: usize = 0uz;
+@[testing] let mut last_leak: Leak = undefined;
+@[testing] const record_leak = fn(leak: Leak): void {
     leaks += 1uz;
     leaked_bytes += leak.len;
     last_leak = leak;
 };
 
-const reset_records = fn(): void {
+@[testing] const reset_records = fn(): void {
     safety_errors = 0uz;
     leaks = 0uz;
     leaked_bytes = 0uz;
 };
 
-const Recording = GeneralPurposeAllocator(.{
+@[testing] const Recording = GeneralPurposeAllocator(.{
     .safety = true,
     .on_safety_error = record_safety_error,
     .on_leak = record_leak,
@@ -1237,11 +1237,11 @@ test GeneralPurposeAllocator "memory limit" {
 }
 
 /// Moves every growing remap, so the GPA has to re-link a moved large header
-const MovingAllocator = struct {
+@[testing] const MovingAllocator = struct {
     pub moves: usize = 0uz,
 };
 
-impl mem.AllocatorVTable for MovingAllocator {
+@[testing] impl mem.AllocatorVTable for MovingAllocator {
     pub const alloc = fn(
         &mut self,
         len: usize,
@@ -1413,12 +1413,12 @@ test GeneralPurposeAllocator "random stress" {
 };
 
 /// Fails every allocation once `remaining` reaches zero
-const LimitedAllocator = struct {
+@[testing] const LimitedAllocator = struct {
     pub inner: Allocator,
     pub remaining: usize,
 };
 
-impl mem.AllocatorVTable for LimitedAllocator {
+@[testing] impl mem.AllocatorVTable for LimitedAllocator {
     pub const alloc = fn(
         &mut self,
         len: usize,

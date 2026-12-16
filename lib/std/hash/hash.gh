@@ -236,7 +236,7 @@ impl(Ts: type...) Hashable for extern struct { Ts... } where Ts...: Hashable {}
 // An anonymous struct hashes its fields in order
 impl(T: type) Hashable for T where (std.meta.anonymous_with(T, Hashable)) {}
 
-import "verify.gh" as verify;
+@[testing] import "verify.gh" as verify;
 
 @[testing] const hash_of = fn(value: &auto): u64 where std.meta.Child(@TypeOf(value)): Hashable {
     return verify.hash_of(Fnv1a_64, value);
@@ -290,20 +290,20 @@ test Hashable "a slice writes its length, then its items" {
     @expect(hash_of(&view) == hash_of(&ab));
 }
 
-@[derive(std.cmp.Equatable, Hashable)] const Pair = struct { first: []u8, second: []u8 };
+@[testing, derive(std.cmp.Equatable, Hashable)] const Pair = struct { first: []u8, second: []u8 };
 
-@[derive(std.cmp.Equatable, Hashable)] const Entry = struct {
+@[testing, derive(std.cmp.Equatable, Hashable)] const Entry = struct {
     key: u32,
     @[mark(std.cmp.Skip)] hits: u32,
 };
 
-@[derive(std.cmp.Equatable, Hashable)] const Shape = union(enum) {
+@[testing, derive(std.cmp.Equatable, Hashable)] const Shape = union(enum) {
     circle: u32,
     square: u32,
     none: void,
 };
 
-@[derive(std.cmp.Equatable, Hashable)] const Color = enum { red, green, blue };
+@[testing, derive(std.cmp.Equatable, Hashable)] const Color = enum { red, green, blue };
 
 test Hashable "derived hashes agree with `==`" {
     const a = Entry{ .key = 1, .hits = 5 };
@@ -366,7 +366,7 @@ test Hashable "only `Equatable` types are `Hashable`" {
     @expect(!@implements(struct { a: u8 }, Hashable));
 }
 
-const pair_hash = fn(first: []u8): u64 {
+@[testing] const pair_hash = fn(first: []u8): u64 {
     let mut h: Fnv1a_64 = .new(0);
     const pair = Pair{ .first = first, .second = "c" };
     pair.hash(&mut h);

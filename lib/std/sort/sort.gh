@@ -178,9 +178,9 @@ test is_sorted {
     @expect(!is_sorted(u8, "zyxw", asc(u8)));
 }
 
-const Algorithm = enum { insertion, heap, pdq, stable };
+@[testing] const Algorithm = enum { insertion, heap, pdq, stable };
 
-const algorithms = [_]Algorithm{ .insertion, .heap, .pdq, .stable };
+@[testing] const algorithms = [_]Algorithm{ .insertion, .heap, .pdq, .stable };
 
 @[testing] const run = fn(
     comptime T: type,
@@ -277,27 +277,25 @@ test "sort large inputs" {
     }
 }
 
-@cfg (testing) {
-    const Person = struct {
-        name: []u8,
-        age: u8,
-    };
+@[testing] const Person = struct {
+    name: []u8,
+    age: u8,
+};
 
-    /// Picks the field to order people by
-    const ByField = enum { name, age };
+/// Picks the field to order people by
+@[testing] const ByField = enum { name, age };
 
-    const person_less_than = fn(field: ByField, lhs: Person, rhs: Person): bool {
-        match (field) {
-            .age => return lhs.age < rhs.age,
-            .name => {
-                for (0..@min(lhs.name.len, rhs.name.len)) |i| {
-                    if (lhs.name[i] != rhs.name[i]) return lhs.name[i] < rhs.name[i];
-                }
-                return lhs.name.len < rhs.name.len;
-            },
-        }
-    };
-}
+@[testing] const person_less_than = fn(field: ByField, lhs: Person, rhs: Person): bool {
+    match (field) {
+        .age => return lhs.age < rhs.age,
+        .name => {
+            for (0..@min(lhs.name.len, rhs.name.len)) |i| {
+                if (lhs.name[i] != rhs.name[i]) return lhs.name[i] < rhs.name[i];
+            }
+            return lhs.name.len < rhs.name.len;
+        },
+    }
+};
 
 test "sort a struct by a field" {
     let people = [_]Person{
@@ -347,7 +345,7 @@ test "sorts default to ascending order" {
     }
 }
 
-@[derive(std.cmp.Comparable)] const Version = struct { major: u32, minor: u32 };
+@[testing, derive(std.cmp.Comparable)] const Version = struct { major: u32, minor: u32 };
 
 test "a comparable type sorts with no comparator" {
     let versions = [_]mut Version{
@@ -408,7 +406,7 @@ test "sort optionals with empty ones last" {
     }
 }
 
-const IdAndValue = struct {
+@[testing] const IdAndValue = struct {
     id: usize,
     value: i32,
 
@@ -459,27 +457,25 @@ test "stable sort keeps equal items in order across merges" {
     }
 }
 
-@cfg (testing) {
-    /// Orders two parallel arrays by the first, through only `less_than` and `swap` on indices
-    const ParallelContext = struct {
-        keys: []mut u8,
-        values: []mut u8,
+/// Orders two parallel arrays by the first, through only `less_than` and `swap` on indices
+@[testing] const ParallelContext = struct {
+    keys: []mut u8,
+    values: []mut u8,
+};
+
+@[testing] impl SortContext for ParallelContext {
+    pub const less_than = fn(self, a: usize, b: usize): bool {
+        return self.keys[a] < self.keys[b];
     };
 
-    impl SortContext for ParallelContext {
-        pub const less_than = fn(self, a: usize, b: usize): bool {
-            return self.keys[a] < self.keys[b];
-        };
-
-        pub const swap = fn(self, a: usize, b: usize): void {
-            let k = self.keys[a];
-            self.keys[a] = self.keys[b];
-            self.keys[b] = k;
-            let v = self.values[a];
-            self.values[a] = self.values[b];
-            self.values[b] = v;
-        };
-    }
+    pub const swap = fn(self, a: usize, b: usize): void {
+        let k = self.keys[a];
+        self.keys[a] = self.keys[b];
+        self.keys[b] = k;
+        let v = self.values[a];
+        self.values[a] = self.values[b];
+        self.values[b] = v;
+    };
 }
 
 test "context sorts move parallel arrays within a range" {

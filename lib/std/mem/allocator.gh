@@ -418,10 +418,10 @@ pub const Allocator = struct {
 };
 
 @cfg (std.os.HAS_BACKEND) {
-    const FailingAllocator = std.testing.FailingAllocator;
+    @[testing] const FailingAllocator = std.testing.FailingAllocator;
 
     /// Records the last `ret_addr` each operation received
-    const RecordingAllocator = struct {
+    @[testing] const RecordingAllocator = struct {
         pub last_alloc: usize = 0uz,
         pub last_resize: usize = 0uz,
         pub last_remap: usize = 0uz,
@@ -481,7 +481,7 @@ pub const Allocator = struct {
         };
     };
 
-    impl AllocatorVTable for RecordingAllocator {
+    @[testing] impl AllocatorVTable for RecordingAllocator {
         pub const alloc = fn(
             &mut self,
             len: usize,
@@ -528,7 +528,7 @@ pub const Allocator = struct {
     }
 
     /// The `ret_addr` each typed `Allocator` method reported, per operation.
-    const Sites = struct {
+    @[testing] const Sites = struct {
         pub create: usize,
         pub destroy: usize,
         pub alloc: usize,
