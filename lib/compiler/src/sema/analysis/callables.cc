@@ -290,26 +290,20 @@ auto compilation::comptime_copy(const instance&                fn,
                                 std::vector<ip::index>         captures,
                                 sema::type&                    type,
                                 gsl::span<const named_capture> named) -> result<ip::index> {
-    const auto& u{*fn.owner};
-    const auto  node{u.uir->src_of(fn.func).as_opt<ast::node_id>()};
-    ASSERT(node, "a function made into a compile-time value is written in the source");
+    const auto&              u{*fn.owner};
     std::vector<std::string> parts;
     for (const auto& [name, value] : named) {
-        parts.emplace_back(fmt::format(
-            "{}.{}", name, gir::const_value::from_interned(constants(), value).mangle()));
+        parts.emplace_back(fmt::format("{}.{}", name, mangle_value(value)));
     }
 
+    // Named by the function's own symbol, which tells one generic instance's body from another's
     std::ranges::sort(parts);
-    auto symbol{fmt::format("closureconst.cl.{}.{}", node->get_index(), fmt::join(parts, "."))};
-
-    // AST nodes are numbered per module, so another module's literal may already hold the name
-    if (const auto taken{const_functions_.find(symbol)};
-        taken != const_functions_.end() && taken->second->owner.get() != fn.owner.get()) {
-        symbol = fmt::format(
-            "closureconst.cl.{}.m{}.{}", node->get_index(), u.index, fmt::join(parts, "."));
-    }
+    auto symbol{fmt::format("closureconst.cl.{}.{}", fn.symbol, fmt::join(parts, "."))};
 
     if (!const_functions_.contains(symbol)) {
+        // A copy holding compile-time memory only runs at compile time, where that memory lives
+        const bool     holds{std::ranges::any_of(
+            captures, [&](ip::index capture) { return holds_memory(constants(), capture); })};
         member_context member{
             .captures  = std::move(captures),
             .self_type = fn.self_type,
@@ -319,6 +313,7 @@ auto compilation::comptime_copy(const instance&                fn,
         const auto declared{TRY(declare_function(u, fn.decl, fn.func, member))};
         const auto copy{declared.as_opt<function_ref>()};
         ASSERT(copy, "a function's copy under a new symbol is a function too");
+        if (holds) { copy->fn->comptime_only = true; }
         // A global may hold the copy, so its body is always emitted
         const_functions_.emplace(symbol, copy->fn);
     }

@@ -1,0 +1,450 @@
+#include <algorithm>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <fmt/format.h>
+#include <gsl/span>
+#include <stdx/assert.hh>
+#include <stdx/option.hh>
+#include <stdx/result.hh>
+#include <stdx/types.hh>
+
+#include "compiler/codegen/target.hh"
+#include "compiler/gir/layout.hh"
+#include "compiler/ip/index.hh"
+#include "compiler/ip/pool.hh"
+#include "compiler/sema/analysis/analyzer.hh"
+#include "compiler/sema/analysis/comptime.hh"
+#include "compiler/sema/analysis/helpers.hh"
+#include "compiler/sema/analysis/operand.hh"
+#include "compiler/sema/analysis/result.hh"
+#include "compiler/sema/error.hh"
+#include "compiler/sema/type.hh"
+#include "support/big_int.hh"
+
+namespace ghoti::sema::analysis {
+
+namespace {
+
+// Heap addresses at compile time are a block's serial in the high bits and an offset in the low
+constexpr u64 HEAP_ADDRESS_SHIFT{32};
+
+// The cells a byte range overlaps, as indices into the sorted cells
+[[nodiscard]] auto overlapping(const std::vector<heap_cell>& cells, u64 byte, u64 size)
+    -> std::pair<usize, usize> {
+    auto first{static_cast<usize>(std::ranges::lower_bound(cells, byte, {}, &heap_cell::byte) -
+                                  cells.begin())};
+    if (first > 0 && cells[first - 1].byte + cells[first - 1].size > byte) { --first; }
+    auto last{first};
+    while (last < cells.size() && cells[last].byte < byte + size) { ++last; }
+    return {first, last};
+}
+
+} // namespace
+
+auto analyzer::view_element(const memory_view& view, u64 i) const -> comptime_place {
+    if (view.stride == 0) {
+        auto element{view.array};
+        element.path.emplace_back(comptime_step{static_cast<u32>(view.offset + i), view.elem});
+        return element;
+    }
+
+    return comptime_place{
+        .alloc    = view.array.alloc,
+        .path     = {comptime_step{static_cast<u32>(view.offset + (i * view.stride)), view.elem}},
+        .borrowed = true,
+    };
+}
+
+auto analyzer::byte_size(const sema::type& type) const -> u64 {
+    const auto layout{codegen::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
+    return gir::size_of(type, layout);
+}
+
+auto analyzer::is_byte_block(u32 alloc) -> bool {
+    const auto& block{comp_.alloc_at(comptime_place{alloc})};
+    return block.heap && block.heap->cells;
+}
+
+auto analyzer::as_byte_block(const ip::memory_value& memory) -> void {
+    const auto block{comp_.alloc_of(memory)};
+    if (block && block->heap && !block->type && !block->heap->cells) {
+        block->heap->cells.emplace();
+    }
+}
+
+auto analyzer::byte_view(const ip::memory_value& memory, sema::type& held)
+    -> stdx::option<memory_view> {
+    const auto block{comp_.alloc_of(memory)};
+    if (!block || !block->heap || !block->heap->cells || !memory.path.empty()) {
+        return stdx::none;
+    }
+
+    const comptime_place whole{.alloc = memory.alloc, .path = {}, .borrowed = true};
+    const bool           is_mutable{!held.is_constant()};
+    if (const auto slice{held.get_data().as_opt<sema::types::slice>()}) {
+        const auto stride{byte_size(slice->underlying)};
+        if (stride == 0) { return stdx::none; }
+        return memory_view{.array      = whole,
+                           .offset     = memory.offset,
+                           .len        = memory.len,
+                           .elem       = &slice->underlying,
+                           .is_mutable = is_mutable,
+                           .stride     = stride};
+    }
+
+    const auto pointee{sema::pointee_of(held)};
+    if (!pointee) { return stdx::none; }
+    const auto arr{pointee->get_data().as_opt<sema::types::array>()};
+    auto&      elem{arr ? arr->underlying : *pointee};
+    const auto stride{byte_size(elem)};
+    if (stride == 0 || memory.offset > block->heap->len) { return stdx::none; }
+    return memory_view{.array      = whole,
+                       .offset     = memory.offset,
+                       .len        = arr ? arr->len : (block->heap->len - memory.offset) / stride,
+                       .elem       = &elem,
+                       .is_mutable = is_mutable,
+                       .stride     = stride};
+}
+
+auto analyzer::byte_view_of(const operand& held) -> stdx::option<memory_view> {
+    auto&      pool{comp_.constants()};
+    const auto index{comptime_value(held)};
+    if (!index || pool.is_type(*index)) { return stdx::none; }
+    const auto memory{known_as<ip::memory_value>(pool, *index)};
+    if (!memory) { return stdx::none; }
+    return byte_view(*memory, type_of(held));
+}
+
+auto analyzer::load_bytes(const comptime_place& p) -> operand {
+    comp_.note_read(p);
+    const auto& first{p.path.front()};
+    auto&       type{*first.type};
+    const auto  rest{gsl::span<const comptime_step>{p.path}.subspan(1)};
+
+    // A value stored at the offset in this type is read where it is
+    auto&      cells{*comp_.alloc_at(p).heap->cells};
+    const auto at{std::ranges::lower_bound(cells, u64{first.index}, {}, &heap_cell::byte)};
+    if (at != cells.end() && at->byte == first.index &&
+        sema::is_same_unqualified(*at->type, type)) {
+        return read_node(at->contents, type, rest);
+    }
+
+    ASSERT(last_src_, "compile-time memory is read while an instruction is analyzed");
+    const auto whole{gather_bytes(p.alloc, first.index, type, *last_src_)};
+    if (!whole) {
+        return comp_.constants().intern(ip::undefined_value{}, comp_.ctx().get_poison());
+    }
+
+    auto  value{*whole};
+    auto* container{&type};
+    for (const auto& step : rest) {
+        value     = contents_element(value, *container, step);
+        container = step.type.get();
+    }
+    return value;
+}
+
+auto analyzer::store_bytes(const comptime_place& p, ip::index value, const source& src)
+    -> result<void> {
+    const auto& first{p.path.front()};
+    auto&       type{*first.type};
+    const auto  rest{gsl::span<const comptime_step>{p.path}.subspan(1)};
+    if (rest.empty()) {
+        return put_cell(p.alloc, first.index, type, {.whole = value, .parts = {}}, src);
+    }
+
+    // A part is stored into a value of the whole type, made from the bytes when there is none
+    const auto exact{[&] {
+        auto&      cells{*comp_.alloc_at(p).heap->cells};
+        auto       at{std::ranges::lower_bound(cells, u64{first.index}, {}, &heap_cell::byte)};
+        const bool found{at != cells.end() && at->byte == first.index &&
+                         sema::is_same_unqualified(*at->type, type)};
+        return found ? stdx::option<heap_cell&>{*at} : stdx::none;
+    }};
+    if (!exact()) {
+        const auto whole{TRY(gather_bytes(p.alloc, first.index, type, src))};
+        TRY(put_cell(p.alloc, first.index, type, {.whole = whole, .parts = {}}, src));
+    }
+
+    return store_contents(exact()->contents, type, rest, value, src);
+}
+
+auto analyzer::gather_bytes(u32 alloc, u64 byte, sema::type& type, const source& src)
+    -> result<ip::index> {
+    auto&      pool{comp_.constants()};
+    auto&      ctx{comp_.ctx()};
+    const auto size{byte_size(type)};
+    const auto block_len{comp_.alloc_at(comptime_place{alloc}).heap->len};
+    if (byte + size > block_len) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            fmt::format("This read of a '{}' runs past the end of its {}-byte "
+                                        "compile-time block",
+                                        ctx.type_display_name(type),
+                                        block_len));
+    }
+
+    const auto [first,
+                last]{overlapping(*comp_.alloc_at(comptime_place{alloc}).heap->cells, byte, size)};
+    if (first == last) { return pool.intern(ip::undefined_value{}, type); }
+
+    const auto mismatch{[&](const sema::type& held) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            fmt::format("Compile-time memory holding '{}' can't be read as a '{}'",
+                                        ctx.type_display_name(held),
+                                        ctx.type_display_name(type)));
+    }};
+    const auto width{bit_width(type)};
+    if (!width) {
+        return mismatch(*(*comp_.alloc_at(comptime_place{alloc}).heap->cells)[first].type);
+    }
+
+    // Each byte is taken from the value holding it, in the target's byte order
+    const bool little{codegen::target_facts::resolve(ctx.target_opts.triple_str).endian ==
+                      "little"};
+    const auto shift{[&](u64 at, u64 of) { return 8 * (little ? at : of - 1 - at); }};
+    big_int    bits{};
+    u64        covered{0};
+    for (auto i{first}; i < last; ++i) {
+        auto&      cell{(*comp_.alloc_at(comptime_place{alloc}).heap->cells)[i]};
+        auto&      held_type{*cell.type};
+        const auto cell_byte{cell.byte};
+        const auto cell_size{cell.size};
+        const auto held{materialize(cell.contents, held_type)};
+        if (known_is<ip::undefined_value>(pool, held)) { continue; }
+        if (!bit_width(held_type)) { return mismatch(held_type); }
+
+        const auto held_bits{TRY(bits_of(held, held_type, src))};
+        for (auto k{std::max(byte, cell_byte)}; k < std::min(byte + size, cell_byte + cell_size);
+             ++k) {
+            const auto piece{wrap_int(held_bits.shr(shift(k - cell_byte, cell_size)), 8, false)};
+            bits = bits | piece.shl(shift(k - byte, size));
+            ++covered;
+        }
+    }
+
+    if (covered != size) { return pool.intern(ip::undefined_value{}, type); }
+    return value_of_bits(wrap_int(bits, *width, false), type, src);
+}
+
+auto analyzer::put_cell(u32               alloc,
+                        u64               byte,
+                        sema::type&       type,
+                        comptime_contents contents,
+                        const source&     src) -> result<void> {
+    auto&      pool{comp_.constants()};
+    auto&      ctx{comp_.ctx()};
+    const auto size{byte_size(type)};
+    const auto block_len{comp_.alloc_at(comptime_place{alloc}).heap->len};
+    if (byte + size > block_len) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            fmt::format("This write of a '{}' runs past the end of its {}-byte "
+                                        "compile-time block",
+                                        ctx.type_display_name(type),
+                                        block_len));
+    }
+
+    // A value the write only partly covers keeps its other bytes, as bytes
+    std::vector<heap_cell> kept;
+    auto&                  byte_type{ctx.get_int(8, false)};
+    const bool little{codegen::target_facts::resolve(ctx.target_opts.triple_str).endian ==
+                      "little"};
+    const auto [first,
+                last]{overlapping(*comp_.alloc_at(comptime_place{alloc}).heap->cells, byte, size)};
+    for (auto i{first}; i < last; ++i) {
+        auto& cell{(*comp_.alloc_at(comptime_place{alloc}).heap->cells)[i]};
+        if (cell.byte >= byte && cell.byte + cell.size <= byte + size) { continue; }
+
+        auto&      held_type{*cell.type};
+        const auto cell_byte{cell.byte};
+        const auto cell_size{cell.size};
+        const auto held{materialize(cell.contents, held_type)};
+        if (known_is<ip::undefined_value>(pool, held)) { continue; }
+        if (!bit_width(held_type)) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::TYPE_MISMATCH,
+                                fmt::format("This write of a '{}' overwrites part of a '{}' in "
+                                            "compile-time memory",
+                                            ctx.type_display_name(type),
+                                            ctx.type_display_name(held_type)));
+        }
+
+        const auto held_bits{TRY(bits_of(held, held_type, src))};
+        for (auto k{cell_byte}; k < cell_byte + cell_size; ++k) {
+            if (k >= byte && k < byte + size) { continue; }
+            const auto at{k - cell_byte};
+            const auto piece{
+                wrap_int(held_bits.shr(8 * (little ? at : cell_size - 1 - at)), 8, false)};
+            kept.emplace_back<heap_cell>(
+                {.byte     = k,
+                 .size     = 1,
+                 .type     = &byte_type,
+                 .contents = {.whole = intern_int(pool, piece, byte_type), .parts = {}}});
+        }
+    }
+
+    auto& cells{*comp_.alloc_at(comptime_place{alloc}).heap->cells};
+    cells.erase(cells.begin() + static_cast<isize>(first),
+                cells.begin() + static_cast<isize>(last));
+    kept.emplace_back<heap_cell>(
+        {.byte = byte, .size = size, .type = &type, .contents = std::move(contents)});
+    for (auto& cell : kept) {
+        const auto at{std::ranges::lower_bound(cells, cell.byte, {}, &heap_cell::byte)};
+        cells.insert(at, std::move(cell));
+    }
+    return {};
+}
+
+auto analyzer::copy_cells(const memory_view& into, const memory_view& from, const source& src)
+    -> result<bool> {
+    if (into.stride == 0 || from.stride == 0) { return false; }
+    const auto bytes{into.len * into.stride};
+    if (bytes != from.len * from.stride) { return false; }
+
+    // Only whole values copy as they are, so a range that cuts one is copied element by element
+    std::vector<heap_cell> copied;
+    comp_.note_read(from.array);
+    {
+        const auto& cells{*comp_.alloc_at(from.array).heap->cells};
+        const auto [first, last]{overlapping(cells, from.offset, bytes)};
+        for (auto i{first}; i < last; ++i) {
+            const auto& cell{cells[i]};
+            if (cell.byte < from.offset || cell.byte + cell.size > from.offset + bytes) {
+                return false;
+            }
+            copied.emplace_back(cell);
+            copied.back().byte = into.offset + (cell.byte - from.offset);
+        }
+    }
+
+    TRY(check_store(into.array, src));
+    std::erase_if(*comp_.alloc_at(into.array).heap->cells,
+                  [&, lo = into.offset](const heap_cell& cell) {
+                      return cell.byte >= lo && cell.byte + cell.size <= lo + bytes;
+                  });
+    for (auto& cell : copied) {
+        auto& type{*cell.type};
+        TRY(put_cell(into.array.alloc, cell.byte, type, std::move(cell.contents), src));
+    }
+    comp_.note_store(into.array);
+    return true;
+}
+
+auto analyzer::step_memory(ip::index ptr, const big_int& by, const source& src)
+    -> result<stdx::option<ip::index>> {
+    auto&      pool{comp_.constants()};
+    const auto memory{pool.is_type(ptr) ? stdx::none : known_as<ip::memory_value>(pool, ptr)};
+    if (!memory) { return stdx::none; }
+    auto&      type{type_of(operand{ptr})};
+    const auto pointee{sema::pointee_of(type)};
+    if (!pointee) { return stdx::none; }
+
+    as_byte_block(*memory);
+    const auto block{comp_.alloc_of(*memory)};
+    if (!block) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::ESCAPING_LOCAL_REFERENCE,
+                            "This address refers to a compile-time local that has ended");
+    }
+    TRY(check_heap_use(*block, src));
+
+    const auto moved{[&](u64 len, u64 at, const big_int& delta) -> result<u64> {
+        const auto to{big_int{u128{at}} + delta};
+        const auto small{to.to_u128()};
+        if (to.is_negative() || !small || *small > len) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::COMPTIME_EVALUATION_FAILED,
+                                fmt::format("This moves a compile-time pointer outside its "
+                                            "memory, to {} of {}",
+                                            to.to_string(),
+                                            len));
+        }
+        return static_cast<u64>(*small);
+    }};
+
+    // A byte-addressed block moves by whole pointees, anywhere from its start to its end
+    if (block->heap && block->heap->cells && memory->path.empty()) {
+        const auto size{big_int{u128{byte_size(*pointee)}}};
+        auto       stepped{*memory};
+        stepped.offset = TRY(moved(block->heap->len, memory->offset, by * size));
+        return stdx::option<ip::index>{pool.intern(std::move(stepped), type)};
+    }
+
+    if (memory->is_recast) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            "A compile-time pointer cast to another type can't be moved; cast it "
+                            "back to the type its memory has first");
+    }
+
+    // An element of an array moves to its neighbors, up to one past the last
+    const auto at{named_place(*memory)};
+    if (!at || at->path.empty()) { return stdx::none; }
+    auto&      parent{at->path.size() > 1 ? *at->path[at->path.size() - 2].type : *block->type};
+    const auto arr{parent.get_data().as_opt<sema::types::array>()};
+    if (!arr) {
+        if (by.is_zero()) { return stdx::option<ip::index>{ptr}; }
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            "This compile-time pointer points at one value, so it can't move");
+    }
+
+    auto stepped{*memory};
+    stepped.path.back() = static_cast<u32>(TRY(moved(arr->len, memory->path.back(), by)));
+    return stdx::option<ip::index>{pool.intern(std::move(stepped), type)};
+}
+
+auto analyzer::heap_address(const ip::memory_value& memory) -> stdx::option<u64> {
+    const auto block{comp_.alloc_of(memory)};
+    if (!block || !block->heap) { return stdx::none; }
+    const auto base{(block->serial + 1) << HEAP_ADDRESS_SHIFT};
+    if (block->heap->cells) {
+        if (!memory.path.empty()) { return stdx::none; }
+        return base + memory.offset;
+    }
+
+    const auto arr{block->type ? block->type->get_data().as_opt<sema::types::array>() : stdx::none};
+    if (memory.path.empty()) { return base; }
+    if (!arr || memory.path.size() != 1 || memory.is_recast) { return stdx::none; }
+    return base + (memory.path.front() * byte_size(arr->underlying));
+}
+
+auto analyzer::check_in_bounds(const comptime_place& p, const source& src) -> result<void> {
+    const auto past_end{[&] {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            "This compile-time pointer is past the end of its memory");
+    }};
+    auto&      alloc{comp_.alloc_at(p)};
+    if (alloc.heap && alloc.heap->cells) {
+        const auto& first{p.path.front()};
+        if (first.index + byte_size(*first.type) > alloc.heap->len) { return past_end(); }
+        return {};
+    }
+
+    auto container{alloc.type};
+    for (const auto& step : p.path) {
+        if (!container) { break; }
+        if (const auto arr{container->get_data().as_opt<sema::types::array>()};
+            arr && step.index >= arr->len) {
+            return past_end();
+        }
+        container.emplace(*step.type);
+    }
+    return {};
+}
+
+} // namespace ghoti::sema::analysis

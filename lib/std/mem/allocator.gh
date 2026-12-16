@@ -159,7 +159,7 @@ pub const Allocator = struct {
     /// `ptr` should be the return value of `create`, or otherwise
     /// have the same address and alignment property.
     pub const destroy = fn(self, ptr: ^mut auto): void {
-        const T = @TypeOf(*ptr);
+        const T = std.meta.Child(@TypeOf(ptr));
         if comptime (@sizeOf(T) == 0) return;
         let raw = @sliceFromPtr(@ptrCast(^mut u8, ptr), @sizeOf(T));
         return self.raw_free(raw, .of(T), @returnAddress());

@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <bit>
 #include <limits>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -181,15 +182,7 @@ auto analyzer::analyze_alloc_mut(inst_id inst, bool is_comptime_alloc) -> result
     return place{.address = gir::value{slot, *type}, .pointee = type.get(), .is_mutable = true};
 }
 
-auto analyzer::store_comptime(const comptime_place& p, const operand& value, const source& src)
-    -> result<void> {
-    // A field that excludes values is checked as a runtime store to it is
-    if (!p.path.empty()) {
-        auto parent{p};
-        parent.path.pop_back();
-        DISCARD(TRY(checked_field(type_of(operand{parent}), p.path.back().index, value, src)));
-    }
-
+auto analyzer::check_store(const comptime_place& p, const source& src) -> result<void> {
     auto& alloc{comp_.alloc_at(p)};
     // Initializers may run in any order, so none may change what another reads
     if (alloc.lasting && !alloc.heap && comp_.in_initializer()) {
@@ -226,6 +219,21 @@ auto analyzer::store_comptime(const comptime_place& p, const operand& value, con
                             "This compile-time memory became a read-only global, so it can't be "
                             "written");
     }
+    return {};
+}
+
+auto analyzer::store_comptime(const comptime_place& p, const operand& value, const source& src)
+    -> result<void> {
+    // A field that excludes values is checked as a runtime store to it is
+    const bool byte_block{is_byte_block(p.alloc)};
+    if (p.path.size() > (byte_block ? 1U : 0U)) {
+        auto parent{p};
+        parent.path.pop_back();
+        DISCARD(TRY(checked_field(type_of(operand{parent}), p.path.back().index, value, src)));
+    }
+
+    TRY(check_store(p, src));
+    auto& alloc{comp_.alloc_at(p)};
 
     // An element or field is stored in place, over what the memory held
     if (!p.path.empty()) {
@@ -236,6 +244,11 @@ auto analyzer::store_comptime(const comptime_place& p, const operand& value, con
         }()};
         const auto typed{TRY(stored)};
         const auto element{TRY(require_comptime(typed, src))};
+        if (byte_block) {
+            TRY(store_bytes(p, element, src));
+            comp_.note_store(p);
+            return {};
+        }
         const auto whole_type{comp_.alloc_at(p).type};
         ASSERT(whole_type, "only typed compile-time memory has elements");
         TRY(store_contents(comp_.alloc_at(p).contents, *whole_type, p.path, element, src));
@@ -324,11 +337,10 @@ auto analyzer::comptime_range_copy(const operand&   dest,
     // The source is read whole before any element is written, so the two may overlap
     std::vector<operand> elements;
     if (const auto view{TRY(view_of(from, src))}) {
+        // Byte-addressed memory copies the values it holds, whatever type the views read
+        if (TRY(copy_cells(into, *view, src))) { return {}; }
         for (u64 i{0}; i < view->len; ++i) {
-            auto element{view->array};
-            element.path.emplace_back(
-                comptime_step{static_cast<u32>(view->offset + i), view->elem});
-            elements.emplace_back(load_comptime(element));
+            elements.emplace_back(load_comptime(view_element(*view, i)));
         }
     } else {
         auto&      array{comp_.ctx().get_array(
@@ -372,9 +384,7 @@ auto analyzer::comptime_range_copy(const operand&   dest,
     }
 
     for (u64 i{0}; i < into.len; ++i) {
-        auto element{into.array};
-        element.path.emplace_back(comptime_step{static_cast<u32>(into.offset + i), into.elem});
-        TRY(store_comptime(element, elements[static_cast<usize>(i)], src));
+        TRY(store_comptime(view_element(into, i), elements[static_cast<usize>(i)], src));
     }
 
     return {};
@@ -399,26 +409,29 @@ auto analyzer::comptime_fill(const operand& dest, const operand& value, const so
     // Each element takes the value itself, as the runtime fill stores it
     const auto filled{TRY(coerce_to(value, *into.elem, src, {.what = use_site::kind::STORE}))};
     DISCARD(TRY(require_comptime(filled, src)));
-    for (u64 i{0}; i < into.len; ++i) {
-        auto element{into.array};
-        element.path.emplace_back(comptime_step{static_cast<u32>(into.offset + i), into.elem});
-        TRY(store_comptime(element, filled, src));
-    }
+    for (u64 i{0}; i < into.len; ++i) { TRY(store_comptime(view_element(into, i), filled, src)); }
 
     return {};
 }
 
 auto analyzer::load_comptime(const comptime_place& p) -> operand {
+    if (is_byte_block(p.alloc)) { return load_bytes(p); }
     comp_.note_read(p);
-    auto& pool{comp_.constants()};
     auto& alloc{comp_.alloc_at(p)};
-    auto& type{alloc.type.value_or(builtin(sema::type_kind::UNDEFINED))};
+    return read_node(
+        alloc.contents, alloc.type.value_or(builtin(sema::type_kind::UNDEFINED)), p.path);
+}
+
+auto analyzer::read_node(comptime_contents&             root,
+                         sema::type&                    type,
+                         gsl::span<const comptime_step> path) -> ip::index {
+    auto& pool{comp_.constants()};
 
     // Stored parts are read where they are, and what's under them from the whole value
-    comptime_contents*      node{&alloc.contents};
+    comptime_contents*      node{&root};
     stdx::option<ip::index> value;
     auto*                   container{&type};
-    for (const auto& step : p.path) {
+    for (const auto& step : path) {
         if (node) {
             const auto part{std::ranges::lower_bound(
                 node->parts, step.index, {}, &std::pair<u32, comptime_contents>::first)};
@@ -565,6 +578,28 @@ auto analyzer::comptime_copy(const comptime_place& p, const source& src) -> resu
 }
 
 auto analyzer::memory_address(const comptime_place& p, sema::type& type) -> ip::index {
+    // A byte-addressed block's address is its offset, and a part's the path into the value there
+    if (is_byte_block(p.alloc)) {
+        const auto& first{p.path.front()};
+        if (p.path.size() > 1) {
+            ASSERT(last_src_, "compile-time memory is addressed while an instruction is analyzed");
+            DISCARD(store_bytes(
+                comptime_place{.alloc = p.alloc, .path = {first}, .borrowed = true},
+                load_bytes(comptime_place{.alloc = p.alloc, .path = {first}, .borrowed = true})
+                    .as<ip::index>(),
+                *last_src_));
+        }
+        std::vector<u32> rest;
+        for (const auto& step : p.path | std::views::drop(1)) { rest.emplace_back(step.index); }
+        return comp_.constants().intern(ip::memory_value{.alloc     = p.alloc,
+                                                         .path      = std::move(rest),
+                                                         .offset    = first.index,
+                                                         .len       = 0,
+                                                         .serial    = comp_.alloc_at(p).serial,
+                                                         .is_recast = false},
+                                        type);
+    }
+
     std::vector<u32> path;
     path.reserve(p.path.size());
     for (const auto& step : p.path) { path.emplace_back(step.index); }
@@ -581,6 +616,17 @@ auto analyzer::named_place(const ip::memory_value& memory) -> stdx::option<compt
     // Each step's type, from the array, struct, union or slice holding it
     comptime_place p{.alloc = memory.alloc, .path = {}, .borrowed = true};
     auto           type{alloc->type};
+
+    // A part of a byte-addressed block's value starts from the value's own type
+    if (alloc->heap && alloc->heap->cells) {
+        const auto& cells{*alloc->heap->cells};
+        const auto  at{std::ranges::lower_bound(cells, memory.offset, {}, &heap_cell::byte)};
+        if (memory.path.empty() || at == cells.end() || at->byte != memory.offset) {
+            return stdx::none;
+        }
+        p.path.emplace_back(comptime_step{static_cast<u32>(memory.offset), at->type});
+        type.emplace(*at->type);
+    }
     for (const auto i : memory.path) {
         if (!type) { return stdx::none; }
         stdx::option<sema::type&> next;
@@ -620,6 +666,21 @@ auto analyzer::memory_place(const operand& op, const source& src)
     }
     TRY(check_heap_use(*alloc, src));
 
+    // A byte-addressed block is read in the type the address has
+    if (alloc->heap && alloc->heap->cells) {
+        if (!memory->path.empty()) { return named_place(*memory); }
+        auto&      held{type_of(op)};
+        const auto slice{held.get_data().as_opt<sema::types::slice>()};
+        const auto pointee{slice ? stdx::option<sema::type&>{slice->underlying}
+                                 : sema::pointee_of(held)};
+        if (!pointee) { return stdx::none; }
+        return stdx::option<comptime_place>{comptime_place{
+            .alloc    = memory->alloc,
+            .path     = {comptime_step{static_cast<u32>(memory->offset), &*pointee}},
+            .borrowed = true,
+        }};
+    }
+
     const auto p{named_place(*memory)};
     const auto through{sema::pointee_of(type_of(op))};
     const bool twins{p && through && sentinel_twins(type_of(operand{*p}), *through)};
@@ -646,7 +707,7 @@ auto analyzer::check_heap_use(const comptime_alloc& block, const source& src) ->
                             "This compile-time memory is used after it was freed",
                             block.heap->freed);
     }
-    if (!block.type) {
+    if (!block.type && !block.heap->cells) {
         return comp_.report(u_,
                             src,
                             sema::error::COMPTIME_EVALUATION_FAILED,
@@ -716,6 +777,13 @@ auto analyzer::frozen_address(const ip::memory_value& memory,
     }
     if (!block->heap) { return pool.intern(memory, type); }
     TRY(check_heap_use(*block, src));
+    if (block->heap->cells) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            "Compile-time memory used as bytes, as by `std.mem.Allocator."
+                            "alloc_layout`, can't become a global yet");
+    }
 
     const bool addresses{type.get_kind() == sema::type_kind::POINTER ||
                          type.get_kind() == sema::type_kind::SLICE ||
@@ -976,6 +1044,9 @@ auto analyzer::type_heap_block(const ip::memory_value& memory,
 
 auto analyzer::recast_memory(ip::memory_value memory, sema::type& target, const source& src)
     -> result<ip::index> {
+    if (const auto block{comp_.alloc_of(memory)}; block && block->heap && block->heap->cells) {
+        return comp_.constants().intern(std::move(memory), target);
+    }
     if (const auto block{comp_.alloc_of(memory)}; block && block->heap && !block->type) {
         return type_heap_block(memory, *block, target, src);
     }
@@ -1045,6 +1116,7 @@ auto analyzer::view_of(const operand& object, const source& src)
 
     const auto held{held_address(object)};
     if (const auto p{held.as_opt<comptime_place>()}) { return array_view(*p, 0, stdx::none); }
+    if (const auto bytes{byte_view_of(held)}) { return bytes; }
 
     const auto index{comptime_value(held)};
     const auto place{TRY(memory_place(held, src))};
@@ -1059,6 +1131,21 @@ auto analyzer::view_of(const operand& object, const source& src)
 }
 
 auto analyzer::memory_slice(const memory_view& view, u64 lo, u64 hi) -> ip::index {
+    if (view.stride != 0) {
+        auto& bytes_type{comp_.ctx().get_slice(view.is_mutable ? sema::types::mut::MUTABLE
+                                                               : sema::types::mut::CONSTANT,
+                                               false,
+                                               *view.elem)};
+        return comp_.constants().intern(
+            ip::memory_value{.alloc     = view.array.alloc,
+                             .path      = {},
+                             .offset    = view.offset + (lo * view.stride),
+                             .len       = hi - lo,
+                             .serial    = comp_.alloc_at(view.array).serial,
+                             .is_recast = false},
+            bytes_type);
+    }
+
     auto&            slice_type{comp_.ctx().get_slice(view.is_mutable ? sema::types::mut::MUTABLE
                                                                       : sema::types::mut::CONSTANT,
                                                       false,
@@ -1092,6 +1179,8 @@ auto analyzer::slice_from(ip::index ptr, u64 len, sema::type& slice_type, const 
     }
 
     if (const auto memory{known_as<ip::memory_value>(pool, ptr)}) {
+        as_byte_block(*memory);
+
         // Recast memory has no elements of this type, so its slice only carries the address
         if (memory->is_recast) {
             auto raw{*memory};
@@ -1142,6 +1231,23 @@ auto analyzer::with_length(ip::index slice, ip::index len, const source& src) ->
 
     // A view is measured against the whole array, which a shorter slice may grow back into
     if (const auto memory{known_as<ip::memory_value>(pool, slice)}) {
+        // A byte-addressed block holds as many elements as fit before its end
+        if (const auto view{byte_view(*memory, slice_type)}) {
+            const auto block_len{comp_.alloc_at(view->array).heap->len};
+            if (*small > (block_len - view->offset) / view->stride) {
+                return comp_.report(u_,
+                                    src,
+                                    sema::error::COMPTIME_EVALUATION_FAILED,
+                                    fmt::format("A compile-time slice can't hold {} elements, as "
+                                                "its memory ends after {}",
+                                                *small,
+                                                (block_len - view->offset) / view->stride));
+            }
+            auto resized{*memory};
+            resized.len = static_cast<u64>(*small);
+            return pool.intern(std::move(resized), slice_type);
+        }
+
         const auto at{memory->is_recast ? stdx::none : TRY(memory_place(operand{slice}, src))};
         const auto arr{at ? type_of(operand{*at}).get_data().as_opt<sema::types::array>()
                           : stdx::none};
@@ -1166,6 +1272,7 @@ auto analyzer::with_length(ip::index slice, ip::index len, const source& src) ->
 
 auto analyzer::pointed_view(const operand& held, const source& src)
     -> result<stdx::option<memory_view>> {
+    if (const auto bytes{byte_view_of(held)}) { return bytes; }
     const auto at{TRY(memory_place(held, src))};
     if (!at || at->path.empty()) { return stdx::none; }
     auto parent{*at};
@@ -1200,9 +1307,7 @@ auto analyzer::memory_element(const operand& object, ref index_ref, const source
             u_, src, sema::error::COMPTIME_EVALUATION_FAILED, "index out of bounds");
     }
 
-    auto element{view->array};
-    element.path.emplace_back(
-        comptime_step{static_cast<u32>(view->offset + static_cast<u64>(*small)), view->elem});
+    auto element{view_element(*view, static_cast<u64>(*small))};
     return stdx::option<comptime_place>{std::move(element)};
 }
 
@@ -1236,8 +1341,7 @@ auto analyzer::memory_field(const operand& object, std::string_view name, const 
         return operand{comp_.constants().intern(view->len, builtin(sema::type_kind::USIZE))};
     }
 
-    auto first{view->array};
-    first.path.emplace_back(comptime_step{static_cast<u32>(view->offset), view->elem});
+    const auto first{view_element(*view, 0)};
     auto& ptr_type{comp_.ctx().get_pointer(
         view->is_mutable ? sema::types::mut::MUTABLE : sema::types::mut::CONSTANT, *view->elem)};
     return operand{memory_address(first, ptr_type)};

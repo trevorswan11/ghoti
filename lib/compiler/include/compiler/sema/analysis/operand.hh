@@ -191,6 +191,8 @@ struct memory_view {
     u64                        len;
     gsl::not_null<sema::type*> elem;
     bool                       is_mutable;
+    // The bytes between elements in a byte-addressed block, where `offset` counts bytes
+    u64 stride{0};
 };
 
 // An immutable runtime value kept in a slot, read by loading it and addressed where it lies

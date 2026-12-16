@@ -1281,6 +1281,15 @@ auto analyzer::unary_cast(inst_id inst, builtin_t which, ref operand_ref) -> res
                 return operand{intern_int(pool, *number, builtin(sema::type_kind::USIZE))};
             }
 
+            // Heap memory's number is its block and offset, for compile-time code to compare
+            if (const auto memory{known_as<ip::memory_value>(pool, *known)};
+                memory && is_comptime() && !comp_.speculating()) {
+                if (const auto address{heap_address(*memory)}) {
+                    comp_.note_differs_at_runtime();
+                    return operand{pool.intern(*address, builtin(sema::type_kind::USIZE))};
+                }
+            }
+
             // A runtime body reads the address where the value is stored
             if (is_comptime()) { return comp_.needs_runtime(u_, src); }
             return cast_value(instruction_kind::INT_FROM_PTR,

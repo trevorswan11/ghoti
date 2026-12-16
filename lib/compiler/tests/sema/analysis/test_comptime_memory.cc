@@ -1037,4 +1037,96 @@ TEST_CASE("A compile-time slice is cast to its sentinel form and coerces back") 
     CHECK(run.int_value("v") == 33);
 }
 
+TEST_CASE("A heap block used as bytes holds values of any type at any offset") {
+    const auto run{helpers::analyze_accepted(std::string{HEAP} + R"(
+        const V = @Vector(16, u8);
+        const masked = fn(): u32 {
+            let raw = @sliceFromPtr(heap(64, 16), 64uz);
+            let ctrl = raw.ptr + 32;
+            @memset(@sliceFromPtr(ctrl, 32uz), 0xff);
+            *(ctrl + 2) = 7;
+            let v: V = @maskedLoad(@ptrCast(^u8, ctrl), @splat(@Vector(16, bool), true), undefined);
+            return @as(u32, v[2]) * 1000 + v[0];
+        };
+        const vectors = fn(): u32 {
+            let raw = @sliceFromPtr(heap(64, 16), 64uz);
+            let ctrl = raw.ptr + 32;
+            @memset(@sliceFromPtr(ctrl, 32uz), 0xff);
+            *@ptrCast(^align(16) mut V, @alignCast(^align(16) mut u8, ctrl)) = @splat(3);
+            *(ctrl + 4) = 9;
+            return @as(u32, *(ctrl + 3)) * 10000 + @as(u32, *(ctrl + 4)) * 1000 + *(ctrl + 20);
+        };
+        const T = struct { u32, u64 };
+        const buckets = fn(): u64 {
+            let raw = @sliceFromPtr(heap(64, 16), 64uz);
+            let base = @ptrCast(^mut T, raw.ptr + 32);
+            let first = base - 1;
+            let second = base - 2;
+            *first = .{ 1, 10 };
+            *second = .{ 2, 20 };
+            let other = @sliceFromPtr(heap(64, 16), 64uz);
+            let copy = @ptrCast(^mut T, other.ptr + 16);
+            @memcpy(@sliceFromPtr(@ptrCast(^mut u8, copy), 16uz),
+                    @sliceFromPtr(@ptrCast(^mut u8, first), 16uz));
+            let gap = @intFromPtr(base) - @intFromPtr(second);
+            return first.1 + second.1 * 100 + copy.1 * 10000 + @as(u64, @intCast(gap)) * 1000000;
+        };
+        const in_vector: i32 = @intCast(masked());
+        const stored_vector: i32 = @intCast(vectors());
+        const in_buckets: i64 = @intCast(buckets());
+    )")};
+    CHECK(run.int_value("in_vector") == 7'255);
+    CHECK(run.int_value("stored_vector") == 39'255);
+    CHECK(run.int_value("in_buckets") == 10 + 2'000 + 100'000 + 32'000'000);
+}
+
+TEST_CASE("A compile-time pointer moves within its memory") {
+    const auto run{helpers::analyze_accepted(std::string{HEAP} + R"(
+        const local = fn(): i32 {
+            let mut a: [4]mut i32 = .{ 1, 2, 3, 4 };
+            let p = ^mut a[0] + 3;
+            let q = p - 2;
+            *q = 20;
+            return *p + a[1];
+        };
+        const heap_array = fn(): i32 {
+            let p = @ptrCast(^mut i32, heap(16, 4));
+            *(p + 3) = 5;
+            return *(p + 3);
+        };
+        const moved: i32 = local();
+        const in_heap: i32 = heap_array();
+    )")};
+    CHECK(run.int_value("moved") == 24);
+    CHECK(run.int_value("in_heap") == 5);
+
+    const auto messages{helpers::analysis_run{std::string{HEAP} + R"(
+        const t = fn(): u8 {
+            let raw = @sliceFromPtr(heap(8, 1), 8uz);
+            let p = raw.ptr + 9;
+            return *p;
+        };
+        const v = t();
+    )"}
+                            .messages()};
+    CHECK(std::ranges::any_of(messages, [](const std::string& m) {
+        return m.starts_with("This moves a compile-time pointer outside its memory");
+    }));
+}
+
+TEST_CASE("A heap block used as bytes can't become a global") {
+    const auto messages{helpers::analysis_run{std::string{HEAP} + R"(
+        const make = fn(): []u8 {
+            let raw = @sliceFromPtr(heap(8, 1), 8uz);
+            @memset(raw, 1);
+            return raw;
+        };
+        const kept: []u8 = make();
+    )"}
+                            .messages()};
+    CHECK(std::ranges::any_of(messages, [](const std::string& m) {
+        return m.starts_with("Compile-time memory used as bytes");
+    }));
+}
+
 } // namespace ghoti::tests

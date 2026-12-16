@@ -708,9 +708,9 @@ test read_packed_int {
 }
 
 /// Calculates the distance between two pointers as `to` - `from`.
-/// The returned value is in units of T = @TypeOf(*to, *from): the distance in bytes divided by @sizeOf(T).
+/// The returned value is in units of `T`, what `to` points at: the distance in bytes divided by `@sizeOf(T)`.
 @[inline(.always)] pub const offset_from = fn(to: ^auto, from: @TypeOf(to)): isize {
-    const T = @TypeOf(*to);
+    const T = std.meta.Child(@TypeOf(to));
     return @divExact(
         @bitCast(isize, @intFromPtr(to)) - @bitCast(isize, @intFromPtr(from)),
         @sizeOf(T),

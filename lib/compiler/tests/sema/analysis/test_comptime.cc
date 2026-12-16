@@ -1341,4 +1341,56 @@ TEST_CASE("A known slice's pointer has the slice's mutability") {
     CHECK(run.int_value("len") == 0);
 }
 
+TEST_CASE("A compile-time closure over an address reads what it points at when called") {
+    const auto run{helpers::analyze_accepted(R"(
+        const find = fn(arr: &[3]u32, eq: impl Fn(x: u32): bool): u32 {
+            for (0..3) |i| { if (eq(arr[i])) return @intCast(i); }
+            return 9;
+        };
+        const get = fn(arr: &[3]u32, q: &u32): u32 {
+            return find(arr, fn(x: u32): bool { return x == *q; });
+        };
+        const S = struct {
+            arr: [4]i32,
+            const at = fn(&self, i: usize): i32 { return self.arr[i]; };
+            const find = fn(&mut self, eq: impl Fn(item: i32): bool): i32 {
+                let eq_index = fn(i: usize): bool { return eq(self.at(i)); };
+                return if (eq_index(2)) 1 else 0;
+            };
+        };
+        const each = fn(): u32 {
+            let arr: [3]u32 = .{ 5, 6, 7 };
+            let k0: u32 = 5;
+            let k1: u32 = 6;
+            let k2: u32 = 7;
+            return get(&arr, &k0) * 100 + get(&arr, &k1) * 10 + get(&arr, &k2);
+        };
+        const through_self = fn(): i32 {
+            let mut s: S = .{ .arr = .{ 1, 2, 3, 4 } };
+            let want: i32 = 3;
+            return s.find(fn(item: i32): bool { return item == want; });
+        };
+        const Box = fn(comptime T: type): type {
+            return struct {
+                const apply = fn(seed: u64, f: impl Fn(x: u64): T): T {
+                    let wrapped = fn(x: u64): T { return f(x + seed); };
+                    return wrapped(1);
+                };
+            };
+        };
+        const instances = fn(): u64 {
+            const seed: u64 = 10;
+            let wide = Box(u64).apply(seed, fn(x: u64): u64 { return x * 2; });
+            let narrow = Box(u8).apply(seed, fn(x: u64): u8 { return @intCast(x); });
+            return wide * 100 + narrow;
+        };
+        const indices: i32 = @intCast(each());
+        const via_self = through_self();
+        const per_instance: i64 = @intCast(instances());
+    )")};
+    CHECK(run.int_value("indices") == 12);
+    CHECK(run.int_value("via_self") == 1);
+    CHECK(run.int_value("per_instance") == 2'211);
+}
+
 } // namespace ghoti::tests

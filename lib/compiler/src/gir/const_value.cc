@@ -313,7 +313,11 @@ auto const_value::hash() const noexcept -> u64 {
                         h.combine(fh.finalize());
                     }
                 },
-                [&](const const_addr& a) { h.combine<std::string_view>(a.symbol); },
+                [&](const const_addr& a) {
+                    h.combine<std::string_view>(a.symbol);
+                    for (const auto step : a.path) { h.combine(step); }
+                    for (const auto& v : a.pointee) { h.combine(v.hash()); }
+                },
                 [&](const const_ref& r) {
                     h.combine(r.frame);
                     h.combine<std::string_view>(r.binding);
@@ -389,7 +393,16 @@ auto const_value::mangle() const -> std::string {
             std::ranges::sort(parts);
             return fmt::format("cl.{}.{}", c.fn_node.get_index(), fmt::join(parts, "."));
         },
-        [](const const_addr& a) { return fmt::format("addr.{}", a.symbol); },
+        [](const const_addr& a) {
+            // An address with no symbol is spelled by what it points at, a part by its path
+            std::vector<std::string> parts{fmt::format("addr.{}", a.symbol)};
+            for (const auto step : a.path) { parts.emplace_back(fmt::format("p{}", step)); }
+            if (a.len) { parts.emplace_back(fmt::format("n{}", *a.len)); }
+            if (a.symbol.empty()) {
+                for (const auto& v : a.pointee) { parts.emplace_back(v.mangle()); }
+            }
+            return fmt::format("{}", fmt::join(parts, "."));
+        },
         [](const const_ref& r) { return fmt::format("ref.{}.{}", r.frame, r.binding); },
         [](const const_dyn_fat_ptr& d) {
             return fmt::format("dyn.{}.{}", d.data_symbol, d.vtable_symbol);

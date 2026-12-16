@@ -28,6 +28,14 @@ struct comptime_contents {
 // The serial of an allocation that has ended, which no address carries
 constexpr u64 ENDED_ALLOC{std::numeric_limits<u64>::max()};
 
+// A value a byte-addressed block holds at an offset, in its own type
+struct heap_cell {
+    u64                        byte;
+    u64                        size;
+    gsl::not_null<sema::type*> type;
+    comptime_contents          contents;
+};
+
 // A `@comptimeAlloc` block, which lasts until the compilation ends
 struct heap_block {
     u64 len;
@@ -38,6 +46,8 @@ struct heap_block {
     stdx::option<std::string> frozen{};
     // What the global holds, none while its contents are still being frozen
     stdx::option<ip::index> frozen_value{};
+    // Values by byte offset, sorted, once the block is used as bytes rather than as one array
+    stdx::option<std::vector<heap_cell>> cells{};
 };
 
 // Mutable compile-time state, which only stores change
