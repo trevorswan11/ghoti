@@ -867,16 +867,62 @@ auto analyzer::builtin_overflow(syntax::builtin_t    which,
     }
 
     // Both operands become the result's type, except a typed shift count
-    TRY(require_runtime(src));
     auto&      wrapped{*ctx.pool.value_type(peer)};
     const bool untyped_count{rhs_type.get_kind() == sema::type_kind::COMPTIME_INT};
     const auto a{TRY(coerce_to(lhs, wrapped, src, {.what = use_site::kind::STORE}))};
     const auto b{!is_shift || untyped_count
                      ? TRY(coerce_to(rhs, wrapped, src, {.what = use_site::kind::STORE}))
                      : rhs};
+    if (const auto folded{TRY(fold_overflow(which, a, b, wrapped, src))}) { return *folded; }
+
+    TRY(require_runtime(src));
     const auto a_value{TRY(as_runtime(a, src))};
     const auto b_value{TRY(as_runtime(b, src))};
     return paired(a_value, b_value, wrapped, builtin(sema::type_kind::BOOL));
+}
+
+auto analyzer::fold_overflow(syntax::builtin_t which,
+                             const operand&    lhs,
+                             const operand&    rhs,
+                             sema::type&       wrapped,
+                             const source&     src) -> result<stdx::option<operand>> {
+    auto&      pool{comp_.constants()};
+    const auto a_known{comptime_value(lhs)};
+    const auto b_known{comptime_value(rhs)};
+    const auto a{a_known ? int_of(pool, *a_known) : stdx::none};
+    const auto b{b_known ? int_of(pool, *b_known) : stdx::none};
+    if (!a || !b) { return stdx::none; }
+
+    const auto domain{domain_of(wrapped)};
+    if (which == syntax::builtin_t::SHL_WITH_OVERFLOW) {
+        const auto count{b->to_u128()};
+        if (!count || *count >= domain.bits) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::COMPTIME_EVALUATION_FAILED,
+                                fmt::format("'@shlWithOverflow' shifts a {}-bit integer by {}",
+                                            domain.bits,
+                                            b->to_string()));
+        }
+    }
+
+    const auto exact{[&] {
+        switch (which) {
+        case syntax::builtin_t::ADD_WITH_OVERFLOW: return *a + *b;
+        case syntax::builtin_t::SUB_WITH_OVERFLOW: return *a - *b;
+        case syntax::builtin_t::MUL_WITH_OVERFLOW: return *a * *b;
+        default:                                   return a->shl(static_cast<u64>(*b->to_u128()));
+        }
+    }()};
+
+    // The flag says whether the exact result didn't fit what wraps it
+    const auto result{wrap_int(exact, domain.bits, domain.is_signed)};
+    auto&      flag{builtin(sema::type_kind::BOOL)};
+    const std::array<gsl::not_null<sema::type*>, 2> elements{&wrapped, &flag};
+    auto&                                           pair{*TRY(tuple_type(elements, false, src))};
+    const std::vector<stdx::option<ip::index>>      values{intern_int(pool, result, wrapped),
+                                                           pool.intern(result != exact, flag)};
+    return operand{pool.intern(ip::aggregate_value{values}, pair)};
 }
 
 auto analyzer::byte_count(const gir::value& count, usize elem_bytes) -> gir::value {

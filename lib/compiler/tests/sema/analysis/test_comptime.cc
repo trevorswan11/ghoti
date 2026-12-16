@@ -21,6 +21,7 @@
 #include "compiler/sema/sema.hh"
 #include "compiler/sema/type.hh"
 #include "helpers/analysis.hh"
+#include "helpers/analysis_run.hh"
 #include "helpers/sema.hh"
 #include "support/big_int.hh"
 #include "support/int128.hh"
@@ -1286,6 +1287,58 @@ TEST_CASE("@compileError: a generic's error is reported from its instantiation")
     )")};
     CHECK(std::ranges::contains(res.codes, sema::error::COMPILE_ERROR_REACHED));
     CHECK(res.message_contains("not a bool: comptime_float"));
+}
+
+TEST_CASE("The `*WithOverflow` builtins fold at compile time") {
+    const auto run{helpers::analyze_accepted(R"(
+        const flag = fn(b: bool): i32 { return if (b) 1 else 0; };
+        const add = fn(a: u8, b: u8): i32 {
+            let r = @addWithOverflow(a, b);
+            return @as(i32, r[0]) * 10 + flag(r[1]);
+        };
+        const sub = fn(a: i8, b: i8): i32 {
+            let r = @subWithOverflow(a, b);
+            return @as(i32, r[0]) * 10 + flag(r[1]);
+        };
+        const mul = fn(a: u16, b: u16): i32 {
+            let r = @mulWithOverflow(a, b);
+            return @as(i32, r[0]) * 10 + flag(r[1]);
+        };
+        const shl = fn(a: u8, b: u8): i32 {
+            let r = @shlWithOverflow(a, b);
+            return @as(i32, r[0]) * 10 + flag(r[1]);
+        };
+        const add_fits = add(200, 50);
+        const add_wraps = add(200, 100);
+        const sub_wraps = sub(-128, 1);
+        const mul_wraps = mul(300, 300);
+        const shl_fits = shl(3, 2);
+        const shl_wraps = shl(129, 1);
+    )")};
+    CHECK(run.int_value("add_fits") == 2'500);
+    CHECK(run.int_value("add_wraps") == 441);
+    CHECK(run.int_value("sub_wraps") == 1'271);
+    CHECK(run.int_value("mul_wraps") == 244'641);
+    CHECK(run.int_value("shl_fits") == 120);
+    CHECK(run.int_value("shl_wraps") == 21);
+
+    CHECK(helpers::raised(R"(
+        const shl = fn(a: u8, b: u8): bool { return @shlWithOverflow(a, b)[1]; };
+        const v = shl(1, 8);
+    )",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+}
+
+TEST_CASE("A known slice's pointer has the slice's mutability") {
+    const auto run{helpers::analyze_accepted(R"(
+        const t = fn(): usize {
+            let e: []mut usize = &.{};
+            let s: []mut usize = @sliceFromPtr(e.ptr, 0uz);
+            return s.len;
+        };
+        const len: i32 = @intCast(t());
+    )")};
+    CHECK(run.int_value("len") == 0);
 }
 
 } // namespace ghoti::tests
