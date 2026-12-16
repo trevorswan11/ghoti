@@ -1,0 +1,111 @@
+package pages
+
+templ SyntaxComptimeAllocationPage() {
+	<h1>Compile-time Allocation</h1>
+	<p>
+		Compile-time code can allocate memory, so containers like <code>std.ArrayList</code> run at compile time, and what they build can be kept in a <code>const</code> that runtime code reads.
+	</p>
+	<pre>
+		<code class="language-ghoti">
+			{ `const primes_below = fn(alloc: std.mem.Allocator, n: u32): []u32 {
+    let mut list: std.ArrayList(u32) = .empty;
+    for (2u32..n) |i| {
+        let mut prime = true;
+        for (list.items) |p| {
+            if (i % p == 0) { prime = false; break; }
+        }
+        if (prime) list.push(alloc, i)!;
+    }
+    return list.into_owned_slice(alloc)!;
+};
+
+const primes: []u32 = primes_below(std.heap.comptime_allocator, 1000);
+
+pub const main = fn(): i32 {
+    return @intCast(primes[3]); // 7, read from a global in the program
+};` }
+		</code>
+	</pre>
+	<ul>
+		<li>The same function runs at runtime with any other allocator, so take the allocator as a parameter</li>
+		<li>A compile-time loop that runs more than 256 times needs a higher <code>{ "@setEvalUnrollLimit" }</code></li>
+	</ul>
+	<h2>The allocator</h2>
+	<ul>
+		<li>
+			<code>std.heap.comptime_allocator</code> is a <code>std.mem.Allocator</code> that only compile-time code can use
+			<ul>
+				<li>Using it at runtime is an error: it holds the address of compile-time memory, which runtime code has no storage for</li>
+				<li>It can't grow a block in place, so <code>resize</code> and <code>remap</code> always decline and callers allocate, copy and free</li>
+				<li>A block never freed isn't a leak: the compiler reclaims it</li>
+				<li>The language server stops compile-time allocations past its <code>comptimeHeapLimit</code> setting, 256 MiB of blocks not yet freed by default</li>
+			</ul>
+		</li>
+		<li>
+			It is built on two builtins, which only compile-time code may call
+			<ul>
+				<li><code>{ "@comptimeAlloc(len, alignment)" }</code> makes a block of <code>len</code> bytes and returns a <code>{ "^mut u8" }</code> to it</li>
+				<li><code>{ "@comptimeFree(ptr)" }</code> frees a block, given a pointer to its start</li>
+				<li>Every function is also checked as runtime code, so one that calls them directly puts the call in <code>{ "if comptime { ... }" }</code></li>
+			</ul>
+		</li>
+	</ul>
+	<h2>Blocks have a type</h2>
+	<ul>
+		<li>
+			Compile-time memory holds values, not bytes, so a block takes its type from its first <code>{ "@ptrCast(^mut T, p)" }</code>, which makes it an array of <code>{ "len / @sizeOf(T)" }</code> undefined <code>T</code>s
+			<ul>
+				<li><code>std.mem.Allocator.alloc</code> and <code>create</code> cast straight after allocating, so they give the block its type</li>
+				<li>A length that isn't a whole number of <code>T</code>, or a <code>T</code> aligned more than the block, is an error</li>
+				<li>Reading or writing a block before it has a type is an error. A cast to <code>{ "^mut opaque" }</code> leaves it untyped</li>
+			</ul>
+		</li>
+		<li>A pointer may be cast to another type and back, as <code>free</code> does through <code>{ "[]mut u8" }</code>, but reading or writing through a type the memory doesn't have is an error. A slice may be cast to and from its sentinel form, <code>{ "[]T" }</code> and <code>{ "[:0]T" }</code></li>
+		<li>Code that computes on an address's number, such as <code>{ "@intFromPtr" }</code>, can't run on compile-time memory</li>
+	</ul>
+	<h2>Mistakes are errors</h2>
+	<ul>
+		<li>Using a block after freeing it, or freeing it twice, is an error at the use, with a note at the <code>free</code></li>
+		<li>Freeing anything but the start of a block, or memory that didn't come from <code>{ "@comptimeAlloc" }</code>, is an error</li>
+		<li>Writing compile-time memory through a reference from inside a runtime branch is an error, as writing a <code>comptime let mut</code> there is</li>
+	</ul>
+	<h2>Keeping what was built</h2>
+	<ul>
+		<li>
+			A block that reaches a module-level declaration, runtime code through a <code>comptime</code> expression, or a <code>comptime</code> parameter becomes a hidden read-only global in the program
+			<ul>
+				<li>Only what the value reaches is kept, one global per block, so two pointers into one block still compare equal and blocks that point at each other link up</li>
+				<li>Compile-time code can still read through the kept value</li>
+			</ul>
+		</li>
+		<li>
+			The global is read-only
+			<ul>
+				<li>A <code>{ "[]mut T" }</code> or <code>{ "^mut T" }</code> into it is an error, so return <code>{ "[]T" }</code>. A <code>std.ArrayList</code> can't itself be a <code>const</code>, but its owned slice can</li>
+				<li>Writing or freeing a block after it was kept is an error</li>
+			</ul>
+		</li>
+		<li>A function returning a slice of one of its own <code>let mut</code> locals is still an error, since the local ends with the call. Allocate the memory with <code>std.heap.comptime_allocator</code> instead</li>
+		<li>A call whose result holds compile-time memory runs again each time, so two equal calls get two blocks</li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `const Node = struct { value: i32, next: ^Node };
+
+const ring = fn(alloc: std.mem.Allocator): ^Node {
+    let a = alloc.create(Node)!;
+    let b = alloc.create(Node)!;
+    *a = .{ .value = 1, .next = b };
+    *b = .{ .value = 2, .next = a };
+    return a;
+};
+
+const start: ^Node = ring(std.heap.comptime_allocator); // two globals, pointing at each other` }
+		</code>
+	</pre>
+	<h2>Limits</h2>
+	<ul>
+		<li><code>std.HashMap</code> and <code>std.HashSet</code> lay out several arrays in one allocation and compute on addresses, so they don't run at compile time yet</li>
+		<li>A block over 2<sup>24</sup> elements can't become a global</li>
+	</ul>
+}

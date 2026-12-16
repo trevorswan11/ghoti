@@ -1890,6 +1890,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - An instance given a block as a `comptime` argument is named by the block's contents
 - Fixed: a module-level `const` holding the address of part of another global, like a slice of it, was emitted zeroed when nothing else named that global (#1294)
 - Fixed: indexing a slice of a `let mut` global at compile time crashed the compiler; it is now the error a runtime value there gives (#1294)
+- `std.mem.join`, `Allocator.dupe`, `Allocator.dupeZ` and `std.fmt.alloc_print` run at compile time with `std.heap.comptime_allocator` (#1295)
+    - At compile time a pointer may be cast between a slice and its sentinel form, as `*@ptrCast(^mut [:0]mut T, ^mut s)`, and a known `[:0]T` that isn't a string coerces to `[]T`
+- The language server stops compile-time allocations past `comptimeHeapLimit`, 256 MiB of blocks not yet freed by default (#1295)
+- A "Compile-time Allocation" docs page (#1295)
 - `@addWithOverflow`, `@subWithOverflow`, `@mulWithOverflow` and `@shlWithOverflow` work at compile time, where they needed runtime, so `std.math.checked_add` and its kin fold (#1293)
 - Fixed: compile-time code storing through a reference from inside a runtime branch, as `if (x) { comptime { bump(&mut n); } }`, changed `n` as if the branch always ran; it is now the error a direct store there gives (#1293)
 - Fixed: runtime code the compiler tried at compile time and then gave up on could keep its stores to compile-time memory made before it (#1293)
