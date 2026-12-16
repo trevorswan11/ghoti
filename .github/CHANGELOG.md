@@ -2038,3 +2038,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Uses SIMD probing for efficiency and Rapidhash as its backing hasher by default
 - `std.process.env_var(allocator, name)` reads an environment variable into memory from `allocator`, or says it is `not_present`, its name `invalid_name`, the allocator `out_of_memory`, or the value `not_unicode` on Windows. A build script can read what its `env` names with it
 - `std.mem.join(T, alloc, separator, slices)` copies slices of any element type end to end into one from `alloc`, with `separator` between each two; an empty separator concatenates them
+- `std.fmt.parse_float(T, s)` parses a float of any width correctly rounded, ties to even, next to `parse_int` (#1315)
+    - Ported from Zig's and Rust's fast_float lineage: an exact fast path, Eisel-Lemire for `f16`, `f32` and `f64`, and a big-decimal slow path for the cases it can't decide and for `f80` and `f128`
+    - It takes an optional sign, digits with an optional '.', an optional exponent, and `inf`, `infinity` or `nan` in any case. Out of range values become infinity or zero
+    - `std.fmt.parse_float_literal(T, s)` also takes '_' separators and hex floats such as `0x1.8p3`, as `parse_int_literal` does for integers
+    - Both fail with a `std.fmt.ParseFloatError`, `empty` or `invalid`, which `std.fmt.Error` includes
