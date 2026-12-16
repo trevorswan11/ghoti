@@ -113,7 +113,7 @@ const start: ^Node = ring(std.heap.comptime_allocator); // two globals, pointing
 				<li>Copying bytes copies whole values, so a <code>{ "@memcpy" }</code> of a struct's bytes copies the struct</li>
 			</ul>
 		</li>
-		<li><code>std.HashMap</code> and <code>std.HashSet</code> lay their tables out this way, and run at compile time. A map made there hashes with a fixed seed, since compile time has no randomness</li>
+		<li><code>std.HashMap</code> and <code>std.HashSet</code> lay their tables out this way, and run at compile time. A map made there hashes with a seed drawn from the build's compile-time seed, below</li>
 		<li><code>{ "@intFromPtr" }</code> of heap memory gives a number that only compile-time code can use to compare and subtract addresses in one block</li>
 	</ul>
 	<h2>Lookup tables</h2>
@@ -143,7 +143,19 @@ pub const classify = fn(word: []u8): std.Option(Keyword) {
 	<ul>
 		<li>The view has <code>get</code>, <code>contains_key</code> (<code>contains</code> on a set), <code>len</code>, <code>is_empty</code> and <code>iter</code>, and nothing that writes or frees</li>
 		<li>It works at compile time too, and on a map built at runtime, where it borrows the map's memory and the map must not change while it's in use</li>
-		<li>A map built at compile time hashes with a fixed seed, so runtime lookups find what compile time stored</li>
+		<li>A map built at compile time hashes with a seed from the build's compile-time seed, which the view keeps, so runtime lookups find what compile time stored</li>
+	</ul>
+	<h2>Compile-time entropy</h2>
+	<ul>
+		<li>
+			<code>{ "@comptimeSeed()" }</code> is the build's one compile-time seed, a <code>u64</code> that is the same everywhere in the build, so a build with the same seed is the same binary
+			<ul>
+				<li>It is a fixed default unless <code>{ "--comptime-seed N" }</code> names one. <code>{ "--comptime-seed random" }</code> draws one from the OS and prints it, so the build can be repeated</li>
+				<li>The language server takes the <code>comptimeSeed</code> setting, which should match the builds</li>
+			</ul>
+		</li>
+		<li><code>{ "std.random.comptime_stream(salt)" }</code> is a generator over the seed, the salt telling apart different uses, and <code>{ "std.random.comptime_value(salt)" }</code> its first value. They give the same values whatever order compile-time code runs in</li>
+		<li>Compile-time code has nothing that changes per call: calls are remembered and run in no set order, so randomness that did would change the program from one analysis to the next</li>
 	</ul>
 	<h2>Limits</h2>
 	<ul>

@@ -8,7 +8,11 @@ import "control.gh" as control;
 import "bucket.gh" as bucket_;
 import "raw.gh" as raw;
 
-pub const comptime_seed: u64 = 0x9e37_79b9_7f4a_7c15;
+/// The seed a map or set made at compile time hashes with, from the build's compile-time seed.
+/// It is odd, so never 0.
+pub const comptime_seed = fn(): u64 {
+    return std.random.comptime_value(0x4861_7368_5461_626c) | 1;
+};
 
 const Option = std.Option;
 const Result = std.Result;
