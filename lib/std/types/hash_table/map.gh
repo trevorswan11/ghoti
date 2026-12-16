@@ -84,6 +84,82 @@ pub const HashMap = fn(
             self.table.deinit(allocator);
         };
 
+        /// A read-only view of the map, which a `const` can hold to keep a table built at
+        /// compile time and search it at runtime.
+        ///
+        /// The map must not change while it's in use.
+        pub const Frozen = struct {
+            table: table_.FrozenTable(Pair),
+            seed: u64,
+
+            /// Returns a reference to the value for the key equivalent to `q`.
+            pub const get = fn(
+                &self,
+                q: &auto,
+            ): Option(&V) where
+                std.meta.Child(@TypeOf(q)): Equivalent(K),
+                std.meta.Child(@TypeOf(q)): Hashable {
+                let kv = self.find_pair(q)?;
+                return .some(&kv.1);
+            };
+
+            /// Returns references to the stored key and its value for the key equivalent to `q`.
+            pub const get_key_value = fn(
+                &self,
+                q: &auto,
+            ): Option(struct { &K, &V }) where
+                std.meta.Child(@TypeOf(q)): Equivalent(K),
+                std.meta.Child(@TypeOf(q)): Hashable {
+                let kv = self.find_pair(q)?;
+                return .some(.{ &kv.0, &kv.1 });
+            };
+
+            /// Returns `true` if the map has a key equivalent to `q`.
+            pub const contains_key = fn(
+                &self,
+                q: &auto,
+            ): bool where
+                std.meta.Child(@TypeOf(q)): Equivalent(K),
+                std.meta.Child(@TypeOf(q)): Hashable {
+                return self.find_pair(q).is_some();
+            };
+
+            /// Returns the number of entries in the map.
+            pub const len = fn(&self): usize {
+                return self.table.len();
+            };
+
+            /// Returns `true` if the map has no entries.
+            pub const is_empty = fn(&self): bool {
+                return self.table.len() == 0;
+            };
+
+            /// Returns an iterator over every key and value, in no particular order.
+            pub const iter = fn(&self): table_.FrozenIter(Pair) {
+                return self.table.iter();
+            };
+
+            const find_pair = fn(
+                &self,
+                q: &auto,
+            ): Option(&Pair) where
+                std.meta.Child(@TypeOf(q)): Equivalent(K),
+                std.meta.Child(@TypeOf(q)): Hashable {
+                let mut h = H.new(self.seed);
+                q.hash(&mut h);
+                let eq = fn(kv: &Pair): bool {
+                    return Equivalent(K).equivalent(q, kv.0);
+                };
+
+                return self.table.find(h.finish(), eq);
+            };
+        };
+
+        /// A read-only view of the map which a `const` can hold.
+        pub const frozen = fn(&self): Frozen {
+            return .{ .table = self.table.frozen(), .seed = self.hash_seed() };
+        };
+
         /// The hash of a key.
         pub const hash = fn(&self, key: &auto): u64 where std.meta.Child(@TypeOf(key)): Hashable {
             let mut h = H.new(self.hash_seed());
@@ -98,7 +174,7 @@ pub const HashMap = fn(
         /// Settles the seed before the first entry goes in.
         const settle_seed = fn(&mut self): void {
             if (self.seed.is_some()) return;
-            // Compile time has no randomness, and its tables are the same in every build
+            // TODO: Compile time has no randomness, and its tables are the same in every build
             if comptime {
                 self.seed = .some(NonZero(u64).new_unchecked(table_.comptime_seed));
                 return;
@@ -1358,4 +1434,32 @@ test HashMap "owned keys and values: retain, extract_if and drain" {
         testing.allocator.free(value);
     }
     @expect(map.is_empty());
+}
+
+test HashMap "a frozen view reads what the map holds" {
+    let allocator = testing.allocator;
+    let mut map: HashMap(u32, u64) = .empty;
+    defer map.deinit(allocator);
+    for (0u32..40u32) |i| {
+        _ = map.insert(allocator, i, @as(u64, i) * 3)?;
+    }
+
+    let view = map.frozen();
+    let present: u32 = 17;
+    let missing: u32 = 99;
+    @expect(*view.get(&present).unwrap() == 51);
+    @expect(view.get_key_value(&present).unwrap().0 == 17);
+    @expect(!view.contains_key(&missing));
+    @expect(view.len() == 40uz);
+
+    let mut total: u64 = 0;
+    let mut entries = view.iter();
+    while (entries.next()) |pair| {
+        total += pair.1;
+    }
+    @expect(total == 3 * 780);
+
+    let empty: HashMap(u32, u64) = .empty;
+    @expect(empty.frozen().is_empty());
+    @expect(!empty.frozen().contains_key(&present));
 }

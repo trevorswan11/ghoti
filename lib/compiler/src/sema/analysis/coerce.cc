@@ -996,7 +996,13 @@ auto analyzer::comptime_referent(const operand& op, const source& src)
     const auto known{comptime_value(op)};
     if (!known || comp_.constants().is_type(*known)) { return stdx::none; }
     const auto address{known_as<ip::address_value>(comp_.constants(), *known)};
-    if (!address || address->pointee.size() != 1) { return stdx::none; }
+    if (!address || address->pointee.empty()) { return stdx::none; }
+    if (address->pointee.size() == 1) { return address->pointee.front(); }
+
+    // An element's address knows the elements after it too, the first being what it points at
+    const auto pointee{sema::pointee_of(type_of(op))};
+    auto&      front{*comp_.constants().value_at(address->pointee.front()).type};
+    if (!pointee || !sema::is_same_unqualified(front, *pointee)) { return stdx::none; }
     return address->pointee.front();
 }
 

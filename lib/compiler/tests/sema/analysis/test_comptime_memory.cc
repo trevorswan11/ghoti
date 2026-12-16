@@ -1180,4 +1180,29 @@ TEST_CASE("A known address into a constant global moves and reads at compile tim
                           sema::error::COMPTIME_EVALUATION_FAILED));
 }
 
+TEST_CASE("A frozen byte-addressed block is read and moved through at compile time") {
+    const auto run{helpers::analyze_accepted(std::string{HEAP} + R"(
+        const T = struct { u32, u64 };
+        const View = struct { ctrl: ^u8 };
+        const make = fn(): View {
+            let raw = @sliceFromPtr(heap(48, 16), 48uz);
+            let ctrl = raw.ptr + 32;
+            @memset(@sliceFromPtr(ctrl, 16uz), 0x11);
+            *(@ptrCast(^mut T, ctrl) - 1) = .{ 7, 70 };
+            *(@ptrCast(^mut T, ctrl) - 2) = .{ 8, 80 };
+            return .{ .ctrl = ctrl };
+        };
+        const view = make();
+        const field = fn(): u64 { return (@ptrCast(^T, view.ctrl) - 1).1; };
+        const through = fn(): u64 { let r = &*(@ptrCast(^T, view.ctrl) - 2); return r.1; };
+        const byte = fn(): u8 { return *(view.ctrl + 3); };
+        const in_field: i32 = @intCast(field());
+        const in_reference: i32 = @intCast(through());
+        const in_byte: i32 = byte();
+    )")};
+    CHECK(run.int_value("in_field") == 70);
+    CHECK(run.int_value("in_reference") == 80);
+    CHECK(run.int_value("in_byte") == 17);
+}
+
 } // namespace ghoti::tests

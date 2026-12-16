@@ -697,6 +697,15 @@ class compilation {
     [[nodiscard]] auto holds_memory_from(ip::index value, u32 base) -> bool;
     // Whether `value` holds an address in a `@comptimeAlloc` block
     [[nodiscard]] auto holds_heap_memory(ip::index value) -> bool;
+    // The byte-addressed heap block a global was frozen from, by the global's symbol
+    auto note_frozen_block(const std::string& symbol, u32 alloc) -> void {
+        frozen_blocks_.insert_or_assign(symbol, alloc);
+    }
+    [[nodiscard]] auto frozen_block_of(const std::string& symbol) const -> stdx::option<u32> {
+        const auto found{frozen_blocks_.find(symbol)};
+        if (found == frozen_blocks_.end()) { return stdx::none; }
+        return found->second;
+    }
     // A store makes impure every call in progress that didn't make the allocation
     auto note_store(const comptime_place& p) -> void;
     // Reads a module-level `comptime let mut` (mutable later), preventing call memoization
@@ -1176,6 +1185,7 @@ class compilation {
     bool                                               step_limit_reported_{false};
     // The bytes `@comptimeAlloc` blocks not yet freed hold
     u64                                                heap_bytes_{0};
+    ankerl::unordered_dense::map<std::string, u32>     frozen_blocks_;
     stdx::option<runtime_site>                         runtime_site_;
     ankerl::unordered_dense::map<u64, diagnostic_note> break_origins_;
     stdx::option<origin_hint>                          origin_hint_;

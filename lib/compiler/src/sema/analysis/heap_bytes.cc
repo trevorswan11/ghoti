@@ -459,6 +459,7 @@ auto analyzer::frozen_bytes(u32 alloc, frozen_values& done, const source& src)
     // Named before its values are frozen, so a block that reaches itself ends there
     auto name{comp_.literal_global_name("comptime_heap")};
     comp_.alloc_at(p).heap->frozen = name;
+    comp_.note_frozen_block(name, alloc);
 
     // The layout comes first, so a block holding its own addresses finds their fields
     std::vector<frozen_field> layout;
@@ -548,16 +549,25 @@ auto analyzer::frozen_byte_address(const ip::memory_value& memory,
     const auto             elem{slice ? element_type_of(type) : sema::pointee_of(type)};
     std::vector<ip::index> pointee;
     if (elem && memory.path.empty()) {
+        // Values of one type laid end to end, read as the element type when it differs
         const auto stride{byte_size(*elem)};
         for (auto at{after - 1}; at != fields.end() && stride != 0; ++at) {
             const bool next{at->byte == memory.offset + (pointee.size() * stride)};
-            if (!at->cell || !next || !at->value || !sema::is_same_unqualified(*at->type, *elem)) {
-                break;
-            }
+            const bool same{pointee.empty() || sema::is_same_unqualified(*at->type, *field.type)};
+            if (!at->cell || !next || !at->value || at->size != stride || !same) { break; }
             pointee.emplace_back(*at->value);
             if (slice && pointee.size() == memory.len) { break; }
         }
-        if (slice && pointee.size() != memory.len) { pointee.clear(); }
+
+        auto& pool{comp_.constants()};
+        if (!pointee.empty()) {
+            auto& pointer{comp_.ctx().get_pointer(sema::types::mut::CONSTANT, *elem)};
+            const ip::address_value held{.symbol = {}, .pointee = std::move(pointee)};
+            pointee = TRY(recast_address(held, pointer, src)).pointee;
+        }
+        const bool typed{pointee.empty() ||
+                         sema::is_same_unqualified(*pool.value_at(pointee.front()).type, *elem)};
+        if (!typed || (slice && pointee.size() != memory.len)) { pointee.clear(); }
     } else if (field.cell && field.value) {
         // A part of a value is found by its path through the value
         auto& pool{comp_.constants()};

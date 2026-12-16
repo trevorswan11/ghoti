@@ -37,6 +37,17 @@ pub const RawTable = fn(comptime T: type): type {
         /// An empty table, which allocates nothing.
         pub const empty: Self = .{ .table = .empty };
 
+        /// A read-only view of the table, which a `const` can hold.
+        ///
+        /// The table must not change while it's in use.
+        pub const frozen = fn(&self): FrozenTable(T) {
+            return .{
+                .ctrl = self.table.ctrl,
+                .bucket_mask = self.table.bucket_mask,
+                .items = self.table.items,
+            };
+        };
+
         /// Allocates a new hash table using the given allocator, with at least enough capacity for
         /// inserting the given number of elements without reallocating.
         pub const with_capacity = fn(allocator: Allocator, cap: usize): Result(Self, AllocError) {
@@ -2163,6 +2174,68 @@ pub const FullBucketsIndices = struct {
             self.current_group = Group.load_aligned(self.ctrl).match_full().iter();
             self.group_first_index += Group.width;
         }
+    };
+};
+
+/// A read-only view of a table, supporting read-only lookups and iteration only.
+pub const FrozenTable = fn(comptime T: type): type {
+    return struct {
+        ctrl: ^u8, // musn't be mutable so that this can be kept in a const declaration
+        bucket_mask: usize,
+        items: usize,
+
+        const Self = @This();
+
+        /// The element `eq` accepts among those stored with `hash`.
+        pub const find = fn(&self, hash: u64, eq: impl Fn(item: &T): bool): Option(&T) {
+            if (self.items == 0) return .none;
+            let tag_hash: Tag = .new(hash);
+            let mut probe: ProbeSeq = .{ .pos = h1(hash) & self.bucket_mask, .stride = 0 };
+            loop {
+                let group = Group.load(@ptrCast(^Tag, self.ctrl + probe.pos));
+                let mut matches = group.match_tag(tag_hash).iter();
+                while (matches.next()) |bit| {
+                    let item = self.bucket((probe.pos + bit) & self.bucket_mask);
+                    if (eq(item)) return .some(item);
+                }
+                if (group.match_empty().any_bit_set()) return .none;
+                probe.move_next(self.bucket_mask);
+            }
+        };
+
+        /// The element in full bucket `index` that sits before the control bytes.
+        pub const bucket = fn(&self, index: usize): &T {
+            return &*(@ptrCast(^T, self.ctrl) - (index + 1));
+        };
+
+        /// The number of elements.
+        pub const len = fn(&self): usize {
+            return self.items;
+        };
+
+        /// Returns an iterator over every element in no particular order.
+        pub const iter = fn(&self): FrozenIter(T) {
+            return .{ .table = *self, .index = 0 };
+        };
+    };
+};
+
+/// Iterates a `FrozenTable`'s elements by walking its control bytes.
+pub const FrozenIter = fn(comptime T: type): type {
+    return struct {
+        table: FrozenTable(T),
+        index: usize,
+
+        pub const next = fn(&mut self): Option(&T) {
+            if (self.table.items == 0) return .none;
+            while (self.index <= self.table.bucket_mask) {
+                let at = self.index;
+                self.index += 1;
+                let tag = *@ptrCast(^Tag, self.table.ctrl + at);
+                if (tag.is_full()) return .some(self.table.bucket(at));
+            }
+            return .none;
+        };
     };
 };
 

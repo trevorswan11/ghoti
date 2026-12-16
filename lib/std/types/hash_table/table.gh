@@ -8,7 +8,6 @@ import "control.gh" as control;
 import "bucket.gh" as bucket_;
 import "raw.gh" as raw;
 
-/// The seed a map or set made at compile time hashes with, which has no randomness to draw on.
 pub const comptime_seed: u64 = 0x9e37_79b9_7f4a_7c15;
 
 const Option = std.Option;
@@ -21,6 +20,8 @@ const Tag = control.Tag;
 const Bucket = bucket_.Bucket;
 const RawTable = raw.RawTable;
 const RawIter = raw.RawIter;
+pub const FrozenTable = raw.FrozenTable;
+pub const FrozenIter = raw.FrozenIter;
 
 pub const IterBuckets = raw.FullBucketsIndices;
 pub const ExtractIf = raw.RawExtractIf;
@@ -241,6 +242,13 @@ pub const HashTable = fn(comptime T: type): type {
         /// Returns the number of bytes the table has allocated.
         @[inline(.always)] pub const allocation_size = fn(&self): usize {
             return self.raw.allocation_size();
+        };
+
+        /// A read-only view of the table, which a `const` can hold.
+        ///
+        /// The view doesn't own the memory, and the table must not change while it's in use.
+        pub const frozen = fn(&self): FrozenTable(T) {
+            return self.raw.frozen();
         };
 
         /// Returns an iterator over references to every element, in no particular order.
