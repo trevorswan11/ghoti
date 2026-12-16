@@ -41,23 +41,36 @@ namespace {
 // The notes a diagnostic names its compile-time call stack with, past which they are counted
 constexpr usize MAX_CALL_NOTES{8};
 
-} // namespace
-
-// Whether a value holds a compile-time address, whose memory a call may read or change
-auto holds_memory(const ip::pool& pool, ip::index at) -> bool {
+// Whether a value holds an address in an allocation `matches` picks
+template <typename Match>
+[[nodiscard]] auto any_memory(const ip::pool& pool, ip::index at, const Match& matches) -> bool {
     if (pool.is_type(at)) { return false; }
+    const auto  holds{[&](ip::index e) { return any_memory(pool, e, matches); }};
     const auto& data{pool.value_at(at).data};
-    if (data.is<ip::memory_value>()) { return true; }
+    if (const auto memory{data.as_opt<ip::memory_value>()}) { return matches(memory->alloc); }
     if (const auto agg{data.as_opt<ip::aggregate_value>()}) {
-        return std::ranges::any_of(
-            agg->elements, [&](stdx::option<ip::index> e) { return e && holds_memory(pool, *e); });
+        return std::ranges::any_of(agg->elements,
+                                   [&](stdx::option<ip::index> e) { return e && holds(*e); });
     }
 
     if (const auto un{data.as_opt<ip::union_value>()}) {
-        return std::ranges::any_of(un->payload, [&](ip::index e) { return holds_memory(pool, e); });
+        return std::ranges::any_of(un->payload, holds);
     }
 
+    if (const auto dyn{data.as_opt<ip::dyn_value>()}) { return dyn->object && holds(*dyn->object); }
     return false;
+}
+
+} // namespace
+
+auto holds_memory(const ip::pool& pool, ip::index at) -> bool {
+    return any_memory(pool, at, [](u32) { return true; });
+}
+
+auto compilation::holds_memory_from(ip::index value, u32 base) -> bool {
+    return any_memory(constants(), value, [&](u32 alloc) {
+        return alloc >= base && (alloc >= allocs_.size() || !allocs_[alloc].lasting);
+    });
 }
 
 auto memo_key_hash::operator()(const memo_key& key) const noexcept -> u64 {
@@ -377,6 +390,15 @@ auto analyzer::require_comptime(const operand& op, const source& src) -> result<
     if (const auto fn{op.as_opt<function_ref>()}) { return comp_.function_value(*fn->fn); }
 
     return comp_.needs_runtime(u_, src);
+}
+
+auto analyzer::reject_escaping_memory(ip::index value, const source& src) -> result<void> {
+    if (!comp_.holds_memory_from(value, alloc_base_)) { return {}; }
+    return comp_.report(u_,
+                        src,
+                        sema::error::ESCAPING_LOCAL_REFERENCE,
+                        "This value refers to a compile-time local, which ends with the evaluation "
+                        "that made it; return a copy instead, such as an array");
 }
 
 auto analyzer::require_comptime_int(const operand& op, const source& src) -> result<big_int> {

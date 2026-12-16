@@ -1211,6 +1211,17 @@ auto analyzer::analyze_global(decl_id                          decl,
     auto&       type{declared ? *declared : type_of(stored)};
     const bool  is_mutable{d.has(decl_flags::MUT)};
     const auto& data{pool.value_at(index).data};
+    TRY(reject_escaping_memory(index, src));
+
+    // An address of a module-level `comptime let mut` is only a name for compile-time code
+    if (holds_memory(pool, index)) {
+        if (d.has(decl_flags::CONSTANT) && !d.has(decl_flags::EXPORT)) { return stored; }
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_MUT_ADDRESS_OF,
+                            "A global can't hold an address of compile-time memory, which has no "
+                            "storage at runtime");
+    }
 
     // An aggregate has no operand form, so the global holds it apart
     const bool is_aggregate{data.is<ip::aggregate_value>() || data.is<ip::union_value>()};

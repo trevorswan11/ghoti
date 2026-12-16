@@ -680,7 +680,7 @@ auto analyzer::analyze_ret_residual(inst_id inst) -> result<operand> {
     auto&       ret{*fn_->return_type};
     if (is_comptime()) {
         const auto returned{TRY(coerce_to(rewrapped, ret, src, {.what = use_site::kind::RETURN}))};
-        DISCARD(TRY(require_comptime(returned, src)));
+        TRY(reject_escaping_memory(TRY(require_comptime(returned, src)), src));
         jump_.emplace(jump::kind::RETURN, stdx::none, returned);
         return void_value();
     }

@@ -1872,6 +1872,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a `match` whose decision tree outgrew its node budget compiled the cases it never reached to unreachable code, with no error and sometimes a wrong "can never match"; it is now reported as too complex to check (#1265)
 - Fixed: a `dyn` over a global couldn't become a `dyn` of an interface its own requires at compile time, so `const db: &dyn B = da;` was "not a constant expression"; the vtable it names gives the required interface's table
 - Fixed: inside a `mut?` function, a method of an `Option(&mut? T)` that gives its payload back, as `unwrap`, was rejected with "a `mut?` result needs a `mut?` parameter", because a union's payload wasn't looked at for the `mut?` it holds
+- Fixed: a compile-time value holding a slice, pointer or reference into a `let mut` local of the call or block that made it, as `return buf[0..2];` folded into a `const`, crashed the compiler or kept a dead address; it is now an `ESCAPING_LOCAL_REFERENCE` error
+- Fixed: a module-level `const` holding the address of a `comptime let mut` crashed the compiler; compile-time code can write through it, and runtime code using the address is an error
+- Fixed: a compile-time call given a `dyn` kept its first result after the object changed, so reading it again gave the old value
 ## Builtins
 - **Breaking:** `@cVaStart`, `@cVaArg`, `@cVaCopy` and `@cVaEnd` take a `^mut builtin.VaList`, where they took any `^mut` pointer to storage sized by hand (#1165)
     - `builtin.VaList` is the storage behind C's `va_list` on the target, with its size and alignment: `let mut ap: builtin.VaList = undefined;`
