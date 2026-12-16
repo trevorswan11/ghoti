@@ -1217,6 +1217,12 @@ This is a heavily rust inspired release, sorry if that's not your thing!
         - Only the dependency is written: comments, spacing and every other field stay as they were, and the new entry takes the indentation of the list it joins
         - A folder with no package, a package with no library, or a name already taken is refused, and an edit the manifest wouldn't load after is undone
     - `ghoti new <name>` writes a package in a folder of that name: a manifest, `src/main.gh` with a test (`--lib` for `src/lib.gh` and a library), and a `.gitignore`; `--in` names another folder, and what is already there is kept (#1208)
+- **Breaking:** `build-exe`, `build-obj` and `build-lib` write into `ghoti-out` in the working folder when no `-o` is given, where they wrote beside the input: `ghoti build-exe src/main.gh` makes `ghoti-out/main`, with its debug info beside it (#1283)
+    - `--out-dir <dir>` on `build-exe`, `build-obj`, `build-lib`, `run`, `test` and `analyze` puts it, and the dumps given no file, in another folder
+- **Breaking:** the `--emit-*` flags take their file after `=`, as `--emit-llvm-ir=out.ll`; given none, they write beside the program, named for it: `ghoti build-exe main.gh --emit-llvm-ir --emit-asm` writes `ghoti-out/main.ll` and `ghoti-out/main.s`, and with `-o bin/app` they write `bin/app.ll` and `bin/app.s`
+    - A file after a space, as `--emit-llvm-ir out.ll`, is now the next input, so a bare flag before the input never takes it as its file
+- `--emit-llvm-bc` writes the program as LLVM bitcode, from the same module `--emit-llvm-ir` prints; with no ghoti source it shows a single LLVM IR input as the build compiles it
+- `ghoti <command> --help` begins with that command's usage, as `Usage: ghoti build-exe [options] input_files...`, where every command printed the top-level `Usage: ghoti [command] [options]`
 - `--strip` on `build-exe`, `build-lib`, `run` and `test` links an image with no symbol table (#1206)
 - `--lto` on `build-exe`, `build-lib`, `run` and `test` optimizes an executable or dynamic library across its inputs as it links, in a release mode, so a C function the program calls can be inlined into it (#1206)
     - The program and its C sources are compiled to bitcode, which the linker optimizes and compiles. compiler_rt and other objects stay native, and an object or static library is still native code

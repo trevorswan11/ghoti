@@ -678,7 +678,7 @@ TEST_CASE("--emit-h is parsed by the commands that analyze a program") {
     std::ostringstream err;
 
     SECTION("build-lib") {
-        mock_argv    args{"ghoti", "build-lib", "lib.gh", "--emit-h", "include/lib.h"};
+        mock_argv    args{"ghoti", "build-lib", "lib.gh", "--emit-h=include/lib.h"};
         clap::parser parser{args.argc(), args.argv(), err, false};
         auto         cmd{UNWRAP(parser.parse())};
         const auto&  opts{UNWRAP(cmd->as_opt<cmd::build_lib>()).get_opts()};
@@ -686,7 +686,7 @@ TEST_CASE("--emit-h is parsed by the commands that analyze a program") {
     }
 
     SECTION("analyze") {
-        mock_argv    args{"ghoti", "analyze", "lib.gh", "--emit-h", "lib.h"};
+        mock_argv    args{"ghoti", "analyze", "lib.gh", "--emit-h=lib.h"};
         clap::parser parser{args.argc(), args.argv(), err, false};
         auto         cmd{UNWRAP(parser.parse())};
         const auto&  opts{UNWRAP(cmd->as_opt<cmd::analyze_cmd>()).get_opts()};
@@ -701,7 +701,7 @@ TEST_CASE("--emit-h is parsed by the commands that analyze a program") {
     }
 
     SECTION("A header needs a ghoti program") {
-        mock_argv    args{"ghoti", "build-lib", "impl.o", "--emit-h", "lib.h"};
+        mock_argv    args{"ghoti", "build-lib", "impl.o", "--emit-h=lib.h"};
         clap::parser parser{args.argc(), args.argv(), err, false};
         CHECK(UNWRAP_ERR(parser.parse()) == clap::error::CONFLICTING_OPTIONS);
     }

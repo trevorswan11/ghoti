@@ -278,12 +278,13 @@ TEST_CASE("build_obj command execution") {
         CHECK(std::filesystem::file_size(obj_file) > 0);
     }
 
-    SECTION("--emit-gir / --emit-llvm-ir / --emit-asm write the requested dumps") {
+    SECTION("--emit-gir / --emit-llvm-ir / --emit-llvm-bc / --emit-asm write the requested dumps") {
         codegen::llvm_scope scope;
         tempfile            src_file{"test_emit_src.gh"};
         tempfile            obj_file{"test_emit_out.o"};
         tempfile            gir_file{"test_emit_out.gir"};
         tempfile            ir_file{"test_emit_out.ll"};
+        tempfile            bc_file{"test_emit_out.bc"};
         tempfile            asm_file{"test_emit_out.s"};
 
         {
@@ -301,6 +302,7 @@ TEST_CASE("build_obj command execution") {
             .output_path       = obj_file,
             .emit_gir_path     = gir_file,
             .emit_llvm_ir_path = ir_file,
+            .emit_llvm_bc_path = bc_file,
             .emit_asm_path     = asm_file,
         }};
         REQUIRE(cmd.execute());
@@ -322,6 +324,11 @@ TEST_CASE("build_obj command execution") {
         const auto ir{slurp(ir_file.path)};
         CHECK(ir.contains("define"));
         CHECK(ir.contains("@add"));
+
+        // Raw bitcode, or the wrapper Darwin puts around it
+        REQUIRE(path_utils::exists(bc_file.path));
+        const auto bitcode{slurp(bc_file.path)};
+        CHECK((bitcode.starts_with("BC\xC0\xDE") || bitcode.starts_with("\xDE\xC0\x17\x0B")));
 
         REQUIRE(path_utils::exists(asm_file));
         const auto asm_text{slurp(asm_file)};

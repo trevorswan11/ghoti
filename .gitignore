@@ -87,6 +87,10 @@ __cmake_systeminformation/
 *.lock
 !flake.lock
 
+# ghoti
+.ghoti-cache
+ghoti-out
+
 # MISC
 .DS_Store
 debug.gh
