@@ -57,6 +57,7 @@ template <typename Match>
         return std::ranges::any_of(un->payload, holds);
     }
 
+    if (const auto dyn{data.as_opt<ip::dyn_value>()}) { return dyn->object && holds(*dyn->object); }
     return false;
 }
 

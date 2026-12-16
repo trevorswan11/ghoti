@@ -556,4 +556,21 @@ TEST_CASE("A module-level address of a `comptime let mut` stays at compile time"
                           sema::error::COMPTIME_MUT_ADDRESS_OF));
 }
 
+TEST_CASE("A compile-time call given a `dyn` reads what its object holds now") {
+    const auto run{helpers::analyze_accepted(R"(
+        const V = interface { pub const get = fn(&self): i32; };
+        const A = struct { n: i32 };
+        impl V for A { pub const get = fn(&self): i32 { return self.n; }; }
+        const read = fn(h: &dyn V): i32 { return h.get(); };
+        const t = fn(): i32 {
+            let mut a: A = .{ .n = 1 };
+            let first = read(&a);
+            a.n = 10;
+            return first + read(&a);
+        };
+        const total = t();
+    )")};
+    CHECK(run.int_value("total") == 11);
+}
+
 } // namespace ghoti::tests
