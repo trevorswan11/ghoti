@@ -1803,7 +1803,7 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
         }
         if (name == "ptr" && address && address->len) {
             auto& ptr_type{
-                comp_.ctx().get_pointer(sema::types::mut::CONSTANT, *element_type_of(type))};
+                comp_.ctx().get_pointer(type.get_key().get_mut(), *element_type_of(type))};
             auto bare{*address};
             bare.len.reset();
             return pool.intern(std::move(bare), ptr_type);
@@ -1875,7 +1875,10 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
     const bool sequence{type.get_kind() == sema::type_kind::SLICE ||
                         type.get_kind() == sema::type_kind::ARRAY};
     if (const auto elem{sequence ? element_type_of(type) : stdx::none}; elem && name == "ptr") {
-        auto&                  ptr_type{comp_.ctx().get_pointer(sema::types::mut::CONSTANT, *elem)};
+        // A slice's pointer has the slice's mutability, whatever value it holds
+        const auto mut{type.get_kind() == sema::type_kind::SLICE ? type.get_key().get_mut()
+                                                                 : sema::types::mut::CONSTANT};
+        auto&      ptr_type{comp_.ctx().get_pointer(mut, *elem)};
         std::vector<ip::index> pointee;
         if (const auto text{value.data.as_opt<std::string>()}) {
             const std::string bytes{*text};

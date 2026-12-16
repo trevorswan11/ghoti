@@ -9,8 +9,21 @@ import "fixed_buffer_allocator.gh" as fixed_buffer_alloc;
 
 pub const FixedBufferAllocator = fixed_buffer_alloc.FixedBufferAllocator;
 
+import "comptime_allocator.gh" as comptime_alloc;
+
+pub const ComptimeAllocator = comptime_alloc.ComptimeAllocator;
+
+comptime let mut comptime_alloc_impl: ComptimeAllocator = .{};
+
+/// Allocates at compile time, so containers can run there. Using it at
+/// runtime is an error.
+pub const comptime_allocator: std.mem.Allocator = .{
+    .vtable = ^mut comptime_alloc_impl,
+};
+
 test {
     import "fixed_buffer_allocator.gh";
+    import "comptime_allocator.gh";
 }
 
 @cfg (std.os.HAS_BACKEND) {

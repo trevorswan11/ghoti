@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <bit>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -16,7 +17,9 @@
 
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
+#include "compiler/codegen/target.hh"
 #include "compiler/gir/instruction.hh"
+#include "compiler/gir/layout.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/alignment.hh"
@@ -121,7 +124,7 @@ auto analyzer::analyze_alloc_mut(inst_id inst, bool is_comptime_alloc) -> result
             .type                = type,
             .contents            = {},
             .frame               = frame_,
-            .runtime_depth       = runtime_depth_,
+            .runtime_depth       = absolute_runtime_depth(),
             .keeps_comptime_type = is_comptime_alloc,
         });
     }
@@ -181,7 +184,7 @@ auto analyzer::store_comptime(const comptime_place& p, const operand& value, con
 
     auto& alloc{comp_.alloc_at(p)};
     // Initializers may run in any order, so none may change what another reads
-    if (alloc.lasting && comp_.in_initializer()) {
+    if (alloc.lasting && !alloc.heap && comp_.in_initializer()) {
         return comp_.report(u_,
                             src,
                             sema::error::COMPTIME_EVALUATION_FAILED,
@@ -197,12 +200,17 @@ auto analyzer::store_comptime(const comptime_place& p, const operand& value, con
                             "owns");
     }
 
-    if (!p.borrowed && alloc.runtime_depth != runtime_depth_) {
+    // Memory reached by reference may be written from a call deeper in runtime branches
+    const auto depth{absolute_runtime_depth()};
+    if (p.borrowed ? depth > alloc.runtime_depth : depth != alloc.runtime_depth) {
         return comp_.report(u_,
                             src,
                             sema::error::COMPTIME_MUT_ASSIGN_NOT_FOLDABLE,
                             std::string{STORE_UNDER_RUNTIME});
     }
+
+    // Runtime code tried at compile time may be abandoned, and its stores with it
+    if (comp_.outlasts_speculation(p)) { return comp_.needs_runtime(u_, src); }
 
     // An element or field is stored in place, over what the memory held
     if (!p.path.empty()) {
@@ -397,9 +405,9 @@ auto analyzer::load_comptime(const comptime_place& p) -> operand {
     auto*                   container{&type};
     for (const auto& step : p.path) {
         if (node) {
-            const auto part{std::ranges::find(
-                node->parts, step.index, &std::pair<u32, comptime_contents>::first)};
-            if (part != node->parts.end()) {
+            const auto part{std::ranges::lower_bound(
+                node->parts, step.index, {}, &std::pair<u32, comptime_contents>::first)};
+            if (part != node->parts.end() && part->first == step.index) {
                 node      = &part->second;
                 container = step.type.get();
                 continue;
@@ -588,12 +596,14 @@ auto analyzer::memory_place(const operand& op, const source& src)
     if (!index || pool.is_type(*index)) { return stdx::none; }
     const auto memory{known_as<ip::memory_value>(pool, *index)};
     if (!memory) { return stdx::none; }
-    if (!comp_.alloc_of(*memory)) {
+    const auto alloc{comp_.alloc_of(*memory)};
+    if (!alloc) {
         return comp_.report(u_,
                             src,
                             sema::error::ESCAPING_LOCAL_REFERENCE,
                             "This address refers to a compile-time local that has ended");
     }
+    TRY(check_heap_use(*alloc, src));
 
     const auto p{named_place(*memory)};
     if (p && memory->is_recast) {
@@ -610,7 +620,177 @@ auto analyzer::memory_place(const operand& op, const source& src)
     return p;
 }
 
-auto analyzer::recast_memory(ip::memory_value memory, sema::type& target) -> ip::index {
+auto analyzer::check_heap_use(const comptime_alloc& block, const source& src) -> result<void> {
+    if (!block.heap) { return {}; }
+    if (block.heap->freed) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            "This compile-time memory is used after it was freed",
+                            block.heap->freed);
+    }
+    if (!block.type) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            "A block from `@comptimeAlloc` has no type until a `@ptrCast` gives "
+                            "it one, such as `@ptrCast(^mut T, p)`");
+    }
+
+    return {};
+}
+
+auto analyzer::builtin_comptime_alloc(gsl::span<const ref> args, const source& src)
+    -> result<operand> {
+    TRY(expect_arity(args, 2, src));
+    TRY(require_comptime_code("@comptimeAlloc", src));
+    if (comp_.speculating_runtime()) { return comp_.needs_runtime(u_, src); }
+
+    const auto len{TRY(require_comptime_int(TRY(resolve_value(args[0], src)), src)).to_u128()};
+    const auto alignment{
+        TRY(require_comptime_int(TRY(resolve_value(args[1], src)), src)).to_u128()};
+    constexpr u128 most{std::numeric_limits<u64>::max()};
+    if (!len || *len == 0 || *len > most) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            "`@comptimeAlloc` needs a length of at least one byte");
+    }
+    if (!alignment || *alignment > most || !std::has_single_bit(static_cast<u64>(*alignment))) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            "`@comptimeAlloc` needs an alignment that is a power of two");
+    }
+
+    const auto block{comp_.new_alloc({
+        .type                = stdx::none,
+        .contents            = {},
+        .frame               = frame_,
+        .runtime_depth       = absolute_runtime_depth(),
+        .keeps_comptime_type = false,
+        .lasting             = true,
+        .heap =
+            heap_block{.len = static_cast<u64>(*len), .alignment = static_cast<u64>(*alignment)},
+    })};
+    auto&      ctx{comp_.ctx()};
+    auto&      byte_ptr{ctx.get_pointer(sema::types::mut::MUTABLE, ctx.get_int(8, false))};
+    return operand{comp_.constants().intern(ip::memory_value{.alloc  = block.alloc,
+                                                             .path   = {},
+                                                             .offset = 0,
+                                                             .len    = 0,
+                                                             .serial = comp_.alloc_at(block).serial,
+                                                             .is_recast = false},
+                                            byte_ptr)};
+}
+
+auto analyzer::builtin_comptime_free(gsl::span<const ref> args, const source& src)
+    -> result<operand> {
+    TRY(expect_arity(args, 1, src));
+    TRY(require_comptime_code("@comptimeFree", src));
+    if (comp_.speculating_runtime()) { return comp_.needs_runtime(u_, src); }
+
+    auto&      pool{comp_.constants()};
+    const auto ptr{TRY(require_comptime(TRY(resolve_value(args[0], src)), src))};
+    const auto memory{pool.is_type(ptr) ? stdx::none : known_as<ip::memory_value>(pool, ptr)};
+    const auto block{memory ? comp_.alloc_of(*memory) : stdx::none};
+    if (!block || !block->heap) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            "`@comptimeFree` frees only a block from `@comptimeAlloc`");
+    }
+    if (block->heap->freed) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            "This compile-time memory was already freed",
+                            block->heap->freed);
+    }
+
+    // A block's start is its first element, however deep the arrays it begins with go
+    const bool at_start{memory->offset == 0 &&
+                        std::ranges::all_of(memory->path, [](u32 i) { return i == 0; })};
+    if (!at_start) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            "`@comptimeFree` needs a pointer to the start of its block");
+    }
+
+    const comptime_place p{.alloc = memory->alloc, .path = {}, .borrowed = true};
+    if (absolute_runtime_depth() > block->runtime_depth) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_MUT_ASSIGN_NOT_FOLDABLE,
+                            std::string{STORE_UNDER_RUNTIME});
+    }
+
+    block->contents    = {};
+    block->heap->freed = comp_.located_note(u_, src, "freed here");
+    comp_.note_store(p);
+    return void_value();
+}
+
+auto analyzer::require_comptime_code(std::string_view what, const source& src) -> result<void> {
+    if (is_comptime()) { return {}; }
+    return comp_.report(u_,
+                        src,
+                        sema::error::COMPILE_TIME_ONLY_VALUE,
+                        fmt::format("`{}` runs only at compile time", what));
+}
+
+auto analyzer::type_heap_block(const ip::memory_value& memory,
+                               comptime_alloc&         block,
+                               sema::type&             target,
+                               const source&           src) -> result<ip::index> {
+    auto& pool{comp_.constants()};
+    auto& ctx{comp_.ctx()};
+    auto& pointee{*sema::pointee_of(target)};
+    if (block.heap->freed) { TRY(check_heap_use(block, src)); }
+
+    // An opaque pointer gives no type, so the block waits for the next cast
+    if (pointee.get_kind() == sema::type_kind::OPAQUE) { return pool.intern(memory, target); }
+
+    TRY(layout_ready(pointee, src));
+    const auto layout{codegen::type_layout::resolve(ctx.target_opts.triple_str)};
+    const u64  size{gir::size_of(pointee, layout)};
+    const u64  alignment{gir::align_of(pointee, layout)};
+    const auto name{ctx.type_display_name(pointee)};
+    if (size == 0 || block.heap->len % size != 0) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            fmt::format("A compile-time block of {} bytes can't hold a whole "
+                                        "number of '{}', which takes {} bytes",
+                                        block.heap->len,
+                                        name,
+                                        size));
+    }
+    if (alignment > block.heap->alignment) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            fmt::format("A compile-time block aligned to {} bytes can't hold '{}', "
+                                        "which needs {}",
+                                        block.heap->alignment,
+                                        name,
+                                        alignment));
+    }
+
+    block.type.emplace(ctx.get_array(
+        sema::types::mut::MUTABLE, false, static_cast<usize>(block.heap->len / size), pointee));
+    auto first{memory};
+    first.path = {0};
+    return pool.intern(std::move(first), target);
+}
+
+auto analyzer::recast_memory(ip::memory_value memory, sema::type& target, const source& src)
+    -> result<ip::index> {
+    if (const auto block{comp_.alloc_of(memory)}; block && block->heap && !block->type) {
+        return type_heap_block(memory, *block, target, src);
+    }
+
     const auto& pointee{*sema::pointee_of(target)};
     auto        at{named_place(memory)};
     memory.is_recast = false;
@@ -1261,7 +1441,7 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
                 .type                = type,
                 .contents            = {.whole = TRY(require_comptime(value, src)), .parts = {}},
                 .frame               = frame_,
-                .runtime_depth       = runtime_depth_,
+                .runtime_depth       = absolute_runtime_depth(),
                 .keeps_comptime_type = false,
             });
         }

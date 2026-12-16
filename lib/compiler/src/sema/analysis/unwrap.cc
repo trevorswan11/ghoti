@@ -377,7 +377,7 @@ auto analyzer::comptime_flow(ref                 operand_ref,
             .type                = target,
             .contents            = {.whole = known, .parts = {}},
             .frame               = frame_,
-            .runtime_depth       = runtime_depth_,
+            .runtime_depth       = absolute_runtime_depth(),
             .keeps_comptime_type = false,
         });
     }

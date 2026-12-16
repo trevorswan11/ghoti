@@ -121,23 +121,6 @@ TEST_CASE("Each std alias is its builtin declaration") {
 
 namespace {
 
-// The messages of a program whose root is `source`, built with std available
-[[nodiscard]] auto messages_with_std(std::string_view source) -> std::vector<std::string> {
-    tempfile root{"std_names.gh"};
-    {
-        std::ofstream out{root.path};
-        out << source;
-    }
-    mod::file_loader                                    loader;
-    const std::pair<std::string, std::filesystem::path> std_lib{"std", UNWRAP(mod::find_stdlib())};
-    const auto               found{helpers::diagnostics_of(loader, root.path, {}, {&std_lib, 1})};
-    std::vector<std::string> messages;
-    for (const auto& d : found.errors) {
-        if (const auto message{d.get_message()}) { messages.emplace_back(*message); }
-    }
-    return messages;
-}
-
 constexpr std::string_view NOT_UNWRAPPABLE{R"(
     const U = union(enum) { a: i32, b: void };
     pub const f = fn(u: U): i32 { return u!; };
@@ -147,13 +130,14 @@ constexpr std::string_view NOT_UNWRAPPABLE{R"(
 } // namespace
 
 TEST_CASE("A diagnostic names a builtin declaration by its std path where std is imported") {
-    const auto with_std{messages_with_std(fmt::format("import std;\n{}", NOT_UNWRAPPABLE))};
+    const auto with_std{
+        helpers::messages_with_std(fmt::format("import std;\n{}", NOT_UNWRAPPABLE))};
     REQUIRE(!with_std.empty());
     CHECK(with_std.front() ==
           "the postfix '!' operator expects a type implementing 'std.ops.Unwrappable'; 'U' does "
           "not implement it; add 'impl std.ops.Unwrappable for U'");
 
-    const auto without{messages_with_std(NOT_UNWRAPPABLE)};
+    const auto without{helpers::messages_with_std(NOT_UNWRAPPABLE)};
     REQUIRE(!without.empty());
     CHECK(without.front() ==
           "the postfix '!' operator expects a type implementing 'builtin.Unwrappable'; 'U' does "

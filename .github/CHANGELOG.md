@@ -1880,6 +1880,14 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: the address of a compile-time local kept past its call, as through an out-parameter, could still be used; using it is now an `ESCAPING_LOCAL_REFERENCE` error (#1292)
 - Fixed: a compile-time call through a `dyn` made from `^mut x`, where `&mut x` worked, failed with "not assignable to parameter type" (#1292)
 - Fixed: a runtime call whose result the compiler worked out early, as an `if` or `match` on it or a `&.{ ... }` holding it does, took the compile-time arm of an `if comptime a else b`; it now takes the runtime one, so a function that asks is called when the program runs
+- `@comptimeAlloc(len, alignment)` and `@comptimeFree(ptr)` allocate and free memory at compile time, and `std.heap.comptime_allocator` puts them behind `std.mem.Allocator`, so an `ArrayList` grows, is read and freed in compile-time code. Using the allocator at runtime is an error (#1293)
+    - A block takes its type from its first `@ptrCast`: `@ptrCast(^mut T, p)` makes it an array of `T`, and a size or alignment that doesn't fit `T` is an error
+    - Using a block after `@comptimeFree`, freeing it twice, or freeing what isn't a block's start is an error, with a note at the `free`
+    - A block lasts until it is freed, past the call that made it; one never freed isn't an error
+- `@addWithOverflow`, `@subWithOverflow`, `@mulWithOverflow` and `@shlWithOverflow` work at compile time, where they needed runtime, so `std.math.checked_add` and its kin fold (#1293)
+- Fixed: compile-time code storing through a reference from inside a runtime branch, as `if (x) { comptime { bump(&mut n); } }`, changed `n` as if the branch always ran; it is now the error a direct store there gives (#1293)
+- Fixed: runtime code the compiler tried at compile time and then gave up on could keep its stores to compile-time memory made before it (#1293)
+- Fixed: `.ptr` of a slice known at compile time was a `^T` even for a `[]mut T`, so `@sliceFromPtr(s.ptr, n)` of an empty `[]mut T` gave a `[]T` (#1293)
 ## Builtins
 - **Breaking:** `@cVaStart`, `@cVaArg`, `@cVaCopy` and `@cVaEnd` take a `^mut builtin.VaList`, where they took any `^mut` pointer to storage sized by hand (#1165)
     - `builtin.VaList` is the storage behind C's `va_list` on the target, with its size and alignment: `let mut ap: builtin.VaList = undefined;`

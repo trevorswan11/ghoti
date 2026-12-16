@@ -542,6 +542,20 @@
                     "doc": [
                         "Moves all bytes from `src` to `dest`. Allows the two memory regions to overlap."
                     ]
+                },
+                {
+                    "name": "@comptimeAlloc",
+                    "signature": "@comptimeAlloc(len: usize, alignment: usize): ^mut u8",
+                    "doc": [
+                        "Allocates a block of `len` bytes aligned to `alignment` at compile time. The block has no type until the first `@ptrCast(^mut T, p)`, which makes it an array of `len / @sizeOf(T)` undefined `T`s and points at the first. A size that isn't a whole number of `T`, or a `T` aligned beyond `alignment`, is an error. Only compile-time code may call it, usually through `std.heap.comptime_allocator`."
+                    ]
+                },
+                {
+                    "name": "@comptimeFree",
+                    "signature": "@comptimeFree(ptr: ^mut u8): void",
+                    "doc": [
+                        "Frees a block from `@comptimeAlloc`, given a pointer to its start. Using the block afterwards, freeing it twice, or freeing memory that isn't a block's start is an error. A block never freed isn't an error: the compiler reclaims it."
+                    ]
                 }
             ]
         },

@@ -179,6 +179,8 @@ auto compilation::resolve_decl(
     setup(a);
     // A declaration is compile-time code of its own, whatever reads it
     const auto folding{folding_scope(false)};
+    const auto own{declaration_scope()};
+    const auto depth{runtime_depth_scope(0)};
     initializers_.emplace_back(d.kind == decl_kind::VALUE);
     const auto value{a.analyze_decl(decl)};
     initializers_.pop_back();

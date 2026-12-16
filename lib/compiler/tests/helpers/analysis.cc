@@ -1,6 +1,7 @@
 #include "helpers/analysis.hh"
 
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -16,14 +17,18 @@
 #include "compiler/codegen/backend.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/dumper.hh"
+#include "compiler/module/file_loader.hh"
 #include "compiler/module/memory_loader.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/source_loader.hh"
+#include "compiler/module/stdlib.hh"
 #include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/cfg_evaluator.hh"
 #include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/sema.hh"
+#include "support/tempfile.hh"
+#include "support/test.hh"
 
 namespace ghoti::tests::helpers {
 
@@ -167,6 +172,22 @@ auto analyzed_gir(std::string_view source) -> std::string {
     dumper.set_show_flags(true);
     dumper.dump(*out.gir);
     return text.str();
+}
+
+auto messages_with_std(std::string_view source) -> std::vector<std::string> {
+    tempfile root{"with_std.gh"};
+    {
+        std::ofstream out{root.path};
+        out << source;
+    }
+    mod::file_loader                                    loader;
+    const std::pair<std::string, std::filesystem::path> std_lib{"std", UNWRAP(mod::find_stdlib())};
+    const auto               found{helpers::diagnostics_of(loader, root.path, {}, {&std_lib, 1})};
+    std::vector<std::string> messages;
+    for (const auto& d : found.errors) {
+        if (const auto message{d.get_message()}) { messages.emplace_back(*message); }
+    }
+    return messages;
 }
 
 } // namespace ghoti::tests::helpers

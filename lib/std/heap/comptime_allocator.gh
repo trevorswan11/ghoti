@@ -1,0 +1,101 @@
+import std;
+
+/// Allocates compile-time memory with `@comptimeAlloc`.
+///
+/// Only compile-time code can use it. A block never freed isn't a leak: the
+/// compiler reclaims it when the compilation ends.
+pub const ComptimeAllocator = struct {};
+
+impl std.mem.AllocatorVTable for ComptimeAllocator {
+    pub const alloc = fn(
+        &mut self,
+        len: usize,
+        alignment: std.mem.Alignment,
+        _: usize,
+    ): std.Option(^mut u8) {
+        if comptime {
+            return .some(@comptimeAlloc(len, alignment.to_byte_units()));
+        }
+        @panic("std.heap.comptime_allocator only works at compile time");
+    };
+
+    /// A block keeps the length it was made with.
+    pub const resize = fn(
+        &mut self,
+        _: []mut u8,
+        _: std.mem.Alignment,
+        _: usize,
+        _: usize,
+    ): bool {
+        return false;
+    };
+
+    /// Callers allocate, copy and free instead.
+    pub const remap = fn(
+        &mut self,
+        _: []mut u8,
+        _: std.mem.Alignment,
+        _: usize,
+        _: usize,
+    ): std.Option(^mut u8) {
+        return .none;
+    };
+
+    pub const free = fn(
+        &mut self,
+        memory: []mut u8,
+        _: std.mem.Alignment,
+        _: usize,
+    ): void {
+        if comptime {
+            @comptimeFree(memory.ptr);
+            return;
+        }
+        @panic("std.heap.comptime_allocator only works at compile time");
+    };
+}
+
+const sum_of_squares = fn(allocator: std.mem.Allocator, n: usize): usize {
+    let mut list: std.ArrayList(usize) = .empty;
+    for (0uz..n) |i| {
+        list.push(allocator, i * i)!;
+    }
+
+    let mut total: usize = 0;
+    for (list.items) |item| {
+        total += item;
+    }
+    list.deinit(allocator);
+    return total;
+};
+
+test ComptimeAllocator "an ArrayList grows, is read and freed at compile time" {
+    const total = sum_of_squares(std.heap.comptime_allocator, 100uz);
+    @expect(total == 328350uz);
+}
+
+const owned = fn(allocator: std.mem.Allocator): usize {
+    let mut list: std.ArrayList(u8) = .empty;
+    list.push(allocator, 3)!;
+    list.push(allocator, 4)!;
+    let items = list.into_owned_slice(allocator)!;
+    let total = items.len + @as(usize, items[0]) + @as(usize, items[1]);
+    allocator.free(items);
+    return total;
+};
+
+test ComptimeAllocator "an owned slice is taken and freed" {
+    @expect(comptime owned(std.heap.comptime_allocator) == 9uz);
+}
+
+const created = fn(allocator: std.mem.Allocator): i32 {
+    let p = allocator.create(i32)!;
+    *p = 41;
+    let v = *p + 1;
+    allocator.destroy(p);
+    return v;
+};
+
+test ComptimeAllocator "create and destroy" {
+    @expect(comptime created(std.heap.comptime_allocator) == 42);
+}

@@ -26,6 +26,18 @@ namespace {
 // The same GIR, or the same effects with values computed in another place
 [[nodiscard]] auto builds(const helpers::build_check& outcome) -> bool { return outcome.built; }
 
+// Reaches the compile-time heap from functions that are also analyzed as runtime code
+constexpr std::string_view HEAP{R"(
+const heap = fn(len: usize, alignment: usize): ^mut u8 {
+    if comptime { return @comptimeAlloc(len, alignment); }
+    unreachable;
+};
+const release = fn(p: ^mut u8): void {
+    if comptime { @comptimeFree(p); return; }
+    unreachable;
+};
+)"};
+
 } // namespace
 
 TEST_CASE("`@TypeOf` of a `let mut` global asks only its type") {
@@ -765,6 +777,172 @@ TEST_CASE("A compile-time `dyn` made from a pointer is called") {
     )")};
     CHECK(run.int_value("in_local") == 210);
     CHECK(run.int_value("in_lasting") == 17);
+}
+
+TEST_CASE("A `@comptimeAlloc` block takes its type from its first cast") {
+    const auto run{helpers::analyze_accepted(std::string{HEAP} + R"(
+        const ints = fn(): i32 {
+            let p = @ptrCast(^mut i32, heap(12, 4));
+            let s = @sliceFromPtr(p, 3uz);
+            s[0] = 1;
+            s[1] = 2;
+            s[2] = s[0] + s[1];
+            let total = s[0] + s[1] + s[2];
+            release(@ptrCast(^mut u8, p));
+            return total;
+        };
+        const bytes = fn(): u8 {
+            let p = @ptrCast(^mut u8, heap(4, 1));
+            p[3] = 9;
+            let v = p[3];
+            release(p);
+            return v;
+        };
+        const S = struct { a: i32, b: i64 };
+        const one = fn(): i64 {
+            let p = @ptrCast(^mut S, heap(@sizeOf(S), @alignOf(S)));
+            p.a = 3;
+            p.b = 40;
+            return @as(i64, p.a) + p.b;
+        };
+        const summed = ints();
+        const byte: i32 = bytes();
+        const in_struct: i32 = @intCast(one());
+    )")};
+    CHECK(run.int_value("summed") == 6);
+    CHECK(run.int_value("byte") == 9);
+    CHECK(run.int_value("in_struct") == 43);
+}
+
+TEST_CASE("A `@comptimeAlloc` block is typed once, by a cast that fits it") {
+    const auto messages{[](std::string_view body) {
+        return helpers::analysis_run{std::string{HEAP} + fmt::format(R"(
+            const t = fn(): i32 {{
+                {}
+                return 0;
+            }};
+            const v = t();
+        )",
+                                                                     body)}
+            .messages();
+    }};
+    const auto first{[&](std::string_view body) -> std::string {
+        const auto found{messages(body)};
+        return found.empty() ? std::string{} : found.front();
+    }};
+
+    CHECK(first("let p = @ptrCast(^mut i32, heap(6, 4));")
+              .starts_with("A compile-time block of 6 bytes can't hold a whole number of 'i32'"));
+    CHECK(first("let p = @ptrCast(^mut i64, heap(8, 4));")
+              .starts_with("A compile-time block aligned to 4 bytes can't hold 'i64'"));
+    CHECK(first("let p = heap(4, 1); p[0] = 1;")
+              .starts_with("A block from `@comptimeAlloc` has no type"));
+    CHECK(first("let p = heap(0, 1);") == "`@comptimeAlloc` needs a length of at least one byte");
+    CHECK(first("let p = heap(4, 3);") ==
+          "`@comptimeAlloc` needs an alignment that is a power of two");
+
+    // A later cast to another type is a recast, which only a cast back may use
+    CHECK(first(R"(
+        let p = @ptrCast(^mut i32, heap(8, 4));
+        let q = @ptrCast(^mut u16, p);
+        q[0] = 1;
+    )")
+              .starts_with("Compile-time memory holding"));
+}
+
+TEST_CASE("`@comptimeFree` checks what it frees, and freed memory isn't used again") {
+    const auto run{[](std::string_view body) {
+        return helpers::analysis_run{std::string{HEAP} + fmt::format(R"(
+            const t = fn(): i32 {{
+                let p = @ptrCast(^mut i32, heap(8, 4));
+                p[0] = 1;
+                {}
+                return 0;
+            }};
+            const v = t();
+        )",
+                                                                     body)};
+    }};
+    const auto has_freed_note{[](const helpers::analysis_run& r) {
+        const auto& notes{r.out().diagnostics[0].get_notes()};
+        return std::ranges::any_of(notes, [](const auto& n) { return n.text == "freed here"; });
+    }};
+
+    const auto after{run("release(@ptrCast(^mut u8, p)); return p[0];")};
+    REQUIRE(!after.messages().empty());
+    CHECK(after.messages().front() == "This compile-time memory is used after it was freed");
+    CHECK(has_freed_note(after));
+
+    const auto twice{run("release(@ptrCast(^mut u8, p)); release(@ptrCast(^mut u8, p));")};
+    REQUIRE(!twice.messages().empty());
+    CHECK(twice.messages().front() == "This compile-time memory was already freed");
+    CHECK(has_freed_note(twice));
+
+    const auto inside{run("release(@ptrCast(^mut u8, ^mut p[1]));")};
+    REQUIRE(!inside.messages().empty());
+    CHECK(inside.messages().front() == "`@comptimeFree` needs a pointer to the start of its block");
+
+    const auto local{run("let mut x: i32 = 1; release(@ptrCast(^mut u8, ^mut x));")};
+    REQUIRE(!local.messages().empty());
+    CHECK(local.messages().front() == "`@comptimeFree` frees only a block from `@comptimeAlloc`");
+}
+
+TEST_CASE("The compile-time heap is only for compile-time code") {
+    CHECK(helpers::raised(R"(
+        pub const main = fn(): i32 {
+            let p = @comptimeAlloc(4, 4);
+            return 0;
+        };
+    )",
+                          sema::error::COMPILE_TIME_ONLY_VALUE));
+}
+
+TEST_CASE("Heap memory outlives the call that made it, and each call makes its own") {
+    const auto run{helpers::analyze_accepted(std::string{HEAP} + R"(
+        const make = fn(n: i32): ^mut i32 {
+            let p = @ptrCast(^mut i32, heap(4, 4));
+            *p = n;
+            return p;
+        };
+        const t = fn(): i32 {
+            let a = make(5);
+            let b = make(5);
+            *a = 7;
+            return *a + *b;
+        };
+        const kept = t();
+    )")};
+    CHECK(run.int_value("kept") == 12);
+}
+
+TEST_CASE("A store through a reference can't happen under a runtime branch") {
+    CHECK(helpers::raised(R"(
+        const bump = fn(p: &mut i32): void { p += 1; };
+        pub const main = fn(): i32 {
+            comptime let mut x: i32 = 0;
+            let mut n: i32 = 1;
+            n += 1;
+            if (n > 1) {
+                comptime { bump(&mut x); }
+            }
+            return x;
+        };
+    )",
+                          sema::error::COMPTIME_MUT_ASSIGN_NOT_FOLDABLE));
+}
+
+TEST_CASE("`std.heap.comptime_allocator` is an error to use at runtime") {
+    const auto messages{helpers::messages_with_std(R"(
+import std;
+pub const main = fn(): i32 {
+    let mut list: std.ArrayList(i32) = .empty;
+    list.push(std.heap.comptime_allocator, 1)!;
+    return list.items[0];
+};
+)")};
+    CHECK(std::ranges::any_of(messages, [](const std::string& m) {
+        return m.starts_with("An address of compile-time memory can't reach runtime code");
+    }));
 }
 
 } // namespace ghoti::tests
