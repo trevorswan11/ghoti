@@ -36,8 +36,6 @@ namespace ghoti::cmd::build {
 
 // Where a build writes what it makes when not told where, relative to the folder it runs in
 constexpr std::string_view DEFAULT_OUTPUT_DIR{"ghoti-out"};
-// What a bare `--emit-*` flag holds, for a file beside the program named for it
-constexpr std::string_view EMIT_BESIDE_OUTPUT{"@beside-output"};
 
 struct module_binding {
     std::string           name;
@@ -88,12 +86,12 @@ struct raw_options {
 
     // `--out-dir`: where an unnamed output and dumps go, `ghoti-out` when empty
     std::string out_dir;
-    std::string emit_gir_path;
-    std::string emit_llvm_ir_path;
-    std::string emit_llvm_bc_path;
-    std::string emit_asm_path;
-    std::string emit_uir_path;
-    std::string emit_h_path;
+    stdx::option<std::string> emit_gir_path;
+    stdx::option<std::string> emit_llvm_ir_path;
+    stdx::option<std::string> emit_llvm_bc_path;
+    stdx::option<std::string> emit_asm_path;
+    stdx::option<std::string> emit_uir_path;
+    stdx::option<std::string> emit_h_path;
     std::string cache_dir;
     // How the C headers the program imports are read
     c_header_options c_headers;
@@ -273,11 +271,11 @@ auto add_input_kind_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) 
 // `--out-dir`, the folder an output or dump goes to when it isn't named
 auto add_out_dir_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
 // `name` with an optional `=FILE`, which with none writes `<program><extension>` beside it
-auto add_emit_flag(gsl::not_null<CLI::App*> subcmd,
-                   std::string&             path,
-                   std::string_view         name,
-                   std::string_view         what,
-                   std::string_view         extension) -> void;
+auto add_emit_flag(gsl::not_null<CLI::App*>   subcmd,
+                   stdx::option<std::string>& path,
+                   std::string_view           name,
+                   std::string_view           what,
+                   std::string_view           extension) -> void;
 // `--cpu` and `--features`
 auto add_cpu_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
 // `--feature`, shared by every subcommand that analyzes

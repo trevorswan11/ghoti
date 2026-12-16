@@ -270,7 +270,7 @@ using codegen::input_kind;
     for (const auto& [flag, path] : {std::pair{"--emit-gir", &raw.emit_gir_path},
                                      std::pair{"--emit-uir", &raw.emit_uir_path},
                                      std::pair{"--emit-h", &raw.emit_h_path}}) {
-        if (path->empty()) { continue; }
+        if (!*path) { continue; }
         return conflict(
             fmt::format("'{}' dumps a ghoti program, and no ghoti source was given", flag));
     }
@@ -279,7 +279,7 @@ using codegen::input_kind;
     for (const auto& [flag, path] : {std::pair{"--emit-llvm-ir", &raw.emit_llvm_ir_path},
                                      std::pair{"--emit-llvm-bc", &raw.emit_llvm_bc_path},
                                      std::pair{"--emit-asm", &raw.emit_asm_path}}) {
-        if (path->empty() || one_module) { continue; }
+        if (!*path || one_module) { continue; }
         return conflict(fmt::format("'{}' shows one program's code, which with no ghoti source "
                                     "is a single LLVM IR input",
                                     flag));
@@ -446,12 +446,13 @@ auto options::process_raw(const raw_options&   raw,
 
     // A dump named with no file goes beside the program, named for it
     using emit_path = stdx::option<std::filesystem::path>;
-    const auto emitted{[&](const std::string& written, std::string_view extension) -> emit_path {
-        if (written.empty()) { return stdx::none; }
-        if (written != EMIT_BESIDE_OUTPUT) { return std::filesystem::path{written}; }
-        const auto program{raw.output.empty() ? named.stem() : output_path.stem()};
-        return output_path.parent_path() / fmt::format("{}{}", program.string(), extension);
-    }};
+    const auto emitted{
+        [&](const stdx::option<std::string>& written, std::string_view extension) -> emit_path {
+            if (!written) { return stdx::none; }
+            if (!written->empty()) { return std::filesystem::path{*written}; }
+            const auto program{raw.output.empty() ? named.stem() : output_path.stem()};
+            return output_path.parent_path() / fmt::format("{}{}", program.string(), extension);
+        }};
     emit_path  emit_gir_path{emitted(raw.emit_gir_path, ".gir")};
     emit_path  emit_uir_path{emitted(raw.emit_uir_path, ".uir")};
     emit_path  emit_llvm_ir_path{emitted(raw.emit_llvm_ir_path, ".ll")};
@@ -1071,14 +1072,13 @@ auto add_out_dir_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> v
         ->type_name("DIR");
 }
 
-auto add_emit_flag(gsl::not_null<CLI::App*> subcmd,
-                   std::string&             path,
-                   std::string_view         name,
-                   std::string_view         what,
-                   std::string_view         extension) -> void {
-    // A flag, not an option, so a bare one never takes the input after it as its file
+auto add_emit_flag(gsl::not_null<CLI::App*>   subcmd,
+                   stdx::option<std::string>& path,
+                   std::string_view           name,
+                   std::string_view           what,
+                   std::string_view           extension) -> void {
     subcmd
-        ->add_flag(fmt::format("{}{{{}}}", name, EMIT_BESIDE_OUTPUT),
+        ->add_flag(fmt::format("{}{{}}", name),
                    path,
                    fmt::format("{} beside the program, as <program>{}, or to FILE with {}=FILE",
                                what,
