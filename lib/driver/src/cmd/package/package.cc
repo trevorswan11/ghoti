@@ -254,8 +254,7 @@ auto package_cmd::execute() -> stdx::result<void, clap::error> {
     if (!found) {
         return clap::fatal(
             error_stream_,
-            fmt::format("No '{}' here or in a parent directory",
-                        file_cache::MANIFEST_NAME),
+            fmt::format("No '{}' here or in a parent directory", file_cache::MANIFEST_NAME),
             clap::error::FILE_NOT_FOUND);
     }
     const auto manifest{TRY(package::load(*found, error_stream_))};
