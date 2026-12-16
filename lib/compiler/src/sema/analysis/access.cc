@@ -2041,12 +2041,13 @@ auto analyzer::comptime_elem(ip::index object, ip::index at, const source& src) 
     // A known address of a sequence's elements, like a known slice's `.ptr`, reads one of them
     const auto address{value.data.as_opt<ip::address_value>()};
     const auto pointee{value.type ? sema::pointee_of(*value.type) : stdx::none};
-    if (address && pointee && index) {
+    const bool slice{value.type && value.type->get_kind() == sema::type_kind::SLICE};
+    if (address && (pointee || slice) && index) {
         // Only the running program knows what a `let mut` global holds
         if (address->pointee.empty()) { return comp_.needs_runtime(u_, src); }
 
         // A pointer or reference to an array indexes the array it points at
-        if (pointee->get_kind() == sema::type_kind::ARRAY && !address->pointee.empty()) {
+        if (!slice && pointee->get_kind() == sema::type_kind::ARRAY) {
             return comptime_elem(address->pointee.front(), at, src);
         }
 
