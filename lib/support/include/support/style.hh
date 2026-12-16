@@ -11,6 +11,8 @@ constexpr auto WHITE{fmt::fg(fmt::color::white)};
 constexpr auto WHITE_BOLD{WHITE | BOLD};
 constexpr auto RED{fmt::fg(fmt::color::red)};
 constexpr auto RED_BOLD{RED | BOLD};
+constexpr auto YELLOW{fmt::fg(fmt::color::yellow)};
+constexpr auto YELLOW_BOLD{YELLOW | BOLD};
 constexpr auto LIGHT_YELLOW{fmt::fg(fmt::color::light_yellow)};
 constexpr auto LIGHT_YELLOW_BOLD{LIGHT_YELLOW | BOLD};
 constexpr auto CYAN{fmt::fg(fmt::color::cyan)};
