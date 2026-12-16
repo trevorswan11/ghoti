@@ -36,6 +36,16 @@ struct heap_cell {
     comptime_contents          contents;
 };
 
+// A field of the global a byte-addressed block becomes: one of its values, or bytes between them
+struct frozen_field {
+    u64                        byte;
+    u64                        size;
+    gsl::not_null<sema::type*> type;
+    bool                       cell;
+    // The frozen value, none while the block is being frozen or between values
+    stdx::option<ip::index> value{};
+};
+
 // A `@comptimeAlloc` block, which lasts until the compilation ends
 struct heap_block {
     u64 len;
@@ -48,6 +58,8 @@ struct heap_block {
     stdx::option<ip::index> frozen_value{};
     // Values by byte offset, sorted, once the block is used as bytes rather than as one array
     stdx::option<std::vector<heap_cell>> cells{};
+    // The fields of the global a byte-addressed block became, by offset
+    std::vector<frozen_field> frozen_fields{};
 };
 
 // Mutable compile-time state, which only stores change

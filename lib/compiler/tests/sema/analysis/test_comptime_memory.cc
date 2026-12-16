@@ -1114,19 +1114,70 @@ TEST_CASE("A compile-time pointer moves within its memory") {
     }));
 }
 
-TEST_CASE("A heap block used as bytes can't become a global") {
+TEST_CASE("A heap block used as bytes becomes a global compile-time code reads through") {
+    const auto run{helpers::analyze_accepted(std::string{HEAP} + R"(
+        const table = fn(): []u32 {
+            let raw = @sliceFromPtr(heap(24, 8), 24uz);
+            let words = @ptrCast(^mut u32, raw.ptr + 8);
+            for (0..4) |i| { *(words + i) = @intCast(i * 3); }
+            raw[0] = 7;
+            return @sliceFromPtr(words, 4uz);
+        };
+        const kept: []u32 = table();
+        const third: i32 = @intCast(kept[2]);
+    )")};
+    CHECK(run.int_value("third") == 6);
+
+    // A value has to sit where its alignment puts it to be a field of the global
     const auto messages{helpers::analysis_run{std::string{HEAP} + R"(
         const make = fn(): []u8 {
-            let raw = @sliceFromPtr(heap(8, 1), 8uz);
-            @memset(raw, 1);
+            let raw = @sliceFromPtr(heap(16, 8), 16uz);
+            *@ptrCast(^mut u32, raw.ptr + 1) = 5;
             return raw;
         };
         const kept: []u8 = make();
     )"}
                             .messages()};
     CHECK(std::ranges::any_of(messages, [](const std::string& m) {
-        return m.starts_with("Compile-time memory used as bytes");
+        return m.starts_with("A 'u32' at byte 1 of compile-time memory isn't aligned");
     }));
+}
+
+TEST_CASE("A known address into a constant global moves and reads at compile time") {
+    const auto run{helpers::analyze_accepted(R"(
+        const Tag = packed struct(u8) { low: u7, high: u1 };
+        const tags = [4]Tag{
+            @bitCast(@as(u8, 0xff)), @bitCast(@as(u8, 0x80)),
+            @bitCast(@as(u8, 0x05)), @bitCast(@as(u8, 0xff)),
+        };
+        const words = [4]u32{ 10, 20, 30, 40 };
+        const V = @Vector(4, u8);
+        const bytes = fn(): u32 {
+            let raw = @ptrCast(^u8, ^tags);
+            let third = raw + 2;
+            let back = third - 1;
+            let lanes: V = @maskedLoad(raw, @splat(@Vector(4, bool), true), undefined);
+            let group = *@ptrCast(^V, ^tags);
+            return @as(u32, *third) * 1000000 + @as(u32, *back) * 1000 + lanes[3] + group[1];
+        };
+        const elements = fn(): u32 {
+            let forward = ^words[1] + 2;
+            let backward = ^words[3] - 3;
+            let unmoved = ^words[2] - 0;
+            return *forward * 10000 + *backward * 100 + *unmoved;
+        };
+        const in_bytes: i64 = @intCast(bytes());
+        const in_elements: i64 = @intCast(elements());
+    )")};
+    CHECK(run.int_value("in_bytes") == 5 * 1'000'000 + 128 * 1'000 + 255 + 128);
+    CHECK(run.int_value("in_elements") == 40 * 10'000 + 10 * 100 + 30);
+
+    CHECK(helpers::raised(R"(
+        const words = [4]u32{ 10, 20, 30, 40 };
+        const t = fn(): u32 { let p = ^words[1] + 4; return *p; };
+        const v = t();
+    )",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
 }
 
 } // namespace ghoti::tests

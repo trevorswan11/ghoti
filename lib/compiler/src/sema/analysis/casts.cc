@@ -1153,7 +1153,7 @@ auto analyzer::fold_cast(builtin_t         which,
     case builtin_t::PTR_CAST: {
         // A known address keeps what it points at under its new type
         if (const auto address{v.data.as_opt<ip::address_value>()}) {
-            return pool.intern(ip::address_value{*address}, target);
+            return pool.intern(TRY(recast_address(*address, target, src)), target);
         }
 
         if (v.data.is<ip::nullptr_value>()) { return pool.intern(ip::nullptr_value{}, target); }

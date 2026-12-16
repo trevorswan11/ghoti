@@ -1962,23 +1962,20 @@ const RawTableInner = struct {
         @assert(capacity >= self.items);
         let mut new_table = self.prepare_resize(allocator, layout, capacity)?;
 
-        // An empty table has nothing to move, and the shared empty one no buckets to walk
-        if (self.items != 0) {
-            let mut indices = self.full_buckets_indices();
-            while (indices.next()) |full_byte_index| {
-                let hash = hasher(self, full_byte_index);
+        let mut indices = self.full_buckets_indices();
+        while (indices.next()) |full_byte_index| {
+            let hash = hasher(self, full_byte_index);
 
-                // We can use a simpler version of insert() here since:
-                // 1. There are no DELETED entries.
-                // 2. We know there is enough space in the table.
-                // 3. All elements are unique.
-                // 4. We set `growth_left` and `items` of the new table after the loop.
-                let new_index = new_table.prepare_insert_index(hash).0;
-                @memcpy(
-                    @sliceFromPtr(new_table.bucket_ptr(new_index, layout.size), layout.size),
-                    @sliceFromPtr(self.bucket_ptr(full_byte_index, layout.size), layout.size),
-                );
-            }
+            // We can use a simpler version of insert() here since:
+            // 1. There are no DELETED entries.
+            // 2. We know there is enough space in the table.
+            // 3. All elements are unique.
+            // 4. We set `growth_left` and `items` of the new table after the loop.
+            let new_index = new_table.prepare_insert_index(hash).0;
+            @memcpy(
+                @sliceFromPtr(new_table.bucket_ptr(new_index, layout.size), layout.size),
+                @sliceFromPtr(self.bucket_ptr(full_byte_index, layout.size), layout.size),
+            );
         }
 
         new_table.growth_left -= self.items;

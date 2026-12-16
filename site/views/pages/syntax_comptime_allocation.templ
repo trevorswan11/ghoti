@@ -108,7 +108,7 @@ const start: ^Node = ring(std.heap.comptime_allocator); // two globals, pointing
 		<li>
 			A block that is used as bytes before any cast, as <code>{ "std.mem.Allocator.alloc_layout" }</code> does, holds a value of any type at any offset instead of one array
 			<ul>
-				<li>Pointer arithmetic moves through it, and a cast pointer reads and writes the type it points at</li>
+				<li>Pointer arithmetic moves through it, and a cast pointer reads and writes the type it points at. The same works for the address of a constant global's array</li>
 				<li>A read of a different type than was written is assembled from the bytes of what is there, when those values have a bit layout, as integers, enums, packed types and vectors do</li>
 				<li>Copying bytes copies whole values, so a <code>{ "@memcpy" }</code> of a struct's bytes copies the struct</li>
 			</ul>
@@ -118,8 +118,14 @@ const start: ^Node = ring(std.heap.comptime_allocator); // two globals, pointing
 	</ul>
 	<h2>Limits</h2>
 	<ul>
-		<li>A block used as bytes can't become a global yet, so a table a map built can't be kept in a <code>const</code>. Copy what it holds into a slice, as <code>std.ArrayList</code>'s owned slice can be</li>
-		<li>A <code>std.HashMap</code> can't itself be a <code>const</code> in any case, since it holds mutable pointers</li>
+		<li>
+			A block used as bytes becomes a global whose fields are its values, with the bytes between them left undefined
+			<ul>
+				<li>Each value has to sit where its alignment puts it, as a pointer cast to its type at that offset would at runtime</li>
+				<li>An address has to point at the start of a value or between values, not into the middle of one</li>
+			</ul>
+		</li>
+		<li>A <code>std.HashMap</code> can't itself be a <code>const</code>, since it holds mutable pointers, but a reference to a value in it can: <code>{ "const seven: &u64 = map.get(&k).unwrap();" }</code> inside a compile-time function keeps the whole table</li>
 		<li>A block over 2<sup>24</sup> elements can't become a global</li>
 	</ul>
 }

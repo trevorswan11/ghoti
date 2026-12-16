@@ -777,13 +777,6 @@ auto analyzer::frozen_address(const ip::memory_value& memory,
     }
     if (!block->heap) { return pool.intern(memory, type); }
     TRY(check_heap_use(*block, src));
-    if (block->heap->cells) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::COMPTIME_EVALUATION_FAILED,
-                            "Compile-time memory used as bytes, as by `std.mem.Allocator."
-                            "alloc_layout`, can't become a global yet");
-    }
 
     const bool addresses{type.get_kind() == sema::type_kind::POINTER ||
                          type.get_kind() == sema::type_kind::SLICE ||
@@ -797,7 +790,10 @@ auto analyzer::frozen_address(const ip::memory_value& memory,
                                         comp_.ctx().type_display_name(type)));
     }
 
-    const auto       symbol{TRY(frozen_block(memory.alloc, done, src))};
+    const auto symbol{TRY(frozen_block(memory.alloc, done, src))};
+    if (comp_.alloc_of(memory)->heap->cells) {
+        return frozen_byte_address(memory, type, symbol, src);
+    }
     std::vector<u64> path{memory.path.begin(), memory.path.end()};
     const bool       slice{type.get_kind() == sema::type_kind::SLICE};
     if (slice && !memory.is_recast) { path.emplace_back(memory.offset); }
@@ -853,6 +849,7 @@ auto analyzer::frozen_block(u32 alloc, frozen_values& done, const source& src)
     -> result<std::string> {
     const comptime_place p{alloc};
     if (const auto& symbol{comp_.alloc_at(p).heap->frozen}) { return *symbol; }
+    if (comp_.alloc_at(p).heap->cells) { return frozen_bytes(alloc, done, src); }
 
     auto&       type{*comp_.alloc_at(p).type};
     const auto& arr{type.get_data().as<sema::types::array>()};

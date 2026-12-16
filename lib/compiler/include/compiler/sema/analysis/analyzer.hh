@@ -1683,6 +1683,32 @@ class analyzer {
     [[nodiscard]] auto heap_address(const ip::memory_value& memory) -> stdx::option<u64>;
     // Reports a dereference of a pointer past the end of its memory
     [[nodiscard]] auto check_in_bounds(const comptime_place& p, const source& src) -> result<void>;
+    // The global a byte-addressed block becomes: its values in place, the bytes between as `[k]u8`
+    [[nodiscard]] auto frozen_bytes(u32 alloc, frozen_values& done, const source& src)
+        -> result<std::string>;
+    // An address into a frozen byte-addressed block, as a path through its global's fields
+    [[nodiscard]] auto frozen_byte_address(const ip::memory_value& memory,
+                                           sema::type&             type,
+                                           const std::string&      symbol,
+                                           const source&           src) -> result<ip::index>;
+    // What a known address points at, an array it points at whole read as `want` element by element
+    [[nodiscard]] auto address_elements(const ip::address_value& address, const sema::type& want)
+        -> std::vector<ip::index>;
+    // A known address cast to `target`, what it points at read as the new pointee where it can be
+    [[nodiscard]] auto recast_address(ip::address_value address,
+                                      sema::type&       target,
+                                      const source&     src) -> result<ip::address_value>;
+    // A `want` read through a known address, from the bits of the values there when they differ
+    [[nodiscard]] auto read_address(const ip::address_value& address,
+                                    sema::type&              want,
+                                    const source& src) -> result<stdx::option<ip::index>>;
+    // `^g[i]` of a module constant array names the global's element, so it can move through it
+    [[nodiscard]] auto global_element_address(ref           operand_ref,
+                                              sema::type&   address_type,
+                                              const source& src) -> result<stdx::option<ip::index>>;
+    // A known address moved by `by` elements, none unless it can move at compile time
+    [[nodiscard]] auto step_address(ip::index ptr, const big_int& by, const source& src)
+        -> result<stdx::option<ip::index>>;
     // The read-only global a heap block becomes, made the first time it is frozen
     [[nodiscard]] auto frozen_block(u32 alloc, frozen_values& done, const source& src)
         -> result<std::string>;
