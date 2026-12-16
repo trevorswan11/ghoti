@@ -87,7 +87,7 @@ pub const HashMap = fn(
         /// A read-only view of the map, which a `const` can hold to keep a table built at
         /// compile time and search it at runtime.
         ///
-        /// The view doesn't own the memory, and the map must not change while it's in use.
+        /// The map must not change while it's in use.
         pub const Frozen = struct {
             table: table_.FrozenTable(Pair),
             seed: u64,
@@ -155,7 +155,7 @@ pub const HashMap = fn(
             };
         };
 
-        /// A read-only view of the map, which a `const` can hold.
+        /// A read-only view of the map which a `const` can hold.
         pub const frozen = fn(&self): Frozen {
             return .{ .table = self.table.frozen(), .seed = self.hash_seed() };
         };
@@ -174,7 +174,7 @@ pub const HashMap = fn(
         /// Settles the seed before the first entry goes in.
         const settle_seed = fn(&mut self): void {
             if (self.seed.is_some()) return;
-            // Compile time has no randomness, and its tables are the same in every build
+            // TODO: Compile time has no randomness, and its tables are the same in every build
             if comptime {
                 self.seed = .some(NonZero(u64).new_unchecked(table_.comptime_seed));
                 return;

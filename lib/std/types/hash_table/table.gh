@@ -8,7 +8,6 @@ import "control.gh" as control;
 import "bucket.gh" as bucket_;
 import "raw.gh" as raw;
 
-/// The seed a map or set made at compile time hashes with, which has no randomness to draw on.
 pub const comptime_seed: u64 = 0x9e37_79b9_7f4a_7c15;
 
 const Option = std.Option;
@@ -245,10 +244,6 @@ pub const HashTable = fn(comptime T: type): type {
             return self.raw.allocation_size();
         };
 
-        /// Returns an iterator over references to every element, in no particular order.
-        ///
-        /// The table must not change while the iterator is in use, except through the
-        /// references it yields.
         /// A read-only view of the table, which a `const` can hold.
         ///
         /// The view doesn't own the memory, and the table must not change while it's in use.
@@ -256,6 +251,10 @@ pub const HashTable = fn(comptime T: type): type {
             return self.raw.frozen();
         };
 
+        /// Returns an iterator over references to every element, in no particular order.
+        ///
+        /// The table must not change while the iterator is in use, except through the
+        /// references it yields.
         pub const iter = fn(&mut? self): Iter(T, &mut? T) {
             return .{ .inner = self.raw.iter() };
         };

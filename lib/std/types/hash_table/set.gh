@@ -73,7 +73,7 @@ pub const HashSet = fn(
         /// A read-only view of the set, which a `const` can hold to keep a table built at
         /// compile time and search it at runtime.
         ///
-        /// The view doesn't own the memory, and the set must not change while it's in use.
+        /// The set must not change while it's in use.
         pub const Frozen = struct {
             table: table_.FrozenTable(K),
             seed: u64,
@@ -114,13 +114,13 @@ pub const HashSet = fn(
                 return self.table.len() == 0;
             };
 
-            /// Returns an iterator over every value, in no particular order.
+            /// Returns an iterator over every value in no particular order.
             pub const iter = fn(&self): table_.FrozenIter(K) {
                 return self.table.iter();
             };
         };
 
-        /// A read-only view of the set, which a `const` can hold.
+        /// A read-only view of the set which a `const` can hold.
         pub const frozen = fn(&self): Frozen {
             return .{ .table = self.table.frozen(), .seed = self.hash_seed() };
         };
@@ -140,7 +140,7 @@ pub const HashSet = fn(
         /// Settles the seed before the first value goes in.
         const settle_seed = fn(&mut self): void {
             if (self.seed.is_some()) return;
-            // Compile time has no randomness, and its tables are the same in every build
+            // TODO: Compile time has no randomness, and its tables are the same in every build
             if comptime {
                 self.seed = .some(NonZero(u64).new_unchecked(table_.comptime_seed));
                 return;

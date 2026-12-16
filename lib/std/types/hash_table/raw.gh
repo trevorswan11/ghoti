@@ -39,7 +39,7 @@ pub const RawTable = fn(comptime T: type): type {
 
         /// A read-only view of the table, which a `const` can hold.
         ///
-        /// The view doesn't own the memory, and the table must not change while it's in use.
+        /// The table must not change while it's in use.
         pub const frozen = fn(&self): FrozenTable(T) {
             return .{
                 .ctrl = self.table.ctrl,
@@ -2177,17 +2177,10 @@ pub const FullBucketsIndices = struct {
     };
 };
 
-/// Iterator which returns a `Bucket` for every full bucket in a table.
-///
-/// It must not outlive the table, and the table must not change while it's in use, except
-/// through the buckets it yields. Copying it gives an independent iterator from the same spot.
-/// A read-only view of a table: lookups and iteration, and nothing that writes.
-///
-/// It holds no mutable pointer, so a table built at compile time can be kept in a `const` and
-/// searched by runtime code.
+/// A read-only view of a table, supporting read-only lookups and iteration only.
 pub const FrozenTable = fn(comptime T: type): type {
     return struct {
-        ctrl: ^u8,
+        ctrl: ^u8, // musn't be mutable so that this can be kept in a const declaration
         bucket_mask: usize,
         items: usize,
 
@@ -2210,7 +2203,7 @@ pub const FrozenTable = fn(comptime T: type): type {
             }
         };
 
-        /// The element in full bucket `index`, which sits before the control bytes.
+        /// The element in full bucket `index` that sits before the control bytes.
         pub const bucket = fn(&self, index: usize): &T {
             return &*(@ptrCast(^T, self.ctrl) - (index + 1));
         };
@@ -2220,7 +2213,7 @@ pub const FrozenTable = fn(comptime T: type): type {
             return self.items;
         };
 
-        /// Returns an iterator over every element, in no particular order.
+        /// Returns an iterator over every element in no particular order.
         pub const iter = fn(&self): FrozenIter(T) {
             return .{ .table = *self, .index = 0 };
         };
@@ -2246,6 +2239,10 @@ pub const FrozenIter = fn(comptime T: type): type {
     };
 };
 
+/// Iterator which returns a `Bucket` for every full bucket in a table.
+///
+/// It must not outlive the table, and the table must not change while it's in use, except
+/// through the buckets it yields. Copying it gives an independent iterator from the same spot.
 pub const RawIter = fn(comptime T: type): type {
     return struct {
         /// Mask of full buckets in the current group. Bits are cleared from this
