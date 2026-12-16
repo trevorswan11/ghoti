@@ -31,14 +31,15 @@ test SplitMix64 "matches the reference stream" {
     @expect(rng.next() == 9817491932198370423u64);
 }
 
-/// The build's compile-time seed, `@comptimeSeed()`: one value for the whole build, a fixed
-/// default unless `--comptime-seed` sets it, so a build with the same seed is the same.
+/// The build's compile-time seed as provided by `@comptimeSeed()`.
+///
+/// This is fixed across builds from the compiler unless altering through build config.
 pub const comptime_seed = fn(): u64 {
     return @comptimeSeed();
 };
 
-/// A stream of values from the compile-time seed, `salt` telling apart the streams different
-/// uses draw from. Being made from the seed alone, it gives the same values in any order of use.
+/// A stream of values from the compile-time seed.
+/// `salt` is used to tell apart the streams and get different ordering
 pub const comptime_stream = fn(salt: u64): SplitMix64 {
     let mut mixer: SplitMix64 = .new(salt);
     return .new(@comptimeSeed() ^ mixer.next());

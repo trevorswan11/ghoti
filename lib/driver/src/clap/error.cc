@@ -11,14 +11,19 @@
 
 namespace ghoti::clap {
 
-auto fatal_error(std::ostream& os, std::string message, error code) -> stdx::err<error> {
+auto fatal(std::ostream& os, std::string message, error code) -> stdx::err<error> {
     os << fmt::format(detail::level_style(diagnostic_level::ERROR), "error: ");
     fmt::println(os, "{}", message);
     return stdx::err{code};
 }
 
-auto warn_error(std::ostream& os, std::string message) -> void {
+auto warning(std::ostream& os, std::string message) -> void {
     os << fmt::format(detail::level_style(diagnostic_level::WARNING), "warning: ");
+    fmt::println(os, "{}", message);
+}
+
+auto information(std::ostream& os, std::string message) -> void {
+    os << fmt::format(detail::level_style(diagnostic_level::INFO), "info: ");
     fmt::println(os, "{}", message);
 }
 

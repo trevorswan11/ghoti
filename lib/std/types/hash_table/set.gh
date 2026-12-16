@@ -140,7 +140,6 @@ pub const HashSet = fn(
         /// Settles the seed before the first value goes in.
         const settle_seed = fn(&mut self): void {
             if (self.seed.is_some()) return;
-            // Compile time has no OS to ask, so it draws from the build's compile-time seed
             if comptime {
                 self.seed = .some(NonZero(u64).new_unchecked(table_.comptime_seed()));
                 return;

@@ -554,7 +554,7 @@
                     "name": "@comptimeSeed",
                     "signature": "@comptimeSeed(): u64",
                     "doc": [
-                        "The build's compile-time seed, its one source of entropy for compile-time code. It is the same everywhere in one build, so a build is repeatable: a fixed default, or the number `--comptime-seed N` gives, or one drawn from the OS with `--comptime-seed random`, which the compiler prints so the build can be repeated. Derive several values from it with a generator such as `std.random.SplitMix64`, or use `std.random.comptime_seed()`."
+                        "The build's compile-time seed acting as the single source of entropy for compile-time code. It is the same everywhere in one build so that a build is repeatable. The seed is either a fixed default, the number `--comptime-seed N` gives, oen provided by the build system, or one drawn from the OS with `--comptime-seed random` which the compiler prints so the build can be repeated."
                     ]
                 },
                 {

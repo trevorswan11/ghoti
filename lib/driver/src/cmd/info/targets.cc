@@ -65,14 +65,14 @@ auto targets_cmd::execute() -> stdx::result<void, clap::error> {
                                        : stdx::none};
     if (opts_.target) {
         if (const auto problem{codegen::unsupported_target(*opts_.target)}) {
-            return clap::fatal_error(error_stream_, *problem, clap::error::INVALID_TARGET);
+            return clap::fatal(error_stream_, *problem, clap::error::INVALID_TARGET);
         }
     }
 
     if (opts_.cpus || opts_.features) {
         const auto shown{opts_.target.value_or(host)};
         const auto fail{[&](const auto& diag) {
-            return clap::fatal_error(error_stream_,
+            return clap::fatal(error_stream_,
                                      diag.get_message().value_or("the target is not usable"),
                                      clap::error::INVALID_TARGET);
         }};

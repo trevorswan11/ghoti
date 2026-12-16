@@ -327,7 +327,7 @@ auto data_file::check_shape(sema::diagnostics& found) const -> stdx::option<shap
 auto data_file::read(const std::filesystem::path& path) -> stdx::result<void, clap::error> {
     const auto loaded{manager_.try_get_file_module(path)};
     if (!loaded) {
-        return clap::fatal_error(error_stream_,
+        return clap::fatal(error_stream_,
                                  loaded.error().get_message().value_or(GHOTI_UNKNOWN_ERROR),
                                  kind_.failure);
     }

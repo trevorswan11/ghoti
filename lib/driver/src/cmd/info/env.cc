@@ -63,7 +63,7 @@ auto env_cmd::execute() -> stdx::result<void, clap::error> {
     PROFILE_FUNCTION();
     const auto entries{info::env_entries()};
     const auto unknown{[&](const std::string& name) {
-        return clap::fatal_error(error_stream_,
+        return clap::fatal(error_stream_,
                                  fmt::format("'{}' is not a name 'ghoti env' prints", name),
                                  clap::error::UNKNOWN_ENV_NAME);
     }};

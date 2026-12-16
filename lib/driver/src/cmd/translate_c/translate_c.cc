@@ -92,12 +92,12 @@ auto translate_c_cmd::formatted(std::string_view source) -> stdx::option<std::st
 
 auto translate_c_cmd::execute() -> stdx::result<void, clap::error> {
     if (!std::filesystem::is_regular_file(opts_.header)) {
-        return clap::fatal_error(error_stream_,
+        return clap::fatal(error_stream_,
                                  fmt::format("No such header: '{}'", opts_.header.string()),
                                  clap::error::FILE_NOT_FOUND);
     }
     if (opts_.target && codegen::unsupported_target(*opts_.target)) {
-        return clap::fatal_error(error_stream_,
+        return clap::fatal(error_stream_,
                                  fmt::format("Unknown target '{}'", *opts_.target),
                                  clap::error::INVALID_TARGET);
     }
@@ -145,11 +145,11 @@ auto translate_c_cmd::execute() -> stdx::result<void, clap::error> {
     if (result.failed) {
         // A missing system header is most often a C library this machine has no headers for
         if (result.searched.empty() && !opts_.no_system_includes) {
-            clap::warn_error(error_stream_,
+            clap::warning(error_stream_,
                              "No C library headers were found for the target; name their "
                              "directories with '--isystem' or 'C_INCLUDE_PATH'");
         }
-        return clap::fatal_error(error_stream_,
+        return clap::fatal(error_stream_,
                                  fmt::format("'{}' could not be read as C", opts_.header.string()),
                                  clap::error::TRANSLATION_FAILED);
     }
@@ -160,17 +160,17 @@ auto translate_c_cmd::execute() -> stdx::result<void, clap::error> {
     const auto left_out{result.translated.skipped.size()};
     if (opts_.strict && left_out != 0) {
         for (const auto& item : result.translated.skipped) {
-            clap::warn_error(error_stream_,
+            clap::warning(error_stream_,
                              fmt::format("'{}' is not translated: {}", item.c_name, item.reason));
         }
-        return clap::fatal_error(error_stream_,
+        return clap::fatal(error_stream_,
                                  fmt::format("{} of the header's declarations could not be "
                                              "translated, which '--strict' refuses",
                                              left_out),
                                  clap::error::TRANSLATION_FAILED);
     }
     if (left_out != 0) {
-        clap::warn_error(error_stream_,
+        clap::warning(error_stream_,
                          fmt::format("Not translated: {} of what the header declares, each "
                                      "listed with its reason where the output ends",
                                      left_out));
@@ -195,7 +195,7 @@ auto translate_c_cmd::execute() -> stdx::result<void, clap::error> {
                            })};
     const auto text{formatted(source)};
     if (!text) {
-        return clap::fatal_error(error_stream_,
+        return clap::fatal(error_stream_,
                                  "The translation is not valid ghoti, which is a bug in "
                                  "'translate-c': " GHOTI_ISSUES_URL,
                                  clap::error::TRANSLATION_FAILED);
@@ -207,7 +207,7 @@ auto translate_c_cmd::execute() -> stdx::result<void, clap::error> {
     }
     std::ofstream out{*opts_.output, std::ios::binary};
     if (!out || !(out << *text)) {
-        return clap::fatal_error(error_stream_,
+        return clap::fatal(error_stream_,
                                  fmt::format("Could not write '{}'", opts_.output->string()),
                                  clap::error::IO_ERROR);
     }

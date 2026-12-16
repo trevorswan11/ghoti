@@ -28,7 +28,7 @@
 
 namespace ghoti::sema {
 
-// The compile-time seed a build uses unless `--comptime-seed` gives another
+// The compile-time seed a build uses unless set explicitly by the programmer
 constexpr u64 DEFAULT_COMPTIME_SEED{0x9e3779b97f4a7c15};
 
 // Mirrors `builtin.OptimizeMode`

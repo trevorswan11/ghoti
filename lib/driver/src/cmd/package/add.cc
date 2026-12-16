@@ -18,14 +18,14 @@ namespace ghoti::cmd {
 
 auto add_cmd::execute() -> stdx::result<void, clap::error> {
     const auto      refuse{[&](std::string message) {
-        return clap::fatal_error(error_stream_, std::move(message), clap::error::INVALID_MANIFEST);
+        return clap::fatal(error_stream_, std::move(message), clap::error::INVALID_MANIFEST);
     }};
     std::error_code ec;
     const auto      from{opts_.from.empty() ? std::filesystem::current_path(ec)
                                             : std::filesystem::path{opts_.from}};
     const auto      found{package::find_manifest(from)};
     if (!found) {
-        return clap::fatal_error(
+        return clap::fatal(
             error_stream_,
             fmt::format("No '{}' here or in a folder above to add to", file_cache::MANIFEST_NAME),
             clap::error::FILE_NOT_FOUND);
@@ -68,7 +68,7 @@ auto add_cmd::execute() -> stdx::result<void, clap::error> {
         return static_cast<bool>(out << text);
     }};
     if (!write(*after)) {
-        return clap::fatal_error(
+        return clap::fatal(
             error_stream_,
             fmt::format("Could not write '{}'", manifest.path.generic_string()),
             clap::error::IO_ERROR);

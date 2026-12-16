@@ -62,7 +62,7 @@ auto launch(i32 argc, char** argv, teardown mode) -> i32 {
             return code;
         } catch (const std::exception& ex) {
             return static_cast<i32>(
-                clap::fatal_error(std::cerr,
+                clap::fatal(std::cerr,
                                   fmt::format("unexpected error: {}", ex.what()),
                                   clap::error::UNEXPECTED_ERROR)
                     .error());

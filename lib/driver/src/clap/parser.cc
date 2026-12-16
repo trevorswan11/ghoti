@@ -55,7 +55,7 @@ constexpr auto OBJECT_HELP{"Link an object file or archive, or an assembly (.s) 
                                   std::string_view           command,
                                   std::ostream& error_stream) -> stdx::result<void, error> {
     if (!opts.input_path.empty()) { return {}; }
-    return fatal_error(error_stream,
+    return fatal(error_stream,
                        fmt::format("'ghoti {}' needs a ghoti source file", command),
                        error::MISSING_INPUT_FILE);
 }
@@ -97,7 +97,7 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
     // No arguments should be handled by printing help and exiting
     if (argc_ == 1) {
         fmt::println(error_stream_, "{}", app_.help());
-        return fatal_error(error_stream_, "expected command argument", error::MISSING_SUBCOMMAND);
+        return fatal(error_stream_, "expected command argument", error::MISSING_SUBCOMMAND);
     }
 
     try {
@@ -109,7 +109,7 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
         const auto& raw{lsp_analysis_opts_};
         if (!raw.target.empty()) {
             if (const auto problem{codegen::unsupported_target(raw.target)}) {
-                return fatal_error(
+                return fatal(
                     error_stream_,
                     fmt::format("{}; 'ghoti targets' lists what this compiler builds for",
                                 *problem),
@@ -118,13 +118,13 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
         }
         const auto mode{cmd::build::parse_optimize_mode(raw.mode)};
         if (!mode) {
-            return fatal_error(error_stream_,
+            return fatal(error_stream_,
                                fmt::format("unknown build mode '{}'", raw.mode),
                                error::INVALID_OPTIMIZATION);
         }
         auto warnings{cmd::build::parse_warning_levels(raw.warnings)};
         if (!warnings) {
-            return fatal_error(error_stream_, warnings.error(), error::INVALID_WARNING);
+            return fatal(error_stream_, warnings.error(), error::INVALID_WARNING);
         }
         const auto comptime_seed{cmd::build::comptime_seed_of(raw.comptime_seed, error_stream_)};
         if (!comptime_seed) { return stdx::err{comptime_seed.error()}; }
@@ -143,7 +143,7 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
         for (const auto& written : raw.module_raw_args) {
             auto binding{cmd::build::parse_module_binding(written)};
             if (!binding) {
-                return fatal_error(
+                return fatal(
                     error_stream_,
                     fmt::format("invalid module format '{}', expected '<name>,<path>'", written),
                     error::INVALID_MODULE_SPEC);
@@ -286,7 +286,7 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
         return stdx::make_box<cmd::translate_c_cmd>(std::move(opts), error_stream_);
     }
 
-    return fatal_error(error_stream_, "expected command argument", error::MISSING_SUBCOMMAND);
+    return fatal(error_stream_, "expected command argument", error::MISSING_SUBCOMMAND);
 }
 
 auto parser::setup_repl_subcmd() -> gsl::not_null<CLI::App*> {
