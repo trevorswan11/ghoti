@@ -1,15 +1,18 @@
 #pragma once
 
 #include <filesystem>
-#include <fstream>
+#include <ios>
 #include <mutex>
 #include <ostream>
 #include <streambuf>
+#include <string>
 #include <string_view>
-#include <vector>
 
+#include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
+
+namespace spdlog { class logger; } // namespace spdlog
 
 namespace ghoti::lsp {
 
@@ -30,10 +33,10 @@ enum class trace_level : u8 {
 
 [[nodiscard]] auto trace_level_of(std::string_view name) -> trace_level;
 
-// Hands every character to each buffer it holds, one writer at a time
-class tee_buffer : public std::streambuf {
+// Hands each line written to it to a logger as an error. This is thread-safe
+class logger_buffer : public std::streambuf {
   public:
-    explicit tee_buffer(std::vector<std::streambuf*> targets) : targets_{std::move(targets)} {}
+    explicit logger_buffer(spdlog::logger& logger) noexcept : logger_{logger} {}
 
   protected:
     auto overflow(int_type ch) -> int_type override;
@@ -41,16 +44,21 @@ class tee_buffer : public std::streambuf {
     auto sync() -> int override;
 
   private:
-    std::mutex                   mutex_;
-    std::vector<std::streambuf*> targets_;
+    auto take(std::string_view text) -> void;
+    auto emit() -> void;
+
+  private:
+    std::mutex      mutex_;
+    spdlog::logger& logger_;
+    std::string     pending_;
 };
 
-// Where the server says what it's doing: stderr and the log file, and the client as asked
+// Where the server says what it's doing
 class server_log {
   public:
     server_log(std::ostream& error_stream, const stdx::option<std::filesystem::path>& file);
 
-    // What the analyses write their own errors to, stderr and the log file alike
+    // What the analyses write their own errors to, logged a line at a time
     [[nodiscard]] auto stream() noexcept -> std::ostream& { return stream_; }
 
     auto set_trace(trace_level level) noexcept -> void { trace_ = level; }
@@ -63,10 +71,10 @@ class server_log {
     auto show(message_type type, std::string_view text) -> void;
 
   private:
-    std::ofstream file_;
-    tee_buffer    buffer_;
-    std::ostream  stream_;
-    trace_level   trace_{trace_level::OFF};
+    stdx::rc<spdlog::logger> logger_;
+    logger_buffer            buffer_;
+    std::ostream             stream_;
+    trace_level              trace_{trace_level::OFF};
 };
 
 } // namespace ghoti::lsp
