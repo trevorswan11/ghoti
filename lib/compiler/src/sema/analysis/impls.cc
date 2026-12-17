@@ -269,7 +269,7 @@ auto compilation::bounded_impl_methods(const impl_entry& entry) -> result<void> 
         if (item.subject.empty()) { continue; }
         const auto& at{m.src_of(item.bound.back())};
         auto&       iface{*TRY(a.eval_type(item.bound, at))};
-        if (iface.get_kind() != sema::type_kind::INTERFACE) { return {}; }
+        if (!sema::is_bound_kind(iface.get_kind())) { return {}; }
         for (const auto subject_type : TRY(a.where_subjects(item.subject, at))) {
             auto& subject{*subject_type};
             if (const auto info{stand_in_of(subject)}) {

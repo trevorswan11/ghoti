@@ -706,6 +706,14 @@ auto type::to_string(stdx::option<const type_name_map&> names) const -> std::str
             if (bound.empty()) { return fmt::format("dyn {}", iface_name); }
             return fmt::format("dyn {}({})", iface_name, fmt::join(bound, ", "));
         },
+        [names](types::bound_t b) {
+            std::vector<std::string> bound;
+            for (usize i{0}; i < b.names.size(); ++i) {
+                bound.emplace_back(
+                    fmt::format("{} = {}", b.names[i], b.types[i]->to_string(names)));
+            }
+            return fmt::format("{}({})", b.interface.to_string(names), fmt::join(bound, ", "));
+        },
         [this, names](const types::struct_t& st) {
             // An anonymous struct has no spelling, so it reads as its fields and their types
             if (st.is_anonymous && !st.is_tuple) {
@@ -859,6 +867,11 @@ auto is_generic_type(const type& t, bool unmodified) noexcept -> bool {
     return false;
 }
 
+auto bound_interface(type& t) noexcept -> type& {
+    if (const auto bound{t.get_data().as_opt<types::bound_t>()}) { return bound->interface; }
+    return t;
+}
+
 auto pointee_of(const type& t) noexcept -> stdx::option<type&> {
     if (const auto ptr{t.get_data().as_opt<types::pointer>()}) { return ptr->underlying; }
     if (const auto ref{t.get_data().as_opt<types::reference>()}) { return ref->underlying; }
@@ -1002,6 +1015,16 @@ auto is_same_unqualified(const type& a, const type& b) noexcept -> bool {
                                   [](gsl::not_null<type*> x, gsl::not_null<type*> y) {
                                       return x == y || is_same_unqualified(*x, *y);
                                   });
+    }
+    case type_kind::BOUND: {
+        const auto b_a{a.get_data().as_opt<types::bound_t>()};
+        const auto b_b{b.get_data().as_opt<types::bound_t>()};
+        if (!b_a || !b_b || &b_a->interface != &b_b->interface) { return false; }
+        return std::ranges::equal(b_a->names, b_b->names) &&
+               std::ranges::equal(
+                   b_a->types, b_b->types, [](gsl::not_null<type*> x, gsl::not_null<type*> y) {
+                       return x == y || is_same_unqualified(*x, *y);
+                   });
     }
     case type_kind::POINTER: {
         const auto p_a{a.get_data().as_opt<types::pointer>()};

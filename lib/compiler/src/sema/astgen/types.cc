@@ -152,7 +152,7 @@ auto generator::type_inner(ast::explicit_type_id id) -> ref {
         auto record{writer()};
         record.ref_field(iface).count(bindings.size());
         for (const auto& [name, bound] : bindings) { record.str_field(name).ref_field(bound); }
-        return add_pl(tag::dyn_type, record, id);
+        return add_pl(dyn.bare ? tag::bound_type : tag::dyn_type, record, id);
     }
     case explicit_type_kind::EXPR:    return expr(ast_.get_as<ast::explicit_expr_type>(id).expr);
     // `type` lowers a `^align(n) T` with its alignment, which a pointee's id never is
@@ -741,6 +741,12 @@ auto generator::lower_function(ast::node_id                        id,
 
     const auto           ret{type_body(fn.explicit_return_type)};
     const auto           where{where_bodies(fn.where_clause)};
+    std::vector<std::vector<inst_id>> return_bound;
+    for (const auto iface : fn.return_bound) {
+        // An `impl Fn(...)` return constrains nothing a returned value is checked against
+        if (iface.get_kind() == ast::explicit_type_kind::FUNCTION) { continue; }
+        return_bound.emplace_back(type_body(iface));
+    }
     std::vector<inst_id> attrs;
     lower_attributes(fn.attributes, stdx::none, attrs);
     if (decl) { lower_attributes(decl->attributes, true, attrs, true); }
@@ -802,6 +808,8 @@ auto generator::lower_function(ast::node_id                        id,
         record.u32_field(param).refs_field(interfaces);
     }
     write_where(record, where);
+    record.count(return_bound.size());
+    for (const auto& bound : return_bound) { record.body_field(bound); }
     const auto func{add_pl(tag::func, record, id)};
 
     // A listed name the body never uses captures nothing

@@ -601,6 +601,7 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     case tag::enum_decl:       return analyze_nominal_decl(inst, sema::type_kind::ENUM);
     case tag::interface_decl:  return analyze_interface_decl(inst);
     case tag::dyn_type:        return analyze_dyn_type(inst);
+    case tag::bound_type:      return analyze_bound_type(inst);
 
     case tag::implicit_access: return enum_literal{inst};
     case tag::undeclared:      {

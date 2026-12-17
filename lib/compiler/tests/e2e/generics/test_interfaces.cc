@@ -706,6 +706,26 @@ TEST_CASE("`&dyn I(Assoc = T)` substitutes the associated type in method signatu
     )") == 42);
 }
 
+TEST_CASE("`impl I(Assoc = T)` and `where T: I(Assoc = T)` bounds dispatch statically") {
+    CHECK(helpers::compile_and_run(R"(
+        const Src = interface { Item: type; pub const first = fn(&self): Item; };
+        const Box = struct { v: i32 };
+        impl Src for Box {
+            const Item = i32;
+            pub const first = fn(&self): Item { return self.v; };
+        }
+        const by_impl = fn(s: &impl Src(Item = i32)): i32 { return s.first(); };
+        const by_where = fn(comptime T: type, s: &T): i32 where T: Src(Item = i32) {
+            return s.first();
+        };
+        const make = fn(v: i32): impl Src(Item = i32) { return Box{ .v = v }; };
+        pub const main = fn(): i32 {
+            let b = make(40);
+            return by_impl(&b) + by_where(Box, &b) - 38;
+        };
+    )") == 42);
+}
+
 TEST_CASE("two impls of the same interface keep distinct methods under static and dyn dispatch") {
     CHECK(helpers::compile_and_run(R"(
         const N = interface { pub const get = fn(&self): i32; };

@@ -27,6 +27,7 @@
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/messages.hh"
+#include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/error.hh"
@@ -749,6 +750,41 @@ auto analyzer::return_outside_function(const source& src) -> result<operand> {
         u_, src, sema::error::ILLEGAL_CONTROL_FLOW, "A return must be inside a function body");
 }
 
+auto analyzer::check_return_bound(sema::type& ret, const source& src) -> result<void> {
+    if (return_bound_checked_ || ret.is_poison() || ret.get_kind() == sema::type_kind::AUTO) {
+        return {};
+    }
+    return_bound_checked_ = true;
+
+    auto&       ctx{comp_.ctx()};
+    const auto& m{*fn_->owner->uir};
+    for (const auto bound : func_return_bound(m, fn_->func)) {
+        const auto& at{m.src_of(bound.back())};
+        auto&       iface{*TRY(eval_type(bound, at))};
+        if (!sema::is_bound_kind(iface.get_kind())) {
+            return comp_.report(u_,
+                                at,
+                                sema::error::TYPE_MISMATCH,
+                                fmt::format("An `impl` return type must name an interface; found "
+                                            "`{}`",
+                                            ctx.type_display_name(iface)));
+        }
+        if (TRY(comp_.implements(ret, iface))) { continue; }
+        const auto why{TRY(comp_.unmet_binding(ret, iface))};
+        const auto name{fn_->source_name.empty() ? std::string{m.string(m.decl_at(fn_->decl).name)}
+                                                 : fn_->source_name};
+        return comp_.report(u_,
+                            src,
+                            sema::error::UNSATISFIED_BOUND,
+                            fmt::format("'{}' returns `{}`, which does not implement `{}`{}",
+                                        name,
+                                        ctx.type_display_name(ret),
+                                        ctx.type_display_name(iface),
+                                        why ? fmt::format(": {}", *why) : std::string{}));
+    }
+    return {};
+}
+
 auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
     if (!fn_) { return return_outside_function(src); }
@@ -801,6 +837,7 @@ auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
     }
 
     auto& ret{*fn_->return_type};
+    TRY(check_return_bound(ret, src));
 
     // A `mut?` result takes its mutability from a `mut?` parameter, never a view of its own
     const auto view{[](const sema::type& t) {

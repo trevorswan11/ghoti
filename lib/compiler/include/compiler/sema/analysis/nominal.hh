@@ -158,6 +158,9 @@ struct where_check {
 
 // A function's `where` clause
 [[nodiscard]] auto func_where(const module_t& m, inst_id func) -> std::vector<where_check>;
+// The interfaces an `impl` return type names, each a type body
+[[nodiscard]] auto func_return_bound(const module_t& m, inst_id func)
+    -> std::vector<gsl::span<const inst_id>>;
 // An impl's `where` clause
 [[nodiscard]] auto impl_where(const module_t& m, inst_id impl) -> std::vector<where_check>;
 // Whether `@[derive(...)]` wrote the impl, or brought it along for another it wrote

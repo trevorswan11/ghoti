@@ -84,6 +84,14 @@ struct incoming {
 };
 
 // Analyzes one body: a function's runtime body, or a comptime body such as a declaration's value
+// An interface and the associated types a `dyn` or bound writes for it
+struct bound_interface {
+    using binding = std::pair<std::string_view, gsl::not_null<sema::type*>>;
+
+    gsl::not_null<sema::type*> iface;
+    std::vector<binding>       bindings{};
+};
+
 class analyzer {
   private:
     // The first item of a `where` clause an analysis doesn't satisfy
@@ -762,6 +770,11 @@ class analyzer {
 
     // `dyn` (dyn.cc)
     [[nodiscard]] auto analyze_dyn_type(inst_id inst) -> result<operand>;
+    // `I(Name = T)` in a bound
+    [[nodiscard]] auto analyze_bound_type(inst_id inst) -> result<operand>;
+    // The interface and bindings of a `dyn_type` or `bound_type`, `what` naming it in errors
+    [[nodiscard]] auto assoc_bindings(inst_id inst, std::string_view what)
+        -> result<bound_interface>;
     // A pointer or reference to a type that implements the interface as a `&dyn I` or `^dyn I`
     [[nodiscard]] auto coerce_to_dyn(const operand& op, sema::type& target, const source& src)
         -> result<stdx::option<operand>>;
@@ -1811,6 +1824,8 @@ class analyzer {
     // Reports a `return` reached with no function to return from
     [[nodiscard]] auto return_outside_function(const source& src) -> result<operand>;
     [[nodiscard]] auto analyze_ret(inst_id inst) -> result<operand>;
+    // Checks the settled return type against an `impl` return's bounds, once per body
+    [[nodiscard]] auto check_return_bound(sema::type& ret, const source& src) -> result<void>;
     [[nodiscard]] auto analyze_ret_value(inst_id inst) -> result<operand>;
     // What a compile-time reference refers to, none for any other operand
     [[nodiscard]] auto comptime_referent(const operand& op, const source& src)
@@ -2668,6 +2683,7 @@ class analyzer {
     ankerl::unordered_dense::set<usize> written_refs_;
     // The types an inferred return type meets, when collecting them
     stdx::option<std::vector<gsl::not_null<sema::type*>>> collected_returns_;
+    bool                                                  return_bound_checked_{false};
     // The `@branchHint` leading each body being analyzed, innermost last
     std::vector<stdx::option<inst_id>> body_hints_;
     // The next body is a block statement among others, which no `@branchHint` leads
