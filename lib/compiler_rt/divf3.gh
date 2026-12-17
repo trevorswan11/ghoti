@@ -38,15 +38,8 @@ const __divsf3 = fn(a: f32, b: f32) callconv(.c): f32 {
 @[testing] const neg_inf_rep_f32: u32 = @bitCast(-math.inf(f32));
 
 @[testing] const test__divsf3 = fn(a: f32, b: f32, expected: u32): bool {
-    let x = __divsf3(a, b);
-    let rep: u32 = @bitCast(x);
-    if (rep == expected) return true;
-
-    // test other possible NaN representation(signal NaN)
-    if (expected == nan_rep_f32) {
-        if ((rep & 0x7f800000) == 0x7f800000 and (rep & 0x7fffff) > 0) return true;
-    }
-    return false;
+    let rep: u32 = @bitCast(__divsf3(a, b));
+    return compiler_rt.eql_bits_or_nan(f32, rep, expected);
 };
 
 test __divsf3 {
@@ -97,16 +90,8 @@ const __divdf3 = fn(a: f64, b: f64) callconv(.c): f64 {
 @[testing] const neg_inf_rep_f64: u64 = @bitCast(-math.inf(f64));
 
 @[testing] const test__divdf3 = fn(a: f64, b: f64, expected: u64): bool {
-    let x = __divdf3(a, b);
-    let rep: u64 = @bitCast(x);
-    if (rep == expected) return true;
-
-    // test other possible NaN representation(signal NaN)
-    if (expected == nan_rep_f64) {
-        if ((rep & 0x7ff0000000000000) == 0x7ff0000000000000 and
-            (rep & 0xfffffffffffff) > 0) return true;
-    }
-    return false;
+    let rep: u64 = @bitCast(__divdf3(a, b));
+    return compiler_rt.eql_bits_or_nan(f64, rep, expected);
 };
 
 test __divdf3 {
@@ -153,19 +138,8 @@ const __divtf3 = fn(a: f128, b: f128) callconv(.c): f128 {
 };
 
 @[testing] const test__divtf3 = fn(a: f128, b: f128, expected_hi: u64, expected_lo: u64): bool {
-    let x = __divtf3(a, b);
-    let rep: u128 = @bitCast(x);
-    let hi: u64 = @truncate(rep >> 64);
-    let lo: u64 = @truncate(rep);
-
-    if (hi == expected_hi and lo == expected_lo) return true;
-
-    // test other possible NaN representation (signal NaN)
-    if (expected_hi == 0x7fff800000000000 and expected_lo == 0) {
-        if ((hi & 0x7fff000000000000) == 0x7fff000000000000 and
-            ((hi & 0xffffffffffff) > 0 or lo > 0)) return true;
-    }
-    return false;
+    let rep: u128 = @bitCast(__divtf3(a, b));
+    return compiler_rt.eql_bits_or_nan(f128, rep, (@as(u128, expected_hi) << 64) | expected_lo);
 };
 
 test __divtf3 {
@@ -238,15 +212,7 @@ const __divxf3 = fn(a: compiler_rt.f80, b: compiler_rt.f80) callconv(.c): compil
 
 @[testing] const test__divxf3 = fn(a: f80, b: f80, expected: u80): bool {
     let rep: u80 = @bitCast(div_f80(a, b));
-    if (rep == expected) return true;
-
-    // test other possible NaN representation (signal NaN)
-    const is_nan_f80 = fn(x: u80): bool {
-        return (x & 0x7fff0000000000000000) == 0x7fff0000000000000000 and
-            (x & 0x7fffffffffffffff) > 0;
-    };
-
-    return is_nan_f80(expected) and is_nan_f80(rep);
+    return compiler_rt.eql_bits_or_nan(f80, rep, expected);
 };
 
 test __divxf3 {

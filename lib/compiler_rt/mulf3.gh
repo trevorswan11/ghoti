@@ -34,17 +34,9 @@ const __mulsf3 = fn(a: f32, b: f32) callconv(.c): f32 {
     return mul_f32(a, b);
 };
 
-@[testing] const nan_rep_f32: u32 = @bitCast(math.nan(f32));
-
 @[testing] const test__mulsf3 = fn(a: u32, b: u32, expected: u32): bool {
     let rep: u32 = @bitCast(__mulsf3(@bitCast(a), @bitCast(b)));
-    if (rep == expected) return true;
-
-    // Any NaN encoding is accepted when the canonical NaN is expected
-    if (expected == nan_rep_f32) {
-        if ((rep & 0x7f800000) == 0x7f800000 and (rep & 0x7fffff) > 0) return true;
-    }
-    return false;
+    return compiler_rt.eql_bits_or_nan(f32, rep, expected);
 };
 
 test __mulsf3 {
@@ -62,18 +54,9 @@ const __muldf3 = fn(a: f64, b: f64) callconv(.c): f64 {
     return mul_f64(a, b);
 };
 
-@[testing] const nan_rep_f64: u64 = @bitCast(math.nan(f64));
-
 @[testing] const test__muldf3 = fn(a: u64, b: u64, expected: u64): bool {
     let rep: u64 = @bitCast(__muldf3(@bitCast(a), @bitCast(b)));
-    if (rep == expected) return true;
-
-    // Any NaN encoding is accepted when the canonical NaN is expected
-    if (expected == nan_rep_f64) {
-        if ((rep & 0x7ff0000000000000) == 0x7ff0000000000000 and
-            (rep & 0xfffffffffffff) > 0) return true;
-    }
-    return false;
+    return compiler_rt.eql_bits_or_nan(f64, rep, expected);
 };
 
 test __muldf3 {
@@ -191,17 +174,7 @@ const __multf3 = fn(a: f128, b: f128) callconv(.c): f128 {
 
 @[testing] const test__multf3 = fn(a: f128, b: f128, expected_hi: u64, expected_lo: u64): bool {
     let rep: u128 = @bitCast(__multf3(a, b));
-    let hi: u64 = @truncate(rep >> 64);
-    let lo: u64 = @truncate(rep);
-
-    if (hi == expected_hi and lo == expected_lo) return true;
-
-    // test other possible NaN representation (signal NaN)
-    if (expected_hi == 0x7fff800000000000 and expected_lo == 0x0) {
-        if ((hi & 0x7fff000000000000) == 0x7fff000000000000 and
-            ((hi & 0xffffffffffff) > 0 or lo > 0)) return true;
-    }
-    return false;
+    return compiler_rt.eql_bits_or_nan(f128, rep, (@as(u128, expected_hi) << 64) | expected_lo);
 };
 
 // Ported from:

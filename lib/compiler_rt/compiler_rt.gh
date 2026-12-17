@@ -192,6 +192,22 @@ pub const HalveInt = fn(comptime T: type, comptime signed_half: bool): type {
     return (x ^ (x >> 63)) -% (x >> 63);
 };
 
+/// Whether the bits `rep` of a `T` result are `expected`, or are any nan when `expected` is `T`'s
+/// canonical quiet nan, since a nan result may carry another payload or be signaling
+@[testing] pub const eql_bits_or_nan = fn(
+    comptime T: type,
+    rep: @Int(.unsigned, @bitSizeOf(T)),
+    expected: @Int(.unsigned, @bitSizeOf(T)),
+): bool {
+    const Bits = @Int(.unsigned, @bitSizeOf(T));
+    const exponent_mask =
+        ((1 << std.math.float_exponent_bits(T)) - 1) << std.math.float_mantissa_bits(T);
+    const fraction_mask = (1 << std.math.float_fractional_bits(T)) - 1;
+    if (rep == expected) return true;
+    if (expected != @bitCast(Bits, std.math.nan(T))) return false;
+    return (rep & exponent_mask) == exponent_mask and (rep & fraction_mask) != 0;
+};
+
 test {
     import "addf3.gh";
     import "comparef.gh";
