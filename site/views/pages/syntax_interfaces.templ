@@ -35,7 +35,7 @@ templ SyntaxInterfacesPage() {
 			An interface is <strong>not</strong> a value type
 			<ul>
 				<li>A bare <code>w: Writer</code> binding is rejected</li>
-				<li>An interface may appear in value position only as <code>&amp;dyn I</code> / <code>^dyn I</code>, or through the <code>impl I</code> parameter sugar, which may also sit under a pattern like <code>{ "&impl I" }</code> or <code>{ "[]impl I" }</code>. <code>impl</code> is written only in a parameter's type, or as <code>impl Fn(...)</code> in a return type; anywhere else it is a syntax error</li>
+				<li>An interface may appear in value position only as <code>&amp;dyn I</code> / <code>^dyn I</code>, or through the <code>impl I</code> parameter sugar, which may also sit under a pattern like <code>{ "&impl I" }</code> or <code>{ "[]impl I" }</code>. <code>impl</code> is written only in a parameter's type or a return type; anywhere else it is a syntax error</li>
 			</ul>
 		</li>
 		<li>Inside an interface body, <code>{ "@This()" }</code> denotes the implementing type</li>
@@ -263,7 +263,13 @@ impl(T: type) std.cmp.PartialEquatable for Box(T) where T: std.cmp.PartialEquata
 	<h2>Static dispatch</h2>
 	<ul>
 		<li>
-			<strong><code>impl I</code> parameter sugar</strong>: <code>fn f(w: &amp;mut impl Writer)</code> desugars to a generic function with a synthetic <code>type</code> parameter plus a compiler-internal conformance check. Fully monomorphized, zero runtime cost. Valid in parameter position only (no <code>-&gt; impl I</code> return)
+			<strong><code>impl I</code> parameter sugar</strong>: <code>fn f(w: &amp;mut impl Writer)</code> desugars to a generic function with a synthetic <code>type</code> parameter plus a compiler-internal conformance check. Fully monomorphized, zero runtime cost
+		</li>
+		<li>
+			<strong><code>impl I</code> return types</strong>: <code>{ "fn(): impl Iterator" }</code> returns the type the body returns, which must implement every interface the return type names. Callers see that type, so its other members stay reachable
+		</li>
+		<li>
+			<strong>Bounds on associated types</strong>: <code>{ "impl Iterator(Item = u8)" }</code> and <code>{ "where T: Iterator(Item = u8)" }</code> also require the impl's associated type to be exactly <code>u8</code>, in parameters, return types and <code>where</code> clauses. Each name must be one of the interface's associated types. A bounded body may pass the value on to another bound that pins the same types
 		</li>
 		<li>
 			<strong>Intersection bounds</strong>: <code>fn f(x: &amp;mut impl (Reader + Writer))</code> requires the synthetic parameter to satisfy every listed interface; the callable method set is their union
