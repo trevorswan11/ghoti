@@ -132,6 +132,7 @@ enum class name_place : u8 {
     case RETURN:
     case DEFER:
     case ERRDEFER:
+    case YIELD:
     case LOOP:
     case FOR:
     case WHILE:
