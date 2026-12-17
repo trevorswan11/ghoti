@@ -72,6 +72,7 @@ class dumper {
     auto visit(node_id, const comptime_expr&) -> void;
     auto visit(node_id, const unary_expr&) -> void;
     auto visit(node_id, const unwrap_expr&) -> void;
+    auto visit(node_id, const await_expr&) -> void;
     auto visit(node_id, const with_expr&) -> void;
     auto visit(node_id, const step_expr&) -> void;
     auto visit(node_id, const capture_pattern_expr&) -> void;
@@ -105,6 +106,7 @@ class dumper {
     auto visit(node_id, const import_stmt&) -> void;
     auto visit(node_id, const return_stmt&) -> void;
     auto visit(node_id, const test_stmt&) -> void;
+    auto visit(node_id, const yield_stmt&) -> void;
     auto visit(node_id, stdx::monostate) -> void { fmt::println(out_, "<discarded>"); }
 
     auto visit(explicit_type_id, const identifier_expr&) -> void;

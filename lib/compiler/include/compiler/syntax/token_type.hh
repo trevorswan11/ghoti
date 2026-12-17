@@ -149,6 +149,8 @@ enum class token_type_t : u8 {
     AS,
     DEFER,
     ERRDEFER,
+    AWAIT,
+    YIELD,
     TEST,
     UNDEFINED,
     ASM,

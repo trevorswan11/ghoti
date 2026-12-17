@@ -242,6 +242,13 @@ struct where_item {
     bool                           each{false};  // `Ts...: I`, every element of a pack
 };
 
+// What calling a function literal does: run it, or make a future or a generator
+enum class function_kind : u8 {
+    PLAIN,
+    ASYNC, // `async fn`
+    GEN,   // `gen fn`
+};
+
 struct function_expr {
     struct parameter {
         discardable_ident_handle       name;
@@ -284,6 +291,7 @@ struct function_expr {
     std::vector<impl_bound>      impl_bounds{};
     // `: impl I` / `: impl (A + B)`, its return type stored desugared to `auto`
     std::vector<explicit_type_id> return_bound{};
+    function_kind                 kind{function_kind::PLAIN};
     stdx::option<attribute_list> attributes{};
     stdx::option<node_id>        declaring_decl{}; // set when this literal initializes a decl
     // A literal's capture clause, between its return type and its body
@@ -513,6 +521,19 @@ struct match_expr {
     bool             is_capture{false};       // a capture's destructuring, not a declaration's
 
     [[nodiscard]] static auto parse(syntax::parser& parser)
+        -> stdx::result<expr_handle, syntax::diagnostic>;
+};
+
+// `x.member`, or `x.await` as an infix `.` reads it
+[[nodiscard]] auto parse_member_or_await(syntax::parser& parser, expr_handle outer)
+    -> stdx::result<expr_handle, syntax::diagnostic>;
+
+// `x.await`, polling the future `x` from an `async fn`
+struct await_expr {
+    expr_handle operand;
+
+    // With the `await` token current
+    [[nodiscard]] static auto parse(syntax::parser& parser, expr_handle lhs)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 

@@ -187,6 +187,16 @@ struct return_stmt {
         -> stdx::result<stmt_handle, syntax::diagnostic>;
 };
 
+// `yield x;`, handing `x` to a `gen fn`'s caller
+struct yield_stmt {
+    expr_handle value;
+
+    [[nodiscard]] static auto
+    parse(syntax::parser&            parser,
+          syntax::semicolon_behavior behavior = syntax::semicolon_behavior::REQUIRE)
+        -> stdx::result<stmt_handle, syntax::diagnostic>;
+};
+
 struct test_stmt {
     // `test Allocator.free`: the identifier under test, a name or a chain of `.member`s
     stdx::option<expr_handle>   subject;

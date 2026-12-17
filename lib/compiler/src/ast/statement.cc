@@ -731,6 +731,21 @@ auto return_stmt::parse(syntax::parser& parser, syntax::semicolon_behavior behav
     return parser.add_stmt<return_stmt>(start_token, value);
 }
 
+auto yield_stmt::parse(syntax::parser& parser, syntax::semicolon_behavior behavior)
+    -> stdx::result<stmt_handle, syntax::diagnostic> {
+    PROFILE_FINE_FUNCTION();
+    const auto start_token{parser.get_current_token()};
+    parser.advance();
+    const auto value{TRY(parser.parse_expression())};
+    if (behavior == syntax::semicolon_behavior::REQUIRE) {
+        TRY(parser.expect_semicolon());
+    } else if (behavior == syntax::semicolon_behavior::ALLOWED &&
+               parser.peek_token_is(syntax::token_type_t::SEMICOLON)) {
+        parser.advance();
+    }
+    return parser.add_stmt<yield_stmt>(start_token, value);
+}
+
 auto test_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};

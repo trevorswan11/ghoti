@@ -33,6 +33,20 @@
                     ]
                 },
                 {
+                    "name": "async",
+                    "keyword": false,
+                    "doc": [
+                        "Written right before `fn`: the function's call runs none of its body and returns a future, which `.await` or an event loop polls. Elsewhere `async` is an ordinary name."
+                    ]
+                },
+                {
+                    "name": "gen",
+                    "keyword": false,
+                    "doc": [
+                        "Written right before `fn`: `gen fn(...): T` returns a generator whose `next` runs the body to its next `yield`. Elsewhere `gen` is an ordinary name."
+                    ]
+                },
+                {
                     "name": "pub",
                     "id": "PUBLIC",
                     "doc": [
@@ -309,6 +323,18 @@
                     "name": "errdefer",
                     "doc": [
                         "Runs a statement when the enclosing block exits because the function is returning a failure."
+                    ]
+                },
+                {
+                    "name": "await",
+                    "doc": [
+                        "Postfix `x.await` waits inside an `async fn` until the future `x` finishes, and gives its output."
+                    ]
+                },
+                {
+                    "name": "yield",
+                    "doc": [
+                        "Hands a value to the caller of a `gen fn`'s `next`, which resumes after it the next time it's called."
                     ]
                 },
                 {

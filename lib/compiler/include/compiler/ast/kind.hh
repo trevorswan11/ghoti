@@ -52,6 +52,7 @@ enum class node_kind : u8 {
     INTERFACE_EXPRESSION,
     TYPE_EXPRESSION,
     WHILE_LOOP_EXPRESSION,
+    AWAIT_EXPRESSION,
 
     BLOCK_STATEMENT,
     BREAK_STATEMENT,
@@ -66,6 +67,7 @@ enum class node_kind : u8 {
     IMPORT_STATEMENT,
     RETURN_STATEMENT,
     TEST_STATEMENT,
+    YIELD_STATEMENT,
 
     DISCARDED, // Represented by stdx::monostate
 };
@@ -114,7 +116,8 @@ enum class node_kind : u8 {
     X(union_expr)           \
     X(interface_expr)       \
     X(type_expr)            \
-    X(while_loop_expr)
+    X(while_loop_expr)      \
+    X(await_expr)
 
 #define FOREACH_AST_STMT(X) \
     X(block_stmt)           \
@@ -129,7 +132,8 @@ enum class node_kind : u8 {
     X(impl_stmt)            \
     X(import_stmt)          \
     X(return_stmt)          \
-    X(test_stmt)
+    X(test_stmt)            \
+    X(yield_stmt)
 
 // DOES NOT INCLUDE DISCARDED
 #define FOREACH_AST_NODE(X) \
@@ -238,6 +242,7 @@ NODE_KIND_OF_TRAIT(union_expr, UNION_EXPRESSION)
 NODE_KIND_OF_TRAIT(interface_expr, INTERFACE_EXPRESSION)
 NODE_KIND_OF_TRAIT(type_expr, TYPE_EXPRESSION)
 NODE_KIND_OF_TRAIT(while_loop_expr, WHILE_LOOP_EXPRESSION)
+NODE_KIND_OF_TRAIT(await_expr, AWAIT_EXPRESSION)
 
 NODE_KIND_OF_TRAIT(block_stmt, BLOCK_STATEMENT)
 NODE_KIND_OF_TRAIT(break_stmt, BREAK_STATEMENT)
@@ -252,6 +257,7 @@ NODE_KIND_OF_TRAIT(impl_stmt, IMPL_STATEMENT)
 NODE_KIND_OF_TRAIT(import_stmt, IMPORT_STATEMENT)
 NODE_KIND_OF_TRAIT(return_stmt, RETURN_STATEMENT)
 NODE_KIND_OF_TRAIT(test_stmt, TEST_STATEMENT)
+NODE_KIND_OF_TRAIT(yield_stmt, YIELD_STATEMENT)
 NODE_KIND_OF_TRAIT(discarded, DISCARDED)
 
 #undef KIND_OF_TRAIT
