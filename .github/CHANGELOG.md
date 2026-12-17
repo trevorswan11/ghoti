@@ -2051,3 +2051,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `impl I(Name = T)` and `where T: I(Name = T)` bound an interface's associated types too, as `dyn I(Name = T)` does, in parameters, return types and `where` clauses (#1322)
 - Fixed: an `impl I` return type was never checked, so a function could return a type that doesn't implement `I`. It is now, with the same bounds a parameter takes
 - Fixed: `ghoti fmt` rewrote an `impl I` return type as `auto`
+- **Breaking:** `await` and `yield` are reserved words, for async functions and generators (#62). A member named either is written `x.@"await"`. `async` and `gen` are keywords only right before `fn`, so both stay usable as names
+    - `async fn`, `gen fn`, postfix `x.await` and `yield x;` parse, format and highlight. Analysis reports them as not implemented yet (#1322)
