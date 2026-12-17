@@ -85,6 +85,8 @@
 (impl_parameter type: (identifier) @type)
 (dyn_type interface: (identifier) @type)
 (dyn_type interface: (dot_expression member: (identifier) @type))
+(bound_type interface: (identifier) @type)
+(bound_type interface: (dot_expression member: (identifier) @type))
 (interface_requirements (identifier) @type)
 (where_item subject: (identifier) @type)
 (where_item interface: (identifier) @type)
