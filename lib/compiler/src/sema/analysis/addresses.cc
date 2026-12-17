@@ -21,6 +21,7 @@
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "support/big_int.hh"
+#include "support/int128.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -146,8 +147,10 @@ auto analyzer::step_address(ip::index ptr, const big_int& by, const source& src)
     // A frozen byte-addressed block moves by bytes, found again among its global's fields
     if (const auto alloc{comp_.frozen_block_of(address->symbol)}) {
         const auto& fields{comp_.alloc_at(comptime_place{*alloc}).heap->frozen_fields};
-        if (address->path.empty() || address->path.front() >= fields.size()) { return stdx::none; }
-        const auto& field{fields[address->path.front()]};
+        const auto  first{static_cast<usize>(address->path.front())};
+
+        if (address->path.empty() || first >= fields.size()) { return stdx::none; }
+        const auto& field{fields[first]};
         if (address->path.size() != (field.cell ? 1U : 2U)) { return stdx::none; }
         const auto from{field.byte + (field.cell ? 0 : address->path.back())};
         const auto to{big_int{u128{from}} + (by * big_int{u128{size}})};
@@ -217,12 +220,15 @@ auto analyzer::step_address(ip::index ptr, const big_int& by, const source& src)
         stdx::option<ip::index> reached{*known};
         for (usize i{0}; i + 1 < path.size(); ++i) {
             const auto agg{reached ? known_as<ip::aggregate_value>(pool, *reached) : stdx::none};
-            reached = agg && path[i] < agg->elements.size() ? agg->elements[path[i]] : stdx::none;
+            const auto path_at{static_cast<usize>(path[i])};
+            reached = agg && path_at < agg->elements.size() ? agg->elements[path_at] : stdx::none;
         }
         if (reached) {
             const ip::address_value whole{.symbol = {}, .pointee = {*reached}};
             const auto              all{address_elements(whole, parent->underlying)};
-            for (auto i{path.back()}; i < all.size(); ++i) { elements.emplace_back(all[i]); }
+            for (auto i{static_cast<usize>(path.back())}; i < all.size(); ++i) {
+                elements.emplace_back(all[i]);
+            }
         }
     }
 

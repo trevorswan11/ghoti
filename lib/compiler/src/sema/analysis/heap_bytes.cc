@@ -4,6 +4,7 @@
 #include <vector>
 
 #include <fmt/format.h>
+#include <gsl/pointers>
 #include <gsl/span>
 #include <stdx/assert.hh>
 #include <stdx/option.hh>
@@ -11,6 +12,7 @@
 #include <stdx/types.hh>
 
 #include "compiler/codegen/target.hh"
+#include "compiler/gir/instruction.hh"
 #include "compiler/gir/layout.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
@@ -22,7 +24,9 @@
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/uir/uir.hh"
 #include "support/big_int.hh"
+#include "support/int128.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -464,7 +468,8 @@ auto analyzer::frozen_bytes(u32 alloc, frozen_values& done, const source& src)
     // The layout comes first, so a block holding its own addresses finds their fields
     std::vector<frozen_field> layout;
     const auto                gap{[&](u64 byte, u64 size) {
-        auto& bytes{ctx.get_array(sema::types::mut::CONSTANT, false, size, byte_type)};
+        auto& bytes{
+            ctx.get_array(sema::types::mut::CONSTANT, false, static_cast<usize>(size), byte_type)};
         layout.emplace_back<frozen_field>(
             {.byte = byte, .size = size, .type = &bytes, .cell = false});
     }};

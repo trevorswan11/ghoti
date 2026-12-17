@@ -21,6 +21,7 @@
 #include <llvm/TargetParser/Triple.h>
 #include <stdx/option.hh>
 #include <stdx/string.hh>
+#include <stdx/types.hh>
 
 namespace ghoti::codegen {
 
@@ -47,10 +48,13 @@ template <typename ELFT>
     }
     for (const auto& header : *headers) {
         if (header.p_type != llvm::ELF::PT_INTERP) { continue; }
-        if (header.p_offset + header.p_filesz > file.getBufSize()) { return stdx::none; }
-        const auto data{file.base() + header.p_offset};
+        const auto p_offset{static_cast<usize>(header.p_offset)};
+        const auto p_filesz{static_cast<usize>(header.p_filesz)};
+
+        if (p_offset + p_filesz > file.getBufSize()) { return stdx::none; }
+        const auto data{file.base() + p_offset};
         // The path ends at its terminating nul, which `p_filesz` counts
-        std::string_view path{reinterpret_cast<const char*>(data), header.p_filesz};
+        std::string_view path{reinterpret_cast<const char*>(data), p_filesz};
         path = stdx::string::substr(path, 0, path.find('\0'));
         if (path.empty()) { return stdx::none; }
         return std::string{path};
