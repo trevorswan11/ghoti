@@ -112,7 +112,7 @@ TEST_CASE("An executable that links a shared object names the dynamic linker tha
         REQUIRE(interpreter);
         CHECK(interpreter == codegen::dynamic_linker(triple));
         // Before the interpreter was named the program crashed on its first call into the library
-        if (codegen::is_native_target(triple) && !triple.isMusl()) {
+        if (codegen::is_native_target(triple)) {
             CHECK(helpers::portable_exit_code(UNWRAP(spawn_child(mock_argv{exe.path.string()}))) ==
                   7);
         }

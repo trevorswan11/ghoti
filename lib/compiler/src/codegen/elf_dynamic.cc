@@ -78,7 +78,7 @@ template <typename ELFT>
         case llvm::Triple::ppc64:
         case llvm::Triple::ppc64le:
         case llvm::Triple::loongarch64:
-        case llvm::Triple::systemz:       arch = triple.getArchName().str(); break;
+        case llvm::Triple::systemz:     arch = triple.getArchName().str(); break;
         default:                        return stdx::none;
         }
         return fmt::format("/lib/ld-musl-{}.so.1", arch);
@@ -99,7 +99,7 @@ template <typename ELFT>
     case llvm::Triple::ppc64le:     return std::string{"/lib64/ld64.so.2"};
     case llvm::Triple::ppc64:       return std::string{"/lib64/ld64.so.1"};
     case llvm::Triple::loongarch64: return std::string{"/lib64/ld-linux-loongarch-lp64d.so.1"};
-    case llvm::Triple::systemz:       return std::string{"/lib/ld64.so.1"};
+    case llvm::Triple::systemz:     return std::string{"/lib/ld64.so.1"};
     default:                        return stdx::none;
     }
 }
@@ -167,11 +167,9 @@ auto read_program_interpreter(const std::filesystem::path& elf, const llvm::Trip
 }
 
 auto dynamic_linker(const llvm::Triple& triple) -> stdx::option<std::string> {
-    // A system such as NixOS keeps its loader somewhere of its own, which its programs name
+    // The system's shared objects need its own loader, which NixOS keeps in the store
     if (is_native_target(triple)) {
-        if (auto found{read_program_interpreter("/usr/bin/env", triple)}) {
-            if ((found->find("musl") != std::string::npos) == triple.isMusl()) { return found; }
-        }
+        if (auto found{read_program_interpreter("/usr/bin/env", triple)}) { return found; }
     }
     return standard_dynamic_linker(triple);
 }
