@@ -272,13 +272,12 @@ pub const format_scientific = fn(
     // e100
     buf[index] = 'e';
     index += 1;
-    let mut exp = f.exponent + @intCast(i32, olength) - 1;
+    let exp = f.exponent + @intCast(i32, olength) - 1;
     if (exp < 0) {
         buf[index] = '-';
         index += 1;
-        exp = -exp;
     }
-    let uexp = @intCast(u32, exp);
+    let uexp = @intCast(u32, @abs(exp));
     let elength = decimal_length(uexp);
     _ = write_decimal(buf[index..], uexp, elength);
     index += elength;
