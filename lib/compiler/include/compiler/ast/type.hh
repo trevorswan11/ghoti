@@ -75,10 +75,16 @@ struct explicit_dyn_type {
     explicit_type_id           interface_type;
     std::vector<assoc_binding> assoc_bindings;
     bool                       assoc_bindings_force_break{false}; // trailing comma before `)`
+    bool                       bare{false}; // `I(Name = T)` in a bound, written without `dyn`
 
+    // With the interface's name the peek token
     [[nodiscard]] static auto parse(syntax::parser& parser, bool allow_trailing_brace = false)
         -> stdx::result<explicit_dyn_type, syntax::diagnostic>;
 };
+
+// An interface an `impl` or `where` bound names, `I(Name = T, ...)` pinning associated types
+[[nodiscard]] auto parse_interface_bound(syntax::parser& parser, bool allow_trailing_brace = false)
+    -> stdx::result<explicit_type_id, syntax::diagnostic>;
 
 struct explicit_type {
     [[nodiscard]] static auto parse(syntax::parser& parser, bool allow_trailing_brace = false)

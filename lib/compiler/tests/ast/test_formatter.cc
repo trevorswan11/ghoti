@@ -247,6 +247,22 @@ TEST_CASE("formatter round-trips types") {
           "let mut m: &dyn Map(Key = []u8, Value = i32) = undefined;\n");
 }
 
+TEST_CASE("formatter keeps `impl` bounds with associated types, and `impl` return types") {
+    CHECK(format_source("const f = fn(s: &impl Src(Item = i32)): void {};") ==
+          "const f = fn(s: &impl Src(Item = i32)): void {};\n");
+    CHECK(format_source("const f = fn(s: impl (a.Src(Item = i32) + B)): void {};") ==
+          "const f = fn(s: impl (a.Src(Item = i32) + B)): void {};\n");
+    CHECK(format_source(
+              "const f = fn(comptime T: type): void where T: Src(Item = i32, E = u8) {};") ==
+          "const f = fn(comptime T: type): void where T: Src(Item = i32, E = u8) {};\n");
+    CHECK(format_source("const f = fn(): impl Src { return 3; };") ==
+          "const f = fn(): impl Src {\n    return 3;\n};\n");
+    CHECK(format_source("const f = fn(): impl (A + Src(Item = i32)) { return 3; };") ==
+          "const f = fn(): impl (A + Src(Item = i32)) {\n    return 3;\n};\n");
+    CHECK(format_source("const f = fn(x: impl Gen(i32)): void {};") ==
+          "const f = fn(x: impl Gen(i32)): void {};\n");
+}
+
 TEST_CASE("formatter lays out a function body with K&R braces") {
     CHECK(format_source("pub const main = fn(): i32 { return 0; };") ==
           R"(pub const main = fn(): i32 {

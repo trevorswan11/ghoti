@@ -379,6 +379,15 @@ auto dumper::visit(node_id, const function_expr& function) -> void {
         });
     }
 
+    if (!function.return_bound.empty()) {
+        const indent::guard g{indent_, false};
+        fmt::println(out_, "{}ReturnBound:", indent_.current_branch());
+        dump_container(function.return_bound, [this](explicit_type_id iface) -> void {
+            fmt::print(out_, "{}", indent_.current_branch());
+            dump(iface);
+        });
+    }
+
     if (!function.captures.empty()) {
         const indent::guard g{indent_, false};
         fmt::println(out_, "{}Captures:", indent_.current_branch());
@@ -1423,7 +1432,7 @@ auto dumper::visit(explicit_type_id, const explicit_expr_type& type) -> void {
 
 auto dumper::visit(explicit_type_id, const explicit_dyn_type& dyn) -> void {
     PROFILE_FUNCTION();
-    fmt::println(out_, "{}DynType", indent_.current_branch());
+    fmt::println(out_, "{}{}", indent_.current_branch(), dyn.bare ? "BoundType" : "DynType");
     if (!dyn.assoc_bindings.empty()) {
         const indent::guard g{indent_, false};
         fmt::println(out_, "{}Bindings:", indent_.current_branch());

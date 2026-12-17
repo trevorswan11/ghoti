@@ -159,7 +159,6 @@ auto explicit_function_type::parse(syntax::parser& parser, bool allow_trailing_b
 auto explicit_dyn_type::parse(syntax::parser& parser, bool allow_trailing_brace)
     -> stdx::result<explicit_dyn_type, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
-    // current == `dyn`
     parser.advance(); // current == first name token
     const auto  name_start{parser.get_current_token()};
     expr_handle name{TRY(identifier_expr::parse(parser))};
@@ -200,6 +199,37 @@ auto explicit_dyn_type::parse(syntax::parser& parser, bool allow_trailing_brace)
         .assoc_bindings             = std::move(assoc_bindings),
         .assoc_bindings_force_break = assoc_bindings_force_break,
     };
+}
+
+namespace {
+
+// Whether `I(Name =` or `a.I(Name =` comes next, which only a bound with bindings starts
+[[nodiscard]] auto bindings_ahead(syntax::parser& parser) -> bool {
+    using tt = syntax::token_type_t;
+    const syntax::parser::transaction tx{parser};
+    if (!parser.peek_token_is(tt::IDENT)) { return false; }
+    parser.advance();
+    while (parser.peek_token_is(tt::DOT)) {
+        parser.advance();
+        if (!parser.peek_token_is(tt::IDENT)) { return false; }
+        parser.advance();
+    }
+    for (const auto next : {tt::LPAREN, tt::IDENT, tt::ASSIGN}) {
+        if (!parser.peek_token_is(next)) { return false; }
+        parser.advance();
+    }
+    return true;
+}
+
+} // namespace
+
+auto parse_interface_bound(syntax::parser& parser, bool allow_trailing_brace)
+    -> stdx::result<explicit_type_id, syntax::diagnostic> {
+    if (!bindings_ahead(parser)) { return explicit_type::parse(parser, allow_trailing_brace); }
+    const auto start{parser.get_peek_token()};
+    auto       bound{TRY(explicit_dyn_type::parse(parser, allow_trailing_brace))};
+    bound.bare = true;
+    return parser.add_type<explicit_dyn_type>(start, type_modifier{}, std::move(bound));
 }
 
 namespace {
@@ -324,7 +354,7 @@ auto explicit_type::parse(syntax::parser& parser, bool allow_trailing_brace)
             parser.advance(); // current == (
             while (!parser.peek_token_is(syntax::token_type_t::RPAREN) &&
                    !parser.peek_token_is(syntax::token_type_t::END)) {
-                interfaces.emplace_back(TRY(explicit_type::parse(parser, allow_trailing_brace)));
+                interfaces.emplace_back(TRY(parse_interface_bound(parser, allow_trailing_brace)));
                 if (parser.peek_token_is(syntax::token_type_t::PLUS)) {
                     parser.advance();
                 } else {
@@ -333,7 +363,7 @@ auto explicit_type::parse(syntax::parser& parser, bool allow_trailing_brace)
             }
             TRY(parser.expect_peek(syntax::token_type_t::RPAREN));
         } else {
-            interfaces.emplace_back(TRY(explicit_type::parse(parser, allow_trailing_brace)));
+            interfaces.emplace_back(TRY(parse_interface_bound(parser, allow_trailing_brace)));
         }
         parser.set_pending_impl_bound(std::move(interfaces));
 
