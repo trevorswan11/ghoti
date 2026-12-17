@@ -56,6 +56,7 @@
     (reference_type)
     (array_type)
     (dyn_type)
+    (function_type)
     (struct_expression)
     (opaque_expression)
     (union_expression)
@@ -128,6 +129,8 @@
   "return"
   "defer"
   "errdefer"
+  "yield"
+  "await"
   "loop"
   "for"
   "while"
@@ -152,6 +155,9 @@
   "callconv"
   "asm"
 ] @keyword
+
+; `async fn` and `gen fn`
+(function_kind) @keyword
 
 ; Boolean/logical operators spelled as words
 ["and" "or" "with"] @keyword
