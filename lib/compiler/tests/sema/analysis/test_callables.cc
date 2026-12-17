@@ -521,6 +521,27 @@ TEST_CASE("An escaping closure is told how to copy each capture it borrows") {
                          std::pair{3UZ, 19UZ}});
 }
 
+TEST_CASE("A `const` generic that captures can be listed as a copy") {
+    helpers::expect_accepted(R"(
+        const make = fn(off: i32): auto {
+            const g = fn(x: auto): i32 { return @as(i32, @intCast(x)) + off; };
+            return fn(): i32 |g| { return g(1); };
+        };
+        pub const main = fn(): i32 { let f = make(3); return f(); };
+    )");
+    helpers::expect_diagnostics(
+        R"(
+        const make = fn(): auto {
+            const g = fn(x: auto): i32 { return @as(i32, @intCast(x)); };
+            return fn(): i32 |g| { return g(1); };
+        };
+    )",
+        sema::diagnostic{"'g' is known at compile time and isn't captured; remove it from the "
+                         "capture clause",
+                         sema::error::ILLEGAL_CLOSURE_CAPTURE,
+                         std::pair{3UZ, 30UZ}});
+}
+
 TEST_CASE("`move` is an ordinary name") {
     helpers::expect_accepted("const f = fn(move: i32): i32 { return move + 1; };");
 }
