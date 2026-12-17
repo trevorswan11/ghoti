@@ -152,13 +152,6 @@ TEST_CASE("Non-terminated parameter list") {
             "Expected an identifier, found ':'", syntax::error::ILLEGAL_IDENTIFIER, 0, 9});
 }
 
-TEST_CASE("'move' must be followed directly by 'fn'") {
-    helpers::test_parser_fail("move struct {};",
-                              syntax::diagnostic{"'move' may only appear directly before 'fn'",
-                                                 syntax::error::ILLEGAL_MOVE_USAGE,
-                                                 std::pair{0UZ, 0UZ}});
-}
-
 TEST_CASE("Discarded function type parameters") {
     helpers::test_parser_fail(
         "fn(_: i32): i32;",

@@ -71,21 +71,21 @@ TEST_CASE("an erased `fn(...)` is returned and called later") {
 }
 
 TEST_CASE("returning a capturing closure as an erased `fn(...)` is rejected") {
-    const auto kw{GENERATE(as<std::string_view>{}, "fn", "move fn")};
+    const auto clause{GENERATE(as<std::string_view>{}, "", "|base| ", "|mut base| ")};
     CHECK(helpers::raised(fmt::format(R"(
         const IntFn = fn(n: i32): i32;
         const make = fn(base: i32): IntFn {{
-            return {}(n: i32): i32 {{ return n + base; }};
+            return fn(n: i32): i32 {}{{ return n + base; }};
         }};
     )",
-                                      kw),
+                                      clause),
                           sema::error::ILLEGAL_CLOSURE_ESCAPE));
 }
 
 TEST_CASE("a capturing closure is still returned by its own type through `auto`") {
     CHECK(helpers::compile_and_run(R"(
         const make = fn(base: i32): auto {
-            return move fn(n: i32): i32 { return n + base; };
+            return fn(n: i32): i32 { return n + base; };
         };
         pub const main = fn(): i32 {
             let add_ten = make(10);
@@ -284,11 +284,11 @@ TEST_CASE("A borrowing closure can't escape however the returned value holds it 
                               sema::error::ILLEGAL_CLOSURE_ESCAPE));
     }
 
-    SECTION("A `move fn` copies what it captures, so it may leave") {
+    SECTION("A closure of copies may leave") {
         CHECK(helpers::compile_and_run(R"(
         const mk = fn(): auto {
             let k: i32 = 3;
-            return move fn(x: i32): i32 { return x * k; };
+            return fn(x: i32): i32 { return x * k; };
         };
         pub const main = fn(): i32 { let s = mk(); return s(4); };
     )") == 12);

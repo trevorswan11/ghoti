@@ -400,17 +400,17 @@ TEST_CASE("A function literal a top-level statement discards is still checked") 
     CHECK_FALSE(bad.out().diagnostics.empty());
 }
 
-TEST_CASE("A `move fn` run at compile time keeps a copy it writes") {
+TEST_CASE("A closure run at compile time keeps the copy it owns") {
     const auto run{helpers::analyze_accepted(R"(
         const run = fn(): i32 {
             let mut c: i32 = 0;
-            let bump = move fn(x: i32): i32 { c += x; return c; };
+            let bump = fn(x: i32): i32 |mut c| { c += x; return c; };
             _ = bump(1);
             return bump(2) * 10 + c;
         };
-        const moved = run();
+        const result = run();
     )")};
-    CHECK(run.int_value("moved") == 30);
+    CHECK(run.int_value("result") == 30);
 }
 
 TEST_CASE("Local functions and interface methods take their defaults") {
@@ -453,7 +453,7 @@ TEST_CASE("A parameter's type may ask an earlier parameter's type") {
     CHECK(builds(outcome));
 }
 
-TEST_CASE("A non-move closure literal returned directly cannot escape its defining frame") {
+TEST_CASE("A borrowing closure literal returned directly cannot escape its defining frame") {
     helpers::expect_diagnostics(
         R"(
         const make_adder = fn(): auto {
@@ -464,15 +464,13 @@ TEST_CASE("A non-move closure literal returned directly cannot escape its defini
             };
         };
     )",
-        sema::diagnostic{
-            "Closure borrows 'n' from its enclosing function and cannot be returned "
-            "directly; list 'n' in its capture clause to copy it, or 'mut n' to keep a "
-            "copy it can change",
-            sema::error::ILLEGAL_CLOSURE_ESCAPE,
-            std::pair{3UZ, 19UZ}});
+        sema::diagnostic{"Closure borrows 'n' from its enclosing function and cannot be returned "
+                         "directly; list 'mut n' in its capture clause to copy it",
+                         sema::error::ILLEGAL_CLOSURE_ESCAPE,
+                         std::pair{3UZ, 19UZ}});
 }
 
-TEST_CASE("A non-move closure bound to a local first still cannot escape via that local") {
+TEST_CASE("A borrowing closure bound to a local first still cannot escape via that local") {
     helpers::expect_diagnostics(
         R"(
         const make_adder = fn(): auto {
@@ -484,12 +482,47 @@ TEST_CASE("A non-move closure bound to a local first still cannot escape via tha
             return g;
         };
     )",
+        sema::diagnostic{"Closure borrows 'n' from its enclosing function and cannot be returned "
+                         "directly; list 'mut n' in its capture clause to copy it",
+                         sema::error::ILLEGAL_CLOSURE_ESCAPE,
+                         std::pair{7UZ, 19UZ}});
+}
+
+TEST_CASE("An escaping closure is told how to copy each capture it borrows") {
+    helpers::expect_diagnostics(
+        R"(
+        const make = fn(): auto {
+            let mut n: i32 = 10;
+            let mut k: i32 = 1;
+            return fn(): i32 |&k| {
+                n += k;
+                return n;
+            };
+        };
+    )",
         sema::diagnostic{
-            "Closure borrows 'n' from its enclosing function and cannot be returned "
-            "directly; list 'n' in its capture clause to copy it, or 'mut n' to keep a "
-            "copy it can change",
+            "Closure borrows 'n', 'k' from its enclosing function and cannot be returned "
+            "directly; list 'mut n', 'k' in its capture clause to copy them",
             sema::error::ILLEGAL_CLOSURE_ESCAPE,
-            std::pair{7UZ, 19UZ}});
+            std::pair{4UZ, 12UZ}});
+
+    // A capturing generic is only called, so a plain copy of it is enough
+    helpers::expect_diagnostics(
+        R"(
+        const make = fn(off: i32): auto {
+            let g = fn(x: auto): i32 { return @as(i32, @intCast(x)) + off; };
+            return fn(): i32 { return g(1); };
+        };
+        pub const main = fn(): i32 { let f = make(3); return f(); };
+    )",
+        sema::diagnostic{"Closure borrows 'g' from its enclosing function and cannot be returned "
+                         "directly; list 'g' in its capture clause to copy it",
+                         sema::error::ILLEGAL_CLOSURE_ESCAPE,
+                         std::pair{3UZ, 19UZ}});
+}
+
+TEST_CASE("`move` is an ordinary name") {
+    helpers::expect_accepted("const f = fn(move: i32): i32 { return move + 1; };");
 }
 
 TEST_CASE("A non-capturing closure emits as a plain function, no environment") {

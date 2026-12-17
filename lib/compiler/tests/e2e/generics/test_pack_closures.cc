@@ -114,14 +114,14 @@ TEST_CASE("A pack closure is passed as a value or takes one element per expected
 TEST_CASE("A pack closure is returned, and runs at compile time") {
     CHECK(helpers::compile_and_run(R"(
         const make = fn(off: i32): auto {
-            return move fn(rest...): i32 {
+            return fn(rest...): i32 |off| {
                 let mut t: i32 = off;
                 unroll for (rest) |v| { t += @as(i32, @intCast(v)); }
                 return t;
             };
         };
         const keep = fn(rest...): auto {
-            return move fn(): i32 {
+            return fn(): i32 |rest| {
                 let mut t: i32 = 0;
                 unroll for (rest) |e| { t += @as(i32, @intCast(e)); }
                 return t;

@@ -216,10 +216,6 @@ auto generator::capture_ref(const lookup_hit& hit, use u, source src) -> ref {
             }
             continue;
         }
-        if (boundary.moves) {
-            demand = need::NONE;
-            continue;
-        }
         if (boundary.mutated.contains(name) || demand == need::MUT) {
             mode.by_ref = true;
             demand      = need::MUT;
@@ -261,7 +257,7 @@ auto generator::capture_ref(const lookup_hit& hit, use u, source src) -> ref {
             mode.by_ref   = false;
             mode.receiver = false;
         }
-        placeable = !boundary.is_aggregate && (mode.by_ref || mode.owned || boundary.moves);
+        placeable = !boundary.is_aggregate && (mode.by_ref || mode.owned);
     }
 
     u32  innermost{0};

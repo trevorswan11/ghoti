@@ -109,11 +109,11 @@ TEST_CASE("A compile-time closure captures another closure") {
     )") == 6 + 2);
 }
 
-TEST_CASE("A compile-time `move fn` keeps its closure type") {
+TEST_CASE("A compile-time closure listing a copy keeps its closure type") {
     CHECK(helpers::compile_and_run(R"(
         const P = struct { a: i32, b: i32 };
         const mk = fn(p: P): impl Fn(x: i32): i32 {
-            return move fn(x: i32): i32 { return x + p.a * p.b; };
+            return fn(x: i32): i32 |p| { return x + p.a * p.b; };
         };
         const g = mk(.{ .a = 2, .b = 5 });
         pub const main = fn(): i32 {

@@ -667,7 +667,6 @@ auto generator::lower_function(ast::node_id                        id,
                                stdx::option<const ast::decl_stmt&> decl) -> ref {
     const auto inits{lower_capture_clause(fn)};
     auto&      boundary{push_scope(scope_kind::FUNCTION)};
-    boundary.moves     = fn.is_move;
     boundary.mutated   = mutated_within(id);
     boundary.receivers = receivers_within(id);
     for (const auto& entry : fn.captures) {
@@ -777,7 +776,6 @@ auto generator::lower_function(ast::node_id                        id,
 
     u32 bits{0};
     if (fn.variadic) { bits |= flags::VARIADIC; }
-    if (fn.is_move) { bits |= flags::MOVE; }
     if (fn.is_extern) { bits |= flags::EXTERN_FN; }
     if (fn.is_type_expr) { bits |= flags::TYPE_EXPR; }
     if (fn.has_explicit_conv) { bits |= flags::EXPLICIT_CONV; }
@@ -826,7 +824,7 @@ auto generator::lower_function(ast::node_id                        id,
     }
     closure.count(receivers.size());
     for (const auto& [slot, method] : receivers) { closure.u32_field(slot).str_field(method); }
-    note_copies(id, captures, fn.is_move, decl);
+    note_copies(id, captures, decl);
     return add_pl(tag::closure, closure, id);
 }
 

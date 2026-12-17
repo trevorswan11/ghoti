@@ -20,9 +20,10 @@ namespace ghoti::sema {
                                     const ast::function_expr& fn,
                                     std::string_view          entry) -> fix_edit;
 
-// The edit turning a `&n` or `&mut n` capture into the copy `n`
-[[nodiscard]] auto copy_capture_edit(const ast::AST& tree, const ast::closure_capture& capture)
-    -> fix_edit;
+// The edit turning a `&n` or `&mut n` capture into the copy `entry`
+[[nodiscard]] auto copy_capture_edit(const ast::AST&             tree,
+                                     const ast::closure_capture& capture,
+                                     std::string_view            entry) -> fix_edit;
 
 // The candidate nearest `name`, when one is close enough to be what was meant
 [[nodiscard]] auto closest_name(std::string_view name, gsl::span<const std::string_view> candidates)

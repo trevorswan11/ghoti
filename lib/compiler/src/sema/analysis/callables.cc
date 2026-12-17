@@ -68,13 +68,6 @@ constexpr u64 GENERIC_VALUE_MARKER{0x7569725f67656e76};
     return methods;
 }
 
-// Whether the function literal is a `move fn`, which owns copies of what it captures
-[[nodiscard]] auto is_move_fn(const module_t& m, inst_id func) -> bool {
-    record_reader rec{m, m.data_of(func).pl.extra};
-    rec.skip_body().skip_body().skip_body().skip_u32();
-    return (rec.u32_field() & flags::MOVE) != 0;
-}
-
 } // namespace
 
 auto compilation::defer_body(instance& fn) -> void {
@@ -156,7 +149,6 @@ auto compilation::declare_local(const unit& u, const instance& enclosing, local_
         .type       = &env_type,
         .fields     = std::move(decl.fields),
         .pack_slots = std::move(decl.pack_slots),
-        .moves      = is_move_fn(*u.uir, decl.func),
         .self_name  = generic ? "env" : "self",
         .self_slot  = decl.self_slot,
         .id         = id,
@@ -517,7 +509,6 @@ auto analyzer::comptime_closure(inst_id inst) -> result<operand> {
     record_reader rec{record(inst)};
     const auto    func{*as_inst(*rec.ref_field())};
     const auto    count{rec.count()};
-    const bool    moves{is_move_fn(mod(), func)};
 
     // Every capture is known, or a place of compile-time memory the body borrows
     std::vector<ip::index>             known;
@@ -528,20 +519,19 @@ auto analyzer::comptime_closure(inst_id inst) -> result<operand> {
         const auto value_ref{*rec.ref_field()};
         const auto bits{rec.u32_field()};
         const bool by_ref{(bits & (flags::CAPTURE_BY_REF | flags::CAPTURE_SHARED)) != 0};
-        const bool listed_owned{(bits & flags::CAPTURE_OWNED) != 0};
+        const bool owned{(bits & flags::CAPTURE_OWNED) != 0};
         rec.skip_str();
         if (names_itself(as_inst(value_ref))) { return comp_.needs_runtime(u_, src); }
 
         // A copy of its own captures a read of a `let mut`, whose memory it copies
         auto read{value_ref};
         if (const auto from{as_inst(value_ref)};
-            (listed_owned || (moves && !by_ref)) && from && mod().tag_of(*from) == tag::load) {
+            owned && from && mod().tag_of(*from) == tag::load) {
             read = mod().data_of(*from).un.operand;
         }
 
         const auto target{TRY(resolve(read, src))};
         const auto at{target.as_opt<comptime_place>()};
-        const bool owned{listed_owned || (moves && !by_ref && at)};
         if ((bits & flags::CAPTURE_BY_REF) != 0 && !at) { return comp_.needs_runtime(u_, src); }
 
         // A copy of its own is kept in memory its calls write
@@ -585,13 +575,8 @@ auto analyzer::comptime_closure(inst_id inst) -> result<operand> {
 }
 
 auto analyzer::local_closure(inst_id inst) -> result<operand> {
-    record_reader rec{record(inst)};
-    const auto    func{*as_inst(*rec.ref_field())};
-
     // A closure borrowing compile-time memory runs only there, as does one with no body around it
-    if (!fn_ || (is_comptime() && (captures_place(mod(), inst) || is_move_fn(mod(), func)))) {
-        return comptime_closure(inst);
-    }
+    if (!fn_ || (is_comptime() && captures_place(mod(), inst))) { return comptime_closure(inst); }
     return closure_value(inst);
 }
 
@@ -600,7 +585,6 @@ auto analyzer::closure_value(inst_id inst) -> result<operand> {
     record_reader rec{record(inst)};
     const auto    func{*as_inst(*rec.ref_field())};
     const auto    count{rec.count()};
-    const bool    moves{is_move_fn(mod(), func)};
 
     auto&                                               ctx{comp_.ctx()};
     std::vector<ip::index>                              known;
@@ -846,7 +830,7 @@ auto analyzer::closure_value(inst_id inst) -> result<operand> {
         }
 
         // A capturing generic is called through its environment, so it is borrowed unless listed
-        if (captured.is_generic_value() && !moves && !owned && !listed_copy) {
+        if (captured.is_generic_value() && !owned && !listed_copy) {
             const auto slot{typed.as_opt<slot_value>()};
             ASSERT(slot, "a capturing generic's binding is a slot holding its environment");
             auto& storage{ctx.get_reference(sema::types::mut::MUTABLE, captured)};
@@ -975,7 +959,7 @@ auto analyzer::bind_environment(const closure_env& env, const gir::value& self) 
             const auto       address{builder_.emit_get_element_ptr(
                 gir::value{self.data, *env.type}, {usize_constant(field)}, storage)};
             const gir::value at{address, storage};
-            if (env.moves || closure.captures[field].mode == sema::types::capture_mode::OWNED) {
+            if (closure.captures[field].mode == sema::types::capture_mode::OWNED) {
                 elements.emplace_back(
                     slot_value{.address = at, .type = &storage, .is_mutable = true});
             } else {
@@ -1000,8 +984,7 @@ auto analyzer::bind_environment(const closure_env& env, const gir::value& self) 
             gir::value{self.data, *env.type}, {usize_constant(*field)}, storage)};
 
         // A closure owns these copies, so a write to one is still there on the next call
-        if ((capture.mode == sema::types::capture_mode::VALUE && env.moves && !capture.as_place) ||
-            capture.mode == sema::types::capture_mode::OWNED) {
+        if (capture.mode == sema::types::capture_mode::OWNED) {
             env_values_[slot] = slot_value{
                 .address = gir::value{address, storage}, .type = &storage, .is_mutable = true};
             continue;

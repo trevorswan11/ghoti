@@ -117,11 +117,11 @@ TEST_CASE("A generic function is returned by its own type") {
     )") == 8 + 7 + 8 + 15);
 }
 
-TEST_CASE("A returned generic `move fn` keeps its own state across calls") {
+TEST_CASE("A returned generic closure keeps its own state across calls") {
     CHECK(helpers::compile_and_run(R"(
         const counter = fn(): auto {
             let mut n: i32 = 0;
-            return move fn(x: auto): i32 { n += @intCast(x); return n; };
+            return fn(x: auto): i32 |mut n| { n += @intCast(x); return n; };
         };
 
         pub const main = fn(): i32 {
@@ -154,7 +154,7 @@ TEST_CASE("A returned generic function can't keep a reference into the returning
     CHECK(helpers::raised(R"(
         const IntFn = fn(n: i32): i32;
         const make = fn(off: i32): IntFn {
-            return move fn(x: auto): i32 { return @as(i32, @intCast(x)) + off; };
+            return fn(x: auto): i32 { return @as(i32, @intCast(x)) + off; };
         };
         pub const main = fn(): i32 { let f = make(3); return f(4); };
     )",

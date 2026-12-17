@@ -348,11 +348,6 @@ auto dumper::visit(node_id, const function_expr& function) -> void {
         fmt::println(out_, "{}Variadic: {}", indent_.current_branch(), function.variadic);
     }
 
-    {
-        const indent::guard g{indent_, false};
-        fmt::println(out_, "{}Move: {}", indent_.current_branch(), function.is_move);
-    }
-
     if (function.is_extern) {
         const indent::guard g{indent_, false};
         fmt::println(out_, "{}Extern: true", indent_.current_branch());

@@ -252,11 +252,10 @@ enum : u32 {
     DYN_FN        = 1U << 2,
     IMPL_FN       = 1U << 3,
     EXPLICIT_CONV = 1U << 4,
-    MOVE          = 1U << 5,
-    TYPE_EXPR     = 1U << 6, // a bodyless signature used as a type
-    TESTING       = 1U << 7, // `@[testing]`
-    BODYLESS      = 1U << 8, // a signature with no body, unlike an empty `{}`
-    HAS_ERRDEFER  = 1U << 9, // a body holding an `errdefer`, which needs a fallible result
+    TYPE_EXPR     = 1U << 5, // a bodyless signature used as a type
+    TESTING       = 1U << 6, // `@[testing]`
+    BODYLESS      = 1U << 7, // a signature with no body, unlike an empty `{}`
+    HAS_ERRDEFER  = 1U << 8, // a body holding an `errdefer`, which needs a fallible result
 
     // struct_decl, union_decl
     AGG_EXTERN = 1U << 0,

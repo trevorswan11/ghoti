@@ -623,8 +623,8 @@ auto compilation::declare_function(const unit&           u,
     }
 
     // `@[testing]` only lets the body use the test builtins
-    constexpr auto DEFINED_FLAGS{flags::EXPLICIT_CONV | flags::TESTING | flags::MOVE |
-                                 flags::VARIADIC | flags::HAS_ERRDEFER};
+    constexpr auto DEFINED_FLAGS{flags::EXPLICIT_CONV | flags::TESTING | flags::VARIADIC |
+                                 flags::HAS_ERRDEFER};
     ASSERT((fn_flags & ~DEFINED_FLAGS) == 0,
            "AstGen rejects a body on an extern, erased or `impl` function type");
 

@@ -318,11 +318,11 @@ TEST_CASE("Module-level globals are not implicit captures") {
     )");
 }
 
-TEST_CASE("A move fn may be returned even though it mutates a captured variable") {
+TEST_CASE("A closure mutating its own copy of a captured variable may be returned") {
     helpers::expect_accepted(R"(
         const outer = fn(): auto {
             let mut n: i32 = 10;
-            return move fn(): i32 {
+            return fn(): i32 |mut n| {
                 n = n + 5;
                 return n;
             };
@@ -330,7 +330,7 @@ TEST_CASE("A move fn may be returned even though it mutates a captured variable"
     )");
 }
 
-TEST_CASE("A closure with only value captures may be returned without move") {
+TEST_CASE("A closure with only value captures may be returned") {
     helpers::expect_accepted(R"(
         const outer = fn(n: i32): auto {
             return fn(): i32 {

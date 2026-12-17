@@ -148,7 +148,6 @@ enum class name_place : u8 {
     case NULLPTR:
     case UNDEFINED:
     case UNREACHABLE:
-    case MOVE:
     case ASM:                 return in_body || place == name_place::EXPRESSION;
     case COMPTIME:            return place != name_place::TYPE;
     // What writes a type, which is a value as well

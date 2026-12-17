@@ -30,15 +30,15 @@ TEST_CASE("A closure captures a capturing generic function and calls it at sever
         pub const main = fn(): i32 {
             let off: i32 = 2;
             let f = fn(x: auto): i32 { return @as(i32, @intCast(x)) + off; };
-            let g = move fn(): i32 { return f(@as(u8, 3)) + f(@as(i64, 4)); };
+            let g = fn(): i32 |f| { return f(@as(u8, 3)) + f(@as(i64, 4)); };
             let h = fn(): i32 { return f(@as(u8, 5)); };
             return g() + h();
         };
     )") == 5 + 6 + 7);
     CHECK(helpers::compile_and_run(R"(
         const make = fn(off: i32): auto {
-            let f = move fn(x: auto): i32 { return @as(i32, @intCast(x)) + off; };
-            return move fn(): i32 { return f(@as(u8, 1)) + f(@as(i64, 2)); };
+            let f = fn(x: auto): i32 { return @as(i32, @intCast(x)) + off; };
+            return fn(): i32 |f| { return f(@as(u8, 1)) + f(@as(i64, 2)); };
         };
         pub const main = fn(): i32 { let g = make(10); return g(); };
     )") == 11 + 12);
@@ -73,7 +73,7 @@ TEST_CASE("Capturing generic functions work across modules") {
             return f(@as(u8, 1)) + f(@as(i64, 2)) + hits;
         };
         pub const make = fn(off: i32): auto {
-            return move fn(x: auto): i32 { return @as(i32, @intCast(x)) * off; };
+            return fn(x: auto): i32 { return @as(i32, @intCast(x)) * off; };
         };
         pub const apply = fn(g: auto, v: i32): i32 { return g(v); };
     )"};
@@ -153,7 +153,7 @@ TEST_CASE("Closures and generic local functions run in a `comptime` block") {
                 @assert(scale(@as(u8, 2)) == 8 and scale(@as(i64, 3)) == 12);
                 @assert(plain(1) == 2);
                 let mut c: i32 = 0;
-                let bump = move fn(x: auto): i32 { c += @intCast(x); return c; };
+                let bump = fn(x: auto): i32 |mut c| { c += @intCast(x); return c; };
                 _ = bump(@as(u8, 1));
                 @assert(bump(@as(i64, 2)) == 3 and c == 0);
             }

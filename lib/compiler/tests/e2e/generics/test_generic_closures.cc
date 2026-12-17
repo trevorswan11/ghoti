@@ -116,14 +116,14 @@ TEST_CASE("A closure in a generic body is passed on to another generic") {
     )") == 12 + 10);
 }
 
-TEST_CASE("A move fn returned from each instantiation of a generic keeps its own state") {
+TEST_CASE("A closure returned from each instantiation of a generic keeps its own state") {
     CHECK(helpers::compile_and_run(R"(
         const make_adder = fn(comptime T: type, n: T): auto {
-            return move fn(x: T): T { return x + n; };
+            return fn(x: T): T { return x + n; };
         };
         const counter = fn(comptime T: type, start: T, step: T): auto {
             let mut cur: T = start;
-            return move fn(): T { cur += step; return cur; };
+            return fn(): T |mut cur| { cur += step; return cur; };
         };
 
         pub const main = fn(): i32 {
@@ -207,11 +207,11 @@ TEST_CASE("A generic local function mutates a captured `let mut` from every mono
     )") == 10 + 6 + 2);
 }
 
-TEST_CASE("A generic `move fn` keeps its own copies across calls and monomorphs") {
+TEST_CASE("A generic closure keeps its own copies across calls and monomorphs") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             let mut n: i32 = 0;
-            let bump = move fn(x: auto): i32 { n += @intCast(x); return n; };
+            let bump = fn(x: auto): i32 |mut n| { n += @intCast(x); return n; };
             _ = bump(@as(i32, 1));
             _ = bump(@as(u8, 2));
             return bump(@as(i32, 3)) + n;

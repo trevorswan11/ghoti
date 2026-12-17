@@ -139,7 +139,6 @@
   "export"
   "volatile"
   "mut"
-  "move"
   "packed"
   "test"
   "weak"

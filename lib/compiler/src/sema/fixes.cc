@@ -35,7 +35,9 @@ auto add_capture_edit(const ast::AST& tree, const ast::function_expr& fn, std::s
     return {.span = source_span::point(body), .replacement = fmt::format("|{}| ", entry)};
 }
 
-auto copy_capture_edit(const ast::AST& tree, const ast::closure_capture& capture) -> fix_edit {
+auto copy_capture_edit(const ast::AST&             tree,
+                       const ast::closure_capture& capture,
+                       std::string_view            entry) -> fix_edit {
     // `&` is one column and `&mut ` five
     const auto  name_at{tree.location_of(ast::node_id{capture.name})};
     const usize prefix{capture.how == ast::closure_capture::mode::SHARED       ? 1U
@@ -44,7 +46,7 @@ auto copy_capture_edit(const ast::AST& tree, const ast::closure_capture& capture
     return {
         .span        = {{name_at.line, name_at.column - prefix},
                         tree.end_location_of(ast::node_id{capture.name})},
-        .replacement = std::string{tree.get_as<ast::identifier_expr>(capture.name).name},
+        .replacement = std::string{entry},
     };
 }
 

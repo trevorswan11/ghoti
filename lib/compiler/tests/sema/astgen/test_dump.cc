@@ -285,7 +285,7 @@ TEST_CASE("A closure captures what it writes by reference, the rest by value") {
     let mut counted: i32 = 0;
     let seen: i32 = 1;
     let bump = fn(): void { counted += seen; };
-    let copy = move fn(): i32 { counted = 5; return counted; };
+    let copy = fn(): i32 |mut counted| { counted = 5; return counted; };
     bump();
     return copy() + counted;
 };)",
@@ -314,7 +314,7 @@ TEST_CASE("A closure captures what it writes by reference, the rest by value") {
                     }
                 %14 = closure func=%13, captures=[value=%1, by_ref=1, name="counted"; value=%5, by_ref=0, name="seen"]
                 %6 = let_value name="bump", init=%14
-                %22 = func conv=AUTO, flags=move
+                %22 = func conv=AUTO
                     ret {
                         yield @i32_type
                     }
@@ -326,7 +326,7 @@ TEST_CASE("A closure captures what it writes by reference, the rest by value") {
                         ret %20
                     }
                 %23 = load %1
-                %24 = closure func=%22, captures=[value=%23, by_ref=0, name="counted"]
+                %24 = closure func=%22, captures=[value=%23, by_ref=8, name="counted"]
                 %15 = let_value name="copy", init=%24
                 %25 = call callee=%6
                 unused %25

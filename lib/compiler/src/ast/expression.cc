@@ -1015,24 +1015,12 @@ auto mark_written_params(syntax::parser&                             parser,
 
 } // namespace
 
-auto parse_move_function_expr(syntax::parser& parser)
-    -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FINE_FUNCTION();
-    if (!parser.peek_token_is(syntax::token_type_t::FUNCTION)) {
-        return make_syntax_err("'move' may only appear directly before 'fn'",
-                               syntax::error::ILLEGAL_MOVE_USAGE,
-                               parser.get_current_token());
-    }
-    parser.advance();
-    return function_expr::parse(parser, true);
-}
-
 auto parse_attributed_function_expr(syntax::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     using tt = syntax::token_type_t;
     auto        attributes{TRY(parse_attribute_list(parser))};
     const auto& next{parser.get_peek_token()};
-    if (next.type != tt::FUNCTION && next.type != tt::MOVE) {
+    if (next.type != tt::FUNCTION) {
         return make_syntax_err("An attribute list in expression position must precede a function "
                                "literal",
                                syntax::error::MISPLACED_ATTRIBUTES,
@@ -1320,7 +1308,7 @@ struct capture_clause {
 
 } // namespace
 
-auto function_expr::parse(syntax::parser& parser, bool is_move, bool is_extern)
+auto function_expr::parse(syntax::parser& parser, bool is_extern)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto                           start_token{parser.get_current_token()};
@@ -1402,7 +1390,6 @@ auto function_expr::parse(syntax::parser& parser, bool is_move, bool is_extern)
                                                             return_type,
                                                             stdx::none,
                                                             variadic,
-                                                            is_move,
                                                             true,
                                                             params_force_break,
                                                             conv,
@@ -1423,7 +1410,6 @@ auto function_expr::parse(syntax::parser& parser, bool is_move, bool is_extern)
                                                  return_type,
                                                  body,
                                                  variadic,
-                                                 is_move,
                                                  false,
                                                  params_force_break,
                                                  conv,
@@ -3439,7 +3425,7 @@ auto parse_modified_struct_or_union(syntax::parser& parser)
     if (parser.current_token_is(syntax::token_type_t::EXTERN) &&
         parser.peek_token_is(syntax::token_type_t::FUNCTION)) {
         parser.advance();
-        return function_expr::parse(parser, false, true);
+        return function_expr::parse(parser, true);
     }
 
     bool is_extern{false};
@@ -3833,7 +3819,6 @@ auto build_default_wrappers(syntax::parser&        parser,
             std::move(params),
             return_type,
             block_handle{parser.add_stmt<block_stmt>(name_token, std::move(body), false)},
-            false,
             false,
             false,
             false,

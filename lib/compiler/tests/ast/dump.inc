@@ -131,7 +131,6 @@ ExpressionStatement
                 │       └─ Type: ExplicitType (modifier: PTR)
                 │           └─ IdentifierExpression: B
                 ├─ Variadic: false
-                ├─ Move: false
                 ├─ CallConv: auto
                 ├─ Returns: ExplicitType (modifier: VALUE)
                 │   └─ IdentifierExpression: C
@@ -326,7 +325,6 @@ ExpressionStatement
     │       └─ Type: ExplicitType (modifier: PTR)
     │           └─ IdentifierExpression: B
     ├─ Variadic: false
-    ├─ Move: false
     ├─ CallConv: auto
     ├─ Returns: ExplicitType (modifier: VALUE)
     │   └─ IdentifierExpression: i32 (primitive)
@@ -514,7 +512,6 @@ ExpressionStatement
                 │       └─ Type: ExplicitType (modifier: VALUE)
                 │           └─ IdentifierExpression: A
                 ├─ Variadic: false
-                ├─ Move: false
                 ├─ CallConv: auto
                 ├─ Returns: ExplicitType (modifier: VALUE)
                 │   └─ IdentifierExpression: C
@@ -542,7 +539,6 @@ ExpressionStatement
                 │       └─ Type: ExplicitType (modifier: VALUE)
                 │           └─ IdentifierExpression: A
                 ├─ Variadic: false
-                ├─ Move: false
                 ├─ CallConv: auto
                 ├─ Returns: ExplicitType (modifier: VALUE)
                 │   └─ IdentifierExpression: C
@@ -619,7 +615,6 @@ ExpressionStatement
 └─ Expr: FunctionExpression
     ├─ Self: self (modifier: VALUE)
     ├─ Variadic: false
-    ├─ Move: false
     ├─ CallConv: auto
     ├─ Returns: ExplicitType (modifier: VALUE)
     │   └─ IdentifierExpression: i32 (primitive)
@@ -700,7 +695,6 @@ DeclStatement
     │       └─ Type: ExplicitType (modifier: VALUE)
     │           └─ IdentifierExpression: i32 (primitive)
     ├─ Variadic: false
-    ├─ Move: false
     ├─ CallConv: auto
     ├─ Returns: ExplicitType (modifier: VALUE)
     │   └─ IdentifierExpression: i32 (primitive)
@@ -722,19 +716,6 @@ DeclStatement
         └─ Returns: ExplicitType (modifier: VALUE)
             └─ IdentifierExpression: void (primitive)
 DeclStatement
-├─ Name: IdentifierExpression: mv
-├─ Modifiers: COMPTIME
-├─ Type: (inferred)
-└─ Value: FunctionExpression
-    ├─ Variadic: false
-    ├─ Move: true
-    ├─ CallConv: auto
-    ├─ Returns: ExplicitType (modifier: VALUE)
-    │   └─ IdentifierExpression: i32 (primitive)
-    └─ Body: BlockStatement
-        └─ ReturnStatement
-            └─ Value: IntLiteralExpression: 0
-DeclStatement
 ├─ Name: IdentifierExpression: stub
 ├─ Modifiers: COMPTIME
 ├─ Type: (inferred)
@@ -742,7 +723,6 @@ DeclStatement
     ├─ Attributes:
     │   └─ Attribute: naked
     ├─ Variadic: false
-    ├─ Move: false
     ├─ CallConv: auto
     ├─ Returns: ExplicitType (modifier: VALUE)
     │   └─ IdentifierExpression: void (primitive)
@@ -754,7 +734,6 @@ DeclStatement
 ├─ Type: (inferred)
 └─ Value: FunctionExpression
     ├─ Variadic: false
-    ├─ Move: false
     ├─ CallConv: stdcall
     ├─ Returns: ExplicitType (modifier: VALUE)
     │   └─ IdentifierExpression: void (primitive)
@@ -927,7 +906,6 @@ DeclStatement
         │       │               └─ ExplicitType (modifier: VALUE)
         │       │                   └─ IdentifierExpression: u8 (primitive)
         │       ├─ Variadic: false
-        │       ├─ Move: false
         │       ├─ CallConv: auto
         │       ├─ Returns: ExplicitType (modifier: VALUE)
         │       │   └─ IdentifierExpression: E
@@ -936,7 +914,6 @@ DeclStatement
         │   └─ Signature: FunctionExpression
         │       ├─ Self: self (modifier: REF)
         │       ├─ Variadic: false
-        │       ├─ Move: false
         │       ├─ CallConv: auto
         │       ├─ Returns: ExplicitType (modifier: VALUE)
         │       │   └─ ArrayType
@@ -958,7 +935,6 @@ DeclStatement
                 │               └─ ExplicitType (modifier: VALUE)
                 │                   └─ IdentifierExpression: u8 (primitive)
                 ├─ Variadic: false
-                ├─ Move: false
                 ├─ CallConv: auto
                 ├─ Returns: ExplicitType (modifier: VALUE)
                 │   └─ IdentifierExpression: E
@@ -986,7 +962,6 @@ ImplStatement
             │       └─ Type: ExplicitType (modifier: VALUE)
             │           └─ IdentifierExpression: i32 (primitive)
             ├─ Variadic: false
-            ├─ Move: false
             ├─ CallConv: auto
             ├─ Returns: ExplicitType (modifier: VALUE)
             │   └─ CallExpression
@@ -1023,7 +998,6 @@ ImplStatement
             │               └─ ExplicitType (modifier: VALUE)
             │                   └─ IdentifierExpression: u8 (primitive)
             ├─ Variadic: false
-            ├─ Move: false
             ├─ CallConv: auto
             ├─ Returns: ExplicitType (modifier: VALUE)
             │   └─ IdentifierExpression: E
@@ -1054,7 +1028,6 @@ ImplStatement
             │       └─ Type: ExplicitType (modifier: VALUE)
             │           └─ IdentifierExpression: H
             ├─ Variadic: false
-            ├─ Move: false
             ├─ CallConv: auto
             ├─ Returns: ExplicitType (modifier: VALUE)
             │   └─ CallExpression
@@ -1094,7 +1067,6 @@ DeclStatement
     │               └─ Interface: ExplicitType (modifier: VALUE)
     │                   └─ IdentifierExpression: IW
     ├─ Variadic: false
-    ├─ Move: false
     ├─ CallConv: auto
     ├─ Returns: ExplicitType (modifier: VALUE)
     │   └─ IdentifierExpression: void (primitive)

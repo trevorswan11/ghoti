@@ -64,7 +64,6 @@ R"([_:0]^N{a, b, c, d, e, 3, "54" };
     export("ghoti_add") const add = fn(a: i32): i32 { return a; };
     threadlocal let mut tls_ctr: i32 = 0;
     weak extern const maybe: fn(): void;
-    const mv = move fn(): i32 { return 0; };
     const stub = @[naked] fn(): void {};
     const cb = fn() callconv(.stdcall): void {};
     const ExS = extern struct { a: i32 };

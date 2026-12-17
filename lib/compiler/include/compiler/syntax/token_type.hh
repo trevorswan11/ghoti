@@ -179,7 +179,6 @@ enum class token_type_t : u8 {
     CALLCONV,
     VOLATILE,
     MUT,
-    MOVE,
     PACKED,
     NORETURN,
     NULLPTR,

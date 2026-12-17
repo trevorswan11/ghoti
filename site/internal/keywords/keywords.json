@@ -369,12 +369,6 @@
                     "doc": [
                         "Marks a pointer whose loads and stores must all happen."
                     ]
-                },
-                {
-                    "name": "move",
-                    "doc": [
-                        "Before a closure, `move fn` gives it its own copies of what it captures."
-                    ]
                 }
             ]
         },

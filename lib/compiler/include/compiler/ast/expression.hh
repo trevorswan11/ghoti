@@ -276,7 +276,6 @@ struct function_expr {
     explicit_type_id             explicit_return_type;
     stdx::option<block_handle>   body;
     bool                         variadic;
-    bool                         is_move{false};
     bool                         is_type_expr{false};
     bool                         params_force_break{false};
     calling_convention           conv{calling_convention::AUTO};
@@ -296,7 +295,7 @@ struct function_expr {
         -> stdx::result<expr_handle, syntax::diagnostic> {
         return parse(parser, false);
     }
-    [[nodiscard]] static auto parse(syntax::parser& parser, bool is_move, bool is_extern = false)
+    [[nodiscard]] static auto parse(syntax::parser& parser, bool is_extern)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
@@ -304,12 +303,8 @@ struct function_expr {
 [[nodiscard]] auto parse_where_clause(syntax::parser& parser)
     -> stdx::result<std::vector<where_item>, syntax::diagnostic>;
 
-// Consumes a leading `move` modifier before delegating to function_expr::parse
 // An identifier used as an expression; records compile-time reads for `comptime` inference
 [[nodiscard]] auto parse_identifier_reference(syntax::parser& parser)
-    -> stdx::result<expr_handle, syntax::diagnostic>;
-
-[[nodiscard]] auto parse_move_function_expr(syntax::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic>;
 
 // `@[...] fn(...) {...}`: an attribute list applied to a function literal in expression position
