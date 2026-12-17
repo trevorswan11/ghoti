@@ -121,21 +121,8 @@ const __extendhftf2 = fn(a: f16) callconv(.c): f128 {
 };
 
 @[testing] const test__extendhftf2 = fn(a: u16, expected_hi: u64, expected_lo: u64): bool {
-    let x = __extendhftf2(@bitCast(a));
-
-    let rep: u128 = @bitCast(x);
-    let hi: u64 = @intCast(rep >> 64);
-    let lo: u64 = @truncate(rep);
-
-    if (hi == expected_hi and lo == expected_lo) return true;
-
-    // test other possible NaN representation(signal NaN)
-    if (expected_hi == 0x7fff800000000000 and expected_lo == 0x0) {
-        if ((hi & 0x7fff000000000000) == 0x7fff000000000000 and
-            ((hi & 0xffffffffffff) > 0 or lo > 0)) return true;
-    }
-
-    return false;
+    let rep: u128 = @bitCast(__extendhftf2(@bitCast(a)));
+    return compiler_rt.eql_bits_or_nan(f128, rep, (@as(u128, expected_hi) << 64) | expected_lo);
 };
 
 test __extendhftf2 {
@@ -179,19 +166,8 @@ const __extendsftf2 = fn(a: f32) callconv(.c): f128 {
 };
 
 @[testing] const test__extendsftf2 = fn(a: f32, expected_hi: u64, expected_lo: u64): bool {
-    let x = __extendsftf2(a);
-
-    let rep: u128 = @bitCast(x);
-    let hi: u64 = @intCast(rep >> 64);
-    let lo: u64 = @truncate(rep);
-
-    if (hi == expected_hi and lo == expected_lo) return true;
-    // test other possible NaN representation(signal NaN)
-    if (expected_hi == 0x7fff800000000000 and expected_lo == 0x0) {
-        if ((hi & 0x7fff000000000000) == 0x7fff000000000000 and
-            ((hi & 0xffffffffffff) > 0 or lo > 0)) return true;
-    }
-    return false;
+    let rep: u128 = @bitCast(__extendsftf2(a));
+    return compiler_rt.eql_bits_or_nan(f128, rep, (@as(u128, expected_hi) << 64) | expected_lo);
 };
 
 test __extendsftf2 {
@@ -217,25 +193,17 @@ const __extenddfxf2 = fn(a: f64) callconv(.c): compiler_rt.f80 {
 
 @[testing] const test__extenddfxf2 = fn(a: f64, expected: u80): bool {
     let rep: u80 = @bitCast(__extenddfxf2(a));
-    if (rep == expected) return true;
-
-    // test other possible NaN representation
-    const is_nan_f80 = fn(x: u80): bool {
-        return (x & 0x7fff0000000000000000) == 0x7fff0000000000000000 and
-            (x & 0x7fffffffffffffff) > 0;
-    };
-
-    return is_nan_f80(expected) and is_nan_f80(rep);
+    return compiler_rt.eql_bits_or_nan(f80, rep, expected);
 };
 
 test __extenddfxf2 {
     // qNaN
     @expect(test__extenddfxf2(@bitCast(0x7ff8000000000000u64), 0x7fffc000000000000000));
 
-    // NaN
+    // A signaling NaN keeps its payload and stays signaling, beside the explicit integer bit
     @expect(test__extenddfxf2(
         @bitCast(0x7ff0000000000000 | (0x7100000000000u64 & 0xfffffffffffff)),
-        0x7fffe080000000000000,
+        0x7fffb880000000000000,
     ));
 
     // inf
@@ -262,19 +230,8 @@ const __extenddftf2 = fn(a: f64) callconv(.c): f128 {
 };
 
 @[testing] const test__extenddftf2 = fn(a: f64, expected_hi: u64, expected_lo: u64): bool {
-    let x = __extenddftf2(a);
-
-    let rep: u128 = @bitCast(x);
-    let hi: u64 = @intCast(rep >> 64);
-    let lo: u64 = @truncate(rep);
-
-    if (hi == expected_hi and lo == expected_lo) return true;
-    // test other possible NaN representation(signal NaN)
-    if (expected_hi == 0x7fff800000000000 and expected_lo == 0x0) {
-        if ((hi & 0x7fff000000000000) == 0x7fff000000000000 and
-            ((hi & 0xffffffffffff) > 0 or lo > 0)) return true;
-    }
-    return false;
+    let rep: u128 = @bitCast(__extenddftf2(a));
+    return compiler_rt.eql_bits_or_nan(f128, rep, (@as(u128, expected_hi) << 64) | expected_lo);
 };
 
 test __extenddftf2 {

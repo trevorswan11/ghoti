@@ -43,6 +43,7 @@
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 
+#include "compiler/codegen/elf_dynamic.hh"
 #include "compiler/codegen/error.hh"
 #include "compiler/codegen/foreign_input.hh"
 #include "compiler/codegen/mingw_runtime.hh"
@@ -389,15 +390,63 @@ auto add_wasm_args(std::vector<std::string>&   args,
     }
 }
 
+// What an ELF image that loads shared objects needs to find them when it runs
+struct elf_dynamic_link {
+    stdx::option<std::string>          interpreter;
+    std::vector<std::filesystem::path> rpaths;
+};
+
+// An executable that loads shared objects names the dynamic linker, which otherwise never runs
+[[nodiscard]] auto resolve_elf_dynamic_link(const llvm::Triple&         triple,
+                                            const extra_linker_options& linker_opts,
+                                            bool                        is_dylib)
+    -> stdx::result<elf_dynamic_link, diagnostic> {
+    const auto shared{linked_shared_objects(
+        linker_opts.objects, linker_opts.libraries, linker_opts.library_paths)};
+    if (shared.empty()) { return elf_dynamic_link{}; }
+
+    elf_dynamic_link link;
+    if (!is_dylib) {
+        link.interpreter = dynamic_linker(triple);
+        if (!link.interpreter) {
+            return make_codegen_err(
+                fmt::format("the program links the shared object '{}', and ghoti knows no "
+                            "dynamic linker for '{}' to load it with",
+                            shared.front().string(),
+                            triple.str()),
+                error::LINKING_FAILED);
+        }
+    }
+    // A native build runs against the shared objects it linked, wherever they are
+    if (is_native_target(triple)) {
+        for (const auto& object : shared) {
+            auto dir{std::filesystem::absolute(object.parent_path())};
+            if (!std::ranges::contains(link.rpaths, dir)) {
+                link.rpaths.emplace_back(std::move(dir));
+            }
+        }
+    }
+    return link;
+}
+
 // Default to ELF for Linux and other Unix-like systems
 auto add_elf_args(std::vector<std::string>&   args,
                   const llvm::Triple&         triple,
                   const std::string&          obj_path_str,
                   const std::string&          out_path_str,
                   const extra_linker_options& linker_opts,
+                  const elf_dynamic_link&     dynamic,
                   bool                        is_dylib) -> void {
     args.emplace_back("ld.lld");
     if (is_dylib) { args.emplace_back("-shared"); }
+    if (dynamic.interpreter) {
+        args.emplace_back("--dynamic-linker");
+        args.emplace_back(*dynamic.interpreter);
+    }
+    for (const auto& dir : dynamic.rpaths) {
+        args.emplace_back("-rpath");
+        args.emplace_back(dir.string());
+    }
     args.emplace_back(obj_path_str);
     add_extra_inputs(args, linker_opts, "-L");
     add_unix_libraries(args, linker_opts);
@@ -817,7 +866,8 @@ constexpr std::string_view IMPORT_PREFIX{"__imp_"};
     } else if (triple.isWasm()) {
         add_wasm_args(args, triple, obj_path_str, out_path_str, opts, is_dylib);
     } else {
-        add_elf_args(args, triple, obj_path_str, out_path_str, opts, is_dylib);
+        const auto dynamic{TRY(resolve_elf_dynamic_link(triple, opts, is_dylib))};
+        add_elf_args(args, triple, obj_path_str, out_path_str, opts, dynamic, is_dylib);
     }
     if (linker_opts.lto) { add_lto_args(args, triple, target_opts.level); }
     if (tls_support) {

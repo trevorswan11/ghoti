@@ -136,17 +136,7 @@ test f16_float_cast_f32 {
 
 @[testing] const test_f16_float_cast_f64 = fn(a: f64, expected: u16): bool {
     let rep: u16 = @bitCast(f16_float_cast_f64(a));
-
-    if (rep == expected) {
-        return true;
-    }
-    // test other possible NaN representation(signal NaN)
-    else if (expected == 0x7e00) {
-        if ((rep & 0x7c00) == 0x7c00 and (rep & 0x3ff) > 0) {
-            return true;
-        }
-    }
-    return false;
+    return compiler_rt.eql_bits_or_nan(f16, rep, expected);
 };
 
 @[testing] const test_f16_float_cast_f64_raw = fn(a: u64, expected: u16): bool {
@@ -274,19 +264,8 @@ const __truncdfsf2 = fn(a: f64) callconv(.c): f32 {
 };
 
 @[testing] const test_f32_float_cast_f64 = fn(a: f64, expected: u32): bool {
-    let x = f32_float_cast_f64(a);
-
-    let rep: u32 = @bitCast(x);
-    if (rep == expected) {
-        return true;
-    }
-    // test other possible NaN representation(signal NaN)
-    else if (expected == 0x7fc00000) {
-        if ((rep & 0x7f800000) == 0x7f800000 and (rep & 0x7fffff) > 0) {
-            return true;
-        }
-    }
-    return false;
+    let rep: u32 = @bitCast(f32_float_cast_f64(a));
+    return compiler_rt.eql_bits_or_nan(f32, rep, expected);
 };
 
 test f32_float_cast_f64 {
@@ -328,19 +307,8 @@ const __trunctfsf2 = fn(a: f128) callconv(.c): f32 {
 };
 
 @[testing] const test__trunctfsf2 = fn(a: f128, expected: u32): bool {
-    let x = __trunctfsf2(a);
-
-    let rep: u32 = @bitCast(x);
-    if (rep == expected) {
-        return true;
-    }
-    // test other possible NaN representation(signal NaN)
-    else if (expected == 0x7fc00000) {
-        if ((rep & 0x7f800000) == 0x7f800000 and (rep & 0x7fffff) > 0) {
-            return true;
-        }
-    }
-    return false;
+    let rep: u32 = @bitCast(__trunctfsf2(a));
+    return compiler_rt.eql_bits_or_nan(f32, rep, expected);
 };
 
 test __trunctfsf2 {
@@ -385,19 +353,8 @@ const __trunctfdf2 = fn(a: f128) callconv(.c): f64 {
 };
 
 @[testing] const test__trunctfdf2 = fn(a: f128, expected: u64): bool {
-    let x = __trunctfdf2(a);
-
-    let rep: u64 = @bitCast(x);
-    if (rep == expected) {
-        return true;
-    }
-    // test other possible NaN representation(signal NaN)
-    else if (expected == 0x7ff8000000000000) {
-        if ((rep & 0x7ff0000000000000) == 0x7ff0000000000000 and (rep & 0xfffffffffffff) > 0) {
-            return true;
-        }
-    }
-    return false;
+    let rep: u64 = @bitCast(__trunctfdf2(a));
+    return compiler_rt.eql_bits_or_nan(f64, rep, expected);
 };
 
 test __trunctfdf2 {

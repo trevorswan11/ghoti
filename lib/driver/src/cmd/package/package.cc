@@ -252,10 +252,9 @@ auto package_cmd::execute() -> stdx::result<void, clap::error> {
                                             : std::filesystem::path{opts_.from}};
     const auto      found{package::find_manifest(from)};
     if (!found) {
-        return clap::fatal(
-            error_stream_,
-            fmt::format("No '{}' here or in a folder", file_cache::MANIFEST_NAME),
-            clap::error::FILE_NOT_FOUND);
+        return clap::fatal(error_stream_,
+                           fmt::format("No '{}' here or in a folder", file_cache::MANIFEST_NAME),
+                           clap::error::FILE_NOT_FOUND);
     }
     const auto manifest{TRY(package::load(*found, error_stream_))};
 
