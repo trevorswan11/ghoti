@@ -1996,10 +1996,6 @@ TEST_CASE("A struct literal argument opens on the call's line (#985)") {
     CHECK(helpers::format_source(call_head) == call_head);
 }
 
-TEST_CASE("A bodiless function type keeps `move` (#638)") {
-    round_trips("const f = fn(): auto {\n    return move fn(): i32;\n};");
-}
-
 TEST_CASE("A comment in an empty block keeps the closing brace on its own line (#639)") {
     round_trips("const f = fn(): void {\n    if (c) { // done\n    }\n};");
     round_trips("const I = interface {\n    const g = fn(): void {\n        if (c) { // done\n"
@@ -2190,7 +2186,7 @@ TEST_CASE("A closure's capture clause stays on its return type's line") {
     let add = fn(x: i32): i32 |off = base * 2, mut total = 0| {
         return x + off;
     };
-    let g = move fn(): i32 |&log| {
+    let g = fn(): i32 |&log| {
         return log;
     };
 };)");

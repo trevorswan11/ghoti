@@ -627,8 +627,15 @@ auto generator::lower_capture_clause(const ast::function_expr& fn)
             param.skip_str().skip_body().skip_body();
             return (param.u32_field() & flags::PARAM_COMPTIME) != 0;
         }};
-        const bool known{hit->found.kind == binding_kind::DECL ||
-                         (inst && out_.tag_of(*inst) == tag::const_local) || comptime_param()};
+        // A `const` generic that captures holds a runtime environment, which a closure can copy
+        const auto holds_env{[&] {
+            record_reader local{out_, out_.data_of(*inst).pl.extra};
+            return std::ranges::any_of(local.skip_str().skip_ref().body_field(),
+                                       [&](inst_id i) { return out_.tag_of(i) == tag::closure; });
+        }};
+        const bool const_local{inst && out_.tag_of(*inst) == tag::const_local};
+        const bool known{hit->found.kind == binding_kind::DECL || (const_local && !holds_env()) ||
+                         comptime_param()};
         if (known) {
             report(at,
                    sema::error::ILLEGAL_CLOSURE_CAPTURE,
@@ -667,7 +674,6 @@ auto generator::lower_function(ast::node_id                        id,
                                stdx::option<const ast::decl_stmt&> decl) -> ref {
     const auto inits{lower_capture_clause(fn)};
     auto&      boundary{push_scope(scope_kind::FUNCTION)};
-    boundary.moves     = fn.is_move;
     boundary.mutated   = mutated_within(id);
     boundary.receivers = receivers_within(id);
     for (const auto& entry : fn.captures) {
@@ -777,7 +783,6 @@ auto generator::lower_function(ast::node_id                        id,
 
     u32 bits{0};
     if (fn.variadic) { bits |= flags::VARIADIC; }
-    if (fn.is_move) { bits |= flags::MOVE; }
     if (fn.is_extern) { bits |= flags::EXTERN_FN; }
     if (fn.is_type_expr) { bits |= flags::TYPE_EXPR; }
     if (fn.has_explicit_conv) { bits |= flags::EXPLICIT_CONV; }
@@ -826,7 +831,7 @@ auto generator::lower_function(ast::node_id                        id,
     }
     closure.count(receivers.size());
     for (const auto& [slot, method] : receivers) { closure.u32_field(slot).str_field(method); }
-    note_copies(id, captures, fn.is_move, decl);
+    note_copies(id, captures, decl);
     return add_pl(tag::closure, closure, id);
 }
 

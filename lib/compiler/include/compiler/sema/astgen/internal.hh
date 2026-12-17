@@ -105,7 +105,6 @@ struct scope {
     scope_kind       kind{scope_kind::BLOCK};
     bool             is_boundary{false};  // a function, or an aggregate's namespace
     bool             is_aggregate{false}; // members reached through a type, exempt from shadowing
-    bool             moves{false};
     bool             is_impl{false}; // an impl's namespace, a module-level item with no captures
     std::string_view type_name{};    // the aggregate's declared name, which members can't take
 
@@ -378,7 +377,6 @@ class generator {
     // Remembers which closure copied which variable, for a write to it the closure won't see
     auto note_copies(ast::node_id                        literal,
                      const std::vector<capture_slot>&    captures,
-                     bool                                moves,
                      stdx::option<const ast::decl_stmt&> decl) -> void;
     // Checks `written`/`used` vs. closure copies (`receiver_call` writes if Sema sees mut `self`)
     auto note_write(const binding&        written,

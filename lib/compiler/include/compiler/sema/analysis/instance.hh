@@ -54,8 +54,6 @@ struct closure_env {
     std::vector<stdx::option<u32>> fields;
     // A captured pack's slot and its length, its elements the fields from the slot's on
     std::vector<std::pair<u32, u32>> pack_slots{};
-    // A `move fn` owns its copies
-    bool moves{false};
     // The environment parameter's name, and the capture slot naming the function itself
     std::string_view  self_name{"self"};
     stdx::option<u32> self_slot{};

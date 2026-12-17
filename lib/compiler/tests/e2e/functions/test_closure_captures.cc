@@ -96,12 +96,12 @@ TEST_CASE("A capture clause sets how a closure takes what it lists") {
         )") == 0);
     }
 
-    SECTION("a `move fn` copies what it doesn't list") {
+    SECTION("a shared capture and an owned copy mix") {
         CHECK(helpers::compile_and_run(R"(
             pub const main = fn(): i32 {
                 let mut log: i32 = 0;
                 let mut count: i32 = 0;
-                let step = move fn(): i32 |&log| { count += 1; return log + count; };
+                let step = fn(): i32 |&log, mut count| { count += 1; return log + count; };
                 log = 100;
                 if (step() != 101 or step() != 102) return 1;
                 return count;

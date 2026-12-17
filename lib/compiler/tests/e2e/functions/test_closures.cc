@@ -128,11 +128,11 @@ TEST_CASE("map over a slice with a capturing closure, no explicit Ctx parameter 
     )") == 50);
 }
 
-TEST_CASE("A move fn is returned and called after its definition frame has exited") {
+TEST_CASE("A closure owning its copies is called after its definition frame has exited") {
     CHECK(helpers::compile_and_run(R"(
         const make_adder = fn(): auto {
             let mut n: i32 = 10;
-            return move fn(): i32 {
+            return fn(): i32 |mut n| {
                 n = n + 5;
                 return n;
             };
@@ -145,7 +145,7 @@ TEST_CASE("A move fn is returned and called after its definition frame has exite
     )") == 15);
 }
 
-TEST_CASE("A non-move closure that mutates a captured variable cannot be returned (e2e)") {
+TEST_CASE("A closure that mutates a captured variable cannot be returned (e2e)") {
     helpers::expect_compile_error(R"(
         const make_adder = fn(): auto {
             let mut n: i32 = 10;
@@ -162,7 +162,7 @@ TEST_CASE("A non-move closure that mutates a captured variable cannot be returne
     )");
 }
 
-TEST_CASE("A non-move closure bound to a local before being returned still cannot escape (e2e)") {
+TEST_CASE("A closure bound to a local before being returned still cannot escape (e2e)") {
     helpers::expect_compile_error(R"(
         const make_adder = fn(): auto {
             let mut n: i32 = 10;
@@ -499,11 +499,11 @@ TEST_CASE("A closure inside a method captures `self` rather than its own environ
     )") == 36);
 }
 
-TEST_CASE("A move fn keeps writes to its own copies across calls") {
+TEST_CASE("A closure keeps writes to its own copies across calls") {
     CHECK(helpers::compile_and_run(R"(
         const counter = fn(start: i32, step: i32): auto {
             let mut cur: i32 = start;
-            return move fn(): i32 { cur += step; return cur; };
+            return fn(): i32 |mut cur| { cur += step; return cur; };
         };
 
         pub const main = fn(): i32 {
@@ -546,12 +546,12 @@ TEST_CASE("A closure's inferred return type is its first `return`'s") {
     )") == 13);
 }
 
-TEST_CASE("A `move fn` copies the environment of a capturing generic it calls") {
+TEST_CASE("A listed copy takes the environment of a capturing generic it calls") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             let k: i32 = 1;
             const g = fn(x: auto): auto { return x + k; };
-            let h = move fn(): i32 { return g(2); };
+            let h = fn(): i32 |g| { return g(2); };
             let borrowed = fn(): i32 { return g(4); };
             return h() * 10 + borrowed();
         };

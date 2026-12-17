@@ -641,60 +641,60 @@ auto analyzer::reject_closure_escape(ref written, const operand& value, const so
         auto&      env_type{generic && generic->env ? *generic->env->type : type_of(op)};
         return env_type.get_data().as_opt<sema::types::closure_t>();
     }};
-    // The captures a closure borrows from this frame, by name
+    // A capture borrowed from this frame, and the capture clause entry that copies it instead
+    struct borrow {
+        std::string_view name;
+        std::string      copy;
+    };
     const auto borrowed{[](const sema::types::closure_t& closure) {
-        std::vector<std::string_view> names;
+        std::vector<borrow> borrows;
         for (const auto& capture : closure.captures) {
-            if (capture.mode == sema::types::capture_mode::REF ||
-                capture.mode == sema::types::capture_mode::MUT_REF) {
-                names.emplace_back(capture.name);
-            }
+            const bool written{capture.mode == sema::types::capture_mode::MUT_REF};
+            if (!written && capture.mode != sema::types::capture_mode::REF) { continue; }
+            // A capturing generic is borrowed mutably only to be called, which a plain copy can be
+            const bool keeps_writes{written && !capture.captured_type->is_generic_value()};
+            borrows.emplace_back<borrow>({
+                .name = capture.name,
+                .copy = fmt::format("{}{}", keeps_writes ? "mut " : "", capture.name),
+            });
         }
-        return names;
+        return borrows;
     }};
-    const auto quoted{[](const std::vector<std::string_view>& names) {
+    const auto quoted{[](const std::vector<borrow>& borrows, auto part) {
         std::string out;
-        for (const auto name : names) {
-            out += fmt::format("{}'{}'", out.empty() ? "" : ", ", name);
+        for (const auto& b : borrows) {
+            out += fmt::format("{}'{}'", out.empty() ? "" : ", ", std::invoke(part, b));
         }
         return out;
     }};
-    const auto advice{[&](const std::vector<std::string_view>& names) {
-        if (names.size() == 1) {
-            return fmt::format("list '{0}' in its capture clause to copy it, or 'mut {0}' to keep "
-                               "a copy it can change",
-                               names.front());
-        }
-        return fmt::format("list {} as copies in its capture clause, or mark it 'move fn' to copy "
-                           "every capture",
-                           quoted(names));
-    }};
     const bool generic{comp_.closure_generic(type_of(value)).has_value()};
 
-    // Copying each borrowed name into the literal written in the escaping expression
-    const auto copy_fixes{[&](const std::vector<std::string_view>& names) {
+    // One fix copies every borrowed name, since copying only some leaves the closure borrowing
+    const auto copy_fixes{[&](inst_id literal, const std::vector<borrow>& borrows) {
         std::vector<diagnostic_fix> fixes;
-        const auto                  node{src.as_opt<ast::node_id>()};
+        const auto                  node{src_of(literal).as_opt<ast::node_id>()};
         if (!node) { return fixes; }
         const auto& tree{u_.source->ast};
-        const auto  start{tree.location_of(*node)};
-        const auto  end{tree.end_location_of(*node)};
-        for (const auto id : tree.nodes_of<ast::function_expr>()) {
-            const auto& fn{tree.get_as<ast::function_expr>(id)};
-            const auto  at{tree.location_of(id)};
-            if (!fn.body || at < start || end < at) { continue; }
-            for (const auto name : names) {
-                const auto listed{std::ranges::find_if(fn.captures, [&](const auto& entry) {
-                    return tree.get_as<ast::identifier_expr>(entry.name).name == name;
-                })};
-                fixes.emplace_back<diagnostic_fix>({
-                    .title = fmt::format("Copy '{}' into the closure", name),
-                    .edits = {listed == fn.captures.end() ? add_capture_edit(tree, fn, name)
-                                                          : copy_capture_edit(tree, *listed)},
-                });
+        const auto  fn{tree.get_as_opt<ast::function_expr>(*node)};
+        if (!fn || !fn->body) { return fixes; }
+
+        std::vector<fix_edit> edits;
+        std::string           unlisted;
+        for (const auto& b : borrows) {
+            const auto listed{std::ranges::find_if(fn->captures, [&](const auto& entry) {
+                return tree.get_as<ast::identifier_expr>(entry.name).name == b.name;
+            })};
+            if (listed == fn->captures.end()) {
+                unlisted += fmt::format("{}{}", unlisted.empty() ? "" : ", ", b.copy);
+            } else {
+                edits.emplace_back(copy_capture_edit(tree, *listed, b.copy));
             }
-            break;
         }
+        if (!unlisted.empty()) { edits.emplace_back(add_capture_edit(tree, *fn, unlisted)); }
+        fixes.emplace_back<diagnostic_fix>({
+            .title = fmt::format("Copy {} into the closure", quoted(borrows, &borrow::name)),
+            .edits = std::move(edits),
+        });
         return fixes;
     }};
 
@@ -703,10 +703,13 @@ auto analyzer::reject_closure_escape(ref written, const operand& value, const so
         const auto made{values_.find(literal)};
         if (made == values_.end()) { continue; }
         const auto closure{closure_of(made->second)};
-        const auto names{closure ? borrowed(*closure) : std::vector<std::string_view>{}};
-        if (names.empty()) { continue; }
+        const auto borrows{closure ? borrowed(*closure) : std::vector<borrow>{}};
+        if (borrows.empty()) { continue; }
         const bool direct{closure_of(value).has_value()};
-        const auto listed{quoted(names)};
+        const auto listed{quoted(borrows, &borrow::name)};
+        const auto advice{fmt::format("list {} in its capture clause to copy {}",
+                                      quoted(borrows, &borrow::copy),
+                                      borrows.size() == 1 ? "it" : "them")};
         return comp_.report(
             u_,
             src,
@@ -715,13 +718,13 @@ auto analyzer::reject_closure_escape(ref written, const operand& value, const so
                                  "returned directly; {}",
                                  generic ? "Generic function" : "Closure",
                                  listed,
-                                 advice(names))
+                                 advice)
                    : fmt::format("The returned value holds a closure that borrows {} from its "
                                  "enclosing function; {}",
                                  listed,
-                                 advice(names)),
+                                 advice),
             stdx::none,
-            copy_fixes(names));
+            copy_fixes(literal, borrows));
     }
 
     // An erased callable borrows its closure's environment from this frame

@@ -97,6 +97,41 @@ TEST_CASE("a borrow that escapes becomes a copy") {
     CHECK(read<i64>(copy["range"]["end"]["character"]) == entry + 2);
 }
 
+TEST_CASE("one fix copies every borrow that escapes, and keeps the writes of those written") {
+    constexpr std::string_view returned{"    return fn(): i32 { n += 1; return n + k; };"};
+    const auto                 prefix{std::string{"pub const f = fn(): auto {\n"
+                                                  "    let mut n: i32 = 1;\n"
+                                                  "    let mut k: i32 = 1;\n"}};
+    const auto                 written = actions_for(prefix + std::string{returned} + "\n};\n");
+    INFO(written.dump());
+    const auto own = edit_of(titled(written, "Copy 'n' into the closure"));
+    CHECK(own["newText"] == "|mut n| ");
+    CHECK(read<i64>(own["range"]["start"]["character"]) == static_cast<i64>(returned.find('{')));
+
+    const auto both =
+        actions_for(prefix + "    return fn(): i32 { n += 1; k += 1; return n + k; };\n};\n");
+    INFO(both.dump());
+    const auto all = edit_of(titled(both, "Copy 'n', 'k' into the closure"));
+    CHECK(all["newText"] == "|mut n, mut k| ");
+}
+
+TEST_CASE("the copy fix edits the closure that escapes, not one inside it") {
+    constexpr std::string_view made{"    let g = fn(): i32 {"};
+    const auto                 actions = actions_for(std::string{"pub const f = fn(): auto {\n"
+                                                                 "    let mut n: i32 = 1;\n"} +
+                                                     std::string{made} +
+                                                     "\n        let h = fn(): void { n += 1; };\n"
+                                                     "        h();\n"
+                                                     "        return n;\n"
+                                                     "    };\n"
+                                                     "    return g;\n};\n");
+    INFO(actions.dump());
+    const auto copy = edit_of(titled(actions, "Copy 'n' into the closure"));
+    CHECK(copy["newText"] == "|mut n| ");
+    CHECK(read<i64>(copy["range"]["start"]["line"]) == 2);
+    CHECK(read<i64>(copy["range"]["start"]["character"]) == static_cast<i64>(made.find('{')));
+}
+
 TEST_CASE("a diagnostic without fixes offers nothing, and a malformed fix is refused") {
     const auto none = lsp::json::array({lsp::json{{"code", "TYPE_MISMATCH"}, {"message", "x"}}});
     CHECK(lsp::code_actions(std::string{URI}, none).value().empty());

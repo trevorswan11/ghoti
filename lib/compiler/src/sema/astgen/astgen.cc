@@ -976,10 +976,9 @@ namespace {
 
 auto generator::note_copies(ast::node_id                        literal,
                             const std::vector<capture_slot>&    captures,
-                            bool                                moves,
                             stdx::option<const ast::decl_stmt&> decl) -> void {
     // Only a closure bound to a name can run after a later write
-    if (moves || !decl || functions_.empty()) { return; }
+    if (!decl || functions_.empty()) { return; }
     const auto closure_name{name_of(decl->name)};
     const auto closure_found{lookup(closure_name)};
     const auto closure{closure_found.as_opt<lookup_hit>()};
