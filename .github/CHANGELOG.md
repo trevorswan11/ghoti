@@ -2043,3 +2043,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - It takes an optional sign, digits with an optional '.', an optional exponent, and `inf`, `infinity` or `nan` in any case. Out of range values become infinity or zero
     - `std.fmt.parse_float_literal(T, s)` also takes '_' separators and hex floats such as `0x1.8p3`, as `parse_int_literal` does for integers
     - Both fail with a `std.fmt.ParseFloatError`, `empty` or `invalid`, which `std.fmt.Error` includes
+
+## alpha.4
