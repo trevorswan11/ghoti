@@ -5,18 +5,22 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include <fmt/format.h>
 #include <gsl/span>
 #include <llvm/BinaryFormat/ELF.h>
 #include <llvm/BinaryFormat/Magic.h>
+#include <llvm/Object/ELF.h>
 #include <llvm/Object/ELFObjectFile.h>
 #include <llvm/Object/ObjectFile.h>
+#include <llvm/Support/Casting.h>
 #include <llvm/Support/Error.h>
 #include <llvm/TargetParser/Host.h>
 #include <llvm/TargetParser/Triple.h>
 #include <stdx/option.hh>
+#include <stdx/string.hh>
 
 namespace ghoti::codegen {
 
@@ -47,7 +51,7 @@ template <typename ELFT>
         const auto data{file.base() + header.p_offset};
         // The path ends at its terminating nul, which `p_filesz` counts
         std::string_view path{reinterpret_cast<const char*>(data), header.p_filesz};
-        path = path.substr(0, path.find('\0'));
+        path = stdx::string::substr(path, 0, path.find('\0'));
         if (path.empty()) { return stdx::none; }
         return std::string{path};
     }
