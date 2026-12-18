@@ -1141,9 +1141,7 @@ class abi_rewriter {
                                           u32 arg_count) -> llvm::AttributeList {
         std::vector<llvm::AttributeSet> params;
         if (plan.ret.kind == pass_kind::INDIRECT) {
-            llvm::AttrBuilder sret{context_};
-            sret.addStructRetAttr(plan.ret.original);
-            params.emplace_back(llvm::AttributeSet::get(context_, sret));
+            params.emplace_back(sret_attributes(context_, layout_, plan.ret.original));
         }
         for (u32 i{0}; i < arg_count; ++i) {
             const auto& param{plan.params[i]};

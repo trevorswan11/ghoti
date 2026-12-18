@@ -285,6 +285,18 @@ auto aggregate_copier::erase_if_dead(llvm::Value* value) -> void {
     }
 }
 
+auto sret_attributes(llvm::LLVMContext& context, const llvm::DataLayout& layout, llvm::Type* ty)
+    -> llvm::AttributeSet {
+    llvm::AttrBuilder attrs{context};
+    attrs.addStructRetAttr(ty);
+    attrs.addAttribute(llvm::Attribute::NoAlias);
+    attrs.addAttribute(llvm::Attribute::Writable);
+    attrs.addAttribute(llvm::Attribute::DeadOnUnwind);
+    attrs.addAlignmentAttr(layout.getABITypeAlign(ty));
+    attrs.addDereferenceableAttr(layout.getTypeAllocSize(ty).getFixedValue());
+    return llvm::AttributeSet::get(context, attrs);
+}
+
 auto aggregate_copier::entry_alloca(llvm::Function& fn, llvm::Type* ty) -> llvm::AllocaInst* {
     llvm::IRBuilder<> builder{&*fn.getEntryBlock().getFirstInsertionPt()};
     return builder.CreateAlloca(ty, nullptr, "agg.tmp");

@@ -19,6 +19,11 @@
 
 namespace ghoti::codegen {
 
+// A result slot's attributes: only the callee reaches it, and every byte of a `ty` is writable
+[[nodiscard]] auto sret_attributes(llvm::LLVMContext&      context,
+                                   const llvm::DataLayout& layout,
+                                   llvm::Type*             ty) -> llvm::AttributeSet;
+
 // A scalar inside an aggregate: where it sits and how to reach it
 struct aggregate_leaf {
     u64              offset{0};

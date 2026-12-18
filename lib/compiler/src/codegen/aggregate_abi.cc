@@ -62,7 +62,10 @@ class aggregate_lowering {
     // `attrs` moved to the rewritten signature: a direct parameter keeps its own
     [[nodiscard]] auto rewritten_attributes(llvm::AttributeList attrs, const abi_shape& shape) const
         -> llvm::AttributeList {
-        std::vector<llvm::AttributeSet> params(shape.sret_type ? 1U : 0U);
+        std::vector<llvm::AttributeSet> params;
+        if (shape.sret_type) {
+            params.emplace_back(sret_attributes(context_, layout_, shape.sret_type));
+        }
         for (u32 idx{0}; idx < shape.params.size(); ++idx) {
             const auto& param{shape.params[idx]};
             if (auto* aggregate{param.indirect}) {
@@ -176,11 +179,6 @@ class aggregate_lowering {
             // The body's locations name the old function's subprogram, which is now this one's
             new_fn->setSubprogram(old_fn->getSubprogram());
 
-            if (shape.sret_type) {
-                new_fn->addParamAttr(
-                    0, llvm::Attribute::getWithStructRetType(context_, shape.sret_type));
-            }
-
             if (!old_fn->isDeclaration()) {
                 new_fn->splice(new_fn->end(), old_fn);
                 u32 slot{shape.sret_type ? 1U : 0U};
@@ -266,8 +264,6 @@ class aggregate_lowering {
             lowered->setCallingConv(call->getCallingConv());
             lowered->setAttributes(rewritten_attributes(call->getAttributes(), shape));
             if (shape.sret_type) {
-                lowered->addParamAttr(
-                    0, llvm::Attribute::getWithStructRetType(context_, shape.sret_type));
                 copier_.redirect_sret_result(*call, sret_slot, shape.sret_type);
             } else if (!call->getType()->isVoidTy()) {
                 lowered->takeName(call);
