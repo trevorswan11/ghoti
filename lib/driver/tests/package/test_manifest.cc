@@ -57,6 +57,7 @@ TEST_CASE("A manifest is read into the package it declares") {
             .name = "tide",
             .kind = .exe,
             .root = "src/main.gh",
+            .emit = &.{ .llvm_ir, .assembly, .llvm_ir, .uir },
             .c = .{ .include_dirs = &.{"vendor/include"}, .defines = &.{"WIDE=1"} },
             .link = .{
                 .libraries = &.{"m"},
@@ -89,8 +90,11 @@ TEST_CASE("A manifest is read into the package it declares") {
     CHECK(library.kind == package::artifact_kind::STATIC_LIB);
     CHECK(library.root == package.dir.path / "src" / "lib.gh");
     CHECK(library.emit_h);
+    CHECK(library.emit.empty());
     const auto& exe{UNWRAP(manifest.find_artifact("tide"))};
     CHECK(exe.kind == package::artifact_kind::EXE);
+    using package::emit_kind;
+    CHECK(exe.emit == std::vector<emit_kind>{emit_kind::LLVM_IR, emit_kind::ASM, emit_kind::UIR});
     CHECK(exe.include_dirs ==
           std::vector<std::string>{(package.dir.path / "vendor" / "include").string()});
     CHECK(exe.defines == std::vector<std::string>{"WIDE=1"});

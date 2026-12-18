@@ -3,6 +3,7 @@
 #include <chrono>
 #include <iostream>
 #include <string>
+#include <tuple>
 #include <utility>
 
 #include <CLI/CLI.hpp>
@@ -460,6 +461,19 @@ auto parser::setup_build_subcmd() -> gsl::not_null<CLI::App*> {
     sub->add_flag("--no-default-features",
                   opts.no_default_features,
                   "Leave the package's default features off");
+    using package::emit_kind;
+    for (const auto& [flag, kind, what] :
+         {std::tuple{"--emit-gir", emit_kind::GIR, "the GIR dump"},
+          std::tuple{"--emit-uir", emit_kind::UIR, "the UIR every module lowers to"},
+          std::tuple{"--emit-llvm-ir", emit_kind::LLVM_IR, "the LLVM IR"},
+          std::tuple{"--emit-llvm-bc", emit_kind::LLVM_BC, "the LLVM bitcode"},
+          std::tuple{"--emit-asm", emit_kind::ASM, "the native assembly"},
+          std::tuple{"--emit-h", emit_kind::H, "a C header declaring the exports"}}) {
+        sub->add_flag_callback(
+            flag,
+            [&opts, kind] { opts.emit.emplace_back(kind); },
+            fmt::format("Write {} of each artifact beside it", what));
+    }
     return sub;
 }
 

@@ -1,6 +1,7 @@
 #include "driver/cmd/package.hh"
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <ranges>
 #include <string>
@@ -11,6 +12,7 @@
 
 #include <fmt/format.h>
 #include <fmt/ranges.h>
+#include <gsl/pointers>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
@@ -241,7 +243,23 @@ auto package_cmd::flags_for(const package::graph&    packages,
         output_type_of(artifact.kind),
         raw.target.empty() ? stdx::none : stdx::option<std::string_view>{raw.target})};
     raw.output = (out_dir / fmt::format("{}{}", artifact.name, extension)).string();
-    if (artifact.emit_h) { raw.emit_h_path = (out_dir / (artifact.name + ".h")).string(); }
+
+    // The artifact's own forms and the command line's are each written once, named for it
+    using package::emit_kind;
+    using form = std::pair<gsl::not_null<stdx::option<std::string>*>, std::string_view>;
+    const std::array<form, 6> forms{{{&raw.emit_gir_path, ".gir"},
+                                     {&raw.emit_uir_path, ".uir"},
+                                     {&raw.emit_llvm_ir_path, ".ll"},
+                                     {&raw.emit_llvm_bc_path, ".bc"},
+                                     {&raw.emit_asm_path, ".s"},
+                                     {&raw.emit_h_path, ".h"}}};
+    auto                      wanted{artifact.emit};
+    if (artifact.emit_h) { wanted.emplace_back(emit_kind::H); }
+    wanted.insert(wanted.end(), opts_.emit.begin(), opts_.emit.end());
+    for (const auto kind : wanted) {
+        const auto& [path, ext]{forms.at(std::to_underlying(kind))};
+        if (!*path) { *path = (out_dir / fmt::format("{}{}", artifact.name, ext)).string(); }
+    }
     return raw;
 }
 

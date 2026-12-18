@@ -2095,3 +2095,6 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - An argument passed for a `&T` parameter is borrowed in place only when that lets the callee write nothing the argument doesn't. Otherwise, like a `&self` receiver in a `const` global, it lends a copy
     - `^g`, `&g`, `g[0..]` and `|&row|` of a `const` global view its arrays without `mut` elements, and a `const` struct holding them can't be viewed at all, instead of the program crashing when it writes through the view
 - Fixed: a write through a read-only `&` reference said it went through a pointer, and a field written through one said "constant variable"
+- A package's artifacts can be built with their IR and assembly beside them
+    - `.emit = &.{ .llvm_ir, .assembly }` on an artifact writes those forms of its code next to it, from `gir`, `uir`, `llvm_ir`, `llvm_bc` and `assembly`
+    - `ghoti build --emit-llvm-ir`, and `--emit-gir`, `--emit-uir`, `--emit-llvm-bc`, `--emit-asm` and `--emit-h`, write that form of every artifact the build makes

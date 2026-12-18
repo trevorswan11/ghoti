@@ -30,7 +30,7 @@ pub const package: build.Package = .{
     .ghoti = ">=0.4.0",
     .artifacts = &.{
         .{ .name = "tidepool", .kind = .static_lib, .root = "src/lib.gh", .emit_h = true },
-        .{ .name = "tide", .kind = .exe, .root = "src/main.gh" },
+        .{ .name = "tide", .kind = .exe, .root = "src/main.gh", .emit = &.{.llvm_ir} },
         .{ .name = "checks", .kind = .tests, .root = "src/checks.gh" },
     },
     .profiles = &.{
@@ -134,6 +134,40 @@ TEST_CASE("ghoti build takes one artifact, a profile and somewhere else to write
     REQUIRE(path_utils::is_file(debug));
     // The release profile strips, where debug keeps its symbols
     CHECK(std::filesystem::file_size(release) <= std::filesystem::file_size(debug));
+}
+
+TEST_CASE("ghoti build writes the forms of code an artifact or the command line asks for") {
+    codegen::llvm_scope   scope;
+    const package_fixture package;
+
+    auto opts{package.options(cmd::packages::action::BUILD)};
+    opts.artifact = "tide";
+    std::ostringstream said;
+    REQUIRE(cmd::package_cmd{opts, said}.execute());
+    CHECK(path_utils::read_file(package.built("debug", "tide.ll")).contains("define"));
+    CHECK_FALSE(path_utils::is_file(package.built("debug", "tide.s")));
+
+    // The command line's forms are written for every artifact built, beside its own
+    using package::emit_kind;
+    opts.artifact.clear();
+    opts.out_dir = (package.dir.path / "forms").string();
+    opts.emit    = {emit_kind::ASM, emit_kind::GIR, emit_kind::UIR, emit_kind::LLVM_BC};
+    REQUIRE(cmd::package_cmd{opts, said}.execute());
+    const auto forms{package.dir.path / "forms"};
+    for (const auto* name : {"tide.ll",
+                             "tide.s",
+                             "tide.gir",
+                             "tide.uir",
+                             "tide.bc",
+                             "tidepool.s",
+                             "tidepool.gir",
+                             "tidepool.uir",
+                             "tidepool.bc"}) {
+        INFO(name);
+        CHECK(path_utils::is_file(forms / name));
+    }
+    CHECK(path_utils::read_file(forms / "tidepool.gir").contains("high_water"));
+    CHECK_FALSE(path_utils::is_file(forms / "tidepool.ll"));
 }
 
 TEST_CASE("ghoti build says what it can't find") {
@@ -253,6 +287,10 @@ TEST_CASE("build, and run and test with no file, parse to the package command") 
     CHECK(build.artifact == "tide");
     CHECK(build.profile == "release");
     CHECK(build.out_dir == "out");
+    CHECK(build.emit.empty());
+    using package::emit_kind;
+    CHECK(parsed({"ghoti", "build", "--emit-llvm-ir", "--emit-asm", "--emit-h"}).emit ==
+          std::vector<emit_kind>{emit_kind::LLVM_IR, emit_kind::ASM, emit_kind::H});
 
     const auto run{parsed({"ghoti", "run", "--bin", "tide", "first", "second"})};
     CHECK(run.what == cmd::packages::action::RUN);
