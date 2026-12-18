@@ -48,8 +48,35 @@ constexpr std::string_view RUNTIME{R"(
             cx.waker.wake();
             return .{ .pending = {} };
         };
+
+        // Stops at once, unless it was about to be ready and hands its value back anyway
+        pub const poll_cancel = fn(&mut self, cx: &mut builtin.Context): builtin.Poll(builtin.Option(i32)) {
+            _ = cx;
+            if (self.left == 0) { return .{ .ready = .{ .some = self.value } }; }
+            return .{ .ready = .{ .none = {} } };
+        };
     };
     impl builtin.Future for Pending { const Output = i32; }
+
+    // Polls `before` times, then cancels until the future answers
+    const cancel_after = fn(future: auto, before: i32): auto {
+        let mut running = future;
+        let mut woken = false;
+        let mut cx: builtin.Context = .{
+            .waker = .{ .ctx = @ptrCast(^mut opaque, ^mut woken), .wake_fn = set_woken },
+        };
+        let mut left = before;
+        while (left > 0) {
+            _ = running.poll(&mut cx);
+            left -= 1;
+        }
+        loop {
+            match (running.poll_cancel(&mut cx)) {
+                .ready(|out|) => return out,
+                .pending => {},
+            }
+        }
+    };
 )"};
 
 [[nodiscard]] auto with_runtime(std::string_view program) -> std::string {
@@ -161,6 +188,88 @@ TEST_CASE("where `.await` and `async fn` can't be used is reported") {
         pub const main = fn(): void { _ = f(); };
     )",
                           sema::error::TYPE_MISMATCH));
+}
+
+TEST_CASE("cancelling at an `.await` runs its defers and errdefers, and gives `.none`") {
+    CHECK(helpers::compile_and_run(with_runtime(R"(
+        const job = async fn(log: ^mut i32, wait: i32): builtin.Result(i32, u8) {
+            defer *log += 1;
+            errdefer |e| {
+                match (e) {
+                    .none => { *log += 10; },
+                    .some => { *log += 100; },
+                }
+            }
+            let v = Pending{ .left = wait, .value = 5 }.await;
+            if (v < 0) { return .{ .err = 1 }; }
+            return .{ .ok = v };
+        };
+
+        pub const main = fn(): i32 {
+            // Cancelled while it waits: errdefer sees `.none`, then defer
+            let mut stopped: i32 = 0;
+            let none = cancel_after(job(^mut stopped, 3), 1);
+            if (none.is_some()) { return 1; }
+
+            // Cancelled before it starts: nothing runs
+            let mut untouched: i32 = 0;
+            let never = cancel_after(job(^mut untouched, 3), 0);
+            if (never.is_some()) { return 2; }
+
+            // Cancelled when the future it waits for finished anyway: it returns normally
+            let mut finished: i32 = 0;
+            let anyway = cancel_after(job(^mut finished, 1), 1);
+            let mut got: i32 = 0;
+            match (anyway) {
+                .some(|r|) => match (r) { .ok(|v|) => { got = v; }, .err => {} },
+                .none => { return 3; },
+            }
+            if (stopped != 11) { return 4; }
+            if (untouched != 0) { return 5; }
+            if (finished != 1 or got != 5) { return 6; }
+            return 42;
+        };
+    )")) == 42);
+}
+
+TEST_CASE("a cancelled body goes on to its next `.await`, where cancelling applies again") {
+    CHECK(helpers::compile_and_run(with_runtime(R"(
+        const two = async fn(log: ^mut i32): i32 {
+            defer *log += 1;
+            let a = Pending{ .left = 1, .value = 20 }.await;
+            *log += a;
+            let b = Pending{ .left = 1, .value = 300 }.await;
+            *log += b;
+            return a + b;
+        };
+
+        pub const main = fn(): i32 {
+            let mut log: i32 = 0;
+            let out = cancel_after(two(^mut log), 1);
+            if (out.is_some()) { return 1; }
+            return log; // the first finished anyway, the second stopped: 20 + 1
+        };
+    )")) == 21);
+}
+
+TEST_CASE("an `.await` inside a `defer` runs to the end, even while cancelling") {
+    CHECK(helpers::compile_and_run(with_runtime(R"(
+        const tidy = async fn(log: ^mut i32): i32 {
+            defer {
+                let closed = Pending{ .left = 2, .value = 7 }.await;
+                *log += closed;
+            }
+            let v = Pending{ .left = 3, .value = 1 }.await;
+            return v;
+        };
+
+        pub const main = fn(): i32 {
+            let mut log: i32 = 0;
+            let out = cancel_after(tidy(^mut log), 1);
+            if (out.is_some()) { return 1; }
+            return log;
+        };
+    )")) == 7);
 }
 
 } // namespace ghoti::tests
