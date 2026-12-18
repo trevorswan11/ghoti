@@ -13,7 +13,7 @@ auto run_cmd::execute() -> stdx::result<void, clap::error> {
     PROFILE_FUNCTION();
 
     // Always build to a fresh temp path that is removed once the program has run.
-    opts_.use_temp_executable_output("ghoti_run");
+    opts_.use_temp_executable_output("run");
 
     // A one-shot command exits without tearing the analysis down
     exit_kept<build::compilation> kept{opts_, error_stream_};

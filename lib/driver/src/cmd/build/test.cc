@@ -14,7 +14,7 @@ auto test_cmd::execute() -> stdx::result<void, clap::error> {
     PROFILE_FUNCTION();
 
     // Without an explicit `-o`, always build to a fresh temp path that is cleaned post-run
-    if (!opts_.output_explicit) { opts_.use_temp_executable_output("ghoti_test"); }
+    if (!opts_.output_explicit) { opts_.use_temp_executable_output("test"); }
 
     // A one-shot command exits without tearing the analysis down
     exit_kept<build::compilation> kept{opts_, error_stream_};
