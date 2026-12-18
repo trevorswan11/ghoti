@@ -113,6 +113,20 @@ TEST_CASE("`.await` suspends while a future is pending, keeping the body's local
     )")) == 19);
 }
 
+TEST_CASE("an `@[align(n)]` local kept across an `.await` stays aligned in the frame") {
+    CHECK(helpers::compile_and_run(with_runtime(R"(
+        const aligned = async fn(): usize {
+            @[align(32)] let mut x: u64 = 7;
+            x += @intCast(u64, Pending{ .left = 1, .value = 2 }.await);
+            return @intFromPtr(^x) % 32 * 100 + @intCast(usize, x);
+        };
+
+        pub const main = fn(): i32 {
+            return @intCast(i32, run(aligned()));
+        };
+    )")) == 9);
+}
+
 TEST_CASE("an `async fn` awaits the futures other `async fn` calls make") {
     CHECK(helpers::compile_and_run(with_runtime(R"(
         const twice = async fn(x: i32): i32 {

@@ -220,9 +220,10 @@ struct context {
                                  type&                            underlying,
                                  stdx::option<alignment>          align = stdx::none) -> type&;
 
-    // The tuple `struct { T0, T1 }` of `elements`, one type for each list wherever it is written
-    [[nodiscard]] auto get_tuple(gsl::span<const gsl::not_null<type*>> elements, bool is_extern)
-        -> type&;
+    // The tuple of `elements` aligned at least to `alignments`, one type for each pair of lists
+    [[nodiscard]] auto get_tuple(gsl::span<const gsl::not_null<type*>>    elements,
+                                 bool                                     is_extern,
+                                 gsl::span<const stdx::option<alignment>> alignments = {}) -> type&;
     // The anonymous struct of `fields` named `names` in order, one type for each such list
     [[nodiscard]] auto get_anonymous_struct(gsl::span<const std::string_view>     names,
                                             gsl::span<const gsl::not_null<type*>> fields) -> type&;

@@ -2783,6 +2783,8 @@ class analyzer {
     bool only_types_{false};
     // A signature with a runtime parameter bound, whose `@TypeOf` operands run in a scratch body
     bool binds_runtime_{false};
+    // Inside an operand that is never run, like `@TypeOf`'s, which copies nothing
+    bool unevaluated_{false};
     // The rounded values each float match's arms have taken so far, innermost match last
     std::vector<ankerl::unordered_dense::set<ip::index>> float_arms_;
     // The values `capture` instructions read, and the type whose namespace holds the body

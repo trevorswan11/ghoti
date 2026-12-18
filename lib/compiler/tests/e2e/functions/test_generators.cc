@@ -56,6 +56,26 @@ TEST_CASE("a generator keeps its locals and arguments across each `yield`") {
     )") == 23);
 }
 
+TEST_CASE("an `@[align(n)]` local kept across a `yield` stays aligned in the frame") {
+    CHECK(helpers::compile_and_run(R"(
+        const aligned = gen fn(): usize {
+            let small: u8 = 1;
+            @[align(64)] let mut x: u32 = 5;
+            yield @intFromPtr(^x) % 64;
+            x += small;
+            yield x;
+        };
+
+        pub const main = fn(): i32 {
+            let mut g = aligned();
+            let misaligned = g.next().unwrap();
+            let value = g.next().unwrap();
+            if (@alignOf(@TypeOf(g)) < 64) { return 1; }
+            return @intCast(i32, misaligned * 100 + value);
+        };
+    )") == 6);
+}
+
 TEST_CASE("`deinit` at a `yield` runs the pending defers once, as finishing does") {
     CHECK(helpers::compile_and_run(R"(
         const counted = gen fn(log: ^mut i32): i32 {
@@ -181,6 +201,18 @@ TEST_CASE("a generator can't be copied out of where it is") {
         };
     )",
                           sema::error::PINNED_COPY));
+}
+
+TEST_CASE("`@TypeOf` and `@sizeOf` of a generator in place copy nothing") {
+    CHECK(helpers::compile_and_run(R"(
+        const ones = gen fn(): i32 { yield 1; };
+        pub const main = fn(): i32 {
+            let mut a = ones();
+            const T = @TypeOf(a);
+            if (@sizeOf(T) != @sizeOf(@TypeOf(a))) { return 1; }
+            return a.next().unwrap();
+        };
+    )") == 1);
 }
 
 TEST_CASE("what a `gen fn` may not do is reported where it's written") {

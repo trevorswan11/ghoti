@@ -2339,8 +2339,8 @@ auto analyzer::analyze_load(inst_id inst) -> result<operand> {
 }
 
 auto analyzer::reject_pinned_copy(const sema::type& type, const source& src) -> result<void> {
-    // The prelude moves a future that was never polled, as `take` does
-    if (!sema::is_pinned(type) || comp_.is_prelude_source(u_)) { return {}; }
+    // The prelude moves a future that was never polled, as `take` does, and `@TypeOf` moves nothing
+    if (!sema::is_pinned(type) || comp_.is_prelude_source(u_) || unevaluated_) { return {}; }
     return comp_.report(u_,
                         src,
                         sema::error::PINNED_COPY,
