@@ -167,6 +167,32 @@ TEST_CASE("@backingInt and @fromBackingInt sema validation") {
                 std::pair{3UZ, 24UZ}});
     }
 
+    SECTION("A known enum value does not convert to an integer or float (#1333)") {
+        helpers::expect_diagnostics(
+            R"(
+            const E = enum : u64 { x, y };
+            const take = fn(n: i32): i32 { return n; };
+            const k: u64 = E.y;
+            pub const test_fn = fn(): void {
+                _ = take(E.x);
+                let f: f64 = E.x;
+            };
+        )",
+            sema::diagnostic{"Cannot assign 'E' to 'u64' (conversion from enum 'E' to integer "
+                             "'u64' requires an explicit cast; use @backingInt for an explicit "
+                             "conversion)",
+                             sema::error::TYPE_MISMATCH,
+                             std::pair{3UZ, 12UZ}},
+            sema::diagnostic{"Argument 1 of type 'E' is not assignable to parameter type 'i32' "
+                             "in call to 'take' (conversion from enum 'E' to integer 'i32' "
+                             "requires an explicit cast; use @backingInt for an explicit "
+                             "conversion)",
+                             sema::error::TYPE_MISMATCH,
+                             std::pair{5UZ, 24UZ}},
+            sema::diagnostic{
+                "Cannot assign 'E' to 'f64'", sema::error::TYPE_MISMATCH, std::pair{6UZ, 16UZ}});
+    }
+
     SECTION("@as from an integer to an enum is rejected in favor of @fromBackingInt") {
         helpers::expect_diagnostics(
             R"(

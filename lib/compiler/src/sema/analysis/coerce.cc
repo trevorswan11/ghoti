@@ -590,7 +590,10 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
             return operand{intern_int(pool, *value, target)};
         }
 
-        if (const auto value{int_of(v)}; value && sema::is_integer(target.get_kind())) {
+        // An enum's value is its backing integer, but only `@backingInt` reads it as one
+        const bool from_enum{from.get_kind() == sema::type_kind::ENUM};
+        if (const auto value{int_of(v)};
+            value && !from_enum && sema::is_integer(target.get_kind())) {
             if (!sema::comptime_int_fits(*value, target, comp_.ptr_bits())) {
                 return comp_.report(u_,
                                     src,
@@ -606,7 +609,7 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
         // A known integer converts to any float
         const bool to_float{sema::is_float(target.get_kind()) ||
                             target.get_kind() == sema::type_kind::COMPTIME_FLOAT};
-        if (to_float && int_of(v)) {
+        if (to_float && !from_enum && int_of(v)) {
             const auto format{sema::float_format_of(target).value_or(float_format::QUAD)};
             const auto as_float{float_of_int(*int_of(v), format)};
             if (as_float.is_infinite() && from.get_kind() == sema::type_kind::COMPTIME_INT) {
