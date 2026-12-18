@@ -272,6 +272,10 @@ namespace {
     auto poly_elements{false};
     if (parser.peek_token_is(syntax::token_type_t::MUT)) {
         parser.advance();
+        if (dimension) {
+            return stdx::err{
+                sized_array_mut_error(parser.get_current_token(), parser.get_peek_token())};
+        }
         mut_elements = true;
         // `[]mut? T`
         if (parser.peek_token_is(syntax::token_type_t::QUESTION)) {

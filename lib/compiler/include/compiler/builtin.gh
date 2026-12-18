@@ -1261,7 +1261,7 @@ const ErrorTable = fn(comptime E: type): type {
         const merged = info.merged_from.len != 0;
         let sources: [info.merged_from.len]^ErrorInfo = sources_of();
         const sources_of = fn(): [info.merged_from.len]^ErrorInfo {
-            let mut out: [info.merged_from.len]mut ^ErrorInfo = undefined;
+            let mut out: [info.merged_from.len]^ErrorInfo = undefined;
             unroll for (info.merged_from, 0..) |source, i| {
                 out[i] = ^ErrorTable(source).table;
             }

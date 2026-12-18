@@ -144,10 +144,11 @@ auto analyzer::address_of(ref r, const source& src) -> result<place> {
         return settle(*p);
     }
 
+    // A by-value parameter is the function's own copy, as writable as a `let mut`
     if (const auto s{op.as_opt<slot_value>()}) {
         return place{.address    = s->address,
                      .pointee    = s->type,
-                     .is_mutable = s->is_mutable,
+                     .is_mutable = s->is_mutable || s->owned_copy,
                      .owned_copy = s->owned_copy};
     }
 
@@ -220,6 +221,7 @@ auto analyzer::address_of(ref r, const source& src) -> result<place> {
     // A slot stored where it is first used only dominates that use, so only an entry slot is kept
     if (binding && (to_entry || !op.is<gir::value>())) {
         slot.owned_copy = mod().tag_of(*inst) == tag::param && op.is<gir::value>();
+        slot.is_mutable = slot.is_mutable || slot.owned_copy;
         // An immutable pointer or reference binding never changes, so its reads keep the value
         const bool unchanged{op.is<gir::value>() && sema::pointee_of(type)};
         values_.insert_or_assign(
@@ -255,6 +257,12 @@ namespace {
 // A pointer or reference whose pointee may be written: `mut?` isn't, since a call decides it
 [[nodiscard]] auto writable_through(const sema::type& type) -> bool {
     return !type.is_constant() && !type.is_poly();
+}
+
+// An array's `.ptr` writes its elements when the array's place may be written, `volatile` kept
+[[nodiscard]] auto array_ptr_mut(const place& array) -> sema::types::mutability_modifiers {
+    const auto mut{array.pointee->get_key().get_mut()};
+    return array.is_mutable ? mut & ~sema::types::mut::CONSTANT : mut;
 }
 
 } // namespace
@@ -612,7 +620,7 @@ auto analyzer::field_value(ref object_ref, std::string_view name, const source& 
         }
 
         if (name == "ptr") {
-            auto&      ptr_type{comp_.ctx().get_pointer(type.get_key().get_mut(), arr->underlying)};
+            auto&      ptr_type{comp_.ctx().get_pointer(array_ptr_mut(base), arr->underlying)};
             const auto at{builder_.emit_get_element_ptr(
                 base.address, {usize_constant(ARRAY_PTR_FIELD)}, ptr_type)};
             return gir::value{at, ptr_type};
@@ -777,7 +785,7 @@ auto analyzer::field_ptr(inst_id          inst,
     // An array's `.ptr` is the address of its first element
     if (const auto arr{base.pointee->get_data().as_opt<sema::types::array>()};
         arr && name == "ptr" && !assigned) {
-        auto& ptr_type{comp_.ctx().get_pointer(base.pointee->get_key().get_mut(), arr->underlying)};
+        auto& ptr_type{comp_.ctx().get_pointer(array_ptr_mut(base), arr->underlying)};
         const auto at{builder_.emit_get_element_ptr(
             base.address, {usize_constant(ARRAY_PTR_FIELD)}, ptr_type)};
         return operand{gir::value{at, ptr_type}};
@@ -913,14 +921,13 @@ auto analyzer::elem_place(const place& object, ref index_ref, const source& src,
             TRY(bounds_check(index, usize_constant(arr->len), arr->null_terminated, src));
         }
 
-        auto&      elem{element_view(ctx, arr->underlying, type.is_constant())};
+        // An element is as writable as the path to its array
+        auto&      elem{element_view(ctx, arr->underlying, !base.is_mutable)};
         const auto at{builder_.emit_get_element_ptr(base.address, {index}, elem)};
-        // `[N]mut` elements are writable (even via slices) unless in read-only globals
         return place{
-            .address = gir::value{at, elem},
-            .pointee = &elem,
-            .is_mutable =
-                !type.is_constant() && (base.is_mutable || !is_constant_global(base.address)),
+            .address    = gir::value{at, elem},
+            .pointee    = &elem,
+            .is_mutable = base.is_mutable,
             .alignment = base.alignment,
             .poly      = base.poly,
             .indirect  = base.indirect,
@@ -1740,7 +1747,9 @@ auto analyzer::deref_slice(ref operand_ref, const operand& slice, bool as_place,
         builder_.emit_get_element_ptr(slot, {usize_constant(SLICE_PTR_FIELD)}, array_ptr)};
     const gir::value address{builder_.emit_load(gir::value{ptr_at, array_ptr}, array_ptr),
                              array_ptr};
-    const place target{.address = address, .pointee = &array, .is_mutable = !array.is_constant()};
+    const place target{.address    = address,
+                       .pointee    = &array,
+                       .is_mutable = mut == sema::types::mut::MUTABLE};
     if (as_place) { return target; }
     return slot_value{.address = address, .type = &array, .is_mutable = target.is_mutable};
 }

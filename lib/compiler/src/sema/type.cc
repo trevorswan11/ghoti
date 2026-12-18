@@ -757,6 +757,13 @@ type_pool::type_pool(ghoti::arena& arena, const type_pool& parent)
 type_pool::~type_pool() = default;
 
 auto type_pool::get_or_emplace(const types::key_t& key) -> gsl::not_null<type*> {
+    // An array's elements are as mutable as the path to it, so its type never says `mut`
+    if (key.get_kind() == type_kind::ARRAY &&
+        (key.get_mut() & types::mut::CONSTANT) != types::mut::CONSTANT) {
+        auto constant{key};
+        constant.set_mut(key.get_mut() | types::mut::CONSTANT);
+        return intern_->type_for(constant);
+    }
     return intern_->type_for(key);
 }
 
