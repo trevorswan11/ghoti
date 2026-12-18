@@ -4,6 +4,7 @@
 #include <string>
 
 #include <gsl/span>
+#include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
@@ -51,7 +52,14 @@ struct extra_linker_options {
     c_runtime runtime{c_runtime::DETECT};
     // The MinGW lib directory that runtime comes from; unset is the one that ships with ghoti
     stdx::option<std::filesystem::path> mingw_dir{};
+    // Bytes an executable's stack may grow to; unset is `DEFAULT_STACK_SIZE`, or wasm's own
+    stdx::option<u64> stack_size{};
 };
+
+// More than the 1 MiB Windows and 8 MiB macOS give a main thread, which a large local overflows
+inline constexpr u64 DEFAULT_STACK_SIZE{stdx::sizes::mib(16UZ)};
+// A wasm stack is reserved in linear memory up front, so it starts smaller
+inline constexpr u64 WASM_STACK_SIZE{stdx::sizes::mib(1UZ)};
 
 [[nodiscard]] auto link_executable(const std::filesystem::path& object_file,
                                    const std::filesystem::path& output_file,

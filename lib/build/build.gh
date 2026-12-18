@@ -69,6 +69,8 @@ pub const Artifact = struct {
     pub link: Link = .{},
     /// Writes a C header of its exports beside it, as `--emit-h` does
     pub emit_h: bool = false,
+    /// Bytes an `exe` or `tests` stack may grow to; `.none` is 16 MiB, or 1 MiB on wasm
+    pub stack_size: builtin.Option(u64) = .none,
     /// The features that have to be on for it to be built
     pub required_features: [][]u8 = &.{},
     pub when: Condition = .always,

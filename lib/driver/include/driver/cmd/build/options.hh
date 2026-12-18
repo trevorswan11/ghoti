@@ -80,7 +80,9 @@ struct raw_options {
     // `--c-runtime`: whether a windows-gnu link brings the MinGW C runtime
     std::string c_runtime{"detect"};
     // `--mingw-dir`: the MinGW lib directory that runtime comes from, empty for the shipped one
-    std::string              mingw_dir;
+    std::string mingw_dir;
+    // `--stack-size` in bytes, zero when not given
+    u64                      stack_size{0};
     std::vector<std::string> warnings;
     usize                    error_limit{0};
     // `--comptime-seed`: a number, `random`, or empty for the default
@@ -139,11 +141,13 @@ struct options {
     bool                                keeps_output{true};
     codegen::c_runtime                  c_runtime{codegen::c_runtime::DETECT};
     stdx::option<std::filesystem::path> mingw_dir{};
-    sema::optimize_mode                 mode{sema::optimize_mode::DEBUG};
-    bool                                runtime_safety{true};
-    sema::warning_levels                warnings{};
-    stdx::option<usize>                 error_limit{};
-    u64                                 comptime_seed{sema::DEFAULT_COMPTIME_SEED};
+    // `--stack-size`: how far an executable's stack may grow, over the 16 MiB default
+    stdx::option<u64>    stack_size{};
+    sema::optimize_mode  mode{sema::optimize_mode::DEBUG};
+    bool                 runtime_safety{true};
+    sema::warning_levels warnings{};
+    stdx::option<usize>  error_limit{};
+    u64                  comptime_seed{sema::DEFAULT_COMPTIME_SEED};
     bool output_explicit{false}; // `ghoti test` only: true when `-o/--output` was given
 
     stdx::option<std::filesystem::path> emit_gir_path{};
@@ -295,6 +299,8 @@ auto add_lto_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
 auto add_debug_info_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
 // `--c-runtime` and `--mingw-dir`, shared by every subcommand that links
 auto add_c_runtime_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
+// `--stack-size`, shared by every subcommand that links an executable
+auto add_stack_size_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
 // `--no-compiler-rt`, shared by every subcommand that links
 auto add_compiler_rt_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
 // `-I`, `--isystem`, `-D`, `-U`, `--std` and `--no-system-includes`, for the C headers imported

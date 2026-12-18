@@ -11,6 +11,9 @@ const macho = @import("sources/lld/macho.zig");
 const mingw = @import("sources/lld/mingw.zig");
 const wasm = @import("sources/lld/wasm.zig");
 
+/// Mach-O sources compiled with a patch from `third-party/llvm/patches/lld/MachO`
+const macho_patched = [_][]const u8{ "Driver.cpp", "Writer.cpp" };
+
 const Artifact = LLVMBuilder.Artifact;
 const ArtifactCreateConfig = LLVMBuilder.ArtifactCreateConfig;
 const ArtifactWithGen = LLVMBuilder.ArtifactWithGen;
@@ -273,13 +276,20 @@ fn buildMachO(self: *const Self) ArtifactWithGen {
     });
 
     const root = self.metadata.root.path(b, macho.root);
+    // Unaligned inputs like 4-aligned `__literal8` would trap but are safe and emitted by clang
+    const flags = &(LLVMBuilder.common_llvm_cxx_flags ++ .{"-fno-sanitize=alignment"});
+    var unpatched: stdx.ArrayList([]const u8) = .init(b);
+    for (macho.sources) |source| {
+        for (macho_patched) |patched| {
+            if (std.mem.eql(u8, source, patched)) break;
+        } else unpatched.append(source);
+    }
     const lib = self.createLLDLibrary(.{
         .name = "lldMachO",
         .cxx_source_files = .{
             .root = root,
-            .files = &macho.sources,
-            // Unaligned inputs like 4-aligned `__literal8` would trap but are safe and emitted by clang
-            .flags = &(LLVMBuilder.common_llvm_cxx_flags ++ .{"-fno-sanitize=alignment"}),
+            .files = unpatched.wrapped.items,
+            .flags = flags,
         },
         .additional_include_paths = &.{
             root,
@@ -291,8 +301,33 @@ fn buildMachO(self: *const Self) ArtifactWithGen {
         },
         .link_libraries = link_libs.wrapped.items,
     });
+    for (macho_patched) |source| {
+        const patch = b.path(b.fmt("third-party/llvm/patches/lld/MachO/{s}.patch", .{source}));
+        lib.root_module.addCSourceFile(.{ .file = self.patchSource(root.path(b, source), patch, source), .flags = flags });
+    }
+    lib.root_module.addCSourceFile(.{
+        .file = b.path("third-party/llvm/shims/lld_macho_stack_size.cpp"),
+        .flags = &LLVMBuilder.common_llvm_cxx_flags,
+    });
 
     return .{ .gen = registry, .core_lib = lib };
+}
+
+/// `source` with `patch` applied, by `third-party/llvm/tools/patch_source.zig`
+fn patchSource(self: *const Self, source: std.Build.LazyPath, patch: std.Build.LazyPath, name: []const u8) std.Build.LazyPath {
+    const b = self.b;
+    const tool = b.addExecutable(.{
+        .name = "patch_source",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("third-party/llvm/tools/patch_source.zig"),
+            .target = b.graph.host,
+            .optimize = .Debug,
+        }),
+    });
+    const run = b.addRunArtifact(tool);
+    run.addFileArg(source);
+    run.addFileArg(patch);
+    return run.addOutputFileArg(name);
 }
 
 /// https://github.com/llvm/llvm-project/blob/llvmorg-23.1.3/lld/MinGW/CMakeLists.txt

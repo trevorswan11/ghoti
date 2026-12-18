@@ -30,6 +30,7 @@
 #include <llvm/Support/Error.h>
 #include <llvm/Support/JSON.h>
 #include <llvm/Support/LLVMDriver.h>
+#include <llvm/Support/MathExtras.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/Path.h>
 #include <llvm/Support/VirtualFileSystem.h>
@@ -157,6 +158,13 @@ constexpr std::string_view GHOTI_WINDOWS_ENTRY{"__ghoti_windows_start"};
     return triple.isOSLinux() ? "_start" : "main";
 }
 
+// How far an executable's stack may grow: as asked, else the default for the target
+[[nodiscard]] auto stack_size_of(const llvm::Triple&         triple,
+                                 const extra_linker_options& linker_opts) -> u64 {
+    if (linker_opts.stack_size) { return *linker_opts.stack_size; }
+    return triple.isWasm() ? WASM_STACK_SIZE : DEFAULT_STACK_SIZE;
+}
+
 auto add_darwin_args(std::vector<std::string>&   args,
                      const llvm::Triple&         triple,
                      const std::string&          obj_path_str,
@@ -201,6 +209,12 @@ auto add_darwin_args(std::vector<std::string>&   args,
     if (!is_dylib && linker_opts.entry) {
         args.emplace_back("-e");
         args.emplace_back(fmt::format("_{}", *linker_opts.entry));
+    }
+    // `LC_MAIN` records the main thread's stack in whole pages, as hex without a `0x`
+    if (!is_dylib) {
+        args.emplace_back("-stack_size");
+        args.emplace_back(
+            fmt::format("{:x}", llvm::alignTo(stack_size_of(triple, linker_opts), 16'384)));
     }
 
     args.emplace_back("-dead_strip");
@@ -330,6 +344,7 @@ auto add_mingw_args(std::vector<std::string>&          args,
         c_symbol(triple, runtime ? "mainCRTStartup" : entry_point(triple, linker_opts)));
     args.emplace_back("--subsystem");
     args.emplace_back("console");
+    args.emplace_back(fmt::format("--stack={}", stack_size_of(triple, linker_opts)));
 }
 
 // MSVC environment on Windows
@@ -362,6 +377,7 @@ auto add_msvc_args(std::vector<std::string>&   args,
         // `/entry:` decorates the name itself, where `/include:` takes it as written
         args.emplace_back(fmt::format("/entry:{}", entry_point(triple, linker_opts)));
         args.emplace_back("/subsystem:console");
+        args.emplace_back(fmt::format("/stack:{}", stack_size_of(triple, linker_opts)));
     }
 }
 
@@ -387,6 +403,12 @@ auto add_wasm_args(std::vector<std::string>&   args,
     if (!is_dylib) {
         args.emplace_back("-e");
         args.emplace_back(entry_point(triple, linker_opts));
+    }
+    // The stack sits below the data in linear memory, which wasm-ld keeps 16-byte aligned
+    if (!is_dylib) {
+        args.emplace_back("-z");
+        args.emplace_back(
+            fmt::format("stack-size={}", llvm::alignTo(stack_size_of(triple, linker_opts), 16)));
     }
 }
 
@@ -458,6 +480,11 @@ auto add_elf_args(std::vector<std::string>&   args,
     if (!is_dylib) {
         args.emplace_back("-e");
         args.emplace_back(entry_point(triple, linker_opts));
+    }
+    // `PT_GNU_STACK`'s size, which a C runtime may read as its threads' default
+    if (!is_dylib) {
+        args.emplace_back("-z");
+        args.emplace_back(fmt::format("stack-size={}", stack_size_of(triple, linker_opts)));
     }
 }
 

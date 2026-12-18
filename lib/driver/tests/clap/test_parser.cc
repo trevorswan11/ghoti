@@ -304,6 +304,35 @@ TEST_CASE("--no-compiler-rt and --strip are accepted by every linking subcommand
     CHECK_FALSE(parser.parse());
 }
 
+TEST_CASE("--stack-size takes bytes or a size with a unit, for whatever links an executable") {
+    const auto stack_of{[](std::vector<std::string> argv) -> stdx::option<u64> {
+        mock_argv    args{std::move(argv)};
+        clap::parser parser{args.argc(), args.argv(), std::cerr, false};
+        auto         cmd{UNWRAP(parser.parse())};
+        if (const auto exe{cmd->as_opt<cmd::build_exe>()}) { return exe->get_opts().stack_size; }
+        if (const auto run{cmd->as_opt<cmd::run_cmd>()}) { return run->get_opts().stack_size; }
+        return UNWRAP(cmd->as_opt<cmd::test_cmd>()).get_opts().stack_size;
+    }};
+    for (const std::string sub : {"build-exe", "run", "test"}) {
+        CAPTURE(sub);
+        CHECK_FALSE(stack_of({"ghoti", sub, "main.gh"}));
+        CHECK(stack_of({"ghoti", sub, "--stack-size", "65536", "main.gh"}) ==
+              stdx::option<u64>{65'536});
+        CHECK(stack_of({"ghoti", sub, "--stack-size", "32MiB", "main.gh"}) ==
+              stdx::option<u64>{33'554'432});
+    }
+
+    // No stack is empty, and a library has none of its own
+    for (const auto& argv :
+         {std::vector<std::string>{"ghoti", "build-exe", "--stack-size", "0", "main.gh"},
+          std::vector<std::string>{"ghoti", "build-lib", "--stack-size", "4096", "main.gh"}}) {
+        mock_argv          args{argv};
+        std::ostringstream error_ss;
+        clap::parser       parser{args.argc(), args.argv(), error_ss, false};
+        CHECK_FALSE(parser.parse());
+    }
+}
+
 TEST_CASE("Debug info follows the mode unless a flag says otherwise, and never survives --strip") {
     const auto debug_info_of{[](std::vector<std::string> argv) -> bool {
         mock_argv    args{std::move(argv)};

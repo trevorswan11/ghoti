@@ -1,0 +1,19 @@
+lld accepts -stack_size but drops it, so the driver records it for the writer's LC_MAIN.
+
+@@@ find
+using namespace lld::macho;
+@@@ replace
+using namespace lld::macho;
+
+namespace lld::macho {
+// ghoti: the main thread's stack size from -stack_size, defined in shims/lld_macho_stack_size.cpp
+extern uint64_t ghotiStackSize;
+} // namespace lld::macho
+@@@ end
+
+@@@ find
+  config->headerPad = args::getHex(args, OPT_headerpad, /*Default=*/32);
+@@@ replace
+  config->headerPad = args::getHex(args, OPT_headerpad, /*Default=*/32);
+  ghotiStackSize = args::getHex(args, OPT_stack_size, /*Default=*/0);
+@@@ end

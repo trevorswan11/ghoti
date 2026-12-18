@@ -339,6 +339,7 @@ auto parser::setup_build_exe_subcmd() -> gsl::not_null<CLI::App*> {
     cmd::build::add_lto_option(sub, build_exe_opts_);
     cmd::build::add_debug_info_options(sub, build_exe_opts_);
     cmd::build::add_c_runtime_options(sub, build_exe_opts_);
+    cmd::build::add_stack_size_option(sub, build_exe_opts_);
     return sub;
 }
 
@@ -389,6 +390,7 @@ auto parser::setup_run_subcmd() -> gsl::not_null<CLI::App*> {
     cmd::build::add_lto_option(sub, run_opts_);
     cmd::build::add_debug_info_options(sub, run_opts_);
     cmd::build::add_c_runtime_options(sub, run_opts_);
+    cmd::build::add_stack_size_option(sub, run_opts_);
     cmd::build::add_c_header_options(sub, run_opts_.c_headers);
     cmd::build::add_cache_dir_option(sub, run_opts_);
     cmd::build::add_feature_option(sub, run_opts_);
@@ -454,6 +456,7 @@ auto parser::setup_build_subcmd() -> gsl::not_null<CLI::App*> {
     cmd::build::add_cache_dir_option(sub, opts.shared);
     cmd::build::add_feature_option(sub, opts.shared);
     cmd::build::add_c_runtime_options(sub, opts.shared);
+    cmd::build::add_stack_size_option(sub, opts.shared);
     sub->add_flag("--no-default-features",
                   opts.no_default_features,
                   "Leave the package's default features off");
@@ -536,6 +539,7 @@ auto parser::setup_test_subcmd() -> gsl::not_null<CLI::App*> {
     cmd::build::add_lto_option(sub, test_opts_);
     cmd::build::add_debug_info_options(sub, test_opts_);
     cmd::build::add_c_runtime_options(sub, test_opts_);
+    cmd::build::add_stack_size_option(sub, test_opts_);
     sub->add_option("--filter",
                     test_opts_.test_filters,
                     "Build only the tests whose name contains this text; repeatable")
