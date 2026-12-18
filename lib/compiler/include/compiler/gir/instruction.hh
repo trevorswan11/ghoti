@@ -108,6 +108,9 @@ enum class instruction_kind : u8 {
     GOTO,
     COND_GOTO,
     UNREACHABLE,
+    // Leaves a split body until it resumes at `true_segment` or is cancelled at `false_segment`,
+    // returning operand 0 meanwhile. Only `split` sees one
+    SUSPEND,
 };
 
 [[nodiscard]] auto instruction_kind_name(instruction_kind kind) noexcept -> std::string_view;
@@ -117,7 +120,8 @@ enum class instruction_kind : u8 {
     case instruction_kind::RET:
     case instruction_kind::GOTO:
     case instruction_kind::COND_GOTO:
-    case instruction_kind::UNREACHABLE: return true;
+    case instruction_kind::UNREACHABLE:
+    case instruction_kind::SUSPEND:     return true;
     default:                            return false;
     }
 }

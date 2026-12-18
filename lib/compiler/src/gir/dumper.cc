@@ -143,6 +143,12 @@ auto format_instruction(const ip::pool& constants, const instruction& inst, bool
             inst.true_segment.transform([](auto s) { return std::to_underlying(s); }).value_or(0),
             inst.false_segment.transform([](auto s) { return std::to_underlying(s); }).value_or(0));
     case instruction_kind::UNREACHABLE: return "unreachable";
+    case instruction_kind::SUSPEND:
+        return fmt::format(
+            "suspend {}resume seg {}, cancel seg {}",
+            inst.operands.empty() ? "" : fmt::format("{}, ", format_value(inst.operands[0])),
+            inst.true_segment.transform([](auto s) { return std::to_underlying(s); }).value_or(0),
+            inst.false_segment.transform([](auto s) { return std::to_underlying(s); }).value_or(0));
     case instruction_kind::STORE:
         if (inst.operands.size() >= 2) {
             return fmt::format(

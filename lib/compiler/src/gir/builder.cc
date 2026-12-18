@@ -485,4 +485,15 @@ auto builder::emit_unreachable() -> instruction& {
     });
 }
 
+auto builder::emit_suspend(stdx::option<value> val, segment_id resume, segment_id cancel)
+    -> instruction& {
+    PROFILE_FINE_FUNCTION();
+    return emit_instruction({
+        .kind          = instruction_kind::SUSPEND,
+        .operands      = val ? operand_draft{std::move(*val)} : operand_draft{},
+        .true_segment  = resume,
+        .false_segment = cancel,
+    });
+}
+
 } // namespace ghoti::gir

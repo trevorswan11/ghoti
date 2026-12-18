@@ -1979,6 +1979,7 @@ auto llvm_lowering::lower_instruction(const gir::instruction& inst) -> void {
     case gir::instruction_kind::GOTO:         emit_goto(inst); return;
     case gir::instruction_kind::COND_GOTO:    emit_cond_goto(inst); return;
     case gir::instruction_kind::UNREACHABLE:  emit_unreachable(); return;
+    case gir::instruction_kind::SUSPEND:      UNREACHABLE("`split` rewrites every suspend");
     }
 
     if (result_val && inst.result) { set_local(*inst.result, result_val); }
