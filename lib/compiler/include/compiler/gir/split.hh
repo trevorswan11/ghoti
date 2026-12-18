@@ -8,6 +8,7 @@
 
 #include "compiler/gir/builder.hh"
 #include "compiler/gir/function.hh"
+#include "compiler/gir/instruction.hh"
 #include "compiler/sema/type.hh"
 
 namespace ghoti::sema { struct context; } // namespace ghoti::sema
@@ -29,10 +30,10 @@ struct split_frame {
     u32 resume_points;
 };
 
-// Writes `body(frame, cancelling, params...)` as `out(frame, cancelling)`, resumed from its state
 // Emits what a finished frame gives, where `split` asks for it
 using finished_value = std::function<value(builder&)>;
 
+// Writes `body(frame, cancelling, params...)` as `out(frame, cancelling)`, resumed from its state
 [[nodiscard]] auto
 split(const function& body, function& out, sema::context& ctx, const finished_value& finished = {})
     -> split_frame;
