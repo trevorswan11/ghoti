@@ -460,13 +460,13 @@ class generator {
 
     // astgen_stmt.cc
     // Returns true when the statement never falls through
-    auto               stmt(ast::stmt_handle h) -> bool;
-    auto               block_statements(const std::vector<ast::stmt_handle>& statements) -> bool;
-    auto               local_decl(ast::node_id id, const ast::decl_stmt& decl) -> void;
-    auto               break_stmt(ast::node_id id, const ast::break_stmt& node) -> void;
-    auto               continue_stmt(ast::node_id id, const ast::continue_stmt& node) -> void;
-    auto               return_stmt(ast::node_id id, const ast::return_stmt& node) -> void;
-    auto               yield_stmt(ast::node_id id, const ast::yield_stmt& node) -> void;
+    auto stmt(ast::stmt_handle h) -> bool;
+    auto block_statements(const std::vector<ast::stmt_handle>& statements) -> bool;
+    auto local_decl(ast::node_id id, const ast::decl_stmt& decl) -> void;
+    auto break_stmt(ast::node_id id, const ast::break_stmt& node) -> void;
+    auto continue_stmt(ast::node_id id, const ast::continue_stmt& node) -> void;
+    auto return_stmt(ast::node_id id, const ast::return_stmt& node) -> void;
+    auto yield_stmt(ast::node_id id, const ast::yield_stmt& node) -> void;
     // Whether `decl` is a `@[pinned]` struct, reporting the attribute anywhere else
     [[nodiscard]] auto pins_struct(const ast::decl_stmt& decl) -> bool;
     // What an errdefer captures: the residual, or in an `async fn` an `Option` of it

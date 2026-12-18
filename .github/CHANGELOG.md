@@ -2074,3 +2074,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `std.testing.cancel_at_each(make)` runs a future once for each poll it takes, cancelling it at that poll, and panics if a run leaves a `std.testing.Cleanups` scope it entered
     - What an `async fn` or `gen fn` keeps across its suspends shares frame space when it's never live at once, so awaiting in two branches, or one future after another, costs the larger rather than the sum
     - An `async fn` that awaits a call of itself is reported as a frame that would hold itself, instead of a type mismatch with its output
+    - The language server's hover on an `async fn` or `gen fn` shows it as written and says what a call gives, with its size; completion offers `.await` on a future; and a future written where its output is wanted in an `async fn` gets a quick fix adding the `.await`
+    - The site has an Async page

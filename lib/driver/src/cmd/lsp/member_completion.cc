@@ -219,6 +219,9 @@ class member_list {
         : manager_{manager}, type_names_{type_names}, from_{from}, reach_{reach} {}
 
     [[nodiscard]] auto take() -> json { return std::move(out_); }
+    [[nodiscard]] auto has(std::string_view name) const -> bool {
+        return std::ranges::contains(seen_, name);
+    }
 
     auto add(std::string_view                      name,
              completion_kind                       kind,
@@ -528,6 +531,11 @@ auto receiver_member_completions(const mod::module_manager&                  man
         }
     }
     if (!listed) { return nullptr; }
+
+    // A future, which polls and cancels, is awaited
+    if (members.has("poll") && members.has("poll_cancel")) {
+        members.add("await", completion_kind::KEYWORD, "wait for its output");
+    }
     return members.take();
 }
 

@@ -141,4 +141,18 @@ TEST_CASE("a diagnostic without fixes offers nothing, and a malformed fix is ref
     CHECK_FALSE(lsp::code_actions(std::string{URI}, broken).has_value());
 }
 
+TEST_CASE("a future written where its output is wanted offers the missing `.await`") {
+    constexpr std::string_view made{"    let x: i32 = answer();"};
+    const auto actions = actions_for(std::string{"const answer = async fn(): i32 { return 42; };\n"
+                                                 "pub const use = async fn(): i32 {\n"} +
+                                     std::string{made} +
+                                     "\n    return x;\n};\n"
+                                     "pub const main = fn(): void { _ = use(); };\n");
+    INFO(actions.dump());
+    const auto edit = edit_of(titled(actions, "Add `.await` to wait for its output"));
+    CHECK(edit["newText"] == ".await");
+    CHECK(read<i64>(edit["range"]["start"]["line"]) == 2);
+    CHECK(read<i64>(edit["range"]["start"]["character"]) == static_cast<i64>(made.size() - 1));
+}
+
 } // namespace ghoti::tests

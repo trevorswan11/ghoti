@@ -381,9 +381,17 @@ auto written_header_of(const found_declaration& found) -> stdx::option<std::stri
     if (!found.decl->value) { return stdx::none; }
     const auto fn{owner.ast.get_as_opt<ast::function_expr>(*found.decl->value)};
     if (!fn) { return stdx::none; }
-    return collapse_whitespace(
+    auto header{collapse_whitespace(
         owner.source_between(owner.ast.location_of(*found.decl->value),
-                             owner.ast.end_location_of(fn->explicit_return_type)));
+                             owner.ast.end_location_of(fn->explicit_return_type)))};
+
+    // The function's node starts at `fn`, after the word making it a generator
+    switch (fn->kind) {
+    case ast::function_kind::ASYNC: return fmt::format("async {}", header);
+    case ast::function_kind::GEN:   return fmt::format("gen {}", header);
+    case ast::function_kind::PLAIN: return header;
+    }
+    return header;
 }
 
 // `@[derive(A, B)]` as a type's declaration wrote it
@@ -845,10 +853,12 @@ class name_card_builder {
         }
 
         const auto value{found_->decl->value};
-        const bool fn_value{value && found_->owner->ast.get_as_opt<ast::function_expr>(*value)};
+        const auto fn_value{value ? found_->owner->ast.get_as_opt<ast::function_expr>(*value)
+                                  : stdx::none};
         if (fn_value) {
-            // A generic has no type until a call instantiates it
-            const bool written{!type_ || inside_generic(module_, name_, symbol_)};
+            // A generic has no type until a call instantiates it, and a generator's returns a frame
+            const bool written{!type_ || inside_generic(module_, name_, symbol_) ||
+                               fn_value->kind != ast::function_kind::PLAIN};
             auto header{written ? written_header_of(*found_).value_or("")
                                 : render_hover_type(
                                       *type_, sema::callable_params(*declaration_), type_names())};
@@ -1050,6 +1060,12 @@ class name_card_builder {
         if (const auto layout{symbol_->owner->index.layout_of(symbol_->name)}) {
             out.emplace_back(
                 fmt::format("Size {} bytes, alignment {}", layout->size, layout->align));
+        }
+        if (const auto future{symbol_->owner->index.future_of(symbol_->name)}) {
+            out.emplace_back(fmt::format("A call gives a {} of `{}`, {} bytes with its frame",
+                                         future->is_async ? "future" : "generator",
+                                         future->output,
+                                         future->size));
         }
         const bool names_type{type_ && type_->get_kind() == sema::type_kind::TYPE};
         if (context_.relations && names_type) {

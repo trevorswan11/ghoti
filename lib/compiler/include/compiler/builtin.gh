@@ -449,7 +449,7 @@ impl(F: type, T: type) Iterator for Generator(F, T) {
     const Item = T;
 }
 
-/// A future's answer to `poll`: its output once `ready`, else `pending`
+/// A future's answer to `poll`. Contains its output once `ready`, otherwise `pending`
 pub const Poll = fn(comptime T: type): type {
     return union(enum) {
         ready: T,
@@ -486,8 +486,9 @@ pub const Future = interface {
     /// Runs until it finishes or has to wait, and then wakes `cx.waker` once polling can help
     pub const poll = fn(&mut self, cx: &mut Context): Poll(Output);
 
-    /// Asks it to stop, which may take several polls: `.some` when it finished anyway, `.none`
-    /// when it stopped. Once it's called, only it is
+    /// Asks the future to stop, which may take several polls
+    /// - `.some` when it finished anyway
+    /// - `.none` when it stopped
     pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(Output));
 };
 
@@ -509,8 +510,8 @@ pub const AsyncFrame = fn(comptime Frame: type, comptime T: type): type {
             };
         };
 
-        /// Runs the pending `defer`s and `errdefer`s of the `.await` it waits at, after asking
-        /// that future to stop. One cancelled before its first poll stops at once
+        /// Runs the pending `defer`s and `errdefer`s of the `.await` it waits at after asking
+        /// that future to stop. One cancelled before its first poll stops immediately
         pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(T)) {
             @cfg(safety) { self.check_place(); }
             return @resume(^mut self.frame, true, cx);

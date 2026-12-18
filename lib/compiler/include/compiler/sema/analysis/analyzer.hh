@@ -269,10 +269,11 @@ class analyzer {
         return option_of(held, src);
     }
     // The prelude's type constructor `ctor_name` applied to `args`, as `Poll(T)`
-    [[nodiscard]] auto prelude_instance(std::string_view                   ctor_name,
-                                        std::initializer_list<sema::type*> args,
+    [[nodiscard]] auto prelude_instance(std::string_view                                  ctor_name,
+                                        std::initializer_list<gsl::not_null<sema::type*>> args,
                                         const source& src) -> result<gsl::not_null<sema::type*>>;
 
+  private:
     // A break or repeat destination, and what reaches its merge
     struct target {
         inst_id                       inst;
@@ -2673,6 +2674,10 @@ class analyzer {
     auto mark_finished() -> void;
     // `x.await` in an `async fn`, which polls `x` and suspends while it's pending
     [[nodiscard]] auto analyze_await_future(inst_id inst) -> result<operand>;
+    // The fix adding a missing `.await` to a future written where its output is wanted
+    [[nodiscard]] auto
+    await_fixes(sema::type& from, const sema::type& target, const use_site& site, const source& src)
+        -> result<std::vector<diagnostic_fix>>;
     // A `dyn builtin.Future`'s output, none for a `dyn` of another interface
     [[nodiscard]] auto future_output_of(const sema::types::dyn_t& dyn, const source& src)
         -> stdx::option<sema::type&>;

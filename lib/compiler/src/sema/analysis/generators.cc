@@ -114,8 +114,8 @@ auto activate(gir::builder& b, gir::value address, std::string_view name) -> gir
 
 } // namespace
 
-auto analyzer::prelude_instance(std::string_view                   ctor_name,
-                                std::initializer_list<sema::type*> args,
+auto analyzer::prelude_instance(std::string_view                                  ctor_name,
+                                std::initializer_list<gsl::not_null<sema::type*>> args,
                                 const source& src) -> result<gsl::not_null<sema::type*>> {
     const auto ctor{TRY(comp_.prelude_decl(ctor_name, u_, src))};
     const auto generic{ctor.as_opt<generic_ref>()};
@@ -286,6 +286,15 @@ auto compilation::analyze_generator(instance& fn, gir::function& constructor) ->
     }
     sema::settle_frame(*gen.frame, split.layout);
 
+    // Hover shows what a call of a declared, non-generic one gives
+    const auto& declared{fn.owner->uir->decl_at(fn.decl)};
+    if (indexing(*fn.owner) && fn.bindings.empty() && !fn.env && declared.node) {
+        auto& m{*fn.owner->source};
+        if (const auto stmt{m.ast.get_as_opt<ast::decl_stmt>(*declared.node)}) {
+            note_future(m, ast::node_id{stmt->name}, gen);
+        }
+    }
+
     // A call starts the frame at state 0 with the arguments in their fields
     gir::builder b{constructor, constructor.add_segment()};
     auto&        made{*gen.type};
@@ -437,13 +446,13 @@ auto analyzer::analyze_await_future(inst_id inst) -> result<operand> {
     }
 
     // The output arrives by a poll, or by a cancellation the future finished anyway
-    const auto&          cx{*gir_fn_->get_params()[2]};
-    const auto&          cancelling{*gir_fn_->get_params()[1]};
-    const gir::value     arrived{builder_.emit_alloca(*output), *output};
-    const gir::value     self{future.address.data,
-                              ctx.get_reference(sema::types::mut::MUTABLE, future_type)};
+    const auto&      cx{*gir_fn_->get_params()[2]};
+    const auto&      cancelling{*gir_fn_->get_params()[1]};
+    const gir::value arrived{builder_.emit_alloca(*output), *output};
+    const gir::value self{future.address.data,
+                          ctx.get_reference(sema::types::mut::MUTABLE, future_type)};
     // A `dyn` is polled through its vtable, by the prelude's helper for it
-    const auto           dispatch{[&](std::string_view method) -> result<operand> {
+    const auto dispatch{[&](std::string_view method) -> result<operand> {
         if (!dyn) {
             std::vector<operand> args{operand{self}, operand{gir::value{cx.id, cx.type}}};
             return call_impl_method(*applied, method, std::move(args), src);
@@ -456,17 +465,17 @@ auto analyzer::analyze_await_future(inst_id inst) -> result<operand> {
         args.emplace_back(call_arg{.value = operand{gir::value{cx.id, cx.type}}});
         return call_generic(*helper.as<generic_ref>().fn, std::move(args), src, src);
     }};
-    const auto           call{[&](std::string_view method) -> result<gir::value> {
+    const auto call{[&](std::string_view method) -> result<gir::value> {
         const auto polled{TRY(as_runtime(TRY(dispatch(method)), src))};
         return spill(polled, *polled.type, false).address;
     }};
     auto&      resumed{*generating_->resumed};
-    const auto           pending{[&] -> result<gir::value> {
+    const auto pending{[&] -> result<gir::value> {
         const auto& names{resumed.get_data().as<sema::types::union_t>().field_names};
         return as_runtime(TRY(union_of(resumed, named_field(names, "pending"), void_value(), src)),
                           src);
     }};
-    const auto           ready_of{[](const gir::value& slot) {
+    const auto ready_of{[](const gir::value& slot) {
         return named_field(slot.type->get_data().as<sema::types::union_t>().field_names, "ready");
     }};
 
@@ -534,6 +543,27 @@ auto analyzer::analyze_await_future(inst_id inst) -> result<operand> {
 
     switch_to(done);
     return operand{load(place{.address = arrived, .pointee = &*output, .is_mutable = false})};
+}
+
+auto analyzer::await_fixes(sema::type&       from,
+                           const sema::type& target,
+                           const use_site&   site,
+                           const source&     src) -> result<std::vector<diagnostic_fix>> {
+    std::vector<diagnostic_fix> fixes;
+    if (!generating_ || !generating_->context) { return fixes; }
+    const auto written{site.from.and_then([](ref r) { return as_inst(r); })};
+    const auto node{written ? src_of(*written).as_opt<ast::node_id>() : stdx::none};
+    if (!node) { return fixes; }
+
+    const auto applied{TRY(prelude_impl(*comp_.ctx().pool.value_type(from), "Future", src))};
+    const auto output{applied ? TRY(associated_type(*applied, "Output", src)) : stdx::none};
+    if (!output || !sema::is_same_unqualified(*output, target)) { return fixes; }
+    const auto end{u_.source->ast.end_location_of(*node)};
+    fixes.emplace_back<diagnostic_fix>({
+        .title = "Add `.await` to wait for its output",
+        .edits = {fix_edit{.span = source_span{end, end}, .replacement = ".await"}},
+    });
+    return fixes;
 }
 
 auto analyzer::future_output_of(const sema::types::dyn_t& dyn, const source& src)

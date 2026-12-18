@@ -1,10 +1,13 @@
 //! Futures, and running one on this thread
-import "combinators.gh" as combinators;
+import std;
+
 
 pub const Future = builtin.Future;
 pub const Poll = builtin.Poll;
 pub const Context = builtin.Context;
 pub const Waker = builtin.Waker;
+
+import "combinators.gh" as combinators;
 
 pub const Output = combinators.Output;
 pub const Ready = combinators.Ready;
@@ -28,12 +31,12 @@ const set_woken = fn(ctx: ^mut opaque) callconv(.c): void {
 
 /// Moves `future` out of its place, which it must not have been polled in, leaving one that's
 /// finished. A future may hold addresses into itself once polled, so it's used in place otherwise
-pub const take = fn(future: &mut auto): @TypeOf(*future) {
+pub const take = fn(future: &mut auto): std.meta.Child(future) {
     return future.take();
 };
 
-/// Polls `future` on this thread until it's ready, with no event loop. A future that is pending
-/// and never woke its waker could never finish, so that panics
+/// Polls `future` on this thread until it's ready with no event loop.
+/// A future that is pending and never woke its waker could never finish and thus panics
 pub const block_on = fn(future: auto): auto {
     let mut running = future;
     let mut woken = false;
@@ -47,11 +50,12 @@ pub const block_on = fn(future: auto): auto {
             .pending => {},
         }
         if (!woken) {
-            @panic("block_on: a pending future never woke its waker");
+            @panic("a pending future never woke its waker");
         }
     }
 };
 
+@[testing]
 const answer = async fn(): i32 {
     return 42;
 };

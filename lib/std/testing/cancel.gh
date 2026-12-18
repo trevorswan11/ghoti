@@ -1,4 +1,4 @@
-//! Cancelling a future at each poll it takes, as `FailingAllocator` fails each allocation
+//! Cancelling a future at each poll it takes
 import std;
 
 const Option = builtin.Option;
@@ -38,12 +38,12 @@ const drive = fn(future: &mut auto, cancel_after: Option(usize)): usize {
         woken = false;
         polls += 1;
         if (future.poll(&mut cx).is_ready()) return polls;
-        if (!woken) @panic("cancel_at_each: a pending future never woke its waker");
+        if (!woken) @panic("a pending future never woke its waker");
     }
     loop {
         woken = false;
         if (future.poll_cancel(&mut cx).is_ready()) return polls;
-        if (!woken) @panic("cancel_at_each: a cancelled future never woke its waker");
+        if (!woken) @panic("a cancelled future never woke its waker");
     }
 };
 
@@ -53,13 +53,13 @@ pub const cancel_at_each = fn(make: auto): void {
     let mut whole: Cleanups = .{};
     let mut first = make(&mut whole);
     let polls = drive(&mut first, .none);
-    if (whole.entered != whole.left) @panic("cancel_at_each: a finished run left a cleanup unrun");
+    if (whole.entered != whole.left) @panic("a finished run left a cleanup unrun");
     for (0..polls) |at| {
         let mut cleanups: Cleanups = .{};
         let mut future = make(&mut cleanups);
         _ = drive(&mut future, .{ .some = at });
         if (cleanups.entered != cleanups.left) {
-            @panic("cancel_at_each: a cancelled run left a cleanup unrun");
+            @panic("a cancelled run left a cleanup unrun");
         }
     }
 };
