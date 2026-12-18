@@ -189,7 +189,7 @@ TEST_CASE("Memory builtins take each buffer apart where it is evaluated") {
         };
         pub const shift = fn(xs: []mut i32): void { @memmove(xs[0..2], xs[1..3]); };
         pub const clear = fn(): u8 {
-            let mut buf: [8]mut u8 = undefined;
+            let mut buf: [8]u8 = undefined;
             @memset(buf[0..], 0);
             return buf[3];
         };

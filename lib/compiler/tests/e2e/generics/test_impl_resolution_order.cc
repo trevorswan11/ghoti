@@ -448,11 +448,11 @@ TEST_CASE("A second impl of the same interface still inherits its default method
             }
 
             pub const main = fn(): i32 {
-                let mut eb: [6]mut u8 = undefined;
+                let mut eb: [6]u8 = undefined;
                 let mut e = early.Early{ .data = eb[..] };
-                let mut lb: [6]mut u8 = undefined;
+                let mut lb: [6]u8 = undefined;
                 let mut l = Late{ .data = lb[..] };
-                let mut out: [4]mut u8 = undefined;
+                let mut out: [4]u8 = undefined;
                 let en = match (e.readAll(out[..])) { .ok(|n|) => n, .err => 0uz };
                 let ln = match (l.readAll(out[..])) { .ok(|n|) => n, .err => 0uz };
                 return @intCast(i32, en + ln);

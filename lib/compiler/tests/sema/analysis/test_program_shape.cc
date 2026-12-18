@@ -230,7 +230,7 @@ TEST_CASE("An aligned local gets an aligned slot") {
     const auto outcome{built_source(R"(
         pub const f = fn(comptime T: type): usize {
             @[align(if (@sizeOf(T) > 4) 64 else 32)]
-            let mut buf: [4]mut u8 = undefined;
+            let mut buf: [4]u8 = undefined;
             buf[0] = 1;
             @[align(16)] let fixed: i32 = 5;
             return @intFromPtr(^buf) + @intCast(usize, fixed);

@@ -54,11 +54,11 @@ TEST_CASE("arrays and struct fields of void take no space and still compile") {
         const S = struct { a: void, b: i32 };
         const G: S = .{ .a = {}, .b = 4 };
         const A: [2]void = .{ {}, {} };
-        let mut M: [2]mut void = undefined;
+        let mut M: [2]void = undefined;
         pub const main = fn(): i32 {
             let mut s: S = .{ .a = {}, .b = 3 };
             s.a = {};
-            let mut arr = [3]mut void{ {}, {}, {} };
+            let mut arr = [3]void{ {}, {}, {} };
             let i: usize = 2;
             arr[i] = {};
             M[0] = {};

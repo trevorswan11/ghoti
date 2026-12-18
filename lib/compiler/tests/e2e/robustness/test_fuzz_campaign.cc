@@ -123,7 +123,7 @@ TEST_CASE("A range used as a value is bounded and built from a constant (#632)")
     )") == 20);
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
-            let mut t: [20]mut u8 = 0..20;
+            let mut t: [20]u8 = 0..20;
             t[1] = 40;
             return @intCast(t[1] + t[19]);
         };
@@ -173,7 +173,7 @@ TEST_CASE("A failing return value under errdefer is reported, not an assert (#63
 
 TEST_CASE("A type where a compile-time integer belongs is a diagnostic (#649)") {
     CHECK(helpers::raised(R"(
-        const build = fn(): u8 { let buf: [4]mut u8 = .{ 0, 0, 0, 0 }; return buf[i32]; };
+        const build = fn(): u8 { let mut buf: [4]u8 = .{ 0, 0, 0, 0 }; return buf[i32]; };
         const x = build();
     )",
                           sema::error::TYPE_MISMATCH));
@@ -510,7 +510,7 @@ TEST_CASE("Compile-time memory stores only what's written to it (#694)") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             const sq = comptime blk: {
-                let mut acc: [4294967296]mut u32 = undefined;
+                let mut acc: [4294967296]u32 = undefined;
                 for (0..200) |i| { acc[i] = @intCast(i * i); }
                 break :blk acc[7] + acc[3];
             };
@@ -542,7 +542,7 @@ TEST_CASE("Compile-time memory stores only what's written to it (#694)") {
     CHECK(helpers::raised(R"(
         pub const main = fn(): i32 {
             const sq = comptime blk: {
-                let mut acc: [4294967296]mut u32 = undefined;
+                let mut acc: [4294967296]u32 = undefined;
                 acc[3] = 9;
                 break :blk acc;
             };
@@ -553,7 +553,7 @@ TEST_CASE("Compile-time memory stores only what's written to it (#694)") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             const sq = comptime blk: {
-                let mut acc: [1000][4]mut u32 = undefined;
+                let mut acc: [1000][4]u32 = undefined;
                 acc[3][1] = 9;
                 break :blk acc[3][1];
             };
@@ -761,7 +761,7 @@ TEST_CASE("A compile-time @memset too large to run is reported (#712)") {
     CHECK(helpers::raised(R"(
         const S = struct { a: i32, b: [2147483647]u8 };
         const t = fn(): i32 {
-            let mut a: [15]mut S = undefined;
+            let mut a: [15]S = undefined;
             @memset(a[0..], undefined);
             return a[0].a;
         };
@@ -771,7 +771,7 @@ TEST_CASE("A compile-time @memset too large to run is reported (#712)") {
                           sema::error::COMPTIME_EVALUATION_FAILED));
     CHECK(helpers::compile_and_run(R"(
         const t = fn(): i32 {
-            let mut a: [4]mut u32 = undefined;
+            let mut a: [4]u32 = undefined;
             @memset(a[0..], 1);
             return @intCast(i32, a[3] & 0xff);
         };
@@ -961,7 +961,7 @@ TEST_CASE("@memset over a type whose field failed reports only the field (#736)"
     CHECK(runtime.codes == std::vector{sema::error::TYPE_MISMATCH});
     const auto comptime_fill{helpers::type_check_diags(R"(
         const S = struct { a: i32, b: ..i32 };
-        const t = fn(): i32 { let mut a: [2]mut S = undefined; @memset(a[0..], 1); return 0; };
+        const t = fn(): i32 { let mut a: [2]S = undefined; @memset(a[0..], 1); return 0; };
         const x = t();
         pub const main = fn(): i32 { return x; };
     )")};

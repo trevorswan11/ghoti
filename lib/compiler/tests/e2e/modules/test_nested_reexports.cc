@@ -71,7 +71,7 @@ TEST_CASE("A re-exported `pub const` folds as a compile-time array dimension") {
         R"(
             import "top.gh" as top;
             pub const main = fn(): i32 {
-                let mut buf: [top.top_mid.leaf.PAGE]mut i32 = undefined;
+                let mut buf: [top.top_mid.leaf.PAGE]i32 = undefined;
                 buf[3] = 42;   // valid only if PAGE >= 4
                 return buf[3];
             };

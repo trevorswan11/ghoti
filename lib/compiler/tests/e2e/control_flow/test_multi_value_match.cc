@@ -221,14 +221,13 @@ TEST_CASE("A match on several values captures each where it lives") {
             return !run_.warnings().empty();
         }};
         constexpr std::string_view fields{"let mut s: S = .{ .a = .none, .b = .none };"};
-        constexpr std::string_view items{"let mut xs = [_]mut O{ .none, .none };"};
+        constexpr std::string_view items{"let mut xs = [_]O{ .none, .none };"};
         CHECK(warns(fields, "s.a, s.a"));
         CHECK_FALSE(warns(fields, "s.a, s.b"));
         CHECK(warns("let mut p: O = .none; let r = &mut p;", "r, p"));
         CHECK(warns(items, "xs[0], xs[0]"));
         CHECK_FALSE(warns(items, "xs[0], xs[1]"));
-        CHECK_FALSE(
-            warns("let mut xs = [_]mut O{ .none, .none }; let i: usize = 0;", "xs[i], xs[1]"));
+        CHECK_FALSE(warns("let mut xs = [_]O{ .none, .none }; let i: usize = 0;", "xs[i], xs[1]"));
     }
 
     SECTION("a value that contains another overlaps it") {

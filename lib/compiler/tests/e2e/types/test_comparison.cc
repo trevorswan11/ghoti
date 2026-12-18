@@ -210,7 +210,7 @@ TEST_CASE("an element copied out of a mutable array keeps its type's impls") {
         const Named = interface { pub const name = fn(&self): u32; };
         impl Named for V { pub const name = fn(&self): u32 { return self.a * 10; }; }
         pub const main = fn(): i32 {
-            let mut vs = [_]mut V{ .{ .a = 1 }, .{ .a = 2 } };
+            let mut vs = [_]V{ .{ .a = 1 }, .{ .a = 2 } };
             let p = vs[0];
             if (p != .{ .a = 1 } or vs[1] <= p) return 1;
             if (p.name() != 10 or vs[1].max(p).a != 2) return 2;

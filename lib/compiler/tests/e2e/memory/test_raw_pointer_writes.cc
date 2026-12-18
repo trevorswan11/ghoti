@@ -5,10 +5,10 @@
 
 namespace ghoti::tests {
 
-TEST_CASE("`.ptr` on a `[N]mut T` yields a writable `^mut T`") {
+TEST_CASE("`.ptr` on a `[N]T` yields a writable `^mut T`") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
-            let mut a: [4uz]mut i32 = [4uz]mut i32{0, 0, 0, 0};
+            let mut a: [4uz]i32 = [4uz]i32{0, 0, 0, 0};
             let mut p = a.ptr;
             p[0] = 40;
             p[3] = 2;
@@ -20,7 +20,7 @@ TEST_CASE("`.ptr` on a `[N]mut T` yields a writable `^mut T`") {
 TEST_CASE("`.ptr` stays writable even from a `const` binding") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
-            let a: [2uz]mut i32 = [2uz]mut i32{0, 0};
+            let mut a: [2uz]i32 = [2uz]i32{0, 0};
             let p = a.ptr;
             p[0] = 21;
             p[1] = 21;
@@ -41,17 +41,17 @@ TEST_CASE("writing a buffer through a `^mut i32` parameter with `p[i] = v`") {
         };
 
         pub const main = fn(): i32 {
-            let mut a: [6uz]mut i32 = [6uz]mut i32{0, 0, 0, 0, 0, 0};
+            let mut a: [6uz]i32 = [6uz]i32{0, 0, 0, 0, 0, 0};
             fill(a.ptr, 6uz, 7);
             return a[0] + a[5];
         };
     )") == 14);
 }
 
-TEST_CASE("`arr[lo..hi]` on a `[N]mut T` is a writable subslice aliasing the array") {
+TEST_CASE("`arr[lo..hi]` on a `[N]T` is a writable subslice aliasing the array") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
-            let mut a: [4uz]mut i32 = [4uz]mut i32{1, 2, 3, 4};
+            let mut a: [4uz]i32 = [4uz]i32{1, 2, 3, 4};
             let mut s = a[1..3];
             s[0] = 20;
             s[1] = 20;
@@ -81,7 +81,7 @@ TEST_CASE("`p[i]` steps over a pointer's struct elements") {
             }
         };
         pub const main = fn(): i32 {
-            let mut pairs: [3]mut Pair = undefined;
+            let mut pairs: [3]Pair = undefined;
             fill(pairs.ptr, 3);
             let p = pairs.ptr;
             return @intCast(i32, p[2].b + p[1].a + pairs[2].a);  // 20 + 1 + 2
@@ -109,7 +109,7 @@ TEST_CASE("A statement led by a block-like expression ends at its closing brace"
 TEST_CASE("A pointer binding indexed in separate loops is read where each loop runs") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
-            let mut words: [2]mut u32 = undefined;
+            let mut words: [2]u32 = undefined;
             let bytes = @ptrCast(^mut u8, words.ptr);
             for (0..2) |_| {
                 for (0..8) |k| { bytes[k] = @truncate(u8, k); }

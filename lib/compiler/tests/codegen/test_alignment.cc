@@ -35,7 +35,7 @@ TEST_CASE("Under-aligned pointers read unaligned memory and convert only to smal
     CHECK(helpers::compile_and_run(R"(
         const read = fn(p: ^align(1) u32): u32 { return *p; };
         pub const main = fn(): i32 {
-            let mut bytes: [8]mut u8 = .{ 0, 0x44, 0x33, 0x22, 0x11, 0, 0, 0 };
+            let mut bytes: [8]u8 = .{ 0, 0x44, 0x33, 0x22, 0x11, 0, 0, 0 };
             let at: ^align(1) mut u32 = @ptrCast(^align(1) mut u32, ^mut bytes[1]);
             let value = read(at);
             *at = 0x01020304;
@@ -78,7 +78,7 @@ TEST_CASE("@alignCast guards a runtime address only when it promises more alignm
 
 TEST_CASE("@alignCast of a runtime address that isn't aligned panics", "[.panic]") {
     const auto code{helpers::compile_and_run(R"(
-        let mut words: [2]mut u32 = .{ 0, 0 };
+        let mut words: [2]u32 = .{ 0, 0 };
         pub const main = fn(): i32 {
             let base = @intFromPtr(^mut words[0]);
             let odd = @ptrFromInt(^align(1) u32, base + 1);

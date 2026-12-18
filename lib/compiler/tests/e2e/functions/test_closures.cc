@@ -78,7 +78,7 @@ TEST_CASE("map over a slice with Ctx parameter") {
         const MyCtx = struct { offset: i32 };
 
         pub const main = fn(): i32 {
-            let arr = [_]mut i32{1, 2, 3, 4};
+            let mut arr = [_]i32{1, 2, 3, 4};
             map(i32, arr[..], MyCtx, fn(x: i32, ctx: MyCtx): i32 {
                 return x + ctx.offset;
             }, MyCtx{ .offset = 10 });
@@ -98,7 +98,7 @@ TEST_CASE("map over a slice with Ctx parameter") {
         const MyCtx = struct { offset: i32 };
 
         pub const main = fn(): i32 {
-            let arr = [_]mut i32{1, 2, 3, 4};
+            let mut arr = [_]i32{1, 2, 3, 4};
             map(i32, arr[..], MyCtx, fn(x: i32, ctx: MyCtx): i32 {
                 return x + ctx.offset;
             }, MyCtx{ .offset = 10 });
@@ -118,7 +118,7 @@ TEST_CASE("map over a slice with a capturing closure, no explicit Ctx parameter 
         };
 
         pub const main = fn(): i32 {
-            let mut arr = [4]mut i32{1, 2, 3, 4};
+            let mut arr = [4]i32{1, 2, 3, 4};
             let offset: i32 = 10;
             map(i32, arr[..], fn(x: i32): i32 {
                 return x + offset;

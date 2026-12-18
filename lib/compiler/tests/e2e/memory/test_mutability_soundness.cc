@@ -113,7 +113,7 @@ TEST_CASE("A `let` annotated with a read-only pointer or reference holds that ty
 
 TEST_CASE("Read-only arrays and strings don't become mutable slices") {
     CHECK(helpers::raised(R"(
-        const A = [2]mut i32{ 1, 2 };
+        const A = [2]i32{ 1, 2 };
         const f = fn(s: []mut i32): void { s[0] = 7; };
         pub const main = fn(): i32 { f(A); return A[0]; };
     )",
@@ -124,12 +124,12 @@ TEST_CASE("Read-only arrays and strings don't become mutable slices") {
     )",
                           sema::error::TYPE_MISMATCH));
     CHECK(helpers::raised(R"(
-        const A = [2]mut i32{ 1, 2 };
+        const A = [2]i32{ 1, 2 };
         pub const main = fn(): i32 { for (A) |&mut x| { x = 9; } return A[0]; };
     )",
                           sema::error::ASSIGNMENT_TO_CONST));
     CHECK(helpers::raised(R"(
-        const A = [2]mut i32{ 1, 2 };
+        const A = [2]i32{ 1, 2 };
         pub const main = fn(): i32 { A[0] = 9; return A[0]; };
     )",
                           sema::error::ASSIGNMENT_TO_CONST));
@@ -138,7 +138,7 @@ TEST_CASE("Read-only arrays and strings don't become mutable slices") {
 TEST_CASE("A local `[N]mut` array's elements are written the same way by every path") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
-            let a = [2]mut i32{ 1, 2 };
+            let mut a = [2]i32{ 1, 2 };
             let s: []mut i32 = a[..];
             s[0] = 3;
             for (a) |&mut x| { x += 1; }

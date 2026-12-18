@@ -47,7 +47,7 @@ TEST_CASE("@This() resolves correctly inside a generic function's body") {
 TEST_CASE("a static member fn returning its own struct type (with an array field)") {
     CHECK(helpers::compile_and_run(R"(
         const List = struct {
-            buf: [4uz]mut i32,
+            buf: [4uz]i32,
             len: usize,
 
             const init = fn(): @This() {
@@ -485,7 +485,7 @@ TEST_CASE("a generic's body-local annotated decl is re-typed for each instantiat
     SECTION("a `[n]T` local keeps each instantiation's own element type") {
         CHECK(helpers::compile_and_run(R"(
             const f = fn(comptime T: type, value: T): i32 {
-                let mut buf: [2]mut T = undefined;
+                let mut buf: [2]T = undefined;
                 buf[0] = value;
                 buf[1] = value;
                 return @intCast(buf[0] + buf[1]);
@@ -522,7 +522,7 @@ TEST_CASE("`@TypeOf(x)` nested in a compound type annotation denotes the type, n
             pub const main = fn(): i32 {
                 let mut v: u8 = 3;
                 let p: ^mut @TypeOf(v) = ^mut v;
-                let mut arr: [2]mut u8 = .{ 4, 5 };
+                let mut arr: [2]u8 = .{ 4, 5 };
                 let s: []mut @TypeOf(v) = arr[0..];
                 let b: [2]@TypeOf(v) = .{ 6, 7 };
                 return @as(i32, *p) + @as(i32, s[0]) + @as(i32, b[1]);
@@ -558,7 +558,7 @@ TEST_CASE("`@TypeOf(x)` nested in a compound type annotation denotes the type, n
             const f = fn(comptime T: type, value: T): i32 {
                 let mut copy: T = value;
                 let p: ^mut @TypeOf(copy) = ^mut copy;
-                let mut buf: [2]mut @TypeOf(value) = .{ value, value };
+                let mut buf: [2]@TypeOf(value) = .{ value, value };
                 let s: []mut @TypeOf(value) = buf[0..];
                 return @intCast(*p + s[1]);
             };
@@ -649,7 +649,7 @@ TEST_CASE("an initializer fills a `[n]T` parameter sized by a compile-time argum
 TEST_CASE("an array length makes the parameter it reads compile-time") {
     CHECK(helpers::compile_and_run(R"(
         const f = fn(n: usize): i32 {
-            let mut buf: [n]mut usize = undefined;
+            let mut buf: [n]usize = undefined;
             for (buf) |&mut e| { e = 2; }
             let s = buf[1..];
             return @intCast(s.len + buf[0]);

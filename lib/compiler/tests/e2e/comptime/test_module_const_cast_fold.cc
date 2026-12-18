@@ -83,7 +83,7 @@ TEST_CASE("A folded @ptrFromInt module const serves as a compile-time array dime
         const N: usize = @as(usize, 4);
         const BUF_LEN: usize = @intFromPtr(@ptrFromInt(^mut opaque, N + 1uz));
         pub const main = fn(): i32 {
-            let mut buf: [BUF_LEN]mut i32 = undefined;
+            let mut buf: [BUF_LEN]i32 = undefined;
             buf[4] = 7;   // valid only if BUF_LEN >= 5
             return buf[4];
         };

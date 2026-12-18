@@ -42,13 +42,13 @@ TEST_CASE("A slice range assignment moves the source's elements in") {
         const two = fn(x: u8): [2]u8 { return .{ x, x }; };
         const wide = fn(x: u32): [2]u32 { return .{ x, x }; };
         pub const fill = fn(i: usize, x: u8): u8 {
-            let mut buf: [8]mut u8 = undefined;
+            let mut buf: [8]u8 = undefined;
             buf[i..][0..2] = two(x);
             buf[1..3] = two(x);
             return buf[i];
         };
         pub const fill_wide = fn(x: u32): u32 {
-            let mut buf: [4]mut u32 = undefined;
+            let mut buf: [4]u32 = undefined;
             buf[0..2] = wide(x);
             return buf[buf.len - 1];
         };
@@ -357,8 +357,8 @@ TEST_CASE("A parameterized impl targets a ctor another module declares") {
 TEST_CASE("A global is built by a function storing into its elements") {
     const auto run{helpers::analyze_accepted(R"(
         const Lock = struct { locked: bool = false, id: u8 = 0 };
-        const build = fn(): [4]mut Lock {
-            let mut l: [4]mut Lock = undefined;
+        const build = fn(): [4]Lock {
+            let mut l: [4]Lock = undefined;
             for (0..4) |i| {
                 l[i] = .{};
                 l[i].id = @intCast(u8, i * 2);

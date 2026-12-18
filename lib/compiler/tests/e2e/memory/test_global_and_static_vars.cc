@@ -112,7 +112,7 @@ TEST_CASE("`var` struct global keeps its initializer and is mutable field-by-fie
 
 TEST_CASE("`var` array global keeps its initializer and is mutable element-by-element") {
     CHECK(helpers::compile_and_run(R"(
-        let mut grid: [3uz]mut i32 = [3uz]mut i32{7, 8, 9};
+        let mut grid: [3uz]i32 = [3uz]i32{7, 8, 9};
 
         pub const main = fn(): i32 {
             grid[0] = grid[1] + grid[2] + 25;  // 42
@@ -152,8 +152,8 @@ TEST_CASE("A `let mut` global pointing at another global holds that global's add
         };
     )") == 0);
     CHECK(helpers::compile_and_run(R"(
-        let mut arr = [3]mut i32{ 1, 2, 3 };
-        let mut pa: ^mut [3]mut i32 = ^mut arr;
+        let mut arr = [3]i32{ 1, 2, 3 };
+        let mut pa: ^mut [3]i32 = ^mut arr;
         const S = struct {
             pub let mut x: i32 = 5;
             pub let mut px: ^mut i32 = ^mut x;
@@ -168,7 +168,7 @@ TEST_CASE("A `let mut` global pointing at another global holds that global's add
 
 TEST_CASE("A module-level initializer slices a global array, viewing it (#592)") {
     CHECK(helpers::compile_and_run(R"(
-        let mut arr = [4]mut i32{ 1, 2, 3, 4 };
+        let mut arr = [4]i32{ 1, 2, 3, 4 };
         let mut s: []mut i32 = arr[1..=2];
         let t: []i32 = arr[..];
         const S = struct { v: []mut i32 };
@@ -188,7 +188,7 @@ TEST_CASE("A module-level initializer slices a global array, viewing it (#592)")
 
 TEST_CASE("A module-level slice of a global array is bounds checked (#592)") {
     CHECK(helpers::raised(R"(
-        let mut arr = [4]mut i32{ 1, 2, 3, 4 };
+        let mut arr = [4]i32{ 1, 2, 3, 4 };
         let mut s: []mut i32 = arr[3..9];
         pub const main = fn(): i32 { return s[0]; };
     )",
@@ -197,9 +197,9 @@ TEST_CASE("A module-level slice of a global array is bounds checked (#592)") {
 
 TEST_CASE("A module-level initializer addresses fields and elements inside globals (#592)") {
     CHECK(helpers::compile_and_run(R"(
-        const G = struct { a: [3]mut i32, b: i32 };
-        let mut g = G{ .a = [3]mut i32{ 1, 2, 3 }, .b = 4 };
-        let mut arr = [3]mut i32{ 1, 2, 3 };
+        const G = struct { a: [3]i32, b: i32 };
+        let mut g = G{ .a = [3]i32{ 1, 2, 3 }, .b = 4 };
+        let mut arr = [3]i32{ 1, 2, 3 };
         let mut pe: ^mut i32 = ^mut arr[1];
         let mut pf: ^mut i32 = ^mut g.b;
         let mut s: []mut i32 = g.a[1..];
@@ -211,12 +211,12 @@ TEST_CASE("A module-level initializer addresses fields and elements inside globa
         };
     )") == 20 + 40 + 30 + 2);
     CHECK(helpers::compile_and_run(R"(
-        const In = struct { x: i32, ys: [2]mut i32 };
+        const In = struct { x: i32, ys: [2]i32 };
         const Out = struct { pad: u8, in: In, list: [2]In };
         let mut o = Out{
             .pad = 1,
-            .in = .{ .x = 5, .ys = [2]mut i32{ 6, 7 } },
-            .list = .{ .{ .x = 8, .ys = [2]mut i32{ 9, 10 } }, .{ .x = 11, .ys = [2]mut i32{ 12, 13 } } },
+            .in = .{ .x = 5, .ys = [2]i32{ 6, 7 } },
+            .list = .{ .{ .x = 8, .ys = [2]i32{ 9, 10 } }, .{ .x = 11, .ys = [2]i32{ 12, 13 } } },
         };
         let mut px: ^mut i32 = ^mut o.in.x;
         let mut py: ^mut i32 = ^mut o.list[1].ys[1];
@@ -230,7 +230,7 @@ TEST_CASE("A module-level initializer addresses fields and elements inside globa
         };
     )") == 50 + 100 + 8 + 70 - 100);
     CHECK(helpers::raised(R"(
-        let mut arr = [3]mut i32{ 1, 2, 3 };
+        let mut arr = [3]i32{ 1, 2, 3 };
         let mut p: ^mut i32 = ^mut arr[5];
         pub const main = fn(): i32 { return *p; };
     )",
@@ -387,7 +387,7 @@ TEST_CASE("threadlocal globals start from their initial values and keep writes")
     // Darwin's dyld allocates each thread's variables with `malloc`, aligned to 16
     CHECK(helpers::compile_and_run(R"(
         threadlocal let mut counter: u64 = 41;
-        threadlocal let mut words: [4]mut u32 = @splat(0);
+        threadlocal let mut words: [4]u32 = @splat(0);
         @[align(64)] threadlocal let mut aligned: u8 = 9;
         pub const main = fn(): i32 {
             counter += 1;

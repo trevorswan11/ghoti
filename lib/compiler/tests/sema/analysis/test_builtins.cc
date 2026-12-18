@@ -17,7 +17,7 @@ TEST_CASE("@memcpy rejects a non-contiguous or immutable destination") {
     helpers::expect_diagnostics(
         R"(const f = fn(d: []u8, s: []u8): void { @memcpy(d, s); };)",
         sema::diagnostic{"'@memcpy' cannot write through an immutable destination; use a `mut` "
-                         "slice or array",
+                         "slice or a `let mut` array",
                          sema::error::TYPE_MISMATCH,
                          std::pair{0UZ, 47UZ}});
 

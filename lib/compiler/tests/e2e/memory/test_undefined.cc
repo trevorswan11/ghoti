@@ -30,7 +30,7 @@ TEST_CASE("`= undefined` allocates an aggregate local without a store") {
 TEST_CASE("`= undefined` works for an array local written through mutable elements") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
-            let mut buf: [3uz]mut i32 = undefined;
+            let mut buf: [3uz]i32 = undefined;
             buf[0] = 10;
             buf[1] = 20;
             buf[2] = 12;
@@ -49,7 +49,7 @@ TEST_CASE("a `const` alias of `undefined` initializes like the literal") {
             x = 3;
             let mut s: S = L;
             s.a = 5;
-            let mut arr: [3]mut i32 = .{ 1, U, 3 };
+            let mut arr: [3]i32 = .{ 1, U, 3 };
             arr[1] = 2;
             x = U;
             x = 3;

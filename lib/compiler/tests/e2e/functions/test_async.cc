@@ -130,7 +130,7 @@ TEST_CASE("an `@[align(n)]` local kept across an `.await` stays aligned in the f
 TEST_CASE("a chain of futures built in each other's frames gives each output") {
     CHECK(helpers::compile_and_run(with_runtime(R"(
         const leaf = async fn(x: i32): i32 {
-            let buf: [256]mut i32 = @splat(x);
+            let mut buf: [256]i32 = @splat(x);
             buf[5] += Pending{ .left = 1, .value = 1 }.await;
             return buf[5];
         };

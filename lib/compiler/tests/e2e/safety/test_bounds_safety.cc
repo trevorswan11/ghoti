@@ -25,7 +25,7 @@ TEST_CASE("A negative signed index traps instead of reading before the array", "
     )") != 0);
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
-            let mut a = [3]mut i32{ 11, 12, 13 };
+            let mut a = [3]i32{ 11, 12, 13 };
             let mut i: isize = -1;
             i = i;
             a[i] = 99;

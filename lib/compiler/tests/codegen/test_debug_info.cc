@@ -289,7 +289,7 @@ TEST_CASE("A local built where the caller's result goes is still found by name")
             return kept;
         };
         export("moved") const moved = fn(): State {
-            let grid: [64]mut u8 = @splat(1);
+            let mut grid: [64]u8 = @splat(1);
             grid[3] = 2;
             return .{ .grid = grid, .x = 0 };
         };

@@ -183,8 +183,8 @@ TEST_CASE("a state built from splatted arrays holds each array once") {
         const State = struct { grid: [N]Cell, pixels: [N]Color, dirty: bool };
 
         const make = fn(): State {
-            let grid: [N]mut Cell = @splat(.unclaimed);
-            let pixels: [N]mut Color = @splat(white);
+            let mut grid: [N]Cell = @splat(.unclaimed);
+            let mut pixels: [N]Color = @splat(white);
             for (grid, 0..) |&mut cell, i| {
                 if (i < 64) cell = .border;
             }
@@ -210,13 +210,13 @@ namespace ghoti::tests {
 TEST_CASE("a future awaited fresh is built in the awaiting frame, and a frame starts zeroed") {
     const auto ir{program_ir(R"(
         const leaf = async fn(x: u64): u64 {
-            let buf: [512]mut u64 = @splat(x);
+            let mut buf: [512]u64 = @splat(x);
             buf[1] = 2;
             return buf[3] + buf[1];
         };
         const mid = async fn(x: u64): u64 { return leaf(x).await + leaf(x + 1).await; };
         const count = gen fn(limit: u64): u64 {
-            let buf: [512]mut u64 = @splat(limit);
+            let mut buf: [512]u64 = @splat(limit);
             yield buf[0];
         };
         pub const step = fn(cx: &mut builtin.Context): bool {

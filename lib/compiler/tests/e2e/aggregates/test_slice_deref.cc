@@ -43,8 +43,8 @@ TEST_CASE("`*slice` sees the length through a `const` binding") {
 TEST_CASE("`*slice` with an open end over an array is a mutable copy") {
     const auto exit_code{helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
-            let mut arr: [5]mut u8 = .{ 1, 2, 3, 4, 5 };
-            let mut m: [3]mut u8 = *arr[2..];
+            let mut arr: [5]u8 = .{ 1, 2, 3, 4, 5 };
+            let mut m: [3]u8 = *arr[2..];
             m[0] = 10;
             let r: i32 = m[0] + m[2] + arr[2];
             return r;

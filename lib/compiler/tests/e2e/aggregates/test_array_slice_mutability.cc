@@ -20,12 +20,12 @@ TEST_CASE("Indexing an array literal rvalue") {
 TEST_CASE("A narrow unsigned index past its sign bit reads forward, not backward") {
     CHECK(helpers::compile_and_run(R"(
         const table = blk: {
-            let mut t: [256]mut u32 = undefined;
+            let mut t: [256]u32 = undefined;
             for (t, 0..) |&mut e, i| { e = @intCast(i); }
             break :blk t;
         };
         pub const main = fn(): i32 {
-            let mut a: [300]mut u8 = undefined;
+            let mut a: [300]u8 = undefined;
             for (a, 0..) |&mut e, i| { e = @truncate(i); }
             let mut b: u8 = 0xce;
             let mut w: u16 = 0x8001;
@@ -34,7 +34,7 @@ TEST_CASE("A narrow unsigned index past its sign bit reads forward, not backward
             if (a[b] != 0xce or s[b] != 0xce) { return 2; }
             let p = &a;
             if (p[b] != 0xce) { return 3; }
-            let mut big: [0x8002]mut u8 = undefined;
+            let mut big: [0x8002]u8 = undefined;
             big[w] = 7;
             if (big[0x8001] != 7) { return 4; }
             return 0;
@@ -176,7 +176,7 @@ TEST_CASE("Mutable slice parameter mutates the caller's array (var)") {
             arr[0] = arr[0] + 10;
         };
         pub const main = fn(): i32 {
-            let mut slice = [3]mut i32{1, 2, 3};
+            let mut slice = [3]i32{1, 2, 3};
             bump(slice[..]);
             return slice[0];
         };
@@ -189,7 +189,7 @@ TEST_CASE("Mutable slice parameter mutates the caller's array (const)") {
             arr[0] = arr[0] + 10;
         };
         pub const main = fn(): i32 {
-            let slice = [3]mut i32{1, 2, 3};
+            let mut slice = [3]i32{1, 2, 3};
             bump(slice[..]);
             return slice[0];
         };
@@ -202,7 +202,7 @@ TEST_CASE("mut array sliced for a mut slice parameter") {
             return arr[0];
         };
         pub const main = fn(): i32 {
-            let mut slice = [3]mut i32{1, 2, 3};
+            let mut slice = [3]i32{1, 2, 3};
             return first(slice[..]);
         };
     )") == 1);
@@ -214,7 +214,7 @@ TEST_CASE("mut array sliced for a const slice parameter") {
             return arr[0];
         };
         pub const main = fn(): i32 {
-            let mut slice = [3]mut i32{5, 6, 7};
+            let mut slice = [3]i32{5, 6, 7};
             return read_only(slice[..]);
         };
     )") == 5);
@@ -236,7 +236,7 @@ TEST_CASE("constCast on a const array preserves identity for mutation") {
 TEST_CASE("Directly writing to a mut array's elements") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
-            let mut arr = [3]mut i32{1, 2, 3};
+            let mut arr = [3]i32{1, 2, 3};
             arr[0] = 5;
             return arr[0];
         };
@@ -276,10 +276,10 @@ TEST_CASE("Writing to a const array's element is rejected") {
     )");
 }
 
-TEST_CASE("Writing to a var array's element without mut is rejected") {
+TEST_CASE("Writing an element of a `let` array is rejected") {
     helpers::expect_compile_error(R"(
         pub const main = fn(): i32 {
-            let mut arr = [3]i32{1, 2, 3};
+            let arr = [3]i32{1, 2, 3};
             arr[0] = 5;
             return arr[0];
         };
@@ -299,7 +299,7 @@ TEST_CASE("Rebinding a const scalar is rejected") {
 TEST_CASE("Indexing a slice parameter of a nested function, passed an existing slice") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
-            let mut arr: [2uz]mut i32 = [2uz]mut i32{7, 8};
+            let mut arr: [2uz]i32 = [2uz]i32{7, 8};
             let mut sl: []mut i32 = arr[..];
             const readit = fn(s: []mut i32): i32 {
                 return s[0];
@@ -312,7 +312,8 @@ TEST_CASE("Indexing a slice parameter of a nested function, passed an existing s
 TEST_CASE("A `var` slice binding's `.len` field is directly assignable") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
-            let mut a: []mut u8 = [_]mut u8{1, 2, 3, 4, 5, 6}[..];
+            let mut backing = [_]u8{1, 2, 3, 4, 5, 6};
+            let mut a: []mut u8 = backing[..];
             a.len = 2;
             return @intCast(i32, a.len);
         };
@@ -332,7 +333,7 @@ TEST_CASE("A `var` slice binding's `.len` field is assignable even with immutabl
 TEST_CASE("A `const` slice binding's `.len` field is still rejected") {
     helpers::expect_compile_error(R"(
         pub const main = fn(): i32 {
-            let a: []mut u8 = [_]mut u8{1, 2, 3, 4, 5, 6};
+            let a: []mut u8 = [_]u8{1, 2, 3, 4, 5, 6};
             a.len = 2;
             return @intCast(i32, a.len);
         };
@@ -342,15 +343,15 @@ TEST_CASE("A `const` slice binding's `.len` field is still rejected") {
 TEST_CASE("Const-element arrays copy into mutable-element storage") {
     CHECK(helpers::compile_and_run(R"(
         const make = fn(): [3]u8 { return [3]u8{4, 5, 6}; };
-        const sum = fn(a: [3]mut u8): i32 {
+        const sum = fn(a: [3]u8): i32 {
             a[0] = 0;
             return @as(i32, a[0]) + @as(i32, a[1]) + @as(i32, a[2]);
         };
         pub const main = fn(): i32 {
             let arr: [3]u8 = .{1, 2, 3};
-            let mut m: [3]mut u8 = arr;
-            let mut n: [3]mut u8 = [3]u8{1, 2, 3};
-            let mut k: [3]mut u8 = make();
+            let mut m: [3]u8 = arr;
+            let mut n: [3]u8 = [3]u8{1, 2, 3};
+            let mut k: [3]u8 = make();
             m[0] = 10;
             n[0] = 20;
             k[0] = 30;
@@ -368,11 +369,11 @@ TEST_CASE("Array copy of pointer and slice elements still aliases their pointees
             let mut x: u8 = 1;
             let p: ^mut u8 = ^mut x;
             let arr: [2]^mut u8 = .{p, p};
-            let mut m: [2]mut ^u8 = arr;
-            let mut q: [2]mut ^mut u8 = arr;
+            let mut m: [2]^u8 = arr;
+            let mut q: [2]^mut u8 = arr;
             q[1][0] = 7;
             let s: [2][]u8 = .{"ab", "cd"};
-            let mut t: [2]mut []u8 = s;
+            let mut t: [2][]u8 = s;
             t[0] = "zz";
             return @as(i32, m[0][0]) + @as(i32, t[0][0]) + @as(i32, s[0][0]);
         };
@@ -405,9 +406,9 @@ TEST_CASE("A mut reference to an array coerces to a mut slice aliasing the array
             s[0] = s[0] + 10;
         };
         pub const main = fn(): i32 {
-            let mut arr = [3]mut i32{1, 2, 3};
+            let mut arr = [3]i32{1, 2, 3};
             bump(&mut arr);
-            let r: &mut [3]mut i32 = &mut arr;
+            let r: &mut [3]i32 = &mut arr;
             let sl: []mut i32 = r;
             sl[2] = 30;
             return arr[0] + arr[2];
@@ -449,7 +450,8 @@ TEST_CASE("A `for` captures a `let` slice's mutable elements by `&mut`") {
             return acc;
         };
         pub const main = fn(): i32 {
-            let arr: []mut i32 = [_]mut i32{ 9, 9, 9, 9 }[..];
+            let mut backing = [_]i32{ 9, 9, 9, 9 };
+            let arr: []mut i32 = backing[..];
             return fill(arr);
         };
     )") == 0 + 1 + 2 + 3);

@@ -549,7 +549,7 @@ TEST_CASE("A compile-time `for` captures a known array by reference and reads st
             const a: [3]i32 = .{ 1, 2, 3 };
             let mut n: i32 = 0;
             for (a) |&x| { n += x; }
-            let mut b: [2]mut i32 = .{ 4, 5 };
+            let mut b: [2]i32 = .{ 4, 5 };
             let s: []mut i32 = b[0..];
             for (s) |x| { n += x; }
             return n;

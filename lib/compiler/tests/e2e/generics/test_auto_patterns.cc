@@ -25,7 +25,7 @@ TEST_CASE("`auto` under pointer, reference, slice, and array levels binds the in
             let a: i64 = 3;
             let mut b: i16 = 4;
             bump(&mut b);
-            let mut arr: [3]mut u8 = .{ 1, 2, 3 };
+            let mut arr: [3]u8 = .{ 1, 2, 3 };
             setf(arr[..]);
             let s: []u8 = arr[..];
             let mb = &mut b;
@@ -100,7 +100,7 @@ TEST_CASE("a slice `auto` pattern takes an array or a reference to one, as a `[]
         const zlen = fn(xs: [:0]auto): usize { return xs.len; };
         pub const main = fn(): i64 {
             let a = [_]i32{ 1, 2, 3 };
-            let mut b: [3]mut u8 = .{ 0, 0, 0 };
+            let mut b: [3]u8 = .{ 0, 0, 0 };
             fill(&mut b, 4);
             fill(b[..], 5);
             const z = [_:0]u8{ 1, 2 };
@@ -118,7 +118,7 @@ TEST_CASE("a slice `auto` pattern reads through a reference to a slice, as a `[]
         };
         const fill = fn(xs: []mut? auto, v: u8): void { xs[0] = v; };
         pub const main = fn(): i64 {
-            let mut b: [3]mut u8 = .{ 1, 2, 3 };
+            let mut b: [3]u8 = .{ 1, 2, 3 };
             let s: []mut u8 = b[0..];
             let r: &[]mut u8 = &s;
             fill(r, 9);
@@ -149,12 +149,12 @@ TEST_CASE("a slice `auto` pattern keeps the argument's sentinel") {
 
 TEST_CASE("an array behind a reference matches a sized array `auto` pattern") {
     CHECK(helpers::compile_and_run(R"(
-        const total = fn(xs: &mut [3]mut auto): i32 {
+        const total = fn(xs: &mut [3]auto): i32 {
             xs[0] += 1;
             return @intCast(i32, xs[0] + xs[1] + xs[2]);
         };
         pub const main = fn(): i32 {
-            let mut b: [3]mut u8 = .{ 1, 2, 3 };
+            let mut b: [3]u8 = .{ 1, 2, 3 };
             return total(&mut b) * 10 + @as(i32, b[0]);
         };
     )") == 72);

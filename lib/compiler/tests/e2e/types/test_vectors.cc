@@ -136,7 +136,7 @@ TEST_CASE("Vectors pass, return, and live in aggregates, pointers, and arrays") 
             let mut v: F4 = .{ 1.0, 2.0, 3.0, 4.0 };
             bump(^mut v);
             let s: S = .{ .v = twice(v), .x = 3 };
-            let mut arr: [2]mut F4 = .{ v, v };
+            let mut arr: [2]F4 = .{ v, v };
             arr[1] = arr[0] + arr[1];
             let mut c = false;
             let ok = s.v[3] == 16.0 and @sizeOf(S) == 32 and arr[1][3] == 16.0 and
@@ -419,7 +419,7 @@ TEST_CASE("@splat's operand takes the element type, so a nested @splat needs no 
         const map_size = 256;
         const known: [2][2]u8 = @splat(@splat(9));
         pub const main = fn(): i32 {
-            let mut map: [map_size]mut [map_size]mut u8 = @splat(@splat(0));
+            let mut map: [map_size][map_size]u8 = @splat(@splat(0));
             map[3][4] = 7;
             let typed: [2][3]u8 = @splat(@splat([3]u8, 1));
             let cube: [2][3][4]i16 = @splat(@splat(@splat(-2)));
@@ -482,7 +482,7 @@ TEST_CASE("Masked loads and stores, gathers, and scatters touch only the lanes t
     CHECK(helpers::compile_and_run(R"(
         const V = @Vector(4, i32);
         pub const main = fn(): i32 {
-            let mut buf: [6]mut i32 = .{ 1, 2, 3, 4, 5, 6 };
+            let mut buf: [6]i32 = .{ 1, 2, 3, 4, 5, 6 };
             let mask: @Vector(4, bool) = .{ true, true, false, true };
             let loaded = @maskedLoad(^buf[1], mask, @as(V, @splat(-1)));
             @maskedStore(^mut buf[2], @as(V, .{ 10, 20, 30, 40 }), mask);

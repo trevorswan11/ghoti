@@ -171,7 +171,7 @@ TEST_CASE("A `for` capture by reference aliases the element it reaches") {
                              "for (arr) |&e| { total += e; }")};
     const auto outcome{built_source(fmt::format(R"(
         pub const f = fn(s: []mut i32): i32 {{
-            let mut arr = [3]mut i32{{1, 2, 3}};
+            let mut arr = [3]i32{{1, 2, 3}};
             let mut total: i32 = 0;
             {}
             return total + arr[0] + arr[2];
@@ -183,9 +183,9 @@ TEST_CASE("A `for` capture by reference aliases the element it reaches") {
 
 TEST_CASE("A capture by reference writes compile-time memory") {
     const auto body{GENERATE(as<std::string_view>{},
-                             "let a = [_]mut i32{1, 2, 3}; for (a) |&mut e| { e *= 2; } "
+                             "let mut a = [_]i32{1, 2, 3}; for (a) |&mut e| { e *= 2; } "
                              "return a[0] + a[2];",
-                             "let mut a = [_]mut i32{1, 2, 3}; for (a) |^mut e| { *e += 1; } "
+                             "let mut a = [_]i32{1, 2, 3}; for (a) |^mut e| { *e += 1; } "
                              "return a[2];",
                              "let mut u: U = .{ .a = 4 }; match (u) { .a(|&mut x|) => { x = 9; }, "
                              ".b => {} } return match (u) { .a(|x|) => x, .b => 0 };",
@@ -226,7 +226,7 @@ TEST_CASE("A `for` capture by reference needs storage it may alias") {
 
     SECTION("a match capture of an immutable element") {
         const auto run{
-            helpers::analyze_rejected("pub const f = fn(): void { let mut arr = [3]i32{1, 2, 3}; "
+            helpers::analyze_rejected("pub const f = fn(): void { let arr = [3]i32{1, 2, 3}; "
                                       "match (arr[1]) { 2 |&mut v| => { v = 3; }, _ => {} } };")};
         CHECK(only(run, sema::error::ASSIGNMENT_TO_CONST));
     }

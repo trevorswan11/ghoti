@@ -92,7 +92,7 @@ TEST_CASE("nested bare `.{...}` array elements mix with a trailing named entry s
 TEST_CASE("A compile-time `@memset` fills float elements with the repeated byte") {
     CHECK(helpers::compile_and_run(R"(
         const t = fn(): f32 {
-            let mut a: [2]mut f32 = undefined;
+            let mut a: [2]f32 = undefined;
             @memset(a[0..], 0);
             return a[1] + 2.0;
         };
@@ -123,7 +123,7 @@ TEST_CASE("A compile-time `@memset` stores a struct value into every element") {
     CHECK(helpers::compile_and_run(R"(
         const S = struct { a: i32, b: [2]u8 };
         const t = fn(): i32 {
-            let mut a: [2]mut S = undefined;
+            let mut a: [2]S = undefined;
             @memset(a[0..], .{ .a = 1, .b = .{ 2, 3 } });
             return a[1].a + a[0].b[1];
         };
@@ -146,7 +146,7 @@ TEST_CASE("an empty `.{}` initializes a zero-length array") {
     CHECK(helpers::compile_and_run(R"(
         const count = fn(xs: []u8): i32 { return @intCast(i32, xs.len); };
         pub const main = fn(): i32 {
-            let mut none: [0]mut u8 = .{};
+            let mut none: [0]u8 = .{};
             let also: [0]u8 = .{};
             return count(none[0..]) + count(also[0..]) + 3;
         };
@@ -162,7 +162,7 @@ TEST_CASE("A long array of one known element holds it in every element") {
         const Cell = enum { empty, wall, open };
         const P = struct { x: i32, y: i32 };
         pub const main = fn(): i32 {
-            let mut grid: [1000]mut Cell = @splat(.wall);
+            let mut grid: [1000]Cell = @splat(.wall);
             grid[3] = .open;
             let ps: [64]P = @splat(.{ .x = 1, .y = 2 });
             let text: [40:0]u8 = @splat('a');

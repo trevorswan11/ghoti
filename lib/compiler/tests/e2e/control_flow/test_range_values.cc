@@ -38,7 +38,7 @@ TEST_CASE("a range value takes its element type from the expected type") {
         const sum_u8 = fn(xs: []u8): u32 { let mut s: u32 = 0; for (xs) |x| { s += x; } return s; };
         pub const main = fn(): i32 {
             let y: [4]u8 = 2..6;
-            let mut m: [3]mut i16 = 0..3;
+            let mut m: [3]i16 = 0..3;
             m[1] = 7;
             if (y[0] != 2 or y[3] != 5) { return 1; }
             if (m[1] != 7) { return 2; }

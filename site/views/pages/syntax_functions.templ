@@ -229,8 +229,8 @@ let counter = fn(): i32 |mut val| { val += 1; return val; }; // changes its own 
 			{ `const State = struct { grid: [480000]u8, pixels: [480000]u32 };
 
 const new = fn(): State {
-    let grid: [480000]mut u8 = @splat(0);  // built in the caller's state.grid
-    let pixels: [480000]mut u32 = @splat(0xffffffff);
+    let mut grid: [480000]u8 = @splat(0);  // built in the caller's state.grid
+    let mut pixels: [480000]u32 = @splat(0xffffffff);
     grid[0] = 1;
     return .{ .grid = grid, .pixels = pixels };
 };
