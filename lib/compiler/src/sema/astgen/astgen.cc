@@ -217,6 +217,11 @@ auto generator::declare_module_item(ast::stmt_handle item, std::vector<pending_d
                sema::error::ILLEGAL_CONTROL_FLOW,
                "Cannot continue outside of a loop");
         break;
+    case ast::node_kind::YIELD_STATEMENT:
+        report(location_of(id),
+               sema::error::ILLEGAL_CONTROL_FLOW,
+               "Cannot yield outside of a `gen fn`");
+        break;
     default: UNREACHABLE("a `@cfg` statement is spliced before its items are declared");
     }
 }

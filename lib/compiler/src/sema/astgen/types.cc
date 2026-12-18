@@ -672,6 +672,13 @@ auto generator::write_where(
 auto generator::lower_function(ast::node_id                        id,
                                const ast::function_expr&           fn,
                                stdx::option<const ast::decl_stmt&> decl) -> ref {
+    if (fn.kind != ast::function_kind::PLAIN) {
+        report(location_of(id),
+               sema::error::NOT_IMPLEMENTED,
+               "`{} fn` is not implemented yet",
+               fn.kind == ast::function_kind::ASYNC ? "async" : "gen");
+        return add(tag::poison, {}, id);
+    }
     const auto inits{lower_capture_clause(fn)};
     auto&      boundary{push_scope(scope_kind::FUNCTION)};
     boundary.mutated   = mutated_within(id);

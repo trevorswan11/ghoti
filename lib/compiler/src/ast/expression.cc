@@ -1015,12 +1015,44 @@ auto mark_written_params(syntax::parser&                             parser,
 
 } // namespace
 
+namespace {
+
+// `async` or `gen` before `fn`, which are names anywhere else
+[[nodiscard]] auto kind_before_fn(const syntax::token_t& token, const syntax::token_t& next)
+    -> stdx::option<function_kind> {
+    if (token.type != syntax::token_type_t::IDENT || token.is_raw_identifier() ||
+        next.type != syntax::token_type_t::FUNCTION) {
+        return stdx::none;
+    }
+    if (token.slice == "async") { return function_kind::ASYNC; }
+    if (token.slice == "gen") { return function_kind::GEN; }
+    return stdx::none;
+}
+
+// `async fn` or `gen fn`, with its kind's name current
+[[nodiscard]] auto parse_kinded_function_expr(syntax::parser& parser, function_kind kind)
+    -> stdx::result<expr_handle, syntax::diagnostic> {
+    parser.advance(); // current == fn
+    const auto fn{TRY(function_expr::parse(parser))};
+    parser.get_ast().get_as_mut<function_expr>(*fn).kind = kind;
+    return fn;
+}
+
+// Whether `async fn` or `gen fn` comes next
+[[nodiscard]] auto kinded_function_ahead(syntax::parser& parser) -> bool {
+    const syntax::parser::transaction tx{parser};
+    parser.advance();
+    return kind_before_fn(parser.get_current_token(), parser.get_peek_token()).has_value();
+}
+
+} // namespace
+
 auto parse_attributed_function_expr(syntax::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     using tt = syntax::token_type_t;
     auto        attributes{TRY(parse_attribute_list(parser))};
     const auto& next{parser.get_peek_token()};
-    if (next.type != tt::FUNCTION) {
+    if (next.type != tt::FUNCTION && !kinded_function_ahead(parser)) {
         return make_syntax_err("An attribute list in expression position must precede a function "
                                "literal",
                                syntax::error::MISPLACED_ATTRIBUTES,
@@ -1480,6 +1512,9 @@ auto grouped_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, sy
 
 auto parse_identifier_reference(syntax::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic> {
+    if (const auto kind{kind_before_fn(parser.get_current_token(), parser.get_peek_token())}) {
+        return parse_kinded_function_expr(parser, *kind);
+    }
     const auto ident{TRY(identifier_expr::parse(parser))};
     parser.note_identifier_reference(parser.get_ast().get_as<identifier_expr>(ident).name, ident);
     return ident;
@@ -2405,6 +2440,24 @@ auto range_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, synt
     const auto prec{parser.get_current_precedence().first};
     const auto rhs{TRY(parse_range_upper(parser, prec))};
     return parser.add_expr<range_expr>(op_token, stdx::option<expr_handle>{}, rhs);
+}
+
+auto parse_member_or_await(syntax::parser& parser, expr_handle outer)
+    -> stdx::result<expr_handle, syntax::diagnostic> {
+    // A field named `await` is written `x.@"await"`
+    if (parser.peek_token_is(syntax::token_type_t::AWAIT)) {
+        parser.advance();
+        return await_expr::parse(parser, outer);
+    }
+    return dot_expr::parse(parser, outer);
+}
+
+auto await_expr::parse(syntax::parser& parser, expr_handle lhs)
+    -> stdx::result<expr_handle, syntax::diagnostic> {
+    PROFILE_FINE_FUNCTION();
+    const auto await_token{parser.get_current_token()};
+    const auto lhs_start{parser.get_location_of(*lhs)};
+    return parser.add_expr<await_expr>(lhs_start, await_token, lhs);
 }
 
 auto unwrap_expr::parse(syntax::parser& parser, expr_handle lhs)
@@ -3605,9 +3658,15 @@ auto interface_expr::parse(syntax::parser& parser)
 
             if (parser.peek_token_is(tt::ASSIGN)) {
                 parser.advance(); // current == =
+                stdx::option<function_kind> kind;
+                if (kinded_function_ahead(parser)) {
+                    parser.advance(); // current == async / gen
+                    kind = kind_before_fn(parser.get_current_token(), parser.get_peek_token());
+                }
                 TRY(parser.expect_peek(tt::FUNCTION));
                 parser.arm_signature_defaults();
                 const auto signature{TRY(function_expr::parse(parser))};
+                if (kind) { parser.get_ast().get_as_mut<function_expr>(*signature).kind = *kind; }
                 if (is_pub) { name->set_token_type(tt::PUBLIC); }
                 methods.emplace_back(method{name, signature, std::move(attributes)});
 

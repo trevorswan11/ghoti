@@ -1292,6 +1292,10 @@ auto formatter::tail_clause(stdx::option<node_id> owner, node_id stmt) -> syntax
         });
     }
 
+    if (const auto yielded{ast_.get_as_opt<yield_stmt>(stmt)}) {
+        return doc_manager_.concat({doc_manager_.text("yield "), format(yielded->value)});
+    }
+
     if (const auto brk{ast_.get_as_opt<break_stmt>(stmt)}) {
         return doc_manager_.concat({
             doc_manager_.text("break"),
@@ -1697,9 +1701,13 @@ auto formatter::visit(node_id, const function_expr& node) -> syntax::doc_id {
         node.attributes
             ? doc_manager_.concat({attribute_list_doc(*node.attributes), doc_manager_.text(" ")})
             : doc_manager_.nil()};
+    const auto kind{node.kind == function_kind::ASYNC ? doc_manager_.text("async ")
+                    : node.kind == function_kind::GEN ? doc_manager_.text("gen ")
+                                                      : doc_manager_.nil()};
     if (node.is_type_expr) {
         return doc_manager_.concat({
             attributes,
+            kind,
             doc_manager_.text(node.is_extern ? "extern fn" : "fn"),
             commented_delimited(
                 "(", ")", std::move(params), false, true, written(node.params_force_break)),
@@ -1740,6 +1748,7 @@ auto formatter::visit(node_id, const function_expr& node) -> syntax::doc_id {
 
     return doc_manager_.concat({
         attributes,
+        kind,
         doc_manager_.text("fn"),
         commented_delimited(
             "(", ")", std::move(params), false, true, written(node.params_force_break)),
@@ -2012,9 +2021,9 @@ auto formatter::chain_head(syntax::doc_id operand) -> stdx::option<syntax::doc_i
 }
 
 auto formatter::member_name(identifier_handle member) -> syntax::doc_id {
-    // After `.` a keyword needs no `@"..."`: `.weak`, `x.type`
+    // After `.` a keyword needs no `@"..."`: `.weak`, `x.type`. `x.await` awaits `x`
     const auto& name{ast_.get_as<identifier_expr>(member).name};
-    if (name != "_" && syntax::token_type::is_valid_identifier_name(name)) {
+    if (name != "_" && name != "await" && syntax::token_type::is_valid_identifier_name(name)) {
         return doc_manager_.text(name);
     }
     return format(member);
@@ -2198,6 +2207,10 @@ auto formatter::visit(node_id id, const unary_expr& node) -> syntax::doc_id {
 auto formatter::visit(node_id id, const unwrap_expr& node) -> syntax::doc_id {
     return doc_manager_.concat(
         {operand(node.operand), doc_manager_.text(operator_spelling(id.get_token_type()))});
+}
+
+auto formatter::visit(node_id, const await_expr& node) -> syntax::doc_id {
+    return doc_manager_.concat({operand(node.operand), doc_manager_.text(".await")});
 }
 
 auto formatter::visit(node_id, const with_expr& node) -> syntax::doc_id {
@@ -2628,6 +2641,14 @@ auto formatter::visit(node_id, const return_stmt& node) -> syntax::doc_id {
                                    format_before_semicolon(
                                        *node.expression, [&] { return format(*node.expression); })})
             : doc_manager_.nil(),
+        doc_manager_.text(";"),
+    });
+}
+
+auto formatter::visit(node_id, const yield_stmt& node) -> syntax::doc_id {
+    return doc_manager_.concat({
+        doc_manager_.text("yield "),
+        format_before_semicolon(node.value, [&] { return format(node.value); }),
         doc_manager_.text(";"),
     });
 }

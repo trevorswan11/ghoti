@@ -62,6 +62,10 @@ auto generator::stmt_inner(ast::stmt_handle h) -> bool {
     case node_kind::RETURN_STATEMENT:
         return_stmt(id, ast_.get_as<ast::return_stmt>(id));
         return true;
+    case node_kind::YIELD_STATEMENT:
+        DISCARD(expr(ast_.get_as<ast::yield_stmt>(id).value));
+        report(location_of(id), sema::error::NOT_IMPLEMENTED, "`yield` is not implemented yet");
+        return false;
     case node_kind::DEFER_STATEMENT:
     case node_kind::ERRDEFER_STATEMENT: push_defer(id, id.is<ast::errdefer_stmt>()); return false;
     case node_kind::DISCARD_STATEMENT:

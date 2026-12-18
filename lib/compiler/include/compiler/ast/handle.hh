@@ -121,7 +121,8 @@ using expr_handle = handle<node_kind::ARRAY_EXPRESSION,
                            node_kind::UNION_EXPRESSION,
                            node_kind::INTERFACE_EXPRESSION,
                            node_kind::TYPE_EXPRESSION,
-                           node_kind::WHILE_LOOP_EXPRESSION>;
+                           node_kind::WHILE_LOOP_EXPRESSION,
+                           node_kind::AWAIT_EXPRESSION>;
 
 using identifier_handle        = handle<node_kind::IDENTIFIER_EXPRESSION>;
 using discardable_ident_handle = handle<node_kind::IDENTIFIER_EXPRESSION, node_kind::DISCARDED>;
@@ -162,7 +163,8 @@ using stmt_handle = handle<node_kind::BLOCK_STATEMENT,
                            node_kind::RETURN_STATEMENT,
                            node_kind::BREAK_STATEMENT,
                            node_kind::CONTINUE_STATEMENT,
-                           node_kind::TEST_STATEMENT>;
+                           node_kind::TEST_STATEMENT,
+                           node_kind::YIELD_STATEMENT>;
 
 struct decl_stmt;
 using decl_handle   = handle<node_kind::DECL_STATEMENT>;

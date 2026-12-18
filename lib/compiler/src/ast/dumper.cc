@@ -348,6 +348,12 @@ auto dumper::visit(node_id, const function_expr& function) -> void {
         fmt::println(out_, "{}Variadic: {}", indent_.current_branch(), function.variadic);
     }
 
+    if (function.kind != function_kind::PLAIN) {
+        const indent::guard g{indent_, false};
+        fmt::println(
+            out_, "{}Kind: {}", indent_.current_branch(), magic_enum::enum_name(function.kind));
+    }
+
     if (function.is_extern) {
         const indent::guard g{indent_, false};
         fmt::println(out_, "{}Extern: true", indent_.current_branch());
@@ -693,6 +699,14 @@ MAKE_PREFIX_DUMP(unary_expr, UnaryExpression)
 auto dumper::visit(node_id id, const unwrap_expr& node) -> void {
     PROFILE_FUNCTION();
     fmt::println(out_, "UnwrapExpression ({})", magic_enum::enum_name(id.get_token_type()));
+    const indent::guard g{indent_, true};
+    fmt::print(out_, "{}Operand: ", indent_.current_branch());
+    dump(node.operand);
+}
+
+auto dumper::visit(node_id, const await_expr& node) -> void {
+    PROFILE_FUNCTION();
+    fmt::println(out_, "AwaitExpression");
     const indent::guard g{indent_, true};
     fmt::print(out_, "{}Operand: ", indent_.current_branch());
     dump(node.operand);
@@ -1279,6 +1293,14 @@ auto dumper::visit(node_id, const return_stmt& return_stmt) -> void {
         fmt::print(out_, "{}Value: ", indent_.current_branch());
         dump(*return_stmt.expression);
     }
+}
+
+auto dumper::visit(node_id, const yield_stmt& node) -> void {
+    PROFILE_FUNCTION();
+    fmt::println(out_, "YieldStatement");
+    const indent::guard g{indent_, true};
+    fmt::print(out_, "{}Value: ", indent_.current_branch());
+    dump(node.value);
 }
 
 auto dumper::visit(node_id, const test_stmt& test) -> void {

@@ -168,6 +168,7 @@ enum class error : u8 {
     NO_C_REPRESENTATION,
     MANIFEST_NOT_DATA,
     INVALID_MANIFEST,
+    NOT_IMPLEMENTED,
 };
 
 using diagnostic  = diagnostic<error>;

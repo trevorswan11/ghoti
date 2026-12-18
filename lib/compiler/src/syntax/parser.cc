@@ -687,6 +687,7 @@ auto parser::parse_statement(semicolon_behavior behavior)
     case token_type_t::IMPL:        return ast::impl_stmt::parse(*this);
     case token_type_t::IMPORT:      return ast::import_stmt::parse(*this);
     case token_type_t::RETURN:      return ast::return_stmt::parse(*this, behavior);
+    case token_type_t::YIELD:       return ast::yield_stmt::parse(*this, behavior);
     case token_type_t::TEST:        return ast::test_stmt::parse(*this);
     default:                        return ast::expr_stmt::parse(*this, behavior);
     }
@@ -778,6 +779,7 @@ auto parser::parse_expression(bind_precedence precedence)
                     ast::break_stmt,
                     ast::continue_stmt,
                     ast::return_stmt,
+                    ast::yield_stmt,
                     ast::block_stmt>()) {
         return make_syntax_err(error, get_span_of(*clause));
     }
@@ -909,7 +911,7 @@ constexpr auto INFIX_FNS = [] -> auto {
     fns[token_type_t::SHL]                  = ast::binary_expr::parse;
     fns[token_type_t::SHL_PERCENT]          = ast::binary_expr::parse;
     fns[token_type_t::SHL_PIPE]             = ast::binary_expr::parse;
-    fns[token_type_t::DOT]                  = ast::dot_expr::parse;
+    fns[token_type_t::DOT]                  = ast::parse_member_or_await;
     fns[token_type_t::DOT_DOT]              = ast::range_expr::parse;
     fns[token_type_t::DOT_DOT_EQ]           = ast::range_expr::parse;
     fns[token_type_t::LPAREN]               = ast::call_expr::parse;

@@ -248,6 +248,7 @@ class formatter {
     auto visit(node_id, const comptime_expr&) -> syntax::doc_id;
     auto visit(node_id, const unary_expr&) -> syntax::doc_id;
     auto visit(node_id, const unwrap_expr&) -> syntax::doc_id;
+    auto visit(node_id, const await_expr&) -> syntax::doc_id;
     auto visit(node_id, const with_expr&) -> syntax::doc_id;
     auto visit(node_id, const step_expr&) -> syntax::doc_id;
     auto visit(node_id, const capture_pattern_expr&) -> syntax::doc_id;
@@ -281,6 +282,7 @@ class formatter {
     auto visit(node_id, const import_stmt&) -> syntax::doc_id;
     auto visit(node_id, const return_stmt&) -> syntax::doc_id;
     auto visit(node_id, const test_stmt&) -> syntax::doc_id;
+    auto visit(node_id, const yield_stmt&) -> syntax::doc_id;
     auto visit(node_id, stdx::monostate) -> syntax::doc_id;
 
     auto visit(explicit_type_id, const identifier_expr&) -> syntax::doc_id;
