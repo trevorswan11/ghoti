@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -16,6 +17,8 @@
 #include "compiler/codegen/linker.hh"
 #include "compiler/codegen/opt_level.hh"
 #include "compiler/codegen/target.hh"
+#include "compiler/gir/module.hh"
+#include "compiler/sema/context.hh"
 #include "helpers/sema.hh"
 
 namespace ghoti::tests::helpers {
@@ -92,6 +95,12 @@ auto emit_dynamic_lib(helpers::sema_test_context&       test_ctx,
 compile_and_run(std::string_view                     source,
                 const std::vector<mock_file>&        imports     = {},
                 const codegen::extra_linker_options& linker_opts = default_linker_options()) -> u32;
+
+// Runs `source`'s program after `edit` changes the GIR analysis made for it, as a test may add a
+// function built by hand
+[[nodiscard]] auto
+compile_and_run_edited(std::string_view                                           source,
+                       const std::function<void(gir::module_t&, sema::context&)>& edit) -> u32;
 
 // Every symbol an archive's index says it defines, without the target's global prefix
 [[nodiscard]] auto archive_definitions(const std::filesystem::path&   archive,
