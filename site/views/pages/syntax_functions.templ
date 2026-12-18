@@ -304,6 +304,29 @@ let as_fn: fn(n: i32): i32 = scale;     // the monomorph for i32
 let total = apply(scale, 4) + scale(@as(u8, 1)) + as_fn(5) + make_adder(10)(@as(i64, 1));` }
 		</code>
 	</pre>
+	<h2>Generators</h2>
+	<ul>
+		<li><code>{ "gen fn(...): T" }</code> is a function whose call runs none of its body: it gives a <code>{ "builtin.Generator" }</code>, and each <code>{ "next()" }</code> runs the body to its next <code>{ "yield x;" }</code> and gives <code>{ ".some(x)" }</code>. Once the body finishes, by <code>{ "return;" }</code> or by reaching its end, <code>{ "next()" }</code> gives <code>{ ".none" }</code></li>
+		<li>A generator is a <code>{ "builtin.Iterator(Item = T)" }</code>, so it passes where one is taken</li>
+		<li>Its locals and arguments live in the generator itself, which is laid out once the body is known. <code>{ "@sizeOf" }</code> measures it like any type</li>
+		<li><code>{ "deinit()" }</code> runs the <code>defer</code>s pending at the <code>yield</code> it stopped at, for a generator dropped before it finished. It does nothing to one that finished or never started</li>
+		<li>A generator may hold addresses into itself, so it's used where it is, through <code>{ "&mut" }</code>: copying one out of a variable or field is an error. A safe build also panics when a started generator has been moved by other means</li>
+		<li>It can't fail: <code>?</code> and <code>errdefer</code> aren't allowed in its body, and one that can fail yields a <code>Result</code>. <code>yield</code> belongs directly in its body, never in a <code>defer</code></li>
+		<li><code>async</code> and <code>gen</code> are keywords only right before <code>fn</code>, and stay usable as names elsewhere</li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `const evens = gen fn(below: u32): u32 {
+    for (0..below) |i| {
+        if (i % 2 == 0) yield i;
+    }
+};
+
+let mut g = evens(10);
+let mut sum: u32 = 0;
+while (g.next()) |v| { sum += v; }   // 0 + 2 + 4 + 6 + 8` }
+		</code>
+	</pre>
 	<h2>Builtin Functions &amp; Self Recursion</h2>
 	<ul>
 		<li>Builtin functions are prefixed with the <code>{ "@" }</code> symbol and are always camelCase</li>
