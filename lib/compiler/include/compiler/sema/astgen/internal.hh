@@ -467,6 +467,8 @@ class generator {
     auto               continue_stmt(ast::node_id id, const ast::continue_stmt& node) -> void;
     auto               return_stmt(ast::node_id id, const ast::return_stmt& node) -> void;
     auto               yield_stmt(ast::node_id id, const ast::yield_stmt& node) -> void;
+    // What an errdefer captures: the residual, or in an `async fn` an `Option` of it
+    [[nodiscard]] auto captured_residual(ref residual, ast::node_id at) -> ref;
     [[nodiscard]] auto await_expr(ast::node_id id, const ast::await_expr& node) -> ref;
     [[nodiscard]] auto find_target(ast::node_id                                id,
                                    const stdx::option<ast::identifier_handle>& label,

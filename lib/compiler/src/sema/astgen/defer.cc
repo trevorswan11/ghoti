@@ -93,7 +93,7 @@ auto generator::emit_defer(const defer_entry& entry, stdx::option<ref> residual)
                                : stdx::none};
     if (name) {
         // `|&e|` and `|^e|` borrow the residual instead of copying it
-        auto       value{*residual};
+        auto       value{captured_residual(*residual, entry.stmt)};
         const auto how{errdefer.capture->modifier};
         if (how.is_ref() || how.is_ptr()) {
             const u32 bits{how.is_mutable_ref() || how.is_mutable_ptr() ? flags::MUT : 0U};
@@ -112,6 +112,14 @@ auto generator::emit_defer(const defer_entry& entry, stdx::option<ref> residual)
         }
     }
     DISCARD(stmt(errdefer.deferred));
+}
+
+auto generator::captured_residual(ref residual, ast::node_id at) -> ref {
+    // An `async fn`'s errdefer captures an `Option`, `.none` when it was cancelled
+    if (!functions_.back().async_fn) { return residual; }
+    const auto inst{as_inst(residual)};
+    if (inst && out_.tag_of(*inst) == tag::cancel_residual) { return residual; }
+    return add_un(tag::some_residual, residual, 0, at);
 }
 
 auto generator::check_uncopied_errdefers(usize height) -> void {

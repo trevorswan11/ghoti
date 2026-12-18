@@ -346,16 +346,20 @@ auto generator::await_expr(ast::node_id id, const ast::await_expr& node) -> ref 
         return add(tag::poison, {}, id);
     }
 
-    // Cancelling here runs the pending defers, except inside a `defer`, which isn't cancelled
+    // Cancelling here runs the pending defers and errdefers, except inside a `defer`, which isn't
     std::vector<inst_id> cancel;
-    if (!functions_.back().in_defer) {
+    const bool           cleanup{functions_.back().in_defer};
+    if (!cleanup) {
         const body_guard guard{*this, cancel};
-        emit_defers(0, stdx::none);
+        const auto cancelled{has_errdefers(0) ? stdx::option<ref>{add(tag::cancel_residual, {}, id)}
+                                              : stdx::none};
+        emit_defers(0, cancelled);
     }
     return add_pl(tag::await_future,
                   writer()
                       .ref_field(future.value)
-                      .u32_field(future.is_place ? flags::PLACE : 0U)
+                      .u32_field((future.is_place ? flags::PLACE : 0U) |
+                                 (cleanup ? flags::AWAIT_CLEANUP : 0U))
                       .body_field(cancel),
                   id);
 }
