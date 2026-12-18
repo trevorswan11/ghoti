@@ -192,6 +192,7 @@ auto module_t::prune_unreachable(gsl::span<const std::string_view> roots) -> voi
             for (const auto inst : seg->get_instructions()) {
                 if (inst->callee_name) { note_symbol(*inst->callee_name); }
                 for (const auto& op : inst->operands) { scan_value(op); }
+                if (inst->destination) { scan_value(*inst->destination); }
                 if (inst->asm_info) {
                     for (const auto& op : inst->asm_info->output_addrs) { scan_value(op); }
                 }

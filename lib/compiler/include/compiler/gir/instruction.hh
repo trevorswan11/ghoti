@@ -137,6 +137,8 @@ enum class local_kind : u8 {
     PARAMETER,
     ALLOCA,
     GLOBAL,
+    // The function's result slot, which `ret` with no operand returns
+    RESULT,
 };
 
 enum class reduce_op : u8 { // Mirrors `builtin.ReduceOp`
@@ -170,6 +172,10 @@ class local_id {
         return local_id{index, local_kind::GLOBAL};
     }
 
+    [[nodiscard]] static constexpr auto make_result(usize index) noexcept -> local_id {
+        return local_id{index, local_kind::RESULT};
+    }
+
     [[nodiscard]] constexpr auto get_index() const noexcept -> usize { return index_; }
     [[nodiscard]] constexpr auto get_kind() const noexcept -> local_kind { return kind_; }
 
@@ -184,6 +190,9 @@ class local_id {
     }
     [[nodiscard]] constexpr auto is_global() const noexcept -> bool {
         return kind_ == local_kind::GLOBAL;
+    }
+    [[nodiscard]] constexpr auto is_result() const noexcept -> bool {
+        return kind_ == local_kind::RESULT;
     }
 
     [[nodiscard]] constexpr auto operator==(const local_id&) const noexcept -> bool = default;
@@ -288,7 +297,9 @@ struct instruction {
     stdx::option<segment_id>       true_segment{stdx::none};
     stdx::option<segment_id>       false_segment{stdx::none};
     stdx::option<std::string_view> callee_name{stdx::none};
-    stdx::option<source_location>  location{stdx::none};
+    // Where a `CALL` writes its result instead of yielding it, a slot of the call's type
+    stdx::option<value>           destination{stdx::none};
+    stdx::option<source_location> location{stdx::none};
     // The lexical block it is in, by its index among its function's blocks
     stdx::option<u32>               scope{stdx::none};
     stdx::option<const inline_asm&> asm_info{stdx::none};
@@ -358,6 +369,7 @@ struct instruction_draft {
     stdx::option<segment_id>      true_segment{stdx::none};
     stdx::option<segment_id>      false_segment{stdx::none};
     stdx::option<std::string>     callee_name{stdx::none};
+    stdx::option<value>           destination{stdx::none};
     stdx::option<source_location> location{stdx::none};
     stdx::option<u32>             scope{stdx::none};
     stdx::option<inline_asm>      asm_info{stdx::none};
