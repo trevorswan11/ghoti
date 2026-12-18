@@ -449,6 +449,80 @@ impl(F: type, T: type) Iterator for Generator(F, T) {
     const Item = T;
 }
 
+/// A future's answer to `poll`: its output once `ready`, else `pending`
+pub const Poll = fn(comptime T: type): type {
+    return union(enum) {
+        ready: T,
+        pending: void,
+
+        /// Whether it holds the output
+        pub const is_ready = fn(&self): bool {
+            return self == .ready;
+        };
+    };
+};
+
+/// What a pending future calls once polling it again can help
+pub const Waker = struct {
+    pub ctx: ^mut opaque,
+    pub wake_fn: extern fn(ctx: ^mut opaque): void,
+
+    /// Asks for the future holding this waker to be polled again
+    pub const wake = fn(&self): void {
+        let wake_fn = self.wake_fn;
+        wake_fn(self.ctx);
+    };
+};
+
+/// What `poll` is given: the waker a pending future keeps
+pub const Context = struct {
+    pub waker: Waker,
+};
+
+/// A value computed over several polls, as an `async fn`'s call is
+pub const Future = interface {
+    Output: type;
+
+    /// Runs until it finishes or has to wait, and then wakes `cx.waker` once polling can help
+    pub const poll = fn(&mut self, cx: &mut Context): Poll(Output);
+};
+
+/// What calling an `async fn` gives: its body's `Frame`, run a poll at a time
+pub const AsyncFrame = fn(comptime Frame: type, comptime T: type): type {
+    return struct {
+        frame: Frame,
+        @cfg(safety) { started_at: usize }
+
+        /// Runs the body until it finishes or awaits something that isn't ready
+        pub const poll = fn(&mut self, cx: &mut Context): Poll(T) {
+            @cfg(safety) { self.check_place(); }
+            return match (@resume(^mut self.frame, false, cx)) {
+                .ready(|done|) => match (done) {
+                    .some(|v|) => .{ .ready = v },
+                    .none => @panic("a future was polled after it finished"),
+                },
+                .pending => .{ .pending = {} },
+            };
+        };
+
+        @cfg(safety) {
+            // A started body may hold addresses into its frame, so the future can't move
+            const check_place = fn(&mut self): void {
+                let here = @intFromPtr(^self.frame);
+                if (self.started_at == 0) {
+                    self.started_at = here;
+                } else if (self.started_at != here) {
+                    @panic("a future moved after it was first polled");
+                }
+            };
+        }
+    };
+};
+
+impl(F: type, T: type) Future for AsyncFrame(F, T) {
+    const Output = T;
+}
+
 /// A success value of type `T` or an error of type `E`.
 pub const Result = fn(comptime T: type, comptime E: type): type {
     return union(enum) {
