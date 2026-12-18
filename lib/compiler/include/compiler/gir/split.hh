@@ -22,7 +22,7 @@ constexpr u32 FRAME_FINISHED{~u32{0}};
 
 // How `split` laid out a body's frame
 struct split_frame {
-    // An `extern` tuple: the state, each parameter, then the spaces kept slots and temporaries share
+    // An `extern` tuple: the state, each parameter, then the spaces kept locals share
     sema::type& layout;
     // The field each of the body's parameters that `out` doesn't take is kept in, in order
     std::vector<u32> param_fields;
