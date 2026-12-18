@@ -236,8 +236,8 @@ class aggregate_lowering {
             llvm::Value*              sret_slot{nullptr};
             if (shape.sret_type) {
                 // A slot GIR placed the result in takes it directly
-                sret_slot =
-                    copier_.placed_slot(*call, layout_.getABITypeAlign(shape.sret_type), placed_);
+                sret_slot = copier_.placed_slot(
+                    *call, layout_.getABITypeAlign(shape.sret_type), placed_, true);
                 if (!sret_slot) {
                     sret_slot = aggregate_copier::entry_alloca(caller, shape.sret_type);
                 }

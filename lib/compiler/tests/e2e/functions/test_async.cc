@@ -127,6 +127,22 @@ TEST_CASE("an `@[align(n)]` local kept across an `.await` stays aligned in the f
     )")) == 9);
 }
 
+TEST_CASE("a chain of futures built in each other's frames gives each output") {
+    CHECK(helpers::compile_and_run(with_runtime(R"(
+        const leaf = async fn(x: i32): i32 {
+            let buf: [256]mut i32 = @splat(x);
+            buf[5] += Pending{ .left = 1, .value = 1 }.await;
+            return buf[5];
+        };
+        const mid = async fn(x: i32): i32 { return leaf(x).await + leaf(x + 1).await; };
+        const top = async fn(x: i32): i32 { return mid(x).await * 2; };
+
+        pub const main = fn(): i32 {
+            return run(top(3)); // ((3 + 1) + (4 + 1)) * 2
+        };
+    )")) == 18);
+}
+
 TEST_CASE("an `async fn` awaits the futures other `async fn` calls make") {
     CHECK(helpers::compile_and_run(with_runtime(R"(
         const twice = async fn(x: i32): i32 {
