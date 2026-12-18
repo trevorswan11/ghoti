@@ -2,10 +2,15 @@ import std;
 
 import "failing_allocator.gh" as failing_allocator;
 
+import "cancel.gh" as cancel;
+
 pub const FailingAllocator = failing_allocator.FailingAllocator;
+pub const Cleanups = cancel.Cleanups;
+pub const cancel_at_each = cancel.cancel_at_each;
 
 test {
     import "failing_allocator.gh";
+    import "cancel.gh";
 }
 
 pub const Test = builtin.Test;
