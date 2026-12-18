@@ -146,6 +146,15 @@ class function {
 
     auto add_param(std::string name, sema::type& param_type) -> parameter&;
 
+    // The slot the caller gives for the result, which a `ret` with nothing to return gives back
+    [[nodiscard]] auto get_result_slot() const noexcept -> stdx::option<local_id> {
+        return result_slot_;
+    }
+    auto make_result_slot() -> local_id {
+        if (!result_slot_) { result_slot_ = local_id::make_result(next_local_index_++); }
+        return *result_slot_;
+    }
+
     // Names `id` as the source variable `var`, keeping the first name a local is given
     auto name_variable(local_id id, variable var) -> void {
         variables_.try_emplace(id, std::move(var));
@@ -216,6 +225,7 @@ class function {
     std::vector<gsl::not_null<parameter*>>           params_;
     std::vector<gsl::not_null<segment*>>             segments_;
     usize                                            next_local_index_{0};
+    stdx::option<local_id>                           result_slot_{};
     bool                                             is_test_{false};
     bool                                             is_comptime_{false};
     bool                                             is_variadic_{false};

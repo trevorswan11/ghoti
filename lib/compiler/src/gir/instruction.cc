@@ -104,6 +104,7 @@ auto instruction_draft::settle(ghoti::arena& arena) const -> instruction {
         .true_segment      = true_segment,
         .false_segment     = false_segment,
         .callee_name       = name,
+        .destination       = destination,
         .location          = location,
         .scope             = scope,
         .asm_info          = assembly,

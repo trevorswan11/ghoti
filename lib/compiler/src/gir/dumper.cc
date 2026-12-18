@@ -74,6 +74,7 @@ auto format_local(local_id loc) -> std::string {
     case local_kind::PARAMETER: return fmt::format("param.{}", loc.get_index());
     case local_kind::ALLOCA:    return fmt::format("%{}", loc.get_index());
     case local_kind::GLOBAL:    return fmt::format("@{}", loc.get_index());
+    case local_kind::RESULT:    return "result";
     default:                    UNREACHABLE("Unknown local ID");
     }
 }
@@ -126,7 +127,10 @@ auto format_instruction(const ip::pool& constants, const instruction& inst, bool
 
     switch (inst.kind) {
     case instruction_kind::RET:
-        if (inst.operands.empty()) { return "ret void"; }
+        // A typed `ret` with nothing to return gives what the result slot holds
+        if (inst.operands.empty()) {
+            return type_str.empty() ? "ret void" : fmt::format("ret {} result", type_str);
+        }
         if (!type_str.empty()) {
             return fmt::format("ret {} {}", type_str, format_value(inst.operands[0]));
         }
@@ -194,23 +198,28 @@ auto format_instruction(const ip::pool& constants, const instruction& inst, bool
         }
         return fmt::format("{}{} {}", prefix, instruction_kind_name(inst.kind), val);
     }
-    case instruction_kind::CALL:
+    case instruction_kind::CALL: {
+        // A placed call writes its result where its destination says
+        const auto into{inst.destination ? fmt::format(" -> {}", format_value(*inst.destination))
+                                         : std::string{}};
         if (inst.callee_name) {
-            return fmt::format(
-                "{}{} @{}({})",
-                prefix,
-                instruction_kind_name(inst.kind),
-                *inst.callee_name,
-                fmt::join(inst.operands | std::views::transform(format_value), ", "));
+            return fmt::format("{}{} @{}({}){}",
+                               prefix,
+                               instruction_kind_name(inst.kind),
+                               *inst.callee_name,
+                               fmt::join(inst.operands | std::views::transform(format_value), ", "),
+                               into);
         }
 
         return fmt::format(
-            "{}{} {}({})",
+            "{}{} {}({}){}",
             prefix,
             instruction_kind_name(inst.kind),
             !inst.operands.empty() ? format_value(inst.operands[0]) : "<missing_callee>",
             fmt::join(inst.operands | std::views::drop(1) | std::views::transform(format_value),
-                      ", "));
+                      ", "),
+            into);
+    }
     case instruction_kind::BUILTIN_CALL:
         return fmt::format("{}{} @{}({})",
                            prefix,

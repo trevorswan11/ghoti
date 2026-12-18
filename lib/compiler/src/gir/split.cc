@@ -47,6 +47,7 @@ template <typename Visit> auto for_each_read(const instruction& inst, Visit&& vi
         }
     }
     if (inst.kind == instruction_kind::STORE && inst.result) { visit(*inst.result); }
+    if (inst.destination && inst.destination->is_local()) { visit(inst.destination->local()); }
 }
 
 [[nodiscard]] auto successors(const segment& seg) -> std::vector<usize> {
@@ -605,8 +606,12 @@ class splitter {
             const auto destination{inst->kind == instruction_kind::STORE && inst->result
                                        ? stdx::option<local_id>{read(*inst->result)}
                                        : stdx::none};
+            // A placed call's slot is read before the call, as its operands are
+            const auto written_to{inst->destination ? stdx::option<value>{read(*inst->destination)}
+                                                    : stdx::none};
             auto&      copied{to.append_copy(*inst, operands)};
             if (destination) { copied.result = destination; }
+            if (written_to) { copied.destination = written_to; }
             for (const auto target :
                  {&copied.target_segment, &copied.true_segment, &copied.false_segment}) {
                 if (*target) { *target = to_out(**target); }

@@ -282,6 +282,12 @@ class function_verifier {
             }
             return;
         }
+        if (id.is_result()) {
+            if (fn_.get_result_slot() != id) {
+                fail(s, i, inst, "uses a result slot the function doesn't have");
+            }
+            return;
+        }
 
         const auto def{defs_.find(id)};
         if (def == defs_.end()) {
@@ -316,6 +322,7 @@ class function_verifier {
         if (inst.kind == instruction_kind::STORE && inst.result) {
             check_local_use(s, i, inst, *inst.result);
         }
+        if (inst.destination) { check(*inst.destination); }
     }
 
     auto check_arity(usize s, usize i, const instruction& inst) -> void {
@@ -424,9 +431,15 @@ class function_verifier {
         const auto& ret{sig->return_type};
         const bool  returns_value{ret.get_kind() != gs::type_kind::VOID_ &&
                                   ret.get_kind() != gs::type_kind::NORETURN};
-        if (!returns_value && !inst.operands.empty() && ret.get_kind() == gs::type_kind::VOID_) {
+        if (fn_.get_result_slot() && !returns_value) {
+            fail(s, i, inst, "has a result slot but returns no value");
+        } else if (fn_.get_result_slot() && !inst.operands.empty()) {
+            fail(s, i, inst, "returns a value past its result slot");
+        } else if (!returns_value && !inst.operands.empty() &&
+                   ret.get_kind() == gs::type_kind::VOID_) {
             fail(s, i, inst, "returns a value from a 'void' function");
-        } else if (returns_value && inst.operands.empty() && !fn_.get_is_test()) {
+        } else if (returns_value && inst.operands.empty() && !fn_.get_is_test() &&
+                   !fn_.get_result_slot()) {
             fail(s,
                  i,
                  inst,
@@ -436,6 +449,20 @@ class function_verifier {
     }
 
     auto check_call(usize s, usize i, const instruction& inst) -> void {
+        if (const auto& into{inst.destination}) {
+            if (inst.result) { fail(s, i, inst, "both yields its result and writes it to a slot"); }
+            if (!into->is_local()) {
+                fail(s, i, inst, "writes its result to a constant");
+            } else if (!inst.type || !into->type ||
+                       !gs::is_same_unqualified(*into->type, *inst.type)) {
+                fail(s,
+                     i,
+                     inst,
+                     fmt::format("writes a '{}' into a slot of '{}'",
+                                 inst.type ? gs::type_kind_display_name(*inst.type) : "nothing",
+                                 into->type ? gs::type_kind_display_name(*into->type) : "no type"));
+            }
+        }
         if (!inst.callee_name) { return; }
         const auto callee{[&] -> stdx::option<const function&> {
             for (const auto f : mod_.get_functions()) {
