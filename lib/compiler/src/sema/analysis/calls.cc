@@ -497,8 +497,15 @@ auto analyzer::borrow_argument(const sema::type& param,
             return borrow_copy(TRY(resolve_value(arg, src)));
         }
 
+        // Elements the value doesn't let anything write, or read-only memory, lend a copy
+        auto&      given_ref{comp_.ctx().get_reference(sema::types::mut::CONSTANT, type_of(given))};
+        const bool read_only{given.is<global_const>() && holds_mutable_elements(underlying)};
+        if (read_only || !writes_permitted(given_ref, ref_type)) {
+            return borrow_copy(TRY(resolve_value(arg, src)));
+        }
+
         // An element or field read by value is borrowed where it lives, not from the read's copy
-        if (const auto at{TRY(argument_place(arg, src))}) {
+        if (const auto at{TRY(read_place(arg, src))}) {
             if (TRY(under_aligned(*at))) { return borrow_copy(TRY(resolve_value(arg, src))); }
             return stdx::option<operand>{
                 gir::value{builder_.emit_address_of(at->address, ref_type), ref_type}};
@@ -528,17 +535,18 @@ auto analyzer::borrow_argument(const sema::type& param,
     return borrow_copy(TRY(coerce_to(written, underlying, src, site)));
 }
 
-auto analyzer::argument_place(ref arg, const source& src) -> result<stdx::option<place>> {
+auto analyzer::read_place(ref arg, const source& src, bool globals) -> result<stdx::option<place>> {
     const auto inst{as_inst(arg)};
     if (!inst || is_comptime() || !gir_fn_) { return stdx::option<place>{}; }
 
     // Only what a runtime body holds has a place; known values and compile-time memory don't
     const auto runtime{[&](const operand& op) {
-        return op.is<gir::value>() || op.is<place>() || op.is<slot_value>();
+        return op.is<gir::value>() || op.is<place>() || op.is<slot_value>() ||
+               (globals && (op.is<global_ref>() || op.is<global_const>()));
     }};
     // The object's own place when it's an element or field too, else where it's stored
     const auto object_place{[&](ref object_ref) -> result<place> {
-        if (const auto inner{TRY(argument_place(object_ref, src))}) { return *inner; }
+        if (const auto inner{TRY(read_place(object_ref, src, globals))}) { return *inner; }
         return address_of(object_ref, src);
     }};
     const auto usable{[](const place& at) -> stdx::option<place> {

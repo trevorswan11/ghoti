@@ -477,10 +477,14 @@ auto analyzer::analyze_slice(inst_id inst) -> result<operand> {
                             "An open-ended range needs a known length; index a pointer with an "
                             "explicit `lo..hi` range instead");
     }
-    const auto mut{source_type.is_constant() ? sema::types::mut::CONSTANT
-                                             : sema::types::mut::MUTABLE};
-    auto&      result_type{ctx.get_slice(mut, false, *elem)};
-    auto&      ptr_type{ctx.get_pointer(mut, *elem)};
+    // An array in a constant global is read-only, whatever its elements say
+    const bool in_global{source_type.get_kind() == sema::type_kind::ARRAY &&
+                         is_constant_global(base.address)};
+    const auto mut{source_type.is_constant() || in_global ? sema::types::mut::CONSTANT
+                                                          : sema::types::mut::MUTABLE};
+    auto&      viewed{in_global ? *TRY(read_only_view(*elem, src)) : *elem};
+    auto&      result_type{ctx.get_slice(mut, false, viewed)};
+    auto&      ptr_type{ctx.get_pointer(mut, viewed)};
 
     gir::value base_ptr;
     gir::value length;
@@ -723,8 +727,11 @@ auto analyzer::run_for(inst_id                  inst,
         // A `&v` or `^v` capture reaches each element where it lives in compile-time memory
         if (aliased(at)) {
             const bool reads{iterable_inst && mod().tag_of(*iterable_inst) == tag::load};
-            const auto held{
-                TRY(resolve(reads ? mod().data_of(*iterable_inst).un.operand : iterable_ref, src))};
+            const auto in_memory{TRY(comptime_read_place(iterable_ref, src))};
+            const auto held{in_memory ? operand{*in_memory}
+                                      : TRY(resolve(reads ? mod().data_of(*iterable_inst).un.operand
+                                                          : iterable_ref,
+                                                    src))};
             const auto view{TRY(view_of(held, src))};
             const auto elem{view ? stdx::option<sema::type&>{*view->elem}
                                  : element_type_of(type_of(held))};
@@ -923,8 +930,12 @@ auto analyzer::for_capture_type(const source&      src,
     const auto  iterable{loop.iterables[at]};
     const bool  named{iterable.is<ast::identifier_expr>() || iterable.is<ast::dot_expr>() ||
                       iterable.is<ast::index_expr>() || iterable.is<ast::dereference_expr>()};
+    // An array's constness is its elements' mutability, which the view keeps
+    auto& viewed{elem.get_kind() == sema::type_kind::ARRAY
+                     ? elem
+                     : *comp_.ctx().pool.with_const(elem, false)};
     return alias_type(modifier,
-                      *comp_.ctx().pool.with_const(elem, false),
+                      viewed,
                       {.is_const = is_const, .is_addressable = named, .is_poly = is_poly},
                       "array or slice",
                       loop.captures[at].payload);
@@ -1051,8 +1062,10 @@ auto analyzer::analyze_for(inst_id inst) -> result<operand> {
             continue;
         }
 
-        auto  container{TRY(address_of(iterable_ref, src))};
-        auto& container_type{binding_view(iterable_ref, *container.pointee)};
+        // An element or field is iterated where it's stored, so a reference capture writes it
+        const auto stored{TRY(read_place(iterable_ref, src, true))};
+        auto       container{stored ? *stored : TRY(address_of(iterable_ref, src))};
+        auto&      container_type{binding_view(iterable_ref, *container.pointee)};
         container.address = gir::value{container.address.data, container_type};
         const auto index_slot{builder_.emit_alloca(usize_type)};
         builder_.emit_store(index_slot, usize_constant(0));
@@ -1096,10 +1109,13 @@ auto analyzer::analyze_for(inst_id inst) -> result<operand> {
         }
 
         // A constant global's array lives in read-only storage, whatever its elements say
-        auto&      elem{*infos.back().elem};
-        const bool read_only{elem.is_constant() ||
-                             (!infos.back().is_slice && is_constant_global(container.address))};
-        TRY(check_alias(infos.size() - 1, elem, read_only, container_type.is_poly()));
+        const auto at{infos.size() - 1};
+        const bool in_global{!infos.back().is_slice && is_constant_global(container.address)};
+        const bool aliased{binds[at] && (modifiers[at].is_ref() || modifiers[at].is_ptr())};
+        auto&      elem{in_global && aliased ? *TRY(read_only_view(*infos.back().elem, src))
+                                             : *infos.back().elem};
+        const bool read_only{elem.is_constant() || container_type.is_constant() || in_global};
+        TRY(check_alias(at, elem, read_only, container_type.is_poly()));
     }
 
     // An open range alongside an array takes no more values than the array has

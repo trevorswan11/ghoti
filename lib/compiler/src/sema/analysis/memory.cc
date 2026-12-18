@@ -1503,6 +1503,34 @@ auto analyzer::comptime_elem_place(const comptime_place& p, ref index_ref, const
     return operand{std::move(inner)};
 }
 
+auto analyzer::comptime_read_place(ref r, const source& src)
+    -> result<stdx::option<comptime_place>> {
+    const auto inst{as_inst(r)};
+    const auto t{inst ? stdx::option<tag>{mod().tag_of(*inst)} : stdx::none};
+    if (t != tag::elem_val && t != tag::field_val) {
+        const auto held{TRY(resolve(t == tag::load ? mod().data_of(*inst).un.operand : r, src))};
+        return held.as_opt<comptime_place>().transform([](const auto& p) { return p; });
+    }
+
+    if (t == tag::elem_val) {
+        const auto& d{mod().data_of(*inst)};
+        const auto  base{TRY(comptime_read_place(d.bin.lhs, src))};
+        if (!base || !type_of(operand{*base}).get_data().is<sema::types::array>()) {
+            return stdx::option<comptime_place>{};
+        }
+        const auto element{TRY(comptime_elem_place(*base, d.bin.rhs, src))};
+        return element.as_opt<comptime_place>().transform([](const auto& p) { return p; });
+    }
+
+    auto       rec{record(*inst)};
+    const auto base{TRY(comptime_read_place(*rec.ref_field(), src))};
+    if (!base || !type_of(operand{*base}).get_data().is<sema::types::struct_t>()) {
+        return stdx::option<comptime_place>{};
+    }
+    const auto field{TRY(comptime_field_place(*base, rec.str_field(), src))};
+    return field.as_opt<comptime_place>().transform([](const auto& p) { return p; });
+}
+
 auto analyzer::comptime_field_place(const comptime_place& p,
                                     std::string_view      name,
                                     const source&         src) -> result<operand> {
@@ -1723,10 +1751,10 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
         value = TRY(concrete(init, src));
     }
 
-    // An array of mutable elements lives in comptime memory, which slices of it may write
+    // Mutable elements live in comptime memory, which slices of them may write
     if (is_comptime() && !gir_fn_) {
         auto& type{type_of(value)};
-        if (type.get_kind() == sema::type_kind::ARRAY && !type.is_constant()) {
+        if (holds_mutable_elements(type)) {
             return comp_.new_alloc({
                 .type                = type,
                 .contents            = {.whole = TRY(require_comptime(value, src)), .parts = {}},
@@ -1982,13 +2010,19 @@ auto analyzer::read_only_target(ref lhs, const operand& target) -> std::string {
     const auto inst{as_inst(lhs)};
     const auto t{inst ? stdx::option<tag>{mod().tag_of(*inst)} : stdx::none};
     if (t == tag::deref) {
-        const auto& viewed{type_of(operand{target})};
-        return viewed.get_kind() == sema::type_kind::REFERENCE
-                   ? "Cannot assign to constant memory through reference"
-                   : "Cannot assign to constant memory through pointer";
+        // The dereferenced operand's own type says which it went through
+        const auto through{as_inst(mod().data_of(*inst).un.operand)};
+        const auto viewed{through ? values_.find(*through) : values_.end()};
+        const bool reference{viewed != values_.end() &&
+                             type_of(viewed->second).get_kind() == sema::type_kind::REFERENCE};
+        return reference ? "Cannot assign to constant memory through reference"
+                         : "Cannot assign to constant memory through pointer";
     }
     if (t == tag::elem_ptr) {
         return "Cannot assign to an element of a non-mutable array or slice";
+    }
+    if (const auto p{target.as_opt<place>()}; t == tag::field_ptr && p && p->indirect) {
+        return "Cannot assign to a field of constant memory";
     }
     if (type_of(target).get_kind() == sema::type_kind::REFERENCE) {
         return "Cannot assign to constant memory through reference";

@@ -2085,3 +2085,13 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - An executable's stack may grow to 16 MiB, past the 1 MiB Windows and 8 MiB macOS give by default, so a large local in `main` no longer overflows it. A wasm program reserves 1 MiB, since its stack takes linear memory up front
     - `--stack-size 32MiB` on `build-exe`, `run`, `test` and `build`, and `.stack_size = .some(n)` on an `exe` or `tests` artifact, set it on any target. The flag wins over the manifest
     - The bundled ld64.lld records the size in a macOS executable, where upstream lld accepts `-stack_size` and drops it
+- Fixed: the elements of a nested `[N][M]mut T` couldn't be written. Each row is a `[M]mut T`, so `a[i][j] = x`, `^mut a[i][j]` and `a[i][0..]` as a `[]mut T` now work even under a `let`, while a row itself still can't be reassigned or captured by `&mut`
+    - The same nested writes, and writes to a `[N]mut` field of a `let` struct, also work in code run at compile time
+    - A `for` over `a[i]` or `s.items` iterates the elements where they're stored, so a `|&mut x|` capture writes them instead of a copy
+    - A `[N]mut` field or row of a `const` global is read-only, like the global, instead of crashing the program that writes it
+- Fixed: a pointer, reference or slice could gain `mut` elements its source didn't have, and write memory that was read-only or immutable
+    - `^[2]u8` no longer converts to `^[2]mut u8`, nor `[][2]u8` to `[][2]mut u8`: a view's arrays keep their elements' mutability at every level
+    - A `&row` or `^row` capture in a `for` or `match` keeps the row's element mutability, so `for (a) |&row| { row[0] = 9; }` over a `[2][2]u8` is an error
+    - An argument passed for a `&T` parameter is borrowed in place only when that lets the callee write nothing the argument doesn't. Otherwise, like a `&self` receiver in a `const` global, it lends a copy
+    - `^g`, `&g`, `g[0..]` and `|&row|` of a `const` global view its arrays without `mut` elements, and a `const` struct holding them can't be viewed at all, instead of the program crashing when it writes through the view
+- Fixed: a write through a read-only `&` reference said it went through a pointer, and a field written through one said "constant variable"

@@ -53,8 +53,8 @@ namespace ghoti::sema::analysis {
 // Whether an attribute list holds `@[discardable]` with no condition or a `true` one
 [[nodiscard]] auto lists_discardable(const module_t& m, gsl::span<const inst_id> attrs) -> bool;
 
-// An element as a container of `constant` mutability holds it. A pointer, reference or slice keeps
-// its own mutability, which is its pointee's
+// An element as a container of `constant` mutability holds it. A pointer, reference, slice or
+// array keeps its own mutability, which is its pointee's or its elements'
 [[nodiscard]] auto element_view(sema::context& ctx, sema::type& elem, bool constant) -> sema::type&;
 
 // Whether an array of references `from` is the array of pointers `to` with no conversion
@@ -62,6 +62,16 @@ namespace ghoti::sema::analysis {
 
 // Whether a value of `type` holds a `type` somewhere, which only exists at compile time
 [[nodiscard]] auto holds_types(const sema::type& type) -> bool;
+
+// Whether a value of `type` holds `[N]mut` elements in itself, as an array or a field
+[[nodiscard]] auto holds_mutable_elements(const sema::type& type) -> bool;
+
+// `type` with no `mut` elements in its arrays, none when a struct holds them and can't drop them
+[[nodiscard]] auto frozen(sema::context& ctx, sema::type& type) -> stdx::option<sema::type&>;
+
+// Whether a view of `target` grants no write that `from` doesn't, at every level it reaches
+[[nodiscard]] auto
+writes_permitted(const sema::type& from, const sema::type& target, bool viewed = false) -> bool;
 
 // The well-known type a parameter's or return's type body yields directly, if any
 [[nodiscard]] auto written_type(const module_t& m, gsl::span<const inst_id> body)
