@@ -159,6 +159,14 @@ class function {
     auto name_variable(local_id id, variable var) -> void {
         variables_.try_emplace(id, std::move(var));
     }
+    // `to` holds the variable `from` held, as its address; `from`'s entry then describes nothing
+    auto move_variable(local_id from, local_id to) -> void {
+        const auto found{variables_.find(from)};
+        if (found == variables_.end()) { return; }
+        auto var{found->second};
+        var.is_address = true;
+        variables_.try_emplace(to, std::move(var));
+    }
     auto name_constant(constant_variable var) -> void {
         constant_variables_.emplace_back(std::move(var));
     }

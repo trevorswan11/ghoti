@@ -278,6 +278,42 @@ TEST_CASE("Parameters, locals and captures are variables a debugger finds by nam
     CHECK(variables.contains("item"));
 }
 
+TEST_CASE("A local built where the caller's result goes is still found by name") {
+    llvm::LLVMContext context;
+    auto              ctx{helpers::checked_program(R"(
+        const Big = struct { a: [32]u64, b: u64 };
+        const State = struct { grid: [64]u8, x: u8 };
+        export("nrvo") const nrvo = fn(x: u64): Big {
+            let mut kept: Big = undefined;
+            kept.b = x;
+            return kept;
+        };
+        export("moved") const moved = fn(): State {
+            let grid: [64]mut u8 = @splat(1);
+            grid[3] = 2;
+            return .{ .grid = grid, .x = 0 };
+        };
+    )")};
+    auto              mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.debug_info = true}))};
+    REQUIRE(verifies(*mod));
+
+    ankerl::unordered_dense::set<std::string> declared;
+    for (const auto name : {"nrvo", "moved"}) {
+        for (const auto& block : UNWRAP(mod->getFunction(name))) {
+            for (const auto& inst : block) {
+                for (const auto& wrapped : llvm::filterDbgVars(inst.getDbgRecordRange())) {
+                    if (wrapped.get().isDbgDeclare()) {
+                        declared.insert(wrapped.get().getVariable()->getName().str());
+                    }
+                }
+            }
+        }
+    }
+    INFO(fmt::format("{}", declared));
+    CHECK(declared.contains("kept"));
+    CHECK(declared.contains("grid"));
+}
+
 TEST_CASE("A generator's variables are found in its frame after it resumes") {
     llvm::LLVMContext context;
     auto              ctx{helpers::checked_program(R"(

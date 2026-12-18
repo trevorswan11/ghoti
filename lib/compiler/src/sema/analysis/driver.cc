@@ -26,6 +26,7 @@
 #include "compiler/gir/function.hh"
 #include "compiler/gir/layout.hh"
 #include "compiler/gir/module.hh"
+#include "compiler/gir/place.hh"
 #include "compiler/gir/verifier.hh" // IWYU pragma: keep
 #include "compiler/ip/index.hh"
 #include "compiler/module/stdlib.hh"
@@ -308,6 +309,8 @@ auto compilation::run(bool keep) -> outcome {
     if (keep) { return out; }
 
     mark_root_items();
+    // Results and temporaries are written where they end up, never copied there
+    gir::place_results(gir_);
 #ifndef GHOTI_DIST
     // A module already in error poisons what reads it instead
     const bool sound{std::ranges::all_of(units(), [](const unit& u) {

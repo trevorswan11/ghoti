@@ -350,6 +350,10 @@ auto aggregate_copier::place_result(llvm::Function& fn, llvm::Value* sret, place
         auto* slot{llvm::dyn_cast<llvm::AllocaInst>(&inst)};
         if (!slot || !placed.results.contains(slot)) { continue; }
         placed.results.erase(slot);
+        // A call placed in the result slot now writes through `sret`
+        for (auto& [call, into] : placed.calls) {
+            if (into == slot) { into = sret; }
+        }
         slot->replaceAllUsesWith(sret);
         slot->eraseFromParent();
         return;

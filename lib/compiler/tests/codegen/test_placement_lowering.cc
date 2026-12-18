@@ -39,21 +39,12 @@ constexpr std::string_view PROGRAM{R"(
     };
 )"};
 
-[[nodiscard]] auto ir_for(std::string_view triple, bool placed) -> std::string {
+[[nodiscard]] auto ir_for(std::string_view triple) -> std::string {
     auto                             ctx{helpers::program(PROGRAM, {}, triple)};
     const codegen::target_options    target_opts{.triple_str = std::string{triple},
                                                  .level      = codegen::opt_level::O0};
     const codegen::optimizer_options opt_opts{.level = codegen::opt_level::O0};
-    return UNWRAP(helpers::emit_library_text(
-        *ctx, target_opts, opt_opts, false, true, [&](gir::module_t& mod) {
-            if (!placed) { return; }
-            for (const auto name : {"use", "use_c", "use_small"}) {
-                helpers::place_call_by_hand(helpers::function_named(mod, name));
-            }
-            for (const auto name : {"make", "make_c", "small_c"}) {
-                helpers::place_result_by_hand(helpers::function_named(mod, name));
-            }
-        }));
+    return UNWRAP(helpers::emit_library_text(*ctx, target_opts, opt_opts, false));
 }
 
 // The body of the function `name`, from its `define` to the closing brace
@@ -81,13 +72,7 @@ constexpr std::string_view PROGRAM{R"(
 
 TEST_CASE(
     "a placed call passes its slot as the result pointer, and a result slot is that pointer") {
-    const auto triple{"x86_64-pc-windows-msvc"};
-    const auto unplaced{ir_for(triple, false)};
-    const auto placed{ir_for(triple, true)};
-
-    // Sema's copies: a temporary per call, then a copy into the local
-    CHECK(copies_in(body_of(unplaced, "use")) > 0);
-    CHECK(copies_in(body_of(unplaced, "make")) > 0);
+    const auto placed{ir_for("x86_64-pc-windows-msvc")};
 
     // Placed, the caller's local is the result pointer, and the callee writes through its own
     for (const auto name : {"use", "make", "use_c", "make_c"}) {
@@ -128,14 +113,87 @@ TEST_CASE("placed calls and result slots give the same values") {
             return @intCast(i32, use(10) + use_c(20)) + use_small(30); // 21 + 22 + 33
         };
     )"};
-    CHECK(helpers::compile_and_run_edited(source, [](gir::module_t& mod, sema::context&) {
-              for (const auto name : {"use", "use_c", "use_small"}) {
-                  helpers::place_call_by_hand(helpers::function_named(mod, name));
-              }
-              for (const auto name : {"make", "make_c", "small_c"}) {
-                  helpers::place_result_by_hand(helpers::function_named(mod, name));
-              }
-          }) == 21 + 22 + 33);
+    CHECK(helpers::compile_and_run(source) == 21 + 22 + 33);
+}
+
+} // namespace ghoti::tests
+
+namespace ghoti::tests {
+
+namespace {
+
+// The bytes `body`'s allocas of an array of `elements` elements take, by their count
+[[nodiscard]] auto array_allocas(std::string_view body, std::string_view elements) -> usize {
+    const auto wanted{fmt::format("alloca [{} x ", elements)};
+    usize      n{0};
+    for (auto at{body.find(wanted)}; at != std::string_view::npos; at = body.find(wanted, at + 1)) {
+        ++n;
+    }
+    return n;
+}
+
+[[nodiscard]] auto program_ir(std::string_view source) -> std::string {
+    auto                             ctx{helpers::program(source, {}, "x86_64-unknown-linux-gnu")};
+    const codegen::target_options    target_opts{.triple_str = "x86_64-unknown-linux-gnu",
+                                                 .level      = codegen::opt_level::O0};
+    const codegen::optimizer_options opt_opts{.level = codegen::opt_level::O0};
+    return UNWRAP(helpers::emit_library_text(*ctx, target_opts, opt_opts, false));
+}
+
+} // namespace
+
+TEST_CASE("a binding of a call or a literal is written in place at O0") {
+    const auto ir{program_ir(R"(
+        const Big = struct { a: [64]u64, b: u64 };
+        const lit = fn(x: u64): Big { return .{ .a = @splat(x), .b = x }; };
+        const build = fn(x: u64): Big {
+            let mut r: Big = undefined;
+            r.b = x;
+            return r;
+        };
+        const chain = fn(x: u64): Big {
+            if (x > 3) return lit(x);
+            return build(x);
+        };
+        pub const user = fn(x: u64): u64 {
+            let v = chain(x);
+            return v.b;
+        };
+    )")};
+    for (const auto name : {"user", "chain", "lit", "build"}) {
+        CAPTURE(name);
+        CHECK(copies_in(body_of(ir, name)) == 0);
+        CHECK_FALSE(body_of(ir, name).contains("agg.tmp"));
+    }
+}
+
+TEST_CASE("a state built from splatted arrays holds each array once") {
+    const auto ir{program_ir(R"(
+        const N = 4096;
+        const Cell = enum { unclaimed, border };
+        const Color = struct { r: u8, g: u8, b: u8, a: u8 };
+        const white: Color = .{ .r = 255, .g = 255, .b = 255, .a = 255 };
+        const State = struct { grid: [N]Cell, pixels: [N]Color, dirty: bool };
+
+        const make = fn(): State {
+            let grid: [N]mut Cell = @splat(.unclaimed);
+            let pixels: [N]mut Color = @splat(white);
+            for (grid, 0..) |&mut cell, i| {
+                if (i < 64) cell = .border;
+            }
+            return .{ .grid = grid, .pixels = pixels, .dirty = true };
+        };
+        pub const run = fn(): u8 {
+            let s = make();
+            return s.pixels[100].g;
+        };
+    )")};
+
+    // The arrays live in the caller's state, which `make` writes through, and nothing is copied
+    const auto made{body_of(ir, "make")};
+    CHECK(array_allocas(made, "4096") == 0);
+    CHECK(copies_in(made) == 0);
+    CHECK(copies_in(body_of(ir, "run")) == 0);
 }
 
 } // namespace ghoti::tests
