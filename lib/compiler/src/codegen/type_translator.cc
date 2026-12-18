@@ -81,7 +81,12 @@ auto type_translator::translate(const sema::type& type) -> llvm::Type* {
     case sema::type_kind::ENUM: return translate_enum(type.get_data().as<sema::types::enum_t>());
     case sema::type_kind::CLOSURE:
         return translate_closure(type.get_data().as<sema::types::closure_t>(), type);
-    case sema::type_kind::DYN:       return translate_dyn_fat_ptr();
+    case sema::type_kind::DYN:   return translate_dyn_fat_ptr();
+    case sema::type_kind::FRAME: {
+        const auto settled{sema::frame_layout(type)};
+        ASSERT(settled, "a frame reaches codegen only once its body is split");
+        return translate(*settled);
+    }
     case sema::type_kind::OPAQUE:
     case sema::type_kind::INTERFACE:
     case sema::type_kind::TYPE:

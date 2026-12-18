@@ -263,6 +263,17 @@ auto context::get_bound(type&                                 interface,
     return type;
 }
 
+auto context::make_frame(std::string_view name) -> type& {
+    const auto id{frames_made++};
+    auto&      type{*pool[{type_kind::FRAME, types::mut::CONSTANT, u64{id}}]};
+    const auto kept_name{arena.make_span<char>(name.size())};
+    std::ranges::copy(name, kept_name.begin());
+    type.resolve<types::frame_t>(id,
+                                 std::string_view{kept_name.data(), kept_name.size()},
+                                 arena.make<types::frame_storage>());
+    return type;
+}
+
 namespace {
 
 auto inject_types(type_pool& pool) -> void {
@@ -458,11 +469,12 @@ context::context(mod::module_manager& modules,
                  const context&       parent) noexcept
     : modules{modules}, arena{modules.arena()}, pool{arena, parent.pool},
       declared_types{parent.declared_types}, nominals_declared{parent.nominals_declared},
-      diags{in_terminal}, error_stream{error_stream}, target_opts{parent.target_opts},
-      user_main_name{parent.user_main_name}, runtime_safety{parent.runtime_safety},
-      entry_point{parent.entry_point}, testing{parent.testing}, test_filters{parent.test_filters},
-      features{parent.features}, declared_features{parent.declared_features},
-      build_mode{parent.build_mode}, warnings{parent.warnings},
+      frames_made{parent.frames_made}, diags{in_terminal}, error_stream{error_stream},
+      target_opts{parent.target_opts}, user_main_name{parent.user_main_name},
+      runtime_safety{parent.runtime_safety}, entry_point{parent.entry_point},
+      testing{parent.testing}, test_filters{parent.test_filters}, features{parent.features},
+      declared_features{parent.declared_features}, build_mode{parent.build_mode},
+      warnings{parent.warnings},
       user_type_names{*arena.make<type_name_map>(parent.user_type_names)},
       applied_impls{parent.applied_impls}, eval_unroll_limit{parent.eval_unroll_limit},
       eval_step_limit{parent.eval_step_limit}, eval_heap_limit{parent.eval_heap_limit},

@@ -75,6 +75,8 @@ enum class type_kind : u8 {
     STAND_IN,
     // `I(Name = T)` in an `impl` or `where` bound: an interface with associated types pinned
     BOUND,
+    // A future's or generator's frame, laid out once its body is split
+    FRAME,
 
     AUTO,
     OPAQUE,
@@ -531,6 +533,17 @@ struct bound_t {
     type_span                         types; // what each of `names` must be
 };
 
+// Where a frame keeps the layout its split body settles on, once
+struct frame_storage {
+    stdx::option<type&> layout{};
+};
+
+struct frame_t {
+    u32                           id;
+    std::string_view              name; // the function it belongs to
+    gsl::not_null<frame_storage*> storage;
+};
+
 // How a closure stores one of its captured free variables in its environment
 enum class capture_mode : u8 {
     VALUE,   // `T`: Copyable  and never mutated by the closure body
@@ -723,6 +736,7 @@ class type {
                                  types::interface_t,
                                  types::dyn_t,
                                  types::bound_t,
+                                 types::frame_t,
                                  types::module_t,
                                  types::function,
                                  types::closure_t,
@@ -1035,6 +1049,11 @@ class type_pool {
 [[nodiscard]] auto pointee_of(const type& t) noexcept -> stdx::option<type&>;
 // The interface a bound names: `I` for `I(Name = T)`, else the type itself
 [[nodiscard]] auto bound_interface(type& t) noexcept -> type&;
+
+// Gives `frame` the layout its split body made, once
+auto settle_frame(type& frame, type& layout) -> void;
+// What `frame` is laid out as, once it's settled
+[[nodiscard]] auto frame_layout(const type& frame) noexcept -> stdx::option<type&>;
 
 // `t` as a tuple, `struct { T0, T1 }`, when it is one
 [[nodiscard]] auto tuple_of(const type& t) noexcept -> stdx::option<const types::struct_t&>;

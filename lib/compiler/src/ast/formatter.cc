@@ -1611,7 +1611,6 @@ auto formatter::format_param_type(explicit_type_id type, syntax::doc_id bound) -
 }
 
 auto formatter::visit(node_id, const function_expr& node) -> syntax::doc_id {
-    // `impl I` / `impl (A + B)` parameters are stored desugared to `auto`; re-render the sugar.
     const auto impl_doc{[&](const std::vector<explicit_type_id>& interfaces) -> syntax::doc_id {
         // `impl Fn(...)` renders itself
         if (interfaces.size() == 1 &&
@@ -1630,6 +1629,8 @@ auto formatter::visit(node_id, const function_expr& node) -> syntax::doc_id {
                                     doc_manager_.concat(std::move(parts)),
                                     doc_manager_.text(")")});
     }};
+
+    // `impl I` / `impl (A + B)` parameters are stored desugared to `auto`; re-render the sugar.
     const auto impl_bound_for{[&](usize idx) -> syntax::doc_id {
         for (const auto& b : node.impl_bounds) {
             if (b.param_index == idx) { return impl_doc(b.interfaces); }

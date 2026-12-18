@@ -292,8 +292,8 @@ struct function_expr {
     // `: impl I` / `: impl (A + B)`, its return type stored desugared to `auto`
     std::vector<explicit_type_id> return_bound{};
     function_kind                 kind{function_kind::PLAIN};
-    stdx::option<attribute_list> attributes{};
-    stdx::option<node_id>        declaring_decl{}; // set when this literal initializes a decl
+    stdx::option<attribute_list>  attributes{};
+    stdx::option<node_id>         declaring_decl{}; // set when this literal initializes a decl
     // A literal's capture clause, between its return type and its body
     std::vector<closure_capture> captures{};
     bool                         captures_force_break{false}; // trailing comma before `|`

@@ -120,6 +120,9 @@ class builder {
     auto emit_cond_goto(value cond, segment_id true_segment, segment_id false_segment)
         -> instruction&;
     auto emit_unreachable() -> instruction&;
+    // Suspends a body `split` rewrites, which returns `val` until it resumes or is cancelled
+    auto emit_suspend(stdx::option<value> val, segment_id resume, segment_id cancel)
+        -> instruction&;
 
   private:
     stdx::option<function&>       function_;

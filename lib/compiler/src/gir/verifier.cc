@@ -180,6 +180,9 @@ class function_verifier {
                     fail(s, last, term, "branches to a segment that doesn't exist");
                 }
                 break;
+            case instruction_kind::SUSPEND:
+                fail(s, last, term, "a suspend that `split` didn't rewrite");
+                break;
             default: break;
             }
         }
@@ -338,7 +341,8 @@ class function_verifier {
             case instruction_kind::SET_UNION_TAG:
             case instruction_kind::UNION_PAYLOAD_PTR: expect(n == 1, "a union's address"); break;
             case instruction_kind::COND_GOTO:         expect(n == 1, "1"); break;
-            case instruction_kind::RET:               expect(n <= 1, "at most 1"); break;
+            case instruction_kind::RET:
+            case instruction_kind::SUSPEND:           expect(n <= 1, "at most 1"); break;
             default:                                  break;
             }
         }

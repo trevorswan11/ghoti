@@ -246,9 +246,21 @@ auto union_layout_of(const sema::types::union_t& un, const codegen::type_layout&
     };
 }
 
+namespace {
+
+// What a frame is laid out as, which its split must have settled first
+[[nodiscard]] auto settled_frame(const sema::type& frame) -> const sema::type& {
+    const auto settled{sema::frame_layout(frame)};
+    ASSERT(settled, "a frame is measured only once its body is split");
+    return *settled;
+}
+
+} // namespace
+
 auto align_of(const sema::type& type, const codegen::type_layout& layout) -> usize {
     PROFILE_FUNCTION();
     switch (type.get_kind()) {
+    case sema::type_kind::FRAME:          return align_of(settled_frame(type), layout);
     case sema::type_kind::INT:            return int_abi_align(sema::int_width(type), layout);
     case sema::type_kind::BOOL:           return 1;
     case sema::type_kind::F16:            return 2;
@@ -324,6 +336,7 @@ auto align_of(const sema::type& type, const codegen::type_layout& layout) -> usi
 auto size_of(const sema::type& type, const codegen::type_layout& layout) -> usize {
     PROFILE_FUNCTION();
     switch (type.get_kind()) {
+    case sema::type_kind::FRAME:          return size_of(settled_frame(type), layout);
     case sema::type_kind::VOID_:          return 0;
     case sema::type_kind::INT:            return int_abi_bytes(sema::int_width(type));
     case sema::type_kind::BOOL:           return 1;

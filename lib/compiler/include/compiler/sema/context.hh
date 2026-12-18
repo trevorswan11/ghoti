@@ -77,6 +77,8 @@ struct context {
     u64 declared_types{0};
     // Shared context nominal types; per-analysis types number after them to avoid clashes
     u64 nominals_declared{0};
+    // Frames made so far, which number each one
+    u32 frames_made{0};
 
     diagnostics             diags;
     std::ostream&           error_stream;
@@ -231,6 +233,8 @@ struct context {
     [[nodiscard]] auto get_bound(type&                                 interface,
                                  gsl::span<const std::string_view>     names,
                                  gsl::span<const gsl::not_null<type*>> types) -> type&;
+    // A new frame for the function `name`, its layout unknown until `settle_frame`
+    [[nodiscard]] auto make_frame(std::string_view name) -> type&;
     // The type an import's name has, which names the module it imports
     [[nodiscard]] auto get_module(mod::module_t& imported) -> type&;
 

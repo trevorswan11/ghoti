@@ -282,6 +282,25 @@ auto compile_and_run(std::string_view                     source,
     return portable_exit_code(UNWRAP(spawn_child(mock_argv{exe.path.string()})));
 }
 
+auto compile_and_run_edited(std::string_view                                           source,
+                            const std::function<void(gir::module_t&, sema::context&)>& edit)
+    -> u32 {
+    const tempfile    exe{std::in_place, temp_exe_path("compile_and_run_edited")};
+    sema_test_context test_ctx{{}, TEST_FILENAME, source};
+    check_errors<syntax::diagnostics>(test_ctx.root_mod);
+
+    const auto analyzed{analyze_program(test_ctx, true, false)};
+    if (!analyzed) { FAIL(fmt::format("{}", analyzed.error())); }
+    auto& run{**analyzed};
+    edit(*run.out->gir, *run.ctx);
+
+    llvm::LLVMContext context;
+    const auto        emitted{run.backend->emit_executable(
+        *run.out->gir, context, {}, {}, exe.path, default_linker_options())};
+    if (!emitted) { FAIL(fmt::format("{}", emitted.error())); }
+    return portable_exit_code(UNWRAP(spawn_child(mock_argv{exe.path.string()})));
+}
+
 auto missing_builtins(std::string_view source, const codegen::target_options& target_opts)
     -> std::vector<std::string> {
     sema_test_context test_ctx{{}, TEST_FILENAME, source};

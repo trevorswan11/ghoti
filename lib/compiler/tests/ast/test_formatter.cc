@@ -2240,10 +2240,11 @@ TEST_CASE("A layout that takes a second pass settles without its output being pa
 }
 
 TEST_CASE("An attributed import or impl that breaks after its list gains no blank line above") {
-    const std::string_view source{GENERATE(
-        as<std::string_view>{},
-        "import \"a.gh\" as a;\n@[testing] import \"limits.gh\" as limits;\nimport \"b.gh\" as b;\n",
-        "const A = 1;\n@[testing] impl Show for Long {}\nconst B = 2;\n")};
+    const std::string_view source{
+        GENERATE(as<std::string_view>{},
+                 "import \"a.gh\" as a;\n@[testing] import \"limits.gh\" as limits;\nimport "
+                 "\"b.gh\" as b;\n",
+                 "const A = 1;\n@[testing] impl Show for Long {}\nconst B = 2;\n")};
     const auto width{GENERATE(as<u16>{}, 100, 30, 20)};
 
     helpers::settles_alike(source, width);

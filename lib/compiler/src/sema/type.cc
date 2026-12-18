@@ -706,6 +706,7 @@ auto type::to_string(stdx::option<const type_name_map&> names) const -> std::str
             if (bound.empty()) { return fmt::format("dyn {}", iface_name); }
             return fmt::format("dyn {}({})", iface_name, fmt::join(bound, ", "));
         },
+        [](types::frame_t f) { return fmt::format("@Frame({})", f.name); },
         [names](types::bound_t b) {
             std::vector<std::string> bound;
             for (usize i{0}; i < b.names.size(); ++i) {
@@ -867,6 +868,16 @@ auto is_generic_type(const type& t, bool unmodified) noexcept -> bool {
     return false;
 }
 
+auto settle_frame(type& frame, type& layout) -> void {
+    auto& storage{*frame.get_data().as<types::frame_t>().storage};
+    ASSERT(!storage.layout, "a frame is laid out once");
+    storage.layout = layout;
+}
+
+auto frame_layout(const type& frame) noexcept -> stdx::option<type&> {
+    return frame.get_data().as<types::frame_t>().storage->layout;
+}
+
 auto bound_interface(type& t) noexcept -> type& {
     if (const auto bound{t.get_data().as_opt<types::bound_t>()}) { return bound->interface; }
     return t;
@@ -1016,6 +1027,8 @@ auto is_same_unqualified(const type& a, const type& b) noexcept -> bool {
                                       return x == y || is_same_unqualified(*x, *y);
                                   });
     }
+    case type_kind::FRAME:
+        return a.get_data().as<types::frame_t>().id == b.get_data().as<types::frame_t>().id;
     case type_kind::BOUND: {
         const auto b_a{a.get_data().as_opt<types::bound_t>()};
         const auto b_b{b.get_data().as_opt<types::bound_t>()};
