@@ -2063,3 +2063,6 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `x.await` polls the future `x` with the same context, suspending the body while `x` is pending. A future in a variable or field is polled where it is, and any other is kept in the frame first
     - `builtin.Future`, `Poll`, `Context` and `Waker` are the protocol, and `std.async.block_on(future)` runs a future on this thread with no event loop
     - `return`, `?` and `defer` work as in a plain function. `.await` outside an `async fn`, an `async fn` awaiting a call of itself, and an async `main` are errors with a suggestion
+    - Cancelling: `builtin.Future` has `poll_cancel`, which gives `.some` of the output when the future finished anyway and `.none` when it stopped, and may take several polls. A future's `poll_cancel` asks the future it waits for to stop, then runs the `defer`s and `errdefer`s pending there. One that finished anyway hands back its output, which the body goes on with to its next `.await`, where cancelling applies again. A future cancelled before its first poll stops at once
+    - An `.await` inside a `defer` runs to the end even while cancelling, so cleanup can wait
+    - In an `async fn` an `errdefer |e|` captures an `Option` of the residual: `.some` on a failure, `.none` when the future was cancelled
