@@ -5,6 +5,7 @@
 #include <utility>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
 #include <gsl/pointers>
 #include <gsl/span>
@@ -16,9 +17,11 @@
 #include <stdx/utility.hh>
 
 #include "compiler/ast/attributes.hh"
+#include "compiler/codegen/target.hh"
 #include "compiler/gir/builder.hh"
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
+#include "compiler/gir/layout.hh"
 #include "compiler/gir/split.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/analyzer.hh"
@@ -55,10 +58,40 @@ namespace {
         }
         return false;
     }
+    if (const auto un{type.get_data().as_opt<sema::types::union_t>()}) {
+        return std::ranges::any_of(un->fields, [&](const stdx::option<sema::type&>& field) {
+            return field && holds_frame(*field, frame);
+        });
+    }
     if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
         return holds_frame(arr->underlying, frame);
     }
     return false;
+}
+
+// Whether every frame `type` holds can be laid out, settling each on demand
+[[nodiscard]] auto measurable(const sema::type&                                type,
+                              ankerl::unordered_dense::set<const sema::type*>& seen) -> bool {
+    if (!seen.insert(&type).second) { return true; }
+    if (type.get_kind() == sema::type_kind::FRAME) {
+        const auto layout{sema::frame_layout(type)};
+        return layout && measurable(*layout, seen);
+    }
+    if (const auto st{type.get_data().as_opt<sema::types::struct_t>()}) {
+        for (usize i{0}; i < st->fields.size(); ++i) {
+            if (!measurable(st->type_at(i), seen)) { return false; }
+        }
+        return true;
+    }
+    if (const auto un{type.get_data().as_opt<sema::types::union_t>()}) {
+        return std::ranges::all_of(un->fields, [&](const stdx::option<sema::type&>& field) {
+            return !field || measurable(*field, seen);
+        });
+    }
+    if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
+        return measurable(arr->underlying, seen);
+    }
+    return true;
 }
 
 // Makes the variant `name` of the union at `address` active, giving where its payload is
@@ -222,8 +255,16 @@ auto compilation::analyze_generator(instance& fn, gir::function& constructor) ->
     DISCARD(resume.add_param("frame", address));
     DISCARD(resume.add_param("cancelling", boolean));
     if (gen.context) { DISCARD(resume.add_param("cx", *gen.context)); }
-    const auto split{
-        gir::split(body, resume, ctx_, [&](gir::builder& b) { return emit_finished(b, gen); })};
+    // What the frame keeps is measured to share space, but not a frame that would hold itself
+    const auto layout{codegen::type_layout::resolve(ctx_.target_opts.triple_str)};
+    const auto measure{[&](const sema::type& type) -> stdx::option<gir::measured> {
+        ankerl::unordered_dense::set<const sema::type*> seen;
+        if (holds_frame(type, *gen.frame) || !measurable(type, seen)) { return stdx::none; }
+        return gir::measured{.size  = gir::size_of(type, layout),
+                             .align = gir::align_of(type, layout)};
+    }};
+    const auto split{gir::split(
+        body, resume, ctx_, [&](gir::builder& b) { return emit_finished(b, gen); }, measure)};
     if (holds_frame(split.layout, *gen.frame)) {
         gen.failed = true;
         const auto name{fn.source_name.empty() ? fn.symbol : fn.source_name};
@@ -349,6 +390,14 @@ auto analyzer::analyze_await_future(inst_id inst) -> result<operand> {
             u_, src, sema::error::ILLEGAL_CONTROL_FLOW, "`.await` belongs in an `async fn`");
     }
     TRY(require_runtime(src));
+
+    // A fresh future lives only while it's awaited, so its block ends with the `.await`
+    const auto outer_scope{builder_.get_scope()};
+    const auto at{comp_.location_of(u_, src).one_based()};
+    builder_.set_scope(gir_fn_->add_block({.parent = outer_scope,
+                                           .line   = static_cast<u32>(at.line),
+                                           .column = static_cast<u32>(at.column)}));
+    const auto restore_scope{gsl::finally([&] { builder_.set_scope(outer_scope); })};
 
     // A future is polled in its place, through a reference, or from a frame slot when it's fresh
     auto&      ctx{comp_.ctx()};

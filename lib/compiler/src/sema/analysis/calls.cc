@@ -717,7 +717,7 @@ auto analyzer::call_with(instance&            target,
     if (target.env && is_comptime()) { return comp_.needs_runtime(u_, src); }
     // A generator runs only at runtime, so where only types are read its call is just typed
     if (target.generator && is_comptime()) {
-        if (only_types_) { return operand{gir::value{gir::local_id{}, *target.return_type}}; }
+        if (only_types_) { return operand{gir::value{gir::local_id{}, *target.generator->type}}; }
         return comp_.needs_runtime(u_, src);
     }
     TRY(comp_.infer_return(target, u_, src));
@@ -804,7 +804,8 @@ auto analyzer::call_with(instance&            target,
 
     comp_.request_body(target);
 
-    auto& ret{*target.return_type};
+    // A generator's own body sees its output as the return type, but a call of it is a frame
+    auto& ret{target.generator ? *target.generator->type : *target.return_type};
 
     // A local generic's instance takes the environment first
     if (target.env && env) {
