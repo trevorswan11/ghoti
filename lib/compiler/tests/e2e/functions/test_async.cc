@@ -375,4 +375,44 @@ TEST_CASE("`take` moves a future that was never polled, leaving one that's finis
     )")) == 14);
 }
 
+TEST_CASE("futures awaited one at a time share their frame's space") {
+    CHECK(helpers::compile_and_run(with_runtime(R"(
+        const wide = async fn(x: i64): i64 {
+            let big: [8]i64 = .{ x, x, x, x, x, x, x, x };
+            _ = Pending{ .left = 1, .value = 0 }.await;
+            return big[0] + big[7];
+        };
+        const one_then_other = async fn(c: bool): i64 {
+            if (c) return wide(1).await;
+            return wide(2).await + wide(3).await;
+        };
+        const both_at_once = async fn(): i64 {
+            let mut a = wide(1);
+            let mut b = wide(2);
+            return a.await + b.await;
+        };
+
+        pub const main = fn(): i32 {
+            const one = @sizeOf(@TypeOf(wide(0)));
+            if (@sizeOf(@TypeOf(one_then_other(true))) >= 2 * one) return 1;
+            if (@sizeOf(@TypeOf(both_at_once())) < 2 * one) return 2;
+            if (run(one_then_other(true)) != 2) return 3;
+            if (run(one_then_other(false)) != 10) return 4;
+            if (run(both_at_once()) != 6) return 5;
+            return 0;
+        };
+    )")) == 0);
+}
+
+TEST_CASE("an async fn that awaits itself is an error, since its frame would hold itself") {
+    CHECK(helpers::raised(R"(
+        const count = async fn(n: i32): i32 {
+            if (n == 0) return 0;
+            return count(n - 1).await + 1;
+        };
+        pub const main = fn(): void { _ = count(3); };
+    )",
+                          sema::error::TYPE_MISMATCH));
+}
+
 } // namespace ghoti::tests
