@@ -7,11 +7,9 @@
 #include "compiler/ast/ast.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/statement.hh"
-#include "compiler/sema/error.hh"
 #include "compiler/syntax/error.hh"
 #include "helpers/ast.hh"
 #include "helpers/formatter.hh"
-#include "helpers/sema.hh"
 
 namespace ghoti::tests {
 
@@ -74,15 +72,6 @@ TEST_CASE("`await` and `yield` are reserved") {
                               syntax::diagnostic{"Expected an identifier, found 'yield'",
                                                  syntax::error::UNEXPECTED_TOKEN,
                                                  std::pair{0UZ, 4UZ}});
-}
-
-TEST_CASE("async functions and `.await` aren't analyzed yet") {
-    CHECK(helpers::raised("const f = async fn(): i32 { return 1; };\npub const main = fn(): void "
-                          "{ _ = f; };",
-                          sema::error::NOT_IMPLEMENTED));
-    CHECK(helpers::raised("const f = fn(x: i32): i32 { return x.await; };\npub const main = "
-                          "fn(): i32 { return f(1); };",
-                          sema::error::NOT_IMPLEMENTED));
 }
 
 } // namespace ghoti::tests
