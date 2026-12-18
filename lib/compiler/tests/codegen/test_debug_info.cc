@@ -278,6 +278,44 @@ TEST_CASE("Parameters, locals and captures are variables a debugger finds by nam
     CHECK(variables.contains("item"));
 }
 
+TEST_CASE("A generator's variables are found in its frame after it resumes") {
+    llvm::LLVMContext context;
+    auto              ctx{helpers::checked_program(R"(
+        const count = gen fn(limit: i32): i32 {
+            let mut at: i32 = 0;
+            while (at < limit) {
+                yield at;
+                at += 1;
+            }
+        };
+        export("drive") const drive = fn(): i32 {
+            let mut g = count(3);
+            let mut sum: i32 = 0;
+            while (g.next()) |v| { sum += v; }
+            return sum;
+        };
+    )")};
+    auto              mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.debug_info = true}))};
+    REQUIRE(verifies(*mod));
+
+    // The split body declares each kept variable at its field of the frame
+    ankerl::unordered_dense::set<std::string> declared;
+    for (const auto& fn : *mod) {
+        if (!fn.getName().contains(".resume.")) { continue; }
+        for (const auto& block : fn) {
+            for (const auto& inst : block) {
+                for (const auto& wrapped : llvm::filterDbgVars(inst.getDbgRecordRange())) {
+                    if (wrapped.get().isDbgDeclare()) {
+                        declared.insert(wrapped.get().getVariable()->getName().str());
+                    }
+                }
+            }
+        }
+    }
+    INFO(fmt::format("{}", declared));
+    CHECK(declared.contains("at"));
+}
+
 TEST_CASE("A parameter the ABI passes in pieces or by pointer is found where it is rebuilt") {
     llvm::LLVMContext context;
     auto              ctx{helpers::checked_program(R"(

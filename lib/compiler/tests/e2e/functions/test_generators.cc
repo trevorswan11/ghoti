@@ -201,11 +201,102 @@ TEST_CASE("what a `gen fn` may not do is reported where it's written") {
         pub const main = fn(): void { _ = g(); };
     )",
                           sema::error::TYPE_MISMATCH));
+}
+
+TEST_CASE("a generic `gen fn` makes one generator per instance") {
+    CHECK(helpers::compile_and_run(R"(
+        const repeat = gen fn(comptime T: type, value: T, times: i32): T {
+            let mut i: i32 = 0;
+            while (i < times) {
+                yield value;
+                i += 1;
+            }
+        };
+        const doubled = gen fn(x: auto): @TypeOf(x) {
+            yield x;
+            yield x + x;
+        };
+
+        pub const main = fn(): i32 {
+            let mut ints = repeat(i32, 5, 3);
+            let mut flags = repeat(bool, true, 2);
+            let mut small = doubled(@as(u8, 4));
+            let mut total: i32 = 0;
+            while (ints.next()) |v| { total += v; }
+            while (flags.next()) |f| { if (f) { total += 100; } }
+            while (small.next()) |v| { total += @as(i32, v); }
+            return total;
+        };
+    )") == 15 + 200 + 12);
+}
+
+TEST_CASE("a `gen fn` method keeps its receiver across each `yield`") {
+    CHECK(helpers::compile_and_run(R"(
+        const Range = struct {
+            lo: i32,
+            hi: i32,
+
+            pub const each = gen fn(&self, step: i32): i32 {
+                let mut i = self.lo;
+                while (i < self.hi) {
+                    yield i;
+                    i += step;
+                }
+            };
+        };
+
+        pub const main = fn(): i32 {
+            let r = Range{ .lo = 1, .hi = 10 };
+            let mut g = r.each(3);
+            let mut sum: i32 = 0;
+            while (g.next()) |v| { sum += v; }
+            return sum;
+        };
+    )") == 1 + 4 + 7);
+}
+
+TEST_CASE("a `gen fn` takes a pack, each element kept in its frame") {
+    CHECK(helpers::compile_and_run(R"(
+        const each = gen fn(xs: i32...): i32 {
+            unroll for (xs) |x| { yield x; }
+        };
+
+        pub const main = fn(): i32 {
+            let mut g = each(4, 5, 6);
+            let mut sum: i32 = 0;
+            while (g.next()) |v| { sum = sum * 10 + v; }
+            return sum - 400;
+        };
+    )") == 56);
+}
+
+TEST_CASE("a `gen fn` closure reads its environment from each resume") {
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            let mut scale: i32 = 2;
+            let scaled = gen fn(n: i32): i32 |&scale| {
+                let mut i: i32 = 1;
+                while (i <= n) {
+                    yield i * scale;
+                    i += 1;
+                }
+            };
+            let mut g = scaled(3);
+            let mut sum: i32 = 0;
+            _ = g.next();
+            scale = 10;
+            while (g.next()) |v| { sum += v; }
+            return sum; // 2, then 20 + 30
+        };
+    )") == 50);
+}
+
+TEST_CASE("a `gen fn` names the type it yields") {
     CHECK(helpers::raised(R"(
-        const g = gen fn(comptime T: type, x: T): T { yield x; };
-        pub const main = fn(): void { _ = g(i32, 1); };
+        const g = gen fn(): auto { yield 1; };
+        pub const main = fn(): void { _ = g(); };
     )",
-                          sema::error::NOT_IMPLEMENTED));
+                          sema::error::TYPE_MISMATCH));
 }
 
 } // namespace ghoti::tests
