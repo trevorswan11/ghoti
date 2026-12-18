@@ -72,13 +72,16 @@ struct instance_use {
     stdx::option<const instance&> by{};
 };
 
-// A `gen fn` instance's frame and what its body yields
+// A `gen fn` or `async fn` instance's frame, and what its body yields or returns
 struct generator_info {
-    gsl::not_null<sema::type*> yields;
-    gsl::not_null<sema::type*> option; // `Option(yields)`, what each resume gives
+    gsl::not_null<sema::type*> yields; // what a `gen fn` yields, or an `async fn`'s output
+    // What each resume gives: `Option(yields)`, or `Poll(Option(yields))` for an `async fn`
+    gsl::not_null<sema::type*> resumed;
     gsl::not_null<sema::type*> frame;
-    // `builtin.Generator(frame, yields)`, what a call gives
+    // `builtin.Generator(frame, yields)` or `builtin.AsyncFrame(frame, yields)`, what a call gives
     gsl::not_null<sema::type*> type;
+    // An `async fn`'s `&mut builtin.Context`, which each poll passes its body
+    stdx::option<sema::type&> context{};
     // The split body's function, which `@resume` calls
     std::string resume_symbol{};
     // Its body failed, which already reported why

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -7,6 +8,7 @@
 #include <fmt/format.h>
 #include <gsl/pointers>
 #include <gsl/span>
+#include <gsl/util>
 #include <stdx/assert.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
@@ -59,28 +61,39 @@ namespace {
     return false;
 }
 
-// `.none` of `option`, built where `b` emits since an aggregate constant is no operand
-[[nodiscard]] auto emit_none(gir::builder& b, sema::type& option) -> gir::value {
-    const auto& ut{option.get_data().as<sema::types::union_t>()};
-    const auto  slot{b.emit_alloca(option)};
-    DISCARD(b.emit_set_union_tag(gir::value{slot, option},
-                                 static_cast<u32>(named_field(ut.field_names, "none"))));
-    return gir::value{b.emit_load(slot, option), option};
+// Makes the variant `name` of the union at `address` active, giving where its payload is
+auto activate(gir::builder& b, gir::value address, std::string_view name) -> gir::value {
+    const auto& ut{address.type->get_data().as<sema::types::union_t>()};
+    const auto  index{static_cast<u32>(named_field(ut.field_names, name))};
+    DISCARD(b.emit_set_union_tag(address, index));
+    auto& payload{*ut.fields[index]};
+    return gir::value{b.emit_union_payload_ptr(address, index, payload), payload};
+}
+
+// A finished frame's `.none` or `.ready(.none)`, built by instructions: no aggregate is an operand
+[[nodiscard]] auto emit_finished(gir::builder& b, const generator_info& gen) -> gir::value {
+    auto&            resumed{*gen.resumed};
+    const gir::value slot{b.emit_alloca(resumed), resumed};
+    const auto       option{gen.context ? activate(b, slot, "ready") : slot};
+    DISCARD(activate(b, option, "none"));
+    return gir::value{b.emit_load(slot, resumed), resumed};
 }
 
 } // namespace
 
-auto analyzer::generator_type(sema::type& frame, sema::type& yields, const source& src)
-    -> result<gsl::not_null<sema::type*>> {
-    const auto ctor{TRY(comp_.prelude_decl("Generator", u_, src))};
+auto analyzer::prelude_instance(std::string_view                   ctor_name,
+                                std::initializer_list<sema::type*> args,
+                                const source& src) -> result<gsl::not_null<sema::type*>> {
+    const auto ctor{TRY(comp_.prelude_decl(ctor_name, u_, src))};
     const auto generic{ctor.as_opt<generic_ref>()};
-    ASSERT(generic, "`builtin.Generator` is a generic function");
-    std::vector<call_arg> args;
-    args.emplace_back(call_arg{.value = operand{interned_type(frame)}});
-    args.emplace_back(call_arg{.value = operand{interned_type(yields)}});
-    const auto made{TRY(call_generic(*generic->fn, std::move(args), src, src))};
+    ASSERT(generic, "the prelude's type constructor is a generic function");
+    std::vector<call_arg> call_args;
+    for (const auto arg : args) {
+        call_args.emplace_back(call_arg{.value = operand{interned_type(*arg)}});
+    }
+    const auto made{TRY(call_generic(*generic->fn, std::move(call_args), src, src))};
     const auto index{comptime_value(made)};
-    ASSERT(index && comp_.constants().is_type(*index), "`builtin.Generator(F, T)` is a type");
+    ASSERT(index && comp_.constants().is_type(*index), "a prelude type constructor makes a type");
     auto& type{comp_.constants().type_at(*index)};
     TRY(comp_.require_fields(u_, src, type));
     return &type;
@@ -90,32 +103,46 @@ auto compilation::make_generator(analyzer&        sig,
                                  const unit&      u,
                                  std::string_view name,
                                  sema::type&      yields,
+                                 bool             is_async,
                                  const source&    src) -> result<gsl::not_null<generator_info*>> {
     const auto kind{yields.get_kind()};
     if (kind == sema::type_kind::AUTO) {
         return report(u,
                       src,
                       sema::error::TYPE_MISMATCH,
-                      "A `gen fn` names the type it yields, which its body can't infer");
+                      fmt::format("An `{} fn` names the type it {}, which its body can't infer",
+                                  is_async ? "async" : "gen",
+                                  is_async ? "returns" : "yields"));
     }
-    if (kind == sema::type_kind::VOID_ || kind == sema::type_kind::NORETURN ||
-        !sema::is_value_type(kind) || sema::is_comptime_numeric(kind) ||
-        sema::holds_type_values(yields)) {
+    const bool nothing{kind == sema::type_kind::VOID_ && !is_async};
+    if (nothing || kind == sema::type_kind::NORETURN ||
+        (!sema::is_value_type(kind) && kind != sema::type_kind::VOID_) ||
+        sema::is_comptime_numeric(kind) || sema::holds_type_values(yields)) {
         return report(u,
                       src,
                       sema::error::TYPE_MISMATCH,
-                      fmt::format("A `gen fn` yields values at runtime, which '{}' has none of",
+                      fmt::format("An `{} fn` {} values at runtime, which '{}' has none of",
+                                  is_async ? "async" : "gen",
+                                  is_async ? "returns" : "yields",
                                   ctx_.type_display_name(yields)));
     }
 
     auto& frame{ctx_.make_frame(name)};
     auto& option{*TRY(sig.option_type(yields, src))};
-    auto& made{*TRY(sig.generator_type(frame, yields, src))};
+    auto& resumed{is_async ? *TRY(sig.prelude_instance("Poll", {&option}, src)) : option};
+    auto& made{
+        *TRY(sig.prelude_instance(is_async ? "AsyncFrame" : "Generator", {&frame, &yields}, src))};
+    stdx::option<sema::type&> context;
+    if (is_async) {
+        context =
+            ctx_.get_reference(sema::types::mut::MUTABLE, *TRY(prelude_type("Context", u, src)));
+    }
     auto& info{*arena_.make<generator_info>(generator_info{
-        .yields = &yields,
-        .option = &option,
-        .frame  = &frame,
-        .type   = &made,
+        .yields  = &yields,
+        .resumed = &resumed,
+        .frame   = &frame,
+        .type    = &made,
+        .context = context,
         .resume_symbol =
             fmt::format("{}.resume.{}", name, frame.get_data().as<sema::types::frame_t>().id),
     })};
@@ -159,25 +186,29 @@ auto compilation::analyze_generator(instance& fn, gir::function& constructor) ->
     }
     arguments.insert(arguments.end(), fn.params.begin(), fn.params.end());
 
+    // Each resume passes the frame, whether it's cancelling, and an `async fn`'s context
     auto& address{ctx_.get_pointer(sema::types::mut::MUTABLE, ctx_.get_int(8, false))};
     auto& boolean{ctx_.get_builtin_resolved_type(sema::type_kind::BOOL)};
-    // A function type keeps its parameter list, so the list lives in the pool
-    auto call_params{ctx_.pool.get_many_unsafe(2)};
-    call_params[0] = &address;
-    call_params[1] = &boolean;
-    auto& resume_type{
-        ctx_.get_function(call_params, *gen.option, false, ast::calling_convention::AUTO, false)};
+    std::vector<gsl::not_null<sema::type*>> passed{&address, &boolean};
+    if (gen.context) { passed.emplace_back(&*gen.context); }
 
-    // The body suspends at each `yield`, and is split into what `@resume` calls
-    auto body_params{ctx_.pool.get_many_unsafe(2 + arguments.size())};
-    body_params[0] = &address;
-    body_params[1] = &boolean;
-    for (usize i{0}; i < arguments.size(); ++i) { body_params[2 + i] = arguments[i]; }
-    auto& body_type{
-        ctx_.get_function(body_params, *gen.option, false, ast::calling_convention::AUTO, false)};
-    gir::function body{arena_, constants(), fmt::format("{}.body", fn.symbol), body_type};
+    // A function type keeps its parameter list, so the list lives in the pool
+    const auto signature{[&](gsl::span<const gsl::not_null<sema::type*>> extra) -> sema::type& {
+        auto params{ctx_.pool.get_many_unsafe(passed.size() + extra.size())};
+        std::ranges::copy(passed, params.begin());
+        std::ranges::copy(extra, params.begin() + static_cast<idiff>(passed.size()));
+        return ctx_.get_function(params, *gen.resumed, false, ast::calling_convention::AUTO, false);
+    }};
+
+    // The body suspends at each `yield` or `.await`, and is split into what `@resume` calls
+    gir::function body{
+        arena_, constants(), fmt::format("{}.body", fn.symbol), signature(arguments)};
     {
-        analyzer a{*this, *fn.owner, fn, body};
+        // An `async fn`'s body returns its output, which each `return` wraps in `Poll`
+        auto* const returns{fn.return_type.get()};
+        if (gen.context) { fn.return_type = gen.yields; }
+        const auto restore{gsl::finally([&] { fn.return_type = returns; })};
+        analyzer   a{*this, *fn.owner, fn, body};
         a.generate(gen);
         if (const auto analyzed{a.analyze_function()}; !analyzed) {
             gen.failed = true;
@@ -185,22 +216,28 @@ auto compilation::analyze_generator(instance& fn, gir::function& constructor) ->
         }
     }
 
-    auto& resume{gir_.add_function(gen.resume_symbol, resume_type)};
+    auto& resume{gir_.add_function(gen.resume_symbol, signature({}))};
     resume.set_calling_conv(ast::calling_convention::AUTO);
     resume.set_source_file(fn.owner->source->path.string());
     DISCARD(resume.add_param("frame", address));
     DISCARD(resume.add_param("cancelling", boolean));
-    auto&      option{*gen.option};
+    if (gen.context) { DISCARD(resume.add_param("cx", *gen.context)); }
     const auto split{
-        gir::split(body, resume, ctx_, [&](gir::builder& b) { return emit_none(b, option); })};
+        gir::split(body, resume, ctx_, [&](gir::builder& b) { return emit_finished(b, gen); })};
     if (holds_frame(split.layout, *gen.frame)) {
         gen.failed = true;
+        const auto name{fn.source_name.empty() ? fn.symbol : fn.source_name};
         return report(*fn.owner,
                       src,
                       sema::error::TYPE_MISMATCH,
-                      fmt::format("'{}' keeps a generator of its own across a `yield`, so its "
-                                  "frame would hold itself",
-                                  fn.source_name.empty() ? fn.symbol : fn.source_name));
+                      gen.context
+                          ? fmt::format("'{}' awaits a call of itself, so its frame would hold "
+                                        "itself; await a `&mut dyn builtin.Future` whose frame "
+                                        "the caller allocates instead",
+                                        name)
+                          : fmt::format("'{}' keeps a generator of its own across a `yield`, so "
+                                        "its frame would hold itself",
+                                        name));
     }
     // Measured while the body was analyzed, it already reported why and settled as empty
     if (gen.frame->get_data().as<sema::types::frame_t>().storage->layout) {
@@ -235,6 +272,24 @@ auto compilation::analyze_generator(instance& fn, gir::function& constructor) ->
 }
 
 auto analyzer::finish_generator() -> void {
+    mark_finished();
+    DISCARD(builder_.emit_return(emit_finished(builder_, *generating_)));
+}
+
+auto analyzer::finish_async(const operand& output, const source& src) -> result<void> {
+    auto&       resumed{*generating_->resumed};
+    const auto& poll{resumed.get_data().as<sema::types::union_t>()};
+    const auto  ready{named_field(poll.field_names, "ready")};
+    auto&       option{*poll.fields[ready]};
+    const auto& opt{option.get_data().as<sema::types::union_t>()};
+    const auto  some{TRY(union_of(option, named_field(opt.field_names, "some"), output, src))};
+    const auto  value{TRY(as_runtime(TRY(union_of(resumed, ready, some, src)), src))};
+    mark_finished();
+    DISCARD(builder_.emit_return(value));
+    return {};
+}
+
+auto analyzer::mark_finished() -> void {
     auto&       ctx{comp_.ctx()};
     auto&       state_type{ctx.get_int(32, false)};
     const auto& frame{*gir_fn_->get_params().front()};
@@ -244,8 +299,6 @@ auto analyzer::finish_generator() -> void {
     DISCARD(builder_.emit_store(
         state,
         constant(comp_.constants().intern(u64{gir::FRAME_FINISHED}, state_type), state_type)));
-
-    DISCARD(builder_.emit_return(emit_none(builder_, *generating_->option)));
 }
 
 auto analyzer::analyze_gen_yield(inst_id inst) -> result<operand> {
@@ -253,9 +306,11 @@ auto analyzer::analyze_gen_yield(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
     const auto  operand_ref{*rec.ref_field()};
     const auto  cancel_body{rec.body_field()};
-    if (!generating_) {
-        return comp_.report(
-            u_, src, sema::error::NOT_IMPLEMENTED, "This `gen fn` is not implemented yet");
+    if (!generating_ || generating_->context) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::ILLEGAL_CONTROL_FLOW,
+                            "`yield` belongs in the body of a `gen fn`");
     }
     if (is_comptime()) {
         return comp_.report(
@@ -265,9 +320,9 @@ auto analyzer::analyze_gen_yield(inst_id inst) -> result<operand> {
     auto&       gen{*generating_};
     const auto  value{TRY(resolve_value(operand_ref, src))};
     const auto  yielded{TRY(coerce_to(value, *gen.yields, src, {}))};
-    const auto& ut{gen.option->get_data().as<sema::types::union_t>()};
+    const auto& ut{gen.resumed->get_data().as<sema::types::union_t>()};
     const auto  some{TRY(as_runtime(
-        TRY(union_of(*gen.option, named_field(ut.field_names, "some"), yielded, src)), src))};
+        TRY(union_of(*gen.resumed, named_field(ut.field_names, "some"), yielded, src)), src))};
 
     const auto resume{new_segment()};
     const auto cancel{new_segment()};
@@ -282,8 +337,91 @@ auto analyzer::analyze_gen_yield(inst_id inst) -> result<operand> {
     return void_value();
 }
 
+auto analyzer::analyze_await_future(inst_id inst) -> result<operand> {
+    auto        rec{record(inst)};
+    const auto& src{src_of(inst)};
+    const auto  operand_ref{*rec.ref_field()};
+    const bool  in_place{(rec.u32_field() & flags::PLACE) != 0};
+    const auto  cancel_body{rec.body_field()};
+    if (!generating_ || !generating_->context) {
+        return comp_.report(
+            u_, src, sema::error::ILLEGAL_CONTROL_FLOW, "`.await` belongs in an `async fn`");
+    }
+    TRY(require_runtime(src));
+
+    // A future is polled in its place, through a reference, or from a frame slot when it's fresh
+    auto&      ctx{comp_.ctx()};
+    const auto locate{[&] -> result<place> {
+        if (in_place) { return settle(TRY(address_of(operand_ref, src))); }
+        const auto value{TRY(resolve_value(operand_ref, src))};
+        auto&      type{type_of(value)};
+        if (type.get_kind() == sema::type_kind::REFERENCE && !type.is_constant()) {
+            return place{.address    = TRY(as_runtime(value, src)),
+                         .pointee    = &*sema::pointee_of(type),
+                         .is_mutable = true};
+        }
+        return spill(TRY(as_runtime(value, src)), *ctx.pool.value_type(type), false);
+    }};
+    const auto future{TRY(locate())};
+    auto&      future_type{*future.pointee};
+    const auto applied{TRY(prelude_impl(future_type, "Future", src))};
+    const auto output{applied ? TRY(associated_type(*applied, "Output", src)) : stdx::none};
+    if (!applied || !output) {
+        return comp_.report(
+            u_,
+            src,
+            sema::error::TYPE_MISMATCH,
+            fmt::format("'{}' isn't a `builtin.Future`, so `.await` can't wait for it",
+                        ctx.type_display_name(future_type)));
+    }
+
+    // Each poll passes this body's own context on, and a pending one suspends to poll again
+    const auto polling{new_segment()};
+    DISCARD(builder_.emit_goto(polling));
+    switch_to(polling);
+    const auto&          cx{*gir_fn_->get_params()[2]};
+    std::vector<operand> args;
+    args.emplace_back(
+        gir::value{future.address.data, ctx.get_reference(sema::types::mut::MUTABLE, future_type)});
+    args.emplace_back(gir::value{cx.id, cx.type});
+    const auto polled{
+        TRY(as_runtime(TRY(call_impl_method(*applied, "poll", std::move(args), src)), src))};
+    auto&       poll_type{*polled.type};
+    const auto  slot{spill(polled, poll_type, false).address};
+    const auto& poll{poll_type.get_data().as<sema::types::union_t>()};
+    const auto  ready{named_field(poll.field_names, "ready")};
+    const auto  is_ready{is_active_variant(slot, ready)};
+    const auto  done{new_segment()};
+    const auto  waiting{new_segment()};
+    DISCARD(builder_.emit_cond_goto(is_ready, done, waiting));
+
+    switch_to(waiting);
+    auto&      resumed{*generating_->resumed};
+    const auto pending{TRY(as_runtime(
+        TRY(union_of(
+            resumed,
+            named_field(resumed.get_data().as<sema::types::union_t>().field_names, "pending"),
+            void_value(),
+            src)),
+        src))};
+    const auto cancel{new_segment()};
+    DISCARD(builder_.emit_suspend(pending, polling, cancel));
+
+    // Cancelled while it waits here, it runs the defers pending at this `.await` and finishes
+    switch_to(cancel);
+    DISCARD(TRY(analyze_body(cancel_body)));
+    if (!terminated()) {
+        mark_finished();
+        DISCARD(builder_.emit_return(emit_finished(builder_, *generating_)));
+    }
+
+    switch_to(done);
+    const auto payload{union_payload(slot, ready, *output)};
+    return operand{load(place{.address = payload, .pointee = &*output, .is_mutable = false})};
+}
+
 auto analyzer::builtin_resume(gsl::span<const ref> args, const source& src) -> result<operand> {
-    TRY(expect_arity(args, 2, src));
+    if (args.empty()) { TRY(expect_arity(args, 2, src)); }
     const auto frame{TRY(resolve_value(args[0], src))};
     const auto pointee{sema::pointee_of(type_of(frame))};
     const auto gen{pointee ? comp_.generator_of(*pointee) : stdx::none};
@@ -291,27 +429,30 @@ auto analyzer::builtin_resume(gsl::span<const ref> args, const source& src) -> r
         return comp_.report(u_,
                             src,
                             sema::error::TYPE_MISMATCH,
-                            fmt::format("`@resume` takes the address of a generator's frame, not "
-                                        "'{}'",
+                            fmt::format("`@resume` takes the address of a generator's or a "
+                                        "future's frame, not '{}'",
                                         comp_.ctx().type_display_name(type_of(frame))));
     }
+    // A future's frame is polled with its context too
+    TRY(expect_arity(args, gen->context ? 3 : 2, src));
     TRY(require_runtime(src));
 
-    auto&      ctx{comp_.ctx()};
-    auto&      boolean{builtin(sema::type_kind::BOOL)};
-    const auto cancelling{
-        TRY(as_runtime(TRY(coerce_to(TRY(resolve_value(args[1], src)),
-                                     boolean,
-                                     src,
-                                     {.what = use_site::kind::ARGUMENT, .arg_index = 2})),
-                       src))};
-    auto&      address{ctx.get_pointer(sema::types::mut::MUTABLE, ctx.get_int(8, false))};
-    const auto at{
-        builder_.emit_cast(gir::instruction_kind::PTR_CAST, TRY(as_runtime(frame, src)), address)};
-    const auto resumed{builder_.emit_call(
-        gen->resume_symbol, {gir::value{at, address}, cancelling}, *gen->option)};
-    ASSERT(resumed, "a resume gives an `Option`");
-    return operand{gir::value{*resumed, *gen->option}};
+    auto& ctx{comp_.ctx()};
+    auto& address{ctx.get_pointer(sema::types::mut::MUTABLE, ctx.get_int(8, false))};
+    std::vector<gir::value>                 values{gir::value{
+        builder_.emit_cast(gir::instruction_kind::PTR_CAST, TRY(as_runtime(frame, src)), address),
+        address}};
+    std::vector<gsl::not_null<sema::type*>> wanted{&builtin(sema::type_kind::BOOL)};
+    if (gen->context) { wanted.emplace_back(&*gen->context); }
+    for (usize i{0}; i < wanted.size(); ++i) {
+        const auto given{TRY(resolve_value(args[i + 1], src))};
+        const auto coerced{TRY(coerce_to(
+            given, *wanted[i], src, {.what = use_site::kind::ARGUMENT, .arg_index = i + 2}))};
+        values.emplace_back(TRY(as_runtime(coerced, src)));
+    }
+    const auto resumed{builder_.emit_call(gen->resume_symbol, std::move(values), *gen->resumed)};
+    ASSERT(resumed, "a resume gives what the frame's body hands back");
+    return operand{gir::value{*resumed, *gen->resumed}};
 }
 
 } // namespace ghoti::sema::analysis

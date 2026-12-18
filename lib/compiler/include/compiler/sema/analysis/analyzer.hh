@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -267,9 +268,10 @@ class analyzer {
         -> result<gsl::not_null<sema::type*>> {
         return option_of(held, src);
     }
-    // `builtin.Generator(frame, yields)`
-    [[nodiscard]] auto generator_type(sema::type& frame, sema::type& yields, const source& src)
-        -> result<gsl::not_null<sema::type*>>;
+    // The prelude's type constructor `ctor_name` applied to `args`, as `Poll(T)`
+    [[nodiscard]] auto prelude_instance(std::string_view                   ctor_name,
+                                        std::initializer_list<sema::type*> args,
+                                        const source& src) -> result<gsl::not_null<sema::type*>>;
 
     // A break or repeat destination, and what reaches its merge
     struct target {
@@ -2665,6 +2667,12 @@ class analyzer {
     [[nodiscard]] auto analyze_gen_yield(inst_id inst) -> result<operand>;
     // A generator's body ends: it records that it finished and gives `.none`
     auto finish_generator() -> void;
+    // An `async fn`'s body returns `output`: it records that it finished and gives it ready
+    [[nodiscard]] auto finish_async(const operand& output, const source& src) -> result<void>;
+    // Stores the finished state in the frame
+    auto mark_finished() -> void;
+    // `x.await` in an `async fn`, which polls `x` and suspends while it's pending
+    [[nodiscard]] auto analyze_await_future(inst_id inst) -> result<operand>;
     // A generator may hold addresses into itself, so a whole one is never copied out of a place
     [[nodiscard]] auto reject_pinned_copy(const sema::type& type, const source& src)
         -> result<void>;
