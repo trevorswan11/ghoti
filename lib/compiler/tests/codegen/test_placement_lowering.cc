@@ -204,3 +204,48 @@ TEST_CASE("a state built from splatted arrays holds each array once") {
 }
 
 } // namespace ghoti::tests
+
+namespace ghoti::tests {
+
+TEST_CASE("a future awaited fresh is built in the awaiting frame, and a frame starts zeroed") {
+    const auto ir{program_ir(R"(
+        const leaf = async fn(x: u64): u64 {
+            let buf: [512]mut u64 = @splat(x);
+            buf[1] = 2;
+            return buf[3] + buf[1];
+        };
+        const mid = async fn(x: u64): u64 { return leaf(x).await + leaf(x + 1).await; };
+        const count = gen fn(limit: u64): u64 {
+            let buf: [512]mut u64 = @splat(limit);
+            yield buf[0];
+        };
+        pub const step = fn(cx: &mut builtin.Context): bool {
+            let mut f = mid(3);
+            let mut g = count(4);
+            _ = g.next();
+            return match (f.poll(cx)) {
+                .ready => true,
+                .pending => false,
+            };
+        };
+    )")};
+
+    // Each frame is made where it's used, from the constructor's own result slot on
+    CHECK(copies_in(body_of(ir, "step")) == 0);
+    CHECK(copies_in(body_of(ir, "mid")) == 0);
+    CHECK(copies_in(body_of(ir, "leaf")) == 0);
+    CHECK(copies_in(body_of(ir, "count")) == 0);
+    for (usize at{ir.find("define")}; at != std::string_view::npos;
+         at = ir.find("define", at + 1)) {
+        const auto line{stdx::string::substr(ir, at, ir.find('(', at) - at)};
+        if (!line.contains(".resume.")) { continue; }
+        const auto name{stdx::string::substr(line, line.find('@') + 1)};
+        CAPTURE(name);
+        CHECK(copies_in(body_of(ir, name)) == 0);
+    }
+    // A frame starts zeroed by a fill, not a copy of a zero constant
+    CHECK(body_of(ir, "mid").contains("llvm.memset"));
+    CHECK_FALSE(ir.contains(".agg.init"));
+}
+
+} // namespace ghoti::tests

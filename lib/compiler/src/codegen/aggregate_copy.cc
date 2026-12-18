@@ -253,6 +253,12 @@ auto aggregate_copier::write_value(llvm::IRBuilder<>& builder,
             }
             return;
         }
+        // Zero is set, with no copy of it kept to read from
+        if (constant->isNullValue()) {
+            builder.CreateMemSet(
+                dest, builder.getInt8(0), layout_.getTypeAllocSize(ty).getFixedValue(), align);
+            return;
+        }
         copy_bytes(builder, dest, spill_constant(constant), ty);
         return;
     }
@@ -360,8 +366,10 @@ auto aggregate_copier::place_result(llvm::Function& fn, llvm::Value* sret, place
     }
 }
 
-auto aggregate_copier::placed_slot(llvm::CallInst& call, llvm::Align align, placement& placed)
-    -> llvm::Value* {
+auto aggregate_copier::placed_slot(llvm::CallInst& call,
+                                   llvm::Align     align,
+                                   placement&      placed,
+                                   bool            typed) -> llvm::Value* {
     const auto found{placed.calls.find(&call)};
     if (found == placed.calls.end()) { return nullptr; }
     auto* slot{found->second};
@@ -371,8 +379,8 @@ auto aggregate_copier::placed_slot(llvm::CallInst& call, llvm::Align align, plac
     auto* store{call.hasOneUse() ? llvm::dyn_cast<llvm::StoreInst>(*call.user_begin()) : nullptr};
     if (!store || store->isVolatile() || store->getPointerOperand() != slot) { return nullptr; }
 
-    // A slot short of `align` is raised when it is an alloca
-    if (slot->getPointerAlignment(layout_) < align) {
+    // GIR places a result only where its type goes, so a `typed` slot is aligned enough
+    if (!typed && slot->getPointerAlignment(layout_) < align) {
         auto* alloca{llvm::dyn_cast<llvm::AllocaInst>(slot->stripPointerCasts())};
         if (!alloca) { return nullptr; }
         alloca->setAlignment(std::max(alloca->getAlign(), align));

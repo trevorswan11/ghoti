@@ -84,8 +84,9 @@ class aggregate_copier {
     // The function's result slot, if lowering made one, becomes `sret` itself
     auto place_result(llvm::Function& fn, llvm::Value* sret, placement& placed) -> void;
 
-    // `call`'s placed slot, its store dropped; none if absent or short of `align`
-    [[nodiscard]] auto placed_slot(llvm::CallInst& call, llvm::Align align, placement& placed)
+    // `call`'s placed slot, its store dropped; none if absent or short of `align` when not `typed`
+    [[nodiscard]] auto
+    placed_slot(llvm::CallInst& call, llvm::Align align, placement& placed, bool typed = false)
         -> llvm::Value*;
 
     // Copies a by-value argument into its caller-owned slot

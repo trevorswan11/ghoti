@@ -2077,3 +2077,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - The language server's hover on an `async fn` or `gen fn` shows it as written and says what a call gives, with its size; completion offers `.await` on a future; and a future written where its output is wanted in an `async fn` gets a quick fix adding the `.await`
     - The site has an Async page
 - Fixed: an `unroll for` range bound written as a call, like `0..count(T)`, was rejected as not compile-time unless bound to a `const` first. A bound is now evaluated while compiling
+- Results are built where they go instead of copied there, in every build mode (#1342)
+    - Guaranteed: a call, literal or `@splat` that a `let` binds or a literal's field takes is written there, `return f()` and `return .{ ... }` write into the caller's destination, and a future awaited fresh is built in the awaiting frame
+    - Where nothing can tell: a local every `return` gives, a local moved into a returned literal's field, and an assignment `v = f(x)` nothing else can reach `v` through
+    - A function building a large value needs stack for it once: a function returning a state of two splatted arrays no longer holds three copies of it
+    - A large aggregate result travels through a slot marked as only the callee's, which lets the optimizer drop more copies, and a zeroed frame or value is set instead of copied from a constant
