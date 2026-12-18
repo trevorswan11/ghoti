@@ -1,8 +1,24 @@
 //! Futures, and running one on this thread
+import "combinators.gh" as combinators;
+
 pub const Future = builtin.Future;
 pub const Poll = builtin.Poll;
 pub const Context = builtin.Context;
 pub const Waker = builtin.Waker;
+
+pub const Output = combinators.Output;
+pub const Ready = combinators.Ready;
+pub const ready = combinators.ready;
+pub const YieldNow = combinators.YieldNow;
+pub const yield_now = combinators.yield_now;
+pub const Join = combinators.Join;
+pub const join = combinators.join;
+pub const Race = combinators.Race;
+pub const race = combinators.race;
+
+test {
+    import "combinators.gh";
+}
 
 // Records that the future polled last asked to be polled again
 const set_woken = fn(ctx: ^mut opaque) callconv(.c): void {
@@ -30,7 +46,9 @@ pub const block_on = fn(future: auto): auto {
             .ready(|out|) => return out,
             .pending => {},
         }
-        if (!woken) { @panic("block_on: a pending future never woke its waker"); }
+        if (!woken) {
+            @panic("block_on: a pending future never woke its waker");
+        }
     }
 };
 
