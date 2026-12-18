@@ -746,8 +746,8 @@ auto generator::lower_function(ast::node_id                        id,
         }
     }
 
-    const auto           ret{type_body(fn.explicit_return_type)};
-    const auto           where{where_bodies(fn.where_clause)};
+    const auto                        ret{type_body(fn.explicit_return_type)};
+    const auto                        where{where_bodies(fn.where_clause)};
     std::vector<std::vector<inst_id>> return_bound;
     for (const auto iface : fn.return_bound) {
         // An `impl Fn(...)` return constrains nothing a returned value is checked against

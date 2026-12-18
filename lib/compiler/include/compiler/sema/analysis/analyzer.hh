@@ -83,7 +83,6 @@ struct incoming {
     source          src;
 };
 
-// Analyzes one body: a function's runtime body, or a comptime body such as a declaration's value
 // An interface and the associated types a `dyn` or bound writes for it
 struct bound_interface {
     using binding = std::pair<std::string_view, gsl::not_null<sema::type*>>;
@@ -92,6 +91,7 @@ struct bound_interface {
     std::vector<binding>       bindings{};
 };
 
+// Analyzes one body: a function's runtime body, or a comptime body such as a declaration's value
 class analyzer {
   private:
     // The first item of a `where` clause an analysis doesn't satisfy

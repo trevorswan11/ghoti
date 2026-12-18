@@ -11,6 +11,7 @@
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
+#include <stdx/utility.hh>
 
 #include "compiler/gir/builder.hh"
 #include "compiler/gir/function.hh"
@@ -87,6 +88,11 @@ class frame_plan {
     [[nodiscard]] auto get_definition(local_id id) const -> const instruction& {
         return *definitions_.at(id);
     }
+
+  private:
+    using definition_map_t =
+        ankerl::unordered_dense::map<local_id, gsl::not_null<const instruction*>>;
+    using derived_map_t = ankerl::unordered_dense::map<local_id, local_id>;
 
   private:
     // The slot an address is in, for a slot and an address computed from one
@@ -220,16 +226,17 @@ class frame_plan {
         });
     }
 
-    const function&                                            body_;
-    ankerl::unordered_dense::map<local_id, const instruction*> definitions_;
-    ankerl::unordered_dense::map<local_id, local_id>           derived_;
-    local_set                                                  escaped_;
-    std::vector<local_set>                                     live_in_;
-    std::vector<local_id>                                      slots_;
-    std::vector<local_id>                                      temporaries_;
+  private:
+    const function&        body_;
+    definition_map_t       definitions_;
+    derived_map_t          derived_;
+    local_set              escaped_;
+    std::vector<local_set> live_in_;
+    std::vector<local_id>  slots_;
+    std::vector<local_id>  temporaries_;
 };
 
-using suspend_point = std::pair<const instruction*, u32>;
+using suspend_point = std::pair<gsl::not_null<const instruction*>, u32>;
 
 // Writes the split body into `out`, one segment after the dispatch for each of the body's
 class splitter {
@@ -320,7 +327,7 @@ class splitter {
         for (const auto seg : body_.get_segments()) {
             const auto term{seg->get_terminator_opt()};
             if (term && term->kind == instruction_kind::SUSPEND) {
-                suspends_.emplace_back(&*term, ++resume_points_);
+                suspends_.emplace_back(term.get(), ++resume_points_);
             }
         }
     }
@@ -410,13 +417,15 @@ class splitter {
 
     // A suspend saves its state and returns what it holds
     auto suspend(const instruction& inst) -> void {
-        const auto number{std::ranges::find(suspends_, &inst, &suspend_point::first)->second};
+        const auto number{
+            std::ranges::find(suspends_, gsl::not_null{&inst}, &suspend_point::first)->second};
         DISCARD(builder_.emit_store(field_addresses_[FRAME_STATE_FIELD],
                                     constant(number, state_type_)));
         DISCARD(builder_.emit_return(inst.operands.empty() ? stdx::option<value>{}
                                                            : read(inst.operands[0])));
     }
 
+  private:
     const function&                             body_;
     function&                                   out_;
     sema::context&                              ctx_;

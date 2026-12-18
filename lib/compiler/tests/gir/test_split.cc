@@ -8,8 +8,9 @@
 #include <gsl/pointers>
 #include <stdx/memory.hh>
 #include <stdx/types.hh>
+#include <stdx/utility.hh>
 
-#include "compiler/ast/expression.hh"
+#include "compiler/ast/attributes.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/builder.hh"
 #include "compiler/gir/function.hh"
@@ -24,7 +25,6 @@
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/gir.hh"
-#include "helpers/sema.hh"
 
 namespace ghoti::tests {
 
