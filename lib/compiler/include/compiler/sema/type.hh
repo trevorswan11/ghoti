@@ -1,6 +1,7 @@
 #pragma once
 
 #include <concepts>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -536,6 +537,8 @@ struct bound_t {
 // Where a frame keeps the layout its split body settles on, once
 struct frame_storage {
     stdx::option<type&> layout{};
+    // Splits the body when its layout is first asked for
+    std::function<void()> on_demand{};
 };
 
 struct frame_t {
@@ -1050,10 +1053,13 @@ class type_pool {
 // The interface a bound names: `I` for `I(Name = T)`, else the type itself
 [[nodiscard]] auto bound_interface(type& t) noexcept -> type&;
 
+// Whether `t` is a frame or holds one by value, which may then hold addresses into itself
+[[nodiscard]] auto is_pinned(const type& t) noexcept -> bool;
+
 // Gives `frame` the layout its split body made, once
 auto settle_frame(type& frame, type& layout) -> void;
-// What `frame` is laid out as, once it's settled
-[[nodiscard]] auto frame_layout(const type& frame) noexcept -> stdx::option<type&>;
+// What `frame` is laid out as, settling it first when it has a way to
+[[nodiscard]] auto frame_layout(const type& frame) -> stdx::option<type&>;
 
 // `t` as a tuple, `struct { T0, T1 }`, when it is one
 [[nodiscard]] auto tuple_of(const type& t) noexcept -> stdx::option<const types::struct_t&>;

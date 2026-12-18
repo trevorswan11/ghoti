@@ -259,7 +259,30 @@ class analyzer {
     // Analyzes what follows reading `member`'s captures, in its type's namespace
     auto enter(const member_context& member) -> void;
 
+    // Generators (generators.cc)
+    // Analyzes a `gen fn`'s body to suspend at each `yield`, taking its frame and the flag first
+    auto generate(generator_info& gen) noexcept -> void { generating_ = gen; }
+    // `builtin.Option(held)`
+    [[nodiscard]] auto option_type(sema::type& held, const source& src)
+        -> result<gsl::not_null<sema::type*>> {
+        return option_of(held, src);
+    }
+    // `builtin.Generator(frame, yields)`
+    [[nodiscard]] auto generator_type(sema::type& frame, sema::type& yields, const source& src)
+        -> result<gsl::not_null<sema::type*>>;
+
   private:
+    // `yield x` in a `gen fn`, which suspends until it's resumed or cancelled
+    [[nodiscard]] auto analyze_gen_yield(inst_id inst) -> result<operand>;
+    // A generator's body ends: it records that it finished and gives `.none`
+    auto finish_generator() -> void;
+    // A generator may hold addresses into itself, so a whole one is never copied out of a place
+    [[nodiscard]] auto reject_pinned_copy(const sema::type& type, const source& src)
+        -> result<void>;
+    // `@resume(frame, cancelling)`
+    [[nodiscard]] auto builtin_resume(gsl::span<const ref> args, const source& src)
+        -> result<operand>;
+
     // A break or repeat destination, and what reaches its merge
     struct target {
         inst_id                       inst;
@@ -2683,6 +2706,8 @@ class analyzer {
     ankerl::unordered_dense::set<usize> written_refs_;
     // The types an inferred return type meets, when collecting them
     stdx::option<std::vector<gsl::not_null<sema::type*>>> collected_returns_;
+    // The generator whose body this is, analyzed to suspend at each `yield`
+    stdx::option<generator_info&>                         generating_{};
     bool                                                  return_bound_checked_{false};
     // The `@branchHint` leading each body being analyzed, innermost last
     std::vector<stdx::option<inst_id>> body_hints_;

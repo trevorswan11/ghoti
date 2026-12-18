@@ -715,6 +715,11 @@ auto analyzer::call_with(instance&            target,
         [&](usize i) { return std::max<usize>(written_position(target, i) - receiver, 1); }};
     if (calling_) { callees_.insert_or_assign(*calling_, &target); }
     if (target.env && is_comptime()) { return comp_.needs_runtime(u_, src); }
+    // A generator runs only at runtime, so where only types are read its call is just typed
+    if (target.generator && is_comptime()) {
+        if (only_types_) { return operand{gir::value{gir::local_id{}, *target.return_type}}; }
+        return comp_.needs_runtime(u_, src);
+    }
     TRY(comp_.infer_return(target, u_, src));
     // A C-variadic body reads its extra arguments through a runtime `va_list`
     const bool variadic{target.type->get_data().as<sema::types::function>().is_variadic};

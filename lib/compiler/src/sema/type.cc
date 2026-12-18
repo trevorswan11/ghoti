@@ -868,14 +868,31 @@ auto is_generic_type(const type& t, bool unmodified) noexcept -> bool {
     return false;
 }
 
+auto is_pinned(const type& t) noexcept -> bool {
+    if (t.get_kind() == type_kind::FRAME) { return true; }
+    if (const auto st{t.get_data().as_opt<types::struct_t>()}) {
+        for (usize i{0}; i < st->fields.size(); ++i) {
+            if (st->fields[i] && is_pinned(*st->fields[i])) { return true; }
+        }
+        return false;
+    }
+    if (const auto un{t.get_data().as_opt<types::union_t>()}) {
+        return std::ranges::any_of(un->fields, [](const auto f) { return f && is_pinned(*f); });
+    }
+    if (const auto arr{t.get_data().as_opt<types::array>()}) { return is_pinned(arr->underlying); }
+    return false;
+}
+
 auto settle_frame(type& frame, type& layout) -> void {
     auto& storage{*frame.get_data().as<types::frame_t>().storage};
     ASSERT(!storage.layout, "a frame is laid out once");
     storage.layout = layout;
 }
 
-auto frame_layout(const type& frame) noexcept -> stdx::option<type&> {
-    return frame.get_data().as<types::frame_t>().storage->layout;
+auto frame_layout(const type& frame) -> stdx::option<type&> {
+    auto& storage{*frame.get_data().as<types::frame_t>().storage};
+    if (!storage.layout && storage.on_demand) { std::exchange(storage.on_demand, {})(); }
+    return storage.layout;
 }
 
 auto bound_interface(type& t) noexcept -> type& {

@@ -624,7 +624,7 @@ auto compilation::declare_function(const unit&           u,
 
     // `@[testing]` only lets the body use the test builtins
     constexpr auto DEFINED_FLAGS{flags::EXPLICIT_CONV | flags::TESTING | flags::VARIADIC |
-                                 flags::HAS_ERRDEFER};
+                                 flags::HAS_ERRDEFER | flags::GENERATOR};
     ASSERT((fn_flags & ~DEFINED_FLAGS) == 0,
            "AstGen rejects a body on an extern, erased or `impl` function type");
 
@@ -637,7 +637,14 @@ auto compilation::declare_function(const unit&           u,
                       "A generic function can't be C-variadic; take a parameter pack instead");
     }
 
-    if (bound_count != 0 || is_generic(u, func)) { return declare_generic(u, decl, func, member); }
+    const bool generator{(fn_flags & flags::GENERATOR) != 0};
+    if (bound_count != 0 || is_generic(u, func)) {
+        if (generator) {
+            return report(
+                u, src, sema::error::NOT_IMPLEMENTED, "A generic `gen fn` is not implemented yet");
+        }
+        return declare_generic(u, decl, func, member);
+    }
 
     analyzer sig{*this, u};
     sig.enter(member);
@@ -695,7 +702,16 @@ auto compilation::declare_function(const unit&           u,
     }
 
     // A `Ctor(auto)` return is inferred like `auto`, then checked against the pattern
-    auto& return_type{*TRY(sig.signature_type(ret, src))};
+    auto&                         written_return{*TRY(sig.signature_type(ret, src))};
+    stdx::option<generator_info&> gen;
+    if (generator) {
+        if (self_modifier) {
+            return report(
+                u, src, sema::error::NOT_IMPLEMENTED, "A `gen fn` method is not implemented yet");
+        }
+        gen = *TRY(make_generator(sig, u, m.string(d.name), written_return, src));
+    }
+    auto& return_type{gen ? *gen->type : written_return};
     if (!return_type.get_data().is<sema::types::ctor_pattern>()) {
         TRY(sig.check_passable(return_type, src));
         TRY(sig.check_storable(return_type, src));
@@ -812,7 +828,9 @@ auto compilation::declare_function(const unit&           u,
         .scope         = member.scope,
         .impl          = member.impl,
         .attributes    = folded,
+        .generator     = gen,
     }))};
+    if (gen) { settle_on_demand(fn); }
     if (!member.on_use) { request_body(fn); }
     return function_ref{&fn};
 }

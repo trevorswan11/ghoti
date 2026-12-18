@@ -788,6 +788,10 @@ auto analyzer::check_return_bound(sema::type& ret, const source& src) -> result<
 auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
     if (!fn_) { return return_outside_function(src); }
+    if (generating_) {
+        finish_generator();
+        return void_value();
+    }
     TRY(reject_unlabeled_loop(mod().data_of(inst).un.operand, src));
     auto value{TRY(resolve_value(mod().data_of(inst).un.operand, src))};
     TRY(reject_closure_escape(mod().data_of(inst).un.operand, value, src));

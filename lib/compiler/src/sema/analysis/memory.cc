@@ -2303,6 +2303,7 @@ auto analyzer::analyze_load(inst_id inst) -> result<operand> {
 
     if (const auto slot{target.as_opt<slot_value>()}) {
         TRY(require_runtime(src));
+        TRY(reject_pinned_copy(*slot->type, src));
         return operand{
             load(place{.address = slot->address, .pointee = slot->type, .is_mutable = false})};
     }
@@ -2333,7 +2334,18 @@ auto analyzer::analyze_load(inst_id inst) -> result<operand> {
     }
 
     TRY(require_runtime(src));
+    if (slot->pointee) { TRY(reject_pinned_copy(*slot->pointee, src)); }
     return operand{TRY(read(*slot, src))};
+}
+
+auto analyzer::reject_pinned_copy(const sema::type& type, const source& src) -> result<void> {
+    if (!sema::is_pinned(type)) { return {}; }
+    return comp_.report(u_,
+                        src,
+                        sema::error::PINNED_COPY,
+                        fmt::format("Copying '{}' out of where it is would move the generator it "
+                                    "holds; use it in place, through `&mut`",
+                                    comp_.ctx().type_display_name(type)));
 }
 
 auto analyzer::analyze_decl_val(inst_id inst, bool as_place) -> result<operand> {

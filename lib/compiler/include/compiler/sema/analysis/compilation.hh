@@ -249,6 +249,8 @@ class compilation {
     // An inferred return type that an untyped `return` leaves to the peer of every `return`
     [[nodiscard]] auto infer_peer_return(instance& fn) -> result<void>;
     // Analyzes a body whose return type is inferred now, since a caller needs that type
+    // The generator a frame belongs to
+    [[nodiscard]] auto generator_of(const sema::type& frame) const -> stdx::option<generator_info&>;
     [[nodiscard]] auto infer_return(instance& fn, const unit& caller, const source& use)
         -> result<void>;
     // The function type a bodyless literal written as a value spells
@@ -1072,6 +1074,18 @@ class compilation {
     auto               check_call_modifiers() -> void;
     auto               check_call_modifier(const modified_call& site) -> void;
     [[nodiscard]] auto analyze_body(instance& fn) -> result<void>;
+
+    // Generators (generators.cc)
+    // `Generator(frame, yields)` for a `gen fn` named `name`, whose frame `@resume` finds it by
+    [[nodiscard]] auto make_generator(analyzer&        sig,
+                                      const unit&      u,
+                                      std::string_view name,
+                                      sema::type&      yields,
+                                      const source& src) -> result<gsl::not_null<generator_info*>>;
+    // Lets a generator's frame be measured before its body is otherwise analyzed
+    auto settle_on_demand(instance& fn) -> void;
+    // Splits a `gen fn`'s body into its resume function, and makes `constructor` fill its frame
+    [[nodiscard]] auto analyze_generator(instance& fn, gir::function& constructor) -> result<void>;
     // A declaration whose whole value is `@compileError(...)`, which fires where it is used
     [[nodiscard]] auto is_deferred_error(const unit& u, const decl& d) const -> bool;
     [[nodiscard]] auto deferred_error_message(const unit& u, const decl& d) const -> std::string;
@@ -1117,6 +1131,7 @@ class compilation {
     std::vector<std::vector<decl_state>>    decls_;
     // Instances and nominals are referenced by address, so the arena keeps them in place
     std::vector<gsl::not_null<instance*>> instances_;
+    ankerl::unordered_dense::map<const sema::type*, gsl::not_null<generator_info*>> generators_;
     std::vector<local_fn>                 local_fns_;
     ankerl::unordered_dense::map<gsl::not_null<const sema::type*>, gsl::not_null<instance*>>
         closure_bodies_;
