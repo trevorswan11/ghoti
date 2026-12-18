@@ -459,7 +459,8 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
             }
         }
 
-        if (comp_.indexing(u_)) { note_type(inst, *value); }
+        // A memory builtin's buffer view sits on its argument, which was typed as itself
+        if (comp_.indexing(u_) && mod().tag_of(inst) != tag::mem_view) { note_type(inst, *value); }
         values_.insert_or_assign(inst, std::move(*value));
         if (jump_) { return flow{}; }
         if (!is_comptime() && terminated()) { return flow{}; }

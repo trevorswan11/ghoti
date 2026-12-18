@@ -682,4 +682,21 @@ TEST_CASE("hover on a typed pack and a pack of types shows them as written") {
     CHECK(count.contains("fn(comptime Ts: type...): usize"));
 }
 
+TEST_CASE("hover on a memory builtin's buffers shows their types (#1332)") {
+    constexpr std::string_view source{
+        "const copy = fn(from: []u8, into: []mut u8, fill: u8): void {\n"
+        "    @memcpy(into, from);\n"
+        "    @memmove(into, from);\n"
+        "    @memset(into, fill);\n"
+        "};\n"
+        "pub const main = fn(): void {\n"
+        "    let backing: [4]mut u8 = undefined;\n"
+        "    copy(\"abcd\", backing[..], 0);\n"
+        "};\n"};
+    CHECK(hover_code(source, {1, 12}) == "into: []mut u8");
+    CHECK(hover_code(source, {1, 18}) == "from: []u8");
+    CHECK(hover_code(source, {2, 19}) == "from: []u8");
+    CHECK(hover_code(source, {3, 18}) == "fill: u8");
+}
+
 } // namespace ghoti::tests
