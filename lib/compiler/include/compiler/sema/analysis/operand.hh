@@ -102,8 +102,6 @@ struct place {
     gsl::not_null<sema::type*> pointee;
     bool                       is_mutable;
     stdx::option<union_field>  pending{};
-    // A by-value parameter's own copy, whose array fields read with mutable elements
-    bool owned_copy{false};
     // A bit-packed field, read and written as bits of its aggregate
     stdx::option<packed_bits> packed{};
     // A vector's lane, read and written through its whole vector
@@ -207,8 +205,6 @@ struct slot_value {
     stdx::option<ip::index> known{};
     // An immutable binding spilled only to be addressed, whose value reads use directly
     stdx::option<gir::value> origin{};
-    // A by-value parameter's own copy, whose array fields read with mutable elements
-    bool owned_copy{false};
     // An immutable binding of a constant global's value
     bool global_value{false};
     // The known value of a binding built at runtime, which only vector conversions read

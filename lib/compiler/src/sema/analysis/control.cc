@@ -318,18 +318,6 @@ auto analyzer::is_constant_global(const gir::value& address) -> bool {
     return false;
 }
 
-auto analyzer::read_only_view(sema::type& type, const source& src)
-    -> result<gsl::not_null<sema::type*>> {
-    if (const auto view{frozen(comp_.ctx(), type)}) { return &*view; }
-    return comp_.report(
-        u_,
-        src,
-        sema::error::ASSIGNMENT_TO_CONST,
-        fmt::format("'{}' has `mut` elements a view could write, and this one is in "
-                    "read-only memory; read it by value or make the global `let mut`",
-                    comp_.ctx().type_display_name(type)));
-}
-
 auto analyzer::array_slice(const incoming& arm, const source& src) -> result<operand> {
     const auto address{TRY(arm_address(arm, src))};
     return operand{TRY(slice_of_array(address, type_of(arm.value)))};

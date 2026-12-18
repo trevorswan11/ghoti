@@ -930,12 +930,8 @@ auto analyzer::for_capture_type(const source&      src,
     const auto  iterable{loop.iterables[at]};
     const bool  named{iterable.is<ast::identifier_expr>() || iterable.is<ast::dot_expr>() ||
                       iterable.is<ast::index_expr>() || iterable.is<ast::dereference_expr>()};
-    // An array's constness is its elements' mutability, which the view keeps
-    auto& viewed{elem.get_kind() == sema::type_kind::ARRAY
-                     ? elem
-                     : *comp_.ctx().pool.with_const(elem, false)};
     return alias_type(modifier,
-                      viewed,
+                      *comp_.ctx().pool.with_const(elem, false),
                       {.is_const = is_const, .is_addressable = named, .is_poly = is_poly},
                       "array or slice",
                       loop.captures[at].payload);

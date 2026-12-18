@@ -1754,20 +1754,6 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
         value = TRY(concrete(init, src));
     }
 
-    // Mutable elements live in comptime memory, which slices of them may write
-    if (is_comptime() && !gir_fn_) {
-        auto& type{type_of(value)};
-        if (holds_mutable_elements(type)) {
-            return comp_.new_alloc({
-                .type                = type,
-                .contents            = {.whole = TRY(require_comptime(value, src)), .parts = {}},
-                .frame               = frame_,
-                .runtime_depth       = absolute_runtime_depth(),
-                .keeps_comptime_type = false,
-            });
-        }
-    }
-
     if (is_comptime()) { return value; }
     if (sema::is_vector(type_of(value))) {
         TRY(require_runtime(src));

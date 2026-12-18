@@ -497,13 +497,6 @@ auto analyzer::borrow_argument(const sema::type& param,
             return borrow_copy(TRY(resolve_value(arg, src)));
         }
 
-        // Elements the value doesn't let anything write, or read-only memory, lend a copy
-        auto&      given_ref{comp_.ctx().get_reference(sema::types::mut::CONSTANT, type_of(given))};
-        const bool read_only{given.is<global_const>() && holds_mutable_elements(underlying)};
-        if (read_only || !writes_permitted(given_ref, ref_type)) {
-            return borrow_copy(TRY(resolve_value(arg, src)));
-        }
-
         // An element or field read by value is borrowed where it lives, not from the read's copy
         if (const auto at{TRY(read_place(arg, src))}) {
             if (TRY(under_aligned(*at))) { return borrow_copy(TRY(resolve_value(arg, src))); }
