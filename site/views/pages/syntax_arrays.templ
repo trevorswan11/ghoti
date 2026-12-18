@@ -13,6 +13,8 @@ templ SyntaxArraysPage() {
 			</ul>
 		</li>
 		<li>Arrays are immutably sized, though internal elements can be mutable based on the provided type</li>
+		<li><code>mut</code> belongs to the array it's written on. <code>[3][2]mut u8</code> is three rows of <code>[2]mut u8</code>: <code>a[i][j] = x</code> writes an element, but <code>a[i] = row</code> and a <code>{ "|&mut row|" }</code> capture are errors since the rows aren't <code>mut</code>. <code>[3]mut [2]u8</code> is the reverse, and <code>[3]mut [2]mut u8</code> allows both</li>
+		<li>A pointer, reference or slice keeps that mutability at every level: <code>^[3][2]u8</code> never becomes <code>^[3][2]mut u8</code>, and a view of a module-level <code>const</code> sees its arrays without <code>mut</code> elements, since the constant is read-only</li>
 		<li>A trailing comma is allowed, but not required</li>
 	</ul>
 	<pre>

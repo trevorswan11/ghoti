@@ -260,7 +260,10 @@ namespace {
 } // namespace
 
 auto element_view(sema::context& ctx, sema::type& elem, bool constant) -> sema::type& {
-    if (sema::pointee_of(elem) || elem.get_kind() == sema::type_kind::SLICE) { return elem; }
+    if (sema::pointee_of(elem) || elem.get_kind() == sema::type_kind::SLICE ||
+        elem.get_kind() == sema::type_kind::ARRAY) {
+        return elem;
+    }
     return *ctx.pool.with_const(elem, constant);
 }
 
@@ -1382,7 +1385,7 @@ auto analyzer::reference_to(ref operand_ref, u32 bits, bool is_pointer, const so
 
     // A known value's address at compile time holds the value, which nothing may write through
     if (const auto known{comptime_value(target)}; known && is_comptime() && !is_mut) {
-        auto& pointee{type_of(target)};
+        auto& pointee{*TRY(read_only_view(type_of(target), src))};
         auto& address_type{is_pointer ? ctx.get_pointer(mut, pointee)
                                       : ctx.get_reference(mut, pointee)};
         // A module constant's address names its global too, which runtime code reads
@@ -1506,7 +1509,9 @@ auto analyzer::reference_to(ref operand_ref, u32 bits, bool is_pointer, const so
                                                 : messages::MUTABLE_ADDRESS_OF_IMMUTABLE});
     }
 
-    auto& pointee{*slot.pointee};
+    // A constant global's memory is read-only, whatever elements its type calls `mut`
+    auto& pointee{is_constant_global(slot.address) ? *TRY(read_only_view(*slot.pointee, src))
+                                                   : *slot.pointee};
     auto& result_type{is_pointer ? ctx.get_pointer(mut, pointee) : ctx.get_reference(mut, pointee)};
     return gir::value{builder_.emit_address_of(slot.address, result_type), result_type};
 }

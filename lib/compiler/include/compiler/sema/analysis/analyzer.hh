@@ -928,8 +928,9 @@ class analyzer {
     [[nodiscard]] auto
     borrow_argument(const sema::type& param, ref arg, const use_site& site, const source& src)
         -> result<stdx::option<operand>>;
-    // Where a runtime read of an element or field, as `xs[i]` or `s.f` reads from
-    [[nodiscard]] auto argument_place(ref arg, const source& src) -> result<stdx::option<place>>;
+    // Where a runtime read like `xs[i]` or `s.f` reads from, within globals too with `globals`
+    [[nodiscard]] auto read_place(ref arg, const source& src, bool globals = false)
+        -> result<stdx::option<place>>;
     // A `&type` to a copy of `value` that lives for the call
     [[nodiscard]] auto borrow_copy(const operand& value, sema::type& type, const source& src)
         -> result<operand>;
@@ -1791,6 +1792,9 @@ class analyzer {
     [[nodiscard]] auto comptime_field_place(const comptime_place& p,
                                             std::string_view      name,
                                             const source&         src) -> result<operand>;
+    // Where a read like `xs[i]` or `s.f` of an array or struct in comptime memory reads from
+    [[nodiscard]] auto comptime_read_place(ref r, const source& src)
+        -> result<stdx::option<comptime_place>>;
     [[nodiscard]] auto analyze_let_value(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_const_local(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_store(inst_id inst) -> result<operand>;
@@ -1825,8 +1829,11 @@ class analyzer {
     [[nodiscard]] auto
     unload(gir::segment& seg, const gir::value& v, sema::type& type, bool only_global = false)
         -> stdx::option<gir::value>;
-    // Whether `address` is a constant global's address, taken in the function being built
+    // Whether `address` is in a constant global, taken in the function being built
     [[nodiscard]] auto is_constant_global(const gir::value& address) -> bool;
+    // `type` as a view into read-only memory sees it, an error when a struct's `mut` elements stay
+    [[nodiscard]] auto read_only_view(sema::type& type, const source& src)
+        -> result<gsl::not_null<sema::type*>>;
     [[nodiscard]] auto analyze_block(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_loop(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_condbr(inst_id inst) -> result<operand>;

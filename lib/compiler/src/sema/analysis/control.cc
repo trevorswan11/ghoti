@@ -299,15 +299,35 @@ auto analyzer::unload(gir::segment& seg, const gir::value& v, sema::type& type, 
 
 auto analyzer::is_constant_global(const gir::value& address) -> bool {
     if (!gir_fn_) { return false; }
-    for (u32 id{0};; ++id) {
-        const auto seg{gir_fn_->get_segment_opt(gir::segment_id{id})};
-        if (!seg) { return false; }
-        for (const auto& inst : seg->get_instructions()) {
-            if (inst->result == address.data) {
-                return inst->kind == gir::instruction_kind::GLOBAL_ADDR && inst->is_const;
+    const auto def{[&](const gir::value& v) -> stdx::option<const gir::instruction&> {
+        for (u32 id{0};; ++id) {
+            const auto seg{gir_fn_->get_segment_opt(gir::segment_id{id})};
+            if (!seg) { return stdx::none; }
+            for (const auto& inst : seg->get_instructions()) {
+                if (inst->result == v.data) { return *inst; }
             }
         }
+    }};
+
+    // A field or element of a constant global is in its read-only memory too
+    for (auto at{def(address)}; at;) {
+        if (at->kind == gir::instruction_kind::GLOBAL_ADDR) { return at->is_const; }
+        if (at->kind != gir::instruction_kind::GET_ELEMENT_PTR || at->operands.empty()) { break; }
+        at = def(at->operands[0]);
     }
+    return false;
+}
+
+auto analyzer::read_only_view(sema::type& type, const source& src)
+    -> result<gsl::not_null<sema::type*>> {
+    if (const auto view{frozen(comp_.ctx(), type)}) { return &*view; }
+    return comp_.report(
+        u_,
+        src,
+        sema::error::ASSIGNMENT_TO_CONST,
+        fmt::format("'{}' has `mut` elements a view could write, and this one is in "
+                    "read-only memory; read it by value or make the global `let mut`",
+                    comp_.ctx().type_display_name(type)));
 }
 
 auto analyzer::array_slice(const incoming& arm, const source& src) -> result<operand> {

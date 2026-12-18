@@ -533,6 +533,35 @@ auto holds_types(const sema::type& type) -> bool {
     return false;
 }
 
+auto holds_mutable_elements(const sema::type& type) -> bool {
+    ankerl::unordered_dense::set<gsl::not_null<const sema::type*>> seen;
+    std::vector<gsl::not_null<const sema::type*>>                  pending{&type};
+    while (!pending.empty()) {
+        const auto& at{*pending.back()};
+        pending.pop_back();
+        if (!seen.insert(&at).second) { continue; }
+
+        if (const auto arr{at.get_data().as_opt<sema::types::array>()}) {
+            if (!at.is_constant()) { return true; }
+            pending.emplace_back(&arr->underlying);
+        } else if (const auto st{at.get_data().as_opt<sema::types::struct_t>()}) {
+            for (const auto field : st->fields) {
+                if (field) { pending.emplace_back(field.get()); }
+            }
+        }
+    }
+    return false;
+}
+
+auto frozen(sema::context& ctx, sema::type& type) -> stdx::option<sema::type&> {
+    if (!holds_mutable_elements(type)) { return type; }
+    const auto arr{type.get_data().as_opt<sema::types::array>()};
+    if (!arr) { return stdx::none; }
+    const auto elem{frozen(ctx, arr->underlying)};
+    if (!elem) { return stdx::none; }
+    return ctx.get_array(sema::types::mut::CONSTANT, arr->null_terminated, arr->len, *elem);
+}
+
 auto compilation::linkage_of(const decl& d) noexcept -> gir::linkage {
     if (d.has(decl_flags::EXPORT)) { return gir::linkage::EXPORT; }
     if (d.has(decl_flags::PUBLIC)) { return gir::linkage::PUBLIC; }

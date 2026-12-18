@@ -186,4 +186,142 @@ TEST_CASE("Nested array mutated in a comptime function") {
     )") == 72);
 }
 
+TEST_CASE("Rows of `[N][M]mut T` are fixed while their elements are written") {
+    CHECK(helpers::compile_and_run(R"(
+        const fill = fn(row: []mut u8, v: u8): void { for (row) |&mut x| { *x = v; } };
+
+        pub const main = fn(): i32 {
+            let a: [3][2]mut u8 = .{ .{ 1, 2 }, .{ 3, 4 }, .{ 5, 6 } };
+            a[1][0] = 9;
+            let p = ^mut a[2][1];
+            *p = 7;
+            fill(a[0][0..], 4);
+            let s: []mut u8 = a[0][0..];
+            s[1] = 8;
+            for (a) |&row| { row[0] += 1; }
+            for (a[2]) |&mut x| { *x += 10; }
+            return @intCast(i32, a[1][0]) + @intCast(i32, a[2][0]) + @intCast(i32, a[2][1]) +
+                   @intCast(i32, a[0][0]) + @intCast(i32, a[0][1]);
+        };
+    )") == 10 + 16 + 17 + 5 + 8);
+}
+
+TEST_CASE("A `[N]mut` field of a `let` struct is written in place by a loop") {
+    CHECK(helpers::compile_and_run(R"(
+        const S = struct { items: [2]mut u8 };
+        pub const main = fn(): i32 {
+            let s: S = .{ .items = .{ 1, 2 } };
+            for (s.items) |&mut x| { *x += 5; }
+            return @intCast(i32, s.items[0]) * 10 + @intCast(i32, s.items[1]);
+        };
+    )") == 67);
+}
+
+TEST_CASE("Nested and field `[N]mut` elements are written at compile time under a `let`") {
+    CHECK(helpers::compile_and_run(R"(
+        const S = struct { items: [2]mut u8, n: u8 };
+        const make = fn(): S {
+            let s: S = .{ .items = .{ 1, 2 }, .n = 3 };
+            s.items[0] = 10;
+            return s;
+        };
+        const grid = fn(): [2][2]mut u8 {
+            let g: [2][2]mut u8 = .{ .{ 1, 2 }, .{ 3, 4 } };
+            g[0][0] = 5;
+            for (g[1]) |&mut x| { *x += 1; }
+            return g;
+        };
+        const copied = fn(): u8 {
+            let t: S = .{ .items = .{ 1, 1 }, .n = 1 };
+            let u = t;
+            t.items[0] = 4;
+            return u.items[0] * 10 + t.items[0];
+        };
+        const S1 = make();
+        const G = grid();
+        const C = copied();
+        pub const main = fn(): i32 {
+            return @intCast(i32, S1.items[0] + G[0][0] + G[1][0] + G[1][1] + C);
+        };
+    )") == 10 + 5 + 4 + 5 + 14);
+}
+
+TEST_CASE("A `[N]mut` row or field of a constant global is read-only") {
+    CHECK(helpers::compile_and_run(R"(
+        const S = struct { items: [2]mut u8 };
+        const G: S = .{ .items = .{ 1, 2 } };
+        const H: [2][2]mut u8 = .{ .{ 1, 2 }, .{ 3, 4 } };
+        pub const main = fn(): i32 {
+            let mut t: u8 = 0;
+            for (G.items) |x| { t += x; }
+            let s: []u8 = H[1][0..];
+            return @intCast(i32, t + s[1] + G.items[1]);
+        };
+    )") == 3 + 4 + 2);
+}
+
+TEST_CASE("Pointers, references and slices write nested `mut` elements") {
+    CHECK(helpers::compile_and_run(R"(
+        const by_ref = fn(r: &[3][2]mut u8): void { r[0][0] = 10; };
+        const by_slice = fn(s: [][2]mut u8): void { s[1][0] = 20; };
+        const row = fn(s: []mut u8): void { s[1] = 30; };
+
+        pub const main = fn(): i32 {
+            let a: [3][2]mut u8 = .{ .{ 1, 2 }, .{ 3, 4 }, .{ 5, 6 } };
+            let p = ^a;
+            p[2][0] = 40;
+            let q: ^[2]mut u8 = ^a[2];
+            q[1] = 50;
+            by_ref(&a);
+            by_slice(&a);
+            let s: [][2]mut u8 = a[0..];
+            row(s[1][0..]);
+            for (s) |&r| { r[0] += 1; }
+            return @intCast(i32, a[0][0]) + @intCast(i32, a[1][0]) + @intCast(i32, a[1][1]) +
+                   @intCast(i32, a[2][0]) + @intCast(i32, a[2][1]);
+        };
+    )") == 11 + 21 + 30 + 41 + 50);
+}
+
+TEST_CASE("An implicit `&T` borrow lends a copy where borrowing in place would write") {
+    CHECK(helpers::compile_and_run(R"(
+        const S = struct {
+            items: [2]mut u8,
+            pub const poke = fn(&self): void { self.items[0] = 90; };
+        };
+        const H: [2]mut u8 = .{ 1, 2 };
+        const G: S = .{ .items = .{ 3, 4 } };
+        const flat = fn(r: &[2]mut u8): void { r[0] = 90; };
+        const nested = fn(r: &[2][2]mut u8): void { r[0][0] = 90; };
+        const holder = fn(s: &S): void { s.items[0] = 90; };
+
+        pub const main = fn(): i32 {
+            let a: [2]u8 = .{ 5, 6 };
+            let b: [2][2]u8 = .{ .{ 7, 8 }, .{ 9, 10 } };
+            flat(a);
+            nested(b);
+            flat(H);
+            holder(G);
+            G.poke();
+            return @intCast(i32, a[0]) + @intCast(i32, b[0][0]) + @intCast(i32, H[0]) +
+                   @intCast(i32, G.items[0]);
+        };
+    )") == 5 + 7 + 1 + 3);
+}
+
+TEST_CASE("A constant global is read through pointers, references and slices of it") {
+    CHECK(helpers::compile_and_run(R"(
+        const H: [2][2]mut u8 = .{ .{ 1, 2 }, .{ 3, 4 } };
+        const total = fn(s: [][2]u8): u8 { return s[0][0] + s[1][1]; };
+        pub const main = fn(): i32 {
+            let p = ^H;
+            let r = &H[1];
+            let s: [][2]u8 = H[0..];
+            let mut t: u8 = 0;
+            for (H) |&row| { t += row[1]; }
+            return @intCast(i32, p[1][0] + r[0] + s[1][1] + total(&H) + t);
+        };
+    )") == 3 + 3 + 4 + 5 + 6);
+}
+
 } // namespace ghoti::tests
