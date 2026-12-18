@@ -6,6 +6,7 @@ pub const Future = builtin.Future;
 pub const Poll = builtin.Poll;
 pub const Context = builtin.Context;
 pub const Waker = builtin.Waker;
+pub const AsyncFrame = builtin.AsyncFrame;
 
 import "combinators.gh" as combinators;
 

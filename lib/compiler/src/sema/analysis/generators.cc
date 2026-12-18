@@ -22,6 +22,7 @@
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/layout.hh"
+#include "compiler/gir/place.hh"
 #include "compiler/gir/split.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/analyzer.hh"
@@ -263,6 +264,8 @@ auto compilation::analyze_generator(instance& fn, gir::function& constructor) ->
         return gir::measured{.size  = gir::size_of(type, layout),
                              .align = gir::align_of(type, layout)};
     }};
+    // What the body places stays in its frame, and it returns no result slot of its own
+    gir::place_results(body, {.result_slot = false});
     const auto split{gir::split(
         body, resume, ctx_, [&](gir::builder& b) { return emit_finished(b, gen); }, measure)};
     if (holds_frame(split.layout, *gen.frame)) {

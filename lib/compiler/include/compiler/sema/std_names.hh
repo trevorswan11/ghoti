@@ -76,6 +76,13 @@ inline constexpr std::array STD_REEXPORTED_TYPE_NAMES{
     std_name{"ReduceOp", "std.simd.ReduceOp"},
     std_name{"Test", "std.testing.Test"},
     std_name{"ExitCode", "std.process.ExitCode"},
+    std_name{"Iterator", "std.iter.Iterator"},
+    std_name{"Generator", "std.iter.Generator"},
+    std_name{"Future", "std.async.Future"},
+    std_name{"Poll", "std.async.Poll"},
+    std_name{"Context", "std.async.Context"},
+    std_name{"Waker", "std.async.Waker"},
+    std_name{"AsyncFrame", "std.async.AsyncFrame"},
 };
 
 // The std path of the `builtin` declaration `name`, if it has one

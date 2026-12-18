@@ -1678,6 +1678,8 @@ auto llvm_lowering::lower_function(const gir::function& fn) -> llvm::Function* {
         auto* result{builder_.CreateAlloca(result_ty, nullptr, "result")};
         placed_.results.insert(result);
         set_local(*slot, result);
+        // A local returned in place is found in the result slot
+        describe_variable(*slot);
     }
 
     // Each named parameter, numbered from 1 as the signature is written

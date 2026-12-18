@@ -45,6 +45,9 @@ constexpr std::array PROBES{
     probe{"callable", "(fn(): i32)"},
     probe{"anonymous_with", "(i32, std.cmp.Equatable)"},
     probe{"return_type", "(fn(): i32)"},
+    probe{"Poll", "(i32)"},
+    probe{"Generator", "(u8, i32)"},
+    probe{"AsyncFrame", "(u8, i32)"},
 };
 
 [[nodiscard]] auto probe_of(std::string_view name) -> std::string_view {
