@@ -127,9 +127,9 @@ auto sized_array_mut_error(const syntax::token_t& mut, const syntax::token_t& ne
                              mut};
     // The `mut` and the space after it, when the element type follows on the same line
     const source_location start{mut.line, mut.column};
-    const source_location end{next.line == mut.line ? source_location{next.line, next.column}
-                                                    : source_location{mut.line,
-                                                                      mut.column + mut.slice.size()}};
+    const source_location end{next.line == mut.line
+                                  ? source_location{next.line, next.column}
+                                  : source_location{mut.line, mut.column + mut.slice.size()}};
     error.with_fix("Remove `mut`",
                    {{.span = source_span{start, end}, .replacement = {}}},
                    fix_applicability::MACHINE);
