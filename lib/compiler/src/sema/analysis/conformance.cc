@@ -732,9 +732,18 @@ auto compilation::check_conformance(impl_instance& applied) -> void {
                 what     = fmt::format("parameter {} type", p - first + 1);
             }
         }
+        // An `async fn` or `gen fn` requirement is met by one of the same kind with that output
+        auto&      returned{got_sig->return_type};
+        const auto kind{frame_kind_of(im, method.func)};
+        const auto made{fn->fn->generator};
+        if (!mismatch && kind && (!made || made->context.has_value() != *kind)) {
+            mismatch = true;
+            what     = *kind ? "kind, which must be `async fn`," : "kind, which must be `gen fn`,";
+        }
+        auto& compared{kind && made ? *made->yields : returned};
         if (!mismatch) {
             if (const auto wanted{eval(ret)};
-                wanted && !sema::is_same_unqualified(*wanted, got_sig->return_type)) {
+                wanted && !sema::is_same_unqualified(*wanted, compared)) {
                 mismatch = true;
                 what     = "return type";
             }

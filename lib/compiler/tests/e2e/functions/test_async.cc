@@ -272,4 +272,107 @@ TEST_CASE("an `.await` inside a `defer` runs to the end, even while cancelling")
     )")) == 7);
 }
 
+TEST_CASE("an async closure keeps what it captures for its future") {
+    CHECK(helpers::compile_and_run(with_runtime(R"(
+        pub const main = fn(): i32 {
+            let base: i32 = 5;
+            let add = async fn(x: i32): i32 |base| {
+                return Pending{ .left = 1, .value = x }.await + base;
+            };
+            return run(add(3));
+        };
+    )")) == 8);
+}
+
+TEST_CASE("a future is awaited through a reference, a `dyn` one included") {
+    CHECK(helpers::compile_and_run(with_runtime(R"(
+        const twice = async fn(x: i32): i32 {
+            return Pending{ .left = 1, .value = x }.await * 2;
+        };
+        const erased = async fn(f: &mut dyn builtin.Future(Output = i32)): i32 {
+            return f.await + 1;
+        };
+        const direct = async fn(f: &mut @TypeOf(twice(0))): i32 {
+            return f.await + 2;
+        };
+
+        pub const main = fn(): i32 {
+            let mut a = twice(10);
+            let mut b = twice(5);
+            return run(erased(&mut a)) + run(direct(&mut b)); // 21 + 12
+        };
+    )")) == 33);
+}
+
+TEST_CASE("an interface's async method dispatches statically to each impl's") {
+    CHECK(helpers::compile_and_run(with_runtime(R"(
+        const Source = interface {
+            pub const read = async fn(&mut self): i32;
+        };
+        const Counter = struct { n: i32 };
+        impl Source for Counter {
+            pub const read = async fn(&mut self): i32 {
+                self.n += 1;
+                return Pending{ .left = 1, .value = self.n }.await;
+            };
+        }
+        const total = async fn(s: &mut impl Source): i32 {
+            return s.read().await + s.read().await;
+        };
+
+        pub const main = fn(): i32 {
+            let mut c = Counter{ .n = 0 };
+            return run(total(&mut c));
+        };
+    )")) == 3);
+
+    CHECK(helpers::raised(R"(
+        const Source = interface { pub const read = async fn(&mut self): i32; };
+        const Plain = struct { n: i32 };
+        impl Source for Plain { pub const read = fn(&mut self): i32 { return self.n; }; }
+        pub const main = fn(): void { let mut p = Plain{ .n = 1 }; _ = p.read(); };
+    )",
+                          sema::error::IMPL_SIGNATURE_MISMATCH));
+    CHECK(helpers::raised(R"(
+        const Source = interface { pub const read = async fn(&mut self): i32; };
+        const use = fn(s: &mut dyn Source): void { _ = s; };
+    )",
+                          sema::error::DYN_BY_VALUE_SELF));
+}
+
+TEST_CASE("a `@[pinned]` struct is never copied out of a place") {
+    CHECK(helpers::raised(R"(
+        @[pinned] const Node = struct { v: i32 };
+        pub const main = fn(): i32 {
+            let mut a = Node{ .v = 1 };
+            let b = a;
+            return b.v;
+        };
+    )",
+                          sema::error::PINNED_COPY));
+    CHECK(helpers::compile_and_run(R"(
+        @[pinned] const Node = struct { v: i32 };
+        const make = fn(v: i32): Node { return .{ .v = v }; };
+        pub const main = fn(): i32 {
+            let mut a = make(4);
+            a.v += 1;
+            return a.v;
+        };
+    )") == 5);
+    CHECK(helpers::raised("@[pinned] const N = 3;", sema::error::ILLEGAL_ATTRIBUTE));
+}
+
+TEST_CASE("`take` moves a future that was never polled, leaving one that's finished") {
+    CHECK(helpers::compile_and_run(with_runtime(R"(
+        const twice = async fn(x: i32): i32 {
+            return Pending{ .left = 1, .value = x }.await * 2;
+        };
+
+        pub const main = fn(): i32 {
+            let mut f = twice(7);
+            return run(f.take());
+        };
+    )")) == 14);
+}
+
 } // namespace ghoti::tests

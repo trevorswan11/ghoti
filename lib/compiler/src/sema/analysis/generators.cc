@@ -363,11 +363,22 @@ auto analyzer::analyze_await_future(inst_id inst) -> result<operand> {
         }
         return spill(TRY(as_runtime(value, src)), *ctx.pool.value_type(type), false);
     }};
-    const auto future{TRY(locate())};
+    auto       found{TRY(locate())};
+    // A variable holding a reference awaits what it refers to
+    if (found.pointee->get_kind() == sema::type_kind::REFERENCE && !found.pointee->is_constant()) {
+        auto& referent{*sema::pointee_of(*found.pointee)};
+        found = place{.address = load(found), .pointee = &referent, .is_mutable = true};
+    }
+    const auto future{found};
     auto&      future_type{*future.pointee};
-    const auto applied{TRY(prelude_impl(future_type, "Future", src))};
-    const auto output{applied ? TRY(associated_type(*applied, "Output", src)) : stdx::none};
-    if (!applied || !output) {
+    const auto dyn{future_type.get_data().as_opt<sema::types::dyn_t>()};
+    const auto dyn_output{dyn ? future_output_of(*dyn, src) : stdx::none};
+    const auto applied{dyn ? stdx::option<impl_instance&>{}
+                           : TRY(prelude_impl(future_type, "Future", src))};
+    const auto output{dyn_output ? dyn_output
+                      : applied  ? TRY(associated_type(*applied, "Output", src))
+                                 : stdx::none};
+    if ((!applied && !dyn_output) || !output) {
         return comp_.report(
             u_,
             src,
@@ -380,13 +391,24 @@ auto analyzer::analyze_await_future(inst_id inst) -> result<operand> {
     const auto&          cx{*gir_fn_->get_params()[2]};
     const auto&          cancelling{*gir_fn_->get_params()[1]};
     const gir::value     arrived{builder_.emit_alloca(*output), *output};
+    const gir::value     self{future.address.data,
+                              ctx.get_reference(sema::types::mut::MUTABLE, future_type)};
+    // A `dyn` is polled through its vtable, by the prelude's helper for it
+    const auto           dispatch{[&](std::string_view method) -> result<operand> {
+        if (!dyn) {
+            std::vector<operand> args{operand{self}, operand{gir::value{cx.id, cx.type}}};
+            return call_impl_method(*applied, method, std::move(args), src);
+        }
+        const auto helper{
+            TRY(comp_.prelude_decl(method == "poll" ? "poll_dyn" : "poll_cancel_dyn", u_, src))};
+        std::vector<call_arg> args;
+        args.emplace_back(call_arg{.value = operand{interned_type(*output)}});
+        args.emplace_back(call_arg{.value = operand{self}});
+        args.emplace_back(call_arg{.value = operand{gir::value{cx.id, cx.type}}});
+        return call_generic(*helper.as<generic_ref>().fn, std::move(args), src, src);
+    }};
     const auto           call{[&](std::string_view method) -> result<gir::value> {
-        std::vector<operand> args;
-        args.emplace_back(gir::value{future.address.data,
-                                     ctx.get_reference(sema::types::mut::MUTABLE, future_type)});
-        args.emplace_back(gir::value{cx.id, cx.type});
-        const auto polled{
-            TRY(as_runtime(TRY(call_impl_method(*applied, method, std::move(args), src)), src))};
+        const auto polled{TRY(as_runtime(TRY(dispatch(method)), src))};
         return spill(polled, *polled.type, false).address;
     }};
     auto&      resumed{*generating_->resumed};
@@ -463,6 +485,14 @@ auto analyzer::analyze_await_future(inst_id inst) -> result<operand> {
 
     switch_to(done);
     return operand{load(place{.address = arrived, .pointee = &*output, .is_mutable = false})};
+}
+
+auto analyzer::future_output_of(const sema::types::dyn_t& dyn, const source& src)
+    -> stdx::option<sema::type&> {
+    const auto future{comp_.prelude_type("Future", u_, src)};
+    if (!future || &dyn.interface != future->get()) { return stdx::none; }
+    const auto& names{dyn.interface.get_data().as<sema::types::interface_t>().assoc_type_names};
+    return *dyn.assoc_bindings[named_field(names, "Output")];
 }
 
 auto analyzer::analyze_some_residual(inst_id inst) -> result<operand> {

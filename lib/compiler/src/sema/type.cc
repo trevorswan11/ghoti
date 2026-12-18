@@ -871,6 +871,7 @@ auto is_generic_type(const type& t, bool unmodified) noexcept -> bool {
 auto is_pinned(const type& t) noexcept -> bool {
     if (t.get_kind() == type_kind::FRAME) { return true; }
     if (const auto st{t.get_data().as_opt<types::struct_t>()}) {
+        if (st->is_pinned) { return true; }
         for (usize i{0}; i < st->fields.size(); ++i) {
             if (st->fields[i] && is_pinned(*st->fields[i])) { return true; }
         }

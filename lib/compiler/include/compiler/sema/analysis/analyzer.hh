@@ -2673,6 +2673,9 @@ class analyzer {
     auto mark_finished() -> void;
     // `x.await` in an `async fn`, which polls `x` and suspends while it's pending
     [[nodiscard]] auto analyze_await_future(inst_id inst) -> result<operand>;
+    // A `dyn builtin.Future`'s output, none for a `dyn` of another interface
+    [[nodiscard]] auto future_output_of(const sema::types::dyn_t& dyn, const source& src)
+        -> stdx::option<sema::type&>;
     // An `async fn`'s errdefer capture on a failure path: `.some(residual)`
     [[nodiscard]] auto analyze_some_residual(inst_id inst) -> result<operand>;
     // Its capture when it's cancelled: `.none`

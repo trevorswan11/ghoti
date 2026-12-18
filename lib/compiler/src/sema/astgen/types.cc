@@ -223,6 +223,8 @@ auto generator::finish_aggregate(source src)
 }
 
 auto generator::struct_decl(source src, const ast::struct_expr& node) -> ref {
+    // Taken first, so a struct its fields name isn't pinned too
+    const bool pinned{std::exchange(pending_pinned_, false)};
     if (node.is_tuple()) {
         std::vector<ref> elements;
         for (const auto element : node.elements) { elements.emplace_back(type(element)); }
@@ -269,6 +271,7 @@ auto generator::struct_decl(source src, const ast::struct_expr& node) -> ref {
     if (node.is_extern) { bits |= flags::AGG_EXTERN; }
     if (node.is_packed) { bits |= flags::AGG_PACKED; }
     if (node.is_opaque) { bits |= flags::AGG_OPAQUE; }
+    if (pinned) { bits |= flags::AGG_PINNED; }
     auto record{writer()};
     record.u32_field(bits).body_field(backing);
     write_captures(record, captures, outer);

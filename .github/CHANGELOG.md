@@ -2066,3 +2066,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Cancelling: `builtin.Future` has `poll_cancel`, which gives `.some` of the output when the future finished anyway and `.none` when it stopped, and may take several polls. A future's `poll_cancel` asks the future it waits for to stop, then runs the `defer`s and `errdefer`s pending there. One that finished anyway hands back its output, which the body goes on with to its next `.await`, where cancelling applies again. A future cancelled before its first poll stops at once
     - An `.await` inside a `defer` runs to the end even while cancelling, so cleanup can wait
     - In an `async fn` an `errdefer |e|` captures an `Option` of the residual: `.some` on a failure, `.none` when the future was cancelled
+    - An interface may declare `async fn` methods, which each impl writes as an `async fn` of its own and which calls through `impl` bounds dispatch statically. Such an interface isn't `dyn`-safe, but `&mut dyn builtin.Future(Output = T)` is, and `.await` takes one, as it takes any reference to a future
+    - Async closures keep what they capture for their futures, which must not outlive the closure
+    - `@[pinned]` on a struct declaration keeps its values in place, as a generator or future is kept: copying one out of a variable or field is an error
+    - `std.async.take(&mut future)` moves a future that was never polled out of its place, leaving one that's finished

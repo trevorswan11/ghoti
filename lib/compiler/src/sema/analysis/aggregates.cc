@@ -618,7 +618,8 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
                                            false,
                                            false,
                                            valid,
-                                           flattened);
+                                           flattened,
+                                           (agg_flags & flags::AGG_PINNED) != 0);
     TRY(check_promoted_names(*n.type, src));
     for (usize i{0}; i < fields.size() && i < count; ++i) {
         note_declared_name(ast::node_id{fields[i].name}, *field_types[i]);

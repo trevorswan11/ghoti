@@ -424,6 +424,17 @@ auto analyzer::analyze_dyn_type(inst_id inst) -> result<operand> {
     for (const auto checked : reached) {
         const auto& im{*checked->owner->uir};
         for (const auto& method : comp_.interface_methods(*checked)) {
+            // Each impl's `async fn` or `gen fn` has a frame type of its own, which no vtable holds
+            if (const auto kind{frame_kind_of(im, method.func)}) {
+                return comp_.report(u_,
+                                    src,
+                                    sema::error::DYN_BY_VALUE_SELF,
+                                    fmt::format("`{}` is not `dyn`-safe: method `{}` is a `{} fn`, "
+                                                "whose frame each impl sizes differently",
+                                                iface_name,
+                                                method.name,
+                                                *kind ? "async" : "gen"));
+            }
             const auto shape{shape_of_signature(im, method.func)};
             if (shape.has_self && shape.how == ast::type_modifier::modifier::VALUE) {
                 return comp_.report(
