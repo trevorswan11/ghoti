@@ -461,6 +461,7 @@ auto compilation::mangle_type(const sema::type& t) -> std::string {
         }
         return spelled;
     }
+    case sema::type_kind::FRAME: return fmt::format("frame{}", data.as<sema::types::frame_t>().id);
     case sema::type_kind::BOUND: {
         const auto& bound{data.as<sema::types::bound_t>()};
         std::string spelled{fmt::format("bound_{}", mangle_type(bound.interface))};
