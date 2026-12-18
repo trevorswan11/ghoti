@@ -177,3 +177,41 @@ TEST_CASE("a local moved into a literal stays apart while a pointer into it is s
 }
 
 } // namespace ghoti::tests
+
+namespace ghoti::tests {
+
+TEST_CASE("an assignment is written in place only where nothing can see the difference") {
+    CHECK(helpers::compile_and_run(R"(
+        const Big = struct { a: [16]i64, x: i64, y: i64 };
+        const lit = fn(v: i64): Big { return .{ .a = @splat(v), .x = v, .y = v + 1 }; };
+        // Reads the old value through the reference it's given
+        const mk = fn(p: &Big): Big { return .{ .a = p.a, .x = p.y, .y = p.x + 100 }; };
+
+        let mut watched: ^mut Big = undefined;
+        // Reads the old value through a pointer that escaped before the call
+        const peek = fn(v: i64): Big {
+            let old = watched.x;
+            return .{ .a = @splat(v), .x = old, .y = v };
+        };
+
+        pub const main = fn(): i32 {
+            let mut w = lit(1);
+            w = lit(5);                               // x 5
+            let mut p = lit(2);
+            p = mk(&p);                               // x 3, y 102
+            let mut q = lit(3);
+            q = .{ .a = q.a, .x = q.y, .y = q.x };    // x 4, y 3
+            let mut r = lit(7);
+            watched = ^mut r;
+            r = peek(8);                              // x 7, y 8
+            let mut sum: i64 = 0;
+            for (0..3) |i| {
+                w = lit(@intCast(i64, i) + w.x);      // 5, 6, 8: sum 19
+                sum += w.x;
+            }
+            return @intCast(i32, p.x + (p.y - 100) + q.x * 10 + q.y + r.x + r.y + sum);
+        };
+    )") == 3 + 2 + 40 + 3 + 7 + 8 + 19);
+}
+
+} // namespace ghoti::tests
