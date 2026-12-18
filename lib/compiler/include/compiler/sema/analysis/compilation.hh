@@ -421,6 +421,9 @@ class compilation {
         -> result<gsl::not_null<sema::type*>>;
     // Whether `target` implements `iface` and every interface it requires
     [[nodiscard]] auto implements(sema::type& target, sema::type& iface) -> result<bool>;
+    // Why `target` misses a bound `I(Name = T)` whose interface it implements, if it does
+    [[nodiscard]] auto unmet_binding(sema::type& target, sema::type& iface)
+        -> result<stdx::option<std::string>>;
     // Which of `builtin`'s comparison interfaces `iface` is, if it is one
     [[nodiscard]] auto comparison_of(const sema::type& iface) -> stdx::option<comparison>;
 

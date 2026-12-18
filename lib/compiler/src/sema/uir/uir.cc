@@ -105,6 +105,7 @@ constexpr std::array PAT_INIT_ITEMS{field{STR, "name"}, field{REF, "pattern"}};
 constexpr std::array IMPL_BOUND_ITEMS{field{U32, "param"}, field{REFS, "interfaces"}};
 constexpr std::array REQUIREMENT_ITEMS{field{BODY, "interface"}};
 constexpr std::array WHERE_ITEMS{field{BODY, "subject"}, field{BODY, "bound"}};
+constexpr std::array RETURN_BOUND_ITEMS{field{BODY, "bound"}};
 
 constexpr std::array INT_LIT{
     field{WORDS, "limbs"}, field{U32, "width"}, field{U32, "flags", {}, INT_FLAGS}};
@@ -234,7 +235,8 @@ constexpr std::array FUNC{field{BODY, "params"},
                           field{U32, "flags", {}, FN_FLAGS},
                           field{BODY, "attrs"},
                           field{LIST, "impl_bounds", IMPL_BOUND_ITEMS},
-                          field{LIST, "where", WHERE_ITEMS}};
+                          field{LIST, "where", WHERE_ITEMS},
+                          field{LIST, "return_bound", RETURN_BOUND_ITEMS}};
 constexpr std::array RECEIVER_ITEMS{field{U32, "capture"}, field{STR, "method"}};
 constexpr std::array CLOSURE{field{REF, "func"},
                              field{LIST, "captures", CAPTURE_ITEMS},
@@ -322,7 +324,8 @@ auto schema_of(tag t) noexcept -> gsl::span<const field> {
     case tag::array_type:         return ARRAY_TYPE;
     case tag::fn_type:            return FN_TYPE;
     case tag::tuple_type:         return TUPLE_TYPE;
-    case tag::dyn_type:           return DYN_TYPE;
+    case tag::dyn_type:
+    case tag::bound_type:         return DYN_TYPE;
     case tag::struct_decl:        return STRUCT_DECL;
     case tag::union_decl:         return UNION_DECL;
     case tag::enum_decl:          return ENUM_DECL;

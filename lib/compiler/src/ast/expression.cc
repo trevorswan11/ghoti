@@ -1326,8 +1326,8 @@ auto function_expr::parse(syntax::parser& parser, bool is_extern)
         const syntax::parser::impl_sugar_scope impl_sugar{parser};
         return explicit_type::parse(parser, true);
     }())};
-    // An `impl Fn(...)` return is `auto` with an unbound constraint, unreachable next fn
-    DISCARD(parser.take_pending_impl_bound());
+    // An `impl` return is `auto` with a bound, which next fn mustn't take for a parameter's
+    auto return_bound{parser.take_pending_impl_bound().value_or(std::vector<explicit_type_id>{})};
 
     if (is_extern && parser.peek_token_is(syntax::token_type_t::LBRACE)) {
         return make_syntax_err("`extern fn(...)` names a function pointer type and cannot have a "
@@ -1396,6 +1396,8 @@ auto function_expr::parse(syntax::parser& parser, bool is_extern)
                                                             has_explicit_conv,
                                                             is_extern,
                                                             std::move(impl_bounds))};
+        parser.get_ast().get_as_mut<function_expr>(*signature).return_bound =
+            std::move(return_bound);
         if (has_defaults) { parser.note_defaulted_function(*signature, fn_start); }
         return signature;
     }
@@ -1421,9 +1423,9 @@ auto function_expr::parse(syntax::parser& parser, bool is_extern)
         literal.captures             = std::move(clause.captures);
         literal.captures_force_break = clause.force_break;
     }
-    if (!where_clause.empty()) {
-        parser.get_ast().get_as_mut<function_expr>(*fn).where_clause = std::move(where_clause);
-    }
+    auto& literal{parser.get_ast().get_as_mut<function_expr>(*fn)};
+    literal.where_clause = std::move(where_clause);
+    literal.return_bound = std::move(return_bound);
     if (has_defaults) { parser.note_defaulted_function(*fn, fn_start); }
     return fn;
 }
@@ -1459,7 +1461,7 @@ auto parse_where_clause(syntax::parser& parser)
         TRY(parser.expect_peek(tt::COLON));
         do {
             if (!item.interfaces.empty()) { parser.advance(); } // current == +
-            item.interfaces.emplace_back(TRY(explicit_type::parse(parser)));
+            item.interfaces.emplace_back(TRY(parse_interface_bound(parser)));
         } while (parser.peek_token_is(tt::PLUS));
         items.emplace_back(std::move(item));
     } while (parser.peek_token_is(tt::COMMA));

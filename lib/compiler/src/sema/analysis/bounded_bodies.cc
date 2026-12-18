@@ -110,6 +110,12 @@ auto compilation::bound_stand_in(stand_in_info& info, sema::type& iface) -> void
         pending.pop_back();
         if (std::ranges::contains(info.bounds, next)) { continue; }
         info.bounds.emplace_back(next);
+
+        // `I(Name = T)` is kept whole, so the same bound elsewhere matches, and brings `I`
+        if (const auto bound{next->get_data().as_opt<sema::types::bound_t>()}) {
+            pending.emplace_back(&bound->interface);
+            continue;
+        }
         if (const auto n{nominal_of(*next)}) {
             for (const auto& required : interface_requirements(*n)) {
                 pending.emplace_back(required.type);
@@ -258,7 +264,7 @@ auto analyzer::check_bounded_body(generic_fn& g) -> result<void> {
         const auto& at{m.src_of(params[bound.param])};
         for (const auto written : bound.interfaces) {
             auto& iface{*TRY(sig.resolve_type(written, at))};
-            if (iface.get_kind() != sema::type_kind::INTERFACE) { return {}; }
+            if (!is_bound_kind(iface.get_kind())) { return {}; }
             comp_.bound_stand_in(info, iface);
             info.written.emplace_back(&iface);
         }
@@ -271,7 +277,7 @@ auto analyzer::check_bounded_body(generic_fn& g) -> result<void> {
         const auto& at{m.src_of(item.bound.back())};
         auto&       subject{*TRY(sig.eval_type(item.subject, at))};
         auto&       iface{*TRY(sig.eval_type(item.bound, at))};
-        if (iface.get_kind() != sema::type_kind::INTERFACE) { return {}; }
+        if (!is_bound_kind(iface.get_kind())) { return {}; }
         if (const auto info{comp_.stand_in_of(subject)}) {
             comp_.bound_stand_in(*info, iface);
             info->written.emplace_back(&iface);

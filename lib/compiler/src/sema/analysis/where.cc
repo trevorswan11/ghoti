@@ -48,7 +48,7 @@ auto analyzer::failed_where_item(gsl::span<const where_check> items)
 
         // `Type: Interface`, and `Ts...: Interface` for every element of a pack
         auto& iface{*TRY(eval_type(item.bound, at))};
-        if (iface.get_kind() != sema::type_kind::INTERFACE) {
+        if (!sema::is_bound_kind(iface.get_kind())) {
             return comp_.report(u_,
                                 at,
                                 sema::error::TYPE_MISMATCH,
@@ -87,7 +87,9 @@ auto analyzer::unmet_bound(usize index, sema::type& subject, sema::type& iface, 
     // Of everything the bound requires, what the subject has and what it lacks
     std::vector<gsl::not_null<sema::type*>> required{&iface};
     for (usize next{0}; next < required.size(); ++next) {
-        const auto n{comp_.nominal_of(*required[next])};
+        auto& named{sema::bound_interface(*required[next])};
+        if (&named != required[next].get()) { required.emplace_back(&named); }
+        const auto n{comp_.nominal_of(named)};
         if (!n) { continue; }
         for (const auto& more : comp_.interface_requirements(*n)) {
             if (!std::ranges::contains(required, gsl::not_null{more.type.get()})) {
@@ -111,7 +113,12 @@ auto analyzer::unmet_bound(usize index, sema::type& subject, sema::type& iface, 
         .close   = stdx::none,
         .subject = subject,
     };
-    if (has && lacks) {
+    if (const auto why{TRY(comp_.unmet_binding(subject, iface))}) {
+        failure.close = fmt::format("'{}' implements '{}', but {}",
+                                    ctx.type_display_name(subject),
+                                    ctx.type_display_name(sema::bound_interface(iface)),
+                                    *why);
+    } else if (has && lacks) {
         failure.close = fmt::format("'{}' implements '{}', but not '{}'",
                                     ctx.type_display_name(subject),
                                     ctx.type_display_name(*has),

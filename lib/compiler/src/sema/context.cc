@@ -244,6 +244,25 @@ auto context::get_dyn(type& interface, type_span assoc_bindings) -> type& {
     return type;
 }
 
+auto context::get_bound(type&                                 interface,
+                        gsl::span<const std::string_view>     names,
+                        gsl::span<const gsl::not_null<type*>> types) -> type& {
+    types::key_t key{type_kind::BOUND, types::mut::CONSTANT, &interface};
+    for (usize i{0}; i < names.size(); ++i) {
+        key.imprint(stdx::hasher{names[i]}.finalize());
+        key.imprint(*types[i]);
+    }
+    auto& type{*pool[key]};
+    if (!type.is_resolved()) {
+        const auto kept_names{arena.make_span<std::string_view>(names.size())};
+        const auto kept_types{pool.get_many_unsafe(types.size())};
+        std::ranges::copy(names, kept_names.begin());
+        std::ranges::copy(types, kept_types.begin());
+        type.resolve<types::bound_t>(interface, kept_names, kept_types);
+    }
+    return type;
+}
+
 namespace {
 
 auto inject_types(type_pool& pool) -> void {

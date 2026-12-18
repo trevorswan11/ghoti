@@ -339,44 +339,76 @@ auto compilation::root_source() -> mod::module_t& {
     return *units_[inherited_units_]->source;
 }
 
-auto analyzer::analyze_dyn_type(inst_id inst) -> result<operand> {
+auto analyzer::assoc_bindings(inst_id inst, std::string_view what) -> result<bound_interface> {
     auto        rec{record(inst)};
     const auto& src{src_of(inst)};
     auto&       iface{*TRY(resolve_type(*rec.ref_field(), src))};
 
-    // `dyn I(Assoc = T)` binds associated types by name, a later binding of one replacing it
-    std::vector<std::pair<std::string_view, gsl::not_null<sema::type*>>> bound;
-    const auto                                                           count{rec.count()};
+    // Associated types are bound by name, a later binding of one replacing it
+    bound_interface bound{.iface = &iface};
+    const auto      count{rec.count()};
     for (u32 i{0}; i < count; ++i) {
         const auto name{rec.str_field()};
         const auto type_ref{*rec.ref_field()};
         const auto at{
             as_inst(type_ref).transform([&](inst_id t) { return src_of(t); }).value_or(src)};
-        bound.emplace_back(name, TRY(resolve_type(type_ref, at)));
+        bound.bindings.emplace_back(name, TRY(resolve_type(type_ref, at)));
     }
 
     auto& ctx{comp_.ctx()};
     if (iface.get_kind() != sema::type_kind::INTERFACE) {
         if (iface.is_poison()) { return stdx::err{stop::POISON}; }
-        return comp_.report(
-            u_,
-            src,
-            sema::error::TYPE_MISMATCH,
-            fmt::format("`dyn` requires an interface; found `{}`", ctx.type_display_name(iface)));
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            fmt::format("{} requires an interface; found `{}`",
+                                        what,
+                                        ctx.type_display_name(iface)));
     }
 
-    const auto n{comp_.nominal_of(iface)};
-    ASSERT(n, "Sema declares every nominal type it reaches");
     const auto& names{iface.get_data().as<sema::types::interface_t>().assoc_type_names};
-    const auto  iface_name{ctx.type_display_name(iface)};
-    for (const auto& [name, type] : bound) {
+    for (const auto& [name, type] : bound.bindings) {
         if (!std::ranges::contains(names, name)) {
             return comp_.report(u_,
                                 src,
                                 sema::error::DYN_UNBOUND_ASSOC,
-                                fmt::format("`{}` has no associated type `{}`", iface_name, name));
+                                fmt::format("`{}` has no associated type `{}`",
+                                            ctx.type_display_name(iface),
+                                            name));
         }
     }
+
+    return bound;
+}
+
+auto analyzer::analyze_bound_type(inst_id inst) -> result<operand> {
+    const auto bound{TRY(assoc_bindings(inst, "A bound with associated types"))};
+    auto&      iface{*bound.iface};
+
+    // Kept in interface order under the interface's own names, so equal bounds intern alike
+    std::vector<std::string_view>           names;
+    std::vector<gsl::not_null<sema::type*>> types;
+    const auto                              latest_first{std::views::reverse(bound.bindings)};
+    for (const auto name : iface.get_data().as<sema::types::interface_t>().assoc_type_names) {
+        const auto written{std::ranges::find(latest_first, name, &bound_interface::binding::first)};
+        if (written == latest_first.end()) { continue; }
+        names.emplace_back(name);
+        types.emplace_back(written->second);
+    }
+    return interned_type(comp_.ctx().get_bound(iface, names, types));
+}
+
+auto analyzer::analyze_dyn_type(inst_id inst) -> result<operand> {
+    const auto& src{src_of(inst)};
+    const auto  written_bound{TRY(assoc_bindings(inst, "`dyn`"))};
+    auto&       iface{*written_bound.iface};
+    const auto& bound{written_bound.bindings};
+
+    auto&      ctx{comp_.ctx()};
+    const auto n{comp_.nominal_of(iface)};
+    ASSERT(n, "Sema declares every nominal type it reaches");
+    const auto& names{iface.get_data().as<sema::types::interface_t>().assoc_type_names};
+    const auto  iface_name{ctx.type_display_name(iface)};
 
     // A call through a `dyn` passes only a pointer, so no method may take `self` by value
     std::vector<gsl::not_null<nominal*>> reached{n.get()};

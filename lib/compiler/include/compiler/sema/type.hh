@@ -73,6 +73,8 @@ enum class type_kind : u8 {
     MODULE,
     // A where-bounded type parameter while its generic's body is checked against the bounds
     STAND_IN,
+    // `I(Name = T)` in an `impl` or `where` bound: an interface with associated types pinned
+    BOUND,
 
     AUTO,
     OPAQUE,
@@ -151,12 +153,18 @@ constexpr u16 CHAR_CONSTANT_BITS{21};
     case type_kind::OPAQUE:
     case type_kind::INTERFACE:
     case type_kind::DYN:
+    case type_kind::BOUND:
     case type_kind::MODULE:
     case type_kind::LABEL:
     case type_kind::POISON:
     case type_kind::UNDEFINED: return false;
     default:                   return true;
     }
+}
+
+// Whether a type can bound another: an interface, or one with associated types pinned
+[[nodiscard]] constexpr auto is_bound_kind(type_kind kind) noexcept -> bool {
+    return kind == type_kind::INTERFACE || kind == type_kind::BOUND;
 }
 
 // Whether a type's `mut` and `volatile` describe what it points at or holds, not itself
@@ -517,6 +525,12 @@ struct dyn_t {
     type_span assoc_bindings; // bound assoc types in interface order
 };
 
+struct bound_t {
+    type&                             interface;
+    gsl::span<const std::string_view> names; // the bound associated types, as written
+    type_span                         types; // what each of `names` must be
+};
+
 // How a closure stores one of its captured free variables in its environment
 enum class capture_mode : u8 {
     VALUE,   // `T`: Copyable  and never mutated by the closure body
@@ -708,6 +722,7 @@ class type {
                                  types::opaque_t,
                                  types::interface_t,
                                  types::dyn_t,
+                                 types::bound_t,
                                  types::module_t,
                                  types::function,
                                  types::closure_t,
@@ -1018,6 +1033,8 @@ class type_pool {
 
 // What `t` points at when it is a pointer or a reference
 [[nodiscard]] auto pointee_of(const type& t) noexcept -> stdx::option<type&>;
+// The interface a bound names: `I` for `I(Name = T)`, else the type itself
+[[nodiscard]] auto bound_interface(type& t) noexcept -> type&;
 
 // `t` as a tuple, `struct { T0, T1 }`, when it is one
 [[nodiscard]] auto tuple_of(const type& t) noexcept -> stdx::option<const types::struct_t&>;

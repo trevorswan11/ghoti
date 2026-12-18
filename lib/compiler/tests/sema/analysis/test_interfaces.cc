@@ -872,4 +872,128 @@ TEST_CASE("@implements and `impl I` bounds include an interface's requirements")
     )");
 }
 
+TEST_CASE("`impl I(Name = T)` bounds a parameter's associated type") {
+    constexpr std::string_view prelude{R"(
+        const Src = interface { Item: type; pub const first = fn(&self): Item; };
+        const Ints = struct { v: i32 };
+        impl Src for Ints {
+            const Item = i32;
+            pub const first = fn(&self): i32 { return self.v; };
+        }
+        const Bytes = struct { v: u8 };
+        impl Src for Bytes {
+            const Item = u8;
+            pub const first = fn(&self): u8 { return self.v; };
+        }
+    )"};
+
+    helpers::expect_accepted(fmt::format(R"({}
+        const take = fn(s: &impl Src(Item = i32)): i32 {{ return s.first(); }};
+        const go = fn(x: &Ints): i32 {{ return take(x); }};
+    )",
+                                         prelude));
+
+    const auto found{helpers::analysis_diagnostics(fmt::format(R"({}
+        const take = fn(s: &impl Src(Item = i32)): i32 {{ return s.first(); }};
+        const go = fn(x: &Bytes): i32 {{ return take(x); }};
+    )",
+                                                               prelude))};
+    REQUIRE(found.errors.size() == 1);
+    CHECK(found.errors[0].get_error() == sema::error::UNSATISFIED_BOUND);
+    CHECK(found.errors[0].get_message() ==
+          "`Bytes` does not implement `Src(Item = i32)` required by parameter `s`: its `Item` is "
+          "'u8', not 'i32'");
+}
+
+TEST_CASE("`where T: I(Name = T)` bounds a type parameter's associated type") {
+    constexpr std::string_view prelude{R"(
+        const Src = interface { Item: type; pub const first = fn(&self): Item; };
+        const Ints = struct { v: i32 };
+        impl Src for Ints {
+            const Item = i32;
+            pub const first = fn(&self): i32 { return self.v; };
+        }
+        const take = fn(comptime T: type, s: &T): i32 where T: Src(Item = i32) {
+            return s.first();
+        };
+    )"};
+
+    helpers::expect_accepted(fmt::format(R"({}
+        const go = fn(x: &Ints): i32 {{ return take(Ints, x); }};
+    )",
+                                         prelude));
+    CHECK(helpers::raised(fmt::format(R"({}
+        const Bytes = struct {{ v: u8 }};
+        impl Src for Bytes {{
+            const Item = u8;
+            pub const first = fn(&self): u8 {{ return self.v; }};
+        }}
+        const go = fn(x: &Bytes): i32 {{ return take(Bytes, x); }};
+    )",
+                                      prelude),
+                          sema::error::UNMET_BOUND));
+}
+
+TEST_CASE("a bound with associated types names a real associated type of an interface") {
+    CHECK(helpers::raised(R"(
+        const Src = interface { Item: type; };
+        const take = fn(s: &impl Src(Elem = i32)): void { _ = s; };
+        const Box = struct { v: i32 };
+        impl Src for Box { const Item = i32; }
+        const go = fn(b: &Box): void { take(b); };
+    )",
+                          sema::error::DYN_UNBOUND_ASSOC));
+}
+
+TEST_CASE("an `impl` return type is checked against what the body returns") {
+    helpers::expect_accepted(R"(
+        const Src = interface { Item: type; pub const first = fn(&self): Item; };
+        const Ints = struct { v: i32 };
+        impl Src for Ints {
+            const Item = i32;
+            pub const first = fn(&self): i32 { return self.v; };
+        }
+        const make = fn(): impl Src(Item = i32) { return Ints{ .v = 1 }; };
+        const go = fn(): i32 { let x = make(); return x.first(); };
+    )");
+
+    CHECK(helpers::raised(R"(
+        const Src = interface { pub const first = fn(&self): i32; };
+        const make = fn(): impl Src { return 3; };
+        const go = fn(): i32 { return make(); };
+    )",
+                          sema::error::UNSATISFIED_BOUND));
+
+    const auto found{helpers::analysis_diagnostics(R"(
+        const Src = interface { Item: type; pub const first = fn(&self): Item; };
+        const Bytes = struct { v: u8 };
+        impl Src for Bytes {
+            const Item = u8;
+            pub const first = fn(&self): u8 { return self.v; };
+        }
+        const make = fn(): impl Src(Item = i32) { return Bytes{ .v = 1 }; };
+        const go = fn(): void { _ = make(); };
+    )")};
+    REQUIRE(found.errors.size() == 1);
+    CHECK(found.errors[0].get_message() ==
+          "'make' returns `Bytes`, which does not implement `Src(Item = i32)`: its `Item` is "
+          "'u8', not 'i32'");
+}
+
+TEST_CASE("a bounded body's stand-in meets the same bound with associated types") {
+    helpers::expect_accepted(R"(
+        const Src = interface { Item: type; pub const first = fn(&self): Item; };
+        const inner = fn(s: &impl Src(Item = i32)): i32 { return s.first(); };
+        const outer = fn(comptime T: type, s: &T): i32 where T: Src(Item = i32) {
+            return inner(s);
+        };
+        const Ints = struct { v: i32 };
+        impl Src for Ints {
+            const Item = i32;
+            pub const first = fn(&self): i32 { return self.v; };
+        }
+        const go = fn(x: &Ints): i32 { return outer(Ints, x); };
+    )");
+}
+
 } // namespace ghoti::tests

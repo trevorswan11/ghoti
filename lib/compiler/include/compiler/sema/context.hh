@@ -227,6 +227,10 @@ struct context {
 
     // The unsized `dyn I` view with `assoc_bindings` in interface order; calls resolve_if
     [[nodiscard]] auto get_dyn(type& interface, type_span assoc_bindings) -> type&;
+    // The bound `I(Name = T, ...)`, its names the interface's own in interface order
+    [[nodiscard]] auto get_bound(type&                                 interface,
+                                 gsl::span<const std::string_view>     names,
+                                 gsl::span<const gsl::not_null<type*>> types) -> type&;
     // The type an import's name has, which names the module it imports
     [[nodiscard]] auto get_module(mod::module_t& imported) -> type&;
 

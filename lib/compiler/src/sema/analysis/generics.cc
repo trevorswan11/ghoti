@@ -299,15 +299,14 @@ auto compilation::declare_generic(const unit&           u,
                 abandon(before);
                 const auto index{value ? sig.comptime_value(*value) : stdx::none};
                 const auto n{index && constants().is_type(*index)
-                                 ? nominal_of(constants().type_at(*index))
+                                 ? nominal_of(sema::bound_interface(constants().type_at(*index)))
                                  : stdx::none};
                 // A bound names an interface, or a callable for `impl Fn(...)`
                 const auto kind{
                     index && constants().is_type(*index)
                         ? stdx::option<sema::type_kind>{constants().type_at(*index).get_kind()}
                         : stdx::none};
-                if (kind && *kind != sema::type_kind::INTERFACE &&
-                    *kind != sema::type_kind::FUNCTION) {
+                if (kind && !sema::is_bound_kind(*kind) && *kind != sema::type_kind::FUNCTION) {
                     return report(
                         u,
                         m.src_of(*named),
@@ -316,9 +315,7 @@ auto compilation::declare_generic(const unit&           u,
                                     "found `{}`",
                                     ctx().type_display_name(constants().type_at(*index))));
                 }
-                if (!n || *kind != sema::type_kind::INTERFACE || bound.interfaces.size() < 2) {
-                    continue;
-                }
+                if (!n || !sema::is_bound_kind(*kind) || bound.interfaces.size() < 2) { continue; }
                 for (const bool types : {true, false}) {
                     for (const auto& item : associated_items(*n->owner->uir, n->inst, types)) {
                         if (!std::ranges::contains(seen, item.name)) {
@@ -461,6 +458,14 @@ auto compilation::mangle_type(const sema::type& t) -> std::string {
         std::string spelled{fmt::format("dyn_{}", mangle_type(dyn.interface))};
         for (const auto bound : dyn.assoc_bindings) {
             spelled += fmt::format("_{}", mangle_type(*bound));
+        }
+        return spelled;
+    }
+    case sema::type_kind::BOUND: {
+        const auto& bound{data.as<sema::types::bound_t>()};
+        std::string spelled{fmt::format("bound_{}", mangle_type(bound.interface))};
+        for (usize i{0}; i < bound.names.size(); ++i) {
+            spelled += fmt::format("_{}_{}", bound.names[i], mangle_type(*bound.types[i]));
         }
         return spelled;
     }
@@ -1637,7 +1642,7 @@ auto analyzer::check_bound(analyzer&         sig,
         }
 
         if (!index || !pool.is_type(*index) ||
-            pool.type_at(*index).get_kind() != sema::type_kind::INTERFACE) {
+            !sema::is_bound_kind(pool.type_at(*index).get_kind())) {
             return comp_.report(*g.owner,
                                 m.src_of(param),
                                 sema::error::TYPE_MISMATCH,
@@ -1654,13 +1659,15 @@ auto analyzer::check_bound(analyzer&         sig,
         if (auto fix{TRY(comp_.derive_fix_for(leaf, iface))}) {
             fixes.emplace_back(std::move(*fix));
         }
+        const auto why{TRY(comp_.unmet_binding(leaf, iface))};
         return comp_.report(u_,
                             at ? src_of(*at) : src,
                             sema::error::UNSATISFIED_BOUND,
-                            fmt::format("`{}` does not implement `{}` required by parameter `{}`",
+                            fmt::format("`{}` does not implement `{}` required by parameter `{}`{}",
                                         comp_.ctx().type_display_name(leaf),
                                         comp_.ctx().type_display_name(iface),
-                                        name),
+                                        name,
+                                        why ? fmt::format(": {}", *why) : std::string{}),
                             stdx::none,
                             std::move(fixes));
     }

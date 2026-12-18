@@ -282,6 +282,8 @@ struct function_expr {
     bool                         has_explicit_conv{false};
     bool                         is_extern{false}; // `extern fn(...): R` bodyless type value
     std::vector<impl_bound>      impl_bounds{};
+    // `: impl I` / `: impl (A + B)`, its return type stored desugared to `auto`
+    std::vector<explicit_type_id> return_bound{};
     stdx::option<attribute_list> attributes{};
     stdx::option<node_id>        declaring_decl{}; // set when this literal initializes a decl
     // A literal's capture clause, between its return type and its body

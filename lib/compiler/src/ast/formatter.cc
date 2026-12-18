@@ -1608,27 +1608,33 @@ auto formatter::format_param_type(explicit_type_id type, syntax::doc_id bound) -
 
 auto formatter::visit(node_id, const function_expr& node) -> syntax::doc_id {
     // `impl I` / `impl (A + B)` parameters are stored desugared to `auto`; re-render the sugar.
+    const auto impl_doc{[&](const std::vector<explicit_type_id>& interfaces) -> syntax::doc_id {
+        // `impl Fn(...)` renders itself
+        if (interfaces.size() == 1 &&
+            interfaces.front().get_kind() == explicit_type_kind::FUNCTION) {
+            return format(interfaces.front());
+        }
+        std::vector<syntax::doc_id> parts;
+        for (usize i{0}; i < interfaces.size(); ++i) {
+            if (i != 0) { parts.emplace_back(doc_manager_.text(" + ")); }
+            parts.emplace_back(format(interfaces[i]));
+        }
+        if (interfaces.size() == 1) {
+            return doc_manager_.concat({doc_manager_.text("impl "), parts.front()});
+        }
+        return doc_manager_.concat({doc_manager_.text("impl ("),
+                                    doc_manager_.concat(std::move(parts)),
+                                    doc_manager_.text(")")});
+    }};
     const auto impl_bound_for{[&](usize idx) -> syntax::doc_id {
         for (const auto& b : node.impl_bounds) {
-            if (b.param_index != idx) { continue; }
-            // `impl Fn(...)` renders itself
-            if (b.interfaces.size() == 1 &&
-                b.interfaces.front().get_kind() == explicit_type_kind::FUNCTION) {
-                return format(b.interfaces.front());
-            }
-            std::vector<syntax::doc_id> parts;
-            for (usize i{0}; i < b.interfaces.size(); ++i) {
-                if (i != 0) { parts.emplace_back(doc_manager_.text(" + ")); }
-                parts.emplace_back(format(b.interfaces[i]));
-            }
-            if (b.interfaces.size() == 1) {
-                return doc_manager_.concat({doc_manager_.text("impl "), parts.front()});
-            }
-            return doc_manager_.concat({doc_manager_.text("impl ("),
-                                        doc_manager_.concat(std::move(parts)),
-                                        doc_manager_.text(")")});
+            if (b.param_index == idx) { return impl_doc(b.interfaces); }
         }
         return doc_manager_.nil();
+    }};
+    const auto return_doc{[&] {
+        if (node.return_bound.empty()) { return format(node.explicit_return_type); }
+        return format_param_type(node.explicit_return_type, impl_doc(node.return_bound));
     }};
 
     // The receiver leads, and a C-variadic `...` is taken to sit on the last parameter's line
@@ -1699,7 +1705,7 @@ auto formatter::visit(node_id, const function_expr& node) -> syntax::doc_id {
                 "(", ")", std::move(params), false, true, written(node.params_force_break)),
             callconv_doc,
             doc_manager_.text(": "),
-            format(node.explicit_return_type),
+            return_doc(),
         });
     }
 
@@ -1739,7 +1745,7 @@ auto formatter::visit(node_id, const function_expr& node) -> syntax::doc_id {
             "(", ")", std::move(params), false, true, written(node.params_force_break)),
         callconv_doc,
         doc_manager_.text(": "),
-        format(node.explicit_return_type),
+        return_doc(),
         where_doc(node.where_clause),
         clause,
         doc_manager_.text(" "),
@@ -2850,7 +2856,8 @@ auto formatter::visit(explicit_type_id id, const explicit_expr_type& node) -> sy
 }
 
 auto formatter::visit(explicit_type_id id, const explicit_dyn_type& node) -> syntax::doc_id {
-    std::vector<syntax::doc_id> parts{doc_manager_.text("dyn "), format(node.interface_type)};
+    std::vector<syntax::doc_id> parts{doc_manager_.text(node.bare ? "" : "dyn "),
+                                      format(node.interface_type)};
     if (!node.assoc_bindings.empty()) {
         std::vector<syntax::doc_id> binds;
         binds.reserve(node.assoc_bindings.size());

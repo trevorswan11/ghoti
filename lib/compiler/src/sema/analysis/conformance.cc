@@ -82,6 +82,16 @@ auto func_where(const module_t& m, inst_id func) -> std::vector<where_check> {
     return where_items(rec);
 }
 
+auto func_return_bound(const module_t& m, inst_id func) -> std::vector<gsl::span<const inst_id>> {
+    record_reader rec{m, m.data_of(func).pl.extra};
+    rec.skip_body().skip_body().skip_body().skip_u32().skip_u32().skip_body();
+    for (u32 i{0}, count{rec.count()}; i < count; ++i) { rec.skip_u32().skip_refs(); }
+    DISCARD(where_items(rec));
+    std::vector<gsl::span<const inst_id>> bounds;
+    for (u32 i{0}, count{rec.count()}; i < count; ++i) { bounds.emplace_back(rec.body_field()); }
+    return bounds;
+}
+
 auto impl_where(const module_t& m, inst_id impl) -> std::vector<where_check> {
     record_reader rec{m, m.data_of(impl).pl.extra};
     rec.skip_body().skip_body().skip_body();
@@ -463,6 +473,12 @@ auto compilation::implements(sema::type& target, sema::type& iface) -> result<bo
         return true;
     }
 
+    // `I(Name = T)` holds where `I` does with each named associated type as written
+    if (const auto bound{iface.get_data().as_opt<sema::types::bound_t>()}) {
+        if (!TRY(implements(target, bound->interface))) { return false; }
+        return !TRY(unmet_binding(target, iface));
+    }
+
     // The language's own types compare as their operators do, with no impl to find
     if (const auto level{comparison_of(iface)}) {
         const auto kind{target.get_kind()};
@@ -519,6 +535,28 @@ auto compilation::implements(sema::type& target, sema::type& iface) -> result<bo
         }
     }
     return true;
+}
+
+auto compilation::unmet_binding(sema::type& target, sema::type& iface)
+    -> result<stdx::option<std::string>> {
+    const auto bound{iface.get_data().as_opt<sema::types::bound_t>()};
+    if (!bound || stand_in_of(target)) { return stdx::option<std::string>{}; }
+    const auto n{nominal_of(bound->interface)};
+    ASSERT(n, "Sema declares every nominal type it reaches");
+    const auto  applied{TRY(impl_for(target, bound->interface))};
+    const auto& at{n->owner->uir->src_of(n->inst)};
+    for (usize i{0}; i < bound->names.size(); ++i) {
+        const auto name{bound->names[i]};
+        auto&      wanted{*bound->types[i]};
+        const auto value{TRY(associated_value(*n, applied, name, at))};
+        if (constants().is_type(value) && &constants().type_at(value) == &wanted) { continue; }
+        const auto have{constants().is_type(value)
+                            ? ctx_.type_display_name(constants().type_at(value))
+                            : std::string{"not a type"}};
+        return stdx::option<std::string>{
+            fmt::format("its `{}` is '{}', not '{}'", name, have, ctx_.type_display_name(wanted))};
+    }
+    return stdx::option<std::string>{};
 }
 
 auto compilation::body_method_for(const impl_instance& applied, std::string_view name)

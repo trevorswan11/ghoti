@@ -2048,3 +2048,6 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - **Breaking:** `move fn` is removed, and `move` is an ordinary name (#1321). A closure already copies what it only reads, and a capture clause copies the rest: `move fn(): i32 { n += 1; return n; }` is `fn(): i32 |mut n| { n += 1; return n; }`
 - A closure that cannot be returned says how to list each capture it borrows, `mut n` for one it writes and `n` for one it only reads, and one fix copies them all
 - Fixed: `ghoti fmt` added a blank line above an attributed import or impl the second time it formatted one whose `@[...]` it had moved to a line of its own, because the item started at `import` or `impl` instead of at its list
+- `impl I(Name = T)` and `where T: I(Name = T)` bound an interface's associated types too, as `dyn I(Name = T)` does, in parameters, return types and `where` clauses (#1322)
+- Fixed: an `impl I` return type was never checked, so a function could return a type that doesn't implement `I`. It is now, with the same bounds a parameter takes
+- Fixed: `ghoti fmt` rewrote an `impl I` return type as `auto`
