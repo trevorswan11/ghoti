@@ -1,6 +1,7 @@
 #include "compiler/gir/split.hh"
 
 #include <algorithm>
+#include <array>
 #include <utility>
 #include <vector>
 
@@ -58,6 +59,28 @@ template <typename Visit> auto for_each_read(const instruction& inst, Visit&& vi
     return next;
 }
 
+// A set of program points, numbered through a body's segments in order
+class point_set {
+  public:
+    explicit point_set(usize points) : words_((points + 63) / 64) {}
+
+    auto insert(usize point) -> void { words_[point / 64] |= u64{1} << (point % 64); }
+
+    auto merge(const point_set& other) -> void {
+        for (usize i{0}; i < words_.size(); ++i) { words_[i] |= other.words_[i]; }
+    }
+
+    [[nodiscard]] auto intersects(const point_set& other) const -> bool {
+        for (usize i{0}; i < words_.size(); ++i) {
+            if ((words_[i] & other.words_[i]) != 0) { return true; }
+        }
+        return false;
+    }
+
+  private:
+    std::vector<u64> words_;
+};
+
 // Whether `inst` makes a pointer whose instruction type is only what it points at
 [[nodiscard]] auto makes_address(const instruction& inst) -> bool {
     switch (inst.kind) {
@@ -78,6 +101,7 @@ class frame_plan {
         find_escapes();
         compute_liveness();
         choose();
+        mark_points();
     }
 
     // Each in the order the body defines it
@@ -88,11 +112,16 @@ class frame_plan {
     [[nodiscard]] auto get_definition(local_id id) const -> const instruction& {
         return *definitions_.at(id);
     }
+    // The points a kept slot or temporary is live at, where no other may share its space
+    [[nodiscard]] auto get_live_points(local_id id) const -> const point_set& {
+        return points_.at(id);
+    }
 
   private:
     using definition_map_t =
         ankerl::unordered_dense::map<local_id, gsl::not_null<const instruction*>>;
     using derived_map_t = ankerl::unordered_dense::map<local_id, local_id>;
+    using point_map_t   = ankerl::unordered_dense::map<local_id, point_set>;
 
   private:
     // The slot an address is in, for a slot and an address computed from one
@@ -226,6 +255,66 @@ class frame_plan {
         });
     }
 
+    // A kept local is live where it's read, defined, or live after, at each instruction
+    auto mark_points() -> void {
+        const auto&        segments{body_.get_segments()};
+        std::vector<usize> first(segments.size());
+        usize              total{0};
+        for (usize s{0}; s < segments.size(); ++s) {
+            first[s] = total;
+            total += segments[s]->get_instructions().size();
+        }
+        for (const auto id : slots_) { points_.try_emplace(id, total); }
+        for (const auto id : temporaries_) { points_.try_emplace(id, total); }
+
+        for (usize s{0}; s < segments.size(); ++s) {
+            local_set live;
+            for (const auto next : successors(*segments[s])) {
+                live.insert(live_in_[next].begin(), live_in_[next].end());
+            }
+            const auto instructions{segments[s]->get_instructions()};
+            for (usize i{instructions.size()}; i-- > 0;) {
+                const auto mark{[&](local_id id) {
+                    if (const auto found{points_.find(id)}; found != points_.end()) {
+                        found->second.insert(first[s] + i);
+                    }
+                }};
+                for (const auto id : live) { mark(id); }
+                const auto& inst{*instructions[i]};
+                if (const auto def{defines(inst)}) {
+                    mark(*def);
+                    live.erase(*def);
+                }
+                for_each_live_read(inst, [&](local_id id) {
+                    mark(id);
+                    live.insert(id);
+                });
+            }
+        }
+
+        // An escaped slot's address may be read anywhere in the lexical block it's declared in
+        for (const auto slot : escaped_) {
+            const auto block{definitions_.at(slot)->scope};
+            auto&      points{points_.at(slot)};
+            for (usize s{0}; s < segments.size(); ++s) {
+                const auto instructions{segments[s]->get_instructions()};
+                for (usize i{0}; i < instructions.size(); ++i) {
+                    if (within(instructions[i]->scope, block)) { points.insert(first[s] + i); }
+                }
+            }
+        }
+    }
+
+    // Whether lexical block `inner` is `outer` or inside it, none being the function's own
+    [[nodiscard]] auto within(stdx::option<u32> inner, stdx::option<u32> outer) const -> bool {
+        if (!outer) { return true; }
+        const auto& blocks{body_.get_blocks()};
+        for (auto at{inner}; at; at = blocks[*at].parent) {
+            if (*at == *outer) { return true; }
+        }
+        return false;
+    }
+
   private:
     const function&        body_;
     definition_map_t       definitions_;
@@ -234,16 +323,28 @@ class frame_plan {
     std::vector<local_set> live_in_;
     std::vector<local_id>  slots_;
     std::vector<local_id>  temporaries_;
+    point_map_t            points_;
 };
+
+// The smallest extent holding both `extent` and something of `size`
+[[nodiscard]] auto grown(measured extent, measured size) -> measured {
+    const auto align{std::max(extent.align, size.align)};
+    const auto bytes{std::max(extent.size, size.size)};
+    return measured{.size = (bytes + align - 1) / align * align, .align = align};
+}
 
 using suspend_point = std::pair<gsl::not_null<const instruction*>, u32>;
 
 // Writes the split body into `out`, one segment after the dispatch for each of the body's
 class splitter {
   public:
-    splitter(const function& body, function& out, sema::context& ctx, finished_value finished)
-        : body_{body}, out_{out}, ctx_{ctx}, finished_{std::move(finished)}, plan_{body},
-          state_type_{ctx.get_int(32, false)},
+    splitter(const function& body,
+             function&       out,
+             sema::context&  ctx,
+             finished_value  finished,
+             measure_fn      measure)
+        : body_{body}, out_{out}, ctx_{ctx}, finished_{std::move(finished)},
+          measure_{std::move(measure)}, plan_{body}, state_type_{ctx.get_int(32, false)},
           address_type_{ctx.get_pointer(sema::types::mut::MUTABLE, ctx.get_int(8, false))},
           usize_type_{ctx.get_builtin_resolved_type(sema::type_kind::USIZE)},
           bool_type_{ctx.get_builtin_resolved_type(sema::type_kind::BOOL)} {}
@@ -274,6 +375,33 @@ class splitter {
     }
 
   private:
+    // A local the frame keeps, in the field of its space
+    struct member {
+        u32                        field;
+        gsl::not_null<sema::type*> type;
+    };
+
+    // Where a kept local is, read as its own type
+    struct kept_place {
+        local_id                   address;
+        gsl::not_null<sema::type*> type;
+    };
+
+    struct space_member {
+        local_id                   id;
+        gsl::not_null<sema::type*> type;
+        stdx::option<measured>     size;
+    };
+
+    // Kept locals never live together, sized for the largest and aligned for the strictest
+    struct space {
+        std::vector<space_member> members;
+        point_set                 live;
+        measured                  extent{.size = 0, .align = 1};
+        bool                      shareable{true};
+    };
+
+  private:
     [[nodiscard]] auto constant(u64 number, sema::type& type) -> value {
         return value::constant(ctx_.pool.intern(), number, type);
     }
@@ -294,23 +422,70 @@ class splitter {
         return static_cast<u32>(fields_.size() - 1);
     }
 
-    // The state, each parameter, each slot, then each temporary
+    // The state, each parameter, then the space of each slot and temporary
     auto lay_out() -> sema::type& {
         DISCARD(add_field(state_type_));
         const auto& params{body_.get_params()};
         for (usize i{out_.get_params().size()}; i < params.size(); ++i) {
             param_fields_.emplace_back(add_field(params[i]->type));
-            field_of_.emplace(params[i]->id, param_fields_.back());
+            member_of_.emplace(params[i]->id, member{param_fields_.back(), &params[i]->type});
         }
+        for (const auto& sp : share_spaces()) {
+            const auto field{add_field(space_type(sp))};
+            for (const auto& m : sp.members) { member_of_.emplace(m.id, member{field, m.type}); }
+        }
+        return ctx_.get_tuple(fields_, true);
+    }
+
+    // Each kept local joins the space it grows least, if that's less than a space of its own
+    auto share_spaces() -> std::vector<space> {
+        std::vector<space> spaces;
+        const auto         place{[&](local_id id, sema::type& type) {
+            const auto& def{plan_.get_definition(id)};
+            const auto  size{measure_ && !def.alignment ? measure_(type) : stdx::none};
+            const auto& live{plan_.get_live_points(id)};
+            space*      best{nullptr};
+            usize       best_growth{0};
+            for (auto& sp : spaces) {
+                if (!size || !sp.shareable || sp.live.intersects(live)) { continue; }
+                const auto growth{grown(sp.extent, *size).size - sp.extent.size};
+                if (growth < size->size && (!best || growth < best_growth)) {
+                    best        = &sp;
+                    best_growth = growth;
+                }
+            }
+            if (best) {
+                best->live.merge(live);
+            } else {
+                best = &spaces.emplace_back(
+                    space{.members = {}, .live = live, .shareable = size.has_value()});
+            }
+            best->members.emplace_back(space_member{.id = id, .type = &type, .size = size});
+            if (size) { best->extent = grown(best->extent, *size); }
+        }};
+
         for (const auto slot : plan_.get_slots()) {
             const auto& def{plan_.get_definition(slot)};
             ASSERT(!def.alignment, "an `@[align(n)]` slot is never kept across a suspend");
-            field_of_.emplace(slot, add_field(*def.type));
+            place(slot, *def.type);
         }
         for (const auto temporary : plan_.get_temporaries()) {
-            field_of_.emplace(temporary, add_field(stored_type(plan_.get_definition(temporary))));
+            place(temporary, stored_type(plan_.get_definition(temporary)));
         }
-        return ctx_.get_tuple(fields_, true);
+        return spaces;
+    }
+
+    // A shared space is its most aligned member, padded with bytes to the largest
+    [[nodiscard]] auto space_type(const space& sp) -> sema::type& {
+        if (sp.members.size() == 1) { return *sp.members.front().type; }
+        const auto head{std::ranges::max_element(sp.members, {}, [](const space_member& m) {
+            return std::pair{m.size->align, m.size->size};
+        })};
+        const auto pad{sp.extent.size - head->size->size};
+        if (pad == 0) { return *head->type; }
+        auto& bytes{ctx_.get_array(sema::types::mut::MUTABLE, false, pad, ctx_.get_int(8, false))};
+        const std::array<gsl::not_null<sema::type*>, 2> parts{head->type, &bytes};
+        return ctx_.get_tuple(parts, true);
     }
 
     // Each field's address, computed where every segment can read it
@@ -322,6 +497,21 @@ class splitter {
         for (usize i{0}; i < fields_.size(); ++i) {
             field_addresses_.emplace_back(builder_.emit_get_element_ptr(
                 value{frame, layout}, {constant(i, usize_type_)}, *fields_[i]));
+        }
+
+        // A member of a shared space reads its field as its own type
+        for (const auto& [id, m] : member_of_) {
+            const auto address{field_addresses_[m.field]};
+            auto&      field{*fields_[m.field]};
+            if (m.type.get() == &field) {
+                place_of_.emplace(id, kept_place{address, m.type});
+                continue;
+            }
+            const auto cast{
+                builder_.emit_cast(instruction_kind::PTR_CAST,
+                                   value{address, field},
+                                   ctx_.get_pointer(sema::types::mut::MUTABLE, *m.type))};
+            place_of_.emplace(id, kept_place{cast, m.type});
         }
     }
 
@@ -383,12 +573,11 @@ class splitter {
 
     // A read of what the frame keeps loads it, and a slot is its field
     [[nodiscard]] auto read(local_id id) -> local_id {
-        const auto field{field_of_.find(id)};
-        if (field == field_of_.end()) { return id; }
-        const auto address{field_addresses_[field->second]};
+        const auto kept{place_of_.find(id)};
+        if (kept == place_of_.end()) { return id; }
+        const auto& [address, type]{kept->second};
         if (id.is_alloca()) { return address; }
-        auto& type{*fields_[field->second]};
-        return builder_.emit_load(value{address, type}, type);
+        return builder_.emit_load(value{address, *type}, *type);
     }
 
     [[nodiscard]] auto read(const value& operand) -> value {
@@ -402,7 +591,7 @@ class splitter {
             builder_.set_location(inst->location);
             builder_.set_scope(inst->scope);
             if (inst->kind == instruction_kind::ALLOCA && inst->result &&
-                field_of_.contains(*inst->result)) {
+                place_of_.contains(*inst->result)) {
                 continue;
             }
             if (inst->kind == instruction_kind::SUSPEND) {
@@ -428,14 +617,14 @@ class splitter {
     // A debugger finds what the frame keeps at its field, so it still shows after a resume
     auto name_variables() -> void {
         for (const auto& [id, var] : body_.get_variables()) {
-            const auto field{field_of_.find(id)};
-            if (field == field_of_.end()) {
+            const auto kept{place_of_.find(id)};
+            if (kept == place_of_.end()) {
                 out_.name_variable(id, var);
                 continue;
             }
-            auto kept{var};
-            kept.is_address = true;
-            out_.name_variable(field_addresses_[field->second], std::move(kept));
+            auto at{var};
+            at.is_address = true;
+            out_.name_variable(kept->second.address, std::move(at));
         }
         for (auto known : body_.get_constant_variables()) {
             known.segment = to_out(known.segment);
@@ -447,10 +636,10 @@ class splitter {
     auto keep(const instruction& inst) -> void {
         const auto def{defines(inst)};
         if (!def || def->is_alloca()) { return; }
-        const auto field{field_of_.find(*def)};
-        if (field == field_of_.end()) { return; }
-        auto& type{*fields_[field->second]};
-        DISCARD(builder_.emit_store(field_addresses_[field->second], value{*def, type}));
+        const auto kept{place_of_.find(*def)};
+        if (kept == place_of_.end()) { return; }
+        const auto& [address, type]{kept->second};
+        DISCARD(builder_.emit_store(address, value{*def, *type}));
     }
 
     // A suspend saves its state and returns what it holds
@@ -468,6 +657,7 @@ class splitter {
     function&                                   out_;
     sema::context&                              ctx_;
     finished_value                              finished_;
+    measure_fn                                         measure_;
     frame_plan                                  plan_;
     builder                                     builder_;
     sema::type&                                 state_type_;
@@ -476,8 +666,9 @@ class splitter {
     sema::type&                                 bool_type_;
     std::vector<gsl::not_null<sema::type*>>     fields_;
     std::vector<u32>                            param_fields_;
-    ankerl::unordered_dense::map<local_id, u32> field_of_;
-    std::vector<local_id>                       field_addresses_;
+    ankerl::unordered_dense::map<local_id, member>     member_of_;
+    ankerl::unordered_dense::map<local_id, kept_place> place_of_;
+    std::vector<local_id>                              field_addresses_;
     // Each suspend and its state, in segment order
     std::vector<suspend_point> suspends_;
     u32                        resume_points_{0};
@@ -485,10 +676,13 @@ class splitter {
 
 } // namespace
 
-auto split(const function& body, function& out, sema::context& ctx, const finished_value& finished)
-    -> split_frame {
+auto split(const function&       body,
+           function&             out,
+           sema::context&        ctx,
+           const finished_value& finished,
+           const measure_fn&     measure) -> split_frame {
     PROFILE_FUNCTION();
-    return splitter{body, out, ctx, finished}.run();
+    return splitter{body, out, ctx, finished, measure}.run();
 }
 
 } // namespace ghoti::gir
