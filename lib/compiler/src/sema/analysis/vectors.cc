@@ -76,10 +76,17 @@ auto analyzer::splat_array(const operand& scalar, sema::type& array, const sourc
     // A runtime value is stored into each element in turn
     TRY(require_runtime(src));
     const auto fill{TRY(as_runtime(value, src))};
-    auto&      usize_type{builtin(sema::type_kind::USIZE)};
-    auto&      bool_type{builtin(sema::type_kind::BOOL)};
     const auto slot{builder_.emit_alloca(array)};
-    const auto counter{builder_.emit_alloca(usize_type)};
+    fill_array(slot, array, fill);
+    return operand{gir::value{builder_.emit_load(slot, array), array}};
+}
+
+auto analyzer::fill_array(gir::local_id slot, sema::type& array, const gir::value& fill) -> void {
+    const auto& arr{array.get_data().as<sema::types::array>()};
+    auto&       elem{arr.underlying};
+    auto&       usize_type{builtin(sema::type_kind::USIZE)};
+    auto&       bool_type{builtin(sema::type_kind::BOOL)};
+    const auto  counter{builder_.emit_alloca(usize_type)};
     builder_.emit_store(counter, usize_constant(0)).is_initializer = true;
 
     const auto cond_seg{new_segment()};
@@ -105,7 +112,6 @@ auto analyzer::splat_array(const operand& scalar, sema::type& array, const sourc
     emit_goto(cond_seg);
 
     switch_to(exit);
-    return operand{gir::value{builder_.emit_load(slot, array), array}};
 }
 
 auto analyzer::vector_operand(const operand& op, sema::type& lane, u32 len, const source& src)
