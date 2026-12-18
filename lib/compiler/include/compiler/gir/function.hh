@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -191,6 +192,10 @@ class function {
     }
 
     [[nodiscard]] auto local_count() const noexcept -> usize { return next_local_index_; }
+    // Leaves the first `count` local indices to locals copied from another function
+    auto reserve_locals(usize count) noexcept -> void {
+        next_local_index_ = std::max(next_local_index_, count);
+    }
 
     // Which segments control can reach from the entry, indexed by segment id.
     //

@@ -1,6 +1,8 @@
 #pragma once
 
+#include <algorithm>
 #include <iterator>
+#include <memory>
 #include <vector>
 
 #include <gsl/pointers>
@@ -29,6 +31,21 @@ class segment {
 
     auto append(const instruction_draft& draft) -> instruction& {
         return *instructions_.emplace_back(arena_.make<instruction>(draft.settle(arena_)));
+    }
+
+    // A copy of `inst` reading `operands`, kept in this segment's arena wherever `inst` was made
+    auto append_copy(const instruction& inst, gsl::span<const value> operands) -> instruction& {
+        auto       copy{inst};
+        const auto kept{make_uninit_span<value>(arena_, operands.size())};
+        std::ranges::uninitialized_copy(operands, kept);
+        copy.operands = kept;
+        if (inst.callee_name) {
+            const auto text{arena_.make_span<char>(inst.callee_name->size())};
+            std::ranges::copy(*inst.callee_name, text.begin());
+            copy.callee_name = std::string_view{text.data(), text.size()};
+        }
+        if (inst.asm_info) { copy.asm_info = *arena_.make<inline_asm>(*inst.asm_info); }
+        return *instructions_.emplace_back(arena_.make<instruction>(copy));
     }
 
     // Splices `draft` in just before this segment's terminator (or at the end if it has none).
