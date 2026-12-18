@@ -838,7 +838,7 @@ test HashMap "get_key_value and remove_entry give back the stored key" {
 }
 
 test HashMap "looks up `[]mut u8` keys with `[]u8`" {
-    let mut buf: [3]mut u8 = .{ 'a', 'b', 'c' };
+    let mut buf: [3]u8 = .{ 'a', 'b', 'c' };
     let mut map: HashMap([]mut u8, u32) = .empty;
     defer map.deinit(testing.allocator);
     _ = map.insert(testing.allocator, buf[0..2], 1)?;
@@ -863,7 +863,7 @@ test HashMap "looks up `[]u8` keys with `[]mut u8`" {
     defer map.deinit(testing.allocator);
     _ = map.insert(testing.allocator, "key", 7)?;
 
-    let mut buf: [3]mut u8 = .{ 'k', 'e', 'y' };
+    let mut buf: [3]u8 = .{ 'k', 'e', 'y' };
     let query: []mut u8 = buf[0..];
     @expect(map.get(query).unwrap() == 7);
     buf[0] = 'K';

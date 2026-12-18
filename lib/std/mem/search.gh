@@ -279,7 +279,7 @@ const ItemMatcher = fn(comptime T: type, comptime pattern: Pattern, comptime inv
 /// in `high`, and three 16-entry lookups test a block.
 const ByteSetMatcher = fn(comptime flip: bool): type {
     return struct {
-        words: [4]mut u64,
+        words: [4]u64,
         low: u8x16,
         high: u8x16,
 
@@ -288,7 +288,7 @@ const ByteSetMatcher = fn(comptime flip: bool): type {
         pub const width = 16;
 
         pub const new = fn(set: []u8): Self {
-            let mut words: [4]mut u64 = .{ 0, 0, 0, 0 };
+            let mut words: [4]u64 = .{ 0, 0, 0, 0 };
             let mut low: u8x16 = @splat(0);
             let mut high: u8x16 = @splat(0);
             for (set) |b| {
@@ -775,7 +775,7 @@ test find "at compile time" {
 /// checked against a plain loop, so the vector loops, their tails and their overlaps all run
 @[testing] const check_against_loops = fn(comptime T: type): void {
     const len = 4 * lanes(T) + 3;
-    let mut hay: [len]mut T = undefined;
+    let mut hay: [len]T = undefined;
     for (0..len) |k| {
         hay[k] = @as(T, 1);
     }
@@ -875,7 +875,7 @@ test find "finds floats by ==" {
 
 test find "with sets of bytes on both sides of 0x80" {
     // 40 values, over every threshold for a byte table, with rows shared between the halves
-    let mut set: [40]mut u8 = undefined;
+    let mut set: [40]u8 = undefined;
     for (0uz..16) |k| {
         set[k] = @truncate(u8, k);
         set[16 + k] = @truncate(u8, 0x80 + 7 * k);
@@ -885,7 +885,7 @@ test find "with sets of bytes on both sides of 0x80" {
         set[32 + k] = extra[k];
     }
 
-    let mut hay: [70]mut u8 = undefined;
+    let mut hay: [70]u8 = undefined;
     for (0uz..256) |v| {
         let b = @truncate(u8, v);
         let filler: u8 = if (b == 0x20) 0x21 else 0x20;

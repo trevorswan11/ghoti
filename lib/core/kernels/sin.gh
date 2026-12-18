@@ -114,7 +114,7 @@ pub const sin_f64 = fn(x: f64): f64 {
         return x - x;
     }
 
-    let mut y: [2]mut f64 = undefined;
+    let mut y: [2]f64 = undefined;
     let n = rem_pio2(x, &mut y);
     return match (n & 3) {
         0 => trig.sin(y[0], y[1], 1),
@@ -142,7 +142,7 @@ pub const sin_f80 = fn(x: f80): f80 {
         return trig.sinx(x, 0.0, 0);
     }
 
-    let mut y: [2]mut f80 = undefined;
+    let mut y: [2]f80 = undefined;
     let n = rem_pio2l(f80, x, &mut y);
     return match (n & 3) {
         0 => trig.sinx(y[0], y[1], 1),
@@ -169,7 +169,7 @@ pub const sin_f128 = fn(x: f128): f128 {
         return trig.sinq(x, 0.0, 0);
     }
 
-    let mut y: [2]mut f128 = undefined;
+    let mut y: [2]f128 = undefined;
     let n = rem_pio2l(f128, x, &mut y);
     return match (n & 3) {
         0 => trig.sinq(y[0], y[1], 1),

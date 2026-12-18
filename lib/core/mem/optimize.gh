@@ -77,7 +77,7 @@ test "do_not_optimize_away" {
     do_not_optimize_away(@as(f80, 0.0));
     do_not_optimize_away(@as(f128, 0.0));
     do_not_optimize_away([4]u8{ 0, 0, 0, 0 });
-    let mut big: [100]mut u8 = undefined;
+    let mut big: [100]u8 = undefined;
     @memset(big[0..], 0);
     do_not_optimize_away(big);
     do_not_optimize_away(Endian.little);

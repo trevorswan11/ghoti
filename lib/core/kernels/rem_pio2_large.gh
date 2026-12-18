@@ -156,7 +156,7 @@ pub const rem_pio2_large = fn(x: []f64, y: []mut f64, e0: i32, nx: i32, prec: us
     let mut jk: i32 = undefined;
     let mut carry: i32 = undefined;
     let mut n: i32 = undefined;
-    let mut iq: [20]mut i32 = undefined;
+    let mut iq: [20]i32 = undefined;
     let mut i: i32 = undefined;
     let mut j: i32 = undefined;
     let mut k: i32 = undefined;
@@ -166,9 +166,9 @@ pub const rem_pio2_large = fn(x: []f64, y: []mut f64, e0: i32, nx: i32, prec: us
 
     let mut z: f64 = undefined;
     let mut fw: f64 = undefined;
-    let mut f: [20]mut f64 = undefined;
-    let mut fq: [20]mut f64 = undefined;
-    let mut q: [20]mut f64 = undefined;
+    let mut f: [20]f64 = undefined;
+    let mut fq: [20]f64 = undefined;
+    let mut q: [20]f64 = undefined;
 
     // initialize jk
     jk = init_jk[prec];

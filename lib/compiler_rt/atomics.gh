@@ -93,7 +93,7 @@ const Spinlock = struct {
 const max_spinlocks = 64;
 
 const SpinlockTable = struct {
-    pub list: [max_spinlocks]mut Spinlock = @splat(.{}),
+    pub list: [max_spinlocks]Spinlock = @splat(.{}),
 
     /// Acquires the lock guarding `address`
     pub const get = fn(&mut self, address: usize): &mut Spinlock {
@@ -643,9 +643,9 @@ const __atomic_fetch_umin_16 = fn(ptr: ^mut u128, val: u128, model: i32) callcon
 };
 
 test __atomic_load "and __atomic_store copy an odd-sized object" {
-    let mut obj: [13]mut u8 = undefined;
-    let mut src: [13]mut u8 = undefined;
-    let mut dst: [13]mut u8 = undefined;
+    let mut obj: [13]u8 = undefined;
+    let mut src: [13]u8 = undefined;
+    let mut dst: [13]u8 = undefined;
     for (0..13) |i| {
         obj[i] = 0;
         src[i] = @truncate(u8, i * 17 + 1);
@@ -660,9 +660,9 @@ test __atomic_load "and __atomic_store copy an odd-sized object" {
 }
 
 test __atomic_exchange "returns the old bytes and stores the new ones" {
-    let mut obj: [13]mut u8 = undefined;
-    let mut val: [13]mut u8 = undefined;
-    let mut old: [13]mut u8 = undefined;
+    let mut obj: [13]u8 = undefined;
+    let mut val: [13]u8 = undefined;
+    let mut old: [13]u8 = undefined;
     for (0..13) |i| {
         obj[i] = @truncate(u8, i);
         val[i] = @truncate(u8, 100 + i);
@@ -676,9 +676,9 @@ test __atomic_exchange "returns the old bytes and stores the new ones" {
 }
 
 test __atomic_compare_exchange "swaps on a match and reports the value on a mismatch" {
-    let mut obj: [13]mut u8 = undefined;
-    let mut expected: [13]mut u8 = undefined;
-    let mut desired: [13]mut u8 = undefined;
+    let mut obj: [13]u8 = undefined;
+    let mut expected: [13]u8 = undefined;
+    let mut desired: [13]u8 = undefined;
     for (0..13) |i| {
         obj[i] = @truncate(u8, i);
         expected[i] = @truncate(u8, i);
@@ -809,7 +809,7 @@ test wide_update "emulates narrow fetch ops with a CAS on the containing word" {
 }
 
 test wide_update "leaves the rest of the word untouched at every offset" {
-    let words: [2]mut u32 = undefined;
+    let mut words: [2]u32 = undefined;
     let bytes = @ptrCast(^mut u8, words.ptr);
     for (0..4) |off| {
         for (0..8) |k| {

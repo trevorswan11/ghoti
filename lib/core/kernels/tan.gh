@@ -111,7 +111,7 @@ pub const tan_f64 = fn(x: f64): f64 {
         return x - x;
     }
 
-    let mut y: [2]mut f64 = undefined;
+    let mut y: [2]f64 = undefined;
     let n = rem_pio2(x, &mut y);
     return trig.tan(y[0], y[1], (n & 1) != 0);
 };
@@ -133,7 +133,7 @@ pub const tan_f80 = fn(x: f80): f80 {
         return trig.tanx(x, 0.0, 0);
     }
 
-    let mut y: [2]mut f80 = undefined;
+    let mut y: [2]f80 = undefined;
     let n = rem_pio2l(f80, x, &mut y);
     return trig.tanx(y[0], y[1], n & 1);
 };
@@ -154,7 +154,7 @@ pub const tan_f128 = fn(x: f128): f128 {
         return trig.tanq(x, 0.0, 0);
     }
 
-    let mut y: [2]mut f128 = undefined;
+    let mut y: [2]f128 = undefined;
     let n = rem_pio2l(f128, x, &mut y);
     return trig.tanq(y[0], y[1], n & 1);
 };

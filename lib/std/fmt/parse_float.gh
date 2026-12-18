@@ -294,7 +294,7 @@ test parse_float_literal "hex with more digits than the mantissa" {
 /// Formats `value` with the shortest round trip digits and parses it back
 @[testing] const round_trip = fn(comptime T: type, value: T): void {
     const Bits = @Int(.unsigned, @bitSizeOf(T));
-    let buf: [64]mut u8 = undefined;
+    let mut buf: [64]u8 = undefined;
     let text = std.fmt.buf_print(buf[..], "{:e}", value).unwrap();
     let parsed = parse_float(T, text).unwrap();
     @expect(@bitCast(Bits, parsed) == @bitCast(Bits, value));

@@ -39,7 +39,7 @@ pub const pdq_context = fn(a: usize, b: usize, context: impl sort.SortContext): 
 
     // The larger side is pushed and the smaller one looped on. Each push at least halves the range
     // still being worked on, so the stack depth is at most log2(n)
-    let mut stack: [@bitSizeOf(usize)]mut Range = undefined;
+    let mut stack: [@bitSizeOf(usize)]Range = undefined;
     let mut range: Range = .{ .a = a, .b = b, .limit = max_limit };
     let mut top: usize = 0;
 

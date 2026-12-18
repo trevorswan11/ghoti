@@ -199,7 +199,7 @@ test is_sorted {
 /// Sorts a copy of `input` with every algorithm, ascending and descending, against `expected`
 @[testing] const check = fn(input: []i32, expected: []i32): void {
     for (algorithms) |algorithm| {
-        let buf: [16]mut i32 = undefined;
+        let mut buf: [16]i32 = undefined;
         let items = buf[0..input.len];
 
         @memcpy(items, input);
@@ -244,9 +244,9 @@ test "sort small inputs" {
 
 test "sort large inputs" {
     const n = 1000;
-    let mut input: [n]mut i32 = undefined;
-    let mut expected: [n]mut i32 = undefined;
-    let mut items: [n]mut i32 = undefined;
+    let mut input: [n]i32 = undefined;
+    let mut expected: [n]i32 = undefined;
+    let mut items: [n]i32 = undefined;
 
     for (0..7) |shape| {
         match (shape) {
@@ -315,7 +315,7 @@ test "sort a struct by a field" {
     };
 
     for (algorithms) |algorithm| {
-        let items: [5]mut Person = people;
+        let mut items: [5]Person = people;
 
         run(Person, algorithm, items[..], by_age);
         @expect(is_sorted(Person, items[..], by_age));
@@ -333,7 +333,7 @@ test "sort a struct by a field" {
 
 test "sorts default to ascending order" {
     for (algorithms) |algorithm| {
-        let items = [_]mut i32{ 5, -3, 2, -8, 0 };
+        let mut items = [_]i32{ 5, -3, 2, -8, 0 };
         match (algorithm) {
             .insertion => insertion(i32, items[..]),
             .heap => heap(i32, items[..]),
@@ -348,7 +348,7 @@ test "sorts default to ascending order" {
 @[testing, derive(std.cmp.Comparable)] const Version = struct { major: u32, minor: u32 };
 
 test "a comparable type sorts with no comparator" {
-    let versions = [_]mut Version{
+    let mut versions = [_]Version{
         .{ .major = 2, .minor = 0 },
         .{ .major = 1, .minor = 9 },
         .{ .major = 1, .minor = 2 },
@@ -359,7 +359,7 @@ test "a comparable type sorts with no comparator" {
 }
 
 test "sort with a capturing closure" {
-    let items = [_]mut i32{ 5, -3, 2, -8, 0 };
+    let mut items = [_]i32{ 5, -3, 2, -8, 0 };
     let target: i32 = 0;
     let closer = fn(lhs: &i32, rhs: &i32): bool {
         return @abs(*lhs - target) < @abs(*rhs - target);
@@ -378,7 +378,7 @@ test "sorts stay in bounds with an inconsistent comparator" {
     };
 
     for (algorithms) |algorithm| {
-        let items: [1000]mut i32 = undefined;
+        let mut items: [1000]i32 = undefined;
         fill_random(items[..], 0x9e3779b9, 1000);
         run(i32, algorithm, items[..], always);
     }
@@ -396,7 +396,7 @@ test "sort optionals with empty ones last" {
     };
 
     for (algorithms) |algorithm| {
-        let items = [_]mut std.Option(u32){ .none, .some(3), .some(1), .none, .some(2) };
+        let mut items = [_]std.Option(u32){ .none, .some(3), .some(1), .none, .some(2) };
         run(std.Option(u32), algorithm, items[..], none_last);
         @expect(items[0]? == 1);
         @expect(items[1]? == 2);
@@ -427,7 +427,7 @@ test "stable sorts keep equal items in order" {
     };
     let expected_ids = [_]usize{ 1, 3, 6, 2, 5, 0, 4 };
 
-    let mut items: [7]mut IdAndValue = input;
+    let mut items: [7]IdAndValue = input;
     stable(IdAndValue, items[..], IdAndValue.less_than);
     for (items, 0..) |item, i| {
         @expect(item.id == expected_ids[i]);
@@ -442,9 +442,9 @@ test "stable sorts keep equal items in order" {
 
 test "stable sort keeps equal items in order across merges" {
     const n = 777;
-    let mut values: [n]mut i32 = undefined;
+    let mut values: [n]i32 = undefined;
     fill_random(values[..], 42, 10);
-    let mut items: [n]mut IdAndValue = undefined;
+    let mut items: [n]IdAndValue = undefined;
     for (items, 0..) |&mut item, i| {
         item = .{ .id = i, .value = values[i] };
     }
@@ -479,8 +479,8 @@ test "stable sort keeps equal items in order across merges" {
 }
 
 test "context sorts move parallel arrays within a range" {
-    let mut keys = [_]mut u8{ 9, 4, 3, 1, 2, 0 };
-    let mut values = [_]mut u8{ 'z', 'd', 'c', 'a', 'b', 'y' };
+    let mut keys = [_]u8{ 9, 4, 3, 1, 2, 0 };
+    let mut values = [_]u8{ 'z', 'd', 'c', 'a', 'b', 'y' };
     let ctx: ParallelContext = .{ .keys = keys[..], .values = values[..] };
 
     // The first and last items are outside the range
