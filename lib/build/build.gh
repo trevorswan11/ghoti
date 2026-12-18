@@ -69,7 +69,7 @@ pub const Artifact = struct {
     pub link: Link = .{},
     /// Writes a C header of its exports beside it, as `--emit-h` does
     pub emit_h: bool = false,
-    /// The forms of its code written beside it, as `--emit-llvm-ir` and the like do
+    /// The forms of its code written beside it
     pub emit: []Emit = &.{},
     /// Bytes an `exe` or `tests` stack may grow to; `.none` is 16 MiB, or 1 MiB on wasm
     pub stack_size: builtin.Option(u64) = .none,
