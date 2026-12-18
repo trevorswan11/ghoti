@@ -26,6 +26,16 @@ enum class artifact_kind : u8 {
     TESTS,
 };
 
+// A form of an artifact's code a build writes beside it
+enum class emit_kind : u8 {
+    GIR,
+    UIR,
+    LLVM_IR,
+    LLVM_BC,
+    ASM,
+    H,
+};
+
 // When a dependency or an artifact is part of a build, by the target the build is for
 struct condition {
     enum class kind : u8 {
@@ -74,8 +84,9 @@ struct artifact {
     // `link.c_runtime` by its enumerator, `detect` when the manifest leaves it out
     std::string c_runtime{"detect"};
     // `link.mingw_dir` from the package's folder, empty when the manifest leaves it out
-    std::filesystem::path mingw_dir{};
-    bool                  emit_h{false};
+    std::filesystem::path  mingw_dir{};
+    bool                   emit_h{false};
+    std::vector<emit_kind> emit{};
     // How far an executable's stack may grow, the linker's default when left out
     stdx::option<u64> stack_size{};
     // The features that have to be on for it to be built

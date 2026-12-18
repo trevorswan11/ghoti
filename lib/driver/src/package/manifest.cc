@@ -205,7 +205,19 @@ class decoder {
         }
 
         const auto emit_h{in.field("emit_h")};
-        built.emit_h            = emit_h && emit_h->flag();
+        built.emit_h = emit_h && emit_h->flag();
+        const auto emit{in.field("emit")};
+        for (const auto& each : emit ? emit->items() : std::vector<value>{}) {
+            const auto form{each.enumerator()};
+            const auto form_kind{form == "gir"       ? emit_kind::GIR
+                                 : form == "uir"     ? emit_kind::UIR
+                                 : form == "llvm_ir" ? emit_kind::LLVM_IR
+                                 : form == "llvm_bc" ? emit_kind::LLVM_BC
+                                                     : emit_kind::ASM};
+            if (std::ranges::find(built.emit, form_kind) == built.emit.end()) {
+                built.emit.emplace_back(form_kind);
+            }
+        }
         built.required_features = texts_of(in, "required_features");
         check_declared(built.required_features, where("artifacts", index, "required_features"));
 

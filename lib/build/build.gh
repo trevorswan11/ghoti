@@ -69,6 +69,8 @@ pub const Artifact = struct {
     pub link: Link = .{},
     /// Writes a C header of its exports beside it, as `--emit-h` does
     pub emit_h: bool = false,
+    /// The forms of its code written beside it, as `--emit-llvm-ir` and the like do
+    pub emit: []Emit = &.{},
     /// Bytes an `exe` or `tests` stack may grow to; `.none` is 16 MiB, or 1 MiB on wasm
     pub stack_size: builtin.Option(u64) = .none,
     /// The features that have to be on for it to be built
@@ -77,6 +79,9 @@ pub const Artifact = struct {
 };
 
 pub const Kind = enum { exe, static_lib, dynamic_lib, object, tests };
+
+/// A form of an artifact's code: GIR, UIR, LLVM IR as `.ll` or `.bc`, or `.s` assembly
+pub const Emit = enum { gir, uir, llvm_ir, llvm_bc, assembly };
 
 /// How the C headers an artifact imports are read, and the C it is built with
 pub const C = struct {
