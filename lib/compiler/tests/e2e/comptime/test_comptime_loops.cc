@@ -71,6 +71,21 @@ TEST_CASE("`unroll for` unrolls over a compile-time range") {
     )") == 0);
 }
 
+TEST_CASE("`unroll for`'s range bounds may be calls, which run at compile time") {
+    CHECK(helpers::compile_and_run(R"(
+        const count = fn(comptime T: type): usize { return @typeInfo(T).struct.fields.len; };
+        const Pair = struct { a: i32, b: i32 };
+        const lowest = fn(): usize { return 1; };
+        pub const main = fn(): i32 {
+            let p: Pair = .{ .a = 3, .b = 4 };
+            let mut sum: i32 = 0;
+            unroll for (0..count(Pair)) |i| { sum += @as(i32, @intCast(i)) * p.b; }
+            unroll for (lowest()..count(Pair) + 2) |i| { sum += @intCast(i); }
+            return sum;
+        };
+    )") == 10);
+}
+
 TEST_CASE("`unroll for` unrolls over a module-level `comptime` array") {
     CHECK(helpers::compile_and_run(R"(
         const arr: [3]i32 = .{10, 20, 30};
