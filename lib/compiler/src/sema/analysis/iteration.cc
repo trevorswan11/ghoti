@@ -667,6 +667,17 @@ auto analyzer::run_for(inst_id                  inst,
         const auto modifier{captures.modifiers[at]};
         return binds[at] && (modifier.is_ref() || modifier.is_ptr());
     }};
+    // An unrolled range's bound is a compile-time position, so a call like `count(Fs)` runs again
+    const auto bound_value{[&](ref bound) -> result<operand> {
+        auto value{TRY(resolve_value(bound, src))};
+        if (!unrolled || comptime_value(value)) { return value; }
+        auto known{[&] {
+            const auto scope{comptime_scope()};
+            return reevaluate(bound, src);
+        }()};
+        if (!known && known.error() == stop::RUNTIME) { return value; }
+        return known;
+    }};
     for (const auto iterable_ref : iterables) {
         const auto at{sources.size()};
         const auto iterable_inst{as_inst(iterable_ref)};
@@ -674,12 +685,12 @@ auto analyzer::run_for(inst_id                  inst,
             const auto     bounds{bounds_of(mod(), *iterable_inst)};
             range_operands r{};
             if (bounds.lo) {
-                r.lo.emplace(TRY(resolve_value(*bounds.lo, src)));
+                r.lo.emplace(TRY(bound_value(*bounds.lo)));
                 const auto lo_inst{as_inst(*bounds.lo)};
                 r.lo_is_literal = lo_inst && mod().tag_of(*lo_inst) == tag::int_value;
             }
 
-            if (bounds.hi) { r.hi.emplace(TRY(resolve_value(*bounds.hi, src))); }
+            if (bounds.hi) { r.hi.emplace(TRY(bound_value(*bounds.hi))); }
             TRY(check_range_bounds(r, src));
             // An unrolled range between untyped bounds counts in their default type
             const auto untyped{[&](const stdx::option<operand>& bound) {

@@ -2076,3 +2076,4 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - An `async fn` that awaits a call of itself is reported as a frame that would hold itself, instead of a type mismatch with its output
     - The language server's hover on an `async fn` or `gen fn` shows it as written and says what a call gives, with its size; completion offers `.await` on a future; and a future written where its output is wanted in an `async fn` gets a quick fix adding the `.await`
     - The site has an Async page
+- Fixed: an `unroll for` range bound written as a call, like `0..count(T)`, was rejected as not compile-time unless bound to a `const` first. A bound is now evaluated while compiling
