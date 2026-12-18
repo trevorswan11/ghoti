@@ -653,19 +653,19 @@ class splitter {
     }
 
   private:
-    const function&                             body_;
-    function&                                   out_;
-    sema::context&                              ctx_;
-    finished_value                              finished_;
+    const function&                                    body_;
+    function&                                          out_;
+    sema::context&                                     ctx_;
+    finished_value                                     finished_;
     measure_fn                                         measure_;
-    frame_plan                                  plan_;
-    builder                                     builder_;
-    sema::type&                                 state_type_;
-    sema::type&                                 address_type_;
-    sema::type&                                 usize_type_;
-    sema::type&                                 bool_type_;
-    std::vector<gsl::not_null<sema::type*>>     fields_;
-    std::vector<u32>                            param_fields_;
+    frame_plan                                         plan_;
+    builder                                            builder_;
+    sema::type&                                        state_type_;
+    sema::type&                                        address_type_;
+    sema::type&                                        usize_type_;
+    sema::type&                                        bool_type_;
+    std::vector<gsl::not_null<sema::type*>>            fields_;
+    std::vector<u32>                                   param_fields_;
     ankerl::unordered_dense::map<local_id, member>     member_of_;
     ankerl::unordered_dense::map<local_id, kept_place> place_of_;
     std::vector<local_id>                              field_addresses_;

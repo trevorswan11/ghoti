@@ -269,10 +269,11 @@ class analyzer {
         return option_of(held, src);
     }
     // The prelude's type constructor `ctor_name` applied to `args`, as `Poll(T)`
-    [[nodiscard]] auto prelude_instance(std::string_view                   ctor_name,
-                                        std::initializer_list<sema::type*> args,
+    [[nodiscard]] auto prelude_instance(std::string_view                                  ctor_name,
+                                        std::initializer_list<gsl::not_null<sema::type*>> args,
                                         const source& src) -> result<gsl::not_null<sema::type*>>;
 
+  private:
     // A break or repeat destination, and what reaches its merge
     struct target {
         inst_id                       inst;

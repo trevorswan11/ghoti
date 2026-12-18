@@ -969,6 +969,11 @@ class compilation {
         std::vector<std::pair<gsl::not_null<const sema::type*>, gsl::not_null<const sema::type*>>>;
     using generator_map_t = ankerl::unordered_dense::map<gsl::not_null<const sema::type*>,
                                                          gsl::not_null<generator_info*>>;
+    struct pending_future {
+        gsl::not_null<mod::module_t*>        owner;
+        ast::node_id                         name;
+        gsl::not_null<const generator_info*> generator;
+    };
 
   private:
     // Resolves the fields of each type declared while others resolved theirs
@@ -1221,11 +1226,6 @@ class compilation {
                                  ankerl::unordered_dense::map<usize, ast::node_id>>
                                 interface_method_names_;
     std::vector<pending_layout> pending_layouts_;
-    struct pending_future {
-        gsl::not_null<mod::module_t*>        owner;
-        ast::node_id                         name;
-        gsl::not_null<const generator_info*> generator;
-    };
     std::vector<pending_future> pending_futures_;
     // Per struct type, the folded default of each field analysis evaluated one for
     ankerl::unordered_dense::map<gsl::not_null<const sema::type*>,

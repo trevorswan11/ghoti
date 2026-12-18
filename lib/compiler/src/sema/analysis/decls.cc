@@ -722,12 +722,12 @@ auto compilation::declare_function(const unit&           u,
 
     // An `errdefer` runs on a failure, which only a `Rewrappable` result can carry and only an
     // `Unwrappable` one can be tested for
-    // An `async fn` fails with its output, not the future its call gives
     if ((fn_flags & flags::HAS_ERRDEFER) != 0 && !written_return.is_generic_value() &&
         written_return.get_kind() != sema::type_kind::AUTO) {
-        const auto missing{!TRY(sig.is_rewrappable(written_return, src))   ? "Rewrappable"
-                           : !TRY(sig.is_unwrappable(written_return, src)) ? "Unwrappable"
-                                                                           : nullptr};
+        using opt_view = stdx::option<std::string_view>;
+        const auto missing{!TRY(sig.is_rewrappable(written_return, src))   ? opt_view{"Rewrappable"}
+                           : !TRY(sig.is_unwrappable(written_return, src)) ? opt_view{"Unwrappable"}
+                                                                           : stdx::none};
         if (missing) {
             return report(u,
                           src,
@@ -735,7 +735,7 @@ auto compilation::declare_function(const unit&           u,
                           fmt::format("errdefer can only be used in a function returning a "
                                       "fallible type, but '{}' does not implement 'builtin.{}'",
                                       ctx_.type_display_name(written_return),
-                                      missing));
+                                      *missing));
         }
     }
 

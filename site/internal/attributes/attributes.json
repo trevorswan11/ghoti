@@ -144,7 +144,7 @@
                 "decl"
             ],
             "doc": [
-                "Keeps a struct's values where they are: copying one out of a variable or field is an error, as it is for a generator or a future. A hand-written future that holds addresses into itself declares it."
+                "Keeps a struct's values where they are, causing copying one out of a variable or field to be an error. This is the case for a generator or a future, and this attribute should thus be used by a hand-written future that holds addresses into itself."
             ]
         },
         {

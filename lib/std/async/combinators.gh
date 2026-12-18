@@ -161,8 +161,8 @@ impl(Fs: type) Future for Join(Fs) {
     const Output = Outputs(Fs, false);
 }
 
-/// Waits for every future, giving their outputs in order. Cancelling it cancels each one that
-/// hasn't finished
+/// Waits for every future, giving their outputs in order.
+/// Cancelling it cancels each one that hasn't finished
 pub const join = fn(futures...): Join(@TypeOf(futures)) {
     const Fs = @TypeOf(futures);
     const n = count(Fs);
@@ -231,7 +231,7 @@ impl(Fs: type) Future for Race(Fs) {
 }
 
 /// Waits for the first future to finish, then cancels the rest and waits for them to stop. Each
-/// output is `.some` for the first and for any other that finished while it was being cancelled,
+/// output is `.some` for the first and for any other that finished while it was being cancelled
 /// so no output is dropped unseen
 pub const race = fn(futures...): Race(@TypeOf(futures)) {
     const Fs = @TypeOf(futures);
@@ -255,10 +255,10 @@ pub const race = fn(futures...): Race(@TypeOf(futures)) {
 };
 
 test ready "is ready at its first poll, and gives its value even when cancelled" {
-    @expect(std.async.block_on(ready(@as(i32, 5))) == 5);
+    @expect(std.async.block_on(ready(5i32)) == 5);
     std.testing.cancel_at_each(fn(c: &mut std.testing.Cleanups): Ready(i32) {
         _ = c;
-        return ready(@as(i32, 1));
+        return ready(1i32);
     });
 }
 
@@ -281,7 +281,7 @@ test race "gives the first output and cancels the rest" {
 }
 
 test race "keeps an output that finished while it was cancelled" {
-    let out = std.async.block_on(race(ready(@as(i32, 1)), ready(@as(i32, 2))));
+    let out = std.async.block_on(race(ready(1i32), ready(2i32)));
     @expect(out.0 == .some(1) and out.1 == .some(2));
 }
 
