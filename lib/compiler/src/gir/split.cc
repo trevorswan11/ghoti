@@ -388,9 +388,10 @@ class splitter {
     };
 
     struct space_member {
-        local_id                   id;
-        gsl::not_null<sema::type*> type;
-        stdx::option<measured>     size;
+        local_id                      id;
+        gsl::not_null<sema::type*>    type;
+        stdx::option<measured>        size;
+        stdx::option<sema::alignment> align;
     };
 
     // Kept locals never live together, sized for the largest and aligned for the strictest
@@ -417,8 +418,9 @@ class splitter {
         return *def.type;
     }
 
-    auto add_field(sema::type& type) -> u32 {
+    auto add_field(sema::type& type, stdx::option<sema::alignment> align = stdx::none) -> u32 {
         fields_.emplace_back(&type);
+        field_aligns_.emplace_back(align);
         return static_cast<u32>(fields_.size() - 1);
     }
 
@@ -431,10 +433,11 @@ class splitter {
             member_of_.emplace(params[i]->id, member{param_fields_.back(), &params[i]->type});
         }
         for (const auto& sp : share_spaces()) {
-            const auto field{add_field(space_type(sp))};
+            // An `@[align(n)]` slot is never shared, so its space's field takes the alignment
+            const auto field{add_field(space_type(sp), sp.members.front().align)};
             for (const auto& m : sp.members) { member_of_.emplace(m.id, member{field, m.type}); }
         }
-        return ctx_.get_tuple(fields_, true);
+        return ctx_.get_tuple(fields_, true, field_aligns_);
     }
 
     // Each kept local joins the space it grows least, if that's less than a space of its own
@@ -442,6 +445,7 @@ class splitter {
         std::vector<space> spaces;
         const auto         place{[&](local_id id, sema::type& type) {
             const auto& def{plan_.get_definition(id)};
+            // An aligned slot keeps a space of its own, so no member sits below its alignment
             const auto  size{measure_ && !def.alignment ? measure_(type) : stdx::none};
             const auto& live{plan_.get_live_points(id)};
             space*      best{nullptr};
@@ -460,15 +464,12 @@ class splitter {
                 best = &spaces.emplace_back(
                     space{.members = {}, .live = live, .shareable = size.has_value()});
             }
-            best->members.emplace_back(space_member{.id = id, .type = &type, .size = size});
+            best->members.emplace_back(
+                space_member{.id = id, .type = &type, .size = size, .align = def.alignment});
             if (size) { best->extent = grown(best->extent, *size); }
         }};
 
-        for (const auto slot : plan_.get_slots()) {
-            const auto& def{plan_.get_definition(slot)};
-            ASSERT(!def.alignment, "an `@[align(n)]` slot is never kept across a suspend");
-            place(slot, *def.type);
-        }
+        for (const auto slot : plan_.get_slots()) { place(slot, *plan_.get_definition(slot).type); }
         for (const auto temporary : plan_.get_temporaries()) {
             place(temporary, stored_type(plan_.get_definition(temporary)));
         }
@@ -665,6 +666,7 @@ class splitter {
     sema::type&                                        usize_type_;
     sema::type&                                        bool_type_;
     std::vector<gsl::not_null<sema::type*>>            fields_;
+    std::vector<stdx::option<sema::alignment>>         field_aligns_;
     std::vector<u32>                                   param_fields_;
     ankerl::unordered_dense::map<local_id, member>     member_of_;
     ankerl::unordered_dense::map<local_id, kept_place> place_of_;

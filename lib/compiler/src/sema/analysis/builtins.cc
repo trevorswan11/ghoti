@@ -364,6 +364,8 @@ auto analyzer::unevaluated(gsl::span<const inst_id> body) -> result<operand> {
         jump_.reset();
         return operand{gir::value{gir::local_id{}, builtin(sema::type_kind::NORETURN)}};
     }};
+    const auto outer_unevaluated{std::exchange(unevaluated_, true)};
+    const auto restore_unevaluated{gsl::finally([&] { unevaluated_ = outer_unevaluated; })};
 
     // Outside a function, read only the type unless it uses a signature parameter
     if (!gir_fn_ && !binds_runtime_) {

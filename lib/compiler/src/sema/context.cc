@@ -174,7 +174,9 @@ constexpr u64 ANONYMOUS_MARKER{0x414e4f4e53}; // and an anonymous struct's from 
                                      types::key_t                                    key,
                                      gsl::span<const gsl::not_null<type*>>           elements,
                                      stdx::option<gsl::span<const std::string_view>> names,
-                                     bool is_extern) -> type& {
+                                     bool                                            is_extern,
+                                     gsl::span<const stdx::option<alignment>> alignments = {})
+    -> type& {
     auto& made{*ctx.pool[key]};
     if (made.is_resolved()) { return made; }
 
@@ -182,6 +184,8 @@ constexpr u64 ANONYMOUS_MARKER{0x414e4f4e53}; // and an anonymous struct's from 
     auto       fields{ctx.pool.get_many_pending(count)};
     auto       field_names{make_uninit_span<std::string_view>(ctx.arena, count)};
     auto       publics{make_uninit_span<bool>(ctx.arena, count)};
+    auto       aligned{ctx.arena.make_span<stdx::option<alignment>>(count)};
+    std::ranges::copy(alignments, aligned.begin());
     for (usize i{0}; i < count; ++i) {
         fields[i] = *elements[i];
         // A tuple's element is the field `0`, `1`, ...
@@ -196,7 +200,7 @@ constexpr u64 ANONYMOUS_MARKER{0x414e4f4e53}; // and an anonymous struct's from 
         ctx.modules.builtin_module(),
         is_extern,
         false,
-        ctx.arena.make_span<stdx::option<alignment>>(count),
+        aligned,
         gsl::span<const std::string_view>{field_names},
         gsl::span<const bool>{publics},
         gsl::span<const gsl::span<const gsl::not_null<type*>>>{
@@ -210,10 +214,20 @@ constexpr u64 ANONYMOUS_MARKER{0x414e4f4e53}; // and an anonymous struct's from 
 
 } // namespace
 
-auto context::get_tuple(gsl::span<const gsl::not_null<type*>> elements, bool is_extern) -> type& {
+auto context::get_tuple(gsl::span<const gsl::not_null<type*>>    elements,
+                        bool                                     is_extern,
+                        gsl::span<const stdx::option<alignment>> alignments) -> type& {
+    ASSERT(alignments.empty() || alignments.size() == elements.size(),
+           "a tuple's alignments name each element or none");
     types::key_t key{type_kind::STRUCT, types::mut::CONSTANT, TUPLE_MARKER, is_extern};
-    for (const auto element : elements) { key.imprint(*element); }
-    return structural_struct(*this, key, elements, stdx::none, is_extern);
+    for (usize i{0}; i < elements.size(); ++i) {
+        key.imprint(*elements[i]);
+        if (!alignments.empty() && alignments[i]) {
+            key.imprint(static_cast<u64>(i + 1));
+            key.imprint(static_cast<u64>(*alignments[i]));
+        }
+    }
+    return structural_struct(*this, key, elements, stdx::none, is_extern, alignments);
 }
 
 auto context::get_anonymous_struct(gsl::span<const std::string_view>     names,
