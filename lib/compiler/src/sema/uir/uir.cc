@@ -58,7 +58,8 @@ constexpr auto FN_FLAGS{std::to_array<std::string_view>({"variadic",
                                                          "type_expr",
                                                          "testing",
                                                          "bodyless",
-                                                         "has_errdefer"})};
+                                                         "has_errdefer",
+                                                         "generator"})};
 constexpr auto ATTR_FLAGS{std::to_array<std::string_view>({"reads_params"})};
 constexpr auto IMPL_FLAGS{std::to_array<std::string_view>({"derived"})};
 constexpr auto AGG_FLAGS{std::to_array<std::string_view>({"extern", "packed"})};
@@ -106,6 +107,7 @@ constexpr std::array IMPL_BOUND_ITEMS{field{U32, "param"}, field{REFS, "interfac
 constexpr std::array REQUIREMENT_ITEMS{field{BODY, "interface"}};
 constexpr std::array WHERE_ITEMS{field{BODY, "subject"}, field{BODY, "bound"}};
 constexpr std::array RETURN_BOUND_ITEMS{field{BODY, "bound"}};
+constexpr std::array GEN_YIELD{field{REF, "operand"}, field{BODY, "cancel"}};
 
 constexpr std::array INT_LIT{
     field{WORDS, "limbs"}, field{U32, "width"}, field{U32, "flags", {}, INT_FLAGS}};
@@ -326,6 +328,7 @@ auto schema_of(tag t) noexcept -> gsl::span<const field> {
     case tag::tuple_type:         return TUPLE_TYPE;
     case tag::dyn_type:
     case tag::bound_type:         return DYN_TYPE;
+    case tag::gen_yield:          return GEN_YIELD;
     case tag::struct_decl:        return STRUCT_DECL;
     case tag::union_decl:         return UNION_DECL;
     case tag::enum_decl:          return ENUM_DECL;

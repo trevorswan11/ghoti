@@ -26,6 +26,12 @@ auto generator::push_defer(ast::node_id id, bool is_errdefer) -> void {
                is_errdefer ? "errdefer" : "defer");
         return;
     }
+    if (is_errdefer && state.generator) {
+        report(location_of(id),
+               sema::error::ERRDEFER_IN_INFALLIBLE_FN,
+               "A `gen fn` can't fail, so it has no `errdefer`; use `defer`");
+        return;
+    }
     state.has_errdefer = state.has_errdefer || is_errdefer;
     if (is_errdefer) {
         const auto& errdefer{ast_.get_as<ast::errdefer_stmt>(id)};

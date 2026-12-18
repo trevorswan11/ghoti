@@ -672,13 +672,11 @@ auto generator::write_where(
 auto generator::lower_function(ast::node_id                        id,
                                const ast::function_expr&           fn,
                                stdx::option<const ast::decl_stmt&> decl) -> ref {
-    if (fn.kind != ast::function_kind::PLAIN) {
-        report(location_of(id),
-               sema::error::NOT_IMPLEMENTED,
-               "`{} fn` is not implemented yet",
-               fn.kind == ast::function_kind::ASYNC ? "async" : "gen");
+    if (fn.kind == ast::function_kind::ASYNC) {
+        report(location_of(id), sema::error::NOT_IMPLEMENTED, "`async fn` is not implemented yet");
         return add(tag::poison, {}, id);
     }
+    const bool generator{fn.kind == ast::function_kind::GEN};
     const auto inits{lower_capture_clause(fn)};
     auto&      boundary{push_scope(scope_kind::FUNCTION)};
     boundary.mutated   = mutated_within(id);
@@ -689,8 +687,10 @@ auto generator::lower_function(ast::node_id                        id,
                                         listed_capture{entry.how, location_of(entry.name)});
         }
     }
-    functions_.emplace_back<function_state>(
-        {.allows_return = true, .allows_defer = true, .testing = is_testing_fn(fn, decl)});
+    functions_.emplace_back<function_state>({.allows_return = true,
+                                             .allows_defer  = true,
+                                             .testing       = is_testing_fn(fn, decl),
+                                             .generator     = generator});
     // A signature without a body binds its parameter names for dependent types alone
     const bool bodyless{!fn.body};
 
@@ -802,6 +802,7 @@ auto generator::lower_function(ast::node_id                        id,
     if (is_testing_fn(fn, decl)) { bits |= flags::TESTING; }
     if (!fn.body) { bits |= flags::BODYLESS; }
     if (has_errdefer) { bits |= flags::HAS_ERRDEFER; }
+    if (generator) { bits |= flags::GENERATOR; }
 
     auto record{writer()};
     record.body_field(params)

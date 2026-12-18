@@ -1548,6 +1548,12 @@ auto generator::lower_node(ast::node_id id, const ast::unwrap_expr& node) -> ref
                           .body_field({}),
                       id);
     }
+    if (in_function() && functions_.back().generator) {
+        report(location_of(id),
+               sema::error::ILLEGAL_CONTROL_FLOW,
+               "A `gen fn` can't fail, so `?` has nowhere to send the residual; yield a `Result`");
+        return operand;
+    }
     if (in_function() && functions_.back().in_defer) {
         report(location_of(id),
                sema::error::DEFER_BODY_JUMP,
