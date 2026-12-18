@@ -357,7 +357,8 @@ using raw_shape = std::pair<std::string_view, llvm::Type*>;
                                    : llvm::ConstantInt::get(i32, 1));
         }
     }
-    codegen::lower_c_abi(module, unions);
+    codegen::placement placed;
+    codegen::lower_c_abi(module, placed, unions);
 
     std::string              ir;
     llvm::raw_string_ostream out{ir};
@@ -957,7 +958,8 @@ TEST_CASE("A coerced parameter after one passed by reference rebinds at the top 
     auto* first{builder.CreateLoad(i32, slot)};
     builder.CreateRet(builder.CreateAdd(first, builder.CreateExtractValue(fn->getArg(1), 1)));
 
-    codegen::lower_c_abi(*module, {});
+    codegen::placement placed;
+    codegen::lower_c_abi(*module, placed, {});
     CHECK_FALSE(llvm::verifyModule(*module, &llvm::errs()));
     std::string              ir;
     llvm::raw_string_ostream out{ir};

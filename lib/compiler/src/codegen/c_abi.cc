@@ -1000,9 +1000,10 @@ class abi_rewriter {
   public:
     abi_rewriter(llvm::Module&            module,
                  const union_member_map&  unions,
-                 const padded_struct_map& padded)
+                 const padded_struct_map& padded,
+                 placement&               placed)
         : module_{module}, layout_{module.getDataLayout()}, context_{module.getContext()},
-          classifier_{module, unions, padded}, copier_{module} {}
+          classifier_{module, unions, padded}, copier_{module}, placed_{placed} {}
 
     auto run() -> void {
         rewrite_signatures();
@@ -1207,6 +1208,7 @@ class abi_rewriter {
 
     auto rewrite_returns(llvm::Function& fn, const value_plan& ret) -> void {
         if (ret.kind == pass_kind::INDIRECT) {
+            copier_.place_result(fn, fn.getArg(0), placed_);
             copier_.redirect_returns(fn, fn.getArg(0), ret.original);
             return;
         }
@@ -1290,7 +1292,12 @@ class abi_rewriter {
         auto&        caller{*call.getFunction()};
         llvm::Value* sret_slot{nullptr};
         if (plan.ret.kind == pass_kind::INDIRECT) {
-            sret_slot = entry_alloca(caller, plan.ret.original, memory_align(plan.ret.original));
+            // A slot GIR placed the result in takes it directly
+            sret_slot = copier_.placed_slot(call, memory_align(plan.ret.original), placed_);
+            if (!sret_slot) {
+                sret_slot =
+                    entry_alloca(caller, plan.ret.original, memory_align(plan.ret.original));
+            }
         }
         const auto args{lower_arguments(call, plan, sret_slot)};
 
@@ -1320,6 +1327,7 @@ class abi_rewriter {
         std::vector<llvm::Value*> old_args{call.arg_begin(), call.arg_end()};
         std::ranges::sort(old_args);
         old_args.erase(std::ranges::unique(old_args).begin(), old_args.end());
+        placed_.calls.erase(&call);
         call.eraseFromParent();
         for (auto* arg : old_args) { copier_.erase_if_dead(arg); }
     }
@@ -1350,6 +1358,7 @@ class abi_rewriter {
     llvm::LLVMContext&      context_;
     classifier              classifier_;
     aggregate_copier        copier_;
+    placement&              placed_;
 };
 
 } // namespace
@@ -1376,10 +1385,11 @@ auto has_c_abi_model(const llvm::Triple& triple, llvm::CallingConv::ID conv) -> 
 }
 
 auto lower_c_abi(llvm::Module&            module,
+                 placement&               placed,
                  const union_member_map&  unions,
                  const padded_struct_map& padded) -> void {
     PROFILE_FUNCTION();
-    abi_rewriter{module, unions, padded}.run();
+    abi_rewriter{module, unions, padded, placed}.run();
 }
 
 } // namespace ghoti::codegen

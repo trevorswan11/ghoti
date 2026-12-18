@@ -26,6 +26,7 @@
 #include <stdx/utility.hh>
 
 #include "compiler/ast/expression.hh"
+#include "compiler/codegen/aggregate_copy.hh"
 #include "compiler/codegen/debug_info.hh"
 #include "compiler/codegen/type_translator.hh"
 #include "compiler/gir/const_value.hh"
@@ -308,6 +309,8 @@ class llvm_lowering {
                                  llvm::Value*            val,
                                  llvm::Type*             int_ty,
                                  bool                    is_signed) -> void;
+    // Writes a placed call's result into its slot, noting it for the ABI passes
+    auto place_call_result(const gir::instruction& inst, llvm::Value* result) -> void;
     auto emit_saturating_arith(const gir::instruction& inst,
                                llvm::Value*            lhs,
                                llvm::Value*            rhs,
@@ -331,6 +334,8 @@ class llvm_lowering {
     ankerl::unordered_dense::set<std::string>                          reserved_symbols_;
     ankerl::unordered_dense::map<llvm::FunctionType*, llvm::Function*> fn_trampolines_;
     ankerl::unordered_dense::map<llvm::Function*, guard_panic>         guard_panics_;
+    // The calls and result slots GIR placed, for the ABI passes
+    placement                          placed_;
     bool                               reserved_symbols_built_{false};
     bool                               is_executable_{false};
     stdx::option<const gir::module_t&> gir_module_;

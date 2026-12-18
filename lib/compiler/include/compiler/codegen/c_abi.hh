@@ -10,6 +10,7 @@
 #include <stdx/types.hh>
 
 #include "compiler/ast/attributes.hh"
+#include "compiler/codegen/aggregate_copy.hh"
 
 namespace ghoti::codegen {
 
@@ -37,6 +38,7 @@ using padded_struct_map = ankerl::unordered_dense::map<const llvm::Type*, padded
 // whole module so each definition and each call site agree. Targets without a model keep
 // LLVM's own aggregate passing, which sema keeps away from C boundaries.
 auto lower_c_abi(llvm::Module&            module,
+                 placement&               placed,
                  const union_member_map&  unions = {},
                  const padded_struct_map& padded = {}) -> void;
 

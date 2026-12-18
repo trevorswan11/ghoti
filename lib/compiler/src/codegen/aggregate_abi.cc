@@ -28,9 +28,9 @@ constexpr u64 max_direct_aggregate_bytes{256};
 
 class aggregate_lowering {
   public:
-    explicit aggregate_lowering(llvm::Module& module)
+    aggregate_lowering(llvm::Module& module, placement& placed)
         : module_{module}, layout_{module.getDataLayout()}, context_{module.getContext()},
-          copier_{module} {}
+          copier_{module}, placed_{placed} {}
 
     auto run() -> bool {
         drop_empty_copies();
@@ -201,6 +201,7 @@ class aggregate_lowering {
                     slot += param.slots();
                 }
                 if (shape.sret_type) {
+                    copier_.place_result(*new_fn, new_fn->getArg(0), placed_);
                     copier_.redirect_returns(*new_fn, new_fn->getArg(0), shape.sret_type);
                 }
             }
@@ -234,7 +235,12 @@ class aggregate_lowering {
             std::vector<llvm::Value*> args;
             llvm::Value*              sret_slot{nullptr};
             if (shape.sret_type) {
-                sret_slot = aggregate_copier::entry_alloca(caller, shape.sret_type);
+                // A slot GIR placed the result in takes it directly
+                sret_slot =
+                    copier_.placed_slot(*call, layout_.getABITypeAlign(shape.sret_type), placed_);
+                if (!sret_slot) {
+                    sret_slot = aggregate_copier::entry_alloca(caller, shape.sret_type);
+                }
                 args.emplace_back(sret_slot);
             }
             std::vector<llvm::Value*> copied_from;
@@ -269,6 +275,7 @@ class aggregate_lowering {
                 lowered->takeName(call);
                 call->replaceAllUsesWith(lowered);
             }
+            placed_.calls.erase(call);
             call->eraseFromParent();
             std::ranges::sort(copied_from);
             copied_from.erase(std::ranges::unique(copied_from).begin(), copied_from.end());
@@ -326,13 +333,14 @@ class aggregate_lowering {
     const llvm::DataLayout& layout_;
     llvm::LLVMContext&      context_;
     aggregate_copier        copier_;
+    placement&              placed_;
 };
 
 } // namespace
 
-auto lower_large_aggregates(llvm::Module& module) -> bool {
+auto lower_large_aggregates(llvm::Module& module, placement& placed) -> bool {
     PROFILE_FUNCTION();
-    return aggregate_lowering{module}.run();
+    return aggregate_lowering{module, placed}.run();
 }
 
 } // namespace ghoti::codegen

@@ -24,4 +24,15 @@ template <typename Dumpable> [[nodiscard]] auto dump_gir(const Dumpable& dumpabl
 [[nodiscard]] auto dump_named_fn(helpers::sema_test_context& ctx, std::string_view name)
     -> std::string;
 
+[[nodiscard]] auto function_named(gir::module_t& mod, std::string_view name) -> gir::function&;
+
+// The first instruction of `kind` in `fn`
+[[nodiscard]] auto first_of(gir::function& fn, gir::instruction_kind kind) -> gir::instruction&;
+
+// The first call in `fn` writes into the fresh slot Sema stores its result in, as placement would
+auto place_call_by_hand(gir::function& fn) -> void;
+
+// `fn`'s `ret (load %literal)` builds the literal in a result slot instead, as placement would
+auto place_result_by_hand(gir::function& fn) -> void;
+
 } // namespace ghoti::tests::helpers
