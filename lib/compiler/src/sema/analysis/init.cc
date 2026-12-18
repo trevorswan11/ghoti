@@ -836,6 +836,27 @@ auto analyzer::materialize(ip::index index, const source& src) -> result<gir::va
 
     if (is_bit_packed(type)) { return materialize_packed(value, type, src); }
 
+    // A long array of one repeated element is filled by a loop, not stored element by element
+    if (const auto agg{value.data.as_opt<ip::aggregate_value>()};
+        agg && type.get_kind() == sema::type_kind::ARRAY &&
+        agg->elements.size() >= HOISTED_ARRAY_MIN && agg->elements.front() &&
+        std::ranges::all_of(agg->elements,
+                            [&](const auto& e) { return e == agg->elements.front(); })) {
+        const auto& arr{type.get_data().as<sema::types::array>()};
+        const auto  fill{TRY(materialized_element(*agg->elements.front(), arr.underlying, src))};
+        const auto  slot{builder_.emit_alloca(type)};
+        fill_array(slot, type, fill);
+        if (arr.null_terminated) {
+            const auto at{builder_.emit_get_element_ptr(
+                gir::value{slot, type}, {usize_constant(arr.len)}, arr.underlying)};
+            builder_
+                .emit_store(gir::value{at, arr.underlying},
+                            constant(pool.intern(ip::zero_value{}, arr.underlying), arr.underlying))
+                .is_initializer = true;
+        }
+        return gir::value{builder_.emit_load(gir::value{slot, type}, type), type};
+    }
+
     // A long array of numbers is read from a hidden read-only global, not stored element by element
     if (const auto agg{value.data.as_opt<ip::aggregate_value>()};
         agg && type.get_kind() == sema::type_kind::ARRAY &&

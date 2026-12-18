@@ -157,4 +157,23 @@ TEST_CASE("an empty `.{}` initializes a zero-length array") {
                           sema::error::TYPE_MISMATCH));
 }
 
+TEST_CASE("A long array of one known element holds it in every element") {
+    CHECK(helpers::compile_and_run(R"(
+        const Cell = enum { empty, wall, open };
+        const P = struct { x: i32, y: i32 };
+        pub const main = fn(): i32 {
+            let mut grid: [1000]mut Cell = @splat(.wall);
+            grid[3] = .open;
+            let ps: [64]P = @splat(.{ .x = 1, .y = 2 });
+            let text: [40:0]u8 = @splat('a');
+            let mut sum: i32 = 0;
+            for (grid) |c| { sum += @intCast(i32, @backingInt(c)); }
+            for (ps) |p| { sum += p.x + p.y; }
+            for (text) |b| { if (b != 'a') { return -1; } }
+            if (text[40] != 0) { return -2; }
+            return sum - 1001 - 192;
+        };
+    )") == 0);
+}
+
 } // namespace ghoti::tests

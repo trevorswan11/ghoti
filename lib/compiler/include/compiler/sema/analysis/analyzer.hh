@@ -724,6 +724,8 @@ class analyzer {
     // `@splat` into an array, every element a copy of `scalar`
     [[nodiscard]] auto splat_array(const operand& scalar, sema::type& array, const source& src)
         -> result<operand>;
+    // Stores `fill` into every element of the array at `slot` with a runtime loop
+    auto fill_array(gir::local_id slot, sema::type& array, const gir::value& fill) -> void;
     // `scalar` in every lane of `vector`
     [[nodiscard]] auto splat(const operand& scalar, sema::type& vector, const source& src)
         -> result<operand>;
