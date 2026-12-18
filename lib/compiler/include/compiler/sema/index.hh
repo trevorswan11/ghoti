@@ -118,6 +118,13 @@ struct shown_layout {
     u64 align;
 };
 
+// What a call of an `async fn` or `gen fn` gives, as hover shows it
+struct shown_future {
+    std::string output;
+    u64         size;
+    bool        is_async;
+};
+
 // What analysis found out about the names in one module
 class module_index {
   public:
@@ -149,7 +156,10 @@ class module_index {
     // Records the layout of the type declared at the name node `name`
     auto               set_layout(ast::node_id name, shown_layout layout) -> void;
     [[nodiscard]] auto layout_of(ast::node_id name) const -> stdx::option<shown_layout>;
-    // Takes each value and layout of `older` this index lacks, at the node `now_at` says
+    // Records what a call of the `async fn` or `gen fn` declared at the name node `name` gives
+    auto               set_future(ast::node_id name, shown_future future) -> void;
+    [[nodiscard]] auto future_of(ast::node_id name) const -> stdx::option<const shown_future&>;
+    // Takes each value, layout and future of `older` this index lacks, at the node `now_at` says
     auto adopt_values(const module_index&                               older,
                       const ankerl::unordered_dense::map<usize, usize>& now_at) -> void;
 
@@ -174,6 +184,8 @@ class module_index {
     ankerl::unordered_dense::set<usize>              per_instance_;
     // Per type declaration's name node, its layout
     ankerl::unordered_dense::map<usize, shown_layout> layouts_;
+    // Per `async fn` or `gen fn` declaration's name node, what a call gives
+    ankerl::unordered_dense::map<usize, shown_future> futures_;
 };
 
 // The span a written name's own identifier covers: a `m.T` type's is its member's

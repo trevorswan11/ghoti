@@ -1229,26 +1229,33 @@ auto analyzer::coerce_to(const operand&  op,
                                       "you mean `^` instead of `&`?)"
                                     : "A reference does not implicitly convert to a pointer");
     }
+    auto fixes{TRY(await_fixes(type_of(op), target, site, src))};
     switch (site.what) {
     case use_site::kind::STORE:
         return comp_.report(u_,
                             src,
                             sema::error::TYPE_MISMATCH,
                             messages::store_mismatch(ctx, from, target, comp_.ptr_bits()) +
-                                TRY(wrap_hint(from, target, src)));
+                                TRY(wrap_hint(from, target, src)),
+                            stdx::none,
+                            std::move(fixes));
     case use_site::kind::RETURN:
         return comp_.report(u_,
                             src,
                             sema::error::RETURN_TYPE_MISMATCH,
                             messages::return_mismatch(ctx, from, target, comp_.ptr_bits()) +
-                                TRY(wrap_hint(from, target, src)));
+                                TRY(wrap_hint(from, target, src)),
+                            stdx::none,
+                            std::move(fixes));
     case use_site::kind::ARGUMENT:
         return comp_.report(u_,
                             src,
                             sema::error::TYPE_MISMATCH,
                             messages::argument_mismatch(
                                 ctx, site.arg_index, from, target, site.callee, comp_.ptr_bits()) +
-                                TRY(wrap_hint(from, target, src)));
+                                TRY(wrap_hint(from, target, src)),
+                            stdx::none,
+                            std::move(fixes));
     }
 
     UNREACHABLE("every use site has a message");

@@ -374,6 +374,16 @@ auto compilation::finish_indexes() -> void {
                                          .align = gir::align_of(*pending.type, layout)});
     }
     pending_layouts_.clear();
+
+    for (const auto& pending : pending_futures_) {
+        const auto& gen{*pending.generator};
+        if (gen.failed || !layout_settled(*gen.type)) { continue; }
+        pending.owner->index.set_future(pending.name,
+                                        {.output   = ctx_.type_display_name(*gen.yields),
+                                         .size     = gir::size_of(*gen.type, layout),
+                                         .is_async = gen.context.has_value()});
+    }
+    pending_futures_.clear();
 }
 
 auto compilation::layout_settled(const sema::type& type) -> bool {
@@ -385,11 +395,20 @@ auto compilation::layout_settled(const sema::type& type) -> bool {
                 return std::vector<gsl::not_null<const sema::type*>>{&arr->underlying};
             }
             const auto kind{t.get_kind()};
+            // A frame is laid out once its body was split, which a failed body never is
+            if (kind == sema::type_kind::FRAME) {
+                const auto layout{sema::frame_layout(t)};
+                if (!layout) { return stdx::none; }
+                return std::vector<gsl::not_null<const sema::type*>>{&*layout};
+            }
             const bool nominal{kind == sema::type_kind::STRUCT || kind == sema::type_kind::UNION ||
                                kind == sema::type_kind::ENUM};
             if (!nominal) { return std::vector<gsl::not_null<const sema::type*>>{}; }
+            // A tuple a builtin made, as a frame's layout is, has no declaration to resolve
             const auto n{nominal_of(t)};
-            if (!n || n->state != nominal_state::RESOLVED) { return stdx::none; }
+            const auto tuple{data.as_opt<sema::types::struct_t>()};
+            const bool anonymous{!n && tuple && tuple->is_tuple};
+            if (!anonymous && (!n || n->state != nominal_state::RESOLVED)) { return stdx::none; }
 
             std::vector<gsl::not_null<const sema::type*>> parts;
             const auto                                    add{[&](const auto& fields) {

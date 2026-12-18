@@ -2673,6 +2673,10 @@ class analyzer {
     auto mark_finished() -> void;
     // `x.await` in an `async fn`, which polls `x` and suspends while it's pending
     [[nodiscard]] auto analyze_await_future(inst_id inst) -> result<operand>;
+    // The fix adding a missing `.await` to a future written where its output is wanted
+    [[nodiscard]] auto
+    await_fixes(sema::type& from, const sema::type& target, const use_site& site, const source& src)
+        -> result<std::vector<diagnostic_fix>>;
     // A `dyn builtin.Future`'s output, none for a `dyn` of another interface
     [[nodiscard]] auto future_output_of(const sema::types::dyn_t& dyn, const source& src)
         -> stdx::option<sema::type&>;

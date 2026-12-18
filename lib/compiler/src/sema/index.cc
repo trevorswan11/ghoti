@@ -474,6 +474,16 @@ auto module_index::layout_of(ast::node_id name) const -> stdx::option<shown_layo
     return found->second;
 }
 
+auto module_index::set_future(ast::node_id name, shown_future future) -> void {
+    futures_.insert_or_assign(name.get_index(), std::move(future));
+}
+
+auto module_index::future_of(ast::node_id name) const -> stdx::option<const shown_future&> {
+    const auto found{futures_.find(name.get_index())};
+    if (found == futures_.end()) { return stdx::none; }
+    return found->second;
+}
+
 auto module_index::adopt_values(const module_index&                               older,
                                 const ankerl::unordered_dense::map<usize, usize>& now_at) -> void {
     for (const auto& [node, shown] : older.values_) {
@@ -483,6 +493,10 @@ auto module_index::adopt_values(const module_index&                             
     for (const auto& [node, layout] : older.layouts_) {
         const auto moved{now_at.find(node)};
         if (moved != now_at.end()) { layouts_.try_emplace(moved->second, layout); }
+    }
+    for (const auto& [node, future] : older.futures_) {
+        const auto moved{now_at.find(node)};
+        if (moved != now_at.end()) { futures_.try_emplace(moved->second, future); }
     }
 }
 
