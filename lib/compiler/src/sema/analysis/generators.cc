@@ -341,7 +341,8 @@ auto analyzer::analyze_await_future(inst_id inst) -> result<operand> {
     auto        rec{record(inst)};
     const auto& src{src_of(inst)};
     const auto  operand_ref{*rec.ref_field()};
-    const bool  in_place{(rec.u32_field() & flags::PLACE) != 0};
+    const auto  flags_of_await{rec.u32_field()};
+    const bool  in_place{(flags_of_await & flags::PLACE) != 0};
     const auto  cancel_body{rec.body_field()};
     if (!generating_ || !generating_->context) {
         return comp_.report(
@@ -375,49 +376,111 @@ auto analyzer::analyze_await_future(inst_id inst) -> result<operand> {
                         ctx.type_display_name(future_type)));
     }
 
-    // Each poll passes this body's own context on, and a pending one suspends to poll again
-    const auto polling{new_segment()};
-    DISCARD(builder_.emit_goto(polling));
-    switch_to(polling);
+    // The output arrives by a poll, or by a cancellation the future finished anyway
     const auto&          cx{*gir_fn_->get_params()[2]};
-    std::vector<operand> args;
-    args.emplace_back(
-        gir::value{future.address.data, ctx.get_reference(sema::types::mut::MUTABLE, future_type)});
-    args.emplace_back(gir::value{cx.id, cx.type});
-    const auto polled{
-        TRY(as_runtime(TRY(call_impl_method(*applied, "poll", std::move(args), src)), src))};
-    auto&       poll_type{*polled.type};
-    const auto  slot{spill(polled, poll_type, false).address};
-    const auto& poll{poll_type.get_data().as<sema::types::union_t>()};
-    const auto  ready{named_field(poll.field_names, "ready")};
-    const auto  is_ready{is_active_variant(slot, ready)};
-    const auto  done{new_segment()};
-    const auto  waiting{new_segment()};
-    DISCARD(builder_.emit_cond_goto(is_ready, done, waiting));
-
-    switch_to(waiting);
+    const auto&          cancelling{*gir_fn_->get_params()[1]};
+    const gir::value     arrived{builder_.emit_alloca(*output), *output};
+    const auto           call{[&](std::string_view method) -> result<gir::value> {
+        std::vector<operand> args;
+        args.emplace_back(gir::value{future.address.data,
+                                     ctx.get_reference(sema::types::mut::MUTABLE, future_type)});
+        args.emplace_back(gir::value{cx.id, cx.type});
+        const auto polled{
+            TRY(as_runtime(TRY(call_impl_method(*applied, method, std::move(args), src)), src))};
+        return spill(polled, *polled.type, false).address;
+    }};
     auto&      resumed{*generating_->resumed};
-    const auto pending{TRY(as_runtime(
-        TRY(union_of(
-            resumed,
-            named_field(resumed.get_data().as<sema::types::union_t>().field_names, "pending"),
-            void_value(),
-            src)),
-        src))};
-    const auto cancel{new_segment()};
-    DISCARD(builder_.emit_suspend(pending, polling, cancel));
+    const auto           pending{[&] -> result<gir::value> {
+        const auto& names{resumed.get_data().as<sema::types::union_t>().field_names};
+        return as_runtime(TRY(union_of(resumed, named_field(names, "pending"), void_value(), src)),
+                          src);
+    }};
+    const auto           ready_of{[](const gir::value& slot) {
+        return named_field(slot.type->get_data().as<sema::types::union_t>().field_names, "ready");
+    }};
 
-    // Cancelled while it waits here, it runs the defers pending at this `.await` and finishes
-    switch_to(cancel);
-    DISCARD(TRY(analyze_body(cancel_body)));
-    if (!terminated()) {
-        mark_finished();
-        DISCARD(builder_.emit_return(emit_finished(builder_, *generating_)));
+    // Cancelling reaches each `.await` through its cancel loop, except one inside a `defer`
+    const bool cleanup{(flags_of_await & flags::AWAIT_CLEANUP) != 0};
+    const auto polling{new_segment()};
+    const auto cancel{cleanup ? polling : new_segment()};
+    const auto done{new_segment()};
+    if (cleanup) {
+        DISCARD(builder_.emit_goto(polling));
+    } else {
+        DISCARD(
+            builder_.emit_cond_goto(gir::value{cancelling.id, cancelling.type}, cancel, polling));
+    }
+
+    // A pending poll suspends to poll again, or to cancel
+    switch_to(polling);
+    const auto polled{TRY(call("poll"))};
+    const auto ready{ready_of(polled)};
+    const auto waiting{new_segment()};
+    const auto took{new_segment()};
+    DISCARD(builder_.emit_cond_goto(is_active_variant(polled, ready), took, waiting));
+    switch_to(waiting);
+    DISCARD(builder_.emit_suspend(TRY(pending()), polling, cancel));
+    switch_to(took);
+    DISCARD(builder_.emit_store(arrived,
+                                load(place{.address    = union_payload(polled, ready, *output),
+                                           .pointee    = &*output,
+                                           .is_mutable = false})));
+    DISCARD(builder_.emit_goto(done));
+
+    // A future that finished anyway gives its output to go on with; one that stopped runs defers
+    if (!cleanup) {
+        switch_to(cancel);
+        const auto stopped{TRY(call("poll_cancel"))};
+        const auto stop_ready{ready_of(stopped)};
+        const auto still{new_segment()};
+        const auto answered{new_segment()};
+        DISCARD(builder_.emit_cond_goto(is_active_variant(stopped, stop_ready), answered, still));
+        switch_to(still);
+        DISCARD(builder_.emit_suspend(TRY(pending()), cancel, cancel));
+
+        switch_to(answered);
+        auto&       option{*stopped.type->get_data().as<sema::types::union_t>().fields[stop_ready]};
+        const auto& opt{option.get_data().as<sema::types::union_t>()};
+        const auto  some{named_field(opt.field_names, "some")};
+        const auto  outcome{union_payload(stopped, stop_ready, option)};
+        const auto  anyway{new_segment()};
+        const auto  dropped{new_segment()};
+        DISCARD(builder_.emit_cond_goto(is_active_variant(outcome, some), anyway, dropped));
+        switch_to(anyway);
+        DISCARD(builder_.emit_store(arrived,
+                                    load(place{.address    = union_payload(outcome, some, *output),
+                                               .pointee    = &*output,
+                                               .is_mutable = false})));
+        DISCARD(builder_.emit_goto(done));
+
+        switch_to(dropped);
+        DISCARD(TRY(analyze_body(cancel_body)));
+        if (!terminated()) {
+            mark_finished();
+            DISCARD(builder_.emit_return(emit_finished(builder_, *generating_)));
+        }
     }
 
     switch_to(done);
-    const auto payload{union_payload(slot, ready, *output)};
-    return operand{load(place{.address = payload, .pointee = &*output, .is_mutable = false})};
+    return operand{load(place{.address = arrived, .pointee = &*output, .is_mutable = false})};
+}
+
+auto analyzer::analyze_some_residual(inst_id inst) -> result<operand> {
+    const auto& src{src_of(inst)};
+    const auto  residual{TRY(resolve_value(mod().data_of(inst).un.operand, src))};
+    auto&       option{*TRY(option_of(*comp_.ctx().pool.value_type(type_of(residual)), src))};
+    const auto& names{option.get_data().as<sema::types::union_t>().field_names};
+    return union_of(option, named_field(names, "some"), residual, src);
+}
+
+auto analyzer::analyze_cancel_residual(inst_id inst) -> result<operand> {
+    const auto& src{src_of(inst)};
+    // What a failure of the body's output would carry, which a cancellation has none of
+    const auto shape{TRY(unwrap_shape_of(*fn_->return_type, src))};
+    if (!shape) { return stdx::err{stop::POISON}; }
+    auto&       option{*TRY(option_of(*shape->residual, src))};
+    const auto& names{option.get_data().as<sema::types::union_t>().field_names};
+    return union_of(option, named_field(names, "none"), void_value(), src);
 }
 
 auto analyzer::builtin_resume(gsl::span<const ref> args, const source& src) -> result<operand> {

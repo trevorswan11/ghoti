@@ -485,6 +485,10 @@ pub const Future = interface {
 
     /// Runs until it finishes or has to wait, and then wakes `cx.waker` once polling can help
     pub const poll = fn(&mut self, cx: &mut Context): Poll(Output);
+
+    /// Asks it to stop, which may take several polls: `.some` when it finished anyway, `.none`
+    /// when it stopped. Once it's called, only it is
+    pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(Output));
 };
 
 /// What calling an `async fn` gives: its body's `Frame`, run a poll at a time
@@ -503,6 +507,13 @@ pub const AsyncFrame = fn(comptime Frame: type, comptime T: type): type {
                 },
                 .pending => .{ .pending = {} },
             };
+        };
+
+        /// Runs the pending `defer`s and `errdefer`s of the `.await` it waits at, after asking
+        /// that future to stop. One cancelled before its first poll stops at once
+        pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(T)) {
+            @cfg(safety) { self.check_place(); }
+            return @resume(^mut self.frame, true, cx);
         };
 
         @cfg(safety) {

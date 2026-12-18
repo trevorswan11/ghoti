@@ -65,7 +65,7 @@ constexpr auto ATTR_FLAGS{std::to_array<std::string_view>({"reads_params"})};
 constexpr auto IMPL_FLAGS{std::to_array<std::string_view>({"derived"})};
 constexpr auto AGG_FLAGS{std::to_array<std::string_view>({"extern", "packed"})};
 constexpr auto TUPLE_FLAGS{std::to_array<std::string_view>({"extern", "spread"})};
-constexpr auto AWAIT_FLAGS{std::to_array<std::string_view>({"", "", "", "", "place"})};
+constexpr auto AWAIT_FLAGS{std::to_array<std::string_view>({"", "", "", "", "place", "cleanup"})};
 constexpr auto ENUM_FLAGS{std::to_array<std::string_view>({"non_exhaustive"})};
 constexpr auto PARAM_FLAGS{std::to_array<std::string_view>(
     {"comptime", "comptime_written", "pack", "self", "discarded", "written"})};

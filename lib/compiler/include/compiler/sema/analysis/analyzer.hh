@@ -2673,6 +2673,10 @@ class analyzer {
     auto mark_finished() -> void;
     // `x.await` in an `async fn`, which polls `x` and suspends while it's pending
     [[nodiscard]] auto analyze_await_future(inst_id inst) -> result<operand>;
+    // An `async fn`'s errdefer capture on a failure path: `.some(residual)`
+    [[nodiscard]] auto analyze_some_residual(inst_id inst) -> result<operand>;
+    // Its capture when it's cancelled: `.none`
+    [[nodiscard]] auto analyze_cancel_residual(inst_id inst) -> result<operand>;
     // A generator may hold addresses into itself, so a whole one is never copied out of a place
     [[nodiscard]] auto reject_pinned_copy(const sema::type& type, const source& src)
         -> result<void>;

@@ -236,15 +236,16 @@ enum : u32 {
     INT_BIG    = 1U << 3,
 
     // ptr_type, ref_type, slice_type, array_type, ref_of, address_of
-    MUT        = 1U << 0,
-    VOLATILE   = 1U << 1,
-    POLY       = 1U << 2,
-    SENTINEL   = 1U << 3,
-    PLACE      = 1U << 4, // the operand is a place, not a value
-    LEN_ABSENT = 1U << 5, // `[]T{...}` sized by its items
-    ASSIGNED   = 1U << 6, // field_ptr: the place an assignment writes, which may switch a union
-    MUTATED    = 1U << 7, // field_ptr, elem_ptr: a place that may be written through
-    PROVEN     = 1U << 8, // field_val, field_ptr: a variant a destructuring's match proved active
+    MUT           = 1U << 0,
+    VOLATILE      = 1U << 1,
+    POLY          = 1U << 2,
+    SENTINEL      = 1U << 3,
+    PLACE         = 1U << 4, // the operand is a place, not a value
+    AWAIT_CLEANUP = 1U << 5, // await_future: inside a `defer`, which cancelling doesn't stop
+    LEN_ABSENT    = 1U << 5, // `[]T{...}` sized by its items
+    ASSIGNED      = 1U << 6, // field_ptr: the place an assignment writes, which may switch a union
+    MUTATED       = 1U << 7, // field_ptr, elem_ptr: a place that may be written through
+    PROVEN = 1U << 8, // field_val, field_ptr: a variant a destructuring's match proved active
 
     // fn_type, func
     VARIADIC      = 1U << 0,

@@ -629,6 +629,8 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     case tag::bound_type:      return analyze_bound_type(inst);
     case tag::gen_yield:       return analyze_gen_yield(inst);
     case tag::await_future:    return analyze_await_future(inst);
+    case tag::some_residual:   return analyze_some_residual(inst);
+    case tag::cancel_residual: return analyze_cancel_residual(inst);
 
     case tag::implicit_access: return enum_literal{inst};
     case tag::undeclared:      {
