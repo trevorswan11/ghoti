@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <string>
 #include <string_view>
 
@@ -73,6 +74,45 @@ TEST_CASE("a large by-value aggregate arrives as its caller's private copy") {
     CHECK(define_of(windows, "take_c").contains("ptr noalias nonnull align 8 dereferenceable(24)"));
 }
 
+TEST_CASE("a result slot is reachable only through the callee, and writable to its last byte") {
+    constexpr std::string_view source{R"(
+        const S24 = extern struct { a: i64, b: i64, c: i64 };
+        const H = struct { xs: [40]i64, tag: i64 };
+        pub const give = fn(tag: i64): H {
+            let mut h: H = undefined;
+            h.tag = tag;
+            return h;
+        };
+        pub const give_c = fn(a: i64) callconv(.c): S24 { return .{ .a = a, .b = 0, .c = 0 }; };
+        pub const take = fn(): i64 { return give(3).tag + give_c(4).a; };
+    )"};
+
+    // The definition and each call pass the slot with every attribute
+    const auto full_srets{[](std::string_view ir, std::string_view name, std::string_view size) {
+        usize found{0};
+        for (usize start{0}; start < ir.size();) {
+            const auto next{std::min(ir.find('\n', start), ir.size())};
+            const auto line{stdx::string::substr(ir, start, next - start)};
+            start = next + 1;
+            if (!line.contains(fmt::format("@{}(", name)) || !line.contains("sret(")) { continue; }
+            const auto at{line.find("ptr dead_on_unwind")};
+            REQUIRE(at != std::string_view::npos);
+            const auto close{line.find(')', line.find("sret("))};
+            CHECK(stdx::string::substr(line, at, line.find("sret(") - at + 5) ==
+                  "ptr dead_on_unwind noalias writable sret(");
+            CHECK(stdx::string::substr(line, close)
+                      .starts_with(fmt::format(") align 8 dereferenceable({})", size)));
+            ++found;
+        }
+        return found;
+    }};
+
+    // Ghoti's own convention returns any aggregate through memory
+    CHECK(full_srets(ir_for(source, "aarch64-apple-macos"), "give", "328") == 2);
+    // As does a C ABI that returns this one in memory
+    CHECK(full_srets(ir_for(source, "x86_64-pc-windows-msvc"), "give_c", "24") == 2);
+}
+
 TEST_CASE("a zero-sized aggregate of many elements is passed by pointer") {
     const auto ir{ir_for(R"(
         pub const take = fn(x: [2147483648]u0, y: i32): i32 { _ = x; return y; };
@@ -130,8 +170,11 @@ TEST_CASE("ghoti's own convention keeps every aggregate in memory") {
     // Anything larger arrives behind a pointer to the caller's copy
     CHECK(define_of(ir, "last").contains("fastcc i64 @last(ptr noalias nonnull"));
     // and every aggregate result is written through a slot the caller owns
-    CHECK(define_of(ir, "make").contains("fastcc void @make(ptr sret("));
-    CHECK(define_of(ir, "tail").contains("fastcc void @tail(ptr sret({ ptr, i64 })"));
+    CHECK(define_of(ir, "make")
+              .contains("fastcc void @make(ptr dead_on_unwind noalias writable sret("));
+    CHECK(
+        define_of(ir, "tail")
+            .contains("fastcc void @tail(ptr dead_on_unwind noalias writable sret({ ptr, i64 })"));
 
     // No aggregate is loaded, stored or built as one value, which fast instruction selection needs
     CHECK_FALSE(ir.contains("insertvalue"));
