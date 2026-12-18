@@ -2072,3 +2072,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `std.async.take(&mut future)` moves a future that was never polled out of its place, leaving one that's finished
     - `std.async` has `ready(v)`, `yield_now()`, `join(a, b, ...)` and `race(a, b, ...)`. `join` gives a tuple of outputs, and cancelling it cancels each future that hasn't finished. `race` gives a tuple of `Option`s: the first output, then any other that finished while `race` was cancelling it. `std.async.Output(F)` names a future type's output
     - `std.testing.cancel_at_each(make)` runs a future once for each poll it takes, cancelling it at that poll, and panics if a run leaves a `std.testing.Cleanups` scope it entered
+    - What an `async fn` or `gen fn` keeps across its suspends shares frame space when it's never live at once, so awaiting in two branches, or one future after another, costs the larger rather than the sum
+    - An `async fn` that awaits a call of itself is reported as a frame that would hold itself, instead of a type mismatch with its output

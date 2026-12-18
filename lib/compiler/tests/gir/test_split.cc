@@ -7,6 +7,7 @@
 #include <fmt/format.h>
 #include <gsl/pointers>
 #include <stdx/memory.hh>
+#include <stdx/option.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
@@ -310,6 +311,86 @@ TEST_CASE("a split body runs to the end over several calls, and cancels at a sus
               }
               CHECK(gir::format_violations(gir::verify(mod)).empty());
           }) == 161);
+}
+
+TEST_CASE("what two branches keep across their suspends shares one space") {
+    auto          program{helpers::analyze_source("")};
+    auto&         ctx{*program->ctx};
+    auto&         root{program->out->gir->get_ast_module()};
+    split_fixture f{ctx};
+    gir::module_t bodies{root, ctx.arena, ctx.pool.intern()};
+    gir::module_t split_mod{root, ctx.arena, ctx.pool.intern()};
+    auto&         body{f.make_body(bodies, {&f.i32})};
+    auto&         bytes{ctx.get_array(sema::types::mut::MUTABLE, false, 5, ctx.get_int(8, false))};
+
+    // The left branch keeps a temporary, and the right a 5-byte slot
+    auto&        start{body.add_segment()};
+    auto&        left{body.add_segment()};
+    auto&        left_resumed{body.add_segment()};
+    auto&        right{body.add_segment()};
+    auto&        right_resumed{body.add_segment()};
+    auto&        cancelled{body.add_segment()};
+    gir::builder b{body, start};
+    const auto   positive{b.emit_binary(instruction_kind::GT, f.param(2), f.number(0), f.boolean)};
+    DISCARD(b.emit_cond_goto(value{positive, f.boolean}, left.get_id(), right.get_id()));
+
+    b.set_segment(left);
+    const auto doubled{b.emit_binary(instruction_kind::MUL, f.param(2), f.number(2), f.i32)};
+    DISCARD(b.emit_suspend(f.number(-1), left_resumed.get_id(), cancelled.get_id()));
+    b.set_segment(left_resumed);
+    DISCARD(b.emit_return(f.local(doubled)));
+
+    b.set_segment(right);
+    const auto slot{b.emit_alloca(bytes)};
+    DISCARD(b.emit_suspend(f.number(-1), right_resumed.get_id(), cancelled.get_id()));
+    b.set_segment(right_resumed);
+    DISCARD(b.emit_load(slot, bytes));
+    DISCARD(b.emit_return(f.number(3)));
+
+    b.set_segment(cancelled);
+    DISCARD(b.emit_return(f.number(-2)));
+
+    const auto layout{codegen::type_layout::resolve(ctx.target_opts.triple_str)};
+    const auto measure{[&](const sema::type& type) -> stdx::option<gir::measured> {
+        return gir::measured{.size  = gir::size_of(type, layout),
+                             .align = gir::align_of(type, layout)};
+    }};
+
+    // Unmeasured, each keeps a field of its own
+    gir::module_t apart_mod{root, ctx.arena, ctx.pool.intern()};
+    const auto    apart{gir::split(body, f.make_out(apart_mod), ctx)};
+    CHECK(UNWRAP(sema::tuple_of(apart.layout)).fields.size() == 4);
+
+    // Measured, they share a space laid out as the `i32` padded to 8 bytes
+    const auto frame{gir::split(body, f.make_out(split_mod), ctx, {}, measure)};
+    const auto tuple{UNWRAP(sema::tuple_of(frame.layout))};
+    REQUIRE(tuple.fields.size() == 3);
+    const auto space{UNWRAP(sema::tuple_of(*tuple.fields[2]))};
+    REQUIRE(space.fields.size() == 2);
+    CHECK(space.fields[0].get() == &f.i32);
+    CHECK(gir::size_of(*tuple.fields[2], layout) == 8);
+    CHECK(gir::size_of(frame.layout, layout) == 16);
+    CHECK(gir::format_violations(gir::verify(split_mod)).empty());
+}
+
+TEST_CASE("what lives together across a suspend keeps a space each") {
+    auto          program{helpers::analyze_source("")};
+    auto&         ctx{*program->ctx};
+    auto&         root{program->out->gir->get_ast_module()};
+    split_fixture f{ctx};
+    gir::module_t bodies{root, ctx.arena, ctx.pool.intern()};
+    gir::module_t split_mod{root, ctx.arena, ctx.pool.intern()};
+    auto&         body{f.make_body(bodies, {&f.i32})};
+    build_one_suspend(f, body);
+
+    const auto layout{codegen::type_layout::resolve(ctx.target_opts.triple_str)};
+    const auto measure{[&](const sema::type& type) -> stdx::option<gir::measured> {
+        return gir::measured{.size  = gir::size_of(type, layout),
+                             .align = gir::align_of(type, layout)};
+    }};
+    const auto frame{gir::split(body, f.make_out(split_mod), ctx, {}, measure)};
+    CHECK(UNWRAP(sema::tuple_of(frame.layout)).fields.size() == 4);
+    CHECK(gir::format_violations(gir::verify(split_mod)).empty());
 }
 
 } // namespace ghoti::tests
