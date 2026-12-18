@@ -24,8 +24,7 @@ struct split_frame {
     u32 resume_points;
 };
 
-// Rewrites `body(frame, cancelling, params...)`, whose suspends return until it's called again,
-// into `out(frame, cancelling)`, which continues where the frame's state says
+// Writes `body(frame, cancelling, params...)` as `out(frame, cancelling)`, resumed from its state
 [[nodiscard]] auto split(const function& body, function& out, sema::context& ctx) -> split_frame;
 
 } // namespace ghoti::gir

@@ -96,8 +96,7 @@ compile_and_run(std::string_view                     source,
                 const std::vector<mock_file>&        imports     = {},
                 const codegen::extra_linker_options& linker_opts = default_linker_options()) -> u32;
 
-// Runs `source`'s program after `edit` changes the GIR analysis made for it, as a test may add a
-// function built by hand
+// Runs `source`'s program once `edit` has changed its GIR, such as to add a hand-built function
 [[nodiscard]] auto
 compile_and_run_edited(std::string_view                                           source,
                        const std::function<void(gir::module_t&, sema::context&)>& edit) -> u32;

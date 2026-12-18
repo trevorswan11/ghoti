@@ -108,8 +108,7 @@ enum class instruction_kind : u8 {
     GOTO,
     COND_GOTO,
     UNREACHABLE,
-    // Leaves a split body until it resumes at `true_segment` or is cancelled at `false_segment`,
-    // returning operand 0 meanwhile. Only `split` sees one
+    // Returns operand 0 until resumed at `true_segment` or cancelled at `false_segment`; split only
     SUSPEND,
 };
 

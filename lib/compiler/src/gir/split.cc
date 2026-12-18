@@ -124,8 +124,7 @@ class frame_plan {
         }
     }
 
-    // A slot whose address goes anywhere but a load, a store or an address into it may be read
-    // from anywhere, so the frame keeps it
+    // The frame keeps a slot whose address goes anywhere but a load, store or address into it
     auto find_escapes() -> void {
         for_each_instruction([&](const instruction& inst) {
             for (usize i{0}; i < inst.operands.size(); ++i) {
