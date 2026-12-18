@@ -1,0 +1,64 @@
+package pages
+
+templ SyntaxAsyncPage() {
+	<h1>Async</h1>
+	<ul>
+		<li><code>{ "async fn(...): T" }</code> is a function whose call runs none of its body: it gives a future of <code>T</code>, a <code>{ "builtin.AsyncFrame" }</code>, which runs when something polls it</li>
+		<li><code>{ "x.await" }</code> waits for the future <code>x</code> and gives its output. It belongs in an <code>async fn</code>, whose body stops there until <code>x</code> is ready, letting whatever polls it do other work</li>
+		<li>A future is stackless: its locals and arguments live in the future itself, laid out once the body is known, so <code>{ "@sizeOf" }</code> measures it and it needs no allocation. What's never live at the same time shares space, so awaiting in two branches, or one future after another, costs the larger</li>
+		<li><code>return</code>, <code>?</code>, <code>defer</code> and <code>errdefer</code> work as in any function: the body returns its output, and the future gives it</li>
+		<li><code>async</code> and <code>gen</code> are keywords only right before <code>fn</code>, and stay usable as names elsewhere</li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `const fetch = async fn(id: u32): std.Result(u32, Error) {
+    let raw = read_record(id).await?;
+    return .{ .ok = raw * 2 };
+};
+
+pub const main = fn(): void {
+    let value = std.async.block_on(fetch(7));
+    _ = value;
+};` }
+		</code>
+	</pre>
+	<h2>Futures and Polling</h2>
+	<ul>
+		<li><code>{ "builtin.Future" }</code> is the interface <code>.await</code> takes: an associated <code>Output</code>, <code>{ "poll(&mut self, cx: &mut Context): Poll(Output)" }</code>, and <code>{ "poll_cancel(&mut self, cx: &mut Context): Poll(Option(Output))" }</code></li>
+		<li><code>poll</code> runs until the future finishes, giving <code>{ ".ready(v)" }</code>, or has to wait, giving <code>{ ".pending" }</code> once it has arranged for <code>{ "cx.waker.wake()" }</code> to be called when polling again can help</li>
+		<li>Any type implementing <code>Future</code> can be awaited, so a hand-written future works where an <code>async fn</code>'s does. So does a reference to one, and a <code>{ "&mut dyn builtin.Future(Output = T)" }</code></li>
+		<li><code>{ "std.async" }</code> re-exports <code>Future</code>, <code>Poll</code>, <code>Context</code> and <code>Waker</code>. <code>{ "std.async.block_on(f)" }</code> polls <code>f</code> on this thread with no event loop, and panics if it's pending without having woken its waker, since nothing else could</li>
+		<li>An interface may declare <code>async fn</code> methods. Each impl writes its own <code>async fn</code>, a call through an <code>impl</code> bound is dispatched statically, and such an interface can't be used as a <code>dyn</code>, since each impl's future has a size of its own</li>
+		<li>Async closures keep what they capture for their futures, so the closure must outlive them</li>
+	</ul>
+	<h2>Cancellation</h2>
+	<ul>
+		<li>A future that's no longer wanted is cancelled by polling <code>poll_cancel</code> until it's ready. An <code>async fn</code> asks the future it's awaiting to stop, then runs the <code>defer</code>s and <code>errdefer</code>s pending where it was, so cleanup runs however the future ends</li>
+		<li>Its result is <code>{ ".some(v)" }</code> when the future finished anyway, and <code>{ ".none" }</code> when it stopped. One cancelled before its first poll stops at once</li>
+		<li>An <code>.await</code> inside a <code>defer</code> runs to the end even while cancelling, so cleanup can wait</li>
+		<li>In an <code>async fn</code>, <code>{ "errdefer |e|" }</code> captures an <code>Option</code>: <code>{ ".some(e)" }</code> on a failure, and <code>{ ".none" }</code> when the future was cancelled</li>
+	</ul>
+	<h2>Staying in Place</h2>
+	<ul>
+		<li>A future may hold addresses into itself once polled, so it's used where it is, through <code>{ "&mut" }</code>: copying one out of a variable or field is an error. A safe build also panics when a polled future has been moved by other means</li>
+		<li><code>{ "std.async.take(&mut f)" }</code> moves a future that was never polled out of its place, leaving one that's finished</li>
+		<li><code>{ "@[pinned]" }</code> on a struct declaration gives its values the same rule, for a hand-written future that holds addresses into itself</li>
+		<li>An <code>async fn</code> that awaits a call of itself is an error, since its future would contain itself. Await a <code>{ "&mut dyn builtin.Future" }</code> whose future the caller made instead</li>
+	</ul>
+	<h2>Combinators</h2>
+	<ul>
+		<li><code>{ "std.async.ready(v)" }</code> is ready with <code>v</code> at once, and <code>{ "std.async.yield_now()" }</code> is pending once, after waking its waker, so other work runs</li>
+		<li><code>{ "std.async.join(a, b, ...)" }</code> waits for every future and gives a tuple of their outputs. Cancelling it cancels each one that hasn't finished</li>
+		<li><code>{ "std.async.race(a, b, ...)" }</code> waits for the first, cancels the rest and waits for them to stop. It gives a tuple of <code>Option</code>s: the first output, and any other that finished while being cancelled, so no output is dropped unseen</li>
+		<li><code>{ "std.testing.cancel_at_each(make)" }</code> runs a future once for each poll it takes, cancelling it there, and panics when a run leaves a <code>{ "std.testing.Cleanups" }</code> scope it entered</li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `const both = async fn(): i32 {
+    let pair = std.async.join(fetch_a(), fetch_b()).await;
+    let first = std.async.race(slow(), std.async.ready(@as(i32, 1))).await;
+    return pair.0 + pair.1 + first.1.unwrap();
+};` }
+		</code>
+	</pre>
+}
