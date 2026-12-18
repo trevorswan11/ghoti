@@ -638,13 +638,7 @@ auto compilation::declare_function(const unit&           u,
     }
 
     const bool generator{(fn_flags & flags::GENERATOR) != 0};
-    if (bound_count != 0 || is_generic(u, func)) {
-        if (generator) {
-            return report(
-                u, src, sema::error::NOT_IMPLEMENTED, "A generic `gen fn` is not implemented yet");
-        }
-        return declare_generic(u, decl, func, member);
-    }
+    if (bound_count != 0 || is_generic(u, func)) { return declare_generic(u, decl, func, member); }
 
     analyzer sig{*this, u};
     sig.enter(member);
@@ -704,13 +698,7 @@ auto compilation::declare_function(const unit&           u,
     // A `Ctor(auto)` return is inferred like `auto`, then checked against the pattern
     auto&                         written_return{*TRY(sig.signature_type(ret, src))};
     stdx::option<generator_info&> gen;
-    if (generator) {
-        if (self_modifier) {
-            return report(
-                u, src, sema::error::NOT_IMPLEMENTED, "A `gen fn` method is not implemented yet");
-        }
-        gen = *TRY(make_generator(sig, u, m.string(d.name), written_return, src));
-    }
+    if (generator) { gen = *TRY(make_generator(sig, u, m.string(d.name), written_return, src)); }
     auto& return_type{gen ? *gen->type : written_return};
     if (!return_type.get_data().is<sema::types::ctor_pattern>()) {
         TRY(sig.check_passable(return_type, src));

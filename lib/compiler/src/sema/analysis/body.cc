@@ -191,20 +191,20 @@ auto analyzer::analyze_function() -> result<void> {
     for (const auto param : fn_->params) { TRY(settle(*param)); }
     TRY(settle(*fn_->return_type));
 
+    // A generator's body takes its frame and whether it's cancelling before anything else
+    if (generating_) {
+        auto& ctx{comp_.ctx()};
+        DISCARD(gir_fn_->add_param(
+            "frame", ctx.get_pointer(sema::types::mut::MUTABLE, ctx.get_int(8, false))));
+        DISCARD(gir_fn_->add_param("cancelling", builtin(sema::type_kind::BOOL)));
+    }
+
     // A closure's body takes its environment before its own parameters
     stdx::option<gir::value> env_self;
     if (fn_->env) {
         auto&       self_type{*fn_->type->get_data().as<sema::types::function>().params[0]};
         const auto& added{gir_fn_->add_param(std::string{fn_->env->self_name}, self_type)};
         env_self.emplace(added.id, self_type);
-    }
-
-    // A generator's body takes its frame and whether it's cancelling before its own parameters
-    if (generating_) {
-        auto& ctx{comp_.ctx()};
-        DISCARD(gir_fn_->add_param(
-            "frame", ctx.get_pointer(sema::types::mut::MUTABLE, ctx.get_int(8, false))));
-        DISCARD(gir_fn_->add_param("cancelling", builtin(sema::type_kind::BOOL)));
     }
 
     for (usize i{0}, slot{0}; const auto param : params) {
