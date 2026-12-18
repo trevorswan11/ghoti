@@ -158,6 +158,7 @@ struct function_state {
     bool                     in_defer{false};
     bool                     has_errdefer{false};
     bool                     generator{false}; // a `gen fn`, which may `yield`
+    bool                     async_fn{false};  // an `async fn`, which may `.await`
     // The errdefers some failure path copied, by statement
     std::vector<u32> copied_errdefers{};
 };
@@ -466,6 +467,7 @@ class generator {
     auto               continue_stmt(ast::node_id id, const ast::continue_stmt& node) -> void;
     auto               return_stmt(ast::node_id id, const ast::return_stmt& node) -> void;
     auto               yield_stmt(ast::node_id id, const ast::yield_stmt& node) -> void;
+    [[nodiscard]] auto await_expr(ast::node_id id, const ast::await_expr& node) -> ref;
     [[nodiscard]] auto find_target(ast::node_id                                id,
                                    const stdx::option<ast::identifier_handle>& label,
                                    bool                                        loops_only,

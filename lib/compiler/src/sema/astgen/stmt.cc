@@ -329,6 +329,37 @@ auto generator::yield_stmt(ast::node_id id, const ast::yield_stmt& node) -> void
     DISCARD(add_pl(tag::gen_yield, writer().ref_field(value).body_field(cancel), id));
 }
 
+auto generator::await_expr(ast::node_id id, const ast::await_expr& node) -> ref {
+    // A future in a place is polled there; any other is stored in the frame first
+    const auto future{place(node.operand, use::MUTATE)};
+    if (!in_function() || !functions_.back().async_fn) {
+        if (in_function() && functions_.back().generator) {
+            report(location_of(id),
+                   sema::error::ILLEGAL_CONTROL_FLOW,
+                   "A `gen fn` can't wait for a future, so it can't `.await` one");
+        } else {
+            report(location_of(id),
+                   sema::error::ILLEGAL_CONTROL_FLOW,
+                   "`.await` belongs in an `async fn`; outside one, run the future with "
+                   "`std.async.block_on`");
+        }
+        return add(tag::poison, {}, id);
+    }
+
+    // Cancelling here runs the pending defers, except inside a `defer`, which isn't cancelled
+    std::vector<inst_id> cancel;
+    if (!functions_.back().in_defer) {
+        const body_guard guard{*this, cancel};
+        emit_defers(0, stdx::none);
+    }
+    return add_pl(tag::await_future,
+                  writer()
+                      .ref_field(future.value)
+                      .u32_field(future.is_place ? flags::PLACE : 0U)
+                      .body_field(cancel),
+                  id);
+}
+
 auto generator::return_stmt(ast::node_id id, const ast::return_stmt& node) -> void {
     const auto value{node.expression ? expr(*node.expression) : to_ref(well_known::void_value)};
     if (!in_function()) {

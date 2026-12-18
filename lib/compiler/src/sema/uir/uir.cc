@@ -59,11 +59,13 @@ constexpr auto FN_FLAGS{std::to_array<std::string_view>({"variadic",
                                                          "testing",
                                                          "bodyless",
                                                          "has_errdefer",
-                                                         "generator"})};
+                                                         "generator",
+                                                         "async"})};
 constexpr auto ATTR_FLAGS{std::to_array<std::string_view>({"reads_params"})};
 constexpr auto IMPL_FLAGS{std::to_array<std::string_view>({"derived"})};
 constexpr auto AGG_FLAGS{std::to_array<std::string_view>({"extern", "packed"})};
 constexpr auto TUPLE_FLAGS{std::to_array<std::string_view>({"extern", "spread"})};
+constexpr auto AWAIT_FLAGS{std::to_array<std::string_view>({"", "", "", "", "place"})};
 constexpr auto ENUM_FLAGS{std::to_array<std::string_view>({"non_exhaustive"})};
 constexpr auto PARAM_FLAGS{std::to_array<std::string_view>(
     {"comptime", "comptime_written", "pack", "self", "discarded", "written"})};
@@ -108,6 +110,8 @@ constexpr std::array REQUIREMENT_ITEMS{field{BODY, "interface"}};
 constexpr std::array WHERE_ITEMS{field{BODY, "subject"}, field{BODY, "bound"}};
 constexpr std::array RETURN_BOUND_ITEMS{field{BODY, "bound"}};
 constexpr std::array GEN_YIELD{field{REF, "operand"}, field{BODY, "cancel"}};
+constexpr std::array AWAIT_FUTURE{
+    field{REF, "operand"}, field{U32, "flags", {}, AWAIT_FLAGS}, field{BODY, "cancel"}};
 
 constexpr std::array INT_LIT{
     field{WORDS, "limbs"}, field{U32, "width"}, field{U32, "flags", {}, INT_FLAGS}};
@@ -329,6 +333,7 @@ auto schema_of(tag t) noexcept -> gsl::span<const field> {
     case tag::dyn_type:
     case tag::bound_type:         return DYN_TYPE;
     case tag::gen_yield:          return GEN_YIELD;
+    case tag::await_future:       return AWAIT_FUTURE;
     case tag::struct_decl:        return STRUCT_DECL;
     case tag::union_decl:         return UNION_DECL;
     case tag::enum_decl:          return ENUM_DECL;

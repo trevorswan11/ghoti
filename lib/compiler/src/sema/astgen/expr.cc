@@ -413,10 +413,7 @@ auto generator::expr(ast::expr_handle h) -> ref {
             DISCARD(expr(*partial));
         }
         return add(tag::poison, {}, id);
-    case node_kind::AWAIT_EXPRESSION:
-        DISCARD(expr(ast_.get_as<ast::await_expr>(id).operand));
-        report(location_of(id), sema::error::NOT_IMPLEMENTED, "`.await` is not implemented yet");
-        return add(tag::poison, {}, id);
+    case node_kind::AWAIT_EXPRESSION: return await_expr(id, ast_.get_as<ast::await_expr>(id));
     case node_kind::IMPLICIT_ACCESS_EXPRESSION:
         return add_str(
             tag::implicit_access, name_of(ast_.get_as<ast::implicit_access_expr>(id).member), id);
