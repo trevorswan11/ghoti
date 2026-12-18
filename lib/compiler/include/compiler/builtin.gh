@@ -413,7 +413,7 @@ pub const Iterator = interface {
     pub const next = fn(&mut self): Option(Item);
 };
 
-/// What calling a `gen fn` gives: its body's `Frame`, run one `yield` at a time
+/// What calling a `gen fn` gives backed by its body's `Frame`
 pub const Generator = fn(comptime Frame: type, comptime T: type): type {
     return struct {
         frame: Frame,

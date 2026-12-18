@@ -153,6 +153,10 @@ class function {
     auto name_constant(constant_variable var) -> void {
         constant_variables_.emplace_back(std::move(var));
     }
+    [[nodiscard]] auto get_variables() const noexcept
+        -> const ankerl::unordered_dense::map<local_id, variable>& {
+        return variables_;
+    }
     [[nodiscard]] auto get_constant_variables() const noexcept
         -> gsl::span<const constant_variable> {
         return constant_variables_;

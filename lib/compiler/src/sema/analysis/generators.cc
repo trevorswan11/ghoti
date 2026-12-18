@@ -11,15 +11,18 @@
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
+#include <stdx/utility.hh>
 
+#include "compiler/ast/attributes.hh"
 #include "compiler/gir/builder.hh"
 #include "compiler/gir/function.hh"
+#include "compiler/gir/instruction.hh"
 #include "compiler/gir/split.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
-#include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/instance.hh"
+#include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
@@ -89,6 +92,12 @@ auto compilation::make_generator(analyzer&        sig,
                                  sema::type&      yields,
                                  const source&    src) -> result<gsl::not_null<generator_info*>> {
     const auto kind{yields.get_kind()};
+    if (kind == sema::type_kind::AUTO) {
+        return report(u,
+                      src,
+                      sema::error::TYPE_MISMATCH,
+                      "A `gen fn` names the type it yields, which its body can't infer");
+    }
     if (kind == sema::type_kind::VOID_ || kind == sema::type_kind::NORETURN ||
         !sema::is_value_type(kind) || sema::is_comptime_numeric(kind) ||
         sema::holds_type_values(yields)) {
@@ -143,12 +152,12 @@ auto compilation::settle_on_demand(instance& fn) -> void {
 auto compilation::analyze_generator(instance& fn, gir::function& constructor) -> result<void> {
     auto&       gen{*fn.generator};
     const auto& src{fn.owner->uir->src_of(fn.func)};
+    // A closure's environment is an argument like any other, kept in the frame first
+    std::vector<gsl::not_null<sema::type*>> arguments;
     if (fn.env) {
-        return report(*fn.owner,
-                      src,
-                      sema::error::NOT_IMPLEMENTED,
-                      "A `gen fn` closure is not implemented yet");
+        arguments.emplace_back(fn.type->get_data().as<sema::types::function>().params[0]);
     }
+    arguments.insert(arguments.end(), fn.params.begin(), fn.params.end());
 
     auto& address{ctx_.get_pointer(sema::types::mut::MUTABLE, ctx_.get_int(8, false))};
     auto& boolean{ctx_.get_builtin_resolved_type(sema::type_kind::BOOL)};
@@ -160,10 +169,10 @@ auto compilation::analyze_generator(instance& fn, gir::function& constructor) ->
         ctx_.get_function(call_params, *gen.option, false, ast::calling_convention::AUTO, false)};
 
     // The body suspends at each `yield`, and is split into what `@resume` calls
-    auto body_params{ctx_.pool.get_many_unsafe(2 + fn.params.size())};
+    auto body_params{ctx_.pool.get_many_unsafe(2 + arguments.size())};
     body_params[0] = &address;
     body_params[1] = &boolean;
-    for (usize i{0}; i < fn.params.size(); ++i) { body_params[2 + i] = fn.params[i]; }
+    for (usize i{0}; i < arguments.size(); ++i) { body_params[2 + i] = arguments[i]; }
     auto& body_type{
         ctx_.get_function(body_params, *gen.option, false, ast::calling_convention::AUTO, false)};
     gir::function body{arena_, constants(), fmt::format("{}.body", fn.symbol), body_type};
@@ -211,9 +220,10 @@ auto compilation::analyze_generator(instance& fn, gir::function& constructor) ->
         {gir::value{constants().intern(u64{named_field(fields.field_names, "frame")}, usize_type),
                     usize_type}},
         *gen.frame)};
-    for (usize i{0}; i < fn.params.size(); ++i) {
-        auto&      type{*fn.params[i]};
-        const auto param{constructor.add_param(fmt::format("arg.{}", i), type).id};
+    for (usize i{0}; i < arguments.size(); ++i) {
+        auto&      type{*arguments[i]};
+        const auto name{fn.env && i == 0 ? std::string{"env"} : fmt::format("arg.{}", i)};
+        const auto param{constructor.add_param(name, type).id};
         const auto field{b.emit_get_element_ptr(
             gir::value{frame_at, split.layout},
             {gir::value{constants().intern(u64{split.param_fields[i]}, usize_type), usize_type}},

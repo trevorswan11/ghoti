@@ -248,9 +248,9 @@ class compilation {
 
     // An inferred return type that an untyped `return` leaves to the peer of every `return`
     [[nodiscard]] auto infer_peer_return(instance& fn) -> result<void>;
-    // Analyzes a body whose return type is inferred now, since a caller needs that type
     // The generator a frame belongs to
     [[nodiscard]] auto generator_of(const sema::type& frame) const -> stdx::option<generator_info&>;
+    // Analyzes a body whose return type is inferred now, since a caller needs that type
     [[nodiscard]] auto infer_return(instance& fn, const unit& caller, const source& use)
         -> result<void>;
     // The function type a bodyless literal written as a value spells
@@ -963,6 +963,8 @@ class compilation {
     // The pairs of types still being unified, innermost last
     using pair_stack =
         std::vector<std::pair<gsl::not_null<const sema::type*>, gsl::not_null<const sema::type*>>>;
+    using generator_map_t = ankerl::unordered_dense::map<gsl::not_null<const sema::type*>,
+                                                         gsl::not_null<generator_info*>>;
 
   private:
     // Resolves the fields of each type declared while others resolved theirs
@@ -1131,7 +1133,7 @@ class compilation {
     std::vector<std::vector<decl_state>>    decls_;
     // Instances and nominals are referenced by address, so the arena keeps them in place
     std::vector<gsl::not_null<instance*>> instances_;
-    ankerl::unordered_dense::map<const sema::type*, gsl::not_null<generator_info*>> generators_;
+    generator_map_t                       generators_;
     std::vector<local_fn>                 local_fns_;
     ankerl::unordered_dense::map<gsl::not_null<const sema::type*>, gsl::not_null<instance*>>
         closure_bodies_;

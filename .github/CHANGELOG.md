@@ -2057,4 +2057,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A generator is a `builtin.Iterator(Item = T)`, a new interface with `Item` and `next`. `deinit` runs the `defer`s pending at the `yield` it stopped at
     - Its locals live in the generator, laid out by the compiler once the body is known. A generator is used in place: copying one out of a variable or field is a `PINNED_COPY` error, and a safe build panics when a started one has moved
     - `@resume(frame, cancelling)` runs a generator's frame, which `builtin.Generator` calls
-    - `?` and `errdefer` are errors in a generator, and so is `yield` outside one or inside a `defer`. Generic `gen fn`s, methods and closures come next
+    - `?` and `errdefer` are errors in a generator, and so is `yield` outside one or inside a `defer`
+    - A `gen fn` may be generic, take `auto` or a pack, be a method, or be a closure, whose generator then reads its environment on each resume. A debugger finds the variables a generator keeps in its frame

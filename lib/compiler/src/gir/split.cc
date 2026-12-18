@@ -267,6 +267,7 @@ class splitter {
         for (usize s{0}; s < body_.get_segments().size(); ++s) {
             copy_segment(*body_.get_segments()[s], *out_.get_segment(to_out(segment_id{s})));
         }
+        name_variables();
 
         return split_frame{
             .layout = layout, .param_fields = param_fields_, .resume_points = resume_points_};
@@ -421,6 +422,24 @@ class splitter {
                 if (*target) { *target = to_out(**target); }
             }
             keep(*inst);
+        }
+    }
+
+    // A debugger finds what the frame keeps at its field, so it still shows after a resume
+    auto name_variables() -> void {
+        for (const auto& [id, var] : body_.get_variables()) {
+            const auto field{field_of_.find(id)};
+            if (field == field_of_.end()) {
+                out_.name_variable(id, var);
+                continue;
+            }
+            auto kept{var};
+            kept.is_address = true;
+            out_.name_variable(field_addresses_[field->second], std::move(kept));
+        }
+        for (auto known : body_.get_constant_variables()) {
+            known.segment = to_out(known.segment);
+            out_.name_constant(std::move(known));
         }
     }
 

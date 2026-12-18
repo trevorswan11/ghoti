@@ -173,6 +173,7 @@ auto compilation::analyze_scratch(instance& fn) -> void {
     gir::module_t scratch{*fn.owner->source, arena_, constants()};
     auto&         gir_fn{scratch.add_function(fn.symbol, *fn.type)};
     analyzer      body{*this, *fn.owner, fn, gir_fn};
+    if (fn.generator) { body.generate(*fn.generator); }
     DISCARD(body.analyze_function());
 }
 
@@ -329,6 +330,7 @@ auto analyzer::check_bounded_body(generic_fn& g) -> result<void> {
     gir::module_t scratch{*g.owner->source, comp_.arena(), comp_.constants()};
     auto&         gir_fn{scratch.add_function(fn.symbol, *fn.type)};
     analyzer      body{comp_, *g.owner, fn, gir_fn};
+    if (fn.generator) { body.generate(*fn.generator); }
     return body.analyze_function();
 }
 
