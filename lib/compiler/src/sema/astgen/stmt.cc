@@ -62,10 +62,7 @@ auto generator::stmt_inner(ast::stmt_handle h) -> bool {
     case node_kind::RETURN_STATEMENT:
         return_stmt(id, ast_.get_as<ast::return_stmt>(id));
         return true;
-    case node_kind::YIELD_STATEMENT:
-        DISCARD(expr(ast_.get_as<ast::yield_stmt>(id).value));
-        report(location_of(id), sema::error::NOT_IMPLEMENTED, "`yield` is not implemented yet");
-        return false;
+    case node_kind::YIELD_STATEMENT: yield_stmt(id, ast_.get_as<ast::yield_stmt>(id)); return false;
     case node_kind::DEFER_STATEMENT:
     case node_kind::ERRDEFER_STATEMENT: push_defer(id, id.is<ast::errdefer_stmt>()); return false;
     case node_kind::DISCARD_STATEMENT:
@@ -308,6 +305,30 @@ auto generator::continue_stmt(ast::node_id id, const ast::continue_stmt& node) -
     DISCARD(add_un(tag::repeat, inst_ref(target->inst), 0, id));
 }
 
+auto generator::yield_stmt(ast::node_id id, const ast::yield_stmt& node) -> void {
+    const auto value{expr(node.value)};
+    if (!in_function() || !functions_.back().generator) {
+        report(location_of(id),
+               sema::error::ILLEGAL_CONTROL_FLOW,
+               "`yield` belongs in the body of a `gen fn`");
+        return;
+    }
+    if (functions_.back().in_defer) {
+        report(location_of(id),
+               sema::error::DEFER_BODY_JUMP,
+               "cannot 'yield' from inside a 'defer' body");
+        return;
+    }
+
+    // Dropping the generator here runs the defers pending at this `yield`
+    std::vector<inst_id> cancel;
+    {
+        const body_guard guard{*this, cancel};
+        emit_defers(0, stdx::none);
+    }
+    DISCARD(add_pl(tag::gen_yield, writer().ref_field(value).body_field(cancel), id));
+}
+
 auto generator::return_stmt(ast::node_id id, const ast::return_stmt& node) -> void {
     const auto value{node.expression ? expr(*node.expression) : to_ref(well_known::void_value)};
     if (!in_function()) {
@@ -320,6 +341,12 @@ auto generator::return_stmt(ast::node_id id, const ast::return_stmt& node) -> vo
         report(location_of(id),
                sema::error::DEFER_BODY_JUMP,
                "cannot 'return' from inside a 'defer' body");
+        return;
+    }
+    if (functions_.back().generator && node.expression) {
+        report(location_of(id),
+               sema::error::RETURN_TYPE_MISMATCH,
+               "A `gen fn` returns nothing: `yield` the value, then `return;` to finish");
         return;
     }
     emit_return(id, value);

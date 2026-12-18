@@ -57,6 +57,7 @@ UIR_TAG(fn_type, PL)
 UIR_TAG(tuple_type, PL)           // `struct { T0, T1 }`
 UIR_TAG(dyn_type, PL)
 UIR_TAG(bound_type, PL)
+UIR_TAG(gen_yield, PL)            // `yield` in a `gen fn`, with the defers dropping it runs
 UIR_TAG(struct_decl, PL)
 UIR_TAG(union_decl, PL)
 UIR_TAG(enum_decl, PL)

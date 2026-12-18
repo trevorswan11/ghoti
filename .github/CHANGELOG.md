@@ -2053,3 +2053,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: `ghoti fmt` rewrote an `impl I` return type as `auto`
 - **Breaking:** `await` and `yield` are reserved words, for async functions and generators (#62). A member named either is written `x.@"await"`. `async` and `gen` are keywords only right before `fn`, so both stay usable as names
     - `async fn`, `gen fn`, postfix `x.await` and `yield x;` parse, format and highlight. Analysis reports them as not implemented yet (#1322)
+- Generators: `gen fn(...): T` gives a `builtin.Generator`, whose `next` runs the body to its next `yield x;` and gives `.some(x)`, then `.none` once it finishes (#1323)
+    - A generator is a `builtin.Iterator(Item = T)`, a new interface with `Item` and `next`. `deinit` runs the `defer`s pending at the `yield` it stopped at
+    - Its locals live in the generator, laid out by the compiler once the body is known. A generator is used in place: copying one out of a variable or field is a `PINNED_COPY` error, and a safe build panics when a started one has moved
+    - `@resume(frame, cancelling)` runs a generator's frame, which `builtin.Generator` calls
+    - `?` and `errdefer` are errors in a generator, and so is `yield` outside one or inside a `defer`. Generic `gen fn`s, methods and closures come next

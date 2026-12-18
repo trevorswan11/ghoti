@@ -76,18 +76,12 @@ TEST_CASE("`await` and `yield` are reserved") {
                                                  std::pair{0UZ, 4UZ}});
 }
 
-TEST_CASE("async functions, generators, `.await` and `yield` aren't analyzed yet") {
+TEST_CASE("async functions and `.await` aren't analyzed yet") {
     CHECK(helpers::raised("const f = async fn(): i32 { return 1; };\npub const main = fn(): void "
-                          "{ _ = f; };",
-                          sema::error::NOT_IMPLEMENTED));
-    CHECK(helpers::raised("const f = gen fn(): i32 { yield 1; };\npub const main = fn(): void "
                           "{ _ = f; };",
                           sema::error::NOT_IMPLEMENTED));
     CHECK(helpers::raised("const f = fn(x: i32): i32 { return x.await; };\npub const main = "
                           "fn(): i32 { return f(1); };",
-                          sema::error::NOT_IMPLEMENTED));
-    CHECK(helpers::raised("const f = fn(): void { yield 1; };\npub const main = fn(): void { "
-                          "f(); };",
                           sema::error::NOT_IMPLEMENTED));
 }
 

@@ -199,6 +199,14 @@ auto analyzer::analyze_function() -> result<void> {
         env_self.emplace(added.id, self_type);
     }
 
+    // A generator's body takes its frame and whether it's cancelling before its own parameters
+    if (generating_) {
+        auto& ctx{comp_.ctx()};
+        DISCARD(gir_fn_->add_param(
+            "frame", ctx.get_pointer(sema::types::mut::MUTABLE, ctx.get_int(8, false))));
+        DISCARD(gir_fn_->add_param("cancelling", builtin(sema::type_kind::BOOL)));
+    }
+
     for (usize i{0}, slot{0}; const auto param : params) {
         const auto binding{fn_->bindings.empty() ? stdx::option<param_binding>{}
                                                  : stdx::option<param_binding>{fn_->bindings[i]}};
@@ -285,6 +293,11 @@ auto analyzer::analyze_function() -> result<void> {
 
     // An inferred return type with no `return` to fix it is `void`, unless the body failed first
     if (collected_returns_) { return {}; }
+    if (generating_) {
+        finish_generator();
+        if (!out) { return stdx::err{out.error()}; }
+        return {};
+    }
     if (fn_->infers_return && fn_->return_type->get_kind() == sema::type_kind::AUTO) {
         const bool failed{!out || comp_.report_count() != reported || !failed_.empty()};
         fn_->return_type = failed ? &comp_.ctx().get_poison() : &builtin(sema::type_kind::VOID_);
@@ -603,6 +616,7 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     case tag::interface_decl:  return analyze_interface_decl(inst);
     case tag::dyn_type:        return analyze_dyn_type(inst);
     case tag::bound_type:      return analyze_bound_type(inst);
+    case tag::gen_yield:       return analyze_gen_yield(inst);
 
     case tag::implicit_access: return enum_literal{inst};
     case tag::undeclared:      {

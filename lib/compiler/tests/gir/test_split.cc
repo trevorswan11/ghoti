@@ -44,8 +44,11 @@ struct split_fixture {
     // A body taking the frame, the cancelling flag, then `params`, and returning an `i32`
     auto make_body(gir::module_t& mod, std::initializer_list<sema::type*> params)
         -> gir::function& {
-        std::vector<gsl::not_null<sema::type*>> types{&address, &boolean};
-        for (const auto param : params) { types.emplace_back(param); }
+        // A function type keeps its parameter list, so the list lives in the pool
+        auto types{ctx.pool.get_many_unsafe(2 + params.size())};
+        types[0] = &address;
+        types[1] = &boolean;
+        for (usize i{0}; const auto param : params) { types[2 + i++] = param; }
         auto& fn{mod.add_function(
             "body", ctx.get_function(types, i32, false, ast::calling_convention::C, false))};
         DISCARD(fn.add_param("frame", address));
@@ -57,8 +60,10 @@ struct split_fixture {
     }
 
     auto make_out(gir::module_t& mod) -> gir::function& {
-        std::vector<gsl::not_null<sema::type*>> types{&address, &boolean};
-        auto&                                   fn{mod.add_function(
+        auto types{ctx.pool.get_many_unsafe(2)};
+        types[0] = &address;
+        types[1] = &boolean;
+        auto& fn{mod.add_function(
             "resume", ctx.get_function(types, i32, false, ast::calling_convention::C, false))};
         DISCARD(fn.add_param("frame", address));
         DISCARD(fn.add_param("cancelling", boolean));

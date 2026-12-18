@@ -595,6 +595,9 @@ auto compilation::freeze() -> void {
     queue_.clear();
     runtime_site_.reset();
 
+    // A layer can't analyze a body made here, so a frame still unsplit settles now
+    for (const auto& [frame, gen] : generators_) { DISCARD(sema::frame_layout(*frame)); }
+
     for (const auto fn : instances_) { fn->sealed = true; }
     for (const auto n : nominals_) { n->sealed = true; }
     for (const auto g : generics_) { g->sealed = true; }
@@ -902,6 +905,7 @@ auto compilation::analyze_body(instance& fn) -> result<void> {
     gir_fn.set_source_file(fn.owner->source->path.string());
     const auto at{location_of(*fn.owner, fn.owner->uir->src_of(fn.func)).one_based()};
     gir_fn.set_location(static_cast<u32>(at.line), static_cast<u32>(at.column));
+    if (fn.generator) { return analyze_generator(fn, gir_fn); }
     const auto pattern{fn.return_type->get_data().as_opt<sema::types::ctor_pattern>()};
     analyzer   a{*this, *fn.owner, fn, gir_fn};
     const auto analyzed{a.analyze_function()};

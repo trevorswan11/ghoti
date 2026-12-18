@@ -241,8 +241,9 @@ using suspend_point = std::pair<gsl::not_null<const instruction*>, u32>;
 // Writes the split body into `out`, one segment after the dispatch for each of the body's
 class splitter {
   public:
-    splitter(const function& body, function& out, sema::context& ctx)
-        : body_{body}, out_{out}, ctx_{ctx}, plan_{body}, state_type_{ctx.get_int(32, false)},
+    splitter(const function& body, function& out, sema::context& ctx, finished_value finished)
+        : body_{body}, out_{out}, ctx_{ctx}, finished_{std::move(finished)}, plan_{body},
+          state_type_{ctx.get_int(32, false)},
           address_type_{ctx.get_pointer(sema::types::mut::MUTABLE, ctx.get_int(8, false))},
           usize_type_{ctx.get_builtin_resolved_type(sema::type_kind::USIZE)},
           bool_type_{ctx.get_builtin_resolved_type(sema::type_kind::BOOL)} {}
@@ -338,6 +339,7 @@ class splitter {
                                             state_type_)};
         const auto&                             cancelling{*out_.get_params()[1]};
         std::vector<std::pair<u32, segment_id>> targets{{0, segment_id{first_body}}};
+        if (finished_) { finish_or_start(targets, cancelling); }
         for (const auto& [term, number] : suspends_) {
             auto& choose{out_.add_segment()};
             builder_.set_segment(choose);
@@ -359,6 +361,23 @@ class splitter {
             builder_.set_segment(next);
         }
         DISCARD(builder_.emit_unreachable());
+    }
+
+    // A finished frame gives `finished` again, and one cancelled before it starts finishes
+    auto finish_or_start(std::vector<std::pair<u32, segment_id>>& targets,
+                         const function::parameter&               cancelling) -> void {
+        auto& finish{out_.add_segment()};
+        builder_.set_segment(finish);
+        DISCARD(builder_.emit_store(field_addresses_[FRAME_STATE_FIELD],
+                                    constant(FRAME_FINISHED, state_type_)));
+        DISCARD(builder_.emit_return(finished_(builder_)));
+
+        auto& start{out_.add_segment()};
+        builder_.set_segment(start);
+        DISCARD(builder_.emit_cond_goto(
+            value{cancelling.id, cancelling.type}, finish.get_id(), targets.front().second));
+        targets.front().second = start.get_id();
+        targets.emplace_back(FRAME_FINISHED, finish.get_id());
     }
 
     // A read of what the frame keeps loads it, and a slot is its field
@@ -429,6 +448,7 @@ class splitter {
     const function&                             body_;
     function&                                   out_;
     sema::context&                              ctx_;
+    finished_value                              finished_;
     frame_plan                                  plan_;
     builder                                     builder_;
     sema::type&                                 state_type_;
@@ -446,9 +466,10 @@ class splitter {
 
 } // namespace
 
-auto split(const function& body, function& out, sema::context& ctx) -> split_frame {
+auto split(const function& body, function& out, sema::context& ctx, const finished_value& finished)
+    -> split_frame {
     PROFILE_FUNCTION();
-    return splitter{body, out, ctx}.run();
+    return splitter{body, out, ctx, finished}.run();
 }
 
 } // namespace ghoti::gir

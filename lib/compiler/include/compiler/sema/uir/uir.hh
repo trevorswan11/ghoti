@@ -256,6 +256,7 @@ enum : u32 {
     TESTING       = 1U << 6, // `@[testing]`
     BODYLESS      = 1U << 7, // a signature with no body, unlike an empty `{}`
     HAS_ERRDEFER  = 1U << 8, // a body holding an `errdefer`, which needs a fallible result
+    GENERATOR     = 1U << 9, // `gen fn`, whose call makes a `builtin.Generator`
 
     // struct_decl, union_decl
     AGG_EXTERN = 1U << 0,

@@ -221,6 +221,7 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
     case builtin_t::CMPXCHG_STRONG:
     case builtin_t::FENCE:              return builtin_atomic(which, args, src);
     case builtin_t::BRANCH_HINT:        return builtin_branch_hint(inst, args, src);
+    case builtin_t::RESUME:             return builtin_resume(args, src);
     case builtin_t::SET_RUNTIME_SAFETY: return builtin_set_runtime_safety(args, src);
     case builtin_t::RUNTIME_SAFETY:
         return operand{comp_.constants().intern(runtime_safety(), builtin(sema::type_kind::BOOL))};

@@ -72,6 +72,19 @@ struct instance_use {
     stdx::option<const instance&> by{};
 };
 
+// A `gen fn` instance's frame and what its body yields
+struct generator_info {
+    gsl::not_null<sema::type*> yields;
+    gsl::not_null<sema::type*> option; // `Option(yields)`, what each resume gives
+    gsl::not_null<sema::type*> frame;
+    // `builtin.Generator(frame, yields)`, what a call gives
+    gsl::not_null<sema::type*> type;
+    // The split body's function, which `@resume` calls
+    std::string resume_symbol{};
+    // Its body failed, which already reported why
+    bool failed{false};
+};
+
 // A function's signature, and the GIR function its body is analyzed into
 struct instance {
     gsl::not_null<const unit*> owner;
@@ -129,6 +142,8 @@ struct instance {
     bool depth_reported{false};
     // A frozen analysis made it, so an analysis layered over that one must not write it
     bool sealed{false};
+    // A `gen fn`'s, whose call makes its frame
+    stdx::option<generator_info&> generator{};
 };
 
 // One `@[...]` entry with the operands of its arguments
