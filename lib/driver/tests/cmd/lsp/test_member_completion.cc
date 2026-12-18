@@ -524,4 +524,34 @@ TEST_CASE("a receiver without bounds leaves completion to the general list") {
               .is_null());
 }
 
+TEST_CASE("a future offers `.await` among its members") {
+    constexpr std::string_view  head{"const answer = async fn(): i32 { return 42; };\n"
+                                     "pub const use = async fn(): i32 {\n"
+                                     "    let mut f = answer();\n"};
+    constexpr std::string_view  typed{"f."};
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_future_members.gh"};
+    CHECK(loader.add(path,
+                     fmt::format("{}    {}\n    return 0;\n}};\npub const main = fn(): void {{ "
+                                 "_ = use(); }};\n",
+                                 head,
+                                 typed)));
+
+    auto                      session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto                module{UNWRAP(session->analyze(path))};
+    const lsp::relation_index relations{session->get_manager()};
+    const auto                context{
+        lsp::completion_context_at(std::string_view{module->source}, {3, 4 + typed.size()})};
+    const auto items = lsp::receiver_member_completions(session->get_manager(),
+                                                        relations,
+                                                        session->get_ctx().user_type_names,
+                                                        *module,
+                                                        context,
+                                                        session->get_ctx().applied_impls);
+    INFO(items.dump());
+    REQUIRE(items.is_array());
+    CHECK(lsp::has_field(items, "label", "await"));
+    CHECK(lsp::has_field(items, "label", "poll"));
+}
+
 } // namespace ghoti::tests

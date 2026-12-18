@@ -699,4 +699,21 @@ TEST_CASE("hover on a memory builtin's buffers shows their types (#1332)") {
     CHECK(hover_code(source, {3, 18}) == "fill: u8");
 }
 
+TEST_CASE("hover on an async fn says what a call gives and how large it is") {
+    constexpr std::string_view source{"const answer = async fn(): i32 { return 42; };\n"
+                                      "const count = gen fn(n: u8): u8 { yield n; };\n"
+                                      "pub const main = fn(): void {\n"
+                                      "    _ = answer();\n"
+                                      "    _ = count(1);\n"
+                                      "};\n"};
+    const auto                 future{hover_text(source, {0, 7})};
+    INFO(future);
+    CHECK(hover_code(source, {0, 7}) == "const answer = async fn(): i32");
+    CHECK(future.contains("A call gives a future of `i32`, "));
+    CHECK(future.contains(" bytes with its frame"));
+    const auto generator{hover_text(source, {1, 7})};
+    INFO(generator);
+    CHECK(generator.contains("A call gives a generator of `u8`, "));
+}
+
 } // namespace ghoti::tests
