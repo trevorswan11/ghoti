@@ -208,6 +208,21 @@ class decoder {
         built.emit_h            = emit_h && emit_h->flag();
         built.required_features = texts_of(in, "required_features");
         check_declared(built.required_features, where("artifacts", index, "required_features"));
+
+        // Only an executable has a stack of its own to size
+        const auto stack{in.field("stack_size")};
+        if (const auto held{stack ? stack->some() : stdx::none}) {
+            built.stack_size = held->number().value_or(0);
+            const auto runs{built.kind == artifact_kind::EXE || built.kind == artifact_kind::TESTS};
+            if (*built.stack_size == 0) {
+                report(where("artifacts", index, "stack_size"),
+                       "A stack size is at least one byte");
+            } else if (!runs) {
+                report(where("artifacts", index, "stack_size"),
+                       fmt::format("'{}' isn't an executable, so it has no stack to size",
+                                   built.name));
+            }
+        }
         out_.artifacts.emplace_back(std::move(built));
     }
 

@@ -76,6 +76,8 @@ struct artifact {
     // `link.mingw_dir` from the package's folder, empty when the manifest leaves it out
     std::filesystem::path mingw_dir{};
     bool                  emit_h{false};
+    // How far an executable's stack may grow, the linker's default when left out
+    stdx::option<u64> stack_size{};
     // The features that have to be on for it to be built
     std::vector<std::string> required_features{};
     condition                when{};

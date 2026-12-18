@@ -11,6 +11,10 @@
 #include <fmt/format.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
+#include <llvm/Object/COFF.h>
+#include <llvm/Object/ELFObjectFile.h>
+#include <llvm/Object/MachO.h>
+#include <llvm/Object/Wasm.h>
 #include <llvm/Target/TargetMachine.h>
 #include <llvm/TargetParser/Triple.h>
 #include <stdx/enum.hh>
@@ -419,6 +423,87 @@ TEST_CASE("A stripped executable keeps no symbol table and still links for every
     } else {
         CHECK(size_of(true) < size_of(false));
     }
+}
+
+namespace {
+
+// The stack an image asks its loader for, or for wasm where its stack pointer starts
+[[nodiscard]] auto stack_size_of(const std::filesystem::path& image) -> stdx::option<u64> {
+    auto binary{llvm::object::createBinary(image.string())};
+    REQUIRE(binary);
+    const auto* object{binary->getBinary()};
+    if (const auto* coff{llvm::dyn_cast<llvm::object::COFFObjectFile>(object)}) {
+        if (const auto* pe{coff->getPE32PlusHeader()}) { return pe->SizeOfStackReserve; }
+        return coff->getPE32Header()->SizeOfStackReserve;
+    }
+    if (const auto* elf{llvm::dyn_cast<llvm::object::ELF64LEObjectFile>(object)}) {
+        auto headers{elf->getELFFile().program_headers()};
+        REQUIRE(headers);
+        for (const auto& header : *headers) {
+            if (header.p_type == llvm::ELF::PT_GNU_STACK) { return header.p_memsz; }
+        }
+        return stdx::none;
+    }
+    if (const auto* macho{llvm::dyn_cast<llvm::object::MachOObjectFile>(object)}) {
+        for (const auto& command : macho->load_commands()) {
+            if (command.C.cmd == llvm::MachO::LC_MAIN) {
+                return macho->getEntryPointCommand(command).stacksize;
+            }
+        }
+    }
+    // The stack sits above the data and grows down from the top, where `__stack_pointer` starts
+    if (const auto* wasm{llvm::dyn_cast<llvm::object::WasmObjectFile>(object)}) {
+        for (const auto& global : wasm->globals()) {
+            const auto& init{global.InitExpr.Inst};
+            if (global.Type.Mutable && init.Opcode == llvm::wasm::WASM_OPCODE_I32_CONST) {
+                return static_cast<u64>(init.Value.Int32);
+            }
+        }
+    }
+    return stdx::none;
+}
+
+} // namespace
+
+TEST_CASE("An executable's stack is 16 MiB, 1 MiB on wasm, unless the options ask otherwise") {
+    codegen::llvm_scope   scope;
+    stdx::untracked_scope untracked_guard;
+
+    constexpr auto input = R"(
+        pub const main = fn(): i32 { return 0; };
+    )";
+
+    const auto triple_str{GENERATE(as<std::string_view>{},
+                                   "x86_64-unknown-linux-gnu",
+                                   "x86_64-w64-windows-gnu",
+                                   "x86_64-pc-windows-msvc",
+                                   "i686-pc-windows-msvc",
+                                   "arm64-apple-darwin",
+                                   "wasm32-unknown-unknown")};
+    CAPTURE(triple_str);
+    const llvm::Triple            triple{std::string{triple_str}};
+    const codegen::target_options target_opts{.triple_str = std::string{triple_str}};
+    const auto                    stack_of{[&](stdx::option<u64> asked) {
+        llvm::LLVMContext context;
+        auto              ctx{helpers::checked_program(input)};
+        const tempfile    out_file{"test_stack_size_exe"};
+        auto              linker_opts{helpers::default_linker_options()};
+        linker_opts.stack_size = asked;
+        REQUIRE(helpers::emit_executable(*ctx, context, out_file, target_opts, {}, linker_opts));
+        return stack_size_of(out_file);
+    }};
+
+    // A wasm stack pointer starts its stack's size above the data, which stays put
+    if (triple.isWasm()) {
+        const auto base{UNWRAP(stack_of(codegen::WASM_STACK_SIZE))};
+        CHECK(stack_of(stdx::none) == stdx::option<u64>{base});
+        CHECK(stack_of(codegen::WASM_STACK_SIZE * 3) ==
+              stdx::option<u64>{base + (codegen::WASM_STACK_SIZE * 2)});
+        return;
+    }
+    const auto asked{u64{48} << 20U};
+    CHECK(stack_of(asked) == stdx::option<u64>{asked});
+    CHECK(stack_of(stdx::none) == stdx::option<u64>{codegen::DEFAULT_STACK_SIZE});
 }
 
 TEST_CASE("An executable built for link-time optimization links for every target") {

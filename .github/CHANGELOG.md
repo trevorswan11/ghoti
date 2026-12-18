@@ -2082,3 +2082,6 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Where nothing can tell: a local every `return` gives, a local moved into a returned literal's field, and an assignment `v = f(x)` nothing else can reach `v` through
     - A function building a large value needs stack for it once: a function returning a state of two splatted arrays no longer holds three copies of it
     - A large aggregate result travels through a slot marked as only the callee's, which lets the optimizer drop more copies, and a zeroed frame or value is set instead of copied from a constant
+- An executable's stack may grow to 16 MiB, past the 1 MiB Windows and 8 MiB macOS give by default, so a large local in `main` no longer overflows it. A wasm program reserves 1 MiB, since its stack takes linear memory up front
+    - `--stack-size 32MiB` on `build-exe`, `run`, `test` and `build`, and `.stack_size = .some(n)` on an `exe` or `tests` artifact, set it on any target. The flag wins over the manifest
+    - The bundled ld64.lld records the size in a macOS executable, where upstream lld accepts `-stack_size` and drops it

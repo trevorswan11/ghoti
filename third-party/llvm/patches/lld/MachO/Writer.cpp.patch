@@ -1,0 +1,18 @@
+LC_MAIN's stack size is what -stack_size asked for, where upstream always writes zero.
+
+@@@ find
+using namespace lld::macho;
+@@@ replace
+using namespace lld::macho;
+
+namespace lld::macho {
+// ghoti: the main thread's stack size from -stack_size, defined in shims/lld_macho_stack_size.cpp
+extern uint64_t ghotiStackSize;
+} // namespace lld::macho
+@@@ end
+
+@@@ find
+    c->stacksize = 0;
+@@@ replace
+    c->stacksize = ghotiStackSize;
+@@@ end

@@ -137,6 +137,35 @@ TEST_CASE("A manifest may set the compile-time seed") {
     CHECK_FALSE(UNWRAP(package::load(unseeded.path(), said)).comptime_seed);
 }
 
+TEST_CASE("An executable artifact may size its stack") {
+    const package_dir  sized{with(R"(
+    .artifacts = &.{
+        .{ .name = "tide", .kind = .exe, .root = "main.gh", .stack_size = .some(33554432) },
+        .{ .name = "checks", .kind = .tests, .root = "main.gh", .stack_size = .some(65536) },
+        .{ .name = "plain", .kind = .exe, .root = "main.gh" },
+    },)"),
+                             {"main.gh"}};
+    std::ostringstream said;
+    const auto         loaded{package::load(sized.path(), said)};
+    INFO(said.str());
+    const auto& manifest{UNWRAP(loaded)};
+    CHECK(UNWRAP(manifest.find_artifact("tide")).stack_size == stdx::option<u64>{33'554'432});
+    CHECK(UNWRAP(manifest.find_artifact("checks")).stack_size == stdx::option<u64>{65'536});
+    CHECK_FALSE(UNWRAP(manifest.find_artifact("plain")).stack_size);
+
+    const auto empty{refused(with(R"(
+    .artifacts = &.{ .{ .name = "tide", .kind = .exe, .root = "main.gh", .stack_size = .some(0) } },)"),
+                             {"main.gh"})};
+    CHECK(empty.contains("A stack size is at least one byte"));
+
+    const auto library{refused(with(R"(
+    .artifacts = &.{
+        .{ .name = "tide", .kind = .static_lib, .root = "main.gh", .stack_size = .some(4096) },
+    },)"),
+                               {"main.gh"})};
+    CHECK(library.contains("'tide' isn't an executable, so it has no stack to size"));
+}
+
 TEST_CASE("A manifest holds data and nothing else") {
     const auto bare{with("")};
 

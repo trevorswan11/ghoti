@@ -205,6 +205,7 @@ auto package_cmd::flags_for(const package::graph&    packages,
             }
         }
     }
+    if (raw.stack_size == 0 && artifact.stack_size) { raw.stack_size = *artifact.stack_size; }
     if (raw.mingw_dir.empty()) {
         raw.mingw_dir = artifact.mingw_dir.string();
         for (const auto& each : packages.packages) {

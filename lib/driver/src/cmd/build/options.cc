@@ -184,6 +184,17 @@ auto add_c_runtime_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -
         ->type_name("DIR");
 }
 
+auto add_stack_size_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void {
+    subcmd
+        ->add_option("--stack-size",
+                     opts.stack_size,
+                     "How far the executable's stack may grow, in bytes or with a unit like 32MiB. "
+                     "16MiB by default, or 1MiB on wasm")
+        ->transform(CLI::AsSizeValue(false))
+        ->check(CLI::PositiveNumber)
+        ->type_name("SIZE");
+}
+
 auto add_mode_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void {
     subcmd
         ->add_option("-M,--mode",
@@ -520,9 +531,10 @@ auto options::process_raw(const raw_options&   raw,
         .strip             = raw.strip,
         .lto               = lto,
         .debug_info        = debug_info,
-        .c_runtime = codegen::parse_c_runtime(raw.c_runtime).value_or(codegen::c_runtime::DETECT),
-        .mingw_dir = std::move(mingw_dir),
-        .mode      = *mode,
+        .c_runtime  = codegen::parse_c_runtime(raw.c_runtime).value_or(codegen::c_runtime::DETECT),
+        .mingw_dir  = std::move(mingw_dir),
+        .stack_size = raw.stack_size == 0 ? stdx::none : stdx::option<u64>{raw.stack_size},
+        .mode       = *mode,
         .runtime_safety    = mode_has_runtime_safety(*mode),
         .warnings          = std::move(*warnings),
         .error_limit       = error_limit_of(raw.error_limit),
@@ -865,6 +877,7 @@ auto compilation::linker_options() -> codegen::extra_linker_options {
     linker_opts.debug_info = opts_.debug_info && opts_.keeps_output;
     linker_opts.runtime    = opts_.c_runtime;
     linker_opts.mingw_dir  = opts_.mingw_dir;
+    linker_opts.stack_size = opts_.stack_size;
     linker_opts.c_objects  = c_objects_;
     if (opts_.compiler_rt) { linker_opts.compiler_rt.emplace(); }
     return linker_opts;
