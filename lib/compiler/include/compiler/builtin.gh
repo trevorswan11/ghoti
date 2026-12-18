@@ -1472,12 +1472,11 @@ pub const SliceInfo = struct {
     pub alignment: Option(usize) = .none,
 };
 
-/// `@Array(len, child, sentinel, is_mut, is_volatile)`'s shape
+/// `@Array(len, child, sentinel, is_volatile)`'s shape; an array is as mutable as the path to it
 pub const ArrayInfo = struct {
     pub len: usize,
     pub child: type,
     pub sentinel: bool = false,
-    pub is_mut: bool = false,
     pub is_volatile: bool = false,
 };
 

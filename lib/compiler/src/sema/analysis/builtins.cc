@@ -1874,7 +1874,9 @@ auto analyzer::builtin_shaped_type(syntax::builtin_t    which,
     const auto child_index{TRY(known_field(desc, "child", src))};
     if (!child_index || !pool.is_type(*child_index)) { return missing("child"); }
     auto& child{pool.type_at(*child_index)};
-    auto  mods{TRY(flag("is_mut")) ? sema::types::mut::MUTABLE : sema::types::mut::CONSTANT};
+    // An array's mutability is its path's, so only a view's descriptor says `is_mut`
+    const bool is_mut{which != builtin_t::ARRAY && TRY(flag("is_mut"))};
+    auto       mods{is_mut ? sema::types::mut::MUTABLE : sema::types::mut::CONSTANT};
     if (TRY(flag("is_volatile"))) { mods |= sema::types::mut::VOLATILE; }
 
     // An `alignment` that holds a value is an `align(n)`, which a reference can't take

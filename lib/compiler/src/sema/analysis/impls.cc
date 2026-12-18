@@ -744,7 +744,6 @@ auto compilation::unify_impl_shape(const impl_entry&        entry,
             static constexpr std::array ARRAY{std::string_view{"len"},
                                               std::string_view{"child"},
                                               std::string_view{"sentinel"},
-                                              std::string_view{"is_mut"},
                                               std::string_view{"is_volatile"}};
             static constexpr std::array SLICE{std::string_view{"child"},
                                               std::string_view{"sentinel"},
