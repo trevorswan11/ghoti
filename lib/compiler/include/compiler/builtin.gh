@@ -548,12 +548,12 @@ pub const AsyncFrame = fn(comptime Frame: type, comptime T: type): type {
 };
 
 /// Polls a future behind a `dyn`, as `.await` on one does
-pub const poll_dyn = fn(comptime T: type, future: &mut dyn Future(Output = T), cx: &mut Context): Poll(T) {
+const poll_dyn = fn(comptime T: type, future: &mut dyn Future(Output = T), cx: &mut Context): Poll(T) {
     return future.poll(cx);
 };
 
 /// Cancels a future behind a `dyn`, as `.await` on one does
-pub const poll_cancel_dyn = fn(
+const poll_cancel_dyn = fn(
     comptime T: type,
     future: &mut dyn Future(Output = T),
     cx: &mut Context,
