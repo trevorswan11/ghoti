@@ -10,6 +10,12 @@ const set_woken = fn(ctx: ^mut opaque) callconv(.c): void {
     *woken = true;
 };
 
+/// Moves `future` out of its place, which it must not have been polled in, leaving one that's
+/// finished. A future may hold addresses into itself once polled, so it's used in place otherwise
+pub const take = fn(future: &mut auto): @TypeOf(*future) {
+    return future.take();
+};
+
 /// Polls `future` on this thread until it's ready, with no event loop. A future that is pending
 /// and never woke its waker could never finish, so that panics
 pub const block_on = fn(future: auto): auto {
