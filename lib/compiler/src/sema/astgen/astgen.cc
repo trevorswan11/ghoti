@@ -263,6 +263,20 @@ auto generator::lower_pending(const pending_decl& item) -> void {
     }
 }
 
+auto generator::pins_struct(const ast::decl_stmt& decl) -> bool {
+    const auto pinned{decl.attributes ? decl.attributes->find(ast::attribute_kind::PINNED)
+                                      : stdx::none};
+    if (!pinned) { return false; }
+    if (decl.value && decl.value->is<ast::struct_expr>() &&
+        !ast_.get_as<ast::struct_expr>(*decl.value).is_tuple()) {
+        return true;
+    }
+    report(location_of(pinned->name),
+           sema::error::ILLEGAL_ATTRIBUTE,
+           "Attribute 'pinned' applies to a struct declaration, whose values then stay in place");
+    return false;
+}
+
 auto generator::lower_decl_bodies(decl_id id, const ast::decl_stmt& decl) -> void {
     functions_.emplace_back();
     decl_path_.emplace_back(name_of(decl.name));
@@ -296,8 +310,10 @@ auto generator::lower_decl_bodies(decl_id id, const ast::decl_stmt& decl) -> voi
             result = lower_function(value, ast_.get_as<ast::function_expr>(value), decl);
         } else {
             if (is_aggregate_value(value)) { pending_type_name_ = name_of(decl.name); }
+            pending_pinned_    = pins_struct(decl);
             result             = expr(value);
             pending_type_name_ = {};
+            pending_pinned_    = false;
         }
         yields(result, value);
     }

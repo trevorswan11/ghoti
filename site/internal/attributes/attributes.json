@@ -136,6 +136,18 @@
             ]
         },
         {
+            "name": "pinned",
+            "signature": "pinned",
+            "min_args": 0,
+            "max_args": 0,
+            "targets": [
+                "decl"
+            ],
+            "doc": [
+                "Keeps a struct's values where they are: copying one out of a variable or field is an error, as it is for a generator or a future. A hand-written future that holds addresses into itself declares it."
+            ]
+        },
+        {
             "name": "mark",
             "signature": "mark(type)",
             "min_args": 1,

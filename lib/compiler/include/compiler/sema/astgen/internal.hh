@@ -467,6 +467,8 @@ class generator {
     auto               continue_stmt(ast::node_id id, const ast::continue_stmt& node) -> void;
     auto               return_stmt(ast::node_id id, const ast::return_stmt& node) -> void;
     auto               yield_stmt(ast::node_id id, const ast::yield_stmt& node) -> void;
+    // Whether `decl` is a `@[pinned]` struct, reporting the attribute anywhere else
+    [[nodiscard]] auto pins_struct(const ast::decl_stmt& decl) -> bool;
     // What an errdefer captures: the residual, or in an `async fn` an `Option` of it
     [[nodiscard]] auto captured_residual(ref residual, ast::node_id at) -> ref;
     [[nodiscard]] auto await_expr(ast::node_id id, const ast::await_expr& node) -> ref;
@@ -626,6 +628,7 @@ class generator {
     // Capture clause entries already reported
     ankerl::unordered_dense::set<std::pair<usize, usize>> reported_listings_;
     std::string_view pending_type_name_;           // the declaration an aggregate value initializes
+    bool             pending_pinned_{false};       // the struct it initializes is `@[pinned]`
     stdx::option<std::string_view> pending_label_; // a label waiting for the loop it names
     // The locals whose initializers are being lowered, named before they are bound
     std::vector<std::pair<std::string_view, source_location>> initializing_;
