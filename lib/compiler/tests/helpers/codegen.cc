@@ -153,14 +153,17 @@ auto emit_llvm_ir_executable(helpers::sema_test_context&       test_ctx,
     return run.backend->emit_llvm_ir_executable(*run.out->gir, context, options, user_main_name);
 }
 
-auto emit_library_text(helpers::sema_test_context&       test_ctx,
-                       const codegen::target_options&    target_opts,
-                       const codegen::optimizer_options& opt_options,
-                       bool                              assembly,
-                       bool keep_handlers) -> stdx::result<std::string, codegen::diagnostic> {
+auto emit_library_text(helpers::sema_test_context&                test_ctx,
+                       const codegen::target_options&             target_opts,
+                       const codegen::optimizer_options&          opt_options,
+                       bool                                       assembly,
+                       bool                                       keep_handlers,
+                       const std::function<void(gir::module_t&)>& edit)
+    -> stdx::result<std::string, codegen::diagnostic> {
     auto& run{*TRY(analyze_program(test_ctx, false, false, target_opts.triple_str))};
     run.backend->set_library_keeps_handlers(keep_handlers);
-    auto&          gir{*run.out->gir};
+    auto& gir{*run.out->gir};
+    if (edit) { edit(gir); }
     constexpr auto library{codegen::build_artifact::LIBRARY};
     return assembly ? run.backend->emit_asm_text(gir, target_opts, opt_options, library)
                     : run.backend->emit_llvm_ir_text(gir, target_opts, opt_options, library);

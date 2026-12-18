@@ -344,6 +344,39 @@ auto aggregate_copier::redirect_indirect_param(llvm::Argument& old_arg,
     old_arg.replaceAllUsesWith(builder.CreateLoad(ty, &pointer, "agg.param"));
 }
 
+auto aggregate_copier::place_result(llvm::Function& fn, llvm::Value* sret, placement& placed)
+    -> void {
+    for (auto& inst : llvm::make_early_inc_range(fn.getEntryBlock())) {
+        auto* slot{llvm::dyn_cast<llvm::AllocaInst>(&inst)};
+        if (!slot || !placed.results.contains(slot)) { continue; }
+        placed.results.erase(slot);
+        slot->replaceAllUsesWith(sret);
+        slot->eraseFromParent();
+        return;
+    }
+}
+
+auto aggregate_copier::placed_slot(llvm::CallInst& call, llvm::Align align, placement& placed)
+    -> llvm::Value* {
+    const auto found{placed.calls.find(&call)};
+    if (found == placed.calls.end()) { return nullptr; }
+    auto* slot{found->second};
+    placed.calls.erase(found);
+
+    // Lowering stores the result into the slot and nothing else reads it
+    auto* store{call.hasOneUse() ? llvm::dyn_cast<llvm::StoreInst>(*call.user_begin()) : nullptr};
+    if (!store || store->isVolatile() || store->getPointerOperand() != slot) { return nullptr; }
+
+    // A slot short of `align` is raised when it is an alloca
+    if (slot->getPointerAlignment(layout_) < align) {
+        auto* alloca{llvm::dyn_cast<llvm::AllocaInst>(slot->stripPointerCasts())};
+        if (!alloca) { return nullptr; }
+        alloca->setAlignment(std::max(alloca->getAlign(), align));
+    }
+    store->eraseFromParent();
+    return slot;
+}
+
 auto aggregate_copier::redirect_returns(llvm::Function& fn, llvm::Value* sret, llvm::Type* ty)
     -> void {
     for (auto& block : fn) {
@@ -351,6 +384,14 @@ auto aggregate_copier::redirect_returns(llvm::Function& fn, llvm::Value* sret, l
         if (!ret || !ret->getReturnValue()) { continue; }
         auto*             value{ret->getReturnValue()};
         llvm::IRBuilder<> builder{ret};
+        // What the result slot holds is already where `sret` points
+        if (auto* load{llvm::dyn_cast<llvm::LoadInst>(value)};
+            load && !load->isVolatile() && load->getPointerOperand() == sret) {
+            builder.CreateRetVoid();
+            ret->eraseFromParent();
+            erase_if_dead(value);
+            continue;
+        }
         write_value(builder, sret, value, layout_.getABITypeAlign(ty));
         builder.CreateRetVoid();
         ret->eraseFromParent();

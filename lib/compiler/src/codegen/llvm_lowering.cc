@@ -461,8 +461,8 @@ auto llvm_lowering::lower(const gir::module_t& gir_mod) -> stdx::box<llvm::Modul
 }
 
 auto llvm_lowering::finalize_runtime_support() -> void {
-    lower_c_abi(*llvm_module_, types_.union_members(), types_.padded_structs());
-    lower_large_aggregates(*llvm_module_);
+    lower_c_abi(*llvm_module_, placed_, types_.union_members(), types_.padded_structs());
+    lower_large_aggregates(*llvm_module_, placed_);
     maybe_emit_mingw_main_stub();
     // ghoti never unwinds; without this, ARM EHABI references libgcc's `__aeabi_unwind_cpp_pr*`
     for (auto& fn : *llvm_module_) { fn.addFnAttr(llvm::Attribute::NoUnwind); }
@@ -1672,6 +1672,14 @@ auto llvm_lowering::lower_function(const gir::function& fn) -> llvm::Function* {
         }
     }
 
+    // The result slot is a slot of the result type, which the ABI passes may make the `sret`
+    if (const auto slot{fn.get_result_slot()}; slot && fn_data) {
+        auto* result_ty{types_.translate(fn_data->return_type)};
+        auto* result{builder_.CreateAlloca(result_ty, nullptr, "result")};
+        placed_.results.insert(result);
+        set_local(*slot, result);
+    }
+
     // Each named parameter, numbered from 1 as the signature is written
     if (scope_) {
         for (u32 arg{0}; const auto& param : fn.get_params()) {
@@ -1968,6 +1976,7 @@ auto llvm_lowering::lower_instruction(const gir::instruction& inst) -> void {
         auto*              block{builder_.GetInsertBlock()};
         llvm::Instruction* before{block && !block->empty() ? &block->back() : nullptr};
         result_val = emit_call(inst);
+        if (inst.destination) { place_call_result(inst, result_val); }
         if (inst.call_modifier && block) {
             apply_call_modifier(*inst.call_modifier, *block, before);
         }
@@ -4122,8 +4131,25 @@ auto llvm_lowering::emit_inline_asm(const gir::instruction& inst) -> llvm::Value
     return info.has_result_slot ? call : nullptr;
 }
 
+auto llvm_lowering::place_call_result(const gir::instruction& inst, llvm::Value* result) -> void {
+    auto* call{llvm::dyn_cast_or_null<llvm::CallInst>(result)};
+    if (!call || call->getType()->isVoidTy()) { return; }
+    auto* slot{lower_value(*inst.destination)};
+    builder_.CreateStore(call, slot);
+    placed_.calls.insert_or_assign(call, slot);
+}
+
 auto llvm_lowering::emit_ret(const gir::instruction& inst) -> void {
     PROFILE_FUNCTION();
+    // A typed `ret` with nothing to return gives what the result slot holds
+    if (const auto slot{lowering_fn_ ? lowering_fn_->get_result_slot() : stdx::none};
+        slot && inst.operands.empty() && inst.type &&
+        inst.type->get_kind() != sema::type_kind::VOID_) {
+        auto* fn{builder_.GetInsertBlock()->getParent()};
+        builder_.CreateRet(
+            builder_.CreateLoad(fn->getReturnType(), *get_local_opt(*slot), "result"));
+        return;
+    }
     if (inst.operands.empty() || (inst.type && inst.type->get_kind() == sema::type_kind::VOID_)) {
         builder_.CreateRetVoid();
         return;

@@ -19,6 +19,14 @@
 
 namespace ghoti::codegen {
 
+// What lowering placed, which the ABI passes use instead of slots of their own
+struct placement {
+    // Each call GIR writes into a slot, with that slot
+    ankerl::unordered_dense::map<llvm::CallInst*, llvm::Value*> calls;
+    // Each function's result slot, which becomes its `sret` pointer when it gets one
+    ankerl::unordered_dense::set<llvm::AllocaInst*> results;
+};
+
 // A result slot's attributes: only the callee reaches it, and every byte of a `ty` is writable
 [[nodiscard]] auto sret_attributes(llvm::LLVMContext&      context,
                                    const llvm::DataLayout& layout,
@@ -72,6 +80,13 @@ class aggregate_copier {
 
     // Every `ret value` writes through `sret` and returns nothing
     auto redirect_returns(llvm::Function& fn, llvm::Value* sret, llvm::Type* ty) -> void;
+
+    // The function's result slot, if lowering made one, becomes `sret` itself
+    auto place_result(llvm::Function& fn, llvm::Value* sret, placement& placed) -> void;
+
+    // `call`'s placed slot, its store dropped; none if absent or short of `align`
+    [[nodiscard]] auto placed_slot(llvm::CallInst& call, llvm::Align align, placement& placed)
+        -> llvm::Value*;
 
     // Copies a by-value argument into its caller-owned slot
     auto

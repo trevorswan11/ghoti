@@ -36,12 +36,14 @@ auto emit_llvm_ir_executable(helpers::sema_test_context&       test_ctx,
                              std::string_view                  user_main_name = "main")
     -> stdx::result<stdx::box<llvm::Module>, codegen::diagnostic>;
 
-// A library build's textual LLVM IR, or its native assembly when `assembly`, for `target_opts`
-auto emit_library_text(helpers::sema_test_context&       test_ctx,
-                       const codegen::target_options&    target_opts,
-                       const codegen::optimizer_options& opt_options,
-                       bool                              assembly,
-                       bool keep_handlers = true) -> stdx::result<std::string, codegen::diagnostic>;
+// A library build's LLVM IR, or its assembly when `assembly`, after `edit` changes its GIR
+auto emit_library_text(helpers::sema_test_context&                test_ctx,
+                       const codegen::target_options&             target_opts,
+                       const codegen::optimizer_options&          opt_options,
+                       bool                                       assembly,
+                       bool                                       keep_handlers = true,
+                       const std::function<void(gir::module_t&)>& edit          = {})
+    -> stdx::result<std::string, codegen::diagnostic>;
 
 auto emit_object(helpers::sema_test_context&       test_ctx,
                  llvm::LLVMContext&                context,
