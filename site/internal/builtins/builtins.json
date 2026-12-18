@@ -1026,6 +1026,14 @@
                     "doc": [
                         "An enforced assertion. Same front end as `@assert` (comptime-known-false is a compile error), but the runtime check is **never** elided. On failure it delegates to the same weak `builtin.panic_handler` that `@panic` uses; a `@verify` failure *is* a panic. Use it for invariants the program's correctness or safety depends on."
                     ]
+                },
+                {
+                    "name": "@resume",
+                    "signature": "@resume(frame: ^mut auto, cancelling: bool): auto",
+                    "doc": [
+                        "Runs the frame a `gen fn` call made from where it last stopped, and gives what the body hands back there: `.some` of the next value it yields, or `.none` once it has finished. With `cancelling`, a frame stopped at a `yield` runs its pending `defer`s and finishes instead.",
+                        "`builtin.Generator` calls it, and ordinary code calls the generator's `next` and `deinit`."
+                    ]
                 }
             ]
         },

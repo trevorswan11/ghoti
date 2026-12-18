@@ -405,6 +405,50 @@ impl(T: type) Wrappable for Option(T) {
     };
 }
 
+/// Values handed out one at a time, until `next` gives `.none`
+pub const Iterator = interface {
+    Item: type;
+
+    /// The next value, or `.none` once there are no more
+    pub const next = fn(&mut self): Option(Item);
+};
+
+/// What calling a `gen fn` gives: its body's `Frame`, run one `yield` at a time
+pub const Generator = fn(comptime Frame: type, comptime T: type): type {
+    return struct {
+        frame: Frame,
+        @cfg(safety) { started_at: usize }
+
+        /// Runs the body to its next `yield` and gives that value, or `.none` once it has finished
+        pub const next = fn(&mut self): Option(T) {
+            @cfg(safety) { self.check_place(); }
+            return @resume(^mut self.frame, false);
+        };
+
+        /// Runs the pending `defer`s of a generator stopped at a `yield`, which then gives `.none`
+        pub const deinit = fn(&mut self): void {
+            @cfg(safety) { self.check_place(); }
+            _ = @resume(^mut self.frame, true);
+        };
+
+        @cfg(safety) {
+            // A started body may hold addresses into its frame, so the generator can't move
+            const check_place = fn(&mut self): void {
+                let here = @intFromPtr(^self.frame);
+                if (self.started_at == 0) {
+                    self.started_at = here;
+                } else if (self.started_at != here) {
+                    @panic("a generator moved after it started");
+                }
+            };
+        }
+    };
+};
+
+impl(F: type, T: type) Iterator for Generator(F, T) {
+    const Item = T;
+}
+
 /// A success value of type `T` or an error of type `E`.
 pub const Result = fn(comptime T: type, comptime E: type): type {
     return union(enum) {
