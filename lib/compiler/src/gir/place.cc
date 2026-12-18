@@ -50,6 +50,7 @@ struct region {
 struct access {
     position where;
     local_id through;
+    bool     escapes{false};
 };
 
 // Whether a result of `type` is held in memory as a whole, so placing it saves a copy
@@ -216,7 +217,8 @@ class placer {
                     users_[id].emplace_back(position{s, i});
                     const auto base{base_of(id)};
                     if (!base || how == use_kind::ADDRESS) { return; }
-                    accesses_[*base].emplace_back(access{.where = {s, i}, .through = id});
+                    accesses_[*base].emplace_back(
+                        access{.where = {s, i}, .through = id, .escapes = how == use_kind::ESCAPE});
                     if (how == use_kind::ESCAPE) { escaped_.insert(*base); }
                 });
             }
@@ -316,17 +318,36 @@ class placer {
         });
     }
 
-    // Whether control can run `to` after `from`
-    [[nodiscard]] auto reaches(position from, position to) const -> bool {
+    // Whether `store` may write `place` in place: no escape reaches it and no access comes first
+    [[nodiscard]] auto assignable(const region& place, position store, position from) const
+        -> bool {
+        const auto found{accesses_.find(place.base)};
+        if (found == accesses_.end()) { return true; }
+        return std::ranges::all_of(found->second, [&](const access& a) {
+            if (a.escapes && (a.where == from || reaches(a.where, from))) { return false; }
+            if (a.where == store || !region_of(a.through).overlaps(place)) { return true; }
+            return dominates(store, a.where) || !reaches(from, a.where, store);
+        });
+    }
+
+    // Whether control can run `to` after `from`, without passing `avoid` when given
+    [[nodiscard]] auto
+    reaches(position from, position to, stdx::option<position> avoid = stdx::none) const -> bool {
+        // Leaving the segment would pass `avoid`, so only what lies before it is reached
+        if (avoid && avoid->seg == from.seg && avoid->at > from.at) {
+            return to.seg == from.seg && to.at > from.at && to.at < avoid->at;
+        }
         if (from.seg == to.seg && to.at > from.at) { return true; }
         std::vector<bool>  visited(succs_.size(), false);
         std::vector<usize> work{succs_[from.seg]};
         while (!work.empty()) {
             const auto s{work.back()};
             work.pop_back();
-            if (s == to.seg) { return true; }
             if (visited[s]) { continue; }
             visited[s] = true;
+            // A segment the path enters at its start reaches `to` unless `avoid` comes first
+            if (s == to.seg && !(avoid && avoid->seg == s && avoid->at < to.at)) { return true; }
+            if (avoid && avoid->seg == s) { continue; }
             for (const auto t : succs_[s]) { work.emplace_back(t); }
         }
         return false;
@@ -340,9 +361,15 @@ class placer {
             const auto found{def_inst_.find(id)};
             if (found == def_inst_.end()) { return stdx::none; }
             const auto& inst{*found->second};
-            const bool  constant{
+            // A packed struct's field may sit below its type's alignment, which no result may
+            const auto packed{[](const value& base) {
+                const auto st{base.type ? base.type->get_data().as_opt<sema::types::struct_t>()
+                                        : stdx::none};
+                return st && st->is_packed;
+            }};
+            const bool constant{
                 inst.kind == instruction_kind::GET_ELEMENT_PTR && !inst.operands.empty() &&
-                inst.operands[0].is_local() &&
+                inst.operands[0].is_local() && !packed(inst.operands[0]) &&
                 std::ranges::all_of(inst.operands | std::views::drop(1),
                                     [](const value& v) { return v.is_constant(); })};
             if (!constant) { return stdx::none; }
@@ -463,10 +490,10 @@ class placer {
         return found->second.front();
     }
 
-    // Whether `store` initializes a non-volatile place in a local or result slot with `value`
-    [[nodiscard]] auto initializes(const instruction& store, local_id value) const -> bool {
-        if (store.kind != instruction_kind::STORE || !store.is_initializer || store.is_volatile() ||
-            store.atomic_order || store.operands.empty() || !store.operands[0].is_local() ||
+    // Whether `store` writes `value` to a non-volatile place in a local or result slot
+    [[nodiscard]] auto writes_place(const instruction& store, local_id value) const -> bool {
+        if (store.kind != instruction_kind::STORE || store.is_volatile() || store.atomic_order ||
+            store.operands.empty() || !store.operands[0].is_local() ||
             store.operands[0].local() != value) {
             return false;
         }
@@ -513,9 +540,12 @@ class placer {
             return true;
         }
 
-        if (!initializes(use, *call.result) || user->seg != p.seg) { return false; }
+        if (!writes_place(use, *call.result) || user->seg != p.seg) { return false; }
         const auto into{*stored_to(use)};
-        if (!fresh_at(region_of(into), *user, p)) { return false; }
+        const auto place{region_of(into)};
+        if (use.is_initializer ? !fresh_at(place, *user, p) : !assignable(place, *user, p)) {
+            return false;
+        }
 
         erase(*user);
         index();
@@ -633,11 +663,14 @@ class placer {
             return true;
         }
 
-        if (!initializes(use, *load.result) || user->seg != p.seg) { return false; }
+        if (!writes_place(use, *load.result) || user->seg != p.seg) { return false; }
         const auto into{*stored_to(use)};
         const auto place{region_of(into)};
-        if (place.base == slot || (place.base.is_alloca() && at(defs_.at(place.base)).alignment) ||
-            !fresh_at(place, *user, slot_def->second)) {
+        if (place.base == slot || (place.base.is_alloca() && at(defs_.at(place.base)).alignment)) {
+            return false;
+        }
+        const auto from{slot_def->second};
+        if (use.is_initializer ? !fresh_at(place, *user, from) : !assignable(place, *user, from)) {
             return false;
         }
 

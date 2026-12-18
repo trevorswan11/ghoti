@@ -159,8 +159,15 @@ TEST_CASE("a binding of a call or a literal is written in place at O0") {
             let v = chain(x);
             return v.b;
         };
+        // Nothing can see `w` while its new value is made
+        pub const reassign = fn(x: u64): u64 {
+            let mut w = lit(x);
+            w = lit(x + 1);
+            w = .{ .a = @splat(x), .b = x + 2 };
+            return w.b;
+        };
     )")};
-    for (const auto name : {"user", "chain", "lit", "build"}) {
+    for (const auto name : {"user", "chain", "lit", "build", "reassign"}) {
         CAPTURE(name);
         CHECK(copies_in(body_of(ir, name)) == 0);
         CHECK_FALSE(body_of(ir, name).contains("agg.tmp"));
