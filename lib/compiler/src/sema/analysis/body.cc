@@ -197,6 +197,7 @@ auto analyzer::analyze_function() -> result<void> {
         DISCARD(gir_fn_->add_param(
             "frame", ctx.get_pointer(sema::types::mut::MUTABLE, ctx.get_int(8, false))));
         DISCARD(gir_fn_->add_param("cancelling", builtin(sema::type_kind::BOOL)));
+        if (generating_->context) { DISCARD(gir_fn_->add_param("cx", *generating_->context)); }
     }
 
     // A closure's body takes its environment before its own parameters
@@ -293,7 +294,7 @@ auto analyzer::analyze_function() -> result<void> {
 
     // An inferred return type with no `return` to fix it is `void`, unless the body failed first
     if (collected_returns_) { return {}; }
-    if (generating_) {
+    if (generating_ && !generating_->context) {
         finish_generator();
         if (!out) { return stdx::err{out.error()}; }
         return {};
@@ -309,7 +310,12 @@ auto analyzer::analyze_function() -> result<void> {
     if (attributes.naked) {
         builder_.emit_unreachable();
     } else if (ret.get_kind() == sema::type_kind::VOID_) {
-        builder_.emit_return();
+        // An `async fn` returning nothing is ready once its body ends
+        if (generating_) {
+            TRY(finish_async(void_value(), src_of(fn_->func)));
+        } else {
+            builder_.emit_return();
+        }
     } else {
         // Code nothing reaches, like what follows an endless loop, never falls off the end
         const auto here{std::to_underlying(builder_.get_segment()->get_id())};
@@ -326,7 +332,12 @@ auto analyzer::analyze_function() -> result<void> {
                                             "a value on all code paths",
                                             comp_.ctx().type_display_name(ret)));
         }
-        builder_.emit_return(constant(comp_.constants().intern(ip::undefined_value{}, ret), ret));
+        if (generating_) {
+            builder_.emit_unreachable();
+        } else {
+            builder_.emit_return(
+                constant(comp_.constants().intern(ip::undefined_value{}, ret), ret));
+        }
     }
 
     return {};
@@ -617,6 +628,7 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     case tag::dyn_type:        return analyze_dyn_type(inst);
     case tag::bound_type:      return analyze_bound_type(inst);
     case tag::gen_yield:       return analyze_gen_yield(inst);
+    case tag::await_future:    return analyze_await_future(inst);
 
     case tag::implicit_access: return enum_literal{inst};
     case tag::undeclared:      {

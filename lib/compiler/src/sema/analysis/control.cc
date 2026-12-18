@@ -788,11 +788,23 @@ auto analyzer::check_return_bound(sema::type& ret, const source& src) -> result<
 auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
     if (!fn_) { return return_outside_function(src); }
-    if (generating_) {
+    if (generating_ && !generating_->context) {
         finish_generator();
         return void_value();
     }
     TRY(reject_unlabeled_loop(mod().data_of(inst).un.operand, src));
+    // An `async fn` returns its output ready, as what its body hands back
+    if (generating_) {
+        const auto value{TRY(resolve_value(mod().data_of(inst).un.operand, src))};
+        const auto output{TRY(coerce_to(value,
+                                        *generating_->yields,
+                                        src,
+                                        {.what               = use_site::kind::RETURN,
+                                         .from               = mod().data_of(inst).un.operand,
+                                         .computes_in_target = true}))};
+        TRY(finish_async(output, src));
+        return void_value();
+    }
     auto value{TRY(resolve_value(mod().data_of(inst).un.operand, src))};
     TRY(reject_closure_escape(mod().data_of(inst).un.operand, value, src));
 

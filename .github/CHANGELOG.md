@@ -2059,3 +2059,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `@resume(frame, cancelling)` runs a generator's frame, which `builtin.Generator` calls
     - `?` and `errdefer` are errors in a generator, and so is `yield` outside one or inside a `defer`
     - A `gen fn` may be generic, take `auto` or a pack, be a method, or be a closure, whose generator then reads its environment on each resume. A debugger finds the variables a generator keeps in its frame
+- Async functions: `async fn(...): T` gives a `builtin.AsyncFrame`, a `builtin.Future(Output = T)` whose `poll` runs the body until it finishes or awaits a future that isn't ready (#1324)
+    - `x.await` polls the future `x` with the same context, suspending the body while `x` is pending. A future in a variable or field is polled where it is, and any other is kept in the frame first
+    - `builtin.Future`, `Poll`, `Context` and `Waker` are the protocol, and `std.async.block_on(future)` runs a future on this thread with no event loop
+    - `return`, `?` and `defer` work as in a plain function. `.await` outside an `async fn`, an `async fn` awaiting a call of itself, and an async `main` are errors with a suggestion

@@ -38,6 +38,7 @@ pub import "math/math.gh" as math;
 pub import "meta/meta.gh" as meta;
 pub import "cpu/cpu.gh" as cpu;
 pub import "simd/simd.gh" as simd;
+pub import "async/async.gh" as async;
 pub import "process/process.gh" as process;
 pub import "sort/sort.gh" as sort;
 pub import "random/random.gh" as random;
@@ -58,6 +59,7 @@ test {
     import "meta/meta.gh";
     import "cpu/cpu.gh";
     import "simd/simd.gh";
+    import "async/async.gh";
     import "process/process.gh";
     import "cmp/cmp.gh";
     import "hash/hash.gh";

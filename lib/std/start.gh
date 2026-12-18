@@ -76,6 +76,10 @@ const run = fn(args: []Arg): i32 {
         const Result = @TypeOf(result);
         if comptime (@implements(Result, builtin.ExitCode)) {
             return result.to_exit_code();
+        } else if comptime (@implements(Result, builtin.Future)) {
+            @compileError(
+                "'main' can't be async; make it a plain function that runs the future, as with 'std.async.block_on(serve())'",
+            );
         } else if comptime (!@implements(Result, builtin.Unwrappable)) {
             @compileError(
                 "'main' must return 'void', 'noreturn', a 'builtin.ExitCode', or a 'Result' of them",

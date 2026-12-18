@@ -210,6 +210,7 @@ TEST_CASE("std/start.gh rejects a main it can't call") {
          "'main' must take no parameters or one of type '[][:0]u8'"},
         {"pub const main = fn(a: [][:0]u8, b: i32): void {};",
          "'main' must take no parameters or one of type '[][:0]u8'"},
+        {"pub const main = async fn(): i32 { return 0; };", "'main' can't be async"},
     }))};
     const auto error{entry_error(source)};
     CHECK(error.line == 0);

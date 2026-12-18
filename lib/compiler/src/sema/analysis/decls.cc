@@ -624,7 +624,7 @@ auto compilation::declare_function(const unit&           u,
 
     // `@[testing]` only lets the body use the test builtins
     constexpr auto DEFINED_FLAGS{flags::EXPLICIT_CONV | flags::TESTING | flags::VARIADIC |
-                                 flags::HAS_ERRDEFER | flags::GENERATOR};
+                                 flags::HAS_ERRDEFER | flags::GENERATOR | flags::ASYNC};
     ASSERT((fn_flags & ~DEFINED_FLAGS) == 0,
            "AstGen rejects a body on an extern, erased or `impl` function type");
 
@@ -638,6 +638,7 @@ auto compilation::declare_function(const unit&           u,
     }
 
     const bool generator{(fn_flags & flags::GENERATOR) != 0};
+    const bool async_fn{(fn_flags & flags::ASYNC) != 0};
     if (bound_count != 0 || is_generic(u, func)) { return declare_generic(u, decl, func, member); }
 
     analyzer sig{*this, u};
@@ -698,7 +699,9 @@ auto compilation::declare_function(const unit&           u,
     // A `Ctor(auto)` return is inferred like `auto`, then checked against the pattern
     auto&                         written_return{*TRY(sig.signature_type(ret, src))};
     stdx::option<generator_info&> gen;
-    if (generator) { gen = *TRY(make_generator(sig, u, m.string(d.name), written_return, src)); }
+    if (generator || async_fn) {
+        gen = *TRY(make_generator(sig, u, m.string(d.name), written_return, async_fn, src));
+    }
     auto& return_type{gen ? *gen->type : written_return};
     if (!return_type.get_data().is<sema::types::ctor_pattern>()) {
         TRY(sig.check_passable(return_type, src));
@@ -719,18 +722,19 @@ auto compilation::declare_function(const unit&           u,
 
     // An `errdefer` runs on a failure, which only a `Rewrappable` result can carry and only an
     // `Unwrappable` one can be tested for
-    if ((fn_flags & flags::HAS_ERRDEFER) != 0 && !return_type.is_generic_value() &&
-        return_type.get_kind() != sema::type_kind::AUTO) {
-        const auto missing{!TRY(sig.is_rewrappable(return_type, src))   ? "Rewrappable"
-                           : !TRY(sig.is_unwrappable(return_type, src)) ? "Unwrappable"
-                                                                        : nullptr};
+    // An `async fn` fails with its output, not the future its call gives
+    if ((fn_flags & flags::HAS_ERRDEFER) != 0 && !written_return.is_generic_value() &&
+        written_return.get_kind() != sema::type_kind::AUTO) {
+        const auto missing{!TRY(sig.is_rewrappable(written_return, src))   ? "Rewrappable"
+                           : !TRY(sig.is_unwrappable(written_return, src)) ? "Unwrappable"
+                                                                           : nullptr};
         if (missing) {
             return report(u,
                           src,
                           sema::error::ERRDEFER_IN_INFALLIBLE_FN,
                           fmt::format("errdefer can only be used in a function returning a "
                                       "fallible type, but '{}' does not implement 'builtin.{}'",
-                                      ctx_.type_display_name(return_type),
+                                      ctx_.type_display_name(written_return),
                                       missing));
         }
     }

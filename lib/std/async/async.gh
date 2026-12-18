@@ -1,0 +1,37 @@
+//! Futures, and running one on this thread
+pub const Future = builtin.Future;
+pub const Poll = builtin.Poll;
+pub const Context = builtin.Context;
+pub const Waker = builtin.Waker;
+
+// Records that the future polled last asked to be polled again
+const set_woken = fn(ctx: ^mut opaque) callconv(.c): void {
+    let woken = @ptrCast(^mut bool, ctx);
+    *woken = true;
+};
+
+/// Polls `future` on this thread until it's ready, with no event loop. A future that is pending
+/// and never woke its waker could never finish, so that panics
+pub const block_on = fn(future: auto): auto {
+    let mut running = future;
+    let mut woken = false;
+    let mut cx: Context = .{
+        .waker = .{ .ctx = @ptrCast(^mut opaque, ^mut woken), .wake_fn = set_woken },
+    };
+    loop {
+        woken = false;
+        match (running.poll(&mut cx)) {
+            .ready(|out|) => return out,
+            .pending => {},
+        }
+        if (!woken) { @panic("block_on: a pending future never woke its waker"); }
+    }
+};
+
+const answer = async fn(): i32 {
+    return 42;
+};
+
+test block_on "runs a future that is ready at once" {
+    @expect(block_on(answer()) == 42);
+}

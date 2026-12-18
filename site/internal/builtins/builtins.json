@@ -1029,10 +1029,10 @@
                 },
                 {
                     "name": "@resume",
-                    "signature": "@resume(frame: ^mut auto, cancelling: bool): auto",
+                    "signature": "@resume(frame: ^mut auto, cancelling: bool, cx: &mut builtin.Context = ...): auto",
                     "doc": [
-                        "Runs the frame a `gen fn` call made from where it last stopped, and gives what the body hands back there: `.some` of the next value it yields, or `.none` once it has finished. With `cancelling`, a frame stopped at a `yield` runs its pending `defer`s and finishes instead.",
-                        "`builtin.Generator` calls it, and ordinary code calls the generator's `next` and `deinit`."
+                        "Runs the frame a `gen fn` or `async fn` call made from where it last stopped, and gives what the body hands back there. A generator's gives `.some` of the next value it yields, or `.none` once it has finished. A future's takes the `&mut builtin.Context` it's polled with, and gives `.pending`, or `.ready` of `.some(output)` once it has finished. With `cancelling`, a frame stopped at a `yield` or `.await` runs its pending `defer`s and finishes instead.",
+                        "`builtin.Generator` and `builtin.AsyncFrame` call it, and ordinary code calls their `next`, `deinit` and `poll`."
                     ]
                 }
             ]
