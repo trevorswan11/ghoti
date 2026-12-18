@@ -262,18 +262,19 @@ auto decl_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, synta
     PROFILE_FINE_FUNCTION();
     const auto                   statement_start{parser.mark_statement()};
     const auto                   span_start{parser.get_current_token()};
+    const auto                   attributes_start{source_info<syntax::token_t>::get(span_start)};
     stdx::option<attribute_list> attributes;
     if (parser.current_token_is(syntax::token_type_t::AT_LBRACKET)) {
         attributes.emplace(TRY(parse_attribute_list(parser)));
         // An import takes a list too, which says how what it brings in is linked
         if (parser.peek_token_is(syntax::token_type_t::IMPORT)) {
             parser.advance();
-            return import_stmt::parse(parser, std::move(attributes));
+            return import_stmt::parse(parser, std::move(attributes), attributes_start);
         }
         // So does an impl, which `@[testing]` or `@[cfg(...)]` can leave out
         if (parser.peek_token_is(syntax::token_type_t::IMPL)) {
             parser.advance();
-            return impl_stmt::parse(parser, std::move(attributes));
+            return impl_stmt::parse(parser, std::move(attributes), attributes_start);
         }
         if (!LEGAL_MODIFIERS[parser.get_peek_token().type]) {
             return make_syntax_err("An attribute list must precede a declaration, an import or "
@@ -284,7 +285,7 @@ auto decl_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, synta
         parser.advance();
         if (parser.current_token_is(syntax::token_type_t::PUBLIC) &&
             parser.peek_token_is(syntax::token_type_t::IMPORT)) {
-            return import_stmt::parse(parser, std::move(attributes));
+            return import_stmt::parse(parser, std::move(attributes), attributes_start);
         }
     }
 
@@ -614,7 +615,9 @@ namespace {
 
 } // namespace
 
-auto import_stmt::parse(syntax::parser& parser, stdx::option<attribute_list> attributes)
+auto import_stmt::parse(syntax::parser&               parser,
+                        stdx::option<attribute_list>  attributes,
+                        stdx::option<source_location> span_start)
     -> stdx::result<stmt_handle, syntax::diagnostic> {
     // A start token of public is guaranteed to be followed by an import
     PROFILE_FINE_FUNCTION();
@@ -677,8 +680,14 @@ auto import_stmt::parse(syntax::parser& parser, stdx::option<attribute_list> att
     }
 
     TRY(parser.expect_semicolon());
-    return parser.add_stmt<import_stmt>(
-        start_token, imported_core, imported_alias, is_c_header, std::move(attributes));
+    // An attributed import starts at its `@[`, so a list on a line of its own stays with it
+    return parser.add_node<stmt_handle, import_stmt>(
+        span_start.value_or(source_info<syntax::token_t>::get(start_token)),
+        start_token,
+        imported_core,
+        imported_alias,
+        is_c_header,
+        std::move(attributes));
 }
 
 auto import_stmt::library(const AST& tree) const noexcept -> std::string_view {
@@ -808,7 +817,9 @@ namespace {
 
 } // namespace
 
-auto impl_stmt::parse(syntax::parser& parser, stdx::option<attribute_list> attributes)
+auto impl_stmt::parse(syntax::parser&               parser,
+                      stdx::option<attribute_list>  attributes,
+                      stdx::option<source_location> span_start)
     -> stdx::result<stmt_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     using tt = syntax::token_type_t;
@@ -864,14 +875,16 @@ auto impl_stmt::parse(syntax::parser& parser, stdx::option<attribute_list> attri
         }
     }
 
-    return parser.add_stmt<impl_stmt>(start_token,
-                                      std::move(impl_params),
-                                      interface_type,
-                                      target_type,
-                                      std::move(members),
-                                      impl_params_force_break,
-                                      std::move(where_clause),
-                                      std::move(attributes));
+    return parser.add_node<stmt_handle, impl_stmt>(
+        span_start.value_or(source_info<syntax::token_t>::get(start_token)),
+        start_token,
+        std::move(impl_params),
+        interface_type,
+        target_type,
+        std::move(members),
+        impl_params_force_break,
+        std::move(where_clause),
+        std::move(attributes));
 }
 
 auto gating_attributes(const AST& ast, node_id id) noexcept -> const stdx::option<attribute_list>& {

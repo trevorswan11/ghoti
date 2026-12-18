@@ -165,9 +165,10 @@ struct import_stmt {
         return id.get_token_type() == syntax::token_type_t::PUBLIC;
     }
 
-    // `attributes` is the list already read ahead of the statement, when it has one
-    [[nodiscard]] static auto parse(syntax::parser&              parser,
-                                    stdx::option<attribute_list> attributes = stdx::none)
+    // `attributes` is the list already read ahead of the statement, starting at `span_start`
+    [[nodiscard]] static auto parse(syntax::parser&               parser,
+                                    stdx::option<attribute_list>  attributes = stdx::none,
+                                    stdx::option<source_location> span_start = stdx::none)
         -> stdx::result<stmt_handle, syntax::diagnostic>;
 
     // The library `@[link("name")]` says a C header's declarations are linked from, else empty
@@ -207,9 +208,10 @@ struct impl_stmt {
     // `@[testing]` or `@[cfg(...)]`, which keep or drop the whole impl
     stdx::option<attribute_list> attributes{};
 
-    // `attributes` is the list already read ahead of the statement, when it has one
-    [[nodiscard]] static auto parse(syntax::parser&              parser,
-                                    stdx::option<attribute_list> attributes = stdx::none)
+    // `attributes` is the list already read ahead of the statement, starting at `span_start`
+    [[nodiscard]] static auto parse(syntax::parser&               parser,
+                                    stdx::option<attribute_list>  attributes = stdx::none,
+                                    stdx::option<source_location> span_start = stdx::none)
         -> stdx::result<stmt_handle, syntax::diagnostic>;
 };
 

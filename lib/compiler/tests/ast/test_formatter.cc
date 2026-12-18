@@ -2223,6 +2223,19 @@ TEST_CASE("A layout that takes a second pass settles without its output being pa
     CHECK(helpers::format_source(settled, width, indent) == settled);
 }
 
+TEST_CASE("An attributed import or impl that breaks after its list gains no blank line above") {
+    const std::string_view source{GENERATE(
+        as<std::string_view>{},
+        "import \"a.gh\" as a;\n@[testing] import \"limits.gh\" as limits;\nimport \"b.gh\" as b;\n",
+        "const A = 1;\n@[testing] impl Show for Long {}\nconst B = 2;\n")};
+    const auto width{GENERATE(as<u16>{}, 100, 30, 20)};
+
+    helpers::settles_alike(source, width);
+    const auto settled{helpers::format_source(source, width)};
+    CHECK(helpers::format_source(settled, width) == settled);
+    CHECK_FALSE(settled.contains("\n\n@["));
+}
+
 // Every std file at several widths: slow, for changes to the layout engine
 TEST_CASE("std settles without its output being parsed", "[.fmt-settle]") {
     const auto std_dir{UNWRAP(mod::find_stdlib()).parent_path()};
