@@ -308,6 +308,7 @@ let total = apply(scale, 4) + scale(@as(u8, 1)) + as_fn(5) + make_adder(10)(@as(
 	<ul>
 		<li><code>{ "gen fn(...): T" }</code> is a function whose call runs none of its body: it gives a <code>{ "builtin.Generator" }</code>, and each <code>{ "next()" }</code> runs the body to its next <code>{ "yield x;" }</code> and gives <code>{ ".some(x)" }</code>. Once the body finishes, by <code>{ "return;" }</code> or by reaching its end, <code>{ "next()" }</code> gives <code>{ ".none" }</code></li>
 		<li>A generator is a <code>{ "builtin.Iterator(Item = T)" }</code>, so it passes where one is taken</li>
+		<li>A <code>gen fn</code> may be generic, take <code>auto</code> parameters or a pack, be a method, or be a closure. Its arguments, <code>self</code> included, are kept in the generator, and a closure's generator reads its environment each time it resumes, so the closure must outlive it</li>
 		<li>Its locals and arguments live in the generator itself, which is laid out once the body is known. <code>{ "@sizeOf" }</code> measures it like any type</li>
 		<li><code>{ "deinit()" }</code> runs the <code>defer</code>s pending at the <code>yield</code> it stopped at, for a generator dropped before it finished. It does nothing to one that finished or never started</li>
 		<li>A generator may hold addresses into itself, so it's used where it is, through <code>{ "&mut" }</code>: copying one out of a variable or field is an error. A safe build also panics when a started generator has been moved by other means</li>
