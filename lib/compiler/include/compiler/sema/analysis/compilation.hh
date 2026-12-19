@@ -452,6 +452,11 @@ class compilation {
     auto check_bounded_impl(const impl_entry& entry) -> void;
     // The stand-in check of a parameterized impl's written methods
     [[nodiscard]] auto bounded_impl_methods(const impl_entry& entry) -> result<void>;
+    // Bounds an impl's stand-ins by its `where` clause, and tells whether any is bounded
+    [[nodiscard]] auto bound_impl_stand_ins(analyzer&                                   a,
+                                            const impl_entry&                           entry,
+                                            gsl::span<const gsl::not_null<sema::type*>> stand_ins,
+                                            bool unbounded_dependent) -> result<bool>;
     // Analyzes a function's body into a GIR function nothing keeps, as a check's last step
     auto analyze_scratch(instance& fn) -> void;
     // Runs `check` speculatively, keeping only the uses of stand-ins their bounds don't allow

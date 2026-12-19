@@ -226,6 +226,40 @@ auto compilation::check_bounded_impl(const impl_entry& entry) -> void {
     run_bounded_check([&] { DISCARD(bounded_impl_methods(entry)); });
 }
 
+auto compilation::bound_impl_stand_ins(analyzer&                                   a,
+                                       const impl_entry&                           entry,
+                                       gsl::span<const gsl::not_null<sema::type*>> stand_ins,
+                                       bool unbounded_dependent) -> result<bool> {
+    const auto& m{*entry.owner->uir};
+
+    // The bounds the impl's clause gives them, and facts about types built from them
+    for (const auto& item : impl_where(m, entry.inst)) {
+        if (item.subject.empty()) { continue; }
+        const auto& at{m.src_of(item.bound.back())};
+        auto&       iface{*TRY(a.eval_type(item.bound, at))};
+        if (!sema::is_bound_kind(iface.get_kind())) { return false; }
+        for (const auto subject_type : TRY(a.where_subjects(item.subject, at))) {
+            auto& subject{*subject_type};
+            if (const auto info{stand_in_of(subject)}) {
+                bound_stand_in(*info, iface);
+                info->written.emplace_back(&iface);
+                if (!info->bound_at) { info->bound_at.emplace(at); }
+                continue;
+            }
+            if (stand_in_within(subject)) { add_stand_in_fact(subject, iface); }
+        }
+    }
+
+    // An unbounded parameter stays duck-typed where asked, its uses unjudged
+    bool any_bounded{false};
+    for (const auto stand_in : stand_ins) {
+        auto& info{*stand_in_of(*stand_in)};
+        if (unbounded_dependent) { info.dependent = info.bounds.empty(); }
+        any_bounded = any_bounded || !info.bounds.empty();
+    }
+    return any_bounded;
+}
+
 auto compilation::bounded_impl_methods(const impl_entry& entry) -> result<void> {
     const auto& u{*entry.owner};
     const auto& m{*u.uir};
@@ -263,31 +297,7 @@ auto compilation::bounded_impl_methods(const impl_entry& entry) -> result<void> 
         a.bind(param, operand{constants().intern(ip::undefined_value{}, declared)});
     }
     if (stand_ins.empty()) { return {}; }
-
-    // The bounds the impl's clause gives them, and facts about types built from them
-    for (const auto& item : impl_where(m, entry.inst)) {
-        if (item.subject.empty()) { continue; }
-        const auto& at{m.src_of(item.bound.back())};
-        auto&       iface{*TRY(a.eval_type(item.bound, at))};
-        if (!sema::is_bound_kind(iface.get_kind())) { return {}; }
-        for (const auto subject_type : TRY(a.where_subjects(item.subject, at))) {
-            auto& subject{*subject_type};
-            if (const auto info{stand_in_of(subject)}) {
-                bound_stand_in(*info, iface);
-                info->written.emplace_back(&iface);
-                if (!info->bound_at) { info->bound_at.emplace(at); }
-                continue;
-            }
-            if (stand_in_within(subject)) { add_stand_in_fact(subject, iface); }
-        }
-    }
-    bool any_bounded{false};
-    for (const auto stand_in : stand_ins) {
-        auto& info{*stand_in_of(*stand_in)};
-        info.dependent = info.bounds.empty();
-        any_bounded    = any_bounded || !info.dependent;
-    }
-    if (!any_bounded) { return {}; }
+    if (!TRY(bound_impl_stand_ins(a, entry, stand_ins, true))) { return {}; }
 
     // The impl applies to its target built over the stand-ins, as it would to any instance
     auto&      target{*TRY(a.eval_type(shape.target, src))};
@@ -1310,9 +1320,10 @@ auto compilation::check_impl_coherence() -> void {
             if (shape.interface.empty()) { continue; }
             const auto& src{m.src_of(entry->inst)};
 
-            analyzer   a{*this, u};
-            type_set_t vars;
-            bool       usable{true};
+            analyzer                                a{*this, u};
+            type_set_t                              vars;
+            std::vector<gsl::not_null<sema::type*>> stand_ins;
+            bool                                    usable{true};
             for (const auto param : shape.params) {
                 record_reader p{m, m.data_of(param).pl.extra};
                 const auto    name{p.str_field()};
@@ -1322,6 +1333,7 @@ auto compilation::check_impl_coherence() -> void {
                     auto& stand_in{make_stand_in(u, name, "impl")};
                     a.bind(param, operand{stand_in.get_ip_index()});
                     vars.insert(&stand_in);
+                    stand_ins.emplace_back(&stand_in);
                     continue;
                 }
                 if (type_body.empty() || written == well_known::auto_type) {
@@ -1336,6 +1348,9 @@ auto compilation::check_impl_coherence() -> void {
                 a.bind(param, operand{constants().intern(ip::undefined_value{}, **declared)});
             }
             if (!usable) { continue; }
+            // A target built by a bounded ctor meets its bounds through the impl's own clause
+            const auto clause{bound_impl_stand_ins(a, *entry, stand_ins, false)};
+            if (!clause.has_value()) { continue; }
             const auto target{a.eval_type(shape.target, src)};
             const auto iface{a.eval_type(shape.interface, src)};
             if (!target || !iface || (*iface)->get_kind() != sema::type_kind::INTERFACE) {
