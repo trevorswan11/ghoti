@@ -76,7 +76,6 @@ const Result = std.Result;
     // Names a pipe end's own methods don't hide
     const read_fd = read;
     const write_fd = write;
-    const write_all_fd = write_all;
     const close_fd = close;
 
     /// One end of a pipe
@@ -84,27 +83,26 @@ const Result = std.Result;
         ev: ^mut Loop,
         fd: Handle,
 
-        /// Reads what has arrived into `buf`, waiting until something has. 0 means the write end
-        /// closed
-        pub const read = async fn(&mut self, buf: []mut u8): Result(usize, Error) {
-            return read_fd(self.ev, self.fd, buf).await;
-        };
-
-        /// Writes some of `buf`, waiting until any can be written, and tells how much
-        pub const write = async fn(&mut self, buf: []u8): Result(usize, Error) {
-            return write_fd(self.ev, self.fd, buf).await;
-        };
-
-        /// Writes all of `buf`
-        pub const write_all = async fn(&mut self, buf: []u8): Result(void, Error) {
-            return write_all_fd(self.ev, self.fd, buf).await;
-        };
-
         /// Closes this end. Nothing may be reading or writing it
         pub const close = fn(&mut self): void {
             close_fd(self.ev, self.fd);
         };
     };
+
+    impl std.async.io.Reader for PipeEnd {
+        /// Reads what has arrived into `buf`, waiting until something has. 0 means the write end
+        /// closed
+        pub const read = async fn(&mut self, buf: []mut u8): Result(usize, Error) {
+            return read_fd(self.ev, self.fd, buf).await;
+        };
+    }
+
+    impl std.async.io.Writer for PipeEnd {
+        /// Writes some of `buf`, waiting until any can be written, and tells how much
+        pub const write = async fn(&mut self, buf: []u8): Result(usize, Error) {
+            return write_fd(self.ev, self.fd, buf).await;
+        };
+    }
 
     /// A pipe: what's written to `writer` is read from `reader`
     pub const Pipe = struct {
@@ -177,7 +175,6 @@ const Result = std.Result;
     // Names a pipe end's own methods don't hide
     const read_fd = read;
     const write_fd = write;
-    const write_all_fd = write_all;
     const close_fd = close;
 
     /// One end of a pipe
@@ -185,27 +182,26 @@ const Result = std.Result;
         ev: ^mut Loop,
         h: Handle,
 
-        /// Reads what has arrived into `buf`, waiting until something has. 0 means the write end
-        /// closed
-        pub const read = async fn(&mut self, buf: []mut u8): Result(usize, Error) {
-            return read_fd(self.ev, self.h, buf).await;
-        };
-
-        /// Writes some of `buf`, and tells how much
-        pub const write = async fn(&mut self, buf: []u8): Result(usize, Error) {
-            return write_fd(self.ev, self.h, buf).await;
-        };
-
-        /// Writes all of `buf`
-        pub const write_all = async fn(&mut self, buf: []u8): Result(void, Error) {
-            return write_all_fd(self.ev, self.h, buf).await;
-        };
-
         /// Closes this end. Nothing may be reading or writing it
         pub const close = fn(&mut self): void {
             close_fd(self.ev, self.h);
         };
     };
+
+    impl std.async.io.Reader for PipeEnd {
+        /// Reads what has arrived into `buf`, waiting until something has. 0 means the write end
+        /// closed
+        pub const read = async fn(&mut self, buf: []mut u8): Result(usize, Error) {
+            return read_fd(self.ev, self.h, buf).await;
+        };
+    }
+
+    impl std.async.io.Writer for PipeEnd {
+        /// Writes some of `buf`, and tells how much
+        pub const write = async fn(&mut self, buf: []u8): Result(usize, Error) {
+            return write_fd(self.ev, self.h, buf).await;
+        };
+    }
 
     /// A pipe: what's written to `writer` is read from `reader`
     pub const Pipe = struct {

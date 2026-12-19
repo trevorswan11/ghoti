@@ -44,6 +44,12 @@ var Nav = []NavSection{
 		},
 	},
 	{
+		Title: "Library",
+		Items: []NavItem{
+			{Title: "Event Loop and I/O", Slug: "library/async_io", Component: pages.LibraryAsyncIoPage},
+		},
+	},
+	{
 		Title: "Tooling",
 		Items: []NavItem{
 			{Title: "Command Line", Slug: "tooling/cli", Component: pages.ToolingCliPage},

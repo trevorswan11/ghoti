@@ -259,22 +259,6 @@ pub const Address = union(enum) {
             return .ok(.{ .ev = ^mut ev, .fd = fd });
         };
 
-        /// Reads what has arrived into `buf`, waiting until something has. 0 means the peer
-        /// stopped sending
-        pub const read = async fn(&mut self, buf: []mut u8): Result(usize, Error) {
-            return fd_ops.read(self.ev, self.fd, buf).await;
-        };
-
-        /// Sends some of `buf`, waiting until any can be sent, and tells how much
-        pub const write = async fn(&mut self, buf: []u8): Result(usize, Error) {
-            return fd_ops.send(self.ev, self.fd, buf).await;
-        };
-
-        /// Sends all of `buf`
-        pub const write_all = async fn(&mut self, buf: []u8): Result(void, Error) {
-            return fd_ops.send_all(self.ev, self.fd, buf).await;
-        };
-
         /// Stops sending, so the peer reads end of file, while reading still works
         pub const shutdown_write = fn(&mut self): Result(void, Error) {
             return check(void, sys.shutdown(self.fd, sys.SHUT_WR));
@@ -289,6 +273,21 @@ pub const Address = union(enum) {
             fd_ops.close(self.ev, self.fd);
         };
     };
+
+    impl std.async.io.Reader for TcpStream {
+        /// Reads what has arrived into `buf`, waiting until something has. 0 means the peer
+        /// stopped sending
+        pub const read = async fn(&mut self, buf: []mut u8): Result(usize, Error) {
+            return fd_ops.read(self.ev, self.fd, buf).await;
+        };
+    }
+
+    impl std.async.io.Writer for TcpStream {
+        /// Sends some of `buf`, waiting until any can be sent, and tells how much
+        pub const write = async fn(&mut self, buf: []u8): Result(usize, Error) {
+            return fd_ops.send(self.ev, self.fd, buf).await;
+        };
+    }
 
     /// What `UdpSocket.recv_from` gives
     pub const Received = struct {
@@ -444,26 +443,6 @@ pub const Address = union(enum) {
             return .ok(.{ .ev = ^mut ev, .s = s });
         };
 
-        /// Reads what has arrived into `buf`, waiting until something has. 0 means the peer
-        /// stopped sending
-        pub const read = async fn(&mut self, buf: []mut u8): Result(usize, Error) {
-            return receive(self.ev, self.s, buf).await;
-        };
-
-        /// Sends some of `buf`, waiting until any can be sent, and tells how much
-        pub const write = async fn(&mut self, buf: []u8): Result(usize, Error) {
-            return send_some(self.ev, self.s, buf).await;
-        };
-
-        /// Sends all of `buf`
-        pub const write_all = async fn(&mut self, buf: []u8): Result(void, Error) {
-            let mut done: usize = 0;
-            while (done < buf.len) {
-                done += send_some(self.ev, self.s, buf[done..]).await?;
-            }
-            return .ok;
-        };
-
         /// Stops sending, so the peer reads end of file, while reading still works
         pub const shutdown_write = fn(&mut self): Result(void, Error) {
             return check(void, sys.shutdown(self.s, sys.SD_SEND));
@@ -478,6 +457,21 @@ pub const Address = union(enum) {
             sys.close_socket(self.s);
         };
     };
+
+    impl std.async.io.Reader for TcpStream {
+        /// Reads what has arrived into `buf`, waiting until something has. 0 means the peer
+        /// stopped sending
+        pub const read = async fn(&mut self, buf: []mut u8): Result(usize, Error) {
+            return receive(self.ev, self.s, buf).await;
+        };
+    }
+
+    impl std.async.io.Writer for TcpStream {
+        /// Sends some of `buf`, waiting until any can be sent, and tells how much
+        pub const write = async fn(&mut self, buf: []u8): Result(usize, Error) {
+            return send_some(self.ev, self.s, buf).await;
+        };
+    }
 
     /// What `UdpSocket.recv_from` gives
     pub const Received = struct {
