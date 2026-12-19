@@ -43,8 +43,7 @@ pub const Poller = struct {
 
     /// The kqueue, which only a loop that can wait for I/O has
     const instance = fn(&self): Handle {
-        let .some(|kq|) = self.kq else @panic("a loop with a virtual clock can't wait for I/O");
-        return kq;
+        return self.kq.expect("a loop with a virtual clock can't wait for I/O");
     };
 
     pub const deinit = fn(&mut self, alloc: Allocator): void {

@@ -106,11 +106,8 @@ pub const Poller = struct {
 
     /// Sends `h`'s completions to this loop
     pub const associate = fn(&mut self, h: Handle): std.Result(void, Error) {
-        let .some(|port|) = self.port else @panic("a loop with a virtual clock can't wait for I/O");
-        return match (win32.associate(port, h)) {
-            .ok => .ok,
-            .err(|e|) => .err(.from_os(e)),
-        };
+        let port = self.port.expect("a loop with a virtual clock can't wait for I/O");
+        return win32.associate(port, h).map_err(Error.from_os);
     };
 
     pub const arm = fn(

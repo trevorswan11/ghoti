@@ -44,10 +44,7 @@ pub const Poller = struct {
 
     /// The epoll instance, which only a loop that can wait for I/O has
     const instance = fn(&self): Handle {
-        let .some(|epoll|) = self.epoll else @panic(
-            "a loop with a virtual clock can't wait for I/O",
-        );
-        return epoll;
+        return self.epoll.expect("a loop with a virtual clock can't wait for I/O");
     };
 
     pub const deinit = fn(&mut self, alloc: Allocator): void {
