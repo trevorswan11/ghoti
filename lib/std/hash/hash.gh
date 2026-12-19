@@ -58,27 +58,27 @@ pub const Hasher = interface {
     pub const finish = fn(&self): u64;
     pub const write_u8 = fn(&mut self, x: u8): void {
         let bytes: [1]u8 = .{ x };
-        self.write(bytes[0..]);
+        self.write(bytes[..]);
     };
     pub const write_u16 = fn(&mut self, x: u16): void {
         let bytes: [2]u8 = @bitCast(x);
-        self.write(bytes[0..]);
+        self.write(bytes[..]);
     };
     pub const write_u32 = fn(&mut self, x: u32): void {
         let bytes: [4]u8 = @bitCast(x);
-        self.write(bytes[0..]);
+        self.write(bytes[..]);
     };
     pub const write_u64 = fn(&mut self, x: u64): void {
         let bytes: [8]u8 = @bitCast(x);
-        self.write(bytes[0..]);
+        self.write(bytes[..]);
     };
     pub const write_u128 = fn(&mut self, x: u128): void {
         let bytes: [16]u8 = @bitCast(x);
-        self.write(bytes[0..]);
+        self.write(bytes[..]);
     };
     pub const write_usize = fn(&mut self, x: usize): void {
         let bytes: [@sizeOf(usize)]u8 = @bitCast(x);
-        self.write(bytes[0..]);
+        self.write(bytes[..]);
     };
 
     /// A length written before a variable number of items.
@@ -157,7 +157,7 @@ impl(s: std.meta.Signedness, n: u16) Hashable for @Int(s, n) {
         } else {
             const Wide = @Int(.unsigned, (n + 63) / 64 * 64);
             let bytes: [@sizeOf(Wide)]u8 = @bitCast(@as(Wide, bits));
-            hasher.write(bytes[0..]);
+            hasher.write(bytes[..]);
         }
     };
 }
@@ -206,7 +206,7 @@ impl(T: type) Hashable for []T where T: Hashable {
 impl(T: type, n: usize) Hashable for [n]T where T: Hashable {
     pub const hash = fn(&self, hasher: &mut impl Hasher): void {
         if comptime (T == u8) {
-            hasher.write(self[0..]);
+            hasher.write(self[..]);
         } else {
             for (*self) |item| {
                 item.hash(hasher);
@@ -286,7 +286,7 @@ test Hashable "a slice writes its length, then its items" {
         hash_of(&Pair{ .first = a, .second = bc }));
     @expect(hash_of(&[_]u16{ 1, 2 }) == hash_of(&[_]u16{ 1, 2 }));
     let mut buf: [2]u8 = .{ 'a', 'b' };
-    let view: []mut u8 = buf[0..];
+    let view: []mut u8 = buf[..];
     @expect(hash_of(&view) == hash_of(&ab));
 }
 

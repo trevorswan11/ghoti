@@ -339,12 +339,12 @@ pub const swap_nonoverlapping = fn(comptime T: type, a: ^mut T, b: ^mut T, n: us
 test swap_nonoverlapping {
     let mut buf: [6]u32 = .{ 1, 2, 3, 4, 5, 6 };
     swap_nonoverlapping(u32, ^mut buf[0], ^mut buf[3], 3);
-    @expect(eql(u32, buf[0..], &.{ 4, 5, 6, 1, 2, 3 }));
+    @expect(eql(u32, buf[..], &.{ 4, 5, 6, 1, 2, 3 }));
 
     swap_nonoverlapping(u32, ^mut buf[0], ^mut buf[1], 1);
-    @expect(eql(u32, buf[0..], &.{ 5, 4, 6, 1, 2, 3 }));
+    @expect(eql(u32, buf[..], &.{ 5, 4, 6, 1, 2, 3 }));
     swap_nonoverlapping(u32, ^mut buf[0], ^mut buf[0], 0);
-    @expect(eql(u32, buf[0..], &.{ 5, 4, 6, 1, 2, 3 }));
+    @expect(eql(u32, buf[..], &.{ 5, 4, 6, 1, 2, 3 }));
 }
 
 /// How many bytes `eql_bytes` compares at once
@@ -427,11 +427,11 @@ test eql "finds a difference at any byte of any length" {
     }
     // Every length through each load strategy, and a difference at every byte of it
     for (0..600) |len| {
-        @expect(eql(u8, x[0..len], y[0..len]));
-        if (len < 600) @expect(!eql(u8, x[0..len], y[0..len + 1]));
+        @expect(eql(u8, x[..len], y[..len]));
+        if (len < 600) @expect(!eql(u8, x[..len], y[..len + 1]));
         for (0..len) |i| {
             y[i] ^= 0x40;
-            @expect(!eql(u8, x[0..len], y[0..len]));
+            @expect(!eql(u8, x[..len], y[..len]));
             y[i] ^= 0x40;
         }
     }
@@ -443,15 +443,15 @@ test eql "finds a difference at any byte of any length" {
 test eql "over other element types" {
     let a = [_]u32{ 1, 2, 3, 4, 5, 6, 7, 8, 9 };
     let b = [_]u32{ 1, 2, 3, 4, 5, 6, 7, 8, 0 };
-    @expect(eql(u32, a[0..], a[0..]));
-    @expect(!eql(u32, a[0..], b[0..]));
-    @expect(eql(u32, a[0..8], b[0..8]));
+    @expect(eql(u32, a[..], a[..]));
+    @expect(!eql(u32, a[..], b[..]));
+    @expect(eql(u32, a[..8], b[..8]));
     @expect(eql(bool, &.{ true, false }, &.{ true, false }));
     @expect(!eql(bool, &.{ true, false }, &.{ false, false }));
 
     // A float isn't compared by its bytes: NaN differs from itself, and -0.0 equals 0.0
     let f = [_]f64{ 42.0, std.math.nan(f64) };
-    @expect(!eql(f64, f[0..], f[0..]));
+    @expect(!eql(f64, f[..], f[..]));
     @expect(eql(f64, &.{ -0.0 }, &.{ 0.0 }));
 
     const folded = eql(u8, "abcdefghijklmnopqrstuvwxyz", "abcdefghijklmnopqrstuvwxyz") and
@@ -486,7 +486,7 @@ test order {
 /// Returns true if haystack starts with needle.
 /// Time complexity: O(needle.len)
 pub const starts_with = fn(comptime T: type, haystack: []T, needle: []T): bool {
-    return if (needle.len > haystack.len) false else eql(T, haystack[0..needle.len], needle);
+    return if (needle.len > haystack.len) false else eql(T, haystack[..needle.len], needle);
 };
 
 test starts_with {
@@ -549,7 +549,7 @@ pub const join = fn(
 test join "puts the separator between each two" {
     let alloc = std.testing.allocator;
     let parts: [3][]u8 = .{ "/nix/store", "raylib", "include" };
-    let path = join(u8, alloc, "/", parts[0..])?;
+    let path = join(u8, alloc, "/", parts[..])?;
     defer alloc.free(path);
     @expect(eql(u8, path, "/nix/store/raylib/include"));
 }
@@ -557,7 +557,7 @@ test join "puts the separator between each two" {
 test join "with no separator, concatenates" {
     let alloc = std.testing.allocator;
     let parts: [2][]u8 = .{ "abc", "def" };
-    let both = join(u8, alloc, "", parts[0..])?;
+    let both = join(u8, alloc, "", parts[..])?;
     defer alloc.free(both);
     @expect(eql(u8, both, "abcdef"));
 }
@@ -569,21 +569,21 @@ test join "any element type, empty slices included" {
     let c: [1]i32 = .{ 3 };
     let sep: [1]i32 = .{ 0 };
     let parts: [3][]i32 = .{ a[..], b[..], c[..] };
-    let joined = join(i32, alloc, sep[0..], parts[0..])?;
+    let joined = join(i32, alloc, sep[..], parts[..])?;
     defer alloc.free(joined);
     let want: [5]i32 = .{ 1, 2, 0, 0, 3 };
-    @expect(eql(i32, joined, want[0..]));
+    @expect(eql(i32, joined, want[..]));
 }
 
 test join "nothing to join, or one slice" {
     let alloc = std.testing.allocator;
     let none: [0][]u8 = .{};
-    let empty = join(u8, alloc, ", ", none[0..])?;
+    let empty = join(u8, alloc, ", ", none[..])?;
     defer alloc.free(empty);
     @expect(empty.len == 0uz);
 
     let one: [1][]u8 = .{ "solo" };
-    let solo = join(u8, alloc, ", ", one[0..])?;
+    let solo = join(u8, alloc, ", ", one[..])?;
     defer alloc.free(solo);
     @expect(eql(u8, solo, "solo"));
 }
@@ -599,7 +599,7 @@ pub const read_int = fn(comptime T: type, bytes: []u8, endian: std.target.Endian
 
     const Load = @Int(.unsigned, byte_count * 8);
     let mut buf: [byte_count]u8 = undefined;
-    @memcpy(buf[0..], bytes[0..byte_count]);
+    @memcpy(buf[..], bytes[..byte_count]);
     let raw = @bitCast(Load, buf);
     let native = if (endian == NATIVE_ENDIAN) raw else @byteSwap(raw);
     return @bitCast(T, @truncate(U, native));

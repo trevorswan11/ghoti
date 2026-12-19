@@ -183,7 +183,7 @@ const is_valid_name = fn(name: []u8): bool {
             }
             // Nothing read is an empty value unless the variable went away in between
             if (got == 0u32 and GetLastError() == ERROR_ENVVAR_NOT_FOUND) return .err(.not_present);
-            return utf8_of(allocator, wide_value[0uz..@as(usize, got)]);
+            return utf8_of(allocator, wide_value[..@as(usize, got)]);
         }
     };
 

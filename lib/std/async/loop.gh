@@ -715,7 +715,7 @@ pub const timeout = fn(ev: &mut Loop, duration: Duration, future: auto): Timeout
     };
 
     const is = fn(&self, want: []u32): bool {
-        return std.mem.eql(u32, self.entries[0..self.len], want);
+        return std.mem.eql(u32, self.entries[..self.len], want);
     };
 };
 

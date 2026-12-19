@@ -442,7 +442,7 @@ test open "then read / lseek / close a known file" {
 
     // Check the DOS/PE magic
     let mut buf: [8]u8 = undefined;
-    @expect(read(h, buf[0..2]) == .ok(2uz));
+    @expect(read(h, buf[..2]) == .ok(2uz));
     @expect(buf[0] == 0x4Du8); // 'M'
     @expect(buf[1] == 0x5Au8); // 'Z'
 
@@ -1010,9 +1010,9 @@ pub const pipe = fn(): R([2]Handle) {
         name[i] = c;
     }
     let mut at = prefix.len;
-    at = write_number(name[0..], at, GetCurrentProcessId());
+    at = write_number(name[..], at, GetCurrentProcessId());
     name[at] = '.';
-    at = write_number(name[0..], at + 1, pipe_count);
+    at = write_number(name[..], at + 1, pipe_count);
     let reader = CreateNamedPipeW(
         ^name[0],
         PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,

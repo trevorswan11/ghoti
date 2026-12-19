@@ -237,7 +237,7 @@ test FixedBufferAllocator "realloc moves an earlier allocation" {
 
 test FixedBufferAllocator "only the last allocation is reclaimed" {
     let mut storage = [16uz]u8{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
-    let mut fba = FixedBufferAllocator.new(storage[0uz..]);
+    let mut fba = FixedBufferAllocator.new(storage[..]);
     let a = fba.allocator();
 
     let first = a.alloc(u8, 4uz)?;
@@ -252,22 +252,22 @@ test FixedBufferAllocator "only the last allocation is reclaimed" {
 
     @expect(a.resize(second, 2uz));
     @expect(fba.end_index == 6uz, "shrinking the last allocation returns its tail");
-    a.free(second[0uz..2uz]);
+    a.free(second[..2uz]);
     @expect(fba.end_index == 4uz, "freeing the last allocation reclaims it");
 }
 
 test FixedBufferAllocator "ownership checks" {
     let mut storage = [8uz]u8{ 0, 0, 0, 0, 0, 0, 0, 0 };
     let mut other = [8uz]u8{ 0, 0, 0, 0, 0, 0, 0, 0 };
-    let fba = FixedBufferAllocator.new(storage[0uz..4uz]);
+    let fba = FixedBufferAllocator.new(storage[..4uz]);
     @expect(fba.owns_ptr(^mut storage[0uz]));
     @expect(fba.owns_ptr(^mut storage[3uz]));
     @expect(!fba.owns_ptr(^mut storage[4uz]), "one past the end is not owned");
     @expect(!fba.owns_ptr(^mut other[0uz]));
-    @expect(fba.owns_slice(storage[0uz..4uz]));
+    @expect(fba.owns_slice(storage[..4uz]));
     @expect(fba.owns_slice(storage[4uz..4uz]), "an empty slice at the end is inside");
     @expect(!fba.owns_slice(storage[2uz..6uz]), "overhangs the end");
-    @expect(!fba.owns_slice(other[0uz..1uz]));
+    @expect(!fba.owns_slice(other[..1uz]));
 }
 
 test FixedBufferAllocator "as a backing allocator" {

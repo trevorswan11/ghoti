@@ -102,7 +102,7 @@ test ComptimeAllocator "create and destroy" {
 
 @[testing] const joined = fn(allocator: std.mem.Allocator): []u8 {
     let parts: [3][]u8 = .{ "a", "bc", "def" };
-    return std.mem.join(u8, allocator, "/", parts[0..])!;
+    return std.mem.join(u8, allocator, "/", parts[..])!;
 };
 
 @[testing] const duped = fn(allocator: std.mem.Allocator): [:0]u8 {
@@ -167,7 +167,7 @@ test ComptimeAllocator "a HashMap and a HashSet grow, are read and freed at comp
     @expect(total == want);
 
     const values = [_]u32{ 5, 3, 5, 9, 3, 1 };
-    const count = distinct(std.heap.comptime_allocator, values[0..]);
+    const count = distinct(std.heap.comptime_allocator, values[..]);
     @expect(count == 4uz);
 }
 

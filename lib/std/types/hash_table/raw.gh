@@ -1789,12 +1789,12 @@ const RawTableInner = struct {
             @branchHint(.unlikely);
             @memcpy(
                 ctrl[Group.WIDTH..Group.WIDTH + self.num_buckets()],
-                ctrl[0..self.num_buckets()],
+                ctrl[..self.num_buckets()],
             );
         } else {
             @memcpy(
                 ctrl[self.num_buckets()..self.num_buckets() + Group.WIDTH],
-                ctrl[0..Group.WIDTH],
+                ctrl[..Group.WIDTH],
             );
         }
     };
@@ -2129,7 +2129,7 @@ const RawTableInner = struct {
             table.rehash_in_place(hash_key, @sizeOf(u64));
             @expect(table.items == items);
             @expect(table.growth_left == bucket_mask_to_capacity(table.bucket_mask) - items);
-            for (table.ctrl_slice()[0..table.num_buckets()]) |tag| {
+            for (table.ctrl_slice()[..table.num_buckets()]) |tag| {
                 @expect(tag != Tag.DELETED);
             }
             for (0..capacity) |k| {

@@ -235,7 +235,7 @@ test Xorshift64 "boolean, fill and shuffle" {
     for (0uz..10uz) |i| {
         items[i] = @intCast(u32, i);
     }
-    rng.shuffle(items[0uz..]);
+    rng.shuffle(items[..]);
     let mut sum = 0u32;
     let mut moved = false;
     for (items, 0..) |v, i| {
@@ -251,7 +251,7 @@ test Xorshift64 "boolean, fill and shuffle" {
     /// Panics if the OS fails, which the supported backends never do once booted.
     pub const os_seed = fn(): u64 {
         let mut bytes: [8]u8 = undefined;
-        if (std.os.random_bytes(bytes[0..]) == .err) {
+        if (std.os.random_bytes(bytes[..]) == .err) {
             @panic("std.random.os_seed: the OS gave no random bytes");
         }
         return @bitCast(bytes);

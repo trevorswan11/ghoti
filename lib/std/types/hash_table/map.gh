@@ -844,7 +844,7 @@ test HashMap "looks up `[]mut u8` keys with `[]u8`" {
     let mut buf: [3]u8 = .{ 'a', 'b', 'c' };
     let mut map: HashMap([]mut u8, u32) = .new();
     defer map.deinit(testing.allocator);
-    _ = map.insert(testing.allocator, buf[0..2], 1)?;
+    _ = map.insert(testing.allocator, buf[..2], 1)?;
     _ = map.insert(testing.allocator, buf[1..3], 2)?;
 
     let ab: []u8 = "ab";
@@ -854,7 +854,7 @@ test HashMap "looks up `[]mut u8` keys with `[]u8`" {
     @expect(!map.contains_key(ac));
 
     // A key looks up itself too
-    let key: []mut u8 = buf[0..2];
+    let key: []mut u8 = buf[..2];
     @expect(map.get(key).unwrap() == 1);
     @expect(map.remove(bc).unwrap() == 2 and map.len() == 1);
     buf[2] = 'z';
@@ -867,7 +867,7 @@ test HashMap "looks up `[]u8` keys with `[]mut u8`" {
     _ = map.insert(testing.allocator, "key", 7)?;
 
     let mut buf: [3]u8 = .{ 'k', 'e', 'y' };
-    let query: []mut u8 = buf[0..];
+    let query: []mut u8 = buf[..];
     @expect(map.get(query).unwrap() == 7);
     buf[0] = 'K';
     @expect(map.get(query).is_none());

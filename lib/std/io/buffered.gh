@@ -17,7 +17,7 @@ pub const BufferedWriter = fn(comptime Inner: type): type {
             if (self.len == 0) return .ok;
             let pending = self.len;
             self.len = 0;
-            return self.inner.write_all(self.buf[0..pending]);
+            return self.inner.write_all(self.buf[..pending]);
         };
     };
 };

@@ -389,7 +389,7 @@ pub const Allocator = struct {
         }
         let new_mem = self.alloc_with_ret_addr(T, new_len, ret_addr)?;
         let copy_len = @min(new_len, mem.len);
-        @memcpy(new_mem[0uz..copy_len], mem[0uz..copy_len]);
+        @memcpy(new_mem[..copy_len], mem[..copy_len]);
         self.free_with_ret_addr(mem, ret_addr);
         return .ok(new_mem);
     };
@@ -408,11 +408,11 @@ pub const Allocator = struct {
             return .err(.out_of_memory);
         }
         let new_buf = self.alloc_with_ret_addr(T, len_with_null, @returnAddress())?;
-        @memcpy(new_buf[0uz..slice.len], slice);
+        @memcpy(new_buf[..slice.len], slice);
         new_buf[slice.len] = @bitCast(0);
 
         // The same slice without the terminator in its length
-        let mut terminated = new_buf[0uz..slice.len];
+        let mut terminated = new_buf[..slice.len];
         return .ok(*@ptrCast(^mut [:0]mut T, ^mut terminated));
     };
 };
@@ -448,7 +448,7 @@ pub const Allocator = struct {
             sites.alloc = self.last_alloc;
             @expect(a.resize(buf, 8uz));
             sites.resize = self.last_resize;
-            let shrunk = match (a.remap(buf[0uz..8uz], 4uz)) {
+            let shrunk = match (a.remap(buf[..8uz], 4uz)) {
                 .some(|s|) => s,
                 .none => {
                     a.free(buf);

@@ -996,7 +996,7 @@ test HashSet "looks up `[]mut u8` values with `[]u8`, through another hasher" {
     let mut buf: [3]u8 = .{ 'a', 'b', 'c' };
     let mut set: HashSet([]mut u8, std.hash.Wyhash) = .new();
     defer set.deinit(testing.allocator);
-    _ = set.insert(testing.allocator, buf[0..2])?;
+    _ = set.insert(testing.allocator, buf[..2])?;
     _ = set.insert(testing.allocator, buf[1..3])?;
     let ab: []u8 = "ab";
     let ac: []u8 = "ac";

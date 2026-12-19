@@ -130,11 +130,11 @@ const copy_special_str = fn(buf: []mut u8, f: auto): []u8 {
     }
 
     let name = if (f.mantissa != 0) "nan" else "inf";
-    @memcpy(buf[offset..][0..3], name);
-    return buf[0..3 + offset];
+    @memcpy(buf[offset..][..3], name);
+    return buf[..3 + offset];
 };
 
-/// Writes the low `count` digits of `value` right-aligned in `buf[0..count]`.
+/// Writes the low `count` digits of `value` right-aligned in `buf[..count]`.
 /// Returns what is left of `value` once those digits are consumed
 const write_decimal = fn(buf: []mut u8, value: auto, count: usize): @TypeOf(value) {
     let mut remaining = value;
@@ -262,7 +262,7 @@ pub const format_scientific = fn(
         index += @intFromBool(usize, olength == 1);
         if (prec > olength - 1) {
             let len = prec - (olength - 1);
-            @memset(buf[index..][0..len], '0');
+            @memset(buf[index..][..len], '0');
             index += len;
         } else {
             index = dp_index + prec - @intFromBool(usize, prec == 0);
@@ -282,7 +282,7 @@ pub const format_scientific = fn(
     _ = write_decimal(buf[index..], uexp, elength);
     index += elength;
 
-    return .ok(buf[0..index]);
+    return .ok(buf[..index]);
 };
 
 /// Writes `f` to `buf` in decimal form like "0.0000012345".
@@ -330,7 +330,7 @@ pub const format_decimal = fn(
         let dp_index = index;
 
         let leading_zeros = @intCast(usize, -dp_offset);
-        @memset(buf[index..][0..leading_zeros], '0');
+        @memset(buf[index..][..leading_zeros], '0');
         index += leading_zeros;
         _ = write_decimal(buf[index..], output, olength);
         index += olength;
@@ -338,7 +338,7 @@ pub const format_decimal = fn(
         if (precision) |prec| {
             let dp_written = index - dp_index;
             if (prec > dp_written) {
-                @memset(buf[index..][0..prec - dp_written], '0');
+                @memset(buf[index..][..prec - dp_written], '0');
             }
             index = dp_index + prec - @intFromBool(usize, prec == 0);
         }
@@ -348,14 +348,14 @@ pub const format_decimal = fn(
             // 123456000
             _ = write_decimal(buf[index..], output, olength);
             index += olength;
-            @memset(buf[index..][0..dp_uoffset - olength], '0');
+            @memset(buf[index..][..dp_uoffset - olength], '0');
             index += dp_uoffset - olength;
 
             if (precision) |prec| {
                 if (prec != 0) {
                     buf[index] = '.';
                     index += 1;
-                    @memset(buf[index..][0..prec], '0');
+                    @memset(buf[index..][..prec], '0');
                     index += prec;
                 }
             }
@@ -370,14 +370,14 @@ pub const format_decimal = fn(
             if (precision) |prec| {
                 let dp_written = olength - dp_uoffset;
                 if (prec > dp_written) {
-                    @memset(buf[index..][0..prec - dp_written], '0');
+                    @memset(buf[index..][..prec - dp_written], '0');
                 }
                 index = dp_index + prec - @intFromBool(usize, prec == 0);
             }
         }
     }
 
-    return .ok(buf[0..index]);
+    return .ok(buf[..index]);
 };
 
 /// Renders `value` at full precision in scientific mode and expects `expected`

@@ -308,8 +308,8 @@ const bit = fn(word: u64, n: u6): bool {
 
             let mut at: usize = 0;
             while (at + 16 <= len) : (at += 16) {
-                let kind = read_word(buf[0..len], at);
-                let value = read_word(buf[0..len], at + 8);
+                let kind = read_word(buf[..len], at);
+                let value = read_word(buf[..len], at + 8);
                 if (kind == AT_NULL) {
                     break;
                 }
@@ -473,7 +473,7 @@ test detect "finds every feature the code was compiled for" {
     test sum_avx2 "runs where detect finds its target features" {
         const xs: [8]i32 = .{ 1, 2, 3, 4, 5, 6, 7, 8 };
         if (detect().has(.avx2)) {
-            @expect(sum_avx2(xs[0..]) == 36);
+            @expect(sum_avx2(xs[..]) == 36);
         }
     }
 }

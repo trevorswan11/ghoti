@@ -133,17 +133,17 @@ test PageAllocator "shrinking releases the tail pages" {
     @expect(buf[0] == 1u8, "contents survive the shrink");
 
     // Growing within the kept pages works
-    let shrunk = buf[0uz..ps + 1uz];
+    let shrunk = buf[..ps + 1uz];
     @expect(a.resize(shrunk, 2uz * ps));
 
     // Growing into released pages doesn't work
-    let grown = buf[0uz..2uz * ps];
+    let grown = buf[..2uz * ps];
     @expect(!a.resize(grown, 3uz * ps));
 
     // Same page count so there's nothing to release
     @expect(a.resize(grown, 2uz * ps - 7uz));
     @expect(std.os.is_mapped(buf.ptr, 2uz * ps));
-    a.free(buf[0uz..2uz * ps - 7uz]);
+    a.free(buf[..2uz * ps - 7uz]);
 }
 
 test PageAllocator "shrinking an over-aligned allocation" {

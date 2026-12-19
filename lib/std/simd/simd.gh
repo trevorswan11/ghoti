@@ -190,7 +190,7 @@ test load "and store move a vector through a slice" {
     @expect(buf[3] == 20 and buf[6] == 50 and buf[2] == 3);
 
     let flags: [4]bool = .{ true, false, true, true };
-    let b = load(@Vector(4, bool), flags[0..]);
+    let b = load(@Vector(4, bool), flags[..]);
     @expect(b[0] and !b[1]);
 }
 

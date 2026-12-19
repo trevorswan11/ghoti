@@ -344,7 +344,7 @@ test ArenaAllocator "only the last allocation is resized or reclaimed" {
     @expect(node.end_index == end + 4uz);
     @expect(a.resize(@sliceFromPtr(second.ptr, 8uz), 2uz));
     @expect(node.end_index == end - 2uz, "shrinking returns the tail");
-    a.free(second[0uz..2uz]);
+    a.free(second[..2uz]);
     @expect(node.end_index == end - 4uz, "freeing the last allocation reclaims it");
 
     let third = a.alloc(u8, 4uz)?;

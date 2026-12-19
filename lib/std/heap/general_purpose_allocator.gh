@@ -1107,7 +1107,7 @@ test GeneralPurposeAllocator "wrong size or alignment" {
 
     // Same class, different length
     let buf = raw_alloc(a, 10uz, .@"1");
-    a.raw_free(buf[0uz..9uz], .@"1", 0uz);
+    a.raw_free(buf[..9uz], .@"1", 0uz);
     @expect(safety_errors == 1uz and last_report.kind == .wrong_size);
     @expect(last_report.expected_len == 10uz);
 
@@ -1125,7 +1125,7 @@ test GeneralPurposeAllocator "wrong size or alignment" {
 
     // Large
     let big = raw_alloc(a, 100000uz, .@"1");
-    a.raw_free(big[0uz..99999uz], .@"1", 0uz);
+    a.raw_free(big[..99999uz], .@"1", 0uz);
     @expect(safety_errors == 4uz and last_report.kind == .wrong_size);
     @expect(last_report.expected_len == 100000uz);
     @expect(!a.raw_resize(big, .@"8", 120000uz, 0uz));
@@ -1155,9 +1155,9 @@ test GeneralPurposeAllocator "resize within and across classes" {
     let a = gpa.allocator();
     let buf = a.alloc(u8, 20uz)?;
     @expect(a.resize(buf, 32uz), "same class grows in place");
-    let grown = buf.ptr[0uz..32uz];
+    let grown = buf.ptr[0..32uz];
     @expect(a.resize(grown, 17uz), "same class shrinks in place");
-    let shrunk = buf.ptr[0uz..17uz];
+    let shrunk = buf.ptr[0..17uz];
     @expect(!a.resize(shrunk, 33uz), "a new class moves");
     @expect(!a.resize(shrunk, 16uz), "a new class moves");
     // The recorded length followed the resizes, so this free is not wrong_size
@@ -1166,7 +1166,7 @@ test GeneralPurposeAllocator "resize within and across classes" {
     let big = a.alloc(u8, 40000uz)?;
     @expect(!a.resize(big, 100uz), "large never shrinks into a slab");
     @expect(a.resize(big, 40001uz), "large grows within its pages");
-    let big2 = big.ptr[0uz..40001uz];
+    let big2 = big.ptr[0..40001uz];
     let again = a.realloc(big2, 8uz)?;
     @expect(again.len == 8uz);
     a.free(again);
@@ -1230,7 +1230,7 @@ test GeneralPurposeAllocator "memory limit" {
     @expect(!a.resize(y, 401uz), "a resize over the limit fails");
     @expect(a.resize(y, 300uz));
     @expect(gpa.total_requested_bytes == 900uz);
-    a.free(y.ptr[0uz..300uz]);
+    a.free(y.ptr[0..300uz]);
     a.free(x);
     @expect(gpa.total_requested_bytes == 0uz);
     @expect(!gpa.deinit());
@@ -1273,7 +1273,7 @@ test GeneralPurposeAllocator "memory limit" {
             .none => return .none,
         };
         let n = @min(memory.len, new_len);
-        @memcpy(@sliceFromPtr(p, n), memory[0uz..n]);
+        @memcpy(@sliceFromPtr(p, n), memory[..n]);
         std.heap.page_allocator.raw_free(memory, alignment, ret_addr);
         self.moves += 1uz;
         return .some(p);
@@ -1347,7 +1347,7 @@ test GeneralPurposeAllocator "remap re-links a moved large allocation" {
             1 => {
                 let new_len = 1uz + rng.below(usize, 2uz * buf.len);
                 if (a.raw_resize(buf, aligns[i], new_len, 0uz)) {
-                    live[i] = buf.ptr[0uz..new_len];
+                    live[i] = buf.ptr[0..new_len];
                     @memset(live[i], tag);
                 }
             },

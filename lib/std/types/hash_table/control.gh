@@ -110,7 +110,7 @@ test TagSliceExt {
 
 test TagSliceExt "fills a temporary slice" {
     let mut backing: [8]Tag = @splat(Tag.EMPTY);
-    backing[0..4].fill_tag(.DELETED);
+    backing[..4].fill_tag(.DELETED);
     @expect(backing[3] == Tag.DELETED and backing[4] == Tag.EMPTY);
     backing[2..6].fill_empty();
     @expect(backing[1] == Tag.DELETED and backing[2] == Tag.EMPTY and backing[5] == Tag.EMPTY);

@@ -115,7 +115,7 @@ pub const trim_end = fn(
         if (needle.len == 0) return slice;
         let mut rest = slice;
         while (std.mem.ends_with(T, rest, needle)) {
-            rest = rest[0..rest.len - needle.len];
+            rest = rest[..rest.len - needle.len];
         }
         return rest;
     }
@@ -123,7 +123,7 @@ pub const trim_end = fn(
         .some(|i|) => i + 1,
         .none => 0uz,
     };
-    return slice[0..end];
+    return slice[..end];
 };
 
 /// `slice` without its leading and trailing matches of `needle`
@@ -518,7 +518,7 @@ const count_by = fn(
     at: usize,
     needle: []T,
 ): bool {
-    return eql(T, haystack[at + 1..][0..needle.len - 2], needle[1..needle.len - 1]);
+    return eql(T, haystack[at + 1..][..needle.len - 2], needle[1..needle.len - 1]);
 };
 
 const find_sequence = fn(comptime T: type, haystack: []T, needle: []T): std.Option(usize) {
@@ -563,7 +563,7 @@ const find_sequence = fn(comptime T: type, haystack: []T, needle: []T): std.Opti
     }
 
     while (i < starts) : (i += 1) {
-        if (eql(T, haystack[i..][0..needle.len], needle)) return .some(i);
+        if (eql(T, haystack[i..][..needle.len], needle)) return .some(i);
     }
     return .none;
 };
@@ -612,7 +612,7 @@ const rfind_sequence = fn(comptime T: type, haystack: []T, needle: []T): std.Opt
 
     while (end != 0) {
         end -= 1;
-        if (eql(T, haystack[end..][0..needle.len], needle)) return .some(end);
+        if (eql(T, haystack[end..][..needle.len], needle)) return .some(end);
     }
     return .none;
 };
@@ -780,7 +780,7 @@ test find "at compile time" {
         hay[k] = @as(T, 1);
     }
     for (0uz..len) |size| {
-        let s = hay[0..size];
+        let s = hay[..size];
         @expect(find(T, .scalar, s, 2) == .none);
         @expect(rfind(T, .scalar, s, 2) == .none);
         @expect(find(T, .not_any, s, &.{ 1 }) == .none);
@@ -894,11 +894,11 @@ test find "with sets of bytes on both sides of 0x80" {
         }
         hay[37] = b;
         let in_big = set_has(u8, &set, b);
-        let in_small = set_has(u8, set[0..4], b);
+        let in_small = set_has(u8, set[..4], b);
         @expect((find(u8, .any, &hay, &set) == .some(37)) == in_big);
         @expect((rfind(u8, .any, &hay, &set) == .some(37)) == in_big);
         @expect(count(u8, .any, &hay, &set) == @intFromBool(usize, in_big));
-        @expect((find(u8, .any, &hay, set[0..4]) == .some(37)) == in_small);
+        @expect((find(u8, .any, &hay, set[..4]) == .some(37)) == in_small);
         @expect(find(u8, .not_any, &hay, &.{ filler }) == .some(37));
         // The filler is never in the set
         @expect(find(u8, .not_any, &hay, &set) == .some(0));

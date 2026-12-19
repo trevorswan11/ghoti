@@ -159,11 +159,11 @@ pub const Poller = struct {
     pub const wait = fn(&mut self, timeout_ms: i32): std.Result(void, Error) {
         let .some(|port|) = self.port else return .ok;
         let mut entries: [64]win32.OverlappedEntry = undefined;
-        let count = match (win32.dequeue(port, entries[0..], timeout_ms)) {
+        let count = match (win32.dequeue(port, entries[..], timeout_ms)) {
             .ok(|n|) => n,
             .err(|e|) => return .err(.from_os(e)),
         };
-        for (entries[0..count]) |entry| {
+        for (entries[..count]) |entry| {
             let op = @fieldParentPtr(Completion, "overlapped", entry.overlapped);
             op.done = true;
             op.bytes = entry.bytes;

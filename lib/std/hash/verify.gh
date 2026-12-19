@@ -35,12 +35,12 @@
     let mut all: [256 * 8]u8 = @splat(0);
     for (0uz..256uz) |i| {
         buf[i] = @truncate(i);
-        let h = hash_bytes(T, @as(u64, 256 - i), buf[0..i]);
+        let h = hash_bytes(T, @as(u64, 256 - i), buf[..i]);
         for (0uz..8uz) |k| {
             all[i * 8 + k] = @truncate(h >> @intCast(u6, k * 8));
         }
     }
-    return @truncate(hash_bytes(T, 0, all[0..]));
+    return @truncate(hash_bytes(T, 0, all[..]));
 };
 
 /// Asserts that writing input in pieces hashes the same as writing it whole, and that `finish`
@@ -52,8 +52,8 @@
     let mut len: usize = 0;
     let mut h = T.new(0);
     for (1uz..32uz) |i| {
-        let direct = hash_bytes(T, 0, buf[0..len + i]);
-        h.write(buf[len..][0..i]);
+        let direct = hash_bytes(T, 0, buf[..len + i]);
+        h.write(buf[len..][..i]);
         let f1 = h.finish();
         let f2 = h.finish();
         @expect(f1 == f2);

@@ -121,14 +121,14 @@ test tokenize "with scalar" {
 
     it = tokenize(u8, .scalar, "..\\bob", '\\');
     @expect(eql(u8, it.next()?, ".."));
-    @expect(eql(u8, "..", "..\\bob"[0..it.index]));
+    @expect(eql(u8, "..", "..\\bob"[..it.index]));
     @expect(eql(u8, it.next()?, "bob"));
     @expect(it.next() == .none);
 
     it = tokenize(u8, .scalar, "//a/b", '/');
     @expect(eql(u8, it.next()?, "a"));
     @expect(eql(u8, it.next()?, "b"));
-    @expect(eql(u8, "//a/b", "//a/b"[0..it.index]));
+    @expect(eql(u8, "//a/b", "//a/b"[..it.index]));
     @expect(it.next() == .none);
 
     it = tokenize(u8, .scalar, "|", '|');
