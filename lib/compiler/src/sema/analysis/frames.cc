@@ -85,7 +85,7 @@ auto compilation::resume_frame(u32            id,
     frame.request = request;
     // An `async fn`'s body returns its output while it runs, as its runtime analysis has it
     auto* const returns{frame.fn->return_type.get()};
-    if (frame.gen->context) { frame.fn->return_type = frame.gen->yields; }
+    if (frame.gen->kind == frame_kind::ASYNC) { frame.fn->return_type = frame.gen->yields; }
 
     if (frame.at == continuation::state::FRESH) {
         frame.at     = continuation::state::RUNNING;

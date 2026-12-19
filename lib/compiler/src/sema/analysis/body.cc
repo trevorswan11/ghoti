@@ -294,7 +294,7 @@ auto analyzer::analyze_function() -> result<void> {
 
     // An inferred return type with no `return` to fix it is `void`, unless the body failed first
     if (collected_returns_) { return {}; }
-    if (generating_ && !generating_->context) {
+    if (generating_ && generating_->kind != frame_kind::ASYNC) {
         finish_generator();
         if (!out) { return stdx::err{out.error()}; }
         return {};

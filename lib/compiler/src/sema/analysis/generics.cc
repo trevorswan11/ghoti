@@ -181,12 +181,15 @@ constexpr u64   CTOR_PATTERN_MARKER{0x63746f725f706174}; // a `Ctor(auto)` patte
 
 } // namespace
 
-auto frame_kind_of(const module_t& m, inst_id func) -> stdx::option<bool> {
+auto frame_kind_of(const module_t& m, inst_id func) -> stdx::option<frame_kind> {
     record_reader rec{m, m.data_of(func).pl.extra};
     rec.skip_body().skip_body().skip_body().skip_u32();
     const auto bits{rec.u32_field()};
-    if ((bits & flags::ASYNC) != 0) { return true; }
-    if ((bits & flags::GENERATOR) != 0) { return false; }
+    const bool async_fn{(bits & flags::ASYNC) != 0};
+    const bool generator{(bits & flags::GENERATOR) != 0};
+    if (async_fn && generator) { return frame_kind::STREAM; }
+    if (async_fn) { return frame_kind::ASYNC; }
+    if (generator) { return frame_kind::GEN; }
     return stdx::none;
 }
 
@@ -546,11 +549,11 @@ auto compilation::instance_for(generic_fn& g, generic_binding binding)
 
     // A `gen fn` or `async fn` instance makes a frame for what its binding yields or returns
     stdx::option<generator_info&> gen;
-    if (const auto is_async{frame_kind_of(*g.owner->uir, g.func)}) {
+    if (const auto kind{frame_kind_of(*g.owner->uir, g.func)}) {
         analyzer   sig{*this, *g.owner};
         const auto name{g.owner->uir->string(g.owner->uir->decl_at(g.decl).name)};
         gen = *TRY(make_generator(
-            sig, *g.owner, name, *binding.return_type, *is_async, g.owner->uir->src_of(g.func)));
+            sig, *g.owner, name, *binding.return_type, *kind, g.owner->uir->src_of(g.func)));
     }
     auto& ret{gen ? *gen->type : *binding.return_type};
     auto  span{ctx_.pool.get_many_unsafe(binding.slots.size())};

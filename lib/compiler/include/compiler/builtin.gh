@@ -570,6 +570,60 @@ pub const AsyncFrame = fn(comptime Frame: type, comptime T: type): type {
     };
 };
 
+/// Gives items a poll at a time, waiting between them, as an `async gen fn` does
+pub const Stream = interface {
+    Item: type;
+
+    /// Runs until the next item is ready, or the stream ends with `.none`, or it has to wait
+    pub const poll_next = fn(&mut self, cx: &mut Context): Poll(Option(Item));
+
+    /// Stops the stream and runs its pending `defer`s, which may take several polls
+    pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(void);
+};
+
+/// What calling an `async gen fn` gives: its body's `Frame`, run to each item a poll at a time
+pub const AsyncGenerator = fn(comptime Frame: type, comptime T: type): type {
+    return struct {
+        frame: Frame,
+        @cfg (safety) { started_at: usize }
+
+        /// Runs the body to its next `yield`, or `.none` once it finishes
+        pub const poll_next = fn(&mut self, cx: &mut Context): Poll(Option(T)) {
+            @cfg (safety) {
+                self.check_place();
+            }
+            return @resume(^mut self.frame, false, cx);
+        };
+
+        /// Stops where the body waits and runs its pending `defer`s, which may await
+        pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(void) {
+            @cfg (safety) {
+                self.check_place();
+            }
+            return if (@resume(^mut self.frame, true, cx).is_ready()) .ready else .pending;
+        };
+        @cfg (safety) {
+            // A started body may hold addresses into its frame, so the stream can't move
+            const check_place = fn(&mut self): void {
+                // At compile time the frame is a handle, which moving leaves whole
+                if comptime {
+                    return;
+                }
+                let here = @intFromPtr(^self.frame);
+                if (self.started_at == 0) {
+                    self.started_at = here;
+                } else if (self.started_at != here) {
+                    @panic("a stream moved after it was first polled");
+                }
+            };
+        }
+    };
+};
+
+impl(F: type, T: type) Stream for AsyncGenerator(F, T) {
+    const Item = T;
+}
+
 /// Polls a future behind a `dyn`, as `.await` on one does
 // NOLINTNEXTLINE(unused) used by sema
 const poll_dyn = fn(

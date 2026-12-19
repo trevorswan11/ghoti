@@ -1732,9 +1732,10 @@ auto formatter::visit(node_id, const function_expr& node) -> syntax::doc_id {
         node.attributes
             ? doc_manager_.concat({attribute_list_doc(*node.attributes), doc_manager_.text(" ")})
             : doc_manager_.nil()};
-    const auto kind{node.kind == function_kind::ASYNC ? doc_manager_.text("async ")
-                    : node.kind == function_kind::GEN ? doc_manager_.text("gen ")
-                                                      : doc_manager_.nil()};
+    const auto kind{node.kind == function_kind::ASYNC       ? doc_manager_.text("async ")
+                    : node.kind == function_kind::GEN       ? doc_manager_.text("gen ")
+                    : node.kind == function_kind::ASYNC_GEN ? doc_manager_.text("async gen ")
+                                                            : doc_manager_.nil()};
     if (node.is_type_expr) {
         return doc_manager_.concat({
             attributes,

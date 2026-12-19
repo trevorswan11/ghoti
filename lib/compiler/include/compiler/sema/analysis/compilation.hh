@@ -1119,7 +1119,7 @@ class compilation {
                                       const unit&      u,
                                       std::string_view name,
                                       sema::type&      yields,
-                                      bool             is_async,
+                                      frame_kind       kind,
                                       const source& src) -> result<gsl::not_null<generator_info*>>;
     // Lets a generator's frame be measured before its body is otherwise analyzed
     auto settle_on_demand(instance& fn) -> void;

@@ -700,7 +700,10 @@ auto compilation::declare_function(const unit&           u,
     auto&                         written_return{*TRY(sig.signature_type(ret, src))};
     stdx::option<generator_info&> gen;
     if (generator || async_fn) {
-        gen = *TRY(make_generator(sig, u, m.string(d.name), written_return, async_fn, src));
+        const auto kind{generator && async_fn ? frame_kind::STREAM
+                        : async_fn            ? frame_kind::ASYNC
+                                              : frame_kind::GEN};
+        gen = *TRY(make_generator(sig, u, m.string(d.name), written_return, kind, src));
     }
     auto& return_type{gen ? *gen->type : written_return};
     if (!return_type.get_data().is<sema::types::ctor_pattern>()) {

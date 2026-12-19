@@ -72,10 +72,27 @@ struct instance_use {
     stdx::option<const instance&> by{};
 };
 
-// A `gen fn` or `async fn` instance's frame, and what its body yields or returns
+// What calling a function with a frame makes: a generator, a future, or an async generator's stream
+enum class frame_kind : u8 {
+    GEN,    // `gen fn`
+    ASYNC,  // `async fn`
+    STREAM, // `async gen fn`
+};
+
+// The keywords before `fn` that make a frame of `kind`
+[[nodiscard]] constexpr auto keywords_of(frame_kind kind) noexcept -> std::string_view {
+    switch (kind) {
+    case frame_kind::GEN:    return "gen";
+    case frame_kind::ASYNC:  return "async";
+    case frame_kind::STREAM: return "async gen";
+    }
+    return "gen";
+}
+
+// A `gen fn`, `async fn` or `async gen fn` instance's frame, and what its body yields or returns
 struct generator_info {
     gsl::not_null<sema::type*> yields; // what a `gen fn` yields, or an `async fn`'s output
-    // What each resume gives: `Option(yields)`, or `Poll(Option(yields))` for an `async fn`
+    // What each resume gives: `Option(yields)`, or `Poll(Option(yields))` with a context
     gsl::not_null<sema::type*> resumed;
     gsl::not_null<sema::type*> frame;
     // `builtin.Generator(frame, yields)` or `builtin.AsyncFrame(frame, yields)`, what a call gives
@@ -85,7 +102,8 @@ struct generator_info {
     // The split body's function, which `@resume` calls
     std::string resume_symbol{};
     // Its body failed, which already reported why
-    bool failed{false};
+    bool       failed{false};
+    frame_kind kind{frame_kind::GEN};
 };
 
 // A function's signature, and the GIR function its body is analyzed into
