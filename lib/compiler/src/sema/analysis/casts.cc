@@ -36,6 +36,12 @@ namespace ghoti::sema::analysis {
 
 namespace {
 
+// An `extern fn` value, a thin code pointer that the pointer casts treat as an address
+[[nodiscard]] auto is_code_pointer(const sema::type& t) -> bool {
+    const auto fn{t.get_data().as_opt<sema::types::function>()};
+    return fn && !fn->erased;
+}
+
 using gir::instruction_kind;
 using syntax::builtin_t;
 
@@ -400,11 +406,13 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, sema::type& target, ref
     }
     case builtin_t::PTR_CAST:
     case builtin_t::ALIGN_CAST:
-        if (target.get_kind() != sema::type_kind::POINTER) {
+        if (target.get_kind() != sema::type_kind::POINTER &&
+            !(which == builtin_t::PTR_CAST && is_code_pointer(target))) {
             return mismatch(fmt::format(
                 "'{}' target type must be a pointer; found '{}'", name, display(target)));
         }
-        if (from.get_kind() != sema::type_kind::POINTER) {
+        if (from.get_kind() != sema::type_kind::POINTER &&
+            !(which == builtin_t::PTR_CAST && is_code_pointer(from))) {
             return mismatch(fmt::format("'{}' operand must be a pointer; found '{}'{}",
                                         name,
                                         display(from),
@@ -412,7 +420,9 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, sema::type& target, ref
                                             ? " (did you mean `^` instead of `&`?)"
                                             : ""));
         }
-        if (which == builtin_t::PTR_CAST && from.is_constant() && !target.is_constant()) {
+        if (which == builtin_t::PTR_CAST && from.get_kind() == sema::type_kind::POINTER &&
+            target.get_kind() == sema::type_kind::POINTER && from.is_constant() &&
+            !target.is_constant()) {
             return comp_.report(u_,
                                 src,
                                 sema::error::ILLEGAL_CONST_CAST,
@@ -420,7 +430,7 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, sema::type& target, ref
         }
         break;
     case builtin_t::PTR_FROM_INT:
-        if (target.get_kind() != sema::type_kind::POINTER) {
+        if (target.get_kind() != sema::type_kind::POINTER && !is_code_pointer(target)) {
             return mismatch(fmt::format("Expected a pointer type; found '{}'", display(target)));
         }
         if (!sema::is_integer(from.get_kind()) &&
@@ -1260,7 +1270,7 @@ auto analyzer::unary_cast(inst_id inst, builtin_t which, ref operand_ref) -> res
                           bool_type};
     }
     case builtin_t::INT_FROM_PTR: {
-        if (from.get_kind() != sema::type_kind::POINTER) {
+        if (from.get_kind() != sema::type_kind::POINTER && !is_code_pointer(from)) {
             return mismatch(fmt::format("'@intFromPtr' operand must be a pointer; found '{}'{}",
                                         display(from),
                                         from.get_kind() == sema::type_kind::REFERENCE
