@@ -292,8 +292,25 @@ auto compilation::bool_ops_starting_at(const unit& u, inst_id inst) -> gsl::span
 }
 
 auto compilation::needs_runtime(const unit& u, const source& src) -> stdx::err<stop> {
-    if (!runtime_site_) { runtime_site_.emplace(&u, src); }
+    if (runtime_site_) { return stdx::err{stop::RUNTIME}; }
+    runtime_site_.emplace(&u, src);
+    // A need inside std is the program's call into std to answer for
+    if (is_library_unit(u)) {
+        for (const auto& frame : calls_ | std::views::reverse) {
+            if (is_library_unit(*frame.caller)) { continue; }
+            runtime_site_->entry.emplace(frame.caller, frame.call_src);
+            break;
+        }
+    }
     return stdx::err{stop::RUNTIME};
+}
+
+auto compilation::is_library_unit(const unit& u) const -> bool {
+    if (is_prelude_source(u)) { return true; }
+    const auto std_mod{ctx_.modules.find_loaded_library_module("std")};
+    if (!std_mod) { return false; }
+    const auto rel{u.source->path.lexically_relative(std_mod->path.parent_path())};
+    return !rel.empty() && *rel.begin() != "..";
 }
 
 auto compilation::note_runtime_let(const unit& u, std::string_view name, const source& init)
@@ -326,7 +343,17 @@ auto compilation::report_runtime_need(const unit&                 u,
                                       const stdx::option<source>& at,
                                       sema::error                 code,
                                       std::string                 message) -> stdx::err<stop> {
-    auto       site{std::exchange(runtime_site_, stdx::none)};
+    auto site{std::exchange(runtime_site_, stdx::none)};
+    // The program's call into std is reported, noting what in std needed runtime
+    if (site && site->entry) {
+        const auto& [entry_unit, entry_src]{*site->entry};
+        return report(*entry_unit,
+                      entry_src,
+                      code,
+                      "This call can't run at compile time, since it reaches what only runtime "
+                      "code can do, like I/O",
+                      located_note(*site->u, site->src, "only runtime code can do this"));
+    }
     const auto note{site ? site->through_let : stdx::option<diagnostic_note>{}};
     if (at) { return report(u, *at, code, std::move(message), note); }
     if (site) { return report(*site->u, site->src, code, std::move(message), note); }

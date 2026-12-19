@@ -95,3 +95,15 @@ pub const block_on = fn(future: auto): auto {
 test block_on "runs a future that is ready at once" {
     @expect(block_on(answer()) == 42);
 }
+
+/// Doubles `x` after waiting once
+@[testing] const doubled = async fn(x: i32): i32 {
+    yield_now().await;
+    return x * 2;
+};
+
+@[testing] const COMPUTED: i32 = block_on(doubled(21));
+
+test block_on "runs futures at compile time too" {
+    @expect(COMPUTED == 42);
+}
