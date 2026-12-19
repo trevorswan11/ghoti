@@ -49,6 +49,7 @@ pub import "ops/ops.gh" as ops;
 pub import "target/target.gh" as target;
 pub import "atomic/atomic.gh" as atomic;
 pub import "time/time.gh" as time;
+pub import "net/net.gh" as net;
 
 test {
     import "os/os.gh";
@@ -72,6 +73,7 @@ test {
     import "sort/sort.gh";
     import "random/random.gh";
     import "time/time.gh";
+    import "net/net.gh";
 }
 
 @cfg (os.HAS_BACKEND) {

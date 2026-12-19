@@ -1,0 +1,124 @@
+//! Reading, writing and closing a non-blocking descriptor on a loop, as std's sockets and pipes do
+import std;
+
+const Loop = std.async.Loop;
+const Error = std.io.Error;
+const Result = std.Result;
+
+@cfg (std.os.HAS_BACKEND and os == .linux) {
+    const sys = std.os.backend;
+    const Handle = sys.Handle;
+
+    /// Reads what has arrived on `fd` into `buf`, waiting until something has. 0 is end of file
+    pub const read = async fn(ev: ^mut Loop, fd: Handle, buf: []mut u8): Result(usize, Error) {
+        loop {
+            match (sys.read(fd, buf)) {
+                .ok(|n|) => return .ok(n),
+                .err(|e|) => {
+                    if (e != .EAGAIN) return .err(.from_os(e));
+                    ev.ready_for(fd, .read).await?;
+                },
+            }
+        }
+    };
+
+    /// Writes some of `buf` to `fd`, waiting until any can be written, and tells how much
+    pub const write = async fn(ev: ^mut Loop, fd: Handle, buf: []u8): Result(usize, Error) {
+        loop {
+            match (sys.write(fd, buf)) {
+                .ok(|n|) => return .ok(n),
+                .err(|e|) => {
+                    if (e != .EAGAIN) return .err(.from_os(e));
+                    ev.ready_for(fd, .write).await?;
+                },
+            }
+        }
+    };
+
+    /// Writes all of `buf` to `fd`
+    pub const write_all = async fn(ev: ^mut Loop, fd: Handle, buf: []u8): Result(void, Error) {
+        let mut done: usize = 0;
+        while (done < buf.len) {
+            done += write(ev, fd, buf[done..]).await?;
+        }
+        return .ok;
+    };
+
+    /// Closes `fd`, which nothing may be waiting on
+    pub const close = fn(ev: ^mut Loop, fd: Handle): void {
+        ev.forget(fd);
+        _ = sys.close(fd);
+    };
+
+    // Names a pipe end's own methods don't hide
+    const read_fd = read;
+    const write_fd = write;
+    const write_all_fd = write_all;
+    const close_fd = close;
+
+    /// One end of a pipe
+    pub const PipeEnd = struct {
+        ev: ^mut Loop,
+        fd: Handle,
+
+        /// Reads what has arrived into `buf`, waiting until something has. 0 means the write end
+        /// closed
+        pub const read = async fn(&mut self, buf: []mut u8): Result(usize, Error) {
+            return read_fd(self.ev, self.fd, buf).await;
+        };
+
+        /// Writes some of `buf`, waiting until any can be written, and tells how much
+        pub const write = async fn(&mut self, buf: []u8): Result(usize, Error) {
+            return write_fd(self.ev, self.fd, buf).await;
+        };
+
+        /// Writes all of `buf`
+        pub const write_all = async fn(&mut self, buf: []u8): Result(void, Error) {
+            return write_all_fd(self.ev, self.fd, buf).await;
+        };
+
+        /// Closes this end. Nothing may be reading or writing it
+        pub const close = fn(&mut self): void {
+            close_fd(self.ev, self.fd);
+        };
+    };
+
+    /// A pipe: what's written to `writer` is read from `reader`
+    pub const Pipe = struct {
+        pub reader: PipeEnd,
+        pub writer: PipeEnd,
+    };
+
+    /// A new pipe on `ev`, both ends non-blocking
+    pub const pipe = fn(ev: &mut Loop): Result(Pipe, Error) {
+        let ends = match (sys.pipe()) {
+            .ok(|e|) => e,
+            .err(|e|) => return .err(.from_os(e)),
+        };
+        return .ok(.{
+            .reader = .{ .ev = ^mut ev, .fd = ends[0] },
+            .writer = .{ .ev = ^mut ev, .fd = ends[1] },
+        });
+    };
+
+    @[testing] const through_pipe = async fn(ev: &mut Loop): Result(bool, Error) {
+        let mut ends = pipe(ev)?;
+        defer ends.reader.close();
+        ends.writer.write_all("piped").await?;
+        ends.writer.close();
+        let mut buf: [16]u8 = undefined;
+        let mut len: usize = 0;
+        loop {
+            let n = ends.reader.read(buf[len..]).await?;
+            if (n == 0) break;
+            len += n;
+        }
+        return .ok(std.mem.eql(u8, buf[0..len], "piped"));
+    };
+
+    test pipe "carries bytes from the write end to the read end" {
+        let mut ev = Loop.init(std.testing.allocator)!;
+        defer ev.deinit();
+        @expect(ev.run(through_pipe(&mut ev))!!);
+    }
+}

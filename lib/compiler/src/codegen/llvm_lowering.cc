@@ -2096,12 +2096,15 @@ auto llvm_lowering::emit_store(const gir::instruction& inst) -> void {
     const bool has_explicit_dest{inst.operands.size() >= 2};
     if (!has_explicit_dest && (!inst.result || inst.operands.empty())) { return; }
 
-    auto* dest_ptr{has_explicit_dest ? lower_value(inst.operands[0])
-                                     : lower_value(gir::value{*inst.result})};
-    auto* val{lower_value(inst.operands[has_explicit_dest ? 1 : 0], inst.type)};
+    auto*       dest_ptr{has_explicit_dest ? lower_value(inst.operands[0])
+                                           : lower_value(gir::value{*inst.result})};
+    const auto& source{inst.operands[has_explicit_dest ? 1 : 0]};
+    auto*       val{lower_value(source, inst.type)};
     if (!dest_ptr || !dest_ptr->getType()->isPointerTy() || !val || val->getType()->isVoidTy()) {
         return;
     }
+    // A by-value aggregate held at an address, as a spilled slice parameter, is stored by its bytes
+    val = load_aggregate_arg(source, val);
     auto* stored{builder_.CreateStore(val, dest_ptr, inst.is_volatile())};
     if (inst.align) { stored->setAlignment(llvm::Align{sema::to_bytes(*inst.align)}); }
 }

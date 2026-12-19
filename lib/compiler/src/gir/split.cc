@@ -573,12 +573,14 @@ class splitter {
         targets.emplace_back(FRAME_FINISHED, finish.get_id());
     }
 
-    // A read of what the frame keeps loads it, and a slot is its field
+    // A kept read loads its frame field, and a slice parameter's field stands for its spill slot
     [[nodiscard]] auto read(local_id id) -> local_id {
         const auto kept{place_of_.find(id)};
         if (kept == place_of_.end()) { return id; }
         const auto& [address, type]{kept->second};
-        if (id.is_alloca()) { return address; }
+        if (id.is_alloca() || (id.is_param() && type->get_kind() == sema::type_kind::SLICE)) {
+            return address;
+        }
         return builder_.emit_load(value{address, *type}, *type);
     }
 

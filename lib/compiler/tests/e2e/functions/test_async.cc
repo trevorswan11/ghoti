@@ -96,6 +96,33 @@ TEST_CASE("an `async fn` with nothing to wait for is ready at its first poll") {
     )")) == 43);
 }
 
+TEST_CASE("a slice argument reaches the frame whole, and slices from it there") {
+    CHECK(helpers::compile_and_run(with_runtime(R"(
+        const count = async fn(tag: u8, buf: []u8): usize {
+            _ = Pending{ .left = 1, .value = 0 }.await;
+            return buf.len + tag;
+        };
+        const End = struct {
+            pub const measure = async fn(&mut self, buf: []u8): usize {
+                _ = self;
+                return count(0, buf[1..]).await;
+            };
+        };
+        const both = async fn(): usize {
+            let mut end: End = .{};
+            let s: []u8 = "piped";
+            return (try_end(&mut end, s)) * 10 + count(1, "ab").await;
+        };
+        const try_end = fn(end: &mut End, s: []u8): usize {
+            return run(end.measure(s));
+        };
+
+        pub const main = fn(): i32 {
+            return @intCast(i32, run(both()));
+        };
+    )")) == 40 + 3);
+}
+
 TEST_CASE("`.await` suspends while a future is pending, keeping the body's locals") {
     CHECK(helpers::compile_and_run(with_runtime(R"(
         const sum = async fn(start: i32): i32 {
