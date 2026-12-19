@@ -2110,3 +2110,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `ev.ready_for(fd, .read)` waits for a non-blocking descriptor, so other I/O can be built on the loop. A read cancelled by `timeout` leaves its buffer untouched
     - `std.io.Error` gains `connection_refused`, `connection_reset`, `connection_aborted`, `address_in_use`, `address_not_available`, `not_connected`, `timed_out` and `no_route`
 - `std.net`, `std.async.pipe` and `ev.ready_for` on macOS, over a kqueue poller (#1325). Sockets set `SO_NOSIGPIPE`, and `TcpStream` writes on Linux use `MSG_NOSIGNAL`, so writing to a closed peer gives `.broken_pipe` instead of killing the process
+- An `extern fn` value is a code pointer to the pointer casts: `@ptrFromInt(F, address)` makes one from an address, as `GetProcAddress` or `dlsym` give, `@intFromPtr` reads its address, and `@ptrCast` turns it into and out of a data pointer. An erased `fn(...)` value is a pair, not an address, and stays out of them
+- `std.net`, `std.async.pipe` and the loop's waiting on Windows, over an I/O completion port (#1325)
+    - Each call is overlapped: `AcceptEx`, `ConnectEx`, `WSARecv`, `WSASend`, `WSARecvFrom`, `WSASendTo`, and `ReadFile` and `WriteFile` on the two ends of a named pipe. Its `OVERLAPPED` lives in the waiting frame, so starting one allocates nothing
+    - Cancelling asks `CancelIoEx` to stop the call and waits for its completion, which says whether it finished anyway
+    - `std.io.Error` maps the Windows and winsock network errors

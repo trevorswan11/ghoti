@@ -536,6 +536,526 @@ pub const sleep_until_ns = fn(deadline_ns: u64): void {
     }
 };
 
+/// A winsock socket
+pub const Socket = usize;
+pub const INVALID_SOCKET: Socket = std.math.max_int(usize);
+
+// <ws2def.h>, <winsock2.h>
+pub const AF_INET: u16 = 2; /// IPv4
+pub const AF_INET6: u16 = 23; /// IPv6
+pub const SOCK_STREAM: u32 = 1; /// a connected byte stream, as TCP
+pub const SOCK_DGRAM: u32 = 2; /// separate datagrams, as UDP
+pub const SOL_SOCKET: u32 = 0xffff;
+pub const SO_ERROR: u32 = 0x1007;
+const SO_UPDATE_ACCEPT_CONTEXT: i32 = 0x700b;
+const SO_UPDATE_CONNECT_CONTEXT: i32 = 0x7010;
+pub const SD_SEND: u32 = 1; /// no more sending, so the peer reads end of file
+const WSA_FLAG_OVERLAPPED: u32 = 0x01;
+const WSA_FLAG_NO_HANDLE_INHERIT: u32 = 0x80;
+const SIO_GET_EXTENSION_FUNCTION_POINTER: u32 = 0xc8000006;
+const SOCKET_ERROR: i32 = -1;
+
+// <winbase.h>
+const FILE_FLAG_OVERLAPPED: u32 = 0x40000000;
+const FILE_FLAG_FIRST_PIPE_INSTANCE: u32 = 0x00080000;
+const PIPE_ACCESS_INBOUND: u32 = 0x1;
+const PIPE_REJECT_REMOTE_CLIENTS: u32 = 0x8;
+const FILE_SKIP_SET_EVENT_ON_HANDLE: u8 = 0x2;
+const INFINITE: u32 = 0xffffffff;
+const WAIT_TIMEOUT: u32 = 258;
+
+/// What an overlapped call and the completion port share: `internal` holds the finished call's
+/// NTSTATUS and `internal_high` its byte count
+pub const Overlapped = extern struct {
+    pub internal: usize = 0,
+    pub internal_high: usize = 0,
+    offset: u32 = 0,
+    offset_high: u32 = 0,
+    event: usize = 0,
+};
+
+/// One completion `GetQueuedCompletionStatusEx` reports
+pub const OverlappedEntry = extern struct {
+    pub key: usize = 0,
+    pub overlapped: ^mut Overlapped,
+    pub internal: usize = 0,
+    pub bytes: u32 = 0,
+};
+
+/// A buffer winsock reads into or writes from
+pub const WsaBuf = extern struct {
+    len: u32,
+    buf: ^mut u8,
+};
+
+// `GUID`, for asking winsock for an extension function
+const Guid = extern struct {
+    data1: u32,
+    data2: u16,
+    data3: u16,
+    data4: [8]u8,
+};
+
+const WSAID_ACCEPTEX: Guid = .{
+    .data1 = 0xb5367df1,
+    .data2 = 0xcbac,
+    .data3 = 0x11cf,
+    .data4 = .{ 0x95, 0xca, 0x00, 0x80, 0x5f, 0x48, 0xa1, 0x92 },
+};
+const WSAID_CONNECTEX: Guid = .{
+    .data1 = 0x25a207b9,
+    .data2 = 0xddf3,
+    .data3 = 0x4660,
+    .data4 = .{ 0x8e, 0xe9, 0x76, 0xe5, 0x8c, 0x74, 0x06, 0x3e },
+};
+
+const AcceptEx = extern fn(
+    listener: Socket,
+    accepted: Socket,
+    buf: ^mut u8,
+    data_len: u32,
+    local_len: u32,
+    remote_len: u32,
+    received: ^mut u32,
+    overlapped: ^mut Overlapped,
+) callconv(.winapi): BOOL;
+
+const ConnectEx = extern fn(
+    s: Socket,
+    addr: ^opaque,
+    len: i32,
+    send: ^opaque,
+    send_len: u32,
+    sent: ^mut u32,
+    overlapped: ^mut Overlapped,
+) callconv(.winapi): BOOL;
+
+extern("ws2_32") const WSAStartup: extern fn(
+    version: u16,
+    data: ^mut [512]u8
+) callconv(.winapi): i32;
+extern("ws2_32") const WSACleanup: extern fn() callconv(.winapi): i32;
+extern("ws2_32") const WSAGetLastError: extern fn() callconv(.winapi): i32;
+extern("ws2_32") const WSASocketW: extern fn(
+    family: i32,
+    kind: i32,
+    protocol: i32,
+    info: ^mut opaque,
+    group: u32,
+    flags: u32,
+) callconv(.winapi): Socket;
+extern("ws2_32") const closesocket: extern fn(s: Socket) callconv(.winapi): i32;
+extern("ws2_32", "bind") const ws_bind: extern fn(
+    s: Socket,
+    addr: ^opaque,
+    len: i32
+) callconv(.winapi): i32;
+extern("ws2_32", "listen") const ws_listen: extern fn(
+    s: Socket,
+    backlog: i32
+) callconv(.winapi): i32;
+extern("ws2_32", "getsockname") const ws_getsockname: extern fn(
+    s: Socket,
+    addr: ^mut opaque,
+    len: ^mut i32,
+) callconv(.winapi): i32;
+extern("ws2_32", "setsockopt") const ws_setsockopt: extern fn(
+    s: Socket,
+    level: i32,
+    name: i32,
+    value: ^opaque,
+    len: i32,
+) callconv(.winapi): i32;
+extern("ws2_32", "shutdown") const ws_shutdown: extern fn(
+    s: Socket,
+    how: i32
+) callconv(.winapi): i32;
+extern("ws2_32") const WSAIoctl: extern fn(
+    s: Socket,
+    code: u32,
+    in_buf: ^opaque,
+    in_len: u32,
+    out_buf: ^mut opaque,
+    out_len: u32,
+    returned: ^mut u32,
+    overlapped: ^mut opaque,
+    routine: ^mut opaque,
+) callconv(.winapi): i32;
+extern("ws2_32") const WSARecv: extern fn(
+    s: Socket,
+    bufs: ^mut WsaBuf,
+    count: u32,
+    received: ^mut u32,
+    flags: ^mut u32,
+    overlapped: ^mut Overlapped,
+    routine: ^mut opaque,
+) callconv(.winapi): i32;
+extern("ws2_32") const WSASend: extern fn(
+    s: Socket,
+    bufs: ^mut WsaBuf,
+    count: u32,
+    sent: ^mut u32,
+    flags: u32,
+    overlapped: ^mut Overlapped,
+    routine: ^mut opaque,
+) callconv(.winapi): i32;
+extern("ws2_32") const WSARecvFrom: extern fn(
+    s: Socket,
+    bufs: ^mut WsaBuf,
+    count: u32,
+    received: ^mut u32,
+    flags: ^mut u32,
+    from: ^mut opaque,
+    from_len: ^mut i32,
+    overlapped: ^mut Overlapped,
+    routine: ^mut opaque,
+) callconv(.winapi): i32;
+extern("ws2_32") const WSASendTo: extern fn(
+    s: Socket,
+    bufs: ^mut WsaBuf,
+    count: u32,
+    sent: ^mut u32,
+    flags: u32,
+    to: ^opaque,
+    to_len: i32,
+    overlapped: ^mut Overlapped,
+    routine: ^mut opaque,
+) callconv(.winapi): i32;
+extern("kernel32") const CreateIoCompletionPort: extern fn(
+    file: Handle,
+    port: Handle,
+    key: usize,
+    threads: u32,
+) callconv(.winapi): Handle;
+extern("kernel32") const GetQueuedCompletionStatusEx: extern fn(
+    port: Handle,
+    entries: ^mut OverlappedEntry,
+    count: u32,
+    removed: ^mut u32,
+    timeout_ms: u32,
+    alertable: BOOL,
+) callconv(.winapi): BOOL;
+extern("kernel32") const CancelIoEx: extern fn(
+    h: Handle,
+    overlapped: ^mut Overlapped
+) callconv(.winapi): BOOL;
+extern("kernel32") const SetFileCompletionNotificationModes: extern fn(
+    h: Handle,
+    flags: u8,
+) callconv(.winapi): BOOL;
+extern("kernel32") const CreateNamedPipeW: extern fn(
+    name: ^u16,
+    open_mode: u32,
+    pipe_mode: u32,
+    instances: u32,
+    out_size: u32,
+    in_size: u32,
+    timeout: u32,
+    security: ^mut opaque,
+) callconv(.winapi): Handle;
+extern("kernel32") const GetCurrentProcessId: extern fn() callconv(.winapi): u32;
+extern("ntdll") const RtlNtStatusToDosError: extern fn(status: u32) callconv(.winapi): u32;
+
+// The error the last winsock call left, which shares `Errno`'s numbering
+const wsa_errno = fn(): Errno {
+    return @fromBackingInt(@bitCast(u32, WSAGetLastError()));
+};
+
+/// Starts winsock for a loop, once per `winsock_end`
+pub const winsock_start = fn(): R(void) {
+    let mut data: [512]u8 = undefined;
+    let r = WSAStartup(0x0202, ^mut data);
+    return if (r != 0) .err(@fromBackingInt(@bitCast(u32, r))) else .ok;
+};
+
+pub const winsock_end = fn(): void {
+    _ = WSACleanup();
+};
+
+/// The error an overlapped call's NTSTATUS stands for
+pub const status_errno = fn(status: u32): Errno {
+    return @fromBackingInt(RtlNtStatusToDosError(status));
+};
+
+/// A new completion port
+pub const completion_port = fn(): R(Handle) {
+    let port = CreateIoCompletionPort(INVALID_HANDLE_VALUE, nullptr, 0, 1);
+    return if (port == nullptr) .err(@fromBackingInt(GetLastError())) else .ok(port);
+};
+
+/// Sends `h`'s completions to `port`, without also signalling the handle
+pub const associate = fn(port: Handle, h: Handle): R(void) {
+    if (CreateIoCompletionPort(h, port, 0, 0) ==
+        nullptr) return .err(@fromBackingInt(GetLastError()));
+    _ = SetFileCompletionNotificationModes(h, FILE_SKIP_SET_EVENT_ON_HANDLE);
+    return .ok;
+};
+
+/// Waits up to `timeout_ms` (`-1` for no limit) for completions into `entries`
+pub const dequeue = fn(port: Handle, entries: []mut OverlappedEntry, timeout_ms: i32): R(usize) {
+    let mut removed: u32 = 0;
+    let wait = if (timeout_ms < 0) INFINITE else @intCast(u32, timeout_ms);
+    if (GetQueuedCompletionStatusEx(
+        port,
+        entries.ptr,
+        @intCast(u32, entries.len),
+        ^mut removed,
+        wait,
+        0,
+    ) == 0) {
+        let e = GetLastError();
+        return if (e == WAIT_TIMEOUT) .ok(0) else .err(@fromBackingInt(e));
+    }
+    return .ok(@as(usize, removed));
+};
+
+/// Asks the call `overlapped` started on `h` to stop. Its completion still arrives
+pub const cancel_io = fn(h: Handle, overlapped: ^mut Overlapped): void {
+    _ = CancelIoEx(h, overlapped);
+};
+
+/// The handle a socket is to the kernel
+pub const socket_handle = fn(s: Socket): Handle {
+    return @ptrFromInt(Handle, s);
+};
+
+/// A new overlapped socket, not inherited by child processes
+pub const socket = fn(family: u16, kind: u32): R(Socket) {
+    let s = WSASocketW(
+        @as(i32, family),
+        @intCast(i32, kind),
+        0,
+        nullptr,
+        0,
+        WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT,
+    );
+    return if (s == INVALID_SOCKET) .err(wsa_errno()) else .ok(s);
+};
+
+pub const close_socket = fn(s: Socket): void {
+    _ = closesocket(s);
+};
+
+pub const bind = fn(s: Socket, addr: ^opaque, len: u32): R(void) {
+    return if (ws_bind(s, addr, @intCast(i32, len)) == SOCKET_ERROR) .err(wsa_errno()) else .ok;
+};
+
+pub const listen = fn(s: Socket, backlog: u32): R(void) {
+    return if (ws_listen(s, @intCast(i32, backlog)) == SOCKET_ERROR) .err(wsa_errno()) else .ok;
+};
+
+pub const getsockname = fn(s: Socket, addr: ^mut opaque, len: ^mut u32): R(void) {
+    let mut n = @intCast(i32, *len);
+    if (ws_getsockname(s, addr, ^mut n) == SOCKET_ERROR) return .err(wsa_errno());
+    *len = @intCast(u32, n);
+    return .ok;
+};
+
+pub const shutdown = fn(s: Socket, how: u32): R(void) {
+    return if (ws_shutdown(s, @intCast(i32, how)) == SOCKET_ERROR) .err(wsa_errno()) else .ok;
+};
+
+// The extension function winsock gives for `id` on `s`
+const extension = fn(s: Socket, id: Guid): R(usize) {
+    let mut found: usize = 0;
+    let mut returned: u32 = 0;
+    let r = WSAIoctl(
+        s,
+        SIO_GET_EXTENSION_FUNCTION_POINTER,
+        @ptrCast(^opaque, ^id),
+        @sizeOf(Guid),
+        @ptrCast(^mut opaque, ^mut found),
+        @sizeOf(usize),
+        ^mut returned,
+        nullptr,
+        nullptr,
+    );
+    return if (r == SOCKET_ERROR) .err(wsa_errno()) else .ok(found);
+};
+
+// Whether an overlapped call that returned failure is in flight anyway
+const pending_or = fn(e: Errno): R(void) {
+    return if (e == .ERROR_IO_PENDING) .ok else .err(e);
+};
+
+/// Starts accepting a connection on `listener` into the fresh socket `into`, writing both
+/// addresses into `buf`, which holds at least `2 * (128 + 16)` bytes
+pub const start_accept = fn(
+    listener: Socket,
+    into: Socket,
+    buf: []mut u8,
+    overlapped: ^mut Overlapped,
+): R(void) {
+    let accept_ex = @ptrFromInt(AcceptEx, extension(listener, WSAID_ACCEPTEX)?);
+    let mut received: u32 = 0;
+    const ADDR_ROOM: u32 = 128 + 16;
+    if (accept_ex(listener, into, buf.ptr, 0, ADDR_ROOM, ADDR_ROOM, ^mut received, overlapped) !=
+        0) return .ok;
+    return pending_or(wsa_errno());
+};
+
+/// Lets a socket `start_accept` accepted be used as a connection on its own
+pub const accepted = fn(listener: Socket, s: Socket): R(void) {
+    let r = ws_setsockopt(
+        s,
+        @intCast(i32, SOL_SOCKET),
+        SO_UPDATE_ACCEPT_CONTEXT,
+        @ptrCast(^opaque, ^listener),
+        @sizeOf(Socket),
+    );
+    return if (r == SOCKET_ERROR) .err(wsa_errno()) else .ok;
+};
+
+/// Starts connecting the bound socket `s` to `addr`
+pub const start_connect = fn(
+    s: Socket,
+    addr: ^opaque,
+    len: u32,
+    overlapped: ^mut Overlapped,
+): R(void) {
+    let connect_ex = @ptrFromInt(ConnectEx, extension(s, WSAID_CONNECTEX)?);
+    let mut sent: u32 = 0;
+    if (connect_ex(s, addr, @intCast(i32, len), nullptr, 0, ^mut sent, overlapped) != 0) return .ok;
+    return pending_or(wsa_errno());
+};
+
+/// Lets a socket `start_connect` connected use the rest of winsock
+pub const connected = fn(s: Socket): R(void) {
+    let r = ws_setsockopt(s, @intCast(i32, SOL_SOCKET), SO_UPDATE_CONNECT_CONTEXT, nullptr, 0);
+    return if (r == SOCKET_ERROR) .err(wsa_errno()) else .ok;
+};
+
+/// Starts receiving into `buf`
+pub const start_recv = fn(s: Socket, buf: []mut u8, overlapped: ^mut Overlapped): R(void) {
+    let mut one: WsaBuf = .{ .len = @intCast(u32, @min(buf.len, 0xffffffff)), .buf = buf.ptr };
+    let mut flags: u32 = 0;
+    if (WSARecv(s, ^mut one, 1, nullptr, ^mut flags, overlapped, nullptr) == 0) return .ok;
+    return pending_or(wsa_errno());
+};
+
+/// Starts sending from `buf`
+pub const start_send = fn(s: Socket, buf: []u8, overlapped: ^mut Overlapped): R(void) {
+    let mut one: WsaBuf =
+        .{ .len = @intCast(u32, @min(buf.len, 0xffffffff)), .buf = @constCast(buf.ptr) };
+    if (WSASend(s, ^mut one, 1, nullptr, 0, overlapped, nullptr) == 0) return .ok;
+    return pending_or(wsa_errno());
+};
+
+/// Starts receiving a datagram into `buf`, its sender written to `from` and `from_len`, which
+/// must stay where they are until it completes
+pub const start_recv_from = fn(
+    s: Socket,
+    buf: []mut u8,
+    from: ^mut opaque,
+    from_len: ^mut i32,
+    overlapped: ^mut Overlapped,
+): R(void) {
+    let mut one: WsaBuf = .{ .len = @intCast(u32, @min(buf.len, 0xffffffff)), .buf = buf.ptr };
+    let mut flags: u32 = 0;
+    if (WSARecvFrom(s, ^mut one, 1, nullptr, ^mut flags, from, from_len, overlapped, nullptr) ==
+        0) return .ok;
+    return pending_or(wsa_errno());
+};
+
+/// Starts sending `buf` as one datagram to `to`
+pub const start_send_to = fn(
+    s: Socket,
+    buf: []u8,
+    to: ^opaque,
+    to_len: u32,
+    overlapped: ^mut Overlapped,
+): R(void) {
+    let mut one: WsaBuf =
+        .{ .len = @intCast(u32, @min(buf.len, 0xffffffff)), .buf = @constCast(buf.ptr) };
+    if (WSASendTo(s, ^mut one, 1, nullptr, 0, to, @intCast(i32, to_len), overlapped, nullptr) ==
+        0) return .ok;
+    return pending_or(wsa_errno());
+};
+
+/// Starts reading from an overlapped file or pipe into `buf`
+pub const start_read = fn(h: Handle, buf: []mut u8, overlapped: ^mut Overlapped): R(void) {
+    if (ReadFile(
+        h,
+        buf.ptr,
+        @intCast(u32, @min(buf.len, 0xffffffff)),
+        nullptr,
+        @ptrCast(^mut opaque, overlapped),
+    ) != 0) return .ok;
+    return pending_or(@fromBackingInt(GetLastError()));
+};
+
+/// Starts writing from `buf` to an overlapped file or pipe
+pub const start_write = fn(h: Handle, buf: []u8, overlapped: ^mut Overlapped): R(void) {
+    if (WriteFile(
+        h,
+        buf.ptr,
+        @intCast(u32, @min(buf.len, 0xffffffff)),
+        nullptr,
+        @ptrCast(^mut opaque, overlapped),
+    ) != 0) return .ok;
+    return pending_or(@fromBackingInt(GetLastError()));
+};
+
+// Numbers the pipes this process makes, so each has a name of its own
+let mut pipe_count: u32 = 0;
+
+/// A pipe both of whose ends are overlapped: a named pipe this process alone opens
+pub const pipe = fn(): R([2]Handle) {
+    pipe_count += 1;
+    let mut name: [64]u16 = @splat(0);
+    let prefix = "\\\\.\\pipe\\ghoti.";
+    for (prefix, 0..) |c, i| {
+        name[i] = c;
+    }
+    let mut at = prefix.len;
+    at = write_number(name[0..], at, GetCurrentProcessId());
+    name[at] = '.';
+    at = write_number(name[0..], at + 1, pipe_count);
+    let reader = CreateNamedPipeW(
+        ^name[0],
+        PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+        PIPE_REJECT_REMOTE_CLIENTS,
+        1,
+        65536,
+        65536,
+        0,
+        nullptr,
+    );
+    if (reader == INVALID_HANDLE_VALUE) return .err(@fromBackingInt(GetLastError()));
+    let writer = CreateFileW(
+        ^name[0],
+        GENERIC_WRITE,
+        0,
+        nullptr,
+        OPEN_EXISTING,
+        FILE_FLAG_OVERLAPPED,
+        nullptr,
+    );
+    if (writer == INVALID_HANDLE_VALUE) {
+        let e = GetLastError();
+        _ = CloseHandle(reader);
+        return .err(@fromBackingInt(e));
+    }
+    return .ok(.{ reader, writer });
+};
+
+// Writes `n` in decimal into `out` from `at`, giving where it ends
+const write_number = fn(out: []mut u16, at: usize, n: u32): usize {
+    let mut digits: [10]u16 = undefined;
+    let mut len: usize = 0;
+    let mut left = n;
+    loop {
+        digits[len] = @as(u16, '0') + @intCast(u16, left % 10);
+        len += 1;
+        left /= 10;
+        if (left == 0) break;
+    }
+    for (0..len) |i| {
+        out[at + i] = digits[len - 1 - i];
+    }
+    return at + len;
+};
+
 pub const random_bytes = fn(buf: []mut u8): R(void) {
     if (buf.len > 0uz) {
         _ = ProcessPrng(buf.ptr, buf.len);

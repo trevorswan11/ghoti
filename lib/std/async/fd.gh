@@ -123,7 +123,116 @@ const Result = std.Result;
             .writer = .{ .ev = ^mut ev, .fd = ends[1] },
         });
     };
+}
 
+@cfg (std.os.HAS_BACKEND and os == .windows) {
+    const sys = std.os.backend;
+    const iocp = std.async.iocp;
+    const Handle = sys.Handle;
+
+    // A read whose pipe closed is the end of it
+    const at_end = fn(r: Result(usize, Error)): Result(usize, Error) {
+        return match (r) {
+            .err(|e|) => if (e == .broken_pipe) .ok(0) else .err(e),
+            .ok(|n|) => .ok(n),
+        };
+    };
+
+    /// Reads what has arrived on the overlapped handle `h` into `buf`, waiting until something
+    /// has. 0 is end of file
+    pub const read = async fn(ev: ^mut Loop, h: Handle, buf: []mut u8): Result(usize, Error) {
+        let mut op: iocp.Completion = .{ .handle = h };
+        match (sys.start_read(h, buf, ^mut op.overlapped)) {
+            .ok => {},
+            .err(|e|) => return at_end(.err(.from_os(e))),
+        }
+        return at_end(ev.completed(^mut op).await);
+    };
+
+    /// Writes some of `buf` to the overlapped handle `h`, and tells how much
+    pub const write = async fn(ev: ^mut Loop, h: Handle, buf: []u8): Result(usize, Error) {
+        let mut op: iocp.Completion = .{ .handle = h };
+        match (sys.start_write(h, buf, ^mut op.overlapped)) {
+            .ok => {},
+            .err(|e|) => return .err(.from_os(e)),
+        }
+        return ev.completed(^mut op).await;
+    };
+
+    /// Writes all of `buf` to `h`
+    pub const write_all = async fn(ev: ^mut Loop, h: Handle, buf: []u8): Result(void, Error) {
+        let mut done: usize = 0;
+        while (done < buf.len) {
+            done += write(ev, h, buf[done..]).await?;
+        }
+        return .ok;
+    };
+
+    /// Closes `h`, which nothing may be reading or writing
+    pub const close = fn(ev: ^mut Loop, h: Handle): void {
+        _ = ev;
+        _ = sys.close(h);
+    };
+
+    // Names a pipe end's own methods don't hide
+    const read_fd = read;
+    const write_fd = write;
+    const write_all_fd = write_all;
+    const close_fd = close;
+
+    /// One end of a pipe
+    pub const PipeEnd = struct {
+        ev: ^mut Loop,
+        h: Handle,
+
+        /// Reads what has arrived into `buf`, waiting until something has. 0 means the write end
+        /// closed
+        pub const read = async fn(&mut self, buf: []mut u8): Result(usize, Error) {
+            return read_fd(self.ev, self.h, buf).await;
+        };
+
+        /// Writes some of `buf`, and tells how much
+        pub const write = async fn(&mut self, buf: []u8): Result(usize, Error) {
+            return write_fd(self.ev, self.h, buf).await;
+        };
+
+        /// Writes all of `buf`
+        pub const write_all = async fn(&mut self, buf: []u8): Result(void, Error) {
+            return write_all_fd(self.ev, self.h, buf).await;
+        };
+
+        /// Closes this end. Nothing may be reading or writing it
+        pub const close = fn(&mut self): void {
+            close_fd(self.ev, self.h);
+        };
+    };
+
+    /// A pipe: what's written to `writer` is read from `reader`
+    pub const Pipe = struct {
+        pub reader: PipeEnd,
+        pub writer: PipeEnd,
+    };
+
+    /// A new pipe on `ev`, both ends overlapped
+    pub const pipe = fn(ev: &mut Loop): Result(Pipe, Error) {
+        let ends = match (sys.pipe()) {
+            .ok(|e|) => e,
+            .err(|e|) => return .err(.from_os(e)),
+        };
+        errdefer {
+            _ = sys.close(ends[0]);
+            _ = sys.close(ends[1]);
+        }
+        ev.associate(ends[0])?;
+        ev.associate(ends[1])?;
+        return .ok(.{
+            .reader = .{ .ev = ^mut ev, .h = ends[0] },
+            .writer = .{ .ev = ^mut ev, .h = ends[1] },
+        });
+    };
+}
+
+@cfg (std.os.HAS_BACKEND) {
     @[testing] const through_pipe = async fn(ev: &mut Loop): Result(bool, Error) {
         let mut ends = pipe(ev)?;
         defer ends.reader.close();

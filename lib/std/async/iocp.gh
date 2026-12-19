@@ -1,0 +1,181 @@
+//! The Windows poller: an I/O completion port, which reports each overlapped call as it finishes
+import std;
+
+const win32 = std.os.backend;
+const Waker = builtin.Waker;
+const Option = builtin.Option;
+const Context = builtin.Context;
+const Poll = builtin.Poll;
+const Allocator = std.mem.Allocator;
+const Handle = win32.Handle;
+const Error = std.io.Error;
+const Loop = std.async.Loop;
+
+/// Windows waits for calls to complete rather than for descriptors to become ready, so only
+/// completions are waited for here
+pub const Interest = enum { read, write };
+
+/// An NTSTATUS saying the call was cancelled before it finished
+const STATUS_CANCELLED: u32 = 0xc0000120;
+
+/// One overlapped call in flight: what the kernel and the completion port share, and who waits
+/// for it. It lives in the frame of the future that started the call, which can't move or end
+/// while the call runs, since cancelling waits for the completion
+pub const Completion = struct {
+    pub overlapped: win32.Overlapped = .{},
+    /// What `CancelIoEx` asks to stop
+    pub handle: Handle,
+    done: bool = false,
+    bytes: u32 = 0,
+    status: u32 = 0,
+    waker: Option(Waker) = .none,
+    cancel_asked: bool = false,
+
+    /// What the call gave: its byte count, or the error it finished with
+    pub const result = fn(&self): std.Result(usize, Error) {
+        if (self.status == 0) return .ok(@as(usize, self.bytes));
+        return .err(.from_os(win32.status_errno(self.status)));
+    };
+};
+
+/// A future that is ready once the call `op` started completes. The call must have been started,
+/// so a completion is on its way
+pub const Completed = struct {
+    ev: ^mut Loop,
+    op: ^mut Completion,
+
+    pub const poll = fn(&mut self, cx: &mut Context): Poll(std.Result(usize, Error)) {
+        if (self.op.done) return .{ .ready = self.op.result() };
+        self.op.waker = .{ .some = cx.waker };
+        return .pending;
+    };
+
+    /// Asks the call to stop, and waits for its completion, which says whether it finished anyway
+    pub const poll_cancel = fn(
+        &mut self,
+        cx: &mut Context,
+    ): Poll(Option(std.Result(usize, Error))) {
+        if (!self.op.done) {
+            if (!self.op.cancel_asked) {
+                self.op.cancel_asked = true;
+                win32.cancel_io(self.op.handle, ^mut self.op.overlapped);
+            }
+            self.op.waker = .{ .some = cx.waker };
+            return .pending;
+        }
+        if (self.op.status == STATUS_CANCELLED) return .{ .ready = .none };
+        return .{ .ready = .{ .some = self.op.result() } };
+    };
+};
+
+/// Waits for the call `op` started on `ev`, which counted it
+pub const waiting_for = fn(ev: ^mut Loop, op: ^mut Completion): Completed {
+    return .{ .ev = ev, .op = op };
+};
+
+impl builtin.Future for Completed {
+    const Output = std.Result(usize, Error);
+}
+
+pub const Poller = struct {
+    // The completion port, or none for a loop that can't wait for I/O, as a virtual one
+    port: Option(Handle),
+    /// How many calls are in flight, so the loop knows waiting for completions can help
+    pub waiting: usize = 0,
+
+    pub const init = fn(): std.Result(Poller, Error) {
+        match (win32.winsock_start()) {
+            .ok => {},
+            .err(|e|) => return .err(.from_os(e)),
+        }
+        return match (win32.completion_port()) {
+            .ok(|port|) => .ok(.{ .port = .{ .some = port } }),
+            .err(|e|) => {
+                win32.winsock_end();
+                return .err(.from_os(e));
+            },
+        };
+    };
+
+    /// A poller with nothing to poll, for a loop whose clock is virtual
+    pub const none = fn(): Poller {
+        return .{ .port = .none };
+    };
+
+    pub const deinit = fn(&mut self, alloc: Allocator): void {
+        _ = alloc;
+        if (self.port) |port| {
+            _ = win32.close(port);
+            win32.winsock_end();
+        }
+    };
+
+    /// Sends `h`'s completions to this loop
+    pub const associate = fn(&mut self, h: Handle): std.Result(void, Error) {
+        let port = match (self.port) {
+            .some(|p|) => p,
+            .none => @panic("a loop with a virtual clock can't wait for I/O"),
+        };
+        return match (win32.associate(port, h)) {
+            .ok => .ok,
+            .err(|e|) => .err(.from_os(e)),
+        };
+    };
+
+    pub const arm = fn(
+        &mut self,
+        alloc: Allocator,
+        fd: i32,
+        interest: Interest,
+        waker: Waker,
+    ): std.Result(void, Error) {
+        _ = self;
+        _ = alloc;
+        _ = fd;
+        _ = interest;
+        _ = waker;
+        @panic("Windows waits for completions, so `ready_for` has nothing to wait on");
+    };
+
+    pub const still_waiting = fn(&mut self, fd: i32, interest: Interest, waker: Waker): bool {
+        _ = self;
+        _ = fd;
+        _ = interest;
+        _ = waker;
+        return false;
+    };
+
+    pub const disarm = fn(&mut self, fd: i32, interest: Interest): void {
+        _ = self;
+        _ = fd;
+        _ = interest;
+    };
+
+    pub const forget = fn(&mut self, fd: i32): void {
+        _ = self;
+        _ = fd;
+    };
+
+    /// Waits up to `timeout_ms`, or with no limit for `-1`, and wakes whoever waits for each
+    /// call that completed
+    pub const wait = fn(&mut self, timeout_ms: i32): std.Result(void, Error) {
+        let port = match (self.port) {
+            .some(|p|) => p,
+            .none => return .ok,
+        };
+        let mut entries: [64]win32.OverlappedEntry = undefined;
+        let count = match (win32.dequeue(port, entries[0..], timeout_ms)) {
+            .ok(|n|) => n,
+            .err(|e|) => return .err(.from_os(e)),
+        };
+        for (entries[0..count]) |entry| {
+            let op = @fieldParentPtr(Completion, "overlapped", entry.overlapped);
+            op.done = true;
+            op.bytes = entry.bytes;
+            op.status = @truncate(u32, op.overlapped.internal);
+            self.waiting -= 1;
+            if (op.waker) |waker| waker.wake();
+        }
+        return .ok;
+    };
+};
