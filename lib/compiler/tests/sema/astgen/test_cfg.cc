@@ -1,8 +1,6 @@
 #include <algorithm>
-#include <array>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -10,19 +8,23 @@
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <stdx/option.hh>
+#include <stdx/types.hh>
 
+#include "catch2/catch_message.hpp"
+#include "compiler/arena.hh"
 #include "compiler/ast/ast.hh"
 #include "compiler/ast/expression.hh"
-#include "compiler/codegen/target.hh"
-#include "compiler/sema/cfg_atoms.hh"
+#include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/uir/dumper.hh"
+#include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/error.hh"
 #include "compiler/syntax/parser.hh"
 #include "helpers/ast.hh"
 #include "helpers/astgen.hh"
+#include "helpers/common.hh"
 #include "helpers/sema.hh"
-#include "support/test.hh"
+#include "support/diagnostic.hh"
 
 namespace ghoti::tests {
 

@@ -3,12 +3,13 @@
 #include <string_view>
 #include <utility>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <stdx/types.hh>
 
 #include "support/path_utils.hh"
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
-#include "support/test.hh"
 
 namespace ghoti::tests {
 
