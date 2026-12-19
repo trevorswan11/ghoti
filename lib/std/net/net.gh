@@ -50,10 +50,8 @@ pub const Address = union(enum) {
     };
 };
 
-@cfg (std.os.HAS_BACKEND and (os == .linux or os == .macos)) {
+@cfg (std.os.HAS_BACKEND) {
     const sys = std.os.backend;
-    const Handle = sys.Handle;
-    const fd_ops = std.async.fd;
 
     // A port in network byte order, which is big-endian
     const net_port = fn(port: u16): u16 {
@@ -178,6 +176,11 @@ pub const Address = union(enum) {
             .err(|e|) => .err(.from_os(e)),
         };
     };
+}
+
+@cfg (std.os.HAS_BACKEND and (os == .linux or os == .macos)) {
+    const Handle = sys.Handle;
+    const fd_ops = std.async.fd;
 
     // A new socket bound to `addr`
     const bound = fn(addr: Address, kind: u32): Result(Handle, Error) {
@@ -339,7 +342,191 @@ pub const Address = union(enum) {
             fd_ops.close(self.ev, self.fd);
         };
     };
+}
 
+@cfg (std.os.HAS_BACKEND and os == .windows) {
+    const iocp = std.async.iocp;
+    const Socket = sys.Socket;
+
+    // A new overlapped socket whose completions go to `ev`, closed again if that fails
+    const loop_socket = fn(ev: ^mut Loop, family: u16, kind: u32): Result(Socket, Error) {
+        let s = check(Socket, sys.socket(family, kind))?;
+        errdefer sys.close_socket(s);
+        ev.associate(sys.socket_handle(s))?;
+        return .ok(s);
+    };
+
+    // A socket for `addr`'s family, bound to `addr`, whose completions go to `ev`
+    const bound_socket = fn(ev: ^mut Loop, addr: Address, kind: u32): Result(Socket, Error) {
+        let s = loop_socket(ev, family_of(addr), kind)?;
+        errdefer sys.close_socket(s);
+        let sa = Sockaddr.of(addr);
+        check(void, sys.bind(s, sa.ptr(), sa.len))?;
+        return .ok(s);
+    };
+
+    const local_of = fn(s: Socket): Result(Address, Error) {
+        let mut sa: Sockaddr = .{};
+        check(void, sys.getsockname(s, sa.mut_ptr(), ^mut sa.len))?;
+        return .ok(sa.address());
+    };
+
+    // Starts a call with `start` on the socket `s`, then waits for it to complete
+    const receive = async fn(ev: ^mut Loop, s: Socket, buf: []mut u8): Result(usize, Error) {
+        let mut op: iocp.Completion = .{ .handle = sys.socket_handle(s) };
+        check(void, sys.start_recv(s, buf, ^mut op.overlapped))?;
+        return ev.completed(^mut op).await;
+    };
+
+    const send_some = async fn(ev: ^mut Loop, s: Socket, buf: []u8): Result(usize, Error) {
+        let mut op: iocp.Completion = .{ .handle = sys.socket_handle(s) };
+        check(void, sys.start_send(s, buf, ^mut op.overlapped))?;
+        return ev.completed(^mut op).await;
+    };
+
+    /// A socket that waits for TCP connections
+    pub const TcpListener = struct {
+        ev: ^mut Loop,
+        s: Socket,
+        family: u16,
+
+        /// Listens on `addr`, as soon as this returns
+        pub const bind = fn(ev: &mut Loop, addr: Address): Result(TcpListener, Error) {
+            let s = bound_socket(^mut ev, addr, sys.SOCK_STREAM)?;
+            errdefer sys.close_socket(s);
+            check(void, sys.listen(s, 128))?;
+            return .ok(.{ .ev = ^mut ev, .s = s, .family = family_of(addr) });
+        };
+
+        /// The address it listens on, which tells the port a bind to port 0 got
+        pub const local_address = fn(&self): Result(Address, Error) {
+            return local_of(self.s);
+        };
+
+        /// Waits for the next connection
+        pub const accept = async fn(&mut self): Result(TcpStream, Error) {
+            let into = loop_socket(self.ev, self.family, sys.SOCK_STREAM)?;
+            errdefer sys.close_socket(into);
+            // `AcceptEx` writes both addresses here, each with 16 bytes of its own to spare
+            let mut addresses: [288]u8 = undefined;
+            let mut op: iocp.Completion = .{ .handle = sys.socket_handle(self.s) };
+            check(void, sys.start_accept(self.s, into, addresses[0..], ^mut op.overlapped))?;
+            _ = self.ev.completed(^mut op).await?;
+            check(void, sys.accepted(self.s, into))?;
+            return .ok(.{ .ev = self.ev, .s = into });
+        };
+
+        /// Stops listening. Nothing may be accepting from it
+        pub const close = fn(&mut self): void {
+            sys.close_socket(self.s);
+        };
+    };
+
+    /// A TCP connection
+    pub const TcpStream = struct {
+        ev: ^mut Loop,
+        s: Socket,
+
+        /// Connects to `addr`
+        pub const connect = async fn(ev: &mut Loop, addr: Address): Result(TcpStream, Error) {
+            // `ConnectEx` takes a bound socket, so it binds to any port first
+            let here = match (addr) {
+                .ipv4 => Address.any(0),
+                .ipv6 => Address.v6(@splat(0), 0),
+            };
+            let s = bound_socket(^mut ev, here, sys.SOCK_STREAM)?;
+            errdefer sys.close_socket(s);
+            let sa = Sockaddr.of(addr);
+            let mut op: iocp.Completion = .{ .handle = sys.socket_handle(s) };
+            check(void, sys.start_connect(s, sa.ptr(), sa.len, ^mut op.overlapped))?;
+            _ = ev.completed(^mut op).await?;
+            check(void, sys.connected(s))?;
+            return .ok(.{ .ev = ^mut ev, .s = s });
+        };
+
+        /// Reads what has arrived into `buf`, waiting until something has. 0 means the peer
+        /// stopped sending
+        pub const read = async fn(&mut self, buf: []mut u8): Result(usize, Error) {
+            return receive(self.ev, self.s, buf).await;
+        };
+
+        /// Sends some of `buf`, waiting until any can be sent, and tells how much
+        pub const write = async fn(&mut self, buf: []u8): Result(usize, Error) {
+            return send_some(self.ev, self.s, buf).await;
+        };
+
+        /// Sends all of `buf`
+        pub const write_all = async fn(&mut self, buf: []u8): Result(void, Error) {
+            let mut done: usize = 0;
+            while (done < buf.len) {
+                done += send_some(self.ev, self.s, buf[done..]).await?;
+            }
+            return .ok;
+        };
+
+        /// Stops sending, so the peer reads end of file, while reading still works
+        pub const shutdown_write = fn(&mut self): Result(void, Error) {
+            return check(void, sys.shutdown(self.s, sys.SD_SEND));
+        };
+
+        pub const local_address = fn(&self): Result(Address, Error) {
+            return local_of(self.s);
+        };
+
+        /// Closes the connection. Nothing may be reading or writing it
+        pub const close = fn(&mut self): void {
+            sys.close_socket(self.s);
+        };
+    };
+
+    /// What `UdpSocket.recv_from` gives
+    pub const Received = struct {
+        pub len: usize,
+        pub from: Address,
+    };
+
+    /// A UDP socket, sending and receiving separate datagrams
+    pub const UdpSocket = struct {
+        ev: ^mut Loop,
+        s: Socket,
+
+        pub const bind = fn(ev: &mut Loop, addr: Address): Result(UdpSocket, Error) {
+            return .ok(.{ .ev = ^mut ev, .s = bound_socket(^mut ev, addr, sys.SOCK_DGRAM)? });
+        };
+
+        pub const local_address = fn(&self): Result(Address, Error) {
+            return local_of(self.s);
+        };
+
+        /// Sends `buf` as one datagram to `to`
+        pub const send_to = async fn(&mut self, buf: []u8, to: Address): Result(usize, Error) {
+            let sa = Sockaddr.of(to);
+            let mut op: iocp.Completion = .{ .handle = sys.socket_handle(self.s) };
+            check(void, sys.start_send_to(self.s, buf, sa.ptr(), sa.len, ^mut op.overlapped))?;
+            return self.ev.completed(^mut op).await;
+        };
+
+        /// Receives one datagram into `buf`, cut to its length when longer
+        pub const recv_from = async fn(&mut self, buf: []mut u8): Result(Received, Error) {
+            let mut sa: Sockaddr = .{};
+            let mut from_len: i32 = 128;
+            let mut op: iocp.Completion = .{ .handle = sys.socket_handle(self.s) };
+            check(
+                void,
+                sys.start_recv_from(self.s, buf, sa.mut_ptr(), ^mut from_len, ^mut op.overlapped),
+            )?;
+            let n = self.ev.completed(^mut op).await?;
+            return .ok(.{ .len = n, .from = sa.address() });
+        };
+
+        /// Closes the socket. Nothing may be sending or receiving on it
+        pub const close = fn(&mut self): void {
+            sys.close_socket(self.s);
+        };
+    };
+}
+
+@cfg (std.os.HAS_BACKEND) {
     // Accepts one connection and sends back what it reads until the client stops sending
     @[testing] const echo_one = async fn(listener: &mut TcpListener): Result(usize, Error) {
         let mut conn = listener.accept().await?;

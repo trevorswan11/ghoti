@@ -13,16 +13,18 @@ const AllocError = std.mem.AllocError;
 const OutputOf = combinators.Output;
 
 @cfg (std.os.HAS_BACKEND and os == .linux) {
-    import "epoll.gh" as poller;
+    import "epoll.gh" as poller_impl;
 } else @cfg (os == .macos) {
-    import "kqueue.gh" as poller;
+    import "kqueue.gh" as poller_impl;
+} else @cfg (std.os.HAS_BACKEND and os == .windows) {
+    import "iocp.gh" as poller_impl;
 } else {
-    import "no_poller.gh" as poller;
+    import "no_poller.gh" as poller_impl;
 }
 
-const Poller = poller.Poller;
+const Poller = poller_impl.Poller;
 /// What `Loop.ready_for` waits for a descriptor to allow
-pub const Interest = poller.Interest;
+pub const Interest = poller_impl.Interest;
 
 // `future` moved out of its place: a compiler-made one through `take`, which leaves it finished,
 // and any other by copy
@@ -319,6 +321,25 @@ pub const Loop = struct {
     pub const ready_for = fn(&mut self, fd: i32, interest: Interest): ReadyFor {
         return .{ .ev = ^mut self, .fd = fd, .interest = interest };
     };
+    @cfg (std.os.HAS_BACKEND and os == .windows) {
+        /// Sends `h`'s completions to this loop, which overlapped calls on it then report to
+        pub const associate = fn(&mut self, h: std.os.backend.Handle): std.Result(
+            void,
+            std.io.Error
+        ) {
+            return self.poller.associate(h);
+        };
+
+        /// A future that waits for the overlapped call `op` started, which the loop counts while
+        /// it runs. The call must have been started, so its completion is on its way
+        pub const completed = fn(
+            &mut self,
+            op: ^mut poller_impl.Completion,
+        ): poller_impl.Completed {
+            self.poller.waiting += 1;
+            return poller_impl.waiting_for(^mut self, op);
+        };
+    }
 
     /// Forgets `fd` before it closes, so its number can be reused. Nothing may wait on it
     pub const forget = fn(&mut self, fd: i32): void {
