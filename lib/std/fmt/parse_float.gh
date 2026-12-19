@@ -91,8 +91,7 @@ const math = std.math;
     let actual = @bitCast(Bits, parse_float_literal(T, s).unwrap());
     let want = @bitCast(Bits, expected);
     if (actual != want) {
-        let mut err = std.io.stderr()!;
-        std.fmt.format(&mut err, "'{}' parsed to {:x} instead of {:x}\n", s, actual, want)!;
+        _ = std.io.eprintln("'{}' parsed to {:x} instead of {:x}", s, actual, want);
         @expect(false);
     }
 };

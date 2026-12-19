@@ -435,16 +435,16 @@ pub const Allocator = struct {
         @[inline(.never), testing] pub const exercise = fn(
             &mut self,
             comptime variant: usize,
-        ): Sites {
+        ): std.Result(Sites, AllocError) {
             let a = self.allocator();
             let mut sites: Sites = undefined;
 
-            let p = a.create(u64)!;
+            let p = a.create(u64)?;
             sites.create = self.last_alloc;
             a.destroy(p);
             sites.destroy = self.last_free;
 
-            let buf = a.alloc(u32, 16uz + variant)!;
+            let buf = a.alloc(u32, 16uz + variant)?;
             sites.alloc = self.last_alloc;
             @expect(a.resize(buf, 8uz));
             sites.resize = self.last_resize;
@@ -458,26 +458,26 @@ pub const Allocator = struct {
             sites.remap = self.last_remap;
 
             // Growing remap is refused, so realloc allocates, copies and frees.
-            let grown = a.realloc(shrunk, 64uz)!;
+            let grown = a.realloc(shrunk, 64uz)?;
             sites.realloc_remap = self.last_remap;
             sites.realloc_alloc = self.last_alloc;
             sites.realloc_free = self.last_free;
             a.free(grown);
             sites.free = self.last_free;
 
-            let d = a.dupe(u8, "ghoti")!;
+            let d = a.dupe(u8, "ghoti")?;
             sites.dupe = self.last_alloc;
             a.free(d);
-            let z = a.dupeZ(u8, "ghoti")!;
+            let z = a.dupeZ(u8, "ghoti")?;
             sites.dupeZ = self.last_alloc;
             a.free(z);
 
             let layout: Layout = .from_size_align(24uz + variant, 16);
-            let l = a.alloc_layout(layout)!;
+            let l = a.alloc_layout(layout)?;
             sites.alloc_layout = self.last_alloc;
             a.free_layout(l, layout);
             sites.free_layout = self.last_free;
-            return sites;
+            return .ok(sites);
         };
     };
 
@@ -546,8 +546,8 @@ pub const Allocator = struct {
 
     test Allocator "methods pass the user call site as ret_addr" {
         let mut rec: RecordingAllocator = .{};
-        let x = rec.exercise(0uz);
-        let y = rec.exercise(1uz);
+        let x = rec.exercise(0uz)?;
+        let y = rec.exercise(1uz)?;
 
         @expect(x.create != 0uz and x.create != y.create, "create");
         @expect(x.destroy != 0uz and x.destroy != y.destroy, "destroy");

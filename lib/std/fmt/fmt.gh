@@ -394,14 +394,12 @@ const wrapped = fn(f: &mut Formatter, open: []u8, inner: auto): Result(void, Err
     match (buf_print(backing[..], fmt, args...)) {
         .ok(|written|) => {
             if (expected != written) {
-                let mut err = std.io.stderr()!;
-                format(&mut err, "expected '{}' but got '{}'\n", expected, written)!;
+                _ = std.io.eprintln("expected '{}' but got '{}'", expected, written);
                 @expect(false);
             }
         },
         .err(|e|) => {
-            let mut err = std.io.stderr()!;
-            format(&mut err, "expected '{}' but formatting failed with {}\n", expected, e)!;
+            _ = std.io.eprintln("expected '{}' but formatting failed with {}", expected, e);
             @expect(false, "format failed");
         },
     }
