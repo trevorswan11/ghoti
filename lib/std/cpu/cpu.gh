@@ -65,6 +65,17 @@ pub const detect = fn(): builtin.CpuFeatureSet {
     return set;
 };
 
+test detect "finds every feature the code was compiled for" {
+    let found = detect();
+    for (0..found.words.len) |i| {
+        @expect((found.words[i] & builtin.cpu.features.words[i]) == builtin.cpu.features.words[i]);
+    }
+    @cfg (arch == .x86_64) {
+        @expect(found.has(.sse2));
+        @expect(found.has(.@"64bit"));
+    }
+}
+
 /// Whether bit `n` of `word` is set
 const bit = fn(word: u64, n: u6): bool {
     return ((word >> @as(u64, n)) & 1) != 0;
@@ -442,17 +453,6 @@ const bit = fn(word: u64, n: u6): bool {
             on(set, .sve2, 47);
         };
     };
-}
-
-test detect "finds every feature the code was compiled for" {
-    let found = detect();
-    for (0..found.words.len) |i| {
-        @expect((found.words[i] & builtin.cpu.features.words[i]) == builtin.cpu.features.words[i]);
-    }
-    @cfg (arch == .x86_64) {
-        @expect(found.has(.sse2));
-        @expect(found.has(.@"64bit"));
-    }
 }
 
 @cfg (arch == .x86_64) {

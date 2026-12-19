@@ -523,192 +523,6 @@ pub const HashSet = fn(
     };
 };
 
-/// A view into a single value's slot of a `HashSet`, either full or empty.
-///
-/// An entry is invalidated by any change to its set not made through the entry itself.
-pub const Entry = fn(comptime K: type): type {
-    return union(enum) {
-        /// An equal value is in the set.
-        occupied: OccupiedEntry(K),
-        /// No equal value is in the set but room for one is reserved.
-        vacant: VacantEntry(K),
-
-        /// Inserts the value if it's missing, and returns the entry.
-        pub const insert = fn(self): OccupiedEntry(K) {
-            return match (self) {
-                .occupied(|occupied|) => occupied,
-                .vacant(|vacant|) => vacant.insert(),
-            };
-        };
-
-        /// Inserts the value if it's missing.
-        pub const or_insert = fn(self): void {
-            _ = self.insert();
-        };
-
-        /// Returns a reference to the entry's value: the stored one if occupied, else the one
-        /// given to `HashSet.entry`.
-        pub const get = fn(&self): &K {
-            return match (self) {
-                .occupied => self.occupied.get(),
-                .vacant => &self.vacant.value,
-            };
-        };
-    };
-};
-
-/// A view into a full slot of a `HashSet`.
-///
-/// An entry is invalidated by any change to its set not made through the entry itself.
-pub const OccupiedEntry = fn(comptime K: type): type {
-    return struct {
-        inner: table_.OccupiedEntry(K),
-
-        /// Returns a reference to the stored value.
-        pub const get = fn(&self): &K {
-            return self.inner.get();
-        };
-
-        /// Removes and returns the stored value.
-        pub const remove = fn(self): K {
-            return self.inner.remove().0;
-        };
-    };
-};
-
-/// A view into an empty slot of a `HashSet`, with room reserved for the value.
-///
-/// An entry is invalidated by any change to its set not made through the entry itself.
-pub const VacantEntry = fn(comptime K: type): type {
-    return struct {
-        inner: table_.VacantEntry(K),
-        /// The value given to `HashSet.entry`.
-        pub value: K,
-
-        /// Returns the value without inserting it.
-        pub const into_value = fn(self): K {
-            return self.value;
-        };
-
-        /// Inserts the value and returns the now-occupied entry.
-        /// Room was reserved when the entry was made so this cannot fail.
-        pub const insert = fn(self): OccupiedEntry(K) {
-            return .{ .inner = self.inner.insert(self.value) };
-        };
-    };
-};
-
-/// Iterator over every value of a `HashSet`, from `HashSet.iter`.
-pub const Iter = fn(comptime K: type): type {
-    return struct {
-        inner: table_.Iter(K, &K),
-
-        /// The next value.
-        pub const next = fn(&mut self): Option(&K) {
-            return self.inner.next();
-        };
-
-        /// The number of values left to yield.
-        @[inline(.always)] pub const len = fn(&self): usize {
-            return self.inner.len();
-        };
-    };
-};
-
-/// Iterator that removes and returns every value of a `HashSet`, from `HashSet.drain`.
-pub const Drain = fn(comptime K: type): type {
-    return struct {
-        inner: table_.Drain(K),
-
-        /// Removes and returns the next value.
-        pub const next = fn(&mut self): Option(K) {
-            return self.inner.next();
-        };
-
-        /// The number of values left to yield.
-        @[inline(.always)] pub const len = fn(&self): usize {
-            return self.inner.len();
-        };
-    };
-};
-
-/// Iterator that removes and returns the values a predicate selects, from
-/// `HashSet.extract_if`.
-pub const ExtractIf = fn(comptime K: type): type {
-    return struct {
-        inner: table_.ExtractIf(K),
-
-        /// Removes and returns the next value `pred` selects, or `.none` once every value has
-        /// been checked.
-        pub const next = fn(&mut self, pred: impl Fn(value: &K): bool): Option(K) {
-            return self.inner.next(fn(value: &mut K): bool {
-                return pred(value);
-            });
-        };
-    };
-};
-
-/// Iterator over the values of one `HashSet` missing from another, from `HashSet.difference`.
-pub const Difference = fn(comptime K: type, comptime H: type): type {
-    return struct {
-        inner: table_.Iter(K, &K),
-        other: &HashSet(K, H),
-
-        /// The next value missing from the other set.
-        pub const next = fn(&mut self): Option(&K) {
-            while (self.inner.next()) |value| {
-                if (!self.other.has_value(value)) return .some(value);
-            }
-            return .none;
-        };
-    };
-};
-
-/// Iterator over the values in exactly one of two `HashSet`s, from
-/// `HashSet.symmetric_difference`.
-pub const SymmetricDifference = fn(comptime K: type, comptime H: type): type {
-    return struct {
-        first: Difference(K, H),
-        second: Difference(K, H),
-
-        /// The next value in only one of the sets.
-        pub const next = fn(&mut self): Option(&K) {
-            if (self.first.next()) |value| return .some(value);
-            return self.second.next();
-        };
-    };
-};
-
-/// Iterator over the values in both of two `HashSet`s, from `HashSet.intersection`.
-pub const Intersection = fn(comptime K: type, comptime H: type): type {
-    return struct {
-        inner: table_.Iter(K, &K),
-        other: &HashSet(K, H),
-
-        /// The next value in both sets.
-        pub const next = fn(&mut self): Option(&K) {
-            while (self.inner.next()) |value| {
-                if (self.other.has_value(value)) return .some(value);
-            }
-            return .none;
-        };
-    };
-};
-
-/// Iterator over the values in either of two `HashSet`s, each once, from `HashSet.union`.
-pub const Union = fn(comptime K: type, comptime H: type): type {
-    return struct {
-        first: Iter(K),
-        second: Difference(K, H),
-
-        /// The next value in either set.
-        pub const next = fn(&mut self): Option(&K) {
-            if (self.first.next()) |value| return .some(value);
-            return self.second.next();
-        };
-    };
-};
-
 @[testing] const Set = HashSet(i32);
 
 /// A set of `items`.
@@ -1129,3 +943,189 @@ test HashSet "a frozen view reads what the set holds" {
     }
     @expect(count == 10uz);
 }
+
+/// A view into a single value's slot of a `HashSet`, either full or empty.
+///
+/// An entry is invalidated by any change to its set not made through the entry itself.
+pub const Entry = fn(comptime K: type): type {
+    return union(enum) {
+        /// An equal value is in the set.
+        occupied: OccupiedEntry(K),
+        /// No equal value is in the set but room for one is reserved.
+        vacant: VacantEntry(K),
+
+        /// Inserts the value if it's missing, and returns the entry.
+        pub const insert = fn(self): OccupiedEntry(K) {
+            return match (self) {
+                .occupied(|occupied|) => occupied,
+                .vacant(|vacant|) => vacant.insert(),
+            };
+        };
+
+        /// Inserts the value if it's missing.
+        pub const or_insert = fn(self): void {
+            _ = self.insert();
+        };
+
+        /// Returns a reference to the entry's value: the stored one if occupied, else the one
+        /// given to `HashSet.entry`.
+        pub const get = fn(&self): &K {
+            return match (self) {
+                .occupied => self.occupied.get(),
+                .vacant => &self.vacant.value,
+            };
+        };
+    };
+};
+
+/// A view into a full slot of a `HashSet`.
+///
+/// An entry is invalidated by any change to its set not made through the entry itself.
+pub const OccupiedEntry = fn(comptime K: type): type {
+    return struct {
+        inner: table_.OccupiedEntry(K),
+
+        /// Returns a reference to the stored value.
+        pub const get = fn(&self): &K {
+            return self.inner.get();
+        };
+
+        /// Removes and returns the stored value.
+        pub const remove = fn(self): K {
+            return self.inner.remove().0;
+        };
+    };
+};
+
+/// A view into an empty slot of a `HashSet`, with room reserved for the value.
+///
+/// An entry is invalidated by any change to its set not made through the entry itself.
+pub const VacantEntry = fn(comptime K: type): type {
+    return struct {
+        inner: table_.VacantEntry(K),
+        /// The value given to `HashSet.entry`.
+        pub value: K,
+
+        /// Returns the value without inserting it.
+        pub const into_value = fn(self): K {
+            return self.value;
+        };
+
+        /// Inserts the value and returns the now-occupied entry.
+        /// Room was reserved when the entry was made so this cannot fail.
+        pub const insert = fn(self): OccupiedEntry(K) {
+            return .{ .inner = self.inner.insert(self.value) };
+        };
+    };
+};
+
+/// Iterator over every value of a `HashSet`, from `HashSet.iter`.
+pub const Iter = fn(comptime K: type): type {
+    return struct {
+        inner: table_.Iter(K, &K),
+
+        /// The next value.
+        pub const next = fn(&mut self): Option(&K) {
+            return self.inner.next();
+        };
+
+        /// The number of values left to yield.
+        @[inline(.always)] pub const len = fn(&self): usize {
+            return self.inner.len();
+        };
+    };
+};
+
+/// Iterator that removes and returns every value of a `HashSet`, from `HashSet.drain`.
+pub const Drain = fn(comptime K: type): type {
+    return struct {
+        inner: table_.Drain(K),
+
+        /// Removes and returns the next value.
+        pub const next = fn(&mut self): Option(K) {
+            return self.inner.next();
+        };
+
+        /// The number of values left to yield.
+        @[inline(.always)] pub const len = fn(&self): usize {
+            return self.inner.len();
+        };
+    };
+};
+
+/// Iterator that removes and returns the values a predicate selects, from
+/// `HashSet.extract_if`.
+pub const ExtractIf = fn(comptime K: type): type {
+    return struct {
+        inner: table_.ExtractIf(K),
+
+        /// Removes and returns the next value `pred` selects, or `.none` once every value has
+        /// been checked.
+        pub const next = fn(&mut self, pred: impl Fn(value: &K): bool): Option(K) {
+            return self.inner.next(fn(value: &mut K): bool {
+                return pred(value);
+            });
+        };
+    };
+};
+
+/// Iterator over the values of one `HashSet` missing from another, from `HashSet.difference`.
+pub const Difference = fn(comptime K: type, comptime H: type): type {
+    return struct {
+        inner: table_.Iter(K, &K),
+        other: &HashSet(K, H),
+
+        /// The next value missing from the other set.
+        pub const next = fn(&mut self): Option(&K) {
+            while (self.inner.next()) |value| {
+                if (!self.other.has_value(value)) return .some(value);
+            }
+            return .none;
+        };
+    };
+};
+
+/// Iterator over the values in exactly one of two `HashSet`s, from
+/// `HashSet.symmetric_difference`.
+pub const SymmetricDifference = fn(comptime K: type, comptime H: type): type {
+    return struct {
+        first: Difference(K, H),
+        second: Difference(K, H),
+
+        /// The next value in only one of the sets.
+        pub const next = fn(&mut self): Option(&K) {
+            if (self.first.next()) |value| return .some(value);
+            return self.second.next();
+        };
+    };
+};
+
+/// Iterator over the values in both of two `HashSet`s, from `HashSet.intersection`.
+pub const Intersection = fn(comptime K: type, comptime H: type): type {
+    return struct {
+        inner: table_.Iter(K, &K),
+        other: &HashSet(K, H),
+
+        /// The next value in both sets.
+        pub const next = fn(&mut self): Option(&K) {
+            while (self.inner.next()) |value| {
+                if (self.other.has_value(value)) return .some(value);
+            }
+            return .none;
+        };
+    };
+};
+
+/// Iterator over the values in either of two `HashSet`s, each once, from `HashSet.union`.
+pub const Union = fn(comptime K: type, comptime H: type): type {
+    return struct {
+        first: Iter(K),
+        second: Difference(K, H),
+
+        /// The next value in either set.
+        pub const next = fn(&mut self): Option(&K) {
+            if (self.first.next()) |value| return .some(value);
+            return self.second.next();
+        };
+    };
+};

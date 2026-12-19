@@ -282,6 +282,37 @@ pub const open = fn(
     return if (h == INVALID_HANDLE_VALUE) .err(@fromBackingInt(GetLastError())) else .ok(h);
 };
 
+test open "then read / lseek / close a known file" {
+    let path: [:0]u8 = "C:/Windows/System32/kernel32.dll";
+    let r = open(path, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL);
+    @require(r == .ok);
+    let h = match (r) { .ok(|x|) => x, .err => nullptr };
+
+    // Check the DOS/PE magic
+    let mut buf: [8]u8 = undefined;
+    @expect(read(h, buf[..2]) == .ok(2uz));
+    @expect(buf[0] == 0x4Du8); // 'M'
+    @expect(buf[1] == 0x5Au8); // 'Z'
+
+    @expect(match (lseek(h, 0i64, SEEK_END)) { .ok(|end|) => end > 0i64, .err => false });
+    @expect(close(h) == .ok);
+}
+
+test open "of a missing file reports not-found" {
+    let r = open(
+        "C:/Windows/System32/ghoti-no-such-file.xyz",
+        GENERIC_READ,
+        FILE_SHARE_READ,
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL,
+    );
+
+    @expect(match (r) {
+        .ok => false,
+        .err(|e|) => e == .ERROR_FILE_NOT_FOUND or e == .ERROR_PATH_NOT_FOUND,
+    });
+}
+
 /// Close the file associated with the given handle
 pub const close = fn(h: Handle): R(void) {
     return if (CloseHandle(h) == 0i32) .err(@fromBackingInt(GetLastError())) else .ok;
@@ -304,6 +335,20 @@ pub const fstat = fn(h: Handle): R(Stat) {
     return if (ok == 0i32) .err(@fromBackingInt(GetLastError())) else .ok(s);
 };
 
+test fstat "on an open handle sees the file size" {
+    let hr = open(
+        "C:/Windows/System32/kernel32.dll",
+        0u32,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL,
+    );
+    @require(hr == .ok);
+    let h = match (hr) { .ok(|x|) => x, .err => nullptr };
+    defer _ = close(h);
+    @expect(match (fstat(h)) { .ok(|s|) => s.size() > 0u64, .err => false });
+}
+
 /// Metadata for the file or directory at `path`
 pub const stat = fn(path: [:0]u8): R(Stat) {
     let h = open(
@@ -317,6 +362,18 @@ pub const stat = fn(path: [:0]u8): R(Stat) {
     return fstat(h);
 };
 
+test stat "reports a real size for a file and the directory flag for a dir" {
+    @expect(match (stat("C:/Windows/System32/kernel32.dll")) {
+        .ok(|s|) => s.size() > 0u64 and !s.is_dir(),
+        .err => false,
+    });
+    @expect(match (stat("C:/Windows/System32")) { .ok(|s|) => s.is_dir(), .err => false });
+    @expect(match (stat("C:/Windows/System32/ghoti-no-such-file.xyz")) {
+        .ok => false,
+        .err(|e|) => e == .ERROR_FILE_NOT_FOUND or e == .ERROR_PATH_NOT_FOUND,
+    });
+}
+
 /// Create a directory at the provided path.
 /// - Fails with `ERROR_ALREADY_EXISTS` when the directory already exists
 /// - Fails with `ERROR_PATH_NOT_FOUND` when a parent is missing
@@ -327,12 +384,31 @@ pub const mkdir = fn(path: [:0]u8): R(void) {
     return if (ok == 0i32) .err(@fromBackingInt(GetLastError())) else .ok;
 };
 
+test mkdir "of an existing directory reports it, not a spurious success" {
+    @expect(match (mkdir("C:/Windows")) {
+        .ok => false,
+        .err(|e|) => e == .ERROR_ALREADY_EXISTS or e == .ERROR_ACCESS_DENIED,
+    });
+}
+
 /// Reserve and commit `len` bytes of zero-filled, read-write memory.
 /// The result is page-aligned; `len` is rounded up to a page by the OS.
 pub const alloc = fn(len: usize): R(^mut u8) {
     let p = VirtualAlloc(nullptr, len, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     return if (!p) .err(@fromBackingInt(GetLastError())) else .ok(@ptrCast(^mut u8, p));
 };
+
+test alloc "gives zero-filled, writable memory that free releases" {
+    let n: usize = 8192uz;
+    let p = match (alloc(n)) { .ok(|q|) => q, .err => nullptr };
+    defer @expect(free(p, n) == .ok);
+    @require(p);
+
+    @expect(p[0] == 0u8 and p[n - 1uz] == 0u8); // VirtualAlloc zeroes committed pages
+    p[0] = 0x41u8;
+    p[n - 1uz] = 0x5Au8;
+    @expect(p[0] == 0x41u8 and p[n - 1uz] == 0x5Au8);
+}
 
 /// Release a region previously returned by `alloc` or `alloc_aligned`
 pub const free = fn(ptr: ^mut u8, _: usize): R(void) {
@@ -433,82 +509,6 @@ pub const stdout = fn(): R(Handle) {
 pub const stderr = fn(): R(Handle) {
     return std_handle(STD_ERROR_HANDLE);
 };
-
-test open "then read / lseek / close a known file" {
-    let path: [:0]u8 = "C:/Windows/System32/kernel32.dll";
-    let r = open(path, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL);
-    @require(r == .ok);
-    let h = match (r) { .ok(|x|) => x, .err => nullptr };
-
-    // Check the DOS/PE magic
-    let mut buf: [8]u8 = undefined;
-    @expect(read(h, buf[..2]) == .ok(2uz));
-    @expect(buf[0] == 0x4Du8); // 'M'
-    @expect(buf[1] == 0x5Au8); // 'Z'
-
-    @expect(match (lseek(h, 0i64, SEEK_END)) { .ok(|end|) => end > 0i64, .err => false });
-    @expect(close(h) == .ok);
-}
-
-test open "of a missing file reports not-found" {
-    let r = open(
-        "C:/Windows/System32/ghoti-no-such-file.xyz",
-        GENERIC_READ,
-        FILE_SHARE_READ,
-        OPEN_EXISTING,
-        FILE_ATTRIBUTE_NORMAL,
-    );
-
-    @expect(match (r) {
-        .ok => false,
-        .err(|e|) => e == .ERROR_FILE_NOT_FOUND or e == .ERROR_PATH_NOT_FOUND,
-    });
-}
-
-test stat "reports a real size for a file and the directory flag for a dir" {
-    @expect(match (stat("C:/Windows/System32/kernel32.dll")) {
-        .ok(|s|) => s.size() > 0u64 and !s.is_dir(),
-        .err => false,
-    });
-    @expect(match (stat("C:/Windows/System32")) { .ok(|s|) => s.is_dir(), .err => false });
-    @expect(match (stat("C:/Windows/System32/ghoti-no-such-file.xyz")) {
-        .ok => false,
-        .err(|e|) => e == .ERROR_FILE_NOT_FOUND or e == .ERROR_PATH_NOT_FOUND,
-    });
-}
-
-test fstat "on an open handle sees the file size" {
-    let hr = open(
-        "C:/Windows/System32/kernel32.dll",
-        0u32,
-        FILE_SHARE_READ | FILE_SHARE_WRITE,
-        OPEN_EXISTING,
-        FILE_ATTRIBUTE_NORMAL,
-    );
-    @require(hr == .ok);
-    let h = match (hr) { .ok(|x|) => x, .err => nullptr };
-    defer _ = close(h);
-    @expect(match (fstat(h)) { .ok(|s|) => s.size() > 0u64, .err => false });
-}
-
-test mkdir "of an existing directory reports it, not a spurious success" {
-    @expect(match (mkdir("C:/Windows")) {
-        .ok => false,
-        .err(|e|) => e == .ERROR_ALREADY_EXISTS or e == .ERROR_ACCESS_DENIED,
-    });
-}
-
-test alloc "gives zero-filled, writable memory that free releases" {
-    let n: usize = 8192uz;
-    let p = match (alloc(n)) { .ok(|q|) => q, .err => nullptr };
-    defer @expect(free(p, n) == .ok);
-    @require(p);
-
-    @expect(p[0] == 0u8 and p[n - 1uz] == 0u8); // VirtualAlloc zeroes committed pages
-    p[0] = 0x41u8;
-    p[n - 1uz] = 0x5Au8;
-    @expect(p[0] == 0x41u8 and p[n - 1uz] == 0x5Au8);
-}
 
 let mut cached_page_size: std.Option(usize) = .none;
 
@@ -1081,6 +1081,12 @@ pub const page_size = fn(): usize {
     return cached_page_size.some;
 };
 
+test page_size "returns non-zero power of two page size" {
+    let ps = page_size();
+    @expect(ps > 0uz);
+    @expect((ps & (ps - 1uz)) == 0uz);
+}
+
 let mut cached_allocation_granularity: std.Option(usize) = .none;
 
 /// The alignment every `VirtualAlloc` reservation starts on, in bytes (64 KiB in practice).
@@ -1097,9 +1103,3 @@ pub const allocation_granularity = fn(): usize {
     };
     return cached_allocation_granularity.some;
 };
-
-test page_size "returns non-zero power of two page size" {
-    let ps = page_size();
-    @expect(ps > 0uz);
-    @expect((ps & (ps - 1uz)) == 0uz);
-}

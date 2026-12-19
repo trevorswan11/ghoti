@@ -294,6 +294,12 @@ pub const order = fn(a: auto, b: auto): Order where @TypeOf(a, b): std.cmp.Parti
     unreachable;
 };
 
+test order {
+    @expect(order(0, 0) == .eq);
+    @expect(order(1, 0) == .gt);
+    @expect(order(-1, 0) == .lt);
+}
+
 /// The IEEE 754 total order of two floats, which orders every value, NaNs included: -NaN, then
 /// -inf, the negatives, -0, +0, the positives, +inf, then +NaN. Rust's `f64::total_cmp`.
 pub const total_cmp = fn(a: auto, b: auto): Order {
@@ -305,25 +311,6 @@ pub const total_cmp = fn(a: auto, b: auto): Order {
     if (key_a < key_b) return .lt;
     if (key_a > key_b) return .gt;
     return .eq;
-};
-
-/// A less-than for sorting floats by their total order, as
-/// `std.sort.pdq(f64, items, std.math.total_order(f64))`
-pub const total_order = fn(comptime T: type): fn(lhs: &T, rhs: &T): bool {
-    return fn(lhs: &T, rhs: &T): bool {
-        return total_cmp(*lhs, *rhs) == .lt;
-    };
-};
-
-/// A float's bits as a signed integer that orders as `total_cmp` does: a negative float's bits,
-/// besides the sign, count down, so they're flipped
-const total_key = fn(x: auto): @Int(.signed, @typeInfo(@TypeOf(x)).float.bits) {
-    const bits = @typeInfo(@TypeOf(x)).float.bits;
-    const S = @Int(.signed, bits);
-    const U = @Int(.unsigned, bits);
-    let key = @bitCast(S, x);
-    let flip = @bitCast(S, @bitCast(U, key >> (bits - 1)) >> 1);
-    return key ^ flip;
 };
 
 test total_cmp "orders every float, NaNs included" {
@@ -341,6 +328,14 @@ test total_cmp "orders every float, NaNs included" {
     @expect(total_cmp(@as(f32, 2.5), 2.5) == .eq);
 }
 
+/// A less-than for sorting floats by their total order, as
+/// `std.sort.pdq(f64, items, std.math.total_order(f64))`
+pub const total_order = fn(comptime T: type): fn(lhs: &T, rhs: &T): bool {
+    return fn(lhs: &T, rhs: &T): bool {
+        return total_cmp(*lhs, *rhs) == .lt;
+    };
+};
+
 test total_order "sorts floats with NaNs" {
     let zero: f32 = 0.0;
     let not_a_number = zero / zero;
@@ -351,11 +346,16 @@ test total_order "sorts floats with NaNs" {
     @expect(items[4] != items[4]);
 }
 
-test order {
-    @expect(order(0, 0) == .eq);
-    @expect(order(1, 0) == .gt);
-    @expect(order(-1, 0) == .lt);
-}
+/// A float's bits as a signed integer that orders as `total_cmp` does: a negative float's bits,
+/// besides the sign, count down, so they're flipped
+const total_key = fn(x: auto): @Int(.signed, @typeInfo(@TypeOf(x)).float.bits) {
+    const bits = @typeInfo(@TypeOf(x)).float.bits;
+    const S = @Int(.signed, bits);
+    const U = @Int(.unsigned, bits);
+    let key = @bitCast(S, x);
+    let flip = @bitCast(S, @bitCast(U, key >> (bits - 1)) >> 1);
+    return key ^ flip;
+};
 
 /// A comparison operator, for code that picks the comparison at runtime or
 /// passes it around as a value. See `compare`.
@@ -392,6 +392,18 @@ pub const CompareOperator = enum {
     };
 };
 
+test CompareOperator.reverse {
+    const ops = [6uz]CompareOperator{ .lt, .lte, .eq, .gte, .gt, .neq };
+    for (ops) |op| {
+        @expect(op.reverse().reverse() == op);
+        for (0..3uz) |a| {
+            for (0..3uz) |b| {
+                @expect(compare(a, op, b) == compare(b, op.reverse(), a));
+            }
+        }
+    }
+}
+
 /// Applies `op` to `a` and `b`: `compare(a, .lt, b)` is `a < b`
 pub const compare = fn(a: auto, op: CompareOperator, b: auto): bool {
     return match (op) {
@@ -413,18 +425,6 @@ test compare {
     @expect(compare(5uz, .gt, 4uz));
     @expect(compare(1.5f64, .neq, 2.5f64));
     @expect(!compare(7, .neq, 7));
-}
-
-test CompareOperator.reverse {
-    const ops = [6uz]CompareOperator{ .lt, .lte, .eq, .gte, .gt, .neq };
-    for (ops) |op| {
-        @expect(op.reverse().reverse() == op);
-        for (0..3uz) |a| {
-            for (0..3uz) |b| {
-                @expect(compare(a, op, b) == compare(b, op.reverse(), a));
-            }
-        }
-    }
 }
 
 /// Whether a `V` compares against a `T` payload by value

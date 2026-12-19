@@ -99,44 +99,6 @@ pub const Wyhash = struct {
     };
 };
 
-impl std.hash.Hasher for Wyhash {
-    pub const new = fn(seed: u64): Wyhash {
-        return .{ .state = Wyhash.premix(seed) };
-    };
-
-    pub const write = fn(&mut self, bytes: []u8): void {
-        self.state = Wyhash.hash_mixed(self.state, bytes);
-    };
-
-    pub const finish = fn(&self): u64 {
-        return self.state;
-    };
-
-    pub const write_u8 = fn(&mut self, x: u8): void {
-        self.write_u64(x);
-    };
-
-    pub const write_u16 = fn(&mut self, x: u16): void {
-        self.write_u64(x);
-    };
-
-    pub const write_u32 = fn(&mut self, x: u32): void {
-        self.write_u64(x);
-    };
-
-    pub const write_u64 = fn(&mut self, x: u64): void {
-        self.state = mix(self.state ^ x, secret[1]);
-    };
-
-    pub const write_u128 = fn(&mut self, x: u128): void {
-        self.state = mix(self.state ^ @truncate(u64, x), @truncate(u64, x >> 64) ^ secret[1]);
-    };
-
-    pub const write_usize = fn(&mut self, x: usize): void {
-        self.write_u64(@intCast(u64, x));
-    };
-}
-
 @[testing] const hash_seeded = fn(seed: u64, bytes: []u8): u64 {
     let streamed = verify.hash_bytes(Wyhash, seed, bytes);
     @expect(streamed == Wyhash.hash(seed, bytes));
@@ -173,6 +135,44 @@ test Wyhash "hashing folds at compile time" {
     const key = key_hash(7);
     let seven: u64 = 7;
     @expect(key == key_hash(seven));
+}
+
+impl std.hash.Hasher for Wyhash {
+    pub const new = fn(seed: u64): Wyhash {
+        return .{ .state = Wyhash.premix(seed) };
+    };
+
+    pub const write = fn(&mut self, bytes: []u8): void {
+        self.state = Wyhash.hash_mixed(self.state, bytes);
+    };
+
+    pub const finish = fn(&self): u64 {
+        return self.state;
+    };
+
+    pub const write_u8 = fn(&mut self, x: u8): void {
+        self.write_u64(x);
+    };
+
+    pub const write_u16 = fn(&mut self, x: u16): void {
+        self.write_u64(x);
+    };
+
+    pub const write_u32 = fn(&mut self, x: u32): void {
+        self.write_u64(x);
+    };
+
+    pub const write_u64 = fn(&mut self, x: u64): void {
+        self.state = mix(self.state ^ x, secret[1]);
+    };
+
+    pub const write_u128 = fn(&mut self, x: u128): void {
+        self.state = mix(self.state ^ @truncate(u64, x), @truncate(u64, x >> 64) ^ secret[1]);
+    };
+
+    pub const write_usize = fn(&mut self, x: usize): void {
+        self.write_u64(@intCast(u64, x));
+    };
 }
 
 @[testing] const key_hash = fn(key: u64): u64 {

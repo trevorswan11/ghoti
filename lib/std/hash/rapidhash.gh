@@ -192,6 +192,24 @@ impl(lanes: Lanes) std.hash.Hasher for Rapid(lanes) {
 /// General purpose hash function, amazing performance across all sizes.
 pub const Rapidhash = Rapid(.general);
 
+@[testing] const key_hash = fn(comptime T: type, key: u64): u64 {
+    let mut h: T = .new(0);
+    key.hash(&mut h);
+    return h.finish();
+};
+
+test Rapidhash "hashing folds at compile time" {
+    const general = Rapidhash.hash(3, "message digest");
+    const micro = RapidhashMicro.hash(5, vector_inputs[5]);
+    const nano = RapidhashNano.hash(6, vector_inputs[6]);
+    @expect(general == 0x105de616d78f6e20u64);
+    @expect(micro == 0xf908463572f43a44u64);
+    @expect(nano == 0xdcb83341c01eea20u64);
+    const key = key_hash(Rapidhash, 7);
+    let seven: u64 = 7;
+    @expect(key == key_hash(Rapidhash, seven));
+}
+
 test Rapidhash {
     check_vectors(
         Rapidhash,
@@ -249,22 +267,4 @@ test RapidhashNano {
     );
     @expect(verify.smhasher(RapidhashNano) == 0x2c200dc7u32);
     verify.int_distribution(RapidhashNano);
-}
-
-@[testing] const key_hash = fn(comptime T: type, key: u64): u64 {
-    let mut h: T = .new(0);
-    key.hash(&mut h);
-    return h.finish();
-};
-
-test Rapidhash "hashing folds at compile time" {
-    const general = Rapidhash.hash(3, "message digest");
-    const micro = RapidhashMicro.hash(5, vector_inputs[5]);
-    const nano = RapidhashNano.hash(6, vector_inputs[6]);
-    @expect(general == 0x105de616d78f6e20u64);
-    @expect(micro == 0xf908463572f43a44u64);
-    @expect(nano == 0xdcb83341c01eea20u64);
-    const key = key_hash(Rapidhash, 7);
-    let seven: u64 = 7;
-    @expect(key == key_hash(Rapidhash, seven));
 }

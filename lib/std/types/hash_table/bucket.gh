@@ -192,6 +192,20 @@ pub const TableLayout = struct {
         };
     };
 
+    test new {
+        let small = new(u8);
+        @expect(small.size == 1 and small.ctrl_align == Group.WIDTH);
+
+        let word = new(u64);
+        @expect(word.size == 8 and word.ctrl_align == @max(8, Group.WIDTH));
+
+        const Wide = struct { a: u64, b: u8 };
+
+        let wide = new(Wide);
+        @expect(wide.size == @sizeOf(Wide));
+        @expect(wide.ctrl_align == @max(@alignOf(Wide), Group.WIDTH));
+    }
+
     /// Calculcates the layout for the constructed type's TableLayout.
     /// Asserts that `buckets` is a power of two
     @[inline(.always)] pub const calculate_layout_for = fn(
@@ -210,20 +224,6 @@ pub const TableLayout = struct {
         if (len > math.max_int(isize) - (ctrl_align - 1)) return .none;
         return .some(.{ Layout.from_size_align(len, ctrl_align), ctrl_offset });
     };
-
-    test new {
-        let small = new(u8);
-        @expect(small.size == 1 and small.ctrl_align == Group.WIDTH);
-
-        let word = new(u64);
-        @expect(word.size == 8 and word.ctrl_align == @max(8, Group.WIDTH));
-
-        const Wide = struct { a: u64, b: u8 };
-
-        let wide = new(Wide);
-        @expect(wide.size == @sizeOf(Wide));
-        @expect(wide.ctrl_align == @max(@alignOf(Wide), Group.WIDTH));
-    }
 
     test calculate_layout_for {
         // Data fills the front exactly, with control bytes for every bucket plus a mirrored group

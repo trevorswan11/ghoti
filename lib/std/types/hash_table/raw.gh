@@ -2092,30 +2092,6 @@ const RawTableInner = struct {
         self.check_invariants();
     };
 
-    /// With runtime safety on, asserts that the counters fit the table, that `items` full
-    /// buckets exist, and that the mirrored control bytes match.
-    const check_invariants = fn(&self): void {
-        if comptime (!@runtimeSafety()) return;
-        @assert(self.items + self.growth_left <= bucket_mask_to_capacity(self.bucket_mask));
-        if (self.is_empty_singleton()) return;
-
-        let mut full: usize = 0;
-        for (0..self.num_buckets()) |i| {
-            let tag = *self.ctrl_ptr(i);
-            full += @intFromBool(tag.is_full());
-            let mirror = ((i -% Group.WIDTH) & self.bucket_mask) + Group.WIDTH;
-            @assert(tag == *self.ctrl_ptr(mirror), "mirrored control byte differs");
-        }
-        @assert(full == self.items, "full buckets don't match `items`");
-    };
-
-    test check_invariants {
-        let mut table = with_keys(28, 20);
-        defer free_test_table(&mut table);
-        table.check_invariants();
-        RawTableInner.EMPTY.check_invariants();
-    }
-
     test rehash_in_place {
         for ([_]usize{ 3, 28, 112 }) |capacity| {
             let mut table = with_keys(capacity, capacity);
@@ -2138,6 +2114,30 @@ const RawTableInner = struct {
             }
             verify_mirror(table);
         }
+    }
+
+    /// With runtime safety on, asserts that the counters fit the table, that `items` full
+    /// buckets exist, and that the mirrored control bytes match.
+    const check_invariants = fn(&self): void {
+        if comptime (!@runtimeSafety()) return;
+        @assert(self.items + self.growth_left <= bucket_mask_to_capacity(self.bucket_mask));
+        if (self.is_empty_singleton()) return;
+
+        let mut full: usize = 0;
+        for (0..self.num_buckets()) |i| {
+            let tag = *self.ctrl_ptr(i);
+            full += @intFromBool(tag.is_full());
+            let mirror = ((i -% Group.WIDTH) & self.bucket_mask) + Group.WIDTH;
+            @assert(tag == *self.ctrl_ptr(mirror), "mirrored control byte differs");
+        }
+        @assert(full == self.items, "full buckets don't match `items`");
+    };
+
+    test check_invariants {
+        let mut table = with_keys(28, 20);
+        defer free_test_table(&mut table);
+        table.check_invariants();
+        RawTableInner.EMPTY.check_invariants();
     }
 };
 
@@ -2304,6 +2304,27 @@ pub const RawIter = fn(comptime T: type): type {
         };
     };
 };
+
+test RawIter "zero-sized elements" {
+    const Unit = struct {};
+
+    let mut table: RawTable(Unit) = .new();
+    defer table.deinit(testing.allocator);
+    let hasher = fn(_: &Unit): u64 {
+        return 0;
+    };
+
+    for (0..40) |_| {
+        _ = table.insert(testing.allocator, 0, .{}, hasher)?;
+    }
+    let mut iter = table.iter();
+    let mut count: usize = 0;
+    while (iter.next()) |buck| {
+        @expect(table.is_bucket_full(table.bucket_index(buck)));
+        count += 1;
+    }
+    @expect(count == 40);
+}
 
 test RawIter "over an empty table" {
     let table: RawTable(Entry) = .new();
@@ -2516,27 +2537,6 @@ test RawExtractIf "over an empty table" {
 
     let mut iter = table.extract_if();
     @expect(iter.next(all).is_none());
-}
-
-test RawIter "zero-sized elements" {
-    const Unit = struct {};
-
-    let mut table: RawTable(Unit) = .new();
-    defer table.deinit(testing.allocator);
-    let hasher = fn(_: &Unit): u64 {
-        return 0;
-    };
-
-    for (0..40) |_| {
-        _ = table.insert(testing.allocator, 0, .{}, hasher)?;
-    }
-    let mut iter = table.iter();
-    let mut count: usize = 0;
-    while (iter.next()) |buck| {
-        @expect(table.is_bucket_full(table.bucket_index(buck)));
-        count += 1;
-    }
-    @expect(count == 40);
 }
 
 /// A zeroed `seen` flag per key.

@@ -20,6 +20,19 @@ pub const ParseIntError = enum {
     neg_overflow,
 };
 
+test ParseIntError "joins other errors and passes through ?" {
+    const ConfigError = ParseIntError || enum { missing };
+    const port = fn(s: []u8): Result(u16, ConfigError) {
+        if (s.len == 0) return .err(.missing);
+        return .ok(parse_int(u16, s, 10)?);
+    };
+
+    @expect(port("8080")? == 8080);
+    @expect(port("") == .err(ConfigError.missing));
+    @expect(port("70000") == .err(ConfigError.pos_overflow));
+    @expect(port("80a") == .err(ConfigError.invalid_digit));
+}
+
 /// Parses `s` as an integer of type `T` written in `base`, which must be in [2, 36].
 ///
 /// The input is an optional sign followed by one or more digits. Digits past 9 are letters in
@@ -35,110 +48,6 @@ pub const parse_int = fn(comptime T: type, s: []u8, base: u8 = 10): Result(T, Pa
     let sign = split_sign(T, s);
     if (sign.digits.len == 0) return .err(.invalid_digit);
     return accumulate(T, sign.digits, base, sign.negative, false);
-};
-
-/// Parses `s` as an integer of type `T` written the way a native integer literal is:
-/// - An optional sign
-/// - An optional `0x`, `0o`, or `0b` prefix in either case (decimal without one)
-/// - Digits with single '_' separators between them
-/// - Type suffixes such as `u8` are not accepted
-pub const parse_int_literal = fn(comptime T: type, s: []u8): Result(T, ParseIntError) {
-    if (s.len == 0) return .err(.empty);
-
-    let sign = split_sign(T, s);
-    let mut digits = sign.digits;
-    let mut base: u8 = 10;
-    if (digits.len >= 2 and digits[0] == '0') {
-        base = match (digits[1]) {
-            'x', 'X' => 16,
-            'o', 'O' => 8,
-            'b', 'B' => 2,
-            _ => 10,
-        };
-        if (base != 10) digits = digits[2..];
-    }
-    if (digits.len == 0) return .err(.invalid_digit);
-    return accumulate(T, digits, base, sign.negative, true);
-};
-
-const Sign = struct {
-    negative: bool,
-    digits: []u8,
-};
-
-/// Strips a leading '+', or a '-' when `T` is signed. An unsigned '-' stays as a bad digit
-const split_sign = fn(comptime T: type, s: []u8): Sign {
-    const signed = @typeInfo(T).int.signedness == .signed;
-    if (s[0] == '+') return .{ .negative = false, .digits = s[1..] };
-    if comptime (signed) {
-        if (s[0] == '-') return .{ .negative = true, .digits = s[1..] };
-    }
-    return .{ .negative = false, .digits = s };
-};
-
-/// Folds `digits` into a `T`. `digits` is not empty and has no sign.
-/// A negative number is built by subtracting so the type's minimum still parses
-const accumulate = fn(
-    comptime T: type,
-    digits: []u8,
-    base: u8,
-    negative: bool,
-    comptime underscores: bool,
-): Result(T, ParseIntError) {
-    const info = @typeInfo(T).int;
-    // At least 8 bits so that `base` itself fits, as in `u1` or `i3`. The result is narrowed last
-    const Acc = @Int(info.signedness, @max(info.bits, 8u16));
-    const signed = info.signedness == .signed;
-    const magnitude_bits: usize = @bitSizeOf(Acc) - @as(usize, @intFromBool(signed));
-
-    if comptime (underscores) {
-        if (digits[0] == '_' or digits[digits.len - 1] == '_') return .err(.invalid_digit);
-    }
-
-    let overflow: ParseIntError = if (negative) .neg_overflow else .pos_overflow;
-    let radix = @intCast(Acc, base);
-    let mut acc: Acc = 0;
-    let mut last_was_underscore = false;
-
-    // Each digit adds at most `bits_per_digit` bits, so a short enough input can't overflow and
-    // skips the checks. Most inputs take this path
-    let bits_per_digit = 8 - @as(usize, @clz(base - 1));
-    let checked = digits.len * bits_per_digit > magnitude_bits;
-
-    // Compare against the limit before each step for efficient overflow checking
-    let limit: Acc = if (negative) std.math.min_int(T) else std.math.max_int(T);
-    let cutoff = @divTrunc(limit, radix);
-    let cutlim = if (negative) cutoff * radix - limit else limit - cutoff * radix;
-
-    for (digits) |c| {
-        if comptime (underscores) {
-            if (c == '_') {
-                if (last_was_underscore) return .err(.invalid_digit);
-                last_was_underscore = true;
-                continue;
-            }
-            last_was_underscore = false;
-        }
-
-        let digit = match (char_to_digit(c, base)) {
-            .some(|d|) => @intCast(Acc, d),
-            .none => return .err(.invalid_digit),
-        };
-
-        if (!checked) {
-            acc = if (negative) acc *% radix -% digit else acc *% radix +% digit;
-            continue;
-        }
-
-        let past = if (negative) acc < cutoff else acc > cutoff;
-        if (past or (acc == cutoff and digit > cutlim)) return .err(overflow);
-        acc = if (negative) acc * radix - digit else acc * radix + digit;
-    }
-
-    return match (std.math.int_cast(T, acc)) {
-        .some(|v|) => .ok(v),
-        .none => .err(overflow),
-    };
 };
 
 test parse_int "decimal" {
@@ -263,18 +172,29 @@ test parse_int "at compile time" {
     @expect(bad == .err(ParseIntError.pos_overflow));
 }
 
-test ParseIntError "joins other errors and passes through ?" {
-    const ConfigError = ParseIntError || enum { missing };
-    const port = fn(s: []u8): Result(u16, ConfigError) {
-        if (s.len == 0) return .err(.missing);
-        return .ok(parse_int(u16, s, 10)?);
-    };
+/// Parses `s` as an integer of type `T` written the way a native integer literal is:
+/// - An optional sign
+/// - An optional `0x`, `0o`, or `0b` prefix in either case (decimal without one)
+/// - Digits with single '_' separators between them
+/// - Type suffixes such as `u8` are not accepted
+pub const parse_int_literal = fn(comptime T: type, s: []u8): Result(T, ParseIntError) {
+    if (s.len == 0) return .err(.empty);
 
-    @expect(port("8080")? == 8080);
-    @expect(port("") == .err(ConfigError.missing));
-    @expect(port("70000") == .err(ConfigError.pos_overflow));
-    @expect(port("80a") == .err(ConfigError.invalid_digit));
-}
+    let sign = split_sign(T, s);
+    let mut digits = sign.digits;
+    let mut base: u8 = 10;
+    if (digits.len >= 2 and digits[0] == '0') {
+        base = match (digits[1]) {
+            'x', 'X' => 16,
+            'o', 'O' => 8,
+            'b', 'B' => 2,
+            _ => 10,
+        };
+        if (base != 10) digits = digits[2..];
+    }
+    if (digits.len == 0) return .err(.invalid_digit);
+    return accumulate(T, digits, base, sign.negative, true);
+};
 
 test parse_int_literal "prefixes" {
     @expect(parse_int_literal(i32, "111")? == 111);
@@ -322,3 +242,83 @@ test parse_int_literal "rejects malformed literals" {
     @expect(parse_int_literal(u32, "0xffffffff")? == std.math.max_int(u32));
     @expect(parse_int_literal(u32, "0x1_0000_0000") == .err(ParseIntError.pos_overflow));
 }
+
+const Sign = struct {
+    negative: bool,
+    digits: []u8,
+};
+
+/// Strips a leading '+', or a '-' when `T` is signed. An unsigned '-' stays as a bad digit
+const split_sign = fn(comptime T: type, s: []u8): Sign {
+    const signed = @typeInfo(T).int.signedness == .signed;
+    if (s[0] == '+') return .{ .negative = false, .digits = s[1..] };
+    if comptime (signed) {
+        if (s[0] == '-') return .{ .negative = true, .digits = s[1..] };
+    }
+    return .{ .negative = false, .digits = s };
+};
+
+/// Folds `digits` into a `T`. `digits` is not empty and has no sign.
+/// A negative number is built by subtracting so the type's minimum still parses
+const accumulate = fn(
+    comptime T: type,
+    digits: []u8,
+    base: u8,
+    negative: bool,
+    comptime underscores: bool,
+): Result(T, ParseIntError) {
+    const info = @typeInfo(T).int;
+    // At least 8 bits so that `base` itself fits, as in `u1` or `i3`. The result is narrowed last
+    const Acc = @Int(info.signedness, @max(info.bits, 8u16));
+    const signed = info.signedness == .signed;
+    const magnitude_bits: usize = @bitSizeOf(Acc) - @as(usize, @intFromBool(signed));
+
+    if comptime (underscores) {
+        if (digits[0] == '_' or digits[digits.len - 1] == '_') return .err(.invalid_digit);
+    }
+
+    let overflow: ParseIntError = if (negative) .neg_overflow else .pos_overflow;
+    let radix = @intCast(Acc, base);
+    let mut acc: Acc = 0;
+    let mut last_was_underscore = false;
+
+    // Each digit adds at most `bits_per_digit` bits, so a short enough input can't overflow and
+    // skips the checks. Most inputs take this path
+    let bits_per_digit = 8 - @as(usize, @clz(base - 1));
+    let checked = digits.len * bits_per_digit > magnitude_bits;
+
+    // Compare against the limit before each step for efficient overflow checking
+    let limit: Acc = if (negative) std.math.min_int(T) else std.math.max_int(T);
+    let cutoff = @divTrunc(limit, radix);
+    let cutlim = if (negative) cutoff * radix - limit else limit - cutoff * radix;
+
+    for (digits) |c| {
+        if comptime (underscores) {
+            if (c == '_') {
+                if (last_was_underscore) return .err(.invalid_digit);
+                last_was_underscore = true;
+                continue;
+            }
+            last_was_underscore = false;
+        }
+
+        let digit = match (char_to_digit(c, base)) {
+            .some(|d|) => @intCast(Acc, d),
+            .none => return .err(.invalid_digit),
+        };
+
+        if (!checked) {
+            acc = if (negative) acc *% radix -% digit else acc *% radix +% digit;
+            continue;
+        }
+
+        let past = if (negative) acc < cutoff else acc > cutoff;
+        if (past or (acc == cutoff and digit > cutlim)) return .err(overflow);
+        acc = if (negative) acc * radix - digit else acc * radix + digit;
+    }
+
+    return match (std.math.int_cast(T, acc)) {
+        .some(|v|) => .ok(v),
+        .none => .err(overflow),
+    };
+};

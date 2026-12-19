@@ -60,78 +60,6 @@ pub const FixedBufferAllocator = struct {
     };
 };
 
-impl mem.AllocatorVTable for FixedBufferAllocator {
-    pub const alloc = fn(
-        &mut self,
-        len: usize,
-        alignment: Alignment,
-        _: usize,
-    ): std.Option(^mut u8) {
-        @assert(len > 0uz, "len must be greater than zero");
-        // Align the address, not the index: the buffer itself may be unaligned.
-        let base = @intFromPtr(self.buffer.ptr);
-        let mask = alignment.to_byte_units() - 1uz;
-        let .{ |bumped|, |bumped_overflowed| } = @addWithOverflow(base + self.end_index, mask);
-        if (bumped_overflowed) return .none;
-        let start = (bumped & ~mask) - base;
-        if (start > self.buffer.len or len > self.buffer.len - start) return .none;
-        self.end_index = start + len;
-        return .some(^mut self.buffer[start]);
-    };
-
-    pub const resize = fn(
-        &mut self,
-        memory: []mut u8,
-        _: Alignment,
-        new_len: usize,
-        _: usize,
-    ): bool {
-        @assert(new_len > 0uz, "new_len must be greater than zero");
-        @assert(
-            self.owns_slice(memory),
-            "memory is not from this allocator",
-        );
-
-        // Earlier allocations can't move the end
-        if (!self.is_last_allocation(memory)) {
-            // Shrinking in place just leaves the tail unused
-            return new_len <= memory.len;
-        }
-        let start = self.end_index - memory.len;
-        if (new_len > self.buffer.len - start) return false;
-        self.end_index = start + new_len;
-        return true;
-    };
-
-    pub const remap = fn(
-        &mut self,
-        memory: []mut u8,
-        alignment: Alignment,
-        new_len: usize,
-        ret_addr: usize,
-    ): std.Option(^mut u8) {
-        if (self.resize(memory, alignment, new_len, ret_addr)) {
-            return .some(memory.ptr);
-        }
-        return .none;
-    };
-
-    pub const free = fn(
-        &mut self,
-        memory: []mut u8,
-        _: Alignment,
-        _: usize,
-    ): void {
-        @assert(
-            self.owns_slice(memory),
-            "memory is not from this allocator",
-        );
-        if (self.is_last_allocation(memory)) {
-            self.end_index -= memory.len;
-        }
-    };
-}
-
 test FixedBufferAllocator "allocator test framework happy paths" {
     let mut buf: [65536uz]u8 = undefined;
     let mut fba: FixedBufferAllocator = .new(buf[..]);
@@ -285,4 +213,76 @@ test FixedBufferAllocator "as a backing allocator" {
     a.free(x);
     @expect(fba.end_index == 0uz, "frees in LIFO order reclaim everything");
     @expect(failing.allocated_bytes == failing.freed_bytes);
+}
+
+impl mem.AllocatorVTable for FixedBufferAllocator {
+    pub const alloc = fn(
+        &mut self,
+        len: usize,
+        alignment: Alignment,
+        _: usize,
+    ): std.Option(^mut u8) {
+        @assert(len > 0uz, "len must be greater than zero");
+        // Align the address, not the index: the buffer itself may be unaligned.
+        let base = @intFromPtr(self.buffer.ptr);
+        let mask = alignment.to_byte_units() - 1uz;
+        let .{ |bumped|, |bumped_overflowed| } = @addWithOverflow(base + self.end_index, mask);
+        if (bumped_overflowed) return .none;
+        let start = (bumped & ~mask) - base;
+        if (start > self.buffer.len or len > self.buffer.len - start) return .none;
+        self.end_index = start + len;
+        return .some(^mut self.buffer[start]);
+    };
+
+    pub const resize = fn(
+        &mut self,
+        memory: []mut u8,
+        _: Alignment,
+        new_len: usize,
+        _: usize,
+    ): bool {
+        @assert(new_len > 0uz, "new_len must be greater than zero");
+        @assert(
+            self.owns_slice(memory),
+            "memory is not from this allocator",
+        );
+
+        // Earlier allocations can't move the end
+        if (!self.is_last_allocation(memory)) {
+            // Shrinking in place just leaves the tail unused
+            return new_len <= memory.len;
+        }
+        let start = self.end_index - memory.len;
+        if (new_len > self.buffer.len - start) return false;
+        self.end_index = start + new_len;
+        return true;
+    };
+
+    pub const remap = fn(
+        &mut self,
+        memory: []mut u8,
+        alignment: Alignment,
+        new_len: usize,
+        ret_addr: usize,
+    ): std.Option(^mut u8) {
+        if (self.resize(memory, alignment, new_len, ret_addr)) {
+            return .some(memory.ptr);
+        }
+        return .none;
+    };
+
+    pub const free = fn(
+        &mut self,
+        memory: []mut u8,
+        _: Alignment,
+        _: usize,
+    ): void {
+        @assert(
+            self.owns_slice(memory),
+            "memory is not from this allocator",
+        );
+        if (self.is_last_allocation(memory)) {
+            self.end_index -= memory.len;
+        }
+    };
 }

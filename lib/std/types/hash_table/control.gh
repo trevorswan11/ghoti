@@ -95,12 +95,6 @@ pub const TagSliceExt = interface {
     };
 };
 
-impl TagSliceExt for []mut Tag {
-    pub const fill_tag = fn(self, tag: Tag): void {
-        @memset(self, tag);
-    };
-}
-
 test TagSliceExt {
     let mut backing: [10]Tag = undefined;
     let mut tags: []mut Tag = backing[..];
@@ -114,6 +108,12 @@ test TagSliceExt "fills a temporary slice" {
     @expect(backing[3] == Tag.DELETED and backing[4] == Tag.EMPTY);
     backing[2..6].fill_empty();
     @expect(backing[1] == Tag.DELETED and backing[2] == Tag.EMPTY and backing[5] == Tag.EMPTY);
+}
+
+impl TagSliceExt for []mut Tag {
+    pub const fill_tag = fn(self, tag: Tag): void {
+        @memset(self, tag);
+    };
 }
 
 /// `w` with its bytes in little-endian order, so the lowest address is the lowest byte
@@ -185,20 +185,6 @@ pub const BitMask = fn(
     };
 };
 
-/// Iterator over the indices of the set elements of a `BitMask`.
-pub const BitMaskIter = fn(comptime Mask: type): type {
-    return struct {
-        mask: Mask,
-
-        /// The next set index, clearing it from the mask.
-        @[inline(.always)] pub const next = fn(&mut self): std.Option(usize) {
-            let bit = self.mask.lowest_set_bit()?;
-            self.mask = self.mask.remove_lowest_bit();
-            return .some(bit);
-        };
-    };
-};
-
 test BitMask {
     const M = BitMask(u16, 1, 0xffff, 0xffff);
     let m: M = .{ .word = 0b0010_1000 };
@@ -231,6 +217,20 @@ test BitMask "with a byte stride" {
     @expect(it.next()? == 6);
     @expect(it.next() == .none);
 }
+
+/// Iterator over the indices of the set elements of a `BitMask`.
+pub const BitMaskIter = fn(comptime Mask: type): type {
+    return struct {
+        mask: Mask,
+
+        /// The next set index, clearing it from the mask.
+        @[inline(.always)] pub const next = fn(&mut self): std.Option(usize) {
+            let bit = self.mask.lowest_set_bit()?;
+            self.mask = self.mask.remove_lowest_bit();
+            return .some(bit);
+        };
+    };
+};
 
 /// A group of control tags scanned in parallel, 16 at a time with SSE2 vectorization
 pub const Sse2Group = struct {
@@ -302,6 +302,75 @@ pub const Sse2Group = struct {
     };
 };
 
+/// Checks a backend's matches on the first `G.WIDTH` bytes of `bytes` against a reference.
+@[testing] const check_group = fn(comptime G: type, bytes: []u8): void {
+    let ptr = @ptrCast(^Tag, bytes.ptr);
+    let g: G = .load(ptr);
+    let probe: Tag = .new(0x5a00_0000_0000_0000);
+
+    let mut want_tag: usize = 0;
+    let mut want_empty: usize = 0;
+    let mut want_special: usize = 0;
+    for (0..G.WIDTH) |i| {
+        let b = bytes[i];
+        if (b == @backingInt(probe)) want_tag |= 1uz << @intCast(u6, i);
+        if (b == 0xff) want_empty |= 1uz << @intCast(u6, i);
+        if (b & 0x80 != 0) want_special |= 1uz << @intCast(u6, i);
+    }
+    let all = if (G.WIDTH == @bitSizeOf(usize)) std.math.max_int(usize)
+        else (1uz << @intCast(u6, G.WIDTH)) - 1;
+
+    @expect(collect(G, g.match_empty()) == want_empty);
+    @expect(collect(G, g.match_empty_or_deleted()) == want_special);
+    @expect(collect(G, g.match_full()) == all & ~want_special);
+
+    // The generic backend may report a false positive, but never misses
+    let got_tag = collect(G, g.match_tag(probe));
+    if comptime (G == GenericGroup) {
+        @expect(got_tag & want_tag == want_tag);
+    } else {
+        @expect(got_tag == want_tag);
+    }
+
+    let converted = g.convert_special_to_empty_and_full_to_deleted();
+    @[align(16)] let mut out: [16]u8 = @splat(0);
+    converted.store_aligned(@alignCast(^align(G.WIDTH) mut Tag, @ptrCast(^mut Tag, ^mut out)));
+    for (0..G.WIDTH) |i| {
+        @expect(out[i] == if (bytes[i] & 0x80 != 0) 0xff else 0x80);
+    }
+
+    // Round trip: the old special tags are now the empty ones and nothing is full
+    let back = G.load_aligned(@alignCast(^align(G.WIDTH) Tag, @ptrCast(^Tag, ^out)));
+    @expect(collect(G, back.match_empty()) == want_special);
+    @expect(!back.match_full().any_bit_set());
+};
+
+/// The set indices of `m` as bits of a `usize`, through the iterator
+@[testing] const collect = fn(comptime G: type, m: G.Mask): usize {
+    let mut out: usize = 0;
+    let mut it = m.iter();
+    while (it.next()) |i| : (out |= 1uz << @intCast(u6, i)) {}
+    return out;
+};
+
+/// 16-byte control groups mixing `empty` (0xff), `deleted` (0x80) and full tags.
+/// Also contains 0x5a the probe tag and 0x5b its SWAR false-positive neighbour
+@[testing] const group_patterns = [_][]u8{
+    "\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff",
+    "\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80",
+    "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00",
+    "\x5a\x5a\x5a\x5a\x5a\x5a\x5a\x5a\x5a\x5a\x5a\x5a\x5a\x5a\x5a\x5a",
+    "\xff\x80\x00\x7f\x5a\x5b\x01\x7e\x80\xff\x5a\x00\x7f\x80\x5b\xff",
+    "\x00\x7f\x80\xff\x5a\x5a\x5a\x5a\x00\x01\x02\x03\xff\xff\x80\x80",
+    "\x5b\x5a\x5b\x5a\x80\x5a\xff\x5b\x5a\x5b\x5a\x80\x5a\xff\x5b\x5a",
+};
+
+test Sse2Group {
+    for (group_patterns) |p| {
+        check_group(Sse2Group, p);
+    }
+}
+
 /// A group of control tags scanned in parallel, 8 at a time with NEON vectorization
 pub const NeonGroup = struct {
     bytes: V,
@@ -371,6 +440,12 @@ pub const NeonGroup = struct {
         return .{ .bytes = special | splat(@backingInt(Tag.DELETED)) };
     };
 };
+
+test NeonGroup {
+    for (group_patterns) |p| {
+        check_group(NeonGroup, p);
+    }
+}
 
 /// A group of control tags scanned in parallel as one `usize`
 ///
@@ -450,81 +525,6 @@ pub const GenericGroup = struct {
         return .{ .word = ~full +% (full >> 7) };
     };
 };
-
-/// Checks a backend's matches on the first `G.WIDTH` bytes of `bytes` against a reference.
-@[testing] const check_group = fn(comptime G: type, bytes: []u8): void {
-    let ptr = @ptrCast(^Tag, bytes.ptr);
-    let g: G = .load(ptr);
-    let probe: Tag = .new(0x5a00_0000_0000_0000);
-
-    let mut want_tag: usize = 0;
-    let mut want_empty: usize = 0;
-    let mut want_special: usize = 0;
-    for (0..G.WIDTH) |i| {
-        let b = bytes[i];
-        if (b == @backingInt(probe)) want_tag |= 1uz << @intCast(u6, i);
-        if (b == 0xff) want_empty |= 1uz << @intCast(u6, i);
-        if (b & 0x80 != 0) want_special |= 1uz << @intCast(u6, i);
-    }
-    let all = if (G.WIDTH == @bitSizeOf(usize)) std.math.max_int(usize)
-        else (1uz << @intCast(u6, G.WIDTH)) - 1;
-
-    @expect(collect(G, g.match_empty()) == want_empty);
-    @expect(collect(G, g.match_empty_or_deleted()) == want_special);
-    @expect(collect(G, g.match_full()) == all & ~want_special);
-
-    // The generic backend may report a false positive, but never misses
-    let got_tag = collect(G, g.match_tag(probe));
-    if comptime (G == GenericGroup) {
-        @expect(got_tag & want_tag == want_tag);
-    } else {
-        @expect(got_tag == want_tag);
-    }
-
-    let converted = g.convert_special_to_empty_and_full_to_deleted();
-    @[align(16)] let mut out: [16]u8 = @splat(0);
-    converted.store_aligned(@alignCast(^align(G.WIDTH) mut Tag, @ptrCast(^mut Tag, ^mut out)));
-    for (0..G.WIDTH) |i| {
-        @expect(out[i] == if (bytes[i] & 0x80 != 0) 0xff else 0x80);
-    }
-
-    // Round trip: the old special tags are now the empty ones and nothing is full
-    let back = G.load_aligned(@alignCast(^align(G.WIDTH) Tag, @ptrCast(^Tag, ^out)));
-    @expect(collect(G, back.match_empty()) == want_special);
-    @expect(!back.match_full().any_bit_set());
-};
-
-/// The set indices of `m` as bits of a `usize`, through the iterator
-@[testing] const collect = fn(comptime G: type, m: G.Mask): usize {
-    let mut out: usize = 0;
-    let mut it = m.iter();
-    while (it.next()) |i| : (out |= 1uz << @intCast(u6, i)) {}
-    return out;
-};
-
-/// 16-byte control groups mixing `empty` (0xff), `deleted` (0x80) and full tags.
-/// Also contains 0x5a the probe tag and 0x5b its SWAR false-positive neighbour
-@[testing] const group_patterns = [_][]u8{
-    "\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff",
-    "\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80",
-    "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00",
-    "\x5a\x5a\x5a\x5a\x5a\x5a\x5a\x5a\x5a\x5a\x5a\x5a\x5a\x5a\x5a\x5a",
-    "\xff\x80\x00\x7f\x5a\x5b\x01\x7e\x80\xff\x5a\x00\x7f\x80\x5b\xff",
-    "\x00\x7f\x80\xff\x5a\x5a\x5a\x5a\x00\x01\x02\x03\xff\xff\x80\x80",
-    "\x5b\x5a\x5b\x5a\x80\x5a\xff\x5b\x5a\x5b\x5a\x80\x5a\xff\x5b\x5a",
-};
-
-test Sse2Group {
-    for (group_patterns) |p| {
-        check_group(Sse2Group, p);
-    }
-}
-
-test NeonGroup {
-    for (group_patterns) |p| {
-        check_group(NeonGroup, p);
-    }
-}
 
 test GenericGroup {
     for (group_patterns) |p| {

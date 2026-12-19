@@ -142,34 +142,6 @@ pub const format_radix = fn(
     return std.fmt.pad_number(w, spec, buf[index..], digits_start - index);
 };
 
-/// Formats an integer according to `spec.kind`, defaulting to base 10
-pub const format = fn(
-    w: &mut dyn std.io.Writer,
-    value: auto,
-    spec: std.fmt.Spec,
-): std.Result(void, std.fmt.Error) {
-    return match (spec.kind.unwrap_or(.d)) {
-        .d => format_radix(w, value, 10, .lower, spec),
-        .x => format_radix(w, value, 16, .lower, spec),
-        .X => format_radix(w, value, 16, .upper, spec),
-        .b => format_radix(w, value, 2, .lower, spec),
-        .o => format_radix(w, value, 8, .lower, spec),
-        .c => blk: {
-            const value_info = @typeInfo(@TypeOf(value)).int;
-            if comptime (value_info.signedness == .signed) {
-                if (value < 0) break :blk .err(.bad_arg);
-            }
-            if comptime (value_info.bits > 8) {
-                if (value > 255) break :blk .err(.bad_arg);
-            }
-
-            break :blk std.fmt.pad(w, spec, &.{ @intCast(u8, value) }, .left);
-        },
-        .e => .err(.unsupported),
-        .s, .f, .p => .err(.bad_spec),
-    };
-};
-
 /// Formats `value` in `base` with `format_radix` and expects `expected`
 @[testing] const check_radix = fn(value: auto, base: u8, case: std.fmt.Case, expected: []u8): void {
     let mut backing: [32]u8 = undefined;
@@ -229,6 +201,34 @@ test format_radix "other bases" {
     check_radix(255u32, 16, .upper, "FF");
     check_radix(-255i64, 16, .lower, "-ff");
 }
+
+/// Formats an integer according to `spec.kind`, defaulting to base 10
+pub const format = fn(
+    w: &mut dyn std.io.Writer,
+    value: auto,
+    spec: std.fmt.Spec,
+): std.Result(void, std.fmt.Error) {
+    return match (spec.kind.unwrap_or(.d)) {
+        .d => format_radix(w, value, 10, .lower, spec),
+        .x => format_radix(w, value, 16, .lower, spec),
+        .X => format_radix(w, value, 16, .upper, spec),
+        .b => format_radix(w, value, 2, .lower, spec),
+        .o => format_radix(w, value, 8, .lower, spec),
+        .c => blk: {
+            const value_info = @typeInfo(@TypeOf(value)).int;
+            if comptime (value_info.signedness == .signed) {
+                if (value < 0) break :blk .err(.bad_arg);
+            }
+            if comptime (value_info.bits > 8) {
+                if (value > 255) break :blk .err(.bad_arg);
+            }
+
+            break :blk std.fmt.pad(w, spec, &.{ @intCast(u8, value) }, .left);
+        },
+        .e => .err(.unsupported),
+        .s, .f, .p => .err(.bad_spec),
+    };
+};
 
 test format "width, fill, and align" {
     check_fmt(42u16, .{ .width = .some(5) }, "   42");

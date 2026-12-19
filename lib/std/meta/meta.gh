@@ -26,8 +26,6 @@ pub const Linkage = builtin.Linkage;
 pub const ExportOptions = builtin.ExportOptions;
 
 pub const has_marker = builtin.has_marker;
-pub const callable = builtin.callable;
-pub const return_type = builtin.return_type;
 
 @[testing] const Units = struct {};
 
@@ -37,6 +35,87 @@ test has_marker "finds a field's markers" {
     const fields = @typeInfo(Reading).struct.fields;
     @expect(comptime has_marker(fields[0], Units));
     @expect(comptime !has_marker(fields[1], Units));
+}
+
+pub const callable = builtin.callable;
+pub const return_type = builtin.return_type;
+
+test return_type "of global functions" {
+    @expect(return_type(@TypeOf(return_type)) == type);
+    @expect(return_type(@TypeOf(std.panic_handler)) == noreturn);
+    @expect(return_type(@TypeOf(std.assert_handler)) == void);
+}
+
+test return_type "of local functions" {
+    let func = fn(): bool {
+        return true;
+    };
+
+    @expect(return_type(@TypeOf(func)) == bool);
+
+    let mut a = 2;
+    let closure = fn(): f32 {
+        a += 1;
+        return 1.0f32;
+    };
+
+    @expect(return_type(@TypeOf(closure)) == f32);
+}
+
+test return_type "of function types" {
+    @expect(return_type(fn(x: i32): u8) == u8);
+    @expect(return_type(extern fn(x: i32): i64) == i64);
+    @expect(return_type(^fn(): []u8) == []u8);
+    @expect(return_type(&fn(): void) == void);
+    comptime @expect(return_type(fn(): bool) == bool);
+}
+
+test return_type "through erased values and pointers" {
+    const twice = fn(x: i32): i32 {
+        return x * 2;
+    };
+
+    let erased: fn(x: i32): i32 = twice;
+    @expect(return_type(@TypeOf(erased)) == i32);
+    @expect(return_type(@TypeOf(^twice)) == i32);
+}
+
+test return_type "of methods and aggregate results" {
+    const Point = struct {
+        x: i32,
+        y: i32,
+
+        pub const of = fn(px: i32, py: i32): @This() {
+            return .{ .x = px, .y = py };
+        };
+
+        pub const sum = fn(&self): i64 {
+            return @as(i64, self.x) + @as(i64, self.y);
+        };
+    };
+
+    @expect(return_type(@TypeOf(Point.of)) == Point);
+    @expect(return_type(@TypeOf(Point.sum)) == i64);
+
+    const parse = fn(s: []u8): std.Result(u32, bool) {
+        return .ok(@intCast(s.len));
+    };
+
+    @expect(return_type(@TypeOf(parse)) == std.Result(u32, bool));
+}
+
+test return_type "names a dependent return type" {
+    const apply = fn(f: auto): return_type(@TypeOf(f)) {
+        return f();
+    };
+
+    const seven = fn(): u16 {
+        return 7;
+    };
+
+    let got = apply(seven);
+    @expect(@TypeOf(got) == u16);
+    @expect(got == 7);
 }
 
 pub const require_tagged = builtin.require_tagged;
@@ -118,82 +197,4 @@ test Child "of pointers and references" {
     @expect(Child(^mut [4]i32) == [4]i32);
     @expect(Child(&mut u64) == u64);
     @expect(Child(&[]u8) == []u8);
-}
-
-test return_type "of global functions" {
-    @expect(return_type(@TypeOf(return_type)) == type);
-    @expect(return_type(@TypeOf(std.panic_handler)) == noreturn);
-    @expect(return_type(@TypeOf(std.assert_handler)) == void);
-}
-
-test return_type "of local functions" {
-    let func = fn(): bool {
-        return true;
-    };
-
-    @expect(return_type(@TypeOf(func)) == bool);
-
-    let mut a = 2;
-    let closure = fn(): f32 {
-        a += 1;
-        return 1.0f32;
-    };
-
-    @expect(return_type(@TypeOf(closure)) == f32);
-}
-
-test return_type "of function types" {
-    @expect(return_type(fn(x: i32): u8) == u8);
-    @expect(return_type(extern fn(x: i32): i64) == i64);
-    @expect(return_type(^fn(): []u8) == []u8);
-    @expect(return_type(&fn(): void) == void);
-    comptime @expect(return_type(fn(): bool) == bool);
-}
-
-test return_type "through erased values and pointers" {
-    const twice = fn(x: i32): i32 {
-        return x * 2;
-    };
-
-    let erased: fn(x: i32): i32 = twice;
-    @expect(return_type(@TypeOf(erased)) == i32);
-    @expect(return_type(@TypeOf(^twice)) == i32);
-}
-
-test return_type "of methods and aggregate results" {
-    const Point = struct {
-        x: i32,
-        y: i32,
-
-        pub const of = fn(px: i32, py: i32): @This() {
-            return .{ .x = px, .y = py };
-        };
-
-        pub const sum = fn(&self): i64 {
-            return @as(i64, self.x) + @as(i64, self.y);
-        };
-    };
-
-    @expect(return_type(@TypeOf(Point.of)) == Point);
-    @expect(return_type(@TypeOf(Point.sum)) == i64);
-
-    const parse = fn(s: []u8): std.Result(u32, bool) {
-        return .ok(@intCast(s.len));
-    };
-
-    @expect(return_type(@TypeOf(parse)) == std.Result(u32, bool));
-}
-
-test return_type "names a dependent return type" {
-    const apply = fn(f: auto): return_type(@TypeOf(f)) {
-        return f();
-    };
-
-    const seven = fn(): u16 {
-        return 7;
-    };
-
-    let got = apply(seven);
-    @expect(@TypeOf(got) == u16);
-    @expect(got == 7);
 }

@@ -322,159 +322,6 @@ pub const HashTable = fn(comptime T: type): type {
     };
 };
 
-/// A view into a single slot of a `HashTable`, either full or empty, from `HashTable.entry`.
-///
-/// An entry is invalidated by any change to its table not made through the entry itself.
-pub const Entry = fn(comptime T: type): type {
-    return union(enum) {
-        /// The slot holds an element.
-        occupied: OccupiedEntry(T),
-        /// The slot is empty, with room reserved for an element.
-        vacant: VacantEntry(T),
-
-        const Self = @This();
-
-        /// Sets the element in the slot, replacing the one there if any, and returns its entry.
-        pub const insert = fn(self, value: T): OccupiedEntry(T) {
-            return match (self) {
-                .occupied(|entry|) => {
-                    entry.bucket.write(value);
-                    return entry;
-                },
-                .vacant(|entry|) => entry.insert(value),
-            };
-        };
-
-        /// Inserts `default` if the slot is empty, and returns the slot's entry.
-        pub const or_insert = fn(self, default: T): OccupiedEntry(T) {
-            return match (self) {
-                .occupied(|entry|) => entry,
-                .vacant(|entry|) => entry.insert(default),
-            };
-        };
-
-        /// Inserts the result of `default` if the slot is empty, and returns the slot's entry.
-        /// `default` isn't called otherwise.
-        pub const or_insert_with = fn(self, default: impl Fn(): T): OccupiedEntry(T) {
-            return match (self) {
-                .occupied(|entry|) => entry,
-                .vacant(|entry|) => entry.insert(default()),
-            };
-        };
-
-        /// Calls `f` on the element if the slot holds one, then returns the entry.
-        pub const and_modify = fn(self, f: impl Fn(item: &mut T): void): Self {
-            match (self) {
-                .occupied(|entry|) => f(entry.bucket.as_ref()),
-                .vacant => {},
-            }
-            return self;
-        };
-    };
-};
-
-/// A view into a full slot of a `HashTable`.
-///
-/// An entry is invalidated by any change to its table not made through the entry itself.
-pub const OccupiedEntry = fn(comptime T: type): type {
-    return struct {
-        bucket: Bucket(T),
-        table: ^mut HashTable(T),
-
-        /// Returns a reference to the element, mutable when the entry is.
-        pub const get = fn(&mut? self): &mut? T {
-            return &mut? *self.bucket.as_ptr();
-        };
-
-        /// Returns a mutable reference to the element, which outlives the entry until the
-        /// table changes.
-        pub const into_mut = fn(self): &mut T {
-            return self.bucket.as_ref();
-        };
-
-        /// Returns the index of the slot's bucket. See `HashTable.get_bucket`.
-        pub const bucket_index = fn(&self): usize {
-            return self.table.raw.bucket_index(self.bucket);
-        };
-
-        /// Removes the element, returning it and the now-vacant entry.
-        pub const remove = fn(self): struct { T, VacantEntry(T) } {
-            let .{ |value|, |index|, |tag| } = self.table.raw.remove_tagged(&self.bucket);
-            return .{ value, .{ .tag = tag, .index = index, .table = self.table } };
-        };
-
-        /// Takes the element out and passes it to `f`. If `f` returns a value, it goes back in
-        /// the same slot and the entry stays occupied. Otherwise the slot is left empty.
-        pub const replace_entry_with = fn(self, f: impl Fn(item: T): Option(T)): Entry(T) {
-            let index = self.bucket_index();
-            if (self.table.raw.replace_bucket_with(&self.bucket, f)) |tag| {
-                return .{ .vacant = .{ .tag = tag, .index = index, .table = self.table } };
-            }
-            return .{ .occupied = self };
-        };
-    };
-};
-
-/// A view into an empty slot of a `HashTable`, with room reserved for an element.
-///
-/// An entry is invalidated by any change to its table not made through the entry itself.
-pub const VacantEntry = fn(comptime T: type): type {
-    return struct {
-        tag: Tag,
-        index: usize,
-        table: ^mut HashTable(T),
-
-        /// Inserts `value` into the slot, and returns its entry. This can't fail, since the
-        /// room was reserved when the entry was made.
-        pub const insert = fn(self, value: T): OccupiedEntry(T) {
-            let buck = self.table.raw.insert_tagged_at_index(self.tag, self.index, value);
-            return .{ .bucket = buck, .table = self.table };
-        };
-    };
-};
-
-/// Iterator over references to every element of a `HashTable`, from `HashTable.iter`.
-pub const Iter = fn(comptime T: type, comptime Ref: type): type {
-    return struct {
-        inner: RawIter(T),
-
-        /// The next element.
-        pub const next = fn(&mut self): Option(Ref) {
-            let buck = self.inner.next()?;
-            return .some(buck.as_ref());
-        };
-
-        /// The number of elements left to yield.
-        @[inline(.always)] pub const len = fn(&self): usize {
-            return self.inner.len();
-        };
-    };
-};
-
-/// Iterator that removes and returns every element of a `HashTable`, from `HashTable.drain`.
-pub const Drain = fn(comptime T: type): type {
-    return struct {
-        inner: ExtractIf(T),
-        table: ^mut RawTable(T),
-
-        /// Removes and returns the next element.
-        pub const next = fn(&mut self): Option(T) {
-            let item = self.inner.next(fn(_: &mut T): bool {
-                return true;
-            })?;
-
-            // Once the table is empty, drop the tombstones the removals left.
-            if (self.table.is_empty()) self.table.clear();
-            return .some(item);
-        };
-
-        /// The number of elements left to yield.
-        @[inline(.always)] pub const len = fn(&self): usize {
-            return self.inner.len();
-        };
-    };
-};
-
 @[testing] const hash_of = fn(key: u64): u64 {
     return key *% 0x9e37_79b9_7f4a_7c15;
 };
@@ -929,3 +776,156 @@ test HashTable "indexes a side list" {
         @expect(std.mem.eql(u8, strings.items[ids[i]], word));
     }
 }
+
+/// A view into a single slot of a `HashTable`, either full or empty, from `HashTable.entry`.
+///
+/// An entry is invalidated by any change to its table not made through the entry itself.
+pub const Entry = fn(comptime T: type): type {
+    return union(enum) {
+        /// The slot holds an element.
+        occupied: OccupiedEntry(T),
+        /// The slot is empty, with room reserved for an element.
+        vacant: VacantEntry(T),
+
+        const Self = @This();
+
+        /// Sets the element in the slot, replacing the one there if any, and returns its entry.
+        pub const insert = fn(self, value: T): OccupiedEntry(T) {
+            return match (self) {
+                .occupied(|entry|) => {
+                    entry.bucket.write(value);
+                    return entry;
+                },
+                .vacant(|entry|) => entry.insert(value),
+            };
+        };
+
+        /// Inserts `default` if the slot is empty, and returns the slot's entry.
+        pub const or_insert = fn(self, default: T): OccupiedEntry(T) {
+            return match (self) {
+                .occupied(|entry|) => entry,
+                .vacant(|entry|) => entry.insert(default),
+            };
+        };
+
+        /// Inserts the result of `default` if the slot is empty, and returns the slot's entry.
+        /// `default` isn't called otherwise.
+        pub const or_insert_with = fn(self, default: impl Fn(): T): OccupiedEntry(T) {
+            return match (self) {
+                .occupied(|entry|) => entry,
+                .vacant(|entry|) => entry.insert(default()),
+            };
+        };
+
+        /// Calls `f` on the element if the slot holds one, then returns the entry.
+        pub const and_modify = fn(self, f: impl Fn(item: &mut T): void): Self {
+            match (self) {
+                .occupied(|entry|) => f(entry.bucket.as_ref()),
+                .vacant => {},
+            }
+            return self;
+        };
+    };
+};
+
+/// A view into a full slot of a `HashTable`.
+///
+/// An entry is invalidated by any change to its table not made through the entry itself.
+pub const OccupiedEntry = fn(comptime T: type): type {
+    return struct {
+        bucket: Bucket(T),
+        table: ^mut HashTable(T),
+
+        /// Returns a reference to the element, mutable when the entry is.
+        pub const get = fn(&mut? self): &mut? T {
+            return &mut? *self.bucket.as_ptr();
+        };
+
+        /// Returns a mutable reference to the element, which outlives the entry until the
+        /// table changes.
+        pub const into_mut = fn(self): &mut T {
+            return self.bucket.as_ref();
+        };
+
+        /// Returns the index of the slot's bucket. See `HashTable.get_bucket`.
+        pub const bucket_index = fn(&self): usize {
+            return self.table.raw.bucket_index(self.bucket);
+        };
+
+        /// Removes the element, returning it and the now-vacant entry.
+        pub const remove = fn(self): struct { T, VacantEntry(T) } {
+            let .{ |value|, |index|, |tag| } = self.table.raw.remove_tagged(&self.bucket);
+            return .{ value, .{ .tag = tag, .index = index, .table = self.table } };
+        };
+
+        /// Takes the element out and passes it to `f`. If `f` returns a value, it goes back in
+        /// the same slot and the entry stays occupied. Otherwise the slot is left empty.
+        pub const replace_entry_with = fn(self, f: impl Fn(item: T): Option(T)): Entry(T) {
+            let index = self.bucket_index();
+            if (self.table.raw.replace_bucket_with(&self.bucket, f)) |tag| {
+                return .{ .vacant = .{ .tag = tag, .index = index, .table = self.table } };
+            }
+            return .{ .occupied = self };
+        };
+    };
+};
+
+/// A view into an empty slot of a `HashTable`, with room reserved for an element.
+///
+/// An entry is invalidated by any change to its table not made through the entry itself.
+pub const VacantEntry = fn(comptime T: type): type {
+    return struct {
+        tag: Tag,
+        index: usize,
+        table: ^mut HashTable(T),
+
+        /// Inserts `value` into the slot, and returns its entry. This can't fail, since the
+        /// room was reserved when the entry was made.
+        pub const insert = fn(self, value: T): OccupiedEntry(T) {
+            let buck = self.table.raw.insert_tagged_at_index(self.tag, self.index, value);
+            return .{ .bucket = buck, .table = self.table };
+        };
+    };
+};
+
+/// Iterator over references to every element of a `HashTable`, from `HashTable.iter`.
+pub const Iter = fn(comptime T: type, comptime Ref: type): type {
+    return struct {
+        inner: RawIter(T),
+
+        /// The next element.
+        pub const next = fn(&mut self): Option(Ref) {
+            let buck = self.inner.next()?;
+            return .some(buck.as_ref());
+        };
+
+        /// The number of elements left to yield.
+        @[inline(.always)] pub const len = fn(&self): usize {
+            return self.inner.len();
+        };
+    };
+};
+
+/// Iterator that removes and returns every element of a `HashTable`, from `HashTable.drain`.
+pub const Drain = fn(comptime T: type): type {
+    return struct {
+        inner: ExtractIf(T),
+        table: ^mut RawTable(T),
+
+        /// Removes and returns the next element.
+        pub const next = fn(&mut self): Option(T) {
+            let item = self.inner.next(fn(_: &mut T): bool {
+                return true;
+            })?;
+
+            // Once the table is empty, drop the tombstones the removals left.
+            if (self.table.is_empty()) self.table.clear();
+            return .some(item);
+        };
+
+        /// The number of elements left to yield.
+        @[inline(.always)] pub const len = fn(&self): usize {
+            return self.inner.len();
+        };
+    };
+};

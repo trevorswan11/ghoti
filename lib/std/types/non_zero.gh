@@ -57,18 +57,6 @@ pub const NonZero = fn(comptime T: type): type where (@typeInfo(T) == .int) {
     };
 };
 
-impl(T: type) std.fmt.Display for NonZero(T) where T: std.fmt.Display {
-    pub const format = fn(&self, f: &mut std.fmt.Formatter): std.Result(void, std.fmt.Error) {
-        return f.display(self.value);
-    };
-}
-
-impl(T: type) std.fmt.Debug for NonZero(T) where T: std.fmt.Debug {
-    pub const format = fn(&self, f: &mut std.fmt.Formatter): std.Result(void, std.fmt.Error) {
-        return f.debug(self.value);
-    };
-}
-
 test NonZero "an Option of it is the size of its integer" {
     unroll for ([_]type{ u8, i8, u16, i16, u32, i32, u64, i64, u128, i128, usize, isize }) |T| {
         @expect(@sizeOf(NonZero(T)) == @sizeOf(T));
@@ -130,4 +118,16 @@ test NonZero "compares, hashes and formats as its integer" {
 
     let mut buf: [16]u8 = undefined;
     @expect(std.mem.eql(u8, std.fmt.buf_print(buf[..], "{} {:?}", a, b)?, "3 4"));
+}
+
+impl(T: type) std.fmt.Display for NonZero(T) where T: std.fmt.Display {
+    pub const format = fn(&self, f: &mut std.fmt.Formatter): std.Result(void, std.fmt.Error) {
+        return f.display(self.value);
+    };
+}
+
+impl(T: type) std.fmt.Debug for NonZero(T) where T: std.fmt.Debug {
+    pub const format = fn(&self, f: &mut std.fmt.Formatter): std.Result(void, std.fmt.Error) {
+        return f.debug(self.value);
+    };
 }

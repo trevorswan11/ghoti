@@ -39,6 +39,178 @@ pub const find = fn(
         else find_item(T, pattern, false, haystack, needle);
 };
 
+test find "with each pattern" {
+    @expect(find(u8, .scalar, "abcabc", 'b') == .some(1));
+    @expect(find(u8, .scalar, "abcabc", 'z') == .none);
+    @expect(find(u8, .scalar, "", 'a') == .none);
+
+    @expect(find(u8, .any, "hello, world", ", ") == .some(5));
+    @expect(find(u8, .any, "hello", "xyz") == .none);
+    @expect(find(u8, .any, "hello", "") == .none);
+
+    @expect(find(u8, .not_any, "abc123", "123") == .some(0));
+    @expect(find(u8, .not_any, "123abc", "123") == .some(3));
+    @expect(find(u8, .not_any, "123123", "123") == .none);
+    @expect(find(u8, .not_any, "abc", "") == .some(0));
+
+    @expect(find(u8, .sequence, "one two three four five six", "four") == .some(14));
+    @expect(find(u8, .sequence, "one two three four", "gour") == .none);
+    @expect(find(u8, .sequence, "foo", "foo") == .some(0));
+    @expect(find(u8, .sequence, "foo", "fool") == .none);
+    @expect(find(u8, .sequence, "foo", "") == .some(0));
+    @expect(find(u8, .sequence, "abcabc", "c") == .some(2));
+
+    const values = [_]i32{ 3, -1, 7, -1 };
+    @expect(find(i32, .scalar, &values, -1) == .some(1));
+}
+
+test find "from an offset by slicing" {
+    const s = "a,b,c";
+    let at = find(u8, .scalar, s[2..], ',').map(fn(j: usize): usize {
+        return j + 2;
+    });
+    @expect(at == .some(3));
+}
+
+test find "at compile time" {
+    const at = find(u8, .sequence, "roygbv", "gb");
+    @expect(at == .some(3));
+    const last = rfind(u8, .scalar, "a,b,,c", ',');
+    @expect(last == .some(4));
+    const n = count(u8, .scalar, "a,b,,c", ',');
+    @expect(n == 3);
+    const punctuation = find(u8, .any, "hello, world", "!?.,;:-");
+    @expect(punctuation == .some(5));
+    const trimmed = trim(u8, .any, "  roygbv\n", " \n");
+    @expect(eql(u8, trimmed, "roygbv"));
+}
+
+/// Every answer for one needle at each position of a haystack longer than several blocks,
+/// checked against a plain loop, so the vector loops, their tails and their overlaps all run
+@[testing] const check_against_loops = fn(comptime T: type): void {
+    const len = 4 * lanes(T) + 3;
+    let mut hay: [len]T = undefined;
+    for (0..len) |k| {
+        hay[k] = @as(T, 1);
+    }
+    for (0uz..len) |size| {
+        let s = hay[..size];
+        @expect(find(T, .scalar, s, 2) == .none);
+        @expect(rfind(T, .scalar, s, 2) == .none);
+        @expect(find(T, .not_any, s, &.{ 1 }) == .none);
+        @expect(count(T, .scalar, s, 1) == size);
+        @expect(count(T, .any, s, &.{ 0, 1 }) == size);
+        @expect(count(T, .not_any, s, &.{ 1 }) == 0);
+        @expect(trim(T, .scalar, s, 1).len == 0);
+
+        for (0uz..size) |at| {
+            hay[at] = 2;
+            @expect(find(T, .scalar, s, 2) == .some(at));
+            @expect(rfind(T, .scalar, s, 2) == .some(at));
+            @expect(find(T, .any, s, &.{ 5, 2 }) == .some(at));
+            @expect(rfind(T, .any, s, &.{ 5, 2 }) == .some(at));
+            @expect(find(T, .not_any, s, &.{ 1 }) == .some(at));
+            @expect(rfind(T, .not_any, s, &.{ 1 }) == .some(at));
+            // Sets large enough for a byte table
+            @expect(find(T, .any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 2 }) == .some(at));
+            @expect(rfind(T, .any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 2 }) == .some(at));
+            @expect(find(T, .not_any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 1 }) == .some(at));
+            @expect(rfind(T, .not_any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 1 }) == .some(at));
+            @expect(count(T, .any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 1 }) == size - 1uz);
+            @expect(trim(T, .any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 1 }).len == 1);
+            @expect(count(T, .scalar, s, 2) == 1);
+            @expect(count(T, .not_any, s, &.{ 1 }) == 1);
+            @expect(contains_at_least(T, .scalar, s, 1, size - 1uz));
+            @expect(!contains_at_least(T, .scalar, s, 1, size));
+            let t = trim(T, .scalar, s, 1);
+            @expect(t.len == 1 and t[0] == 2);
+
+            if (at + 1 < size) {
+                hay[at + 1] = 3;
+                @expect(find(T, .sequence, s, &.{ 2, 3 }) == .some(at));
+                @expect(rfind(T, .sequence, s, &.{ 2, 3 }) == .some(at));
+                @expect(find(T, .sequence, s, &.{ 3, 2 }) == .none);
+                @expect(count(T, .sequence, s, &.{ 2, 3 }) == 1);
+                hay[at + 1] = 1;
+            }
+            if (at + 2 < size) {
+                hay[at + 2] = 3;
+                @expect(find(T, .sequence, s, &.{ 2, 1, 3 }) == .some(at));
+                @expect(rfind(T, .sequence, s, &.{ 2, 1, 3 }) == .some(at));
+                @expect(find(T, .sequence, s, &.{ 2, 2, 3 }) == .none);
+                hay[at + 2] = 1;
+            }
+            hay[at] = 1;
+        }
+    }
+};
+
+test find "agrees with a plain loop across block boundaries" {
+    check_against_loops(u8);
+    check_against_loops(u16);
+    check_against_loops(u32);
+    check_against_loops(u64);
+    check_against_loops(i32);
+    check_against_loops(f32);
+}
+
+test find "over a slice that isn't vectorized" {
+    const P = Point;
+    const ps = [_]P{ .{ .x = 1 }, .{ .x = 2 }, .{ .x = 3 }, .{ .x = 2 } };
+    @expect(find(P, .scalar, &ps, .{ .x = 2 }) == .some(1));
+    @expect(rfind(P, .scalar, &ps, .{ .x = 2 }) == .some(3));
+    @expect(find(P, .sequence, &ps, &.{ .{ .x = 2 }, .{ .x = 3 } }) == .some(1));
+    @expect(count(P, .scalar, &ps, .{ .x = 2 }) == 2);
+}
+
+test find "skips lanes that can't start a whole match" {
+    // A first and last item that match while the middle doesn't, in and past the first block
+    const hay = "axxb ayyb azzb axyb";
+    @expect(find(u8, .sequence, hay, "axyb") == .some(15));
+    @expect(rfind(u8, .sequence, hay, "axxb") == .some(0));
+    @expect(count(u8, .sequence, hay, "a") == 4);
+}
+
+test find "finds floats by ==" {
+    const nan = std.math.nan(f32);
+    const xs = [_]f32{ 1.0, nan, -0.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0 };
+    @expect(find(f32, .scalar, &xs, nan) == .none);
+    @expect(find(f32, .scalar, &xs, 0.0) == .some(2));
+}
+
+test find "with sets of bytes on both sides of 0x80" {
+    // 40 values, over every threshold for a byte table, with rows shared between the halves
+    let mut set: [40]u8 = undefined;
+    for (0uz..16) |k| {
+        set[k] = @truncate(u8, k);
+        set[16 + k] = @truncate(u8, 0x80 + 7 * k);
+    }
+    const extra = [_]u8{ 0x7f, 0xff, 0x41, 0xc1, 0x3a, 0xba, 0x90, 0x10 };
+    for (0uz..8) |k| {
+        set[32 + k] = extra[k];
+    }
+
+    let mut hay: [70]u8 = undefined;
+    for (0uz..256) |v| {
+        let b = @truncate(u8, v);
+        let filler: u8 = if (b == 0x20) 0x21 else 0x20;
+        for (0uz..70) |k| {
+            hay[k] = filler;
+        }
+        hay[37] = b;
+        let in_big = set_has(u8, &set, b);
+        let in_small = set_has(u8, set[..4], b);
+        @expect((find(u8, .any, &hay, &set) == .some(37)) == in_big);
+        @expect((rfind(u8, .any, &hay, &set) == .some(37)) == in_big);
+        @expect(count(u8, .any, &hay, &set) == @intFromBool(usize, in_big));
+        @expect((find(u8, .any, &hay, set[..4]) == .some(37)) == in_small);
+        @expect(find(u8, .not_any, &hay, &.{ filler }) == .some(37));
+        // The filler is never in the set
+        @expect(find(u8, .not_any, &hay, &set) == .some(0));
+        @expect(rfind(u8, .not_any, &hay, &set) == .some(69));
+    }
+}
+
 /// The index of the last match of `needle` in `haystack`. An empty `.sequence` matches at
 /// `haystack.len`.
 pub const rfind = fn(
@@ -51,6 +223,29 @@ pub const rfind = fn(
         else rfind_item(T, pattern, false, haystack, needle);
 };
 
+test rfind "with each pattern" {
+    @expect(rfind(u8, .scalar, "abcabc", 'b') == .some(4));
+    @expect(rfind(u8, .scalar, "abcabc", 'z') == .none);
+    @expect(rfind(u8, .scalar, "", 'a') == .none);
+
+    @expect(rfind(u8, .any, "a,b c", ", ") == .some(3));
+    @expect(rfind(u8, .any, "abc", "xyz") == .none);
+
+    @expect(rfind(u8, .not_any, "abc123", "123") == .some(2));
+    @expect(rfind(u8, .not_any, "123abc", "123") == .some(5));
+    @expect(rfind(u8, .not_any, "", "123") == .none);
+
+    @expect(rfind(u8, .sequence, "one two three four five six", "six") == .some(24));
+    @expect(rfind(u8, .sequence, "abcabc", "abc") == .some(3));
+    @expect(rfind(u8, .sequence, "abc", "abc") == .some(0));
+    @expect(rfind(u8, .sequence, "abc", "abcd") == .none);
+    @expect(rfind(u8, .sequence, "abc", "x") == .none);
+    @expect(rfind(u8, .sequence, "abc", "") == .some(3));
+
+    const values = [_]i32{ 3, -1, 7, -1 };
+    @expect(rfind(i32, .scalar, &values, -1) == .some(3));
+}
+
 /// Whether `needle` matches anywhere in `haystack`
 pub const contains = fn(
     comptime T: type,
@@ -60,6 +255,14 @@ pub const contains = fn(
 ): bool where T: std.cmp.PartialEquatable {
     return find(T, pattern, haystack, needle) != .none;
 };
+
+test contains {
+    @expect(contains(u8, .scalar, "abc", 'c'));
+    @expect(!contains(u8, .scalar, "abc", 'd'));
+    @expect(contains(u8, .sequence, "haystack", "st"));
+    @expect(!contains(u8, .sequence, "haystack", "ts"));
+    @expect(contains(u8, .any, "a b", " \t"));
+}
 
 /// How many times `needle` matches in `haystack`. A `.sequence` isn't counted where it overlaps
 /// an earlier match, and must not be empty.
@@ -72,6 +275,25 @@ pub const count = fn(
     return count_up_to(T, pattern, haystack, needle, std.math.max_int(usize));
 };
 
+test count {
+    @expect(count(u8, .sequence, "", "h") == 0);
+    @expect(count(u8, .sequence, "h", "h") == 1);
+    @expect(count(u8, .sequence, "hh", "h") == 2);
+    @expect(count(u8, .sequence, "world!", "hello") == 0);
+    @expect(count(u8, .sequence, "hello world!", "hello") == 1);
+    @expect(count(u8, .sequence, "   abcabc   abc", "abc") == 3);
+    @expect(count(u8, .sequence, "foo bar", "o bar") == 1);
+    @expect(count(u8, .sequence, "foofoofoo", "foo") == 3);
+    @expect(count(u8, .sequence, "fffffff", "ff") == 3);
+    @expect(count(u8, .sequence, "owowowu", "owowu") == 1);
+
+    @expect(count(u8, .scalar, "", 'h') == 0);
+    @expect(count(u8, .scalar, "ahhb", 'h') == 2);
+    @expect(count(u8, .scalar, "   abcabc   abc", 'b') == 3);
+    @expect(count(u8, .any, "a,b;c", ",;") == 2);
+    @expect(count(u8, .not_any, "a,b;c", ",;") == 3);
+}
+
 /// Whether `needle` matches at least `minimum` times in `haystack`, counted as `count` does.
 /// Stops scanning once it has seen enough.
 pub const contains_at_least = fn(
@@ -83,6 +305,20 @@ pub const contains_at_least = fn(
 ): bool where T: std.cmp.PartialEquatable {
     return minimum == 0 or count_up_to(T, pattern, haystack, needle, minimum) >= minimum;
 };
+
+test contains_at_least {
+    @expect(contains_at_least(u8, .sequence, "aa", "a", 0));
+    @expect(contains_at_least(u8, .sequence, "aa", "a", 2));
+    @expect(!contains_at_least(u8, .sequence, "aa", "a", 3));
+    @expect(contains_at_least(u8, .sequence, "radaradar", "radar", 1));
+    @expect(!contains_at_least(u8, .sequence, "radaradar", "radar", 2));
+    @expect(contains_at_least(u8, .sequence, "radarradaradarradar", "radar", 3));
+    @expect(!contains_at_least(u8, .sequence, "radarradaradarradar", "radar", 4));
+
+    @expect(contains_at_least(u8, .scalar, "adadda", 'd', 3));
+    @expect(!contains_at_least(u8, .scalar, "adadda", 'd', 4));
+    @expect(!contains_at_least(u8, .scalar, "", 'a', 1));
+}
 
 /// `slice` without its leading matches of `needle`. A `.sequence` is stripped as many whole
 /// times as it repeats: `trim_start(u8, .sequence, "ababc", "ab")` is `"c"`.
@@ -135,6 +371,26 @@ pub const trim = fn(
 ): []T where T: std.cmp.PartialEquatable {
     return trim_end(T, pattern, trim_start(T, pattern, slice, needle), needle);
 };
+
+test trim "with each pattern" {
+    @expect(eql(u8, trim_start(u8, .any, " foo\n ", " \n"), "foo\n "));
+    @expect(eql(u8, trim_end(u8, .any, " foo\n ", " \n"), " foo"));
+    @expect(eql(u8, trim(u8, .any, " foo\n ", " \n"), "foo"));
+    @expect(eql(u8, trim(u8, .any, " \t\r\n", " \t\r\n"), ""));
+    @expect(eql(u8, trim(u8, .any, "xxaxx", ""), "xxaxx"));
+    @expect(eql(u8, trim(u8, .any, "", " "), ""));
+
+    @expect(eql(u8, trim(u8, .scalar, "0012300", '0'), "123"));
+    @expect(eql(u8, trim_start(u8, .scalar, "000", '0'), ""));
+    @expect(eql(u8, trim_end(u8, .scalar, "000", '0'), ""));
+
+    @expect(eql(u8, trim(u8, .not_any, "--[x]--", "[]x"), "[x]"));
+
+    @expect(eql(u8, trim_start(u8, .sequence, "ababc", "ab"), "c"));
+    @expect(eql(u8, trim_end(u8, .sequence, "cabab", "ab"), "c"));
+    @expect(eql(u8, trim(u8, .sequence, "<><>x<>", "<>"), "x"));
+    @expect(eql(u8, trim(u8, .sequence, "abc", ""), "abc"));
+}
 
 /// Whether slices of `T` are scanned with vectors: `==` on a lane must mean what it means on a
 /// `T`, and the target needs a register that holds more than one
@@ -641,205 +897,6 @@ const count_up_to = fn(
     return found;
 };
 
-test find "with each pattern" {
-    @expect(find(u8, .scalar, "abcabc", 'b') == .some(1));
-    @expect(find(u8, .scalar, "abcabc", 'z') == .none);
-    @expect(find(u8, .scalar, "", 'a') == .none);
-
-    @expect(find(u8, .any, "hello, world", ", ") == .some(5));
-    @expect(find(u8, .any, "hello", "xyz") == .none);
-    @expect(find(u8, .any, "hello", "") == .none);
-
-    @expect(find(u8, .not_any, "abc123", "123") == .some(0));
-    @expect(find(u8, .not_any, "123abc", "123") == .some(3));
-    @expect(find(u8, .not_any, "123123", "123") == .none);
-    @expect(find(u8, .not_any, "abc", "") == .some(0));
-
-    @expect(find(u8, .sequence, "one two three four five six", "four") == .some(14));
-    @expect(find(u8, .sequence, "one two three four", "gour") == .none);
-    @expect(find(u8, .sequence, "foo", "foo") == .some(0));
-    @expect(find(u8, .sequence, "foo", "fool") == .none);
-    @expect(find(u8, .sequence, "foo", "") == .some(0));
-    @expect(find(u8, .sequence, "abcabc", "c") == .some(2));
-
-    const values = [_]i32{ 3, -1, 7, -1 };
-    @expect(find(i32, .scalar, &values, -1) == .some(1));
-}
-
-test rfind "with each pattern" {
-    @expect(rfind(u8, .scalar, "abcabc", 'b') == .some(4));
-    @expect(rfind(u8, .scalar, "abcabc", 'z') == .none);
-    @expect(rfind(u8, .scalar, "", 'a') == .none);
-
-    @expect(rfind(u8, .any, "a,b c", ", ") == .some(3));
-    @expect(rfind(u8, .any, "abc", "xyz") == .none);
-
-    @expect(rfind(u8, .not_any, "abc123", "123") == .some(2));
-    @expect(rfind(u8, .not_any, "123abc", "123") == .some(5));
-    @expect(rfind(u8, .not_any, "", "123") == .none);
-
-    @expect(rfind(u8, .sequence, "one two three four five six", "six") == .some(24));
-    @expect(rfind(u8, .sequence, "abcabc", "abc") == .some(3));
-    @expect(rfind(u8, .sequence, "abc", "abc") == .some(0));
-    @expect(rfind(u8, .sequence, "abc", "abcd") == .none);
-    @expect(rfind(u8, .sequence, "abc", "x") == .none);
-    @expect(rfind(u8, .sequence, "abc", "") == .some(3));
-
-    const values = [_]i32{ 3, -1, 7, -1 };
-    @expect(rfind(i32, .scalar, &values, -1) == .some(3));
-}
-
-test find "from an offset by slicing" {
-    const s = "a,b,c";
-    let at = find(u8, .scalar, s[2..], ',').map(fn(j: usize): usize {
-        return j + 2;
-    });
-    @expect(at == .some(3));
-}
-
-test contains {
-    @expect(contains(u8, .scalar, "abc", 'c'));
-    @expect(!contains(u8, .scalar, "abc", 'd'));
-    @expect(contains(u8, .sequence, "haystack", "st"));
-    @expect(!contains(u8, .sequence, "haystack", "ts"));
-    @expect(contains(u8, .any, "a b", " \t"));
-}
-
-test count {
-    @expect(count(u8, .sequence, "", "h") == 0);
-    @expect(count(u8, .sequence, "h", "h") == 1);
-    @expect(count(u8, .sequence, "hh", "h") == 2);
-    @expect(count(u8, .sequence, "world!", "hello") == 0);
-    @expect(count(u8, .sequence, "hello world!", "hello") == 1);
-    @expect(count(u8, .sequence, "   abcabc   abc", "abc") == 3);
-    @expect(count(u8, .sequence, "foo bar", "o bar") == 1);
-    @expect(count(u8, .sequence, "foofoofoo", "foo") == 3);
-    @expect(count(u8, .sequence, "fffffff", "ff") == 3);
-    @expect(count(u8, .sequence, "owowowu", "owowu") == 1);
-
-    @expect(count(u8, .scalar, "", 'h') == 0);
-    @expect(count(u8, .scalar, "ahhb", 'h') == 2);
-    @expect(count(u8, .scalar, "   abcabc   abc", 'b') == 3);
-    @expect(count(u8, .any, "a,b;c", ",;") == 2);
-    @expect(count(u8, .not_any, "a,b;c", ",;") == 3);
-}
-
-test contains_at_least {
-    @expect(contains_at_least(u8, .sequence, "aa", "a", 0));
-    @expect(contains_at_least(u8, .sequence, "aa", "a", 2));
-    @expect(!contains_at_least(u8, .sequence, "aa", "a", 3));
-    @expect(contains_at_least(u8, .sequence, "radaradar", "radar", 1));
-    @expect(!contains_at_least(u8, .sequence, "radaradar", "radar", 2));
-    @expect(contains_at_least(u8, .sequence, "radarradaradarradar", "radar", 3));
-    @expect(!contains_at_least(u8, .sequence, "radarradaradarradar", "radar", 4));
-
-    @expect(contains_at_least(u8, .scalar, "adadda", 'd', 3));
-    @expect(!contains_at_least(u8, .scalar, "adadda", 'd', 4));
-    @expect(!contains_at_least(u8, .scalar, "", 'a', 1));
-}
-
-test trim "with each pattern" {
-    @expect(eql(u8, trim_start(u8, .any, " foo\n ", " \n"), "foo\n "));
-    @expect(eql(u8, trim_end(u8, .any, " foo\n ", " \n"), " foo"));
-    @expect(eql(u8, trim(u8, .any, " foo\n ", " \n"), "foo"));
-    @expect(eql(u8, trim(u8, .any, " \t\r\n", " \t\r\n"), ""));
-    @expect(eql(u8, trim(u8, .any, "xxaxx", ""), "xxaxx"));
-    @expect(eql(u8, trim(u8, .any, "", " "), ""));
-
-    @expect(eql(u8, trim(u8, .scalar, "0012300", '0'), "123"));
-    @expect(eql(u8, trim_start(u8, .scalar, "000", '0'), ""));
-    @expect(eql(u8, trim_end(u8, .scalar, "000", '0'), ""));
-
-    @expect(eql(u8, trim(u8, .not_any, "--[x]--", "[]x"), "[x]"));
-
-    @expect(eql(u8, trim_start(u8, .sequence, "ababc", "ab"), "c"));
-    @expect(eql(u8, trim_end(u8, .sequence, "cabab", "ab"), "c"));
-    @expect(eql(u8, trim(u8, .sequence, "<><>x<>", "<>"), "x"));
-    @expect(eql(u8, trim(u8, .sequence, "abc", ""), "abc"));
-}
-
-test find "at compile time" {
-    const at = find(u8, .sequence, "roygbv", "gb");
-    @expect(at == .some(3));
-    const last = rfind(u8, .scalar, "a,b,,c", ',');
-    @expect(last == .some(4));
-    const n = count(u8, .scalar, "a,b,,c", ',');
-    @expect(n == 3);
-    const punctuation = find(u8, .any, "hello, world", "!?.,;:-");
-    @expect(punctuation == .some(5));
-    const trimmed = trim(u8, .any, "  roygbv\n", " \n");
-    @expect(eql(u8, trimmed, "roygbv"));
-}
-
-/// Every answer for one needle at each position of a haystack longer than several blocks,
-/// checked against a plain loop, so the vector loops, their tails and their overlaps all run
-@[testing] const check_against_loops = fn(comptime T: type): void {
-    const len = 4 * lanes(T) + 3;
-    let mut hay: [len]T = undefined;
-    for (0..len) |k| {
-        hay[k] = @as(T, 1);
-    }
-    for (0uz..len) |size| {
-        let s = hay[..size];
-        @expect(find(T, .scalar, s, 2) == .none);
-        @expect(rfind(T, .scalar, s, 2) == .none);
-        @expect(find(T, .not_any, s, &.{ 1 }) == .none);
-        @expect(count(T, .scalar, s, 1) == size);
-        @expect(count(T, .any, s, &.{ 0, 1 }) == size);
-        @expect(count(T, .not_any, s, &.{ 1 }) == 0);
-        @expect(trim(T, .scalar, s, 1).len == 0);
-
-        for (0uz..size) |at| {
-            hay[at] = 2;
-            @expect(find(T, .scalar, s, 2) == .some(at));
-            @expect(rfind(T, .scalar, s, 2) == .some(at));
-            @expect(find(T, .any, s, &.{ 5, 2 }) == .some(at));
-            @expect(rfind(T, .any, s, &.{ 5, 2 }) == .some(at));
-            @expect(find(T, .not_any, s, &.{ 1 }) == .some(at));
-            @expect(rfind(T, .not_any, s, &.{ 1 }) == .some(at));
-            // Sets large enough for a byte table
-            @expect(find(T, .any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 2 }) == .some(at));
-            @expect(rfind(T, .any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 2 }) == .some(at));
-            @expect(find(T, .not_any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 1 }) == .some(at));
-            @expect(rfind(T, .not_any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 1 }) == .some(at));
-            @expect(count(T, .any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 1 }) == size - 1uz);
-            @expect(trim(T, .any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 1 }).len == 1);
-            @expect(count(T, .scalar, s, 2) == 1);
-            @expect(count(T, .not_any, s, &.{ 1 }) == 1);
-            @expect(contains_at_least(T, .scalar, s, 1, size - 1uz));
-            @expect(!contains_at_least(T, .scalar, s, 1, size));
-            let t = trim(T, .scalar, s, 1);
-            @expect(t.len == 1 and t[0] == 2);
-
-            if (at + 1 < size) {
-                hay[at + 1] = 3;
-                @expect(find(T, .sequence, s, &.{ 2, 3 }) == .some(at));
-                @expect(rfind(T, .sequence, s, &.{ 2, 3 }) == .some(at));
-                @expect(find(T, .sequence, s, &.{ 3, 2 }) == .none);
-                @expect(count(T, .sequence, s, &.{ 2, 3 }) == 1);
-                hay[at + 1] = 1;
-            }
-            if (at + 2 < size) {
-                hay[at + 2] = 3;
-                @expect(find(T, .sequence, s, &.{ 2, 1, 3 }) == .some(at));
-                @expect(rfind(T, .sequence, s, &.{ 2, 1, 3 }) == .some(at));
-                @expect(find(T, .sequence, s, &.{ 2, 2, 3 }) == .none);
-                hay[at + 2] = 1;
-            }
-            hay[at] = 1;
-        }
-    }
-};
-
-test find "agrees with a plain loop across block boundaries" {
-    check_against_loops(u8);
-    check_against_loops(u16);
-    check_against_loops(u32);
-    check_against_loops(u64);
-    check_against_loops(i32);
-    check_against_loops(f32);
-}
-
 /// A type `==` reaches through `PartialEquatable`, which the vector loops can't scan
 @[testing] const Point = struct { x: i32 };
 
@@ -847,61 +904,4 @@ test find "agrees with a plain loop across block boundaries" {
     pub const eq = fn(&self, other: &Point): bool {
         return self.x == other.x;
     };
-}
-
-test find "over a slice that isn't vectorized" {
-    const P = Point;
-    const ps = [_]P{ .{ .x = 1 }, .{ .x = 2 }, .{ .x = 3 }, .{ .x = 2 } };
-    @expect(find(P, .scalar, &ps, .{ .x = 2 }) == .some(1));
-    @expect(rfind(P, .scalar, &ps, .{ .x = 2 }) == .some(3));
-    @expect(find(P, .sequence, &ps, &.{ .{ .x = 2 }, .{ .x = 3 } }) == .some(1));
-    @expect(count(P, .scalar, &ps, .{ .x = 2 }) == 2);
-}
-
-test find "skips lanes that can't start a whole match" {
-    // A first and last item that match while the middle doesn't, in and past the first block
-    const hay = "axxb ayyb azzb axyb";
-    @expect(find(u8, .sequence, hay, "axyb") == .some(15));
-    @expect(rfind(u8, .sequence, hay, "axxb") == .some(0));
-    @expect(count(u8, .sequence, hay, "a") == 4);
-}
-
-test find "finds floats by ==" {
-    const nan = std.math.nan(f32);
-    const xs = [_]f32{ 1.0, nan, -0.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0 };
-    @expect(find(f32, .scalar, &xs, nan) == .none);
-    @expect(find(f32, .scalar, &xs, 0.0) == .some(2));
-}
-
-test find "with sets of bytes on both sides of 0x80" {
-    // 40 values, over every threshold for a byte table, with rows shared between the halves
-    let mut set: [40]u8 = undefined;
-    for (0uz..16) |k| {
-        set[k] = @truncate(u8, k);
-        set[16 + k] = @truncate(u8, 0x80 + 7 * k);
-    }
-    const extra = [_]u8{ 0x7f, 0xff, 0x41, 0xc1, 0x3a, 0xba, 0x90, 0x10 };
-    for (0uz..8) |k| {
-        set[32 + k] = extra[k];
-    }
-
-    let mut hay: [70]u8 = undefined;
-    for (0uz..256) |v| {
-        let b = @truncate(u8, v);
-        let filler: u8 = if (b == 0x20) 0x21 else 0x20;
-        for (0uz..70) |k| {
-            hay[k] = filler;
-        }
-        hay[37] = b;
-        let in_big = set_has(u8, &set, b);
-        let in_small = set_has(u8, set[..4], b);
-        @expect((find(u8, .any, &hay, &set) == .some(37)) == in_big);
-        @expect((rfind(u8, .any, &hay, &set) == .some(37)) == in_big);
-        @expect(count(u8, .any, &hay, &set) == @intFromBool(usize, in_big));
-        @expect((find(u8, .any, &hay, set[..4]) == .some(37)) == in_small);
-        @expect(find(u8, .not_any, &hay, &.{ filler }) == .some(37));
-        // The filler is never in the set
-        @expect(find(u8, .not_any, &hay, &set) == .some(0));
-        @expect(rfind(u8, .not_any, &hay, &set) == .some(69));
-    }
 }

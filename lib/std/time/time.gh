@@ -142,6 +142,15 @@ test Duration "compares by length" {
     };
 };
 
+test Instant "measures spans and moves forward" {
+    let start: Instant = .{ .nanos = 100 };
+    let later = start.after(Duration.from_nanos(50));
+    @expect(later.nanos == 150);
+    @expect(later.since(start) == Duration.from_nanos(50));
+    @expect(start.since(later) == Duration.ZERO);
+    @expect(start < later);
+}
+
 @cfg (std.os.HAS_BACKEND) {
     /// Blocks the thread for at least `d`
     pub const sleep = fn(d: Duration): void {
@@ -155,13 +164,4 @@ test Duration "compares by length" {
         sleep(Duration.millis(2));
         @expect(start.elapsed() >= Duration.millis(2));
     }
-}
-
-test Instant "measures spans and moves forward" {
-    let start: Instant = .{ .nanos = 100 };
-    let later = start.after(Duration.from_nanos(50));
-    @expect(later.nanos == 150);
-    @expect(later.since(start) == Duration.from_nanos(50));
-    @expect(start.since(later) == Duration.ZERO);
-    @expect(start < later);
 }
