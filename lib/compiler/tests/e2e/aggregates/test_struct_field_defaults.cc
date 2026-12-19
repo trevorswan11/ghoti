@@ -146,4 +146,27 @@ TEST_CASE("A captured field default from another module reads its own capture") 
               {mock_file{"lib.gh", lib_gh, "lib"}}) == 71);
 }
 
+TEST_CASE("A branch's untyped literal fills its field defaults once the merge types it") {
+    CHECK(helpers::compile_and_run(R"(
+        const P = struct { h: i32, w: i32 = 5 };
+        const Pick = union(enum) { a: i32, b: void };
+        const by_if = fn(hi: bool): P {
+            return if (hi) .{ .h = 10 } else .{ .h = 20, .w = 7 };
+        };
+        const by_match = fn(p: Pick): P {
+            return match (p) {
+                .a(|h|) => .{ .h = h },
+                .b => .{ .h = 0, .w = 1 },
+            };
+        };
+        pub const main = fn(): i32 {
+            let flag = true;
+            let p: P = if (flag) .{ .h = 1 } else .{ .h = 2 };
+            let q = by_if(false);
+            let r = by_match(.{ .a = 3 });
+            return p.h + p.w + by_if(true).w + q.w + r.h + r.w;
+        };
+    )") == 1 + 5 + 5 + 7 + 3 + 5);
+}
+
 } // namespace ghoti::tests

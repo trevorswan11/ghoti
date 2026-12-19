@@ -20,8 +20,9 @@ auto analyzer::constant(ip::index value, sema::type& type) -> gir::value {
 }
 
 auto analyzer::terminated() const -> bool {
+    // Spliced code goes in before the terminator, as an arm's literal a merge types later does
     const auto seg{builder_.get_segment()};
-    return seg && seg->has_terminator();
+    return seg && seg->has_terminator() && !builder_.is_splicing();
 }
 
 auto analyzer::switch_to(gir::segment_id seg) -> void {

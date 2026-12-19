@@ -2103,3 +2103,4 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `std.async.sleep(ev, d)` and `std.async.timeout(ev, d, future)`, whose timers live in the waiting future, so starting one allocates nothing
     - `Loop.init_virtual(alloc)` is a loop whose clock jumps straight to the next deadline, so code that waits is tested at once and in order
     - `ev.deinit()` panics in safe builds when a task was never awaited, cancelled or detached
+- Fixed: an `if` or `match` whose arms were untyped literals of a struct with field defaults, like `let p: P = if (x) .{ .h = 1 } else .{ .h = 2 };`, crashed the compiler. A default's code now runs in the arm, before the arm's jump to the merge
