@@ -558,6 +558,7 @@ pub const AsyncFrame = fn(comptime Frame: type, comptime T: type): type {
 };
 
 /// Polls a future behind a `dyn`, as `.await` on one does
+// NOLINTNEXTLINE(unused) used by sema
 const poll_dyn = fn(
     comptime T: type,
     future: &mut dyn Future(Output = T),
@@ -567,6 +568,7 @@ const poll_dyn = fn(
 };
 
 /// Cancels a future behind a `dyn`, as `.await` on one does
+// NOLINTNEXTLINE(unused) used by sema
 const poll_cancel_dyn = fn(
     comptime T: type,
     future: &mut dyn Future(Output = T),
