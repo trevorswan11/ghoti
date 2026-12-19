@@ -163,6 +163,7 @@ export const x = 1;                     // Illegal, a const has no symbol to exp
 				<li>A declaration left out is never analyzed, so it may name what only another configuration has</li>
 				<li>It goes on a declaration at any level, a member or a local included, on an import, and on an <code>impl</code>. A field or a function literal is gated with <code>{ "@cfg(...) { ... }" }</code></li>
 				<li>For test builds alone, write <code>testing</code>: <code>{ "@[cfg(testing)]" }</code> is an error, and so is <code>cfg(testing)</code> or <code>cfg(!testing)</code> beside <code>testing</code></li>
+				<li>A whole file is gated by <code>{ "@cfg(predicate);" }</code> as its first statement, after any <code>{ "//!" }</code> docs. Where the predicate is false the file declares nothing and reports no errors, and the language server fades it, so a file written for one system shows no errors on another</li>
 			</ul>
 		</li>
 		<li>

@@ -75,8 +75,6 @@ test PageAllocator "allocator test framework sad paths" {
     std.heap.test_allocator_errors(std.heap.page_allocator);
 }
 
-const Alignment = std.mem.Alignment;
-
 /// Allocates through the raw interface so tests choose the alignment at runtime
 @[testing] const raw_alloc = fn(len: usize, alignment: Alignment): ^mut u8 {
     return match (std.heap.page_allocator.raw_alloc(len, alignment, 0uz)) {
@@ -133,17 +131,17 @@ test PageAllocator "shrinking releases the tail pages" {
     @expect(buf[0] == 1u8, "contents survive the shrink");
 
     // Growing within the kept pages works
-    let shrunk = buf[0uz..ps + 1uz];
+    let shrunk = buf[..ps + 1uz];
     @expect(a.resize(shrunk, 2uz * ps));
 
     // Growing into released pages doesn't work
-    let grown = buf[0uz..2uz * ps];
+    let grown = buf[..2uz * ps];
     @expect(!a.resize(grown, 3uz * ps));
 
     // Same page count so there's nothing to release
     @expect(a.resize(grown, 2uz * ps - 7uz));
     @expect(std.os.is_mapped(buf.ptr, 2uz * ps));
-    a.free(buf[0uz..2uz * ps - 7uz]);
+    a.free(buf[..2uz * ps - 7uz]);
 }
 
 test PageAllocator "shrinking an over-aligned allocation" {
@@ -175,3 +173,5 @@ test PageAllocator "oversized and overflowing requests fail cleanly" {
     let top = std.math.max_int(usize);
     @expect(std.heap.page_allocator.raw_alloc(top - 1uz, .@"1", 0uz) == .none, "length overflow");
 }
+
+const Alignment = std.mem.Alignment;

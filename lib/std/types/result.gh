@@ -41,7 +41,7 @@ test Result "== against a success value, an error and another result" {
 }
 
 test Result "map transforms ok variant" {
-    let a: Result(i32, bool) = .{ .ok = 1 };
+    let a: Result(i32, bool) = .ok(1);
     let mapped = a.map(fn(_: i32): []u8 {
         return "Hello, World!";
     });
@@ -50,7 +50,7 @@ test Result "map transforms ok variant" {
 }
 
 test Result "map_err transforms error variant" {
-    let a: Result(void, i32) = .{ .err = 1 };
+    let a: Result(void, i32) = .err(1);
     let mapped = a.map_err(fn(_: i32): bool {
         return false;
     });
@@ -172,7 +172,7 @@ test Result "as_ref and flatten" {
     let mut r: Result(i32, u8) = .ok(1);
     match (r.as_ref()) {
         .ok(|v|) => {
-            *v = 5;
+            v = 5;
         },
         .err => {},
     }

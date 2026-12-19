@@ -7,7 +7,7 @@ import std;
 pub const digits2 = fn(value: u8): [2]u8 {
     @assert(value < 100, "digits2 is bounded above by 100");
     const lookup = "00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899";
-    return *lookup[value * 2..][0..2];
+    return *lookup[value * 2..][..2];
 };
 
 test digits2 {
@@ -96,7 +96,7 @@ pub const format_radix = fn(
     if (base == 10) {
         while (a >= 100) : (a = @divTrunc(a, 100)) {
             index -= 2;
-            buf[index..][0..2] = digits2(@intCast(a % 100));
+            buf[index..][..2] = digits2(@intCast(a % 100));
         }
 
         if (a < 10) {
@@ -104,7 +104,7 @@ pub const format_radix = fn(
             buf[index] = '0' + @as(u8, @intCast(a));
         } else {
             index -= 2;
-            buf[index..][0..2] = digits2(@intCast(a % 100));
+            buf[index..][..2] = digits2(@intCast(a % 100));
         }
     } else {
         loop {
@@ -142,6 +142,51 @@ pub const format_radix = fn(
     return std.fmt.pad_number(w, spec, buf[index..], digits_start - index);
 };
 
+/// Formats `value` in `base` with `format_radix` and expects `expected`
+@[testing] const check_radix = fn(value: auto, base: u8, case: std.fmt.Case, expected: []u8): void {
+    let mut backing: [32]u8 = undefined;
+    let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
+    _ = format_radix(&mut stream, value, base, case, .{});
+    @expect(expected == backing[..stream.pos]);
+};
+
+/// Formats `value` with `format` and expects `expected`
+@[testing] const check_fmt = fn(value: auto, spec: std.fmt.Spec, expected: []u8): void {
+    let mut backing: [64]u8 = undefined;
+    let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
+    match (format(&mut stream, value, spec)) {
+        .ok => {
+            @expect(expected == backing[..stream.pos]);
+        },
+        .err => {
+            @expect(false, "format failed");
+        },
+    }
+};
+
+test format_radix "base 10" {
+    check_radix(12345u16, 10, .lower, "12345");
+    check_radix(42u16, 10, .lower, "42");
+    check_radix(-42i32, 10, .lower, "-42");
+    check_radix(1234567u32, 10, .lower, "1234567");
+    check_radix(7i8, 10, .lower, "7");
+    check_radix(-128i8, 10, .lower, "-128");
+    check_radix(18446744073709551615u64, 10, .lower, "18446744073709551615");
+}
+
+test format_radix "pointer-sized integers" {
+    check_radix(12345uz, 10, .lower, "12345");
+    check_radix(0uz, 10, .lower, "0");
+    check_radix(@as(isize, -42), 10, .lower, "-42");
+    check_fmt(255uz, .{ .alt = true, .kind = .some(.x) }, "0xff");
+}
+
+test format_radix "other bases" {
+    check_radix(5u16, 2, .lower, "101");
+    check_radix(255u32, 16, .upper, "FF");
+    check_radix(-255i64, 16, .lower, "-ff");
+}
+
 /// Formats an integer according to `spec.kind`, defaulting to base 10
 pub const format = fn(
     w: &mut dyn std.io.Writer,
@@ -169,66 +214,6 @@ pub const format = fn(
         .s, .f, .p => .err(.bad_spec),
     };
 };
-
-/// Formats `value` in `base` with `format_radix` and expects `expected`
-@[testing] const check_radix = fn(value: auto, base: u8, case: std.fmt.Case, expected: []u8): void {
-    let mut backing: [32]u8 = undefined;
-    let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
-    _ = format_radix(&mut stream, value, base, case, .{});
-    @expect(expected == backing[..stream.pos]);
-};
-
-/// Formats `value` with `format` and expects `expected`
-@[testing] const check_fmt = fn(value: auto, spec: std.fmt.Spec, expected: []u8): void {
-    let mut backing: [64]u8 = undefined;
-    let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
-    match (format(&mut stream, value, spec)) {
-        .ok => {
-            @expect(expected == backing[..stream.pos]);
-        },
-        .err => {
-            @expect(false, "format failed");
-        },
-    }
-};
-
-/// Formats `value` with `format` and expects it to fail with `expected`
-@[testing]
-const check_fmt_err = fn(value: auto, spec: std.fmt.Spec, expected: std.fmt.Error): void {
-    let mut backing: [64]u8 = undefined;
-    let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
-    match (format(&mut stream, value, spec)) {
-        .ok => {
-            @expect(false, "format succeeded");
-        },
-        .err(|e|) => {
-            @expect(e == expected);
-        },
-    }
-};
-
-test format_radix "base 10" {
-    check_radix(12345u16, 10, .lower, "12345");
-    check_radix(42u16, 10, .lower, "42");
-    check_radix(-42i32, 10, .lower, "-42");
-    check_radix(1234567u32, 10, .lower, "1234567");
-    check_radix(7i8, 10, .lower, "7");
-    check_radix(-128i8, 10, .lower, "-128");
-    check_radix(18446744073709551615u64, 10, .lower, "18446744073709551615");
-}
-
-test format_radix "pointer-sized integers" {
-    check_radix(12345uz, 10, .lower, "12345");
-    check_radix(0uz, 10, .lower, "0");
-    check_radix(@as(isize, -42), 10, .lower, "-42");
-    check_fmt(255uz, .{ .alt = true, .kind = .some(.x) }, "0xff");
-}
-
-test format_radix "other bases" {
-    check_radix(5u16, 2, .lower, "101");
-    check_radix(255u32, 16, .upper, "FF");
-    check_radix(-255i64, 16, .lower, "-ff");
-}
 
 test format "width, fill, and align" {
     check_fmt(42u16, .{ .width = .some(5) }, "   42");
@@ -272,6 +257,21 @@ test format "kinds and alt prefixes" {
     check_fmt(42u32, .{ .alt = true }, "42");
     check_fmt(5i32, .{ .precision = .some(3) }, "5");
 }
+
+/// Formats `value` with `format` and expects it to fail with `expected`
+@[testing]
+const check_fmt_err = fn(value: auto, spec: std.fmt.Spec, expected: std.fmt.Error): void {
+    let mut backing: [64]u8 = undefined;
+    let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
+    match (format(&mut stream, value, spec)) {
+        .ok => {
+            @expect(false, "format succeeded");
+        },
+        .err(|e|) => {
+            @expect(e == expected);
+        },
+    }
+};
 
 test format "char kind" {
     check_fmt(65u8, .{ .kind = .some(.c) }, "A");

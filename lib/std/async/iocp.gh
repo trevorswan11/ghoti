@@ -1,4 +1,6 @@
 //! The Windows poller featuring an I/O completion port which reports each overlapped call as it finishes
+@cfg (os == .windows);
+
 import std;
 
 const win32 = std.os.backend;
@@ -40,8 +42,8 @@ pub const Completion = struct {
 /// A future that is ready once the call `op` started completes.
 /// The call must have been started so a completion is on its way
 pub const Completed = struct {
-    ev: ^mut Loop,
-    op: ^mut Completion,
+    ev: &mut Loop,
+    op: &mut Completion,
 
     pub const poll = fn(&mut self, cx: &mut Context): Poll(std.Result(usize, Error)) {
         if (self.op.done) return .ready(self.op.result());
@@ -59,16 +61,16 @@ pub const Completed = struct {
                 self.op.cancel_asked = true;
                 win32.cancel_io(self.op.handle, ^mut self.op.overlapped);
             }
-            self.op.waker = .{ .some = cx.waker };
+            self.op.waker = .some(cx.waker);
             return .pending;
         }
-        if (self.op.status == STATUS_CANCELLED) return .{ .ready = .none };
-        return .{ .ready = .{ .some = self.op.result() } };
+        if (self.op.status == STATUS_CANCELLED) return .ready(.none);
+        return .ready(.some(self.op.result()));
     };
 };
 
 /// Waits for the call `op` started on `ev`
-pub const waiting_for = fn(ev: ^mut Loop, op: ^mut Completion): Completed {
+pub const waiting_for = fn(ev: &mut Loop, op: &mut Completion): Completed {
     return .{ .ev = ev, .op = op };
 };
 
@@ -77,23 +79,16 @@ impl builtin.Future for Completed {
 }
 
 pub const Poller = struct {
-    // The completion port unless a loop couldn't wait for I/O
+    /// The completion port unless a loop couldn't wait for I/O
     port: Option(Handle),
     /// How many calls are in flight so the loop knows waiting for completions can help
     pub waiting: usize = 0,
 
     pub const init = fn(): std.Result(Poller, Error) {
-        match (win32.winsock_start()) {
-            .ok => {},
-            .err(|e|) => return .err(.from_os(e)),
-        }
-        return match (win32.completion_port()) {
-            .ok(|port|) => .ok(.{ .port = .{ .some = port } }),
-            .err(|e|) => {
-                win32.winsock_end();
-                return .err(.from_os(e));
-            },
-        };
+        win32.winsock_start().map_err(Error.from_os)?;
+        errdefer win32.winsock_end();
+        let port = win32.completion_port().map_err(Error.from_os)?;
+        return .ok(.{ .port = .some(port) });
     };
 
     /// A poller with nothing to poll. Intended for a loop whose clock is virtual
@@ -111,11 +106,8 @@ pub const Poller = struct {
 
     /// Sends `h`'s completions to this loop
     pub const associate = fn(&mut self, h: Handle): std.Result(void, Error) {
-        let .some(|port|) = self.port else @panic("a loop with a virtual clock can't wait for I/O");
-        return match (win32.associate(port, h)) {
-            .ok => .ok,
-            .err(|e|) => .err(.from_os(e)),
-        };
+        let port = self.port.expect("a loop with a virtual clock can't wait for I/O");
+        return win32.associate(port, h).map_err(Error.from_os);
     };
 
     pub const arm = fn(
@@ -152,16 +144,13 @@ pub const Poller = struct {
         _ = fd;
     };
 
-    /// Waits up to `timeout_ms`, or with no limit for `-1`, and wakes whoever waits for each
+    /// Waits up to `timeout_ms`, or with no limit for `.none`, and wakes whoever waits for each
     /// call that completed
-    pub const wait = fn(&mut self, timeout_ms: i32): std.Result(void, Error) {
+    pub const wait = fn(&mut self, timeout_ms: Option(u32)): std.Result(void, Error) {
         let .some(|port|) = self.port else return .ok;
         let mut entries: [64]win32.OverlappedEntry = undefined;
-        let count = match (win32.dequeue(port, entries[0..], timeout_ms)) {
-            .ok(|n|) => n,
-            .err(|e|) => return .err(.from_os(e)),
-        };
-        for (entries[0..count]) |entry| {
+        let count = win32.dequeue(port, entries[..], timeout_ms).map_err(std.io.Error.from_os)?;
+        for (entries[..count]) |entry| {
             let op = @fieldParentPtr(Completion, "overlapped", entry.overlapped);
             op.done = true;
             op.bytes = entry.bytes;

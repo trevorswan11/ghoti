@@ -3,12 +3,13 @@
 #include <string_view>
 #include <utility>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <stdx/types.hh>
 
 #include "support/path_utils.hh"
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
-#include "support/test.hh"
 
 namespace ghoti::tests {
 
@@ -70,7 +71,7 @@ TEST_CASE("A loop's deinit panics in safe builds when a task was never finished 
         import std;
 
         const nap = async fn(ev: &mut std.async.Loop): void {
-            std.async.sleep(ev, std.time.Duration.ms(5)).await;
+            std.async.sleep(ev, std.time.Duration.millis(5)).await;
         };
 
         const leak = async fn(ev: &mut std.async.Loop): void {

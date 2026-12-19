@@ -1092,7 +1092,7 @@ auto dumper::visit(node_id, const break_stmt& break_stmt) -> void {
 
 auto dumper::visit(node_id, const cfg_stmt& cfg) -> void {
     PROFILE_FUNCTION();
-    fmt::println(out_, "CfgStatement");
+    fmt::println(out_, "{}", cfg.whole_file ? "CfgStatement (whole file)" : "CfgStatement");
     for (auto it{cfg.arms.begin()}; it != cfg.arms.end(); ++it) {
         const indent::guard g{indent_, std::next(it) == cfg.arms.end()};
         if (it->predicate) {

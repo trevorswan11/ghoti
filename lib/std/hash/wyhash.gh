@@ -167,6 +167,12 @@ test Wyhash "integer keys spread over a table's bits" {
     verify.int_distribution(Wyhash);
 }
 
+@[testing] const key_hash = fn(key: u64): u64 {
+    let mut h: Wyhash = .new(0);
+    key.hash(&mut h);
+    return h.finish();
+};
+
 test Wyhash "hashing folds at compile time" {
     const folded = Wyhash.hash(3, "message digest");
     @expect(folded == 0x786d1f1df3801df4u64);
@@ -174,12 +180,6 @@ test Wyhash "hashing folds at compile time" {
     let seven: u64 = 7;
     @expect(key == key_hash(seven));
 }
-
-@[testing] const key_hash = fn(key: u64): u64 {
-    let mut h: Wyhash = .new(0);
-    key.hash(&mut h);
-    return h.finish();
-};
 
 /// The wyrand PRNG, which passes BigCrush and PractRand
 pub const Wyrand = struct {

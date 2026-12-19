@@ -137,24 +137,6 @@ pub const is_sorted = fn(
     return true;
 };
 
-/// A comparator for ascending order by `<`, which every sort here uses when given none
-pub const asc = fn(
-    comptime T: type,
-): fn(lhs: &T, rhs: &T): bool where T: std.cmp.PartialComparable {
-    return fn(lhs: &T, rhs: &T): bool {
-        return *lhs < *rhs;
-    };
-};
-
-/// A comparator for descending order by `>`
-pub const desc = fn(
-    comptime T: type,
-): fn(lhs: &T, rhs: &T): bool where T: std.cmp.PartialComparable {
-    return fn(lhs: &T, rhs: &T): bool {
-        return *lhs > *rhs;
-    };
-};
-
 test is_sorted {
     @expect(is_sorted(i32, &.{}, asc(i32)));
     @expect(is_sorted(i32, &.{ 10 }, asc(i32)));
@@ -178,6 +160,24 @@ test is_sorted {
     @expect(!is_sorted(u8, "zyxw", asc(u8)));
 }
 
+/// A comparator for ascending order by `<`, which every sort here uses when given none
+pub const asc = fn(
+    comptime T: type,
+): fn(lhs: &T, rhs: &T): bool where T: std.cmp.PartialComparable {
+    return fn(lhs: &T, rhs: &T): bool {
+        return *lhs < *rhs;
+    };
+};
+
+/// A comparator for descending order by `>`
+pub const desc = fn(
+    comptime T: type,
+): fn(lhs: &T, rhs: &T): bool where T: std.cmp.PartialComparable {
+    return fn(lhs: &T, rhs: &T): bool {
+        return *lhs > *rhs;
+    };
+};
+
 @[testing] const Algorithm = enum { insertion, heap, pdq, stable };
 
 @[testing] const algorithms = [_]Algorithm{ .insertion, .heap, .pdq, .stable };
@@ -200,7 +200,7 @@ test is_sorted {
 @[testing] const check = fn(input: []i32, expected: []i32): void {
     for (algorithms) |algorithm| {
         let mut buf: [16]i32 = undefined;
-        let items = buf[0..input.len];
+        let items = buf[..input.len];
 
         @memcpy(items, input);
         run(i32, algorithm, items, asc(i32));

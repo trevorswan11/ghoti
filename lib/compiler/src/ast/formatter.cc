@@ -494,12 +494,33 @@ auto formatter::settled_by_reparsing(const AST&       ast,
 }
 
 auto formatter::format() -> void {
-    const auto& roots{ast_.get_roots()};
-    const auto  root_start{[&](usize i) { return ast_.location_of(roots[i]).line; }};
-    const auto  root_end{[&](usize i) { return ast_.end_location_of(roots[i]).line; }};
-
+    std::vector<node_id>  roots{ast_.get_roots().begin(), ast_.get_roots().end()};
     stdx::option<node_id> previous;
-    stdx::option<usize>   region_end;
+
+    // A file's `@cfg(...);` stands alone, and the statements it gates are laid out as roots
+    if (roots.size() == 1) {
+        if (const auto gate{ast_.get_as_opt<cfg_stmt>(roots.front())}; gate && gate->whole_file) {
+            const auto id{roots.front()};
+            auto       leading{consume_leading_comments(ast_.location_of(id).line, false)};
+            if (leading != doc_manager_.nil()) { doc_manager_.add_root(leading); }
+            auto gate_doc{doc_manager_.concat({doc_manager_.text("@cfg ("),
+                                               format(*gate->arms.front().predicate),
+                                               doc_manager_.text(");")})};
+            auto trailing{consume_trailing_comment(ast_.end_location_of(id).line)};
+            if (trailing != doc_manager_.nil()) {
+                gate_doc = doc_manager_.concat({gate_doc, trailing});
+            }
+            doc_manager_.add_root(gate_doc);
+            doc_manager_.add_root(doc_manager_.hard_line());
+            previous = id;
+            roots.clear();
+            for (const auto item : gate->arms.front().items) { roots.emplace_back(*item); }
+        }
+    }
+
+    const auto          root_start{[&](usize i) { return ast_.location_of(roots[i]).line; }};
+    const auto          root_end{[&](usize i) { return ast_.end_location_of(roots[i]).line; }};
+    stdx::option<usize> region_end;
     for (usize i{0}; i < roots.size(); ++i) {
         if (auto region{take_verbatim_region(i,
                                              roots.size(),
@@ -519,13 +540,14 @@ auto formatter::format() -> void {
         const auto& start_loc{ast_.location_of(id)};
         const auto& end_loc{ast_.end_location_of(id)};
 
-        auto leading{consume_leading_comments(start_loc.line, previous.has_value())};
-        if (leading != doc_manager_.nil()) { doc_manager_.add_root(leading); }
-
-        if (previous && leading == doc_manager_.nil() &&
-            blank_line_after(*previous, region_end, id)) {
+        // A declaration after a `@cfg` group is always set apart by a blank line
+        const bool after_cfg{previous && ast_.get_as_opt<cfg_stmt>(*previous).has_value()};
+        auto       leading{consume_leading_comments(start_loc.line, previous && !after_cfg)};
+        if (after_cfg || (previous && leading == doc_manager_.nil() &&
+                          blank_line_after(*previous, region_end, id))) {
             doc_manager_.add_root(doc_manager_.hard_line());
         }
+        if (leading != doc_manager_.nil()) { doc_manager_.add_root(leading); }
         region_end = stdx::none;
 
         auto node_doc{format(id)};
@@ -767,10 +789,13 @@ auto formatter::format_members(std::vector<syntax::doc_id>&                     
         }
     }};
 
+    // A member after a `@cfg` group is set apart by a blank line, as one after a function is
+    bool       after_cfg{false};
     const auto flush_cfg{[&](usize position) -> void {
         for (const auto& group : cfg_groups) {
             if (group.position == position) {
                 entries.emplace_back(format_member_cfg_group(group, position != 0));
+                after_cfg = true;
             }
         }
     }};
@@ -797,7 +822,10 @@ auto formatter::format_members(std::vector<syntax::doc_id>&                     
         emit_tests_before(member_start_line(i));
         const auto& member{members[i]};
         // i != 0 only: the field->first-member gap already gets a blank from aggregate_body.
-        auto leading{consume_leading_comments(ast_.location_of(member).line, i != 0)};
+        auto leading{consume_leading_comments(ast_.location_of(member).line, i != 0 && !after_cfg)};
+        if (after_cfg && leading != doc_manager_.nil()) {
+            leading = doc_manager_.concat({doc_manager_.hard_line(), leading});
+        }
         auto member_doc{format(member)};
         auto trailing{consume_trailing_comment(ast_.end_location_of(member).line)};
         if (trailing != doc_manager_.nil()) {
@@ -805,10 +833,12 @@ auto formatter::format_members(std::vector<syntax::doc_id>&                     
         }
         if (leading != doc_manager_.nil()) {
             member_doc = doc_manager_.concat({leading, member_doc});
-        } else if (region_end ? member_start_line(i) > *region_end + 1
-                              : i != 0 && blank_line_between(members[i - 1], members[i])) {
+        } else if (after_cfg ||
+                   (region_end ? member_start_line(i) > *region_end + 1
+                               : i != 0 && blank_line_between(members[i - 1], members[i]))) {
             member_doc = doc_manager_.concat({doc_manager_.hard_line(), member_doc});
         }
+        after_cfg  = false;
         region_end = stdx::none;
         entries.emplace_back(member_doc);
         flush_cfg(i + 1);

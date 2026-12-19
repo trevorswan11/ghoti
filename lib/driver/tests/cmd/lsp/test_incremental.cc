@@ -90,7 +90,7 @@ pub const limit: i32 = table.limit();
 const Error = std.mem.AllocError;
 
 pub const run = fn(allocator: std.mem.Allocator): std.Result(i32, Error) {
-    let mut all: std.ArrayList(shapes.Square) = .empty;
+    let mut all: std.ArrayList(shapes.Square) = .new();
     defer all.deinit(allocator);
     all.push(allocator, .{ .side = 2 })?;
     all.push(allocator, .{ .side = limit })?;

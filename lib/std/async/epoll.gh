@@ -1,4 +1,6 @@
 //! The Linux epoll poller, waking whoever waits for a descriptor to become readable or writable
+@cfg (os == .linux);
+
 import std;
 
 const linux = std.os.backend;
@@ -11,7 +13,7 @@ const Error = std.io.Error;
 /// What a waiter waits for a descriptor to allow
 pub const Interest = enum { read, write };
 
-// Who waits on one descriptor. At most one reader and one writer at a time
+/// Who waits on one descriptor. At most one reader and one writer at a time
 const Waiters = struct {
     reader: Option(Waker) = .none,
     writer: Option(Waker) = .none,
@@ -19,34 +21,36 @@ const Waiters = struct {
     registered: bool = false,
 };
 
-// What a reader wakes for, a hang-up or error included, so it sees the failure on its retry
+/// What a reader wakes for, a hang-up or error included, so it sees the failure on its retry
 const READ_EVENTS: u32 = linux.EPOLLIN | linux.EPOLLRDHUP | linux.EPOLLERR | linux.EPOLLHUP;
 const WRITE_EVENTS: u32 = linux.EPOLLOUT | linux.EPOLLERR | linux.EPOLLHUP;
 
 pub const Poller = struct {
-    // The epoll instance, or -1 for a loop that can't wait for I/O, as a virtual one
-    epoll: Handle,
-    // Indexed by descriptor since descriptors are small and reused
-    table: std.ArrayList(Waiters) = .empty,
+    /// The epoll instance, which a loop with a virtual clock has none of
+    epoll: Option(Handle),
+    /// Indexed by descriptor since descriptors are small and reused
+    table: std.ArrayList(Waiters) = .new(),
     /// How many wakers wait on descriptors, so the loop knows waiting for I/O can help
     pub waiting: usize = 0,
 
     pub const init = fn(): std.Result(Poller, Error) {
-        return match (linux.epoll_create()) {
-            .ok(|epoll|) => .ok(.{ .epoll = epoll }),
-            .err(|e|) => .err(.from_os(e)),
-        };
+        return .ok(.{ .epoll = .some(linux.epoll_create().map_err(Error.from_os)?) });
     };
 
     /// A poller with nothing to poll, for a loop whose clock is virtual
     pub const none = fn(): Poller {
-        return .{ .epoll = -1 };
+        return .{ .epoll = .none };
+    };
+
+    /// The epoll instance, which only a loop that can wait for I/O has
+    const instance = fn(&self): Handle {
+        return self.epoll.expect("a loop with a virtual clock can't wait for I/O");
     };
 
     pub const deinit = fn(&mut self, alloc: Allocator): void {
         self.table.deinit(alloc);
-        if (self.epoll >= 0) {
-            _ = linux.close(self.epoll);
+        if (self.epoll) |epoll| {
+            _ = linux.close(epoll);
         }
     };
 
@@ -58,7 +62,6 @@ pub const Poller = struct {
         interest: Interest,
         waker: Waker,
     ): std.Result(void, Error) {
-        if (self.epoll < 0) @panic("a loop with a virtual clock can't wait for I/O");
         let at = @intCast(usize, fd);
         if (at >= self.table.items.len) {
             if (self.table.resize(alloc, at + 1, .{}) == .err) return .err(.no_space);
@@ -66,7 +69,7 @@ pub const Poller = struct {
         let slot = &mut self.table.items[at];
         let held = if (interest == .read) &mut slot.reader else &mut slot.writer;
         if (held.is_some()) @panic("a descriptor already has a waiter for this");
-        *held = .{ .some = waker };
+        held = .some(waker);
         self.waiting += 1;
         return self.update(fd);
     };
@@ -76,7 +79,7 @@ pub const Poller = struct {
         let slot = &mut self.table.items[@intCast(usize, fd)];
         let held = if (interest == .read) &mut slot.reader else &mut slot.writer;
         if (held.is_none()) return false;
-        *held = .{ .some = waker };
+        held = .some(waker);
         return true;
     };
 
@@ -85,7 +88,7 @@ pub const Poller = struct {
         let slot = &mut self.table.items[@intCast(usize, fd)];
         let held = if (interest == .read) &mut slot.reader else &mut slot.writer;
         if (held.is_none()) return;
-        *held = .none;
+        held = .none;
         self.waiting -= 1;
         _ = self.update(fd);
     };
@@ -100,19 +103,18 @@ pub const Poller = struct {
             @panic("a descriptor closed while something waited on it");
         }
         if (slot.registered) {
-            _ = linux.epoll_ctl(self.epoll, linux.EPOLL_CTL_DEL, fd, 0, 0);
+            _ = linux.epoll_ctl(self.instance(), linux.EPOLL_CTL_DEL, fd, 0, 0);
             slot.registered = false;
         }
     };
 
-    /// Waits up to `timeout_ms`, or with no limit for `-1`, and wakes the waiters of each
+    /// Waits up to `timeout_ms`, or with no limit for `.none`, and wakes the waiters of each
     /// descriptor that became ready
-    pub const wait = fn(&mut self, timeout_ms: i32): std.Result(void, Error) {
+    pub const wait = fn(&mut self, timeout_ms: Option(u32)): std.Result(void, Error) {
         let mut events: [64]linux.EpollEvent = undefined;
-        let count = match (linux.epoll_wait(self.epoll, events[..], timeout_ms)) {
-            .ok(|n|) => n,
-            .err(|e|) => return .err(.from_os(e)),
-        };
+        let count = linux.epoll_wait(self.instance(), events[..], timeout_ms).map_err(
+            std.io.Error.from_os,
+        )?;
         for (events[..count]) |event| {
             let fd = @intCast(Handle, event.data());
             let slot = &mut self.table.items[@intCast(usize, fd)];
@@ -137,7 +139,7 @@ pub const Poller = struct {
         return .ok;
     };
 
-    // Tells epoll what the waiters on `fd` want now as one one-shot report
+    /// Tells epoll what the waiters on `fd` want now as one one-shot report
     const update = fn(&mut self, fd: Handle): std.Result(void, Error) {
         let slot = &mut self.table.items[@intCast(usize, fd)];
         let mut events: u32 = 0;
@@ -147,7 +149,7 @@ pub const Poller = struct {
         events |= linux.EPOLLONESHOT;
         let data = @intCast(u64, fd);
         if (slot.registered) {
-            match (linux.epoll_ctl(self.epoll, linux.EPOLL_CTL_MOD, fd, events, data)) {
+            match (linux.epoll_ctl(self.instance(), linux.EPOLL_CTL_MOD, fd, events, data)) {
                 .ok => return .ok,
                 // The descriptor was closed and its number reused, so it starts over
                 .err(|e|) => {
@@ -155,7 +157,7 @@ pub const Poller = struct {
                 },
             }
         }
-        return match (linux.epoll_ctl(self.epoll, linux.EPOLL_CTL_ADD, fd, events, data)) {
+        return match (linux.epoll_ctl(self.instance(), linux.EPOLL_CTL_ADD, fd, events, data)) {
             .ok => {
                 slot.registered = true;
                 return .ok;

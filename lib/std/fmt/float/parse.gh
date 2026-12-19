@@ -243,10 +243,7 @@ const parse_digits_to_fill = fn(
 ): M {
     let mut x = start;
     while (x < MantissaDigits(M, base).MIN) {
-        let digit = match (stream.scan_digit(base)) {
-            .some(|d|) => d,
-            .none => break,
-        };
+        let .some(|digit|) = stream.scan_digit(base) else break;
         x = x * base + digit;
     }
     return x;

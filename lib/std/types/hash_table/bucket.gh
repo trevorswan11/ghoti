@@ -35,7 +35,7 @@ pub const capacity_to_buckets = fn(cap: usize, table_layout: TableLayout): Optio
     // guaranteed to terminate if an element doesn't exist in the table.
     if (cap < 15) {
         // Consider a small TableLayout like { size: 1, ctrl_align: 16 } on a
-        // platform with Group.width of 16 (like x86_64 with SSE2). For small
+        // platform with Group.WIDTH of 16 (like x86_64 with SSE2). For small
         // bucket sizes, this ends up wasting quite a few bytes just to pad to
         // the relatively larger ctrl_align:
         //
@@ -49,14 +49,14 @@ pub const capacity_to_buckets = fn(cap: usize, table_layout: TableLayout): Optio
         // In general, buckets * table_layout.size >= table_layout.ctrl_align
         // must be true to avoid these edges. This is implemented by adjusting
         // the minimum capacity upwards for small items. This code only needs
-        // to handle ctrl_align which are less than or equal to Group.width,
+        // to handle ctrl_align which are less than or equal to Group.WIDTH,
         // because valid layout sizes are always a multiple of the alignment,
-        // so anything with alignment over the Group.width won't hit this edge
+        // so anything with alignment over the Group.WIDTH won't hit this edge
         // case.
 
         // This is brittle, e.g. if we ever add 32 byte groups, it will select
         // 3 regardless of the table_layout.size.
-        let min_cap = match (.{ @as(usize, Group.width), table_layout.size }) {
+        let min_cap = match (.{ @as(usize, Group.WIDTH), table_layout.size }) {
             .{ 16, 0..=1 } => 14,
             .{ 16, 2..=3 }, .{ 8, 0..=1 } => 7,
             _ => 3,
@@ -116,7 +116,7 @@ test capacity_to_buckets "fills the control alignment for small types" {
     check_minimum_buckets(u16);
     check_minimum_buckets([3]u8);
     check_minimum_buckets(u32);
-    @expect(capacity_to_buckets(1, .new(u8))? == Group.width);
+    @expect(capacity_to_buckets(1, .new(u8))? == Group.WIDTH);
 }
 
 test capacity_to_buckets "leaves room for the requested capacity" {
@@ -136,11 +136,11 @@ test capacity_to_buckets "overflow" {
     @expect(capacity_to_buckets(math.max_int(usize) / 8, words).is_some());
 }
 
-// `maximum_buckets_in` relies on the property that for non-ZST `T`, any
-// chosen `buckets` will satisfy `buckets * table_layout.size >=
-// table_layout.ctrl_align`, so `calculate_layout_for` does not need to add
-// extra padding beyond `table_layout.size * buckets`. If small-table bucket
-// selection or growth policy changes, revisit `maximum_buckets_in`.
+/// `maximum_buckets_in` relies on the property that for non-ZST `T`, any
+/// chosen `buckets` will satisfy `buckets * table_layout.size >=
+/// table_layout.ctrl_align`, so `calculate_layout_for` does not need to add
+/// extra padding beyond `table_layout.size * buckets`. If small-table bucket
+/// selection or growth policy changes, revisit `maximum_buckets_in`.
 @[inline(.always)] const ensure_bucket_bytes_at_least_ctrl_align = fn(
     table_layout: TableLayout,
     buckets: usize,
@@ -188,9 +188,23 @@ pub const TableLayout = struct {
     @[inline(.always)] pub const new = fn(comptime T: type): TableLayout {
         return .{
             .size = @sizeOf(T),
-            .ctrl_align = @max(@alignOf(T), Group.width),
+            .ctrl_align = @max(@alignOf(T), Group.WIDTH),
         };
     };
+
+    test new {
+        let small = new(u8);
+        @expect(small.size == 1 and small.ctrl_align == Group.WIDTH);
+
+        let word = new(u64);
+        @expect(word.size == 8 and word.ctrl_align == @max(8, Group.WIDTH));
+
+        const Wide = struct { a: u64, b: u8 };
+
+        let wide = new(Wide);
+        @expect(wide.size == @sizeOf(Wide));
+        @expect(wide.ctrl_align == @max(@alignOf(Wide), Group.WIDTH));
+    }
 
     /// Calculcates the layout for the constructed type's TableLayout.
     /// Asserts that `buckets` is a power of two
@@ -203,7 +217,7 @@ pub const TableLayout = struct {
         let .{ .|size|, .|ctrl_align| } = self;
         let ctrl_offset =
             size.checked_mul(buckets)?.checked_add(ctrl_align - 1)? & ~(ctrl_align - 1);
-        let len = ctrl_offset.checked_add(buckets + Group.width)?;
+        let len = ctrl_offset.checked_add(buckets + Group.WIDTH)?;
 
         // The allocation must not exceed the max of `isize` once padded to its alignment,
         // so that pointer offsets inside it stay in bounds.
@@ -211,32 +225,18 @@ pub const TableLayout = struct {
         return .some(.{ Layout.from_size_align(len, ctrl_align), ctrl_offset });
     };
 
-    test new {
-        let small = new(u8);
-        @expect(small.size == 1 and small.ctrl_align == Group.width);
-
-        let word = new(u64);
-        @expect(word.size == 8 and word.ctrl_align == @max(8, Group.width));
-
-        const Wide = struct { a: u64, b: u8 };
-
-        let wide = new(Wide);
-        @expect(wide.size == @sizeOf(Wide));
-        @expect(wide.ctrl_align == @max(@alignOf(Wide), Group.width));
-    }
-
     test calculate_layout_for {
         // Data fills the front exactly, with control bytes for every bucket plus a mirrored group
         let words = new(u32).calculate_layout_for(8)?;
         @expect(words.1 == 32);
-        @expect(words.0.size == 32 + 8 + Group.width);
-        @expect(words.0.align.to_byte_units() == @max(4, Group.width));
+        @expect(words.0.size == 32 + 8 + Group.WIDTH);
+        @expect(words.0.align.to_byte_units() == @max(4, Group.WIDTH));
 
         // Data that doesn't end on the control alignment is padded up to it
         let odd = new([3]u8).calculate_layout_for(4)?;
         @expect(odd.1 == 16);
-        @expect(odd.0.size == 16 + 4 + Group.width);
-        @expect(odd.0.align.to_byte_units() == Group.width);
+        @expect(odd.0.size == 16 + 4 + Group.WIDTH);
+        @expect(odd.0.align.to_byte_units() == Group.WIDTH);
     }
 
     test calculate_layout_for "zero-sized types have no data section" {
@@ -244,8 +244,8 @@ pub const TableLayout = struct {
 
         let layout = new(Empty).calculate_layout_for(16)?;
         @expect(layout.1 == 0);
-        @expect(layout.0.size == 16 + Group.width);
-        @expect(layout.0.align.to_byte_units() == Group.width);
+        @expect(layout.0.size == 16 + Group.WIDTH);
+        @expect(layout.0.align.to_byte_units() == Group.WIDTH);
     }
 
     test calculate_layout_for "overflow" {
@@ -259,7 +259,7 @@ pub const TableLayout = struct {
         @expect(new(u8).calculate_layout_for(quarter).is_none());
         // Half of that fits
         let fits = new(u8).calculate_layout_for(quarter / 2)?;
-        @expect(fits.0.size == quarter + Group.width);
+        @expect(fits.0.size == quarter + Group.WIDTH);
     }
 };
 

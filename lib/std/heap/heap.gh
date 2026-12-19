@@ -55,9 +55,9 @@ test {
 }
 
 /// TODO(tcs): Flesh out linux support and libc linking
-pub const has_c_allocator = @cfgValue(os == .macos or os == .windows);
+pub const HAS_C_ALLOCATOR = @cfgValue(os == .macos or os == .windows);
 
-@cfg (has_c_allocator) {
+@cfg (HAS_C_ALLOCATOR) {
     import "c_allocator.gh" as c_alloc;
 
     pub const CAllocator = c_alloc.CAllocator;

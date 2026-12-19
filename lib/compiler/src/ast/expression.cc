@@ -584,7 +584,13 @@ parse_aggregate_cfg_group(syntax::parser& parser,
     };
 
     std::vector<arm> arms;
+    const auto       start_token{parser.get_current_token()};
     const auto       predicate{TRY(parser.parse_cfg_predicate())};
+    if (parser.peek_token_is(tt::SEMICOLON)) {
+        return make_syntax_err("A file's `@cfg(...);` must come before everything else in it",
+                               syntax::error::MISPLACED_FILE_CFG,
+                               start_token);
+    }
     arms.emplace_back(TRY(parse_arm(predicate)));
 
     while (parser.peek_token_is(tt::ELSE)) {

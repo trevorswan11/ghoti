@@ -81,7 +81,7 @@ const is_valid_name = fn(name: []u8): bool {
 }
 
 @cfg (std.os.HAS_BACKEND and os != .windows) {
-    // Finds `name=` among the `NAME=value` entries and copies what follows it
+    /// Finds `name=` among the `NAME=value` entries and copies what follows it
     const posix_env_var = fn(
         allocator: std.mem.Allocator,
         name: []u8,
@@ -143,7 +143,7 @@ const is_valid_name = fn(name: []u8): bool {
         used_default: ^mut i32,
     ) callconv(.winapi): i32;
 
-    // Asks Windows for `name` in UTF-16 and gives its value back in UTF-8
+    /// Asks Windows for `name` in UTF-16 and gives its value back in UTF-8
     const windows_env_var = fn(
         allocator: std.mem.Allocator,
         name: []u8,
@@ -183,11 +183,11 @@ const is_valid_name = fn(name: []u8): bool {
             }
             // Nothing read is an empty value unless the variable went away in between
             if (got == 0u32 and GetLastError() == ERROR_ENVVAR_NOT_FOUND) return .err(.not_present);
-            return utf8_of(allocator, wide_value[0uz..@as(usize, got)]);
+            return utf8_of(allocator, wide_value[..@as(usize, got)]);
         }
     };
 
-    // `wide` as UTF-8, in memory from `allocator`
+    /// `wide` as UTF-8, in memory from `allocator`
     const utf8_of = fn(
         allocator: std.mem.Allocator,
         wide: []u16,

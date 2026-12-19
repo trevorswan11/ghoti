@@ -1,6 +1,6 @@
 //! Program entry: what runs before `main` and after it returns.
 
-// A `[:0]u8` as its two words, for building argument slices from raw pointers
+/// A `[:0]u8` as its two words, for building argument slices from raw pointers
 const RawArg = extern struct {
     ptr: ^u8,
     len: usize,
@@ -8,14 +8,14 @@ const RawArg = extern struct {
 
 const Arg = [:0]u8;
 
-// The length of a NUL-terminated string
+/// The length of a NUL-terminated string
 @[no_builtins] const c_strlen = fn(s: ^u8): usize {
     let mut n: usize = 0;
     while (s[n] != 0) : (n += 1) {}
     return n;
 };
 
-// Fills `slots` with an argument slice per `argv` entry
+/// Fills `slots` with an argument slice per `argv` entry
 @[no_builtins] const args_from_argv = fn(argc: usize, argv: ^^u8, slots: ^mut RawArg): []Arg {
     for (0..argc) |i| {
         slots[i] = .{ .ptr = argv[i], .len = c_strlen(argv[i]) };
@@ -23,17 +23,17 @@ const Arg = [:0]u8;
     return @sliceFromPtr(@ptrCast(^mut Arg, slots), argc);
 };
 
-// Whether `main` takes nothing or just its arguments
+/// Whether `main` takes nothing or just its arguments
 const takes_no_args_or_argv = fn(comptime params: []type): bool {
     return params.len == 0 or (params.len == 1 and params[0] == []Arg);
 };
 
-// Whether a test runner takes the arguments and the tests, and gives the exit code
+/// Whether a test runner takes the arguments and the tests, and gives the exit code
 @[testing] const is_test_runner = fn(comptime params: []type, comptime ret: type): bool {
     return params.len == 2 and params[0] == []Arg and params[1] == []builtin.Test and ret == i32;
 };
 
-// Runs `main` or the tests, giving the exit code
+/// Runs `main` or the tests, giving the exit code
 const run = fn(args: []Arg): i32 {
     @cfg (testing) {
         const info = @typeInfo(@TypeOf(@entryTestRunner())).function;
@@ -60,7 +60,7 @@ const run = fn(args: []Arg): i32 {
 };
 
 @cfg (!testing) {
-    // Calls `main`, passing its arguments if it takes them
+    /// Calls `main`, passing its arguments if it takes them
     const call_main = fn(args: []Arg): @typeInfo(@TypeOf(@entryMain())).function.return_type {
         if comptime (@typeInfo(@TypeOf(@entryMain())).function.params.len == 1) {
             return @entryMain()(args);
@@ -70,8 +70,8 @@ const run = fn(args: []Arg): i32 {
         }
     };
 
-    // The exit code `main`'s result means: its own as a `builtin.ExitCode`, or a `Result`'s
-    // value's (`0` for `void`) or error's
+    /// The exit code `main`'s result means: its own as a `builtin.ExitCode`, or a `Result`'s
+    /// value's (`0` for `void`) or error's
     const exit_code_of = fn(result: auto): i32 {
         const Result = @TypeOf(result);
         if comptime (@implements(Result, builtin.ExitCode)) {
@@ -113,12 +113,12 @@ const run = fn(args: []Arg): i32 {
 }
 
 @cfg (testing) {
-    const wants_args = true;
+    const WANTS_ARGS = true;
 } else {
-    const wants_args = @typeInfo(@TypeOf(@entryMain())).function.params.len == 1;
+    const WANTS_ARGS = @typeInfo(@TypeOf(@entryMain())).function.params.len == 1;
 }
 
-// No arguments, for a program that doesn't read them
+/// No arguments, for a program that doesn't read them
 const no_args = fn(): []Arg {
     return @sliceFromPtr(@ptrFromInt(^mut Arg, @alignOf(Arg)), 0);
 };
@@ -336,14 +336,14 @@ const no_args = fn(): []Arg {
             }
         };
 
-        // `.tdata`'s initial values; the rest of the block stays zeroed for `.tbss`
+        /// `.tdata`'s initial values; the rest of the block stays zeroed for `.tbss`
         @[no_builtins] const copy_bytes = fn(dst: usize, src: usize, len: usize): void {
             for (0..len) |i| {
                 *@ptrFromInt(^mut u8, dst + i) = *@ptrFromInt(^u8, src + i);
             }
         };
 
-        // Zeroed read-write pages, by raw `mmap` since the program may not import std
+        /// Zeroed read-write pages, by raw `mmap` since the program may not import std
         const map_zeroed = fn(len: usize): usize {
             const prot: usize = 0x3; // PROT_READ | PROT_WRITE
             const flags: usize = 0x22; // MAP_PRIVATE | MAP_ANONYMOUS
@@ -452,7 +452,7 @@ const no_args = fn(): []Arg {
     const MEM_COMMIT_RESERVE: u32 = 0x3000;
     const PAGE_READWRITE: u32 = 4;
 
-    // Zeroed, writable pages for `size` bytes
+    /// Zeroed, writable pages for `size` bytes
     const alloc = fn(size: usize): ^mut u8 {
         let pages = VirtualAlloc(
             nullptr,
@@ -469,8 +469,8 @@ const no_args = fn(): []Arg {
         return c == ' ' or c == '\t';
     };
 
-    // Splits the UTF-8 command line `line` as `CommandLineToArgvW` does and gives the count.
-    // With `write`, each argument goes NUL-terminated to `out` and its slice to `slots`.
+    /// Splits the UTF-8 command line `line` as `CommandLineToArgvW` does and gives the count.
+    /// With `write`, each argument goes NUL-terminated to `out` and its slice to `slots`.
     @[no_builtins] const split_command_line = fn(
         line: []u8,
         write: bool,
@@ -583,7 +583,7 @@ const no_args = fn(): []Arg {
         return count;
     };
 
-    // The process's arguments, from its UTF-16 command line
+    /// The process's arguments, from its UTF-16 command line
     const windows_args = fn(): []Arg {
         let wide = GetCommandLineW();
         let len = WideCharToMultiByte(CP_UTF8, 0, wide, -1, nullptr, 0, nullptr, nullptr);
@@ -612,7 +612,7 @@ const no_args = fn(): []Arg {
         @cfg (arch == .x86 or arch == .x86_64) {
             asm { template: "fninit", clobbers: ("fpsr", "fpcr", "dirflag"), options: (volatile) };
         }
-        if comptime (wants_args) {
+        if comptime (WANTS_ARGS) {
             return run(windows_args());
         } else {
             return run(no_args());
@@ -645,7 +645,7 @@ const no_args = fn(): []Arg {
 
     /// The C runtime's `main`
     const posix_main = fn(argc: c_int, argv: ^^u8) callconv(.c): c_int {
-        if comptime (!wants_args) {
+        if comptime (!WANTS_ARGS) {
             return run(no_args());
         } else {
             let n = @intCast(usize, argc);

@@ -55,8 +55,10 @@ pub const HashTable = fn(comptime T: type): type {
 
         const Self = @This();
 
-        /// An empty table, which allocates nothing.
-        pub const empty: Self = .{ .raw = .empty };
+        /// An empty table, which allocates nothing
+        pub const new = fn(): Self {
+            return .{ .raw = .new() };
+        };
 
         /// Creates a table with room for at least `cap` elements without reallocating.
         pub const with_capacity = fn(allocator: Allocator, cap: usize): Result(Self, AllocError) {
@@ -320,6 +322,461 @@ pub const HashTable = fn(comptime T: type): type {
     };
 };
 
+@[testing] const hash_of = fn(key: u64): u64 {
+    return key *% 0x9e37_79b9_7f4a_7c15;
+};
+
+@[testing] const hash_u64 = fn(key: &u64): u64 {
+    return hash_of(key);
+};
+
+/// A key-value element: `.0` is the key, `.1` the value.
+@[testing] const KeyValue = struct { u64, u32 };
+
+@[testing] const hash_kv = fn(kv: &KeyValue): u64 {
+    return hash_of(kv.0);
+};
+
+/// Inserts `0..n`.
+@[testing] const fill = fn(table: &mut HashTable(u64), n: usize): Result(void, AllocError) {
+    for (0..n) |k| {
+        let key = @intCast(u64, k);
+        _ = table.insert_unique(testing.allocator, hash_of(key), key, hash_u64)?;
+    }
+    return .ok;
+};
+
+@[testing] const contains = fn(table: &HashTable(u64), key: u64): bool {
+    let eq = fn(item: &u64): bool {
+        return item == key;
+    };
+
+    return table.find_bucket_index(hash_of(key), eq).is_some();
+};
+
+/// The value stored under `key`.
+@[testing] const value_of = fn(table: &HashTable(KeyValue), key: u64): Option(u32) {
+    let eq = fn(item: &KeyValue): bool {
+        return item.0 == key;
+    };
+
+    let kv = table.find(hash_of(key), eq)?;
+    return .some(kv.1);
+};
+
+/// The entry for `key`, reserving room for it.
+@[testing] const entry_of = fn(
+    table: &mut HashTable(KeyValue),
+    key: u64,
+): Result(Entry(KeyValue), AllocError) {
+    let eq = fn(item: &KeyValue): bool {
+        return item.0 == key;
+    };
+
+    return table.entry(testing.allocator, hash_of(key), eq, hash_kv);
+};
+
+/// The occupied entry for `key`.
+@[testing] const occupied_of = fn(
+    table: &mut HashTable(KeyValue),
+    key: u64,
+): Option(OccupiedEntry(KeyValue)) {
+    let eq = fn(item: &KeyValue): bool {
+        return item.0 == key;
+    };
+
+    return table.find_entry(hash_of(key), eq);
+};
+
+@[testing] const is_vacant = fn(entry: &Entry(KeyValue)): bool {
+    return match (entry) {
+        .occupied => false,
+        .vacant => true,
+    };
+};
+
+test HashTable "allocation_size" {
+    @expect(HashTable(void).new().allocation_size() == 0);
+    @expect(HashTable(u32).new().allocation_size() == 0);
+    let mut table = HashTable(u32).with_capacity(testing.allocator, 1)?;
+    defer table.deinit(testing.allocator);
+    @expect(table.allocation_size() > @sizeOf(u32));
+}
+
+test HashTable "insert_unique and find" {
+    let mut table: HashTable(KeyValue) = .new();
+    defer table.deinit(testing.allocator);
+    @expect(table.is_empty() and value_of(table, 1).is_none());
+
+    let entry = table.insert_unique(testing.allocator, hash_of(1), .{ 1, 10 }, hash_kv)?;
+    @expect(entry.get().1 == 10);
+    _ = table.insert_unique(testing.allocator, hash_of(2), .{ 2, 20 }, hash_kv)?;
+    @expect(table.len() == 2);
+    @expect(value_of(table, 1).unwrap() == 10);
+    @expect(value_of(table, 3).is_none());
+
+    // Through a mutable table, `find` gives a mutable reference.
+    let two = fn(kv: &KeyValue): bool {
+        return kv.0 == 2;
+    };
+
+    table.find(hash_of(2), two).unwrap().1 = 22;
+    let view: &HashTable(KeyValue) = &table;
+    let found: &KeyValue = view.find(hash_of(2), two).unwrap();
+    @expect(found.1 == 22);
+    table.raw.verify(hash_kv);
+}
+
+test HashTable "find_entry and find_bucket_index" {
+    let mut table: HashTable(u64) = .new();
+    defer table.deinit(testing.allocator);
+    fill(&mut table, 10)?;
+
+    let four = fn(key: &u64): bool {
+        return key == 4;
+    };
+
+    let entry = table.find_entry(hash_of(4), four).unwrap();
+    let index = table.find_bucket_index(hash_of(4), four).unwrap();
+    @expect(entry.bucket_index() == index);
+    @expect(table.get_bucket(index).unwrap() == 4);
+
+    let ten = fn(key: &u64): bool {
+        return key == 10;
+    };
+
+    @expect(table.find_entry(hash_of(10), ten).is_none());
+    @expect(table.find_bucket_index(hash_of(10), ten).is_none());
+
+    let .{ |value|, _ } = entry.remove();
+    @expect(value == 4 and table.len() == 9 and !contains(table, 4));
+    @expect(table.get_bucket(index).is_none());
+    table.raw.verify(hash_u64);
+}
+
+test HashTable "get_bucket, get_bucket_entry and iter_buckets" {
+    let mut table: HashTable(u64) = .new();
+    defer table.deinit(testing.allocator);
+    @expect(table.get_bucket(0).is_none() and table.get_bucket_entry(0).is_none());
+    fill(&mut table, 20)?;
+
+    let mut buckets = table.iter_buckets();
+    let mut count: usize = 0;
+    let mut last: Option(usize) = .none;
+    while (buckets.next()) |index| {
+        if (last) |prev| @expect(prev < index);
+        last = .some(index);
+
+        let key = *table.get_bucket(index).unwrap();
+        table.get_bucket(index).unwrap() = key;
+        let eq = fn(item: &u64): bool {
+            return item == key;
+        };
+
+        @expect(table.find_bucket_index(hash_of(key), eq).unwrap() == index);
+
+        let entry = table.get_bucket_entry(index).unwrap();
+        @expect(entry.get() == key and entry.bucket_index() == index);
+        count += 1;
+    }
+    @expect(count == 20);
+    @expect(table.get_bucket(table.num_buckets()).is_none());
+}
+
+test HashTable "entry inserts into vacant slots and finds occupied ones" {
+    let mut table: HashTable(KeyValue) = .new();
+    defer table.deinit(testing.allocator);
+
+    let vacant = entry_of(&mut table, 7)?;
+    @expect(is_vacant(vacant));
+    @expect(vacant.insert(.{ 7, 70 }).get().1 == 70);
+    @expect(table.len() == 1);
+
+    let occupied = entry_of(&mut table, 7)?;
+    @expect(!is_vacant(occupied));
+    // `insert` overwrites an occupied slot.
+    @expect(occupied.insert(.{ 7, 71 }).get().1 == 71);
+    @expect(table.len() == 1 and value_of(table, 7).unwrap() == 71);
+    table.raw.verify(hash_kv);
+}
+
+test HashTable "or_insert, or_insert_with and and_modify" {
+    let mut table: HashTable(KeyValue) = .new();
+    defer table.deinit(testing.allocator);
+
+    // A counter per key: 1 the first time, incremented after.
+    let increment = fn(kv: &mut KeyValue): void {
+        kv.1 += 1;
+    };
+
+    for ([_]u64{ 1, 2, 1, 3, 1, 2 }) |key| {
+        _ = entry_of(&mut table, key)?.and_modify(increment).or_insert(.{ key, 1 });
+    }
+    @expect(table.len() == 3);
+    @expect(value_of(table, 1).unwrap() == 3);
+    @expect(value_of(table, 2).unwrap() == 2);
+    @expect(value_of(table, 3).unwrap() == 1);
+
+    let mut calls: usize = 0;
+    let make = fn(): KeyValue {
+        calls += 1;
+        return .{ 9, 90 };
+    };
+
+    for (0..2) |_| {
+        @expect(entry_of(&mut table, 9)?.or_insert_with(make).get().1 == 90);
+    }
+    @expect(calls == 1 and table.len() == 4);
+    table.raw.verify(hash_kv);
+}
+
+test HashTable "removing an occupied entry leaves a vacant one" {
+    let mut table: HashTable(KeyValue) = .new();
+    defer table.deinit(testing.allocator);
+    _ = table.insert_unique(testing.allocator, hash_of(5), .{ 5, 50 }, hash_kv)?;
+
+    let entry = occupied_of(&mut table, 5).unwrap();
+    let index = entry.bucket_index();
+    let .{ |removed|, |vacant| } = entry.remove();
+    @expect(removed.1 == 50 and table.is_empty());
+
+    // The vacant slot takes the element back without allocating
+    let size = table.allocation_size();
+    let back = vacant.insert(.{ 5, 51 });
+    @expect(back.bucket_index() == index and table.allocation_size() == size);
+    @expect(value_of(table, 5).unwrap() == 51);
+    table.raw.verify(hash_kv);
+}
+
+test HashTable "replace_entry_with" {
+    let mut table: HashTable(KeyValue) = .new();
+    defer table.deinit(testing.allocator);
+    _ = table.insert_unique(testing.allocator, hash_of(1), .{ 1, 10 }, hash_kv)?;
+
+    let double = fn(kv: KeyValue): Option(KeyValue) {
+        return .some(.{ kv.0, kv.1 * 2 });
+    };
+
+    let kept = occupied_of(&mut table, 1).unwrap().replace_entry_with(double);
+    @expect(!is_vacant(kept) and value_of(table, 1).unwrap() == 20);
+
+    let mut taken: u32 = 0;
+    let take = fn(kv: KeyValue): Option(KeyValue) {
+        taken = kv.1;
+        return .none;
+    };
+
+    let gone = occupied_of(&mut table, 1).unwrap().replace_entry_with(take);
+    @expect(taken == 20 and table.is_empty() and value_of(table, 1).is_none());
+    @expect(is_vacant(gone));
+    _ = gone.insert(.{ 1, 30 });
+    @expect(value_of(table, 1).unwrap() == 30);
+    table.raw.verify(hash_kv);
+}
+
+test HashTable "iter" {
+    let mut table: HashTable(u64) = .new();
+    defer table.deinit(testing.allocator);
+    let mut none = table.iter();
+    @expect(none.next().is_none());
+    fill(&mut table, 50)?;
+
+    let mut sum: u64 = 0;
+    let mut it = table.iter();
+    @expect(it.len() == 50);
+    while (it.next()) |key| {
+        sum += key;
+    }
+    @expect(sum == 49 * 50 / 2 and it.len() == 0);
+
+    // Through a mutable table, elements change in place but stay at their old hash
+    let mut writing = table.iter();
+    while (writing.next()) |key| {
+        key *= 2;
+    }
+
+    // Through a `&` to the table, they're read-only
+    let view: &HashTable(u64) = &table;
+    let mut reading = view.iter();
+    sum = 0;
+    while (reading.next()) |key| {
+        let read: &u64 = key;
+        sum += read;
+    }
+    @expect(sum == 49 * 50);
+}
+
+test HashTable "retain" {
+    let mut table: HashTable(KeyValue) = .new();
+    defer table.deinit(testing.allocator);
+    for (0..100) |k| {
+        let key = @intCast(u64, k);
+        _ = table.insert_unique(testing.allocator, hash_of(key), .{ key, 0 }, hash_kv)?;
+    }
+
+    // Keep the even keys marking each one kept
+    table.retain(fn(kv: &mut KeyValue): bool {
+        kv.1 = 1;
+        return kv.0 % 2 == 0;
+    });
+    @expect(table.len() == 50);
+    for (0..100) |k| {
+        let key = @intCast(u64, k);
+        let value = value_of(table, key);
+        if (key % 2 == 0) {
+            @expect(value.unwrap() == 1);
+        } else {
+            @expect(value.is_none());
+        }
+    }
+    table.raw.verify(hash_kv);
+}
+
+test HashTable "drain" {
+    let mut table: HashTable(u64) = .new();
+    defer table.deinit(testing.allocator);
+    fill(&mut table, 40)?;
+    let cap = table.capacity();
+
+    let mut drain = table.drain();
+    @expect(drain.len() == 40);
+    let mut sum: u64 = 0;
+    while (drain.next()) |key| {
+        sum += key;
+    }
+    @expect(sum == 39 * 40 / 2);
+    @expect(table.is_empty() and table.capacity() == cap);
+    table.raw.verify(hash_u64);
+
+    // Stopping early leaves the rest.
+    fill(&mut table, 40)?;
+    let mut partial = table.drain();
+    for (0..10) |_| {
+        _ = partial.next().unwrap();
+    }
+    @expect(table.len() == 30 and partial.len() == 30);
+    table.raw.verify(hash_u64);
+}
+
+test HashTable "extract_if" {
+    let mut table: HashTable(u64) = .new();
+    defer table.deinit(testing.allocator);
+    fill(&mut table, 30)?;
+
+    let multiple_of_3 = fn(key: &mut u64): bool {
+        return key % 3 == 0;
+    };
+
+    let mut extract = table.extract_if();
+    let mut count: usize = 0;
+    while (extract.next(multiple_of_3)) |key| {
+        @expect(key % 3 == 0);
+        count += 1;
+    }
+    @expect(count == 10 and table.len() == 20);
+    for (0..30) |k| {
+        let key = @intCast(u64, k);
+        @expect(contains(table, key) == (key % 3 != 0));
+    }
+    table.raw.verify(hash_u64);
+}
+
+test HashTable "reserve, shrink_to, shrink_to_fit and clear" {
+    let mut table: HashTable(u64) = .new();
+    defer table.deinit(testing.allocator);
+
+    table.reserve(testing.allocator, 100, hash_u64)?;
+    let cap = table.capacity();
+    @expect(cap >= 100);
+    let size = table.allocation_size();
+    fill(&mut table, 100)?;
+    @expect(table.allocation_size() == size);
+
+    // Shrinking keeps room for at least `len`
+    table.retain(fn(key: &mut u64): bool {
+        return key < 10;
+    });
+    table.shrink_to(testing.allocator, 50, hash_u64)?;
+    @expect(table.capacity() >= 50 and table.capacity() < cap);
+    table.shrink_to_fit(testing.allocator, hash_u64)?;
+    @expect(table.capacity() >= 10 and table.capacity() < 50);
+    for (0..10) |k| {
+        @expect(contains(table, @intCast(u64, k)));
+    }
+    table.raw.verify(hash_u64);
+
+    let small = table.allocation_size();
+    table.clear();
+    @expect(table.is_empty() and table.allocation_size() == small);
+    table.shrink_to_fit(testing.allocator, hash_u64)?;
+    @expect(table.allocation_size() == 0);
+}
+
+test HashTable "clone is independent" {
+    let mut table: HashTable(u64) = .new();
+    defer table.deinit(testing.allocator);
+    fill(&mut table, 20)?;
+
+    let mut copy = table.clone(testing.allocator)?;
+    defer copy.deinit(testing.allocator);
+    let three = fn(key: &u64): bool {
+        return key == 3;
+    };
+
+    _ = table.find_entry(hash_of(3), three).unwrap().remove();
+    @expect(!contains(table, 3) and contains(copy, 3));
+    @expect(copy.len() == 20 and table.len() == 19);
+    copy.raw.verify(hash_u64);
+}
+
+test HashTable "indexes a side list" {
+    // A string interner: the table stores indices into `strings`, and hashes and compares
+    // through them.
+    let mut strings: std.ArrayList([]u8) = .new();
+    defer strings.deinit(testing.allocator);
+    let mut table: HashTable(usize) = .new();
+    defer table.deinit(testing.allocator);
+
+    let hash_str = fn(s: []u8): u64 {
+        return std.hash.Wyhash.hash(0, s);
+    };
+
+    // Both share `strings`, so they see the pushes made after they're created.
+    let hasher = fn(index: &usize): u64 |&strings| {
+        return hash_str(strings.items[*index]);
+    };
+
+    let intern = fn(s: []u8): Result(usize, AllocError) {
+        let eq = fn(index: &usize): bool |&strings| {
+            return std.mem.eql(u8, strings.items[*index], s);
+        };
+
+        let entry = table.entry(testing.allocator, hash_str(s), eq, hasher)?;
+        return match (entry) {
+            .occupied(|occupied|) => .ok(*occupied.get()),
+            .vacant(|vacant|) => {
+                let index = strings.items.len;
+                strings.push(testing.allocator, s)?;
+                _ = vacant.insert(index);
+                return .ok(index);
+            },
+        };
+    };
+
+    let words = [_][]u8{ "a", "hash", "table", "a", "side", "table", "hash", "a" };
+    let mut ids: [words.len]usize = undefined;
+    for (words, 0..) |word, i| {
+        ids[i] = intern(word)?;
+    }
+
+    @expect(strings.items.len == 4 and table.len() == 4);
+    @expect(ids[0] == ids[3] and ids[3] == ids[7]);
+    @expect(ids[1] == ids[6] and ids[2] == ids[5]);
+    for (words, 0..) |word, i| {
+        @expect(std.mem.eql(u8, strings.items[ids[i]], word));
+    }
+}
+
 /// A view into a single slot of a `HashTable`, either full or empty, from `HashTable.entry`.
 ///
 /// An entry is invalidated by any change to its table not made through the entry itself.
@@ -472,458 +929,3 @@ pub const Drain = fn(comptime T: type): type {
         };
     };
 };
-
-@[testing] const hash_of = fn(key: u64): u64 {
-    return key *% 0x9e37_79b9_7f4a_7c15;
-};
-
-@[testing] const hash_u64 = fn(key: &u64): u64 {
-    return hash_of(key);
-};
-
-/// A key-value element: `.0` is the key, `.1` the value.
-@[testing] const KeyValue = struct { u64, u32 };
-
-@[testing] const hash_kv = fn(kv: &KeyValue): u64 {
-    return hash_of(kv.0);
-};
-
-/// Inserts `0..n`.
-@[testing] const fill = fn(table: &mut HashTable(u64), n: usize): Result(void, AllocError) {
-    for (0..n) |k| {
-        let key = @intCast(u64, k);
-        _ = table.insert_unique(testing.allocator, hash_of(key), key, hash_u64)?;
-    }
-    return .ok;
-};
-
-@[testing] const contains = fn(table: &HashTable(u64), key: u64): bool {
-    let eq = fn(item: &u64): bool {
-        return item == key;
-    };
-
-    return table.find_bucket_index(hash_of(key), eq).is_some();
-};
-
-/// The value stored under `key`.
-@[testing] const value_of = fn(table: &HashTable(KeyValue), key: u64): Option(u32) {
-    let eq = fn(item: &KeyValue): bool {
-        return item.0 == key;
-    };
-
-    let kv = table.find(hash_of(key), eq)?;
-    return .some(kv.1);
-};
-
-/// The entry for `key`, reserving room for it.
-@[testing] const entry_of = fn(
-    table: &mut HashTable(KeyValue),
-    key: u64,
-): Result(Entry(KeyValue), AllocError) {
-    let eq = fn(item: &KeyValue): bool {
-        return item.0 == key;
-    };
-
-    return table.entry(testing.allocator, hash_of(key), eq, hash_kv);
-};
-
-/// The occupied entry for `key`.
-@[testing] const occupied_of = fn(
-    table: &mut HashTable(KeyValue),
-    key: u64,
-): Option(OccupiedEntry(KeyValue)) {
-    let eq = fn(item: &KeyValue): bool {
-        return item.0 == key;
-    };
-
-    return table.find_entry(hash_of(key), eq);
-};
-
-@[testing] const is_vacant = fn(entry: &Entry(KeyValue)): bool {
-    return match (entry) {
-        .occupied => false,
-        .vacant => true,
-    };
-};
-
-test HashTable "allocation_size" {
-    @expect(HashTable(void).empty.allocation_size() == 0);
-    @expect(HashTable(u32).empty.allocation_size() == 0);
-    let mut table = HashTable(u32).with_capacity(testing.allocator, 1)?;
-    defer table.deinit(testing.allocator);
-    @expect(table.allocation_size() > @sizeOf(u32));
-}
-
-test HashTable "insert_unique and find" {
-    let mut table: HashTable(KeyValue) = .empty;
-    defer table.deinit(testing.allocator);
-    @expect(table.is_empty() and value_of(table, 1).is_none());
-
-    let entry = table.insert_unique(testing.allocator, hash_of(1), .{ 1, 10 }, hash_kv)?;
-    @expect(entry.get().1 == 10);
-    _ = table.insert_unique(testing.allocator, hash_of(2), .{ 2, 20 }, hash_kv)?;
-    @expect(table.len() == 2);
-    @expect(value_of(table, 1).unwrap() == 10);
-    @expect(value_of(table, 3).is_none());
-
-    // Through a mutable table, `find` gives a mutable reference.
-    let two = fn(kv: &KeyValue): bool {
-        return kv.0 == 2;
-    };
-
-    table.find(hash_of(2), two).unwrap().1 = 22;
-    let view: &HashTable(KeyValue) = &table;
-    let found: &KeyValue = view.find(hash_of(2), two).unwrap();
-    @expect(found.1 == 22);
-    table.raw.verify(hash_kv);
-}
-
-test HashTable "find_entry and find_bucket_index" {
-    let mut table: HashTable(u64) = .empty;
-    defer table.deinit(testing.allocator);
-    fill(&mut table, 10)?;
-
-    let four = fn(key: &u64): bool {
-        return key == 4;
-    };
-
-    let entry = table.find_entry(hash_of(4), four).unwrap();
-    let index = table.find_bucket_index(hash_of(4), four).unwrap();
-    @expect(entry.bucket_index() == index);
-    @expect(table.get_bucket(index).unwrap() == 4);
-
-    let ten = fn(key: &u64): bool {
-        return key == 10;
-    };
-
-    @expect(table.find_entry(hash_of(10), ten).is_none());
-    @expect(table.find_bucket_index(hash_of(10), ten).is_none());
-
-    let .{ |value|, _ } = entry.remove();
-    @expect(value == 4 and table.len() == 9 and !contains(table, 4));
-    @expect(table.get_bucket(index).is_none());
-    table.raw.verify(hash_u64);
-}
-
-test HashTable "get_bucket, get_bucket_entry and iter_buckets" {
-    let mut table: HashTable(u64) = .empty;
-    defer table.deinit(testing.allocator);
-    @expect(table.get_bucket(0).is_none() and table.get_bucket_entry(0).is_none());
-    fill(&mut table, 20)?;
-
-    let mut buckets = table.iter_buckets();
-    let mut count: usize = 0;
-    let mut last: Option(usize) = .none;
-    while (buckets.next()) |index| {
-        if (last) |prev| @expect(prev < index);
-        last = .some(index);
-
-        let key = *table.get_bucket(index).unwrap();
-        table.get_bucket(index).unwrap() = key;
-        let eq = fn(item: &u64): bool {
-            return item == key;
-        };
-
-        @expect(table.find_bucket_index(hash_of(key), eq).unwrap() == index);
-
-        let entry = table.get_bucket_entry(index).unwrap();
-        @expect(entry.get() == key and entry.bucket_index() == index);
-        count += 1;
-    }
-    @expect(count == 20);
-    @expect(table.get_bucket(table.num_buckets()).is_none());
-}
-
-test HashTable "entry inserts into vacant slots and finds occupied ones" {
-    let mut table: HashTable(KeyValue) = .empty;
-    defer table.deinit(testing.allocator);
-
-    let vacant = entry_of(&mut table, 7)?;
-    @expect(is_vacant(vacant));
-    @expect(vacant.insert(.{ 7, 70 }).get().1 == 70);
-    @expect(table.len() == 1);
-
-    let occupied = entry_of(&mut table, 7)?;
-    @expect(!is_vacant(occupied));
-    // `insert` overwrites an occupied slot.
-    @expect(occupied.insert(.{ 7, 71 }).get().1 == 71);
-    @expect(table.len() == 1 and value_of(table, 7).unwrap() == 71);
-    table.raw.verify(hash_kv);
-}
-
-test HashTable "or_insert, or_insert_with and and_modify" {
-    let mut table: HashTable(KeyValue) = .empty;
-    defer table.deinit(testing.allocator);
-
-    // A counter per key: 1 the first time, incremented after.
-    let increment = fn(kv: &mut KeyValue): void {
-        kv.1 += 1;
-    };
-
-    for ([_]u64{ 1, 2, 1, 3, 1, 2 }) |key| {
-        _ = entry_of(&mut table, key)?.and_modify(increment).or_insert(.{ key, 1 });
-    }
-    @expect(table.len() == 3);
-    @expect(value_of(table, 1).unwrap() == 3);
-    @expect(value_of(table, 2).unwrap() == 2);
-    @expect(value_of(table, 3).unwrap() == 1);
-
-    let mut calls: usize = 0;
-    let make = fn(): KeyValue {
-        calls += 1;
-        return .{ 9, 90 };
-    };
-
-    for (0..2) |_| {
-        @expect(entry_of(&mut table, 9)?.or_insert_with(make).get().1 == 90);
-    }
-    @expect(calls == 1 and table.len() == 4);
-    table.raw.verify(hash_kv);
-}
-
-test HashTable "removing an occupied entry leaves a vacant one" {
-    let mut table: HashTable(KeyValue) = .empty;
-    defer table.deinit(testing.allocator);
-    _ = table.insert_unique(testing.allocator, hash_of(5), .{ 5, 50 }, hash_kv)?;
-
-    let entry = occupied_of(&mut table, 5).unwrap();
-    let index = entry.bucket_index();
-    let .{ |removed|, |vacant| } = entry.remove();
-    @expect(removed.1 == 50 and table.is_empty());
-
-    // The vacant slot takes the element back without allocating
-    let size = table.allocation_size();
-    let back = vacant.insert(.{ 5, 51 });
-    @expect(back.bucket_index() == index and table.allocation_size() == size);
-    @expect(value_of(table, 5).unwrap() == 51);
-    table.raw.verify(hash_kv);
-}
-
-test HashTable "replace_entry_with" {
-    let mut table: HashTable(KeyValue) = .empty;
-    defer table.deinit(testing.allocator);
-    _ = table.insert_unique(testing.allocator, hash_of(1), .{ 1, 10 }, hash_kv)?;
-
-    let double = fn(kv: KeyValue): Option(KeyValue) {
-        return .some(.{ kv.0, kv.1 * 2 });
-    };
-
-    let kept = occupied_of(&mut table, 1).unwrap().replace_entry_with(double);
-    @expect(!is_vacant(kept) and value_of(table, 1).unwrap() == 20);
-
-    let mut taken: u32 = 0;
-    let take = fn(kv: KeyValue): Option(KeyValue) {
-        taken = kv.1;
-        return .none;
-    };
-
-    let gone = occupied_of(&mut table, 1).unwrap().replace_entry_with(take);
-    @expect(taken == 20 and table.is_empty() and value_of(table, 1).is_none());
-    @expect(is_vacant(gone));
-    _ = gone.insert(.{ 1, 30 });
-    @expect(value_of(table, 1).unwrap() == 30);
-    table.raw.verify(hash_kv);
-}
-
-test HashTable "iter" {
-    let mut table: HashTable(u64) = .empty;
-    defer table.deinit(testing.allocator);
-    let mut none = table.iter();
-    @expect(none.next().is_none());
-    fill(&mut table, 50)?;
-
-    let mut sum: u64 = 0;
-    let mut it = table.iter();
-    @expect(it.len() == 50);
-    while (it.next()) |key| {
-        sum += key;
-    }
-    @expect(sum == 49 * 50 / 2 and it.len() == 0);
-
-    // Through a mutable table, elements change in place but stay at their old hash
-    let mut writing = table.iter();
-    while (writing.next()) |key| {
-        key *= 2;
-    }
-
-    // Through a `&` to the table, they're read-only
-    let view: &HashTable(u64) = &table;
-    let mut reading = view.iter();
-    sum = 0;
-    while (reading.next()) |key| {
-        let read: &u64 = key;
-        sum += read;
-    }
-    @expect(sum == 49 * 50);
-}
-
-test HashTable "retain" {
-    let mut table: HashTable(KeyValue) = .empty;
-    defer table.deinit(testing.allocator);
-    for (0..100) |k| {
-        let key = @intCast(u64, k);
-        _ = table.insert_unique(testing.allocator, hash_of(key), .{ key, 0 }, hash_kv)?;
-    }
-
-    // Keep the even keys marking each one kept
-    table.retain(fn(kv: &mut KeyValue): bool {
-        kv.1 = 1;
-        return kv.0 % 2 == 0;
-    });
-    @expect(table.len() == 50);
-    for (0..100) |k| {
-        let key = @intCast(u64, k);
-        let value = value_of(table, key);
-        if (key % 2 == 0) {
-            @expect(value.unwrap() == 1);
-        } else {
-            @expect(value.is_none());
-        }
-    }
-    table.raw.verify(hash_kv);
-}
-
-test HashTable "drain" {
-    let mut table: HashTable(u64) = .empty;
-    defer table.deinit(testing.allocator);
-    fill(&mut table, 40)?;
-    let cap = table.capacity();
-
-    let mut drain = table.drain();
-    @expect(drain.len() == 40);
-    let mut sum: u64 = 0;
-    while (drain.next()) |key| {
-        sum += key;
-    }
-    @expect(sum == 39 * 40 / 2);
-    @expect(table.is_empty() and table.capacity() == cap);
-    table.raw.verify(hash_u64);
-
-    // Stopping early leaves the rest.
-    fill(&mut table, 40)?;
-    let mut partial = table.drain();
-    for (0..10) |_| {
-        _ = partial.next().unwrap();
-    }
-    @expect(table.len() == 30 and partial.len() == 30);
-    table.raw.verify(hash_u64);
-}
-
-test HashTable "extract_if" {
-    let mut table: HashTable(u64) = .empty;
-    defer table.deinit(testing.allocator);
-    fill(&mut table, 30)?;
-
-    let multiple_of_3 = fn(key: &mut u64): bool {
-        return key % 3 == 0;
-    };
-
-    let mut extract = table.extract_if();
-    let mut count: usize = 0;
-    while (extract.next(multiple_of_3)) |key| {
-        @expect(key % 3 == 0);
-        count += 1;
-    }
-    @expect(count == 10 and table.len() == 20);
-    for (0..30) |k| {
-        let key = @intCast(u64, k);
-        @expect(contains(table, key) == (key % 3 != 0));
-    }
-    table.raw.verify(hash_u64);
-}
-
-test HashTable "reserve, shrink_to, shrink_to_fit and clear" {
-    let mut table: HashTable(u64) = .empty;
-    defer table.deinit(testing.allocator);
-
-    table.reserve(testing.allocator, 100, hash_u64)?;
-    let cap = table.capacity();
-    @expect(cap >= 100);
-    let size = table.allocation_size();
-    fill(&mut table, 100)?;
-    @expect(table.allocation_size() == size);
-
-    // Shrinking keeps room for at least `len`
-    table.retain(fn(key: &mut u64): bool {
-        return key < 10;
-    });
-    table.shrink_to(testing.allocator, 50, hash_u64)?;
-    @expect(table.capacity() >= 50 and table.capacity() < cap);
-    table.shrink_to_fit(testing.allocator, hash_u64)?;
-    @expect(table.capacity() >= 10 and table.capacity() < 50);
-    for (0..10) |k| {
-        @expect(contains(table, @intCast(u64, k)));
-    }
-    table.raw.verify(hash_u64);
-
-    let small = table.allocation_size();
-    table.clear();
-    @expect(table.is_empty() and table.allocation_size() == small);
-    table.shrink_to_fit(testing.allocator, hash_u64)?;
-    @expect(table.allocation_size() == 0);
-}
-
-test HashTable "clone is independent" {
-    let mut table: HashTable(u64) = .empty;
-    defer table.deinit(testing.allocator);
-    fill(&mut table, 20)?;
-
-    let mut copy = table.clone(testing.allocator)?;
-    defer copy.deinit(testing.allocator);
-    let three = fn(key: &u64): bool {
-        return key == 3;
-    };
-
-    _ = table.find_entry(hash_of(3), three).unwrap().remove();
-    @expect(!contains(table, 3) and contains(copy, 3));
-    @expect(copy.len() == 20 and table.len() == 19);
-    copy.raw.verify(hash_u64);
-}
-
-test HashTable "indexes a side list" {
-    // A string interner: the table stores indices into `strings`, and hashes and compares
-    // through them.
-    let mut strings: std.ArrayList([]u8) = .empty;
-    defer strings.deinit(testing.allocator);
-    let mut table: HashTable(usize) = .empty;
-    defer table.deinit(testing.allocator);
-
-    let hash_str = fn(s: []u8): u64 {
-        return std.hash.Wyhash.hash(0, s);
-    };
-
-    // Both share `strings`, so they see the pushes made after they're created.
-    let hasher = fn(index: &usize): u64 |&strings| {
-        return hash_str(strings.items[*index]);
-    };
-
-    let intern = fn(s: []u8): Result(usize, AllocError) {
-        let eq = fn(index: &usize): bool |&strings| {
-            return std.mem.eql(u8, strings.items[*index], s);
-        };
-
-        let entry = table.entry(testing.allocator, hash_str(s), eq, hasher)?;
-        return match (entry) {
-            .occupied(|occupied|) => .ok(*occupied.get()),
-            .vacant(|vacant|) => {
-                let index = strings.items.len;
-                strings.push(testing.allocator, s)?;
-                _ = vacant.insert(index);
-                return .ok(index);
-            },
-        };
-    };
-
-    let words = [_][]u8{ "a", "hash", "table", "a", "side", "table", "hash", "a" };
-    let mut ids: [words.len]usize = undefined;
-    for (words, 0..) |word, i| {
-        ids[i] = intern(word)?;
-    }
-
-    @expect(strings.items.len == 4 and table.len() == 4);
-    @expect(ids[0] == ids[3] and ids[3] == ids[7]);
-    @expect(ids[1] == ids[6] and ids[2] == ids[5]);
-    for (words, 0..) |word, i| {
-        @expect(std.mem.eql(u8, strings.items[ids[i]], word));
-    }
-}

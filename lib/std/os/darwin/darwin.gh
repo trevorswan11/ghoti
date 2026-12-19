@@ -1,4 +1,6 @@
 //! Raw Darwin (MacOS) primitives, backed by `libSystem`
+@cfg (os == .macos);
+
 import std;
 pub import "errno.gh" as errno;
 
@@ -112,7 +114,7 @@ pub const MAP_PRIVATE: i32 = 0x0002; /// changes are private (copy-on-write)
 pub const MAP_ANON: i32 = 0x1000; /// allocate from anonymous virtual memory
 const MAP_FAILED: ^mut opaque = @ptrFromInt(^mut opaque, @bitCast(usize, -1z)); // ((void *)-1)
 
-// A time as `nanosleep(2)` takes it
+/// A time as `nanosleep(2)` takes it
 const timespec = extern struct { tv_sec: i64, tv_nsec: i64 };
 // <time.h>: counts from boot and stops while asleep, as `mach_absolute_time` does
 const CLOCK_UPTIME_RAW: u32 = 8;
@@ -181,14 +183,14 @@ pub const lseek = fn(h: Handle, off: i64, whence: i32): R(i64) {
     return if (r < 0) .err(last_errno()) else .ok(r);
 };
 
-// Get the `Stat` for an already open file
+/// Get the `Stat` for an already open file
 pub const fstat = fn(file: Handle): R(Stat) {
     let mut s: Stat = undefined;
     let r = sys_fstat(file, ^mut s);
     return if (r < 0) .err(last_errno()) else .ok(s);
 };
 
-// Get the `Stat` for a file at the provided `path`
+/// Get the `Stat` for a file at the provided `path`
 pub const stat = fn(path: [:0]u8): R(Stat) {
     let mut s: Stat = undefined;
     let r = sys_stat(path.ptr, ^mut s);
@@ -225,7 +227,7 @@ pub const is_mapped = fn(ptr: ^mut u8, len: usize): bool {
     return sys_msync(@ptrCast(^mut opaque, ptr), len, MS_ASYNC) == 0i32;
 };
 
-let mut cached_page_size: std.Option(usize) = .{ .none = {} };
+let mut cached_page_size: std.Option(usize) = .none;
 
 /// Nanoseconds on the monotonic clock
 pub const monotonic_ns = fn(): u64 {
@@ -343,35 +345,32 @@ const last_errno = fn(): Errno {
     return @fromBackingInt(*sys_errno_loc());
 };
 
-/// `fd` made non-blocking and closed across `exec`.
-/// This mirrors Linux's `SOCK_NONBLOCK | SOCK_CLOEXEC` when making a new descriptor.
-/// `fd` is closed automatically when this fails
-const nonblocking = fn(fd: Handle): R(Handle) {
+/// Makes `fd` non-blocking and closed across `exec`, as Linux's `SOCK_NONBLOCK | SOCK_CLOEXEC`
+/// make a new descriptor
+const nonblocking = fn(fd: Handle): R(void) {
     let flags = sys_fcntl(fd, F_GETFL);
     if (flags < 0 or sys_fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0 or
         sys_fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) {
-        let e = last_errno();
-        _ = sys_close(fd);
-        return .err(e);
+        return .err(last_errno());
     }
-    return .ok(fd);
+    return .ok;
 };
 
-// A socket that reports a closed peer with `EPIPE` rather than a signal
+/// The new socket `fd`, non-blocking, closed across `exec`, and reporting a closed peer with
+/// `EPIPE` rather than a signal. `fd` is closed when this fails
 const quiet_socket = fn(fd: Handle): R(Handle) {
+    errdefer _ = sys_close(fd);
     let one: u32 = 1;
-    if (sys_setsockopt(
+    let set = sys_setsockopt(
         fd,
         @intCast(i32, SOL_SOCKET),
         @intCast(i32, SO_NOSIGPIPE),
         @ptrCast(^opaque, ^one),
         4,
-    ) < 0) {
-        let e = last_errno();
-        _ = sys_close(fd);
-        return .err(e);
-    }
-    return nonblocking(fd);
+    );
+    if (set < 0) return .err(last_errno());
+    nonblocking(fd)?;
+    return .ok(fd);
 };
 
 /// A new socket, non-blocking and closed across `exec`
@@ -449,47 +448,34 @@ pub const shutdown = fn(h: Handle, how: u32): R(void) {
 pub const pipe = fn(): R([2]Handle) {
     let mut ends: [2]Handle = .{ -1, -1 };
     if (sys_pipe(^mut ends) < 0) return .err(last_errno());
-    let reader = match (nonblocking(ends[0])) {
-        .ok(|fd|) => fd,
-        .err(|e|) => {
-            _ = sys_close(ends[1]);
-            return .err(e);
-        },
-    };
-    let writer = match (nonblocking(ends[1])) {
-        .ok(|fd|) => fd,
-        .err(|e|) => {
-            _ = sys_close(reader);
-            return .err(e);
-        },
-    };
-    return .ok(.{ reader, writer });
+    errdefer {
+        _ = sys_close(ends[0]);
+        _ = sys_close(ends[1]);
+    }
+    nonblocking(ends[0])?;
+    nonblocking(ends[1])?;
+    return .ok(ends);
 };
 
 pub const kqueue = fn(): R(Handle) {
     let kq = sys_kqueue();
     if (kq < 0) return .err(last_errno());
-    if (sys_fcntl(kq, F_SETFD, FD_CLOEXEC) < 0) {
-        let e = last_errno();
-        _ = sys_close(kq);
-        return .err(e);
-    }
+    errdefer _ = sys_close(kq);
+    if (sys_fcntl(kq, F_SETFD, FD_CLOEXEC) < 0) return .err(last_errno());
     return .ok(kq);
 };
 
-/// Applies `changes`, then waits up to `timeout_ms` (`-1` for no limit) for reports into
-/// `events`. An interrupted wait reports none
+/// Applies `changes`, then waits up to `timeout_ms`, or with no limit for `.none`, for reports
+/// into `events`. An interrupted wait reports none
 pub const kevent = fn(
     kq: Handle,
     changes: []Kevent,
     events: []mut Kevent,
-    timeout_ms: i32,
+    timeout_ms: std.Option(u32),
 ): R(usize) {
-    let limit: timespec = .{
-        .tv_sec = @as(i64, timeout_ms) / 1000,
-        .tv_nsec = (@as(i64, timeout_ms) % 1000) * 1000000,
-    };
-    let wait = if (timeout_ms < 0) @ptrFromInt(^timespec, 0) else ^limit;
+    let ms: i64 = if (timeout_ms) |t| @as(i64, t) else 0;
+    let limit: timespec = .{ .tv_sec = ms / 1000, .tv_nsec = (ms % 1000) * 1000000 };
+    let wait = if (timeout_ms.is_some()) ^limit else @ptrFromInt(^timespec, 0);
     let r = sys_kevent(
         kq,
         changes.ptr,
@@ -517,9 +503,9 @@ pub const page_size = fn(): usize {
     if (cached_page_size == .none) {
         let ps = sys_sysconf(_SC_PAGESIZE);
         if (ps > 0z) {
-            cached_page_size = .{ .some = @intCast(usize, ps) };
+            cached_page_size = .some(@intCast(usize, ps));
         } else {
-            cached_page_size = .{ .some = 4096uz };
+            cached_page_size = .some(4096uz);
         };
     };
     return cached_page_size.some;

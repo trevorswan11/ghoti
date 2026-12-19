@@ -139,7 +139,7 @@ pub const Formatter = struct {
     };
 };
 
-// A `dyn Writer` as an `impl Writer` which `std.fmt.format` takes
+/// A `dyn Writer` as an `impl Writer` which `std.fmt.format` takes
 const DynSink = struct {
     w: &mut dyn Writer,
 };
@@ -161,10 +161,7 @@ pub const DebugStruct = struct {
     /// Writes `.name = v`
     @[discardable] pub const field = fn(&mut self, name: []u8, v: auto): &mut DebugStruct {
         if (self.failed == .none) {
-            match (self.write_field(name, v)) {
-                .ok => {},
-                .err(|e|) => self.failed = .some(e),
-            }
+            if (self.write_field(name, v).err_value()) |e| self.failed = .some(e);
         }
         self.fields += 1;
         return self;
@@ -215,10 +212,7 @@ pub const DebugList = struct {
     /// Writes one element
     @[discardable] pub const entry = fn(&mut self, v: auto): &mut DebugList {
         if (self.failed == .none) {
-            match (self.write_entry(v)) {
-                .ok => {},
-                .err(|e|) => self.failed = .some(e),
-            }
+            if (self.write_entry(v).err_value()) |e| self.failed = .some(e);
         }
         self.entries += 1;
         return self;
@@ -263,10 +257,7 @@ pub const DebugTuple = struct {
     /// Writes one element
     @[discardable] pub const entry = fn(&mut self, v: auto): &mut DebugTuple {
         if (self.failed == .none) {
-            match (self.write_entry(v)) {
-                .ok => {},
-                .err(|e|) => self.failed = .some(e),
-            }
+            if (self.write_entry(v).err_value()) |e| self.failed = .some(e);
         }
         self.entries += 1;
         return self;

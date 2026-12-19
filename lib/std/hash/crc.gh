@@ -26,20 +26,20 @@ const Crc = fn(comptime W: type, comptime algorithm: Algorithm(W)): type {
         const Self = @This();
 
         const lut = blk: {
-            const poly = reflect(algorithm.polynomial);
+            const POLY = reflect(algorithm.polynomial);
             let mut table: [256]W = undefined;
             for (table, 0..) |&mut e, i| {
                 let mut state: W = i;
                 if comptime (algorithm.reflect_input) {
                     let mut j: usize = 0;
                     while (j < 8) : (j += 1) {
-                        state = (state >> 1) ^ ((state & 1) * poly);
+                        state = (state >> 1) ^ ((state & 1) * POLY);
                     }
                 } else {
                     state <<= @bitSizeOf(W) - 8;
                     let mut j: usize = 0;
                     while (j < 8) : (j += 1) {
-                        state = (state << 1) ^ (((state >> (@bitSizeOf(W) - 1)) & 1) * poly);
+                        state = (state << 1) ^ (((state >> (@bitSizeOf(W) - 1)) & 1) * POLY);
                     }
                 }
                 e = state;

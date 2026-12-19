@@ -1,7 +1,6 @@
 @[testing] import std;
 
 pub const AnyError = builtin.AnyError;
-pub const ErrorInfo = builtin.ErrorInfo;
 
 @[testing] const IoError = enum : u8 { not_found = 1, denied };
 
@@ -80,3 +79,5 @@ test AnyError "formats as its enum and variant" {
     let e: AnyError = IoError.denied;
     @expect(std.fmt.buf_print(buf[..], "{}", e).unwrap() == "IoError.denied");
 }
+
+pub const ErrorInfo = builtin.ErrorInfo;

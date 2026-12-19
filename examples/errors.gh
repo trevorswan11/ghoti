@@ -18,7 +18,7 @@ pub const main = fn(args: [][:0]u8): std.Result(i32, std.fmt.Error) {
         // Match patterms can branch based on captures
         match (file.read(buf[..])) {
             .ok(0) => break, // This must come before the next |n| branch
-            .ok(|n|) => std.io.print("{}", buf[0..n])?,
+            .ok(|n|) => std.io.print("{}", buf[..n])?,
             .err(|e|) => return .err(e), // Will trigger both `errdefer`s and `defer`s
         }
     }

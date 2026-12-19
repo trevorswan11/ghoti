@@ -79,307 +79,6 @@ pub const render = fn(buf: []mut u8, value: auto, options: Options): Result([]u8
     };
 };
 
-/// Formats a float according to `spec.kind`, defaulting to decimal.
-/// `.e` is scientific and `.d`, `.f`, and `.?` are decimal. Precision, sign, and padding are honored.
-/// Fails with `.overflow` if a large precision does not fit the internal buffer
-pub const format = fn(
-    w: &mut dyn std.io.Writer,
-    value: auto,
-    spec: std.fmt.Spec,
-): Result(void, Error) {
-    const T = Runtime(@TypeOf(value));
-    const Wide = DecimalInt(T);
-
-    let mode: Mode = match (spec.kind.unwrap_or(.d)) {
-        .d, .f => .decimal,
-        .e => .scientific,
-        .x, .X, .b, .o, .c, .s, .p => return .err(.bad_spec),
-    };
-
-    // The first byte is reserved for an explicit '+'
-    let mut buf: [1 + buffer_size(.decimal, T)]u8 = undefined;
-    let decimal = to_decimal(T, @as(T, value));
-    let body = match (mode) {
-        .scientific => format_scientific(Wide, buf[1..], decimal, spec.precision)?,
-        .decimal => format_decimal(Wide, buf[1..], decimal, spec.precision)?,
-    };
-
-    let is_special = decimal.exponent == SPECIAL_EXPONENT;
-    let is_nan = is_special and decimal.mantissa != 0;
-
-    let mut start = 1uz;
-    if (spec.plus and !decimal.sign and !is_nan) {
-        start = 0;
-        buf[0] = '+';
-    }
-    let signed_body = buf[start..1 + body.len];
-
-    // nan and inf are padded like text since zeros around them are meaningless
-    if (is_special) {
-        return std.fmt.pad(w, spec, signed_body, .right);
-    }
-    let sign_len = 1uz - start + @intFromBool(usize, decimal.sign);
-    return std.fmt.pad_number(w, spec, signed_body, sign_len);
-};
-
-/// Writes "nan", "inf", or "-inf" for a special `f`
-const copy_special_str = fn(buf: []mut u8, f: auto): []u8 {
-    let offset = @intFromBool(usize, f.sign);
-    if (f.sign) {
-        buf[0] = '-';
-    }
-
-    let name = if (f.mantissa != 0) "nan" else "inf";
-    @memcpy(buf[offset..][0..3], name);
-    return buf[0..3 + offset];
-};
-
-/// Writes the low `count` digits of `value` right-aligned in `buf[0..count]`.
-/// Returns what is left of `value` once those digits are consumed
-const write_decimal = fn(buf: []mut u8, value: auto, count: usize): @TypeOf(value) {
-    let mut remaining = value;
-    let mut i: usize = 0;
-
-    while (i + 2 < count) : (i += 2) {
-        let d = std.fmt.digits2(@intCast(remaining % 100));
-        remaining /= 100;
-        buf[count - i - 1] = d[1];
-        buf[count - i - 2] = d[0];
-    }
-
-    while (i < count) : (i += 1) {
-        let c: u8 = @intCast(remaining % 10);
-        remaining /= 10;
-        buf[count - i - 1] = '0' + c;
-    }
-    return remaining;
-};
-
-const is_power_of_10 = fn(value: u128): bool {
-    let mut n = value;
-    while (n != 0) : (n /= 10) {
-        if (n % 10 != 0) return false;
-    }
-    return true;
-};
-
-const RoundMode = enum {
-    /// 1234.56 = precision 2
-    decimal,
-    /// 1.23456e3 = precision 5
-    scientific,
-};
-
-/// Rounds `f` half up to `precision` digits after the point
-const round = fn(
-    comptime T: type,
-    f: FloatDecimal(T),
-    mode: RoundMode,
-    precision: usize,
-): FloatDecimal(T) {
-    let mut output = f.mantissa;
-    let mut exp = f.exponent;
-    let olength = decimal_length(output);
-
-    let round_digit: usize = match (mode) {
-        .decimal => blk: {
-            if (f.exponent > 0) {
-                break :blk (olength - 1) + precision + @intCast(usize, f.exponent);
-            }
-            let digits = precision + olength;
-            let min_exp_required = @intCast(usize, -f.exponent);
-            break :blk if (digits > min_exp_required) digits - min_exp_required else 0;
-        },
-        .scientific => 1 + precision,
-    };
-
-    if (round_digit < olength) {
-        for (round_digit + 1..olength) |_| {
-            output /= 10;
-            exp += 1;
-        }
-
-        if (output % 10 >= 5) {
-            output /= 10;
-            output += 1;
-            exp += 1;
-
-            // e.g. 9999 -> 10000
-            if (is_power_of_10(output)) {
-                output /= 10;
-                exp += 1;
-            }
-        }
-    }
-
-    return .{ .mantissa = output, .exponent = exp, .sign = f.sign };
-};
-
-/// Writes `f` to `buf` in scientific form like "1.2345e-6".
-/// Never fails without a precision. With one, it writes up to `8 + precision` bytes and
-/// fails with `.overflow` if those do not fit
-pub const format_scientific = fn(
-    comptime T: type,
-    buf: []mut u8,
-    f_: FloatDecimal(T),
-    precision: Option(usize),
-): Result([]u8, Error) {
-    @assert(buf.len >= MIN_BUFFER_SIZE, "float buffers must hold at least MIN_BUFFER_SIZE bytes");
-    if (f_.exponent == SPECIAL_EXPONENT) {
-        return .ok(copy_special_str(buf, f_));
-    }
-
-    let mut f = f_;
-    if (precision) |prec| {
-        f = round(T, f, .scientific, prec);
-
-        // sign(1) + leading_digit(1) + point(1) + exp_sign(1) + exp_max(4)
-        if (buf.len < 8 + prec) return .err(.overflow);
-    }
-
-    let mut output = f.mantissa;
-    let olength = decimal_length(output);
-
-    let mut index: usize = 0;
-    if (f.sign) {
-        buf[index] = '-';
-        index += 1;
-    }
-
-    // 1.12345
-    output = write_decimal(buf[index + 2..], output, olength - 1);
-    buf[index] = '0' + @intCast(u8, output % 10);
-    buf[index + 1] = '.';
-    index += 2;
-    let dp_index = index;
-    if (olength > 1) {
-        index += olength - 1;
-    } else {
-        index -= 1;
-    }
-
-    if (precision) |prec| {
-        index += @intFromBool(usize, olength == 1);
-        if (prec > olength - 1) {
-            let len = prec - (olength - 1);
-            @memset(buf[index..][0..len], '0');
-            index += len;
-        } else {
-            index = dp_index + prec - @intFromBool(usize, prec == 0);
-        }
-    }
-
-    // e100
-    buf[index] = 'e';
-    index += 1;
-    let exp = f.exponent + @intCast(i32, olength) - 1;
-    if (exp < 0) {
-        buf[index] = '-';
-        index += 1;
-    }
-    let uexp = @intCast(u32, @abs(exp));
-    let elength = decimal_length(uexp);
-    _ = write_decimal(buf[index..], uexp, elength);
-    index += elength;
-
-    return .ok(buf[0..index]);
-};
-
-/// Writes `f` to `buf` in decimal form like "0.0000012345".
-/// Fails with `.overflow` if the digits do not fit, even without a precision.
-/// With a precision, exactly that many digits follow the point
-pub const format_decimal = fn(
-    comptime T: type,
-    buf: []mut u8,
-    f_: FloatDecimal(T),
-    precision: Option(usize),
-): Result([]u8, Error) {
-    @assert(buf.len >= MIN_BUFFER_SIZE, "float buffers must hold at least MIN_BUFFER_SIZE bytes");
-    if (f_.exponent == SPECIAL_EXPONENT) {
-        return .ok(copy_special_str(buf, f_));
-    }
-
-    let mut f = f_;
-    if (precision) |prec| {
-        f = round(T, f, .decimal, prec);
-    }
-
-    let mut output = f.mantissa;
-    let olength = decimal_length(output);
-
-    // leading_digit(1) + point(1)
-    let abs_exponent = @intCast(usize, @abs(f.exponent));
-    let extra_digits = precision.unwrap_or(0);
-    let digit_bytes = if (f.exponent >= 0) abs_exponent + olength + extra_digits
-        else @max(abs_exponent + olength, extra_digits);
-    let req_bytes = 2 + digit_bytes;
-    if (buf.len < req_bytes) return .err(.overflow);
-
-    let mut index: usize = 0;
-    if (f.sign) {
-        buf[index] = '-';
-        index += 1;
-    }
-
-    let dp_offset = f.exponent + @intCast(i32, olength);
-    if (dp_offset <= 0) {
-        // 0.000001234
-        buf[index] = '0';
-        buf[index + 1] = '.';
-        index += 2;
-        let dp_index = index;
-
-        let leading_zeros = @intCast(usize, -dp_offset);
-        @memset(buf[index..][0..leading_zeros], '0');
-        index += leading_zeros;
-        _ = write_decimal(buf[index..], output, olength);
-        index += olength;
-
-        if (precision) |prec| {
-            let dp_written = index - dp_index;
-            if (prec > dp_written) {
-                @memset(buf[index..][0..prec - dp_written], '0');
-            }
-            index = dp_index + prec - @intFromBool(usize, prec == 0);
-        }
-    } else {
-        let dp_uoffset = @intCast(usize, dp_offset);
-        if (dp_uoffset >= olength) {
-            // 123456000
-            _ = write_decimal(buf[index..], output, olength);
-            index += olength;
-            @memset(buf[index..][0..dp_uoffset - olength], '0');
-            index += dp_uoffset - olength;
-
-            if (precision) |prec| {
-                if (prec != 0) {
-                    buf[index] = '.';
-                    index += 1;
-                    @memset(buf[index..][0..prec], '0');
-                    index += prec;
-                }
-            }
-        } else {
-            // 12345.6789
-            output = write_decimal(buf[index + dp_uoffset + 1..], output, olength - dp_uoffset);
-            buf[index + dp_uoffset] = '.';
-            let dp_index = index + dp_uoffset + 1;
-            _ = write_decimal(buf[index..], output, dp_uoffset);
-            index += olength + 1;
-
-            if (precision) |prec| {
-                let dp_written = olength - dp_uoffset;
-                if (prec > dp_written) {
-                    @memset(buf[index..][0..prec - dp_written], '0');
-                }
-                index = dp_index + prec - @intFromBool(usize, prec == 0);
-            }
-        }
-    }
-
-    return .ok(buf[0..index]);
-};
-
 /// Renders `value` at full precision in scientific mode and expects `expected`
 @[testing] const check = fn(comptime T: type, value: T, expected: []u8): void {
     const Bits = @Int(.unsigned, @bitSizeOf(T));
@@ -402,26 +101,6 @@ pub const format_decimal = fn(
     match (render(buf[..], value, options)) {
         .ok(|s|) => @expect(expected == s),
         .err => @expect(false, "render failed"),
-    }
-};
-
-/// Formats `value` with `format` and expects `expected`
-@[testing] const check_fmt = fn(value: auto, spec: std.fmt.Spec, expected: []u8): void {
-    let mut backing: [128]u8 = undefined;
-    let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
-    match (format(&mut stream, value, spec)) {
-        .ok => @expect(expected == backing[..stream.pos]),
-        .err => @expect(false, "format failed"),
-    }
-};
-
-/// Formats `value` with `format` and expects it to fail with `expected`
-@[testing] const check_fmt_err = fn(value: auto, spec: std.fmt.Spec, expected: Error): void {
-    let mut backing: [128]u8 = undefined;
-    let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
-    match (format(&mut stream, value, spec)) {
-        .ok => @expect(false, "format succeeded"),
-        .err(|e|) => @expect(e == expected),
     }
 };
 
@@ -614,6 +293,59 @@ test render "fails on a small decimal buffer" {
     @expect(render(buf[..], 1e300f64, .{}) == .ok);
 }
 
+/// Formats a float according to `spec.kind`, defaulting to decimal.
+/// `.e` is scientific and `.d`, `.f`, and `.?` are decimal. Precision, sign, and padding are honored.
+/// Fails with `.overflow` if a large precision does not fit the internal buffer
+pub const format = fn(
+    w: &mut dyn std.io.Writer,
+    value: auto,
+    spec: std.fmt.Spec,
+): Result(void, Error) {
+    const T = Runtime(@TypeOf(value));
+    const Wide = DecimalInt(T);
+
+    let mode: Mode = match (spec.kind.unwrap_or(.d)) {
+        .d, .f => .decimal,
+        .e => .scientific,
+        .x, .X, .b, .o, .c, .s, .p => return .err(.bad_spec),
+    };
+
+    // The first byte is reserved for an explicit '+'
+    let mut buf: [1 + buffer_size(.decimal, T)]u8 = undefined;
+    let decimal = to_decimal(T, @as(T, value));
+    let body = match (mode) {
+        .scientific => format_scientific(Wide, buf[1..], decimal, spec.precision)?,
+        .decimal => format_decimal(Wide, buf[1..], decimal, spec.precision)?,
+    };
+
+    let is_special = decimal.exponent == SPECIAL_EXPONENT;
+    let is_nan = is_special and decimal.mantissa != 0;
+
+    let mut start = 1uz;
+    if (spec.plus and !decimal.sign and !is_nan) {
+        start = 0;
+        buf[0] = '+';
+    }
+    let signed_body = buf[start..1 + body.len];
+
+    // nan and inf are padded like text since zeros around them are meaningless
+    if (is_special) {
+        return std.fmt.pad(w, spec, signed_body, .right);
+    }
+    let sign_len = 1uz - start + @intFromBool(usize, decimal.sign);
+    return std.fmt.pad_number(w, spec, signed_body, sign_len);
+};
+
+/// Formats `value` with `format` and expects `expected`
+@[testing] const check_fmt = fn(value: auto, spec: std.fmt.Spec, expected: []u8): void {
+    let mut backing: [128]u8 = undefined;
+    let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
+    match (format(&mut stream, value, spec)) {
+        .ok => @expect(expected == backing[..stream.pos]),
+        .err => @expect(false, "format failed"),
+    }
+};
+
 test format "float to decimal with zero precision" {
     check_fmt(5.0f64, .{ .precision = .some(0) }, "5");
     check_fmt(6.0f64, .{ .precision = .some(0) }, "6");
@@ -649,6 +381,16 @@ test format "nan and inf ignore zero padding" {
     check_fmt(-std.math.inf(f64), .{ .width = .some(6) }, "  -inf");
 }
 
+/// Formats `value` with `format` and expects it to fail with `expected`
+@[testing] const check_fmt_err = fn(value: auto, spec: std.fmt.Spec, expected: Error): void {
+    let mut backing: [128]u8 = undefined;
+    let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
+    match (format(&mut stream, value, spec)) {
+        .ok => @expect(false, "format succeeded"),
+        .err(|e|) => @expect(e == expected),
+    }
+};
+
 test format "rejects non-float kinds" {
     check_fmt_err(1.0f64, .{ .kind = .some(.x) }, .bad_spec);
     check_fmt_err(1.0f64, .{ .kind = .some(.s) }, .bad_spec);
@@ -658,3 +400,261 @@ test format "rejects non-float kinds" {
 test format "fails when precision overflows the buffer" {
     check_fmt_err(1.0f32, .{ .precision = .some(500) }, .overflow);
 }
+
+/// Writes "nan", "inf", or "-inf" for a special `f`
+const copy_special_str = fn(buf: []mut u8, f: auto): []u8 {
+    let offset = @intFromBool(usize, f.sign);
+    if (f.sign) {
+        buf[0] = '-';
+    }
+
+    let name = if (f.mantissa != 0) "nan" else "inf";
+    @memcpy(buf[offset..][..3], name);
+    return buf[..3 + offset];
+};
+
+/// Writes the low `count` digits of `value` right-aligned in `buf[..count]`.
+/// Returns what is left of `value` once those digits are consumed
+const write_decimal = fn(buf: []mut u8, value: auto, count: usize): @TypeOf(value) {
+    let mut remaining = value;
+    let mut i: usize = 0;
+
+    while (i + 2 < count) : (i += 2) {
+        let d = std.fmt.digits2(@intCast(remaining % 100));
+        remaining /= 100;
+        buf[count - i - 1] = d[1];
+        buf[count - i - 2] = d[0];
+    }
+
+    while (i < count) : (i += 1) {
+        let c: u8 = @intCast(remaining % 10);
+        remaining /= 10;
+        buf[count - i - 1] = '0' + c;
+    }
+    return remaining;
+};
+
+const is_power_of_10 = fn(value: u128): bool {
+    let mut n = value;
+    while (n != 0) : (n /= 10) {
+        if (n % 10 != 0) return false;
+    }
+    return true;
+};
+
+const RoundMode = enum {
+    /// 1234.56 = precision 2
+    decimal,
+    /// 1.23456e3 = precision 5
+    scientific,
+};
+
+/// Rounds `f` half up to `precision` digits after the point
+const round = fn(
+    comptime T: type,
+    f: FloatDecimal(T),
+    mode: RoundMode,
+    precision: usize,
+): FloatDecimal(T) {
+    let mut output = f.mantissa;
+    let mut exp = f.exponent;
+    let olength = decimal_length(output);
+
+    let round_digit: usize = match (mode) {
+        .decimal => blk: {
+            if (f.exponent > 0) {
+                break :blk (olength - 1) + precision + @intCast(usize, f.exponent);
+            }
+            let digits = precision + olength;
+            let min_exp_required = @intCast(usize, -f.exponent);
+            break :blk if (digits > min_exp_required) digits - min_exp_required else 0;
+        },
+        .scientific => 1 + precision,
+    };
+
+    if (round_digit < olength) {
+        for (round_digit + 1..olength) |_| {
+            output /= 10;
+            exp += 1;
+        }
+
+        if (output % 10 >= 5) {
+            output /= 10;
+            output += 1;
+            exp += 1;
+
+            // e.g. 9999 -> 10000
+            if (is_power_of_10(output)) {
+                output /= 10;
+                exp += 1;
+            }
+        }
+    }
+
+    return .{ .mantissa = output, .exponent = exp, .sign = f.sign };
+};
+
+/// Writes `f` to `buf` in scientific form like "1.2345e-6".
+/// Never fails without a precision. With one, it writes up to `8 + precision` bytes and
+/// fails with `.overflow` if those do not fit
+pub const format_scientific = fn(
+    comptime T: type,
+    buf: []mut u8,
+    f_: FloatDecimal(T),
+    precision: Option(usize),
+): Result([]u8, Error) {
+    @assert(buf.len >= MIN_BUFFER_SIZE, "float buffers must hold at least MIN_BUFFER_SIZE bytes");
+    if (f_.exponent == SPECIAL_EXPONENT) {
+        return .ok(copy_special_str(buf, f_));
+    }
+
+    let mut f = f_;
+    if (precision) |prec| {
+        f = round(T, f, .scientific, prec);
+
+        // sign(1) + leading_digit(1) + point(1) + exp_sign(1) + exp_max(4)
+        if (buf.len < 8 + prec) return .err(.overflow);
+    }
+
+    let mut output = f.mantissa;
+    let olength = decimal_length(output);
+
+    let mut index: usize = 0;
+    if (f.sign) {
+        buf[index] = '-';
+        index += 1;
+    }
+
+    // 1.12345
+    output = write_decimal(buf[index + 2..], output, olength - 1);
+    buf[index] = '0' + @intCast(u8, output % 10);
+    buf[index + 1] = '.';
+    index += 2;
+    let dp_index = index;
+    if (olength > 1) {
+        index += olength - 1;
+    } else {
+        index -= 1;
+    }
+
+    if (precision) |prec| {
+        index += @intFromBool(usize, olength == 1);
+        if (prec > olength - 1) {
+            let len = prec - (olength - 1);
+            @memset(buf[index..][..len], '0');
+            index += len;
+        } else {
+            index = dp_index + prec - @intFromBool(usize, prec == 0);
+        }
+    }
+
+    // e100
+    buf[index] = 'e';
+    index += 1;
+    let exp = f.exponent + @intCast(i32, olength) - 1;
+    if (exp < 0) {
+        buf[index] = '-';
+        index += 1;
+    }
+    let uexp = @intCast(u32, @abs(exp));
+    let elength = decimal_length(uexp);
+    _ = write_decimal(buf[index..], uexp, elength);
+    index += elength;
+
+    return .ok(buf[..index]);
+};
+
+/// Writes `f` to `buf` in decimal form like "0.0000012345".
+/// Fails with `.overflow` if the digits do not fit, even without a precision.
+/// With a precision, exactly that many digits follow the point
+pub const format_decimal = fn(
+    comptime T: type,
+    buf: []mut u8,
+    f_: FloatDecimal(T),
+    precision: Option(usize),
+): Result([]u8, Error) {
+    @assert(buf.len >= MIN_BUFFER_SIZE, "float buffers must hold at least MIN_BUFFER_SIZE bytes");
+    if (f_.exponent == SPECIAL_EXPONENT) {
+        return .ok(copy_special_str(buf, f_));
+    }
+
+    let mut f = f_;
+    if (precision) |prec| {
+        f = round(T, f, .decimal, prec);
+    }
+
+    let mut output = f.mantissa;
+    let olength = decimal_length(output);
+
+    // leading_digit(1) + point(1)
+    let abs_exponent = @intCast(usize, @abs(f.exponent));
+    let extra_digits = precision.unwrap_or(0);
+    let digit_bytes = if (f.exponent >= 0) abs_exponent + olength + extra_digits
+        else @max(abs_exponent + olength, extra_digits);
+    let req_bytes = 2 + digit_bytes;
+    if (buf.len < req_bytes) return .err(.overflow);
+
+    let mut index: usize = 0;
+    if (f.sign) {
+        buf[index] = '-';
+        index += 1;
+    }
+
+    let dp_offset = f.exponent + @intCast(i32, olength);
+    if (dp_offset <= 0) {
+        // 0.000001234
+        buf[index] = '0';
+        buf[index + 1] = '.';
+        index += 2;
+        let dp_index = index;
+
+        let leading_zeros = @intCast(usize, -dp_offset);
+        @memset(buf[index..][..leading_zeros], '0');
+        index += leading_zeros;
+        _ = write_decimal(buf[index..], output, olength);
+        index += olength;
+
+        if (precision) |prec| {
+            let dp_written = index - dp_index;
+            if (prec > dp_written) {
+                @memset(buf[index..][..prec - dp_written], '0');
+            }
+            index = dp_index + prec - @intFromBool(usize, prec == 0);
+        }
+    } else {
+        let dp_uoffset = @intCast(usize, dp_offset);
+        if (dp_uoffset >= olength) {
+            // 123456000
+            _ = write_decimal(buf[index..], output, olength);
+            index += olength;
+            @memset(buf[index..][..dp_uoffset - olength], '0');
+            index += dp_uoffset - olength;
+
+            if (precision) |prec| {
+                if (prec != 0) {
+                    buf[index] = '.';
+                    index += 1;
+                    @memset(buf[index..][..prec], '0');
+                    index += prec;
+                }
+            }
+        } else {
+            // 12345.6789
+            output = write_decimal(buf[index + dp_uoffset + 1..], output, olength - dp_uoffset);
+            buf[index + dp_uoffset] = '.';
+            let dp_index = index + dp_uoffset + 1;
+            _ = write_decimal(buf[index..], output, dp_uoffset);
+            index += olength + 1;
+
+            if (precision) |prec| {
+                let dp_written = olength - dp_uoffset;
+                if (prec > dp_written) {
+                    @memset(buf[index..][..prec - dp_written], '0');
+                }
+                index = dp_index + prec - @intFromBool(usize, prec == 0);
+            }
+        }
+    }
+
+    return .ok(buf[..index]);
+};

@@ -1,4 +1,6 @@
 //! Raw Windows (Win32) I/O primitives, backed by `kernel32`
+@cfg (os == .windows);
+
 import std;
 pub import "errno.gh" as errno;
 
@@ -189,7 +191,7 @@ pub const SystemInfo = extern struct {
 
 extern("kernel32") const GetSystemInfo: extern fn(info: ^mut SystemInfo) callconv(.winapi): void;
 
-// Available from Windows 10+
+/// Available from Windows 10+
 extern("kernel32") const QueryPerformanceCounter: extern fn(
     count: ^mut i64
 ) callconv(.winapi): BOOL;
@@ -280,6 +282,37 @@ pub const open = fn(
     return if (h == INVALID_HANDLE_VALUE) .err(@fromBackingInt(GetLastError())) else .ok(h);
 };
 
+test open "then read / lseek / close a known file" {
+    let path: [:0]u8 = "C:/Windows/System32/kernel32.dll";
+    let r = open(path, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL);
+    @require(r == .ok);
+    let h = match (r) { .ok(|x|) => x, .err => nullptr };
+
+    // Check the DOS/PE magic
+    let mut buf: [8]u8 = undefined;
+    @expect(read(h, buf[..2]) == .ok(2uz));
+    @expect(buf[0] == 0x4Du8); // 'M'
+    @expect(buf[1] == 0x5Au8); // 'Z'
+
+    @expect(match (lseek(h, 0i64, SEEK_END)) { .ok(|end|) => end > 0i64, .err => false });
+    @expect(close(h) == .ok);
+}
+
+test open "of a missing file reports not-found" {
+    let r = open(
+        "C:/Windows/System32/ghoti-no-such-file.xyz",
+        GENERIC_READ,
+        FILE_SHARE_READ,
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL,
+    );
+
+    @expect(match (r) {
+        .ok => false,
+        .err(|e|) => e == .ERROR_FILE_NOT_FOUND or e == .ERROR_PATH_NOT_FOUND,
+    });
+}
+
 /// Close the file associated with the given handle
 pub const close = fn(h: Handle): R(void) {
     return if (CloseHandle(h) == 0i32) .err(@fromBackingInt(GetLastError())) else .ok;
@@ -302,6 +335,20 @@ pub const fstat = fn(h: Handle): R(Stat) {
     return if (ok == 0i32) .err(@fromBackingInt(GetLastError())) else .ok(s);
 };
 
+test fstat "on an open handle sees the file size" {
+    let hr = open(
+        "C:/Windows/System32/kernel32.dll",
+        0u32,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL,
+    );
+    @require(hr == .ok);
+    let h = match (hr) { .ok(|x|) => x, .err => nullptr };
+    defer _ = close(h);
+    @expect(match (fstat(h)) { .ok(|s|) => s.size() > 0u64, .err => false });
+}
+
 /// Metadata for the file or directory at `path`
 pub const stat = fn(path: [:0]u8): R(Stat) {
     let h = open(
@@ -315,6 +362,18 @@ pub const stat = fn(path: [:0]u8): R(Stat) {
     return fstat(h);
 };
 
+test stat "reports a real size for a file and the directory flag for a dir" {
+    @expect(match (stat("C:/Windows/System32/kernel32.dll")) {
+        .ok(|s|) => s.size() > 0u64 and !s.is_dir(),
+        .err => false,
+    });
+    @expect(match (stat("C:/Windows/System32")) { .ok(|s|) => s.is_dir(), .err => false });
+    @expect(match (stat("C:/Windows/System32/ghoti-no-such-file.xyz")) {
+        .ok => false,
+        .err(|e|) => e == .ERROR_FILE_NOT_FOUND or e == .ERROR_PATH_NOT_FOUND,
+    });
+}
+
 /// Create a directory at the provided path.
 /// - Fails with `ERROR_ALREADY_EXISTS` when the directory already exists
 /// - Fails with `ERROR_PATH_NOT_FOUND` when a parent is missing
@@ -325,12 +384,31 @@ pub const mkdir = fn(path: [:0]u8): R(void) {
     return if (ok == 0i32) .err(@fromBackingInt(GetLastError())) else .ok;
 };
 
+test mkdir "of an existing directory reports it, not a spurious success" {
+    @expect(match (mkdir("C:/Windows")) {
+        .ok => false,
+        .err(|e|) => e == .ERROR_ALREADY_EXISTS or e == .ERROR_ACCESS_DENIED,
+    });
+}
+
 /// Reserve and commit `len` bytes of zero-filled, read-write memory.
 /// The result is page-aligned; `len` is rounded up to a page by the OS.
 pub const alloc = fn(len: usize): R(^mut u8) {
     let p = VirtualAlloc(nullptr, len, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     return if (!p) .err(@fromBackingInt(GetLastError())) else .ok(@ptrCast(^mut u8, p));
 };
+
+test alloc "gives zero-filled, writable memory that free releases" {
+    let n: usize = 8192uz;
+    let p = match (alloc(n)) { .ok(|q|) => q, .err => nullptr };
+    defer @expect(free(p, n) == .ok);
+    @require(p);
+
+    @expect(p[0] == 0u8 and p[n - 1uz] == 0u8); // VirtualAlloc zeroes committed pages
+    p[0] = 0x41u8;
+    p[n - 1uz] = 0x5Au8;
+    @expect(p[0] == 0x41u8 and p[n - 1uz] == 0x5Au8);
+}
 
 /// Release a region previously returned by `alloc` or `alloc_aligned`
 pub const free = fn(ptr: ^mut u8, _: usize): R(void) {
@@ -432,83 +510,7 @@ pub const stderr = fn(): R(Handle) {
     return std_handle(STD_ERROR_HANDLE);
 };
 
-test open "then read / lseek / close a known file" {
-    let path: [:0]u8 = "C:/Windows/System32/kernel32.dll";
-    let r = open(path, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL);
-    @require(r == .ok);
-    let h = match (r) { .ok(|x|) => x, .err => nullptr };
-
-    // Check the DOS/PE magic
-    let mut buf: [8]u8 = undefined;
-    @expect(read(h, buf[0..2]) == .ok(2uz));
-    @expect(buf[0] == 0x4Du8); // 'M'
-    @expect(buf[1] == 0x5Au8); // 'Z'
-
-    @expect(match (lseek(h, 0i64, SEEK_END)) { .ok(|end|) => end > 0i64, .err => false });
-    @expect(close(h) == .ok);
-}
-
-test open "of a missing file reports not-found" {
-    let r = open(
-        "C:/Windows/System32/ghoti-no-such-file.xyz",
-        GENERIC_READ,
-        FILE_SHARE_READ,
-        OPEN_EXISTING,
-        FILE_ATTRIBUTE_NORMAL,
-    );
-
-    @expect(match (r) {
-        .ok => false,
-        .err(|e|) => e == .ERROR_FILE_NOT_FOUND or e == .ERROR_PATH_NOT_FOUND,
-    });
-}
-
-test stat "reports a real size for a file and the directory flag for a dir" {
-    @expect(match (stat("C:/Windows/System32/kernel32.dll")) {
-        .ok(|s|) => s.size() > 0u64 and !s.is_dir(),
-        .err => false,
-    });
-    @expect(match (stat("C:/Windows/System32")) { .ok(|s|) => s.is_dir(), .err => false });
-    @expect(match (stat("C:/Windows/System32/ghoti-no-such-file.xyz")) {
-        .ok => false,
-        .err(|e|) => e == .ERROR_FILE_NOT_FOUND or e == .ERROR_PATH_NOT_FOUND,
-    });
-}
-
-test fstat "on an open handle sees the file size" {
-    let hr = open(
-        "C:/Windows/System32/kernel32.dll",
-        0u32,
-        FILE_SHARE_READ | FILE_SHARE_WRITE,
-        OPEN_EXISTING,
-        FILE_ATTRIBUTE_NORMAL,
-    );
-    @require(hr == .ok);
-    let h = match (hr) { .ok(|x|) => x, .err => nullptr };
-    defer _ = close(h);
-    @expect(match (fstat(h)) { .ok(|s|) => s.size() > 0u64, .err => false });
-}
-
-test mkdir "of an existing directory reports it, not a spurious success" {
-    @expect(match (mkdir("C:/Windows")) {
-        .ok => false,
-        .err(|e|) => e == .ERROR_ALREADY_EXISTS or e == .ERROR_ACCESS_DENIED,
-    });
-}
-
-test alloc "gives zero-filled, writable memory that free releases" {
-    let n: usize = 8192uz;
-    let p = match (alloc(n)) { .ok(|q|) => q, .err => nullptr };
-    defer @expect(free(p, n) == .ok);
-    @require(p);
-
-    @expect(p[0] == 0u8 and p[n - 1uz] == 0u8); // VirtualAlloc zeroes committed pages
-    p[0] = 0x41u8;
-    p[n - 1uz] = 0x5Au8;
-    @expect(p[0] == 0x41u8 and p[n - 1uz] == 0x5Au8);
-}
-
-let mut cached_page_size: std.Option(usize) = .{ .none = {} };
+let mut cached_page_size: std.Option(usize) = .none;
 
 /// Fill `buf` from the system's random source with `ProcessPrng`, which can't fail
 /// Nanoseconds on the monotonic clock, which only moves forward
@@ -588,7 +590,7 @@ pub const WsaBuf = extern struct {
     buf: ^mut u8,
 };
 
-// `GUID`, for asking winsock for an extension function
+/// `GUID`, for asking winsock for an extension function
 const Guid = extern struct {
     data1: u32,
     data2: u16,
@@ -756,7 +758,7 @@ extern("kernel32") const CreateNamedPipeW: extern fn(
 extern("kernel32") const GetCurrentProcessId: extern fn() callconv(.winapi): u32;
 extern("ntdll") const RtlNtStatusToDosError: extern fn(status: u32) callconv(.winapi): u32;
 
-// The error the last winsock call left, which shares `Errno`'s numbering
+/// The error the last winsock call left, which shares `Errno`'s numbering
 const wsa_errno = fn(): Errno {
     return @fromBackingInt(@bitCast(u32, WSAGetLastError()));
 };
@@ -791,10 +793,14 @@ pub const associate = fn(port: Handle, h: Handle): R(void) {
     return .ok;
 };
 
-/// Waits up to `timeout_ms` (`-1` for no limit) for completions into `entries`
-pub const dequeue = fn(port: Handle, entries: []mut OverlappedEntry, timeout_ms: i32): R(usize) {
+/// Waits up to `timeout_ms`, or with no limit for `.none`, for completions into `entries`
+pub const dequeue = fn(
+    port: Handle,
+    entries: []mut OverlappedEntry,
+    timeout_ms: std.Option(u32),
+): R(usize) {
     let mut removed: u32 = 0;
-    let wait = if (timeout_ms < 0) INFINITE else @intCast(u32, timeout_ms);
+    let wait = if (timeout_ms) |t| t else INFINITE;
     if (GetQueuedCompletionStatusEx(
         port,
         entries.ptr,
@@ -855,7 +861,7 @@ pub const shutdown = fn(s: Socket, how: u32): R(void) {
     return if (ws_shutdown(s, @intCast(i32, how)) == SOCKET_ERROR) .err(wsa_errno()) else .ok;
 };
 
-// The extension function winsock gives for `id` on `s`
+/// The extension function winsock gives for `id` on `s`
 const extension = fn(s: Socket, id: Guid): R(usize) {
     let mut found: usize = 0;
     let mut returned: u32 = 0;
@@ -873,7 +879,7 @@ const extension = fn(s: Socket, id: Guid): R(usize) {
     return if (r == SOCKET_ERROR) .err(wsa_errno()) else .ok(found);
 };
 
-// Whether an overlapped call that returned failure is in flight anyway
+/// Whether an overlapped call that returned failure is in flight anyway
 const pending_or = fn(e: Errno): R(void) {
     return if (e == .ERROR_IO_PENDING) .ok else .err(e);
 };
@@ -996,7 +1002,7 @@ pub const start_write = fn(h: Handle, buf: []u8, overlapped: ^mut Overlapped): R
     return pending_or(@fromBackingInt(GetLastError()));
 };
 
-// Numbers the pipes this process makes, so each has a name of its own
+/// Numbers the pipes this process makes, so each has a name of its own
 let mut pipe_count: u32 = 0;
 
 /// A pipe both of whose ends are overlapped: a named pipe this process alone opens
@@ -1008,9 +1014,9 @@ pub const pipe = fn(): R([2]Handle) {
         name[i] = c;
     }
     let mut at = prefix.len;
-    at = write_number(name[0..], at, GetCurrentProcessId());
+    at = write_number(name[..], at, GetCurrentProcessId());
     name[at] = '.';
-    at = write_number(name[0..], at + 1, pipe_count);
+    at = write_number(name[..], at + 1, pipe_count);
     let reader = CreateNamedPipeW(
         ^name[0],
         PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
@@ -1022,6 +1028,7 @@ pub const pipe = fn(): R([2]Handle) {
         nullptr,
     );
     if (reader == INVALID_HANDLE_VALUE) return .err(@fromBackingInt(GetLastError()));
+    errdefer _ = CloseHandle(reader);
     let writer = CreateFileW(
         ^name[0],
         GENERIC_WRITE,
@@ -1031,15 +1038,11 @@ pub const pipe = fn(): R([2]Handle) {
         FILE_FLAG_OVERLAPPED,
         nullptr,
     );
-    if (writer == INVALID_HANDLE_VALUE) {
-        let e = GetLastError();
-        _ = CloseHandle(reader);
-        return .err(@fromBackingInt(e));
-    }
+    if (writer == INVALID_HANDLE_VALUE) return .err(@fromBackingInt(GetLastError()));
     return .ok(.{ reader, writer });
 };
 
-// Writes `n` in decimal into `out` from `at`, giving where it ends
+/// Writes `n` in decimal into `out` from `at`, giving where it ends
 const write_number = fn(out: []mut u16, at: usize, n: u32): usize {
     let mut digits: [10]u16 = undefined;
     let mut len: usize = 0;
@@ -1070,15 +1073,21 @@ pub const page_size = fn(): usize {
         let mut info: SystemInfo = undefined;
         GetSystemInfo(^mut info);
         if (info.page_size > 0u32) {
-            cached_page_size = .{ .some = @intCast(usize, info.page_size) };
+            cached_page_size = .some(@intCast(usize, info.page_size));
         } else {
-            cached_page_size = .{ .some = 4096uz };
+            cached_page_size = .some(4096uz);
         };
     };
     return cached_page_size.some;
 };
 
-let mut cached_allocation_granularity: std.Option(usize) = .{ .none = {} };
+test page_size "returns non-zero power of two page size" {
+    let ps = page_size();
+    @expect(ps > 0uz);
+    @expect((ps & (ps - 1uz)) == 0uz);
+}
+
+let mut cached_allocation_granularity: std.Option(usize) = .none;
 
 /// The alignment every `VirtualAlloc` reservation starts on, in bytes (64 KiB in practice).
 /// Queries `GetSystemInfo` once and caches the result.
@@ -1087,17 +1096,10 @@ pub const allocation_granularity = fn(): usize {
         let mut info: SystemInfo = undefined;
         GetSystemInfo(^mut info);
         if (info.allocation_granularity > 0u32) {
-            cached_allocation_granularity =
-                .{ .some = @intCast(usize, info.allocation_granularity) };
+            cached_allocation_granularity = .some(@intCast(usize, info.allocation_granularity));
         } else {
-            cached_allocation_granularity = .{ .some = 65536uz };
+            cached_allocation_granularity = .some(65536uz);
         };
     };
     return cached_allocation_granularity.some;
 };
-
-test page_size "returns non-zero power of two page size" {
-    let ps = page_size();
-    @expect(ps > 0uz);
-    @expect((ps & (ps - 1uz)) == 0uz);
-}

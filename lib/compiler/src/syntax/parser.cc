@@ -262,6 +262,17 @@ auto parser::read_all(ast::AST& ast, ghoti::arena& arena) -> diagnostics {
 
     diagnostics diagnostics;
 
+    // A file's `@cfg(...);` takes every statement after it into its one arm
+    stdx::option<ast::node_id> file_gate;
+    const auto                 add_root{[&](ast::node_id id) -> void {
+        if (file_gate) {
+            ast.get_as_mut<ast::cfg_stmt>(*file_gate).arms.front().items.emplace_back(id);
+        } else {
+            ast.add_root(id);
+        }
+    }};
+
+    bool first{true};
     while (!current_token_is(token_type_t::END)) {
         // Advance through any amount of semicolons
         const auto skip = [](token_type_t tt) -> bool { return tt == token_type_t::SEMICOLON; };
@@ -270,11 +281,17 @@ auto parser::read_all(ast::AST& ast, ghoti::arena& arena) -> diagnostics {
 
         const auto       stmt_start_line{current_token_.line};
         const checkpoint stmt_start{*this};
-        auto             stmt{parse_statement()};
+        if (std::exchange(first, false)) {
+            first_statement_.emplace(current_token_.line, current_token_.column);
+        }
+        auto stmt{parse_statement()};
+        first_statement_.reset();
         if (stmt) {
-            ast.add_root(**stmt);
+            add_root(**stmt);
             attach_docs(**stmt, stmt_start_line);
-            for (const auto synthesized : take_synthesized()) { ast.add_root(*synthesized); }
+            for (const auto synthesized : take_synthesized()) { add_root(*synthesized); }
+            const auto gate{ast.get_as_opt<ast::cfg_stmt>(**stmt)};
+            if (!file_gate && gate && gate->whole_file) { file_gate.emplace(**stmt); }
         } else if (recovers_) {
             abandon_statement(stmt_start, std::move(stmt.error()));
         } else {
@@ -284,6 +301,12 @@ auto parser::read_all(ast::AST& ast, ghoti::arena& arena) -> diagnostics {
         for (auto& recovered : recovered_) { diagnostics.emplace_back(std::move(recovered)); }
         recovered_.clear();
         advance();
+    }
+
+    // A file's gate ends where the last statement it took does
+    if (file_gate) {
+        auto& arm{ast.get_as_mut<ast::cfg_stmt>(*file_gate).arms.front()};
+        if (!arm.items.empty()) { arm.close.emplace(ast.end_location_of(*arm.items.back())); }
     }
 
     pending_docs_.clear();

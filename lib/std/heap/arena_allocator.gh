@@ -21,8 +21,8 @@ const Node = struct {
     next: usize,
 };
 
-const node_header: usize = @sizeOf(Node);
-const node_alignment: Alignment = .of(Node);
+const NODE_HEADER: usize = @sizeOf(Node);
+const NODE_ALIGNMENT: Alignment = .of(Node);
 
 const node_at = fn(addr: usize): ^mut Node {
     return @ptrFromInt(^mut Node, addr);
@@ -35,7 +35,7 @@ const node_slice = fn(addr: usize): []mut u8 {
 
 /// Bytes a block can hand out.
 const node_capacity = fn(addr: usize): usize {
-    return node_at(addr).size - node_header;
+    return node_at(addr).size - NODE_HEADER;
 };
 
 /// The offset at or after `end_index` where an allocation with `alignment`
@@ -129,7 +129,7 @@ pub const ArenaAllocator = struct {
         let mut it = self.blocks;
         while (it != last) {
             let next = node_at(it).next;
-            self.backing.raw_free(node_slice(it), node_alignment, @returnAddress());
+            self.backing.raw_free(node_slice(it), NODE_ALIGNMENT, @returnAddress());
             it = next;
         }
         self.blocks = last;
@@ -137,15 +137,15 @@ pub const ArenaAllocator = struct {
         node.end_index = 0uz;
 
         // `new_capacity <= capacity`, which already fit beside a header.
-        let new_size = node_header + new_capacity;
+        let new_size = NODE_HEADER + new_capacity;
         if (node.size == new_size) return true;
-        if (self.backing.raw_resize(node_slice(last), node_alignment, new_size, @returnAddress())) {
+        if (self.backing.raw_resize(node_slice(last), NODE_ALIGNMENT, new_size, @returnAddress())) {
             node.size = new_size;
             return true;
         }
-        match (self.backing.raw_alloc(new_size, node_alignment, @returnAddress())) {
+        match (self.backing.raw_alloc(new_size, NODE_ALIGNMENT, @returnAddress())) {
             .some(|p|) => {
-                self.backing.raw_free(node_slice(last), node_alignment, @returnAddress());
+                self.backing.raw_free(node_slice(last), NODE_ALIGNMENT, @returnAddress());
                 let addr = @intFromPtr(p);
                 *node_at(addr) = .{ .size = new_size, .end_index = 0uz, .next = 0uz };
                 self.blocks = addr;
@@ -160,7 +160,7 @@ pub const ArenaAllocator = struct {
         let mut it = first;
         while (it != 0uz) {
             let next = node_at(it).next;
-            self.backing.raw_free(node_slice(it), node_alignment, @returnAddress());
+            self.backing.raw_free(node_slice(it), NODE_ALIGNMENT, @returnAddress());
             it = next;
         }
     };
@@ -170,12 +170,14 @@ pub const ArenaAllocator = struct {
     const is_last_allocation = fn(&self, memory: []mut u8): bool {
         if (self.blocks == 0uz) return false;
         let node = node_at(self.blocks);
-        let buf = self.blocks + node_header;
+        let buf = self.blocks + NODE_HEADER;
         // An allocation from an older block can end at this block's start.
         return memory.len <= node.end_index and
             @intFromPtr(memory.ptr) + memory.len == buf + node.end_index;
     };
 };
+
+@[testing] const FailingAllocator = std.testing.FailingAllocator;
 
 impl mem.AllocatorVTable for ArenaAllocator {
     pub const alloc = fn(
@@ -190,7 +192,7 @@ impl mem.AllocatorVTable for ArenaAllocator {
         if (self.blocks != 0uz) {
             let addr = self.blocks;
             let node = node_at(addr);
-            let buf = addr + node_header;
+            let buf = addr + NODE_HEADER;
             prev_capacity = node_capacity(addr);
             let start = aligned_index(buf, node.end_index, alignment)?;
             let end = start.checked_add(len)?;
@@ -199,8 +201,8 @@ impl mem.AllocatorVTable for ArenaAllocator {
                 return .some(@ptrFromInt(^mut u8, buf + start));
             }
             // Growing the current block in place keeps everything contiguous.
-            let new_size = node_header.checked_add(end)?;
-            if (self.backing.raw_resize(node_slice(addr), node_alignment, new_size, ret_addr)) {
+            let new_size = NODE_HEADER.checked_add(end)?;
+            if (self.backing.raw_resize(node_slice(addr), NODE_ALIGNMENT, new_size, ret_addr)) {
                 node.size = new_size;
                 node.end_index = end;
                 return .some(@ptrFromInt(^mut u8, buf + start));
@@ -208,11 +210,11 @@ impl mem.AllocatorVTable for ArenaAllocator {
         }
 
         // Room for the request at any alignment, plus half again so the blocks grow geometrically.
-        let min_size = node_header.checked_add(alignment.to_byte_units())?.checked_add(len)?;
+        let min_size = NODE_HEADER.checked_add(alignment.to_byte_units())?.checked_add(len)?;
         let big_enough = prev_capacity.checked_add(min_size)?.checked_add(16uz)?;
         let size = big_enough.checked_add(big_enough / 2uz)?;
-        let addr = @intFromPtr(self.backing.raw_alloc(size, node_alignment, ret_addr)?);
-        let buf = addr + node_header;
+        let addr = @intFromPtr(self.backing.raw_alloc(size, NODE_ALIGNMENT, ret_addr)?);
+        let buf = addr + NODE_HEADER;
         let start = aligned_index(buf, 0uz, alignment)?;
         *node_at(addr) = .{ .size = size, .end_index = start + len, .next = self.blocks };
         self.blocks = addr;
@@ -262,8 +264,6 @@ impl mem.AllocatorVTable for ArenaAllocator {
         }
     };
 }
-
-@[testing] const FailingAllocator = std.testing.FailingAllocator;
 
 test ArenaAllocator "allocator test framework happy paths" {
     let mut arena: ArenaAllocator = .new(std.testing.allocator);
@@ -344,7 +344,7 @@ test ArenaAllocator "only the last allocation is resized or reclaimed" {
     @expect(node.end_index == end + 4uz);
     @expect(a.resize(@sliceFromPtr(second.ptr, 8uz), 2uz));
     @expect(node.end_index == end - 2uz, "shrinking returns the tail");
-    a.free(second[0uz..2uz]);
+    a.free(second[..2uz]);
     @expect(node.end_index == end - 4uz, "freeing the last allocation reclaims it");
 
     let third = a.alloc(u8, 4uz)?;

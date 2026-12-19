@@ -86,9 +86,9 @@ const Backend128 = struct {
     pub const POW5_INV_BITCOUNT = tables.FLOAT128_POW5_INV_BITCOUNT;
     pub const POW5_BITCOUNT = tables.FLOAT128_POW5_BITCOUNT;
 
-    pub const bound1 = 55;
-    pub const bound2 = 127;
-    pub const adjust_q = true;
+    pub const BOUND1 = 55;
+    pub const BOUND2 = 127;
+    pub const ADJUST_Q = true;
 
     pub const compute_pow5 = fn(i: u32): [4]u64 {
         let base = i / tables.FLOAT128_POW5_TABLE_SIZE;
@@ -134,9 +134,9 @@ const Backend64Full = struct {
     pub const POW5_INV_BITCOUNT = tables.FLOAT64_POW5_INV_BITCOUNT;
     pub const POW5_BITCOUNT = tables.FLOAT64_POW5_BITCOUNT;
 
-    pub const bound1 = 21;
-    pub const bound2 = 63;
-    pub const adjust_q = false;
+    pub const BOUND1 = 21;
+    pub const BOUND2 = 63;
+    pub const ADJUST_Q = false;
 
     pub const compute_pow5 = fn(i: u32): [2]u64 {
         return tables.FLOAT64_POW5_SPLIT[i];
@@ -160,9 +160,9 @@ const Backend64Small = struct {
     pub const POW5_INV_BITCOUNT = tables.FLOAT64_POW5_INV_BITCOUNT;
     pub const POW5_BITCOUNT = tables.FLOAT64_POW5_BITCOUNT;
 
-    pub const bound1 = 21;
-    pub const bound2 = 63;
-    pub const adjust_q = false;
+    pub const BOUND1 = 21;
+    pub const BOUND2 = 63;
+    pub const ADJUST_Q = false;
 
     pub const compute_pow5 = fn(i: u32): [2]u64 {
         let base = i / tables.FLOAT64_POW5_TABLE_SIZE;

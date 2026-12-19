@@ -221,6 +221,31 @@ TEST_CASE("a parameterized impl's methods are checked against its where clause (
           "'impl Shape for Box(T)' calls `volume` on 'T', which its bounds don't provide");
 }
 
+TEST_CASE("an impl over a bounded type constructor meets its bound through its own clause") {
+    CHECK(checked_messages(R"(
+        const Show = interface { pub const show = fn(&self): i32; };
+        const Size = interface { pub const size = fn(&self): i32; };
+        const Box = fn(comptime T: type): type where T: Show { return struct { item: T }; };
+        impl(T: type) Size for Box(T) where T: Show {
+            pub const size = fn(&self): i32 { return self.item.show(); };
+        }
+        impl(T: type) Show for Box(T) where T: Show {
+            pub const show = fn(&self): i32 { return self.item.show() + 1; };
+        }
+    )")
+              .empty());
+
+    // Without the clause the impl passes an unbounded `T` on, which the ctor rejects
+    const auto messages{checked_messages(R"(
+        const Show = interface { pub const show = fn(&self): i32; };
+        const Size = interface { pub const size = fn(&self): i32; };
+        const Box = fn(comptime T: type): type where T: Show { return struct { item: T }; };
+        impl(T: type) Size for Box(T) { pub const size = fn(&self): i32 { return 0; }; }
+    )")};
+    REQUIRE(messages.size() == 1);
+    CHECK(messages.front() == "'impl' passes 'T' to 'Box', which requires 'T: Show'");
+}
+
 TEST_CASE("an impl a program uses is checked as well") {
     const auto run{helpers::analyze_rejected(R"(
         const Shape = interface { pub const area = fn(&self): i32; };

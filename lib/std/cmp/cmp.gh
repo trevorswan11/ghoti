@@ -1,14 +1,5 @@
 //! Comparing values: how one orders against another.
 pub const Order = builtin.Order;
-pub const PartialEquatable = builtin.PartialEquatable;
-pub const Equatable = builtin.Equatable;
-pub const PartialComparable = builtin.PartialComparable;
-pub const Comparable = builtin.Comparable;
-pub const Skip = builtin.Skip;
-
-import "equivalent.gh" as equivalent;
-
-pub const Equivalent = equivalent.Equivalent;
 
 test Order "then chains keys and reverse flips" {
     @expect(Order.eq.then(.lt) == .lt);
@@ -22,6 +13,11 @@ test Order "then chains keys and reverse flips" {
     @expect(Order.eq.is_le() and Order.eq.is_ge() and !Order.eq.is_gt());
 }
 
+pub const PartialEquatable = builtin.PartialEquatable;
+pub const Equatable = builtin.Equatable;
+pub const PartialComparable = builtin.PartialComparable;
+pub const Comparable = builtin.Comparable;
+
 @[testing] const Version = struct { major: u32, minor: u32 };
 
 @[testing] impl PartialEquatable for Version {
@@ -34,17 +30,17 @@ test Order "then chains keys and reverse flips" {
 
 @[testing] impl PartialComparable for Version {}
 
-@[testing] impl Comparable for Version {
-    pub const cmp = fn(&self, other: &Version): Order {
-        return order_of(self.major, other.major).then(order_of(self.minor, other.minor));
-    };
-}
-
 @[testing] const order_of = fn(a: u32, b: u32): Order {
     if (a < b) return .lt;
     if (a > b) return .gt;
     return .eq;
 };
+
+@[testing] impl Comparable for Version {
+    pub const cmp = fn(&self, other: &Version): Order {
+        return order_of(self.major, other.major).then(order_of(self.minor, other.minor));
+    };
+}
 
 test Comparable "operators, max, min and clamp go through the impls" {
     const v1 = Version{ .major = 1, .minor = 4 };
@@ -88,6 +84,8 @@ test Comparable "an anonymous struct compares field by field, in the order it li
     @expect(!@implements(@TypeOf(.{ .f = fn(): void {} }), PartialEquatable));
 }
 
+pub const Skip = builtin.Skip;
+
 @[testing, derive(Comparable)] const Entry = struct { key: u32, @[mark(Skip)] hits: u32 };
 
 test Skip "a skipped field is left out of derived comparisons" {
@@ -96,3 +94,7 @@ test Skip "a skipped field is left out of derived comparisons" {
     @expect(a == b and !(a < b));
     @expect(a < Entry{ .key = 2, .hits = 0 });
 }
+
+import "equivalent.gh" as equivalent;
+
+pub const Equivalent = equivalent.Equivalent;

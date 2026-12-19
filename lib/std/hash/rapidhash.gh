@@ -56,8 +56,8 @@ const Rapid = fn(comptime lanes: Lanes): type {
         state: u64,
 
         const Self = @This();
-        const lane_count = @backingInt(lanes);
-        const block_len: usize = 16 * lane_count;
+        const LANE_COUNT = @backingInt(lanes);
+        const BLOCK_LEN: usize = 16 * LANE_COUNT;
 
         /// The reference rapidhash of `bytes`
         pub const hash = fn(seed: u64, bytes: []u8): u64 {
@@ -91,22 +91,22 @@ const Rapid = fn(comptime lanes: Lanes): type {
                 }
             } else {
                 let mut p: usize = 0;
-                if (len > block_len) {
+                if (len > BLOCK_LEN) {
                     // One accumulator per lane past the first, which folds into `seed`
-                    let mut see: [lane_count - 1]u64 = @splat(seed);
+                    let mut see: [LANE_COUNT - 1]u64 = @splat(seed);
                     while (true) {
                         seed = mix(read8(bytes[p..]) ^ secret[0], read8(bytes[p + 8..]) ^ seed);
-                        unroll for (0..lane_count - 1) |j| {
+                        unroll for (0..LANE_COUNT - 1) |j| {
                             const at = 16 * (j + 1);
                             see[j] = mix(
                                 read8(bytes[p + at..]) ^ secret[j + 1],
                                 read8(bytes[p + at + 8..]) ^ see[j],
                             );
                         }
-                        p += block_len;
-                        i -= block_len;
+                        p += BLOCK_LEN;
+                        i -= BLOCK_LEN;
                         // The last block is always hashed as the tail
-                        if (i <= block_len) break;
+                        if (i <= BLOCK_LEN) break;
                     }
                     for (see) |s| {
                         seed ^= s;
@@ -170,6 +170,15 @@ impl(lanes: Lanes) std.hash.Hasher for Rapid(lanes) {
     };
 }
 
+/// General purpose hash function, amazing performance across all sizes.
+pub const Rapidhash = Rapid(.general);
+
+@[testing] const key_hash = fn(comptime T: type, key: u64): u64 {
+    let mut h: T = .new(0);
+    key.hash(&mut h);
+    return h.finish();
+};
+
 @[testing] const vector_inputs = [_][]u8{
     "",
     "a",
@@ -180,6 +189,18 @@ impl(lanes: Lanes) std.hash.Hasher for Rapid(lanes) {
     "12345678901234567890123456789012345678901234567890123456789012345678901234567890",
 };
 
+test Rapidhash "hashing folds at compile time" {
+    const general = Rapidhash.hash(3, "message digest");
+    const micro = RapidhashMicro.hash(5, vector_inputs[5]);
+    const nano = RapidhashNano.hash(6, vector_inputs[6]);
+    @expect(general == 0x105de616d78f6e20u64);
+    @expect(micro == 0xf908463572f43a44u64);
+    @expect(nano == 0xdcb83341c01eea20u64);
+    const key = key_hash(Rapidhash, 7);
+    let seven: u64 = 7;
+    @expect(key == key_hash(Rapidhash, seven));
+}
+
 /// Hashes the `i`th vector input with seed `i`
 @[testing] const check_vectors = fn(comptime T: type, expected: [7]u64): void {
     for (vector_inputs, 0..) |input, i| {
@@ -188,9 +209,6 @@ impl(lanes: Lanes) std.hash.Hasher for Rapid(lanes) {
         @expect(T.hash(seed, input) == expected[i]);
     }
 };
-
-/// General purpose hash function, amazing performance across all sizes.
-pub const Rapidhash = Rapid(.general);
 
 test Rapidhash {
     check_vectors(
@@ -249,22 +267,4 @@ test RapidhashNano {
     );
     @expect(verify.smhasher(RapidhashNano) == 0x2c200dc7u32);
     verify.int_distribution(RapidhashNano);
-}
-
-@[testing] const key_hash = fn(comptime T: type, key: u64): u64 {
-    let mut h: T = .new(0);
-    key.hash(&mut h);
-    return h.finish();
-};
-
-test Rapidhash "hashing folds at compile time" {
-    const general = Rapidhash.hash(3, "message digest");
-    const micro = RapidhashMicro.hash(5, vector_inputs[5]);
-    const nano = RapidhashNano.hash(6, vector_inputs[6]);
-    @expect(general == 0x105de616d78f6e20u64);
-    @expect(micro == 0xf908463572f43a44u64);
-    @expect(nano == 0xdcb83341c01eea20u64);
-    const key = key_hash(Rapidhash, 7);
-    let seven: u64 = 7;
-    @expect(key == key_hash(Rapidhash, seven));
 }

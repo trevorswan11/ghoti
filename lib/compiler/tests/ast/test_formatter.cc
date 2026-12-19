@@ -629,6 +629,30 @@ const f = fn(): void {
 )");
 }
 
+TEST_CASE("formatter sets a declaration after a @cfg group apart by a blank line") {
+    CHECK(format_source("@cfg(testing) {\n    const a = 1;\n}\nconst b = 2;\n") ==
+          "@cfg (testing) {\n    const a = 1;\n}\n\nconst b = 2;\n");
+    CHECK(format_source("@cfg(testing) {\n    const a = 1;\n}\n\n/// B\nconst b = 2;\n") ==
+          "@cfg (testing) {\n    const a = 1;\n}\n\n/// B\nconst b = 2;\n");
+    CHECK(format_source("const S = struct {\n    x: i32,\n\n    @cfg(testing) {\n        const a = "
+                        "fn(): void {\n            return;\n        };\n    }\n    /// B\n    pub "
+                        "const b = 2;\n};\n") ==
+          "const S = struct {\n    x: i32,\n\n    @cfg (testing) {\n        const a = fn(): void "
+          "{\n            return;\n        };\n    }\n\n    /// B\n    pub const b = 2;\n};\n");
+    // Statements in a body keep to how they're written
+    CHECK(format_source("const f = fn(): void {\n    @cfg(testing) {\n        g();\n    }\n    "
+                        "return;\n};\n") ==
+          "const f = fn(): void {\n    @cfg (testing) {\n        g();\n    }\n    return;\n};\n");
+}
+
+TEST_CASE("formatter keeps a file's @cfg(...); first, set apart from what it gates") {
+    CHECK(format_source("//! Docs\n@cfg(os==.linux);\nimport std;\nconst a = 1;\n") ==
+          "//! Docs\n@cfg (os == .linux);\n\nimport std;\nconst a = 1;\n");
+    CHECK(format_source("// Why\n@cfg(os == .linux); // Linux only\n\n/// A\nconst a = 1;\n") ==
+          "// Why\n@cfg (os == .linux); // Linux only\n\n/// A\nconst a = 1;\n");
+    CHECK(format_source("@cfg(testing);\n") == "@cfg (testing);\n");
+}
+
 TEST_CASE("formatter keeps comments that close a @cfg block arm") {
     constexpr std::string_view source{R"(comptime {
     @cfg (a) {

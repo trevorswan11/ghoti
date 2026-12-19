@@ -58,27 +58,27 @@ pub const Hasher = interface {
     pub const finish = fn(&self): u64;
     pub const write_u8 = fn(&mut self, x: u8): void {
         let bytes: [1]u8 = .{ x };
-        self.write(bytes[0..]);
+        self.write(bytes[..]);
     };
     pub const write_u16 = fn(&mut self, x: u16): void {
         let bytes: [2]u8 = @bitCast(x);
-        self.write(bytes[0..]);
+        self.write(bytes[..]);
     };
     pub const write_u32 = fn(&mut self, x: u32): void {
         let bytes: [4]u8 = @bitCast(x);
-        self.write(bytes[0..]);
+        self.write(bytes[..]);
     };
     pub const write_u64 = fn(&mut self, x: u64): void {
         let bytes: [8]u8 = @bitCast(x);
-        self.write(bytes[0..]);
+        self.write(bytes[..]);
     };
     pub const write_u128 = fn(&mut self, x: u128): void {
         let bytes: [16]u8 = @bitCast(x);
-        self.write(bytes[0..]);
+        self.write(bytes[..]);
     };
     pub const write_usize = fn(&mut self, x: usize): void {
         let bytes: [@sizeOf(usize)]u8 = @bitCast(x);
-        self.write(bytes[0..]);
+        self.write(bytes[..]);
     };
 
     /// A length written before a variable number of items.
@@ -128,116 +128,6 @@ pub const Hashable = interface : std.cmp.Equatable {
     };
 };
 
-/// Reports a field the default `hash` can't hash, naming it
-const require_field = fn(comptime T: type, comptime name: []u8, comptime F: type): void {
-    if comptime (!@implements(F, Hashable)) {
-        @compileError(@typeName(T) ++ "." ++ name ++ " is a '" ++ @typeName(F) ++
-            "', which isn't `std.hash.Hashable`; write `hash` yourself");
-    }
-};
-
-// Every integer width. A value is zero-extended to the next of 8, 16, 32, 64 or 128 bits, or to
-// a multiple of 64 past that, so padding bits never reach the hasher.
-impl(s: std.meta.Signedness, n: u16) Hashable for @Int(s, n) {
-    pub const hash = fn(&self, hasher: &mut impl Hasher): void {
-        const Bits = @Int(.unsigned, n);
-        let bits: Bits = @bitCast(*self);
-        if comptime (n == 0) {
-            return;
-        } else if comptime (n <= 8) {
-            hasher.write_u8(bits);
-        } else if comptime (n <= 16) {
-            hasher.write_u16(bits);
-        } else if comptime (n <= 32) {
-            hasher.write_u32(bits);
-        } else if comptime (n <= 64) {
-            hasher.write_u64(bits);
-        } else if comptime (n <= 128) {
-            hasher.write_u128(bits);
-        } else {
-            const Wide = @Int(.unsigned, (n + 63) / 64 * 64);
-            let bytes: [@sizeOf(Wide)]u8 = @bitCast(@as(Wide, bits));
-            hasher.write(bytes[0..]);
-        }
-    };
-}
-
-impl Hashable for usize {
-    pub const hash = fn(&self, hasher: &mut impl Hasher): void {
-        hasher.write_usize(*self);
-    };
-}
-
-impl Hashable for isize {
-    pub const hash = fn(&self, hasher: &mut impl Hasher): void {
-        hasher.write_usize(@bitCast(*self));
-    };
-}
-
-impl Hashable for bool {
-    pub const hash = fn(&self, hasher: &mut impl Hasher): void {
-        hasher.write_u8(if (*self) 1 else 0);
-    };
-}
-
-// `void` has one value, so it writes nothing
-impl Hashable for void {
-    pub const hash = fn(&self, hasher: &mut impl Hasher): void {
-        _ = self;
-        _ = hasher;
-    };
-}
-
-// The length is runtime known so it is written.
-impl(T: type) Hashable for []T where T: Hashable {
-    pub const hash = fn(&self, hasher: &mut impl Hasher): void {
-        hasher.write_len(self.len);
-        if comptime (T == u8) {
-            hasher.write(*self);
-        } else {
-            for (*self) |item| {
-                item.hash(hasher);
-            }
-        }
-    };
-}
-
-// The length is part of the type so it isn't written.
-impl(T: type, n: usize) Hashable for [n]T where T: Hashable {
-    pub const hash = fn(&self, hasher: &mut impl Hasher): void {
-        if comptime (T == u8) {
-            hasher.write(self[0..]);
-        } else {
-            for (*self) |item| {
-                item.hash(hasher);
-            }
-        }
-    };
-}
-
-// Hashes the address to stay consistent with `==`
-impl(T: type) Hashable for ^T {
-    pub const hash = fn(&self, hasher: &mut impl Hasher): void {
-        hasher.write_usize(@intFromPtr(*self));
-    };
-}
-
-impl(T: type) Hashable for std.Option(T) where T: Hashable {}
-
-impl(T: type, E: type) Hashable for std.Result(T, E) where T: Hashable, E: Hashable {}
-
-impl Hashable for std.cmp.Order {}
-
-// The arity is part of the type so it isn't written, and each element is hashed in order.
-impl(Ts: type...) Hashable for struct { Ts... } where Ts...: Hashable {}
-
-impl(Ts: type...) Hashable for extern struct { Ts... } where Ts...: Hashable {}
-
-// An anonymous struct hashes its fields in order
-impl(T: type) Hashable for T where (std.meta.anonymous_with(T, Hashable)) {}
-
-@[testing] import "verify.gh" as verify;
-
 @[testing] const hash_of = fn(value: &auto): u64 where std.meta.Child(@TypeOf(value)): Hashable {
     return verify.hash_of(Fnv1a_64, value);
 };
@@ -277,6 +167,8 @@ test Hashable "an anonymous struct hashes its fields in order" {
     comptime @expect(!@implements(@TypeOf(.{ .x = 1.5 }), Hashable));
 }
 
+@[testing, derive(std.cmp.Equatable, Hashable)] const Pair = struct { first: []u8, second: []u8 };
+
 test Hashable "a slice writes its length, then its items" {
     const ab: []u8 = "ab";
     const c: []u8 = "c";
@@ -286,11 +178,9 @@ test Hashable "a slice writes its length, then its items" {
         hash_of(&Pair{ .first = a, .second = bc }));
     @expect(hash_of(&[_]u16{ 1, 2 }) == hash_of(&[_]u16{ 1, 2 }));
     let mut buf: [2]u8 = .{ 'a', 'b' };
-    let view: []mut u8 = buf[0..];
+    let view: []mut u8 = buf[..];
     @expect(hash_of(&view) == hash_of(&ab));
 }
-
-@[testing, derive(std.cmp.Equatable, Hashable)] const Pair = struct { first: []u8, second: []u8 };
 
 @[testing, derive(std.cmp.Equatable, Hashable)] const Entry = struct {
     key: u32,
@@ -325,8 +215,8 @@ test Hashable "Option, Result and Order hash their contents" {
     const none: std.Option(u32) = .none;
     @expect(hash_of(&some) == hash_of(&@as(std.Option(u32), .some(3))) and
         hash_of(&some) != hash_of(&none));
-    const ok: std.Result(u32, u8) = .{ .ok = 1 };
-    const err: std.Result(u32, u8) = .{ .err = 1 };
+    const ok: std.Result(u32, u8) = .ok(1);
+    const err: std.Result(u32, u8) = .err(1);
     @expect(hash_of(&ok) != hash_of(&err));
     @expect(hash_of(&std.cmp.Order.lt) != hash_of(&std.cmp.Order.gt));
 }
@@ -378,6 +268,116 @@ test Hashable "hashing folds at compile time" {
     let first: []u8 = "ab";
     @expect(folded == pair_hash(first));
 }
+
+/// Reports a field the default `hash` can't hash, naming it
+const require_field = fn(comptime T: type, comptime name: []u8, comptime F: type): void {
+    if comptime (!@implements(F, Hashable)) {
+        @compileError(@typeName(T) ++ "." ++ name ++ " is a '" ++ @typeName(F) ++
+            "', which isn't `std.hash.Hashable`; write `hash` yourself");
+    }
+};
+
+// Every integer width. A value is zero-extended to the next of 8, 16, 32, 64 or 128 bits, or to
+// a multiple of 64 past that, so padding bits never reach the hasher.
+impl(s: std.meta.Signedness, n: u16) Hashable for @Int(s, n) {
+    pub const hash = fn(&self, hasher: &mut impl Hasher): void {
+        const Bits = @Int(.unsigned, n);
+        let bits: Bits = @bitCast(*self);
+        if comptime (n == 0) {
+            return;
+        } else if comptime (n <= 8) {
+            hasher.write_u8(bits);
+        } else if comptime (n <= 16) {
+            hasher.write_u16(bits);
+        } else if comptime (n <= 32) {
+            hasher.write_u32(bits);
+        } else if comptime (n <= 64) {
+            hasher.write_u64(bits);
+        } else if comptime (n <= 128) {
+            hasher.write_u128(bits);
+        } else {
+            const Wide = @Int(.unsigned, (n + 63) / 64 * 64);
+            let bytes: [@sizeOf(Wide)]u8 = @bitCast(@as(Wide, bits));
+            hasher.write(bytes[..]);
+        }
+    };
+}
+
+impl Hashable for usize {
+    pub const hash = fn(&self, hasher: &mut impl Hasher): void {
+        hasher.write_usize(*self);
+    };
+}
+
+impl Hashable for isize {
+    pub const hash = fn(&self, hasher: &mut impl Hasher): void {
+        hasher.write_usize(@bitCast(*self));
+    };
+}
+
+impl Hashable for bool {
+    pub const hash = fn(&self, hasher: &mut impl Hasher): void {
+        hasher.write_u8(if (*self) 1 else 0);
+    };
+}
+
+// `void` has one value, so it writes nothing
+impl Hashable for void {
+    pub const hash = fn(&self, hasher: &mut impl Hasher): void {
+        _ = self;
+        _ = hasher;
+    };
+}
+
+// The length is runtime known so it is written.
+impl(T: type) Hashable for []T where T: Hashable {
+    pub const hash = fn(&self, hasher: &mut impl Hasher): void {
+        hasher.write_len(self.len);
+        if comptime (T == u8) {
+            hasher.write(*self);
+        } else {
+            for (*self) |item| {
+                item.hash(hasher);
+            }
+        }
+    };
+}
+
+// The length is part of the type so it isn't written.
+impl(T: type, n: usize) Hashable for [n]T where T: Hashable {
+    pub const hash = fn(&self, hasher: &mut impl Hasher): void {
+        if comptime (T == u8) {
+            hasher.write(self[..]);
+        } else {
+            for (*self) |item| {
+                item.hash(hasher);
+            }
+        }
+    };
+}
+
+// Hashes the address to stay consistent with `==`
+impl(T: type) Hashable for ^T {
+    pub const hash = fn(&self, hasher: &mut impl Hasher): void {
+        hasher.write_usize(@intFromPtr(*self));
+    };
+}
+
+impl(T: type) Hashable for std.Option(T) where T: Hashable {}
+
+impl(T: type, E: type) Hashable for std.Result(T, E) where T: Hashable, E: Hashable {}
+
+impl Hashable for std.cmp.Order {}
+
+// The arity is part of the type so it isn't written, and each element is hashed in order.
+impl(Ts: type...) Hashable for struct { Ts... } where Ts...: Hashable {}
+
+impl(Ts: type...) Hashable for extern struct { Ts... } where Ts...: Hashable {}
+
+// An anonymous struct hashes its fields in order
+impl(T: type) Hashable for T where (std.meta.anonymous_with(T, Hashable)) {}
+
+@[testing] import "verify.gh" as verify;
 
 @cfg (std.os.HAS_BACKEND) {
     let mut seed_key: u64 = 0; /// Provides by the OS

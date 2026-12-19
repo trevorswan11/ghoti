@@ -108,6 +108,25 @@ TEST_CASE("a declaration or import its own @[cfg] leaves out is faded whole") {
     CHECK(ends == std::vector<usize>{0, 5});
 }
 
+TEST_CASE("a file its own @cfg(...); leaves out is faded whole, and reports no errors") {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"cfg_file_hints.gh"};
+    CHECK(loader.add(path,
+                     "@cfg (ptr_bits == 1);\n"
+                     "\n"
+                     "import \"missing.gh\" as missing;\n"
+                     "pub const broken: i32 = no_such_name;\n"));
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+    CHECK(module->is_ok());
+
+    const auto hints = lsp::inactive_cfg_hints(*module, session->get_ctx());
+    INFO(hints.dump());
+    REQUIRE(hints.size() == 1);
+    CHECK(read<usize>(hints[0]["range"]["start"]["line"]) == 2);
+    CHECK(read<usize>(hints[0]["range"]["end"]["line"]) == 3);
+}
+
 TEST_CASE("an impl its own @[cfg] leaves out is faded whole") {
     mod::overlay_loader         loader;
     const std::filesystem::path path{"cfg_impl_hints.gh"};

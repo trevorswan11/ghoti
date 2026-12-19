@@ -3,6 +3,8 @@
 //! - `x86_64`
 //! - `aarch64`
 //! Everything else is a `@compileError`
+@cfg (os == .linux);
+
 import std;
 pub import "errno.gh" as errno;
 
@@ -65,34 +67,34 @@ const NS_PER_S: u64 = 1000000000;
 
 @cfg (arch == .x86_64) {
     // <asm/unistd_64.h>
-    let NR_read: usize = 0uz;
-    let NR_write: usize = 1uz;
-    let NR_close: usize = 3uz;
-    let NR_lseek: usize = 8uz;
-    let NR_mmap: usize = 9uz;
-    let NR_munmap: usize = 11uz;
-    let NR_msync: usize = 26uz;
-    let NR_openat: usize = 257uz;
-    let NR_mkdirat: usize = 258uz;
-    let NR_statx: usize = 332uz;
-    let NR_getrandom: usize = 318uz;
-    let NR_clock_gettime: usize = 228uz;
-    let NR_clock_nanosleep: usize = 230uz;
-    let NR_socket: usize = 41uz;
-    let NR_connect: usize = 42uz;
-    let NR_sendto: usize = 44uz;
-    let NR_recvfrom: usize = 45uz;
-    let NR_shutdown: usize = 48uz;
-    let NR_bind: usize = 49uz;
-    let NR_listen: usize = 50uz;
-    let NR_getsockname: usize = 51uz;
-    let NR_setsockopt: usize = 54uz;
-    let NR_getsockopt: usize = 55uz;
-    let NR_epoll_ctl: usize = 233uz;
-    let NR_epoll_pwait: usize = 281uz;
-    let NR_accept4: usize = 288uz;
-    let NR_epoll_create1: usize = 291uz;
-    let NR_pipe2: usize = 293uz;
+    let NR_READ: usize = 0uz;
+    let NR_WRITE: usize = 1uz;
+    let NR_CLOSE: usize = 3uz;
+    let NR_LSEEK: usize = 8uz;
+    let NR_MMAP: usize = 9uz;
+    let NR_MUNMAP: usize = 11uz;
+    let NR_MSYNC: usize = 26uz;
+    let NR_OPENAT: usize = 257uz;
+    let NR_MKDIRAT: usize = 258uz;
+    let NR_STATX: usize = 332uz;
+    let NR_GETRANDOM: usize = 318uz;
+    let NR_CLOCK_GETTIME: usize = 228uz;
+    let NR_CLOCK_NANOSLEEP: usize = 230uz;
+    let NR_SOCKET: usize = 41uz;
+    let NR_CONNECT: usize = 42uz;
+    let NR_SENDTO: usize = 44uz;
+    let NR_RECVFROM: usize = 45uz;
+    let NR_SHUTDOWN: usize = 48uz;
+    let NR_BIND: usize = 49uz;
+    let NR_LISTEN: usize = 50uz;
+    let NR_GETSOCKNAME: usize = 51uz;
+    let NR_SETSOCKOPT: usize = 54uz;
+    let NR_GETSOCKOPT: usize = 55uz;
+    let NR_EPOLL_CTL: usize = 233uz;
+    let NR_EPOLL_PWAIT: usize = 281uz;
+    let NR_ACCEPT4: usize = 288uz;
+    let NR_EPOLL_CREATE1: usize = 291uz;
+    let NR_PIPE2: usize = 293uz;
 
     // System V AMD64 syscall ABI: nr in rax; args in rdi, rsi, rdx, r10, r8, r9;
     // result in rax; the `syscall` instruction clobbers rcx and r11.
@@ -206,37 +208,37 @@ const NS_PER_S: u64 = 1000000000;
     };
 } else @cfg (arch == .aarch64) {
     // <asm-generic/unistd.h>
-    let NR_read: usize = 63uz;
-    let NR_write: usize = 64uz;
-    let NR_close: usize = 57uz;
-    let NR_lseek: usize = 62uz;
-    let NR_mmap: usize = 222uz;
-    let NR_munmap: usize = 215uz;
-    let NR_msync: usize = 227uz;
-    let NR_openat: usize = 56uz;
-    let NR_mkdirat: usize = 34uz;
-    let NR_statx: usize = 291uz;
-    let NR_getrandom: usize = 278uz;
-    let NR_clock_gettime: usize = 113uz;
-    let NR_clock_nanosleep: usize = 115uz;
-    let NR_socket: usize = 198uz;
-    let NR_bind: usize = 200uz;
-    let NR_listen: usize = 201uz;
-    let NR_connect: usize = 203uz;
-    let NR_getsockname: usize = 204uz;
-    let NR_sendto: usize = 206uz;
-    let NR_recvfrom: usize = 207uz;
-    let NR_setsockopt: usize = 208uz;
-    let NR_getsockopt: usize = 209uz;
-    let NR_shutdown: usize = 210uz;
-    let NR_accept4: usize = 242uz;
-    let NR_epoll_create1: usize = 20uz;
-    let NR_epoll_ctl: usize = 21uz;
-    let NR_epoll_pwait: usize = 22uz;
-    let NR_pipe2: usize = 59uz;
+    let NR_READ: usize = 63uz;
+    let NR_WRITE: usize = 64uz;
+    let NR_CLOSE: usize = 57uz;
+    let NR_LSEEK: usize = 62uz;
+    let NR_MMAP: usize = 222uz;
+    let NR_MUNMAP: usize = 215uz;
+    let NR_MSYNC: usize = 227uz;
+    let NR_OPENAT: usize = 56uz;
+    let NR_MKDIRAT: usize = 34uz;
+    let NR_STATX: usize = 291uz;
+    let NR_GETRANDOM: usize = 278uz;
+    let NR_CLOCK_GETTIME: usize = 113uz;
+    let NR_CLOCK_NANOSLEEP: usize = 115uz;
+    let NR_SOCKET: usize = 198uz;
+    let NR_BIND: usize = 200uz;
+    let NR_LISTEN: usize = 201uz;
+    let NR_CONNECT: usize = 203uz;
+    let NR_GETSOCKNAME: usize = 204uz;
+    let NR_SENDTO: usize = 206uz;
+    let NR_RECVFROM: usize = 207uz;
+    let NR_SETSOCKOPT: usize = 208uz;
+    let NR_GETSOCKOPT: usize = 209uz;
+    let NR_SHUTDOWN: usize = 210uz;
+    let NR_ACCEPT4: usize = 242uz;
+    let NR_EPOLL_CREATE1: usize = 20uz;
+    let NR_EPOLL_CTL: usize = 21uz;
+    let NR_EPOLL_PWAIT: usize = 22uz;
+    let NR_PIPE2: usize = 59uz;
 
     // AArch64 Linux syscall ABI: nr in x8; args in x0..x5; result in x0.
-    // `svc #0` clobbers no general registers beyond x0's result.
+    /// `svc #0` clobbers no general registers beyond x0's result.
     const syscall0 = fn(nr: usize): usize {
         return asm usize {
             template: "svc #0",
@@ -414,20 +416,20 @@ pub const stderr = fn(): R(Handle) {
 
 /// Write the contents of `buf` to the file, returning the number of written bytes
 pub const write = fn(h: Handle, buf: []u8): R(usize) {
-    let ret = syscall3(NR_write, @intCast(usize, h), @intFromPtr(buf.ptr), buf.len);
+    let ret = syscall3(NR_WRITE, @intCast(usize, h), @intFromPtr(buf.ptr), buf.len);
     return if (failed(ret)) .err(to_errno(ret)) else .ok(@as(usize, ret));
 };
 
 /// Read the contents of the file into `buf`, returning the number of read bytes
 pub const read = fn(h: Handle, buf: []mut u8): R(usize) {
-    let ret = syscall3(NR_read, @intCast(usize, h), @intFromPtr(buf.ptr), buf.len);
+    let ret = syscall3(NR_READ, @intCast(usize, h), @intFromPtr(buf.ptr), buf.len);
     return if (failed(ret)) .err(to_errno(ret)) else .ok(@as(usize, ret));
 };
 
 /// Open the file at the provided path with the desired flags and mode.
 pub const open = fn(path: [:0]u8, flags: i32, mode: mode_t): R(Handle) {
     let ret = syscall4(
-        NR_openat,
+        NR_OPENAT,
         AT_FDCWD,
         @intFromPtr(path.ptr),
         @bitCast(usize, @as(isize, flags)),
@@ -438,7 +440,7 @@ pub const open = fn(path: [:0]u8, flags: i32, mode: mode_t): R(Handle) {
 
 /// Close the file associated with the given handle
 pub const close = fn(h: Handle): R(void) {
-    let ret = syscall1(NR_close, @intCast(usize, h));
+    let ret = syscall1(NR_CLOSE, @intCast(usize, h));
     return if (failed(ret)) .err(to_errno(ret)) else .ok;
 };
 
@@ -448,7 +450,7 @@ pub const close = fn(h: Handle): R(void) {
 /// - If `whence` is `SEEK_END`, the offset is set to the size of the file plus `off` bytes.
 pub const lseek = fn(h: Handle, off: i64, whence: i32): R(i64) {
     let ret = syscall3(
-        NR_lseek,
+        NR_LSEEK,
         @intCast(usize, h),
         @bitCast(usize, off),
         @intCast(usize, whence),
@@ -461,7 +463,7 @@ pub const lseek = fn(h: Handle, off: i64, whence: i32): R(i64) {
 /// path + `AT_EMPTY_PATH`.
 const statx_into = fn(dirfd: usize, path: [:0]u8, flags: usize, out: ^mut Statx): R(void) {
     let ret = syscall5(
-        NR_statx,
+        NR_STATX,
         dirfd,
         @intFromPtr(path.ptr),
         flags,
@@ -494,7 +496,7 @@ pub const fstat = fn(h: Handle): R(Stat) {
 /// - Fails with `EEXIST` when the directory already exists
 /// - Fails with `ENOENT` when a parent is missing
 pub const mkdir = fn(path: [:0]u8, mode: mode_t): R(void) {
-    let ret = syscall3(NR_mkdirat, AT_FDCWD, @intFromPtr(path.ptr), @as(usize, mode));
+    let ret = syscall3(NR_MKDIRAT, AT_FDCWD, @intFromPtr(path.ptr), @as(usize, mode));
     return if (failed(ret)) .err(to_errno(ret)) else .ok;
 };
 
@@ -502,7 +504,7 @@ pub const mkdir = fn(path: [:0]u8, mode: mode_t): R(void) {
 /// The result is page-aligned; `len` is rounded up to a page by the kernel.
 pub const alloc = fn(len: usize): R(^mut u8) {
     let ret = syscall6(
-        NR_mmap,
+        NR_MMAP,
         0uz,
         len,
         PROT_READ | PROT_WRITE,
@@ -515,7 +517,7 @@ pub const alloc = fn(len: usize): R(^mut u8) {
 
 /// Release a region previously returned by `alloc`. `len` must match the `alloc` call.
 pub const free = fn(ptr: ^mut u8, len: usize): R(void) {
-    let ret = syscall2(NR_munmap, @intFromPtr(ptr), len);
+    let ret = syscall2(NR_MUNMAP, @intFromPtr(ptr), len);
     return if (failed(ret)) .err(to_errno(ret)) else .ok;
 };
 
@@ -527,13 +529,13 @@ pub const is_mapped = fn(ptr: ^mut u8, len: usize): bool {
         std.mem.is_aligned(@intFromPtr(ptr), page_size()),
         "ptr must be page-aligned",
     );
-    return !failed(syscall3(NR_msync, @intFromPtr(ptr), len, MS_ASYNC));
+    return !failed(syscall3(NR_MSYNC, @intFromPtr(ptr), len, MS_ASYNC));
 };
 
 /// Nanoseconds on the monotonic clock
 pub const monotonic_ns = fn(): u64 {
     let mut now: timespec = undefined;
-    _ = syscall2(NR_clock_gettime, CLOCK_MONOTONIC, @intFromPtr(^mut now));
+    _ = syscall2(NR_CLOCK_GETTIME, CLOCK_MONOTONIC, @intFromPtr(^mut now));
     return @intCast(u64, now.tv_sec) * NS_PER_S + @intCast(u64, now.tv_nsec);
 };
 
@@ -545,7 +547,7 @@ pub const sleep_until_ns = fn(deadline_ns: u64): void {
     };
     loop {
         let ret =
-            syscall4(NR_clock_nanosleep, CLOCK_MONOTONIC, TIMER_ABSTIME, @intFromPtr(^until), 0);
+            syscall4(NR_CLOCK_NANOSLEEP, CLOCK_MONOTONIC, TIMER_ABSTIME, @intFromPtr(^until), 0);
         // Only an interruption sleeps again since the deadline is absolute
         if (!failed(ret) or to_errno(ret) != .EINTR) return;
     }
@@ -577,7 +579,7 @@ pub const EPOLLHUP: u32 = 0x010; /// hung up, which wakes every waiter
 pub const EPOLLRDHUP: u32 = 0x2000; /// the peer stopped sending
 pub const EPOLLONESHOT: u32 = 0x40000000; /// reports once, until the next `EPOLL_CTL_MOD`
 
-// What one ready descriptor reports, with `data` given back as `epoll_ctl` set it
+/// What one ready descriptor reports, with `data` given back as `epoll_ctl` set it
 pub const EpollEvent = extern struct {
     pub events: u32,
     // x86_64 packs into 12 bytes, so `data` is two halves there
@@ -606,17 +608,17 @@ pub const EpollEvent = extern struct {
 
 /// A new socket, non-blocking and closed across `exec`
 pub const socket = fn(family: u16, kind: u32): R(Handle) {
-    let ret = syscall3(NR_socket, family, kind | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    let ret = syscall3(NR_SOCKET, family, kind | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     return if (failed(ret)) .err(to_errno(ret)) else .ok(@intCast(Handle, ret));
 };
 
 pub const bind = fn(h: Handle, addr: ^opaque, len: u32): R(void) {
-    let ret = syscall3(NR_bind, @intCast(usize, h), @intFromPtr(addr), len);
+    let ret = syscall3(NR_BIND, @intCast(usize, h), @intFromPtr(addr), len);
     return if (failed(ret)) .err(to_errno(ret)) else .ok;
 };
 
 pub const listen = fn(h: Handle, backlog: u32): R(void) {
-    let ret = syscall2(NR_listen, @intCast(usize, h), backlog);
+    let ret = syscall2(NR_LISTEN, @intCast(usize, h), backlog);
     return if (failed(ret)) .err(to_errno(ret)) else .ok;
 };
 
@@ -624,7 +626,7 @@ pub const listen = fn(h: Handle, backlog: u32): R(void) {
 /// Its address is written to `addr` and `len`
 pub const accept = fn(h: Handle, addr: ^mut opaque, len: ^mut u32): R(Handle) {
     let ret = syscall4(
-        NR_accept4,
+        NR_ACCEPT4,
         @intCast(usize, h),
         @intFromPtr(addr),
         @intFromPtr(len),
@@ -635,18 +637,18 @@ pub const accept = fn(h: Handle, addr: ^mut opaque, len: ^mut u32): R(Handle) {
 
 /// Starts connecting `h`, which on a non-blocking socket fails with `EINPROGRESS` until it can finish
 pub const connect = fn(h: Handle, addr: ^opaque, len: u32): R(void) {
-    let ret = syscall3(NR_connect, @intCast(usize, h), @intFromPtr(addr), len);
+    let ret = syscall3(NR_CONNECT, @intCast(usize, h), @intFromPtr(addr), len);
     return if (failed(ret)) .err(to_errno(ret)) else .ok;
 };
 
 pub const getsockname = fn(h: Handle, addr: ^mut opaque, len: ^mut u32): R(void) {
-    let ret = syscall3(NR_getsockname, @intCast(usize, h), @intFromPtr(addr), @intFromPtr(len));
+    let ret = syscall3(NR_GETSOCKNAME, @intCast(usize, h), @intFromPtr(addr), @intFromPtr(len));
     return if (failed(ret)) .err(to_errno(ret)) else .ok;
 };
 
 pub const setsockopt = fn(h: Handle, level: u32, name: u32, value: u32): R(void) {
     let ret = syscall5(
-        NR_setsockopt,
+        NR_SETSOCKOPT,
         @intCast(usize, h),
         level,
         name,
@@ -660,7 +662,7 @@ pub const getsockopt = fn(h: Handle, level: u32, name: u32): R(u32) {
     let mut value: u32 = 0;
     let mut len: u32 = @sizeOf(u32);
     let ret = syscall5(
-        NR_getsockopt,
+        NR_GETSOCKOPT,
         @intCast(usize, h),
         level,
         name,
@@ -674,13 +676,13 @@ pub const getsockopt = fn(h: Handle, level: u32, name: u32): R(u32) {
 pub const send = fn(h: Handle, buf: []u8): R(usize) {
     const MSG_NOSIGNAL: usize = 0x4000;
     let ret =
-        syscall6(NR_sendto, @intCast(usize, h), @intFromPtr(buf.ptr), buf.len, MSG_NOSIGNAL, 0, 0);
+        syscall6(NR_SENDTO, @intCast(usize, h), @intFromPtr(buf.ptr), buf.len, MSG_NOSIGNAL, 0, 0);
     return if (failed(ret)) .err(to_errno(ret)) else .ok(ret);
 };
 
 pub const sendto = fn(h: Handle, buf: []u8, addr: ^opaque, len: u32): R(usize) {
     let ret = syscall6(
-        NR_sendto,
+        NR_SENDTO,
         @intCast(usize, h),
         @intFromPtr(buf.ptr),
         buf.len,
@@ -693,7 +695,7 @@ pub const sendto = fn(h: Handle, buf: []u8, addr: ^opaque, len: u32): R(usize) {
 
 pub const recvfrom = fn(h: Handle, buf: []mut u8, addr: ^mut opaque, len: ^mut u32): R(usize) {
     let ret = syscall6(
-        NR_recvfrom,
+        NR_RECVFROM,
         @intCast(usize, h),
         @intFromPtr(buf.ptr),
         buf.len,
@@ -705,19 +707,19 @@ pub const recvfrom = fn(h: Handle, buf: []mut u8, addr: ^mut opaque, len: ^mut u
 };
 
 pub const shutdown = fn(h: Handle, how: u32): R(void) {
-    let ret = syscall2(NR_shutdown, @intCast(usize, h), how);
+    let ret = syscall2(NR_SHUTDOWN, @intCast(usize, h), how);
     return if (failed(ret)) .err(to_errno(ret)) else .ok;
 };
 
 /// A pipe's read and write ends, both non-blocking and closed across `exec`
 pub const pipe = fn(): R([2]Handle) {
     let mut ends: [2]Handle = .{ -1, -1 };
-    let ret = syscall2(NR_pipe2, @intFromPtr(^mut ends), SOCK_NONBLOCK | SOCK_CLOEXEC);
+    let ret = syscall2(NR_PIPE2, @intFromPtr(^mut ends), SOCK_NONBLOCK | SOCK_CLOEXEC);
     return if (failed(ret)) .err(to_errno(ret)) else .ok(ends);
 };
 
 pub const epoll_create = fn(): R(Handle) {
-    let ret = syscall1(NR_epoll_create1, EPOLL_CLOEXEC);
+    let ret = syscall1(NR_EPOLL_CREATE1, EPOLL_CLOEXEC);
     return if (failed(ret)) .err(to_errno(ret)) else .ok(@intCast(Handle, ret));
 };
 
@@ -725,7 +727,7 @@ pub const epoll_create = fn(): R(Handle) {
 pub const epoll_ctl = fn(epoll: Handle, op: u32, h: Handle, events: u32, data: u64): R(void) {
     let mut event = EpollEvent.make(events, data);
     let ret = syscall4(
-        NR_epoll_ctl,
+        NR_EPOLL_CTL,
         @intCast(usize, epoll),
         op,
         @intCast(usize, h),
@@ -734,15 +736,20 @@ pub const epoll_ctl = fn(epoll: Handle, op: u32, h: Handle, events: u32, data: u
     return if (failed(ret)) .err(to_errno(ret)) else .ok;
 };
 
-/// Waits up to `timeout_ms` (`-1` for no limit) for watched descriptors, filling `events`.
-/// An interrupted wait reports none
-pub const epoll_wait = fn(epoll: Handle, events: []mut EpollEvent, timeout_ms: i32): R(usize) {
+/// Waits up to `timeout_ms`, or with no limit for `.none`, for watched descriptors, filling
+/// `events`. An interrupted wait reports none
+pub const epoll_wait = fn(
+    epoll: Handle,
+    events: []mut EpollEvent,
+    timeout_ms: std.Option(u32),
+): R(usize) {
+    let wait: i32 = if (timeout_ms) |t| @intCast(i32, @min(t, 0x7fffffff)) else -1;
     let ret = syscall6(
-        NR_epoll_pwait,
+        NR_EPOLL_PWAIT,
         @intCast(usize, epoll),
         @intFromPtr(events.ptr),
         events.len,
-        @bitCast(usize, @as(isize, timeout_ms)),
+        @bitCast(usize, @as(isize, wait)),
         0,
         8,
     );
@@ -757,7 +764,7 @@ pub const epoll_wait = fn(epoll: Handle, events: []mut EpollEvent, timeout_ms: i
 pub const random_bytes = fn(buf: []mut u8): R(void) {
     let mut done: usize = 0uz;
     while (done < buf.len) {
-        let ret = syscall3(NR_getrandom, @intFromPtr(buf.ptr) + done, buf.len - done, 0uz);
+        let ret = syscall3(NR_GETRANDOM, @intFromPtr(buf.ptr) + done, buf.len - done, 0uz);
         if (failed(ret)) {
             let e = to_errno(ret);
             if (e == .EINTR) continue;
@@ -770,7 +777,7 @@ pub const random_bytes = fn(buf: []mut u8): R(void) {
 
 pub const AT_PAGESZ: u64 = 6u64;
 
-let mut cached_page_size: std.Option(usize) = .{ .none = {} };
+let mut cached_page_size: std.Option(usize) = .none;
 
 /// Query and return the OS page size in bytes without libc.
 /// Queries `/proc/self/auxv` for `AT_PAGESZ` once and caches the result.
@@ -804,9 +811,9 @@ pub const page_size = fn(): usize {
         };
 
         if (size > 0uz) {
-            cached_page_size = .{ .some = size };
+            cached_page_size = .some(size);
         } else {
-            cached_page_size = .{ .some = 4096uz };
+            cached_page_size = .some(4096uz);
         };
     };
     return cached_page_size.some;

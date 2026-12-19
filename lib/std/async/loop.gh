@@ -43,7 +43,7 @@ const Clock = union(enum) {
     virtual: u64,
 };
 
-// A deadline linked into the loop in deadline order inside the future waiting for it
+/// A deadline linked into the loop in deadline order inside the future waiting for it
 const Timer = struct {
     deadline: Instant,
     waker: Waker,
@@ -54,7 +54,7 @@ const Timer = struct {
 
 /// What every task starts with, so the loop can run one without knowing its future's type
 const TaskHeader = struct {
-    ev: ^mut Loop,
+    ev: &mut Loop,
     /// Polls the future once, or asks it to stop once cancelling, and tells whether it finished
     step: fn(header: ^mut TaskHeader, cx: &mut Context): bool,
     /// Gives the task's memory back to the loop's allocator
@@ -72,7 +72,7 @@ const TaskHeader = struct {
     group_prev: Option(^mut TaskHeader) = .none,
 };
 
-// A task's header, the future it runs, and what that gave
+/// A task's header, the future it runs, and what that gave
 const TaskBox = fn(comptime F: type): type {
     return struct {
         header: TaskHeader,
@@ -86,7 +86,7 @@ const TaskBox = fn(comptime F: type): type {
             if (!header.cancelling) {
                 return match (task.future.poll(cx)) {
                     .ready(|out|) => {
-                        task.output = .{ .some = out };
+                        task.output = .some(out);
                         return true;
                     },
                     .pending => false,
@@ -132,7 +132,7 @@ pub const Loop = struct {
     ready_head: Option(^mut TaskHeader) = .none,
     ready_tail: Option(^mut TaskHeader) = .none,
     timers: Option(^mut Timer) = .none,
-    // How many tasks hold memory from `alloc`, each freed by its handle, its group, or itself
+    /// How many tasks hold memory from `alloc`, each freed by its handle, its group, or itself
     tasks: usize = 0,
     main_woken: bool = false,
 
@@ -142,6 +142,7 @@ pub const Loop = struct {
             return .ok(.{ .alloc = alloc, .clock = .system, .poller = Poller.init()? });
         };
     }
+
     /// A loop whose clock only it moves. When nothing is ready it jumps straight to the next
     /// deadline, so timers fire in order and at once. Meanr for testing code that waits
     pub const init_virtual = fn(alloc: Allocator): Loop {
@@ -210,7 +211,7 @@ pub const Loop = struct {
         return .ok(.{ .header = ^mut task.header, .output = ^mut task.output });
     };
 
-    // Allocates a task for `future`, in `group` if it has one, and queues its first poll
+    /// Allocates a task for `future`, in `group` if it has one, and queues its first poll
     const start = fn(
         &mut self,
         comptime F: type,
@@ -220,7 +221,7 @@ pub const Loop = struct {
         let task = self.alloc.create(TaskBox(F))?;
         *task = .{
             .header = .{
-                .ev = ^mut self,
+                .ev = self,
                 .step = TaskBox(F).step,
                 .destroy = TaskBox(F).destroy,
                 .group = group,
@@ -232,20 +233,20 @@ pub const Loop = struct {
         return .ok(task);
     };
 
-    // Queues `header` for a poll, unless it's queued already or done
+    /// Queues `header` for a poll, unless it's queued already or done
     const schedule = fn(&mut self, header: ^mut TaskHeader): void {
         if (header.queued or header.finished) return;
         header.queued = true;
         header.next_ready = .none;
         match (self.ready_tail) {
-            .some(|tail|) => tail.next_ready = .{ .some = header },
-            .none => self.ready_head = .{ .some = header },
+            .some(|tail|) => tail.next_ready = .some(header),
+            .none => self.ready_head = .some(header),
         }
-        self.ready_tail = .{ .some = header };
+        self.ready_tail = .some(header);
     };
 
-    // Polls each task that was ready when this began once, so a task that keeps waking itself
-    // can't keep the others waiting
+    /// Polls each task that was ready when this began once, so a task that keeps waking itself
+    /// can't keep the others waiting
     const run_ready = fn(&mut self): void {
         let mut batch = self.ready_head;
         self.ready_head = .none;
@@ -260,7 +261,7 @@ pub const Loop = struct {
         }
     };
 
-    // A task's future finished: its group or its detaching frees it, otherwise its handle does
+    /// A task's future finished: its group or its detaching frees it, otherwise its handle does
     const finish = fn(&mut self, header: ^mut TaskHeader): void {
         header.finished = true;
         if (header.group) |group| {
@@ -275,7 +276,7 @@ pub const Loop = struct {
         if (header.joiner) |joiner| joiner.wake();
     };
 
-    // Links `timer` in deadline order, after any with the same deadline
+    /// Links `timer` in deadline order, after any with the same deadline
     const add_timer = fn(&mut self, timer: ^mut Timer): void {
         timer.linked = true;
         let mut prev: Option(^mut Timer) = .none;
@@ -288,13 +289,13 @@ pub const Loop = struct {
         timer.prev = prev;
         timer.next = at;
         match (prev) {
-            .some(|p|) => p.next = .{ .some = timer },
-            .none => self.timers = .{ .some = timer },
+            .some(|p|) => p.next = .some(timer),
+            .none => self.timers = .some(timer),
         }
-        if (at) |next| next.prev = .{ .some = timer };
+        if (at) |next| next.prev = .some(timer);
     };
 
-    // Unlinks `timer`, which must be linked
+    /// Unlinks `timer`, which must be linked
     const remove_timer = fn(&mut self, timer: ^mut Timer): void {
         match (timer.prev) {
             .some(|p|) => p.next = timer.next,
@@ -306,7 +307,7 @@ pub const Loop = struct {
         timer.linked = false;
     };
 
-    // Unlinks and wakes every timer whose deadline has passed, earliest first
+    /// Unlinks and wakes every timer whose deadline has passed, earliest first
     const fire_timers = fn(&mut self): void {
         let now_at = self.now();
         while (self.timers) |timer| {
@@ -319,7 +320,7 @@ pub const Loop = struct {
     /// A future that is ready once `fd` allows `interest`, or once it fails or hangs up, which
     /// the retried call then reports. One reader and one writer may wait on a descriptor at a time
     pub const ready_for = fn(&mut self, fd: i32, interest: Interest): ReadyFor {
-        return .{ .ev = ^mut self, .fd = fd, .interest = interest };
+        return .{ .ev = self, .fd = fd, .interest = interest };
     };
     @cfg (std.os.HAS_BACKEND and os == .windows) {
         /// Sends `h`'s completions to this loop, which overlapped calls on it then report to
@@ -334,10 +335,10 @@ pub const Loop = struct {
         /// it runs. The call must have been started, so its completion is on its way
         pub const completed = fn(
             &mut self,
-            op: ^mut poller_impl.Completion,
+            op: &mut poller_impl.Completion,
         ): poller_impl.Completed {
             self.poller.waiting += 1;
-            return poller_impl.waiting_for(^mut self, op);
+            return poller_impl.waiting_for(self, op);
         };
     }
 
@@ -346,19 +347,16 @@ pub const Loop = struct {
         self.poller.forget(fd);
     };
 
-    // How long the poller may wait: until the next deadline, rounded up, or with no limit
-    const timeout_ms = fn(&self): i32 {
-        return match (self.timers) {
-            .some(|next|) => {
-                let left = next.deadline.since(self.now());
-                let ms = (left.nanos + Duration.millis(1).nanos - 1) / Duration.millis(1).nanos;
-                return @intCast(i32, @min(ms, 0x7fffffff));
-            },
-            .none => -1,
-        };
+    /// How many milliseconds the poller may wait: until the next deadline, rounded up, or `.none`
+    /// for no limit
+    const timeout_ms = fn(&self): Option(u32) {
+        let .some(|next|) = self.timers else return .none;
+        let left = next.deadline.since(self.now());
+        let ms = (left.nanos + Duration.millis(1).nanos - 1) / Duration.millis(1).nanos;
+        return .some(@intCast(u32, @min(ms, 0x7fffffff)));
     };
 
-    // Waits for the clock to reach `deadline`, which the virtual clock does at once
+    /// Waits for the clock to reach `deadline`, which the virtual clock does at once
     const wait_until = fn(&mut self, deadline: Instant): void {
         match (self.clock) {
             .system => system_wait(deadline),
@@ -369,18 +367,57 @@ pub const Loop = struct {
     };
 };
 
+/// What each task did, in order
+@[testing] const Log = struct {
+    entries: [16]u32 = @splat(0),
+    len: usize = 0,
+
+    const add = fn(&mut self, v: u32): void {
+        self.entries[self.len] = v;
+        self.len += 1;
+    };
+
+    const is = fn(&self, want: []u32): bool {
+        return std.mem.eql(u32, self.entries[..self.len], want);
+    };
+};
+
+/// Sleeps `ms` on `ev`'s clock, then records `tag`
+@[testing] const nap = async fn(ev: &mut Loop, ms: u64, log: &mut Log, tag: u32): u32 {
+    sleep(ev, Duration.millis(ms)).await;
+    log.add(tag);
+    return tag;
+};
+
+@[testing] const spawn_three = async fn(ev: &mut Loop, log: &mut Log): std.Result(u32, AllocError) {
+    let a = ev.spawn(nap(ev, 30, log, 3))?;
+    let b = ev.spawn(nap(ev, 10, log, 1))?;
+    let c = ev.spawn(nap(ev, 20, log, 2))?;
+    return .ok(a.await + b.await * 10 + c.await * 100);
+};
+
+test Loop "a virtual clock jumps straight to each deadline, in order" {
+    let mut ev = Loop.init_virtual(std.testing.allocator);
+    defer ev.deinit();
+    let mut log: Log = .{};
+    let out = ev.run(spawn_three(&mut ev, &mut log))??;
+    @expect(out == 3 + 10 + 200);
+    @expect(log.is(&.{ 1, 2, 3 }));
+    @expect(ev.now().nanos == Duration.millis(30).nanos);
+}
+
 @cfg (std.os.HAS_BACKEND) {
-    // The OS's monotonic clock
+    /// The OS's monotonic clock
     const system_now = fn(): Instant {
         return Instant.now();
     };
 
-    // Sleeps the thread until `deadline`
+    /// Sleeps the thread until `deadline`
     const system_wait = fn(deadline: Instant): void {
         std.os.sleep_until_ns(deadline.nanos);
     };
 } else {
-    // Only a virtual loop runs where there's no OS clock, so these are never reached
+    /// Only a virtual loop runs where there's no OS clock, so these are never reached
     const system_now = fn(): Instant {
         @panic("this target has no clock");
     };
@@ -393,23 +430,25 @@ pub const Loop = struct {
 
 /// What `Loop.ready_for` gives
 pub const ReadyFor = struct {
-    ev: ^mut Loop,
+    ev: &mut Loop,
     fd: i32,
     interest: Interest,
     armed: bool = false,
 
     pub const poll = fn(&mut self, cx: &mut Context): Poll(std.Result(void, std.io.Error)) {
         if (!self.armed) {
-            match (self.ev.poller.arm(self.ev.alloc, self.fd, self.interest, cx.waker)) {
-                .ok => {},
-                .err(|e|) => return .{ .ready = .err(e) },
-            }
+            if (self.ev.poller.arm(
+                self.ev.alloc,
+                self.fd,
+                self.interest,
+                cx.waker,
+            ).err_value()) |e| return .ready(.err(e));
             self.armed = true;
             return .pending;
         }
         if (self.ev.poller.still_waiting(self.fd, self.interest, cx.waker)) return .pending;
         self.armed = false;
-        return .{ .ready = .ok };
+        return .ready(.ok);
     };
 
     /// Stops waiting at once. `.some` when the descriptor became ready anyway
@@ -417,13 +456,13 @@ pub const ReadyFor = struct {
         &mut self,
         cx: &mut Context,
     ): Poll(Option(std.Result(void, std.io.Error))) {
-        if (!self.armed) return .{ .ready = .none };
+        if (!self.armed) return .ready(.none);
         self.armed = false;
         if (self.ev.poller.still_waiting(self.fd, self.interest, cx.waker)) {
             self.ev.poller.disarm(self.fd, self.interest);
-            return .{ .ready = .none };
+            return .ready(.none);
         }
-        return .{ .ready = .{ .some = .ok } };
+        return .ready(.some(.ok));
     };
 };
 
@@ -443,13 +482,13 @@ pub const Task = fn(comptime T: type): type {
         /// Waits for the task to finish and gives its output
         pub const poll = fn(&mut self, cx: &mut Context): Poll(T) {
             if (!self.header.finished) {
-                self.header.joiner = .{ .some = cx.waker };
+                self.header.joiner = .some(cx.waker);
                 return .pending;
             }
             let out = *self.output;
             self.header.destroy(self.header);
             return match (out) {
-                .some(|v|) => .{ .ready = v },
+                .some(|v|) => .ready(v),
                 .none => @panic("a task was awaited after it was cancelled"),
             };
         };
@@ -461,12 +500,12 @@ pub const Task = fn(comptime T: type): type {
                     self.header.cancelling = true;
                     self.header.ev.schedule(self.header);
                 }
-                self.header.joiner = .{ .some = cx.waker };
+                self.header.joiner = .some(cx.waker);
                 return .pending;
             }
             let out = *self.output;
             self.header.destroy(self.header);
-            return .{ .ready = out };
+            return .ready(out);
         };
 
         /// A future that cancels the task and waits for it to stop, giving its output when it
@@ -492,6 +531,60 @@ impl(T: type) builtin.Future for Task(T) {
     const Output = T;
 }
 
+/// Records `tag` when a cancelled run leaves, so tests can see cleanups ran
+@[testing] const nap_with_cleanup = async fn(ev: &mut Loop, ms: u64, log: &mut Log, tag: u32): u32 {
+    defer log.add(tag + 100);
+    sleep(ev, Duration.millis(ms)).await;
+    log.add(tag);
+    return tag;
+};
+
+@[testing] const cancel_one = async fn(ev: &mut Loop, log: &mut Log): std.Result(bool, AllocError) {
+    let slow = ev.spawn(nap_with_cleanup(ev, 50, log, 5))?;
+    sleep(ev, Duration.millis(10)).await;
+    return .ok(slow.cancel().await.is_none());
+};
+
+test Task "cancelling a task runs its cleanups and gives nothing" {
+    let mut ev = Loop.init_virtual(std.testing.allocator);
+    defer ev.deinit();
+    let mut log: Log = .{};
+    @expect(ev.run(cancel_one(&mut ev, &mut log))??);
+    @expect(log.is(&.{ 105 }));
+    @expect(ev.now().nanos == Duration.millis(10).nanos);
+}
+
+@[testing] const cancel_finished = async fn(
+    ev: &mut Loop,
+    log: &mut Log,
+): std.Result(Option(u32), AllocError) {
+    let quick = ev.spawn(nap(ev, 5, log, 7))?;
+    sleep(ev, Duration.millis(10)).await;
+    return .ok(quick.cancel().await);
+};
+
+test Task "cancelling a task that finished anyway gives its output" {
+    let mut ev = Loop.init_virtual(std.testing.allocator);
+    defer ev.deinit();
+    let mut log: Log = .{};
+    @expect(ev.run(cancel_finished(&mut ev, &mut log))??? == 7);
+}
+
+@[testing] const detach_one = async fn(ev: &mut Loop, log: &mut Log): std.Result(void, AllocError) {
+    ev.spawn(nap(ev, 5, log, 4))?.detach();
+    sleep(ev, Duration.millis(20)).await;
+    return .ok;
+};
+
+test Task "a detached task runs on and frees itself" {
+    let mut ev = Loop.init_virtual(std.testing.allocator);
+    defer ev.deinit();
+    let mut log: Log = .{};
+    ev.run(detach_one(&mut ev, &mut log))??;
+    @expect(log.is(&.{ 4 }));
+    @expect(ev.tasks == 0);
+}
+
 /// What `Task.cancel` gives
 pub const CancelTask = fn(comptime T: type): type {
     return struct {
@@ -504,7 +597,7 @@ pub const CancelTask = fn(comptime T: type): type {
         /// It's already stopping the task, which it waits for either way
         pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(Option(T))) {
             return match (self.task.poll_cancel(cx)) {
-                .ready(|out|) => .{ .ready = .{ .some = out } },
+                .ready(|out|) => .ready(.some(out)),
                 .pending => .pending,
             };
         };
@@ -518,24 +611,24 @@ impl(T: type) builtin.Future for CancelTask(T) {
 /// Tasks that end together: `wait` waits for all of them and `cancel` stops them. Their outputs
 /// are dropped. Since each task points back at it, a group stays where it was made
 @[pinned] pub const Group = struct {
-    ev: ^mut Loop,
+    ev: &mut Loop,
     head: Option(^mut TaskHeader) = .none,
     count: usize = 0,
-    // Whoever waits for the group to empty
+    /// Whoever waits for the group to empty
     waiter: Option(Waker) = .none,
 
     pub const init = fn(ev: &mut Loop): Group {
-        return .{ .ev = ^mut ev };
+        return .{ .ev = ev };
     };
 
     /// Starts `future` as a task the group owns, polled from the next turn of the loop
     pub const spawn = fn(&mut self, future: auto): std.Result(void, AllocError) {
         const F = @TypeOf(future);
-        let task = self.ev.start(F, &mut future, .{ .some = ^mut self })?;
+        let task = self.ev.start(F, &mut future, .some(^mut self))?;
         let header = ^mut task.header;
         header.group_next = self.head;
-        if (self.head) |first| first.group_prev = .{ .some = header };
-        self.head = .{ .some = header };
+        if (self.head) |first| first.group_prev = .some(header);
+        self.head = .some(header);
         self.count += 1;
         return .ok;
     };
@@ -547,15 +640,15 @@ impl(T: type) builtin.Future for CancelTask(T) {
 
     /// A future that waits for every task, including ones spawned while it waits
     pub const wait = fn(&mut self): GroupWait {
-        return .{ .group = ^mut self, .cancelling = false };
+        return .{ .group = self, .cancelling = false };
     };
 
     /// A future that cancels every task and waits for each to stop
     pub const cancel = fn(&mut self): GroupWait {
-        return .{ .group = ^mut self, .cancelling = true };
+        return .{ .group = self, .cancelling = true };
     };
 
-    // Unlinks a task that finished, and wakes the waiter once none are left
+    /// Unlinks a task that finished, and wakes the waiter once none are left
     const remove = fn(&mut self, header: ^mut TaskHeader): void {
         match (header.group_prev) {
             .some(|p|) => p.group_next = header.group_next,
@@ -568,7 +661,7 @@ impl(T: type) builtin.Future for CancelTask(T) {
         }
     };
 
-    // Asks every task that isn't stopping yet to stop
+    /// Asks every task that isn't stopping yet to stop
     const cancel_all = fn(&mut self): void {
         let mut at = self.head;
         while (at) |header| {
@@ -581,18 +674,55 @@ impl(T: type) builtin.Future for CancelTask(T) {
     };
 };
 
+@[testing]
+const group_wait = async fn(ev: &mut Loop, log: &mut Log): std.Result(usize, AllocError) {
+    let mut tasks: Group = .init(ev);
+    tasks.spawn(nap(ev, 20, log, 2))?;
+    tasks.spawn(nap(ev, 10, log, 1))?;
+    let started = tasks.len();
+    tasks.wait().await;
+    return .ok(started * 10 + tasks.len());
+};
+
+test Group "waits for every task" {
+    let mut ev = Loop.init_virtual(std.testing.allocator);
+    defer ev.deinit();
+    let mut log: Log = .{};
+    @expect(ev.run(group_wait(&mut ev, &mut log))?? == 20);
+    @expect(log.is(&.{ 1, 2 }));
+}
+
+@[testing]
+const group_cancel = async fn(ev: &mut Loop, log: &mut Log): std.Result(void, AllocError) {
+    let mut tasks: Group = .init(ev);
+    defer tasks.cancel().await;
+    tasks.spawn(nap_with_cleanup(ev, 5, log, 1))?;
+    tasks.spawn(nap_with_cleanup(ev, 50, log, 2))?;
+    sleep(ev, Duration.millis(10)).await;
+    return .ok;
+};
+
+test Group "cancelling stops the tasks still running, and runs their cleanups" {
+    let mut ev = Loop.init_virtual(std.testing.allocator);
+    defer ev.deinit();
+    let mut log: Log = .{};
+    ev.run(group_cancel(&mut ev, &mut log))??;
+    @expect(log.is(&.{ 1, 101, 102 }));
+    @expect(ev.now().nanos == Duration.millis(10).nanos);
+}
+
 /// What `Group.wait` and `Group.cancel` give
 pub const GroupWait = struct {
-    group: ^mut Group,
+    group: &mut Group,
     cancelling: bool,
 
     pub const poll = fn(&mut self, cx: &mut Context): Poll(void) {
         if (self.cancelling) self.group.cancel_all();
         if (self.group.count == 0) {
             self.group.waiter = .none;
-            return .{ .ready = {} };
+            return .ready;
         }
-        self.group.waiter = .{ .some = cx.waker };
+        self.group.waiter = .some(cx.waker);
         return .pending;
     };
 
@@ -600,7 +730,7 @@ pub const GroupWait = struct {
     pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(void)) {
         self.cancelling = true;
         return match (self.poll(cx)) {
-            .ready => .{ .ready = .none },
+            .ready => .ready(.none),
             .pending => .pending,
         };
     };
@@ -612,7 +742,7 @@ impl builtin.Future for GroupWait {
 
 /// What `sleep` gives
 @[pinned] pub const Sleep = struct {
-    ev: ^mut Loop,
+    ev: &mut Loop,
     duration: Duration,
     timer: Timer,
     started: bool = false,
@@ -621,12 +751,12 @@ impl builtin.Future for GroupWait {
         if (!self.started) {
             self.started = true;
             self.timer.deadline = self.ev.now().after(self.duration);
-            if (self.duration == Duration.zero) return .{ .ready = {} };
+            if (self.duration == Duration.ZERO) return .ready;
             self.timer.waker = cx.waker;
             self.ev.add_timer(^mut self.timer);
             return .pending;
         }
-        if (!self.timer.linked) return .{ .ready = {} };
+        if (!self.timer.linked) return .ready;
         self.timer.waker = cx.waker;
         return .pending;
     };
@@ -634,12 +764,12 @@ impl builtin.Future for GroupWait {
     /// Stops waiting at once. `.some` when the deadline had passed anyway
     pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(void)) {
         _ = cx;
-        if (!self.started) return .{ .ready = .none };
+        if (!self.started) return .ready(.none);
         if (self.timer.linked) {
             self.ev.remove_timer(^mut self.timer);
-            return .{ .ready = .none };
+            return .ready(.none);
         }
-        return .{ .ready = .{ .some = {} } };
+        return .ready(.some);
     };
 };
 
@@ -650,18 +780,29 @@ impl builtin.Future for Sleep {
 /// A future that is ready once `duration` has passed on `ev`'s clock, timed from its first poll
 pub const sleep = fn(ev: &mut Loop, duration: Duration): Sleep {
     return .{
-        .ev = ^mut ev,
+        .ev = ev,
         .duration = duration,
         .timer = .{ .deadline = .{ .nanos = 0 }, .waker = undefined },
     };
 };
+
+@[testing] const zero_sleep = async fn(ev: &mut Loop): u64 {
+    sleep(ev, Duration.ZERO).await;
+    return ev.now().nanos;
+};
+
+test sleep "a zero sleep is ready at once" {
+    let mut ev = Loop.init_virtual(std.testing.allocator);
+    defer ev.deinit();
+    @expect(ev.run(zero_sleep(&mut ev))? == 0);
+}
 
 /// What `timeout` gives
 pub const Timeout = fn(comptime F: type): type {
     return struct {
         future: F,
         timer: Sleep,
-        // The deadline passed, and the future is being asked to stop
+        /// The deadline passed, and the future is being asked to stop
         expired: bool = false,
 
         pub const poll = fn(&mut self, cx: &mut Context): Poll(Option(OutputOf(F))) {
@@ -669,7 +810,7 @@ pub const Timeout = fn(comptime F: type): type {
                 match (self.future.poll(cx)) {
                     .ready(|out|) => {
                         _ = self.timer.poll_cancel(cx);
-                        return .{ .ready = .{ .some = out } };
+                        return .ready(.some(out));
                     },
                     .pending => {},
                 }
@@ -684,8 +825,8 @@ pub const Timeout = fn(comptime F: type): type {
             _ = self.timer.poll_cancel(cx);
             return match (self.future.poll_cancel(cx)) {
                 .ready(|out|) => match (out) {
-                    .some(|v|) => .{ .ready = .{ .some = .{ .some = v } } },
-                    .none => .{ .ready = .none },
+                    .some(|v|) => .ready(.some(.some(v))),
+                    .none => .ready(.none),
                 },
                 .pending => .pending,
             };
@@ -703,130 +844,6 @@ pub const timeout = fn(ev: &mut Loop, duration: Duration, future: auto): Timeout
     return .{ .future = moved(&mut future), .timer = sleep(ev, duration) };
 };
 
-// What each task did, in order
-@[testing] const Log = struct {
-    entries: [16]u32 = @splat(0),
-    len: usize = 0,
-
-    const add = fn(&mut self, v: u32): void {
-        self.entries[self.len] = v;
-        self.len += 1;
-    };
-
-    const is = fn(&self, want: []u32): bool {
-        return std.mem.eql(u32, self.entries[0..self.len], want);
-    };
-};
-
-// Sleeps `ms` on `ev`'s clock, then records `tag`
-@[testing] const nap = async fn(ev: &mut Loop, ms: u64, log: &mut Log, tag: u32): u32 {
-    sleep(ev, Duration.millis(ms)).await;
-    log.add(tag);
-    return tag;
-};
-
-// Records `tag` when a cancelled run leaves, so tests can see cleanups ran
-@[testing] const nap_with_cleanup = async fn(ev: &mut Loop, ms: u64, log: &mut Log, tag: u32): u32 {
-    defer log.add(tag + 100);
-    sleep(ev, Duration.millis(ms)).await;
-    log.add(tag);
-    return tag;
-};
-
-@[testing] const spawn_three = async fn(ev: &mut Loop, log: &mut Log): u32 {
-    let a = ev.spawn(nap(ev, 30, log, 3))!;
-    let b = ev.spawn(nap(ev, 10, log, 1))!;
-    let c = ev.spawn(nap(ev, 20, log, 2))!;
-    return a.await + b.await * 10 + c.await * 100;
-};
-
-test Loop "a virtual clock jumps straight to each deadline, in order" {
-    let mut ev = Loop.init_virtual(std.testing.allocator);
-    defer ev.deinit();
-    let mut log: Log = .{};
-    let out = ev.run(spawn_three(&mut ev, &mut log))!;
-    @expect(out == 3 + 10 + 200);
-    @expect(log.is(&.{ 1, 2, 3 }));
-    @expect(ev.now().nanos == Duration.millis(30).nanos);
-}
-
-@[testing] const cancel_one = async fn(ev: &mut Loop, log: &mut Log): bool {
-    let slow = ev.spawn(nap_with_cleanup(ev, 50, log, 5))!;
-    sleep(ev, Duration.millis(10)).await;
-    let out = slow.cancel().await;
-    return out.is_none();
-};
-
-test Task "cancelling a task runs its cleanups and gives nothing" {
-    let mut ev = Loop.init_virtual(std.testing.allocator);
-    defer ev.deinit();
-    let mut log: Log = .{};
-    @expect(ev.run(cancel_one(&mut ev, &mut log))!);
-    @expect(log.is(&.{ 105 }));
-    @expect(ev.now().nanos == Duration.millis(10).nanos);
-}
-
-@[testing] const cancel_finished = async fn(ev: &mut Loop, log: &mut Log): u32 {
-    let quick = ev.spawn(nap(ev, 5, log, 7))!;
-    sleep(ev, Duration.millis(10)).await;
-    return quick.cancel().await.unwrap();
-};
-
-test Task "cancelling a task that finished anyway gives its output" {
-    let mut ev = Loop.init_virtual(std.testing.allocator);
-    defer ev.deinit();
-    let mut log: Log = .{};
-    @expect(ev.run(cancel_finished(&mut ev, &mut log))! == 7);
-}
-
-@[testing] const detach_one = async fn(ev: &mut Loop, log: &mut Log): void {
-    ev.spawn(nap(ev, 5, log, 4))!.detach();
-    sleep(ev, Duration.millis(20)).await;
-};
-
-test Task "a detached task runs on and frees itself" {
-    let mut ev = Loop.init_virtual(std.testing.allocator);
-    defer ev.deinit();
-    let mut log: Log = .{};
-    ev.run(detach_one(&mut ev, &mut log))!;
-    @expect(log.is(&.{ 4 }));
-    @expect(ev.tasks == 0);
-}
-
-@[testing] const group_wait = async fn(ev: &mut Loop, log: &mut Log): usize {
-    let mut tasks: Group = .init(ev);
-    tasks.spawn(nap(ev, 20, log, 2))!;
-    tasks.spawn(nap(ev, 10, log, 1))!;
-    let started = tasks.len();
-    tasks.wait().await;
-    return started * 10 + tasks.len();
-};
-
-test Group "waits for every task" {
-    let mut ev = Loop.init_virtual(std.testing.allocator);
-    defer ev.deinit();
-    let mut log: Log = .{};
-    @expect(ev.run(group_wait(&mut ev, &mut log))! == 20);
-    @expect(log.is(&.{ 1, 2 }));
-}
-
-@[testing] const group_cancel = async fn(ev: &mut Loop, log: &mut Log): void {
-    let mut tasks: Group = .init(ev);
-    defer tasks.cancel().await;
-    tasks.spawn(nap_with_cleanup(ev, 5, log, 1))!;
-    tasks.spawn(nap_with_cleanup(ev, 50, log, 2))!;
-    sleep(ev, Duration.millis(10)).await;
-};
-
-test Group "cancelling stops the tasks still running, and runs their cleanups" {
-    let mut ev = Loop.init_virtual(std.testing.allocator);
-    defer ev.deinit();
-    let mut log: Log = .{};
-    ev.run(group_cancel(&mut ev, &mut log))!;
-    @expect(log.is(&.{ 1, 101, 102 }));
-    @expect(ev.now().nanos == Duration.millis(10).nanos);
-}
-
 @[testing] const in_time = async fn(ev: &mut Loop, log: &mut Log): u32 {
     let fast = timeout(ev, Duration.millis(20), nap(ev, 5, log, 1)).await;
     let slow = timeout(ev, Duration.millis(10), nap_with_cleanup(ev, 50, log, 2)).await;
@@ -837,20 +854,9 @@ test timeout "gives the output in time, and cancels the future after" {
     let mut ev = Loop.init_virtual(std.testing.allocator);
     defer ev.deinit();
     let mut log: Log = .{};
-    @expect(ev.run(in_time(&mut ev, &mut log))! == 11);
+    @expect(ev.run(in_time(&mut ev, &mut log))? == 11);
     @expect(log.is(&.{ 1, 102 }));
     @expect(ev.now().nanos == Duration.millis(15).nanos);
-}
-
-@[testing] const zero_sleep = async fn(ev: &mut Loop): u64 {
-    sleep(ev, Duration.zero).await;
-    return ev.now().nanos;
-};
-
-test sleep "a zero sleep is ready at once" {
-    let mut ev = Loop.init_virtual(std.testing.allocator);
-    defer ev.deinit();
-    @expect(ev.run(zero_sleep(&mut ev))! == 0);
 }
 
 @cfg (std.os.HAS_BACKEND) {
@@ -859,10 +865,10 @@ test sleep "a zero sleep is ready at once" {
     };
 
     test Loop "the OS clock sleeps the thread until the deadline" {
-        let mut ev = Loop.init(std.testing.allocator)!;
+        let mut ev = Loop.init(std.testing.allocator)?;
         defer ev.deinit();
         let start = Instant.now();
-        ev.run(real_nap(&mut ev))!;
+        ev.run(real_nap(&mut ev))?;
         @expect(start.elapsed() >= Duration.millis(2));
     }
 }

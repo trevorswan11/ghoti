@@ -38,6 +38,18 @@ pub const comptime_seed = fn(): u64 {
     return @comptimeSeed();
 };
 
+test comptime_seed "is one value, which streams build on" {
+    const seed = comptime_seed();
+    @expect(seed == @comptimeSeed());
+
+    // Each salt gives its own stream, and a stream is the same every time it is made
+    const first = comptime_value(1);
+    const again = comptime_value(1);
+    const other = comptime_value(2);
+    @expect(first == again);
+    @expect(first != other);
+}
+
 /// A stream of values from the compile-time seed.
 /// `salt` is used to tell apart the streams and get different ordering
 pub const comptime_stream = fn(salt: u64): SplitMix64 {
@@ -50,18 +62,6 @@ pub const comptime_value = fn(salt: u64): u64 {
     let mut stream = comptime_stream(salt);
     return stream.next();
 };
-
-test comptime_seed "is one value, which streams build on" {
-    const seed = comptime_seed();
-    @expect(seed == @comptimeSeed());
-
-    // Each salt gives its own stream, and a stream is the same every time it is made
-    const first = comptime_value(1);
-    const again = comptime_value(1);
-    const other = comptime_value(2);
-    @expect(first == again);
-    @expect(first != other);
-}
 
 /// Marsaglia's xorshift64 (shifts 13, 7, 17): one `u64` of state, period
 /// 2^64 - 1. A state of 0 after initialization traps the generator.
@@ -235,7 +235,7 @@ test Xorshift64 "boolean, fill and shuffle" {
     for (0uz..10uz) |i| {
         items[i] = @intCast(u32, i);
     }
-    rng.shuffle(items[0uz..]);
+    rng.shuffle(items[..]);
     let mut sum = 0u32;
     let mut moved = false;
     for (items, 0..) |v, i| {
@@ -251,7 +251,7 @@ test Xorshift64 "boolean, fill and shuffle" {
     /// Panics if the OS fails, which the supported backends never do once booted.
     pub const os_seed = fn(): u64 {
         let mut bytes: [8]u8 = undefined;
-        if (std.os.random_bytes(bytes[0..]) == .err) {
+        if (std.os.random_bytes(bytes[..]) == .err) {
             @panic("std.random.os_seed: the OS gave no random bytes");
         }
         return @bitCast(bytes);

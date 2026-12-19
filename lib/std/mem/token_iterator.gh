@@ -77,6 +77,48 @@ pub const TokenIterator = fn(comptime T: type, comptime delimiter_type: Delimite
     };
 };
 
+test TokenIterator "reset" {
+    {
+        let mut it = tokenize(u8, .any, "   abc def   ghi  ", " ");
+        @expect(eql(u8, it.next()?, "abc"));
+        @expect(eql(u8, it.next()?, "def"));
+        @expect(eql(u8, it.next()?, "ghi"));
+
+        it.reset();
+
+        @expect(eql(u8, it.next()?, "abc"));
+        @expect(eql(u8, it.next()?, "def"));
+        @expect(eql(u8, it.next()?, "ghi"));
+        @expect(it.next() == .none);
+    }
+    {
+        let mut it = tokenize(u8, .sequence, "<><>abc<>def<><>ghi<>", "<>");
+        @expect(eql(u8, it.next()?, "abc"));
+        @expect(eql(u8, it.next()?, "def"));
+        @expect(eql(u8, it.next()?, "ghi"));
+
+        it.reset();
+
+        @expect(eql(u8, it.next()?, "abc"));
+        @expect(eql(u8, it.next()?, "def"));
+        @expect(eql(u8, it.next()?, "ghi"));
+        @expect(it.next() == .none);
+    }
+    {
+        let mut it = tokenize(u8, .scalar, "   abc def   ghi  ", ' ');
+        @expect(eql(u8, it.next()?, "abc"));
+        @expect(eql(u8, it.next()?, "def"));
+        @expect(eql(u8, it.next()?, "ghi"));
+
+        it.reset();
+
+        @expect(eql(u8, it.next()?, "abc"));
+        @expect(eql(u8, it.next()?, "def"));
+        @expect(eql(u8, it.next()?, "ghi"));
+        @expect(it.next() == .none);
+    }
+}
+
 /// Returns an iterator over the slices of `buffer` that are separated by
 /// `delimiter`, skipping empty tokens. `delimiter_type` picks how `delimiter`
 /// is matched:
@@ -121,14 +163,14 @@ test tokenize "with scalar" {
 
     it = tokenize(u8, .scalar, "..\\bob", '\\');
     @expect(eql(u8, it.next()?, ".."));
-    @expect(eql(u8, "..", "..\\bob"[0..it.index]));
+    @expect(eql(u8, "..", "..\\bob"[..it.index]));
     @expect(eql(u8, it.next()?, "bob"));
     @expect(it.next() == .none);
 
     it = tokenize(u8, .scalar, "//a/b", '/');
     @expect(eql(u8, it.next()?, "a"));
     @expect(eql(u8, it.next()?, "b"));
-    @expect(eql(u8, "//a/b", "//a/b"[0..it.index]));
+    @expect(eql(u8, "//a/b", "//a/b"[..it.index]));
     @expect(it.next() == .none);
 
     it = tokenize(u8, .scalar, "|", '|');
@@ -169,48 +211,6 @@ test tokenize "with sequence" {
     @expect(eql(u8, it.next()?, "d><"));
     @expect(it.next() == .none);
     @expect(it.peek() == .none);
-}
-
-test TokenIterator "reset" {
-    {
-        let mut it = tokenize(u8, .any, "   abc def   ghi  ", " ");
-        @expect(eql(u8, it.next()?, "abc"));
-        @expect(eql(u8, it.next()?, "def"));
-        @expect(eql(u8, it.next()?, "ghi"));
-
-        it.reset();
-
-        @expect(eql(u8, it.next()?, "abc"));
-        @expect(eql(u8, it.next()?, "def"));
-        @expect(eql(u8, it.next()?, "ghi"));
-        @expect(it.next() == .none);
-    }
-    {
-        let mut it = tokenize(u8, .sequence, "<><>abc<>def<><>ghi<>", "<>");
-        @expect(eql(u8, it.next()?, "abc"));
-        @expect(eql(u8, it.next()?, "def"));
-        @expect(eql(u8, it.next()?, "ghi"));
-
-        it.reset();
-
-        @expect(eql(u8, it.next()?, "abc"));
-        @expect(eql(u8, it.next()?, "def"));
-        @expect(eql(u8, it.next()?, "ghi"));
-        @expect(it.next() == .none);
-    }
-    {
-        let mut it = tokenize(u8, .scalar, "   abc def   ghi  ", ' ');
-        @expect(eql(u8, it.next()?, "abc"));
-        @expect(eql(u8, it.next()?, "def"));
-        @expect(eql(u8, it.next()?, "ghi"));
-
-        it.reset();
-
-        @expect(eql(u8, it.next()?, "abc"));
-        @expect(eql(u8, it.next()?, "def"));
-        @expect(eql(u8, it.next()?, "ghi"));
-        @expect(it.next() == .none);
-    }
 }
 
 test tokenize "at compile time" {

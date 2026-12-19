@@ -389,7 +389,7 @@ pub const Allocator = struct {
         }
         let new_mem = self.alloc_with_ret_addr(T, new_len, ret_addr)?;
         let copy_len = @min(new_len, mem.len);
-        @memcpy(new_mem[0uz..copy_len], mem[0uz..copy_len]);
+        @memcpy(new_mem[..copy_len], mem[..copy_len]);
         self.free_with_ret_addr(mem, ret_addr);
         return .ok(new_mem);
     };
@@ -408,17 +408,34 @@ pub const Allocator = struct {
             return .err(.out_of_memory);
         }
         let new_buf = self.alloc_with_ret_addr(T, len_with_null, @returnAddress())?;
-        @memcpy(new_buf[0uz..slice.len], slice);
+        @memcpy(new_buf[..slice.len], slice);
         new_buf[slice.len] = @bitCast(0);
 
         // The same slice without the terminator in its length
-        let mut terminated = new_buf[0uz..slice.len];
+        let mut terminated = new_buf[..slice.len];
         return .ok(*@ptrCast(^mut [:0]mut T, ^mut terminated));
     };
 };
 
 @cfg (std.os.HAS_BACKEND) {
     @[testing] const FailingAllocator = std.testing.FailingAllocator;
+
+    /// The `ret_addr` each typed `Allocator` method reported, per operation.
+    @[testing] const Sites = struct {
+        pub create: usize,
+        pub destroy: usize,
+        pub alloc: usize,
+        pub resize: usize,
+        pub remap: usize,
+        pub realloc_remap: usize,
+        pub realloc_alloc: usize,
+        pub realloc_free: usize,
+        pub free: usize,
+        pub dupe: usize,
+        pub dupeZ: usize,
+        pub alloc_layout: usize,
+        pub free_layout: usize,
+    };
 
     /// Records the last `ret_addr` each operation received
     @[testing] const RecordingAllocator = struct {
@@ -435,20 +452,20 @@ pub const Allocator = struct {
         @[inline(.never), testing] pub const exercise = fn(
             &mut self,
             comptime variant: usize,
-        ): Sites {
+        ): std.Result(Sites, AllocError) {
             let a = self.allocator();
             let mut sites: Sites = undefined;
 
-            let p = a.create(u64)!;
+            let p = a.create(u64)?;
             sites.create = self.last_alloc;
             a.destroy(p);
             sites.destroy = self.last_free;
 
-            let buf = a.alloc(u32, 16uz + variant)!;
+            let buf = a.alloc(u32, 16uz + variant)?;
             sites.alloc = self.last_alloc;
             @expect(a.resize(buf, 8uz));
             sites.resize = self.last_resize;
-            let shrunk = match (a.remap(buf[0uz..8uz], 4uz)) {
+            let shrunk = match (a.remap(buf[..8uz], 4uz)) {
                 .some(|s|) => s,
                 .none => {
                     a.free(buf);
@@ -458,26 +475,26 @@ pub const Allocator = struct {
             sites.remap = self.last_remap;
 
             // Growing remap is refused, so realloc allocates, copies and frees.
-            let grown = a.realloc(shrunk, 64uz)!;
+            let grown = a.realloc(shrunk, 64uz)?;
             sites.realloc_remap = self.last_remap;
             sites.realloc_alloc = self.last_alloc;
             sites.realloc_free = self.last_free;
             a.free(grown);
             sites.free = self.last_free;
 
-            let d = a.dupe(u8, "ghoti")!;
+            let d = a.dupe(u8, "ghoti")?;
             sites.dupe = self.last_alloc;
             a.free(d);
-            let z = a.dupeZ(u8, "ghoti")!;
+            let z = a.dupeZ(u8, "ghoti")?;
             sites.dupeZ = self.last_alloc;
             a.free(z);
 
             let layout: Layout = .from_size_align(24uz + variant, 16);
-            let l = a.alloc_layout(layout)!;
+            let l = a.alloc_layout(layout)?;
             sites.alloc_layout = self.last_alloc;
             a.free_layout(l, layout);
             sites.free_layout = self.last_free;
-            return sites;
+            return .ok(sites);
         };
     };
 
@@ -527,27 +544,10 @@ pub const Allocator = struct {
         };
     }
 
-    /// The `ret_addr` each typed `Allocator` method reported, per operation.
-    @[testing] const Sites = struct {
-        pub create: usize,
-        pub destroy: usize,
-        pub alloc: usize,
-        pub resize: usize,
-        pub remap: usize,
-        pub realloc_remap: usize,
-        pub realloc_alloc: usize,
-        pub realloc_free: usize,
-        pub free: usize,
-        pub dupe: usize,
-        pub dupeZ: usize,
-        pub alloc_layout: usize,
-        pub free_layout: usize,
-    };
-
     test Allocator "methods pass the user call site as ret_addr" {
         let mut rec: RecordingAllocator = .{};
-        let x = rec.exercise(0uz);
-        let y = rec.exercise(1uz);
+        let x = rec.exercise(0uz)?;
+        let y = rec.exercise(1uz)?;
 
         @expect(x.create != 0uz and x.create != y.create, "create");
         @expect(x.destroy != 0uz and x.destroy != y.destroy, "destroy");

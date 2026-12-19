@@ -37,62 +37,13 @@ pub const parse_float = fn(
     return parse_in(T, s, false);
 };
 
-/// Parses `s` as `parse_float` does, also accepting what a native float literal can be written as:
-/// - Single '_' separators between digits
-/// - A hex float, `0x` or `0X` then hex digits with an optional '.' and an optional binary
-///   exponent: a 'p' or 'P', an optional sign and decimal digits, as in `0x1.8p3` for 12
-pub const parse_float_literal = fn(
-    comptime T: type,
-    s: []u8,
-): Result(T, ParseFloatError) where (@typeInfo(T) == .float) {
-    return parse_in(T, s, true);
-};
-
-const parse_in = fn(comptime T: type, s: []u8, comptime literal: bool): Result(T, ParseFloatError) {
-    if (s.len == 0) return .err(.empty);
-
-    let negative = s[0] == '-';
-    let rest = if (negative or s[0] == '+') s[1..] else s;
-    if (rest.len == 0) return .err(.invalid);
-    if comptime (!literal) {
-        for (rest) |c| {
-            if (c == '_') return .err(.invalid);
-        }
-    }
-
-    let n = match (parse.parse_number(T, rest, negative, literal)) {
-        .some(|n|) => n,
-        .none => return match (parse.parse_special(T, rest, negative)) {
-            .some(|v|) => .ok(v),
-            .none => .err(.invalid),
-        },
-    };
-    if (n.hex) return .ok(exact.convert_hex(T, n));
-    if (exact.convert_fast(T, n)) |v| return .ok(v);
-
-    if comptime (@bitSizeOf(T) <= 64) {
-        // Dropped digits can't change the rounding when `mantissa + 1` rounds the same way
-        if (lemire.convert(T, n.exponent, n.mantissa)) |fp| {
-            if (!n.many_digits) return .ok(fp.to_float(T, negative));
-            if (lemire.convert(T, n.exponent, n.mantissa + 1)) |fp_up| {
-                if (fp.f == fp_up.f and fp.e == fp_up.e) return .ok(fp.to_float(T, negative));
-            }
-        }
-    }
-    return .ok(decimal.convert_slow(T, rest).to_float(T, negative));
-};
-
-const testing = std.testing;
-const math = std.math;
-
 /// Asserts that `s` parses to exactly `expected`, sign of zero included
 @[testing] const expect_bits = fn(comptime T: type, s: []u8, expected: T): void {
     const Bits = @Int(.unsigned, @bitSizeOf(T));
     let actual = @bitCast(Bits, parse_float_literal(T, s).unwrap());
     let want = @bitCast(Bits, expected);
     if (actual != want) {
-        let mut err = std.io.stderr()!;
-        std.fmt.format(&mut err, "'{}' parsed to {:x} instead of {:x}\n", s, actual, want)!;
+        _ = std.io.eprintln("'{}' parsed to {:x} instead of {:x}", s, actual, want);
         @expect(false);
     }
 };
@@ -172,19 +123,6 @@ test parse_float "rejects literal syntax" {
     @expect(parse_float(f64, "1 ") == .err(ParseFloatError.invalid));
 }
 
-test parse_float_literal "underscores sit between digits" {
-    expect_approx(f64, "0_1_2_3_4_5_6.7_8_9_0_0_0e0_0_1_0", 123456.789000e10);
-    expect_bits(f64, "1_000.5", 1000.5);
-    expect_invalid(f64, "0123456.789000e_0010");
-    expect_invalid(f64, "_0123456.789000e0010");
-    expect_invalid(f64, "0__123456.789000e0010");
-    expect_invalid(f64, "0123456_.789000e0010");
-    expect_invalid(f64, "0123456._789000e0010");
-    expect_invalid(f64, "0123456.789000e0010_");
-    expect_invalid(f64, "0x_1p0");
-    expect_invalid(f64, "0x1_p0");
-}
-
 test parse_float "largest normals" {
     expect_bits(f16, "65504", math.float_max(f16));
     expect_bits(f32, "3.4028234664E38", math.float_max(f32));
@@ -237,58 +175,6 @@ test parse_float "needs the slow path" {
         "2.4703282292062327208828439643411068618252990130716238221279284125033775364e-324",
         math.float_true_min(f64),
     );
-}
-
-test parse_float_literal "hex specials and zeros" {
-    @expect(math.is_positive_inf(parse_float_literal(f32, "0x9999p9999").unwrap()));
-    @expect(math.is_negative_inf(parse_float_literal(f32, "-0x9999p9999").unwrap()));
-    expect_bits(f32, "0x0", 0.0);
-    expect_bits(f32, "-0x0", -0.0f32);
-    expect_bits(f32, "0x0p42", 0.0);
-    expect_bits(f32, "0x0.00000p666", 0.0);
-    expect_invalid(f32, "0x");
-    expect_invalid(f32, "0x.p1");
-    expect_invalid(f32, "0x1p");
-}
-
-@[testing] const check_hex = fn(comptime T: type, max: []u8): void {
-    expect_bits(T, "0x1p0", 1.0);
-    expect_bits(T, "-0x1p-1", -0.5);
-    expect_bits(T, "0x10p+10", 16384.0);
-    expect_bits(T, "0x10p-10", 0.015625);
-    expect_bits(T, "0X1.8P3", 12.0);
-    expect_bits(T, max, math.float_max(T));
-};
-
-test parse_float_literal "hex floats" {
-    check_hex(f16, "0x1.ffcp+15");
-    check_hex(f32, "0x1.fffffeP+127");
-    check_hex(f64, "0x1.fffffffffffffp+1023");
-    check_hex(f80, "0xf.fffffffffffffff7p+16380");
-    check_hex(f128, "0xf.fffffffffffffffffffffffffff8p+16380");
-
-    expect_bits(f16, "0x1p-14", math.float_min(f16));
-    expect_bits(f16, "0x1p-24", math.float_true_min(f16));
-    expect_bits(f32, "0x1p-126", math.float_min(f32));
-    expect_bits(f32, "0x1P-149", math.float_true_min(f32));
-    expect_bits(f64, "0x1p-1022", math.float_min(f64));
-    expect_bits(f64, "0x1p-1074", math.float_true_min(f64));
-    expect_bits(f80, "0x1p-16382", math.float_min(f80));
-    expect_bits(f80, "0x1p-16445", math.float_true_min(f80));
-    expect_bits(f128, "0x1p-16382", math.float_min(f128));
-    expect_bits(f128, "0x1p-16494", math.float_true_min(f128));
-    expect_bits(f128, "0x1.edcb34a235253948765432134674fp-1", 0x1.edcb34a235253948765432134674fp-1);
-    expect_bits(f32, "0x0.ffffffp128", 0x0.ffffffp128);
-    expect_bits(f32, "0x0.1234570p-125", 0x0.1234570p-125);
-}
-
-test parse_float_literal "hex with more digits than the mantissa" {
-    let a = parse_float_literal(f32, "0xffffffffffffffff.0p0").unwrap();
-    let b = @floatCast(f32, parse_float_literal(f128, "0xffffffffffffffff.0p0").unwrap());
-    @expect(a == b);
-    // The dropped digits still decide a tie
-    expect_bits(f64, "0x1.00000000000008p0", 1.0);
-    expect_bits(f64, "0x1.000000000000080000000000000000001p0", 1.0000000000000002);
 }
 
 /// Formats `value` with the shortest round trip digits and parses it back
@@ -367,3 +253,116 @@ test parse_float "round trips wide floats through formatting" {
         if (math.is_finite(x) and (wide >> 64) & 0x7fff != 0) round_trip(f80, x);
     }
 }
+
+/// Parses `s` as `parse_float` does, also accepting what a native float literal can be written as:
+/// - Single '_' separators between digits
+/// - A hex float, `0x` or `0X` then hex digits with an optional '.' and an optional binary
+///   exponent: a 'p' or 'P', an optional sign and decimal digits, as in `0x1.8p3` for 12
+pub const parse_float_literal = fn(
+    comptime T: type,
+    s: []u8,
+): Result(T, ParseFloatError) where (@typeInfo(T) == .float) {
+    return parse_in(T, s, true);
+};
+
+test parse_float_literal "underscores sit between digits" {
+    expect_approx(f64, "0_1_2_3_4_5_6.7_8_9_0_0_0e0_0_1_0", 123456.789000e10);
+    expect_bits(f64, "1_000.5", 1000.5);
+    expect_invalid(f64, "0123456.789000e_0010");
+    expect_invalid(f64, "_0123456.789000e0010");
+    expect_invalid(f64, "0__123456.789000e0010");
+    expect_invalid(f64, "0123456_.789000e0010");
+    expect_invalid(f64, "0123456._789000e0010");
+    expect_invalid(f64, "0123456.789000e0010_");
+    expect_invalid(f64, "0x_1p0");
+    expect_invalid(f64, "0x1_p0");
+}
+
+test parse_float_literal "hex specials and zeros" {
+    @expect(math.is_positive_inf(parse_float_literal(f32, "0x9999p9999").unwrap()));
+    @expect(math.is_negative_inf(parse_float_literal(f32, "-0x9999p9999").unwrap()));
+    expect_bits(f32, "0x0", 0.0);
+    expect_bits(f32, "-0x0", -0.0f32);
+    expect_bits(f32, "0x0p42", 0.0);
+    expect_bits(f32, "0x0.00000p666", 0.0);
+    expect_invalid(f32, "0x");
+    expect_invalid(f32, "0x.p1");
+    expect_invalid(f32, "0x1p");
+}
+
+@[testing] const check_hex = fn(comptime T: type, max: []u8): void {
+    expect_bits(T, "0x1p0", 1.0);
+    expect_bits(T, "-0x1p-1", -0.5);
+    expect_bits(T, "0x10p+10", 16384.0);
+    expect_bits(T, "0x10p-10", 0.015625);
+    expect_bits(T, "0X1.8P3", 12.0);
+    expect_bits(T, max, math.float_max(T));
+};
+
+test parse_float_literal "hex floats" {
+    check_hex(f16, "0x1.ffcp+15");
+    check_hex(f32, "0x1.fffffeP+127");
+    check_hex(f64, "0x1.fffffffffffffp+1023");
+    check_hex(f80, "0xf.fffffffffffffff7p+16380");
+    check_hex(f128, "0xf.fffffffffffffffffffffffffff8p+16380");
+
+    expect_bits(f16, "0x1p-14", math.float_min(f16));
+    expect_bits(f16, "0x1p-24", math.float_true_min(f16));
+    expect_bits(f32, "0x1p-126", math.float_min(f32));
+    expect_bits(f32, "0x1P-149", math.float_true_min(f32));
+    expect_bits(f64, "0x1p-1022", math.float_min(f64));
+    expect_bits(f64, "0x1p-1074", math.float_true_min(f64));
+    expect_bits(f80, "0x1p-16382", math.float_min(f80));
+    expect_bits(f80, "0x1p-16445", math.float_true_min(f80));
+    expect_bits(f128, "0x1p-16382", math.float_min(f128));
+    expect_bits(f128, "0x1p-16494", math.float_true_min(f128));
+    expect_bits(f128, "0x1.edcb34a235253948765432134674fp-1", 0x1.edcb34a235253948765432134674fp-1);
+    expect_bits(f32, "0x0.ffffffp128", 0x0.ffffffp128);
+    expect_bits(f32, "0x0.1234570p-125", 0x0.1234570p-125);
+}
+
+test parse_float_literal "hex with more digits than the mantissa" {
+    let a = parse_float_literal(f32, "0xffffffffffffffff.0p0").unwrap();
+    let b = @floatCast(f32, parse_float_literal(f128, "0xffffffffffffffff.0p0").unwrap());
+    @expect(a == b);
+    // The dropped digits still decide a tie
+    expect_bits(f64, "0x1.00000000000008p0", 1.0);
+    expect_bits(f64, "0x1.000000000000080000000000000000001p0", 1.0000000000000002);
+}
+
+const parse_in = fn(comptime T: type, s: []u8, comptime literal: bool): Result(T, ParseFloatError) {
+    if (s.len == 0) return .err(.empty);
+
+    let negative = s[0] == '-';
+    let rest = if (negative or s[0] == '+') s[1..] else s;
+    if (rest.len == 0) return .err(.invalid);
+    if comptime (!literal) {
+        for (rest) |c| {
+            if (c == '_') return .err(.invalid);
+        }
+    }
+
+    let n = match (parse.parse_number(T, rest, negative, literal)) {
+        .some(|n|) => n,
+        .none => return match (parse.parse_special(T, rest, negative)) {
+            .some(|v|) => .ok(v),
+            .none => .err(.invalid),
+        },
+    };
+    if (n.hex) return .ok(exact.convert_hex(T, n));
+    if (exact.convert_fast(T, n)) |v| return .ok(v);
+
+    if comptime (@bitSizeOf(T) <= 64) {
+        // Dropped digits can't change the rounding when `mantissa + 1` rounds the same way
+        if (lemire.convert(T, n.exponent, n.mantissa)) |fp| {
+            if (!n.many_digits) return .ok(fp.to_float(T, negative));
+            if (lemire.convert(T, n.exponent, n.mantissa + 1)) |fp_up| {
+                if (fp.f == fp_up.f and fp.e == fp_up.e) return .ok(fp.to_float(T, negative));
+            }
+        }
+    }
+    return .ok(decimal.convert_slow(T, rest).to_float(T, negative));
+};
+
+const testing = std.testing;
+const math = std.math;

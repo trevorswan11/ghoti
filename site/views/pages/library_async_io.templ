@@ -39,22 +39,25 @@ templ LibraryAsyncIoPage() {
 	</ul>
 	<h2>Readers and Writers</h2>
 	<ul>
-		<li><code>{ "std.async.io.Reader" }</code> is the interface for things read a little at a time: <code>{ "read(&mut self, buf)" }</code> waits until something arrives and gives how much, 0 at the end. <code>{ "read_all" }</code> reads until the buffer is full or the input ends</li>
+		<li><code>{ "std.async.io.Reader" }</code> is the interface for things read a little at a time: <code>{ "read(&mut self, buf)" }</code> waits until something arrives and gives <code>{ ".some(n)" }</code>, or <code>{ ".none" }</code> at the end of the input. <code>{ "read_all" }</code> reads until the buffer is full or the input ends</li>
 		<li><code>{ "std.async.io.Writer" }</code> is its partner: <code>{ "write(&mut self, buf)" }</code> takes some of <code>buf</code>, and <code>{ "write_all" }</code> takes all of it</li>
 		<li><code>TcpStream</code> and <code>PipeEnd</code> implement both. A type of your own implements <code>read</code> or <code>write</code> and gets the rest</li>
-		<li><code>{ "BufferedReader(R, size)" }</code> reads its inner reader <code>size</code> bytes at a time, so many small reads cost one, and adds <code>{ "read_until" }</code> and <code>{ "read_line" }</code>. <code>{ "BufferedWriter(W, size)" }</code> gathers small writes until it's full or flushed, and must be flushed before it's dropped</li>
+		<li><code>{ "BufferedReader(R)" }</code> borrows a reader and a buffer you give it, <code>{ ".init(&mut stream, space[..])" }</code>, so the stream stays yours to write to and close. It reads a buffer at a time, so many small reads cost one, and adds <code>{ "read_until" }</code> and <code>{ "read_line" }</code>, which give <code>{ ".none" }</code> at the end of the input, or a <code>Delimited</code>: the bytes read, and whether they end at the delimiter</li>
+		<li><code>{ "BufferedWriter(W)" }</code> borrows a writer and a buffer the same way, and gathers small writes until it's full or flushed. It must be flushed before it's dropped</li>
+		<li>Both take only a type that implements <code>Reader</code> or <code>Writer</code></li>
 	</ul>
 	<p>A whole echo server, with a task per connection, sending back each line it reads:</p>
 	<pre>
 		<code class="language-ghoti">
 			{ `const echo_lines = async fn(conn: net.TcpStream): Result(void, Error) {
-    let mut reader = std.async.io.BufferedReader(net.TcpStream, 256).init(conn);
-    defer reader.inner.close();
+    let mut stream = conn;
+    defer stream.close();
+    let mut space: [256]u8 = undefined;
+    let mut reader = std.async.io.BufferedReader(net.TcpStream).init(&mut stream, space[..]);
     let mut line: [256]u8 = undefined;
     loop {
-        let n = reader.read_line(line[0..]).await?;
-        if (n == 0) return .ok;
-        reader.inner.write_all(line[0..n]).await?;
+        let .some(|got|) = reader.read_line(line[..]).await? else return .ok;
+        stream.write_all(got.bytes).await?;
     }
 };
 

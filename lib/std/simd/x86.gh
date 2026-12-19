@@ -1,4 +1,6 @@
 //! x86 vector operations the portable builtins don't cover, under their C intrinsic names.
+@cfg (arch == .x86_64 or arch == .x86);
+
 import std;
 
 const u8x16 = @Vector(16, u8);

@@ -10,7 +10,7 @@ pub const CpuFeatureSet = builtin.CpuFeatureSet;
 pub const target = builtin.cpu;
 
 /// A well-informed estimate of the cache line size for the CPU the compiled for
-pub const cache_line_size = @cfgValue(
+pub const CACHE_LINE_SIZE = @cfgValue(
     // x86_64: Starting from Intel's Sandy Bridge, the spatial prefetcher pulls in pairs of 64-byte cache lines at a time.
     // - https://www.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-optimization-manual.pdf
     // - https://github.com/facebook/folly/blob/1b5288e6eea6df074758f877c849b6e73bbb9fbb/folly/lang/Align.h#L107
@@ -65,6 +65,17 @@ pub const detect = fn(): builtin.CpuFeatureSet {
     return set;
 };
 
+test detect "finds every feature the code was compiled for" {
+    let found = detect();
+    for (0..found.words.len) |i| {
+        @expect((found.words[i] & builtin.cpu.features.words[i]) == builtin.cpu.features.words[i]);
+    }
+    @cfg (arch == .x86_64) {
+        @expect(found.has(.sse2));
+        @expect(found.has(.@"64bit"));
+    }
+}
+
 /// Whether bit `n` of `word` is set
 const bit = fn(word: u64, n: u6): bool {
     return ((word >> @as(u64, n)) & 1) != 0;
@@ -92,7 +103,7 @@ const bit = fn(word: u64, n: u6): bool {
             return .{ .eax = a, .ebx = b, .ecx = c, .edx = d };
         };
 
-        // The register state the OS saves on a context switch (XCR0)
+        /// The register state the OS saves on a context switch (XCR0)
         const xgetbv = fn(): u64 {
             let mut lo: u32 = 0;
             let mut hi: u32 = 0;
@@ -264,7 +275,7 @@ const bit = fn(word: u64, n: u6): bool {
         const AT_HWCAP: u64 = 16;
         const AT_HWCAP2: u64 = 26;
 
-        // A little-endian `u64` at byte `at` of `bytes`
+        /// A little-endian `u64` at byte `at` of `bytes`
         const read_word = fn(bytes: []u8, at: usize): u64 {
             let mut out: u64 = 0;
             for (0..8) |i| {
@@ -284,22 +295,16 @@ const bit = fn(word: u64, n: u6): bool {
             }
         };
 
-        // The kernel's `AT_HWCAP` and `AT_HWCAP2`, from the auxiliary vector
+        /// The kernel's `AT_HWCAP` and `AT_HWCAP2`, from the auxiliary vector
         const hwcaps = fn(): [2]u64 {
             let mut caps: [2]u64 = .{ 0, 0 };
-            let handle = match (std.os.open("/proc/self/auxv", std.os.O_RDONLY, 0)) {
-                .ok(|h|) => h,
-                .err => return caps,
-            };
+            let .ok(|handle|) = std.os.open("/proc/self/auxv", std.os.O_RDONLY, 0) else return caps;
             defer _ = std.os.close(handle);
 
             let mut buf: [4096]u8 = undefined;
             let mut len: usize = 0;
             while (len < buf.len) {
-                let got = match (std.os.read(handle, buf[len..])) {
-                    .ok(|n|) => n,
-                    .err => break,
-                };
+                let .ok(|got|) = std.os.read(handle, buf[len..]) else break;
                 if (got == 0) {
                     break;
                 }
@@ -308,8 +313,8 @@ const bit = fn(word: u64, n: u6): bool {
 
             let mut at: usize = 0;
             while (at + 16 <= len) : (at += 16) {
-                let kind = read_word(buf[0..len], at);
-                let value = read_word(buf[0..len], at + 8);
+                let kind = read_word(buf[..len], at);
+                let value = read_word(buf[..len], at + 8);
                 if (kind == AT_NULL) {
                     break;
                 }
@@ -373,7 +378,7 @@ const bit = fn(word: u64, n: u6): bool {
     ): i32;
 
     const aarch64_macos = struct {
-        // Whether the `hw.optional` sysctl `name` reads as a nonzero integer
+        /// Whether the `hw.optional` sysctl `name` reads as a nonzero integer
         const has = fn(name: [:0]u8): bool {
             let mut value: u32 = 0;
             let mut len: usize = 4;
@@ -450,17 +455,6 @@ const bit = fn(word: u64, n: u6): bool {
     };
 }
 
-test detect "finds every feature the code was compiled for" {
-    let found = detect();
-    for (0..found.words.len) |i| {
-        @expect((found.words[i] & builtin.cpu.features.words[i]) == builtin.cpu.features.words[i]);
-    }
-    @cfg (arch == .x86_64) {
-        @expect(found.has(.sse2));
-        @expect(found.has(.@"64bit"));
-    }
-}
-
 @cfg (arch == .x86_64) {
     @[testing, target_features(.avx2)] const sum_avx2 = fn(xs: []i32): i32 {
         let mut total: i32 = 0;
@@ -473,7 +467,7 @@ test detect "finds every feature the code was compiled for" {
     test sum_avx2 "runs where detect finds its target features" {
         const xs: [8]i32 = .{ 1, 2, 3, 4, 5, 6, 7, 8 };
         if (detect().has(.avx2)) {
-            @expect(sum_avx2(xs[0..]) == 36);
+            @expect(sum_avx2(xs[..]) == 36);
         }
     }
 }

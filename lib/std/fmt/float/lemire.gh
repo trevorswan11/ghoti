@@ -97,6 +97,20 @@ pub const convert = fn(comptime T: type, q: i64, w: u64): Option(Fp) {
     return .some(.{ .f = mantissa, .e = power2 });
 };
 
+test convert "an exact tie rounds to even" {
+    // 2^24 + 1 is halfway between the f32s 2^24 and 2^24 + 2
+    let fp = convert(f32, 0, 16777217).unwrap();
+    @expect(fp.f == 0 and fp.e == 127 + 24);
+    let up = convert(f32, 0, 16777219).unwrap();
+    @expect(up.f == 2 and up.e == 127 + 24);
+}
+
+test convert "out of range" {
+    @expect(convert(f64, -400, 1).unwrap().f == 0);
+    @expect(convert(f64, 400, 1).unwrap().e == 0x7ff);
+    @expect(convert(f64, 0, 0).unwrap().e == 0);
+}
+
 /// `floor(log2(10^q)) + 63`, from `217706 / 2^16` approximating log2(10) over every finite exponent
 const power = fn(q: i32): i32 {
     return ((q *% (152170 + 65536)) >> 16) + 63;
@@ -130,17 +144,3 @@ const product_approx = fn(q: i64, w: u64, comptime precision: comptime_int): Pro
     }
     return first;
 };
-
-test convert "an exact tie rounds to even" {
-    // 2^24 + 1 is halfway between the f32s 2^24 and 2^24 + 2
-    let fp = convert(f32, 0, 16777217).unwrap();
-    @expect(fp.f == 0 and fp.e == 127 + 24);
-    let up = convert(f32, 0, 16777219).unwrap();
-    @expect(up.f == 2 and up.e == 127 + 24);
-}
-
-test convert "out of range" {
-    @expect(convert(f64, -400, 1).unwrap().f == 0);
-    @expect(convert(f64, 400, 1).unwrap().e == 0x7ff);
-    @expect(convert(f64, 0, 0).unwrap().e == 0);
-}

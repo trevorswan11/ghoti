@@ -62,6 +62,87 @@ pub const Error = ParseIntError || ParseFloatError || std.io.Error ||
 import "formatter.gh" as formatter_;
 
 pub const Formatter = formatter_.Formatter;
+
+test Formatter "keeps a comptime_int's full range" {
+    let mut backing: [64]u8 = undefined;
+    let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
+    let mut f: Formatter = .new(&mut stream, .{});
+    @expect(f.value(340282366920938463463374607431768211455) == .ok);
+    @expect(f.value(-9223372036854775809) == .ok);
+    @expect(backing[..stream.pos] == "340282366920938463463374607431768211455-9223372036854775809");
+}
+
+/// Formats with `format` into a scratch buffer and expects `expected`
+@[testing] const check = fn(expected: []u8, comptime fmt: []u8, args...): void {
+    let mut backing: [256]u8 = undefined;
+    match (buf_print(backing[..], fmt, args...)) {
+        .ok(|written|) => {
+            if (expected != written) {
+                _ = std.io.eprintln("expected '{}' but got '{}'", expected, written);
+                @expect(false);
+            }
+        },
+        .err(|e|) => {
+            _ = std.io.eprintln("expected '{}' but formatting failed with {}", expected, e);
+            @expect(false, "format failed");
+        },
+    }
+};
+
+/// Nested format strings, and padding the whole of what they write
+@[testing] const Span = struct {
+    pub lo: u32,
+    pub hi: u32,
+};
+
+@[testing] impl Display for Span {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        return f.padded(
+            self,
+            fn(span: &Span, inner: &mut Formatter): Result(void, Error) {
+                return inner.print("{}..{}", span.lo, span.hi);
+            },
+        );
+    };
+}
+
+test Formatter "print nests a format string and padded pads what it writes" {
+    let span: Span = .{ .lo = 2, .hi = 10 };
+    check("2..10", "{}", span);
+    check("   2..10", "{:>8}", span);
+    check("*2..10**", "{:*^8}", span);
+    check("2..10", "{:2}", span);
+}
+
+/// Only `Debug`, and through the builder its derive would use
+@[testing] const Celsius = struct {
+    pub degrees: i32,
+};
+
+@[testing] impl Debug for Celsius {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        let mut s = f.debug_struct();
+        return s.field("degrees", self.degrees).field("unit", "C").finish();
+    };
+}
+
+test Formatter "the builders a hand-written impl uses" {
+    let c: Celsius = .{ .degrees = -3 };
+    check(".{ .degrees = -3, .unit = \"C\" }", "{:?}", c);
+    check(".{\n    .degrees = -3,\n    .unit = \"C\",\n}", "{:#?}", c);
+}
+
+test Formatter "value takes the interface a type has" {
+    let mut backing: [64]u8 = undefined;
+    let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
+    let mut f: Formatter = .new(&mut stream, .{});
+    let c: Celsius = .{ .degrees = 1 };
+    @expect(f.value(c) == .ok);
+    @expect(f.value(" ") == .ok);
+    @expect(f.value_with("q", .{ .debug = true }) == .ok);
+    @expect(backing[..stream.pos] == ".{ .degrees = 1, .unit = \"C\" } \"q\"");
+}
+
 pub const DebugStruct = formatter_.DebugStruct;
 pub const DebugList = formatter_.DebugList;
 pub const DebugTuple = formatter_.DebugTuple;
@@ -75,6 +156,37 @@ test {
 /// - Native types implement it already
 pub const Display =
     interface { pub const format = fn(&self, f: &mut Formatter): Result(void, Error); };
+
+@[testing, derive(Debug)] const Point = struct {
+    pub x: i32,
+    pub y: i32,
+};
+
+// The spec reaches the fields, so `{:+}` signs both
+@[testing] impl Display for Point {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        f.write_byte('(')?;
+        f.value(self.x)?;
+        f.write_all(", ")?;
+        f.value(self.y)?;
+        return f.write_byte(')');
+    };
+}
+
+test Display "formats a user type" {
+    let p: Point = .{ .x = 3, .y = -4 };
+    check("(3, -4)", "{}", p);
+    check("(+3, -4)", "{:+}", p);
+    check("at (3, -4)!", "at {}!", p);
+    check(".{ .x = 3, .y = -4 }", "{:?}", p);
+}
+
+test Display "is what {} needs, and Debug what {:?} needs" {
+    comptime @expect(@implements(Point, Display) and @implements(Point, Debug));
+    comptime @expect(!@implements(Celsius, Display) and @implements(Celsius, Debug));
+    comptime @expect(@implements(i32, Display) and @implements([]u8, Debug));
+    comptime @expect(@implements(std.Option(i32), Debug) and !@implements(std.Option(Span), Debug));
+}
 
 /// How a value reads inside a `{:?}`: for developers, and derivable.
 /// The default writes:
@@ -122,8 +234,130 @@ pub const Debug = interface {
     };
 };
 
+@[testing, derive(Debug)] const Slot = struct {
+    pub num: u32,
+    pub count: i32,
+};
+
+@[testing, derive(Debug)] const Empty = struct {};
+
+test Debug "derived for a struct" {
+    let s: Slot = .{ .num = 10, .count = 2 };
+    check(".{ .num = 10, .count = 2 }", "{:?}", s);
+    check(".{ .num = a, .count = 2 }", "{:x?}", s);
+    check(".{ }", "{:?}", Empty{});
+    check(".{ }", "{:#?}", Empty{});
+}
+
+@[testing, derive(Debug)] const Shelf = struct {
+    pub slot: Slot,
+    pub label: []u8,
+    pub at: Point,
+};
+
+test Debug "derived for nested structs, with the fields' own impls" {
+    let shelf: Shelf =
+        .{ .slot = .{ .num = 1, .count = -1 }, .label = "top", .at = .{ .x = 3, .y = -4 } };
+    check(
+        ".{ .slot = .{ .num = 1, .count = -1 }, .label = \"top\", .at = .{ .x = 3, .y = -4 } }",
+        "{:?}",
+        shelf,
+    );
+    check(
+        \\.{
+        \\    .slot = .{
+        \\        .num = 1,
+        \\        .count = -1,
+        \\    },
+        \\    .label = "top",
+        \\    .at = .{
+        \\        .x = 3,
+        \\        .y = -4,
+        \\    },
+        \\}
+        ,
+        "{:#?}",
+        shelf,
+    );
+}
+
+@[testing, derive(Debug)] const Shape = union(enum) {
+    circle: u32,
+    rect: Slot,
+    empty: void,
+};
+
+@[testing, derive(Debug)] const Raw = union(void) { a: u32, b: f32 };
+
+@[testing, derive(Debug)] const Hue = enum { red, green };
+
+test Debug "derived for unions and enums" {
+    let circle: Shape = .{ .circle = 5 };
+    let rect: Shape = .{ .rect = .{ .num = 2, .count = 4 } };
+    let empty: Shape = .{ .empty = {} };
+    check(".{ .circle = 5 }", "{:?}", circle);
+    check(".{ .rect = .{ .num = 2, .count = 4 } }", "{:?}", rect);
+    check(".{ .empty = void }", "{:?}", empty);
+
+    let raw: Raw = .{ .a = 1 };
+    check(".{ ... }", "{:?}", raw);
+    check("green", "{:?}", Hue.green);
+    check("[red, green]", "{:?}", [_]Hue{ .red, .green });
+}
+
+@[testing, derive(Debug)] const Boxed = fn(comptime T: type): type {
+    return struct { pub inner: T };
+};
+
+test Debug "derived for a type constructor's instances whose fields allow it" {
+    let b: Boxed(i32) = .{ .inner = 4 };
+    check(".{ .inner = 4 }", "{:?}", b);
+    comptime @expect(@implements(Boxed(Slot), Debug));
+    comptime @expect(!@implements(Boxed(Span), Debug));
+}
+
+test Debug "a tuple lists its elements by position" {
+    let t = .{ 1, true, "ab" };
+    check(".{ 1, true, \"ab\" }", "{:?}", t);
+    check(".{ .{ a, b }, .{ .num = c, .count = 2 } }", "{:x?}", .{
+        .{ 10, 11 },
+        Slot{ .num = 12, .count = 2 },
+    });
+    check(".{}", "{:?}", .{});
+    check(".{ 7 }", "{:?}", @as(extern struct { u8 }, .{ 7 }));
+    check(".{\n    1,\n    .{\n        2,\n    },\n}", "{:#?}", .{ 1, .{ 2 } });
+    comptime @expect(@implements(struct { i32, []u8 }, Debug));
+    comptime @expect(
+        !@implements(struct { i32 }, Display) and !@implements(struct { Span }, Debug),
+    );
+}
+
+test Debug "an anonymous struct reads as the literal that makes it" {
+    check(".{ .a = 1, .b = true }", "{:?}", .{ .a = 1, .b = true });
+    check(".{ .p = .{ 1, 2 }, .s = .{ .num = a, .count = 2 } }", "{:x?}", .{
+        .p = .{ 1, 2 },
+        .s = Slot{ .num = 10, .count = 2 },
+    });
+    check(".{\n    .a = 1,\n}", "{:#?}", .{ .a = 1 });
+    comptime @expect(@implements(@TypeOf(.{ .a = 1 }), Debug));
+    comptime @expect(!@implements(@TypeOf(.{ .a = 1 }), Display));
+    comptime @expect(!@implements(@TypeOf(.{ .s = Span{ .lo = 0, .hi = 1 } }), Debug));
+}
+
 /// A field marker that leaves the field out of a derived `Debug`
 pub const Skip = struct {};
+
+/// `Span` has no `Debug`, which a skipped field doesn't need
+@[testing, derive(Debug)] const Cached = struct {
+    pub key: u32,
+    @[mark(Skip)] pub scratch: Span,
+    @[mark(std.cmp.Skip)] pub hits: u32,
+};
+
+test Skip "leaves a field out of a derived Debug, where std.cmp.Skip doesn't" {
+    let c: Cached = .{ .key = 1, .scratch = .{ .lo = 0, .hi = 1 }, .hits = 3 };
+    check(".{ .key = 1, .hits = 3 }", "{:?}", c);
+}
 
 pub const Case = enum : u1 { lower, upper };
 
@@ -159,6 +393,177 @@ pub const format = fn(w: &mut impl Writer, comptime fmt: []u8, args...): Result(
     return .ok;
 };
 
+/// Formats with `format` and expects it to fail with `expected`
+@[testing] const check_err = fn(expected: Error, comptime fmt: []u8, args...): void {
+    let mut backing: [256]u8 = undefined;
+    match (buf_print(backing[..], fmt, args...)) {
+        .ok => {
+            @expect(false, "format succeeded");
+        },
+        .err(|e|) => {
+            @expect(e == expected);
+        },
+    }
+};
+
+test format "literals and escapes" {
+    check("", "");
+    check("no placeholders", "no placeholders");
+    check("{}", "{{}}");
+    check("a{b}c", "a{{b}}c");
+    check("{7}", "{{{}}}", 7);
+}
+
+test format "integers" {
+    check("42", "{}", 42);
+    check("-42", "{}", -42);
+    check("x = 7, y = -3", "x = {}, y = {}", 7u8, -3i64);
+    check("0xff", "{:#x}", 255u32);
+    check("99 1a9", "{:x} {:x}", 0x99u16, 0x1a9u16);
+    check("   42|42   ", "{:5}|{:<5}", 42u16, 42u16);
+    check("00042", "{:05}", 42);
+    check("+5", "{:+}", 5i32);
+    check("A", "{:c}", 65u8);
+    check("12", "{}", 12uz);
+    check(
+        "340282366920938463463374607431768211455",
+        "{}",
+        340282366920938463463374607431768211455u128,
+    );
+}
+
+test format "keeps a comptime_int argument's full range" {
+    check("340282366920938463463374607431768211455", "{}", 340282366920938463463374607431768211455);
+    check("-9223372036854775809", "{}", -9223372036854775809);
+    check("18446744073709551615 -2147483649", "{} {}", 18446744073709551615, -2147483649);
+    check("0 1 ff", "{} {} {:x}", 0, 1, 255);
+}
+
+test format "floats" {
+    check("1.5", "{}", 1.5);
+    check("0.1", "{}", 0.1);
+    check("3.14", "{:.2}", 3.14159f64);
+    check("1.5e0", "{:e}", 1.5f32);
+    check("  2.50", "{:6.2}", 2.5f64);
+}
+
+test format "text, bools, and enums" {
+    const Color = enum { red, green };
+
+    let s: []u8 = "hi";
+    check("hi", "{}", s);
+    check("lit", "{}", "lit");
+    check("hi   |   hi", "{:<5}|{:>5}", s, s);
+    check("he", "{:.2}", "hello");
+    check("true false", "{} {}", true, false);
+    check("green", "{}", Color.green);
+    check("void", "{}", {});
+}
+
+test format "quotes and escapes text under {:?}" {
+    const Color = enum { red, green };
+
+    check("\"hi\"", "{:?}", "hi");
+    check("\"a\\nb\\t\\\"c\\\\\"", "{:?}", "a\nb\t\"c\\");
+    check("\"\\x01\\x7f\"", "{:?}", "\x01\x7f");
+    check("  \"ab\"", "{:>6?}", "ab");
+    check("\"ab\"", "{:.2?}", "abc");
+    // Words that aren't strings stay bare
+    check("true green", "{:?} {:?}", true, Color.green);
+    // `?` follows a kind
+    check("ff", "{:x?}", 255u8);
+}
+
+test format "options and results" {
+    let some: std.Option(i32) = .some(5);
+    let none: std.Option(i32) = .none;
+    let ok: std.Result(u8, Error) = .ok(7);
+    let err: std.Result(u8, Error) = .err(.bad_spec);
+    check("some(5) none", "{:?} {:?}", some, none);
+    check("ok(7) err(bad_spec)", "{:?} {:?}", ok, err);
+    check("some(0x5)", "{:#x?}", some);
+    check("some(\"hi\")", "{:?}", @as(std.Option([]u8), .some("hi")));
+}
+
+test format "a reference's address with {:p}" {
+    let n: u32 = 9;
+    let r: &u32 = &n;
+    let mut backing: [32]u8 = undefined;
+    match (buf_print(backing[..], "{:p} {}", r, r)) {
+        .ok(|written|) => {
+            @expect("0x" == written[..2]);
+            @expect(written[written.len - 2] == ' ' and written[written.len - 1] == '9');
+        },
+        .err => {
+            @expect(false, "format failed");
+        },
+    }
+}
+
+test format "vectors, as lists of their lanes" {
+    let v: @Vector(4, i32) = .{ 1, -2, 3, 4 };
+    check("[1, -2, 3, 4]", "{}", v);
+    let w: @Vector(3, u8) = .{ 10, 11, 255 };
+    check("[a, b, ff]", "{:x?}", w);
+    comptime @expect(@implements(@Vector(4, i32), Display) and @implements(@Vector(2, f32), Debug));
+    comptime @expect(@implements(f16, Display) and @implements(f128, Debug));
+}
+
+test format "arrays, slices, and references" {
+    let nums = [_]i32{ 1, -2, 3 };
+    check("[1, -2, 3]", "{}", nums);
+    check("[1, -2, 3]", "{}", nums[..]);
+    check("[0x1, 0xa]", "{:#x}", [_]u16{ 1, 10 }[..]);
+    let n: u32 = 9;
+    check("9", "{}", &n);
+
+    let mut backing: [32]u8 = undefined;
+    let p = ^n;
+    match (buf_print(backing[..], "{:p}", p)) {
+        .ok(|written|) => {
+            @expect(written.len > 2 and "0x" == written[..2]);
+        },
+        .err => {
+            @expect(false, "format failed");
+        },
+    }
+}
+
+test format "explicit and reused argument indices" {
+    check("b a", "{1} {0}", "a", "b");
+    check("x x", "{0} {0}", "x");
+    check("1 2 1", "{} {} {0}", 1, 2);
+    check("1 1 2", "{} {0} {}", 1, 2);
+}
+
+test format "reports runtime spec errors" {
+    check_err(.bad_spec, "{:x}", true);
+    check_err(.bad_spec, "{:d}", "text");
+    check_err(.bad_arg, "{:c}", 300u16);
+    let mut tiny: [2]u8 = undefined;
+    @expect(buf_print(tiny[..], "{}", 12345) == .err);
+}
+
+/// A writer with room for nothing, so every write fails
+@[testing] const Full = struct {};
+
+@[testing] impl std.io.Writer for Full {
+    const Error = std.io.Error;
+    pub const write = fn(&mut self, bytes: []u8): std.Result(usize, std.io.Error) {
+        _ = self;
+        _ = bytes;
+        return .err(.no_space);
+    };
+}
+
+test format "a failing writer's error reaches the caller" {
+    let mut full: Full = .{};
+    @expect(format(&mut full, "{}", 1) == .err(.no_space));
+    @expect(format(&mut full, "{:?}", Slot{ .num = 1, .count = 2 }) == .err(.no_space));
+    let c: Celsius = .{ .degrees = 1 };
+    @expect(format(&mut full, "x{:#?}", c) == .err(.no_space));
+}
+
 /// Formats `fmt` into `buf`, returning the written prefix of `buf`.
 /// Fails with `.no_space` if `buf` is too small
 pub const buf_print = fn(buf: []mut u8, comptime fmt: []u8, args...): Result([]u8, Error) {
@@ -182,6 +587,23 @@ pub const alloc_print = fn(
     return .ok(buf);
 };
 
+test alloc_print "allocates exactly the formatted output" {
+    let allocator = std.heap.page_allocator;
+    match (alloc_print(allocator, "{} + {} = {}", 2, 40, 42)) {
+        .ok(|text|) => {
+            defer allocator.free(text);
+            @expect("2 + 40 = 42" == text);
+        },
+        .err => {
+            @expect(false, "alloc_print failed");
+        },
+    }
+    // An allocation failure and a formatting failure are both `AllocPrintError`s
+    let failure: AllocPrintError = .out_of_memory;
+    let bad: AllocPrintError = Error.bad_spec;
+    @expect(failure != bad);
+}
+
 /// The number of bytes `format` writes for `fmt` and `args`
 pub const count = fn(comptime fmt: []u8, args...): usize {
     let mut counter: std.io.CountingWriter = .{};
@@ -201,6 +623,14 @@ pub const comptime_print = fn(comptime fmt: []u8, comptime args...): [count(fmt,
     format(&mut stream, fmt, args...)!;
     return buf;
 };
+
+test comptime_print "formats at compile time into an exact array" {
+    const Pair = struct { a: i32, b: i32 };
+
+    const text = comptime_print("{} is {} bytes", @typeName(Pair), @sizeOf(Pair));
+    @expect(@TypeOf(text) == [15]u8);
+    @expect("Pair is 8 bytes" == text[..]);
+}
 
 impl(s: std.meta.Signedness, n: u16) Display for @Int(s, n) {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
@@ -387,434 +817,3 @@ const wrapped = fn(f: &mut Formatter, open: []u8, inner: auto): Result(void, Err
     f.debug(inner)?;
     return f.write_byte(')');
 };
-
-/// Formats with `format` into a scratch buffer and expects `expected`
-@[testing] const check = fn(expected: []u8, comptime fmt: []u8, args...): void {
-    let mut backing: [256]u8 = undefined;
-    match (buf_print(backing[..], fmt, args...)) {
-        .ok(|written|) => {
-            if (expected != written) {
-                let mut err = std.io.stderr()!;
-                format(&mut err, "expected '{}' but got '{}'\n", expected, written)!;
-                @expect(false);
-            }
-        },
-        .err(|e|) => {
-            let mut err = std.io.stderr()!;
-            format(&mut err, "expected '{}' but formatting failed with {}\n", expected, e)!;
-            @expect(false, "format failed");
-        },
-    }
-};
-
-/// Formats with `format` and expects it to fail with `expected`
-@[testing] const check_err = fn(expected: Error, comptime fmt: []u8, args...): void {
-    let mut backing: [256]u8 = undefined;
-    match (buf_print(backing[..], fmt, args...)) {
-        .ok => {
-            @expect(false, "format succeeded");
-        },
-        .err(|e|) => {
-            @expect(e == expected);
-        },
-    }
-};
-
-test format "literals and escapes" {
-    check("", "");
-    check("no placeholders", "no placeholders");
-    check("{}", "{{}}");
-    check("a{b}c", "a{{b}}c");
-    check("{7}", "{{{}}}", 7);
-}
-
-test format "integers" {
-    check("42", "{}", 42);
-    check("-42", "{}", -42);
-    check("x = 7, y = -3", "x = {}, y = {}", 7u8, -3i64);
-    check("0xff", "{:#x}", 255u32);
-    check("99 1a9", "{:x} {:x}", 0x99u16, 0x1a9u16);
-    check("   42|42   ", "{:5}|{:<5}", 42u16, 42u16);
-    check("00042", "{:05}", 42);
-    check("+5", "{:+}", 5i32);
-    check("A", "{:c}", 65u8);
-    check("12", "{}", 12uz);
-    check(
-        "340282366920938463463374607431768211455",
-        "{}",
-        340282366920938463463374607431768211455u128,
-    );
-}
-
-test format "keeps a comptime_int argument's full range" {
-    check("340282366920938463463374607431768211455", "{}", 340282366920938463463374607431768211455);
-    check("-9223372036854775809", "{}", -9223372036854775809);
-    check("18446744073709551615 -2147483649", "{} {}", 18446744073709551615, -2147483649);
-    check("0 1 ff", "{} {} {:x}", 0, 1, 255);
-}
-
-test Formatter "keeps a comptime_int's full range" {
-    let mut backing: [64]u8 = undefined;
-    let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
-    let mut f: Formatter = .new(&mut stream, .{});
-    @expect(f.value(340282366920938463463374607431768211455) == .ok);
-    @expect(f.value(-9223372036854775809) == .ok);
-    @expect(backing[..stream.pos] == "340282366920938463463374607431768211455-9223372036854775809");
-}
-
-test format "floats" {
-    check("1.5", "{}", 1.5);
-    check("0.1", "{}", 0.1);
-    check("3.14", "{:.2}", 3.14159f64);
-    check("1.5e0", "{:e}", 1.5f32);
-    check("  2.50", "{:6.2}", 2.5f64);
-}
-
-test format "text, bools, and enums" {
-    const Color = enum { red, green };
-
-    let s: []u8 = "hi";
-    check("hi", "{}", s);
-    check("lit", "{}", "lit");
-    check("hi   |   hi", "{:<5}|{:>5}", s, s);
-    check("he", "{:.2}", "hello");
-    check("true false", "{} {}", true, false);
-    check("green", "{}", Color.green);
-    check("void", "{}", {});
-}
-
-test format "quotes and escapes text under {:?}" {
-    const Color = enum { red, green };
-
-    check("\"hi\"", "{:?}", "hi");
-    check("\"a\\nb\\t\\\"c\\\\\"", "{:?}", "a\nb\t\"c\\");
-    check("\"\\x01\\x7f\"", "{:?}", "\x01\x7f");
-    check("  \"ab\"", "{:>6?}", "ab");
-    check("\"ab\"", "{:.2?}", "abc");
-    // Words that aren't strings stay bare
-    check("true green", "{:?} {:?}", true, Color.green);
-    // `?` follows a kind
-    check("ff", "{:x?}", 255u8);
-}
-
-test format "options and results" {
-    let some: std.Option(i32) = .some(5);
-    let none: std.Option(i32) = .none;
-    let ok: std.Result(u8, Error) = .ok(7);
-    let err: std.Result(u8, Error) = .err(.bad_spec);
-    check("some(5) none", "{:?} {:?}", some, none);
-    check("ok(7) err(bad_spec)", "{:?} {:?}", ok, err);
-    check("some(0x5)", "{:#x?}", some);
-    check("some(\"hi\")", "{:?}", @as(std.Option([]u8), .some("hi")));
-}
-
-test alloc_print "allocates exactly the formatted output" {
-    let allocator = std.heap.page_allocator;
-    match (alloc_print(allocator, "{} + {} = {}", 2, 40, 42)) {
-        .ok(|text|) => {
-            defer allocator.free(text);
-            @expect("2 + 40 = 42" == text);
-        },
-        .err => {
-            @expect(false, "alloc_print failed");
-        },
-    }
-    // An allocation failure and a formatting failure are both `AllocPrintError`s
-    let failure: AllocPrintError = .out_of_memory;
-    let bad: AllocPrintError = Error.bad_spec;
-    @expect(failure != bad);
-}
-
-test comptime_print "formats at compile time into an exact array" {
-    const Pair = struct { a: i32, b: i32 };
-
-    const text = comptime_print("{} is {} bytes", @typeName(Pair), @sizeOf(Pair));
-    @expect(@TypeOf(text) == [15]u8);
-    @expect("Pair is 8 bytes" == text[..]);
-}
-
-test format "a reference's address with {:p}" {
-    let n: u32 = 9;
-    let r: &u32 = &n;
-    let mut backing: [32]u8 = undefined;
-    match (buf_print(backing[..], "{:p} {}", r, r)) {
-        .ok(|written|) => {
-            @expect("0x" == written[..2]);
-            @expect(written[written.len - 2] == ' ' and written[written.len - 1] == '9');
-        },
-        .err => {
-            @expect(false, "format failed");
-        },
-    }
-}
-
-test format "vectors, as lists of their lanes" {
-    let v: @Vector(4, i32) = .{ 1, -2, 3, 4 };
-    check("[1, -2, 3, 4]", "{}", v);
-    let w: @Vector(3, u8) = .{ 10, 11, 255 };
-    check("[a, b, ff]", "{:x?}", w);
-    comptime @expect(@implements(@Vector(4, i32), Display) and @implements(@Vector(2, f32), Debug));
-    comptime @expect(@implements(f16, Display) and @implements(f128, Debug));
-}
-
-test format "arrays, slices, and references" {
-    let nums = [_]i32{ 1, -2, 3 };
-    check("[1, -2, 3]", "{}", nums);
-    check("[1, -2, 3]", "{}", nums[..]);
-    check("[0x1, 0xa]", "{:#x}", [_]u16{ 1, 10 }[..]);
-    let n: u32 = 9;
-    check("9", "{}", &n);
-
-    let mut backing: [32]u8 = undefined;
-    let p = ^n;
-    match (buf_print(backing[..], "{:p}", p)) {
-        .ok(|written|) => {
-            @expect(written.len > 2 and "0x" == written[..2]);
-        },
-        .err => {
-            @expect(false, "format failed");
-        },
-    }
-}
-
-test format "explicit and reused argument indices" {
-    check("b a", "{1} {0}", "a", "b");
-    check("x x", "{0} {0}", "x");
-    check("1 2 1", "{} {} {0}", 1, 2);
-    check("1 1 2", "{} {0} {}", 1, 2);
-}
-
-test format "reports runtime spec errors" {
-    check_err(.bad_spec, "{:x}", true);
-    check_err(.bad_spec, "{:d}", "text");
-    check_err(.bad_arg, "{:c}", 300u16);
-    let mut tiny: [2]u8 = undefined;
-    @expect(buf_print(tiny[..], "{}", 12345) == .err);
-}
-
-@[testing, derive(Debug)] const Point = struct {
-    pub x: i32,
-    pub y: i32,
-};
-
-// The spec reaches the fields, so `{:+}` signs both
-@[testing] impl Display for Point {
-    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        f.write_byte('(')?;
-        f.value(self.x)?;
-        f.write_all(", ")?;
-        f.value(self.y)?;
-        return f.write_byte(')');
-    };
-}
-
-// Only `Debug`, and through the builder its derive would use
-@[testing] const Celsius = struct {
-    pub degrees: i32,
-};
-
-@[testing] impl Debug for Celsius {
-    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        let mut s = f.debug_struct();
-        return s.field("degrees", self.degrees).field("unit", "C").finish();
-    };
-}
-
-// Nested format strings, and padding the whole of what they write
-@[testing] const Span = struct {
-    pub lo: u32,
-    pub hi: u32,
-};
-
-@[testing] impl Display for Span {
-    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        return f.padded(
-            self,
-            fn(span: &Span, inner: &mut Formatter): Result(void, Error) {
-                return inner.print("{}..{}", span.lo, span.hi);
-            },
-        );
-    };
-}
-
-@[testing, derive(Debug)] const Slot = struct {
-    pub num: u32,
-    pub count: i32,
-};
-
-@[testing, derive(Debug)] const Shelf = struct {
-    pub slot: Slot,
-    pub label: []u8,
-    pub at: Point,
-};
-
-@[testing, derive(Debug)] const Shape = union(enum) {
-    circle: u32,
-    rect: Slot,
-    empty: void,
-};
-
-@[testing, derive(Debug)] const Raw = union(void) { a: u32, b: f32 };
-
-@[testing, derive(Debug)] const Empty = struct {};
-
-@[testing, derive(Debug)] const Hue = enum { red, green };
-
-// `Span` has no `Debug`, which a skipped field doesn't need
-@[testing, derive(Debug)] const Cached = struct {
-    pub key: u32,
-    @[mark(Skip)] pub scratch: Span,
-    @[mark(std.cmp.Skip)] pub hits: u32,
-};
-
-@[testing, derive(Debug)] const Boxed = fn(comptime T: type): type {
-    return struct { pub inner: T };
-};
-
-// A writer with room for nothing, so every write fails
-@[testing] const Full = struct {};
-
-@[testing] impl std.io.Writer for Full {
-    const Error = std.io.Error;
-    pub const write = fn(&mut self, bytes: []u8): std.Result(usize, std.io.Error) {
-        _ = self;
-        _ = bytes;
-        return .err(.no_space);
-    };
-}
-
-test Display "formats a user type" {
-    let p: Point = .{ .x = 3, .y = -4 };
-    check("(3, -4)", "{}", p);
-    check("(+3, -4)", "{:+}", p);
-    check("at (3, -4)!", "at {}!", p);
-    check(".{ .x = 3, .y = -4 }", "{:?}", p);
-}
-
-test Formatter "print nests a format string and padded pads what it writes" {
-    let span: Span = .{ .lo = 2, .hi = 10 };
-    check("2..10", "{}", span);
-    check("   2..10", "{:>8}", span);
-    check("*2..10**", "{:*^8}", span);
-    check("2..10", "{:2}", span);
-}
-
-test Formatter "the builders a hand-written impl uses" {
-    let c: Celsius = .{ .degrees = -3 };
-    check(".{ .degrees = -3, .unit = \"C\" }", "{:?}", c);
-    check(".{\n    .degrees = -3,\n    .unit = \"C\",\n}", "{:#?}", c);
-}
-
-test Debug "derived for a struct" {
-    let s: Slot = .{ .num = 10, .count = 2 };
-    check(".{ .num = 10, .count = 2 }", "{:?}", s);
-    check(".{ .num = a, .count = 2 }", "{:x?}", s);
-    check(".{ }", "{:?}", Empty{});
-    check(".{ }", "{:#?}", Empty{});
-}
-
-test Debug "derived for nested structs, with the fields' own impls" {
-    let shelf: Shelf =
-        .{ .slot = .{ .num = 1, .count = -1 }, .label = "top", .at = .{ .x = 3, .y = -4 } };
-    check(
-        ".{ .slot = .{ .num = 1, .count = -1 }, .label = \"top\", .at = .{ .x = 3, .y = -4 } }",
-        "{:?}",
-        shelf,
-    );
-    check(
-        \\.{
-        \\    .slot = .{
-        \\        .num = 1,
-        \\        .count = -1,
-        \\    },
-        \\    .label = "top",
-        \\    .at = .{
-        \\        .x = 3,
-        \\        .y = -4,
-        \\    },
-        \\}
-        ,
-        "{:#?}",
-        shelf,
-    );
-}
-
-test Debug "derived for unions and enums" {
-    let circle: Shape = .{ .circle = 5 };
-    let rect: Shape = .{ .rect = .{ .num = 2, .count = 4 } };
-    let empty: Shape = .{ .empty = {} };
-    check(".{ .circle = 5 }", "{:?}", circle);
-    check(".{ .rect = .{ .num = 2, .count = 4 } }", "{:?}", rect);
-    check(".{ .empty = void }", "{:?}", empty);
-
-    let raw: Raw = .{ .a = 1 };
-    check(".{ ... }", "{:?}", raw);
-    check("green", "{:?}", Hue.green);
-    check("[red, green]", "{:?}", [_]Hue{ .red, .green });
-}
-
-test Skip "leaves a field out of a derived Debug, where std.cmp.Skip doesn't" {
-    let c: Cached = .{ .key = 1, .scratch = .{ .lo = 0, .hi = 1 }, .hits = 3 };
-    check(".{ .key = 1, .hits = 3 }", "{:?}", c);
-}
-
-test Debug "derived for a type constructor's instances whose fields allow it" {
-    let b: Boxed(i32) = .{ .inner = 4 };
-    check(".{ .inner = 4 }", "{:?}", b);
-    comptime @expect(@implements(Boxed(Slot), Debug));
-    comptime @expect(!@implements(Boxed(Span), Debug));
-}
-
-test Debug "a tuple lists its elements by position" {
-    let t = .{ 1, true, "ab" };
-    check(".{ 1, true, \"ab\" }", "{:?}", t);
-    check(".{ .{ a, b }, .{ .num = c, .count = 2 } }", "{:x?}", .{
-        .{ 10, 11 },
-        Slot{ .num = 12, .count = 2 },
-    });
-    check(".{}", "{:?}", .{});
-    check(".{ 7 }", "{:?}", @as(extern struct { u8 }, .{ 7 }));
-    check(".{\n    1,\n    .{\n        2,\n    },\n}", "{:#?}", .{ 1, .{ 2 } });
-    comptime @expect(@implements(struct { i32, []u8 }, Debug));
-    comptime @expect(
-        !@implements(struct { i32 }, Display) and !@implements(struct { Span }, Debug),
-    );
-}
-
-test Debug "an anonymous struct reads as the literal that makes it" {
-    check(".{ .a = 1, .b = true }", "{:?}", .{ .a = 1, .b = true });
-    check(".{ .p = .{ 1, 2 }, .s = .{ .num = a, .count = 2 } }", "{:x?}", .{
-        .p = .{ 1, 2 },
-        .s = Slot{ .num = 10, .count = 2 },
-    });
-    check(".{\n    .a = 1,\n}", "{:#?}", .{ .a = 1 });
-    comptime @expect(@implements(@TypeOf(.{ .a = 1 }), Debug));
-    comptime @expect(!@implements(@TypeOf(.{ .a = 1 }), Display));
-    comptime @expect(!@implements(@TypeOf(.{ .s = Span{ .lo = 0, .hi = 1 } }), Debug));
-}
-
-test Display "is what {} needs, and Debug what {:?} needs" {
-    comptime @expect(@implements(Point, Display) and @implements(Point, Debug));
-    comptime @expect(!@implements(Celsius, Display) and @implements(Celsius, Debug));
-    comptime @expect(@implements(i32, Display) and @implements([]u8, Debug));
-    comptime @expect(@implements(std.Option(i32), Debug) and !@implements(std.Option(Span), Debug));
-}
-
-test Formatter "value takes the interface a type has" {
-    let mut backing: [64]u8 = undefined;
-    let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
-    let mut f: Formatter = .new(&mut stream, .{});
-    let c: Celsius = .{ .degrees = 1 };
-    @expect(f.value(c) == .ok);
-    @expect(f.value(" ") == .ok);
-    @expect(f.value_with("q", .{ .debug = true }) == .ok);
-    @expect(backing[..stream.pos] == ".{ .degrees = 1, .unit = \"C\" } \"q\"");
-}
-
-test format "a failing writer's error reaches the caller" {
-    let mut full: Full = .{};
-    @expect(format(&mut full, "{}", 1) == .err(.no_space));
-    @expect(format(&mut full, "{:?}", Slot{ .num = 1, .count = 2 }) == .err(.no_space));
-    let c: Celsius = .{ .degrees = 1 };
-    @expect(format(&mut full, "x{:#?}", c) == .err(.no_space));
-}

@@ -11,12 +11,12 @@ pub const Output = fn(comptime F: type): type {
     return @typeInfo(std.meta.return_type(@TypeOf(F.poll))).union.fields[0].type;
 };
 
-// How many futures a tuple of them holds
+/// How many futures a tuple of them holds
 const count = fn(comptime Fs: type): usize {
     return @typeInfo(Fs).struct.fields.len;
 };
 
-// A tuple of each future's output, each in an `Option` when `optional` is set
+/// A tuple of each future's output, each in an `Option` when `optional` is set
 const Outputs = fn(comptime Fs: type, comptime optional: bool): type {
     const fields = @typeInfo(Fs).struct.fields;
     comptime let mut types: [fields.len]type = undefined;
@@ -30,7 +30,7 @@ const Outputs = fn(comptime Fs: type, comptime optional: bool): type {
     return @Tuple(&types);
 };
 
-// Cancels each future that hasn't finished, keeping what any gives, and tells whether all have
+/// Cancels each future that hasn't finished, keeping what any gives, and tells whether all have
 const cancel_unfinished = fn(
     comptime Fs: type,
     futures: &mut Fs,
@@ -60,13 +60,13 @@ pub const Ready = fn(comptime T: type): type {
 
         pub const poll = fn(&mut self, cx: &mut Context): Poll(T) {
             _ = cx;
-            return .{ .ready = self.value };
+            return .ready(self.value);
         };
 
         /// It finished before it could be cancelled, so it still gives its value
         pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(T)) {
             _ = cx;
-            return .{ .ready = .{ .some = self.value } };
+            return .ready(.some(self.value));
         };
     };
 };
@@ -80,12 +80,20 @@ pub const ready = fn(value: auto): Ready(@TypeOf(value)) {
     return .{ .value = value };
 };
 
+test ready "is ready at its first poll, and gives its value even when cancelled" {
+    @expect(std.async.block_on(ready(5i32)) == 5);
+    std.testing.cancel_at_each(fn(c: &mut std.testing.Cleanups): Ready(i32) {
+        _ = c;
+        return ready(1i32);
+    });
+}
+
 /// What `yield_now` gives
 pub const YieldNow = struct {
     yielded: bool = false,
 
     pub const poll = fn(&mut self, cx: &mut Context): Poll(void) {
-        if (self.yielded) return .{ .ready = {} };
+        if (self.yielded) return .ready;
         self.yielded = true;
         cx.waker.wake();
         return .pending;
@@ -94,7 +102,7 @@ pub const YieldNow = struct {
     pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(void)) {
         _ = self;
         _ = cx;
-        return .{ .ready = .none };
+        return .ready(.none);
     };
 };
 
@@ -107,12 +115,20 @@ pub const yield_now = fn(): YieldNow {
     return .{};
 };
 
+test yield_now "is pending once" {
+    std.async.block_on(yield_now());
+    std.testing.cancel_at_each(fn(c: &mut std.testing.Cleanups): YieldNow {
+        _ = c;
+        return yield_now();
+    });
+}
+
 /// What `join` gives
 pub const Join = fn(comptime Fs: type): type {
     return struct {
         futures: Fs,
         outputs: Outputs(Fs, true),
-        // Which futures finished, the cancelled ones included
+        /// Which futures finished, the cancelled ones included
         finished: [count(Fs)]bool,
 
         pub const poll = fn(&mut self, cx: &mut Context): Poll(Outputs(Fs, false)) {
@@ -121,7 +137,7 @@ pub const Join = fn(comptime Fs: type): type {
                 if (!self.finished[i]) {
                     match (self.futures[i].poll(cx)) {
                         .ready(|out|) => {
-                            self.outputs[i] = .{ .some = out };
+                            self.outputs[i] = .some(out);
                             self.finished[i] = true;
                         },
                         .pending => done = false,
@@ -129,7 +145,7 @@ pub const Join = fn(comptime Fs: type): type {
                 }
             }
             if (!done) return .pending;
-            return .{ .ready = self.unwrapped().unwrap() };
+            return .ready(self.unwrapped().unwrap());
         };
 
         /// Cancels each future that hasn't finished, and gives every output if they all did anyway
@@ -137,10 +153,10 @@ pub const Join = fn(comptime Fs: type): type {
             let all =
                 cancel_unfinished(Fs, &mut self.futures, &mut self.outputs, &mut self.finished, cx);
             if (!all) return .pending;
-            return .{ .ready = self.unwrapped() };
+            return .ready(self.unwrapped());
         };
 
-        // Every output, once each future gave one
+        /// Every output, once each future gave one
         const unwrapped = fn(&self): Option(Outputs(Fs, false)) {
             let mut out: Outputs(Fs, false) = undefined;
             unroll for (0..count(Fs)) |i| {
@@ -149,7 +165,7 @@ pub const Join = fn(comptime Fs: type): type {
                     .none => return .none,
                 }
             }
-            return .{ .some = out };
+            return .some(out);
         };
     };
 };
@@ -171,13 +187,40 @@ pub const join = fn(futures...): Join(@TypeOf(futures)) {
     return .{ .futures = futures, .outputs = outputs, .finished = finished };
 };
 
+/// Ready with `value` after `polls` polls that each yield
+@[testing] const after = async fn(polls: usize, value: i32): i32 {
+    let mut i: usize = 0;
+    while (i < polls) : (i += 1) {
+        yield_now().await;
+    }
+    return value;
+};
+
+test join "gives every output in order" {
+    let out = std.async.block_on(join(after(2, 1), after(0, 2), ready(true)));
+    @expect(out.0 == 1 and out.1 == 2 and out.2);
+}
+
+@[testing] const guarded = async fn(c: &mut std.testing.Cleanups): i32 {
+    c.enter();
+    defer c.leave();
+    let pair = join(after(2, 20), after(1, 22)).await;
+    yield_now().await;
+    let first = race(after(1, 1), after(3, 2)).await;
+    return pair.0 + pair.1 + first.0.unwrap();
+};
+
+test join "and race clean up wherever they're cancelled" {
+    std.testing.cancel_at_each(guarded);
+}
+
 /// What `race` gives
 pub const Race = fn(comptime Fs: type): type {
     return struct {
         futures: Fs,
         outputs: Outputs(Fs, true),
         finished: [count(Fs)]bool,
-        // Set once one finished or the race was cancelled, after which the rest are cancelled
+        /// Set once one finished or the race was cancelled, after which the rest are cancelled
         decided: bool,
 
         pub const poll = fn(&mut self, cx: &mut Context): Poll(Outputs(Fs, true)) {
@@ -185,7 +228,7 @@ pub const Race = fn(comptime Fs: type): type {
                 if (!self.decided) {
                     match (self.futures[i].poll(cx)) {
                         .ready(|out|) => {
-                            self.outputs[i] = .{ .some = out };
+                            self.outputs[i] = .some(out);
                             self.finished[i] = true;
                             self.decided = true;
                         },
@@ -195,7 +238,7 @@ pub const Race = fn(comptime Fs: type): type {
             }
             if (!self.decided) return .pending;
             if (!self.cancel_rest(cx)) return .pending;
-            return .{ .ready = self.outputs };
+            return .ready(self.outputs);
         };
 
         /// Cancels each future that hasn't finished, and gives the outputs if any finished anyway
@@ -203,9 +246,9 @@ pub const Race = fn(comptime Fs: type): type {
             self.decided = true;
             if (!self.cancel_rest(cx)) return .pending;
             unroll for (0..count(Fs)) |i| {
-                if (self.outputs[i].is_some()) return .{ .ready = .{ .some = self.outputs } };
+                if (self.outputs[i].is_some()) return .ready(.some(self.outputs));
             }
-            return .{ .ready = .none };
+            return .ready(.none);
         };
 
         const cancel_rest = fn(&mut self, cx: &mut Context): bool {
@@ -238,36 +281,6 @@ pub const race = fn(futures...): Race(@TypeOf(futures)) {
     return .{ .futures = futures, .outputs = outputs, .finished = finished, .decided = false };
 };
 
-// Ready with `value` after `polls` polls that each yield
-@[testing] const after = async fn(polls: usize, value: i32): i32 {
-    let mut i: usize = 0;
-    while (i < polls) : (i += 1) {
-        yield_now().await;
-    }
-    return value;
-};
-
-test ready "is ready at its first poll, and gives its value even when cancelled" {
-    @expect(std.async.block_on(ready(5i32)) == 5);
-    std.testing.cancel_at_each(fn(c: &mut std.testing.Cleanups): Ready(i32) {
-        _ = c;
-        return ready(1i32);
-    });
-}
-
-test yield_now "is pending once" {
-    std.async.block_on(yield_now());
-    std.testing.cancel_at_each(fn(c: &mut std.testing.Cleanups): YieldNow {
-        _ = c;
-        return yield_now();
-    });
-}
-
-test join "gives every output in order" {
-    let out = std.async.block_on(join(after(2, 1), after(0, 2), ready(true)));
-    @expect(out.0 == 1 and out.1 == 2 and out.2);
-}
-
 test race "gives the first output and cancels the rest" {
     let out = std.async.block_on(race(after(3, 1), after(1, 2)));
     @expect(out.0.is_none() and out.1 == .some(2));
@@ -276,17 +289,4 @@ test race "gives the first output and cancels the rest" {
 test race "keeps an output that finished while it was cancelled" {
     let out = std.async.block_on(race(ready(1i32), ready(2i32)));
     @expect(out.0 == .some(1) and out.1 == .some(2));
-}
-
-@[testing] const guarded = async fn(c: &mut std.testing.Cleanups): i32 {
-    c.enter();
-    defer c.leave();
-    let pair = join(after(2, 20), after(1, 22)).await;
-    yield_now().await;
-    let first = race(after(1, 1), after(3, 2)).await;
-    return pair.0 + pair.1 + first.0.unwrap();
-};
-
-test join "and race clean up wherever they're cancelled" {
-    std.testing.cancel_at_each(guarded);
 }

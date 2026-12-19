@@ -55,10 +55,11 @@ impl std.mem.AllocatorVTable for ComptimeAllocator {
     };
 }
 
-@[testing] const sum_of_squares = fn(allocator: std.mem.Allocator, n: usize): usize {
-    let mut list: std.ArrayList(usize) = .empty;
+@[testing]
+const sum_of_squares = fn(allocator: std.mem.Allocator, n: usize): std.Result(usize, std.AnyError) {
+    let mut list: std.ArrayList(usize) = .new();
     for (0uz..n) |i| {
-        list.push(allocator, i * i)!;
+        list.push(allocator, i * i)?;
     }
 
     let mut total: usize = 0;
@@ -66,70 +67,71 @@ impl std.mem.AllocatorVTable for ComptimeAllocator {
         total += item;
     }
     list.deinit(allocator);
-    return total;
+    return .ok(total);
 };
 
 test ComptimeAllocator "an ArrayList grows, is read and freed at compile time" {
-    const total = sum_of_squares(std.heap.comptime_allocator, 100uz);
+    const total = sum_of_squares(std.heap.comptime_allocator, 100uz)?;
     @expect(total == 328350uz);
 }
 
-@[testing] const owned = fn(allocator: std.mem.Allocator): usize {
-    let mut list: std.ArrayList(u8) = .empty;
-    list.push(allocator, 3)!;
-    list.push(allocator, 4)!;
-    let items = list.into_owned_slice(allocator)!;
+@[testing] const owned = fn(allocator: std.mem.Allocator): std.Result(usize, std.AnyError) {
+    let mut list: std.ArrayList(u8) = .new();
+    list.push(allocator, 3)?;
+    list.push(allocator, 4)?;
+    let items = list.into_owned_slice(allocator)?;
     let total = items.len + @as(usize, items[0]) + @as(usize, items[1]);
     allocator.free(items);
-    return total;
+    return .ok(total);
 };
 
 test ComptimeAllocator "an owned slice is taken and freed" {
-    @expect(comptime owned(std.heap.comptime_allocator) == 9uz);
+    @expect(comptime owned(std.heap.comptime_allocator)? == 9uz);
 }
 
-@[testing] const created = fn(allocator: std.mem.Allocator): i32 {
-    let p = allocator.create(i32)!;
+@[testing] const created = fn(allocator: std.mem.Allocator): std.Result(i32, std.AnyError) {
+    let p = allocator.create(i32)?;
     *p = 41;
     let v = *p + 1;
     allocator.destroy(p);
-    return v;
+    return .ok(v);
 };
 
 test ComptimeAllocator "create and destroy" {
-    @expect(comptime created(std.heap.comptime_allocator) == 42);
+    @expect(comptime created(std.heap.comptime_allocator)? == 42);
 }
 
-@[testing] const joined = fn(allocator: std.mem.Allocator): []u8 {
+@[testing] const joined = fn(allocator: std.mem.Allocator): std.Result([]u8, std.AnyError) {
     let parts: [3][]u8 = .{ "a", "bc", "def" };
-    return std.mem.join(u8, allocator, "/", parts[0..])!;
+    return .ok(std.mem.join(u8, allocator, "/", parts[..])?);
 };
 
-@[testing] const duped = fn(allocator: std.mem.Allocator): [:0]u8 {
-    let plain = allocator.dupe(u8, "hey")!;
+@[testing] const duped = fn(allocator: std.mem.Allocator): std.Result([:0]u8, std.AnyError) {
+    let plain = allocator.dupe(u8, "hey")?;
     defer allocator.free(plain);
-    return allocator.dupeZ(u8, plain)!;
+    return .ok(allocator.dupeZ(u8, plain)?);
 };
 
-@[testing] const printed = fn(allocator: std.mem.Allocator): []u8 {
-    return std.fmt.alloc_print(allocator, "{} + {} = {}", 2, 40, 42)!;
+@[testing] const printed = fn(allocator: std.mem.Allocator): std.Result([]u8, std.AnyError) {
+    return .ok(std.fmt.alloc_print(allocator, "{} + {} = {}", 2, 40, 42)?);
 };
 
 test ComptimeAllocator "std's allocating functions run at compile time" {
-    const path = joined(std.heap.comptime_allocator);
-    const text = duped(std.heap.comptime_allocator);
-    const sum = printed(std.heap.comptime_allocator);
+    const path = joined(std.heap.comptime_allocator)?;
+    const text = duped(std.heap.comptime_allocator)?;
+    const sum = printed(std.heap.comptime_allocator)?;
     @expect(std.mem.eql(u8, path, "a/bc/def"));
     @expect(std.mem.eql(u8, text, "hey"));
     @expect(text.len == 3uz);
     @expect(std.mem.eql(u8, sum, "2 + 40 = 42"));
 }
 
-@[testing] const squares_kept = fn(allocator: std.mem.Allocator, n: u32): u64 {
+@[testing]
+const squares_kept = fn(allocator: std.mem.Allocator, n: u32): std.Result(u64, std.AnyError) {
     @setEvalUnrollLimit(10000);
-    let mut map: std.HashMap(u32, u64) = .empty;
+    let mut map: std.HashMap(u32, u64) = .new();
     for (0u32..n) |i| {
-        _ = map.insert(allocator, i, @as(u64, i) * i)!;
+        _ = map.insert(allocator, i, @as(u64, i) * i)?;
     }
     for (0u32..n) |i| {
         if (i % 3 == 0) {
@@ -145,21 +147,22 @@ test ComptimeAllocator "std's allocating functions run at compile time" {
     let seven: u32 = 7;
     total += *map.get(&seven).unwrap() * 1000;
     map.deinit(allocator);
-    return total;
+    return .ok(total);
 };
 
-@[testing] const distinct = fn(allocator: std.mem.Allocator, values: []u32): usize {
-    let mut set: std.HashSet(u32) = .empty;
+@[testing]
+const distinct = fn(allocator: std.mem.Allocator, values: []u32): std.Result(usize, std.AnyError) {
+    let mut set: std.HashSet(u32) = .new();
     for (values) |v| {
-        _ = set.insert(allocator, v)!;
+        _ = set.insert(allocator, v)?;
     }
     let n = set.len();
     set.deinit(allocator);
-    return n;
+    return .ok(n);
 };
 
 test ComptimeAllocator "a HashMap and a HashSet grow, are read and freed at compile time" {
-    const total = squares_kept(std.heap.comptime_allocator, 50);
+    const total = squares_kept(std.heap.comptime_allocator, 50)?;
     let mut want: u64 = 49 * 1000;
     for (0u64..50u64) |i| {
         if (i % 3 != 0) want += i * i;
@@ -167,25 +170,26 @@ test ComptimeAllocator "a HashMap and a HashSet grow, are read and freed at comp
     @expect(total == want);
 
     const values = [_]u32{ 5, 3, 5, 9, 3, 1 };
-    const count = distinct(std.heap.comptime_allocator, values[0..]);
+    const count = distinct(std.heap.comptime_allocator, values[..])?;
     @expect(count == 4uz);
 }
 
-@[testing] const value_of = fn(allocator: std.mem.Allocator, key: u32): &u64 {
-    let mut map: std.HashMap(u32, u64) = .empty;
+@[testing]
+const value_of = fn(allocator: std.mem.Allocator, key: u32): std.Result(&u64, std.AnyError) {
+    let mut map: std.HashMap(u32, u64) = .new();
     for (0u32..20u32) |i| {
-        _ = map.insert(allocator, i, @as(u64, i) * 100)!;
+        _ = map.insert(allocator, i, @as(u64, i) * 100)?;
     }
-    return map.get(&key).unwrap();
+    return .ok(map.get(&key).unwrap());
 };
 
 test ComptimeAllocator "a value in a HashMap's table is kept in a const" {
-    const seven = value_of(std.heap.comptime_allocator, 7);
+    const seven = value_of(std.heap.comptime_allocator, 7)?;
     @expect(*seven == 700);
 }
 
 @[testing] const count_empty = fn(): usize {
-    let mut map: std.HashMap(u32, u64) = .empty;
+    let mut map: std.HashMap(u32, u64) = .new();
     let mut n: usize = 0;
     let mut entries = map.iter();
     while (entries.next()) |_| {
@@ -201,26 +205,39 @@ test ComptimeAllocator "an empty HashMap's shared table is read at compile time"
 
 @[testing] const Keyword = enum { @"if", @"else", @"while", @"fn", @"return" };
 
-@[testing] const keywords_of = fn(allocator: std.mem.Allocator): std.HashMap([]u8, Keyword).Frozen {
-    let mut map: std.HashMap([]u8, Keyword) = .empty;
-    _ = map.insert(allocator, "if", .if)!;
-    _ = map.insert(allocator, "else", .else)!;
-    _ = map.insert(allocator, "while", .while)!;
-    _ = map.insert(allocator, "fn", .fn)!;
-    _ = map.insert(allocator, "return", .return)!;
-    return map.frozen();
+@[testing] const keywords_of = fn(
+    allocator: std.mem.Allocator,
+): std.Result(std.HashMap([]u8, Keyword).Frozen, std.AnyError) {
+    let mut map: std.HashMap([]u8, Keyword) = .new();
+    _ = map.insert(allocator, "if", .if)?;
+    _ = map.insert(allocator, "else", .else)?;
+    _ = map.insert(allocator, "while", .while)?;
+    _ = map.insert(allocator, "fn", .fn)?;
+    _ = map.insert(allocator, "return", .return)?;
+    return .ok(map.frozen());
 };
 
-@[testing] const keywords = keywords_of(std.heap.comptime_allocator);
+@[testing] const KEYWORDS = keywords_of(std.heap.comptime_allocator).unwrap();
 
 @[testing] const classify = fn(word: []u8): std.Option(Keyword) {
-    if (keywords.get(&word)) |found| return .some(*found);
+    if (KEYWORDS.get(&word)) |found| return .some(*found);
     return .none;
 };
 
-@[testing] const primes_of = fn(allocator: std.mem.Allocator): std.HashSet(u32).Frozen {
+test ComptimeAllocator "a HashMap built at compile time is a const searched at runtime" {
+    @expect(classify("while") == .some(.while));
+    @expect(classify("struct") == .none);
+    @expect(KEYWORDS.len() == 5uz);
+
+    const at_compile_time = classify("fn");
+    @expect(at_compile_time == .some(.fn));
+}
+
+@[testing] const primes_of = fn(
+    allocator: std.mem.Allocator,
+): std.Result(std.HashSet(u32).Frozen, std.AnyError) {
     @setEvalUnrollLimit(10000);
-    let mut set: std.HashSet(u32) = .empty;
+    let mut set: std.HashSet(u32) = .new();
     for (2u32..100u32) |n| {
         let mut prime = true;
         for (2u32..n) |d| {
@@ -231,23 +248,14 @@ test ComptimeAllocator "an empty HashMap's shared table is read at compile time"
             }
         }
         if (prime) {
-            _ = set.insert(allocator, n)!;
+            _ = set.insert(allocator, n)?;
         }
     }
-    return set.frozen();
+    return .ok(set.frozen());
 };
 
-test ComptimeAllocator "a HashMap built at compile time is a const searched at runtime" {
-    @expect(classify("while") == .some(.while));
-    @expect(classify("struct") == .none);
-    @expect(keywords.len() == 5uz);
-
-    const at_compile_time = classify("fn");
-    @expect(at_compile_time == .some(.fn));
-}
-
 test ComptimeAllocator "a HashSet built at compile time is a const searched at runtime" {
-    const small_primes = primes_of(std.heap.comptime_allocator);
+    const small_primes = primes_of(std.heap.comptime_allocator)?;
     let seven: u32 = 7;
     let nine: u32 = 9;
     @expect(small_primes.contains(&seven));
