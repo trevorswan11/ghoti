@@ -250,6 +250,263 @@ pub const sleep_until_ns = fn(deadline_ns: u64): void {
     }
 };
 
+// <sys/socket.h>, <netinet/in.h>
+pub const AF_INET: u16 = 2; /// IPv4
+pub const AF_INET6: u16 = 30; /// IPv6
+pub const SOCK_STREAM: u32 = 1; /// a connected byte stream, as TCP
+pub const SOCK_DGRAM: u32 = 2; /// separate datagrams, as UDP
+pub const SOL_SOCKET: u32 = 0xffff;
+pub const SO_REUSEADDR: u32 = 0x4; /// rebind a port still in `TIME_WAIT`
+pub const SO_ERROR: u32 = 0x1007; /// the error a non-blocking `connect` finished with
+const SO_NOSIGPIPE: u32 = 0x1022; /// a write to a closed peer fails with `EPIPE` instead of a signal
+pub const SHUT_WR: u32 = 1; /// no more sending, so the peer reads end of file
+
+// <fcntl.h>
+const F_SETFD: i32 = 2;
+const F_GETFL: i32 = 3;
+const F_SETFL: i32 = 4;
+const FD_CLOEXEC: i32 = 1;
+
+// <sys/event.h>
+pub const EVFILT_READ: i16 = -1; /// readable, or a connection to accept
+pub const EVFILT_WRITE: i16 = -2; /// writable, or a connect that finished
+pub const EV_ADD: u16 = 0x1;
+pub const EV_DELETE: u16 = 0x2;
+pub const EV_ONESHOT: u16 = 0x10; /// reports once, then removes itself
+pub const EV_ERROR: u16 = 0x4000; /// the change failed, with the error in `data`
+pub const EV_EOF: u16 = 0x8000; /// the peer hung up
+
+/// One change or one report of `kevent(2)`
+pub const Kevent = extern struct {
+    pub ident: usize,
+    pub filter: i16,
+    pub flags: u16,
+    pub fflags: u32 = 0,
+    pub data: isize = 0,
+    pub udata: usize = 0,
+};
+
+extern("System", "socket") const sys_socket: fn(family: i32, kind: i32, protocol: i32): i32;
+extern("System", "bind") const sys_bind: fn(fd: Handle, addr: ^opaque, len: u32): i32;
+extern("System", "listen") const sys_listen: fn(fd: Handle, backlog: i32): i32;
+extern("System", "accept") const sys_accept: fn(fd: Handle, addr: ^mut opaque, len: ^mut u32): i32;
+extern("System", "connect") const sys_connect: fn(fd: Handle, addr: ^opaque, len: u32): i32;
+extern("System", "getsockname") const sys_getsockname: fn(
+    fd: Handle,
+    addr: ^mut opaque,
+    len: ^mut u32,
+): i32;
+extern("System", "setsockopt") const sys_setsockopt: fn(
+    fd: Handle,
+    level: i32,
+    name: i32,
+    value: ^opaque,
+    len: u32,
+): i32;
+extern("System", "getsockopt") const sys_getsockopt: fn(
+    fd: Handle,
+    level: i32,
+    name: i32,
+    value: ^mut opaque,
+    len: ^mut u32,
+): i32;
+extern("System", "send") const sys_send: fn(fd: Handle, buf: ^u8, len: usize, flags: i32): isize;
+extern("System", "sendto") const sys_sendto: fn(
+    fd: Handle,
+    buf: ^u8,
+    len: usize,
+    flags: i32,
+    addr: ^opaque,
+    addr_len: u32,
+): isize;
+extern("System", "recvfrom") const sys_recvfrom: fn(
+    fd: Handle,
+    buf: ^mut u8,
+    len: usize,
+    flags: i32,
+    addr: ^mut opaque,
+    addr_len: ^mut u32,
+): isize;
+extern("System", "shutdown") const sys_shutdown: fn(fd: Handle, how: i32): i32;
+extern("System", "pipe") const sys_pipe: fn(ends: ^mut [2]Handle): i32;
+extern("System", "fcntl") const sys_fcntl: fn(fd: Handle, cmd: i32, ...): i32;
+extern("System", "kqueue") const sys_kqueue: fn(): i32;
+extern("System", "kevent") const sys_kevent: fn(
+    kq: Handle,
+    changes: ^Kevent,
+    change_count: i32,
+    events: ^mut Kevent,
+    event_count: i32,
+    timeout: ^timespec,
+): i32;
+
+// The error the last failed call left
+const last_errno = fn(): Errno {
+    return @fromBackingInt(*sys_errno_loc());
+};
+
+// `fd` made non-blocking and closed across `exec`, as Linux's `SOCK_NONBLOCK | SOCK_CLOEXEC` make
+// a new descriptor; closed when that fails
+const nonblocking = fn(fd: Handle): R(Handle) {
+    let flags = sys_fcntl(fd, F_GETFL);
+    if (flags < 0 or sys_fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0 or
+        sys_fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) {
+        let e = last_errno();
+        _ = sys_close(fd);
+        return .err(e);
+    }
+    return .ok(fd);
+};
+
+// A socket that reports a closed peer with `EPIPE` rather than a signal
+const quiet_socket = fn(fd: Handle): R(Handle) {
+    let one: u32 = 1;
+    if (sys_setsockopt(
+        fd,
+        @intCast(i32, SOL_SOCKET),
+        @intCast(i32, SO_NOSIGPIPE),
+        @ptrCast(^opaque, ^one),
+        4,
+    ) < 0) {
+        let e = last_errno();
+        _ = sys_close(fd);
+        return .err(e);
+    }
+    return nonblocking(fd);
+};
+
+/// A new socket, non-blocking and closed across `exec`
+pub const socket = fn(family: u16, kind: u32): R(Handle) {
+    let fd = sys_socket(@as(i32, family), @intCast(i32, kind), 0);
+    if (fd < 0) return .err(last_errno());
+    return quiet_socket(fd);
+};
+
+pub const bind = fn(h: Handle, addr: ^opaque, len: u32): R(void) {
+    return if (sys_bind(h, addr, len) < 0) .err(last_errno()) else .ok;
+};
+
+pub const listen = fn(h: Handle, backlog: u32): R(void) {
+    return if (sys_listen(h, @intCast(i32, backlog)) < 0) .err(last_errno()) else .ok;
+};
+
+/// A connection waiting on `h`, non-blocking and closed across `exec`, its address written to
+/// `addr` and `len`
+pub const accept = fn(h: Handle, addr: ^mut opaque, len: ^mut u32): R(Handle) {
+    let fd = sys_accept(h, addr, len);
+    if (fd < 0) return .err(last_errno());
+    return quiet_socket(fd);
+};
+
+/// Starts connecting `h`, which on a non-blocking socket fails with `EINPROGRESS` until it can
+/// finish
+pub const connect = fn(h: Handle, addr: ^opaque, len: u32): R(void) {
+    return if (sys_connect(h, addr, len) < 0) .err(last_errno()) else .ok;
+};
+
+pub const getsockname = fn(h: Handle, addr: ^mut opaque, len: ^mut u32): R(void) {
+    return if (sys_getsockname(h, addr, len) < 0) .err(last_errno()) else .ok;
+};
+
+pub const setsockopt = fn(h: Handle, level: u32, name: u32, value: u32): R(void) {
+    let r =
+        sys_setsockopt(h, @intCast(i32, level), @intCast(i32, name), @ptrCast(^opaque, ^value), 4);
+    return if (r < 0) .err(last_errno()) else .ok;
+};
+
+pub const getsockopt = fn(h: Handle, level: u32, name: u32): R(u32) {
+    let mut value: u32 = 0;
+    let mut len: u32 = 4;
+    let r = sys_getsockopt(
+        h,
+        @intCast(i32, level),
+        @intCast(i32, name),
+        @ptrCast(^mut opaque, ^mut value),
+        ^mut len,
+    );
+    return if (r < 0) .err(last_errno()) else .ok(value);
+};
+
+/// Sends some of `buf` on a connected socket, a closed peer giving `EPIPE`
+pub const send = fn(h: Handle, buf: []u8): R(usize) {
+    let r = sys_send(h, buf.ptr, buf.len, 0);
+    return if (r < 0) .err(last_errno()) else .ok(@intCast(usize, r));
+};
+
+pub const sendto = fn(h: Handle, buf: []u8, addr: ^opaque, len: u32): R(usize) {
+    let r = sys_sendto(h, buf.ptr, buf.len, 0, addr, len);
+    return if (r < 0) .err(last_errno()) else .ok(@intCast(usize, r));
+};
+
+pub const recvfrom = fn(h: Handle, buf: []mut u8, addr: ^mut opaque, len: ^mut u32): R(usize) {
+    let r = sys_recvfrom(h, buf.ptr, buf.len, 0, addr, len);
+    return if (r < 0) .err(last_errno()) else .ok(@intCast(usize, r));
+};
+
+pub const shutdown = fn(h: Handle, how: u32): R(void) {
+    return if (sys_shutdown(h, @intCast(i32, how)) < 0) .err(last_errno()) else .ok;
+};
+
+/// A pipe's read and write ends, both non-blocking and closed across `exec`
+pub const pipe = fn(): R([2]Handle) {
+    let mut ends: [2]Handle = .{ -1, -1 };
+    if (sys_pipe(^mut ends) < 0) return .err(last_errno());
+    let reader = match (nonblocking(ends[0])) {
+        .ok(|fd|) => fd,
+        .err(|e|) => {
+            _ = sys_close(ends[1]);
+            return .err(e);
+        },
+    };
+    let writer = match (nonblocking(ends[1])) {
+        .ok(|fd|) => fd,
+        .err(|e|) => {
+            _ = sys_close(reader);
+            return .err(e);
+        },
+    };
+    return .ok(.{ reader, writer });
+};
+
+pub const kqueue = fn(): R(Handle) {
+    let kq = sys_kqueue();
+    if (kq < 0) return .err(last_errno());
+    if (sys_fcntl(kq, F_SETFD, FD_CLOEXEC) < 0) {
+        let e = last_errno();
+        _ = sys_close(kq);
+        return .err(e);
+    }
+    return .ok(kq);
+};
+
+/// Applies `changes`, then waits up to `timeout_ms` (`-1` for no limit) for reports into
+/// `events`. An interrupted wait reports none
+pub const kevent = fn(
+    kq: Handle,
+    changes: []Kevent,
+    events: []mut Kevent,
+    timeout_ms: i32,
+): R(usize) {
+    let limit: timespec = .{
+        .tv_sec = @as(i64, timeout_ms) / 1000,
+        .tv_nsec = (@as(i64, timeout_ms) % 1000) * 1000000,
+    };
+    let wait = if (timeout_ms < 0) @ptrFromInt(^timespec, 0) else ^limit;
+    let r = sys_kevent(
+        kq,
+        changes.ptr,
+        @intCast(i32, changes.len),
+        events.ptr,
+        @intCast(i32, events.len),
+        wait,
+    );
+    if (r < 0) {
+        let e = last_errno();
+        return if (e == .EINTR) .ok(0) else .err(e);
+    }
+    return .ok(@intCast(usize, r));
+};
+
 pub const random_bytes = fn(buf: []mut u8): R(void) {
     if (buf.len > 0uz) sys_arc4random_buf(buf.ptr, buf.len);
     return .ok;
