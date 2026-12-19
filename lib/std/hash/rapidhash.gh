@@ -94,7 +94,7 @@ const Rapid = fn(comptime lanes: Lanes): type {
                 if (len > BLOCK_LEN) {
                     // One accumulator per lane past the first, which folds into `seed`
                     let mut see: [LANE_COUNT - 1]u64 = @splat(seed);
-                    while (true) {
+                    loop {
                         seed = mix(read8(bytes[p..]) ^ secret[0], read8(bytes[p + 8..]) ^ seed);
                         unroll for (0..LANE_COUNT - 1) |j| {
                             const at = 16 * (j + 1);

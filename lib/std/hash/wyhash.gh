@@ -73,7 +73,7 @@ pub const Wyhash = struct {
             if (i >= 48) {
                 let mut see1 = seed;
                 let mut see2 = seed;
-                while (true) {
+                loop {
                     seed = mix(read8(bytes[p..]) ^ secret[1], read8(bytes[p + 8..]) ^ seed);
                     see1 = mix(read8(bytes[p + 16..]) ^ secret[2], read8(bytes[p + 24..]) ^ see1);
                     see2 = mix(read8(bytes[p + 32..]) ^ secret[3], read8(bytes[p + 40..]) ^ see2);

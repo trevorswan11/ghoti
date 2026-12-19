@@ -1422,7 +1422,7 @@ test GeneralPurposeAllocator "random stress" {
 
 @[testing] const oom_at_every_backing_call = fn(comptime safety: bool): void {
     let mut index = 0uz;
-    while (true) {
+    loop {
         let mut failing: FailingAllocator(.{}) = .new(std.heap.page_allocator);
         // A runtime fail index: count successes and stop the test at `index`
         let mut limited: LimitedAllocator = .{ .inner = failing.allocator(), .remaining = index };

@@ -143,7 +143,7 @@ pub fn build(b: *std.Build) !void {
         .cxx_flags = package_flags.wrapped.items,
         .compressor = stdx_dep.artifact("compressor"),
     });
-    try addInstallGhotiStep(b, .{
+    try addInstallGhotiSteps(b, .{
         .llvm = llvm,
         .cxx_flags = package_flags.wrapped.items,
     });
@@ -1172,8 +1172,8 @@ fn addPackageStep(b: *std.Build, config: struct {
     }
 }
 
-/// Installs the host's packaged build, uncompressed, as `<prefix>/ghoti` with `bin/` and `lib/`
-fn addInstallGhotiStep(b: *std.Build, config: struct {
+/// Adds steps to installs the host's `ghoti` binary alone or the entire uncompressed packaged build
+fn addInstallGhotiSteps(b: *std.Build, config: struct {
     llvm: *LLVMBuilder,
     cxx_flags: []const []const u8,
 }) !void {
@@ -1197,6 +1197,17 @@ fn addInstallGhotiStep(b: *std.Build, config: struct {
     });
     exe.step.dependOn(cleaner.step);
     install_ghoti.dependOn(&exe.step);
+
+    // Swaps only the binary
+    const ghoti_step = b.step("ghoti", "Install only the host's packaged ghoti binary to <prefix>/ghoti/bin");
+    const bin_cleaner: *RemoveDir = .init(b, RemoveDir.installPath(b.fmt("{s}/bin/{s}", .{ dest_dir, dist.ghoti.out_filename })));
+    const bin_only = b.addInstallArtifact(dist.ghoti, .{
+        .dest_dir = .{ .override = .{ .custom = dest_dir ++ "/bin" } },
+        .pdb_dir = .disabled,
+        .implib_dir = .disabled,
+    });
+    bin_only.step.dependOn(bin_cleaner.step);
+    ghoti_step.dependOn(&bin_only.step);
 
     for (dist.resources) |resource| {
         const install = switch (resource.kind) {
