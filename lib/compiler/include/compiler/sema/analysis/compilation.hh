@@ -914,8 +914,7 @@ class compilation {
         gsl::not_null<const unit*>    u;
         source                        src;
         stdx::option<diagnostic_note> through_let{};
-        // The innermost compile-time call into std from the program's own code, when the need
-        // arose inside std
+        // The program's innermost compile-time call into std, when std itself needed runtime
         stdx::option<std::pair<gsl::not_null<const unit*>, source>> entry{};
     };
 
