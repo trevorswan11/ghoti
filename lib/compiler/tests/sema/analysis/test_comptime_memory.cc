@@ -935,7 +935,7 @@ TEST_CASE("`std.heap.comptime_allocator` is an error to use at runtime") {
     const auto messages{helpers::messages_with_std(R"(
 import std;
 pub const main = fn(): i32 {
-    let mut list: std.ArrayList(i32) = .empty;
+    let mut list: std.ArrayList(i32) = .new();
     list.push(std.heap.comptime_allocator, 1)!;
     return list.items[0];
 };

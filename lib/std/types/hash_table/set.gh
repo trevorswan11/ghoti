@@ -45,11 +45,14 @@ pub const HashSet = fn(
 
         const Self = @This();
 
-        pub const empty: Self = .{ .table = .empty, .seed = .none };
+        /// An empty set, which allocates nothing
+        pub const new = fn(): Self {
+            return .{ .table = .new(), .seed = .none };
+        };
 
         /// An empty set that hashes with `seed` instead of a random one.
         pub const with_seed = fn(seed: NonZero(u64)): Self {
-            return .{ .table = .empty, .seed = .some(seed) };
+            return .{ .table = .new(), .seed = .some(seed) };
         };
 
         /// Creates a set with room for at least `cap` values without reallocating.
@@ -58,7 +61,7 @@ pub const HashSet = fn(
             cap: usize,
             seed: Option(NonZero(u64)) = .none,
         ): Result(Self, AllocError) {
-            let mut set: Self = .{ .table = .empty, .seed = seed };
+            let mut set: Self = .{ .table = .new(), .seed = seed };
             set.reserve(allocator, cap)?;
             return .ok(set);
         };
@@ -710,7 +713,7 @@ pub const Union = fn(comptime K: type, comptime H: type): type {
 
 /// A set of `items`.
 @[testing] const of = fn(items: []i32): Result(Set, AllocError) {
-    let mut set: Set = .empty;
+    let mut set: Set = .new();
     for (items) |item| {
         _ = set.insert(testing.allocator, item)?;
     }
@@ -728,7 +731,7 @@ pub const Union = fn(comptime K: type, comptime H: type): type {
 };
 
 test HashSet "empty sets allocate nothing and hold nothing" {
-    let mut set: Set = .empty;
+    let mut set: Set = .new();
     defer set.deinit(testing.allocator);
     @expect(set.allocation_size() == 0 and set.capacity() == 0 and set.is_empty());
     @expect(!set.contains(1i32) and set.get(1i32).is_none());
@@ -743,7 +746,7 @@ test HashSet "empty sets allocate nothing and hold nothing" {
 }
 
 test HashSet "insert, contains, get, remove and take" {
-    let mut set: Set = .empty;
+    let mut set: Set = .new();
     defer set.deinit(testing.allocator);
     @expect(set.insert(testing.allocator, 1)?);
     @expect(set.insert(testing.allocator, 2)?);
@@ -757,7 +760,7 @@ test HashSet "insert, contains, get, remove and take" {
 }
 
 test HashSet "grows through many insertions and removals" {
-    let mut set: HashSet(u64) = .empty;
+    let mut set: HashSet(u64) = .new();
     defer set.deinit(testing.allocator);
     for (0..2000) |k| {
         @expect(set.insert(testing.allocator, @intCast(u64, k))?);
@@ -776,9 +779,9 @@ test HashSet "grows through many insertions and removals" {
 }
 
 test HashSet "is_disjoint" {
-    let mut a: Set = .empty;
+    let mut a: Set = .new();
     defer a.deinit(testing.allocator);
-    let mut b: Set = .empty;
+    let mut b: Set = .new();
     defer b.deinit(testing.allocator);
     @expect(a.is_disjoint(b) and b.is_disjoint(a));
     _ = a.insert(testing.allocator, 0)?;
@@ -803,7 +806,7 @@ test HashSet "is_subset and is_superset" {
 }
 
 test HashSet "iter" {
-    let mut set: Set = .empty;
+    let mut set: Set = .new();
     defer set.deinit(testing.allocator);
     for (0..32) |k| {
         _ = set.insert(testing.allocator, @intCast(i32, k))?;
@@ -875,7 +878,7 @@ test HashSet "eql ignores order and capacity" {
 }
 
 test HashSet "retain, extract_if and drain" {
-    let mut set: Set = .empty;
+    let mut set: Set = .new();
     defer set.deinit(testing.allocator);
     for (0..12) |k| {
         _ = set.insert(testing.allocator, @intCast(i32, k))?;
@@ -911,7 +914,7 @@ test HashSet "retain, extract_if and drain" {
 }
 
 test HashSet "entry, get_or_insert and get_or_insert_with" {
-    let mut set: Set = .empty;
+    let mut set: Set = .new();
     defer set.deinit(testing.allocator);
 
     match (set.entry(testing.allocator, 4)?) {
@@ -945,7 +948,7 @@ test HashSet "entry, get_or_insert and get_or_insert_with" {
 }
 
 test HashSet "reserve, shrink_to and clear" {
-    let mut set: HashSet(u64) = .empty;
+    let mut set: HashSet(u64) = .new();
     defer set.deinit(testing.allocator);
     set.reserve(testing.allocator, 100)?;
     let cap = set.capacity();
@@ -991,7 +994,7 @@ test HashSet "a pinned seed hashes the same every run" {
 
 test HashSet "looks up `[]mut u8` values with `[]u8`, through another hasher" {
     let mut buf: [3]u8 = .{ 'a', 'b', 'c' };
-    let mut set: HashSet([]mut u8, std.hash.Wyhash) = .empty;
+    let mut set: HashSet([]mut u8, std.hash.Wyhash) = .new();
     defer set.deinit(testing.allocator);
     _ = set.insert(testing.allocator, buf[0..2])?;
     _ = set.insert(testing.allocator, buf[1..3])?;
@@ -1003,7 +1006,7 @@ test HashSet "looks up `[]mut u8` values with `[]u8`, through another hasher" {
 }
 
 test HashSet "void makes at most one value" {
-    let mut set: HashSet(void) = .empty;
+    let mut set: HashSet(void) = .new();
     defer set.deinit(testing.allocator);
     @expect(set.insert(testing.allocator, {})? and !set.insert(testing.allocator, {})?);
     @expect(set.len() == 1 and set.contains({}));
@@ -1026,7 +1029,7 @@ test HashSet "void makes at most one value" {
 };
 
 test HashSet "owned values: insert, replace and take" {
-    let mut set: Owned = .empty;
+    let mut set: Owned = .new();
     defer set.deinit(testing.allocator);
     defer free_values(&mut set);
     @expect(set.insert(testing.allocator, own("a")?)?);
@@ -1051,7 +1054,7 @@ test HashSet "owned values: insert, replace and take" {
 }
 
 test HashSet "owned values: entries, retain and drain" {
-    let mut set: Owned = .empty;
+    let mut set: Owned = .new();
     defer set.deinit(testing.allocator);
     let names = [_][]u8{ "a", "bb", "ccc", "dddd" };
     for (names) |name| {
@@ -1105,7 +1108,7 @@ test HashSet "a failed insert leaves the set unchanged" {
 
 test HashSet "a frozen view reads what the set holds" {
     let allocator = testing.allocator;
-    let mut set: HashSet(u32) = .empty;
+    let mut set: HashSet(u32) = .new();
     defer set.deinit(allocator);
     for (0u32..10u32) |i| {
         _ = set.insert(allocator, i * 2)?;

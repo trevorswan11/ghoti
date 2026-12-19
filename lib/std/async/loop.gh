@@ -622,7 +622,7 @@ impl builtin.Future for GroupWait {
         if (!self.started) {
             self.started = true;
             self.timer.deadline = self.ev.now().after(self.duration);
-            if (self.duration == Duration.zero) return .{ .ready = {} };
+            if (self.duration == Duration.ZERO) return .{ .ready = {} };
             self.timer.waker = cx.waker;
             self.ev.add_timer(^mut self.timer);
             return .pending;
@@ -844,7 +844,7 @@ test timeout "gives the output in time, and cancels the future after" {
 }
 
 @[testing] const zero_sleep = async fn(ev: &mut Loop): u64 {
-    sleep(ev, Duration.zero).await;
+    sleep(ev, Duration.ZERO).await;
     return ev.now().nanos;
 };
 

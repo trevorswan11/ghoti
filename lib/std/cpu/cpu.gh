@@ -10,7 +10,7 @@ pub const CpuFeatureSet = builtin.CpuFeatureSet;
 pub const target = builtin.cpu;
 
 /// A well-informed estimate of the cache line size for the CPU the compiled for
-pub const cache_line_size = @cfgValue(
+pub const CACHE_LINE_SIZE = @cfgValue(
     // x86_64: Starting from Intel's Sandy Bridge, the spatial prefetcher pulls in pairs of 64-byte cache lines at a time.
     // - https://www.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-optimization-manual.pdf
     // - https://github.com/facebook/folly/blob/1b5288e6eea6df074758f877c849b6e73bbb9fbb/folly/lang/Align.h#L107

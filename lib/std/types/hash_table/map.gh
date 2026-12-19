@@ -59,11 +59,14 @@ pub const HashMap = fn(
         /// A key and its value.
         pub const Pair = KeyValue(K, V);
 
-        pub const empty: Self = .{ .table = .empty, .seed = .none };
+        /// An empty map, which allocates nothing
+        pub const new = fn(): Self {
+            return .{ .table = .new(), .seed = .none };
+        };
 
         /// An empty map that hashes with `seed` instead of a random one.
         pub const with_seed = fn(seed: NonZero(u64)): Self {
-            return .{ .table = .empty, .seed = .some(seed) };
+            return .{ .table = .new(), .seed = .some(seed) };
         };
 
         /// Creates a map with room for at least `cap` entries without reallocating.
@@ -72,7 +75,7 @@ pub const HashMap = fn(
             cap: usize,
             seed: Option(NonZero(u64)) = .none,
         ): Result(Self, AllocError) {
-            let mut map: Self = .{ .table = .empty, .seed = seed };
+            let mut map: Self = .{ .table = .new(), .seed = seed };
             map.reserve(allocator, cap)?;
             return .ok(map);
         };
@@ -730,7 +733,7 @@ pub const ExtractIf = fn(comptime K: type, comptime V: type): type {
 @[testing, derive(Equatable, Hashable)] const Point = struct { x: i32, y: i32 };
 
 test HashMap "insert, get and remove" {
-    let mut map: HashMap(u32, u32) = .empty;
+    let mut map: HashMap(u32, u32) = .new();
     defer map.deinit(testing.allocator);
     @expect(map.is_empty() and map.get(1u32).is_none());
 
@@ -748,7 +751,7 @@ test HashMap "insert, get and remove" {
 }
 
 test HashMap "empty maps allocate nothing and find nothing" {
-    let mut map: HashMap(u32, u32) = .empty;
+    let mut map: HashMap(u32, u32) = .new();
     defer map.deinit(testing.allocator);
     @expect(map.allocation_size() == 0 and map.capacity() == 0);
     @expect(map.remove(0u32).is_none());
@@ -780,7 +783,7 @@ test HashMap "with_capacity holds that many without growing" {
 }
 
 test HashMap "grows through many insertions and removals" {
-    let mut map: HashMap(u64, u64) = .empty;
+    let mut map: HashMap(u64, u64) = .new();
     defer map.deinit(testing.allocator);
     for (0..2000) |k| {
         let key = @intCast(u64, k);
@@ -810,7 +813,7 @@ test HashMap "grows through many insertions and removals" {
 }
 
 test HashMap "get changes the value through a mutable map" {
-    let mut map: HashMap(u32, u32) = .empty;
+    let mut map: HashMap(u32, u32) = .new();
     defer map.deinit(testing.allocator);
     _ = map.insert(testing.allocator, 1, 12)?;
     _ = map.insert(testing.allocator, 2, 8)?;
@@ -824,7 +827,7 @@ test HashMap "get changes the value through a mutable map" {
 }
 
 test HashMap "get_key_value and remove_entry give back the stored key" {
-    let mut map: HashMap(u32, u32) = .empty;
+    let mut map: HashMap(u32, u32) = .new();
     defer map.deinit(testing.allocator);
     _ = map.insert(testing.allocator, 1, 10)?;
 
@@ -839,7 +842,7 @@ test HashMap "get_key_value and remove_entry give back the stored key" {
 
 test HashMap "looks up `[]mut u8` keys with `[]u8`" {
     let mut buf: [3]u8 = .{ 'a', 'b', 'c' };
-    let mut map: HashMap([]mut u8, u32) = .empty;
+    let mut map: HashMap([]mut u8, u32) = .new();
     defer map.deinit(testing.allocator);
     _ = map.insert(testing.allocator, buf[0..2], 1)?;
     _ = map.insert(testing.allocator, buf[1..3], 2)?;
@@ -859,7 +862,7 @@ test HashMap "looks up `[]mut u8` keys with `[]u8`" {
 }
 
 test HashMap "looks up `[]u8` keys with `[]mut u8`" {
-    let mut map: HashMap([]u8, u32) = .empty;
+    let mut map: HashMap([]u8, u32) = .new();
     defer map.deinit(testing.allocator);
     _ = map.insert(testing.allocator, "key", 7)?;
 
@@ -871,7 +874,7 @@ test HashMap "looks up `[]u8` keys with `[]mut u8`" {
 }
 
 test HashMap "derived struct keys" {
-    let mut map: HashMap(Point, []u8) = .empty;
+    let mut map: HashMap(Point, []u8) = .new();
     defer map.deinit(testing.allocator);
     _ = map.insert(testing.allocator, .{ .x = 0, .y = 0 }, "origin")?;
     _ = map.insert(testing.allocator, .{ .x = 1, .y = -1 }, "corner")?;
@@ -881,7 +884,7 @@ test HashMap "derived struct keys" {
 }
 
 test HashMap "void values make a set" {
-    let mut map: HashMap(u32, void) = .empty;
+    let mut map: HashMap(u32, void) = .new();
     defer map.deinit(testing.allocator);
     for ([_]u32{ 3, 1, 3, 2, 1 }) |key| {
         _ = map.insert(testing.allocator, key, {})?;
@@ -891,7 +894,7 @@ test HashMap "void values make a set" {
 }
 
 test HashMap "another hasher" {
-    let mut map: HashMap([]u8, u32, std.hash.Rapidhash) = .empty;
+    let mut map: HashMap([]u8, u32, std.hash.Rapidhash) = .new();
     defer map.deinit(testing.allocator);
     let words = [_][]u8{ "one", "two", "three", "two", "one", "one" };
     for (words) |word| {
@@ -922,7 +925,7 @@ test HashMap "the seed is the only state past the table" {
 }
 
 test HashMap "a seed is picked when the map first allocates" {
-    let mut map: HashMap(u32, u32) = .empty;
+    let mut map: HashMap(u32, u32) = .new();
     defer map.deinit(testing.allocator);
     @expect(map.seed.is_none() and !map.contains_key(1u32));
     _ = map.insert(testing.allocator, 1, 1)?;
@@ -940,7 +943,7 @@ test HashMap "a seed is picked when the map first allocates" {
 }
 
 test HashMap "entry: occupied and vacant" {
-    let mut map: HashMap(u32, u32) = .empty;
+    let mut map: HashMap(u32, u32) = .new();
     defer map.deinit(testing.allocator);
     for ([_]u32{ 1, 2, 3 }) |k| {
         _ = map.insert(testing.allocator, k, k * 10)?;
@@ -986,7 +989,7 @@ test HashMap "entry: occupied and vacant" {
 }
 
 test HashMap "entry: or_insert, or_insert_with, or_insert_with_key and and_modify" {
-    let mut map: HashMap(u32, u32) = .empty;
+    let mut map: HashMap(u32, u32) = .new();
     defer map.deinit(testing.allocator);
 
     let increment = fn(value: &mut u32): void {
@@ -1024,7 +1027,7 @@ test HashMap "entry: or_insert, or_insert_with, or_insert_with_key and and_modif
 }
 
 test HashMap "a vacant entry gives its key back" {
-    let mut map: HashMap(u32, u32) = .empty;
+    let mut map: HashMap(u32, u32) = .new();
     defer map.deinit(testing.allocator);
     match (map.entry(testing.allocator, 4)?) {
         .occupied => @expect(false),
@@ -1034,7 +1037,7 @@ test HashMap "a vacant entry gives its key back" {
 }
 
 test HashMap "taking entries doesn't corrupt the table" {
-    let mut map: HashMap(u64, u64) = .empty;
+    let mut map: HashMap(u64, u64) = .new();
     defer map.deinit(testing.allocator);
     for (0..50) |k| {
         let key = @intCast(u64, k);
@@ -1056,7 +1059,7 @@ test HashMap "taking entries doesn't corrupt the table" {
 }
 
 test HashMap "try_insert leaves an existing key alone" {
-    let mut map: HashMap(u32, u32) = .empty;
+    let mut map: HashMap(u32, u32) = .new();
     defer map.deinit(testing.allocator);
     let first = map.try_insert(testing.allocator, 1, 10)?;
     @expect(first.unwrap() == 10);
@@ -1071,7 +1074,7 @@ test HashMap "try_insert leaves an existing key alone" {
 }
 
 test HashMap "iter, keys and values" {
-    let mut map: HashMap(u64, u64) = .empty;
+    let mut map: HashMap(u64, u64) = .new();
     defer map.deinit(testing.allocator);
     for (0..32) |k| {
         let key = @intCast(u64, k);
@@ -1111,7 +1114,7 @@ test HashMap "iter, keys and values" {
 }
 
 test HashMap "retain" {
-    let mut map: HashMap(u64, u64) = .empty;
+    let mut map: HashMap(u64, u64) = .new();
     defer map.deinit(testing.allocator);
     for (0..100) |k| {
         let key = @intCast(u64, k);
@@ -1134,7 +1137,7 @@ test HashMap "retain" {
 }
 
 test HashMap "extract_if" {
-    let mut map: HashMap(u64, u64) = .empty;
+    let mut map: HashMap(u64, u64) = .new();
     defer map.deinit(testing.allocator);
     for (0..8) |k| {
         let key = @intCast(u64, k);
@@ -1161,7 +1164,7 @@ test HashMap "extract_if" {
 }
 
 test HashMap "drain" {
-    let mut map: HashMap(u64, u64) = .empty;
+    let mut map: HashMap(u64, u64) = .new();
     defer map.deinit(testing.allocator);
     for (0..40) |k| {
         let key = @intCast(u64, k);
@@ -1185,7 +1188,7 @@ test HashMap "drain" {
 }
 
 test HashMap "reserve, shrink_to, shrink_to_fit and clear" {
-    let mut map: HashMap(u64, u64) = .empty;
+    let mut map: HashMap(u64, u64) = .new();
     defer map.deinit(testing.allocator);
     map.reserve(testing.allocator, 100)?;
     let cap = map.capacity();
@@ -1215,7 +1218,7 @@ test HashMap "reserve, shrink_to, shrink_to_fit and clear" {
 }
 
 test HashMap "capacity is never less than len" {
-    let mut map: HashMap(u64, u64) = .empty;
+    let mut map: HashMap(u64, u64) = .new();
     defer map.deinit(testing.allocator);
     for (0..300) |k| {
         let key = @intCast(u64, k);
@@ -1225,7 +1228,7 @@ test HashMap "capacity is never less than len" {
 }
 
 test HashMap "clone is independent" {
-    let mut map: HashMap(u32, u32) = .empty;
+    let mut map: HashMap(u32, u32) = .new();
     defer map.deinit(testing.allocator);
     for (0..20) |k| {
         let key = @intCast(u32, k);
@@ -1244,9 +1247,9 @@ test HashMap "clone is independent" {
 }
 
 test HashMap "eql compares keys and values, not order" {
-    let mut a: HashMap(u32, u32) = .empty;
+    let mut a: HashMap(u32, u32) = .new();
     defer a.deinit(testing.allocator);
-    let mut b: HashMap(u32, u32) = .empty;
+    let mut b: HashMap(u32, u32) = .new();
     defer b.deinit(testing.allocator);
     @expect(a.eql(b));
 
@@ -1301,7 +1304,7 @@ test HashMap "a failed insert leaves the map unchanged" {
 };
 
 test HashMap "owned keys and values: insert, overwrite and remove_entry" {
-    let mut map: Owned = .empty;
+    let mut map: Owned = .new();
     defer map.deinit(testing.allocator);
     defer free_entries(&mut map);
 
@@ -1328,7 +1331,7 @@ test HashMap "owned keys and values: insert, overwrite and remove_entry" {
 }
 
 test HashMap "owned keys and values: entries" {
-    let mut map: Owned = .empty;
+    let mut map: Owned = .new();
     defer map.deinit(testing.allocator);
     defer free_entries(&mut map);
     _ = map.insert(testing.allocator, own("k")?, own("v")?)?;
@@ -1383,7 +1386,7 @@ test HashMap "owned keys and values: entries" {
 }
 
 test HashMap "owned keys and values: try_insert gives back what it didn't store" {
-    let mut map: Owned = .empty;
+    let mut map: Owned = .new();
     defer map.deinit(testing.allocator);
     defer free_entries(&mut map);
     _ = map.try_insert(testing.allocator, own("k")?, own("v")?)?;
@@ -1401,7 +1404,7 @@ test HashMap "owned keys and values: try_insert gives back what it didn't store"
 }
 
 test HashMap "owned keys and values: retain, extract_if and drain" {
-    let mut map: Owned = .empty;
+    let mut map: Owned = .new();
     defer map.deinit(testing.allocator);
     let names = [_][]u8{ "a", "bb", "ccc", "dddd", "eeeee", "ffffff" };
     for (names) |name| {
@@ -1437,7 +1440,7 @@ test HashMap "owned keys and values: retain, extract_if and drain" {
 
 test HashMap "a frozen view reads what the map holds" {
     let allocator = testing.allocator;
-    let mut map: HashMap(u32, u64) = .empty;
+    let mut map: HashMap(u32, u64) = .new();
     defer map.deinit(allocator);
     for (0u32..40u32) |i| {
         _ = map.insert(allocator, i, @as(u64, i) * 3)?;
@@ -1458,7 +1461,7 @@ test HashMap "a frozen view reads what the map holds" {
     }
     @expect(total == 3 * 780);
 
-    let empty: HashMap(u32, u64) = .empty;
+    let empty: HashMap(u32, u64) = .new();
     @expect(empty.frozen().is_empty());
     @expect(!empty.frozen().contains_key(&present));
 }

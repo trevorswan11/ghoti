@@ -236,10 +236,10 @@ const ItemMatcher = fn(comptime T: type, comptime pattern: Pattern, comptime inv
         needle: Needle(T, pattern),
 
         /// Whether `block` may be called
-        pub const vector = vectorized(T);
+        pub const VECTOR = vectorized(T);
         /// Lanes in a block
-        pub const width = lanes(T);
-        const flip = flipped(pattern, invert);
+        pub const WIDTH = lanes(T);
+        const FLIP = flipped(pattern, invert);
 
         @[inline(.always)] pub const item = fn(&self, x: &T): bool {
             let hit = match comptime (pattern) {
@@ -247,12 +247,12 @@ const ItemMatcher = fn(comptime T: type, comptime pattern: Pattern, comptime inv
                 .any, .not_any => set_has(T, self.needle, x),
                 .sequence => unreachable,
             };
-            return hit != flip;
+            return hit != FLIP;
         };
 
-        @[inline(.always)] pub const block = fn(&self, p: ^T): @Vector(width, bool) {
-            let items = load(width, T, p);
-            let mut m: @Vector(width, bool) = @splat(false);
+        @[inline(.always)] pub const block = fn(&self, p: ^T): @Vector(WIDTH, bool) {
+            let items = load(WIDTH, T, p);
+            let mut m: @Vector(WIDTH, bool) = @splat(false);
             match comptime (pattern) {
                 .scalar => m = items == @as(Block(T), @splat(self.needle)),
                 .any, .not_any => {
@@ -262,7 +262,7 @@ const ItemMatcher = fn(comptime T: type, comptime pattern: Pattern, comptime inv
                 },
                 .sequence => unreachable,
             }
-            return if comptime (flip) !m else m;
+            return if comptime (FLIP) !m else m;
         };
     };
 };
@@ -284,8 +284,8 @@ const ByteSetMatcher = fn(comptime flip: bool): type {
         high: u8x16,
 
         const Self = @This();
-        pub const vector = has_lookup16();
-        pub const width = 16;
+        pub const VECTOR = has_lookup16();
+        pub const WIDTH = 16;
 
         pub const new = fn(set: []u8): Self {
             let mut words: [4]u64 = .{ 0, 0, 0, 0 };
@@ -326,7 +326,7 @@ const ByteSetMatcher = fn(comptime flip: bool): type {
 
 /// Sets of bytes larger than this use a `ByteSetMatcher`. Without `lookup16` it tests one byte
 /// at a time, which only beats a compare per value once the set is large.
-const small_byte_set = if (has_lookup16()) 2 else 32;
+const SMALL_BYTE_SET = if (has_lookup16()) 2 else 32;
 
 const find_item = fn(
     comptime T: type,
@@ -336,7 +336,7 @@ const find_item = fn(
     needle: Needle(T, pattern),
 ): std.Option(usize) {
     if comptime (T == u8 and pattern != .scalar) {
-        if (needle.len > small_byte_set) {
+        if (needle.len > SMALL_BYTE_SET) {
             const M = ByteSetMatcher(flipped(pattern, invert));
             return find_by(T, M, M.new(needle), slice);
         }
@@ -353,7 +353,7 @@ const rfind_item = fn(
     needle: Needle(T, pattern),
 ): std.Option(usize) {
     if comptime (T == u8 and pattern != .scalar) {
-        if (needle.len > small_byte_set) {
+        if (needle.len > SMALL_BYTE_SET) {
             const M = ByteSetMatcher(flipped(pattern, invert));
             return rfind_by(T, M, M.new(needle), slice);
         }
@@ -371,7 +371,7 @@ const count_items = fn(
     limit: usize,
 ): usize {
     if comptime (T == u8 and pattern != .scalar) {
-        if (needle.len > small_byte_set) {
+        if (needle.len > SMALL_BYTE_SET) {
             const M = ByteSetMatcher(flipped(pattern, false));
             return count_by(T, M, M.new(needle), slice, limit);
         }
@@ -384,8 +384,8 @@ const find_by = fn(comptime T: type, comptime M: type, matcher: M, slice: []T): 
     let mut i = 0uz;
     simd: {
         if comptime break :simd;
-        if comptime (!M.vector) break :simd;
-        const n = M.width;
+        if comptime (!M.VECTOR) break :simd;
+        const n = M.WIDTH;
         if (slice.len < n) break :simd;
 
         // Two blocks a loop with one test for both, as Zig unrolls
@@ -421,8 +421,8 @@ const rfind_by = fn(comptime T: type, comptime M: type, matcher: M, slice: []T):
     let mut end = slice.len;
     simd: {
         if comptime break :simd;
-        if comptime (!M.vector) break :simd;
-        const n = M.width;
+        if comptime (!M.VECTOR) break :simd;
+        const n = M.WIDTH;
         if (slice.len < n) break :simd;
 
         while (end >= 2 * n) : (end -= 2 * n) {
@@ -464,8 +464,8 @@ const count_by = fn(
     let mut found = 0uz;
     simd: {
         if comptime break :simd;
-        if comptime (!M.vector) break :simd;
-        const n = M.width;
+        if comptime (!M.VECTOR) break :simd;
+        const n = M.WIDTH;
         if (slice.len < n) break :simd;
 
         // Each lane counts its own matches in a byte, emptied before it can wrap

@@ -56,8 +56,8 @@ const Rapid = fn(comptime lanes: Lanes): type {
         state: u64,
 
         const Self = @This();
-        const lane_count = @backingInt(lanes);
-        const block_len: usize = 16 * lane_count;
+        const LANE_COUNT = @backingInt(lanes);
+        const BLOCK_LEN: usize = 16 * LANE_COUNT;
 
         /// The reference rapidhash of `bytes`
         pub const hash = fn(seed: u64, bytes: []u8): u64 {
@@ -91,22 +91,22 @@ const Rapid = fn(comptime lanes: Lanes): type {
                 }
             } else {
                 let mut p: usize = 0;
-                if (len > block_len) {
+                if (len > BLOCK_LEN) {
                     // One accumulator per lane past the first, which folds into `seed`
-                    let mut see: [lane_count - 1]u64 = @splat(seed);
+                    let mut see: [LANE_COUNT - 1]u64 = @splat(seed);
                     while (true) {
                         seed = mix(read8(bytes[p..]) ^ secret[0], read8(bytes[p + 8..]) ^ seed);
-                        unroll for (0..lane_count - 1) |j| {
+                        unroll for (0..LANE_COUNT - 1) |j| {
                             const at = 16 * (j + 1);
                             see[j] = mix(
                                 read8(bytes[p + at..]) ^ secret[j + 1],
                                 read8(bytes[p + at + 8..]) ^ see[j],
                             );
                         }
-                        p += block_len;
-                        i -= block_len;
+                        p += BLOCK_LEN;
+                        i -= BLOCK_LEN;
                         // The last block is always hashed as the tail
-                        if (i <= block_len) break;
+                        if (i <= BLOCK_LEN) break;
                     }
                     for (see) |s| {
                         seed ^= s;

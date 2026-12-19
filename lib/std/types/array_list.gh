@@ -18,13 +18,16 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
         const Self = @This();
 
         /// The capacity of the fist allocation, sized to fit roughly one cache line
-        const init_capacity = @max(1uz, std.cpu.cache_line_size / @sizeOf(T));
+        const INIT_CAPACITY = @max(1uz, std.cpu.CACHE_LINE_SIZE / @sizeOf(T));
 
         const Result = fn(comptime Ok: type): type {
             return std.Result(Ok, AllocError);
         };
 
-        pub const empty: Self = .{};
+        /// An empty list, which allocates nothing
+        pub const new = fn(): Self {
+            return .{};
+        };
 
         /// Release all allocated memory.
         pub const deinit = fn(&mut self, allocator: Allocator): void {
@@ -75,7 +78,7 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
         pub const into_owned_slice = fn(&mut self, allocator: Allocator): Result([]mut T) {
             let old_memory = self.allocated();
             if (allocator.remap(old_memory, self.items.len)) |new_items| {
-                self = .empty;
+                self = .new();
                 return .ok(new_items);
             }
 
@@ -204,7 +207,7 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
         /// Releases the allocated slice and invalidates all element pointers.
         pub const clear_and_free = fn(&mut self, allocator: Allocator): void {
             allocator.free(self.allocated());
-            self = .empty;
+            self = .new();
         };
 
         /// Reserves capacity for at least `additional` more elements to be inserted in the list.
@@ -294,12 +297,12 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
             return .ok;
         };
 
-        /// Calculates the grow capacity based on half of `capacity` plus `init_capacity`
+        /// Calculates the grow capacity based on half of `capacity` plus `INIT_CAPACITY`
         /// until it reaches the `minimum`
         const calculate_grow = fn(self, minimum: usize): usize {
-            let mut new = self.capacity;
-            while (new < minimum) : (new +|= new / 2 + init_capacity) {}
-            return new;
+            let mut grown = self.capacity;
+            while (grown < minimum) : (grown +|= grown / 2 + INIT_CAPACITY) {}
+            return grown;
         };
 
         /// Computes the overflow-checked addition of a and b, returned OOM if overflowed
@@ -310,9 +313,9 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
 };
 
 test ArrayList "empty initialization" {
-    let a1: ArrayList(u8) = .empty;
+    let a1: ArrayList(u8) = .new();
     @expect(a1.capacity == 0);
-    let a2: ArrayList(ArrayList(u8)) = .empty;
+    let a2: ArrayList(ArrayList(u8)) = .new();
     @expect(a2.capacity == 0);
 }
 
@@ -345,7 +348,7 @@ test ArrayList "owned slice conversions" {
 
 test ArrayList "push and pop" {
     let allocator = std.testing.allocator;
-    let mut a: ArrayList(u32) = .empty;
+    let mut a: ArrayList(u32) = .new();
     defer a.deinit(allocator);
 
     for (0u32..100u32) |i| {
@@ -370,7 +373,7 @@ test ArrayList "push and pop" {
 
 test ArrayList "last is a mutable reference" {
     let allocator = std.testing.allocator;
-    let mut a: ArrayList(i32) = .empty;
+    let mut a: ArrayList(i32) = .new();
     defer a.deinit(allocator);
 
     a.push(allocator, 1)?;
@@ -381,7 +384,7 @@ test ArrayList "last is a mutable reference" {
 
 test ArrayList "insert" {
     let allocator = std.testing.allocator;
-    let mut a: ArrayList(u8) = .empty;
+    let mut a: ArrayList(u8) = .new();
     defer a.deinit(allocator);
 
     a.insert(allocator, 0, 'b')?;
@@ -393,7 +396,7 @@ test ArrayList "insert" {
 
 test ArrayList "remove and swap_remove" {
     let allocator = std.testing.allocator;
-    let mut a: ArrayList(u8) = .empty;
+    let mut a: ArrayList(u8) = .new();
     defer a.deinit(allocator);
 
     a.extend_from_slice(allocator, "abcdef")?;
@@ -410,7 +413,7 @@ test ArrayList "remove and swap_remove" {
 
 test ArrayList "extend from slice" {
     let allocator = std.testing.allocator;
-    let mut a: ArrayList(u8) = .empty;
+    let mut a: ArrayList(u8) = .new();
     defer a.deinit(allocator);
 
     a.extend_from_slice(allocator, "hello")?;
@@ -425,7 +428,7 @@ test ArrayList "extend from slice" {
 
 test ArrayList "reserve" {
     let allocator = std.testing.allocator;
-    let mut a: ArrayList(u64) = .empty;
+    let mut a: ArrayList(u64) = .new();
     defer a.deinit(allocator);
 
     a.reserve_exact(allocator, 10)?;
@@ -453,7 +456,7 @@ test ArrayList "reserve" {
 
 test ArrayList "unused capacity" {
     let allocator = std.testing.allocator;
-    let mut a: ArrayList(u8) = .empty;
+    let mut a: ArrayList(u8) = .new();
     defer a.deinit(allocator);
 
     @expect(a.unused_capacity_slice().len == 0);
@@ -470,7 +473,7 @@ test ArrayList "unused capacity" {
 
 test ArrayList "truncate and resize" {
     let allocator = std.testing.allocator;
-    let mut a: ArrayList(u8) = .empty;
+    let mut a: ArrayList(u8) = .new();
     defer a.deinit(allocator);
 
     a.resize(allocator, 4, 'z')?;
@@ -488,7 +491,7 @@ test ArrayList "truncate and resize" {
 
 test ArrayList "shrink to fit" {
     let allocator = std.testing.allocator;
-    let mut a: ArrayList(u16) = .empty;
+    let mut a: ArrayList(u16) = .new();
     defer a.deinit(allocator);
 
     a.reserve_exact(allocator, 32)?;
@@ -505,7 +508,7 @@ test ArrayList "shrink to fit" {
 
 test ArrayList "clear and free" {
     let allocator = std.testing.allocator;
-    let mut a: ArrayList(u8) = .empty;
+    let mut a: ArrayList(u8) = .new();
 
     a.extend_from_slice(allocator, "abc")?;
     a.clear_and_free(allocator);
@@ -520,7 +523,7 @@ test ArrayList "clear and free" {
 
 test ArrayList "into owned slice after growth" {
     let allocator = std.testing.allocator;
-    let mut a: ArrayList(i64) = .empty;
+    let mut a: ArrayList(i64) = .new();
 
     a.reserve_exact(allocator, 16)?;
     a.push(allocator, -1)?;
@@ -536,7 +539,7 @@ test ArrayList "into owned slice after growth" {
 
 test ArrayList "nested lists" {
     let allocator = std.testing.allocator;
-    let mut outer: ArrayList(ArrayList(u8)) = .empty;
+    let mut outer: ArrayList(ArrayList(u8)) = .new();
     defer {
         for (outer.items) |&mut inner| {
             inner.deinit(allocator);
@@ -545,7 +548,7 @@ test ArrayList "nested lists" {
     }
 
     for (0uz..4uz) |i| {
-        let mut inner: ArrayList(u8) = .empty;
+        let mut inner: ArrayList(u8) = .new();
         inner.resize(allocator, i, 'n')?;
         outer.push(allocator, inner)?;
     }
@@ -557,7 +560,7 @@ test ArrayList "allocation failure leaves the list intact" {
     let mut failing: std.testing.FailingAllocator(.{ .fail_index = .some(1uz) }) =
         .new(std.testing.allocator);
     let allocator = failing.allocator();
-    let mut a: ArrayList(u8) = .empty;
+    let mut a: ArrayList(u8) = .new();
     defer a.deinit(allocator);
 
     a.reserve_exact(allocator, 2)?;

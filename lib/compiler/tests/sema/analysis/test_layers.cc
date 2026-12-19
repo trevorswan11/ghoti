@@ -160,13 +160,13 @@ TEST_CASE("A program analyzed over a frozen std layer matches a flat analysis") 
     check_layered({
         {"plain.gh", R"(
             import std;
-            pub const version = std.version;
+            pub const version = std.VERSION;
             pub const add = fn(a: i32, b: i32): i32 { return a + b; };
         )"},
         {"mismatch.gh", R"(
             import std;
             pub const bad = fn(): i32 { return "text"; };
-            pub const worse = fn(): bool { return std.version; };
+            pub const worse = fn(): bool { return std.VERSION; };
             pub const missing = std.no_such_name;
         )"},
         // Std generics instantiated for the program's own types, with impls std's code calls
@@ -181,7 +181,7 @@ TEST_CASE("A program analyzed over a frozen std layer matches a flat analysis") 
             }
             const Error = std.mem.AllocError;
             pub const run = fn(allocator: std.mem.Allocator): std.Result(usize, Error) {
-                let mut points: std.ArrayList(Point) = .empty;
+                let mut points: std.ArrayList(Point) = .new();
                 defer points.deinit(allocator);
                 points.push(allocator, .{ .x = 1, .y = 2 })?;
                 let n: i32 = 3;
@@ -349,7 +349,7 @@ TEST_CASE("A test build's tests over a frozen std layer match a flat analysis") 
         test "halves" {
             @expect(half(4) == 2);
             let allocator = std.testing.allocator;
-            let mut list: std.ArrayList(u32) = .empty;
+            let mut list: std.ArrayList(u32) = .new();
             defer list.deinit(allocator);
             list.push(allocator, half(6))?;
             @expect(list.items.len == 1);

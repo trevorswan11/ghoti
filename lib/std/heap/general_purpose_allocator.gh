@@ -98,15 +98,15 @@ pub const default_leak_handler = fn(leak: Leak): void {
     }
 };
 
-const default_safety = @cfgValue(optimize == .debug or optimize == .release_safe);
+const DEFAULT_SAFETY = @cfgValue(optimize == .debug or optimize == .release_safe);
 
 /// Defaults to safe behavior in debug and release safe modes
 pub const Config = struct {
     /// Double/invalid-free detection, wrong-size detection, leak reporting in
     /// `deinit`, and no reuse of freed small slots
-    pub safety: bool = default_safety,
+    pub safety: bool = DEFAULT_SAFETY,
     /// Fill freed small slots with 0xAA (safety only)
-    pub poison_on_free: bool = default_safety,
+    pub poison_on_free: bool = DEFAULT_SAFETY,
     /// Record the return address of each live allocation and of each free
     /// (safety only)
     pub capture_return_address: bool = false,
@@ -122,11 +122,11 @@ pub const Config = struct {
     pub on_leak: fn(leak: Leak): void = default_leak_handler,
 };
 
-const word_bits = @bitSizeOf(usize);
-const min_class_log2 = 3uz;
+const WORD_BITS = @bitSizeOf(usize);
+const MIN_CLASS_LOG2 = 3uz;
 
 const log2_floor = fn(n: usize): usize {
-    return @as(usize, word_bits - 1) - @as(usize, @clz(n));
+    return @as(usize, WORD_BITS - 1) - @as(usize, @clz(n));
 };
 
 /// Per-class allocation state.
@@ -225,16 +225,16 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
         /// Allocations that would push `total_requested_bytes` past this fail
         /// (`enable_memory_limit`).
         pub requested_memory_limit: usize = math.max_int(usize),
-        small: [class_count]ClassState(config.safety) = @splat(.{}),
+        small: [CLASS_COUNT]ClassState(config.safety) = @splat(.{}),
         large_head: usize = 0uz,
 
         const Self = @This();
 
         /// Number of small size classes: 8 bytes up to `slab_len / 2`.
-        pub const class_count = log2_floor(config.slab_len) - min_class_log2;
-        const slab_alignment = Alignment.from_byte_units(config.slab_len);
-        const large_alignment = Alignment.of(LargeHeader);
-        const capture = config.safety and config.capture_return_address;
+        pub const CLASS_COUNT = log2_floor(config.slab_len) - MIN_CLASS_LOG2;
+        const SLAB_ALIGNMENT = Alignment.from_byte_units(config.slab_len);
+        const LARGE_ALIGNMENT = Alignment.of(LargeHeader);
+        const CAPTURE = config.safety and config.capture_return_address;
 
         pub const new = fn(backing: Allocator): Self {
             return .{ .backing = backing };
@@ -249,7 +249,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
         /// leaked, calling the leak handler in safety mode.
         pub const deinit = fn(&mut self): bool {
             let mut leaked = false;
-            for (0uz..class_count) |class| {
+            for (0uz..CLASS_COUNT) |class| {
                 let mut slab = self.small[class].slabs;
                 while (slab != 0uz) {
                     let next =
@@ -291,8 +291,8 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             let size = math.max(len, alignment.to_byte_units(), 8uz);
             if (size > config.slab_len / 2uz) return .none;
             // ceil(log2(size)), size >= 8
-            let log2 = @as(usize, word_bits) - @as(usize, @clz(size - 1uz));
-            return .some(log2 - min_class_log2);
+            let log2 = @as(usize, WORD_BITS) - @as(usize, @clz(size - 1uz));
+            return .some(log2 - MIN_CLASS_LOG2);
         };
 
         const class_size = fn(class: usize): usize {
@@ -340,7 +340,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
         };
 
         const new_slab = fn(&mut self, ret_addr: usize): usize {
-            return match (self.backing.raw_alloc(config.slab_len, slab_alignment, ret_addr)) {
+            return match (self.backing.raw_alloc(config.slab_len, SLAB_ALIGNMENT, ret_addr)) {
                 .some(|p|) => @intFromPtr(p),
                 .none => 0uz,
             };
@@ -349,7 +349,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
         const release_slab = fn(&mut self, slab: usize): void {
             self.backing.raw_free(
                 @sliceFromPtr(@ptrFromInt(^mut u8, slab), config.slab_len),
-                slab_alignment,
+                SLAB_ALIGNMENT,
                 0uz,
             );
         };
@@ -357,9 +357,9 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
         /// Where everything in a debug slab of `slots` slots of class `class` lives
         const debug_layout = fn(class: usize, slots: usize): DebugLayout {
             let bits: usize = @sizeOf(DebugSlab);
-            let words = (slots + word_bits - 1uz) / word_bits;
+            let words = (slots + WORD_BITS - 1uz) / WORD_BITS;
             let alloc_rets = bits + words * @sizeOf(usize);
-            let ret_bytes = if comptime (capture) slots * @sizeOf(usize) else 0uz;
+            let ret_bytes = if comptime (CAPTURE) slots * @sizeOf(usize) else 0uz;
             let free_rets = alloc_rets + ret_bytes;
             let lens = free_rets + ret_bytes;
             let aligns = lens + slots * @sizeOf(u32);
@@ -380,7 +380,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             let size = class_size(class);
             // Per-slot bytes, in eighths so the used bit counts
             let meta_eighths = 8uz * (size + @sizeOf(u32) + 1uz) + 1uz +
-                (if comptime (capture) 16uz * @sizeOf(usize) else 0uz);
+                (if comptime (CAPTURE) 16uz * @sizeOf(usize) else 0uz);
             let room = config.slab_len - @sizeOf(DebugSlab);
             let mut slots = (8uz * room) / meta_eighths + 1uz;
             while (slots > 1uz and
@@ -459,12 +459,12 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             let idx = h.cursor;
             h.cursor += 1uz;
             h.used += 1uz;
-            let word = word_at(slab + layout.bits + (idx / word_bits) * @sizeOf(usize));
-            *word = *word | (1uz << (idx % word_bits));
+            let word = word_at(slab + layout.bits + (idx / WORD_BITS) * @sizeOf(usize));
+            *word = *word | (1uz << (idx % WORD_BITS));
             *@ptrFromInt(^mut u32, slab + layout.lens + idx * @sizeOf(u32)) = @intCast(u32, len);
             *@ptrFromInt(^mut u8, slab + layout.aligns + idx) =
                 @intCast(u8, @backingInt(alignment));
-            if comptime (capture) {
+            if comptime (CAPTURE) {
                 *word_at(slab + layout.alloc_rets + idx * @sizeOf(usize)) = ret_addr;
                 *word_at(slab + layout.free_rets + idx * @sizeOf(usize)) = 0uz;
             }
@@ -514,7 +514,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             };
             if (!self.owns_slab(class, slab)) {
                 // Slots of another class mean the length or alignment changed
-                for (0uz..class_count) |other| {
+                for (0uz..CLASS_COUNT) |other| {
                     if (other != class and self.owns_slab(other, slab)) {
                         report.kind = .wrong_size;
                         break;
@@ -533,16 +533,16 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             }
             let idx = (offset - h.first_slot) / size;
             let layout = debug_layout(class, h.slot_count);
-            let word = *word_at(slab + layout.bits + (idx / word_bits) * @sizeOf(usize));
+            let word = *word_at(slab + layout.bits + (idx / WORD_BITS) * @sizeOf(usize));
             let expected_len =
                 @as(usize, *@ptrFromInt(^mut u32, slab + layout.lens + idx * @sizeOf(u32)));
             report.expected_len = expected_len;
-            if comptime (capture) {
+            if comptime (CAPTURE) {
                 report.alloc_ret_addr = *word_at(slab + layout.alloc_rets + idx * @sizeOf(usize));
             }
-            if (word & (1uz << (idx % word_bits)) == 0uz) {
+            if (word & (1uz << (idx % WORD_BITS)) == 0uz) {
                 report.kind = freed_kind;
-                if comptime (capture) {
+                if comptime (CAPTURE) {
                     report.free_ret_addr = *word_at(slab + layout.free_rets + idx * @sizeOf(usize));
                 }
                 config.on_safety_error(report);
@@ -571,9 +571,9 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             let slab = addr & ~(config.slab_len - 1uz);
             let h = debug_slab(slab);
             let layout = debug_layout(class, h.slot_count);
-            let word = word_at(slab + layout.bits + (idx / word_bits) * @sizeOf(usize));
-            *word = *word & ~(1uz << (idx % word_bits));
-            if comptime (capture) {
+            let word = word_at(slab + layout.bits + (idx / WORD_BITS) * @sizeOf(usize));
+            *word = *word & ~(1uz << (idx % WORD_BITS));
+            if comptime (CAPTURE) {
                 *word_at(slab + layout.free_rets + idx * @sizeOf(usize)) = ret_addr;
             }
             if comptime (config.poison_on_free) {
@@ -602,10 +602,10 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             let size = class_size(h.class);
             let mut leaked = false;
             for (0uz..h.cursor) |idx| {
-                let word = *word_at(slab + layout.bits + (idx / word_bits) * @sizeOf(usize));
-                if (word & (1uz << (idx % word_bits)) == 0uz) continue;
+                let word = *word_at(slab + layout.bits + (idx / WORD_BITS) * @sizeOf(usize));
+                if (word & (1uz << (idx % WORD_BITS)) == 0uz) continue;
                 leaked = true;
-                let ret_addr = if comptime (capture)
+                let ret_addr = if comptime (CAPTURE)
                     *word_at(slab + layout.alloc_rets + idx * @sizeOf(usize))
                     else 0uz;
                 config.on_leak(.{
@@ -623,8 +623,8 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
         };
 
         const backing_alignment = fn(alignment: Alignment): Alignment {
-            return if (@backingInt(alignment) > @backingInt(large_alignment)) alignment
-                else large_alignment;
+            return if (@backingInt(alignment) > @backingInt(LARGE_ALIGNMENT)) alignment
+                else LARGE_ALIGNMENT;
         };
 
         /// Bytes from the backing base to the user pointer
@@ -659,7 +659,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
                 .total_len = total,
                 .len = len,
                 .alignment = alignment,
-                .alloc_ret_addr = if comptime (capture) ret_addr else 0uz,
+                .alloc_ret_addr = if comptime (CAPTURE) ret_addr else 0uz,
             };
             if (self.large_head != 0uz) large_header(self.large_head).prev = node;
             self.large_head = node;
@@ -948,7 +948,7 @@ const raw_alloc = fn(a: Allocator, len: usize, alignment: Alignment): []mut u8 {
 
 test GeneralPurposeAllocator "size classes" {
     const G = GeneralPurposeAllocator(.{});
-    @expect(G.class_count == 13uz);
+    @expect(G.CLASS_COUNT == 13uz);
     @expect(G.size_class(1uz, .@"1") == .some(0uz));
     @expect(G.size_class(8uz, .@"1") == .some(0uz));
     @expect(G.size_class(9uz, .@"1") == .some(1uz));
@@ -1027,7 +1027,7 @@ test GeneralPurposeAllocator "fills a slab of every class" {
     let mut gpa: GeneralPurposeAllocator(.{ .safety = true, .slab_len = 4096uz }) = .{};
     let a = gpa.allocator();
     let mut ptrs: [1100uz][]mut u8 = undefined;
-    for (0uz..@TypeOf(gpa).class_count) |class| {
+    for (0uz..@TypeOf(gpa).CLASS_COUNT) |class| {
         let size = 8uz << class;
         // More slots than one slab holds for the 8-byte class
         let n = @min(1100uz, 3uz * 4096uz / size);

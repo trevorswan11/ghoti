@@ -20,7 +20,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
 @cfg (std.os.HAS_BACKEND) {
     const gpa = std.heap.general_purpose_allocator;
 
-    pub const allocator_config: gpa.Config = .{
+    pub const ALLOCATOR_CONFIG: gpa.Config = .{
         .safety = true, // Ensure identical behavior in all optimization modes
         .poison_on_free = true,
         .capture_return_address = true,
@@ -30,7 +30,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         .on_leak = record_leak,
     };
 
-    pub const TestingAllocator = std.heap.GeneralPurposeAllocator(allocator_config);
+    pub const TestingAllocator = std.heap.GeneralPurposeAllocator(ALLOCATOR_CONFIG);
 
     /// The state behind `allocator`. The test runner checks it for leaks after
     /// every test and empties it before the next.
@@ -44,18 +44,18 @@ extern const __ghoti_test_take_skipped: fn(): bool;
     let mut misuses: usize = 0;
     /// The first few misuses of the running test, printed once it ends so a
     /// test that provokes misuse on purpose can clear `misuses` and stay quiet
-    const max_misuse_reports = 4uz;
-    let mut misuse_reports: [max_misuse_reports]gpa.SafetyReport = undefined;
+    const MAX_MISUSE_REPORTS = 4uz;
+    let mut misuse_reports: [MAX_MISUSE_REPORTS]gpa.SafetyReport = undefined;
 
     /// Records the report and fails the running test instead of panicking, so
     /// the remaining tests still run. The faulting operation is ignored.
     const record_misuse = fn(misuse: gpa.SafetyReport): void {
-        if (misuses < max_misuse_reports) misuse_reports[misuses] = misuse;
+        if (misuses < MAX_MISUSE_REPORTS) misuse_reports[misuses] = misuse;
         misuses += 1;
     };
 
     /// Leaks found when the running test's allocator is emptied
-    const max_leak_reports = 8uz;
+    const MAX_LEAK_REPORTS = 8uz;
     let mut leaks: usize = 0;
     let mut leaked_bytes: usize = 0;
 
@@ -66,7 +66,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         }
         leaks += 1;
         leaked_bytes += leak.len;
-        if (leaks > max_leak_reports) return;
+        if (leaks > MAX_LEAK_REPORTS) return;
         if (leak.ret_addr != 0uz) {
             std.io.eprintln(
                 "    {} bytes at 0x{:x}, allocated at 0x{:x}",
@@ -131,7 +131,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         if (misuses > 0) {
             begin_failure();
             std.io.eprintln("  std.testing.allocator caught {} misuse(s):", misuses)!;
-            let shown = @min(misuses, max_misuse_reports);
+            let shown = @min(misuses, MAX_MISUSE_REPORTS);
             for (0uz..shown) |i| {
                 print_misuse(misuse_reports[i]);
             }
@@ -141,8 +141,8 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         }
         // Always deinit so a skipped or failed test's allocations don't leak into the next test
         let leaked = allocator_instance.deinit();
-        if (leaks > max_leak_reports) {
-            std.io.eprintln("    ... and {} more", leaks - max_leak_reports)!;
+        if (leaks > MAX_LEAK_REPORTS) {
+            std.io.eprintln("    ... and {} more", leaks - MAX_LEAK_REPORTS)!;
         }
         if (leaks > 0) {
             std.io.eprintln("    total: {} allocation(s), {} bytes", leaks, leaked_bytes)!;
@@ -199,8 +199,8 @@ extern const __ghoti_test_take_skipped: fn(): bool;
     }
 
     test "testing allocator is fully checked in every mode" {
-        @expect(allocator_config.safety and allocator_config.poison_on_free);
-        @expect(allocator_config.capture_return_address);
+        @expect(ALLOCATOR_CONFIG.safety and ALLOCATOR_CONFIG.poison_on_free);
+        @expect(ALLOCATOR_CONFIG.capture_return_address);
         let p = allocator.create(u64)?;
         allocator.destroy(p);
         // Freed slots are poisoned, not reused

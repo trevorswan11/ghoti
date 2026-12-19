@@ -11,9 +11,9 @@ const Alignment = mem.Alignment;
 ///
 /// Apple's allocator and the UCRT both hand out 16-byte aligned blocks on
 /// 64-bit targets, and 8-byte aligned blocks on 32-bit x86 Windows.
-const malloc_alignment: Alignment =
+const MALLOC_ALIGNMENT: Alignment =
     if (@cfgValue(os == .windows and arch == .x86)) .@"8" else .@"16";
-const max_len = std.math.max_int(isize);
+const MAX_LEN = std.math.max_int(isize);
 
 const to_option = fn(p: ^mut u8): std.Option(^mut u8) {
     // TODO(tcs): Inline if once if forwards type context
@@ -39,7 +39,7 @@ const to_option = fn(p: ^mut u8): std.Option(^mut u8) {
 
     const over_aligned_alloc = fn(len: usize, alignment: Alignment): std.Option(^mut u8) {
         // posix_memalign takes only multiples of the pointer size, which
-        // anything stricter than `malloc_alignment` already is
+        // anything stricter than `MALLOC_ALIGNMENT` already is
         let mut p: ^mut u8 = nullptr;
         if (c_posix_memalign(^mut p, alignment.to_byte_units(), len) != 0) return .none;
         return .some(p);
@@ -76,7 +76,7 @@ const to_option = fn(p: ^mut u8): std.Option(^mut u8) {
 
     /// The bytes usable at `ptr`, which may exceed what was asked for
     const usable_len = fn(ptr: ^mut u8, alignment: Alignment): usize {
-        if (alignment <= malloc_alignment) return c_msize(ptr);
+        if (alignment <= MALLOC_ALIGNMENT) return c_msize(ptr);
         return c_aligned_msize(ptr, alignment.to_byte_units(), 0uz);
     };
 
@@ -117,8 +117,8 @@ impl std.mem.AllocatorVTable for CAllocator {
         _: usize,
     ): std.Option(^mut u8) {
         @assert(len > 0uz, "len must be greater than zero");
-        if (len > max_len) return .none;
-        if (alignment <= malloc_alignment) return to_option(c_malloc(len));
+        if (len > MAX_LEN) return .none;
+        if (alignment <= MALLOC_ALIGNMENT) return to_option(c_malloc(len));
         return over_aligned_alloc(len, alignment);
     };
 
@@ -144,8 +144,8 @@ impl std.mem.AllocatorVTable for CAllocator {
     ): std.Option(^mut u8) {
         // `realloc` may copy even when the block could stay, so try in place first
         if (self.resize(memory, alignment, new_len, ret_addr)) return .some(memory.ptr);
-        if (new_len > max_len) return .none;
-        if (alignment <= malloc_alignment) return to_option(c_realloc(memory.ptr, new_len));
+        if (new_len > MAX_LEN) return .none;
+        if (alignment <= MALLOC_ALIGNMENT) return to_option(c_realloc(memory.ptr, new_len));
         return over_aligned_realloc(memory.ptr, new_len, alignment);
     };
 
@@ -156,7 +156,7 @@ impl std.mem.AllocatorVTable for CAllocator {
         _: usize,
     ): void {
         if (memory.len == 0uz) return;
-        if (alignment <= malloc_alignment) {
+        if (alignment <= MALLOC_ALIGNMENT) {
             c_free(memory.ptr);
         } else {
             over_aligned_free(memory.ptr);

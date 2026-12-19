@@ -8,7 +8,7 @@ templ SyntaxComptimeAllocationPage() {
 	<pre>
 		<code class="language-ghoti">
 			{ `const primes_below = fn(alloc: std.mem.Allocator, n: u32): []u32 {
-    let mut list: std.ArrayList(u32) = .empty;
+    let mut list: std.ArrayList(u32) = .new();
     for (2u32..n) |i| {
         let mut prime = true;
         for (list.items) |p| {
@@ -125,7 +125,7 @@ const start: ^Node = ring(std.heap.comptime_allocator); // two globals, pointing
 			{ `const Keyword = enum { @"if", @"else", @"while" };
 
 const keywords_of = fn(alloc: std.mem.Allocator): std.HashMap([]u8, Keyword).Frozen {
-    let mut map: std.HashMap([]u8, Keyword) = .empty;
+    let mut map: std.HashMap([]u8, Keyword) = .new();
     _ = map.insert(alloc, "if", .@"if")!;
     _ = map.insert(alloc, "else", .@"else")!;
     _ = map.insert(alloc, "while", .@"while")!;

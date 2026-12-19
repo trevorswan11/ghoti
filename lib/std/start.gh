@@ -113,9 +113,9 @@ const run = fn(args: []Arg): i32 {
 }
 
 @cfg (testing) {
-    const wants_args = true;
+    const WANTS_ARGS = true;
 } else {
-    const wants_args = @typeInfo(@TypeOf(@entryMain())).function.params.len == 1;
+    const WANTS_ARGS = @typeInfo(@TypeOf(@entryMain())).function.params.len == 1;
 }
 
 // No arguments, for a program that doesn't read them
@@ -612,7 +612,7 @@ const no_args = fn(): []Arg {
         @cfg (arch == .x86 or arch == .x86_64) {
             asm { template: "fninit", clobbers: ("fpsr", "fpcr", "dirflag"), options: (volatile) };
         }
-        if comptime (wants_args) {
+        if comptime (WANTS_ARGS) {
             return run(windows_args());
         } else {
             return run(no_args());
@@ -645,7 +645,7 @@ const no_args = fn(): []Arg {
 
     /// The C runtime's `main`
     const posix_main = fn(argc: c_int, argv: ^^u8) callconv(.c): c_int {
-        if comptime (!wants_args) {
+        if comptime (!WANTS_ARGS) {
             return run(no_args());
         } else {
             let n = @intCast(usize, argc);

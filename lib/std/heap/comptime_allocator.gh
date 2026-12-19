@@ -56,7 +56,7 @@ impl std.mem.AllocatorVTable for ComptimeAllocator {
 }
 
 @[testing] const sum_of_squares = fn(allocator: std.mem.Allocator, n: usize): usize {
-    let mut list: std.ArrayList(usize) = .empty;
+    let mut list: std.ArrayList(usize) = .new();
     for (0uz..n) |i| {
         list.push(allocator, i * i)!;
     }
@@ -75,7 +75,7 @@ test ComptimeAllocator "an ArrayList grows, is read and freed at compile time" {
 }
 
 @[testing] const owned = fn(allocator: std.mem.Allocator): usize {
-    let mut list: std.ArrayList(u8) = .empty;
+    let mut list: std.ArrayList(u8) = .new();
     list.push(allocator, 3)!;
     list.push(allocator, 4)!;
     let items = list.into_owned_slice(allocator)!;
@@ -127,7 +127,7 @@ test ComptimeAllocator "std's allocating functions run at compile time" {
 
 @[testing] const squares_kept = fn(allocator: std.mem.Allocator, n: u32): u64 {
     @setEvalUnrollLimit(10000);
-    let mut map: std.HashMap(u32, u64) = .empty;
+    let mut map: std.HashMap(u32, u64) = .new();
     for (0u32..n) |i| {
         _ = map.insert(allocator, i, @as(u64, i) * i)!;
     }
@@ -149,7 +149,7 @@ test ComptimeAllocator "std's allocating functions run at compile time" {
 };
 
 @[testing] const distinct = fn(allocator: std.mem.Allocator, values: []u32): usize {
-    let mut set: std.HashSet(u32) = .empty;
+    let mut set: std.HashSet(u32) = .new();
     for (values) |v| {
         _ = set.insert(allocator, v)!;
     }
@@ -172,7 +172,7 @@ test ComptimeAllocator "a HashMap and a HashSet grow, are read and freed at comp
 }
 
 @[testing] const value_of = fn(allocator: std.mem.Allocator, key: u32): &u64 {
-    let mut map: std.HashMap(u32, u64) = .empty;
+    let mut map: std.HashMap(u32, u64) = .new();
     for (0u32..20u32) |i| {
         _ = map.insert(allocator, i, @as(u64, i) * 100)!;
     }
@@ -185,7 +185,7 @@ test ComptimeAllocator "a value in a HashMap's table is kept in a const" {
 }
 
 @[testing] const count_empty = fn(): usize {
-    let mut map: std.HashMap(u32, u64) = .empty;
+    let mut map: std.HashMap(u32, u64) = .new();
     let mut n: usize = 0;
     let mut entries = map.iter();
     while (entries.next()) |_| {
@@ -202,7 +202,7 @@ test ComptimeAllocator "an empty HashMap's shared table is read at compile time"
 @[testing] const Keyword = enum { @"if", @"else", @"while", @"fn", @"return" };
 
 @[testing] const keywords_of = fn(allocator: std.mem.Allocator): std.HashMap([]u8, Keyword).Frozen {
-    let mut map: std.HashMap([]u8, Keyword) = .empty;
+    let mut map: std.HashMap([]u8, Keyword) = .new();
     _ = map.insert(allocator, "if", .if)!;
     _ = map.insert(allocator, "else", .else)!;
     _ = map.insert(allocator, "while", .while)!;
@@ -211,16 +211,16 @@ test ComptimeAllocator "an empty HashMap's shared table is read at compile time"
     return map.frozen();
 };
 
-@[testing] const keywords = keywords_of(std.heap.comptime_allocator);
+@[testing] const KEYWORDS = keywords_of(std.heap.comptime_allocator);
 
 @[testing] const classify = fn(word: []u8): std.Option(Keyword) {
-    if (keywords.get(&word)) |found| return .some(*found);
+    if (KEYWORDS.get(&word)) |found| return .some(*found);
     return .none;
 };
 
 @[testing] const primes_of = fn(allocator: std.mem.Allocator): std.HashSet(u32).Frozen {
     @setEvalUnrollLimit(10000);
-    let mut set: std.HashSet(u32) = .empty;
+    let mut set: std.HashSet(u32) = .new();
     for (2u32..100u32) |n| {
         let mut prime = true;
         for (2u32..n) |d| {
@@ -240,7 +240,7 @@ test ComptimeAllocator "an empty HashMap's shared table is read at compile time"
 test ComptimeAllocator "a HashMap built at compile time is a const searched at runtime" {
     @expect(classify("while") == .some(.while));
     @expect(classify("struct") == .none);
-    @expect(keywords.len() == 5uz);
+    @expect(KEYWORDS.len() == 5uz);
 
     const at_compile_time = classify("fn");
     @expect(at_compile_time == .some(.fn));

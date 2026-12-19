@@ -55,8 +55,10 @@ pub const HashTable = fn(comptime T: type): type {
 
         const Self = @This();
 
-        /// An empty table, which allocates nothing.
-        pub const empty: Self = .{ .raw = .empty };
+        /// An empty table, which allocates nothing
+        pub const new = fn(): Self {
+            return .{ .raw = .new() };
+        };
 
         /// Creates a table with room for at least `cap` elements without reallocating.
         pub const with_capacity = fn(allocator: Allocator, cap: usize): Result(Self, AllocError) {
@@ -547,15 +549,15 @@ pub const Drain = fn(comptime T: type): type {
 };
 
 test HashTable "allocation_size" {
-    @expect(HashTable(void).empty.allocation_size() == 0);
-    @expect(HashTable(u32).empty.allocation_size() == 0);
+    @expect(HashTable(void).new().allocation_size() == 0);
+    @expect(HashTable(u32).new().allocation_size() == 0);
     let mut table = HashTable(u32).with_capacity(testing.allocator, 1)?;
     defer table.deinit(testing.allocator);
     @expect(table.allocation_size() > @sizeOf(u32));
 }
 
 test HashTable "insert_unique and find" {
-    let mut table: HashTable(KeyValue) = .empty;
+    let mut table: HashTable(KeyValue) = .new();
     defer table.deinit(testing.allocator);
     @expect(table.is_empty() and value_of(table, 1).is_none());
 
@@ -579,7 +581,7 @@ test HashTable "insert_unique and find" {
 }
 
 test HashTable "find_entry and find_bucket_index" {
-    let mut table: HashTable(u64) = .empty;
+    let mut table: HashTable(u64) = .new();
     defer table.deinit(testing.allocator);
     fill(&mut table, 10)?;
 
@@ -606,7 +608,7 @@ test HashTable "find_entry and find_bucket_index" {
 }
 
 test HashTable "get_bucket, get_bucket_entry and iter_buckets" {
-    let mut table: HashTable(u64) = .empty;
+    let mut table: HashTable(u64) = .new();
     defer table.deinit(testing.allocator);
     @expect(table.get_bucket(0).is_none() and table.get_bucket_entry(0).is_none());
     fill(&mut table, 20)?;
@@ -635,7 +637,7 @@ test HashTable "get_bucket, get_bucket_entry and iter_buckets" {
 }
 
 test HashTable "entry inserts into vacant slots and finds occupied ones" {
-    let mut table: HashTable(KeyValue) = .empty;
+    let mut table: HashTable(KeyValue) = .new();
     defer table.deinit(testing.allocator);
 
     let vacant = entry_of(&mut table, 7)?;
@@ -652,7 +654,7 @@ test HashTable "entry inserts into vacant slots and finds occupied ones" {
 }
 
 test HashTable "or_insert, or_insert_with and and_modify" {
-    let mut table: HashTable(KeyValue) = .empty;
+    let mut table: HashTable(KeyValue) = .new();
     defer table.deinit(testing.allocator);
 
     // A counter per key: 1 the first time, incremented after.
@@ -682,7 +684,7 @@ test HashTable "or_insert, or_insert_with and and_modify" {
 }
 
 test HashTable "removing an occupied entry leaves a vacant one" {
-    let mut table: HashTable(KeyValue) = .empty;
+    let mut table: HashTable(KeyValue) = .new();
     defer table.deinit(testing.allocator);
     _ = table.insert_unique(testing.allocator, hash_of(5), .{ 5, 50 }, hash_kv)?;
 
@@ -700,7 +702,7 @@ test HashTable "removing an occupied entry leaves a vacant one" {
 }
 
 test HashTable "replace_entry_with" {
-    let mut table: HashTable(KeyValue) = .empty;
+    let mut table: HashTable(KeyValue) = .new();
     defer table.deinit(testing.allocator);
     _ = table.insert_unique(testing.allocator, hash_of(1), .{ 1, 10 }, hash_kv)?;
 
@@ -726,7 +728,7 @@ test HashTable "replace_entry_with" {
 }
 
 test HashTable "iter" {
-    let mut table: HashTable(u64) = .empty;
+    let mut table: HashTable(u64) = .new();
     defer table.deinit(testing.allocator);
     let mut none = table.iter();
     @expect(none.next().is_none());
@@ -758,7 +760,7 @@ test HashTable "iter" {
 }
 
 test HashTable "retain" {
-    let mut table: HashTable(KeyValue) = .empty;
+    let mut table: HashTable(KeyValue) = .new();
     defer table.deinit(testing.allocator);
     for (0..100) |k| {
         let key = @intCast(u64, k);
@@ -784,7 +786,7 @@ test HashTable "retain" {
 }
 
 test HashTable "drain" {
-    let mut table: HashTable(u64) = .empty;
+    let mut table: HashTable(u64) = .new();
     defer table.deinit(testing.allocator);
     fill(&mut table, 40)?;
     let cap = table.capacity();
@@ -810,7 +812,7 @@ test HashTable "drain" {
 }
 
 test HashTable "extract_if" {
-    let mut table: HashTable(u64) = .empty;
+    let mut table: HashTable(u64) = .new();
     defer table.deinit(testing.allocator);
     fill(&mut table, 30)?;
 
@@ -833,7 +835,7 @@ test HashTable "extract_if" {
 }
 
 test HashTable "reserve, shrink_to, shrink_to_fit and clear" {
-    let mut table: HashTable(u64) = .empty;
+    let mut table: HashTable(u64) = .new();
     defer table.deinit(testing.allocator);
 
     table.reserve(testing.allocator, 100, hash_u64)?;
@@ -864,7 +866,7 @@ test HashTable "reserve, shrink_to, shrink_to_fit and clear" {
 }
 
 test HashTable "clone is independent" {
-    let mut table: HashTable(u64) = .empty;
+    let mut table: HashTable(u64) = .new();
     defer table.deinit(testing.allocator);
     fill(&mut table, 20)?;
 
@@ -883,9 +885,9 @@ test HashTable "clone is independent" {
 test HashTable "indexes a side list" {
     // A string interner: the table stores indices into `strings`, and hashes and compares
     // through them.
-    let mut strings: std.ArrayList([]u8) = .empty;
+    let mut strings: std.ArrayList([]u8) = .new();
     defer strings.deinit(testing.allocator);
-    let mut table: HashTable(usize) = .empty;
+    let mut table: HashTable(usize) = .new();
     defer table.deinit(testing.allocator);
 
     let hash_str = fn(s: []u8): u64 {

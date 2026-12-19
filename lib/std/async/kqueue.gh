@@ -28,7 +28,7 @@ pub const Poller = struct {
     // The kqueue, or -1 for a loop that can't wait for I/O, as a virtual one
     kq: Handle,
     // Indexed by descriptor since descriptors are small and reused
-    table: std.ArrayList(Waiters) = .empty,
+    table: std.ArrayList(Waiters) = .new(),
     /// How many wakers wait on descriptors, so the loop knows waiting for I/O can help
     pub waiting: usize = 0,
 

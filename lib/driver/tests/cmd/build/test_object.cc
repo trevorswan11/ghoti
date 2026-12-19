@@ -156,7 +156,7 @@ TEST_CASE("build_obj command execution") {
                 pub import std;
 
                 pub const ver = fn(): auto {{
-                    return std.version;
+                    return std.VERSION;
                 }};
             )");
         }

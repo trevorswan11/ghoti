@@ -348,7 +348,7 @@ test swap_nonoverlapping {
 }
 
 /// How many bytes `eql_bytes` compares at once
-const scan_bytes =
+const SCAN_BYTES =
     if (std.simd.suggest_lanes(u8) > 1) std.simd.suggest_lanes(u8) else @sizeOf(usize);
 
 /// The `n` bytes at `p`, which needs no alignment
@@ -361,10 +361,10 @@ const scan_bytes =
     return *@ptrCast(^align(1) W, p);
 };
 
-/// Whether the `scan_bytes` bytes at `a` and `b` differ
+/// Whether the `SCAN_BYTES` bytes at `a` and `b` differ
 @[inline(.always)] const block_differs = fn(a: ^u8, b: ^u8): bool {
     if comptime (std.simd.suggest_lanes(u8) > 1) {
-        return @reduce(.or, load_bytes(scan_bytes, a) != load_bytes(scan_bytes, b));
+        return @reduce(.or, load_bytes(SCAN_BYTES, a) != load_bytes(SCAN_BYTES, b));
     }
     return load_word(usize, a) != load_word(usize, b);
 };
@@ -394,7 +394,7 @@ const eql_bytes = fn(a: []u8, b: []u8): bool {
     // Up to a register's worth, two overlapping half-size loads from each end
     unroll for (1..6) |s| {
         const n = 16 << s;
-        if comptime (n <= scan_bytes) {
+        if comptime (n <= SCAN_BYTES) {
             if (len <= n) {
                 const half = n / 2;
                 let x = (load_bytes(half, a.ptr) ^ load_bytes(half, b.ptr)) |
@@ -406,10 +406,10 @@ const eql_bytes = fn(a: []u8, b: []u8): bool {
     }
 
     // Every block but the last, which overlaps the one before it instead of running past the end
-    for (0..(len - 1) / scan_bytes) |i| {
-        if (block_differs(a.ptr + i * scan_bytes, b.ptr + i * scan_bytes)) return false;
+    for (0..(len - 1) / SCAN_BYTES) |i| {
+        if (block_differs(a.ptr + i * SCAN_BYTES, b.ptr + i * SCAN_BYTES)) return false;
     }
-    return !block_differs(a.ptr + (len - scan_bytes), b.ptr + (len - scan_bytes));
+    return !block_differs(a.ptr + (len - SCAN_BYTES), b.ptr + (len - SCAN_BYTES));
 };
 
 test eql "over bytes" {
@@ -601,11 +601,11 @@ pub const read_int = fn(comptime T: type, bytes: []u8, endian: std.target.Endian
     let mut buf: [byte_count]u8 = undefined;
     @memcpy(buf[0..], bytes[0..byte_count]);
     let raw = @bitCast(Load, buf);
-    let native = if (endian == native_endian) raw else @byteSwap(raw);
+    let native = if (endian == NATIVE_ENDIAN) raw else @byteSwap(raw);
     return @bitCast(T, @truncate(U, native));
 };
 
-const native_endian: std.target.Endian =
+const NATIVE_ENDIAN: std.target.Endian =
     if comptime (@cfgValue(endian == .little)) .little else .big;
 
 test read_int {
