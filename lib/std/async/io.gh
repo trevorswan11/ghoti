@@ -102,7 +102,7 @@ pub const Delimited = struct {
 };
 
 /// A `Reader` that reads `inner` a buffer at a time, so many small reads cost one of `inner`'s
-pub const BufferedReader = fn(comptime R: type): type where (@implements(R, Reader)) {
+pub const BufferedReader = fn(comptime R: type): type where R: Reader {
     return struct {
         inner: &mut R,
         buf: []mut u8,
@@ -211,7 +211,7 @@ test BufferedReader "a line longer than its output comes back in parts" {
     @expect(std.async.block_on(cut_short())?);
 }
 
-impl(R: type) Reader for BufferedReader(R) {
+impl(R: type) Reader for BufferedReader(R) where R: Reader {
     pub const read = async fn(&mut self, buf: []mut u8): Result(Option(usize), Error) {
         if (self.start == self.end) {
             // A read as large as the buffer skips it rather than copying through it
@@ -227,7 +227,7 @@ impl(R: type) Reader for BufferedReader(R) {
 
 /// A `Writer` that gathers writes in a buffer before writing them to `inner`. `flush` writes
 /// what it holds, and must be called before it's dropped
-pub const BufferedWriter = fn(comptime W: type): type where (@implements(W, Writer)) {
+pub const BufferedWriter = fn(comptime W: type): type where W: Writer {
     return struct {
         inner: &mut W,
         buf: []mut u8,
@@ -273,7 +273,7 @@ test BufferedWriter "gathers small writes until its buffer fills or it flushes" 
     @expect(std.async.block_on(gathered())?);
 }
 
-impl(W: type) Writer for BufferedWriter(W) {
+impl(W: type) Writer for BufferedWriter(W) where W: Writer {
     /// Takes all of `buf`, writing to `inner` only once the buffer is full
     pub const write = async fn(&mut self, buf: []u8): Result(usize, Error) {
         if (buf.len > self.buf.len - self.len) self.flush().await?;
