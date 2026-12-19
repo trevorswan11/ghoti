@@ -25,29 +25,32 @@ const filter_of = fn(interest: Interest): i16 {
 };
 
 pub const Poller = struct {
-    // The kqueue, or -1 for a loop that can't wait for I/O, as a virtual one
-    kq: Handle,
-    // Indexed by descriptor since descriptors are small and reused
+    /// The kqueue, which a loop with a virtual clock has none of
+    kq: Option(Handle),
+    /// Indexed by descriptor since descriptors are small and reused
     table: std.ArrayList(Waiters) = .new(),
     /// How many wakers wait on descriptors, so the loop knows waiting for I/O can help
     pub waiting: usize = 0,
 
     pub const init = fn(): std.Result(Poller, Error) {
-        return match (darwin.kqueue()) {
-            .ok(|kq|) => .ok(.{ .kq = kq }),
-            .err(|e|) => .err(.from_os(e)),
-        };
+        return .ok(.{ .kq = .some(darwin.kqueue().map_err(Error.from_os)?) });
     };
 
     /// A poller with nothing to poll, for a loop whose clock is virtual
     pub const none = fn(): Poller {
-        return .{ .kq = -1 };
+        return .{ .kq = .none };
+    };
+
+    /// The kqueue, which only a loop that can wait for I/O has
+    const instance = fn(&self): Handle {
+        let .some(|kq|) = self.kq else @panic("a loop with a virtual clock can't wait for I/O");
+        return kq;
     };
 
     pub const deinit = fn(&mut self, alloc: Allocator): void {
         self.table.deinit(alloc);
-        if (self.kq >= 0) {
-            _ = std.os.close(self.kq);
+        if (self.kq) |kq| {
+            _ = std.os.close(kq);
         }
     };
 
@@ -59,7 +62,6 @@ pub const Poller = struct {
         interest: Interest,
         waker: Waker,
     ): std.Result(void, Error) {
-        if (self.kq < 0) @panic("a loop with a virtual clock can't wait for I/O");
         let at = @intCast(usize, fd);
         if (at >= self.table.items.len) {
             if (self.table.resize(alloc, at + 1, .{}) == .err) return .err(.no_space);
@@ -76,7 +78,9 @@ pub const Poller = struct {
             },
         };
         let mut no_reports: [0]darwin.Kevent = undefined;
-        _ = darwin.kevent(self.kq, change[..], no_reports[..], 0).map_err(std.io.Error.from_os)?;
+        _ = darwin.kevent(self.instance(), change[..], no_reports[..], 0).map_err(
+            std.io.Error.from_os,
+        )?;
         held = .some(waker);
         self.waiting += 1;
         return .ok;
@@ -107,7 +111,7 @@ pub const Poller = struct {
             },
         };
         let mut no_reports: [0]darwin.Kevent = undefined;
-        _ = darwin.kevent(self.kq, change[..], no_reports[..], 0);
+        _ = darwin.kevent(self.instance(), change[..], no_reports[..], 0);
     };
 
     /// Forgets `fd` before it closes. Closing a descriptor removes its filters, so this only
@@ -126,7 +130,7 @@ pub const Poller = struct {
     pub const wait = fn(&mut self, timeout_ms: Option(u32)): std.Result(void, Error) {
         let mut events: [64]darwin.Kevent = undefined;
         let no_changes: [0]darwin.Kevent = .{};
-        let count = darwin.kevent(self.kq, no_changes[..], events[..], timeout_ms).map_err(
+        let count = darwin.kevent(self.instance(), no_changes[..], events[..], timeout_ms).map_err(
             std.io.Error.from_os,
         )?;
         for (events[..count]) |event| {
