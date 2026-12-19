@@ -1,4 +1,4 @@
-//! The macOS poller: kqueue, waking whoever waits for a descriptor to become readable or writable
+//! The macOS kqueue poller, waking whoever waits for a descriptor to become readable or writable
 import std;
 
 const darwin = std.os.backend;
@@ -25,7 +25,7 @@ const filter_of = fn(interest: Interest): i16 {
 pub const Poller = struct {
     // The kqueue, or -1 for a loop that can't wait for I/O, as a virtual one
     kq: Handle,
-    // Indexed by descriptor, since descriptors are small and reused
+    // Indexed by descriptor since descriptors are small and reused
     table: std.ArrayList(Waiters) = .empty,
     /// How many wakers wait on descriptors, so the loop knows waiting for I/O can help
     pub waiting: usize = 0,
@@ -74,7 +74,7 @@ pub const Poller = struct {
             },
         };
         let mut no_reports: [0]darwin.Kevent = undefined;
-        match (darwin.kevent(self.kq, change[0..], no_reports[0..], 0)) {
+        match (darwin.kevent(self.kq, change[..], no_reports[..], 0)) {
             .ok => {},
             .err(|e|) => return .err(.from_os(e)),
         }
@@ -108,7 +108,7 @@ pub const Poller = struct {
             },
         };
         let mut no_reports: [0]darwin.Kevent = undefined;
-        _ = darwin.kevent(self.kq, change[0..], no_reports[0..], 0);
+        _ = darwin.kevent(self.kq, change[..], no_reports[..], 0);
     };
 
     /// Forgets `fd` before it closes. Closing a descriptor removes its filters, so this only
@@ -127,11 +127,11 @@ pub const Poller = struct {
     pub const wait = fn(&mut self, timeout_ms: i32): std.Result(void, Error) {
         let mut events: [64]darwin.Kevent = undefined;
         let no_changes: [0]darwin.Kevent = .{};
-        let count = match (darwin.kevent(self.kq, no_changes[0..], events[0..], timeout_ms)) {
+        let count = match (darwin.kevent(self.kq, no_changes[..], events[..], timeout_ms)) {
             .ok(|n|) => n,
             .err(|e|) => return .err(.from_os(e)),
         };
-        for (events[0..count]) |event| {
+        for (events[..count]) |event| {
             let slot = &mut self.table.items[event.udata];
             let held =
                 if (event.filter == darwin.EVFILT_READ) &mut slot.reader else &mut slot.writer;

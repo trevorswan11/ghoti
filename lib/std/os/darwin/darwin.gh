@@ -151,25 +151,25 @@ pub const stderr = fn(): R(Handle) {
 /// Write the contents of `buf` to the file, returning the number of written bytes
 pub const write = fn(h: Handle, buf: []u8): R(usize) {
     let r = sys_write(h, buf.ptr, buf.len);
-    return if (r < 0) .err(@fromBackingInt(*sys_errno_loc())) else .ok(@intCast(usize, r));
+    return if (r < 0) .err(last_errno()) else .ok(@intCast(usize, r));
 };
 
 /// Read the contents of the file into `buf`, returning the number of read bytes
 pub const read = fn(h: Handle, buf: []mut u8): R(usize) {
     let r = sys_read(h, buf.ptr, buf.len);
-    return if (r < 0) .err(@fromBackingInt(*sys_errno_loc())) else .ok(@intCast(usize, r));
+    return if (r < 0) .err(last_errno()) else .ok(@intCast(usize, r));
 };
 
 /// Open the file at the provided path with the desired flag and mode
 pub const open = fn(path: [:0]u8, flags: i32, mode: mode_t): R(Handle) {
     let fd = sys_open(path.ptr, flags, @as(i32, mode));
-    return if (fd < 0) .err(@fromBackingInt(*sys_errno_loc())) else .ok(fd);
+    return if (fd < 0) .err(last_errno()) else .ok(fd);
 };
 
 /// Close the file associated with the given handle
 pub const close = fn(h: Handle): R(void) {
     let r = sys_close(h);
-    return if (r < 0) .err(@fromBackingInt(*sys_errno_loc())) else .ok;
+    return if (r < 0) .err(last_errno()) else .ok;
 };
 
 /// Reposition a read/write file to offset `off` where:
@@ -178,41 +178,40 @@ pub const close = fn(h: Handle): R(void) {
 /// - If `whence` is `SEEK_END`, the offset is set to the size of the file plus offset bytes.
 pub const lseek = fn(h: Handle, off: i64, whence: i32): R(i64) {
     let r = sys_lseek(h, off, whence);
-    return if (r < 0) .err(@fromBackingInt(*sys_errno_loc())) else .ok(r);
+    return if (r < 0) .err(last_errno()) else .ok(r);
 };
 
 // Get the `Stat` for an already open file
 pub const fstat = fn(file: Handle): R(Stat) {
     let mut s: Stat = undefined;
     let r = sys_fstat(file, ^mut s);
-    return if (r < 0) .err(@fromBackingInt(*sys_errno_loc())) else .ok(s);
+    return if (r < 0) .err(last_errno()) else .ok(s);
 };
 
 // Get the `Stat` for a file at the provided `path`
 pub const stat = fn(path: [:0]u8): R(Stat) {
     let mut s: Stat = undefined;
     let r = sys_stat(path.ptr, ^mut s);
-    return if (r < 0) .err(@fromBackingInt(*sys_errno_loc())) else .ok(s);
+    return if (r < 0) .err(last_errno()) else .ok(s);
 };
 
 /// Create a directory at the provided path
 pub const mkdir = fn(path: [:0]u8, mode: mode_t): R(void) {
     let r = sys_mkdir(path.ptr, mode);
-    return if (r < 0) .err(@fromBackingInt(*sys_errno_loc())) else .ok;
+    return if (r < 0) .err(last_errno()) else .ok;
 };
 
 /// Reserve and commit `len` bytes of zero-filled, read-write anonymous memory.
 /// The result is page-aligned; `len` is rounded up to a page by the kernel.
 pub const alloc = fn(len: usize): R(^mut u8) {
     let p = sys_mmap(nullptr, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1i32, 0i64);
-    return if (p == MAP_FAILED) .err(@fromBackingInt(*sys_errno_loc()))
-        else .ok(@ptrCast(^mut u8, p));
+    return if (p == MAP_FAILED) .err(last_errno()) else .ok(@ptrCast(^mut u8, p));
 };
 
 /// Release a region previously returned by `alloc`. `len` must match the `alloc` call.
 pub const free = fn(ptr: ^mut u8, len: usize): R(void) {
     let r = sys_munmap(@ptrCast(^mut opaque, ptr), len);
-    return if (r < 0) .err(@fromBackingInt(*sys_errno_loc())) else .ok;
+    return if (r < 0) .err(last_errno()) else .ok;
 };
 
 /// Whether every page in `[ptr, ptr + len)` is mapped. `ptr` must be page-aligned.
@@ -228,13 +227,12 @@ pub const is_mapped = fn(ptr: ^mut u8, len: usize): bool {
 
 let mut cached_page_size: std.Option(usize) = .{ .none = {} };
 
-/// Fill `buf` from the kernel's random source with `arc4random_buf(3)`, which can't fail
-/// Nanoseconds on the monotonic clock, which only moves forward
+/// Nanoseconds on the monotonic clock
 pub const monotonic_ns = fn(): u64 {
     return sys_clock_ns(CLOCK_UPTIME_RAW);
 };
 
-/// Blocks the thread until the monotonic clock reads `deadline_ns`, through any interruption
+/// Blocks the thread until the monotonic clock reads `deadline_ns`
 pub const sleep_until_ns = fn(deadline_ns: u64): void {
     const NS_PER_S: u64 = 1000000000;
     loop {
@@ -253,8 +251,8 @@ pub const sleep_until_ns = fn(deadline_ns: u64): void {
 // <sys/socket.h>, <netinet/in.h>
 pub const AF_INET: u16 = 2; /// IPv4
 pub const AF_INET6: u16 = 30; /// IPv6
-pub const SOCK_STREAM: u32 = 1; /// a connected byte stream, as TCP
-pub const SOCK_DGRAM: u32 = 2; /// separate datagrams, as UDP
+pub const SOCK_STREAM: u32 = 1; /// a connected byte stream (TCP)
+pub const SOCK_DGRAM: u32 = 2; /// separate datagrams ()) UDP
 pub const SOL_SOCKET: u32 = 0xffff;
 pub const SO_REUSEADDR: u32 = 0x4; /// rebind a port still in `TIME_WAIT`
 pub const SO_ERROR: u32 = 0x1007; /// the error a non-blocking `connect` finished with
@@ -276,7 +274,7 @@ pub const EV_ONESHOT: u16 = 0x10; /// reports once, then removes itself
 pub const EV_ERROR: u16 = 0x4000; /// the change failed, with the error in `data`
 pub const EV_EOF: u16 = 0x8000; /// the peer hung up
 
-/// One change or one report of `kevent(2)`
+/// One change or report of `kevent(2)`
 pub const Kevent = extern struct {
     pub ident: usize,
     pub filter: i16,
@@ -340,13 +338,14 @@ extern("System", "kevent") const sys_kevent: fn(
     timeout: ^timespec,
 ): i32;
 
-// The error the last failed call left
+/// The error the last failed call left
 const last_errno = fn(): Errno {
     return @fromBackingInt(*sys_errno_loc());
 };
 
-// `fd` made non-blocking and closed across `exec`, as Linux's `SOCK_NONBLOCK | SOCK_CLOEXEC` make
-// a new descriptor; closed when that fails
+/// `fd` made non-blocking and closed across `exec`.
+/// This mirrors Linux's `SOCK_NONBLOCK | SOCK_CLOEXEC` when making a new descriptor.
+/// `fd` is closed automatically when this fails
 const nonblocking = fn(fd: Handle): R(Handle) {
     let flags = sys_fcntl(fd, F_GETFL);
     if (flags < 0 or sys_fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0 or
@@ -390,16 +389,15 @@ pub const listen = fn(h: Handle, backlog: u32): R(void) {
     return if (sys_listen(h, @intCast(i32, backlog)) < 0) .err(last_errno()) else .ok;
 };
 
-/// A connection waiting on `h`, non-blocking and closed across `exec`, its address written to
-/// `addr` and `len`
+/// A connection waiting on `h`, non-blocking and closed across `exec`.
+/// Its address written to `addr` and `len`
 pub const accept = fn(h: Handle, addr: ^mut opaque, len: ^mut u32): R(Handle) {
     let fd = sys_accept(h, addr, len);
     if (fd < 0) return .err(last_errno());
     return quiet_socket(fd);
 };
 
-/// Starts connecting `h`, which on a non-blocking socket fails with `EINPROGRESS` until it can
-/// finish
+/// Starts connecting `h`, which on a non-blocking socket fails with `EINPROGRESS` until it can finish
 pub const connect = fn(h: Handle, addr: ^opaque, len: u32): R(void) {
     return if (sys_connect(h, addr, len) < 0) .err(last_errno()) else .ok;
 };
@@ -507,6 +505,7 @@ pub const kevent = fn(
     return .ok(@intCast(usize, r));
 };
 
+/// Fill `buf` from the kernel's random source with `arc4random_buf(3)`, which can't fail
 pub const random_bytes = fn(buf: []mut u8): R(void) {
     if (buf.len > 0uz) sys_arc4random_buf(buf.ptr, buf.len);
     return .ok;

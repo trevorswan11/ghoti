@@ -2115,3 +2115,4 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Each call is overlapped: `AcceptEx`, `ConnectEx`, `WSARecv`, `WSASend`, `WSARecvFrom`, `WSASendTo`, and `ReadFile` and `WriteFile` on the two ends of a named pipe. Its `OVERLAPPED` lives in the waiting frame, so starting one allocates nothing
     - Cancelling asks `CancelIoEx` to stop the call and waits for its completion, which says whether it finished anyway
     - `std.io.Error` maps the Windows and winsock network errors
+- `std.async.io`: `Reader` and `Writer` interfaces whose `read` and `write` wait, with `read_all` and `write_all` built on them, and `BufferedReader` (`read_until`, `read_line`) and `BufferedWriter` over any reader or writer (#1325). `TcpStream` and `PipeEnd` implement both, and `examples/async_echo.gh` is an echo server and client on one loop

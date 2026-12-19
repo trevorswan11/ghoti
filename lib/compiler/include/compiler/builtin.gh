@@ -417,21 +417,24 @@ pub const Iterator = interface {
 pub const Generator = fn(comptime Frame: type, comptime T: type): type {
     return struct {
         frame: Frame,
-        @cfg(safety) { started_at: usize }
+        @cfg (safety) { started_at: usize }
 
         /// Runs the body to its next `yield` and gives that value, or `.none` once it has finished
         pub const next = fn(&mut self): Option(T) {
-            @cfg(safety) { self.check_place(); }
+            @cfg (safety) {
+                self.check_place();
+            }
             return @resume(^mut self.frame, false);
         };
 
         /// Runs the pending `defer`s of a generator stopped at a `yield`, which then gives `.none`
         pub const deinit = fn(&mut self): void {
-            @cfg(safety) { self.check_place(); }
+            @cfg (safety) {
+                self.check_place();
+            }
             _ = @resume(^mut self.frame, true);
         };
-
-        @cfg(safety) {
+        @cfg (safety) {
             // A started body may hold addresses into its frame, so the generator can't move
             const check_place = fn(&mut self): void {
                 let here = @intFromPtr(^self.frame);
@@ -496,11 +499,13 @@ pub const Future = interface {
 pub const AsyncFrame = fn(comptime Frame: type, comptime T: type): type {
     return struct {
         frame: Frame,
-        @cfg(safety) { started_at: usize }
+        @cfg (safety) { started_at: usize }
 
         /// Runs the body until it finishes or awaits something that isn't ready
         pub const poll = fn(&mut self, cx: &mut Context): Poll(T) {
-            @cfg(safety) { self.check_place(); }
+            @cfg (safety) {
+                self.check_place();
+            }
             return match (@resume(^mut self.frame, false, cx)) {
                 .ready(|done|) => match (done) {
                     .some(|v|) => .{ .ready = v },
@@ -513,22 +518,27 @@ pub const AsyncFrame = fn(comptime Frame: type, comptime T: type): type {
         /// Runs the pending `defer`s and `errdefer`s of the `.await` it waits at after asking
         /// that future to stop. One cancelled before its first poll stops immediately
         pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(T)) {
-            @cfg(safety) { self.check_place(); }
+            @cfg (safety) {
+                self.check_place();
+            }
             return @resume(^mut self.frame, true, cx);
         };
 
         /// Moves a future that hasn't been polled out of its place, leaving one that's finished
         pub const take = fn(&mut self): @This() {
-            @cfg(safety) {
-                if (self.started_at != 0) { @panic("only a future that was never polled can be taken"); }
+            @cfg (safety) {
+                if (self.started_at != 0) {
+                    @panic("only a future that was never polled can be taken");
+                }
             }
             let moved = *self;
             _ = @resume(^mut self.frame, true, undefined);
-            @cfg(safety) { self.started_at = TAKEN; }
+            @cfg (safety) {
+                self.started_at = TAKEN;
+            }
             return moved;
         };
-
-        @cfg(safety) {
+        @cfg (safety) {
             // What `started_at` holds once `take` moved the future away, which no frame is at
             const TAKEN: usize = 1;
 
@@ -548,7 +558,11 @@ pub const AsyncFrame = fn(comptime Frame: type, comptime T: type): type {
 };
 
 /// Polls a future behind a `dyn`, as `.await` on one does
-const poll_dyn = fn(comptime T: type, future: &mut dyn Future(Output = T), cx: &mut Context): Poll(T) {
+const poll_dyn = fn(
+    comptime T: type,
+    future: &mut dyn Future(Output = T),
+    cx: &mut Context,
+): Poll(T) {
     return future.poll(cx);
 };
 

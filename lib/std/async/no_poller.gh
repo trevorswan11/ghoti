@@ -1,4 +1,4 @@
-//! The poller of a target whose loop can't wait for I/O yet: its loop has timers only
+//! The poller of a target whose loop can't wait for I/O yet. Its loop has timers only
 import std;
 
 const Waker = builtin.Waker;

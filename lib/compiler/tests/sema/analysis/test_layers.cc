@@ -375,6 +375,21 @@ TEST_CASE("A test build's tests over a frozen std layer match a flat analysis") 
     CHECK_FALSE(expected.empty());
 }
 
+TEST_CASE("A program awaits an `async fn` a frozen std layer made") {
+    check_layered({
+        {"awaits_std.gh", R"(
+            import std;
+            const Error = std.io.Error;
+            pub const first = async fn(listener: &mut std.net.TcpListener): std.Result(void, Error) {
+                let conn = listener.accept().await?;
+                _ = conn;
+                return .ok;
+            };
+            pub const bad = fn(): i32 { return "text"; };
+        )"},
+    });
+}
+
 TEST_CASE("The repository's example programs match over a frozen std layer") {
     const auto examples{UNWRAP(mod::find_stdlib()).parent_path().parent_path().parent_path() /
                         "examples"};

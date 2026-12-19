@@ -1,4 +1,4 @@
-//! The Windows poller: an I/O completion port, which reports each overlapped call as it finishes
+//! The Windows poller featuring an I/O completion port which reports each overlapped call as it finishes
 import std;
 
 const win32 = std.os.backend;
@@ -11,16 +11,15 @@ const Handle = win32.Handle;
 const Error = std.io.Error;
 const Loop = std.async.Loop;
 
-/// Windows waits for calls to complete rather than for descriptors to become ready, so only
-/// completions are waited for here
+/// Windows waits for calls to complete rather than for descriptors to become ready
 pub const Interest = enum { read, write };
 
 /// An NTSTATUS saying the call was cancelled before it finished
 const STATUS_CANCELLED: u32 = 0xc0000120;
 
-/// One overlapped call in flight: what the kernel and the completion port share, and who waits
-/// for it. It lives in the frame of the future that started the call, which can't move or end
-/// while the call runs, since cancelling waits for the completion
+/// One overlapped call in flight. This is what the kernel and the completion port share
+/// and who waits for it. It lives in the frame of the future that started the call, which
+/// can't move or end while the call runs since cancelling waits for the completion
 pub const Completion = struct {
     pub overlapped: win32.Overlapped = .{},
     /// What `CancelIoEx` asks to stop
@@ -31,26 +30,26 @@ pub const Completion = struct {
     waker: Option(Waker) = .none,
     cancel_asked: bool = false,
 
-    /// What the call gave: its byte count, or the error it finished with
+    /// The call's returned byte count or the error it finished with
     pub const result = fn(&self): std.Result(usize, Error) {
         if (self.status == 0) return .ok(@as(usize, self.bytes));
         return .err(.from_os(win32.status_errno(self.status)));
     };
 };
 
-/// A future that is ready once the call `op` started completes. The call must have been started,
-/// so a completion is on its way
+/// A future that is ready once the call `op` started completes.
+/// The call must have been started so a completion is on its way
 pub const Completed = struct {
     ev: ^mut Loop,
     op: ^mut Completion,
 
     pub const poll = fn(&mut self, cx: &mut Context): Poll(std.Result(usize, Error)) {
-        if (self.op.done) return .{ .ready = self.op.result() };
-        self.op.waker = .{ .some = cx.waker };
+        if (self.op.done) return .ready(self.op.result());
+        self.op.waker = .some(cx.waker);
         return .pending;
     };
 
-    /// Asks the call to stop, and waits for its completion, which says whether it finished anyway
+    /// Asks the call to stop and waits for its completion, which says whether it finished anyway
     pub const poll_cancel = fn(
         &mut self,
         cx: &mut Context,
@@ -68,7 +67,7 @@ pub const Completed = struct {
     };
 };
 
-/// Waits for the call `op` started on `ev`, which counted it
+/// Waits for the call `op` started on `ev`
 pub const waiting_for = fn(ev: ^mut Loop, op: ^mut Completion): Completed {
     return .{ .ev = ev, .op = op };
 };
@@ -78,9 +77,9 @@ impl builtin.Future for Completed {
 }
 
 pub const Poller = struct {
-    // The completion port, or none for a loop that can't wait for I/O, as a virtual one
+    // The completion port unless a loop couldn't wait for I/O
     port: Option(Handle),
-    /// How many calls are in flight, so the loop knows waiting for completions can help
+    /// How many calls are in flight so the loop knows waiting for completions can help
     pub waiting: usize = 0,
 
     pub const init = fn(): std.Result(Poller, Error) {
@@ -97,7 +96,7 @@ pub const Poller = struct {
         };
     };
 
-    /// A poller with nothing to poll, for a loop whose clock is virtual
+    /// A poller with nothing to poll. Intended for a loop whose clock is virtual
     pub const none = fn(): Poller {
         return .{ .port = .none };
     };
@@ -112,10 +111,7 @@ pub const Poller = struct {
 
     /// Sends `h`'s completions to this loop
     pub const associate = fn(&mut self, h: Handle): std.Result(void, Error) {
-        let port = match (self.port) {
-            .some(|p|) => p,
-            .none => @panic("a loop with a virtual clock can't wait for I/O"),
-        };
+        let .some(|port|) = self.port else @panic("a loop with a virtual clock can't wait for I/O");
         return match (win32.associate(port, h)) {
             .ok => .ok,
             .err(|e|) => .err(.from_os(e)),
@@ -159,10 +155,7 @@ pub const Poller = struct {
     /// Waits up to `timeout_ms`, or with no limit for `-1`, and wakes whoever waits for each
     /// call that completed
     pub const wait = fn(&mut self, timeout_ms: i32): std.Result(void, Error) {
-        let port = match (self.port) {
-            .some(|p|) => p,
-            .none => return .ok,
-        };
+        let .some(|port|) = self.port else return .ok;
         let mut entries: [64]win32.OverlappedEntry = undefined;
         let count = match (win32.dequeue(port, entries[0..], timeout_ms)) {
             .ok(|n|) => n,
@@ -172,7 +165,7 @@ pub const Poller = struct {
             let op = @fieldParentPtr(Completion, "overlapped", entry.overlapped);
             op.done = true;
             op.bytes = entry.bytes;
-            op.status = @truncate(u32, op.overlapped.internal);
+            op.status = @truncate(op.overlapped.internal);
             self.waiting -= 1;
             if (op.waker) |waker| waker.wake();
         }

@@ -1,0 +1,80 @@
+//! An echo server and a client for it both on one event loop
+//!
+//! The server accepts connections and sends back each line it reads, running every connection
+//! as a task its `Group` owns. The client sends a few lines, prints what comes back, and stops
+//! the server by cancelling it.
+import std;
+
+const Loop = std.async.Loop;
+const Error = std.io.Error;
+const Result = std.Result;
+const net = std.net;
+
+// Sends back each line `conn` sends, until it stops sending
+const echo_lines = async fn(conn: net.TcpStream): Result(void, Error) {
+    let mut reader: std.async.io.BufferedReader(net.TcpStream, 256) = .init(conn);
+    defer reader.inner.close();
+    let mut line: [256]u8 = undefined;
+    loop {
+        let n = reader.read_line(line[..]).await?;
+        if (n == 0) return .ok;
+        reader.inner.write_all(line[..n]).await?;
+    }
+};
+
+// Accepts connections until it's cancelled, echoing each in a task of its own
+const serve = async fn(ev: &mut Loop, listener: &mut net.TcpListener): Result(void, Error) {
+    let mut connections: std.async.Group = .init(ev);
+    // However `serve` ends, the connections still open are closed with it
+    defer connections.cancel().await;
+    loop {
+        let conn = listener.accept().await?;
+        connections.spawn(echo_lines(conn))!;
+    }
+};
+
+// Sends each line to the server and prints its echo
+const talk = async fn(ev: &mut Loop, addr: net.Address): Result(usize, Error) {
+    let conn = net.TcpStream.connect(ev, addr).await?;
+    let mut reader = std.async.io.BufferedReader(net.TcpStream, 256).init(conn);
+    defer reader.inner.close();
+    let mut echoed: usize = 0;
+    for ([_][]u8{ "hello\n", "from an event loop\n", "goodbye\n" }) |line| {
+        reader.inner.write_all(line).await?;
+        let mut back: [256]u8 = undefined;
+        let n = reader.read_line(back[..]).await?;
+        _ = std.io.print("echoed: {}", back[..n]);
+        echoed += 1;
+    }
+    return .ok(echoed);
+};
+
+const run_both = async fn(ev: &mut Loop): Result(usize, Error) {
+    let mut listener: net.TcpListener = .bind(ev, net.Address.localhost(0))?;
+    defer listener.close();
+    let addr = listener.local_address()?;
+    let server = ev.spawn(serve(ev, &mut listener))!;
+    // A client that hangs gives up after five seconds
+    let lines = std.async.timeout(ev, .secs(5), talk(ev, addr)).await;
+    _ = server.cancel().await;
+    return lines.ok_or(Error.timed_out).flatten();
+};
+
+pub const main = fn(): std.Result(i32, std.AnyError) {
+    let mut gpa: std.heap.GeneralPurposeAllocator(.{}) = .{};
+    defer _ = gpa.deinit();
+    let allocator = gpa.allocator();
+
+    let mut ev: Loop = .init(allocator)?;
+    defer ev.deinit();
+    return match (ev.run(run_both(&mut ev))?) {
+        .ok(|n|) => {
+            _ = std.io.println("{} lines echoed", n);
+            return 0;
+        },
+        .err(|e|) => {
+            _ = std.io.println("failed: {}", e);
+            return 1;
+        },
+    };
+};
