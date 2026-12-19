@@ -78,6 +78,21 @@ const NS_PER_S: u64 = 1000000000;
     let NR_getrandom: usize = 318uz;
     let NR_clock_gettime: usize = 228uz;
     let NR_clock_nanosleep: usize = 230uz;
+    let NR_socket: usize = 41uz;
+    let NR_connect: usize = 42uz;
+    let NR_sendto: usize = 44uz;
+    let NR_recvfrom: usize = 45uz;
+    let NR_shutdown: usize = 48uz;
+    let NR_bind: usize = 49uz;
+    let NR_listen: usize = 50uz;
+    let NR_getsockname: usize = 51uz;
+    let NR_setsockopt: usize = 54uz;
+    let NR_getsockopt: usize = 55uz;
+    let NR_epoll_ctl: usize = 233uz;
+    let NR_epoll_pwait: usize = 281uz;
+    let NR_accept4: usize = 288uz;
+    let NR_epoll_create1: usize = 291uz;
+    let NR_pipe2: usize = 293uz;
 
     // System V AMD64 syscall ABI: nr in rax; args in rdi, rsi, rdx, r10, r8, r9;
     // result in rax; the `syscall` instruction clobbers rcx and r11.
@@ -204,6 +219,21 @@ const NS_PER_S: u64 = 1000000000;
     let NR_getrandom: usize = 278uz;
     let NR_clock_gettime: usize = 113uz;
     let NR_clock_nanosleep: usize = 115uz;
+    let NR_socket: usize = 198uz;
+    let NR_bind: usize = 200uz;
+    let NR_listen: usize = 201uz;
+    let NR_connect: usize = 203uz;
+    let NR_getsockname: usize = 204uz;
+    let NR_sendto: usize = 206uz;
+    let NR_recvfrom: usize = 207uz;
+    let NR_setsockopt: usize = 208uz;
+    let NR_getsockopt: usize = 209uz;
+    let NR_shutdown: usize = 210uz;
+    let NR_accept4: usize = 242uz;
+    let NR_epoll_create1: usize = 20uz;
+    let NR_epoll_ctl: usize = 21uz;
+    let NR_epoll_pwait: usize = 22uz;
+    let NR_pipe2: usize = 59uz;
 
     // AArch64 Linux syscall ABI: nr in x8; args in x0..x5; result in x0.
     // `svc #0` clobbers no general registers beyond x0's result.
@@ -519,6 +549,209 @@ pub const sleep_until_ns = fn(deadline_ns: u64): void {
         // Only an interruption sleeps again, since the deadline is absolute
         if (!failed(ret) or to_errno(ret) != .EINTR) return;
     }
+};
+
+// <bits/socket.h>, <netinet/in.h>
+pub const AF_INET: u16 = 2; /// IPv4
+pub const AF_INET6: u16 = 10; /// IPv6
+pub const SOCK_STREAM: u32 = 1; /// a connected byte stream, as TCP
+pub const SOCK_DGRAM: u32 = 2; /// separate datagrams, as UDP
+pub const SOCK_NONBLOCK: u32 = 0o4000; /// calls that would block fail with `EAGAIN` instead
+pub const SOCK_CLOEXEC: u32 = 0o2000000; /// closed across `exec`
+pub const SOL_SOCKET: u32 = 1;
+pub const SO_REUSEADDR: u32 = 2; /// rebind a port still in `TIME_WAIT`
+pub const SO_ERROR: u32 = 4; /// the error a non-blocking `connect` finished with
+pub const IPPROTO_IPV6: u32 = 41;
+pub const IPV6_V6ONLY: u32 = 26; /// an IPv6 socket that takes no IPv4-mapped traffic
+pub const SHUT_WR: u32 = 1; /// no more sending, so the peer reads end of file
+
+// <sys/epoll.h>
+pub const EPOLL_CLOEXEC: u32 = 0o2000000;
+pub const EPOLL_CTL_ADD: u32 = 1;
+pub const EPOLL_CTL_DEL: u32 = 2;
+pub const EPOLL_CTL_MOD: u32 = 3;
+pub const EPOLLIN: u32 = 0x001; /// readable, or a connection to accept
+pub const EPOLLOUT: u32 = 0x004; /// writable, or a connect that finished
+pub const EPOLLERR: u32 = 0x008; /// failed, which wakes every waiter
+pub const EPOLLHUP: u32 = 0x010; /// hung up, which wakes every waiter
+pub const EPOLLRDHUP: u32 = 0x2000; /// the peer stopped sending
+pub const EPOLLONESHOT: u32 = 0x40000000; /// reports once, until the next `EPOLL_CTL_MOD`
+
+// What one ready descriptor reports, with `data` given back as `epoll_ctl` set it. x86_64 packs
+// it into 12 bytes, so `data` is two halves there
+@cfg (arch == .x86_64) {
+    pub const EpollEvent = extern struct {
+        pub events: u32,
+        data_lo: u32,
+        data_hi: u32,
+
+        pub const make = fn(events: u32, word: u64): EpollEvent {
+            return .{
+                .events = events,
+                .data_lo = @truncate(u32, word),
+                .data_hi = @truncate(u32, word >> 32),
+            };
+        };
+
+        pub const data = fn(self): u64 {
+            return @as(u64, self.data_lo) | (@as(u64, self.data_hi) << 32);
+        };
+    };
+} else {
+    pub const EpollEvent = extern struct {
+        pub events: u32,
+        pad: u32 = 0,
+        data_word: u64,
+
+        pub const make = fn(events: u32, word: u64): EpollEvent {
+            return .{ .events = events, .data_word = word };
+        };
+
+        pub const data = fn(self): u64 {
+            return self.data_word;
+        };
+    };
+}
+
+/// A new socket, non-blocking and closed across `exec`
+pub const socket = fn(family: u16, kind: u32): R(Handle) {
+    let ret = syscall3(NR_socket, family, kind | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    return if (failed(ret)) .err(to_errno(ret)) else .ok(@intCast(Handle, ret));
+};
+
+pub const bind = fn(h: Handle, addr: ^opaque, len: u32): R(void) {
+    let ret = syscall3(NR_bind, @intCast(usize, h), @intFromPtr(addr), len);
+    return if (failed(ret)) .err(to_errno(ret)) else .ok;
+};
+
+pub const listen = fn(h: Handle, backlog: u32): R(void) {
+    let ret = syscall2(NR_listen, @intCast(usize, h), backlog);
+    return if (failed(ret)) .err(to_errno(ret)) else .ok;
+};
+
+/// A connection waiting on `h`, non-blocking and closed across `exec`, its address written to
+/// `addr` and `len`
+pub const accept = fn(h: Handle, addr: ^mut opaque, len: ^mut u32): R(Handle) {
+    let ret = syscall4(
+        NR_accept4,
+        @intCast(usize, h),
+        @intFromPtr(addr),
+        @intFromPtr(len),
+        SOCK_NONBLOCK | SOCK_CLOEXEC,
+    );
+    return if (failed(ret)) .err(to_errno(ret)) else .ok(@intCast(Handle, ret));
+};
+
+/// Starts connecting `h`, which on a non-blocking socket fails with `EINPROGRESS` until it can
+/// finish
+pub const connect = fn(h: Handle, addr: ^opaque, len: u32): R(void) {
+    let ret = syscall3(NR_connect, @intCast(usize, h), @intFromPtr(addr), len);
+    return if (failed(ret)) .err(to_errno(ret)) else .ok;
+};
+
+pub const getsockname = fn(h: Handle, addr: ^mut opaque, len: ^mut u32): R(void) {
+    let ret = syscall3(NR_getsockname, @intCast(usize, h), @intFromPtr(addr), @intFromPtr(len));
+    return if (failed(ret)) .err(to_errno(ret)) else .ok;
+};
+
+pub const setsockopt = fn(h: Handle, level: u32, name: u32, value: u32): R(void) {
+    let ret = syscall5(
+        NR_setsockopt,
+        @intCast(usize, h),
+        level,
+        name,
+        @intFromPtr(^value),
+        @sizeOf(u32),
+    );
+    return if (failed(ret)) .err(to_errno(ret)) else .ok;
+};
+
+pub const getsockopt = fn(h: Handle, level: u32, name: u32): R(u32) {
+    let mut value: u32 = 0;
+    let mut len: u32 = @sizeOf(u32);
+    let ret = syscall5(
+        NR_getsockopt,
+        @intCast(usize, h),
+        level,
+        name,
+        @intFromPtr(^mut value),
+        @intFromPtr(^mut len),
+    );
+    return if (failed(ret)) .err(to_errno(ret)) else .ok(value);
+};
+
+pub const sendto = fn(h: Handle, buf: []u8, addr: ^opaque, len: u32): R(usize) {
+    let ret = syscall6(
+        NR_sendto,
+        @intCast(usize, h),
+        @intFromPtr(buf.ptr),
+        buf.len,
+        0,
+        @intFromPtr(addr),
+        len,
+    );
+    return if (failed(ret)) .err(to_errno(ret)) else .ok(ret);
+};
+
+pub const recvfrom = fn(h: Handle, buf: []mut u8, addr: ^mut opaque, len: ^mut u32): R(usize) {
+    let ret = syscall6(
+        NR_recvfrom,
+        @intCast(usize, h),
+        @intFromPtr(buf.ptr),
+        buf.len,
+        0,
+        @intFromPtr(addr),
+        @intFromPtr(len),
+    );
+    return if (failed(ret)) .err(to_errno(ret)) else .ok(ret);
+};
+
+pub const shutdown = fn(h: Handle, how: u32): R(void) {
+    let ret = syscall2(NR_shutdown, @intCast(usize, h), how);
+    return if (failed(ret)) .err(to_errno(ret)) else .ok;
+};
+
+/// A pipe's read and write ends, both non-blocking and closed across `exec`
+pub const pipe = fn(): R([2]Handle) {
+    let mut ends: [2]Handle = .{ -1, -1 };
+    let ret = syscall2(NR_pipe2, @intFromPtr(^mut ends), SOCK_NONBLOCK | SOCK_CLOEXEC);
+    return if (failed(ret)) .err(to_errno(ret)) else .ok(ends);
+};
+
+pub const epoll_create = fn(): R(Handle) {
+    let ret = syscall1(NR_epoll_create1, EPOLL_CLOEXEC);
+    return if (failed(ret)) .err(to_errno(ret)) else .ok(@intCast(Handle, ret));
+};
+
+/// Adds, changes or removes what `epoll` watches `h` for, reporting `data` back
+pub const epoll_ctl = fn(epoll: Handle, op: u32, h: Handle, events: u32, data: u64): R(void) {
+    let mut event = EpollEvent.make(events, data);
+    let ret = syscall4(
+        NR_epoll_ctl,
+        @intCast(usize, epoll),
+        op,
+        @intCast(usize, h),
+        @intFromPtr(^mut event),
+    );
+    return if (failed(ret)) .err(to_errno(ret)) else .ok;
+};
+
+/// Waits up to `timeout_ms` (`-1` for no limit) for watched descriptors, filling `events`.
+/// An interrupted wait reports none
+pub const epoll_wait = fn(epoll: Handle, events: []mut EpollEvent, timeout_ms: i32): R(usize) {
+    let ret = syscall6(
+        NR_epoll_pwait,
+        @intCast(usize, epoll),
+        @intFromPtr(events.ptr),
+        events.len,
+        @bitCast(usize, @as(isize, timeout_ms)),
+        0,
+        8,
+    );
+    if (failed(ret)) {
+        return if (to_errno(ret) == .EINTR) .ok(0) else .err(to_errno(ret));
+    }
+    return .ok(ret);
 };
 
 /// Fill `buf` from the kernel's random source with `getrandom(2)` (Linux 3.17+). It blocks only

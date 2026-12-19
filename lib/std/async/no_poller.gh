@@ -1,0 +1,66 @@
+//! The poller of a target whose loop can't wait for I/O yet: its loop has timers only
+import std;
+
+const Waker = builtin.Waker;
+const Allocator = std.mem.Allocator;
+const Error = std.io.Error;
+
+pub const Interest = enum { read, write };
+
+pub const Poller = struct {
+    /// Nothing ever waits, so the loop only waits for timers
+    pub waiting: usize = 0,
+
+    pub const init = fn(): std.Result(Poller, Error) {
+        return .ok(.{});
+    };
+
+    pub const none = fn(): Poller {
+        return .{};
+    };
+
+    pub const deinit = fn(&mut self, alloc: Allocator): void {
+        _ = self;
+        _ = alloc;
+    };
+
+    pub const arm = fn(
+        &mut self,
+        alloc: Allocator,
+        fd: i32,
+        interest: Interest,
+        waker: Waker,
+    ): std.Result(void, Error) {
+        _ = self;
+        _ = alloc;
+        _ = fd;
+        _ = interest;
+        _ = waker;
+        @panic("this target's loop can't wait for I/O yet");
+    };
+
+    pub const still_waiting = fn(&mut self, fd: i32, interest: Interest, waker: Waker): bool {
+        _ = self;
+        _ = fd;
+        _ = interest;
+        _ = waker;
+        return false;
+    };
+
+    pub const disarm = fn(&mut self, fd: i32, interest: Interest): void {
+        _ = self;
+        _ = fd;
+        _ = interest;
+    };
+
+    pub const forget = fn(&mut self, fd: i32): void {
+        _ = self;
+        _ = fd;
+    };
+
+    pub const wait = fn(&mut self, timeout_ms: i32): std.Result(void, Error) {
+        _ = self;
+        _ = timeout_ms;
+        return .ok;
+    };
+};

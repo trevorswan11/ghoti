@@ -30,10 +30,22 @@ pub const Sleep = event_loop.Sleep;
 pub const sleep = event_loop.sleep;
 pub const Timeout = event_loop.Timeout;
 pub const timeout = event_loop.timeout;
+pub const Interest = event_loop.Interest;
+pub const ReadyFor = event_loop.ReadyFor;
+
+/// Reading, writing and closing non-blocking descriptors on a loop, and pipes
+pub import "fd.gh" as fd;
+
+@cfg (std.os.HAS_BACKEND and os == .linux) {
+    pub const Pipe = fd.Pipe;
+    pub const PipeEnd = fd.PipeEnd;
+    pub const pipe = fd.pipe;
+}
 
 test {
     import "combinators.gh";
     import "loop.gh";
+    import "fd.gh";
 }
 
 // Records that the future polled last asked to be polled again

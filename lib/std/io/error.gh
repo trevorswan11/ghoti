@@ -15,6 +15,14 @@ pub const Error = enum : i32 {
     invalid_input,
     input_output,
     unexpected,
+    connection_refused,
+    connection_reset,
+    connection_aborted,
+    address_in_use,
+    address_not_available,
+    not_connected,
+    timed_out,
+    no_route,
     _,
 
     @cfg (std.os.HAS_BACKEND) {
@@ -33,6 +41,14 @@ pub const Error = enum : i32 {
                     .ENOSPC, .EDQUOT, .EFBIG, .ENOMEM => .no_space,
                     .EINVAL, .ESPIPE, .ENAMETOOLONG, .EFAULT => .invalid_input,
                     .EIO => .input_output,
+                    .ECONNREFUSED => .connection_refused,
+                    .ECONNRESET => .connection_reset,
+                    .ECONNABORTED => .connection_aborted,
+                    .EADDRINUSE => .address_in_use,
+                    .EADDRNOTAVAIL => .address_not_available,
+                    .ENOTCONN => .not_connected,
+                    .ETIMEDOUT => .timed_out,
+                    .EHOSTUNREACH, .ENETUNREACH => .no_route,
                     _ => .unexpected,
                 };
             } else @cfg (os == .windows) {
@@ -76,6 +92,14 @@ pub const Error = enum : i32 {
                     .ENOSPC, .EDQUOT, .EFBIG, .ENOMEM => .no_space,
                     .EINVAL, .ESPIPE, .ENAMETOOLONG, .EFAULT => .invalid_input,
                     .EIO => .input_output,
+                    .ECONNREFUSED => .connection_refused,
+                    .ECONNRESET => .connection_reset,
+                    .ECONNABORTED => .connection_aborted,
+                    .EADDRINUSE => .address_in_use,
+                    .EADDRNOTAVAIL => .address_not_available,
+                    .ENOTCONN => .not_connected,
+                    .ETIMEDOUT => .timed_out,
+                    .EHOSTUNREACH, .ENETUNREACH => .no_route,
                     _ => .unexpected,
                 };
             } else {

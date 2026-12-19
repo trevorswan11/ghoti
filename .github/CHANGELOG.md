@@ -2104,3 +2104,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `Loop.init_virtual(alloc)` is a loop whose clock jumps straight to the next deadline, so code that waits is tested at once and in order
     - `ev.deinit()` panics in safe builds when a task was never awaited, cancelled or detached
 - Fixed: an `if` or `match` whose arms were untyped literals of a struct with field defaults, like `let p: P = if (x) .{ .h = 1 } else .{ .h = 2 };`, crashed the compiler. A default's code now runs in the arm, before the arm's jump to the merge
+- `std.net` on Linux, over an epoll poller in `std.async.Loop` (#1325)
+    - `Address` (`Address.localhost(0)`, `.v4`, `.v6`, `.any`), `TcpListener` (`bind`, `accept().await`, `local_address`), `TcpStream` (`connect(ev, addr).await`, `read`, `write`, `write_all`, `shutdown_write`) and `UdpSocket` (`send_to`, `recv_from`)
+    - `std.async.pipe(ev)` gives a pipe whose ends read and write asynchronously
+    - `ev.ready_for(fd, .read)` waits for a non-blocking descriptor, so other I/O can be built on the loop. A read cancelled by `timeout` leaves its buffer untouched
+    - `std.io.Error` gains `connection_refused`, `connection_reset`, `connection_aborted`, `address_in_use`, `address_not_available`, `not_connected`, `timed_out` and `no_route`

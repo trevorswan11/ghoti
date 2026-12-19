@@ -1,0 +1,407 @@
+//! TCP and UDP sockets, whose waiting calls are futures an `std.async.Loop` drives
+import std;
+
+const Loop = std.async.Loop;
+const Error = std.io.Error;
+const Result = std.Result;
+
+/// An IPv4 address and port
+pub const Ipv4 = struct {
+    pub octets: [4]u8,
+    pub port: u16,
+};
+
+/// An IPv6 address and port
+pub const Ipv6 = struct {
+    pub octets: [16]u8,
+    pub port: u16,
+};
+
+/// Where a socket is or connects to
+pub const Address = union(enum) {
+    ipv4: Ipv4,
+    ipv6: Ipv6,
+
+    /// `a.b.c.d:port`
+    pub const v4 = fn(a: u8, b: u8, c: u8, d: u8, port_no: u16): Address {
+        return .{ .ipv4 = .{ .octets = .{ a, b, c, d }, .port = port_no } };
+    };
+
+    /// `[octets]:port`
+    pub const v6 = fn(octets: [16]u8, port_no: u16): Address {
+        return .{ .ipv6 = .{ .octets = octets, .port = port_no } };
+    };
+
+    /// `127.0.0.1:port`. Port 0 binds whichever port is free, which `local_address` then tells
+    pub const localhost = fn(port_no: u16): Address {
+        return v4(127, 0, 0, 1, port_no);
+    };
+
+    /// `0.0.0.0:port`, every IPv4 interface
+    pub const any = fn(port_no: u16): Address {
+        return v4(0, 0, 0, 0, port_no);
+    };
+
+    pub const port = fn(self): u16 {
+        return match (self) {
+            .ipv4(|a|) => a.port,
+            .ipv6(|a|) => a.port,
+        };
+    };
+};
+
+@cfg (std.os.HAS_BACKEND and os == .linux) {
+    const sys = std.os.backend;
+    const Handle = sys.Handle;
+    const fd_ops = std.async.fd;
+
+    // A port in network byte order, which is big-endian
+    const net_port = fn(port: u16): u16 {
+        return if (@targetEndian() == .little) @byteSwap(port) else port;
+    };
+
+    // `struct sockaddr_in`
+    const SockaddrIn = extern struct {
+        family: u16,
+        port: u16,
+        addr: [4]u8,
+        zero: [8]u8 = @splat(0),
+    };
+
+    // `struct sockaddr_in6`
+    const SockaddrIn6 = extern struct {
+        family: u16,
+        port: u16,
+        flowinfo: u32 = 0,
+        addr: [16]u8,
+        scope_id: u32 = 0,
+    };
+
+    // Room for either kind of address, as `struct sockaddr_storage` is
+    const Sockaddr = extern struct {
+        @[align(8)] bytes: [128]u8 = @splat(0),
+        len: u32 = 128,
+
+        const of = fn(addr: Address): Sockaddr {
+            let mut out: Sockaddr = .{};
+            match (addr) {
+                .ipv4(|a|) => {
+                    let at = @ptrCast(^mut SockaddrIn, ^mut out.bytes);
+                    *at = .{ .family = sys.AF_INET, .port = net_port(a.port), .addr = a.octets };
+                    out.len = @sizeOf(SockaddrIn);
+                },
+                .ipv6(|a|) => {
+                    let at = @ptrCast(^mut SockaddrIn6, ^mut out.bytes);
+                    *at = .{ .family = sys.AF_INET6, .port = net_port(a.port), .addr = a.octets };
+                    out.len = @sizeOf(SockaddrIn6);
+                },
+            }
+            return out;
+        };
+
+        const address = fn(&self): Address {
+            if (*@ptrCast(^u16, ^self.bytes) == sys.AF_INET6) {
+                let v6 = *@ptrCast(^SockaddrIn6, ^self.bytes);
+                return Address.v6(v6.addr, net_port(v6.port));
+            }
+            let v4 = *@ptrCast(^SockaddrIn, ^self.bytes);
+            return .{ .ipv4 = .{ .octets = v4.addr, .port = net_port(v4.port) } };
+        };
+
+        const ptr = fn(&self): ^opaque {
+            return @ptrCast(^opaque, ^self.bytes);
+        };
+
+        const mut_ptr = fn(&mut self): ^mut opaque {
+            return @ptrCast(^mut opaque, ^mut self.bytes);
+        };
+    };
+
+    const family_of = fn(addr: Address): u16 {
+        return match (addr) {
+            .ipv4 => sys.AF_INET,
+            .ipv6 => sys.AF_INET6,
+        };
+    };
+
+    // An OS call's result as an `std.io.Error`
+    const check = fn(comptime T: type, r: Result(T, sys.Errno)): Result(T, Error) {
+        return match (r) {
+            .ok(|v|) => .ok(v),
+            .err(|e|) => .err(.from_os(e)),
+        };
+    };
+
+    // A new socket bound to `addr`
+    const bound = fn(addr: Address, kind: u32): Result(Handle, Error) {
+        let fd = check(Handle, sys.socket(family_of(addr), kind))?;
+        errdefer _ = sys.close(fd);
+        check(void, sys.setsockopt(fd, sys.SOL_SOCKET, sys.SO_REUSEADDR, 1))?;
+        let sa = Sockaddr.of(addr);
+        check(void, sys.bind(fd, sa.ptr(), sa.len))?;
+        return .ok(fd);
+    };
+
+    const local_of = fn(fd: Handle): Result(Address, Error) {
+        let mut sa: Sockaddr = .{};
+        check(void, sys.getsockname(fd, sa.mut_ptr(), ^mut sa.len))?;
+        return .ok(sa.address());
+    };
+
+    /// A socket that waits for TCP connections
+    pub const TcpListener = struct {
+        ev: ^mut Loop,
+        fd: Handle,
+
+        /// Listens on `addr`, as soon as this returns
+        pub const bind = fn(ev: &mut Loop, addr: Address): Result(TcpListener, Error) {
+            let fd = bound(addr, sys.SOCK_STREAM)?;
+            errdefer _ = sys.close(fd);
+            check(void, sys.listen(fd, 128))?;
+            return .ok(.{ .ev = ^mut ev, .fd = fd });
+        };
+
+        /// The address it listens on, which tells the port a bind to port 0 got
+        pub const local_address = fn(&self): Result(Address, Error) {
+            return local_of(self.fd);
+        };
+
+        /// Waits for the next connection
+        pub const accept = async fn(&mut self): Result(TcpStream, Error) {
+            loop {
+                let mut sa: Sockaddr = .{};
+                match (sys.accept(self.fd, sa.mut_ptr(), ^mut sa.len)) {
+                    .ok(|fd|) => return .ok(.{ .ev = self.ev, .fd = fd }),
+                    .err(|e|) => {
+                        if (e != .EAGAIN) return .err(.from_os(e));
+                        self.ev.ready_for(self.fd, .read).await?;
+                    },
+                }
+            }
+        };
+
+        /// Stops listening. Nothing may be accepting from it
+        pub const close = fn(&mut self): void {
+            fd_ops.close(self.ev, self.fd);
+        };
+    };
+
+    /// A TCP connection
+    pub const TcpStream = struct {
+        ev: ^mut Loop,
+        fd: Handle,
+
+        /// Connects to `addr`
+        pub const connect = async fn(ev: &mut Loop, addr: Address): Result(TcpStream, Error) {
+            let fd = check(Handle, sys.socket(family_of(addr), sys.SOCK_STREAM))?;
+            errdefer fd_ops.close(^mut ev, fd);
+            let sa = Sockaddr.of(addr);
+            match (sys.connect(fd, sa.ptr(), sa.len)) {
+                .ok => {},
+                .err(|e|) => {
+                    if (e != .EINPROGRESS) return .err(.from_os(e));
+                    // The connect finished once the socket is writable, and `SO_ERROR` says how
+                    ev.ready_for(fd, .write).await?;
+                    let failed = check(u32, sys.getsockopt(fd, sys.SOL_SOCKET, sys.SO_ERROR))?;
+                    if (failed != 0) return .err(.from_os(@fromBackingInt(@intCast(i32, failed))));
+                },
+            }
+            return .ok(.{ .ev = ^mut ev, .fd = fd });
+        };
+
+        /// Reads what has arrived into `buf`, waiting until something has. 0 means the peer
+        /// stopped sending
+        pub const read = async fn(&mut self, buf: []mut u8): Result(usize, Error) {
+            return fd_ops.read(self.ev, self.fd, buf).await;
+        };
+
+        /// Sends some of `buf`, waiting until any can be sent, and tells how much
+        pub const write = async fn(&mut self, buf: []u8): Result(usize, Error) {
+            return fd_ops.write(self.ev, self.fd, buf).await;
+        };
+
+        /// Sends all of `buf`
+        pub const write_all = async fn(&mut self, buf: []u8): Result(void, Error) {
+            return fd_ops.write_all(self.ev, self.fd, buf).await;
+        };
+
+        /// Stops sending, so the peer reads end of file, while reading still works
+        pub const shutdown_write = fn(&mut self): Result(void, Error) {
+            return check(void, sys.shutdown(self.fd, sys.SHUT_WR));
+        };
+
+        pub const local_address = fn(&self): Result(Address, Error) {
+            return local_of(self.fd);
+        };
+
+        /// Closes the connection. Nothing may be reading or writing it
+        pub const close = fn(&mut self): void {
+            fd_ops.close(self.ev, self.fd);
+        };
+    };
+
+    /// What `UdpSocket.recv_from` gives
+    pub const Received = struct {
+        pub len: usize,
+        pub from: Address,
+    };
+
+    /// A UDP socket, sending and receiving separate datagrams
+    pub const UdpSocket = struct {
+        ev: ^mut Loop,
+        fd: Handle,
+
+        pub const bind = fn(ev: &mut Loop, addr: Address): Result(UdpSocket, Error) {
+            return .ok(.{ .ev = ^mut ev, .fd = bound(addr, sys.SOCK_DGRAM)? });
+        };
+
+        pub const local_address = fn(&self): Result(Address, Error) {
+            return local_of(self.fd);
+        };
+
+        /// Sends `buf` as one datagram to `to`
+        pub const send_to = async fn(&mut self, buf: []u8, to: Address): Result(usize, Error) {
+            let sa = Sockaddr.of(to);
+            loop {
+                match (sys.sendto(self.fd, buf, sa.ptr(), sa.len)) {
+                    .ok(|n|) => return .ok(n),
+                    .err(|e|) => {
+                        if (e != .EAGAIN) return .err(.from_os(e));
+                        self.ev.ready_for(self.fd, .write).await?;
+                    },
+                }
+            }
+        };
+
+        /// Receives one datagram into `buf`, cut to its length when longer
+        pub const recv_from = async fn(&mut self, buf: []mut u8): Result(Received, Error) {
+            loop {
+                let mut sa: Sockaddr = .{};
+                match (sys.recvfrom(self.fd, buf, sa.mut_ptr(), ^mut sa.len)) {
+                    .ok(|n|) => return .ok(.{ .len = n, .from = sa.address() }),
+                    .err(|e|) => {
+                        if (e != .EAGAIN) return .err(.from_os(e));
+                        self.ev.ready_for(self.fd, .read).await?;
+                    },
+                }
+            }
+        };
+
+        /// Closes the socket. Nothing may be sending or receiving on it
+        pub const close = fn(&mut self): void {
+            fd_ops.close(self.ev, self.fd);
+        };
+    };
+
+    // Accepts one connection and sends back what it reads until the client stops sending
+    @[testing] const echo_one = async fn(listener: &mut TcpListener): Result(usize, Error) {
+        let mut conn = listener.accept().await?;
+        defer conn.close();
+        let mut buf: [64]u8 = undefined;
+        let mut total: usize = 0;
+        loop {
+            let n = conn.read(buf[0..]).await?;
+            if (n == 0) return .ok(total);
+            total += n;
+            conn.write_all(buf[0..n]).await?;
+        }
+    };
+
+    @[testing] const echo_client = async fn(ev: &mut Loop): Result(bool, Error) {
+        let mut listener = TcpListener.bind(ev, Address.localhost(0))?;
+        defer listener.close();
+        let addr = listener.local_address()?;
+        @expect(addr.port() != 0);
+        let server = ev.spawn(echo_one(&mut listener))!;
+
+        let mut client = TcpStream.connect(ev, addr).await?;
+        defer client.close();
+        client.write_all("ping pong").await?;
+        client.shutdown_write()?;
+        let mut got: [64]u8 = undefined;
+        let mut len: usize = 0;
+        loop {
+            let n = client.read(got[len..]).await?;
+            if (n == 0) break;
+            len += n;
+        }
+        let echoed = server.await?;
+        return .ok(echoed == 9 and std.mem.eql(u8, got[0..len], "ping pong"));
+    };
+
+    test TcpStream "echoes over loopback" {
+        let mut ev = Loop.init(std.testing.allocator)!;
+        defer ev.deinit();
+        @expect(ev.run(echo_client(&mut ev))!!);
+    }
+
+    @[testing] const refused = async fn(ev: &mut Loop): Result(void, Error) {
+        let mut listener = TcpListener.bind(ev, Address.localhost(0))?;
+        let addr = listener.local_address()?;
+        listener.close();
+        return match (TcpStream.connect(ev, addr).await) {
+            .ok(|conn|) => {
+                let mut c = conn;
+                c.close();
+                return .ok;
+            },
+            .err(|e|) => .err(e),
+        };
+    };
+
+    test TcpStream "a connection nothing listens for is refused" {
+        let mut ev = Loop.init(std.testing.allocator)!;
+        defer ev.deinit();
+        @expect(ev.run(refused(&mut ev))! == .err(.connection_refused));
+    }
+
+    // Reads with a deadline while the peer sends nothing, then has the peer send, and reads that
+    @[testing] const cancelled_read = async fn(ev: &mut Loop): Result(bool, Error) {
+        let mut listener = TcpListener.bind(ev, Address.localhost(0))?;
+        defer listener.close();
+        let addr = listener.local_address()?;
+        let mut client = TcpStream.connect(ev, addr).await?;
+        defer client.close();
+        let mut server = listener.accept().await?;
+        defer server.close();
+
+        let mut buf: [8]u8 = @splat(0xaa);
+        let timed_out =
+            std.async.timeout(ev, std.time.Duration.ms(20), client.read(buf[0..])).await;
+        @expect(timed_out.is_none());
+        server.write_all("late").await?;
+        std.async.sleep(ev, std.time.Duration.ms(5)).await;
+        // The cancelled read left the buffer alone
+        @expect(buf[0] == 0xaa);
+        let n = client.read(buf[0..]).await?;
+        return .ok(n == 4 and std.mem.eql(u8, buf[0..4], "late"));
+    };
+
+    test TcpStream "a read cancelled by a timeout leaves its buffer, and a later read gets the data" {
+        let mut ev = Loop.init(std.testing.allocator)!;
+        defer ev.deinit();
+        @expect(ev.run(cancelled_read(&mut ev))!!);
+    }
+
+    @[testing] const udp_round = async fn(ev: &mut Loop): Result(bool, Error) {
+        let mut a = UdpSocket.bind(ev, Address.localhost(0))?;
+        defer a.close();
+        let mut b = UdpSocket.bind(ev, Address.localhost(0))?;
+        defer b.close();
+        let to = b.local_address()?;
+        _ = a.send_to("datagram", to).await?;
+        let mut buf: [32]u8 = undefined;
+        let got = b.recv_from(buf[0..]).await?;
+        let from = a.local_address()?;
+        return .ok(
+            got.len == 8 and std.mem.eql(u8, buf[0..8], "datagram") and
+                got.from.port() == from.port(),
+        );
+    };
+
+    test UdpSocket "sends a datagram over loopback" {
+        let mut ev = Loop.init(std.testing.allocator)!;
+        defer ev.deinit();
+        @expect(ev.run(udp_round(&mut ev))!!);
+    }
+}
