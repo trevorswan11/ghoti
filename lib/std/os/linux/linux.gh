@@ -736,15 +736,20 @@ pub const epoll_ctl = fn(epoll: Handle, op: u32, h: Handle, events: u32, data: u
     return if (failed(ret)) .err(to_errno(ret)) else .ok;
 };
 
-/// Waits up to `timeout_ms` (`-1` for no limit) for watched descriptors, filling `events`.
-/// An interrupted wait reports none
-pub const epoll_wait = fn(epoll: Handle, events: []mut EpollEvent, timeout_ms: i32): R(usize) {
+/// Waits up to `timeout_ms`, or with no limit for `.none`, for watched descriptors, filling
+/// `events`. An interrupted wait reports none
+pub const epoll_wait = fn(
+    epoll: Handle,
+    events: []mut EpollEvent,
+    timeout_ms: std.Option(u32),
+): R(usize) {
+    let wait: i32 = if (timeout_ms) |t| @intCast(i32, @min(t, 0x7fffffff)) else -1;
     let ret = syscall6(
         NR_EPOLL_PWAIT,
         @intCast(usize, epoll),
         @intFromPtr(events.ptr),
         events.len,
-        @bitCast(usize, @as(isize, timeout_ms)),
+        @bitCast(usize, @as(isize, wait)),
         0,
         8,
     );

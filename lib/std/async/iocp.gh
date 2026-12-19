@@ -147,9 +147,9 @@ pub const Poller = struct {
         _ = fd;
     };
 
-    /// Waits up to `timeout_ms`, or with no limit for `-1`, and wakes whoever waits for each
+    /// Waits up to `timeout_ms`, or with no limit for `.none`, and wakes whoever waits for each
     /// call that completed
-    pub const wait = fn(&mut self, timeout_ms: i32): std.Result(void, Error) {
+    pub const wait = fn(&mut self, timeout_ms: Option(u32)): std.Result(void, Error) {
         let .some(|port|) = self.port else return .ok;
         let mut entries: [64]win32.OverlappedEntry = undefined;
         let count = win32.dequeue(port, entries[..], timeout_ms).map_err(std.io.Error.from_os)?;

@@ -58,7 +58,7 @@ pub const Poller = struct {
         _ = fd;
     };
 
-    pub const wait = fn(&mut self, timeout_ms: i32): std.Result(void, Error) {
+    pub const wait = fn(&mut self, timeout_ms: std.Option(u32)): std.Result(void, Error) {
         _ = self;
         _ = timeout_ms;
         return .ok;

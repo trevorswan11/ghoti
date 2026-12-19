@@ -793,10 +793,14 @@ pub const associate = fn(port: Handle, h: Handle): R(void) {
     return .ok;
 };
 
-/// Waits up to `timeout_ms` (`-1` for no limit) for completions into `entries`
-pub const dequeue = fn(port: Handle, entries: []mut OverlappedEntry, timeout_ms: i32): R(usize) {
+/// Waits up to `timeout_ms`, or with no limit for `.none`, for completions into `entries`
+pub const dequeue = fn(
+    port: Handle,
+    entries: []mut OverlappedEntry,
+    timeout_ms: std.Option(u32),
+): R(usize) {
     let mut removed: u32 = 0;
-    let wait = if (timeout_ms < 0) INFINITE else @intCast(u32, timeout_ms);
+    let wait = if (timeout_ms) |t| t else INFINITE;
     if (GetQueuedCompletionStatusEx(
         port,
         entries.ptr,
@@ -1024,6 +1028,7 @@ pub const pipe = fn(): R([2]Handle) {
         nullptr,
     );
     if (reader == INVALID_HANDLE_VALUE) return .err(@fromBackingInt(GetLastError()));
+    errdefer _ = CloseHandle(reader);
     let writer = CreateFileW(
         ^name[0],
         GENERIC_WRITE,
@@ -1033,11 +1038,7 @@ pub const pipe = fn(): R([2]Handle) {
         FILE_FLAG_OVERLAPPED,
         nullptr,
     );
-    if (writer == INVALID_HANDLE_VALUE) {
-        let e = GetLastError();
-        _ = CloseHandle(reader);
-        return .err(@fromBackingInt(e));
-    }
+    if (writer == INVALID_HANDLE_VALUE) return .err(@fromBackingInt(GetLastError()));
     return .ok(.{ reader, writer });
 };
 

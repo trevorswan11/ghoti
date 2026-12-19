@@ -347,16 +347,13 @@ pub const Loop = struct {
         self.poller.forget(fd);
     };
 
-    // How long the poller may wait: until the next deadline, rounded up, or with no limit
-    const timeout_ms = fn(&self): i32 {
-        return match (self.timers) {
-            .some(|next|) => {
-                let left = next.deadline.since(self.now());
-                let ms = (left.nanos + Duration.millis(1).nanos - 1) / Duration.millis(1).nanos;
-                return @intCast(i32, @min(ms, 0x7fffffff));
-            },
-            .none => -1,
-        };
+    /// How many milliseconds the poller may wait: until the next deadline, rounded up, or `.none`
+    /// for no limit
+    const timeout_ms = fn(&self): Option(u32) {
+        let .some(|next|) = self.timers else return .none;
+        let left = next.deadline.since(self.now());
+        let ms = (left.nanos + Duration.millis(1).nanos - 1) / Duration.millis(1).nanos;
+        return .some(@intCast(u32, @min(ms, 0x7fffffff)));
     };
 
     // Waits for the clock to reach `deadline`, which the virtual clock does at once

@@ -121,9 +121,9 @@ pub const Poller = struct {
         }
     };
 
-    /// Waits up to `timeout_ms`, or with no limit for `-1`, and wakes the waiter of each filter
+    /// Waits up to `timeout_ms`, or with no limit for `.none`, and wakes the waiter of each filter
     /// that fired
-    pub const wait = fn(&mut self, timeout_ms: i32): std.Result(void, Error) {
+    pub const wait = fn(&mut self, timeout_ms: Option(u32)): std.Result(void, Error) {
         let mut events: [64]darwin.Kevent = undefined;
         let no_changes: [0]darwin.Kevent = .{};
         let count = darwin.kevent(self.kq, no_changes[..], events[..], timeout_ms).map_err(
