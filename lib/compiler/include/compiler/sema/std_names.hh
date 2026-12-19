@@ -83,6 +83,8 @@ inline constexpr std::array STD_REEXPORTED_TYPE_NAMES{
     std_name{"Context", "std.async.Context"},
     std_name{"Waker", "std.async.Waker"},
     std_name{"AsyncFrame", "std.async.AsyncFrame"},
+    std_name{"Stream", "std.async.Stream"},
+    std_name{"AsyncGenerator", "std.async.AsyncGenerator"},
 };
 
 // The std path of the `builtin` declaration `name`, if it has one
