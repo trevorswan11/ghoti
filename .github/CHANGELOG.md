@@ -2116,3 +2116,4 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Cancelling asks `CancelIoEx` to stop the call and waits for its completion, which says whether it finished anyway
     - `std.io.Error` maps the Windows and winsock network errors
 - `std.async.io`: `Reader` and `Writer` interfaces whose `read` and `write` wait, with `read_all` and `write_all` built on them, and `BufferedReader` (`read_until`, `read_line`) and `BufferedWriter` over any reader or writer (#1325). `TcpStream` and `PipeEnd` implement both, and `examples/async_echo.gh` is an echo server and client on one loop
+- `ghoti fmt` sets a declaration after a `@cfg` group apart by a blank line, at the top of a file and among a type's members, as it does one after a function

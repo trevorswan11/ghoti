@@ -130,6 +130,7 @@ test Duration "compares by length" {
             return now().since(self);
         };
     }
+
     /// The span from `earlier` to this, or `zero` when `earlier` is actually later
     pub const since = fn(self, earlier: Instant): Duration {
         return .{ .nanos = if (earlier.nanos > self.nanos) 0 else self.nanos - earlier.nanos };

@@ -142,6 +142,7 @@ pub const Loop = struct {
             return .ok(.{ .alloc = alloc, .clock = .system, .poller = Poller.init()? });
         };
     }
+
     /// A loop whose clock only it moves. When nothing is ready it jumps straight to the next
     /// deadline, so timers fire in order and at once. Meanr for testing code that waits
     pub const init_virtual = fn(alloc: Allocator): Loop {
