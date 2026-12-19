@@ -325,8 +325,8 @@ test Hashable "Option, Result and Order hash their contents" {
     const none: std.Option(u32) = .none;
     @expect(hash_of(&some) == hash_of(&@as(std.Option(u32), .some(3))) and
         hash_of(&some) != hash_of(&none));
-    const ok: std.Result(u32, u8) = .{ .ok = 1 };
-    const err: std.Result(u32, u8) = .{ .err = 1 };
+    const ok: std.Result(u32, u8) = .ok(1);
+    const err: std.Result(u32, u8) = .err(1);
     @expect(hash_of(&ok) != hash_of(&err));
     @expect(hash_of(&std.cmp.Order.lt) != hash_of(&std.cmp.Order.gt));
 }

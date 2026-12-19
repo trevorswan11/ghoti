@@ -60,13 +60,13 @@ pub const Ready = fn(comptime T: type): type {
 
         pub const poll = fn(&mut self, cx: &mut Context): Poll(T) {
             _ = cx;
-            return .{ .ready = self.value };
+            return .ready(self.value);
         };
 
         /// It finished before it could be cancelled, so it still gives its value
         pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(T)) {
             _ = cx;
-            return .{ .ready = .{ .some = self.value } };
+            return .ready(.some(self.value));
         };
     };
 };
@@ -85,7 +85,7 @@ pub const YieldNow = struct {
     yielded: bool = false,
 
     pub const poll = fn(&mut self, cx: &mut Context): Poll(void) {
-        if (self.yielded) return .{ .ready = {} };
+        if (self.yielded) return .ready;
         self.yielded = true;
         cx.waker.wake();
         return .pending;
@@ -94,7 +94,7 @@ pub const YieldNow = struct {
     pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(void)) {
         _ = self;
         _ = cx;
-        return .{ .ready = .none };
+        return .ready(.none);
     };
 };
 
@@ -121,7 +121,7 @@ pub const Join = fn(comptime Fs: type): type {
                 if (!self.finished[i]) {
                     match (self.futures[i].poll(cx)) {
                         .ready(|out|) => {
-                            self.outputs[i] = .{ .some = out };
+                            self.outputs[i] = .some(out);
                             self.finished[i] = true;
                         },
                         .pending => done = false,
@@ -129,7 +129,7 @@ pub const Join = fn(comptime Fs: type): type {
                 }
             }
             if (!done) return .pending;
-            return .{ .ready = self.unwrapped().unwrap() };
+            return .ready(self.unwrapped().unwrap());
         };
 
         /// Cancels each future that hasn't finished, and gives every output if they all did anyway
@@ -137,7 +137,7 @@ pub const Join = fn(comptime Fs: type): type {
             let all =
                 cancel_unfinished(Fs, &mut self.futures, &mut self.outputs, &mut self.finished, cx);
             if (!all) return .pending;
-            return .{ .ready = self.unwrapped() };
+            return .ready(self.unwrapped());
         };
 
         // Every output, once each future gave one
@@ -149,7 +149,7 @@ pub const Join = fn(comptime Fs: type): type {
                     .none => return .none,
                 }
             }
-            return .{ .some = out };
+            return .some(out);
         };
     };
 };
@@ -185,7 +185,7 @@ pub const Race = fn(comptime Fs: type): type {
                 if (!self.decided) {
                     match (self.futures[i].poll(cx)) {
                         .ready(|out|) => {
-                            self.outputs[i] = .{ .some = out };
+                            self.outputs[i] = .some(out);
                             self.finished[i] = true;
                             self.decided = true;
                         },
@@ -195,7 +195,7 @@ pub const Race = fn(comptime Fs: type): type {
             }
             if (!self.decided) return .pending;
             if (!self.cancel_rest(cx)) return .pending;
-            return .{ .ready = self.outputs };
+            return .ready(self.outputs);
         };
 
         /// Cancels each future that hasn't finished, and gives the outputs if any finished anyway
@@ -203,9 +203,9 @@ pub const Race = fn(comptime Fs: type): type {
             self.decided = true;
             if (!self.cancel_rest(cx)) return .pending;
             unroll for (0..count(Fs)) |i| {
-                if (self.outputs[i].is_some()) return .{ .ready = .{ .some = self.outputs } };
+                if (self.outputs[i].is_some()) return .ready(.some(self.outputs));
             }
-            return .{ .ready = .none };
+            return .ready(.none);
         };
 
         const cancel_rest = fn(&mut self, cx: &mut Context): bool {

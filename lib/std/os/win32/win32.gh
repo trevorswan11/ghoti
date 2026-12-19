@@ -510,7 +510,7 @@ test alloc "gives zero-filled, writable memory that free releases" {
     @expect(p[0] == 0x41u8 and p[n - 1uz] == 0x5Au8);
 }
 
-let mut cached_page_size: std.Option(usize) = .{ .none = {} };
+let mut cached_page_size: std.Option(usize) = .none;
 
 /// Fill `buf` from the system's random source with `ProcessPrng`, which can't fail
 /// Nanoseconds on the monotonic clock, which only moves forward
@@ -1072,15 +1072,15 @@ pub const page_size = fn(): usize {
         let mut info: SystemInfo = undefined;
         GetSystemInfo(^mut info);
         if (info.page_size > 0u32) {
-            cached_page_size = .{ .some = @intCast(usize, info.page_size) };
+            cached_page_size = .some(@intCast(usize, info.page_size));
         } else {
-            cached_page_size = .{ .some = 4096uz };
+            cached_page_size = .some(4096uz);
         };
     };
     return cached_page_size.some;
 };
 
-let mut cached_allocation_granularity: std.Option(usize) = .{ .none = {} };
+let mut cached_allocation_granularity: std.Option(usize) = .none;
 
 /// The alignment every `VirtualAlloc` reservation starts on, in bytes (64 KiB in practice).
 /// Queries `GetSystemInfo` once and caches the result.
@@ -1089,10 +1089,9 @@ pub const allocation_granularity = fn(): usize {
         let mut info: SystemInfo = undefined;
         GetSystemInfo(^mut info);
         if (info.allocation_granularity > 0u32) {
-            cached_allocation_granularity =
-                .{ .some = @intCast(usize, info.allocation_granularity) };
+            cached_allocation_granularity = .some(@intCast(usize, info.allocation_granularity));
         } else {
-            cached_allocation_granularity = .{ .some = 65536uz };
+            cached_allocation_granularity = .some(65536uz);
         };
     };
     return cached_allocation_granularity.some;

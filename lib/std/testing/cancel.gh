@@ -57,7 +57,7 @@ pub const cancel_at_each = fn(make: auto): void {
     for (0..polls) |at| {
         let mut cleanups: Cleanups = .{};
         let mut future = make(&mut cleanups);
-        _ = drive(&mut future, .{ .some = at });
+        _ = drive(&mut future, .some(at));
         if (cleanups.entered != cleanups.left) {
             @panic("a cancelled run left a cleanup unrun");
         }

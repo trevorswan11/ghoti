@@ -772,7 +772,7 @@ pub const random_bytes = fn(buf: []mut u8): R(void) {
 
 pub const AT_PAGESZ: u64 = 6u64;
 
-let mut cached_page_size: std.Option(usize) = .{ .none = {} };
+let mut cached_page_size: std.Option(usize) = .none;
 
 /// Query and return the OS page size in bytes without libc.
 /// Queries `/proc/self/auxv` for `AT_PAGESZ` once and caches the result.
@@ -806,9 +806,9 @@ pub const page_size = fn(): usize {
         };
 
         if (size > 0uz) {
-            cached_page_size = .{ .some = size };
+            cached_page_size = .some(size);
         } else {
-            cached_page_size = .{ .some = 4096uz };
+            cached_page_size = .some(4096uz);
         };
     };
     return cached_page_size.some;
