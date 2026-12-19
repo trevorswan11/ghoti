@@ -422,6 +422,11 @@ auto compilation::declared_names() -> result<gsl::not_null<scoped_names*>> {
     const auto scan{[&](this const auto& self, const unit& u, decl_id decl) -> void {
         // A function or `let mut` always has storage, a `const` only when its value isn't a type
         const auto& d{u.uir->decl_at(decl)};
+        // An `extern` keeps its declared name in the GIR, so a definition of the name moves aside
+        if (d.kind == decl_kind::VALUE && d.has(decl_flags::EXTERN) && !d.value_body) {
+            note(u, decl, true);
+            return;
+        }
         if (d.kind != decl_kind::VALUE || !d.value_body) { return; }
         const auto name{u.uir->string(d.name)};
         if (d.has(decl_flags::WEAK)) { names.weak.emplace(name); }

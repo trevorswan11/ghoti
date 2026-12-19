@@ -242,7 +242,10 @@ auto compilation::prelude_function(std::string_view name, const unit& user, cons
             const auto& d{u.uir->decl_at(candidate.decl)};
 
             // One in the root module wins even when it is `weak` itself
-            if (d.owner || (d.has(decl_flags::WEAK) && !is_root(u))) { continue; }
+            if (d.owner || (d.has(decl_flags::WEAK) && !is_root(u)) ||
+                (d.has(decl_flags::EXTERN) && !d.value_body)) {
+                continue;
+            }
             const auto value{TRY(analyze_decl(u, candidate.decl, *d.node))};
             if (const auto fn{value.as_opt<function_ref>()}) {
                 request_body(*fn->fn);

@@ -80,6 +80,52 @@ TEST_CASE("One extern symbol bound under different names across modules") {
     CHECK_FALSE(llvm_mod->getFunction("c_calloc"));
 }
 
+TEST_CASE("A wrapper named like the extern it wraps calls the extern, not itself") {
+    llvm::LLVMContext context;
+
+    auto ctx{helpers::checked_program(
+        R"(
+            import "wrap.gh" as ext;
+            pub const main = fn(args: [][:0]u8): void {
+                _ = ext.abs(-3);
+                ext.errno = 1;
+            };
+        )",
+        {helpers::mock_file{"c.gh",
+                            R"(
+                                pub extern const abs: fn(x: c_int): c_int;
+                                pub extern let mut errno: c_int;
+                            )",
+                            "c"},
+         helpers::mock_file{"wrap.gh",
+                            R"(
+                                import "c.gh" as ext;
+                                pub let mut errno: i32 = 0;
+                                pub const abs = fn(x: i32): i32 {
+                                    ext.errno = errno;
+                                    return ext.abs(x);
+                                };
+                            )",
+                            "wrap"}})};
+
+    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
+    CHECK_FALSE(llvm::verifyModule(*llvm_mod));
+
+    // The C symbol stays a declaration, and the wrapper calls it rather than recursing
+    auto& c_abs{UNWRAP(llvm_mod->getFunction("abs"))};
+    CHECK(c_abs.isDeclaration());
+    CHECK(c_abs.getNumUses() == 1);
+    for (const auto* user : c_abs.users()) {
+        const auto* call{llvm::dyn_cast<llvm::CallBase>(user)};
+        REQUIRE(call);
+        CHECK(call->getFunction() != &c_abs);
+        CHECK(call->getFunction()->getName() != "abs");
+    }
+
+    auto& c_errno{UNWRAP(llvm_mod->getGlobalVariable("errno"))};
+    CHECK(c_errno.isDeclaration());
+}
+
 TEST_CASE("Export link-name override renames the exported symbol") {
     llvm::LLVMContext context;
 
