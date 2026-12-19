@@ -1,4 +1,6 @@
 //! The Linux epoll poller, waking whoever waits for a descriptor to become readable or writable
+@cfg (os == .linux);
+
 import std;
 
 const linux = std.os.backend;

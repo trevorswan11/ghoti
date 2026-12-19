@@ -2117,3 +2117,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `std.io.Error` maps the Windows and winsock network errors
 - `std.async.io`: `Reader` and `Writer` interfaces whose `read` and `write` wait, with `read_all` and `write_all` built on them, and `BufferedReader` (`read_until`, `read_line`) and `BufferedWriter` over any reader or writer (#1325). `TcpStream` and `PipeEnd` implement both, and `examples/async_echo.gh` is an echo server and client on one loop
 - `ghoti fmt` sets a declaration after a `@cfg` group apart by a blank line, at the top of a file and among a type's members, as it does one after a function
+- `@cfg(predicate);` as a file's first statement gates the whole file. Where the predicate is false the file declares nothing and reports nothing, and the language server fades it, so a file for one system shows no errors on another. Anywhere else it is a `MISPLACED_FILE_CFG` error
+    - std's pollers (`epoll.gh`, `kqueue.gh`, `iocp.gh`), OS backends (`linux.gh`, `darwin.gh`, `win32.gh`) and SIMD intrinsics (`x86.gh`, `aarch64.gh`) gate themselves

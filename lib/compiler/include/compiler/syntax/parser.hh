@@ -330,6 +330,11 @@ class parser {
     // Parses the `( <predicate> )` of a `@cfg` arm. Assumes the current token is `@cfg`
     // and leaves the current token on the `)`
     [[nodiscard]] auto parse_cfg_predicate() -> stdx::result<ast::expr_handle, diagnostic>;
+    // Whether `token` starts the file's first statement, the one place `@cfg(...);` may stand
+    [[nodiscard]] auto starts_file(const token_t& token) const noexcept -> bool {
+        return first_statement_ && first_statement_->first == token.line &&
+               first_statement_->second == token.column;
+    }
 
     static auto get_prefix_fn_opt(token_type_t tt) noexcept -> stdx::option<prefix_fn>;
     static auto get_poll_infix_fn_opt(token_type_t tt) noexcept -> stdx::option<infix_fn>;
@@ -637,11 +642,13 @@ class parser {
     ankerl::unordered_dense::map<usize, token_t> doc_tokens_;
     ankerl::unordered_dense::set<usize>          claimed_docs_;
     bool                                         module_doc_locked_{false};
-    bool                                         infer_next_fn_params_{false};
-    bool                                         signature_defaults_armed_{false};
-    bool                                         synthesize_default_wrappers_{false};
-    bool                                         in_pattern_{false};
-    bool                                         recovers_{false};
+    // Where the file's first statement starts, while it's being parsed
+    stdx::option<std::pair<usize, usize>> first_statement_;
+    bool                                  infer_next_fn_params_{false};
+    bool                                  signature_defaults_armed_{false};
+    bool                                  synthesize_default_wrappers_{false};
+    bool                                  in_pattern_{false};
+    bool                                  recovers_{false};
     // The text ended inside a brace, and a line indented no deeper than a body's opener ends it
     bool unclosed_at_end_{false};
     bool closes_by_indentation_{false};

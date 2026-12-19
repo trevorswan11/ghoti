@@ -1,4 +1,6 @@
 //! AArch64 NEON operations the portable builtins don't cover, under their ACLE names.
+@cfg (arch == .aarch64);
+
 import std;
 
 const u8x16 = @Vector(16, u8);

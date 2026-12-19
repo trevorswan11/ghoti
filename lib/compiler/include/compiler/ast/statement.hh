@@ -54,6 +54,8 @@ struct cfg_stmt {
     };
 
     std::vector<arm> arms;
+    // `@cfg(predicate);` first in a file, whose one arm holds everything after it
+    bool whole_file{false};
 
     [[nodiscard]] static auto parse(syntax::parser& parser)
         -> stdx::result<stmt_handle, syntax::diagnostic>;

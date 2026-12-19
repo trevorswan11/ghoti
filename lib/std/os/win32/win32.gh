@@ -1,4 +1,6 @@
 //! Raw Windows (Win32) I/O primitives, backed by `kernel32`
+@cfg (os == .windows);
+
 import std;
 pub import "errno.gh" as errno;
 

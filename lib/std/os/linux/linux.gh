@@ -3,6 +3,8 @@
 //! - `x86_64`
 //! - `aarch64`
 //! Everything else is a `@compileError`
+@cfg (os == .linux);
+
 import std;
 pub import "errno.gh" as errno;
 

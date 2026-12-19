@@ -1,4 +1,6 @@
 //! The Windows poller featuring an I/O completion port which reports each overlapped call as it finishes
+@cfg (os == .windows);
+
 import std;
 
 const win32 = std.os.backend;

@@ -135,6 +135,17 @@ auto cfg_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, syntax
     std::vector<arm> arms;
 
     const auto predicate{TRY(parser.parse_cfg_predicate())};
+    // `@cfg(predicate);` gates the whole file, and the parser gives it the statements after it
+    if (parser.peek_token_is(token_type_t::SEMICOLON)) {
+        if (!parser.starts_file(start_token)) {
+            return make_syntax_err("A file's `@cfg(...);` must come before everything else in it",
+                                   syntax::error::MISPLACED_FILE_CFG,
+                                   start_token);
+        }
+        parser.advance();
+        arms.emplace_back(arm{.predicate = predicate, .items = {}, .close = stdx::none});
+        return parser.add_stmt<cfg_stmt>(start_token, std::move(arms), true);
+    }
     parser.advance();
     arms.emplace_back(TRY(parse_cfg_arm(parser, predicate)));
 

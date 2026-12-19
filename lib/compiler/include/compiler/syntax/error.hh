@@ -115,6 +115,7 @@ enum class error : u8 {
     MISPLACED_WHERE,
     ILLEGAL_TUPLE_BODY,
     ILLEGAL_OPAQUE_BODY,
+    MISPLACED_FILE_CFG,
 };
 
 using diagnostic  = diagnostic<error>;

@@ -1,4 +1,6 @@
 //! Raw Darwin (MacOS) primitives, backed by `libSystem`
+@cfg (os == .macos);
+
 import std;
 pub import "errno.gh" as errno;
 

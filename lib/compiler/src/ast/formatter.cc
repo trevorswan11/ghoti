@@ -494,12 +494,33 @@ auto formatter::settled_by_reparsing(const AST&       ast,
 }
 
 auto formatter::format() -> void {
-    const auto& roots{ast_.get_roots()};
-    const auto  root_start{[&](usize i) { return ast_.location_of(roots[i]).line; }};
-    const auto  root_end{[&](usize i) { return ast_.end_location_of(roots[i]).line; }};
-
+    std::vector<node_id>  roots{ast_.get_roots().begin(), ast_.get_roots().end()};
     stdx::option<node_id> previous;
-    stdx::option<usize>   region_end;
+
+    // A file's `@cfg(...);` stands alone, and the statements it gates are laid out as roots
+    if (roots.size() == 1) {
+        if (const auto gate{ast_.get_as_opt<cfg_stmt>(roots.front())}; gate && gate->whole_file) {
+            const auto id{roots.front()};
+            auto       leading{consume_leading_comments(ast_.location_of(id).line, false)};
+            if (leading != doc_manager_.nil()) { doc_manager_.add_root(leading); }
+            auto gate_doc{doc_manager_.concat({doc_manager_.text("@cfg ("),
+                                               format(*gate->arms.front().predicate),
+                                               doc_manager_.text(");")})};
+            auto trailing{consume_trailing_comment(ast_.end_location_of(id).line)};
+            if (trailing != doc_manager_.nil()) {
+                gate_doc = doc_manager_.concat({gate_doc, trailing});
+            }
+            doc_manager_.add_root(gate_doc);
+            doc_manager_.add_root(doc_manager_.hard_line());
+            previous = id;
+            roots.clear();
+            for (const auto item : gate->arms.front().items) { roots.emplace_back(*item); }
+        }
+    }
+
+    const auto          root_start{[&](usize i) { return ast_.location_of(roots[i]).line; }};
+    const auto          root_end{[&](usize i) { return ast_.end_location_of(roots[i]).line; }};
+    stdx::option<usize> region_end;
     for (usize i{0}; i < roots.size(); ++i) {
         if (auto region{take_verbatim_region(i,
                                              roots.size(),

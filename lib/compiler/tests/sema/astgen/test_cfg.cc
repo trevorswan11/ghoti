@@ -11,11 +11,15 @@
 #include <fmt/ranges.h>
 #include <stdx/option.hh>
 
+#include "compiler/ast/ast.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/sema/cfg_atoms.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/uir/dumper.hh"
+#include "compiler/syntax/error.hh"
+#include "compiler/syntax/parser.hh"
+#include "helpers/ast.hh"
 #include "helpers/astgen.hh"
 #include "helpers/sema.hh"
 #include "support/test.hh"
@@ -42,6 +46,39 @@ TEST_CASE("A gated-off declaration is never lowered") {
         "@cfg (ptr_bits == 1) { const gone = 1; } else { const kept = 2; }\nconst user = kept;")};
     CHECK(lowered.diagnostics.empty());
     CHECK(decl_names(lowered) == std::vector<std::string>{"kept", "user"});
+}
+
+TEST_CASE("A file's @cfg(...); gates every declaration after it") {
+    // Off, nothing in the file is lowered, so what wouldn't resolve here reports nothing
+    const auto off{helpers::lower_uir("//! Elsewhere\n@cfg (ptr_bits == 1);\n"
+                                      "import \"missing.gh\" as missing;\n"
+                                      "const gone = no_such_name;\n")};
+    CHECK(off.diagnostics.empty());
+    CHECK(decl_names(off).empty());
+
+    const auto on{helpers::lower_uir("@cfg (ptr_bits != 1);\nconst kept = 1;\nconst user = kept;")};
+    CHECK(on.diagnostics.empty());
+    CHECK(decl_names(on) == std::vector<std::string>{"kept", "user"});
+}
+
+TEST_CASE("A file's @cfg(...); comes before everything else in it") {
+    // The declaration before it still parses
+    syntax::parser p{"const a = 1;\n@cfg (ptr_bits == 1);"};
+    ghoti::arena   arena;
+    ast::AST       ast;
+    const auto     errors{p.consume(ast, arena)};
+    helpers::check_errors_against<syntax::diagnostic>(
+        errors,
+        syntax::diagnostic{"A file's `@cfg(...);` must come before everything else in it",
+                           syntax::error::MISPLACED_FILE_CFG,
+                           1,
+                           0});
+    helpers::test_parser_fail(
+        "const S = struct { @cfg (ptr_bits == 1); };",
+        syntax::diagnostic{"A file's `@cfg(...);` must come before everything else in it",
+                           syntax::error::MISPLACED_FILE_CFG,
+                           0,
+                           19});
 }
 
 TEST_CASE("A name only a gated-off arm declares is undeclared") {
