@@ -302,6 +302,9 @@ struct generic_binding {
 };
 
 // The quotas every compile-time loop and call is bounded by
+// How many compile-time frames one analysis may make by default
+inline constexpr usize DEFAULT_FRAME_LIMIT{1'024};
+
 struct eval_limits {
     usize recursion;
     usize unroll;
@@ -309,6 +312,8 @@ struct eval_limits {
     stdx::option<u64> steps{};
     // How many bytes `@comptimeAlloc` blocks not yet freed may hold, unbounded when none
     stdx::option<u64> heap_bytes{};
+    // How many compile-time frames one analysis may make
+    usize frames{DEFAULT_FRAME_LIMIT};
 };
 
 } // namespace ghoti::sema::analysis

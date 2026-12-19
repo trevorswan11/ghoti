@@ -263,6 +263,18 @@ class analyzer {
     // Generators (generators.cc)
     // Analyzes a `gen fn`'s body to suspend at each `yield`, taking its frame and the flag first
     auto generate(generator_info& gen) noexcept -> void { generating_ = gen; }
+    // Evaluates a frame's body at compile time, suspending at each `yield` and pending `.await`
+    auto enter_frame(generator_info& gen, stdx::option<ip::index> context) noexcept -> void {
+        generating_    = gen;
+        frame_body_    = true;
+        frame_context_ = context;
+    }
+    // What a compile-time frame hands back once its body ends with `output`
+    [[nodiscard]] auto finished_frame(generator_info& gen,
+                                      result<operand> output,
+                                      const source&   src) -> result<operand>;
+    // What a compile-time frame that ended earlier hands back
+    [[nodiscard]] auto ended_frame(generator_info& gen, const source& src) -> result<operand>;
     // `builtin.Option(held)`
     [[nodiscard]] auto option_type(sema::type& held, const source& src)
         -> result<gsl::not_null<sema::type*>> {
@@ -2693,6 +2705,23 @@ class analyzer {
     // `@resume(frame, cancelling)`
     [[nodiscard]] auto builtin_resume(gsl::span<const ref> args, const source& src)
         -> result<operand>;
+    // `@resume` of a frame made at compile time
+    [[nodiscard]] auto comptime_resume(const operand&       frame,
+                                       generator_info&      gen,
+                                       gsl::span<const ref> args,
+                                       const source&        src) -> result<operand>;
+    // Hands `value` back from a compile-time frame's body, and tells whether the body goes on
+    [[nodiscard]] auto comptime_suspend(const operand&           value,
+                                        gsl::span<const inst_id> cancel_body,
+                                        bool                     cleanup) -> result<bool>;
+    // `.await` in a compile-time frame's body, polling the future at compile time
+    [[nodiscard]] auto comptime_await(ref                      operand_ref,
+                                      bool                     in_place,
+                                      gsl::span<const inst_id> cancel_body,
+                                      bool                     cleanup,
+                                      const source&            src) -> result<operand>;
+    // The `Generator` or `AsyncFrame` value of the compile-time frame `id`
+    [[nodiscard]] auto comptime_frame_value(generator_info& gen, u32 id) -> operand;
 
   private:
     compilation&          comp_;
@@ -2729,7 +2758,12 @@ class analyzer {
     stdx::option<std::vector<gsl::not_null<sema::type*>>> collected_returns_;
     // The generator whose body this is, analyzed to suspend at each `yield`
     stdx::option<generator_info&> generating_{};
-    bool                          return_bound_checked_{false};
+    // A compile-time frame's body, the `&mut Context` its last resume gave, and its cancelling
+    bool                    frame_body_{false};
+    stdx::option<ip::index> frame_context_{};
+    bool                    frame_cancelling_{false};
+    bool                    frame_cancelled_{false};
+    bool                    return_bound_checked_{false};
     // The `@branchHint` leading each body being analyzed, innermost last
     std::vector<stdx::option<inst_id>> body_hints_;
     // The next body is a block statement among others, which no `@branchHint` leads

@@ -1230,6 +1230,16 @@ auto analyzer::analyze_global(decl_id                          decl,
     const auto& data{pool.value_at(index).data};
     TRY(reject_escaping_memory(index, src));
 
+    // A compile-time frame stays a compile-time value, which runtime code can't read
+    if (comp_.holds_comptime_frame(index)) {
+        if (d.has(decl_flags::CONSTANT) && !d.has(decl_flags::EXPORT)) { return stored; }
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_FRAME_ESCAPES,
+                            "A global can't hold a generator or future made at compile time, which "
+                            "has no storage at runtime");
+    }
+
     // An address of a module-level `comptime let mut` is only a name for compile-time code
     if (holds_memory(pool, index)) {
         if (d.has(decl_flags::CONSTANT) && !d.has(decl_flags::EXPORT)) { return stored; }

@@ -58,6 +58,9 @@ auto format_constant(const ip::pool& constants, ip::index at) -> std::string {
         [](const ip::memory_value&) -> std::string {
             UNREACHABLE("Compile-time memory is never an operand");
         },
+        [](const ip::frame_value&) -> std::string {
+            UNREACHABLE("A compile-time frame is never an operand");
+        },
         // A global's `dyn` initializer is its data and vtable symbols
         [](const ip::dyn_value& d) -> std::string {
             return fmt::format("dyn(@{}, @{})", d.data_symbol, d.vtable_symbol);

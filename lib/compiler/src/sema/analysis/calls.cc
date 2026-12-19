@@ -716,10 +716,27 @@ auto analyzer::call_with(instance&            target,
         [&](usize i) { return std::max<usize>(written_position(target, i) - receiver, 1); }};
     if (calling_) { callees_.insert_or_assign(*calling_, &target); }
     if (target.env && is_comptime()) { return comp_.needs_runtime(u_, src); }
-    // A generator runs only at runtime, so where only types are read its call is just typed
+    // A generator called at compile time is a frame whose body runs as it's resumed
     if (target.generator && is_comptime()) {
         if (only_types_) { return operand{gir::value{gir::local_id{}, *target.generator->type}}; }
-        return comp_.needs_runtime(u_, src);
+        TRY(comp_.infer_return(target, u_, src));
+        std::vector<ip::index> values;
+        values.reserve(args.size());
+        for (usize i{0}; i < args.size(); ++i) {
+            if (target.params[i]->get_kind() == sema::type_kind::TYPE && !target.bindings.empty()) {
+                values.emplace_back(*comptime_value(args[i]));
+                continue;
+            }
+            const auto coerced{TRY(coerce_to(args[i],
+                                             *target.params[i],
+                                             src,
+                                             {.what      = use_site::kind::ARGUMENT,
+                                              .arg_index = arg_index(i),
+                                              .callee    = comp_.callee_name(target)}))};
+            values.emplace_back(TRY(require_comptime(coerced, src)));
+        }
+        const auto id{TRY(comp_.make_frame(target, std::move(values), u_, src))};
+        return comptime_frame_value(*target.generator, id);
     }
     TRY(comp_.infer_return(target, u_, src));
     // A C-variadic body reads its extra arguments through a runtime `va_list`
