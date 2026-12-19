@@ -1624,7 +1624,7 @@ auto formatter::visit(node_id id, const for_loop_expr& node) -> syntax::doc_id {
         doc_manager_.text(" "),
         doc_manager_.delimited(
             "|", "|", std::move(captures), false, false, written(node.captures_force_break)),
-        doc_manager_.text(" "),
+        doc_manager_.text(node.is_await ? " .await " : " "),
         format(node.block),
         node.non_break
             ? doc_manager_.concat({doc_manager_.text(" else "), tail_clause(id, *node.non_break)})

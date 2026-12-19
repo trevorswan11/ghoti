@@ -172,6 +172,7 @@ struct for_loop_expr {
     bool                      iterables_force_break{false}; // trailing comma before `)`
     bool                      captures_force_break{false};  // trailing comma before `|`
     bool                      is_unrolled{false};           // `unroll for (...)`
+    bool                      is_await{false};              // `for (s) |x| .await`, over a stream
 
     [[nodiscard]] static auto parse(syntax::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic>;

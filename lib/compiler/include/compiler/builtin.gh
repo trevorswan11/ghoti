@@ -624,6 +624,64 @@ impl(F: type, T: type) Stream for AsyncGenerator(F, T) {
     const Item = T;
 }
 
+/// The items of a stream of type `S`
+pub const Item = fn(comptime S: type): type {
+    const ready = @typeInfo(return_type(@TypeOf(S.poll_next))).union.fields[0].type;
+    return @typeInfo(ready).union.fields[0].type;
+};
+
+/// A future of a stream's next item, `.none` once it ends. Cancelling it cancels the stream
+pub const Next = fn(comptime S: type): type where S: Stream {
+    return struct {
+        stream: &mut S,
+    };
+};
+
+impl(S: type) Future for Next(S) where S: Stream {
+    const Output = Option(Item(S));
+
+    pub const poll = fn(&mut self, cx: &mut Context): Poll(Option(Item(S))) {
+        return self.stream.poll_next(cx);
+    };
+
+    /// A stream stopped partway through an item can't go on, so the whole stream stops
+    pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(Option(Item(S)))) {
+        return if (self.stream.poll_cancel(cx).is_ready()) .ready(.none) else .pending;
+    };
+}
+
+/// The next item of `stream`, or `.none` once it ends, which `for (s) |x| .await` takes each pass
+pub const next = fn(stream: &mut auto): Next(@typeInfo(@TypeOf(stream)).reference.child) {
+    return .{ .stream = stream };
+};
+
+/// A future that stops a stream, running its pending `defer`s
+pub const CancelStream = fn(comptime S: type): type where S: Stream {
+    return struct {
+        stream: &mut S,
+    };
+};
+
+impl(S: type) Future for CancelStream(S) where S: Stream {
+    const Output = void;
+
+    pub const poll = fn(&mut self, cx: &mut Context): Poll(void) {
+        return self.stream.poll_cancel(cx);
+    };
+
+    /// Stopping is already what it does, so it goes on until the stream has stopped
+    pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(void)) {
+        return if (self.stream.poll_cancel(cx).is_ready()) .ready(.some) else .pending;
+    };
+}
+
+/// Stops `stream` and runs its pending `defer`s, as a `for (s) |x| .await` that made it does
+pub const cancel_stream = fn(
+    stream: &mut auto,
+): CancelStream(@typeInfo(@TypeOf(stream)).reference.child) {
+    return .{ .stream = stream };
+};
+
 /// Polls a future behind a `dyn`, as `.await` on one does
 // NOLINTNEXTLINE(unused) used by sema
 const poll_dyn = fn(

@@ -37,6 +37,24 @@
 
 namespace ghoti::sema::analysis {
 
+namespace {
+
+// What a loop unwrapping its condition binds, from a `while` or a `for (s) |x| .await`
+struct loop_captures {
+    stdx::option<ast::capture_t> payload_capture;
+    stdx::option<ast::capture_t> else_capture;
+};
+
+[[nodiscard]] auto captures_of(const ast::AST& tree, ast::node_id node) -> loop_captures {
+    if (const auto loop{tree.get_as_opt<ast::for_loop_expr>(node)}) {
+        return {.payload_capture = loop->captures.front(), .else_capture = stdx::none};
+    }
+    const auto& loop{tree.get_as<ast::while_loop_expr>(node)};
+    return {.payload_capture = loop.payload_capture, .else_capture = loop.else_capture};
+}
+
+} // namespace
+
 auto analyzer::void_value() -> operand {
     return comp_.constants().intern(ip::void_value{}, builtin(sema::type_kind::VOID_));
 }
@@ -439,12 +457,10 @@ auto analyzer::analyze_loop(inst_id inst) -> result<operand> {
     // `while (x) |v|` runs `x.branch()` on every iteration
     const bool unwraps{(loop_flags & flags::UNWRAPS) != 0};
     if (is_comptime()) { return run_loop(inst); }
-    const auto unwrapping{
-        unwraps
-            ? stdx::option<const ast::while_loop_expr&>{u_.source->ast.get_as<ast::while_loop_expr>(
-                  *src.as_opt<ast::node_id>())}
-            : stdx::none};
-    stdx::option<flow_result>  flow;
+    const auto                unwrapping{unwraps ? stdx::option<loop_captures>{captures_of(
+                                                       u_.source->ast, *src.as_opt<ast::node_id>())}
+                                                 : stdx::none};
+    stdx::option<flow_result> flow;
     stdx::option<unwrap_shape> shape;
     const auto                 branch{runtime_branch()};
 
@@ -1111,8 +1127,7 @@ auto analyzer::run_loop(inst_id inst) -> result<operand> {
 
     const auto unwrapping{
         (loop_flags & flags::UNWRAPS) != 0
-            ? stdx::option<const ast::while_loop_expr&>{u_.source->ast.get_as<ast::while_loop_expr>(
-                  *src.as_opt<ast::node_id>())}
+            ? stdx::option<loop_captures>{captures_of(u_.source->ast, *src.as_opt<ast::node_id>())}
             : stdx::none};
     stdx::option<flow_result>  flow;
     stdx::option<unwrap_shape> shape;

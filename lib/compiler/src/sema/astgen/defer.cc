@@ -79,6 +79,11 @@ auto generator::emit_defer(const defer_entry& entry, stdx::option<ref> residual)
         functions_.back().in_defer     = was_in_defer;
     })};
 
+    if (entry.stream) {
+        const auto cancel{stream_call(entry.stmt, "cancel_stream", {*entry.stream, true})};
+        DISCARD(await_value(entry.stmt, {cancel, false}));
+        return;
+    }
     if (!entry.is_errdefer) {
         DISCARD(stmt(ast_.get_as<ast::defer_stmt>(entry.stmt).deferred));
         return;

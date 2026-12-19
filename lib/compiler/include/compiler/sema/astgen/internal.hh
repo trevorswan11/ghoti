@@ -134,9 +134,10 @@ struct used_before_declaration {
 using lookup_result = stdx::variant<stdx::monostate, lookup_hit, used_before_declaration>;
 
 struct defer_entry {
-    ast::node_id stmt;
-    bool         is_errdefer{false};
-    u64          visible_seq{0}; // bindings declared after the defer stay out of its copies
+    ast::node_id      stmt;
+    bool              is_errdefer{false};
+    u64               visible_seq{0}; // bindings declared after the defer stay out of its copies
+    stdx::option<ref> stream{}; // a stream `for (s) |x| .await` made, cancelled on the way out
 };
 
 // Where a `break` or `continue` can land
@@ -472,6 +473,11 @@ class generator {
     // What an errdefer captures: the residual, or in an `async fn` an `Option` of it
     [[nodiscard]] auto captured_residual(ref residual, ast::node_id at) -> ref;
     [[nodiscard]] auto await_expr(ast::node_id id, const ast::await_expr& node) -> ref;
+    [[nodiscard]] auto awaits_in_async(ast::node_id id) -> bool;
+    [[nodiscard]] auto await_value(ast::node_id id, place_result future) -> ref;
+    [[nodiscard]] auto for_await(ast::node_id id, const ast::for_loop_expr& node) -> ref;
+    [[nodiscard]] auto stream_call(ast::node_id id, std::string_view helper, place_result stream)
+        -> ref;
     [[nodiscard]] auto find_target(ast::node_id                                id,
                                    const stdx::option<ast::identifier_handle>& label,
                                    bool                                        loops_only,

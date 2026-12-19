@@ -63,3 +63,49 @@ pub const cancel_at_each = fn(make: auto): void {
         }
     }
 };
+
+/// Polls `stream` to its end, or cancels it after `cancel_after` polls, and gives the polls
+const drive_stream = fn(stream: &mut auto, cancel_after: Option(usize)): usize {
+    let mut woken = false;
+    let mut cx: std.async.Context = .{
+        .waker = .{ .ctx = @ptrCast(^mut opaque, ^mut woken), .wake_fn = set_woken },
+    };
+    let mut polls: usize = 0;
+    loop {
+        if (cancel_after) |at| {
+            if (polls == at) break;
+        }
+        woken = false;
+        polls += 1;
+        match (stream.poll_next(&mut cx)) {
+            .ready(|item|) => {
+                if (item.is_none()) return polls;
+            },
+            .pending => {
+                if (!woken) @panic("a pending stream never woke its waker");
+            },
+        }
+    }
+    loop {
+        woken = false;
+        if (stream.poll_cancel(&mut cx).is_ready()) return polls;
+        if (!woken) @panic("a cancelled stream never woke its waker");
+    }
+};
+
+/// As `cancel_at_each`, for the stream `make(&mut cleanups)` gives: it's run to its end once to
+/// count its polls, then cancelled at each of them. Every run must leave each scope it entered
+pub const cancel_stream_at_each = fn(make: auto): void {
+    let mut whole: Cleanups = .{};
+    let mut first = make(&mut whole);
+    let polls = drive_stream(&mut first, .none);
+    if (whole.entered != whole.left) @panic("a finished stream left a cleanup unrun");
+    for (0..polls) |at| {
+        let mut cleanups: Cleanups = .{};
+        let mut stream = make(&mut cleanups);
+        _ = drive_stream(&mut stream, .some(at));
+        if (cleanups.entered != cleanups.left) {
+            @panic("a cancelled stream left a cleanup unrun");
+        }
+    }
+};

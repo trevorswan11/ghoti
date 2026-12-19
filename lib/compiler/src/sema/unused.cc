@@ -140,7 +140,8 @@ class writes {
                 const bool taken{previous == MATCH || previous == IF || previous == WHILE ||
                                  previous == FOR ||
                                  (previous == COMPTIME && i > 1 && tokens_[i - 2].type == MATCH)};
-                operands.emplace_back(writes_field || (taken && aliasing));
+                operands.emplace_back(writes_field || (taken && aliasing) ||
+                                      (previous == FOR && awaits_stream(i)));
                 open_operands += operands.back() ? 1 : 0;
                 continue;
             }
@@ -162,6 +163,21 @@ class writes {
         using enum syntax::token_type_t;
         return token.type == AND_MUT || token.type == CARET_MUT || token.type == AND_MUT_POLY ||
                token.type == CARET_MUT_POLY;
+    }
+
+    // Whether the `(` at `open` starts a `for (s) |x| .await`, whose stream it borrows by `&mut`
+    [[nodiscard]] auto awaits_stream(usize open) const -> bool {
+        using enum syntax::token_type_t;
+        const auto type{[&](usize i) { return i < tokens_.size() ? tokens_[i].type : END; }};
+        usize      at{open};
+        for (usize depth{0}; at < tokens_.size(); ++at) {
+            depth += type(at) == LPAREN ? 1 : 0;
+            depth -= type(at) == RPAREN ? 1 : 0;
+            if (depth == 0) { break; }
+        }
+        if (type(++at) != BW_OR) { return false; }
+        while (++at < tokens_.size() && type(at) != BW_OR) {}
+        return type(at + 1) == DOT && type(at + 2) == AWAIT;
     }
 
     // Whether the fields, elements and calls after a name end in a write to it

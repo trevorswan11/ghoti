@@ -264,7 +264,10 @@ auto dumper::visit(stdx::option<node_id>, const enum_expr& enum_expr) -> void {
 
 auto dumper::visit(node_id, const for_loop_expr& for_loop) -> void {
     PROFILE_FUNCTION();
-    fmt::println(out_, "ForLoopExpression{}", for_loop.is_unrolled ? " (unrolled)" : "");
+    fmt::println(out_,
+                 "ForLoopExpression{}{}",
+                 for_loop.is_unrolled ? " (unrolled)" : "",
+                 for_loop.is_await ? " (await)" : "");
     {
         const indent::guard g{indent_, false};
         fmt::println(out_, "{}Iterables:", indent_.current_branch());

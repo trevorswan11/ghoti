@@ -1232,6 +1232,11 @@ TEST_CASE("formatter round trip: async generators") {
     round_trips("const S = interface { pub const items = async gen fn(&mut self): i32; };");
 }
 
+TEST_CASE("formatter round trip: a for loop over a stream") {
+    round_trips(
+        "const f = async fn(): void {\n    for (items()) |x| .await {\n        use(x);\n    }\n};");
+}
+
 TEST_CASE("formatter round trip: @cfg groups inside aggregate bodies") {
     round_trips("const S = struct { dev: u64, @cfg(os == .linux) { uid: u32, gid: u32 } "
                 "mode: u32, };");
