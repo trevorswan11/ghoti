@@ -54,6 +54,15 @@ pub const MAP_PRIVATE: usize = 0x02uz; /// changes are private (copy-on-write)
 pub const MAP_ANONYMOUS: usize = 0x20uz; /// the mapping is not backed by any file
 const MS_ASYNC: usize = 0x1uz; /// schedule writeback without waiting; only the mapping check matters here
 
+// <linux/time.h>
+const CLOCK_MONOTONIC: usize = 1uz; /// counts from boot, never jumps, and stops while suspended
+const TIMER_ABSTIME: usize = 1uz; /// `clock_nanosleep` waits until a time rather than for a span
+
+/// A time as `clock_gettime(2)` reads it
+const timespec = extern struct { tv_sec: i64, tv_nsec: i64 };
+
+const NS_PER_S: u64 = 1000000000;
+
 @cfg (arch == .x86_64) {
     // <asm/unistd_64.h>
     let NR_read: usize = 0uz;
@@ -67,6 +76,8 @@ const MS_ASYNC: usize = 0x1uz; /// schedule writeback without waiting; only the 
     let NR_mkdirat: usize = 258uz;
     let NR_statx: usize = 332uz;
     let NR_getrandom: usize = 318uz;
+    let NR_clock_gettime: usize = 228uz;
+    let NR_clock_nanosleep: usize = 230uz;
 
     // System V AMD64 syscall ABI: nr in rax; args in rdi, rsi, rdx, r10, r8, r9;
     // result in rax; the `syscall` instruction clobbers rcx and r11.
@@ -191,6 +202,8 @@ const MS_ASYNC: usize = 0x1uz; /// schedule writeback without waiting; only the 
     let NR_mkdirat: usize = 34uz;
     let NR_statx: usize = 291uz;
     let NR_getrandom: usize = 278uz;
+    let NR_clock_gettime: usize = 113uz;
+    let NR_clock_nanosleep: usize = 115uz;
 
     // AArch64 Linux syscall ABI: nr in x8; args in x0..x5; result in x0.
     // `svc #0` clobbers no general registers beyond x0's result.
@@ -485,6 +498,27 @@ pub const is_mapped = fn(ptr: ^mut u8, len: usize): bool {
         "ptr must be page-aligned",
     );
     return !failed(syscall3(NR_msync, @intFromPtr(ptr), len, MS_ASYNC));
+};
+
+/// Nanoseconds on the monotonic clock, which only moves forward
+pub const monotonic_ns = fn(): u64 {
+    let mut now: timespec = undefined;
+    _ = syscall2(NR_clock_gettime, CLOCK_MONOTONIC, @intFromPtr(^mut now));
+    return @intCast(u64, now.tv_sec) * NS_PER_S + @intCast(u64, now.tv_nsec);
+};
+
+/// Blocks the thread until the monotonic clock reads `deadline_ns`, through any interruption
+pub const sleep_until_ns = fn(deadline_ns: u64): void {
+    let until: timespec = .{
+        .tv_sec = @intCast(i64, deadline_ns / NS_PER_S),
+        .tv_nsec = @intCast(i64, deadline_ns % NS_PER_S),
+    };
+    loop {
+        let ret =
+            syscall4(NR_clock_nanosleep, CLOCK_MONOTONIC, TIMER_ABSTIME, @intFromPtr(^until), 0);
+        // Only an interruption sleeps again, since the deadline is absolute
+        if (!failed(ret) or to_errno(ret) != .EINTR) return;
+    }
 };
 
 /// Fill `buf` from the kernel's random source with `getrandom(2)` (Linux 3.17+). It blocks only

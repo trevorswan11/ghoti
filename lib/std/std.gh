@@ -48,6 +48,7 @@ pub import "hash/hash.gh" as hash;
 pub import "ops/ops.gh" as ops;
 pub import "target/target.gh" as target;
 pub import "atomic/atomic.gh" as atomic;
+pub import "time/time.gh" as time;
 
 test {
     import "os/os.gh";
@@ -70,6 +71,7 @@ test {
     import "atomic/atomic.gh";
     import "sort/sort.gh";
     import "random/random.gh";
+    import "time/time.gh";
 }
 
 @cfg (os.HAS_BACKEND) {

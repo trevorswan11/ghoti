@@ -2096,3 +2096,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - A package's artifacts can be built with their IR and assembly beside them
     - `.emit = &.{ .llvm_ir, .assembly }` on an artifact writes those forms of its code next to it, from `gir`, `uir`, `llvm_ir`, `llvm_bc` and `assembly`
     - `ghoti build --emit-llvm-ir`, and `--emit-gir`, `--emit-uir`, `--emit-llvm-bc`, `--emit-asm` and `--emit-h`, write that form of every artifact the build makes
+- `std.time` measures time: `Duration` (`Duration.ms(250)`, saturating `plus`, `minus` and `times`, compared with `<`), a monotonic `Instant` (`Instant.now()`, `since`, `elapsed`) and a blocking `sleep`, over a new `std.os.monotonic_ns` and `std.os.sleep_until_ns` on Linux, macOS and Windows
+- `std.async.Loop`, a single-threaded event loop (#1325)
+    - `ev.run(future)` drives a future and everything it starts until it finishes. It panics if the future is pending with nothing left that could wake it
+    - `ev.spawn(future)` starts a task beside it and gives a `Task(T)` handle, which is awaited for the output, cancelled with `.cancel().await`, or detached. A `Group` owns many tasks: `wait()` waits for all of them and `cancel()` stops them, running their cleanups
+    - `std.async.sleep(ev, d)` and `std.async.timeout(ev, d, future)`, whose timers live in the waiting future, so starting one allocates nothing
+    - `Loop.init_virtual(alloc)` is a loop whose clock jumps straight to the next deadline, so code that waits is tested at once and in order
+    - `ev.deinit()` panics in safe builds when a task was never awaited, cancelled or detached

@@ -48,6 +48,19 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
     /// Fill `buf` from the OS's cryptographically secure random source
     pub const random_bytes = backend.random_bytes;
 
+    /// Nanoseconds on a clock that only moves forward, from an arbitrary start
+    pub const monotonic_ns = backend.monotonic_ns;
+    /// Blocks the thread until `monotonic_ns` reads at least `deadline_ns`
+    pub const sleep_until_ns = backend.sleep_until_ns;
+
+    test monotonic_ns "never goes back, and a sleep reaches its deadline" {
+        let start = monotonic_ns();
+        sleep_until_ns(start + 2000000);
+        let after = monotonic_ns();
+        @expect(after >= start + 2000000);
+        @expect(monotonic_ns() >= after);
+    }
+
     test random_bytes "fills the whole buffer" {
         let mut big: [4096]u8 = @splat(0);
         @expect(random_bytes(big[0..]) == .ok);

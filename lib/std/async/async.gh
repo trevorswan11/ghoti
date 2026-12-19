@@ -1,7 +1,6 @@
 //! Futures, and running one on this thread
 import std;
 
-
 pub const Future = builtin.Future;
 pub const Poll = builtin.Poll;
 pub const Context = builtin.Context;
@@ -20,8 +19,21 @@ pub const join = combinators.join;
 pub const Race = combinators.Race;
 pub const race = combinators.race;
 
+import "loop.gh" as event_loop;
+
+pub const Loop = event_loop.Loop;
+pub const Task = event_loop.Task;
+pub const CancelTask = event_loop.CancelTask;
+pub const Group = event_loop.Group;
+pub const GroupWait = event_loop.GroupWait;
+pub const Sleep = event_loop.Sleep;
+pub const sleep = event_loop.sleep;
+pub const Timeout = event_loop.Timeout;
+pub const timeout = event_loop.timeout;
+
 test {
     import "combinators.gh";
+    import "loop.gh";
 }
 
 // Records that the future polled last asked to be polled again
@@ -56,8 +68,7 @@ pub const block_on = fn(future: auto): auto {
     }
 };
 
-@[testing]
-const answer = async fn(): i32 {
+@[testing] const answer = async fn(): i32 {
     return 42;
 };
 

@@ -112,6 +112,13 @@ pub const MAP_PRIVATE: i32 = 0x0002; /// changes are private (copy-on-write)
 pub const MAP_ANON: i32 = 0x1000; /// allocate from anonymous virtual memory
 const MAP_FAILED: ^mut opaque = @ptrFromInt(^mut opaque, @bitCast(usize, -1z)); // ((void *)-1)
 
+// A time as `nanosleep(2)` takes it
+const timespec = extern struct { tv_sec: i64, tv_nsec: i64 };
+// <time.h>: counts from boot and stops while asleep, as `mach_absolute_time` does
+const CLOCK_UPTIME_RAW: u32 = 8;
+extern("System", "clock_gettime_nsec_np") const sys_clock_ns: fn(clock: u32): u64;
+extern("System", "nanosleep") const sys_nanosleep: fn(wait: ^timespec, left: ^mut timespec): i32;
+
 extern("System", "mmap") const sys_mmap: fn(
     addr: ^mut opaque,
     len: usize,
@@ -222,6 +229,27 @@ pub const is_mapped = fn(ptr: ^mut u8, len: usize): bool {
 let mut cached_page_size: std.Option(usize) = .{ .none = {} };
 
 /// Fill `buf` from the kernel's random source with `arc4random_buf(3)`, which can't fail
+/// Nanoseconds on the monotonic clock, which only moves forward
+pub const monotonic_ns = fn(): u64 {
+    return sys_clock_ns(CLOCK_UPTIME_RAW);
+};
+
+/// Blocks the thread until the monotonic clock reads `deadline_ns`, through any interruption
+pub const sleep_until_ns = fn(deadline_ns: u64): void {
+    const NS_PER_S: u64 = 1000000000;
+    loop {
+        let now = monotonic_ns();
+        if (now >= deadline_ns) return;
+        let left = deadline_ns - now;
+        let wait: timespec = .{
+            .tv_sec = @intCast(i64, left / NS_PER_S),
+            .tv_nsec = @intCast(i64, left % NS_PER_S),
+        };
+        let mut rest: timespec = undefined;
+        _ = sys_nanosleep(^wait, ^mut rest);
+    }
+};
+
 pub const random_bytes = fn(buf: []mut u8): R(void) {
     if (buf.len > 0uz) sys_arc4random_buf(buf.ptr, buf.len);
     return .ok;
