@@ -257,6 +257,10 @@ class explicit_type_id {
 
 #undef MAKE_MUTUALLY_EXCLUSIVE_TYPE_QUERY
 
+// `[N]mut T`: an array's elements are as mutable as the path to it, with a fix dropping the `mut`
+[[nodiscard]] auto sized_array_mut_error(const syntax::token_t& mut, const syntax::token_t& next)
+    -> syntax::diagnostic;
+
 } // namespace ghoti::ast
 
 template <> struct stdx::nullable<ghoti::ast::node_id> {

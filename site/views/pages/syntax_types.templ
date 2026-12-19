@@ -175,7 +175,7 @@ a.b;   // Syntactic sugar
 	<pre>
 		<code class="language-ghoti">
 			{ `const List = struct {
-    items: [4]mut i32,
+    items: [4]i32,
     pub const at = fn(&mut? self, i: usize): &mut? i32 {
         return &mut? self.items[i];
     };

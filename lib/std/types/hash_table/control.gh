@@ -102,14 +102,14 @@ impl TagSliceExt for []mut Tag {
 }
 
 test TagSliceExt {
-    let backing: [10]mut Tag = undefined;
+    let mut backing: [10]Tag = undefined;
     let mut tags: []mut Tag = backing[..];
     tags.fill_tag(.empty);
-    @expect(std.mem.eql(Tag, tags, @splat([10]mut Tag, Tag.empty)[..]));
+    @expect(std.mem.eql(Tag, tags, @splat([10]Tag, Tag.empty)[..]));
 }
 
 test TagSliceExt "fills a temporary slice" {
-    let mut backing: [8]mut Tag = @splat(Tag.empty);
+    let mut backing: [8]Tag = @splat(Tag.empty);
     backing[0..4].fill_tag(.deleted);
     @expect(backing[3] == Tag.deleted and backing[4] == Tag.empty);
     backing[2..6].fill_empty();
@@ -482,7 +482,7 @@ pub const GenericGroup = struct {
     }
 
     let converted = g.convert_special_to_empty_and_full_to_deleted();
-    @[align(16)] let mut out: [16]mut u8 = @splat(0);
+    @[align(16)] let mut out: [16]u8 = @splat(0);
     converted.store_aligned(@alignCast(^align(G.width) mut Tag, @ptrCast(^mut Tag, ^mut out)));
     for (0..G.width) |i| {
         @expect(out[i] == if (bytes[i] & 0x80 != 0) 0xff else 0x80);
@@ -542,7 +542,7 @@ test GenericGroup {
 }
 
 test Group "loads unaligned" {
-    @[align(16)] let mut buf: [32]mut u8 = @splat(0x00);
+    @[align(16)] let mut buf: [32]u8 = @splat(0x00);
     buf[3] = 0xff;
     buf[5] = 0x80;
     let g = Group.load(@ptrCast(^Tag, ^buf[1]));
@@ -596,7 +596,7 @@ test ProbeSeq "visits every group exactly once" {
     const groups = 16;
     const mask = groups * Group.width - 1;
     for ([_]usize{ 0, 1, 7, mask - 2, mask }) |start| {
-        let mut seen: [groups]mut bool = @splat(false);
+        let mut seen: [groups]bool = @splat(false);
         let mut seq: ProbeSeq = .{ .pos = start, .stride = 0 };
         for (0..groups) |i| {
             if (i != 0) seq.move_next(mask);

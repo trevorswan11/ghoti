@@ -337,7 +337,7 @@ pub const swap_nonoverlapping = fn(comptime T: type, a: ^mut T, b: ^mut T, n: us
 };
 
 test swap_nonoverlapping {
-    let mut buf: [6]mut u32 = .{ 1, 2, 3, 4, 5, 6 };
+    let mut buf: [6]u32 = .{ 1, 2, 3, 4, 5, 6 };
     swap_nonoverlapping(u32, ^mut buf[0], ^mut buf[3], 3);
     @expect(eql(u32, buf[0..], &.{ 4, 5, 6, 1, 2, 3 }));
 
@@ -419,8 +419,8 @@ test eql "over bytes" {
 }
 
 test eql "finds a difference at any byte of any length" {
-    let mut x: [600]mut u8 = undefined;
-    let mut y: [600]mut u8 = undefined;
+    let mut x: [600]u8 = undefined;
+    let mut y: [600]u8 = undefined;
     for (0..600) |i| {
         x[i] = @truncate(i * 7 + 3);
         y[i] = x[i];
@@ -598,7 +598,7 @@ pub const read_int = fn(comptime T: type, bytes: []u8, endian: std.target.Endian
     @assert(bytes.len >= byte_count);
 
     const Load = @Int(.unsigned, byte_count * 8);
-    let buf: [byte_count]mut u8 = undefined;
+    let mut buf: [byte_count]u8 = undefined;
     @memcpy(buf[0..], bytes[0..byte_count]);
     let raw = @bitCast(Load, buf);
     let native = if (endian == native_endian) raw else @byteSwap(raw);

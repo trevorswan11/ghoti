@@ -164,8 +164,8 @@ TEST_CASE("misused `if` / `while` captures are errors") {
                  sema::error::ILLEGAL_UNWRAP_CAPTURE);
     expect_error("const f = fn(): void { if comptime (mk(1)) |&v| { _ = v; } };",
                  sema::error::ILLEGAL_UNWRAP_CAPTURE);
-    // A mutable capture needs a mutable place
-    expect_error("const f = fn(o: O): void { if (o) |&mut v| { v = 1; } };",
+    // A mutable capture needs a mutable place, which a `let` isn't
+    expect_error("const f = fn(): void { let o: O = mk(1); if (o) |&mut v| { v = 1; } };",
                  sema::error::ASSIGNMENT_TO_CONST);
     expect_error("const f = fn(): void { if (mk(1)) |&mut v| { v = 1; } };",
                  sema::error::ASSIGNMENT_TO_CONST);

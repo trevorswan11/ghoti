@@ -112,7 +112,7 @@
     }
 
     // 8. Dupe slice
-    let mut original = [5uz]mut i32{ 10, 20, 30, 40, 50 };
+    let mut original = [5uz]i32{ 10, 20, 30, 40, 50 };
     match (allocator.dupe(i32, original[..])) {
         .ok(|dup|) => {
             defer allocator.free(dup);

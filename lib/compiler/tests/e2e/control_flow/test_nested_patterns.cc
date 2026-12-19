@@ -226,7 +226,7 @@ TEST_CASE("A destructured capture can alias its place") {
     SECTION("a pointer into an array") {
         CHECK(helpers::compile_and_run(R"(
             pub const main = fn(): i32 {
-                let mut a = [2]mut i32{ 1, 2 };
+                let mut a = [2]i32{ 1, 2 };
                 let .{ _, |^mut second| } = a;
                 *second = 9;
                 return a[1];
@@ -434,7 +434,7 @@ TEST_CASE("Loop and branch captures destructure their value") {
         CHECK(helpers::compile_and_run(R"(
             const P = struct { pub x: i32 };
             pub const main = fn(): i32 {
-                let points = [2]mut P{ P{ .x = 1 }, P{ .x = 2 } };
+                let mut points = [2]P{ P{ .x = 1 }, P{ .x = 2 } };
                 for (points) |.{ .x = |&mut x| }| { x = x * 10; }
                 return points[0].x + points[1].x;
             };

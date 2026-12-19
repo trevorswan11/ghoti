@@ -362,13 +362,6 @@ auto analyzer::receiver(modifier how, sema::type& self_type, ref object_ref, con
                             std::string{messages::MUTABLE_ADDRESS_OF_IMMUTABLE});
     }
 
-    // A receiver in read-only memory with `mut` elements is lent a copy, as an argument is
-    if (is_constant_global(base.address) && holds_mutable_elements(*base.pointee)) {
-        const auto copy{TRY(borrow_copy(operand{TRY(read(base, src))}, *base.pointee, src))};
-        return receiver_arg{.value = gir::value{copy.as<gir::value>().data, self_type},
-                            .mut   = sema::types::mut::CONSTANT};
-    }
-
     // A part of an object reached through a `mut?` reference is as mutable as that one
     const bool writes{how == modifier::MUT_REF || how == modifier::MUT_PTR ||
                       how == modifier::POLY_REF || how == modifier::POLY_PTR};

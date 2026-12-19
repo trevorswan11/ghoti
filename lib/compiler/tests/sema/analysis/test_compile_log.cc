@@ -89,7 +89,7 @@ TEST_CASE("`@compileLog` rejects a message it can't know") {
         const auto run{helpers::analyze_rejected(R"(
             const log = fn(s: []u8): void { @compileLog(s); };
             pub const main = fn(): i32 {
-                let mut buf: [1]mut u8 = .{ 120 };
+                let mut buf: [1]u8 = .{ 120 };
                 log(buf[..]);
                 return 0;
             };

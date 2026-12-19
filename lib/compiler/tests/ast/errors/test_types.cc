@@ -78,4 +78,30 @@ TEST_CASE("mut on a type without a pointer, reference, or slice") {
                            std::pair{0UZ, 17UZ}});
 }
 
+TEST_CASE("`mut` on a sized array is an error, with a fix that drops it") {
+    const auto sized{[](usize column) {
+        return syntax::diagnostic{"`mut` only qualifies what a `^`, `&`, or `[]` reaches; an "
+                                  "array's elements are as mutable as the path to it, so write "
+                                  "`let mut`",
+                                  syntax::error::ILLEGAL_VALUE_MUT_MODIFIER,
+                                  std::pair{0UZ, column}};
+    }};
+    helpers::test_parser_fail("let mut a: [4]mut u8 = undefined;", sized(14));
+    helpers::test_parser_fail("let mut a: [3][2]mut u8 = undefined;", sized(17));
+    helpers::test_parser_fail("let mut a: [4]mut? u8 = undefined;", sized(14));
+    helpers::test_parser_fail("let mut a = [_]mut u8{ 1, 2 };", sized(15));
+
+    syntax::parser p{"let mut a: [4]mut u8 = undefined;"};
+    ghoti::arena   arena;
+    ast::AST       ast;
+    const auto     errors{p.consume(ast, arena)};
+    REQUIRE(errors.size() == 1);
+    const auto fixes{errors[0].get_fixes()};
+    REQUIRE(fixes.size() == 1);
+    REQUIRE(fixes[0].edits.size() == 1);
+    CHECK(fixes[0].edits[0].replacement.empty());
+    CHECK(fixes[0].edits[0].span.start.column == 14);
+    CHECK(fixes[0].edits[0].span.end.column == 18);
+}
+
 } // namespace ghoti::tests

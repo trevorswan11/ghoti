@@ -35,7 +35,7 @@ const quobits_f128 = fn(fn_val: f128): i32 {
     return @intCast(i32, @bitCast(u64, q) & 0x7fffffff);
 };
 
-pub const rem_pio2l_f80 = fn(x: f80, y: &mut [2]mut f80): i32 {
+pub const rem_pio2l_f80 = fn(x: f80, y: &mut [2]f80): i32 {
     const round1: i32 = 22;
     const round2: i32 = 61;
     const nx: usize = 3;
@@ -113,8 +113,8 @@ pub const rem_pio2l_f80 = fn(x: f80, y: &mut [2]mut f80): i32 {
     }
 
     let mut z: f80 = math.scalbn(@abs(x), -math.ilogb(x) + 23);
-    let tx: [3]mut f64 = undefined;
-    let ty: [2]mut f64 = undefined;
+    let mut tx: [3]f64 = undefined;
+    let mut ty: [2]f64 = undefined;
     let mut i: usize = 0;
 
     while (i < nx - 1) {
@@ -150,7 +150,7 @@ pub const rem_pio2l_f80 = fn(x: f80, y: &mut [2]mut f80): i32 {
     return n;
 };
 
-pub const rem_pio2l_f128 = fn(x: f128, y: &mut [2]mut f128): i32 {
+pub const rem_pio2l_f128 = fn(x: f128, y: &mut [2]f128): i32 {
     const round1: i32 = 51;
     const round2: i32 = 119;
     const nx: usize = 5;
@@ -221,8 +221,8 @@ pub const rem_pio2l_f128 = fn(x: f128, y: &mut [2]mut f128): i32 {
     }
 
     let mut z: f128 = math.scalbn(@abs(x), -math.ilogb(x) + 23);
-    let tx: [5]mut f64 = undefined;
-    let ty: [3]mut f64 = undefined;
+    let mut tx: [5]f64 = undefined;
+    let mut ty: [3]f64 = undefined;
     let mut i: usize = 0;
 
     while (i < nx - 1) {
@@ -258,7 +258,7 @@ pub const rem_pio2l_f128 = fn(x: f128, y: &mut [2]mut f128): i32 {
     return n;
 };
 
-pub const rem_pio2l = fn(comptime T: type, x: T, y: &mut [2]mut T): i32 {
+pub const rem_pio2l = fn(comptime T: type, x: T, y: &mut [2]T): i32 {
     return match comptime (T) {
         f80 => rem_pio2l_f80(x, y),
         f128 => rem_pio2l_f128(x, y),

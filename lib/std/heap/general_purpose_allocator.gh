@@ -225,7 +225,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
         /// Allocations that would push `total_requested_bytes` past this fail
         /// (`enable_memory_limit`).
         pub requested_memory_limit: usize = math.max_int(usize),
-        small: [class_count]mut ClassState(config.safety) = @splat(.{}),
+        small: [class_count]ClassState(config.safety) = @splat(.{}),
         large_head: usize = 0uz,
 
         const Self = @This();
@@ -1026,7 +1026,7 @@ test GeneralPurposeAllocator "every class and alignment" {
 test GeneralPurposeAllocator "fills a slab of every class" {
     let mut gpa: GeneralPurposeAllocator(.{ .safety = true, .slab_len = 4096uz }) = .{};
     let a = gpa.allocator();
-    let mut ptrs: [1100uz]mut []mut u8 = undefined;
+    let mut ptrs: [1100uz][]mut u8 = undefined;
     for (0uz..@TypeOf(gpa).class_count) |class| {
         let size = 8uz << class;
         // More slots than one slab holds for the 8-byte class
@@ -1182,7 +1182,7 @@ test GeneralPurposeAllocator "empty slabs go back to backing" {
     let a = gpa.allocator();
 
     // Fill more than one slab of the 64-byte class, then free everything
-    let mut ptrs: [100uz]mut ^mut [64uz]u8 = undefined;
+    let mut ptrs: [100uz]^mut [64uz]u8 = undefined;
     for (0uz..100uz) |i| {
         ptrs[i] = a.create([64uz]u8)?;
     }
@@ -1291,7 +1291,7 @@ test GeneralPurposeAllocator "remap re-links a moved large allocation" {
     let a = gpa.allocator();
 
     // The list is newest first: c, b, a. Move each position in turn.
-    let mut bufs: [3uz]mut []mut u8 = undefined;
+    let mut bufs: [3uz][]mut u8 = undefined;
     for (0uz..3uz) |i| {
         bufs[i] = a.alloc(u8, 50000uz)?;
         @memset(bufs[i], @intCast(u8, i + 1uz));
@@ -1318,8 +1318,8 @@ test GeneralPurposeAllocator "remap re-links a moved large allocation" {
 
 @[testing] const stress = fn(a: Allocator, seed: u64): void {
     let mut rng: std.random.Xorshift64 = .new(seed);
-    let mut live: [64uz]mut []mut u8 = undefined;
-    let mut aligns: [64uz]mut Alignment = undefined;
+    let mut live: [64uz][]mut u8 = undefined;
+    let mut aligns: [64uz]Alignment = undefined;
     for (0uz..64uz) |i| {
         live[i] = @sliceFromPtr(@ptrFromInt(^mut u8, 1uz), 0uz);
     }

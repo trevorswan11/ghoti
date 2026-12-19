@@ -133,19 +133,19 @@ impl mem.AllocatorVTable for FixedBufferAllocator {
 }
 
 test FixedBufferAllocator "allocator test framework happy paths" {
-    let buf: [65536uz]mut u8 = undefined;
+    let mut buf: [65536uz]u8 = undefined;
     let mut fba: FixedBufferAllocator = .new(buf[..]);
     std.heap.test_allocator(fba.allocator());
 }
 
 test FixedBufferAllocator "allocator test framework sad paths" {
-    let buf: [65536uz]mut u8 = undefined;
+    let mut buf: [65536uz]u8 = undefined;
     let mut fba: FixedBufferAllocator = .new(buf[..]);
     std.heap.test_allocator_errors(fba.allocator());
 }
 
 test FixedBufferAllocator "every alignment fits inside the buffer" {
-    let buf: [65536uz]mut u8 = undefined;
+    let mut buf: [65536uz]u8 = undefined;
     let mut fba: FixedBufferAllocator = .new(buf[..]);
     for (0uz..13uz) |log2| {
         let alignment = Alignment.from_byte_units(1uz << log2);
@@ -167,7 +167,7 @@ test FixedBufferAllocator "every alignment fits inside the buffer" {
 }
 
 test FixedBufferAllocator "unaligned buffers are aligned by address" {
-    let mut words = [4uz]mut u64{ 0u64, 0u64, 0u64, 0u64 };
+    let mut words = [4uz]u64{ 0u64, 0u64, 0u64, 0u64 };
     let bytes = @sliceFromPtr(@ptrCast(^mut u8, ^mut words), 32uz);
 
     // Start one byte in, so index 0 is misaligned for u64.
@@ -180,7 +180,7 @@ test FixedBufferAllocator "unaligned buffers are aligned by address" {
 }
 
 test FixedBufferAllocator "running out fails cleanly" {
-    let mut words = [1uz]mut u64{ 0u64 };
+    let mut words = [1uz]u64{ 0u64 };
     let bytes = @sliceFromPtr(@ptrCast(^mut u8, ^mut words), 8uz);
     let mut fba = FixedBufferAllocator.new(bytes);
     let a = fba.allocator();
@@ -193,7 +193,7 @@ test FixedBufferAllocator "running out fails cleanly" {
 }
 
 test FixedBufferAllocator "reset reuses the buffer" {
-    let mut words = [1uz]mut u64{ 0u64 };
+    let mut words = [1uz]u64{ 0u64 };
     let bytes = @sliceFromPtr(@ptrCast(^mut u8, ^mut words), 8uz);
     let mut fba = FixedBufferAllocator.new(bytes);
     let a = fba.allocator();
@@ -208,7 +208,7 @@ test FixedBufferAllocator "reset reuses the buffer" {
 }
 
 test FixedBufferAllocator "realloc grows the last allocation in place" {
-    let mut bytes = [5uz]mut u8{ 0u8, 0u8, 0u8, 0u8, 0u8 };
+    let mut bytes = [5uz]u8{ 0u8, 0u8, 0u8, 0u8, 0u8 };
     let mut fba = FixedBufferAllocator.new(@sliceFromPtr(@ptrCast(^mut u8, ^mut bytes), 5uz));
     let a = fba.allocator();
 
@@ -222,7 +222,7 @@ test FixedBufferAllocator "realloc grows the last allocation in place" {
 }
 
 test FixedBufferAllocator "realloc moves an earlier allocation" {
-    let mut words = [10uz]mut u16{ 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16 };
+    let mut words = [10uz]u16{ 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16 };
     let mut fba = FixedBufferAllocator.new(@sliceFromPtr(@ptrCast(^mut u8, ^mut words), 20uz));
     let a = fba.allocator();
 
@@ -236,7 +236,7 @@ test FixedBufferAllocator "realloc moves an earlier allocation" {
 }
 
 test FixedBufferAllocator "only the last allocation is reclaimed" {
-    let storage = [16uz]mut u8{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    let mut storage = [16uz]u8{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
     let mut fba = FixedBufferAllocator.new(storage[0uz..]);
     let a = fba.allocator();
 
@@ -257,8 +257,8 @@ test FixedBufferAllocator "only the last allocation is reclaimed" {
 }
 
 test FixedBufferAllocator "ownership checks" {
-    let mut storage = [8uz]mut u8{ 0, 0, 0, 0, 0, 0, 0, 0 };
-    let mut other = [8uz]mut u8{ 0, 0, 0, 0, 0, 0, 0, 0 };
+    let mut storage = [8uz]u8{ 0, 0, 0, 0, 0, 0, 0, 0 };
+    let mut other = [8uz]u8{ 0, 0, 0, 0, 0, 0, 0, 0 };
     let fba = FixedBufferAllocator.new(storage[0uz..4uz]);
     @expect(fba.owns_ptr(^mut storage[0uz]));
     @expect(fba.owns_ptr(^mut storage[3uz]));
@@ -271,7 +271,7 @@ test FixedBufferAllocator "ownership checks" {
 }
 
 test FixedBufferAllocator "as a backing allocator" {
-    let mut words = [8uz]mut u64{ 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64 };
+    let mut words = [8uz]u64{ 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64 };
     let bytes = @sliceFromPtr(@ptrCast(^mut u8, ^mut words), 64uz);
     let mut fba = FixedBufferAllocator.new(bytes);
     let mut failing: std.testing.FailingAllocator(.{ .fail_index = .some(2uz) }) =

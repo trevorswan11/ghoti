@@ -50,7 +50,7 @@ TEST_CASE("a `&mut` parameter writes into the caller's binding at compile time")
 
 TEST_CASE("a `&mut` reference reaches a nested field and element at compile time") {
     check_both(R"(
-        const S = struct { x: i32, arr: [3]mut i32 };
+        const S = struct { x: i32, arr: [3]i32 };
         const t = fn(): i32 {
             let mut s: S = .{ .x = 1, .arr = .{1, 2, 3} };
             let p = &mut s.arr[1];
@@ -78,7 +78,7 @@ TEST_CASE("a `match` capture by mutable reference writes into the union payload"
 TEST_CASE("`for` captures by mutable reference or pointer write into the array") {
     check_both(R"(
         const t = fn(): i32 {
-            let a = [_]mut i32{1, 2, 3};
+            let mut a = [_]i32{1, 2, 3};
             for (a) |&mut e| { e *= 2; }
             return a[0] + a[1] + a[2];
         };
@@ -86,7 +86,7 @@ TEST_CASE("`for` captures by mutable reference or pointer write into the array")
                12);
     check_both(R"(
         const t = fn(): i32 {
-            let a = [_]mut i32{1, 2, 3};
+            let mut a = [_]i32{1, 2, 3};
             for (a) |^mut e| { *e += 1; }
             return a[0] + a[1] + a[2];
         };
@@ -97,12 +97,12 @@ TEST_CASE("`for` captures by mutable reference or pointer write into the array")
 TEST_CASE("a slice of an array views its storage at compile time") {
     check_both(R"(
         const fill = fn(s: []mut i32): void { s[0] = 40; };
-        const t = fn(): i32 { let a = [_]mut i32{1, 2, 3}; fill(a[..]); return a[0]; };
+        const t = fn(): i32 { let mut a = [_]i32{1, 2, 3}; fill(a[..]); return a[0]; };
     )",
                40);
     check_both(R"(
         const t = fn(): i32 {
-            let a = [_]mut i32{1, 2, 3};
+            let mut a = [_]i32{1, 2, 3};
             let s: []mut i32 = a[1..];
             s[0] = 50;
             let inner: []mut i32 = s[1..];
@@ -130,9 +130,9 @@ TEST_CASE("a `&mut self` method called through a reference mutates the receiver"
 
 TEST_CASE("a reference parameter returned from a call still names the caller's place") {
     check_both(R"(
-        const first = fn(a: &mut [2]mut i32): &mut i32 { return &mut a[0]; };
+        const first = fn(a: &mut [2]i32): &mut i32 { return &mut a[0]; };
         const t = fn(): i32 {
-            let mut a = [_]mut i32{1, 2};
+            let mut a = [_]i32{1, 2};
             let p = first(&mut a);
             p = 30;
             return a[0];
@@ -168,7 +168,7 @@ TEST_CASE("a compile-time reference to a callee's own local is an error") {
 TEST_CASE("compile-time pointers step through array elements") {
     check_both(R"(
         const t = fn(): i32 {
-            let mut a = [3]mut i32{ 1, 2, 3 };
+            let mut a = [3]i32{ 1, 2, 3 };
             let p: ^mut i32 = a.ptr;
             p[2] = 4;
             let q = ^mut a[1];
@@ -190,7 +190,7 @@ TEST_CASE("assigning a reference field writes through it at compile time") {
     check_both(R"(
         const Box = fn(comptime T: type): type { return struct { pub r: T }; };
         const Vec = struct {
-            items: [2]mut i32,
+            items: [2]i32,
             pub const at = fn(&mut self, i: usize): Box(&mut i32) { return .{ .r = &mut self.items[i] }; };
         };
         const t = fn(): i32 {

@@ -47,7 +47,7 @@ TEST_CASE("`arr[0..arr.len - 1]` groups the subtraction inside the range") {
             return a;
         };
         pub const main = fn(): i32 {
-            let mut arr = [5uz]mut i32{1, 2, 3, 4, 100};
+            let mut arr = [5uz]i32{1, 2, 3, 4, 100};
             return sum(arr[0uz..arr.len - 1uz]);
         };
     )") == 1 + 2 + 3 + 4);
@@ -56,7 +56,7 @@ TEST_CASE("`arr[0..arr.len - 1]` groups the subtraction inside the range") {
 TEST_CASE("`for (arr, 0..) |v, i|` enumerates: the sibling array bounds the open range") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
-            let mut arr = [4uz]mut i32{10, 20, 30, 40};
+            let mut arr = [4uz]i32{10, 20, 30, 40};
             let mut acc: i32 = 0;
             for (arr, 0..) |v, i| { acc = acc + v + @intCast(i32, i); }
             return acc;

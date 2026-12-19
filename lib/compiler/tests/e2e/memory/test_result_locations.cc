@@ -153,7 +153,7 @@ TEST_CASE("a local moved into a literal stays apart while a pointer into it is s
 
         // `p` still points at `g` after `g` is copied, so `g` can't live in the literal
         const held = fn(): S {
-            let g: [8]mut u8 = @splat(1);
+            let mut g: [8]u8 = @splat(1);
             let p = ^mut g[0];
             let s: S = .{ .g = g, .x = 0 };
             *p = 9;
@@ -161,7 +161,7 @@ TEST_CASE("a local moved into a literal stays apart while a pointer into it is s
         };
         // Captures that end before the copy let `g` live in the result
         const captured = fn(): S {
-            let g: [8]mut u8 = @splat(1);
+            let mut g: [8]u8 = @splat(1);
             for (g, 0..) |&mut cell, i| {
                 if (i < 2) cell = 3;
             }

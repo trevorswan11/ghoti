@@ -79,6 +79,10 @@ auto array_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, synt
     auto poly_elements{false};
     if (parser.peek_token_is(syntax::token_type_t::MUT)) {
         parser.advance();
+        if (!slice_shape) {
+            return stdx::err{
+                sized_array_mut_error(parser.get_current_token(), parser.get_peek_token())};
+        }
         mut_elements = true;
         // `[]mut? T`
         if (parser.peek_token_is(syntax::token_type_t::QUESTION)) {

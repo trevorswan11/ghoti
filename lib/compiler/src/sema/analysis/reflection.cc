@@ -228,7 +228,6 @@ auto analyzer::type_info(sema::type&                                    type,
             info_field{"child", interned_type(arr.underlying)},
             info_field{"len", info_int(arr.len, usize_type)},
             info_field{"sentinel", info_bool(arr.null_terminated)},
-            info_field{"is_mut", info_bool(!type.is_constant())},
             info_field{"is_volatile", info_bool(type.is_volatile())},
         };
         return info_union("array", TRY(info_struct("ArrayInfo", fields, src)), src);

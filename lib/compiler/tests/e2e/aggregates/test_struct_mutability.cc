@@ -101,7 +101,7 @@ TEST_CASE("Writing a struct field inside a mut array element") {
     CHECK(helpers::compile_and_run(R"(
         const Point = struct { x: i32, y: i32 };
         pub const main = fn(): i32 {
-            let mut arr: [2uz]mut Point = [2uz]mut Point{
+            let mut arr: [2uz]Point = [2uz]Point{
                 Point{ .x = 1, .y = 2 }, Point{ .x = 3, .y = 4 }
             };
             arr[0].y = arr[0].y + 100;
@@ -110,11 +110,11 @@ TEST_CASE("Writing a struct field inside a mut array element") {
     )") == 102);
 }
 
-TEST_CASE("Writing a struct field inside a non-mut array element is rejected") {
+TEST_CASE("Writing a struct field inside an element of a `let` array is rejected") {
     helpers::expect_compile_error(R"(
         const Point = struct { x: i32, y: i32 };
         pub const main = fn(): i32 {
-            let mut arr: [2uz]Point = [2uz]Point{
+            let arr: [2uz]Point = [2uz]Point{
                 Point{ .x = 1, .y = 2 }, Point{ .x = 3, .y = 4 }
             };
             arr[0].y = arr[0].y + 100;
@@ -127,7 +127,7 @@ TEST_CASE("Writing a struct field inside a mut slice element") {
     CHECK(helpers::compile_and_run(R"(
         const Point = struct { x: i32, y: i32 };
         pub const main = fn(): i32 {
-            let mut arr: [2uz]mut Point = [2uz]mut Point{
+            let mut arr: [2uz]Point = [2uz]Point{
                 Point{ .x = 1, .y = 2 }, Point{ .x = 3, .y = 4 }
             };
             let mut sl: []mut Point = arr[..];

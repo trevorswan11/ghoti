@@ -979,10 +979,6 @@ class analyzer {
     // Whether a struct's field only exists at compile time, like a `comptime_int` or a `type`
     [[nodiscard]] static auto comptime_only_field(const sema::type& type, std::string_view name)
         -> bool;
-    // A field's type as a place reaches it, with an array's elements mutable through a mutable one
-    [[nodiscard]] auto mutable_view(sema::type& field, bool through_mutable) -> sema::type&;
-    // An array field's type with immutable elements
-    [[nodiscard]] auto immutable_view(sema::type& field) -> sema::type&;
     [[nodiscard]] auto field_place(const place& object, std::string_view name, const source& src)
         -> result<place>;
 
@@ -1831,9 +1827,6 @@ class analyzer {
         -> stdx::option<gir::value>;
     // Whether `address` is in a constant global, taken in the function being built
     [[nodiscard]] auto is_constant_global(const gir::value& address) -> bool;
-    // `type` as a view into read-only memory sees it, an error when a struct's `mut` elements stay
-    [[nodiscard]] auto read_only_view(sema::type& type, const source& src)
-        -> result<gsl::not_null<sema::type*>>;
     [[nodiscard]] auto analyze_block(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_loop(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_condbr(inst_id inst) -> result<operand>;

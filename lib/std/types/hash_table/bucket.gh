@@ -425,7 +425,7 @@ pub const Bucket = fn(comptime T: type): type {
 
 test Bucket "indexes back from the base" {
     // Data is laid out backwards from the control bytes: T3, T2, T1, T0 | C0 ...
-    let mut data = [_]mut u32{ 30, 20, 10, 0 };
+    let mut data = [_]u32{ 30, 20, 10, 0 };
     let base: ^mut u32 = ^mut data[3] + 1;
     const B = Bucket(u32);
 
@@ -445,7 +445,7 @@ test Bucket "indexes back from the base" {
 }
 
 test Bucket "writes through to its element" {
-    let mut data = [_]mut u64{ 0, 0, 0, 0 };
+    let mut data = [_]u64{ 0, 0, 0, 0 };
     let base: ^mut u64 = ^mut data[3] + 1;
     const B = Bucket(u64);
 

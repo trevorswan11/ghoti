@@ -172,16 +172,26 @@ class writes {
             if (type(at) == DOT) {
                 // A method may take its receiver by `&mut`
                 if (type(at + 1) == IDENT && type(at + 2) == LPAREN) { return true; }
+                // A mutable array's `.ptr` is a `^mut` its user may write through
+                if (type(at + 1) == IDENT && at + 1 < tokens_.size() &&
+                    tokens_[at + 1].slice == "ptr") {
+                    return true;
+                }
                 at += 2;
                 continue;
             }
             if (type(at) == LBRACKET) {
                 usize depth{0};
+                bool  slices{false};
                 for (; at < tokens_.size(); ++at) {
                     depth += type(at) == LBRACKET ? 1 : 0;
                     depth -= type(at) == RBRACKET ? 1 : 0;
+                    slices =
+                        slices || (depth == 1 && (type(at) == DOT_DOT || type(at) == DOT_DOT_EQ));
                     if (depth == 0) { break; }
                 }
+                // A slice of a mutable array may be a `[]mut` its user writes through
+                if (slices) { return true; }
                 ++at;
                 continue;
             }

@@ -91,7 +91,7 @@ TEST_CASE("An `if` arm's inferred cast takes the type the `if` is used as (#861)
     // The slice's bounds check opens segments before the `if`
     constexpr std::string_view prelude{R"(
         let n: usize = 2;
-        let mut buf: [2]mut u8 = .{ 1, 2 };
+        let mut buf: [2]u8 = .{ 1, 2 };
         let ms: []mut u8 = buf[0..];
     )"};
     const auto                 run{[&](std::string_view body) {
@@ -125,7 +125,7 @@ TEST_CASE("`@ptrFromInt` takes its pointer type from context when it isn't writt
         };
 
         pub const main = fn(): i32 {
-            let mut values = [_]mut i32{ 3, 4, 5 };
+            let mut values = [_]i32{ 3, 4, 5 };
             let address: usize = @intFromPtr(^mut values[1]);
             let p: ^mut i32 = @ptrFromInt(address);
             let q: ^mut i32 = @ptrFromInt(^mut i32, address);

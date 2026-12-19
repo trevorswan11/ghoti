@@ -113,7 +113,7 @@ pub const Xorshift64 = struct {
             if (v > 0i16) positive = true;
         }
         @expect(negative and positive);
-        let mut hits: [4uz]mut bool = @splat(false);
+        let mut hits: [4uz]bool = @splat(false);
         for (0uz..64uz) |_| {
             hits[@intCast(usize, rng.int(u2))] = true;
         }
@@ -151,7 +151,7 @@ pub const Xorshift64 = struct {
 
     test below "stays in range and covers it" {
         let mut rng: Xorshift64 = .new(42u64);
-        let mut seen: [7uz]mut usize = @splat(0uz);
+        let mut seen: [7uz]usize = @splat(0uz);
         for (0uz..7000uz) |_| {
             let v = rng.below(usize, 7uz);
             @expect(v < 7uz);
@@ -223,7 +223,7 @@ test Xorshift64 "boolean, fill and shuffle" {
     }
     @expect(trues > 400uz and trues < 600uz);
 
-    let bytes: [13uz]mut u8 = @splat(0u8);
+    let mut bytes: [13uz]u8 = @splat(0u8);
     rng.fill(bytes[..]);
     let mut nonzero = 0uz;
     for (bytes) |b| {
@@ -231,7 +231,7 @@ test Xorshift64 "boolean, fill and shuffle" {
     }
     @expect(nonzero >= 10uz, "fill reaches every byte, including the tail");
 
-    let mut items: [10uz]mut u32 = undefined;
+    let mut items: [10uz]u32 = undefined;
     for (0uz..10uz) |i| {
         items[i] = @intCast(u32, i);
     }
@@ -250,7 +250,7 @@ test Xorshift64 "boolean, fill and shuffle" {
     /// A fresh seed from the OS's secure random source.
     /// Panics if the OS fails, which the supported backends never do once booted.
     pub const os_seed = fn(): u64 {
-        let bytes: [8]mut u8 = undefined;
+        let mut bytes: [8]u8 = undefined;
         if (std.os.random_bytes(bytes[0..]) == .err) {
             @panic("std.random.os_seed: the OS gave no random bytes");
         }

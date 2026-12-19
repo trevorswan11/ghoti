@@ -119,4 +119,21 @@ auto type_modifier::parse(syntax::parser& parser, const syntax::token_t& current
     return type_modifier{current};
 }
 
+auto sized_array_mut_error(const syntax::token_t& mut, const syntax::token_t& next)
+    -> syntax::diagnostic {
+    syntax::diagnostic error{"`mut` only qualifies what a `^`, `&`, or `[]` reaches; an array's "
+                             "elements are as mutable as the path to it, so write `let mut`",
+                             syntax::error::ILLEGAL_VALUE_MUT_MODIFIER,
+                             mut};
+    // The `mut` and the space after it, when the element type follows on the same line
+    const source_location start{mut.line, mut.column};
+    const source_location end{next.line == mut.line
+                                  ? source_location{next.line, next.column}
+                                  : source_location{mut.line, mut.column + mut.slice.size()}};
+    error.with_fix("Remove `mut`",
+                   {{.span = source_span{start, end}, .replacement = {}}},
+                   fix_applicability::MACHINE);
+    return error;
+}
+
 } // namespace ghoti::ast

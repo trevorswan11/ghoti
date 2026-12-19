@@ -99,7 +99,7 @@ pub const Decimal = fn(comptime T: type): type {
 
     return struct {
         /// The significant digits, each in [0, 9]
-        digits: [MAX_DIGITS]mut u8 = @splat(0),
+        digits: [MAX_DIGITS]u8 = @splat(0),
         /// How many digits there are, which can be more than `digits` holds while parsing
         num_digits: usize = 0,
         /// Where the decimal point sits relative to the first digit

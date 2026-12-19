@@ -427,7 +427,7 @@ pub const CpuFeature = {0};
 
 /// A set of the target architecture's `CpuFeature`s
 pub const CpuFeatureSet = struct {{
-    pub words: [{1}]mut u64 = .{{ {2} }},
+    pub words: [{1}]u64 = .{{ {2} }},
 
     pub const has = fn(&self, feature: CpuFeature): bool {{
         let index = @as(usize, @backingInt(feature));

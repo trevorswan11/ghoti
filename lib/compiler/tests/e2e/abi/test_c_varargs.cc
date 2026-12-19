@@ -96,7 +96,7 @@ TEST_CASE("The va builtins take only the target's va_list storage") {
     // Storage sized by hand was a guess at the target's `va_list`
     CHECK(helpers::raised(R"(
         const f = fn(n: i32, ...): void {
-            let mut storage: [4]mut usize = undefined;
+            let mut storage: [4]usize = undefined;
             @cVaStart(@ptrCast(^mut opaque, ^mut storage));
         };
     )",

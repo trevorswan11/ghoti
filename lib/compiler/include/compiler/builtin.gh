@@ -1261,7 +1261,7 @@ const ErrorTable = fn(comptime E: type): type {
         const merged = info.merged_from.len != 0;
         let sources: [info.merged_from.len]^ErrorInfo = sources_of();
         const sources_of = fn(): [info.merged_from.len]^ErrorInfo {
-            let mut out: [info.merged_from.len]mut ^ErrorInfo = undefined;
+            let mut out: [info.merged_from.len]^ErrorInfo = undefined;
             unroll for (info.merged_from, 0..) |source, i| {
                 out[i] = ^ErrorTable(source).table;
             }
@@ -1472,12 +1472,11 @@ pub const SliceInfo = struct {
     pub alignment: Option(usize) = .none,
 };
 
-/// `@Array(len, child, sentinel, is_mut, is_volatile)`'s shape
+/// `@Array(len, child, sentinel, is_volatile)`'s shape; an array is as mutable as the path to it
 pub const ArrayInfo = struct {
     pub len: usize,
     pub child: type,
     pub sentinel: bool = false,
-    pub is_mut: bool = false,
     pub is_volatile: bool = false,
 };
 

@@ -132,7 +132,7 @@ TEST_CASE("hover shows the interfaces a type derives") {
 TEST_CASE("hover names a value copied out of a mutable array by its type") {
     const auto text{hover_code(R"(const V = struct { a: u32 };
 pub const main = fn(): i32 {
-    let vs = [_]mut V{ .{ .a = 1 } };
+    let mut vs = [_]V{ .{ .a = 1 } };
     let p = vs[0];
     return @intCast(p.a);
 };
@@ -690,7 +690,7 @@ TEST_CASE("hover on a memory builtin's buffers shows their types (#1332)") {
         "    @memset(into, fill);\n"
         "};\n"
         "pub const main = fn(): void {\n"
-        "    let backing: [4]mut u8 = undefined;\n"
+        "    let mut backing: [4]u8 = undefined;\n"
         "    copy(\"abcd\", backing[..], 0);\n"
         "};\n"};
     CHECK(hover_code(source, {1, 12}) == "into: []mut u8");

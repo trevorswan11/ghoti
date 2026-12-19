@@ -25,10 +25,10 @@ TEST_CASE("a value read from a mutable place has its plain type (#802)") {
         const B = fn(comptime T: type): type { return struct { v: T }; };
         const U = union(enum) { n: i32, f: bool };
         pub const main = fn(): i32 {
-            let ints = [_]mut i32{ 1 };
-            let structs = [_]mut V{ .{ .a = 1 } };
-            let boxes = [_]mut B(i32){ .{ .v = 2 } };
-            let unions = [_]mut U{ .{ .n = 3 } };
+            let mut ints = [_]i32{ 1 };
+            let mut structs = [_]V{ .{ .a = 1 } };
+            let mut boxes = [_]B(i32){ .{ .v = 2 } };
+            let mut unions = [_]U{ .{ .n = 3 } };
             let i = ints[0];
             let v = structs[0];
             let b = boxes[0];
@@ -60,8 +60,8 @@ TEST_CASE("diagnostics name a mutable copy of a type by the type's name") {
         const V = struct { a: u32 };
         const B = fn(comptime T: type): type { return struct { v: T }; };
         pub const main = fn(): i32 {
-            let boxes = [_]mut B(i32){ .{ .v = 2 } };
-            let structs = [_]mut V{ .{ .a = 1 } };
+            let mut boxes = [_]B(i32){ .{ .v = 2 } };
+            let mut structs = [_]V{ .{ .a = 1 } };
             let x: i32 = &mut boxes[0];
             let y: i32 = structs;
             let p: ^mut volatile V = @ptrFromInt(^mut volatile V, 0x1000);
@@ -70,7 +70,7 @@ TEST_CASE("diagnostics name a mutable copy of a type by the type's name") {
         };
     )")
                             .messages()};
-    for (const std::string_view name : {"'B(i32)'", "'[1]mut V'", "'^mut volatile V'"}) {
+    for (const std::string_view name : {"'B(i32)'", "'[1]V'", "'^mut volatile V'"}) {
         INFO(name);
         CHECK(any_contains(messages, name));
     }

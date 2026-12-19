@@ -257,8 +257,8 @@ auto analyzer::comptime_slice(ref               object_ref,
         const auto arr{global_type.get_data().as_opt<sema::types::array>()};
         if (!arr) { return comp_.needs_runtime(u_, src); }
         const auto [lo, hi]{TRY(range(arr->len))};
-        const auto mut{global_type.is_constant() ? sema::types::mut::CONSTANT
-                                                 : sema::types::mut::MUTABLE};
+        // A `let mut` global's array is as writable as the global
+        const auto mut{sema::types::mut::MUTABLE};
         auto       path{global->path};
         path.emplace_back(lo);
         return operand{pool.intern(ip::address_value{.symbol  = std::string{global->symbol},
@@ -447,9 +447,10 @@ auto analyzer::analyze_slice(inst_id inst) -> result<operand> {
 
     auto base{TRY(address_of(object_ref, src))};
     if (const auto r{base.pointee->get_data().as_opt<sema::types::reference>()}) {
+        const bool writes{!base.pointee->is_constant() && !base.pointee->is_poly()};
         base = place{.address    = gir::value{load(base).data, r->underlying},
                      .pointee    = &r->underlying,
-                     .is_mutable = false};
+                     .is_mutable = writes};
     }
 
     auto&      source_type{*base.pointee};
@@ -477,14 +478,13 @@ auto analyzer::analyze_slice(inst_id inst) -> result<operand> {
                             "An open-ended range needs a known length; index a pointer with an "
                             "explicit `lo..hi` range instead");
     }
-    // An array in a constant global is read-only, whatever its elements say
-    const bool in_global{source_type.get_kind() == sema::type_kind::ARRAY &&
-                         is_constant_global(base.address)};
-    const auto mut{source_type.is_constant() || in_global ? sema::types::mut::CONSTANT
-                                                          : sema::types::mut::MUTABLE};
-    auto&      viewed{in_global ? *TRY(read_only_view(*elem, src)) : *elem};
-    auto&      result_type{ctx.get_slice(mut, false, viewed)};
-    auto&      ptr_type{ctx.get_pointer(mut, viewed)};
+    // An array's slice is as writable as the path to it, a pointer's as the pointer says
+    const bool writable{source_type.get_kind() == sema::type_kind::ARRAY
+                            ? base.is_mutable
+                            : !source_type.is_constant()};
+    const auto mut{writable ? sema::types::mut::MUTABLE : sema::types::mut::CONSTANT};
+    auto&      result_type{ctx.get_slice(mut, false, *elem)};
+    auto&      ptr_type{ctx.get_pointer(mut, *elem)};
 
     gir::value base_ptr;
     gir::value length;
@@ -930,12 +930,8 @@ auto analyzer::for_capture_type(const source&      src,
     const auto  iterable{loop.iterables[at]};
     const bool  named{iterable.is<ast::identifier_expr>() || iterable.is<ast::dot_expr>() ||
                       iterable.is<ast::index_expr>() || iterable.is<ast::dereference_expr>()};
-    // An array's constness is its elements' mutability, which the view keeps
-    auto& viewed{elem.get_kind() == sema::type_kind::ARRAY
-                     ? elem
-                     : *comp_.ctx().pool.with_const(elem, false)};
     return alias_type(modifier,
-                      viewed,
+                      *comp_.ctx().pool.with_const(elem, false),
                       {.is_const = is_const, .is_addressable = named, .is_poly = is_poly},
                       "array or slice",
                       loop.captures[at].payload);
@@ -1077,7 +1073,7 @@ auto analyzer::analyze_for(inst_id inst) -> result<operand> {
                 .inclusive  = false,
                 .open_upper = false,
                 .counter    = gir::value{index_slot, usize_type},
-                .elem       = &element_view(ctx, arr->underlying, container_type.is_constant()),
+                .elem       = &element_view(ctx, arr->underlying, !container.is_mutable),
                 .end        = usize_constant(arr->len),
                 .descending = stdx::none,
                 .container  = container.address,
@@ -1108,14 +1104,11 @@ auto analyzer::analyze_for(inst_id inst) -> result<operand> {
                                             ctx.type_display_name(container_type)));
         }
 
-        // A constant global's array lives in read-only storage, whatever its elements say
+        // An array's elements are as writable as its place, a slice's as the slice says
         const auto at{infos.size() - 1};
-        const bool in_global{!infos.back().is_slice && is_constant_global(container.address)};
-        const bool aliased{binds[at] && (modifiers[at].is_ref() || modifiers[at].is_ptr())};
-        auto&      elem{in_global && aliased ? *TRY(read_only_view(*infos.back().elem, src))
-                                             : *infos.back().elem};
-        const bool read_only{elem.is_constant() || container_type.is_constant() || in_global};
-        TRY(check_alias(at, elem, read_only, container_type.is_poly()));
+        const bool read_only{infos.back().is_slice ? container_type.is_constant()
+                                                   : !container.is_mutable};
+        TRY(check_alias(at, *infos.back().elem, read_only, container_type.is_poly()));
     }
 
     // An open range alongside an array takes no more values than the array has

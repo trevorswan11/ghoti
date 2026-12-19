@@ -198,7 +198,7 @@ TEST_CASE("A `dyn` call to a discardable interface method may be discarded") {
 TEST_CASE("`auto` patterns take nested arrays and slices of arrays") {
     check_match(R"(
         const sum3 = fn(xs: [3]auto): i32 { return @intCast(i32, xs[0] + xs[1] + xs[2]); };
-        const total = fn(xs: &mut [3]mut auto): i32 {
+        const total = fn(xs: &mut [3]auto): i32 {
             xs[0] += 1;
             return @intCast(i32, xs[0] + xs[1] + xs[2]);
         };
@@ -208,7 +208,7 @@ TEST_CASE("`auto` patterns take nested arrays and slices of arrays") {
             return t;
         };
         pub const main = fn(): i64 {
-            let mut b: [3]mut u8 = .{ 1, 2, 3 };
+            let mut b: [3]u8 = .{ 1, 2, 3 };
             let a = [_]i32{ 1, 2, 3 };
             let t = total(&mut b) + sum3(b);
             return @as(i64, t) + sum(a[..]) + sum(&a);
@@ -230,7 +230,7 @@ TEST_CASE("Runtime arrays sliced to meet as a slice are sliced where they live")
     check_match(R"(
         let mut flag: bool = true;
         let mut three: [3]i32 = .{ 1, 2, 3 };
-        let mut five: [5]mut i32 = .{ 10, 20, 30, 40, 50 };
+        let mut five: [5]i32 = .{ 10, 20, 30, 40, 50 };
         const mk3 = fn(): [3]i32 { return .{ 1, 2, 3 }; };
         const mk5 = fn(): [5]i32 { return .{ 10, 20, 30, 40, 50 }; };
         pub const main = fn(): i32 {
@@ -320,8 +320,8 @@ TEST_CASE("An `auto` field takes its default's type") {
 TEST_CASE("`*slice` takes an open end's length and looks through a `let`") {
     check_match(R"(
         pub const main = fn(): i32 {
-            let mut arr: [5]mut u8 = .{ 1, 2, 3, 4, 5 };
-            let mut m: [3]mut u8 = *arr[2..];
+            let mut arr: [5]u8 = .{ 1, 2, 3, 4, 5 };
+            let mut m: [3]u8 = *arr[2..];
             m[0] = 10;
             let mut i: usize = 1;
             i += 1;
@@ -475,11 +475,11 @@ TEST_CASE("Type checker store and assignment validation") {
                              std::pair{2UZ, 16UZ}});
     }
 
-    SECTION("Writing an element of a const-element array still fails") {
+    SECTION("Writing an element of a `let` array fails") {
         helpers::expect_diagnostics(
             R"(
             const f = fn(): void {
-                let mut a: [4uz]i32 = [4uz]i32{0, 0, 0, 0};
+                let a: [4uz]i32 = [4uz]i32{0, 0, 0, 0};
                 a[0] = 42;
             };
         )",
@@ -493,11 +493,11 @@ TEST_CASE("Type checker store and assignment validation") {
             const make = fn(): [3]u8 { return [3]u8{1, 2, 3}; };
             const f = fn(): void {
                 let arr: [3]u8 = .{1, 2, 3};
-                let mut m: [3]mut u8 = arr;
-                let mut n: [3]mut u8 = [3]u8{1, 2, 3};
-                let mut k: [3]mut u8 = make();
+                let mut m: [3]u8 = arr;
+                let mut n: [3]u8 = [3]u8{1, 2, 3};
+                let mut k: [3]u8 = make();
                 let h: [2][2]u8 = .{.{1, 2}, .{3, 4}};
-                let mut g: [2]mut [2]mut u8 = h;
+                let mut g: [2][2]u8 = h;
                 m[0] = 10;
                 n[0] = 1;
                 k[0] = 1;
@@ -510,7 +510,7 @@ TEST_CASE("Type checker store and assignment validation") {
     SECTION("Copying a mutable-element array into const-element storage succeeds") {
         helpers::expect_accepted(R"(
             const f = fn(): void {
-                let mut m: [3]mut u8 = .{1, 2, 3};
+                let mut m: [3]u8 = .{1, 2, 3};
                 let c: [3]u8 = m;
             };
         )");
@@ -518,7 +518,7 @@ TEST_CASE("Type checker store and assignment validation") {
 
     SECTION("Const-element array argument binds a mutable-element array parameter") {
         helpers::expect_accepted(R"(
-            const g = fn(a: [3]mut u8): u8 { return a[0]; };
+            const g = fn(a: [3]u8): u8 { return a[0]; };
             const f = fn(): void {
                 let arr: [3]u8 = .{1, 2, 3};
                 _ = g(arr);
@@ -531,10 +531,10 @@ TEST_CASE("Type checker store and assignment validation") {
             R"(
             const f = fn(p: ^u8): void {
                 let arr: [2]^u8 = .{p, p};
-                let mut m: [2]mut ^mut u8 = arr;
+                let mut m: [2]^mut u8 = arr;
             };
         )",
-            sema::diagnostic{"Cannot assign '[2]^u8' to '[2]mut ^mut u8'",
+            sema::diagnostic{"Cannot assign '[2]^u8' to '[2]^mut u8'",
                              sema::error::TYPE_MISMATCH,
                              std::pair{3UZ, 44UZ}});
     }
@@ -640,7 +640,7 @@ TEST_CASE("Type checker store and assignment validation") {
     }
 }
 
-TEST_CASE("`[N][M]mut T` writes elements but not rows, and a constant global writes neither") {
+TEST_CASE("An array is as writable as the path to it, at every level") {
     using sema::diagnostic;
     using sema::error::ASSIGNMENT_TO_CONST;
     using sema::error::TYPE_MISMATCH;
@@ -648,97 +648,67 @@ TEST_CASE("`[N][M]mut T` writes elements but not rows, and a constant global wri
         return diagnostic{"Cannot assign to an element of a non-mutable array or slice",
                           ASSIGNMENT_TO_CONST};
     }};
+    const auto capture{[] {
+        return diagnostic{"Cannot capture an immutable array or slice by mutable reference",
+                          ASSIGNMENT_TO_CONST};
+    }};
 
-    SECTION("A row of `[N][M]mut T` is not reassigned") {
+    SECTION("A `let` array's rows and elements aren't written") {
         helpers::expect_diagnostics(R"(
             const f = fn(): void {
-                let a: [3][2]mut u8 = undefined;
+                let a: [3][2]u8 = undefined;
                 a[1] = .{ 1, 2 };
-            };
-        )",
-                                    element());
-    }
-
-    SECTION("An element of `[N]mut [M]T` is not written") {
-        helpers::expect_diagnostics(R"(
-            const f = fn(): void {
-                let a: [3]mut [2]u8 = undefined;
                 a[1][0] = 1;
             };
         )",
+                                    element(),
                                     element());
-    }
-
-    SECTION("A row of `[N][M]mut T` is not captured by mutable reference") {
-        helpers::expect_diagnostics(
-            R"(
+        helpers::expect_diagnostics(R"(
             const f = fn(): void {
-                let a: [3][2]mut u8 = undefined;
+                let a: [3][2]u8 = undefined;
                 for (a) |&mut r| { r[0] = 1; }
             };
         )",
-            diagnostic{"Cannot capture an immutable array or slice by mutable reference",
-                       ASSIGNMENT_TO_CONST});
+                                    capture());
     }
 
-    SECTION("A constant global's `[N]mut` field or row is read-only") {
+    SECTION("A read-only pointer, reference or slice writes nothing it reaches") {
         helpers::expect_diagnostics(R"(
-            const S = struct { items: [2]mut u8 };
-            const G: S = .{ .items = .{ 1, 2 } };
-            const f = fn(): void { G.items[1] = 5; };
+            const f = fn(): void {
+                let mut a: [2][2]u8 = .{ .{ 1, 2 }, .{ 3, 4 } };
+                let p = ^a;
+                p[1][0] = 9;
+                let r = &a;
+                r[1] = .{ 5, 6 };
+                let s: [][2]u8 = a[0..];
+                s[1][0] = 9;
+            };
         )",
+                                    element(),
+                                    element(),
                                     element());
-        helpers::expect_diagnostics(R"(
-            const H: [2][2]mut u8 = .{ .{ 1, 2 }, .{ 3, 4 } };
-            const f = fn(): void { H[1][0] = 5; };
-        )",
-                                    element());
-        helpers::expect_diagnostics(
-            R"(
-            const H: [2][2]mut u8 = .{ .{ 1, 2 }, .{ 3, 4 } };
-            const f = fn(): void { let s: []mut u8 = H[1][0..]; _ = s; };
-        )",
-            diagnostic{"Cannot assign '[]u8' to '[]mut u8'", TYPE_MISMATCH});
-        helpers::expect_diagnostics(
-            R"(
-            const S = struct { items: [2]mut u8 };
-            const G: S = .{ .items = .{ 1, 2 } };
-            const f = fn(): void { for (G.items) |&mut x| { *x = 1; } };
-        )",
-            diagnostic{"Cannot capture an immutable array or slice by mutable reference",
-                       ASSIGNMENT_TO_CONST});
     }
-}
 
-TEST_CASE("A view never gains `mut` elements its source doesn't have") {
-    using sema::diagnostic;
-    using sema::error::ASSIGNMENT_TO_CONST;
-    using sema::error::TYPE_MISMATCH;
-    const auto element{[] {
-        return diagnostic{"Cannot assign to an element of a non-mutable array or slice",
-                          ASSIGNMENT_TO_CONST};
-    }};
-
-    SECTION("A pointer, slice or reference doesn't convert to `mut` elements") {
+    SECTION("A read-only view doesn't convert to a writable one") {
         helpers::expect_diagnostics(
             R"(
             const f = fn(): void {
                 let a: [2][2]u8 = .{ .{ 1, 2 }, .{ 3, 4 } };
-                let p: ^[2][2]mut u8 = ^a;
-                let s: [][2]mut u8 = a[0..];
-                let r: &[2]mut u8 = &a[0];
+                let p: ^mut [2][2]u8 = ^a;
+                let s: []mut [2]u8 = a[0..];
+                let r: &mut [2]u8 = &a[0];
                 _ = p; _ = s; _ = r;
             };
         )",
-            diagnostic{"Cannot assign '^[2][2]u8' to '^[2][2]mut u8'", TYPE_MISMATCH},
-            diagnostic{"Cannot assign '[][2]u8' to '[][2]mut u8'", TYPE_MISMATCH},
-            diagnostic{"Cannot assign '&[2]u8' to '&[2]mut u8'", TYPE_MISMATCH});
+            diagnostic{"Cannot assign '^[2][2]u8' to '^mut [2][2]u8'", TYPE_MISMATCH},
+            diagnostic{"Cannot assign '[][2]u8' to '[]mut [2]u8'", TYPE_MISMATCH},
+            diagnostic{"Cannot assign '&[2]u8' to '&mut [2]u8'", TYPE_MISMATCH});
     }
 
-    SECTION("A `&` or `^` capture of a row keeps the row's element mutability") {
+    SECTION("A `&` or `^` capture of a row is read-only") {
         helpers::expect_diagnostics(R"(
             const f = fn(): void {
-                let a: [2][2]u8 = .{ .{ 1, 2 }, .{ 3, 4 } };
+                let mut a: [2][2]u8 = .{ .{ 1, 2 }, .{ 3, 4 } };
                 for (a) |&row| { row[0] = 9; }
             };
         )",
@@ -752,49 +722,46 @@ TEST_CASE("A view never gains `mut` elements its source doesn't have") {
                                     element());
     }
 
-    SECTION("A view of a constant global has no `mut` elements") {
+    SECTION("Nothing reached from a constant global is written") {
         helpers::expect_diagnostics(R"(
-            const H: [2][2]mut u8 = .{ .{ 1, 2 }, .{ 3, 4 } };
+            const H: [2][2]u8 = .{ .{ 1, 2 }, .{ 3, 4 } };
+            const f = fn(): void { H[1][0] = 5; };
+        )",
+                                    element());
+        helpers::expect_diagnostics(R"(
+            const H: [2][2]u8 = .{ .{ 1, 2 }, .{ 3, 4 } };
             const f = fn(): void { let p = ^H; p[1][0] = 9; };
         )",
                                     element());
         helpers::expect_diagnostics(R"(
-            const H: [2]mut u8 = .{ 1, 2 };
+            const H: [2]u8 = .{ 1, 2 };
             const P = ^H;
             const f = fn(): void { P[0] = 9; };
         )",
                                     element());
         helpers::expect_diagnostics(R"(
-            const H: [2][2]mut u8 = .{ .{ 1, 2 }, .{ 3, 4 } };
+            const H: [2][2]u8 = .{ .{ 1, 2 }, .{ 3, 4 } };
             const f = fn(): void { for (H) |&row| { row[0] = 9; } };
         )",
                                     element());
         helpers::expect_diagnostics(
             R"(
-            const H: [2][2]mut u8 = .{ .{ 1, 2 }, .{ 3, 4 } };
-            const f = fn(): void { let s: [][2]mut u8 = H[0..]; _ = s; };
+            const H: [2][2]u8 = .{ .{ 1, 2 }, .{ 3, 4 } };
+            const f = fn(): void { let s: []mut [2]u8 = H[0..]; _ = s; };
         )",
-            diagnostic{"Cannot assign '[][2]u8' to '[][2]mut u8'", TYPE_MISMATCH});
-        helpers::expect_diagnostics(
-            R"(
-            const H: [2][2]mut u8 = .{ .{ 1, 2 }, .{ 3, 4 } };
-            const S: [][2]mut u8 = &H;
-        )",
-            diagnostic{"A slice of `mut` elements can't view a known array, which nothing may "
-                       "write; declare the array `let mut`",
-                       ASSIGNMENT_TO_CONST});
-    }
-
-    SECTION("A constant global struct holding `mut` elements isn't viewed") {
-        helpers::expect_diagnostics(
-            R"(
-            const S = struct { items: [2]mut u8 };
+            diagnostic{"Cannot assign '[][2]u8' to '[]mut [2]u8'", TYPE_MISMATCH});
+        helpers::expect_diagnostics(R"(
+            const S = struct { items: [2]u8 };
             const G: S = .{ .items = .{ 1, 2 } };
-            const f = fn(): void { let p = ^G; _ = p; };
+            const f = fn(): void { G.items[1] = 5; };
         )",
-            diagnostic{"'S' has `mut` elements a view could write, and this one is in read-only "
-                       "memory; read it by value or make the global `let mut`",
-                       ASSIGNMENT_TO_CONST});
+                                    element());
+        helpers::expect_diagnostics(R"(
+            const S = struct { items: [2]u8 };
+            const G: S = .{ .items = .{ 1, 2 } };
+            const f = fn(): void { for (G.items) |&mut x| { *x = 1; } };
+        )",
+                                    capture());
     }
 
     SECTION("A write through a read-only reference or pointer says which it went through") {

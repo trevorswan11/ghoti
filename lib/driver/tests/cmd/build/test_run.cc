@@ -87,7 +87,7 @@ TEST_CASE("run command execution") {
                     return part[at];
                 }};
                 pub const main = fn(): i32 {{
-                    let mut backing: [4]mut u8 = .{{ 0, 0, 0, 0 }};
+                    let mut backing: [4]u8 = .{{ 0, 0, 0, 0 }};
                     let mut t: Tally = .{{ .buf = backing[..] }};
                     let c: &mut dyn Counter = &mut t;
                     _ = c.twice(5);

@@ -159,11 +159,11 @@ TEST_CASE("A range capture converts to a narrower integer that holds every value
     CHECK(run.gir().contains("int_cast u8"));
 }
 
-TEST_CASE("A mutable address of an immutable array element is an error") {
+TEST_CASE("A mutable address of an element of a `let` array is an error") {
     const auto run{helpers::analyze_rejected(R"(
         const touch = fn(p: ^mut u8): void { *p = 3; };
         const f = fn(): void {
-            let mut buf: [4]u8 = undefined;
+            let buf: [4]u8 = undefined;
             touch(^mut buf[0]);
         };
     )")};
@@ -201,7 +201,7 @@ TEST_CASE("A mutable reference to an array views it as a mutable slice") {
     const auto run{helpers::analyze_accepted(R"(
         const bump = fn(s: []mut i32): void { s[0] = s[0] + 10; };
         const f = fn(): i32 {
-            let mut arr = [3]mut i32{1, 2, 3};
+            let mut arr = [3]i32{1, 2, 3};
             bump(&mut arr);
             return arr[0];
         };

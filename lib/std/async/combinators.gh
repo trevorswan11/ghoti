@@ -35,7 +35,7 @@ const cancel_unfinished = fn(
     comptime Fs: type,
     futures: &mut Fs,
     outputs: &mut Outputs(Fs, true),
-    finished: &mut [count(Fs)]mut bool,
+    finished: &mut [count(Fs)]bool,
     cx: &mut Context,
 ): bool {
     let mut done = true;
@@ -113,7 +113,7 @@ pub const Join = fn(comptime Fs: type): type {
         futures: Fs,
         outputs: Outputs(Fs, true),
         // Which futures finished, the cancelled ones included
-        finished: [count(Fs)]mut bool,
+        finished: [count(Fs)]bool,
 
         pub const poll = fn(&mut self, cx: &mut Context): Poll(Outputs(Fs, false)) {
             let mut done = true;
@@ -163,7 +163,7 @@ impl(Fs: type) Future for Join(Fs) {
 pub const join = fn(futures...): Join(@TypeOf(futures)) {
     const Fs = @TypeOf(futures);
     let mut outputs: Outputs(Fs, true) = undefined;
-    let mut finished: [count(Fs)]mut bool = undefined;
+    let mut finished: [count(Fs)]bool = undefined;
     unroll for (0..count(Fs)) |i| {
         outputs[i] = .none;
         finished[i] = false;
@@ -176,7 +176,7 @@ pub const Race = fn(comptime Fs: type): type {
     return struct {
         futures: Fs,
         outputs: Outputs(Fs, true),
-        finished: [count(Fs)]mut bool,
+        finished: [count(Fs)]bool,
         // Set once one finished or the race was cancelled, after which the rest are cancelled
         decided: bool,
 
@@ -230,7 +230,7 @@ impl(Fs: type) Future for Race(Fs) {
 pub const race = fn(futures...): Race(@TypeOf(futures)) {
     const Fs = @TypeOf(futures);
     let mut outputs: Outputs(Fs, true) = undefined;
-    let mut finished: [count(Fs)]mut bool = undefined;
+    let mut finished: [count(Fs)]bool = undefined;
     unroll for (0..count(Fs)) |i| {
         outputs[i] = .none;
         finished[i] = false;

@@ -106,7 +106,8 @@ TEST_CASE("A type-constructor return type over a runtime parameter's element typ
             return .{ .some = mem };
         };
         pub const main = fn(): i32 {
-            let s: []mut u8 = [_]mut u8{ 5, 6 }[..];
+            let mut backing = [_]u8{ 5, 6 };
+            let s: []mut u8 = backing[..];
             let n: i32 = match (grow(s)) {
                 .some(|v|) => @as(i32, v[1]),
                 .none => 0,
@@ -125,7 +126,8 @@ TEST_CASE("Instantiations over a mutable and a constant slice are distinct types
         const read = fn(o: Opt([]u8)): usize {{ return o.v.len; }};
         const write = fn(o: Opt([]mut u8)): void {{ o.v[0] = 9; }};
         pub const main = fn(): i32 {{
-            let x: []mut u8 = [_]mut u8{{ 1, 2 }}[..];
+            let mut backing = [_]u8{{ 1, 2 }};
+            let x: []mut u8 = backing[..];
             {}
             {}
             return @as(i32, x[0]) + @intCast(i32, read(.{{ .v = x }}));
@@ -650,13 +652,13 @@ TEST_CASE("A type constructor member sizes a local `[n]T` from a `comptime` para
         )") == 42);
     }
 
-    SECTION("a `[n]mut T` local is writable and reads back what was stored") {
+    SECTION("a `[n]T` local is writable and reads back what was stored") {
         CHECK(helpers::compile_and_run(R"(
             const Vec = fn(comptime n: usize): type {
                 return struct {
                     head: i32,
                     const sum = fn(&self): i32 {
-                        let mut buf: [n]mut i32 = undefined;
+                        let mut buf: [n]i32 = undefined;
                         let mut i: usize = 0;
                         while (i < n) { buf[i] = @intCast(i32, i) * 2; i = i + 1; }
                         let mut acc: i32 = 0;
@@ -680,7 +682,7 @@ TEST_CASE("A type constructor member sizes a local `[n]T` from a `comptime` para
                 return struct {
                     pad: i32,
                     const fill = fn(&self): i32 {
-                        let mut buf: [n]mut i32 = undefined;
+                        let mut buf: [n]i32 = undefined;
                         let mut i: usize = 0;
                         while (i < n) : (i += 1) { buf[i] = @intCast(i32, i); }
                         let mut acc: i32 = 0;
@@ -700,10 +702,10 @@ TEST_CASE("A type constructor member sizes a local `[n]T` from a `comptime` para
     }
 }
 
-TEST_CASE("A plain generic fn sizes a local `[n]mut T` from a `comptime` parameter") {
+TEST_CASE("A plain generic fn sizes a local `[n]T` from a `comptime` parameter") {
     CHECK(helpers::compile_and_run(R"(
         const probe = fn(comptime n: usize, head: i32): i32 {
-            let mut buf: [n]mut i32 = undefined;
+            let mut buf: [n]i32 = undefined;
             let mut i: usize = 0;
             while (i < n) { buf[i] = @intCast(i32, i) * 2; i = i + 1; }
             let mut acc: i32 = 0;

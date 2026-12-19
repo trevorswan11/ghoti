@@ -30,7 +30,7 @@ TEST_CASE("`++` in an index, an argument and a loop's continue expression") {
     CHECK(helpers::compile_and_run(R"(
         const twice = fn(x: i32, y: i32): i32 { return x * 2 + y; };
         pub const main = fn(): i32 {
-            let mut xs: [4]mut i32 = .{ 0, 0, 0, 0 };
+            let mut xs: [4]i32 = .{ 0, 0, 0, 0 };
             let mut i: usize = 0;
             xs[i++] = 3;
             xs[i++] = 4;
@@ -69,7 +69,7 @@ TEST_CASE("A stepped variable can't also be used elsewhere in the same expressio
     const auto [ctx, idx]{helpers::expect_compile_error(fmt::format(R"(
         const add = fn(a: usize, b: usize): usize {{ return a + b; }};
         pub const main = fn(): i32 {{
-            let mut xs: [4]mut usize = .{{ 0, 0, 0, 0 }};
+            let mut xs: [4]usize = .{{ 0, 0, 0, 0 }};
             let mut i: usize = 0;
             {}
             return 0;

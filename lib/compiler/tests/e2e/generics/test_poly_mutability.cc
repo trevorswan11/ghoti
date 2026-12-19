@@ -29,7 +29,7 @@ auto expect_error(std::string_view source, sema::error code) -> void {
 
 constexpr std::string_view VEC{R"(
     const Vec = struct {
-        items: [3]mut i32,
+        items: [3]i32,
         pub const at = fn(&mut? self, i: usize): &mut? i32 { return &mut? self.items[i]; };
         pub const first = fn(&mut? self): ^mut? i32 { return ^mut? self.items[0]; };
         // A `mut?` call inside a `mut?` function passes its own mutability along
@@ -71,7 +71,7 @@ TEST_CASE("a `mut?` slice parameter follows its argument") {
     check_both(R"(
         const get = fn(s: []mut? i32, i: usize): &mut? i32 { return &mut? s[i]; };
         const t = fn(): i32 {
-            let a = [_]mut i32{7, 8, 9};
+            let mut a = [_]i32{7, 8, 9};
             let e = get(a[..], 2);
             e = 90;
             let b = [_]i32{1, 2};
@@ -159,7 +159,7 @@ TEST_CASE("an interface's `mut?` method needs a `mut?` impl and can't be called 
 TEST_CASE("a generic function's `mut?` result takes the call's mutability") {
     check_both(R"(
         const first = fn(comptime T: type, s: []mut? T): &mut? T { return &mut? s[0]; };
-        const t = fn(): i32 { let mut a = [2]mut i32{ 1, 1 }; first(i32, a[0..]) = 2; return a[0]; };
+        const t = fn(): i32 { let mut a = [2]i32{ 1, 1 }; first(i32, a[0..]) = 2; return a[0]; };
     )",
                2);
 }
@@ -168,7 +168,7 @@ TEST_CASE("a `mut?` view inside a ctor instance's arguments takes the call's mut
     constexpr std::string_view BOXED{R"(
         const Box = fn(comptime T: type): type { return struct { pub r: T }; };
         const Vec = struct {
-            items: [3]mut i32,
+            items: [3]i32,
             pub const at = fn(&mut? self, i: usize): Box(&mut? i32) { return .{ .r = &mut? self.items[i] }; };
             pub const nested = fn(&mut? self): Box(Box(&mut? i32)) { return .{ .r = self.at(0) }; };
             pub const opt = fn(&mut? self): builtin.Option(&mut? i32) { return .some(&mut? self.items[2]); };
@@ -182,7 +182,7 @@ TEST_CASE("a `mut?` view inside a ctor instance's arguments takes the call's mut
             v.at(1).r = 20;
             v.nested().r.r = 10;
             v.opt()! = 30;
-            let a = [_]mut i32{{4, 5}};
+            let mut a = [_]i32{{4, 5}};
             head(a[..]).r[0] = 40;
             return v.items[0] + v.items[1] + v.items[2] + a[0];
         }};
@@ -257,21 +257,17 @@ TEST_CASE("A tuple in a `mut?` result takes the call's mutability, element by el
                  sema::error::ILLEGAL_POLY_MUTABILITY);
 }
 
-TEST_CASE("A `mut?` array takes its mutability from the argument, like a `mut?` slice") {
+TEST_CASE("A `mut?` array reference takes its mutability from the argument, like a slice") {
     CHECK(helpers::compile_and_run(R"(
-        const first = fn(a: &mut? [2]mut? i32): &mut? i32 { return &mut? a[0]; };
+        const first = fn(a: &mut? [2]i32): &mut? i32 { return &mut? a[0]; };
         pub const main = fn(): i32 {
-            let mut x: [2]mut i32 = .{ 1, 2 };
+            let mut x: [2]i32 = .{ 1, 2 };
             let r = first(&mut x);
             r = 9;
             const y: [2]i32 = .{ 3, 4 };
             return x[0] + first(&y);
         };
     )") == 12);
-    CHECK(helpers::raised("const g: [2]mut? i32 = .{ 1, 2 }; const h = g[0];",
-                          sema::error::ILLEGAL_POLY_MUTABILITY));
-    CHECK(helpers::raised("const f = fn(): void { const a = [2]mut? i32{ 1, 2 }; };",
-                          sema::error::ILLEGAL_POLY_MUTABILITY));
 }
 
 TEST_CASE("A `mut?` method's wrapped result takes the mutability of a `&` receiver (#1065)") {

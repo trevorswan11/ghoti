@@ -2085,15 +2085,13 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - An executable's stack may grow to 16 MiB, past the 1 MiB Windows and 8 MiB macOS give by default, so a large local in `main` no longer overflows it. A wasm program reserves 1 MiB, since its stack takes linear memory up front
     - `--stack-size 32MiB` on `build-exe`, `run`, `test` and `build`, and `.stack_size = .some(n)` on an `exe` or `tests` artifact, set it on any target. The flag wins over the manifest
     - The bundled ld64.lld records the size in a macOS executable, where upstream lld accepts `-stack_size` and drops it
-- Fixed: the elements of a nested `[N][M]mut T` couldn't be written. Each row is a `[M]mut T`, so `a[i][j] = x`, `^mut a[i][j]` and `a[i][0..]` as a `[]mut T` now work even under a `let`, while a row itself still can't be reassigned or captured by `&mut`
-    - The same nested writes, and writes to a `[N]mut` field of a `let` struct, also work in code run at compile time
-    - A `for` over `a[i]` or `s.items` iterates the elements where they're stored, so a `|&mut x|` capture writes them instead of a copy
-    - A `[N]mut` field or row of a `const` global is read-only, like the global, instead of crashing the program that writes it
-- Fixed: a pointer, reference or slice could gain `mut` elements its source didn't have, and write memory that was read-only or immutable
-    - `^[2]u8` no longer converts to `^[2]mut u8`, nor `[][2]u8` to `[][2]mut u8`: a view's arrays keep their elements' mutability at every level
-    - A `&row` or `^row` capture in a `for` or `match` keeps the row's element mutability, so `for (a) |&row| { row[0] = 9; }` over a `[2][2]u8` is an error
-    - An argument passed for a `&T` parameter is borrowed in place only when that lets the callee write nothing the argument doesn't. Otherwise, like a `&self` receiver in a `const` global, it lends a copy
-    - `^g`, `&g`, `g[0..]` and `|&row|` of a `const` global view its arrays without `mut` elements, and a `const` struct holding them can't be viewed at all, instead of the program crashing when it writes through the view
+- **Breaking:** an array is as writable as the path to it, and `[N]mut T` is gone (#1373). A `let mut` array, a by-value parameter, a `let mut` global, or one reached through `&mut`, `^mut` or `[]mut` writes its elements, rows and fields at every level; anything else, `let` arrays and module-level `const`s included, writes nothing
+    - `[N]mut T` is the error `mut` on any value type already is, with a fix that drops the `mut`: write `let mut buf: [64]u8` for `let buf: [64]mut u8`, and `[]mut [2]u8` for `[][2]mut u8`
+    - `a[lo..hi]` and `.ptr` follow the path too: a `let mut` array gives a `[]mut T` and a `^mut T`, and `&a` gives `[]T` while `&mut a` gives `[]mut T`
+    - A `&T` or `^T` parameter can no longer write a `[N]mut` field of what it points at; take `&mut T`. `builtin.ArrayInfo` has no `is_mut`, and `@Array` takes `(len, child, sentinel, is_volatile)`
+    - A slice of a temporary array, like `[_]u8{ 1, 2 }[..]`, is a `[]u8`; bind the array with `let mut` to write through a slice of it
+- Fixed: a `for` over `a[i]` or `s.items` with a `|&mut x|` capture wrote a copy, so the writes were lost. It iterates the elements where they're stored
+- Fixed: a pointer, reference or slice of `[2][2]u8` converted to one whose rows' elements could be written, and a `|&row|` capture of an immutable row could write it
 - Fixed: a write through a read-only `&` reference said it went through a pointer, and a field written through one said "constant variable"
 - A package's artifacts can be built with their IR and assembly beside them
     - `.emit = &.{ .llvm_ir, .assembly }` on an artifact writes those forms of its code next to it, from `gir`, `uir`, `llvm_ir`, `llvm_bc` and `assembly`

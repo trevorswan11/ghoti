@@ -67,9 +67,9 @@ TEST_CASE("A runtime body writes and reads the fields and elements of comptime m
 
 TEST_CASE("A compile-time reference or pointer writes the memory it names") {
     const auto outcome{built_source(R"(
-        const S = struct { x: i32, arr: [3]mut i32 };
+        const S = struct { x: i32, arr: [3]i32 };
         const bump = fn(p: &mut i32): void { p += 5; };
-        const first = fn(a: &mut [2]mut i32): &mut i32 { return &mut a[0]; };
+        const first = fn(a: &mut [2]i32): &mut i32 { return &mut a[0]; };
         const t = fn(): i32 {
             let mut x: i32 = 4;
             let r = &mut x;
@@ -83,7 +83,7 @@ TEST_CASE("A compile-time reference or pointer writes the memory it names") {
             e = 20;
             let q = ^mut s;
             q.x = 7;
-            let mut a = [_]mut i32{1, 2};
+            let mut a = [_]i32{1, 2};
             let f = first(&mut a);
             f = 30;
             return x + r + s.x + s.arr[1] + a[0];
@@ -204,7 +204,7 @@ TEST_CASE("A compile-time slice or element pointer writes the array it views") {
         const fill = fn(s: []mut i32): void { s[0] = 40; };
         const get = fn(s: []mut? i32, i: usize): &mut? i32 { return &mut? s[i]; };
         const t = fn(): i32 {
-            let a = [_]mut i32{1, 2, 3};
+            let mut a = [_]i32{1, 2, 3};
             fill(a[..]);
             let s: []mut i32 = a[1..];
             s[0] = 50;
@@ -212,7 +212,7 @@ TEST_CASE("A compile-time slice or element pointer writes the array it views") {
             inner[0] = 60;
             let e = get(a[..], 2);
             e += 1;
-            let mut b = [3]mut i32{ 1, 2, 3 };
+            let mut b = [3]i32{ 1, 2, 3 };
             let p: ^mut i32 = b.ptr;
             p[2] = 4;
             let q = ^mut b[1];
@@ -226,7 +226,7 @@ TEST_CASE("A compile-time slice or element pointer writes the array it views") {
 
     const auto run{helpers::analyze_accepted(R"(
         const fill = fn(s: []mut i32): void { s[0] = 40; };
-        const t = fn(): i32 { let a = [_]mut i32{1, 2, 3}; fill(a[..]); return a[0]; };
+        const t = fn(): i32 { let mut a = [_]i32{1, 2, 3}; fill(a[..]); return a[0]; };
         const folded = t();
         pub const main = fn(): i32 { return folded; };
     )")};
@@ -280,13 +280,13 @@ TEST_CASE("A compile-time dereference reads a known slice or undefined pointer")
 TEST_CASE("Range copies and memory builtins write compile-time memory") {
     const auto run{helpers::analyze_accepted(R"(
         const build = fn(): [4]u8 {
-            let mut buf: [4]mut u8 = .{ 0, 0, 0, 0 };
+            let mut buf: [4]u8 = .{ 0, 0, 0, 0 };
             buf[1..3] = [2]u8{ 5, 6 };
             buf[2..][1] = 9;
             return buf;
         };
         const filled = fn(): [3]u8 {
-            let mut buf: [3]mut u8 = undefined;
+            let mut buf: [3]u8 = undefined;
             @memset(buf[0..], 7);
             let src: [2]u8 = .{ 1, 2 };
             @memcpy(buf[1..], src[0..]);
@@ -305,7 +305,7 @@ TEST_CASE("Range copies and memory builtins write compile-time memory") {
 TEST_CASE("A `@bitCast` of an array a range copy filled reads every copied byte") {
     const auto run{helpers::analyze_accepted(R"(
         const via_cast = fn(bytes: []u8): u64 {
-            let mut buf: [8]mut u8 = undefined;
+            let mut buf: [8]u8 = undefined;
             @memcpy(buf[0..], bytes[0..8]);
             return @bitCast(u64, buf);
         };
@@ -317,7 +317,7 @@ TEST_CASE("A `@bitCast` of an array a range copy filled reads every copied byte"
 TEST_CASE("A range copy takes an untyped `.{...}` source and a dereferenced range") {
     const auto outcome{built_source(R"(
         pub const main = fn(): i32 {
-            let mut a: [4]mut u8 = .{ 1, 2, 3, 4 };
+            let mut a: [4]u8 = .{ 1, 2, 3, 4 };
             a[2..] = .{ 7, 8 };
             let b: [2]u8 = .{ 9, 6 };
             *a[0..2] = b;
@@ -338,7 +338,7 @@ TEST_CASE("A global reads a module-level `comptime let mut` as what it holds") {
 TEST_CASE("A compile-time pointer or reference reaches a stored array and a stored slice") {
     const auto run{helpers::analyze_accepted(R"(
         const through_mut = fn(): i32 {
-            let mut a: [3]mut i32 = .{ 1, 2, 3 };
+            let mut a: [3]i32 = .{ 1, 2, 3 };
             let p = ^mut a;
             return p[1];
         };
@@ -348,7 +348,7 @@ TEST_CASE("A compile-time pointer or reference reaches a stored array and a stor
             return p[2];
         };
         const slice_len = fn(): usize {
-            let mut a: [3]mut i32 = .{ 1, 2, 3 };
+            let mut a: [3]i32 = .{ 1, 2, 3 };
             let s: []mut i32 = a[1..];
             let r = &s;
             return r.len;
@@ -365,12 +365,12 @@ TEST_CASE("A compile-time pointer or reference reaches a stored array and a stor
 TEST_CASE("A compile-time `@memset` fills wide elements with the value, not its byte (#1071)") {
     const auto run{helpers::analyze_accepted(R"(
         const fill = fn(): u16 {
-            let mut a: [2]mut u16 = undefined;
+            let mut a: [2]u16 = undefined;
             @memset(a[0..], 1);
             return a[1];
         };
         const signed = fn(): i32 {
-            let mut a: [2]mut i32 = undefined;
+            let mut a: [2]i32 = undefined;
             @memset(a[0..], 255);
             return a[0];
         };
@@ -399,7 +399,7 @@ TEST_CASE("A compile-time `for` over only an open range is rejected as at runtim
 TEST_CASE("A compile-time element pointer slices the elements from where it points") {
     const auto run{helpers::analyze_accepted(R"(
         const t = fn(): i32 {
-            let mut a: [4]mut i32 = .{ 1, 2, 3, 4 };
+            let mut a: [4]i32 = .{ 1, 2, 3, 4 };
             let p: ^mut i32 = ^mut a[1];
             let s = p[0..2];
             s[1] = 30;
@@ -461,7 +461,7 @@ TEST_CASE("Compile-time memory mistakes are errors") {
     )",
                           sema::error::TYPE_MISMATCH));
     CHECK(helpers::raised(R"(
-        const t = fn(): u8 { let mut a: [2]mut u8 = undefined; let v: i32 = 5; @memcpy(a[0..], v); return a[0]; };
+        const t = fn(): u8 { let mut a: [2]u8 = undefined; let v: i32 = 5; @memcpy(a[0..], v); return a[0]; };
         const folded = t();
     )",
                           sema::error::TYPE_MISMATCH));
@@ -475,7 +475,7 @@ TEST_CASE("Compile-time memory mistakes are errors") {
 TEST_CASE("A compile-time `[]mut` coercion of a stored array writes the array") {
     const auto run{helpers::analyze_accepted(R"(
         const t = fn(): i32 {
-            let mut a: [2]mut i32 = .{ 1, 2 };
+            let mut a: [2]i32 = .{ 1, 2 };
             let s: []mut i32 = a[..];
             s[1] = 7;
             return a[1];
@@ -489,7 +489,7 @@ TEST_CASE("A compile-time address can't outlive the local it names") {
     // A slice of a callee's local
     CHECK(helpers::raised(R"(
         const t = fn(): []i32 {
-            let mut buf: [4]mut i32 = .{ 1, 2, 3, 4 };
+            let mut buf: [4]i32 = .{ 1, 2, 3, 4 };
             return buf[0..2];
         };
         const v = t();
@@ -509,7 +509,7 @@ TEST_CASE("A compile-time address can't outlive the local it names") {
     // One a module-level block yields, with no call around it
     CHECK(helpers::raised(R"(
         const v = blk: {
-            let mut buf: [4]mut i32 = .{ 1, 2, 3, 4 };
+            let mut buf: [4]i32 = .{ 1, 2, 3, 4 };
             break :blk buf[0..2];
         };
         pub const main = fn(): i32 { return v[1]; };
@@ -521,12 +521,12 @@ TEST_CASE("A compile-time call returns addresses its caller gave it, and copies 
     const auto run{helpers::analyze_accepted(R"(
         const tail = fn(s: []mut i32): []mut i32 { return s[1..]; };
         const through = fn(): i32 {
-            let mut buf: [3]mut i32 = .{ 1, 2, 3 };
+            let mut buf: [3]i32 = .{ 1, 2, 3 };
             tail(buf[..])[0] = 20;
             return buf[1];
         };
         const copied = fn(): [2]i32 {
-            let mut buf: [2]mut i32 = undefined;
+            let mut buf: [2]i32 = undefined;
             buf[0] = 4;
             buf[1] = 5;
             return buf;
@@ -609,21 +609,21 @@ TEST_CASE("A compile-time address is an error once its memory has ended") {
 TEST_CASE("A cast compile-time pointer is used only as the type its memory has") {
     const auto run{helpers::analyze_accepted(R"(
         const back = fn(): i32 {
-            let mut a: [3]mut i32 = .{ 1, 2, 3 };
+            let mut a: [3]i32 = .{ 1, 2, 3 };
             let raw = @ptrCast(^mut u8, ^mut a[1]);
             let p = @ptrCast(^mut i32, raw);
             p[1] = 30;
             return p[0] + a[2];
         };
         const first = fn(): i32 {
-            let mut a: [3]mut i32 = .{ 1, 2, 3 };
+            let mut a: [3]i32 = .{ 1, 2, 3 };
             let p = @ptrCast(^mut i32, ^mut a);
             p[2] = 9;
-            let whole = @ptrCast(^mut [3]mut i32, p);
+            let whole = @ptrCast(^mut [3]i32, p);
             return whole[2];
         };
         const bytes = fn(): i32 {
-            let mut a: [3]mut i32 = .{ 1, 2, 3 };
+            let mut a: [3]i32 = .{ 1, 2, 3 };
             let raw = @sliceFromPtr(@ptrCast(^mut u8, ^mut a[0]), 12uz);
             let p = @ptrCast(^mut i32, raw.ptr);
             return p[1] + @as(i32, @intCast(raw.len));
@@ -638,7 +638,7 @@ TEST_CASE("A cast compile-time pointer is used only as the type its memory has")
 
     CHECK(helpers::raised(R"(
         const t = fn(): i32 {
-            let mut buf: [16]mut u8 = undefined;
+            let mut buf: [16]u8 = undefined;
             let p = @ptrCast(^mut i32, ^mut buf[0]);
             *p = 7;
             return *p;
@@ -648,7 +648,7 @@ TEST_CASE("A cast compile-time pointer is used only as the type its memory has")
                           sema::error::TYPE_MISMATCH));
     CHECK(helpers::raised(R"(
         const t = fn(): u8 {
-            let mut a: [2]mut i32 = .{ 1, 2 };
+            let mut a: [2]i32 = .{ 1, 2 };
             let raw = @sliceFromPtr(@ptrCast(^mut u8, ^mut a[0]), 8uz);
             return raw[0];
         };
@@ -660,7 +660,7 @@ TEST_CASE("A cast compile-time pointer is used only as the type its memory has")
 TEST_CASE("`@sliceFromPtr` makes a slice at compile time") {
     const auto run{helpers::analyze_accepted(R"(
         const written = fn(): i32 {
-            let mut a: [4]mut i32 = .{ 1, 2, 3, 4 };
+            let mut a: [4]i32 = .{ 1, 2, 3, 4 };
             let s = @sliceFromPtr(a[1..2].ptr, 3uz);
             s[2] = 40;
             return a[3] + @as(i32, @intCast(s.len));
@@ -688,7 +688,7 @@ TEST_CASE("`@sliceFromPtr` makes a slice at compile time") {
     CAPTURE(past_end);
     CHECK(helpers::raised(fmt::format(R"(
         const t = fn(): usize {{
-            let mut a: [4]mut i32 = .{{ 1, 2, 3, 4 }};
+            let mut a: [4]i32 = .{{ 1, 2, 3, 4 }};
             a[0] = 2;
             {}
             return s.len;
@@ -709,7 +709,7 @@ TEST_CASE("A compile-time slice's length is assigned") {
             };
         };
         const local = fn(): i32 {
-            let mut a: [4]mut i32 = .{ 1, 2, 3, 4 };
+            let mut a: [4]i32 = .{ 1, 2, 3, 4 };
             let mut s: []mut i32 = a[..];
             s.len = 2;
             s.len += 1;
@@ -717,7 +717,7 @@ TEST_CASE("A compile-time slice's length is assigned") {
             return a[2] + @as(i32, @intCast(s.len));
         };
         const field = fn(): i32 {
-            let mut a: [4]mut i32 = undefined;
+            let mut a: [4]i32 = undefined;
             let mut list: List = .{ .items = a[..0] };
             list.push(5);
             list.push(6);
@@ -738,7 +738,7 @@ TEST_CASE("A compile-time slice's length is assigned") {
 
     CHECK(helpers::raised(R"(
         const t = fn(): usize {
-            let mut a: [4]mut i32 = .{ 1, 2, 3, 4 };
+            let mut a: [4]i32 = .{ 1, 2, 3, 4 };
             let mut s: []mut i32 = a[1..];
             s.len = 4;
             return s.len;
@@ -1004,7 +1004,7 @@ TEST_CASE("A compile-time block given as a comptime argument names its instance 
 TEST_CASE("An escaping compile-time local suggests the compile-time allocator") {
     const auto found{helpers::analysis_run{R"(
         const t = fn(): []i32 {
-            let mut buf: [2]mut i32 = .{ 1, 2 };
+            let mut buf: [2]i32 = .{ 1, 2 };
             return buf[0..2];
         };
         const v = t();
@@ -1026,7 +1026,7 @@ TEST_CASE("Indexing a slice of a `let mut` global at compile time needs runtime"
 TEST_CASE("A compile-time slice is cast to its sentinel form and coerces back") {
     const auto run{helpers::analyze_accepted(R"(
         const t = fn(): usize {
-            let mut buf: [4]mut u8 = .{ 1, 2, 3, 0 };
+            let mut buf: [4]u8 = .{ 1, 2, 3, 0 };
             let mut plain: []mut u8 = buf[0..3];
             let z: [:0]mut u8 = *@ptrCast(^mut [:0]mut u8, ^mut plain);
             let back: []u8 = z;
@@ -1083,7 +1083,7 @@ TEST_CASE("A heap block used as bytes holds values of any type at any offset") {
 TEST_CASE("A compile-time pointer moves within its memory") {
     const auto run{helpers::analyze_accepted(std::string{HEAP} + R"(
         const local = fn(): i32 {
-            let mut a: [4]mut i32 = .{ 1, 2, 3, 4 };
+            let mut a: [4]i32 = .{ 1, 2, 3, 4 };
             let p = ^mut a[0] + 3;
             let q = p - 2;
             *q = 20;

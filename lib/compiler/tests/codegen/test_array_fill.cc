@@ -35,14 +35,14 @@ TEST_CASE("A long array of one known element is filled by a loop, not element by
     CHECK(store_count(R"(
         const Cell = enum { empty, wall };
         pub const main = fn(): i32 {
-            let grid: [4096]mut Cell = @splat(.wall);
+            let mut grid: [4096]Cell = @splat(.wall);
             return @intCast(i32, @backingInt(grid[4095]));
         };
     )") < 64);
     CHECK(store_count(R"(
         const P = struct { x: i32, y: i32 };
         pub const main = fn(): i32 {
-            let ps: [4096]mut P = @splat(.{ .x = 1, .y = 2 });
+            let mut ps: [4096]P = @splat(.{ .x = 1, .y = 2 });
             return ps[4095].y;
         };
     )") < 64);

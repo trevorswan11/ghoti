@@ -271,7 +271,7 @@ TEST_CASE("A re-exported @cfgValue constant is usable cross-module as a value") 
         R"(
             import "sys.gh" as sys;
             pub const main = fn(): i32 {
-                let mut buf: [sys.word]mut i32 = undefined;
+                let mut buf: [sys.word]i32 = undefined;
                 buf[sys.word - 1uz] = 3;
                 let via_if = if comptime (sys.is_wide) 4 else 2;
                 let via_val = sys.is_wide;

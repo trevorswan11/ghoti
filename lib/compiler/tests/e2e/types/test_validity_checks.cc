@@ -109,7 +109,7 @@ TEST_CASE("A `^` pattern checks its pointer for null in a safe build") {
 TEST_CASE("A slice's pointer can't be assigned null") {
     CHECK(helpers::raised(R"(
         pub const main = fn(): i32 {
-            let mut a = [2]mut u8{ 1, 2 };
+            let mut a = [2]u8{ 1, 2 };
             let mut s: []mut u8 = a[..];
             s.ptr = nullptr;
             return @intCast(s.len);
@@ -123,7 +123,7 @@ TEST_CASE("A slice's pointer can't be assigned null") {
     CHECK(helpers::compile_and_run(R"(
         const set = fn(s: &mut []mut u8, p: ^mut u8): void { s.ptr = p; };
         pub const main = fn(): i32 {
-            let mut a = [2]mut u8{ 1, 2 };
+            let mut a = [2]u8{ 1, 2 };
             let mut s: []mut u8 = a[..];
             set(&mut s, ^mut a[1]);
             s.len = 1;

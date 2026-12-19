@@ -117,7 +117,7 @@ TEST_CASE("a slice impl target binds the element type") {
 }
 
 TEST_CASE("a const impl target covers the `mut` and sentinel forms") {
-    CHECK(run_size("let mut buf: [2]mut u16 = .{ 1, 2 }; let ms: []mut u16 = buf[0..]; "
+    CHECK(run_size("let mut buf: [2]u16 = .{ 1, 2 }; let ms: []mut u16 = buf[0..]; "
                    "return @intCast(total(ms));") == 32);
     CHECK(run_size("const z: [:0]u8 = \"abc\"; return @intCast(z.size());") == 24);
 }
@@ -141,7 +141,7 @@ TEST_CASE("a `mut` impl target applies only to the `mut` form") {
             pub const size = fn(&self): usize { return 9; };
         }
         pub const main = fn(): i32 {
-            let mut buf: [2]mut u8 = .{ 1, 2 };
+            let mut buf: [2]u8 = .{ 1, 2 };
             let ms: []mut u8 = buf[0..];
             if (!@implements([]mut u8, Size) or @implements([]u8, Size)) return 0;
             return @intCast(ms.size());

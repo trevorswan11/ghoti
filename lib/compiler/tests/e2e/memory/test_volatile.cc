@@ -131,7 +131,7 @@ TEST_CASE("Volatile struct field access and mutation operate correctly at runtim
 
 TEST_CASE("Volatile array indexing and mutation operate correctly at runtime") {
     CHECK(helpers::compile_and_run(R"(
-        let mut buffer: [4uz]mut volatile i32 = [4uz]mut volatile i32{10, 20, 30, 40};
+        let mut buffer: [4uz]volatile i32 = [4uz]volatile i32{10, 20, 30, 40};
 
         pub const main = fn(): i32 {
             if (buffer[0uz] != 10) { return 1; }
@@ -194,7 +194,7 @@ TEST_CASE("volatile qualifies a value, never a pointer, reference, slice, or arr
 TEST_CASE("Every access to a volatile array or slice element is volatile") {
     llvm::LLVMContext context;
     auto              ctx{helpers::checked_program(R"(
-        let mut ga: [4]mut volatile i32 = .{1, 2, 3, 4};
+        let mut ga: [4]volatile i32 = .{1, 2, 3, 4};
         let mut gs: []mut volatile i32 = undefined;
         export const f = fn(i: usize): i32 {
             ga[i] = 5555;

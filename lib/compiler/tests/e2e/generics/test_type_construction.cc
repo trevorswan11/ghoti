@@ -166,4 +166,21 @@ TEST_CASE("a struct literal with a `type`-kind field constructs without crashing
     )") == 0);
 }
 
+TEST_CASE("An array's reflection has no `is_mut`, since its path decides it") {
+    CHECK(helpers::compile_and_run(R"(
+        const A = @Array(2, u8, false, true);
+        comptime {
+            const info = @typeInfo(A).array;
+            @assert(info.len == 2 and info.child == u8 and !info.sentinel and info.is_volatile);
+            @assert(@Array(2, u8) == [2]u8);
+        }
+        pub const main = fn(): i32 {
+            let mut a: @Array(2, u8) = .{ 1, 2 };
+            a[0] = 9;
+            return @intCast(i32, a[0]);
+        };
+    )") == 9);
+    helpers::expect_compile_error("comptime { _ = @typeInfo([3]u8).array.is_mut; }");
+}
+
 } // namespace ghoti::tests

@@ -34,7 +34,7 @@ struct named_type {
         let mut single: f32 = 1.5;
         let mut real: f64 = 0.5;
         let mut three: [3]i32 = .{{ 1, 2, 3 }};
-        let mut five: [5]mut i32 = .{{ 10, 20, 30, 40, 50 }};
+        let mut five: [5]i32 = .{{ 10, 20, 30, 40, 50 }};
         pub const main = fn(): i32 {{
             {}
             return 0;
@@ -246,7 +246,7 @@ TEST_CASE("pointers meet at the least mutable, and nullptr takes the pointer's t
 TEST_CASE("arrays of different lengths meet as a slice once sliced") {
     CHECK(runs(R"(
         let a = if (flag) three[..] else five[..];
-        if (@TypeOf(a) != []i32) { return 1; }
+        if (@TypeOf(a) != []mut i32) { return 1; }
         if (a.len != 3 or a[2] != 3) { return 2; }
         let b = if (!flag) three[..] else five[..];
         if (b.len != 5 or b[4] != 50) { return 3; }
@@ -279,7 +279,7 @@ TEST_CASE("a slice of two array temporaries stays valid after the expression") {
         const three = fn(): [3]i32 { return .{ 1, 2, 3 }; };
         const five = fn(): [5]i32 { return .{ 10, 20, 30, 40, 50 }; };
         const clobber = fn(): i32 {
-            let mut junk: [64]mut i32 = undefined;
+            let mut junk: [64]i32 = undefined;
             let mut i: usize = 0;
             while (i < 64) : (i += 1) { junk[i] = -1; }
             return junk[3];

@@ -45,7 +45,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
     /// The first few misuses of the running test, printed once it ends so a
     /// test that provokes misuse on purpose can clear `misuses` and stay quiet
     const max_misuse_reports = 4uz;
-    let mut misuse_reports: [max_misuse_reports]mut gpa.SafetyReport = undefined;
+    let mut misuse_reports: [max_misuse_reports]gpa.SafetyReport = undefined;
 
     /// Records the report and fails the running test instead of panicking, so
     /// the remaining tests still run. The faulting operation is ignored.

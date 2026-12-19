@@ -343,9 +343,9 @@ TEST_CASE("A program's memory routines and stack probe come from compiler_rt") {
     // A frame past one page needs the stack probe, and the copy calls `memcpy`
     constexpr std::string_view source{R"(
         const fill = fn(n: usize): u8 {
-            let mut buf: [200000]mut u8 = undefined;
+            let mut buf: [200000]u8 = undefined;
             for (0..n) |i| { buf[i] = @truncate(u8, i); }
-            let mut copy: [200000]mut u8 = undefined;
+            let mut copy: [200000]u8 = undefined;
             @memcpy(copy[0..n], buf[0..n]);
             return copy[n - 1];
         };

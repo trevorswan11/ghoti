@@ -42,17 +42,8 @@ namespace {
 
 [[nodiscard]] auto is_poison(const sema::type& t) noexcept -> bool { return t.is_poison(); }
 
-} // namespace
-
-auto writes_permitted(const sema::type& from, const sema::type& target, bool viewed) -> bool {
-    // An array a view reaches is memory too, whose elements keep their mutability
-    const auto from_arr{from.get_data().as_opt<sema::types::array>()};
-    const auto target_arr{target.get_data().as_opt<sema::types::array>()};
-    if (viewed && from_arr && target_arr) {
-        if (from.is_constant() && !target.is_constant()) { return false; }
-        return writes_permitted(from_arr->underlying, target_arr->underlying, true);
-    }
-
+// Whether a view of `target` grants no write through it that `from` doesn't, at every level
+[[nodiscard]] auto writes_permitted(const sema::type& from, const sema::type& target) -> bool {
     const auto inner{[](const sema::type& t) -> stdx::option<const sema::type&> {
         if (const auto p{t.get_data().as_opt<sema::types::pointer>()}) { return p->underlying; }
         if (const auto r{t.get_data().as_opt<sema::types::reference>()}) { return r->underlying; }
@@ -66,8 +57,10 @@ auto writes_permitted(const sema::type& from, const sema::type& target, bool vie
     if (!from.is_poly() && !target.is_poly() && from.is_constant() && !target.is_constant()) {
         return false;
     }
-    return writes_permitted(*from_inner, *target_inner, true);
+    return writes_permitted(*from_inner, *target_inner);
 }
+
+} // namespace
 
 auto int_of(const ip::value& v) -> stdx::option<big_int> {
     return v.data.visit(
@@ -564,9 +557,8 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
         auto& referent{from.get_data().as<sema::types::reference>().underlying};
         if (referent.get_kind() == sema::type_kind::ARRAY &&
             (target.is_constant() || !from.is_constant())) {
-            // The reference's own type already says what it may write, read-only memory included
             TRY(require_runtime(src));
-            return array_as_slice(TRY(as_runtime(op, src)), referent, target, true);
+            return array_as_slice(TRY(as_runtime(op, src)), referent, target, !from.is_constant());
         }
     }
 
@@ -807,14 +799,6 @@ auto analyzer::array_to_slice(const operand& op,
                                 "A `[]mut` can't view a known array, which nothing may "
                                 "write; declare the array `let mut`");
         }
-        if (holds_mutable_elements(target.get_data().as<sema::types::slice>().underlying)) {
-            if (gir_fn_) { return comp_.needs_runtime(u_, src); }
-            return comp_.report(u_,
-                                src,
-                                sema::error::ASSIGNMENT_TO_CONST,
-                                "A slice of `mut` elements can't view a known array, which "
-                                "nothing may write; declare the array `let mut`");
-        }
 
         return comptime_slice_of(*known, from, target);
     }
@@ -833,12 +817,13 @@ auto analyzer::array_to_slice(const operand& op,
             return array_as_slice(*stored, from, target, !is_constant_global(*stored));
         }
 
-        // `[N]mut` elements are writable wherever stored, except in read-only globals
+        // A slice is as writable as the place it views, never a read-only global's
         const auto base{TRY(operand_address(op, src))};
         return array_as_slice(base.address,
                               from,
                               target,
-                              !op.is<global_const>() && !is_constant_global(base.address));
+                              base.is_mutable && !op.is<global_const>() &&
+                                  !is_constant_global(base.address));
     }
 
     // A known array a runtime body slices is built, then copied into a slot of its own
@@ -865,15 +850,13 @@ auto analyzer::array_as_slice(const gir::value& address,
     const auto& arr{from.get_data().as<sema::types::array>()};
     const auto& slice{target.get_data().as<sema::types::slice>()};
     if (!sema::is_same_unqualified(arr.underlying, slice.underlying) ||
-        (slice.null_terminated && !arr.null_terminated) ||
-        (!target.is_constant() && (from.is_constant() || !writable)) ||
-        (!writable && holds_mutable_elements(slice.underlying))) {
+        (slice.null_terminated && !arr.null_terminated) || (!target.is_constant() && !writable)) {
         return stdx::none;
     }
 
-    // Read-only memory is viewed as the target says, never with its own `mut` elements
+    // The slice is as writable as the array's place, which the target was checked against
     const auto made{TRY(slice_of_array(address, from))};
-    return operand{writable ? made : gir::value{made.data, target}};
+    return operand{gir::value{made.data, target}};
 }
 
 auto analyzer::known_bytes(const ip::aggregate_value& agg, sema::type& elem)

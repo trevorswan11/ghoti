@@ -915,7 +915,7 @@ test HashTable "indexes a side list" {
     };
 
     let words = [_][]u8{ "a", "hash", "table", "a", "side", "table", "hash", "a" };
-    let mut ids: [words.len]mut usize = undefined;
+    let mut ids: [words.len]usize = undefined;
     for (words, 0..) |word, i| {
         ids[i] = intern(word)?;
     }

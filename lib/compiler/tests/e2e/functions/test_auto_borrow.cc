@@ -171,7 +171,7 @@ TEST_CASE("an argument behind an under-aligned pointer is borrowed as an aligned
         const get = fn(r: &u32): u32 { return *r; };
         const at = fn(r: &u32): usize { return @intFromPtr(^r); };
         pub const main = fn(): i32 {
-            let mut bytes: [8]mut u8 = .{ 0, 7, 0, 0, 0, 0, 0, 0 };
+            let mut bytes: [8]u8 = .{ 0, 7, 0, 0, 0, 0, 0, 0 };
             let p: ^align(1) u32 = @ptrCast(^align(1) u32, ^bytes[1]);
             let s: []align(1) u32 = p[0..1];
             let aligned = at(*p) % 4 == 0 and at(s[0]) % 4 == 0;

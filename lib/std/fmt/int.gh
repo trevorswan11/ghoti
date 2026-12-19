@@ -77,7 +77,7 @@ pub const format_radix = fn(
     const MinInt = @Int(.unsigned, min_int_bits);
 
     // The worst case in terms of space needed is base 2, plus 1 for the sign and 2 for the alt prefix
-    let mut buf: [1 + 2 + @max(value_info.bits, 1u16)]mut u8 = undefined;
+    let mut buf: [1 + 2 + @max(value_info.bits, 1u16)]u8 = undefined;
 
     let mut is_negative = false;
     let mut a: MinInt = blk: {
@@ -172,7 +172,7 @@ pub const format = fn(
 
 /// Formats `value` in `base` with `format_radix` and expects `expected`
 @[testing] const check_radix = fn(value: auto, base: u8, case: std.fmt.Case, expected: []u8): void {
-    let backing: [32]mut u8 = undefined;
+    let mut backing: [32]u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
     _ = format_radix(&mut stream, value, base, case, .{});
     @expect(expected == backing[..stream.pos]);
@@ -180,7 +180,7 @@ pub const format = fn(
 
 /// Formats `value` with `format` and expects `expected`
 @[testing] const check_fmt = fn(value: auto, spec: std.fmt.Spec, expected: []u8): void {
-    let backing: [64]mut u8 = undefined;
+    let mut backing: [64]u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
     match (format(&mut stream, value, spec)) {
         .ok => {
@@ -195,7 +195,7 @@ pub const format = fn(
 /// Formats `value` with `format` and expects it to fail with `expected`
 @[testing]
 const check_fmt_err = fn(value: auto, spec: std.fmt.Spec, expected: std.fmt.Error): void {
-    let backing: [64]mut u8 = undefined;
+    let mut backing: [64]u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
     match (format(&mut stream, value, spec)) {
         .ok => {

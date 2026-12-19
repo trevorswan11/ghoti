@@ -31,8 +31,8 @@
 /// Hashes keys of the form {0}, {0,1}, {0,1,2}... up to N=255, using 256-N as seed. The hashes
 /// are concatenated little-endian and hashed with seed 0, and the low 32 bits are the code.
 @[testing] pub const smhasher = fn(comptime T: type): u32 where T: std.hash.Hasher {
-    let mut buf: [256]mut u8 = @splat(0);
-    let mut all: [256 * 8]mut u8 = @splat(0);
+    let mut buf: [256]u8 = @splat(0);
+    let mut all: [256 * 8]u8 = @splat(0);
     for (0uz..256uz) |i| {
         buf[i] = @truncate(i);
         let h = hash_bytes(T, @as(u64, 256 - i), buf[0..i]);
@@ -65,8 +65,8 @@
 /// Asserts that consecutive integer keys spread over both ends of the hash so that a
 /// Swiss table can use the top 7 bits as a tag and the low bits as the bucket index
 @[testing] pub const int_distribution = fn(comptime T: type): void where T: std.hash.Hasher {
-    let mut tags: [128]mut bool = @splat(false);
-    let mut buckets: [1024]mut bool = @splat(false);
+    let mut tags: [128]bool = @splat(false);
+    let mut buckets: [1024]bool = @splat(false);
     for (0uz..1024uz) |i| {
         let h = hash_of(T, &@as(u64, i));
         tags[h >> 57] = true;

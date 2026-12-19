@@ -181,7 +181,7 @@ TEST_CASE("The `type` keyword and a type argument for a generic `[]T` slot are n
 TEST_CASE("A type declaration has no storage, however large the type") {
     llvm::LLVMContext context;
     auto              ctx{helpers::checked_program(R"(
-        const Big = struct { data: [100000100000]mut u8 };
+        const Big = struct { data: [100000100000]u8 };
         const E = enum { a, b };
         pub const size = fn(): usize { return @sizeOf(Big); };
     )")};
@@ -193,7 +193,7 @@ TEST_CASE("A type declaration has no storage, however large the type") {
 TEST_CASE("A type is not a range bound, an asm input, or a converted operand") {
     helpers::expect_compile_error(R"(
         pub const main = fn(): i32 {
-            let mut a = [5uz]mut u8{ 1, 2, 3, 4, 5 };
+            let mut a = [5uz]u8{ 1, 2, 3, 4, 5 };
             @memmove(a[1..5], a[u8..4]);
             return 0;
         };
@@ -537,7 +537,7 @@ TEST_CASE("An array sized by a runtime value is an error, not a local without st
     runtime_length(R"(
         pub const f = fn(): u8 {
             let mut v: u8 = 3;
-            let mut arr: [v]mut u8 = .{ 4, 5, 6 };
+            let mut arr: [v]u8 = .{ 4, 5, 6 };
             let s = arr[0..];
             return s[0];
         };

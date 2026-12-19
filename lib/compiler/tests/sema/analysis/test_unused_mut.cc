@@ -92,7 +92,7 @@ TEST_CASE(
     receiver.bump();
     let mut tuple: struct { i32, Counter } = .{ 1, .{ .n = 0 } };
     tuple.1.bump();
-    let mut copied: [2]mut u8 = undefined;
+    let mut copied: [2]u8 = undefined;
     @memset(copied, 0);
     _ = assigned + compound + field.n + referenced + receiver.n + tuple.0 + copied[0];
     _ = p;

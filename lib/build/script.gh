@@ -29,7 +29,7 @@ pub const Run = struct {
 
     /// Writes `contents` as the file `name` in the script's output folder, over what was there
     pub const write = fn(&self, name: []u8, contents: []u8): std.Result(void, std.io.Error) {
-        let mut buffer: [1024]mut u8 = undefined;
+        let mut buffer: [1024]u8 = undefined;
         let len = self.out_dir.len + 1 + name.len;
         if (len >= buffer.len) return .err(.invalid_input);
         @memcpy(buffer[0uz..self.out_dir.len], self.out_dir);

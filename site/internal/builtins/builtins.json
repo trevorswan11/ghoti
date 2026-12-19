@@ -332,7 +332,7 @@
                 },
                 {
                     "name": "@Array",
-                    "signature": "@Array(len: usize, child: type, sentinel: bool = false, is_mut: bool = false, is_volatile: bool = false): type",
+                    "signature": "@Array(len: usize, child: type, sentinel: bool = false, is_volatile: bool = false): type",
                     "doc": [
                         "An array type of `len` `child` elements, from the fields of `builtin.ArrayInfo`: `@Array(4, f32)` is `[4]f32`."
                     ]

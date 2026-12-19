@@ -155,7 +155,7 @@ TEST_CASE("formatter round-trips `mut?` types, operators, and captures") {
     return &mut? self.items[i];
 };
 )",
-                            R"(const f = fn(s: []mut? u8, a: [4]mut? u8): ^mut? u8 {
+                            R"(const f = fn(s: []mut? u8, a: &mut? [4]u8): ^mut? u8 {
     return ^mut? s[0];
 };
 )",

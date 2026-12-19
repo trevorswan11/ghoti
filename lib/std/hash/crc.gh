@@ -27,7 +27,7 @@ const Crc = fn(comptime W: type, comptime algorithm: Algorithm(W)): type {
 
         const lut = blk: {
             const poly = reflect(algorithm.polynomial);
-            let mut table: [256]mut W = undefined;
+            let mut table: [256]W = undefined;
             for (table, 0..) |&mut e, i| {
                 let mut state: W = i;
                 if comptime (algorithm.reflect_input) {

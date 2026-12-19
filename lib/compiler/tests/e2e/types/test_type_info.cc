@@ -230,7 +230,7 @@ TEST_CASE("`@typeInfo` tags pointer, reference, slice, and array correctly") {
     )") == 5);
 }
 
-TEST_CASE("`@typeInfo`'s pointer/array `is_mut` reads through a builtin-call argument") {
+TEST_CASE("`@typeInfo`'s pointer `is_mut` reads through a builtin-call argument") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             return match comptime (@typeInfo(^mut i32)) {
@@ -239,14 +239,6 @@ TEST_CASE("`@typeInfo`'s pointer/array `is_mut` reads through a builtin-call arg
             };
         };
     )") == 1);
-    CHECK(helpers::compile_and_run(R"(
-        pub const main = fn(): i32 {
-            return match comptime (@typeInfo([5]i32)) {
-                .array(|a|) => @intFromBool(a.is_mut),
-                _ => -1,
-            };
-        };
-    )") == 0);
 }
 
 TEST_CASE("`@typeInfo` on an enum tags correctly and reads `exhaustive`") {

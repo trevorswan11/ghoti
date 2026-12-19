@@ -973,14 +973,14 @@ auto analyzer::buffer_view(ref arg_ref, const operand& given, u32 role, const so
             src,
             sema::error::TYPE_MISMATCH,
             fmt::format(
-                "'{}' cannot write through an immutable destination; use a `mut` slice or "
-                "array",
+                "'{}' cannot write through an immutable destination; use a `mut` slice or a "
+                "`let mut` array",
                 syntax::builtin_name(static_cast<syntax::builtin_t>(role - MEM_VIEW_BUILTIN))));
     }};
     if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
         // An array is reached where it lives
         const auto base{TRY(address_of(arg_ref, src))};
-        if (is_dest && (!base.is_mutable || type.is_constant())) { return immutable(); }
+        if (is_dest && !base.is_mutable) { return immutable(); }
         // An element type that failed has no layout to size, and reported why
         if (is_dest) { TRY(layout_ready(arr->underlying, src)); }
         const auto first{

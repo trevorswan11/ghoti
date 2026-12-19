@@ -28,7 +28,7 @@ constexpr std::string_view PROGRAM{R"(
         return v.b;
     };
     const fill = fn(x: u8): u8 {
-        let g: [64]mut u8 = @splat(x);
+        let mut g: [64]u8 = @splat(x);
         g[1] = 2;
         return g[0] + g[1];
     };

@@ -24,7 +24,7 @@ TEST_CASE("Array indexing bounds checking") {
         };
 
         const set_elem = fn(arr: [5]i32, i: usize, val: i32): void {
-            let mut copy: [5]mut i32 = arr;
+            let mut copy: [5]i32 = arr;
             copy[i] = val;
         };
     )")};
@@ -397,7 +397,7 @@ TEST_CASE("Anonymous function expression and local lambda binding") {
 
 TEST_CASE("Deferred array underlying a reference parameter resolves to a concrete array") {
     auto ctx{helpers::checked_program(R"(
-        const bump_first = fn(a: &mut [3uz]mut i32): void {
+        const bump_first = fn(a: &mut [3uz]i32): void {
             a[0] = a[0] + 5;
         };
     )")};
@@ -416,7 +416,7 @@ TEST_CASE("Deferred array underlying a reference parameter resolves to a concret
     CHECK(ref_data.underlying.get_kind() == sema::type_kind::ARRAY);
     const auto& arr_data{UNWRAP(ref_data.underlying.get_data().as_opt<sema::types::array>())};
     CHECK(arr_data.len == 3);
-    CHECK_FALSE(ref_data.underlying.is_constant());
+    CHECK_FALSE(param_type.is_constant());
 }
 
 TEST_CASE("Match literal patterns and value yield") {

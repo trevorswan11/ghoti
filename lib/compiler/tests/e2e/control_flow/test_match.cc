@@ -203,7 +203,7 @@ TEST_CASE("Match arm capture mutates a struct field matcher (dot_expr) in place"
 TEST_CASE("Match arm capture mutates an array element matcher (index_expr) in place") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
-            let mut arr = [3]mut i32{1, 2, 3};
+            let mut arr = [3]i32{1, 2, 3};
             match (arr[1]) {
                 2 |&mut v| => { v = v + 10; },
                 _ => {},
@@ -572,7 +572,7 @@ TEST_CASE("a by-reference param read across sibling match arms and later blocks"
             return target;
         };
         pub const main = fn(): i32 {
-            let mut backing = [8uz]mut u8{ 0, 0, 0, 0, 0, 0, 0, 0 };
+            let mut backing = [8uz]u8{ 0, 0, 0, 0, 0, 0, 0, 0 };
             let mut s = S{ .buf = backing[0..8], .pos = 2uz };
             return @intCast(i32, seek(&mut s, 3i64, Whence.current));
         };

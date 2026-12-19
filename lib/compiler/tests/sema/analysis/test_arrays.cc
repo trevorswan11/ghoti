@@ -118,7 +118,7 @@ TEST_CASE("Constant range bounds are checked against a known container length") 
 
 TEST_CASE("Copying into a slice range is checked statically") {
     constexpr std::string_view prefix{
-        "const f = fn(): void { let mut a: [4]mut u8 = .{ 1, 2, 3, 4 }; "};
+        "const f = fn(): void { let mut a: [4]u8 = .{ 1, 2, 3, 4 }; "};
     const auto at{[&](usize col) { return std::pair{0UZ, prefix.size() + col}; }};
     const auto src{[&](std::string_view body) { return fmt::format("{}{} }};", prefix, body); }};
 
@@ -187,7 +187,7 @@ auto check_match(std::string_view text) -> void {
 TEST_CASE("An array a slice initializer names is sliced where it lives") {
     check_match(R"(
         let mut three: [3]i32 = .{ 1, 2, 3 };
-        let mut five: [5]mut i32 = .{ 10, 20, 30, 40, 50 };
+        let mut five: [5]i32 = .{ 10, 20, 30, 40, 50 };
         pub const main = fn(): i32 {
             let view: []i32 = three[..];
             let writable: []mut i32 = five[..];

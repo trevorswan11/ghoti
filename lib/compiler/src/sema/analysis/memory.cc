@@ -1098,6 +1098,10 @@ auto analyzer::held_address(const operand& object) -> operand {
 
 auto analyzer::view_of(const operand& object, const source& src)
     -> result<stdx::option<memory_view>> {
+    // Compile-time memory is writable when named directly, else as the view reaching it says
+    const auto held{held_address(object)};
+    const bool direct{held.is<comptime_place>()};
+    const bool writable{direct || !type_of(held).is_constant()};
     const auto array_view{[&](const comptime_place& p,
                               u64                   offset,
                               stdx::option<u64>     len) -> stdx::option<memory_view> {
@@ -1108,10 +1112,9 @@ auto analyzer::view_of(const operand& object, const source& src)
                            .offset     = offset,
                            .len        = len.value_or(arr->len),
                            .elem       = &arr->underlying,
-                           .is_mutable = !type.is_constant()};
+                           .is_mutable = writable};
     }};
 
-    const auto held{held_address(object)};
     if (const auto p{held.as_opt<comptime_place>()}) { return array_view(*p, 0, stdx::none); }
     if (const auto bytes{byte_view_of(held)}) { return bytes; }
 
@@ -1749,20 +1752,6 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
     } else if (init.is<cast_ref>()) {
         // An untyped binding gives a one-argument cast no target to take
         value = TRY(concrete(init, src));
-    }
-
-    // Mutable elements live in comptime memory, which slices of them may write
-    if (is_comptime() && !gir_fn_) {
-        auto& type{type_of(value)};
-        if (holds_mutable_elements(type)) {
-            return comp_.new_alloc({
-                .type                = type,
-                .contents            = {.whole = TRY(require_comptime(value, src)), .parts = {}},
-                .frame               = frame_,
-                .runtime_depth       = absolute_runtime_depth(),
-                .keeps_comptime_type = false,
-            });
-        }
     }
 
     if (is_comptime()) { return value; }

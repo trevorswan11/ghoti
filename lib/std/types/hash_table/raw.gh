@@ -2449,7 +2449,7 @@ test RawExtractIf "removes and returns what the predicate selects" {
         return entry.key % 2 == 0;
     };
 
-    let mut seen: [100]mut bool = @splat(false);
+    let mut seen: [100]bool = @splat(false);
     let mut extracted: usize = 0;
     let mut iter = table.extract_if();
     while (iter.next(even)) |entry| {

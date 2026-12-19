@@ -8,8 +8,8 @@ namespace ghoti::tests {
 
 TEST_CASE("a function filling an `undefined` array in a runtime loop folds at compile time") {
     CHECK(helpers::compile_and_run(R"(
-        const build = fn(comptime n: usize): [n]mut i32 {
-            let mut out: [n]mut i32 = undefined;
+        const build = fn(comptime n: usize): [n]i32 {
+            let mut out: [n]i32 = undefined;
             let mut i: usize = 0;
             while (i < n) { out[i] = @intCast(i32, i) * 3; i += 1; }
             return out;
@@ -38,9 +38,9 @@ TEST_CASE("an `undefined` struct is filled field by field at compile time") {
 
 TEST_CASE("nested `undefined` aggregates take their full shape") {
     CHECK(helpers::compile_and_run(R"(
-        const Cell = struct { v: i32, row: [2]mut i32 };
-        const make = fn(): [2]mut Cell {
-            let mut grid: [2]mut Cell = undefined;
+        const Cell = struct { v: i32, row: [2]i32 };
+        const make = fn(): [2]Cell {
+            let mut grid: [2]Cell = undefined;
             let mut i: usize = 0;
             while (i < 2) {
                 grid[i].v = @intCast(i32, i);
@@ -57,8 +57,8 @@ TEST_CASE("nested `undefined` aggregates take their full shape") {
 
 TEST_CASE("elements never written stay undefined after a compile-time fill") {
     CHECK(helpers::compile_and_run(R"(
-        const half = fn(): [4]mut i32 {
-            let mut out: [4]mut i32 = undefined;
+        const half = fn(): [4]i32 {
+            let mut out: [4]i32 = undefined;
             out[0] = 7;
             return out;
         };
@@ -70,7 +70,7 @@ TEST_CASE("elements never written stay undefined after a compile-time fill") {
 TEST_CASE("reading an element left `undefined` is a compile-time error") {
     helpers::expect_compile_error(R"(
         const bad = fn(): i32 {
-            let mut out: [2]mut i32 = undefined;
+            let mut out: [2]i32 = undefined;
             return out[1] + 1;
         };
         const VALUE = bad();

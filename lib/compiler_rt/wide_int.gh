@@ -166,8 +166,8 @@ const divide = fn(out: ^mut Limb, u: ^Limb, v: ^Limb, len: usize, comptime want_
 
     // Shift both until the divisor's top limb has its high bit set, so each trial quotient digit
     // is at most two too large. `un` and `vn` count from the least significant limb.
-    let mut un: [max_limbs + 1]mut Limb = undefined;
-    let mut vn: [max_limbs]mut Limb = undefined;
+    let mut un: [max_limbs + 1]Limb = undefined;
+    let mut vn: [max_limbs]Limb = undefined;
     let s: u6 = @intCast(@clz(v[index(len, n - 1)]));
     let rs: u6 = limb_bits - s;
     let mut i = n - 1;
@@ -265,8 +265,8 @@ const divide_signed = fn(
     let len = limb_count(bits);
     let a_negative = is_negative(a, len);
     let b_negative = is_negative(b, len);
-    let mut abs_a: [max_limbs]mut Limb = undefined;
-    let mut abs_b: [max_limbs]mut Limb = undefined;
+    let mut abs_a: [max_limbs]Limb = undefined;
+    let mut abs_b: [max_limbs]Limb = undefined;
     negate_into(^mut abs_a[0], a, len, a_negative);
     negate_into(^mut abs_b[0], b, len, b_negative);
     divide(out, ^abs_a[0], ^abs_b[0], len, want_rem);
