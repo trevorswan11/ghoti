@@ -190,6 +190,14 @@ pub const SystemInfo = extern struct {
 extern("kernel32") const GetSystemInfo: extern fn(info: ^mut SystemInfo) callconv(.winapi): void;
 
 // Available from Windows 10+
+extern("kernel32") const QueryPerformanceCounter: extern fn(
+    count: ^mut i64
+) callconv(.winapi): BOOL;
+extern("kernel32") const QueryPerformanceFrequency: extern fn(
+    frequency: ^mut i64,
+) callconv(.winapi): BOOL;
+extern("kernel32") const Sleep: extern fn(ms: u32) callconv(.winapi): void;
+
 extern("bcryptprimitives") const ProcessPrng: extern fn(
     data: ^mut u8,
     len: usize,
@@ -503,6 +511,31 @@ test alloc "gives zero-filled, writable memory that free releases" {
 let mut cached_page_size: std.Option(usize) = .{ .none = {} };
 
 /// Fill `buf` from the system's random source with `ProcessPrng`, which can't fail
+/// Nanoseconds on the monotonic clock, which only moves forward
+pub const monotonic_ns = fn(): u64 {
+    const NS_PER_S: u64 = 1000000000;
+    let mut count: i64 = 0;
+    let mut frequency: i64 = 0;
+    _ = QueryPerformanceCounter(^mut count);
+    _ = QueryPerformanceFrequency(^mut frequency);
+    // Whole seconds first, so the product stays far from overflowing
+    let ticks = @intCast(u64, count);
+    let per_s = @intCast(u64, frequency);
+    return (ticks / per_s) * NS_PER_S + (ticks % per_s) * NS_PER_S / per_s;
+};
+
+/// Blocks the thread until the monotonic clock reads `deadline_ns`, in whole milliseconds
+pub const sleep_until_ns = fn(deadline_ns: u64): void {
+    const NS_PER_MS: u64 = 1000000;
+    loop {
+        let now = monotonic_ns();
+        if (now >= deadline_ns) return;
+        // Rounding up, so the wait never wakes before the deadline and spins
+        let ms = (deadline_ns - now + NS_PER_MS - 1) / NS_PER_MS;
+        Sleep(@intCast(u32, @min(ms, 0xfffffffe)));
+    }
+};
+
 pub const random_bytes = fn(buf: []mut u8): R(void) {
     if (buf.len > 0uz) {
         _ = ProcessPrng(buf.ptr, buf.len);
