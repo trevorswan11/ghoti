@@ -46,6 +46,43 @@ pub const main = fn(): void {
 		<li><code>{ "@[pinned]" }</code> on a struct declaration gives its values the same rule, for a hand-written future that holds addresses into itself</li>
 		<li>An <code>async fn</code> that awaits a call of itself is an error, since its future would contain itself. Await a <code>{ "&mut dyn builtin.Future" }</code> whose future the caller made instead</li>
 	</ul>
+	<h2>Async Generators</h2>
+	<ul>
+		<li><code>{ "async gen fn(...): T" }</code> both yields and awaits. Its call gives a <code>{ "builtin.AsyncGenerator" }</code>, a <code>{ "builtin.Stream" }</code> of <code>T</code>, whose items come a poll at a time</li>
+		<li><code>Stream</code> is an interface: an associated <code>Item</code>, <code>{ "poll_next(&mut self, cx): Poll(Option(Item))" }</code>, which gives <code>{ ".ready(.some(x))" }</code> { "for" } each item and <code>{ ".ready(.none)" }</code> once the stream ends, and <code>{ "poll_cancel(&mut self, cx): Poll(void)" }</code>, which stops it and runs its pending <code>defer</code>s, waiting while they await</li>
+		<li><code>{ "for (s) |x| .await { ... }" }</code> takes each item as it comes, in an <code>async fn</code> or <code>{ "async gen fn" }</code>. A stream the loop made, as in <code>{ "for (lines(r)) |l| .await" }</code>, is cancelled on every way out of the loop: <code>break</code>, <code>return</code>, <code>?</code>, or the loop's own future being cancelled. One it borrows, as in <code>{ "for (s) |x| .await" }</code> over a <code>{ "let mut s" }</code>, is left as it is, so a later loop goes on where it stopped</li>
+		<li><code>{ "std.async.next(&mut s)" }</code> is a future of the next item, and <code>{ "std.async.cancel_stream(&mut s)" }</code> stops a stream. Cancelling <code>next</code> cancels the whole stream, since one stopped partway through an item can't go on</li>
+		<li>Like a <code>gen fn</code>, an <code>{ "async gen fn" }</code> returns nothing and can't use <code>?</code>; one that can fail yields a <code>Result</code>. Like a future, it stays where it is once polled</li>
+		<li><code>{ "std.testing.cancel_stream_at_each(make)" }</code> cancels a stream at each poll it takes, and panics when a run leaves a cleanup unrun</li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `const countdown = async gen fn(ev: &mut Loop, from: u32): u32 {
+    let mut n = from;
+    while (n > 0) {
+        std.async.sleep(ev, .millis(100)).await;
+        yield n;
+        n -= 1;
+    }
+};
+
+const launch = async fn(ev: &mut Loop): u32 {
+    let mut ticks: u32 = 0;
+    for (countdown(ev, 3)) |n| .await {
+        _ = std.io.print("{}\n", n);
+        ticks += 1;
+    }
+    return ticks;
+};` }
+		</code>
+	</pre>
+	<h2>At Compile Time</h2>
+	<ul>
+		<li>Futures and streams run at compile time, as generators do, with no new syntax: <code>{ "const X = std.async.block_on(f());" }</code> runs <code>f</code> while compiling. Each suspended body is a compile-time value the evaluator resumes, and none can reach runtime</li>
+		<li>A <code>{ "Loop.init_virtual(std.heap.comptime_allocator)" }</code> loop works too, so timers and spawned tasks run at compile time on its virtual clock</li>
+		<li>Compile time has no I/O, so a call that reaches it, like a real loop's poller or a socket, is an error. It's reported at the program's own call that led there, not inside <code>std</code> and not at the <code>.await</code></li>
+		<li><code>{ "if comptime { ... }" }</code> picks a path { "for" } compile time, as <code>std</code> does where runtime code checks addresses</li>
+	</ul>
 	<h2>Combinators</h2>
 	<ul>
 		<li><code>{ "std.async.ready(v)" }</code> is ready with <code>v</code> at once, and <code>{ "std.async.yield_now()" }</code> is pending once, after waking its waker, so other work runs</li>

@@ -23,7 +23,7 @@ templ LibraryAsyncIoPage() {
 	</ul>
 	<h2>Time</h2>
 	<ul>
-		<li><code>{ "std.time.Duration" }</code> is a span in nanoseconds: <code>{ "Duration.ms(250)" }</code>, <code>{ "Duration.s(5)" }</code>, saturating <code>plus</code>, <code>minus</code> and <code>times</code>, compared with <code>{ "<" }</code>. <code>{ "std.time.Instant.now()" }</code> reads a monotonic clock</li>
+		<li><code>{ "std.time.Duration" }</code> is a span in nanoseconds: <code>{ "Duration.millis(250)" }</code>, <code>{ "Duration.secs(5)" }</code>, saturating <code>plus</code>, <code>minus</code> and <code>times</code>, compared with <code>{ "<" }</code>. <code>{ "std.time.Instant.now()" }</code> reads a monotonic clock</li>
 		<li><code>{ "std.async.sleep(ev, d)" }</code> is ready once <code>d</code> has passed on the loop's clock</li>
 		<li><code>{ "std.async.timeout(ev, d, f)" }</code> gives <code>f</code> at most <code>d</code> to finish. It gives <code>{ ".some(v)" }</code> when <code>f</code> finished in time, and <code>{ ".none" }</code> after cancelling it</li>
 		<li><code>{ "Loop.init_virtual(alloc)" }</code> makes a loop whose clock jumps to its next timer instead of sleeping, so tests of timeouts run at once</li>
@@ -42,7 +42,7 @@ templ LibraryAsyncIoPage() {
 		<li><code>{ "std.async.io.Reader" }</code> is the interface for things read a little at a time: <code>{ "read(&mut self, buf)" }</code> waits until something arrives and gives <code>{ ".some(n)" }</code>, or <code>{ ".none" }</code> at the end of the input. <code>{ "read_all" }</code> reads until the buffer is full or the input ends</li>
 		<li><code>{ "std.async.io.Writer" }</code> is its partner: <code>{ "write(&mut self, buf)" }</code> takes some of <code>buf</code>, and <code>{ "write_all" }</code> takes all of it</li>
 		<li><code>TcpStream</code> and <code>PipeEnd</code> implement both. A type of your own implements <code>read</code> or <code>write</code> and gets the rest</li>
-		<li><code>{ "BufferedReader(R)" }</code> borrows a reader and a buffer you give it, <code>{ ".init(&mut stream, space[..])" }</code>, so the stream stays yours to write to and close. It reads a buffer at a time, so many small reads cost one, and adds <code>{ "read_until" }</code> and <code>{ "read_line" }</code>, which give <code>{ ".none" }</code> at the end of the input, or a <code>Delimited</code>: the bytes read, and whether they end at the delimiter</li>
+		<li><code>{ "BufferedReader(R)" }</code> borrows a reader and a buffer you give it, <code>{ ".init(&mut stream, space[..])" }</code>, so the stream stays yours to write to and close. It reads a buffer at a time, so many small reads cost one, and adds <code>{ "read_until" }</code> and <code>{ "read_line" }</code>, which give <code>{ ".none" }</code> at the end of the input, or a <code>Delimited</code>: the bytes read, and whether they end at the delimiter. <code>{ "lines(out)" }</code> is an <code>{ "async gen fn" }</code> giving each line in turn, { "for" } a <code>{ "for (reader.lines(out)) |got| .await" }</code> loop; a failed read is its last item</li>
 		<li><code>{ "BufferedWriter(W)" }</code> borrows a writer and a buffer the same way, and gathers small writes until it's full or flushed. It must be flushed before it's dropped</li>
 		<li>Both take only a type that implements <code>Reader</code> or <code>Writer</code></li>
 	</ul>
@@ -55,10 +55,10 @@ templ LibraryAsyncIoPage() {
     let mut space: [256]u8 = undefined;
     let mut reader = std.async.io.BufferedReader(net.TcpStream).init(&mut stream, space[..]);
     let mut line: [256]u8 = undefined;
-    loop {
-        let .some(|got|) = reader.read_line(line[..]).await? else return .ok;
-        stream.write_all(got.bytes).await?;
+    for (reader.lines(line[..])) |got| .await {
+        stream.write_all(got?.bytes).await?;
     }
+    return .ok;
 };
 
 const serve = async fn(ev: &mut Loop, listener: &mut net.TcpListener): Result(void, Error) {
