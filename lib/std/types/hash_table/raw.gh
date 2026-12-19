@@ -902,8 +902,8 @@ const RawTableInner = struct {
     /// The value is one less than the number of buckets in the table.
     bucket_mask: usize,
 
-    // [Padding], T_n, ..., T1, T0, C0, C1, ...
-    //                              ^ points here
+    /// [Padding], T_n, ..., T1, T0, C0, C1, ...
+    ///                              ^ points here
     ctrl: ^mut u8,
 
     /// Number of elements that can be inserted before we need to grow the table

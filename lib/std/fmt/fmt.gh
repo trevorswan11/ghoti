@@ -606,7 +606,7 @@ test format "reports runtime spec errors" {
     };
 }
 
-// Only `Debug`, and through the builder its derive would use
+/// Only `Debug`, and through the builder its derive would use
 @[testing] const Celsius = struct {
     pub degrees: i32,
 };
@@ -618,7 +618,7 @@ test format "reports runtime spec errors" {
     };
 }
 
-// Nested format strings, and padding the whole of what they write
+/// Nested format strings, and padding the whole of what they write
 @[testing] const Span = struct {
     pub lo: u32,
     pub hi: u32,
@@ -658,7 +658,7 @@ test format "reports runtime spec errors" {
 
 @[testing, derive(Debug)] const Hue = enum { red, green };
 
-// `Span` has no `Debug`, which a skipped field doesn't need
+/// `Span` has no `Debug`, which a skipped field doesn't need
 @[testing, derive(Debug)] const Cached = struct {
     pub key: u32,
     @[mark(Skip)] pub scratch: Span,
@@ -669,7 +669,7 @@ test format "reports runtime spec errors" {
     return struct { pub inner: T };
 };
 
-// A writer with room for nothing, so every write fails
+/// A writer with room for nothing, so every write fails
 @[testing] const Full = struct {};
 
 @[testing] impl std.io.Writer for Full {

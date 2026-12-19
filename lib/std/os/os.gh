@@ -167,7 +167,7 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
 }
 
 @cfg (HAS_BACKEND) {
-    // The thread-local storage the entry sets up: initial values, zeroed storage, an aligned block
+    /// The thread-local storage the entry sets up: initial values, zeroed storage, an aligned block
     @[testing] threadlocal let mut tls_counter: u64 = 41;
     @[testing] threadlocal let mut tls_zeroed: [4]u32 = @splat(0);
     @[testing, align(64)] threadlocal let mut tls_aligned: u8 = 9;

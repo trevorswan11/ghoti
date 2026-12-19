@@ -56,7 +56,7 @@ test {
     import "io.gh";
 }
 
-// Records that the future polled last asked to be polled again
+/// Records that the future polled last asked to be polled again
 const set_woken = fn(ctx: ^mut opaque) callconv(.c): void {
     let woken = @ptrCast(^mut bool, ctx);
     *woken = true;

@@ -139,7 +139,7 @@ pub const Formatter = struct {
     };
 };
 
-// A `dyn Writer` as an `impl Writer` which `std.fmt.format` takes
+/// A `dyn Writer` as an `impl Writer` which `std.fmt.format` takes
 const DynSink = struct {
     w: &mut dyn Writer,
 };

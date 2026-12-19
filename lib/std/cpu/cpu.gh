@@ -92,7 +92,7 @@ const bit = fn(word: u64, n: u6): bool {
             return .{ .eax = a, .ebx = b, .ecx = c, .edx = d };
         };
 
-        // The register state the OS saves on a context switch (XCR0)
+        /// The register state the OS saves on a context switch (XCR0)
         const xgetbv = fn(): u64 {
             let mut lo: u32 = 0;
             let mut hi: u32 = 0;
@@ -264,7 +264,7 @@ const bit = fn(word: u64, n: u6): bool {
         const AT_HWCAP: u64 = 16;
         const AT_HWCAP2: u64 = 26;
 
-        // A little-endian `u64` at byte `at` of `bytes`
+        /// A little-endian `u64` at byte `at` of `bytes`
         const read_word = fn(bytes: []u8, at: usize): u64 {
             let mut out: u64 = 0;
             for (0..8) |i| {
@@ -284,7 +284,7 @@ const bit = fn(word: u64, n: u6): bool {
             }
         };
 
-        // The kernel's `AT_HWCAP` and `AT_HWCAP2`, from the auxiliary vector
+        /// The kernel's `AT_HWCAP` and `AT_HWCAP2`, from the auxiliary vector
         const hwcaps = fn(): [2]u64 {
             let mut caps: [2]u64 = .{ 0, 0 };
             let .ok(|handle|) = std.os.open("/proc/self/auxv", std.os.O_RDONLY, 0) else return caps;
@@ -367,7 +367,7 @@ const bit = fn(word: u64, n: u6): bool {
     ): i32;
 
     const aarch64_macos = struct {
-        // Whether the `hw.optional` sysctl `name` reads as a nonzero integer
+        /// Whether the `hw.optional` sysctl `name` reads as a nonzero integer
         const has = fn(name: [:0]u8): bool {
             let mut value: u32 = 0;
             let mut len: usize = 4;

@@ -191,7 +191,7 @@ pub const SystemInfo = extern struct {
 
 extern("kernel32") const GetSystemInfo: extern fn(info: ^mut SystemInfo) callconv(.winapi): void;
 
-// Available from Windows 10+
+/// Available from Windows 10+
 extern("kernel32") const QueryPerformanceCounter: extern fn(
     count: ^mut i64
 ) callconv(.winapi): BOOL;
@@ -590,7 +590,7 @@ pub const WsaBuf = extern struct {
     buf: ^mut u8,
 };
 
-// `GUID`, for asking winsock for an extension function
+/// `GUID`, for asking winsock for an extension function
 const Guid = extern struct {
     data1: u32,
     data2: u16,
@@ -758,7 +758,7 @@ extern("kernel32") const CreateNamedPipeW: extern fn(
 extern("kernel32") const GetCurrentProcessId: extern fn() callconv(.winapi): u32;
 extern("ntdll") const RtlNtStatusToDosError: extern fn(status: u32) callconv(.winapi): u32;
 
-// The error the last winsock call left, which shares `Errno`'s numbering
+/// The error the last winsock call left, which shares `Errno`'s numbering
 const wsa_errno = fn(): Errno {
     return @fromBackingInt(@bitCast(u32, WSAGetLastError()));
 };
@@ -861,7 +861,7 @@ pub const shutdown = fn(s: Socket, how: u32): R(void) {
     return if (ws_shutdown(s, @intCast(i32, how)) == SOCKET_ERROR) .err(wsa_errno()) else .ok;
 };
 
-// The extension function winsock gives for `id` on `s`
+/// The extension function winsock gives for `id` on `s`
 const extension = fn(s: Socket, id: Guid): R(usize) {
     let mut found: usize = 0;
     let mut returned: u32 = 0;
@@ -879,7 +879,7 @@ const extension = fn(s: Socket, id: Guid): R(usize) {
     return if (r == SOCKET_ERROR) .err(wsa_errno()) else .ok(found);
 };
 
-// Whether an overlapped call that returned failure is in flight anyway
+/// Whether an overlapped call that returned failure is in flight anyway
 const pending_or = fn(e: Errno): R(void) {
     return if (e == .ERROR_IO_PENDING) .ok else .err(e);
 };
@@ -1002,7 +1002,7 @@ pub const start_write = fn(h: Handle, buf: []u8, overlapped: ^mut Overlapped): R
     return pending_or(@fromBackingInt(GetLastError()));
 };
 
-// Numbers the pipes this process makes, so each has a name of its own
+/// Numbers the pipes this process makes, so each has a name of its own
 let mut pipe_count: u32 = 0;
 
 /// A pipe both of whose ends are overlapped: a named pipe this process alone opens
@@ -1042,7 +1042,7 @@ pub const pipe = fn(): R([2]Handle) {
     return .ok(.{ reader, writer });
 };
 
-// Writes `n` in decimal into `out` from `at`, giving where it ends
+/// Writes `n` in decimal into `out` from `at`, giving where it ends
 const write_number = fn(out: []mut u16, at: usize, n: u32): usize {
     let mut digits: [10]u16 = undefined;
     let mut len: usize = 0;

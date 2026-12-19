@@ -238,7 +238,7 @@ const NS_PER_S: u64 = 1000000000;
     let NR_PIPE2: usize = 59uz;
 
     // AArch64 Linux syscall ABI: nr in x8; args in x0..x5; result in x0.
-    // `svc #0` clobbers no general registers beyond x0's result.
+    /// `svc #0` clobbers no general registers beyond x0's result.
     const syscall0 = fn(nr: usize): usize {
         return asm usize {
             template: "svc #0",
@@ -579,7 +579,7 @@ pub const EPOLLHUP: u32 = 0x010; /// hung up, which wakes every waiter
 pub const EPOLLRDHUP: u32 = 0x2000; /// the peer stopped sending
 pub const EPOLLONESHOT: u32 = 0x40000000; /// reports once, until the next `EPOLL_CTL_MOD`
 
-// What one ready descriptor reports, with `data` given back as `epoll_ctl` set it
+/// What one ready descriptor reports, with `data` given back as `epoll_ctl` set it
 pub const EpollEvent = extern struct {
     pub events: u32,
     // x86_64 packs into 12 bytes, so `data` is two halves there

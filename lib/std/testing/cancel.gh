@@ -18,13 +18,13 @@ pub const Cleanups = struct {
     };
 };
 
-// Records that the future polled last asked to be polled again
+/// Records that the future polled last asked to be polled again
 const set_woken = fn(ctx: ^mut opaque) callconv(.c): void {
     let woken = @ptrCast(^mut bool, ctx);
     *woken = true;
 };
 
-// Polls `future` until it's ready, or cancels it after `cancel_after` polls, and gives the polls
+/// Polls `future` until it's ready, or cancels it after `cancel_after` polls, and gives the polls
 const drive = fn(future: &mut auto, cancel_after: Option(usize)): usize {
     let mut woken = false;
     let mut cx: std.async.Context = .{

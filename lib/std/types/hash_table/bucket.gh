@@ -136,11 +136,11 @@ test capacity_to_buckets "overflow" {
     @expect(capacity_to_buckets(math.max_int(usize) / 8, words).is_some());
 }
 
-// `maximum_buckets_in` relies on the property that for non-ZST `T`, any
-// chosen `buckets` will satisfy `buckets * table_layout.size >=
-// table_layout.ctrl_align`, so `calculate_layout_for` does not need to add
-// extra padding beyond `table_layout.size * buckets`. If small-table bucket
-// selection or growth policy changes, revisit `maximum_buckets_in`.
+/// `maximum_buckets_in` relies on the property that for non-ZST `T`, any
+/// chosen `buckets` will satisfy `buckets * table_layout.size >=
+/// table_layout.ctrl_align`, so `calculate_layout_for` does not need to add
+/// extra padding beyond `table_layout.size * buckets`. If small-table bucket
+/// selection or growth policy changes, revisit `maximum_buckets_in`.
 @[inline(.always)] const ensure_bucket_bytes_at_least_ctrl_align = fn(
     table_layout: TableLayout,
     buckets: usize,

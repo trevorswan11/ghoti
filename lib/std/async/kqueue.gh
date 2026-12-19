@@ -13,8 +13,8 @@ const Error = std.io.Error;
 /// What a waiter waits for a descriptor to allow
 pub const Interest = enum { read, write };
 
-// Who waits on one descriptor. kqueue watches reading and writing apart, so each has its own
-// one-shot filter
+/// Who waits on one descriptor. kqueue watches reading and writing apart, so each has its own
+/// one-shot filter
 const Waiters = struct {
     reader: Option(Waker) = .none,
     writer: Option(Waker) = .none,

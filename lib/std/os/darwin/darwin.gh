@@ -114,7 +114,7 @@ pub const MAP_PRIVATE: i32 = 0x0002; /// changes are private (copy-on-write)
 pub const MAP_ANON: i32 = 0x1000; /// allocate from anonymous virtual memory
 const MAP_FAILED: ^mut opaque = @ptrFromInt(^mut opaque, @bitCast(usize, -1z)); // ((void *)-1)
 
-// A time as `nanosleep(2)` takes it
+/// A time as `nanosleep(2)` takes it
 const timespec = extern struct { tv_sec: i64, tv_nsec: i64 };
 // <time.h>: counts from boot and stops while asleep, as `mach_absolute_time` does
 const CLOCK_UPTIME_RAW: u32 = 8;
@@ -183,14 +183,14 @@ pub const lseek = fn(h: Handle, off: i64, whence: i32): R(i64) {
     return if (r < 0) .err(last_errno()) else .ok(r);
 };
 
-// Get the `Stat` for an already open file
+/// Get the `Stat` for an already open file
 pub const fstat = fn(file: Handle): R(Stat) {
     let mut s: Stat = undefined;
     let r = sys_fstat(file, ^mut s);
     return if (r < 0) .err(last_errno()) else .ok(s);
 };
 
-// Get the `Stat` for a file at the provided `path`
+/// Get the `Stat` for a file at the provided `path`
 pub const stat = fn(path: [:0]u8): R(Stat) {
     let mut s: Stat = undefined;
     let r = sys_stat(path.ptr, ^mut s);

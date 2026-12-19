@@ -54,7 +54,7 @@ pub const lanes_of = fn(comptime V: type): comptime_int {
     return @typeInfo(V).vector.len;
 };
 
-// The widest vector register the compiled-for CPU is guaranteed to have, in bits; 0 for none
+/// The widest vector register the compiled-for CPU is guaranteed to have, in bits; 0 for none
 const register_bits = fn(): comptime_int {
     @cfg (arch == .x86_64 or arch == .x86) {
         if comptime (builtin.cpu.has(.avx512f)) {

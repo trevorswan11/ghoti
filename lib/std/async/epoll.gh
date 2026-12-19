@@ -13,7 +13,7 @@ const Error = std.io.Error;
 /// What a waiter waits for a descriptor to allow
 pub const Interest = enum { read, write };
 
-// Who waits on one descriptor. At most one reader and one writer at a time
+/// Who waits on one descriptor. At most one reader and one writer at a time
 const Waiters = struct {
     reader: Option(Waker) = .none,
     writer: Option(Waker) = .none,
@@ -21,7 +21,7 @@ const Waiters = struct {
     registered: bool = false,
 };
 
-// What a reader wakes for, a hang-up or error included, so it sees the failure on its retry
+/// What a reader wakes for, a hang-up or error included, so it sees the failure on its retry
 const READ_EVENTS: u32 = linux.EPOLLIN | linux.EPOLLRDHUP | linux.EPOLLERR | linux.EPOLLHUP;
 const WRITE_EVENTS: u32 = linux.EPOLLOUT | linux.EPOLLERR | linux.EPOLLHUP;
 
@@ -142,7 +142,7 @@ pub const Poller = struct {
         return .ok;
     };
 
-    // Tells epoll what the waiters on `fd` want now as one one-shot report
+    /// Tells epoll what the waiters on `fd` want now as one one-shot report
     const update = fn(&mut self, fd: Handle): std.Result(void, Error) {
         let slot = &mut self.table.items[@intCast(usize, fd)];
         let mut events: u32 = 0;

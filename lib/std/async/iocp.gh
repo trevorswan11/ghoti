@@ -79,7 +79,7 @@ impl builtin.Future for Completed {
 }
 
 pub const Poller = struct {
-    // The completion port unless a loop couldn't wait for I/O
+    /// The completion port unless a loop couldn't wait for I/O
     port: Option(Handle),
     /// How many calls are in flight so the loop knows waiting for completions can help
     pub waiting: usize = 0,

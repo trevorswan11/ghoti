@@ -11,12 +11,12 @@ pub const Output = fn(comptime F: type): type {
     return @typeInfo(std.meta.return_type(@TypeOf(F.poll))).union.fields[0].type;
 };
 
-// How many futures a tuple of them holds
+/// How many futures a tuple of them holds
 const count = fn(comptime Fs: type): usize {
     return @typeInfo(Fs).struct.fields.len;
 };
 
-// A tuple of each future's output, each in an `Option` when `optional` is set
+/// A tuple of each future's output, each in an `Option` when `optional` is set
 const Outputs = fn(comptime Fs: type, comptime optional: bool): type {
     const fields = @typeInfo(Fs).struct.fields;
     comptime let mut types: [fields.len]type = undefined;
@@ -30,7 +30,7 @@ const Outputs = fn(comptime Fs: type, comptime optional: bool): type {
     return @Tuple(&types);
 };
 
-// Cancels each future that hasn't finished, keeping what any gives, and tells whether all have
+/// Cancels each future that hasn't finished, keeping what any gives, and tells whether all have
 const cancel_unfinished = fn(
     comptime Fs: type,
     futures: &mut Fs,
@@ -112,7 +112,7 @@ pub const Join = fn(comptime Fs: type): type {
     return struct {
         futures: Fs,
         outputs: Outputs(Fs, true),
-        // Which futures finished, the cancelled ones included
+        /// Which futures finished, the cancelled ones included
         finished: [count(Fs)]bool,
 
         pub const poll = fn(&mut self, cx: &mut Context): Poll(Outputs(Fs, false)) {
@@ -140,7 +140,7 @@ pub const Join = fn(comptime Fs: type): type {
             return .ready(self.unwrapped());
         };
 
-        // Every output, once each future gave one
+        /// Every output, once each future gave one
         const unwrapped = fn(&self): Option(Outputs(Fs, false)) {
             let mut out: Outputs(Fs, false) = undefined;
             unroll for (0..count(Fs)) |i| {
@@ -177,7 +177,7 @@ pub const Race = fn(comptime Fs: type): type {
         futures: Fs,
         outputs: Outputs(Fs, true),
         finished: [count(Fs)]bool,
-        // Set once one finished or the race was cancelled, after which the rest are cancelled
+        /// Set once one finished or the race was cancelled, after which the rest are cancelled
         decided: bool,
 
         pub const poll = fn(&mut self, cx: &mut Context): Poll(Outputs(Fs, true)) {
@@ -238,7 +238,7 @@ pub const race = fn(futures...): Race(@TypeOf(futures)) {
     return .{ .futures = futures, .outputs = outputs, .finished = finished, .decided = false };
 };
 
-// Ready with `value` after `polls` polls that each yield
+/// Ready with `value` after `polls` polls that each yield
 @[testing] const after = async fn(polls: usize, value: i32): i32 {
     let mut i: usize = 0;
     while (i < polls) : (i += 1) {
