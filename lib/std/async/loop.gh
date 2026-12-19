@@ -401,10 +401,12 @@ pub const ReadyFor = struct {
 
     pub const poll = fn(&mut self, cx: &mut Context): Poll(std.Result(void, std.io.Error)) {
         if (!self.armed) {
-            match (self.ev.poller.arm(self.ev.alloc, self.fd, self.interest, cx.waker)) {
-                .ok => {},
-                .err(|e|) => return .ready(.err(e)),
-            }
+            if (self.ev.poller.arm(
+                self.ev.alloc,
+                self.fd,
+                self.interest,
+                cx.waker,
+            ).err_value()) |e| return .ready(.err(e));
             self.armed = true;
             return .pending;
         }

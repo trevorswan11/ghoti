@@ -85,17 +85,10 @@ pub const Poller = struct {
     pub waiting: usize = 0,
 
     pub const init = fn(): std.Result(Poller, Error) {
-        match (win32.winsock_start()) {
-            .ok => {},
-            .err(|e|) => return .err(.from_os(e)),
-        }
-        return match (win32.completion_port()) {
-            .ok(|port|) => .ok(.{ .port = .some(port) }),
-            .err(|e|) => {
-                win32.winsock_end();
-                return .err(.from_os(e));
-            },
-        };
+        win32.winsock_start().map_err(Error.from_os)?;
+        errdefer win32.winsock_end();
+        let port = win32.completion_port().map_err(Error.from_os)?;
+        return .ok(.{ .port = .some(port) });
     };
 
     /// A poller with nothing to poll. Intended for a loop whose clock is virtual
@@ -159,10 +152,7 @@ pub const Poller = struct {
     pub const wait = fn(&mut self, timeout_ms: i32): std.Result(void, Error) {
         let .some(|port|) = self.port else return .ok;
         let mut entries: [64]win32.OverlappedEntry = undefined;
-        let count = match (win32.dequeue(port, entries[..], timeout_ms)) {
-            .ok(|n|) => n,
-            .err(|e|) => return .err(.from_os(e)),
-        };
+        let count = win32.dequeue(port, entries[..], timeout_ms).map_err(std.io.Error.from_os)?;
         for (entries[..count]) |entry| {
             let op = @fieldParentPtr(Completion, "overlapped", entry.overlapped);
             op.done = true;

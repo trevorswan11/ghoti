@@ -77,29 +77,20 @@ pub const File = struct {
 impl io.Reader for File {
     const Error = io.Error;
     pub const read = fn(&mut self, buf: []mut u8): Result(usize, Error) {
-        return match (os.read(self.handle, buf)) {
-            .ok(|n|) => .ok(n),
-            .err(|e|) => .err(.from_os(e)),
-        };
+        return os.read(self.handle, buf).map_err(Error.from_os);
     };
 }
 
 impl io.Writer for File {
     const Error = io.Error;
     pub const write = fn(&mut self, bytes: []u8): Result(usize, Error) {
-        return match (os.write(self.handle, bytes)) {
-            .ok(|n|) => .ok(n),
-            .err(|e|) => .err(.from_os(e)),
-        };
+        return os.write(self.handle, bytes).map_err(Error.from_os);
     };
 }
 
 impl io.Seeker for File {
     const Error = io.Error;
     pub const seek = fn(&mut self, offset: i64, whence: io.Whence): Result(i64, Error) {
-        return match (os.lseek(self.handle, offset, @backingInt(whence))) {
-            .ok(|p|) => .ok(p),
-            .err(|e|) => .err(.from_os(e)),
-        };
+        return os.lseek(self.handle, offset, @backingInt(whence)).map_err(Error.from_os);
     };
 }

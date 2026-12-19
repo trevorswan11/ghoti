@@ -111,10 +111,8 @@ pub const Poller = struct {
     /// descriptor that became ready
     pub const wait = fn(&mut self, timeout_ms: i32): std.Result(void, Error) {
         let mut events: [64]linux.EpollEvent = undefined;
-        let count = match (linux.epoll_wait(self.epoll, events[..], timeout_ms)) {
-            .ok(|n|) => n,
-            .err(|e|) => return .err(.from_os(e)),
-        };
+        let count =
+            linux.epoll_wait(self.epoll, events[..], timeout_ms).map_err(std.io.Error.from_os)?;
         for (events[..count]) |event| {
             let fd = @intCast(Handle, event.data());
             let slot = &mut self.table.items[@intCast(usize, fd)];

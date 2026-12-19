@@ -76,10 +76,7 @@ pub const Poller = struct {
             },
         };
         let mut no_reports: [0]darwin.Kevent = undefined;
-        match (darwin.kevent(self.kq, change[..], no_reports[..], 0)) {
-            .ok => {},
-            .err(|e|) => return .err(.from_os(e)),
-        }
+        _ = darwin.kevent(self.kq, change[..], no_reports[..], 0).map_err(std.io.Error.from_os)?;
         held = .some(waker);
         self.waiting += 1;
         return .ok;
@@ -129,10 +126,9 @@ pub const Poller = struct {
     pub const wait = fn(&mut self, timeout_ms: i32): std.Result(void, Error) {
         let mut events: [64]darwin.Kevent = undefined;
         let no_changes: [0]darwin.Kevent = .{};
-        let count = match (darwin.kevent(self.kq, no_changes[..], events[..], timeout_ms)) {
-            .ok(|n|) => n,
-            .err(|e|) => return .err(.from_os(e)),
-        };
+        let count = darwin.kevent(self.kq, no_changes[..], events[..], timeout_ms).map_err(
+            std.io.Error.from_os,
+        )?;
         for (events[..count]) |event| {
             let slot = &mut self.table.items[event.udata];
             let held =

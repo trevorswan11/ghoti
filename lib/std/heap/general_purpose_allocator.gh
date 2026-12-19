@@ -717,10 +717,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             alignment: Alignment,
             ret_addr: usize,
         ): void {
-            let h = match (self.large_locate(memory, alignment, ret_addr)) {
-                .some(|h|) => h,
-                .none => return,
-            };
+            let .some(|h|) = self.large_locate(memory, alignment, ret_addr) else return;
             self.large_unlink(h);
             self.track_free(memory.len);
             self.backing.raw_free(
@@ -1268,10 +1265,8 @@ test GeneralPurposeAllocator "memory limit" {
         new_len: usize,
         ret_addr: usize,
     ): std.Option(^mut u8) {
-        let p = match (std.heap.page_allocator.raw_alloc(new_len, alignment, ret_addr)) {
-            .some(|p|) => p,
-            .none => return .none,
-        };
+        let .some(|p|) =
+            std.heap.page_allocator.raw_alloc(new_len, alignment, ret_addr) else return .none;
         let n = @min(memory.len, new_len);
         @memcpy(@sliceFromPtr(p, n), memory[..n]);
         std.heap.page_allocator.raw_free(memory, alignment, ret_addr);
