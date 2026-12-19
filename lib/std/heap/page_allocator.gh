@@ -3,6 +3,70 @@ import std;
 /// A horribly inefficient allocator that allocates full OS pages at a time.
 pub const PageAllocator = struct {};
 
+impl std.mem.AllocatorVTable for PageAllocator {
+    pub const alloc = fn(
+        &mut self,
+        len: usize,
+        alignment: std.mem.Alignment,
+        _: usize,
+    ): std.Option(^mut u8) {
+        @assert(len > 0uz, "len must be greater than zero");
+        return match (std.os.alloc_aligned(len, alignment.to_byte_units())) {
+            .ok(|p|) => .some(p),
+            .err => .none,
+        };
+    };
+
+    pub const resize = fn(
+        &mut self,
+        memory: []mut u8,
+        _: std.mem.Alignment,
+        new_len: usize,
+        _: usize,
+    ): bool {
+        @assert(new_len > 0uz, "new_len must be greater than zero");
+        let ps = std.os.page_size();
+        if (new_len > std.math.max_int(usize) - ps) {
+            return false;
+        }
+        let old_pages_len = std.mem.round_up_page(memory.len);
+        let new_pages_len = std.mem.round_up_page(new_len);
+        if (new_pages_len > old_pages_len) return false;
+        // `free` will only see `new_len`, so pages past it must go back now
+        if (new_pages_len < old_pages_len) {
+            if (std.os.shrink(memory.ptr, old_pages_len, new_pages_len) == .err) {
+                @panic("PageAllocator.resize: releasing the shrunk tail failed");
+            }
+        }
+        return true;
+    };
+
+    pub const remap = fn(
+        &mut self,
+        memory: []mut u8,
+        alignment: std.mem.Alignment,
+        new_len: usize,
+        ret_addr: usize,
+    ): std.Option(^mut u8) {
+        if (self.resize(memory, alignment, new_len, ret_addr)) {
+            return .some(memory.ptr);
+        }
+        return .none;
+    };
+
+    pub const free = fn(
+        &mut self,
+        memory: []mut u8,
+        _: std.mem.Alignment,
+        _: usize,
+    ): void {
+        if (memory.len == 0uz) return;
+        if (std.os.free(memory.ptr, memory.len) == .err) {
+            @panic("PageAllocator.free: munmap/VirtualFree failed");
+        }
+    };
+}
+
 test PageAllocator "allocator test framework happy paths" {
     std.heap.test_allocator(std.heap.page_allocator);
 }
@@ -108,70 +172,6 @@ test PageAllocator "oversized and overflowing requests fail cleanly" {
     );
     let top = std.math.max_int(usize);
     @expect(std.heap.page_allocator.raw_alloc(top - 1uz, .@"1", 0uz) == .none, "length overflow");
-}
-
-impl std.mem.AllocatorVTable for PageAllocator {
-    pub const alloc = fn(
-        &mut self,
-        len: usize,
-        alignment: std.mem.Alignment,
-        _: usize,
-    ): std.Option(^mut u8) {
-        @assert(len > 0uz, "len must be greater than zero");
-        return match (std.os.alloc_aligned(len, alignment.to_byte_units())) {
-            .ok(|p|) => .some(p),
-            .err => .none,
-        };
-    };
-
-    pub const resize = fn(
-        &mut self,
-        memory: []mut u8,
-        _: std.mem.Alignment,
-        new_len: usize,
-        _: usize,
-    ): bool {
-        @assert(new_len > 0uz, "new_len must be greater than zero");
-        let ps = std.os.page_size();
-        if (new_len > std.math.max_int(usize) - ps) {
-            return false;
-        }
-        let old_pages_len = std.mem.round_up_page(memory.len);
-        let new_pages_len = std.mem.round_up_page(new_len);
-        if (new_pages_len > old_pages_len) return false;
-        // `free` will only see `new_len`, so pages past it must go back now
-        if (new_pages_len < old_pages_len) {
-            if (std.os.shrink(memory.ptr, old_pages_len, new_pages_len) == .err) {
-                @panic("PageAllocator.resize: releasing the shrunk tail failed");
-            }
-        }
-        return true;
-    };
-
-    pub const remap = fn(
-        &mut self,
-        memory: []mut u8,
-        alignment: std.mem.Alignment,
-        new_len: usize,
-        ret_addr: usize,
-    ): std.Option(^mut u8) {
-        if (self.resize(memory, alignment, new_len, ret_addr)) {
-            return .some(memory.ptr);
-        }
-        return .none;
-    };
-
-    pub const free = fn(
-        &mut self,
-        memory: []mut u8,
-        _: std.mem.Alignment,
-        _: usize,
-    ): void {
-        if (memory.len == 0uz) return;
-        if (std.os.free(memory.ptr, memory.len) == .err) {
-            @panic("PageAllocator.free: munmap/VirtualFree failed");
-        }
-    };
 }
 
 const Alignment = std.mem.Alignment;

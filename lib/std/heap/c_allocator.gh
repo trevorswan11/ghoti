@@ -109,6 +109,61 @@ const to_option = fn(p: ^mut u8): std.Option(^mut u8) {
 /// Stateless and thread safe.
 pub const CAllocator = struct {};
 
+impl std.mem.AllocatorVTable for CAllocator {
+    pub const alloc = fn(
+        &mut self,
+        len: usize,
+        alignment: Alignment,
+        _: usize,
+    ): std.Option(^mut u8) {
+        @assert(len > 0uz, "len must be greater than zero");
+        if (len > MAX_LEN) return .none;
+        if (alignment <= MALLOC_ALIGNMENT) return to_option(c_malloc(len));
+        return over_aligned_alloc(len, alignment);
+    };
+
+    pub const resize = fn(
+        &mut self,
+        memory: []mut u8,
+        alignment: Alignment,
+        new_len: usize,
+        _: usize,
+    ): bool {
+        @assert(new_len > 0uz, "new_len must be greater than zero");
+        // Shrinking keeps the block, and `free` doesn't need the length
+        if (new_len <= memory.len) return true;
+        return new_len <= usable_len(memory.ptr, alignment);
+    };
+
+    pub const remap = fn(
+        &mut self,
+        memory: []mut u8,
+        alignment: Alignment,
+        new_len: usize,
+        ret_addr: usize,
+    ): std.Option(^mut u8) {
+        // `realloc` may copy even when the block could stay, so try in place first
+        if (self.resize(memory, alignment, new_len, ret_addr)) return .some(memory.ptr);
+        if (new_len > MAX_LEN) return .none;
+        if (alignment <= MALLOC_ALIGNMENT) return to_option(c_realloc(memory.ptr, new_len));
+        return over_aligned_realloc(memory.ptr, new_len, alignment);
+    };
+
+    pub const free = fn(
+        &mut self,
+        memory: []mut u8,
+        alignment: Alignment,
+        _: usize,
+    ): void {
+        if (memory.len == 0uz) return;
+        if (alignment <= MALLOC_ALIGNMENT) {
+            c_free(memory.ptr);
+        } else {
+            over_aligned_free(memory.ptr);
+        }
+    };
+}
+
 test CAllocator "allocator test framework happy paths" {
     std.heap.test_allocator(std.heap.c_allocator);
 }
@@ -202,59 +257,4 @@ test CAllocator "backs an arena" {
         buf[i] = @intCast(u64, i);
         @expect(buf[i] == @intCast(u64, i));
     }
-}
-
-impl std.mem.AllocatorVTable for CAllocator {
-    pub const alloc = fn(
-        &mut self,
-        len: usize,
-        alignment: Alignment,
-        _: usize,
-    ): std.Option(^mut u8) {
-        @assert(len > 0uz, "len must be greater than zero");
-        if (len > MAX_LEN) return .none;
-        if (alignment <= MALLOC_ALIGNMENT) return to_option(c_malloc(len));
-        return over_aligned_alloc(len, alignment);
-    };
-
-    pub const resize = fn(
-        &mut self,
-        memory: []mut u8,
-        alignment: Alignment,
-        new_len: usize,
-        _: usize,
-    ): bool {
-        @assert(new_len > 0uz, "new_len must be greater than zero");
-        // Shrinking keeps the block, and `free` doesn't need the length
-        if (new_len <= memory.len) return true;
-        return new_len <= usable_len(memory.ptr, alignment);
-    };
-
-    pub const remap = fn(
-        &mut self,
-        memory: []mut u8,
-        alignment: Alignment,
-        new_len: usize,
-        ret_addr: usize,
-    ): std.Option(^mut u8) {
-        // `realloc` may copy even when the block could stay, so try in place first
-        if (self.resize(memory, alignment, new_len, ret_addr)) return .some(memory.ptr);
-        if (new_len > MAX_LEN) return .none;
-        if (alignment <= MALLOC_ALIGNMENT) return to_option(c_realloc(memory.ptr, new_len));
-        return over_aligned_realloc(memory.ptr, new_len, alignment);
-    };
-
-    pub const free = fn(
-        &mut self,
-        memory: []mut u8,
-        alignment: Alignment,
-        _: usize,
-    ): void {
-        if (memory.len == 0uz) return;
-        if (alignment <= MALLOC_ALIGNMENT) {
-            c_free(memory.ptr);
-        } else {
-            over_aligned_free(memory.ptr);
-        }
-    };
 }

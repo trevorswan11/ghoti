@@ -2341,6 +2341,13 @@ test RawIter "over an empty table" {
     @expect(none.next().is_none());
 }
 
+/// A zeroed `seen` flag per key.
+@[testing] const try_alloc_seen = fn(n: usize): Result([]mut bool, AllocError) {
+    let seen = testing.allocator.alloc(bool, n)?;
+    @memset(seen, false);
+    return .ok(seen);
+};
+
 test RawIter "yields every element exactly once" {
     for ([_]usize{ 1, 3, 7, 8, 20, 1000 }) |n| {
         let mut table: RawTable(Entry) = .new();
@@ -2538,13 +2545,6 @@ test RawExtractIf "over an empty table" {
     let mut iter = table.extract_if();
     @expect(iter.next(all).is_none());
 }
-
-/// A zeroed `seen` flag per key.
-@[testing] const try_alloc_seen = fn(n: usize): Result([]mut bool, AllocError) {
-    let seen = testing.allocator.alloc(bool, n)?;
-    @memset(seen, false);
-    return .ok(seen);
-};
 
 /// Helps spread the tags with a `key`
 @[testing] const mix = fn(key: u64): u64 {

@@ -167,6 +167,8 @@ test Hashable "an anonymous struct hashes its fields in order" {
     comptime @expect(!@implements(@TypeOf(.{ .x = 1.5 }), Hashable));
 }
 
+@[testing, derive(std.cmp.Equatable, Hashable)] const Pair = struct { first: []u8, second: []u8 };
+
 test Hashable "a slice writes its length, then its items" {
     const ab: []u8 = "ab";
     const c: []u8 = "c";
@@ -179,8 +181,6 @@ test Hashable "a slice writes its length, then its items" {
     let view: []mut u8 = buf[..];
     @expect(hash_of(&view) == hash_of(&ab));
 }
-
-@[testing, derive(std.cmp.Equatable, Hashable)] const Pair = struct { first: []u8, second: []u8 };
 
 @[testing, derive(std.cmp.Equatable, Hashable)] const Entry = struct {
     key: u32,

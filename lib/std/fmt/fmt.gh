@@ -72,12 +72,58 @@ test Formatter "keeps a comptime_int's full range" {
     @expect(backing[..stream.pos] == "340282366920938463463374607431768211455-9223372036854775809");
 }
 
+/// Formats with `format` into a scratch buffer and expects `expected`
+@[testing] const check = fn(expected: []u8, comptime fmt: []u8, args...): void {
+    let mut backing: [256]u8 = undefined;
+    match (buf_print(backing[..], fmt, args...)) {
+        .ok(|written|) => {
+            if (expected != written) {
+                _ = std.io.eprintln("expected '{}' but got '{}'", expected, written);
+                @expect(false);
+            }
+        },
+        .err(|e|) => {
+            _ = std.io.eprintln("expected '{}' but formatting failed with {}", expected, e);
+            @expect(false, "format failed");
+        },
+    }
+};
+
+/// Nested format strings, and padding the whole of what they write
+@[testing] const Span = struct {
+    pub lo: u32,
+    pub hi: u32,
+};
+
+@[testing] impl Display for Span {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        return f.padded(
+            self,
+            fn(span: &Span, inner: &mut Formatter): Result(void, Error) {
+                return inner.print("{}..{}", span.lo, span.hi);
+            },
+        );
+    };
+}
+
 test Formatter "print nests a format string and padded pads what it writes" {
     let span: Span = .{ .lo = 2, .hi = 10 };
     check("2..10", "{}", span);
     check("   2..10", "{:>8}", span);
     check("*2..10**", "{:*^8}", span);
     check("2..10", "{:2}", span);
+}
+
+/// Only `Debug`, and through the builder its derive would use
+@[testing] const Celsius = struct {
+    pub degrees: i32,
+};
+
+@[testing] impl Debug for Celsius {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        let mut s = f.debug_struct();
+        return s.field("degrees", self.degrees).field("unit", "C").finish();
+    };
 }
 
 test Formatter "the builders a hand-written impl uses" {
@@ -110,6 +156,22 @@ test {
 /// - Native types implement it already
 pub const Display =
     interface { pub const format = fn(&self, f: &mut Formatter): Result(void, Error); };
+
+@[testing, derive(Debug)] const Point = struct {
+    pub x: i32,
+    pub y: i32,
+};
+
+// The spec reaches the fields, so `{:+}` signs both
+@[testing] impl Display for Point {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        f.write_byte('(')?;
+        f.value(self.x)?;
+        f.write_all(", ")?;
+        f.value(self.y)?;
+        return f.write_byte(')');
+    };
+}
 
 test Display "formats a user type" {
     let p: Point = .{ .x = 3, .y = -4 };
@@ -172,6 +234,13 @@ pub const Debug = interface {
     };
 };
 
+@[testing, derive(Debug)] const Slot = struct {
+    pub num: u32,
+    pub count: i32,
+};
+
+@[testing, derive(Debug)] const Empty = struct {};
+
 test Debug "derived for a struct" {
     let s: Slot = .{ .num = 10, .count = 2 };
     check(".{ .num = 10, .count = 2 }", "{:?}", s);
@@ -179,6 +248,12 @@ test Debug "derived for a struct" {
     check(".{ }", "{:?}", Empty{});
     check(".{ }", "{:#?}", Empty{});
 }
+
+@[testing, derive(Debug)] const Shelf = struct {
+    pub slot: Slot,
+    pub label: []u8,
+    pub at: Point,
+};
 
 test Debug "derived for nested structs, with the fields' own impls" {
     let shelf: Shelf =
@@ -206,6 +281,16 @@ test Debug "derived for nested structs, with the fields' own impls" {
     );
 }
 
+@[testing, derive(Debug)] const Shape = union(enum) {
+    circle: u32,
+    rect: Slot,
+    empty: void,
+};
+
+@[testing, derive(Debug)] const Raw = union(void) { a: u32, b: f32 };
+
+@[testing, derive(Debug)] const Hue = enum { red, green };
+
 test Debug "derived for unions and enums" {
     let circle: Shape = .{ .circle = 5 };
     let rect: Shape = .{ .rect = .{ .num = 2, .count = 4 } };
@@ -219,6 +304,10 @@ test Debug "derived for unions and enums" {
     check("green", "{:?}", Hue.green);
     check("[red, green]", "{:?}", [_]Hue{ .red, .green });
 }
+
+@[testing, derive(Debug)] const Boxed = fn(comptime T: type): type {
+    return struct { pub inner: T };
+};
 
 test Debug "derived for a type constructor's instances whose fields allow it" {
     let b: Boxed(i32) = .{ .inner = 4 };
@@ -258,6 +347,13 @@ test Debug "an anonymous struct reads as the literal that makes it" {
 /// A field marker that leaves the field out of a derived `Debug`
 pub const Skip = struct {};
 
+/// `Span` has no `Debug`, which a skipped field doesn't need
+@[testing, derive(Debug)] const Cached = struct {
+    pub key: u32,
+    @[mark(Skip)] pub scratch: Span,
+    @[mark(std.cmp.Skip)] pub hits: u32,
+};
+
 test Skip "leaves a field out of a derived Debug, where std.cmp.Skip doesn't" {
     let c: Cached = .{ .key = 1, .scratch = .{ .lo = 0, .hi = 1 }, .hits = 3 };
     check(".{ .key = 1, .hits = 3 }", "{:?}", c);
@@ -295,23 +391,6 @@ pub const format = fn(w: &mut impl Writer, comptime fmt: []u8, args...): Result(
         cursor = parsed.next;
     }
     return .ok;
-};
-
-/// Formats with `format` into a scratch buffer and expects `expected`
-@[testing] const check = fn(expected: []u8, comptime fmt: []u8, args...): void {
-    let mut backing: [256]u8 = undefined;
-    match (buf_print(backing[..], fmt, args...)) {
-        .ok(|written|) => {
-            if (expected != written) {
-                _ = std.io.eprintln("expected '{}' but got '{}'", expected, written);
-                @expect(false);
-            }
-        },
-        .err(|e|) => {
-            _ = std.io.eprintln("expected '{}' but formatting failed with {}", expected, e);
-            @expect(false, "format failed");
-        },
-    }
 };
 
 /// Formats with `format` and expects it to fail with `expected`
@@ -463,6 +542,18 @@ test format "reports runtime spec errors" {
     check_err(.bad_arg, "{:c}", 300u16);
     let mut tiny: [2]u8 = undefined;
     @expect(buf_print(tiny[..], "{}", 12345) == .err);
+}
+
+/// A writer with room for nothing, so every write fails
+@[testing] const Full = struct {};
+
+@[testing] impl std.io.Writer for Full {
+    const Error = std.io.Error;
+    pub const write = fn(&mut self, bytes: []u8): std.Result(usize, std.io.Error) {
+        _ = self;
+        _ = bytes;
+        return .err(.no_space);
+    };
 }
 
 test format "a failing writer's error reaches the caller" {
@@ -726,94 +817,3 @@ const wrapped = fn(f: &mut Formatter, open: []u8, inner: auto): Result(void, Err
     f.debug(inner)?;
     return f.write_byte(')');
 };
-
-@[testing, derive(Debug)] const Point = struct {
-    pub x: i32,
-    pub y: i32,
-};
-
-// The spec reaches the fields, so `{:+}` signs both
-@[testing] impl Display for Point {
-    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        f.write_byte('(')?;
-        f.value(self.x)?;
-        f.write_all(", ")?;
-        f.value(self.y)?;
-        return f.write_byte(')');
-    };
-}
-
-/// Only `Debug`, and through the builder its derive would use
-@[testing] const Celsius = struct {
-    pub degrees: i32,
-};
-
-@[testing] impl Debug for Celsius {
-    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        let mut s = f.debug_struct();
-        return s.field("degrees", self.degrees).field("unit", "C").finish();
-    };
-}
-
-/// Nested format strings, and padding the whole of what they write
-@[testing] const Span = struct {
-    pub lo: u32,
-    pub hi: u32,
-};
-
-@[testing] impl Display for Span {
-    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        return f.padded(
-            self,
-            fn(span: &Span, inner: &mut Formatter): Result(void, Error) {
-                return inner.print("{}..{}", span.lo, span.hi);
-            },
-        );
-    };
-}
-
-@[testing, derive(Debug)] const Slot = struct {
-    pub num: u32,
-    pub count: i32,
-};
-
-@[testing, derive(Debug)] const Shelf = struct {
-    pub slot: Slot,
-    pub label: []u8,
-    pub at: Point,
-};
-
-@[testing, derive(Debug)] const Shape = union(enum) {
-    circle: u32,
-    rect: Slot,
-    empty: void,
-};
-
-@[testing, derive(Debug)] const Raw = union(void) { a: u32, b: f32 };
-
-@[testing, derive(Debug)] const Empty = struct {};
-
-@[testing, derive(Debug)] const Hue = enum { red, green };
-
-/// `Span` has no `Debug`, which a skipped field doesn't need
-@[testing, derive(Debug)] const Cached = struct {
-    pub key: u32,
-    @[mark(Skip)] pub scratch: Span,
-    @[mark(std.cmp.Skip)] pub hits: u32,
-};
-
-@[testing, derive(Debug)] const Boxed = fn(comptime T: type): type {
-    return struct { pub inner: T };
-};
-
-/// A writer with room for nothing, so every write fails
-@[testing] const Full = struct {};
-
-@[testing] impl std.io.Writer for Full {
-    const Error = std.io.Error;
-    pub const write = fn(&mut self, bytes: []u8): std.Result(usize, std.io.Error) {
-        _ = self;
-        _ = bytes;
-        return .err(.no_space);
-    };
-}

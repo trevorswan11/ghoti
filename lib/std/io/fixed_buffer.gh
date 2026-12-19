@@ -10,6 +10,51 @@ pub const FixedBufferStream = struct {
     pub pos: usize = 0,
 };
 
+impl io.Reader for FixedBufferStream {
+    const Error = io.Error;
+    pub const read = fn(&mut self, out: []mut u8): Result(usize, Error) {
+        let remaining = self.buf.len - self.pos;
+        let n = @min(out.len, remaining);
+
+        @memcpy(out[..n], self.buf[self.pos..self.pos + n]);
+        self.pos += n;
+        return .ok(n);
+    };
+}
+
+impl io.Writer for FixedBufferStream {
+    const Error = io.Error;
+    pub const write = fn(&mut self, bytes: []u8): Result(usize, Error) {
+        let room = self.buf.len - self.pos;
+        if (room == 0 and bytes.len > 0) {
+            return .err(.no_space);
+        }
+        let n = @min(bytes.len, room);
+
+        @memcpy(self.buf[self.pos..self.pos + n], bytes[..n]);
+        self.pos += n;
+        return .ok(n);
+    };
+}
+
+impl io.Seeker for FixedBufferStream {
+    const Error = io.Error;
+    pub const seek = fn(&mut self, offset: i64, whence: io.Whence): Result(i64, Error) {
+        let base: i64 = match (whence) {
+            .start => 0,
+            .current => @intCast(i64, self.pos),
+            .end => @intCast(i64, self.buf.len),
+        };
+
+        let target = base + offset;
+        if (target < 0 or target > @intCast(i64, self.buf.len)) {
+            return .err(.invalid_input);
+        }
+        self.pos = @intCast(usize, target);
+        return .ok(target);
+    };
+}
+
 test FixedBufferStream "write, seek-to-start, read roundtrips the bytes" {
     let mut backing: [32]u8 = undefined;
     let mut s: FixedBufferStream = .{ .buf = backing[..] };
@@ -90,49 +135,4 @@ test FixedBufferStream.seek "out of range is invalid_input; one-past-end is allo
     @expect(match (s.seek(5i64, .start)) { .ok => false, .err(|e|) => e == .invalid_input });
     @expect(match (s.seek(1i64, .end)) { .ok => false, .err(|e|) => e == .invalid_input });
     @expect(s.seek(0i64, .end) == .ok(4i64)); // one-past OK
-}
-
-impl io.Reader for FixedBufferStream {
-    const Error = io.Error;
-    pub const read = fn(&mut self, out: []mut u8): Result(usize, Error) {
-        let remaining = self.buf.len - self.pos;
-        let n = @min(out.len, remaining);
-
-        @memcpy(out[..n], self.buf[self.pos..self.pos + n]);
-        self.pos += n;
-        return .ok(n);
-    };
-}
-
-impl io.Writer for FixedBufferStream {
-    const Error = io.Error;
-    pub const write = fn(&mut self, bytes: []u8): Result(usize, Error) {
-        let room = self.buf.len - self.pos;
-        if (room == 0 and bytes.len > 0) {
-            return .err(.no_space);
-        }
-        let n = @min(bytes.len, room);
-
-        @memcpy(self.buf[self.pos..self.pos + n], bytes[..n]);
-        self.pos += n;
-        return .ok(n);
-    };
-}
-
-impl io.Seeker for FixedBufferStream {
-    const Error = io.Error;
-    pub const seek = fn(&mut self, offset: i64, whence: io.Whence): Result(i64, Error) {
-        let base: i64 = match (whence) {
-            .start => 0,
-            .current => @intCast(i64, self.pos),
-            .end => @intCast(i64, self.buf.len),
-        };
-
-        let target = base + offset;
-        if (target < 0 or target > @intCast(i64, self.buf.len)) {
-            return .err(.invalid_input);
-        }
-        self.pos = @intCast(usize, target);
-        return .ok(target);
-    };
 }

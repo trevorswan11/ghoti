@@ -6,6 +6,55 @@ import std;
 
 pub const ComptimeAllocator = struct {};
 
+impl std.mem.AllocatorVTable for ComptimeAllocator {
+    pub const alloc = fn(
+        &mut self,
+        len: usize,
+        alignment: std.mem.Alignment,
+        _: usize,
+    ): std.Option(^mut u8) {
+        if comptime {
+            return .some(@comptimeAlloc(len, alignment.to_byte_units()));
+        }
+        @panic("std.heap.comptime_allocator only works at compile time");
+    };
+
+    /// A block keeps the length it was made with.
+    pub const resize = fn(
+        &mut self,
+        _: []mut u8,
+        _: std.mem.Alignment,
+        _: usize,
+        _: usize,
+    ): bool {
+        return false;
+    };
+
+    /// Callers allocate, copy and free instead.
+    pub const remap = fn(
+        &mut self,
+        _: []mut u8,
+        _: std.mem.Alignment,
+        _: usize,
+        _: usize,
+    ): std.Option(^mut u8) {
+        return .none;
+    };
+
+    pub const free = fn(
+        &mut self,
+        memory: []mut u8,
+        _: std.mem.Alignment,
+        _: usize,
+    ): void {
+        if comptime {
+            @comptimeFree(memory.ptr);
+            return;
+        }
+        @panic("std.heap.comptime_allocator only works at compile time");
+    };
+}
+
 @[testing]
 const sum_of_squares = fn(allocator: std.mem.Allocator, n: usize): std.Result(usize, std.AnyError) {
     let mut list: std.ArrayList(usize) = .new();
@@ -175,6 +224,15 @@ test ComptimeAllocator "an empty HashMap's shared table is read at compile time"
     return .none;
 };
 
+test ComptimeAllocator "a HashMap built at compile time is a const searched at runtime" {
+    @expect(classify("while") == .some(.while));
+    @expect(classify("struct") == .none);
+    @expect(KEYWORDS.len() == 5uz);
+
+    const at_compile_time = classify("fn");
+    @expect(at_compile_time == .some(.fn));
+}
+
 @[testing] const primes_of = fn(
     allocator: std.mem.Allocator,
 ): std.Result(std.HashSet(u32).Frozen, std.AnyError) {
@@ -196,15 +254,6 @@ test ComptimeAllocator "an empty HashMap's shared table is read at compile time"
     return .ok(set.frozen());
 };
 
-test ComptimeAllocator "a HashMap built at compile time is a const searched at runtime" {
-    @expect(classify("while") == .some(.while));
-    @expect(classify("struct") == .none);
-    @expect(KEYWORDS.len() == 5uz);
-
-    const at_compile_time = classify("fn");
-    @expect(at_compile_time == .some(.fn));
-}
-
 test ComptimeAllocator "a HashSet built at compile time is a const searched at runtime" {
     const small_primes = primes_of(std.heap.comptime_allocator)?;
     let seven: u32 = 7;
@@ -212,53 +261,4 @@ test ComptimeAllocator "a HashSet built at compile time is a const searched at r
     @expect(small_primes.contains(&seven));
     @expect(!small_primes.contains(&nine));
     @expect(small_primes.len() == 25uz);
-}
-
-impl std.mem.AllocatorVTable for ComptimeAllocator {
-    pub const alloc = fn(
-        &mut self,
-        len: usize,
-        alignment: std.mem.Alignment,
-        _: usize,
-    ): std.Option(^mut u8) {
-        if comptime {
-            return .some(@comptimeAlloc(len, alignment.to_byte_units()));
-        }
-        @panic("std.heap.comptime_allocator only works at compile time");
-    };
-
-    /// A block keeps the length it was made with.
-    pub const resize = fn(
-        &mut self,
-        _: []mut u8,
-        _: std.mem.Alignment,
-        _: usize,
-        _: usize,
-    ): bool {
-        return false;
-    };
-
-    /// Callers allocate, copy and free instead.
-    pub const remap = fn(
-        &mut self,
-        _: []mut u8,
-        _: std.mem.Alignment,
-        _: usize,
-        _: usize,
-    ): std.Option(^mut u8) {
-        return .none;
-    };
-
-    pub const free = fn(
-        &mut self,
-        memory: []mut u8,
-        _: std.mem.Alignment,
-        _: usize,
-    ): void {
-        if comptime {
-            @comptimeFree(memory.ptr);
-            return;
-        }
-        @panic("std.heap.comptime_allocator only works at compile time");
-    };
 }

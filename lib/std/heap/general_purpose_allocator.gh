@@ -816,6 +816,79 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
     };
 };
 
+impl(comptime config: Config) mem.AllocatorVTable for GeneralPurposeAllocator(config) {
+    pub const alloc = fn(
+        &mut self,
+        len: usize,
+        alignment: Alignment,
+        ret_addr: usize,
+    ): std.Option(^mut u8) {
+        @assert(len > 0uz, "len must be greater than zero");
+        if (!self.limit_allows(len)) return .none;
+        let addr = match (@This().size_class(len, alignment)) {
+            .some(|class|) => if comptime (config.safety)
+                self.debug_alloc(class, len, alignment, ret_addr)
+                else self.fast_alloc(class, ret_addr),
+            .none => self.large_alloc(len, alignment, ret_addr),
+        };
+        if (addr == 0uz) return .none;
+        self.track_alloc(len);
+        return .some(@ptrFromInt(^mut u8, addr));
+    };
+
+    pub const resize = fn(
+        &mut self,
+        memory: []mut u8,
+        alignment: Alignment,
+        new_len: usize,
+        ret_addr: usize,
+    ): bool {
+        @assert(new_len > 0uz, "new_len must be greater than zero");
+        return match (@This().size_class(memory.len, alignment)) {
+            .some(|class|) => self.small_resize(class, memory, alignment, new_len, ret_addr),
+            .none => self.large_resize(memory, alignment, new_len, ret_addr, false) != 0uz,
+        };
+    };
+
+    pub const remap = fn(
+        &mut self,
+        memory: []mut u8,
+        alignment: Alignment,
+        new_len: usize,
+        ret_addr: usize,
+    ): std.Option(^mut u8) {
+        @assert(new_len > 0uz, "new_len must be greater than zero");
+        let addr = match (@This().size_class(memory.len, alignment)) {
+            .some(|class|) => if (self.small_resize(class, memory, alignment, new_len, ret_addr))
+                @intFromPtr(memory.ptr)
+                else 0uz,
+            .none => self.large_resize(memory, alignment, new_len, ret_addr, true),
+        };
+        if (addr == 0uz) return .none;
+        return .some(@ptrFromInt(^mut u8, addr));
+    };
+
+    pub const free = fn(
+        &mut self,
+        memory: []mut u8,
+        alignment: Alignment,
+        ret_addr: usize,
+    ): void {
+        if (memory.len == 0uz) return;
+        match (@This().size_class(memory.len, alignment)) {
+            .some(|class|) => {
+                if comptime (config.safety) {
+                    self.debug_free(class, memory, alignment, ret_addr);
+                } else {
+                    self.fast_free(class, @intFromPtr(memory.ptr));
+                    self.track_free(memory.len);
+                }
+            },
+            .none => self.large_free(memory, alignment, ret_addr),
+        }
+    };
+}
+
 test GeneralPurposeAllocator "allocator test suite, debug" {
     let mut gpa: GeneralPurposeAllocator(.{ .safety = true }) = .{};
     std.heap.test_allocator(gpa.allocator());
@@ -931,6 +1004,41 @@ test GeneralPurposeAllocator "fills a slab of every class" {
     }
     @expect(!gpa.deinit());
 }
+
+/// Records safety errors so tests can provoke them without panicking
+@[testing] let mut safety_errors: usize = 0uz;
+
+@[testing] let mut leaks: usize = 0uz;
+
+@[testing] let mut leaked_bytes: usize = 0uz;
+
+@[testing] const reset_records = fn(): void {
+    safety_errors = 0uz;
+    leaks = 0uz;
+    leaked_bytes = 0uz;
+};
+
+@[testing] let mut last_report: SafetyReport = undefined;
+
+@[testing] const record_safety_error = fn(report: SafetyReport): void {
+    safety_errors += 1uz;
+    last_report = report;
+};
+
+@[testing] let mut last_leak: Leak = undefined;
+
+@[testing] const record_leak = fn(leak: Leak): void {
+    leaks += 1uz;
+    leaked_bytes += leak.len;
+    last_leak = leak;
+};
+
+@[testing] const Recording = GeneralPurposeAllocator(.{
+    .safety = true,
+    .on_safety_error = record_safety_error,
+    .on_leak = record_leak,
+    .capture_return_address = true,
+});
 
 test GeneralPurposeAllocator "double free" {
     reset_records();
@@ -1120,6 +1228,52 @@ test GeneralPurposeAllocator "memory limit" {
     @expect(!gpa.deinit());
 }
 
+/// Moves every growing remap, so the GPA has to re-link a moved large header
+@[testing] const MovingAllocator = struct {
+    pub moves: usize = 0uz,
+};
+
+@[testing] impl mem.AllocatorVTable for MovingAllocator {
+    pub const alloc = fn(
+        &mut self,
+        len: usize,
+        alignment: Alignment,
+        ret_addr: usize,
+    ): std.Option(^mut u8) {
+        return std.heap.page_allocator.raw_alloc(len, alignment, ret_addr);
+    };
+
+    pub const resize = fn(
+        &mut self,
+        memory: []mut u8,
+        alignment: Alignment,
+        new_len: usize,
+        ret_addr: usize,
+    ): bool {
+        return std.heap.page_allocator.raw_resize(memory, alignment, new_len, ret_addr);
+    };
+
+    pub const remap = fn(
+        &mut self,
+        memory: []mut u8,
+        alignment: Alignment,
+        new_len: usize,
+        ret_addr: usize,
+    ): std.Option(^mut u8) {
+        let .some(|p|) =
+            std.heap.page_allocator.raw_alloc(new_len, alignment, ret_addr) else return .none;
+        let n = @min(memory.len, new_len);
+        @memcpy(@sliceFromPtr(p, n), memory[..n]);
+        std.heap.page_allocator.raw_free(memory, alignment, ret_addr);
+        self.moves += 1uz;
+        return .some(p);
+    };
+
+    pub const free = fn(&mut self, memory: []mut u8, alignment: Alignment, ret_addr: usize): void {
+        std.heap.page_allocator.raw_free(memory, alignment, ret_addr);
+    };
+}
+
 test GeneralPurposeAllocator "remap re-links a moved large allocation" {
     reset_records();
     let mut moving: MovingAllocator = .{};
@@ -1223,195 +1377,6 @@ test GeneralPurposeAllocator "random stress" {
     @expect(!moved.deinit());
 }
 
-test GeneralPurposeAllocator "out of memory at every backing call" {
-    oom_at_every_backing_call(true);
-    oom_at_every_backing_call(false);
-}
-
-impl(comptime config: Config) mem.AllocatorVTable for GeneralPurposeAllocator(config) {
-    pub const alloc = fn(
-        &mut self,
-        len: usize,
-        alignment: Alignment,
-        ret_addr: usize,
-    ): std.Option(^mut u8) {
-        @assert(len > 0uz, "len must be greater than zero");
-        if (!self.limit_allows(len)) return .none;
-        let addr = match (@This().size_class(len, alignment)) {
-            .some(|class|) => if comptime (config.safety)
-                self.debug_alloc(class, len, alignment, ret_addr)
-                else self.fast_alloc(class, ret_addr),
-            .none => self.large_alloc(len, alignment, ret_addr),
-        };
-        if (addr == 0uz) return .none;
-        self.track_alloc(len);
-        return .some(@ptrFromInt(^mut u8, addr));
-    };
-
-    pub const resize = fn(
-        &mut self,
-        memory: []mut u8,
-        alignment: Alignment,
-        new_len: usize,
-        ret_addr: usize,
-    ): bool {
-        @assert(new_len > 0uz, "new_len must be greater than zero");
-        return match (@This().size_class(memory.len, alignment)) {
-            .some(|class|) => self.small_resize(class, memory, alignment, new_len, ret_addr),
-            .none => self.large_resize(memory, alignment, new_len, ret_addr, false) != 0uz,
-        };
-    };
-
-    pub const remap = fn(
-        &mut self,
-        memory: []mut u8,
-        alignment: Alignment,
-        new_len: usize,
-        ret_addr: usize,
-    ): std.Option(^mut u8) {
-        @assert(new_len > 0uz, "new_len must be greater than zero");
-        let addr = match (@This().size_class(memory.len, alignment)) {
-            .some(|class|) => if (self.small_resize(class, memory, alignment, new_len, ret_addr))
-                @intFromPtr(memory.ptr)
-                else 0uz,
-            .none => self.large_resize(memory, alignment, new_len, ret_addr, true),
-        };
-        if (addr == 0uz) return .none;
-        return .some(@ptrFromInt(^mut u8, addr));
-    };
-
-    pub const free = fn(
-        &mut self,
-        memory: []mut u8,
-        alignment: Alignment,
-        ret_addr: usize,
-    ): void {
-        if (memory.len == 0uz) return;
-        match (@This().size_class(memory.len, alignment)) {
-            .some(|class|) => {
-                if comptime (config.safety) {
-                    self.debug_free(class, memory, alignment, ret_addr);
-                } else {
-                    self.fast_free(class, @intFromPtr(memory.ptr));
-                    self.track_free(memory.len);
-                }
-            },
-            .none => self.large_free(memory, alignment, ret_addr),
-        }
-    };
-}
-
-@[testing] const FailingAllocator = std.testing.FailingAllocator;
-
-/// Records safety errors so tests can provoke them without panicking
-@[testing] let mut safety_errors: usize = 0uz;
-@[testing] let mut last_report: SafetyReport = undefined;
-@[testing] const record_safety_error = fn(report: SafetyReport): void {
-    safety_errors += 1uz;
-    last_report = report;
-};
-
-@[testing] let mut leaks: usize = 0uz;
-@[testing] let mut leaked_bytes: usize = 0uz;
-@[testing] let mut last_leak: Leak = undefined;
-@[testing] const record_leak = fn(leak: Leak): void {
-    leaks += 1uz;
-    leaked_bytes += leak.len;
-    last_leak = leak;
-};
-
-@[testing] const reset_records = fn(): void {
-    safety_errors = 0uz;
-    leaks = 0uz;
-    leaked_bytes = 0uz;
-};
-
-@[testing] const Recording = GeneralPurposeAllocator(.{
-    .safety = true,
-    .on_safety_error = record_safety_error,
-    .on_leak = record_leak,
-    .capture_return_address = true,
-});
-
-/// Allocates through the raw interface so tests choose the alignment at runtime
-const raw_alloc = fn(a: Allocator, len: usize, alignment: Alignment): []mut u8 {
-    return match (a.raw_alloc(len, alignment, 0uz)) {
-        .some(|p|) => @sliceFromPtr(p, len),
-        .none => @panic("allocation failed"),
-    };
-};
-
-/// Moves every growing remap, so the GPA has to re-link a moved large header
-@[testing] const MovingAllocator = struct {
-    pub moves: usize = 0uz,
-};
-
-@[testing] impl mem.AllocatorVTable for MovingAllocator {
-    pub const alloc = fn(
-        &mut self,
-        len: usize,
-        alignment: Alignment,
-        ret_addr: usize,
-    ): std.Option(^mut u8) {
-        return std.heap.page_allocator.raw_alloc(len, alignment, ret_addr);
-    };
-
-    pub const resize = fn(
-        &mut self,
-        memory: []mut u8,
-        alignment: Alignment,
-        new_len: usize,
-        ret_addr: usize,
-    ): bool {
-        return std.heap.page_allocator.raw_resize(memory, alignment, new_len, ret_addr);
-    };
-
-    pub const remap = fn(
-        &mut self,
-        memory: []mut u8,
-        alignment: Alignment,
-        new_len: usize,
-        ret_addr: usize,
-    ): std.Option(^mut u8) {
-        let .some(|p|) =
-            std.heap.page_allocator.raw_alloc(new_len, alignment, ret_addr) else return .none;
-        let n = @min(memory.len, new_len);
-        @memcpy(@sliceFromPtr(p, n), memory[..n]);
-        std.heap.page_allocator.raw_free(memory, alignment, ret_addr);
-        self.moves += 1uz;
-        return .some(p);
-    };
-
-    pub const free = fn(&mut self, memory: []mut u8, alignment: Alignment, ret_addr: usize): void {
-        std.heap.page_allocator.raw_free(memory, alignment, ret_addr);
-    };
-}
-
-@[testing] const oom_at_every_backing_call = fn(comptime safety: bool): void {
-    let mut index = 0uz;
-    while (true) {
-        let mut failing: FailingAllocator(.{}) = .new(std.heap.page_allocator);
-        // A runtime fail index: count successes and stop the test at `index`
-        let mut limited: LimitedAllocator = .{ .inner = failing.allocator(), .remaining = index };
-        let mut gpa: GeneralPurposeAllocator(.{ .safety = safety }) =
-            .new(.{ .vtable = ^mut limited });
-        let a = gpa.allocator();
-        let mut completed = true;
-        let small = a.alloc(u8, 100uz);
-        let big = a.alloc(u8, 100000uz);
-        let other = a.alloc(u64, 3uz);
-        if (small == .err or big == .err or other == .err) completed = false;
-        if (small) |s| a.free(s);
-        if (big) |b| a.free(b);
-        if (other) |o| a.free(o);
-        @expect(!gpa.deinit());
-        @expect(failing.allocations == failing.deallocations, "nothing leaked from backing");
-        if (completed) break;
-        index += 1uz;
-    }
-    @expect(index == 3uz, "three backing calls: two slabs and one large block");
-};
-
 /// Fails every allocation once `remaining` reaches zero
 @[testing] const LimitedAllocator = struct {
     pub inner: Allocator,
@@ -1454,3 +1419,43 @@ const raw_alloc = fn(a: Allocator, len: usize, alignment: Alignment): []mut u8 {
         self.inner.raw_free(memory, alignment, ret_addr);
     };
 }
+
+@[testing] const oom_at_every_backing_call = fn(comptime safety: bool): void {
+    let mut index = 0uz;
+    while (true) {
+        let mut failing: FailingAllocator(.{}) = .new(std.heap.page_allocator);
+        // A runtime fail index: count successes and stop the test at `index`
+        let mut limited: LimitedAllocator = .{ .inner = failing.allocator(), .remaining = index };
+        let mut gpa: GeneralPurposeAllocator(.{ .safety = safety }) =
+            .new(.{ .vtable = ^mut limited });
+        let a = gpa.allocator();
+        let mut completed = true;
+        let small = a.alloc(u8, 100uz);
+        let big = a.alloc(u8, 100000uz);
+        let other = a.alloc(u64, 3uz);
+        if (small == .err or big == .err or other == .err) completed = false;
+        if (small) |s| a.free(s);
+        if (big) |b| a.free(b);
+        if (other) |o| a.free(o);
+        @expect(!gpa.deinit());
+        @expect(failing.allocations == failing.deallocations, "nothing leaked from backing");
+        if (completed) break;
+        index += 1uz;
+    }
+    @expect(index == 3uz, "three backing calls: two slabs and one large block");
+};
+
+test GeneralPurposeAllocator "out of memory at every backing call" {
+    oom_at_every_backing_call(true);
+    oom_at_every_backing_call(false);
+}
+
+@[testing] const FailingAllocator = std.testing.FailingAllocator;
+
+/// Allocates through the raw interface so tests choose the alignment at runtime
+const raw_alloc = fn(a: Allocator, len: usize, alignment: Alignment): []mut u8 {
+    return match (a.raw_alloc(len, alignment, 0uz)) {
+        .some(|p|) => @sliceFromPtr(p, len),
+        .none => @panic("allocation failed"),
+    };
+};

@@ -154,6 +154,15 @@ test find "agrees with a plain loop across block boundaries" {
     check_against_loops(f32);
 }
 
+/// A type `==` reaches through `PartialEquatable`, which the vector loops can't scan
+@[testing] const Point = struct { x: i32 };
+
+@[testing] impl std.cmp.PartialEquatable for Point {
+    pub const eq = fn(&self, other: &Point): bool {
+        return self.x == other.x;
+    };
+}
+
 test find "over a slice that isn't vectorized" {
     const P = Point;
     const ps = [_]P{ .{ .x = 1 }, .{ .x = 2 }, .{ .x = 3 }, .{ .x = 2 } };
@@ -896,12 +905,3 @@ const count_up_to = fn(
     }
     return found;
 };
-
-/// A type `==` reaches through `PartialEquatable`, which the vector loops can't scan
-@[testing] const Point = struct { x: i32 };
-
-@[testing] impl std.cmp.PartialEquatable for Point {
-    pub const eq = fn(&self, other: &Point): bool {
-        return self.x == other.x;
-    };
-}

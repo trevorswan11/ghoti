@@ -104,26 +104,6 @@ pub const render = fn(buf: []mut u8, value: auto, options: Options): Result([]u8
     }
 };
 
-/// Formats `value` with `format` and expects `expected`
-@[testing] const check_fmt = fn(value: auto, spec: std.fmt.Spec, expected: []u8): void {
-    let mut backing: [128]u8 = undefined;
-    let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
-    match (format(&mut stream, value, spec)) {
-        .ok => @expect(expected == backing[..stream.pos]),
-        .err => @expect(false, "format failed"),
-    }
-};
-
-/// Formats `value` with `format` and expects it to fail with `expected`
-@[testing] const check_fmt_err = fn(value: auto, spec: std.fmt.Spec, expected: Error): void {
-    let mut backing: [128]u8 = undefined;
-    let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
-    match (format(&mut stream, value, spec)) {
-        .ok => @expect(false, "format succeeded"),
-        .err(|e|) => @expect(e == expected),
-    }
-};
-
 test render "f32" {
     check(f32, 0.0, "0e0");
     check(f32, -0.0, "-0e0");
@@ -356,6 +336,16 @@ pub const format = fn(
     return std.fmt.pad_number(w, spec, signed_body, sign_len);
 };
 
+/// Formats `value` with `format` and expects `expected`
+@[testing] const check_fmt = fn(value: auto, spec: std.fmt.Spec, expected: []u8): void {
+    let mut backing: [128]u8 = undefined;
+    let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
+    match (format(&mut stream, value, spec)) {
+        .ok => @expect(expected == backing[..stream.pos]),
+        .err => @expect(false, "format failed"),
+    }
+};
+
 test format "float to decimal with zero precision" {
     check_fmt(5.0f64, .{ .precision = .some(0) }, "5");
     check_fmt(6.0f64, .{ .precision = .some(0) }, "6");
@@ -390,6 +380,16 @@ test format "nan and inf ignore zero padding" {
     check_fmt(std.math.inf(f64), .{ .width = .some(6), .zero = true, .plus = true }, "  +inf");
     check_fmt(-std.math.inf(f64), .{ .width = .some(6) }, "  -inf");
 }
+
+/// Formats `value` with `format` and expects it to fail with `expected`
+@[testing] const check_fmt_err = fn(value: auto, spec: std.fmt.Spec, expected: Error): void {
+    let mut backing: [128]u8 = undefined;
+    let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
+    match (format(&mut stream, value, spec)) {
+        .ok => @expect(false, "format succeeded"),
+        .err(|e|) => @expect(e == expected),
+    }
+};
 
 test format "rejects non-float kinds" {
     check_fmt_err(1.0f64, .{ .kind = .some(.x) }, .bad_spec);

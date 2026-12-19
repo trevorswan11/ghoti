@@ -389,14 +389,6 @@ pub const Loop = struct {
     return tag;
 };
 
-/// Records `tag` when a cancelled run leaves, so tests can see cleanups ran
-@[testing] const nap_with_cleanup = async fn(ev: &mut Loop, ms: u64, log: &mut Log, tag: u32): u32 {
-    defer log.add(tag + 100);
-    sleep(ev, Duration.millis(ms)).await;
-    log.add(tag);
-    return tag;
-};
-
 @[testing] const spawn_three = async fn(ev: &mut Loop, log: &mut Log): std.Result(u32, AllocError) {
     let a = ev.spawn(nap(ev, 30, log, 3))?;
     let b = ev.spawn(nap(ev, 10, log, 1))?;
@@ -535,6 +527,18 @@ pub const Task = fn(comptime T: type): type {
     };
 };
 
+impl(T: type) builtin.Future for Task(T) {
+    const Output = T;
+}
+
+/// Records `tag` when a cancelled run leaves, so tests can see cleanups ran
+@[testing] const nap_with_cleanup = async fn(ev: &mut Loop, ms: u64, log: &mut Log, tag: u32): u32 {
+    defer log.add(tag + 100);
+    sleep(ev, Duration.millis(ms)).await;
+    log.add(tag);
+    return tag;
+};
+
 @[testing] const cancel_one = async fn(ev: &mut Loop, log: &mut Log): std.Result(bool, AllocError) {
     let slow = ev.spawn(nap_with_cleanup(ev, 50, log, 5))?;
     sleep(ev, Duration.millis(10)).await;
@@ -579,10 +583,6 @@ test Task "a detached task runs on and frees itself" {
     ev.run(detach_one(&mut ev, &mut log))??;
     @expect(log.is(&.{ 4 }));
     @expect(ev.tasks == 0);
-}
-
-impl(T: type) builtin.Future for Task(T) {
-    const Output = T;
 }
 
 /// What `Task.cancel` gives

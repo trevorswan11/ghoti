@@ -302,6 +302,14 @@ pub const Sse2Group = struct {
     };
 };
 
+/// The set indices of `m` as bits of a `usize`, through the iterator
+@[testing] const collect = fn(comptime G: type, m: G.Mask): usize {
+    let mut out: usize = 0;
+    let mut it = m.iter();
+    while (it.next()) |i| : (out |= 1uz << @intCast(u6, i)) {}
+    return out;
+};
+
 /// Checks a backend's matches on the first `G.WIDTH` bytes of `bytes` against a reference.
 @[testing] const check_group = fn(comptime G: type, bytes: []u8): void {
     let ptr = @ptrCast(^Tag, bytes.ptr);
@@ -343,14 +351,6 @@ pub const Sse2Group = struct {
     let back = G.load_aligned(@alignCast(^align(G.WIDTH) Tag, @ptrCast(^Tag, ^out)));
     @expect(collect(G, back.match_empty()) == want_special);
     @expect(!back.match_full().any_bit_set());
-};
-
-/// The set indices of `m` as bits of a `usize`, through the iterator
-@[testing] const collect = fn(comptime G: type, m: G.Mask): usize {
-    let mut out: usize = 0;
-    let mut it = m.iter();
-    while (it.next()) |i| : (out |= 1uz << @intCast(u6, i)) {}
-    return out;
 };
 
 /// 16-byte control groups mixing `empty` (0xff), `deleted` (0x80) and full tags.

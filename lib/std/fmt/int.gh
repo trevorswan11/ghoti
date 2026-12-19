@@ -164,21 +164,6 @@ pub const format_radix = fn(
     }
 };
 
-/// Formats `value` with `format` and expects it to fail with `expected`
-@[testing]
-const check_fmt_err = fn(value: auto, spec: std.fmt.Spec, expected: std.fmt.Error): void {
-    let mut backing: [64]u8 = undefined;
-    let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
-    match (format(&mut stream, value, spec)) {
-        .ok => {
-            @expect(false, "format succeeded");
-        },
-        .err(|e|) => {
-            @expect(e == expected);
-        },
-    }
-};
-
 test format_radix "base 10" {
     check_radix(12345u16, 10, .lower, "12345");
     check_radix(42u16, 10, .lower, "42");
@@ -272,6 +257,21 @@ test format "kinds and alt prefixes" {
     check_fmt(42u32, .{ .alt = true }, "42");
     check_fmt(5i32, .{ .precision = .some(3) }, "5");
 }
+
+/// Formats `value` with `format` and expects it to fail with `expected`
+@[testing]
+const check_fmt_err = fn(value: auto, spec: std.fmt.Spec, expected: std.fmt.Error): void {
+    let mut backing: [64]u8 = undefined;
+    let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
+    match (format(&mut stream, value, spec)) {
+        .ok => {
+            @expect(false, "format succeeded");
+        },
+        .err(|e|) => {
+            @expect(e == expected);
+        },
+    }
+};
 
 test format "char kind" {
     check_fmt(65u8, .{ .kind = .some(.c) }, "A");

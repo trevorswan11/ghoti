@@ -80,15 +80,6 @@ pub const ready = fn(value: auto): Ready(@TypeOf(value)) {
     return .{ .value = value };
 };
 
-/// Ready with `value` after `polls` polls that each yield
-@[testing] const after = async fn(polls: usize, value: i32): i32 {
-    let mut i: usize = 0;
-    while (i < polls) : (i += 1) {
-        yield_now().await;
-    }
-    return value;
-};
-
 test ready "is ready at its first poll, and gives its value even when cancelled" {
     @expect(std.async.block_on(ready(5i32)) == 5);
     std.testing.cancel_at_each(fn(c: &mut std.testing.Cleanups): Ready(i32) {
@@ -194,6 +185,15 @@ pub const join = fn(futures...): Join(@TypeOf(futures)) {
         finished[i] = false;
     }
     return .{ .futures = futures, .outputs = outputs, .finished = finished };
+};
+
+/// Ready with `value` after `polls` polls that each yield
+@[testing] const after = async fn(polls: usize, value: i32): i32 {
+    let mut i: usize = 0;
+    while (i < polls) : (i += 1) {
+        yield_now().await;
+    }
+    return value;
 };
 
 test join "gives every output in order" {

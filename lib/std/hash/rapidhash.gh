@@ -170,6 +170,15 @@ impl(lanes: Lanes) std.hash.Hasher for Rapid(lanes) {
     };
 }
 
+/// General purpose hash function, amazing performance across all sizes.
+pub const Rapidhash = Rapid(.general);
+
+@[testing] const key_hash = fn(comptime T: type, key: u64): u64 {
+    let mut h: T = .new(0);
+    key.hash(&mut h);
+    return h.finish();
+};
+
 @[testing] const vector_inputs = [_][]u8{
     "",
     "a",
@@ -178,24 +187,6 @@ impl(lanes: Lanes) std.hash.Hasher for Rapid(lanes) {
     "abcdefghijklmnopqrstuvwxyz",
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
     "12345678901234567890123456789012345678901234567890123456789012345678901234567890",
-};
-
-/// Hashes the `i`th vector input with seed `i`
-@[testing] const check_vectors = fn(comptime T: type, expected: [7]u64): void {
-    for (vector_inputs, 0..) |input, i| {
-        let seed = @intCast(u64, i);
-        @expect(verify.hash_bytes(T, seed, input) == expected[i]);
-        @expect(T.hash(seed, input) == expected[i]);
-    }
-};
-
-/// General purpose hash function, amazing performance across all sizes.
-pub const Rapidhash = Rapid(.general);
-
-@[testing] const key_hash = fn(comptime T: type, key: u64): u64 {
-    let mut h: T = .new(0);
-    key.hash(&mut h);
-    return h.finish();
 };
 
 test Rapidhash "hashing folds at compile time" {
@@ -209,6 +200,15 @@ test Rapidhash "hashing folds at compile time" {
     let seven: u64 = 7;
     @expect(key == key_hash(Rapidhash, seven));
 }
+
+/// Hashes the `i`th vector input with seed `i`
+@[testing] const check_vectors = fn(comptime T: type, expected: [7]u64): void {
+    for (vector_inputs, 0..) |input, i| {
+        let seed = @intCast(u64, i);
+        @expect(verify.hash_bytes(T, seed, input) == expected[i]);
+        @expect(T.hash(seed, input) == expected[i]);
+    }
+};
 
 test Rapidhash {
     check_vectors(

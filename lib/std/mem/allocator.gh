@@ -420,6 +420,23 @@ pub const Allocator = struct {
 @cfg (std.os.HAS_BACKEND) {
     @[testing] const FailingAllocator = std.testing.FailingAllocator;
 
+    /// The `ret_addr` each typed `Allocator` method reported, per operation.
+    @[testing] const Sites = struct {
+        pub create: usize,
+        pub destroy: usize,
+        pub alloc: usize,
+        pub resize: usize,
+        pub remap: usize,
+        pub realloc_remap: usize,
+        pub realloc_alloc: usize,
+        pub realloc_free: usize,
+        pub free: usize,
+        pub dupe: usize,
+        pub dupeZ: usize,
+        pub alloc_layout: usize,
+        pub free_layout: usize,
+    };
+
     /// Records the last `ret_addr` each operation received
     @[testing] const RecordingAllocator = struct {
         pub last_alloc: usize = 0uz,
@@ -526,23 +543,6 @@ pub const Allocator = struct {
             std.heap.page_allocator.raw_free(memory, alignment, ret_addr);
         };
     }
-
-    /// The `ret_addr` each typed `Allocator` method reported, per operation.
-    @[testing] const Sites = struct {
-        pub create: usize,
-        pub destroy: usize,
-        pub alloc: usize,
-        pub resize: usize,
-        pub remap: usize,
-        pub realloc_remap: usize,
-        pub realloc_alloc: usize,
-        pub realloc_free: usize,
-        pub free: usize,
-        pub dupe: usize,
-        pub dupeZ: usize,
-        pub alloc_layout: usize,
-        pub free_layout: usize,
-    };
 
     test Allocator "methods pass the user call site as ret_addr" {
         let mut rec: RecordingAllocator = .{};
