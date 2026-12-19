@@ -80,7 +80,7 @@ pub const Poller = struct {
             .ok => {},
             .err(|e|) => return .err(.from_os(e)),
         }
-        *held = .{ .some = waker };
+        *held = .some(waker);
         self.waiting += 1;
         return .ok;
     };
@@ -90,7 +90,7 @@ pub const Poller = struct {
         let slot = &mut self.table.items[@intCast(usize, fd)];
         let held = if (interest == .read) &mut slot.reader else &mut slot.writer;
         if (held.is_none()) return false;
-        *held = .{ .some = waker };
+        *held = .some(waker);
         return true;
     };
 

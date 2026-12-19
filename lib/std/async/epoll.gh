@@ -68,7 +68,7 @@ pub const Poller = struct {
         let slot = &mut self.table.items[at];
         let held = if (interest == .read) &mut slot.reader else &mut slot.writer;
         if (held.is_some()) @panic("a descriptor already has a waiter for this");
-        *held = .{ .some = waker };
+        *held = .some(waker);
         self.waiting += 1;
         return self.update(fd);
     };
@@ -78,7 +78,7 @@ pub const Poller = struct {
         let slot = &mut self.table.items[@intCast(usize, fd)];
         let held = if (interest == .read) &mut slot.reader else &mut slot.writer;
         if (held.is_none()) return false;
-        *held = .{ .some = waker };
+        *held = .some(waker);
         return true;
     };
 

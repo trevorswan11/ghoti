@@ -10,19 +10,20 @@ const Error = std.io.Error;
 const Result = std.Result;
 const net = std.net;
 
-// Sends back each line `conn` sends, until it stops sending
+/// Sends back each line `conn` sends, until it stops sending
 const echo_lines = async fn(conn: net.TcpStream): Result(void, Error) {
-    let mut reader: std.async.io.BufferedReader(net.TcpStream, 256) = .init(conn);
-    defer reader.inner.close();
+    let mut stream = conn;
+    defer stream.close();
+    let mut space: [256]u8 = undefined;
+    let mut reader: std.async.io.BufferedReader(net.TcpStream) = .init(&mut stream, space[..]);
     let mut line: [256]u8 = undefined;
     loop {
-        let n = reader.read_line(line[..]).await?;
-        if (n == 0) return .ok;
-        reader.inner.write_all(line[..n]).await?;
+        let .some(|got|) = reader.read_line(line[..]).await? else return .ok;
+        stream.write_all(got.bytes).await?;
     }
 };
 
-// Accepts connections until it's cancelled, echoing each in a task of its own
+/// Accepts connections until it's cancelled, echoing each in a task of its own
 const serve = async fn(ev: &mut Loop, listener: &mut net.TcpListener): Result(void, Error) {
     let mut connections: std.async.Group = .init(ev);
     // However `serve` ends, the connections still open are closed with it
@@ -33,17 +34,18 @@ const serve = async fn(ev: &mut Loop, listener: &mut net.TcpListener): Result(vo
     }
 };
 
-// Sends each line to the server and prints its echo
+/// Sends each line to the server and prints its echo
 const talk = async fn(ev: &mut Loop, addr: net.Address): Result(usize, Error) {
-    let conn = net.TcpStream.connect(ev, addr).await?;
-    let mut reader = std.async.io.BufferedReader(net.TcpStream, 256).init(conn);
-    defer reader.inner.close();
+    let mut conn = net.TcpStream.connect(ev, addr).await?;
+    defer conn.close();
+    let mut space: [256]u8 = undefined;
+    let mut reader = std.async.io.BufferedReader(net.TcpStream).init(&mut conn, space[..]);
     let mut echoed: usize = 0;
     for ([_][]u8{ "hello\n", "from an event loop\n", "goodbye\n" }) |line| {
-        reader.inner.write_all(line).await?;
+        conn.write_all(line).await?;
         let mut back: [256]u8 = undefined;
-        let n = reader.read_line(back[..]).await?;
-        _ = std.io.print("echoed: {}", back[..n]);
+        let .some(|got|) = reader.read_line(back[..]).await? else break;
+        _ = std.io.print("echoed: {}", got.bytes);
         echoed += 1;
     }
     return .ok(echoed);

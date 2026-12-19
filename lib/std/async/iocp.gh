@@ -42,8 +42,8 @@ pub const Completion = struct {
 /// A future that is ready once the call `op` started completes.
 /// The call must have been started so a completion is on its way
 pub const Completed = struct {
-    ev: ^mut Loop,
-    op: ^mut Completion,
+    ev: &mut Loop,
+    op: &mut Completion,
 
     pub const poll = fn(&mut self, cx: &mut Context): Poll(std.Result(usize, Error)) {
         if (self.op.done) return .ready(self.op.result());
@@ -61,16 +61,16 @@ pub const Completed = struct {
                 self.op.cancel_asked = true;
                 win32.cancel_io(self.op.handle, ^mut self.op.overlapped);
             }
-            self.op.waker = .{ .some = cx.waker };
+            self.op.waker = .some(cx.waker);
             return .pending;
         }
-        if (self.op.status == STATUS_CANCELLED) return .{ .ready = .none };
-        return .{ .ready = .{ .some = self.op.result() } };
+        if (self.op.status == STATUS_CANCELLED) return .ready(.none);
+        return .ready(.some(self.op.result()));
     };
 };
 
 /// Waits for the call `op` started on `ev`
-pub const waiting_for = fn(ev: ^mut Loop, op: ^mut Completion): Completed {
+pub const waiting_for = fn(ev: &mut Loop, op: &mut Completion): Completed {
     return .{ .ev = ev, .op = op };
 };
 
@@ -90,7 +90,7 @@ pub const Poller = struct {
             .err(|e|) => return .err(.from_os(e)),
         }
         return match (win32.completion_port()) {
-            .ok(|port|) => .ok(.{ .port = .{ .some = port } }),
+            .ok(|port|) => .ok(.{ .port = .some(port) }),
             .err(|e|) => {
                 win32.winsock_end();
                 return .err(.from_os(e));

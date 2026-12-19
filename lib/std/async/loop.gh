@@ -54,7 +54,7 @@ const Timer = struct {
 
 /// What every task starts with, so the loop can run one without knowing its future's type
 const TaskHeader = struct {
-    ev: ^mut Loop,
+    ev: &mut Loop,
     /// Polls the future once, or asks it to stop once cancelling, and tells whether it finished
     step: fn(header: ^mut TaskHeader, cx: &mut Context): bool,
     /// Gives the task's memory back to the loop's allocator
@@ -86,7 +86,7 @@ const TaskBox = fn(comptime F: type): type {
             if (!header.cancelling) {
                 return match (task.future.poll(cx)) {
                     .ready(|out|) => {
-                        task.output = .{ .some = out };
+                        task.output = .some(out);
                         return true;
                     },
                     .pending => false,
@@ -221,7 +221,7 @@ pub const Loop = struct {
         let task = self.alloc.create(TaskBox(F))?;
         *task = .{
             .header = .{
-                .ev = ^mut self,
+                .ev = self,
                 .step = TaskBox(F).step,
                 .destroy = TaskBox(F).destroy,
                 .group = group,
@@ -239,10 +239,10 @@ pub const Loop = struct {
         header.queued = true;
         header.next_ready = .none;
         match (self.ready_tail) {
-            .some(|tail|) => tail.next_ready = .{ .some = header },
-            .none => self.ready_head = .{ .some = header },
+            .some(|tail|) => tail.next_ready = .some(header),
+            .none => self.ready_head = .some(header),
         }
-        self.ready_tail = .{ .some = header };
+        self.ready_tail = .some(header);
     };
 
     // Polls each task that was ready when this began once, so a task that keeps waking itself
@@ -289,10 +289,10 @@ pub const Loop = struct {
         timer.prev = prev;
         timer.next = at;
         match (prev) {
-            .some(|p|) => p.next = .{ .some = timer },
-            .none => self.timers = .{ .some = timer },
+            .some(|p|) => p.next = .some(timer),
+            .none => self.timers = .some(timer),
         }
-        if (at) |next| next.prev = .{ .some = timer };
+        if (at) |next| next.prev = .some(timer);
     };
 
     // Unlinks `timer`, which must be linked
@@ -320,7 +320,7 @@ pub const Loop = struct {
     /// A future that is ready once `fd` allows `interest`, or once it fails or hangs up, which
     /// the retried call then reports. One reader and one writer may wait on a descriptor at a time
     pub const ready_for = fn(&mut self, fd: i32, interest: Interest): ReadyFor {
-        return .{ .ev = ^mut self, .fd = fd, .interest = interest };
+        return .{ .ev = self, .fd = fd, .interest = interest };
     };
     @cfg (std.os.HAS_BACKEND and os == .windows) {
         /// Sends `h`'s completions to this loop, which overlapped calls on it then report to
@@ -335,10 +335,10 @@ pub const Loop = struct {
         /// it runs. The call must have been started, so its completion is on its way
         pub const completed = fn(
             &mut self,
-            op: ^mut poller_impl.Completion,
+            op: &mut poller_impl.Completion,
         ): poller_impl.Completed {
             self.poller.waiting += 1;
-            return poller_impl.waiting_for(^mut self, op);
+            return poller_impl.waiting_for(self, op);
         };
     }
 
@@ -394,7 +394,7 @@ pub const Loop = struct {
 
 /// What `Loop.ready_for` gives
 pub const ReadyFor = struct {
-    ev: ^mut Loop,
+    ev: &mut Loop,
     fd: i32,
     interest: Interest,
     armed: bool = false,
@@ -403,14 +403,14 @@ pub const ReadyFor = struct {
         if (!self.armed) {
             match (self.ev.poller.arm(self.ev.alloc, self.fd, self.interest, cx.waker)) {
                 .ok => {},
-                .err(|e|) => return .{ .ready = .err(e) },
+                .err(|e|) => return .ready(.err(e)),
             }
             self.armed = true;
             return .pending;
         }
         if (self.ev.poller.still_waiting(self.fd, self.interest, cx.waker)) return .pending;
         self.armed = false;
-        return .{ .ready = .ok };
+        return .ready(.ok);
     };
 
     /// Stops waiting at once. `.some` when the descriptor became ready anyway
@@ -418,13 +418,13 @@ pub const ReadyFor = struct {
         &mut self,
         cx: &mut Context,
     ): Poll(Option(std.Result(void, std.io.Error))) {
-        if (!self.armed) return .{ .ready = .none };
+        if (!self.armed) return .ready(.none);
         self.armed = false;
         if (self.ev.poller.still_waiting(self.fd, self.interest, cx.waker)) {
             self.ev.poller.disarm(self.fd, self.interest);
-            return .{ .ready = .none };
+            return .ready(.none);
         }
-        return .{ .ready = .{ .some = .ok } };
+        return .ready(.some(.ok));
     };
 };
 
@@ -444,13 +444,13 @@ pub const Task = fn(comptime T: type): type {
         /// Waits for the task to finish and gives its output
         pub const poll = fn(&mut self, cx: &mut Context): Poll(T) {
             if (!self.header.finished) {
-                self.header.joiner = .{ .some = cx.waker };
+                self.header.joiner = .some(cx.waker);
                 return .pending;
             }
             let out = *self.output;
             self.header.destroy(self.header);
             return match (out) {
-                .some(|v|) => .{ .ready = v },
+                .some(|v|) => .ready(v),
                 .none => @panic("a task was awaited after it was cancelled"),
             };
         };
@@ -462,12 +462,12 @@ pub const Task = fn(comptime T: type): type {
                     self.header.cancelling = true;
                     self.header.ev.schedule(self.header);
                 }
-                self.header.joiner = .{ .some = cx.waker };
+                self.header.joiner = .some(cx.waker);
                 return .pending;
             }
             let out = *self.output;
             self.header.destroy(self.header);
-            return .{ .ready = out };
+            return .ready(out);
         };
 
         /// A future that cancels the task and waits for it to stop, giving its output when it
@@ -505,7 +505,7 @@ pub const CancelTask = fn(comptime T: type): type {
         /// It's already stopping the task, which it waits for either way
         pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(Option(T))) {
             return match (self.task.poll_cancel(cx)) {
-                .ready(|out|) => .{ .ready = .{ .some = out } },
+                .ready(|out|) => .ready(.some(out)),
                 .pending => .pending,
             };
         };
@@ -519,24 +519,24 @@ impl(T: type) builtin.Future for CancelTask(T) {
 /// Tasks that end together: `wait` waits for all of them and `cancel` stops them. Their outputs
 /// are dropped. Since each task points back at it, a group stays where it was made
 @[pinned] pub const Group = struct {
-    ev: ^mut Loop,
+    ev: &mut Loop,
     head: Option(^mut TaskHeader) = .none,
     count: usize = 0,
     // Whoever waits for the group to empty
     waiter: Option(Waker) = .none,
 
     pub const init = fn(ev: &mut Loop): Group {
-        return .{ .ev = ^mut ev };
+        return .{ .ev = ev };
     };
 
     /// Starts `future` as a task the group owns, polled from the next turn of the loop
     pub const spawn = fn(&mut self, future: auto): std.Result(void, AllocError) {
         const F = @TypeOf(future);
-        let task = self.ev.start(F, &mut future, .{ .some = ^mut self })?;
+        let task = self.ev.start(F, &mut future, .some(^mut self))?;
         let header = ^mut task.header;
         header.group_next = self.head;
-        if (self.head) |first| first.group_prev = .{ .some = header };
-        self.head = .{ .some = header };
+        if (self.head) |first| first.group_prev = .some(header);
+        self.head = .some(header);
         self.count += 1;
         return .ok;
     };
@@ -548,12 +548,12 @@ impl(T: type) builtin.Future for CancelTask(T) {
 
     /// A future that waits for every task, including ones spawned while it waits
     pub const wait = fn(&mut self): GroupWait {
-        return .{ .group = ^mut self, .cancelling = false };
+        return .{ .group = self, .cancelling = false };
     };
 
     /// A future that cancels every task and waits for each to stop
     pub const cancel = fn(&mut self): GroupWait {
-        return .{ .group = ^mut self, .cancelling = true };
+        return .{ .group = self, .cancelling = true };
     };
 
     // Unlinks a task that finished, and wakes the waiter once none are left
@@ -584,16 +584,16 @@ impl(T: type) builtin.Future for CancelTask(T) {
 
 /// What `Group.wait` and `Group.cancel` give
 pub const GroupWait = struct {
-    group: ^mut Group,
+    group: &mut Group,
     cancelling: bool,
 
     pub const poll = fn(&mut self, cx: &mut Context): Poll(void) {
         if (self.cancelling) self.group.cancel_all();
         if (self.group.count == 0) {
             self.group.waiter = .none;
-            return .{ .ready = {} };
+            return .ready;
         }
-        self.group.waiter = .{ .some = cx.waker };
+        self.group.waiter = .some(cx.waker);
         return .pending;
     };
 
@@ -601,7 +601,7 @@ pub const GroupWait = struct {
     pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(void)) {
         self.cancelling = true;
         return match (self.poll(cx)) {
-            .ready => .{ .ready = .none },
+            .ready => .ready(.none),
             .pending => .pending,
         };
     };
@@ -613,7 +613,7 @@ impl builtin.Future for GroupWait {
 
 /// What `sleep` gives
 @[pinned] pub const Sleep = struct {
-    ev: ^mut Loop,
+    ev: &mut Loop,
     duration: Duration,
     timer: Timer,
     started: bool = false,
@@ -622,12 +622,12 @@ impl builtin.Future for GroupWait {
         if (!self.started) {
             self.started = true;
             self.timer.deadline = self.ev.now().after(self.duration);
-            if (self.duration == Duration.ZERO) return .{ .ready = {} };
+            if (self.duration == Duration.ZERO) return .ready;
             self.timer.waker = cx.waker;
             self.ev.add_timer(^mut self.timer);
             return .pending;
         }
-        if (!self.timer.linked) return .{ .ready = {} };
+        if (!self.timer.linked) return .ready;
         self.timer.waker = cx.waker;
         return .pending;
     };
@@ -635,12 +635,12 @@ impl builtin.Future for GroupWait {
     /// Stops waiting at once. `.some` when the deadline had passed anyway
     pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(void)) {
         _ = cx;
-        if (!self.started) return .{ .ready = .none };
+        if (!self.started) return .ready(.none);
         if (self.timer.linked) {
             self.ev.remove_timer(^mut self.timer);
-            return .{ .ready = .none };
+            return .ready(.none);
         }
-        return .{ .ready = .{ .some = {} } };
+        return .ready(.some);
     };
 };
 
@@ -651,7 +651,7 @@ impl builtin.Future for Sleep {
 /// A future that is ready once `duration` has passed on `ev`'s clock, timed from its first poll
 pub const sleep = fn(ev: &mut Loop, duration: Duration): Sleep {
     return .{
-        .ev = ^mut ev,
+        .ev = ev,
         .duration = duration,
         .timer = .{ .deadline = .{ .nanos = 0 }, .waker = undefined },
     };
@@ -670,7 +670,7 @@ pub const Timeout = fn(comptime F: type): type {
                 match (self.future.poll(cx)) {
                     .ready(|out|) => {
                         _ = self.timer.poll_cancel(cx);
-                        return .{ .ready = .{ .some = out } };
+                        return .ready(.some(out));
                     },
                     .pending => {},
                 }
@@ -685,8 +685,8 @@ pub const Timeout = fn(comptime F: type): type {
             _ = self.timer.poll_cancel(cx);
             return match (self.future.poll_cancel(cx)) {
                 .ready(|out|) => match (out) {
-                    .some(|v|) => .{ .ready = .{ .some = .{ .some = v } } },
-                    .none => .{ .ready = .none },
+                    .some(|v|) => .ready(.some(.some(v))),
+                    .none => .ready(.none),
                 },
                 .pending => .pending,
             };
