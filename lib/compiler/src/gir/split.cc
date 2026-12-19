@@ -573,8 +573,7 @@ class splitter {
         targets.emplace_back(FRAME_FINISHED, finish.get_id());
     }
 
-    // A read of what the frame keeps loads it, and a slot is its field. A slice parameter is held
-    // where codegen spills it, so its field stands in for it as that slot does
+    // A kept read loads its frame field, and a slice parameter's field stands for its spill slot
     [[nodiscard]] auto read(local_id id) -> local_id {
         const auto kept{place_of_.find(id)};
         if (kept == place_of_.end()) { return id; }
