@@ -93,6 +93,7 @@ class key_writer {
         raw(v.serial);
         raw(v.is_recast);
     }
+    auto write(const frame_value& v) -> void { raw(v.continuation); }
     auto write(const dyn_value& v) -> void {
         text(v.data_symbol);
         text(v.vtable_symbol);

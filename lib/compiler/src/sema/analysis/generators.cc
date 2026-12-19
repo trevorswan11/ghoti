@@ -27,6 +27,7 @@
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
+#include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
@@ -365,16 +366,25 @@ auto analyzer::analyze_gen_yield(inst_id inst) -> result<operand> {
                             sema::error::ILLEGAL_CONTROL_FLOW,
                             "`yield` belongs in the body of a `gen fn`");
     }
-    if (is_comptime()) {
-        return comp_.report(
-            u_, src, sema::error::COMPTIME_EVALUATION_FAILED, "A generator runs only at runtime");
+    if (is_comptime() && !frame_body_) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            "A `yield` runs only in its generator's body");
     }
 
     auto&       gen{*generating_};
     const auto  value{TRY(resolve_value(operand_ref, src))};
     const auto  yielded{TRY(coerce_to(value, *gen.yields, src, {}))};
     const auto& ut{gen.resumed->get_data().as<sema::types::union_t>()};
-    const auto  some{TRY(as_runtime(
+    // At compile time the frame hands the value back and waits to be resumed
+    if (is_comptime()) {
+        const auto some{
+            TRY(union_of(*gen.resumed, named_field(ut.field_names, "some"), yielded, src))};
+        DISCARD(TRY(comptime_suspend(some, cancel_body, false)));
+        return void_value();
+    }
+    const auto some{TRY(as_runtime(
         TRY(union_of(*gen.resumed, named_field(ut.field_names, "some"), yielded, src)), src))};
 
     const auto resume{new_segment()};
@@ -400,6 +410,10 @@ auto analyzer::analyze_await_future(inst_id inst) -> result<operand> {
     if (!generating_ || !generating_->context) {
         return comp_.report(
             u_, src, sema::error::ILLEGAL_CONTROL_FLOW, "`.await` belongs in an `async fn`");
+    }
+    if (is_comptime() && frame_body_) {
+        return comptime_await(
+            operand_ref, in_place, cancel_body, (flags_of_await & flags::AWAIT_CLEANUP) != 0, src);
     }
     TRY(require_runtime(src));
 
@@ -610,6 +624,7 @@ auto analyzer::builtin_resume(gsl::span<const ref> args, const source& src) -> r
     }
     // A future's frame is polled with its context too
     TRY(expect_arity(args, gen->context ? 3 : 2, src));
+    if (is_comptime()) { return comptime_resume(frame, *gen, args, src); }
     TRY(require_runtime(src));
 
     auto& ctx{comp_.ctx()};
@@ -628,6 +643,173 @@ auto analyzer::builtin_resume(gsl::span<const ref> args, const source& src) -> r
     const auto resumed{builder_.emit_call(gen->resume_symbol, std::move(values), *gen->resumed)};
     ASSERT(resumed, "a resume gives what the frame's body hands back");
     return operand{gir::value{*resumed, *gen->resumed}};
+}
+
+auto analyzer::comptime_frame_value(generator_info& gen, u32 id) -> operand {
+    auto&       pool{comp_.constants()};
+    const auto& made{gen.type->get_data().as<sema::types::struct_t>()};
+    // Its frame is the continuation's handle, and the safety check's bookkeeping starts unset
+    std::vector<stdx::option<ip::index>> fields;
+    for (usize i{0}; i < made.fields.size(); ++i) {
+        auto& field{made.type_at(i)};
+        if (&field == gen.frame.get()) {
+            fields.emplace_back(pool.intern(ip::frame_value{.continuation = id}, field));
+            continue;
+        }
+        fields.emplace_back(sema::is_integer(field.get_kind())
+                                ? pool.intern(u64{0}, field)
+                                : pool.intern(ip::undefined_value{}, field));
+    }
+    return operand{pool.intern(ip::aggregate_value{std::move(fields)}, *gen.type)};
+}
+
+auto analyzer::comptime_resume(const operand&       frame,
+                               generator_info&      gen,
+                               gsl::span<const ref> args,
+                               const source&        src) -> result<operand> {
+    const auto known{comptime_value(TRY(read_through_pointer(frame, src)))};
+    const auto handle{known ? known_as<ip::frame_value>(comp_.constants(), *known) : stdx::none};
+    if (!handle) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            "Only a generator or future made at compile time resumes there");
+    }
+
+    resume_request request;
+    const auto     cancelling{
+        TRY(coerce_to(TRY(resolve_value(args[1], src)), builtin(sema::type_kind::BOOL), src, {}))};
+    const auto flag{known_as<bool>(comp_.constants(), TRY(require_comptime(cancelling, src)))};
+    request.cancelling = flag && *flag;
+    if (gen.context) {
+        const auto cx{TRY(coerce_to(TRY(resolve_value(args[2], src)), *gen.context, src, {}))};
+        request.context = TRY(require_comptime(cx, src));
+    }
+    return comp_.resume_frame(handle->continuation, request, u_, src);
+}
+
+auto analyzer::comptime_suspend(const operand&           value,
+                                gsl::span<const inst_id> cancel_body,
+                                bool                     cleanup) -> result<bool> {
+    const auto request{comp_.suspend_frame(value)};
+    // The analysis is ending, so the frame unwinds without running anything more
+    if (request.tear_down) { return stdx::err{stop::POISON}; }
+    if (request.context) { frame_context_ = request.context; }
+    frame_cancelling_ = request.cancelling;
+    if (!request.cancelling || cleanup) { return true; }
+    if (cancel_body.empty()) { return false; }
+
+    // Its pending `defer`s run, then the body ends as a cancelled frame
+    DISCARD(TRY(analyze_body(cancel_body)));
+    if (!jump_) { jump_ = jump{.what = jump::kind::RETURN, .target = {}, .value = void_value()}; }
+    frame_cancelled_ = true;
+    return false;
+}
+
+auto analyzer::comptime_await(ref                      operand_ref,
+                              bool                     in_place,
+                              gsl::span<const inst_id> cancel_body,
+                              bool                     cleanup,
+                              const source&            src) -> result<operand> {
+    auto& ctx{comp_.ctx()};
+
+    // The future lives in compile-time memory, so each poll reaches it where it is
+    auto place{TRY(memory_receiver(operand_ref, src))};
+    if (!place || !in_place) {
+        const auto value{TRY(require_comptime(TRY(resolve_value(operand_ref, src)), src))};
+        place = comp_.new_alloc({.type                = type_of(operand{value}),
+                                 .contents            = {.whole = value, .parts = {}},
+                                 .frame               = frame_,
+                                 .runtime_depth       = absolute_runtime_depth(),
+                                 .keeps_comptime_type = false});
+    }
+    auto&      future_type{type_of(load_comptime(*place))};
+    auto&      self_type{ctx.get_reference(sema::types::mut::MUTABLE, future_type)};
+    const auto self{operand{memory_address(*place, self_type)}};
+    const auto applied{TRY(prelude_impl(future_type, "Future", src))};
+    if (!applied) {
+        return comp_.report(
+            u_,
+            src,
+            sema::error::TYPE_MISMATCH,
+            fmt::format("'{}' isn't a `builtin.Future`, so `.await` can't wait for it at compile "
+                        "time",
+                        ctx.type_display_name(future_type)));
+    }
+    auto&       output{*TRY(associated_type(*applied, "Output", src))};
+    const auto  poll{[&](std::string_view method) -> result<ip::index> {
+        const auto cx{frame_context_ ? operand{*frame_context_} : void_value()};
+        return require_comptime(TRY(call_impl_method(*applied, method, {self, cx}, src)), src);
+    }};
+    auto&       pool{comp_.constants()};
+    auto&       resumed{*generating_->resumed};
+    const auto& poll_union{resumed.get_data().as<sema::types::union_t>()};
+    const auto  pending{
+        TRY(union_of(resumed, named_field(poll_union.field_names, "pending"), void_value(), src))};
+    const auto ready_payload{[&](ip::index polled) -> stdx::option<ip::index> {
+        const auto un{known_as<ip::union_value>(pool, polled)};
+        if (!un || un->active_field != "ready") { return stdx::none; }
+        return un->payload.empty() ? pool.intern(ip::void_value{}, output) : un->payload.front();
+    }};
+
+    // A pending poll suspends to poll again, or to cancel once the resume says so
+    while (!frame_cancelling_ || cleanup) {
+        if (const auto got{ready_payload(TRY(poll("poll")))}) { return operand{*got}; }
+        DISCARD(TRY(comptime_suspend(pending, {}, cleanup)));
+    }
+
+    // A future that finished anyway gives its output, and one that stopped ends this body
+    while (true) {
+        const auto stopped{ready_payload(TRY(poll("poll_cancel")))};
+        if (!stopped) {
+            DISCARD(TRY(comptime_suspend(pending, {}, true)));
+            continue;
+        }
+        const auto outcome{known_as<ip::union_value>(pool, *stopped)};
+        if (outcome && outcome->active_field == "some") {
+            return operand{outcome->payload.front()};
+        }
+        DISCARD(TRY(analyze_body(cancel_body)));
+        if (!jump_) {
+            jump_ = jump{.what = jump::kind::RETURN, .target = {}, .value = void_value()};
+        }
+        frame_cancelled_ = true;
+        return operand{pool.intern(ip::undefined_value{}, output)};
+    }
+}
+
+auto analyzer::ended_frame(generator_info& gen, const source& src) -> result<operand> {
+    auto&       resumed{*gen.resumed};
+    const auto& un{resumed.get_data().as<sema::types::union_t>()};
+    // A generator gives `.none`, and a future is ready with `.none`
+    if (!gen.context) {
+        return union_of(resumed, named_field(un.field_names, "none"), void_value(), src);
+    }
+    const auto ready{named_field(un.field_names, "ready")};
+    auto&      option{*un.fields[ready]};
+    const auto none{
+        TRY(union_of(option,
+                     named_field(option.get_data().as<sema::types::union_t>().field_names, "none"),
+                     void_value(),
+                     src))};
+    return union_of(resumed, ready, none, src);
+}
+
+auto analyzer::finished_frame(generator_info& gen, result<operand> output, const source& src)
+    -> result<operand> {
+    if (!output) { return output; }
+    if (!gen.context || frame_cancelled_) { return ended_frame(gen, src); }
+    auto&       resumed{*gen.resumed};
+    const auto& un{resumed.get_data().as<sema::types::union_t>()};
+    const auto  ready{named_field(un.field_names, "ready")};
+    auto&       option{*un.fields[ready]};
+    const auto  given{TRY(coerce_to(*output, *gen.yields, src, {}))};
+    const auto  some{
+        TRY(union_of(option,
+                     named_field(option.get_data().as<sema::types::union_t>().field_names, "some"),
+                     given,
+                     src))};
+    return union_of(resumed, ready, some, src);
 }
 
 } // namespace ghoti::sema::analysis

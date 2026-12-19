@@ -796,6 +796,21 @@ auto analyzer::check_return_bound(sema::type& ret, const source& src) -> result<
 auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
     if (!fn_) { return return_outside_function(src); }
+    // A compile-time frame's body ends, and its frame hands back what it returned
+    if (generating_ && frame_body_) {
+        auto output{void_value()};
+        if (generating_->context) {
+            const auto value{TRY(resolve_value(mod().data_of(inst).un.operand, src))};
+            output = TRY(coerce_to(value,
+                                   *generating_->yields,
+                                   src,
+                                   {.what               = use_site::kind::RETURN,
+                                    .from               = mod().data_of(inst).un.operand,
+                                    .computes_in_target = true}));
+        }
+        jump_ = jump{.what = jump::kind::RETURN, .target = {}, .value = output};
+        return void_value();
+    }
     if (generating_ && !generating_->context) {
         finish_generator();
         return void_value();

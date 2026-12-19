@@ -97,9 +97,10 @@ auto compilation::call_comptime(const unit&            caller,
     comptime_read_[fn.owner->source.get()].emplace(name);
     memo_key key{.fn = &fn, .args = std::move(args)};
 
-    // A call given compile-time memory may read what was stored there since
-    const bool borrows{std::ranges::any_of(
-        key.args, [&](ip::index arg) { return holds_memory(constants(), arg); })};
+    // A call given compile-time memory may read what was stored there since, or resume a frame
+    const bool borrows{std::ranges::any_of(key.args, [&](ip::index arg) {
+        return holds_memory(constants(), arg) || holds_comptime_frame(arg);
+    })};
     if (const auto found{memo_.find(key)}; !borrows && found != memo_.end()) {
         const auto& memo{found->second};
         if (!memo.value) { return stdx::err{stop::POISON}; }
@@ -135,7 +136,8 @@ auto compilation::call_comptime(const unit&            caller,
 
     // Two equal calls returning heap memory each have their own block
     const auto returned{value ? value->as_opt<ip::index>() : stdx::none};
-    const bool holds_heap{returned && holds_heap_memory(*returned)};
+    const bool holds_heap{returned &&
+                          (holds_heap_memory(*returned) || holds_comptime_frame(*returned))};
 
     // A call that needed a runtime value or stopped early is retried by its next use
     if (!impure && !borrows && !holds_heap && (value || value.error() == stop::POISON)) {
@@ -148,14 +150,16 @@ auto compilation::call_comptime(const unit&            caller,
 }
 
 auto compilation::new_alloc(const comptime_alloc& alloc) -> comptime_place {
-    allocs_.emplace_back(alloc).serial = next_alloc_++;
+    auto& made{allocs_.emplace_back(alloc)};
+    made.serial = next_alloc_++;
+    made.owner  = running_frame_;
     return comptime_place{static_cast<u32>(allocs_.size() - 1)};
 }
 
 auto compilation::release_allocs(u32 base) -> void {
-    // One that lasts keeps its index, so those below it end in place
+    // A lasting one keeps its index, and another frame's evaluation ends its own
     for (auto& alloc : allocs_ | std::views::drop(base)) {
-        if (!alloc.lasting) {
+        if (!alloc.lasting && alloc.owner == running_frame_) {
             alloc = comptime_alloc{.type                = stdx::none,
                                    .contents            = {},
                                    .frame               = 0,
@@ -416,7 +420,10 @@ auto analyzer::eval_call(gsl::span<const ip::index> args) -> result<operand> {
 
     DISCARD(TRY(analyze_body(body)));
     if (jump_ && jump_->what == jump::kind::RETURN) { return *jump_->value; }
-    if (fn_->return_type->get_kind() == sema::type_kind::VOID_) { return void_value(); }
+    // A frame's body ends by running out, which its frame turns into what it hands back
+    if (fn_->return_type->get_kind() == sema::type_kind::VOID_ || frame_body_) {
+        return void_value();
+    }
     return comp_.report(u_,
                         src_of(fn_->func),
                         sema::error::RETURN_TYPE_MISMATCH,

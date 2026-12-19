@@ -98,6 +98,12 @@ struct dyn_value {
     [[nodiscard]] auto  operator==(const dyn_value&) const noexcept -> bool = default;
 };
 
+// A `gen fn` or `async fn` frame made at compile time, which a continuation runs
+struct frame_value {
+    u32                continuation{0};
+    [[nodiscard]] auto operator==(const frame_value&) const noexcept -> bool = default;
+};
+
 // An integer keeps the width it was written with, so it reads back exactly as it went in
 using value_data = stdx::variant<i64,
                                  u64,
@@ -113,6 +119,7 @@ using value_data = stdx::variant<i64,
                                  address_value,
                                  memory_value,
                                  dyn_value,
+                                 frame_value,
                                  void_value,
                                  undefined_value,
                                  zero_value,

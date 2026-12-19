@@ -74,6 +74,8 @@ struct comptime_alloc {
     bool keeps_comptime_type;
     // A module-level `comptime let mut`, kept when the analysis that made it ends
     bool lasting{false};
+    // The compile-time frame whose evaluation made it, none for the analysis's own
+    stdx::option<u32> owner{};
     // Never reused, so an address of an ended allocation can't reach another
     u64                      serial{0};
     stdx::option<heap_block> heap{};
