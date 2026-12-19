@@ -1423,10 +1423,22 @@ auto analyzer::builtin_field_parent_ptr(gsl::span<const ref> args, const source&
                                         display(ptr_type)));
     }
 
+    auto& result_type{ctx.get_pointer(
+        ptr_type.is_constant() ? sema::types::mut::CONSTANT : sema::types::mut::MUTABLE, parent)};
+
+    // A compile-time address of the field names its parent by its path, one step shorter
+    if (const auto known{comptime_value(ptr)}) {
+        auto&      pool{comp_.constants()};
+        const auto memory{known_as<ip::memory_value>(pool, *known)};
+        if (memory && !memory->path.empty() && memory->path.back() == field->index) {
+            auto parent_address{*memory};
+            parent_address.path.pop_back();
+            return operand{pool.intern(std::move(parent_address), result_type)};
+        }
+    }
+
     // The parent's address is the field's minus its offset
     TRY(require_runtime(src));
-    auto&                   result_type{ctx.get_pointer(
-        ptr_type.is_constant() ? sema::types::mut::CONSTANT : sema::types::mut::MUTABLE, parent)};
     std::vector<gir::value> call_args;
     call_args.emplace_back(TRY(as_runtime(ptr, src)));
     call_args.emplace_back(usize_constant(field->index));

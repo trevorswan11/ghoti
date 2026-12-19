@@ -201,6 +201,12 @@ test join "gives every output in order" {
     @expect(out.0 == 1 and out.1 == 2 and out.2);
 }
 
+@[testing] const JOINED = std.async.block_on(join(after(2, 1), after(0, 2), ready(true)));
+
+test join "runs at compile time too" {
+    @expect(JOINED.0 == 1 and JOINED.1 == 2 and JOINED.2);
+}
+
 @[testing] const guarded = async fn(c: &mut std.testing.Cleanups): i32 {
     c.enter();
     defer c.leave();
@@ -280,6 +286,12 @@ pub const race = fn(futures...): Race(@TypeOf(futures)) {
     }
     return .{ .futures = futures, .outputs = outputs, .finished = finished, .decided = false };
 };
+
+@[testing] const RACED = std.async.block_on(race(after(1, 1), after(3, 2)));
+
+test race "runs at compile time too" {
+    @expect(RACED.0 == .some(1) and RACED.1 == .none);
+}
 
 test race "gives the first output and cancels the rest" {
     let out = std.async.block_on(race(after(3, 1), after(1, 2)));

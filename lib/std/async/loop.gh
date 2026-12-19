@@ -406,6 +406,25 @@ test Loop "a virtual clock jumps straight to each deadline, in order" {
     @expect(ev.now().nanos == Duration.millis(30).nanos);
 }
 
+/// Runs `spawn_three` on a virtual loop at compile time, adding the milliseconds it took
+@[testing] const at_compile_time = fn(): u32 {
+    if comptime {
+        let mut ev = Loop.init_virtual(std.heap.comptime_allocator);
+        defer ev.deinit();
+        let mut log: Log = .{};
+        let out = ev.run(spawn_three(&mut ev, &mut log)).unwrap().unwrap();
+        return out + @intCast(u32, ev.now().nanos / 1000000);
+    } else {
+        return 0;
+    }
+};
+
+@[testing] const SPAWNED: u32 = at_compile_time();
+
+test Loop "runs tasks and timers at compile time on a virtual clock" {
+    @expect(SPAWNED == 3 + 10 + 200 + 30);
+}
+
 @cfg (std.os.HAS_BACKEND) {
     /// The OS's monotonic clock
     const system_now = fn(): Instant {

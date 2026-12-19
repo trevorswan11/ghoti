@@ -536,6 +536,11 @@ pub const AsyncFrame = fn(comptime Frame: type, comptime T: type): type {
                 }
             }
             let moved = *self;
+            // At compile time the copy holds the frame itself, so the place keeps none
+            if comptime {
+                self.frame = undefined;
+                return moved;
+            }
             _ = @resume(^mut self.frame, true, undefined);
             @cfg (safety) {
                 self.started_at = TAKEN;

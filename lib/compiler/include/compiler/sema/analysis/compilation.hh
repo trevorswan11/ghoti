@@ -914,6 +914,9 @@ class compilation {
         gsl::not_null<const unit*>    u;
         source                        src;
         stdx::option<diagnostic_note> through_let{};
+        // The innermost compile-time call into std from the program's own code, when the need
+        // arose inside std
+        stdx::option<std::pair<gsl::not_null<const unit*>, source>> entry{};
     };
 
     // A declared type whose fields wait for the types resolving theirs to finish
@@ -1231,6 +1234,8 @@ class compilation {
     std::vector<comptime_frame> calls_;
     // Ends what the frame running now allocated, once its body has ended
     auto end_frame_allocs() -> void;
+    // Whether `u` is std's or the prelude's, rather than the program's own
+    [[nodiscard]] auto is_library_unit(const unit& u) const -> bool;
     // Ends every compile-time frame still suspended, once nothing can resume it
     auto tear_down_frames() -> void;
     // Every compile-time frame made, by id, and the one whose body runs now

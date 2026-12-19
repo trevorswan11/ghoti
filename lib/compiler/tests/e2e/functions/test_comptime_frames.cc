@@ -294,4 +294,50 @@ TEST_CASE("A table a generator fills at compile time is a runtime constant") {
     )") == 55);
 }
 
+TEST_CASE("A by-value parameter takes a `&mut self` call at compile time, as a writable copy") {
+    CHECK(helpers::compile_and_run(R"(
+        const Counter = struct {
+            n: i32,
+            pub const bump = fn(&mut self): i32 {
+                self.n += 1;
+                return self.n;
+            };
+        };
+        const bumped = fn(c: Counter): i32 {
+            _ = c.bump();
+            return c.bump();
+        };
+        const B: i32 = bumped(Counter{ .n = 40 });
+        pub const main = fn(): i32 { return B; };
+    )") == 42);
+}
+
+TEST_CASE("A `fn` field is called at compile time through memory or a pointer to it") {
+    CHECK(helpers::compile_and_run(R"(
+        const H = struct { step: fn(h: ^mut H, n: i32): i32, base: i32 };
+        const add = fn(h: ^mut H, n: i32): i32 { return h.base + n; };
+        const through = fn(): i32 {
+            let mut h = H{ .step = add, .base = 40 };
+            let p = ^mut h;
+            return h.step(^mut h, 1) + p.step(p, 1) - 40;
+        };
+        const T: i32 = through();
+        pub const main = fn(): i32 { return T; };
+    )") == 42);
+}
+
+TEST_CASE("`@fieldParentPtr` of a compile-time field address names its struct") {
+    CHECK(helpers::compile_and_run(R"(
+        const Inner = struct { x: i32 };
+        const Outer = struct { tag: i32, inner: Inner };
+        const parent_tag = fn(): i32 {
+            let mut o = Outer{ .tag = 42, .inner = .{ .x = 1 } };
+            let p = ^mut o.inner;
+            return @fieldParentPtr(Outer, "inner", p).tag;
+        };
+        const PARENT: i32 = parent_tag();
+        pub const main = fn(): i32 { return PARENT; };
+    )") == 42);
+}
+
 } // namespace ghoti::tests

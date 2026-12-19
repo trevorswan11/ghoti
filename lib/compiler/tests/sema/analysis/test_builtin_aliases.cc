@@ -155,4 +155,25 @@ TEST_CASE("Every std name in the table is a std path") {
     }
 }
 
+TEST_CASE("Compile-time code reaching I/O in std is reported at the program's call into std") {
+    const auto messages{helpers::messages_with_std(R"(
+        import std;
+        const real = fn(): i32 {
+            if comptime {
+                let mut ev = std.async.Loop.init(std.heap.comptime_allocator).unwrap();
+                defer ev.deinit();
+                return 0;
+            } else {
+                return 1;
+            }
+        };
+        const R: i32 = real();
+        pub const main = fn(): i32 { return R; };
+    )")};
+    REQUIRE(messages.size() == 1);
+    CHECK(messages.front() ==
+          "This call can't run at compile time, since it reaches what only runtime code can do, "
+          "like I/O");
+}
+
 } // namespace ghoti::tests
