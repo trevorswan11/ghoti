@@ -595,10 +595,10 @@ pub const Address = union(enum) {
 
         let mut buf: [8]u8 = @splat(0xaa);
         let timed_out =
-            std.async.timeout(ev, std.time.Duration.ms(20), client.read(buf[0..])).await;
+            std.async.timeout(ev, std.time.Duration.millis(20), client.read(buf[0..])).await;
         @expect(timed_out.is_none());
         server.write_all("late").await?;
-        std.async.sleep(ev, std.time.Duration.ms(5)).await;
+        std.async.sleep(ev, std.time.Duration.millis(5)).await;
         // The cancelled read left the buffer alone
         @expect(buf[0] == 0xaa);
         let n = client.read(buf[0..]).await?;

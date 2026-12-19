@@ -1,81 +1,128 @@
-//! Spans of time, and a clock that only moves forward
+//! Spans of time and clock utilities
 import std;
 
-const NS_PER_US: u64 = 1000;
-const NS_PER_MS: u64 = 1000000;
-const NS_PER_S: u64 = 1000000000;
+// Divisions of a nanosecond.
+pub const NS_PER_US = 1000;
+pub const NS_PER_MS = 1000 * NS_PER_US;
+pub const NS_PER_S = 1000 * NS_PER_MS;
+pub const NS_PER_MIN = 60 * NS_PER_S;
+pub const NS_PER_HOUR = 60 * NS_PER_MIN;
+pub const NS_PER_DAY = 24 * NS_PER_HOUR;
+pub const NS_PER_WEEK = 7 * NS_PER_DAY;
 
-// `n` units of `ns_per` nanoseconds each, the longest span when that overflows
-const scaled = fn(n: u64, ns_per: u64): Duration {
-    let .{ |ns|, |overflowed| } = @mulWithOverflow(n, ns_per);
-    return .{ .ns = if (overflowed) std.math.max_int(u64) else ns };
-};
+// Divisions of a microsecond.
+pub const US_PER_MS = 1000;
+pub const US_PER_S = 1000 * US_PER_MS;
+pub const US_PER_MIN = 60 * US_PER_S;
+pub const US_PER_HOUR = 60 * US_PER_MIN;
+pub const US_PER_DAY = 24 * US_PER_HOUR;
+pub const US_PER_WEEK = 7 * US_PER_DAY;
 
-/// A span of time in whole nanoseconds, never negative. Arithmetic saturates rather than wraps
+// Divisions of a millisecond.
+pub const MS_PER_S = 1000;
+pub const MS_PER_MIN = 60 * MS_PER_S;
+pub const MS_PER_HOUR = 60 * MS_PER_MIN;
+pub const MS_PER_DAY = 24 * MS_PER_HOUR;
+pub const MS_PER_WEEK = 7 * MS_PER_DAY;
+
+// Divisions of a second.
+pub const S_PER_MIN = 60;
+pub const S_PER_HOUR = S_PER_MIN * 60;
+pub const S_PER_DAY = S_PER_HOUR * 24;
+pub const S_PER_WEEK = S_PER_DAY * 7;
+
+/// A span of time in whole nanoseconds, never negative.
+/// All arithmetic saturates rather than wraps
 @[derive(std.cmp.Comparable, std.hash.Hashable)] pub const Duration = struct {
-    pub ns: u64,
+    pub nanos: u64,
 
-    /// No time at all
-    pub const zero: Duration = .{ .ns = 0 };
-    /// The longest span there is, which waiting for never ends
-    pub const forever: Duration = .{ .ns = std.math.max_int(u64) };
+    pub const zero: Duration = .{ .nanos = 0 }; /// No time at all
+    pub const forever: Duration = .{ .nanos = std.math.max_int(u64) }; /// The longest span there is
 
-    pub const from_ns = fn(n: u64): Duration {
-        return .{ .ns = n };
+    pub const from_nanos = fn(nanos: u64): Duration {
+        return .{ .nanos = nanos };
     };
 
-    pub const us = fn(n: u64): Duration {
-        return scaled(n, NS_PER_US);
+    pub const micros = fn(nanos: u64): Duration {
+        return scaled(nanos, NS_PER_US);
     };
 
-    pub const ms = fn(n: u64): Duration {
-        return scaled(n, NS_PER_MS);
+    pub const millis = fn(nanos: u64): Duration {
+        return scaled(nanos, NS_PER_MS);
     };
 
-    pub const s = fn(n: u64): Duration {
-        return scaled(n, NS_PER_S);
+    pub const secs = fn(nanos: u64): Duration {
+        return scaled(nanos, NS_PER_S);
     };
 
-    /// The whole microseconds in it, rounded down
+    /// The whole microseconds in it
     pub const as_us = fn(self): u64 {
-        return self.ns / NS_PER_US;
+        return self.nanos / NS_PER_US;
     };
 
-    /// The whole milliseconds in it, rounded down
+    /// The whole milliseconds in it
     pub const as_ms = fn(self): u64 {
-        return self.ns / NS_PER_MS;
+        return self.nanos / NS_PER_MS;
     };
 
-    /// The whole seconds in it, rounded down
-    pub const as_s = fn(self): u64 {
-        return self.ns / NS_PER_S;
+    /// The whole seconds in it
+    pub const as_secs = fn(self): u64 {
+        return self.nanos / NS_PER_S;
     };
 
     /// Both spans together, or `forever` when that overflows
     pub const plus = fn(self, other: Duration): Duration {
-        let .{ |ns|, |overflowed| } = @addWithOverflow(self.ns, other.ns);
-        return .{ .ns = if (overflowed) std.math.max_int(u64) else ns };
+        let .{ |ns|, |overflowed| } = @addWithOverflow(self.nanos, other.nanos);
+        return .{ .nanos = if (overflowed) std.math.max_int(u64) else ns };
     };
 
     /// What's left after taking `other` away, or `zero` when it's longer
     pub const minus = fn(self, other: Duration): Duration {
-        return .{ .ns = if (other.ns > self.ns) 0 else self.ns - other.ns };
+        return .{ .nanos = if (other.nanos > self.nanos) 0 else self.nanos - other.nanos };
     };
 
     /// The span `n` times over, or `forever` when that overflows
     pub const times = fn(self, n: u64): Duration {
-        return scaled(self.ns, n);
+        return scaled(self.nanos, n);
+    };
+
+    const scaled = fn(n: u64, ns_per: u64): Duration {
+        return .{
+            .nanos = n.checked_mul(ns_per).unwrap_or(forever.nanos),
+        };
     };
 };
 
+test Duration "builds from each unit and reads back" {
+    @expect(Duration.millis(1500).as_secs() == 1);
+    @expect(Duration.millis(1500).as_ms() == 1500);
+    @expect(Duration.secs(2).nanos == 2000000000);
+    @expect(Duration.micros(7).as_us() == 7);
+    @expect(Duration.from_nanos(999).as_us() == 0);
+}
+
+test Duration "saturates instead of wrapping" {
+    @expect(Duration.secs(std.math.max_int(u64)) == Duration.forever);
+    @expect(Duration.forever.plus(Duration.millis(1)) == Duration.forever);
+    @expect(Duration.millis(1).minus(Duration.secs(1)) == Duration.zero);
+    @expect(Duration.forever.times(2) == Duration.forever);
+    @expect(Duration.millis(3).times(4) == Duration.millis(12));
+}
+
+test Duration "compares by length" {
+    @expect(Duration.millis(1) < Duration.secs(1));
+    @expect(Duration.micros(1000) == Duration.millis(1));
+    @expect(Duration.millis(2).max(Duration.micros(5)) == Duration.millis(2));
+}
+
 /// A point on the monotonic clock. Only its distance from another `Instant` means anything
 @[derive(std.cmp.Comparable, std.hash.Hashable)] pub const Instant = struct {
-    pub ns: u64,
+    pub nanos: u64,
 
     @cfg (std.os.HAS_BACKEND) {
         /// Where the monotonic clock is now
         pub const now = fn(): Instant {
-            return .{ .ns = std.os.monotonic_ns() };
+            return .{ .nanos = std.os.monotonic_ns() };
         };
 
         /// How long ago this was, as the clock reads now
@@ -85,57 +132,35 @@ const scaled = fn(n: u64, ns_per: u64): Duration {
     }
     /// The span from `earlier` to this, or `zero` when `earlier` is actually later
     pub const since = fn(self, earlier: Instant): Duration {
-        return .{ .ns = if (earlier.ns > self.ns) 0 else self.ns - earlier.ns };
+        return .{ .nanos = if (earlier.nanos > self.nanos) 0 else self.nanos - earlier.nanos };
     };
 
     /// The point `d` after this one, the last representable point when that overflows
     pub const after = fn(self, d: Duration): Instant {
-        return .{ .ns = Duration.from_ns(self.ns).plus(d).ns };
+        return .{ .nanos = Duration.from_nanos(self.nanos).plus(d).nanos };
     };
 };
 
 @cfg (std.os.HAS_BACKEND) {
     /// Blocks the thread for at least `d`
     pub const sleep = fn(d: Duration): void {
-        std.os.sleep_until_ns(Instant.now().after(d).ns);
+        std.os.sleep_until_ns(Instant.now().after(d).nanos);
     };
-}
-
-test Duration "builds from each unit and reads back" {
-    @expect(Duration.ms(1500).as_s() == 1);
-    @expect(Duration.ms(1500).as_ms() == 1500);
-    @expect(Duration.s(2).ns == 2000000000);
-    @expect(Duration.us(7).as_us() == 7);
-    @expect(Duration.from_ns(999).as_us() == 0);
-}
-
-test Duration "saturates instead of wrapping" {
-    @expect(Duration.s(std.math.max_int(u64)) == Duration.forever);
-    @expect(Duration.forever.plus(Duration.ms(1)) == Duration.forever);
-    @expect(Duration.ms(1).minus(Duration.s(1)) == Duration.zero);
-    @expect(Duration.forever.times(2) == Duration.forever);
-    @expect(Duration.ms(3).times(4) == Duration.ms(12));
-}
-
-test Duration "compares by length" {
-    @expect(Duration.ms(1) < Duration.s(1));
-    @expect(Duration.us(1000) == Duration.ms(1));
-    @expect(Duration.ms(2).max(Duration.us(5)) == Duration.ms(2));
-}
-
-test Instant "measures spans and moves forward" {
-    let start: Instant = .{ .ns = 100 };
-    let later = start.after(Duration.from_ns(50));
-    @expect(later.ns == 150);
-    @expect(later.since(start) == Duration.from_ns(50));
-    @expect(start.since(later) == Duration.zero);
-    @expect(start < later);
 }
 
 @cfg (std.os.HAS_BACKEND) {
     test sleep "waits at least as long as asked" {
         let start = Instant.now();
-        sleep(Duration.ms(2));
-        @expect(start.elapsed() >= Duration.ms(2));
+        sleep(Duration.millis(2));
+        @expect(start.elapsed() >= Duration.millis(2));
     }
+}
+
+test Instant "measures spans and moves forward" {
+    let start: Instant = .{ .nanos = 100 };
+    let later = start.after(Duration.from_nanos(50));
+    @expect(later.nanos == 150);
+    @expect(later.since(start) == Duration.from_nanos(50));
+    @expect(start.since(later) == Duration.zero);
+    @expect(start < later);
 }

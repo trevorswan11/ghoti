@@ -1,4 +1,4 @@
-//! Reading, writing and closing a non-blocking descriptor on a loop, as std's sockets and pipes do
+//! Reading, writing, and closing a non-blocking descriptor on a loop, as std's sockets and pipes do
 import std;
 
 const Loop = std.async.Loop;
@@ -203,7 +203,7 @@ const Result = std.Result;
         };
     }
 
-    /// A pipe: what's written to `writer` is read from `reader`
+    /// A pipe where what's written to `writer` is read from `reader`
     pub const Pipe = struct {
         pub reader: PipeEnd,
         pub writer: PipeEnd,
@@ -245,8 +245,8 @@ const Result = std.Result;
     };
 
     test pipe "carries bytes from the write end to the read end" {
-        let mut ev = Loop.init(std.testing.allocator)!;
+        let mut ev = Loop.init(std.testing.allocator)?;
         defer ev.deinit();
-        @expect(ev.run(through_pipe(&mut ev))!!);
+        @expect(ev.run(through_pipe(&mut ev))??);
     }
 }

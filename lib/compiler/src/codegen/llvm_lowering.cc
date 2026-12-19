@@ -25,6 +25,7 @@
 #include <llvm/IR/CallingConv.h>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/DataLayout.h>
+#include <llvm/IR/DebugLoc.h>
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/InlineAsm.h>
@@ -54,6 +55,7 @@
 #include "compiler/ast/expression.hh"
 #include "compiler/codegen/aggregate_abi.hh"
 #include "compiler/codegen/c_abi.hh"
+#include "compiler/codegen/debug_info.hh"
 #include "compiler/codegen/runtime_libcalls.hh"
 #include "compiler/codegen/type_translator.hh"
 #include "compiler/gir/const_value.hh"
@@ -65,8 +67,11 @@
 #include "compiler/gir/semantics.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
+#include "compiler/module/module.hh"
+#include "compiler/sema/alignment.hh"
 #include "compiler/sema/side_tables.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/valid_range.hh"
 #include "compiler/syntax/builtins.hh"
 #include "support/big_int.hh"
 #include "support/diagnostic.hh"

@@ -1,4 +1,4 @@
-//! The Linux poller: epoll, waking whoever waits for a descriptor to become readable or writable
+//! The Linux epoll poller, waking whoever waits for a descriptor to become readable or writable
 import std;
 
 const linux = std.os.backend;
@@ -15,7 +15,7 @@ pub const Interest = enum { read, write };
 const Waiters = struct {
     reader: Option(Waker) = .none,
     writer: Option(Waker) = .none,
-    // Whether `epoll` has the descriptor at all, so a change is a `MOD` rather than an `ADD`
+    /// Whether `epoll` has the descriptor at all, so a change is a `MOD` rather than an `ADD`
     registered: bool = false,
 };
 
@@ -26,7 +26,7 @@ const WRITE_EVENTS: u32 = linux.EPOLLOUT | linux.EPOLLERR | linux.EPOLLHUP;
 pub const Poller = struct {
     // The epoll instance, or -1 for a loop that can't wait for I/O, as a virtual one
     epoll: Handle,
-    // Indexed by descriptor, since descriptors are small and reused
+    // Indexed by descriptor since descriptors are small and reused
     table: std.ArrayList(Waiters) = .empty,
     /// How many wakers wait on descriptors, so the loop knows waiting for I/O can help
     pub waiting: usize = 0,
@@ -90,8 +90,8 @@ pub const Poller = struct {
         _ = self.update(fd);
     };
 
-    /// Forgets `fd` before it closes, so the descriptor number can be reused. Nothing may wait
-    /// on it
+    /// Forgets `fd` before it closes so the descriptor number can be reused.
+    /// Nothing may wait on it
     pub const forget = fn(&mut self, fd: Handle): void {
         let at = @intCast(usize, fd);
         if (at >= self.table.items.len) return;
@@ -109,11 +109,11 @@ pub const Poller = struct {
     /// descriptor that became ready
     pub const wait = fn(&mut self, timeout_ms: i32): std.Result(void, Error) {
         let mut events: [64]linux.EpollEvent = undefined;
-        let count = match (linux.epoll_wait(self.epoll, events[0..], timeout_ms)) {
+        let count = match (linux.epoll_wait(self.epoll, events[..], timeout_ms)) {
             .ok(|n|) => n,
             .err(|e|) => return .err(.from_os(e)),
         };
-        for (events[0..count]) |event| {
+        for (events[..count]) |event| {
             let fd = @intCast(Handle, event.data());
             let slot = &mut self.table.items[@intCast(usize, fd)];
             // A one-shot report leaves the descriptor watched for nothing until it's changed
@@ -137,7 +137,7 @@ pub const Poller = struct {
         return .ok;
     };
 
-    // Tells epoll what the waiters on `fd` want now, as one one-shot report
+    // Tells epoll what the waiters on `fd` want now as one one-shot report
     const update = fn(&mut self, fd: Handle): std.Result(void, Error) {
         let slot = &mut self.table.items[@intCast(usize, fd)];
         let mut events: u32 = 0;

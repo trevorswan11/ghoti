@@ -34,13 +34,14 @@ pub const Run = struct {
         if (len >= buffer.len) return .err(.invalid_input);
         @memcpy(buffer[0uz..self.out_dir.len], self.out_dir);
         buffer[self.out_dir.len] = '/';
-        @memcpy(buffer[self.out_dir.len + 1 .. len], name);
+        @memcpy(buffer[self.out_dir.len + 1..len], name);
         buffer[len] = 0;
 
         const Raw = extern struct {
             ptr: ^u8,
             len: usize,
         };
+
         let raw = Raw{ .ptr = buffer[0uz..len].ptr, .len = len };
         let path = *(@ptrCast(^[:0]u8, ^raw));
         let mut file = std.io.File.open(

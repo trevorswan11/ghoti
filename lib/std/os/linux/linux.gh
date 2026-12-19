@@ -530,14 +530,14 @@ pub const is_mapped = fn(ptr: ^mut u8, len: usize): bool {
     return !failed(syscall3(NR_msync, @intFromPtr(ptr), len, MS_ASYNC));
 };
 
-/// Nanoseconds on the monotonic clock, which only moves forward
+/// Nanoseconds on the monotonic clock
 pub const monotonic_ns = fn(): u64 {
     let mut now: timespec = undefined;
     _ = syscall2(NR_clock_gettime, CLOCK_MONOTONIC, @intFromPtr(^mut now));
     return @intCast(u64, now.tv_sec) * NS_PER_S + @intCast(u64, now.tv_nsec);
 };
 
-/// Blocks the thread until the monotonic clock reads `deadline_ns`, through any interruption
+/// Blocks the thread until the monotonic clock reads `deadline_ns`
 pub const sleep_until_ns = fn(deadline_ns: u64): void {
     let until: timespec = .{
         .tv_sec = @intCast(i64, deadline_ns / NS_PER_S),
@@ -546,7 +546,7 @@ pub const sleep_until_ns = fn(deadline_ns: u64): void {
     loop {
         let ret =
             syscall4(NR_clock_nanosleep, CLOCK_MONOTONIC, TIMER_ABSTIME, @intFromPtr(^until), 0);
-        // Only an interruption sleeps again, since the deadline is absolute
+        // Only an interruption sleeps again since the deadline is absolute
         if (!failed(ret) or to_errno(ret) != .EINTR) return;
     }
 };
@@ -577,41 +577,32 @@ pub const EPOLLHUP: u32 = 0x010; /// hung up, which wakes every waiter
 pub const EPOLLRDHUP: u32 = 0x2000; /// the peer stopped sending
 pub const EPOLLONESHOT: u32 = 0x40000000; /// reports once, until the next `EPOLL_CTL_MOD`
 
-// What one ready descriptor reports, with `data` given back as `epoll_ctl` set it. x86_64 packs
-// it into 12 bytes, so `data` is two halves there
-@cfg (arch == .x86_64) {
-    pub const EpollEvent = extern struct {
-        pub events: u32,
-        data_lo: u32,
-        data_hi: u32,
+// What one ready descriptor reports, with `data` given back as `epoll_ctl` set it
+pub const EpollEvent = extern struct {
+    pub events: u32,
+    // x86_64 packs into 12 bytes, so `data` is two halves there
+    @cfg (arch == .x86_64) { data_lo: u32, data_hi: u32 } else { pad: u32 = 0, data_word: u64 }
 
-        pub const make = fn(events: u32, word: u64): EpollEvent {
+    pub const make = fn(events: u32, word: u64): EpollEvent {
+        @cfg (arch == .x86_64) {
             return .{
                 .events = events,
                 .data_lo = @truncate(u32, word),
                 .data_hi = @truncate(u32, word >> 32),
             };
-        };
-
-        pub const data = fn(self): u64 {
-            return @as(u64, self.data_lo) | (@as(u64, self.data_hi) << 32);
-        };
-    };
-} else {
-    pub const EpollEvent = extern struct {
-        pub events: u32,
-        pad: u32 = 0,
-        data_word: u64,
-
-        pub const make = fn(events: u32, word: u64): EpollEvent {
+        } else {
             return .{ .events = events, .data_word = word };
-        };
-
-        pub const data = fn(self): u64 {
-            return self.data_word;
-        };
+        }
     };
-}
+
+    pub const data = fn(self): u64 {
+        @cfg (arch == .x86_64) {
+            return @as(u64, self.data_lo) | (@as(u64, self.data_hi) << 32);
+        } else {
+            return self.data_word;
+        }
+    };
+};
 
 /// A new socket, non-blocking and closed across `exec`
 pub const socket = fn(family: u16, kind: u32): R(Handle) {
@@ -629,8 +620,8 @@ pub const listen = fn(h: Handle, backlog: u32): R(void) {
     return if (failed(ret)) .err(to_errno(ret)) else .ok;
 };
 
-/// A connection waiting on `h`, non-blocking and closed across `exec`, its address written to
-/// `addr` and `len`
+/// A connection waiting on `h`, non-blocking and closed across `exec`.
+/// Its address is written to `addr` and `len`
 pub const accept = fn(h: Handle, addr: ^mut opaque, len: ^mut u32): R(Handle) {
     let ret = syscall4(
         NR_accept4,
@@ -642,8 +633,7 @@ pub const accept = fn(h: Handle, addr: ^mut opaque, len: ^mut u32): R(Handle) {
     return if (failed(ret)) .err(to_errno(ret)) else .ok(@intCast(Handle, ret));
 };
 
-/// Starts connecting `h`, which on a non-blocking socket fails with `EINPROGRESS` until it can
-/// finish
+/// Starts connecting `h`, which on a non-blocking socket fails with `EINPROGRESS` until it can finish
 pub const connect = fn(h: Handle, addr: ^opaque, len: u32): R(void) {
     let ret = syscall3(NR_connect, @intCast(usize, h), @intFromPtr(addr), len);
     return if (failed(ret)) .err(to_errno(ret)) else .ok;

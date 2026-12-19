@@ -33,15 +33,13 @@ pub const timeout = event_loop.timeout;
 pub const Interest = event_loop.Interest;
 pub const ReadyFor = event_loop.ReadyFor;
 
-/// Reading, writing and closing non-blocking descriptors on a loop, and pipes
+/// Reading, writing, and closing non-blocking descriptors on a loop, and pipes
 pub import "fd.gh" as fd;
 
-/// Readers and writers whose calls wait, and buffered ones over them
+/// Readers and writers and buffered ones over them
 pub import "io.gh" as io;
 
 @cfg (std.os.HAS_BACKEND and os == .windows) {
-    /// Windows' completion port: the `Completion` an overlapped call shares with the loop, and
-    /// the future that waits for it
     pub import "iocp.gh" as iocp;
 }
 

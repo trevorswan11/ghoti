@@ -42,7 +42,10 @@ const is_valid_name = fn(name: []u8): bool {
 @cfg (std.os.HAS_BACKEND) {
     /// The value of the environment variable `name`, copied into memory from `allocator`, which
     /// the caller frees. Names are case-sensitive, except on Windows.
-    pub const env_var = fn(allocator: std.mem.Allocator, name: []u8): std.Result([]mut u8, EnvVarError) {
+    pub const env_var = fn(
+        allocator: std.mem.Allocator,
+        name: []u8,
+    ): std.Result([]mut u8, EnvVarError) {
         if (!is_valid_name(name)) return .err(.invalid_name);
         @cfg (os == .windows) {
             return windows_env_var(allocator, name);
@@ -79,7 +82,10 @@ const is_valid_name = fn(name: []u8): bool {
 
 @cfg (std.os.HAS_BACKEND and os != .windows) {
     // Finds `name=` among the `NAME=value` entries and copies what follows it
-    const posix_env_var = fn(allocator: std.mem.Allocator, name: []u8): std.Result([]mut u8, EnvVarError) {
+    const posix_env_var = fn(
+        allocator: std.mem.Allocator,
+        name: []u8,
+    ): std.Result([]mut u8, EnvVarError) {
         let env = std.os.backend.environ();
         if (env == nullptr) return .err(.not_present);
         let mut i = 0uz;
@@ -138,16 +144,27 @@ const is_valid_name = fn(name: []u8): bool {
     ) callconv(.winapi): i32;
 
     // Asks Windows for `name` in UTF-16 and gives its value back in UTF-8
-    const windows_env_var = fn(allocator: std.mem.Allocator, name: []u8): std.Result([]mut u8, EnvVarError) {
+    const windows_env_var = fn(
+        allocator: std.mem.Allocator,
+        name: []u8,
+    ): std.Result([]mut u8, EnvVarError) {
         if (name.len > ENV_MAX) return .err(.not_present);
         let name_len = @intCast(i32, name.len);
-        let wide_len = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name.ptr, name_len, nullptr, 0);
+        let wide_len =
+            MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name.ptr, name_len, nullptr, 0);
         if (wide_len <= 0) return .err(.invalid_name);
         let .ok(|wide_name|) = allocator.alloc(u16, @intCast(usize, wide_len) + 1uz) else {
             return .err(.out_of_memory);
-        };
+        }
         defer allocator.free(wide_name);
-        _ = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name.ptr, name_len, wide_name.ptr, wide_len);
+        _ = MultiByteToWideChar(
+            CP_UTF8,
+            MB_ERR_INVALID_CHARS,
+            name.ptr,
+            name_len,
+            wide_name.ptr,
+            wide_len,
+        );
         wide_name[@intCast(usize, wide_len)] = 0;
 
         // The size asked for counts the NUL. It can grow between asking and reading, so read again
@@ -156,7 +173,7 @@ const is_valid_name = fn(name: []u8): bool {
             if (cap == 0u32) return .err(.not_present);
             let .ok(|wide_value|) = allocator.alloc(u16, @as(usize, cap)) else {
                 return .err(.out_of_memory);
-            };
+            }
             defer allocator.free(wide_value);
             SetLastError(0u32);
             let got = GetEnvironmentVariableW(wide_name.ptr, wide_value.ptr, cap);
@@ -171,16 +188,37 @@ const is_valid_name = fn(name: []u8): bool {
     };
 
     // `wide` as UTF-8, in memory from `allocator`
-    const utf8_of = fn(allocator: std.mem.Allocator, wide: []u16): std.Result([]mut u8, EnvVarError) {
+    const utf8_of = fn(
+        allocator: std.mem.Allocator,
+        wide: []u16,
+    ): std.Result([]mut u8, EnvVarError) {
         if (wide.len == 0uz) {
             let .ok(|empty|) = allocator.alloc(u8, 0uz) else return .err(.out_of_memory);
             return .ok(empty);
         }
         let wide_len = @intCast(i32, wide.len);
-        let len = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.ptr, wide_len, nullptr, 0, nullptr, nullptr);
+        let len = WideCharToMultiByte(
+            CP_UTF8,
+            WC_ERR_INVALID_CHARS,
+            wide.ptr,
+            wide_len,
+            nullptr,
+            0,
+            nullptr,
+            nullptr,
+        );
         if (len <= 0) return .err(.not_unicode);
         let .ok(|out|) = allocator.alloc(u8, @intCast(usize, len)) else return .err(.out_of_memory);
-        _ = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.ptr, wide_len, out.ptr, len, nullptr, nullptr);
+        _ = WideCharToMultiByte(
+            CP_UTF8,
+            WC_ERR_INVALID_CHARS,
+            wide.ptr,
+            wide_len,
+            out.ptr,
+            len,
+            nullptr,
+            nullptr,
+        );
         return .ok(out);
     };
 }

@@ -4,12 +4,13 @@ import std;
 const Error = std.io.Error;
 const Result = std.Result;
 
-/// Something read from, a little at a time, whose reads wait for data to arrive
+/// A byte consumer whose reads wait for data to arrive
 pub const Reader = interface {
-    /// Reads into `buf`, waiting until something has arrived, and gives how much. 0 is the end
+    /// Reads into `buf`, waiting until something has arrived.
+    /// Returns how much is read, with 0 being the end
     pub const read = async fn(&mut self, buf: []mut u8): Result(usize, Error);
 
-    /// Reads until `buf` is full or the end comes, and gives how much it read
+    /// Reads until `buf` is full or the end comes and returns the total amount read read
     pub const read_all = async fn(&mut self, buf: []mut u8): Result(usize, Error) {
         let mut got: usize = 0;
         while (got < buf.len) {
@@ -21,7 +22,7 @@ pub const Reader = interface {
     };
 };
 
-/// Something written to, whose writes wait until they can be taken
+/// A byte producer whose writes wait until they can be taken
 pub const Writer = interface {
     /// Writes some of `buf`, waiting until any can be taken, and gives how much
     pub const write = async fn(&mut self, buf: []u8): Result(usize, Error);
@@ -36,8 +37,8 @@ pub const Writer = interface {
     };
 };
 
-/// A `Reader` that reads `inner` `size` bytes at a time and hands them out in whatever amounts
-/// its own reads ask for, so many small reads cost one read of `inner`
+/// A `Reader` that reads `size` bytes at a time from `inner` and hands them out in the amount
+/// its own reads ask for. This is useful such that many small reads cost one read of `inner`
 pub const BufferedReader = fn(comptime R: type, comptime size: usize): type where (size > 0) {
     return struct {
         pub inner: R,
@@ -65,13 +66,14 @@ pub const BufferedReader = fn(comptime R: type, comptime size: usize): type wher
             return .ok(n != 0);
         };
 
-        /// Reads up to and including the next `delimiter` into `out`, and gives how much. It stops
-        /// sooner when `out` is full or the input ends, so a result not ending in `delimiter` is
+        /// Reads up to and including the next `delimiter` into `out` and returns the amount read.
+        /// It stops sooner when `out` is full or the input ends, so a result not ending in `delimiter` is
         /// a part of one
-        pub const read_until = async fn(&mut self, delimiter: u8, out: []mut u8): Result(
-            usize,
-            Error
-        ) {
+        pub const read_until = async fn(
+            &mut self,
+            delimiter: u8,
+            out: []mut u8,
+        ): Result(usize, Error) {
             let mut len: usize = 0;
             while (len < out.len) {
                 if (!self.fill().await?) break;
@@ -84,7 +86,8 @@ pub const BufferedReader = fn(comptime R: type, comptime size: usize): type wher
             return .ok(len);
         };
 
-        /// Reads a line, its `\n` included, as `read_until` does
+        /// Reads a line with its `\n` included.
+        /// The caller must handle special line breaks like carriage returns manually
         pub const read_line = async fn(&mut self, out: []mut u8): Result(usize, Error) {
             return self.read_until('\n', out).await;
         };
@@ -94,7 +97,7 @@ pub const BufferedReader = fn(comptime R: type, comptime size: usize): type wher
 impl(R: type, size: usize) Reader for BufferedReader(R, size) {
     pub const read = async fn(&mut self, buf: []mut u8): Result(usize, Error) {
         if (self.start == self.end) {
-            // A read as large as the buffer skips it, rather than copying through it
+            // A read as large as the buffer skips it rather than copying through it
             if (buf.len >= size) return self.inner.read(buf).await;
             if (!self.fill().await?) return .ok(0);
         }
@@ -106,7 +109,7 @@ impl(R: type, size: usize) Reader for BufferedReader(R, size) {
 }
 
 /// A `Writer` that gathers writes `size` bytes at a time before writing them to `inner`.
-/// `flush` writes what it holds, which it must before it's dropped
+/// `flush` writes what it holds and should be called before deinitializing the `Writer`
 pub const BufferedWriter = fn(comptime W: type, comptime size: usize): type where (size > 0) {
     return struct {
         pub inner: W,
@@ -143,7 +146,7 @@ impl(W: type, size: usize) Writer for BufferedWriter(W, size) {
     };
 }
 
-// Gives `data` back `step` bytes at a time, as a socket might
+// Gives `data` back `step` bytes at a time just as a socket might
 @[testing] const Chunks = struct {
     data: []u8,
     step: usize,
@@ -153,7 +156,7 @@ impl(W: type, size: usize) Writer for BufferedWriter(W, size) {
 @[testing] impl Reader for Chunks {
     pub const read = async fn(&mut self, buf: []mut u8): Result(usize, Error) {
         self.reads += 1;
-        let n = @min(@min(self.step, buf.len), self.data.len);
+        let n = std.math.min(self.step, buf.len, self.data.len);
         @memcpy(buf[0..n], self.data[0..n]);
         self.data = self.data[n..];
         return .ok(n);
