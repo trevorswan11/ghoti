@@ -172,7 +172,7 @@ test Result "as_ref and flatten" {
     let mut r: Result(i32, u8) = .ok(1);
     match (r.as_ref()) {
         .ok(|v|) => {
-            *v = 5;
+            v = 5;
         },
         .err => {},
     }

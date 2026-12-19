@@ -80,7 +80,7 @@ pub const Poller = struct {
             .ok => {},
             .err(|e|) => return .err(.from_os(e)),
         }
-        *held = .some(waker);
+        held = .some(waker);
         self.waiting += 1;
         return .ok;
     };
@@ -90,7 +90,7 @@ pub const Poller = struct {
         let slot = &mut self.table.items[@intCast(usize, fd)];
         let held = if (interest == .read) &mut slot.reader else &mut slot.writer;
         if (held.is_none()) return false;
-        *held = .some(waker);
+        held = .some(waker);
         return true;
     };
 
@@ -99,7 +99,7 @@ pub const Poller = struct {
         let slot = &mut self.table.items[@intCast(usize, fd)];
         let held = if (interest == .read) &mut slot.reader else &mut slot.writer;
         if (held.is_none()) return;
-        *held = .none;
+        held = .none;
         self.waiting -= 1;
         // The filter may have fired just now, and then it's gone already
         let change: [1]darwin.Kevent = .{
@@ -138,7 +138,7 @@ pub const Poller = struct {
             let held =
                 if (event.filter == darwin.EVFILT_READ) &mut slot.reader else &mut slot.writer;
             if (*held) |waker| {
-                *held = .none;
+                held = .none;
                 self.waiting -= 1;
                 waker.wake();
             }
