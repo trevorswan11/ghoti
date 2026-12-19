@@ -50,7 +50,7 @@ pub const Address = union(enum) {
     };
 };
 
-@cfg (std.os.HAS_BACKEND and os == .linux) {
+@cfg (std.os.HAS_BACKEND and (os == .linux or os == .macos)) {
     const sys = std.os.backend;
     const Handle = sys.Handle;
     const fd_ops = std.async.fd;
@@ -60,22 +60,61 @@ pub const Address = union(enum) {
         return if (@targetEndian() == .little) @byteSwap(port) else port;
     };
 
-    // `struct sockaddr_in`
-    const SockaddrIn = extern struct {
-        family: u16,
-        port: u16,
-        addr: [4]u8,
-        zero: [8]u8 = @splat(0),
-    };
+    @cfg (os == .macos) {
+        // `struct sockaddr_in`, which BSD leads with its length and a one-byte family
+        const SockaddrIn = extern struct {
+            len: u8 = @sizeOf(SockaddrIn),
+            family: u8,
+            port: u16,
+            addr: [4]u8,
+            zero: [8]u8 = @splat(0),
+        };
 
-    // `struct sockaddr_in6`
-    const SockaddrIn6 = extern struct {
-        family: u16,
-        port: u16,
-        flowinfo: u32 = 0,
-        addr: [16]u8,
-        scope_id: u32 = 0,
-    };
+        // `struct sockaddr_in6`
+        const SockaddrIn6 = extern struct {
+            len: u8 = @sizeOf(SockaddrIn6),
+            family: u8,
+            port: u16,
+            flowinfo: u32 = 0,
+            addr: [16]u8,
+            scope_id: u32 = 0,
+        };
+
+        const family_field = fn(family: u16): u8 {
+            return @intCast(u8, family);
+        };
+
+        // The family a stored address has
+        const stored_family = fn(bytes: ^[128]u8): u16 {
+            return @as(u16, bytes[1]);
+        };
+    } else {
+        // `struct sockaddr_in`
+        const SockaddrIn = extern struct {
+            family: u16,
+            port: u16,
+            addr: [4]u8,
+            zero: [8]u8 = @splat(0),
+        };
+
+        // `struct sockaddr_in6`
+        const SockaddrIn6 = extern struct {
+            family: u16,
+            port: u16,
+            flowinfo: u32 = 0,
+            addr: [16]u8,
+            scope_id: u32 = 0,
+        };
+
+        const family_field = fn(family: u16): u16 {
+            return family;
+        };
+
+        // The family a stored address has
+        const stored_family = fn(bytes: ^[128]u8): u16 {
+            return *@ptrCast(^u16, bytes);
+        };
+    }
 
     // Room for either kind of address, as `struct sockaddr_storage` is
     const Sockaddr = extern struct {
@@ -87,12 +126,20 @@ pub const Address = union(enum) {
             match (addr) {
                 .ipv4(|a|) => {
                     let at = @ptrCast(^mut SockaddrIn, ^mut out.bytes);
-                    *at = .{ .family = sys.AF_INET, .port = net_port(a.port), .addr = a.octets };
+                    *at = .{
+                        .family = family_field(sys.AF_INET),
+                        .port = net_port(a.port),
+                        .addr = a.octets,
+                    };
                     out.len = @sizeOf(SockaddrIn);
                 },
                 .ipv6(|a|) => {
                     let at = @ptrCast(^mut SockaddrIn6, ^mut out.bytes);
-                    *at = .{ .family = sys.AF_INET6, .port = net_port(a.port), .addr = a.octets };
+                    *at = .{
+                        .family = family_field(sys.AF_INET6),
+                        .port = net_port(a.port),
+                        .addr = a.octets,
+                    };
                     out.len = @sizeOf(SockaddrIn6);
                 },
             }
@@ -100,7 +147,7 @@ pub const Address = union(enum) {
         };
 
         const address = fn(&self): Address {
-            if (*@ptrCast(^u16, ^self.bytes) == sys.AF_INET6) {
+            if (stored_family(^self.bytes) == sys.AF_INET6) {
                 let v6 = *@ptrCast(^SockaddrIn6, ^self.bytes);
                 return Address.v6(v6.addr, net_port(v6.port));
             }
@@ -217,12 +264,12 @@ pub const Address = union(enum) {
 
         /// Sends some of `buf`, waiting until any can be sent, and tells how much
         pub const write = async fn(&mut self, buf: []u8): Result(usize, Error) {
-            return fd_ops.write(self.ev, self.fd, buf).await;
+            return fd_ops.send(self.ev, self.fd, buf).await;
         };
 
         /// Sends all of `buf`
         pub const write_all = async fn(&mut self, buf: []u8): Result(void, Error) {
-            return fd_ops.write_all(self.ev, self.fd, buf).await;
+            return fd_ops.send_all(self.ev, self.fd, buf).await;
         };
 
         /// Stops sending, so the peer reads end of file, while reading still works

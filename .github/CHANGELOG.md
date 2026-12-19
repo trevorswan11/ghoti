@@ -2109,3 +2109,4 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `std.async.pipe(ev)` gives a pipe whose ends read and write asynchronously
     - `ev.ready_for(fd, .read)` waits for a non-blocking descriptor, so other I/O can be built on the loop. A read cancelled by `timeout` leaves its buffer untouched
     - `std.io.Error` gains `connection_refused`, `connection_reset`, `connection_aborted`, `address_in_use`, `address_not_available`, `not_connected`, `timed_out` and `no_route`
+- `std.net`, `std.async.pipe` and `ev.ready_for` on macOS, over a kqueue poller (#1325). Sockets set `SO_NOSIGPIPE`, and `TcpStream` writes on Linux use `MSG_NOSIGNAL`, so writing to a closed peer gives `.broken_pipe` instead of killing the process

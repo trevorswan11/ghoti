@@ -14,6 +14,8 @@ const OutputOf = combinators.Output;
 
 @cfg (std.os.HAS_BACKEND and os == .linux) {
     import "epoll.gh" as poller;
+} else @cfg (os == .macos) {
+    import "kqueue.gh" as poller;
 } else {
     import "no_poller.gh" as poller;
 }

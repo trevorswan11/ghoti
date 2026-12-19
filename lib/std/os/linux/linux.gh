@@ -680,6 +680,14 @@ pub const getsockopt = fn(h: Handle, level: u32, name: u32): R(u32) {
     return if (failed(ret)) .err(to_errno(ret)) else .ok(value);
 };
 
+/// Sends some of `buf` on a connected socket, a closed peer giving `EPIPE` instead of a signal
+pub const send = fn(h: Handle, buf: []u8): R(usize) {
+    const MSG_NOSIGNAL: usize = 0x4000;
+    let ret =
+        syscall6(NR_sendto, @intCast(usize, h), @intFromPtr(buf.ptr), buf.len, MSG_NOSIGNAL, 0, 0);
+    return if (failed(ret)) .err(to_errno(ret)) else .ok(ret);
+};
+
 pub const sendto = fn(h: Handle, buf: []u8, addr: ^opaque, len: u32): R(usize) {
     let ret = syscall6(
         NR_sendto,

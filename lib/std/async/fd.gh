@@ -5,7 +5,7 @@ const Loop = std.async.Loop;
 const Error = std.io.Error;
 const Result = std.Result;
 
-@cfg (std.os.HAS_BACKEND and os == .linux) {
+@cfg (std.os.HAS_BACKEND and (os == .linux or os == .macos)) {
     const sys = std.os.backend;
     const Handle = sys.Handle;
 
@@ -33,6 +33,29 @@ const Result = std.Result;
                 },
             }
         }
+    };
+
+    /// Sends some of `buf` on the connected socket `fd`, waiting until any can be sent. A peer
+    /// that closed gives `.broken_pipe` rather than a signal
+    pub const send = async fn(ev: ^mut Loop, fd: Handle, buf: []u8): Result(usize, Error) {
+        loop {
+            match (sys.send(fd, buf)) {
+                .ok(|n|) => return .ok(n),
+                .err(|e|) => {
+                    if (e != .EAGAIN) return .err(.from_os(e));
+                    ev.ready_for(fd, .write).await?;
+                },
+            }
+        }
+    };
+
+    /// Sends all of `buf` on the connected socket `fd`
+    pub const send_all = async fn(ev: ^mut Loop, fd: Handle, buf: []u8): Result(void, Error) {
+        let mut done: usize = 0;
+        while (done < buf.len) {
+            done += send(ev, fd, buf[done..]).await?;
+        }
+        return .ok;
     };
 
     /// Writes all of `buf` to `fd`

@@ -36,7 +36,7 @@ pub const ReadyFor = event_loop.ReadyFor;
 /// Reading, writing and closing non-blocking descriptors on a loop, and pipes
 pub import "fd.gh" as fd;
 
-@cfg (std.os.HAS_BACKEND and os == .linux) {
+@cfg (std.os.HAS_BACKEND and (os == .linux or os == .macos)) {
     pub const Pipe = fd.Pipe;
     pub const PipeEnd = fd.PipeEnd;
     pub const pipe = fd.pipe;
