@@ -1080,6 +1080,10 @@ class name_card_builder {
                                          future->output,
                                          future->size));
         }
+        if (const auto moved{moved_before()}) {
+            out.emplace_back(fmt::format(
+                "Moved at line {}, so it holds no value until it is assigned again", *moved + 1));
+        }
         const bool names_type{type_ && type_->get_kind() == sema::type_kind::TYPE};
         if (context_.relations && names_type) {
             const auto interfaces{implemented_by(context_.relations(), *symbol_)};
@@ -1088,6 +1092,32 @@ class name_card_builder {
             }
         }
         return out;
+    }
+
+    // The line of the last `move` of this binding written before the name hovered, if there is one
+    [[nodiscard]] auto moved_before() const -> stdx::option<usize> {
+        if (!symbol_ || symbol_->owner.get() != &module_) { return stdx::none; }
+        const auto&         tree{module_.ast};
+        stdx::option<usize> line;
+        const auto          note{[&](ast::node_id moved, source_location at) {
+            const auto named{module_.index.of(moved, module_)};
+            const bool is_this{named && named->span.start == name_.span.start};
+            if (!named || is_this || named->symbol != symbol_ || !(at < name_.span.start)) {
+                return;
+            }
+            if (!line || *line < at.line) { line = at.line; }
+        }};
+        for (const auto id : tree.nodes_of<ast::move_expr>()) {
+            note(ast::node_id{tree.get_as<ast::move_expr>(id).rhs}, tree.location_of(id));
+        }
+        for (const auto id : tree.nodes_of<ast::function_expr>()) {
+            for (const auto& entry : tree.get_as<ast::function_expr>(id).captures) {
+                if (entry.how != ast::closure_capture::mode::MOVE) { continue; }
+                const ast::node_id name{entry.name};
+                note(name, tree.location_of(name));
+            }
+        }
+        return line;
     }
 
   private:

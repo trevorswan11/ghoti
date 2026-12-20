@@ -171,4 +171,21 @@ TEST_CASE("a plain `for` over a stream offers the missing `.await`") {
     CHECK(read<i64>(edit["range"]["start"]["character"]) == static_cast<i64>(loop.find('{')));
 }
 
+TEST_CASE("a copied capture of a move-only value can be moved in or borrowed") {
+    const auto actions =
+        actions_for(std::string{"@[move_only] const Conn = struct { fd: i32 };\n"
+                                "const look = fn(c: &Conn): i32 { return c.fd; };\n"
+                                "pub const main = fn(): i32 {\n"
+                                "    let c: Conn = .{ .fd = 4 };\n"
+                                "    let get = fn(): i32 |c| { return look(&c); };\n"
+                                "    return get();\n"
+                                "};\n"});
+    INFO(actions.dump());
+    const auto moved = edit_of(titled(actions, "Move 'c' into the closure with 'move c'"));
+    CHECK(moved["newText"] == "move c");
+    CHECK(read<i64>(moved["range"]["start"]["line"]) == 4);
+    const auto borrowed = edit_of(titled(actions, "Borrow 'c' with '&c'"));
+    CHECK(borrowed["newText"] == "&c");
+}
+
 } // namespace ghoti::tests

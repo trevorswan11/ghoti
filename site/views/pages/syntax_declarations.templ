@@ -91,7 +91,7 @@ let nested: T = undefined;   // Wrap(Wrap(Wrap(u8)))` }
 		<li>Neither has to be compile-time known, though a <code>let</code> whose value is still folds where a compile-time value is needed (<code>let n = 4; let a: [n]u8 = ...;</code>); a <code>let mut</code> never does</li>
 		<li>A mutable reference cannot be taken from a <code>const</code> or a <code>let</code></li>
 		<li>A closure that captures runtime state is declared with <code>let</code></li>
-		<li>Reading a <code>let mut</code> that has not been assigned since <code>= undefined</code> is illegal behavior</li>
+		<li>Reading a local that has not been given a value since <code>= undefined</code> is a compile error on every path the compiler can see. See <a href="/doc/syntax/moves">Moves and Undefined</a></li>
 	</ul>
 	<pre>
 		<code class="language-ghoti">

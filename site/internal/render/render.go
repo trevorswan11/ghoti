@@ -37,6 +37,7 @@ var Nav = []NavSection{
 			{Title: "Interfaces", Slug: "syntax/interfaces", Component: pages.SyntaxInterfacesPage},
 			{Title: "Loops", Slug: "syntax/loops", Component: pages.SyntaxLoopsPage},
 			{Title: "Match", Slug: "syntax/match", Component: pages.SyntaxMatchPage},
+			{Title: "Moves and Undefined", Slug: "syntax/moves", Component: pages.SyntaxMovesPage},
 			{Title: "Structs", Slug: "syntax/structs", Component: pages.SyntaxStructsPage},
 			{Title: "Tuples", Slug: "syntax/tuples", Component: pages.SyntaxTuplesPage},
 			{Title: "Types", Slug: "syntax/types", Component: pages.SyntaxTypesPage},

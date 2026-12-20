@@ -180,6 +180,7 @@ qsort(buf.ptr, n, 1, less);  // Illegal, less uses ghoti's own` }
 				<li><code>mut x</code> keeps a copy the body changes, still there on the next call</li>
 				<li><code>&amp;x</code> shares the original read-only, so the closure sees later writes to it</li>
 				<li><code>&amp;mut x</code> shares the original and writes it. It must be a <code>let mut</code></li>
+				<li><code>{ "move x" }</code> takes the value itself: the closure owns it, and <code>x</code> is undefined outside from the closure literal on. A <a href="/doc/syntax/moves">move-only</a> value is captured this way, or by reference</li>
 				<li><code>{ "n = e" }</code> or <code>{ "mut n = e" }</code> captures the value of an expression, computed where the closure is made, as a name of the body's own</li>
 				<li>The clause lists only what it overrides: anything else is still inferred. A listed name must be a local the body uses</li>
 				<li>It works the same at compile time, in generic closures, and for packs, which can be listed <code>rest</code> or <code>mut rest</code> but not shared</li>

@@ -2180,3 +2180,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - **Breaking:** `std.async.take` is removed. `move f` takes a future that was never polled
 - **Breaking:** `move` binds tighter than what follows the name it takes (#1415), so `move x?`, `move x!`, `move x.await` and `move x.method()` move `x` first. `move x.field` and `move x[i]` are the syntax error `ILLEGAL_MOVE_OPERAND`
 - A binding used to build a returned value is handed on with no `move`, as a bare `return x` already was (#1415): `return .ok(list)`, `return wrap(conn)`. An `errdefer` that uses it doesn't count against that `return`, which succeeded where the `errdefer` would have run
+- Hover on a binding after a `move` of it says where it was moved, and the fixes for a copied capture of a move-only value are code actions (#1416)
+- The docs site has a page for moves, move-only types and undefined locals

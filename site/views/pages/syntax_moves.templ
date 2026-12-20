@@ -1,0 +1,134 @@
+package pages
+
+templ SyntaxMovesPage() {
+	<h1>Moves and Undefined</h1>
+	<ul>
+		<li>
+			Passing a value is a copy, which is what most values want. Two kinds should never be duplicated: a value that holds addresses into itself, like a generator or a future, and a handle that owns something, like a socket, a file or a list's allocation
+		</li>
+		<li>
+			A move hands a value on instead of copying it. Moves are explicit: nothing is moved unless <code>move</code> says so, bar a <code>return</code>
+		</li>
+		<li>There are no destructors and no borrow checker. Cleanup stays with <a href="/doc/syntax/control_flow">defer</a></li>
+	</ul>
+	<h2>Undefined Locals</h2>
+	<ul>
+		<li>A local declared or set <code>= undefined</code> holds no value. Reading it by value before every path has given it one is <code>READ_OF_UNDEFINED</code>, and the error points back at what left it undefined</li>
+		<li>
+			A read is a by-value use of the whole local: copying, passing, returning or comparing it
+			<ul>
+				<li><code>&amp;x</code>, <code>x.field</code>, <code>x[i]</code> and <code>_ = x</code> are not reads</li>
+			</ul>
+		</li>
+		<li>
+			An assignment to the whole local defines it. So does a mutable borrow, since the compiler can't see what it writes
+			<ul>
+				<li><code>&amp;mut x</code>, <code>^mut x</code>, a slice of it, and a <code>&amp;mut self</code> method</li>
+				<li>A <code>for</code> that captures its elements by <code>&amp;mut</code>, a memory builtin's destination, and an <code>asm</code> output</li>
+			</ul>
+		</li>
+		<li>Writing a field or an element reads nothing and defines nothing. To build a value in pieces, start from a literal that says which parts are undefined</li>
+		<li>Module-level variables and <code>comptime let mut</code> are not tracked. Compile-time memory reports a read of an undefined element when it happens</li>
+		<li>A safe build fills an undefined local with <code>0xaa</code> bytes, so a stale read through a pointer stands out</li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `let mut x: i32 = undefined;
+if (ready) { x = 1; }
+return x;                    // error: some paths leave 'x' without a value
+
+let mut buf: [64]u8 = undefined;
+fill(&mut buf);              // a mutable borrow defines it
+return buf;
+
+let mut p: Point = .{ .x = 0, .y = undefined };
+let mut squares: [4]u32 = @splat(undefined);
+for (0..4) |i| { squares[i] = @intCast(i * i); }` }
+		</code>
+	</pre>
+	<h2>Move</h2>
+	<ul>
+		<li><code>move x</code> is the value of <code>x</code>, and leaves <code>x</code> undefined until it is assigned again</li>
+		<li>
+			Any use of <code>x</code> in between is an error, a borrow or a field access included
+			<ul>
+				<li>A move on only some paths to a use is an error at the use, and so is one a loop repeats</li>
+				<li>A binding a loop's body declares is a new one each time around</li>
+			</ul>
+		</li>
+		<li>
+			<code>move</code> takes a whole local or by-value parameter of the function it is in
+			<ul>
+				<li>It binds tighter than what follows the name: <code>move x?</code>, <code>move x.await</code> and <code>move x.method()</code> move <code>x</code> first</li>
+				<li><code>move x.field</code> and <code>move x[i]</code> are errors. A field or an element is taken with <code>std.mem.replace</code>, which leaves a value in its place, or exchanged with <code>std.mem.swap</code></li>
+				<li><code>move rest...</code> moves a whole pack</li>
+			</ul>
+		</li>
+		<li><code>move</code> is a keyword only right before a name. <code>move(x)</code> and <code>let move = 1;</code> are as they were</li>
+		<li>A move that a pending <code>defer</code> would use is <code>MOVE_UNDER_DEFER</code>: the cleanup would run on a value that is gone. Move before the <code>defer</code>, or drop it</li>
+		<li>At compile time the same rules hold, and the moved-from memory reads as undefined</li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `let conn = listener.accept()?;
+tasks.spawn(handle(move conn))?;
+conn.close();                // error: 'conn' is used here after it was moved
+
+let old = std.mem.replace(&mut self.conn, fresh);   // take a field
+std.mem.swap(&mut a, &mut b);` }
+		</code>
+	</pre>
+	<h2>Move-Only Types</h2>
+	<ul>
+		<li><code>{ "@[move_only]" }</code> on a struct, union or enum makes its values ones that are never copied implicitly. On a function that returns a type, it marks the aggregate the function returns</li>
+		<li>
+			A by-value use of a move-only value must be a <code>move</code>, or it is <code>MOVE_ONLY_COPY</code>
+			<ul>
+				<li>Passing it, binding it, assigning it, putting it in a literal, capturing it, and calling a by-value <code>self</code> method on it</li>
+				<li>A temporary needs no <code>move</code>: it is built where it is used, so it is never copied</li>
+				<li>A reference, a copyable field and a <code>&amp;self</code> method copy nothing</li>
+			</ul>
+		</li>
+		<li>A struct, union, array or tuple that holds a move-only value is move-only too, and the error says where it holds it</li>
+		<li>A pinned type is move-only: a generator, a future, a stream, and any <code>{ "@[pinned]" }</code> struct</li>
+		<li>
+			A <code>return</code> hands on what it returns with no <code>move</code>, since nothing can use the binding afterward
+			<ul>
+				<li><code>return x</code>, <code>return .ok(x)</code>, <code>return wrap(x)</code>, and <code>break :label x</code></li>
+				<li>An <code>errdefer</code> that uses <code>x</code> doesn't count against that <code>return</code></li>
+			</ul>
+		</li>
+		<li>A generic is checked at each instance, so a container that copies its items reports the copy when it is used with a move-only type</li>
+		<li><code>std.Clone</code> is how a move-only type is duplicated on purpose: <code>clone(&amp;self, cx)</code>, where <code>cx</code> is what the type needs, such as an allocator</li>
+		<li>In std, the owning types are move-only: <code>ArrayList</code>, <code>HashMap</code>, <code>HashSet</code>, <code>std.io.File</code>, the sockets, and the event loop's <code>Loop</code>, <code>Task</code> and <code>Group</code></li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `@[move_only] const Conn = struct {
+    fd: i32,
+
+    pub const close = fn(&mut self): void { ... };
+};
+
+let a = open();
+let b = a;                   // error: 'a' is copied here, but 'Conn' is move-only
+let c = move a;              // 'a' is undefined from here
+serve(open());               // a temporary needs no move
+
+let mut list: std.ArrayList(u8) = .new();
+let copy = list.clone(alloc)?;` }
+		</code>
+	</pre>
+	<h2>Closures</h2>
+	<ul>
+		<li>A <a href="/doc/syntax/functions">capture clause</a> takes <code>move x</code>: the closure owns the value, and <code>x</code> is undefined outside it from the closure literal on</li>
+		<li>A plain <code>x</code> capture of a move-only value is <code>MOVE_ONLY_COPY</code>, with fixes that write <code>move x</code> or <code>&amp;x</code></li>
+		<li><code>{ "for (move s) |x| .await" }</code> gives a binding's stream to the loop, which then cancels it on every way out</li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `let conn = open();
+let serve = fn(): i32 |move conn| { return conn.fd; };` }
+		</code>
+	</pre>
+}
