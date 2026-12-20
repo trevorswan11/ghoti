@@ -1064,7 +1064,9 @@ class name_card_builder {
         }
         if (const auto future{symbol_->owner->index.future_of(symbol_->name)}) {
             out.emplace_back(fmt::format("A call gives a {} of `{}`, {} bytes with its frame",
-                                         future->is_async ? "future" : "generator",
+                                         future->is_async    ? "future"
+                                         : future->is_stream ? "stream"
+                                                             : "generator",
                                          future->output,
                                          future->size));
         }

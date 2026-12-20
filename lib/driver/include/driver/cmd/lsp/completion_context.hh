@@ -38,6 +38,8 @@ struct completion_context {
     stdx::option<source_location> dot{};
     // The name `match (name) {` is over, for an `IMPLICIT` that starts one of its arms
     std::string_view match_subject{};
+    // An `IMPLICIT` right after a `for` loop's captures, where only `.await` goes
+    bool after_for_captures{false};
     // `FIELD_NAME`'s written path type, plus fields already named in it or `STRUCT_FIELD`
     std::vector<std::string_view> initialized{};
     std::vector<std::string_view> written{};

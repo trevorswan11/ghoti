@@ -2704,6 +2704,12 @@ class analyzer {
     [[nodiscard]] auto
     await_fixes(sema::type& from, const sema::type& target, const use_site& site, const source& src)
         -> result<std::vector<diagnostic_fix>>;
+    // Whether `t` is a `builtin.Stream`, a `dyn Stream` included
+    [[nodiscard]] auto is_stream(sema::type& t, const source& src) -> result<bool>;
+    // A `for` with `.await`'s iterables: each one it can walk, and a stream among them
+    [[nodiscard]] auto analyze_await_iterables(inst_id inst) -> result<operand>;
+    // The fix writing `.await` after a plain `for`'s captures, which a stream needs
+    [[nodiscard]] auto for_await_fixes(const source& src) -> std::vector<diagnostic_fix>;
     // A `dyn builtin.Future`'s output, none for a `dyn` of another interface
     [[nodiscard]] auto future_output_of(const sema::types::dyn_t& dyn, const source& src)
         -> stdx::option<sema::type&>;

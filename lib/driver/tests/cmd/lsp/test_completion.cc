@@ -40,6 +40,9 @@ TEST_CASE("completion_items lists keywords and top-level declarations") {
     CHECK(lsp::has_field(items, "label", "@as"));       // builtin
     CHECK(lsp::has_field(items, "label", "@cfg"));      // special-form builtin
 
+    // `async` and `gen` come with the `fn` they're written before
+    CHECK(lsp::has_field(items, "label", "async gen fn"));
+
     // A builtin carries its signature and documentation from the builtin table
     CHECK(lsp::has_field(items, "detail", "@as(comptime T: type, expression: auto): T"));
     CHECK(lsp::has_field(items, "detail", "@cfgValue(predicate): bool"));
@@ -115,6 +118,24 @@ TEST_CASE("completion_items offers the keywords and names that fit where the cur
     CHECK_FALSE(has(type, "return"));
     CHECK_FALSE(has(type, "true"));
     CHECK_FALSE(has(type, "@as"));
+}
+
+TEST_CASE("completion after a `for` loop's captures offers only `.await`") {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_completion_await.gh"};
+    constexpr std::string_view  typed{"    for (items(3), 0..) |v, i| ."};
+    CHECK(loader.add(path,
+                     std::string{"const items = async gen fn(n: i32): i32 { yield n; };\n"
+                                 "pub const use = async fn(): void {\n"} +
+                         std::string{typed} + "\n};\n"));
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{session->analyze(path)};
+    REQUIRE(module);
+    const auto items = lsp::completion_items(**module, {2, static_cast<u32>(typed.size())});
+    INFO(items.dump());
+    REQUIRE(items.is_array());
+    CHECK(items.size() == 1);
+    CHECK(lsp::has_field(items, "label", "await"));
 }
 
 TEST_CASE("completion items are ranked, tagged, and resolved to their documentation") {

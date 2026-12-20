@@ -1522,6 +1522,8 @@ auto generator::lower_node(ast::node_id id, const ast::for_loop_expr& node) -> r
 // Each pass awaits every iterable's next item through its cursor, which ends on every way out
 auto generator::for_await(ast::node_id id, const ast::for_loop_expr& node) -> ref {
     std::vector<ref> cursors;
+    std::vector<ref> walked;
+    std::vector<u32> walked_at;
     for (const auto iterable : node.iterables) {
         if (const auto bounds{ast_.get_as_opt<ast::range_expr>(iterable)}) {
             data zero{};
@@ -1540,11 +1542,19 @@ auto generator::for_await(ast::node_id id, const ast::for_loop_expr& node) -> re
                                              .ref_field(given.value)
                                              .u32_field(flags::MUT | flags::PLACE |
                                                         flags::REBORROW | flags::LENIENT),
-                                         id)
+                                         ast::node_id{iterable})
                                 : given.value};
-        cursors.emplace_back(prelude_call(id, "for_cursor", {argument}));
+        walked_at.emplace_back(static_cast<u32>(cursors.size()));
+        walked.emplace_back(argument);
+        cursors.emplace_back(to_ref(well_known::undefined));
     }
     if (!awaits_in_async(id)) { return add(tag::poison, {}, id); }
+
+    // What isn't a range is checked before its cursor is made, so a mistake is reported there
+    DISCARD(add_pl(tag::await_iterables, writer().refs_field(walked), id));
+    for (usize i{0}; i < walked.size(); ++i) {
+        cursors[walked_at[i]] = prelude_call(id, "for_cursor", {walked[i]});
+    }
 
     const auto           outer{reserve(id)};
     std::vector<inst_id> instructions;

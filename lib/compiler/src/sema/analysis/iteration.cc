@@ -1096,12 +1096,22 @@ auto analyzer::analyze_for(inst_id inst) -> result<operand> {
             });
         } else {
             if (container_type.is_poison()) { return stdx::err{stop::POISON}; }
+            // A stream's items are awaited, which the loop says after its captures
+            auto&      walked{container_type.get_kind() == sema::type_kind::REFERENCE
+                                  ? *sema::pointee_of(container_type)
+                                  : container_type};
+            const bool stream{TRY(is_stream(walked, src))};
             return comp_.report(u_,
                                 src,
                                 sema::error::TYPE_MISMATCH,
                                 fmt::format("A `for` iterates over ranges, arrays and slices, not "
-                                            "a '{}'",
-                                            ctx.type_display_name(container_type)));
+                                            "a '{}'{}",
+                                            ctx.type_display_name(container_type),
+                                            stream ? "; a stream's items are awaited, with "
+                                                     "`.await` after the captures"
+                                                   : ""),
+                                stdx::none,
+                                stream ? for_await_fixes(src) : std::vector<diagnostic_fix>{});
         }
 
         // An array's elements are as writable as its place, a slice's as the slice says
