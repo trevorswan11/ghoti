@@ -211,4 +211,16 @@ TEST_CASE("Warning levels are set by family, with `all` for every warning") {
     }
 }
 
+TEST_CASE("A stream a `for (s) |x| .await` takes is written by the loop") {
+    CHECK(unwritten_in(R"(
+    const items = async gen fn(): i32 { yield 1; };
+    const walk = async fn(): void {
+        let mut s = items();
+        for (s) |x| .await { _ = x; }
+    };
+    _ = walk;
+)")
+              .empty());
+}
+
 } // namespace ghoti::tests

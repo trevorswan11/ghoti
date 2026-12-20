@@ -2,6 +2,7 @@
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 
 #include "compiler/sema/error.hh"
@@ -70,6 +71,18 @@ constexpr std::string_view RUNTIME{R"(
         while (Next(@TypeOf(items)){ .stream = &mut items }.await) |v| { sum += v; }
         return sum;
     };
+    // Counts the items it gave and the times its `defer` ran
+    const Seen = struct { items: i32 = 0, cleanups: i32 = 0 };
+    const watched = async gen fn(seen: &mut Seen, n: i32): i32 {
+        defer seen.cleanups += 1;
+        let mut i: i32 = 1;
+        while (i <= n) {
+            Once{}.await;
+            seen.items += 1;
+            yield i;
+            i += 1;
+        }
+    };
 )"};
 
 [[nodiscard]] auto with_runtime(std::string_view program) -> std::string {
@@ -119,6 +132,85 @@ TEST_CASE("An interface's `async gen fn` is met only by one of the same kind") {
         pub const main = fn(): i32 { let mut p = Plain{ .n = 1 }; _ = p.items(); return 0; };
     )",
                           sema::error::IMPL_SIGNATURE_MISMATCH));
+}
+
+TEST_CASE("`for (s) |x| .await` takes each item of a stream it made, and ends it") {
+    CHECK(helpers::compile_and_run(with_runtime(R"(
+        const added = async fn(seen: &mut Seen): i32 {
+            let mut acc: i32 = 0;
+            for (watched(seen, 4)) |v| .await { acc += v; }
+            return acc;
+        };
+        pub const main = fn(): i32 {
+            let mut seen: Seen = .{};
+            return run(added(&mut seen)) + seen.items * 10 + seen.cleanups * 100;
+        };
+    )")) == 10 + 40 + 100);
+}
+
+TEST_CASE("`for (s) |x| .await` runs at compile time too") {
+    CHECK(helpers::compile_and_run(with_runtime(R"(
+        const added = async fn(): i32 {
+            let mut acc: i32 = 0;
+            for (squares(4)) |v| .await { acc += v; }
+            return acc;
+        };
+        const AT_COMPTIME: i32 = run(added());
+        pub const main = fn(): i32 { return AT_COMPTIME; };
+    )")) == 30);
+}
+
+TEST_CASE("Leaving `for (s) |x| .await` early cancels a stream it made, on every way out") {
+    const auto [exit, expected]{GENERATE(table<std::string_view, i64>({
+        {"if (v == 2) break;", 2 + 20 + 100},
+        {"if (v == 2) return acc;", 1 + 20 + 100},
+        {"if (v == 2) { acc += 10; continue; }", 19 + 40 + 100},
+    }))};
+    CAPTURE(exit);
+    CHECK(helpers::compile_and_run(with_runtime(fmt::format(R"(
+        const added = async fn(seen: &mut Seen): i32 {{
+            let mut acc: i32 = 0;
+            for (watched(seen, 4)) |v| .await {{
+                {}
+                acc += v;
+            }}
+            return acc + 1;
+        }};
+        pub const main = fn(): i32 {{
+            let mut seen: Seen = .{{}};
+            return run(added(&mut seen)) + seen.items * 10 + seen.cleanups * 100;
+        }};
+    )",
+                                                            exit))) == expected);
+}
+
+TEST_CASE("`for (s) |x| .await` over a stream it didn't make leaves the rest to its owner") {
+    CHECK(helpers::compile_and_run(with_runtime(R"(
+        const added = async fn(seen: &mut Seen): i32 {
+            let mut items = watched(seen, 4);
+            let mut acc: i32 = 0;
+            for (items) |v| .await {
+                if (v == 2) break;
+                acc += v;
+            }
+            for (items) |v| .await { acc += 10 * v; }
+            return acc;
+        };
+        pub const main = fn(): i32 {
+            let mut seen: Seen = .{};
+            return run(added(&mut seen)) + seen.items * 10 + seen.cleanups * 100;
+        };
+    )")) == 71 + 40 + 100);
+}
+
+TEST_CASE("`for (s) |x| .await` belongs in an async body") {
+    CHECK(helpers::raised(with_runtime(R"(
+        pub const main = fn(): i32 {
+            for (squares(2)) |v| .await { _ = v; }
+            return 0;
+        };
+    )"),
+                          sema::error::ILLEGAL_CONTROL_FLOW));
 }
 
 } // namespace ghoti::tests

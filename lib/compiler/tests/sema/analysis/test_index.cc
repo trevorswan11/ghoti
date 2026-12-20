@@ -6,6 +6,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <gsl/pointers>
 #include <stdx/option.hh>
@@ -137,6 +138,35 @@ TEST_CASE("The LSP index resolves fields and module members to their declaration
     const auto declaration{sema::declaration_at(m, identifier(m, "get"))};
     REQUIRE(declaration);
     CHECK(&*declaration->owner == &lib);
+}
+
+TEST_CASE("A member an impl's instances resolve to different types is per instance") {
+    const auto kind{GENERATE(std::string_view{""}, std::string_view{"async "})};
+    CAPTURE(kind);
+    mod::memory_loader loader;
+    loader.add("main.gh",
+               fmt::format(R"(
+        const Source = interface {{ pub const read = {0}fn(&self): i64; }};
+        const A = struct {{ pub const get = fn(&self): i32 {{ return 1; }}; }};
+        const B = struct {{ pub const get = fn(&self): i64 {{ return 2; }}; }};
+        const Wrap = fn(comptime T: type): type {{ return struct {{ inner: T }}; }};
+        impl(T: type) Source for Wrap(T) {{
+            pub const read = {0}fn(&self): i64 {{ return self.inner.get(); }};
+        }}
+        pub const main = fn(): i32 {{
+            const a: Wrap(A) = .{{ .inner = .{{}} }};
+            const b: Wrap(B) = .{{ .inner = .{{}} }};
+            _ = a.read();
+            _ = b.read();
+            return 0;
+        }};
+    )",
+                           kind));
+    const auto  run{indexed(loader)};
+    const auto& m{*run->modules->find_file_module("main.gh")};
+
+    // `get` in `read` is `A.get` in one instance and `B.get` in the other
+    CHECK(m.index.per_instance(identifier(m, "get", 2).get_index()));
 }
 
 TEST_CASE("A field default from another module is indexed in the module that declares it") {

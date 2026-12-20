@@ -310,7 +310,7 @@ auto generator::yield_stmt(ast::node_id id, const ast::yield_stmt& node) -> void
     if (!in_function() || !functions_.back().generator) {
         report(location_of(id),
                sema::error::ILLEGAL_CONTROL_FLOW,
-               "`yield` belongs in the body of a `gen fn`");
+               "`yield` belongs in the body of a `gen fn` or `async gen fn`");
         return;
     }
     if (functions_.back().in_defer) {
@@ -332,6 +332,11 @@ auto generator::yield_stmt(ast::node_id id, const ast::yield_stmt& node) -> void
 auto generator::await_expr(ast::node_id id, const ast::await_expr& node) -> ref {
     // A future in a place is polled there; any other is stored in the frame first
     const auto future{place(node.operand, use::MUTATE)};
+    if (!awaits_in_async(id)) { return add(tag::poison, {}, id); }
+    return await_value(id, future);
+}
+
+auto generator::awaits_in_async(ast::node_id id) -> bool {
     if (!in_function() || !functions_.back().async_fn) {
         if (in_function() && functions_.back().generator) {
             report(location_of(id),
@@ -343,9 +348,12 @@ auto generator::await_expr(ast::node_id id, const ast::await_expr& node) -> ref 
                    "`.await` belongs in an `async fn`; outside one, run the future with "
                    "`std.async.block_on`");
         }
-        return add(tag::poison, {}, id);
+        return false;
     }
+    return true;
+}
 
+auto generator::await_value(ast::node_id id, place_result future) -> ref {
     // Cancelling here runs the pending defers and errdefers, except inside a `defer`, which isn't
     std::vector<inst_id> cancel;
     const bool           cleanup{functions_.back().in_defer};

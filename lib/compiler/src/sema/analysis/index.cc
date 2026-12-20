@@ -235,8 +235,13 @@ auto analyzer::note_resolved_member(const source& src, const operand& member) ->
     const auto name{named_identifier(m, src, true)};
     // `.name` hovered first as the literal it's written as, so its member's type replaces that
     if (!name) { return; }
-    if (in_instance()) { m.index.note_per_instance(name->get_index()); }
-    m.set_sema_type(*name, type_of(member));
+    // As in `index_type`, a member another body resolved to a different type is per instance
+    auto&      type{type_of(member)};
+    const auto typed{m.get_sema_type_opt(*name)};
+    if (in_instance() || (typed && &*typed != &type)) {
+        m.index.note_per_instance(name->get_index());
+    }
+    m.set_sema_type(*name, type);
 }
 
 auto analyzer::note_member(const source&             src,

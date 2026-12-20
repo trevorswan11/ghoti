@@ -7,6 +7,7 @@ import "cancel.gh" as cancel;
 pub const FailingAllocator = failing_allocator.FailingAllocator;
 pub const Cleanups = cancel.Cleanups;
 pub const cancel_at_each = cancel.cancel_at_each;
+pub const cancel_stream_at_each = cancel.cancel_stream_at_each;
 
 test {
     import "failing_allocator.gh";

@@ -85,6 +85,11 @@ inline constexpr std::array STD_REEXPORTED_TYPE_NAMES{
     std_name{"AsyncFrame", "std.async.AsyncFrame"},
     std_name{"Stream", "std.async.Stream"},
     std_name{"AsyncGenerator", "std.async.AsyncGenerator"},
+    std_name{"Item", "std.async.Item"},
+    std_name{"Next", "std.async.Next"},
+    std_name{"next", "std.async.next"},
+    std_name{"CancelStream", "std.async.CancelStream"},
+    std_name{"cancel_stream", "std.async.cancel_stream"},
 };
 
 // The std path of the `builtin` declaration `name`, if it has one

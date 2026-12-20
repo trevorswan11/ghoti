@@ -60,4 +60,13 @@ TEST_CASE("Illegal for-else clause") {
                               syntax::diagnostic{syntax::error::ILLEGAL_LOOP_NON_BREAK, 0, 27});
 }
 
+TEST_CASE("A `for` loop over a stream takes one stream") {
+    helpers::test_parser_fail(
+        "for (a, b) |x, y| .await { c; }",
+        syntax::diagnostic{"A `for` loop over a stream with `.await` takes one stream, and can't "
+                           "be unrolled",
+                           syntax::error::FOR_ITERABLE_CAPTURE_MISMATCH,
+                           std::pair{0UZ, 0UZ}});
+}
+
 } // namespace ghoti::tests

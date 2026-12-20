@@ -12,4 +12,4 @@ language = "Ghoti"
 
 [grammars.ghoti]
 repository = "https://github.com/trevorswan11/tree-sitter-ghoti"
-commit = "b37cb3a9ae3fc314bd85adbab8b41e76c4afce01"
+commit = "816027f7ed03245a20a7a0f7d42d210ce8881a64"

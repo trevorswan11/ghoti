@@ -1,67 +1,11 @@
 //! Streams, whose items come a poll at a time as an `async gen fn` gives them
 import std;
 
-const Stream = builtin.Stream;
-const Future = builtin.Future;
-const Poll = builtin.Poll;
-const Context = builtin.Context;
-const Option = builtin.Option;
-
-/// The items of a stream of type `S`
-pub const Item = fn(comptime S: type): type {
-    const ready = @typeInfo(std.meta.return_type(@TypeOf(S.poll_next))).union.fields[0].type;
-    return @typeInfo(ready).union.fields[0].type;
-};
-
-/// A future of a stream's next item, `.none` once it ends. Cancelling it cancels the stream
-pub const Next = fn(comptime S: type): type where S: Stream {
-    return struct {
-        stream: &mut S,
-    };
-};
-
-impl(S: type) Future for Next(S) where S: Stream {
-    const Output = Option(Item(S));
-
-    pub const poll = fn(&mut self, cx: &mut Context): Poll(Option(Item(S))) {
-        return self.stream.poll_next(cx);
-    };
-
-    /// A stream stopped partway through an item can't go on, so the whole stream stops
-    pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(Option(Item(S)))) {
-        return if (self.stream.poll_cancel(cx).is_ready()) .ready(.none) else .pending;
-    };
-}
-
-/// The next item of `stream`, or `.none` once it ends
-pub const next = fn(stream: &mut auto): Next(std.meta.Child(@TypeOf(stream))) {
-    return .{ .stream = stream };
-};
-
-/// A future that stops a stream, running its pending `defer`s
-pub const CancelStream = fn(comptime S: type): type where S: Stream {
-    return struct {
-        stream: &mut S,
-    };
-};
-
-impl(S: type) Future for CancelStream(S) where S: Stream {
-    const Output = void;
-
-    pub const poll = fn(&mut self, cx: &mut Context): Poll(void) {
-        return self.stream.poll_cancel(cx);
-    };
-
-    /// Stopping is already what it does, so it goes on until the stream has stopped
-    pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(void)) {
-        return if (self.stream.poll_cancel(cx).is_ready()) .ready(.some) else .pending;
-    };
-}
-
-/// Stops `stream`, running its pending `defer`s, which may wait
-pub const cancel_stream = fn(stream: &mut auto): CancelStream(std.meta.Child(@TypeOf(stream))) {
-    return .{ .stream = stream };
-};
+pub const Item = builtin.Item;
+pub const Next = builtin.Next;
+pub const next = builtin.next;
+pub const CancelStream = builtin.CancelStream;
+pub const cancel_stream = builtin.cancel_stream;
 
 /// Yields `0` to `n - 1`, waiting once before each
 @[testing] const counting = async gen fn(n: u32): u32 {
@@ -115,4 +59,20 @@ test next "runs an `async gen fn` at compile time too" {
 
 test Next "cancelling a stream runs its pending `defer`s" {
     std.testing.cancel_at_each(first_of);
+}
+
+test cancel_stream "stops a stream at any poll, running its pending `defer`s" {
+    std.testing.cancel_stream_at_each(guarded);
+}
+
+@[testing] const each_of = async fn(c: &mut std.testing.Cleanups): u32 {
+    let mut total: u32 = 0;
+    for (guarded(c)) |v| .await {
+        total += v;
+    }
+    return total;
+};
+
+test Next "a `for` loop over a stream it made cancels it wherever the loop is cancelled" {
+    std.testing.cancel_at_each(each_of);
 }

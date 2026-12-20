@@ -942,6 +942,20 @@ auto for_loop_expr::parse(syntax::parser& parser, bool is_unrolled)
     }
     TRY(parser.expect_peek(syntax::token_type_t::BW_OR));
 
+    // `.await` after the captures takes each item of a stream as it comes
+    bool is_await{false};
+    if (parser.peek_token_is(syntax::token_type_t::DOT)) {
+        parser.advance();
+        TRY(parser.expect_peek(syntax::token_type_t::AWAIT));
+        is_await = true;
+        if (is_unrolled || iterables.size() != 1) {
+            return make_syntax_err("A `for` loop over a stream with `.await` takes one stream, and "
+                                   "can't be unrolled",
+                                   syntax::error::FOR_ITERABLE_CAPTURE_MISMATCH,
+                                   start_token);
+        }
+    }
+
     // Loops must have a well formed block and may have an alternate in non-break cases
     TRY(parser.expect_peek(syntax::token_type_t::LBRACE));
     block_handle block{TRY(block_stmt::parse(parser))};
@@ -975,7 +989,8 @@ auto for_loop_expr::parse(syntax::parser& parser, bool is_unrolled)
                                           non_break,
                                           iterables_force_break,
                                           captures_force_break,
-                                          is_unrolled);
+                                          is_unrolled,
+                                          is_await);
 }
 
 // Variadic must be handled first and should break the enclosing loop

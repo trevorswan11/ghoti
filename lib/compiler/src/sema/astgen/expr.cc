@@ -1486,6 +1486,7 @@ auto generator::lower_node(ast::node_id id, const ast::infinite_loop_expr& node)
 }
 
 auto generator::lower_node(ast::node_id id, const ast::for_loop_expr& node) -> ref {
+    if (node.is_await) { return for_await(id, node); }
     std::vector<ref> iterables;
     for (const auto iterable : node.iterables) {
         const auto bounds{ast_.get_as_opt<ast::range_expr>(iterable)};
@@ -1516,6 +1517,86 @@ auto generator::lower_node(ast::node_id id, const ast::for_loop_expr& node) -> r
         writer().str_field(label).u32_field(bits).refs_field(iterables).body_field(body).body_field(
             otherwise));
     return inst_ref(inst);
+}
+
+// Each pass awaits `builtin.next(&mut s)`, and a stream the loop made is cancelled on every way out
+auto generator::for_await(ast::node_id id, const ast::for_loop_expr& node) -> ref {
+    auto stream{place(node.iterables.front(), use::MUTATE)};
+    if (!awaits_in_async(id)) { return add(tag::poison, {}, id); }
+
+    const auto           outer{reserve(id)};
+    std::vector<inst_id> instructions;
+    {
+        const body_guard guard{*this, instructions};
+        const auto       height{functions_.back().defers.size()};
+        if (!stream.is_place) {
+            const auto slot{add_pl(tag::alloc_mut,
+                                   writer()
+                                       .str_field({})
+                                       .ref_field(stdx::option<ref>{})
+                                       .body_field(std::vector<inst_id>{}),
+                                   id)};
+            DISCARD(add_bin(tag::store, slot, stream.value, id));
+            stream = {.value = slot, .is_place = true};
+            functions_.back().defers.emplace_back<defer_entry>(
+                {.stmt = id, .visible_seq = seq_, .stream = slot});
+        }
+
+        const auto           inst{begin_loop(id, true)};
+        const auto           label{loop_label()};
+        std::vector<inst_id> cond;
+        {
+            const body_guard in_cond{*this, cond};
+            yields(await_value(id, {stream_call(id, "next", stream), false}), id);
+        }
+        std::vector<inst_id> body;
+        {
+            const scope_guard scoped{*this, scope_kind::BLOCK};
+            {
+                const body_guard in_body{*this, body};
+                bind_capture(node.captures.front(), 0, id);
+            }
+            auto statements{block_in_current_scope(node.block)};
+            body.insert(body.end(), statements.begin(), statements.end());
+        }
+        const auto otherwise{node.non_break ? arm_value(*node.non_break) : std::vector<inst_id>{}};
+        functions_.back().targets.pop_back();
+        fill_pl(inst,
+                tag::loop,
+                writer()
+                    .str_field(label)
+                    .u32_field(flags::HAS_COND | flags::UNWRAPS)
+                    .body_field(cond)
+                    .body_field(body)
+                    .body_field(std::vector<inst_id>{})
+                    .body_field(otherwise));
+
+        emit_defers(height, stdx::none);
+        auto& defers{functions_.back().defers};
+        defers.erase(defers.begin() + static_cast<idiff>(height), defers.end());
+        DISCARD(add_bin(tag::break_to, inst_ref(outer), inst_ref(inst), id));
+    }
+    fill_pl(outer, tag::block, writer().str_field({}).body_field(instructions));
+    return inst_ref(outer);
+}
+
+auto generator::stream_call(ast::node_id id, std::string_view helper, place_result stream) -> ref {
+    const auto function{add_pl(
+        tag::field_val,
+        writer().ref_field(to_ref(well_known::builtin_module)).str_field(helper).u32_field(0),
+        id)};
+    const auto borrowed{add_pl(tag::ref_of,
+                               writer()
+                                   .ref_field(stream.value)
+                                   .u32_field(flags::MUT | (stream.is_place ? flags::PLACE : 0U)),
+                               id)};
+    return add_pl(tag::call,
+                  writer()
+                      .ref_field(function)
+                      .ref_field(stdx::option<ref>{})
+                      .refs_field(std::vector<ref>{borrowed})
+                      .words_field(std::vector<u32>{0}),
+                  id);
 }
 
 auto generator::lower_node(ast::node_id id, const ast::step_expr& node) -> ref {

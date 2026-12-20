@@ -243,4 +243,32 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
         defer ev.deinit();
         @expect(ev.run(through_pipe(&mut ev))??);
     }
+
+    @[testing] const piped_lines = async fn(ev: &mut Loop): Result(bool, Error) {
+        let mut ends = pipe(ev)?;
+        defer ends.reader.close();
+        ends.writer.write_all("one\ntwo\nthree\n").await?;
+        ends.writer.close();
+        let mut space: [4]u8 = undefined;
+        let mut reader = std.async.io.BufferedReader(@TypeOf(ends.reader)).init(
+            &mut ends.reader,
+            space[..],
+        );
+        let mut line: [8]u8 = undefined;
+        let mut count: usize = 0;
+        for (reader.lines(line[..])) |got| .await {
+            count += 1;
+            if (count == 2) {
+                @expect(std.mem.eql(u8, got?.bytes, "two\n"));
+                break;
+            }
+        }
+        return .ok(count == 2);
+    };
+
+    test pipe "a `for` loop takes its lines as the loop reads them, and can leave early" {
+        let mut ev = Loop.init(std.testing.allocator)?;
+        defer ev.deinit();
+        @expect(ev.run(piped_lines(&mut ev))??);
+    }
 }

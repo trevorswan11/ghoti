@@ -28,10 +28,11 @@ namespace ghoti::tests {
 
 namespace {
 
-// What follows both names in the check that they are one declaration
+// What follows both names in the check that they are one declaration, and what holds them
 struct probe {
     std::string_view name;
     std::string_view suffix;
+    std::string_view wrap{"{}"};
 };
 
 constexpr std::array PROBES{
@@ -49,11 +50,22 @@ constexpr std::array PROBES{
     probe{"Generator", "(u8, i32)"},
     probe{"AsyncFrame", "(u8, i32)"},
     probe{"AsyncGenerator", "(u8, i32)"},
+    probe{"Item", "(Items)"},
+    probe{"Next", "(Items)"},
+    probe{"CancelStream", "(Items)"},
+    probe{"next", "", "@TypeOf({})"},
+    probe{"cancel_stream", "", "@TypeOf({})"},
 };
 
-[[nodiscard]] auto probe_of(std::string_view name) -> std::string_view {
+// Declarations the probes use, written before `main`
+constexpr std::string_view PROBE_DECLARATIONS{R"(
+const items = async gen fn(): i32 { yield 1; };
+const Items = @TypeOf(items());
+)"};
+
+[[nodiscard]] auto probe_of(std::string_view name) -> probe {
     const auto found{std::ranges::find(PROBES, name, &probe::name)};
-    return found == PROBES.end() ? std::string_view{} : found->suffix;
+    return found == PROBES.end() ? probe{.name = name, .suffix = {}} : *found;
 }
 
 // Functions a program overrides by declaring its own, which nothing calls by name
@@ -102,18 +114,25 @@ TEST_CASE("Every public builtin declaration has a std home") {
 TEST_CASE("Each std alias is its builtin declaration") {
     std::string checks;
     for (const auto& alias : sema::STD_REEXPORTED_TYPE_NAMES) {
-        checks += fmt::format("    if comptime (builtin.{0}{2} != {1}{2}) "
-                              "@compileError(\"{1} is not builtin.{0}\");\n",
-                              alias.builtin,
-                              alias.std_path,
-                              probe_of(alias.builtin));
+        const auto probed{probe_of(alias.builtin)};
+        const auto held{[&](std::string_view name) {
+            return fmt::format(fmt::runtime(probed.wrap), fmt::format("{}{}", name, probed.suffix));
+        }};
+        checks +=
+            fmt::format("    if comptime ({} != {}) @compileError(\"{} is not builtin.{}\");\n",
+                        held(fmt::format("builtin.{}", alias.builtin)),
+                        held(alias.std_path),
+                        alias.std_path,
+                        alias.builtin);
     }
 
     tempfile root{"builtin_aliases.gh"};
     {
         std::ofstream out{root.path};
-        fmt::print(
-            out, "import std;\n\npub const main = fn(): i32 {{\n{}    return 0;\n}};\n", checks);
+        fmt::print(out,
+                   "import std;\n{}\npub const main = fn(): i32 {{\n{}    return 0;\n}};\n",
+                   PROBE_DECLARATIONS,
+                   checks);
     }
 
     mod::file_loader                                    loader;

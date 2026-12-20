@@ -157,6 +157,23 @@ pub const BufferedReader = fn(comptime R: type): type where R: Reader {
         pub const read_line = async fn(&mut self, out: []mut u8): Result(Option(Delimited), Error) {
             return self.read_until('\n', out).await;
         };
+
+        /// Each line as `read_line` gives it, read into `out` in turn, so a line is gone once
+        /// the next one is read. A failed read is the last item
+        pub const lines = async gen fn(&mut self, out: []mut u8): Result(Delimited, Error) {
+            loop {
+                match (self.read_line(out).await) {
+                    .ok(|read|) => {
+                        let .some(|line|) = read else return;
+                        yield .ok(line);
+                    },
+                    .err(|e|) => {
+                        yield .err(e);
+                        return;
+                    },
+                }
+            }
+        };
     };
 };
 
@@ -192,6 +209,42 @@ impl(R: type) Reader for BufferedReader(R) where R: Reader {
 
 test BufferedReader "reads line by line across its inner reads" {
     @expect(std.async.block_on(lines())?);
+}
+
+@[testing] const each_line = async fn(): Result(bool, Error) {
+    let mut src: Chunks = .{ .data = "one\ntwo\nthree", .step = 3 };
+    let mut space: [4]u8 = undefined;
+    let mut reader = BufferedReader(Chunks).init(&mut src, space[..]);
+    let mut line: [8]u8 = undefined;
+    let mut count: usize = 0;
+    let mut lengths: usize = 0;
+    for (reader.lines(line[..])) |read| .await {
+        count += 1;
+        lengths += read?.bytes.len;
+    }
+    return .ok(count == 3 and lengths == 4 + 4 + 5);
+};
+
+test BufferedReader "lines gives each line to a `for` loop over it" {
+    @expect(std.async.block_on(each_line())?);
+}
+
+@[testing] const first_line = async fn(): Result(bool, Error) {
+    let mut src: Chunks = .{ .data = "one\ntwo\n", .step = 3 };
+    let mut space: [4]u8 = undefined;
+    let mut reader = BufferedReader(Chunks).init(&mut src, space[..]);
+    let mut line: [8]u8 = undefined;
+    for (reader.lines(line[..])) |read| .await {
+        if (!std.mem.eql(u8, read?.bytes, "one\n")) return .ok(false);
+        break;
+    }
+    // Leaving early stops the lines, and what they didn't read stays in the reader
+    let .some(|rest|) = reader.read_line(line[..]).await? else return .ok(false);
+    return .ok(std.mem.eql(u8, rest.bytes, "two\n"));
+};
+
+test BufferedReader "a `for` loop leaving lines early leaves the rest to read" {
+    @expect(std.async.block_on(first_line())?);
 }
 
 @[testing] const fewer_reads = async fn(): Result(bool, Error) {
