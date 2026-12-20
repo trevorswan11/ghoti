@@ -705,9 +705,17 @@ auto analyzer::closure_value(inst_id inst) -> result<operand> {
             continue;
         }
 
+        // At compile time a value that isn't a place can't change, so sharing it is a copy of it
+        const auto shared_target{shared ? stdx::option<operand>{TRY(resolve(value_ref, src))}
+                                        : stdx::none};
+        const bool copies_value{shared && is_comptime() && !shared_target->is<place>() &&
+                                !shared_target->is<slot_value>() &&
+                                !shared_target->is<pack_ref>() &&
+                                !shared_target->is<comptime_place>()};
+
         // A shared capture borrows the original read-only, so the body sees later writes to it
-        if (shared) {
-            const auto target{TRY(resolve(value_ref, src))};
+        if (shared && !copies_value) {
+            const auto& target{*shared_target};
             if (target.is<pack_ref>()) { return pack_error(name); }
             if (target.is<comptime_place>()) {
                 return comp_.report(u_,
@@ -826,6 +834,20 @@ auto analyzer::closure_value(inst_id inst) -> result<operand> {
         if (is_comptime()) {
             const auto held{comptime_value(typed)};
             if (!held || captured.is_generic_value()) { return comp_.needs_runtime(u_, src); }
+            // A shared value is held as a reference to it, which is what runtime's closure holds
+            if (copies_value) {
+                auto&      storage{ctx.get_reference(sema::types::mut::CONSTANT, captured)};
+                const auto address{comp_.constants().intern(
+                    ip::address_value{.symbol = {}, .pointee = {*held}}, storage)};
+                named.emplace_back(named_capture{name, address});
+                folded.emplace_back(i, address);
+                env_values.emplace_back(address);
+                fields.emplace_back(static_cast<u32>(captures.size()));
+                captures.emplace_back(sema::types::closure_capture{
+                    name, &captured, &storage, sema::types::capture_mode::REF});
+                known.emplace_back(placeholder);
+                continue;
+            }
             named.emplace_back(named_capture{name, *held});
             folded.emplace_back(i, *held);
             env_values.emplace_back(*held);

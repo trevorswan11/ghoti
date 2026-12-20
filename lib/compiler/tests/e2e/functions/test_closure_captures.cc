@@ -335,4 +335,41 @@ TEST_CASE("Capture clauses report misuse") {
     }
 }
 
+TEST_CASE("A `&x` capture of a value is shared at compile time as it is at runtime (#1424)") {
+    CHECK(helpers::compile_and_run(R"(
+        const apply = fn(f: impl Fn(v: &i32): bool, v: i32): bool { return f(&v); };
+        const same = fn(key: i32, other: i32): bool {
+            return apply(fn(v: &i32): bool |&key| { return v == key; }, other);
+        };
+        const CT = same(3, 3);
+        pub const main = fn(): i32 {
+            return @intFromBool(i32, CT) + @intFromBool(i32, same(1, 2)) * 2;
+        };
+    )") == 1);
+
+    // A struct parameter and a `let`, in a function that runs at compile time and at runtime
+    CHECK(helpers::compile_and_run(R"(
+        const Pair = struct { a: i32, b: i32 };
+        const apply = fn(f: impl Fn(v: &i32): i32, v: i32): i32 { return f(&v); };
+        const sum = fn(p: Pair, n: i32, extra: i32): i32 {
+            let local = n * 2;
+            return apply(
+                fn(v: &i32): i32 |&p, &local, &extra| { return v + p.a + p.b + local + extra; },
+                n,
+            );
+        };
+        const CT = sum(.{ .a = 1, .b = 2 }, 3, 4);
+        pub const main = fn(): i32 { return CT + sum(.{ .a = 1, .b = 2 }, 3, 4); };
+    )") == 32);
+
+    CHECK(helpers::compile_and_run(R"(
+        const f = fn(key: i32): i32 {
+            let g = fn(): i32 |&key| { return key + 1; };
+            return g();
+        };
+        const CT = f(3);
+        pub const main = fn(): i32 { return CT + f(4); };
+    )") == 9);
+}
+
 } // namespace ghoti::tests
