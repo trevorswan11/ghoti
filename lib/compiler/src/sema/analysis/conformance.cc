@@ -736,9 +736,9 @@ auto compilation::check_conformance(impl_instance& applied) -> void {
         auto&      returned{got_sig->return_type};
         const auto kind{frame_kind_of(im, method.func)};
         const auto made{fn->fn->generator};
-        if (!mismatch && kind && (!made || made->context.has_value() != *kind)) {
+        if (!mismatch && kind && (!made || made->kind != *kind)) {
             mismatch = true;
-            what     = *kind ? "kind, which must be `async fn`," : "kind, which must be `gen fn`,";
+            what     = fmt::format("kind, which must be `{} fn`,", keywords_of(*kind));
         }
         auto& compared{kind && made ? *made->yields : returned};
         if (!mismatch) {

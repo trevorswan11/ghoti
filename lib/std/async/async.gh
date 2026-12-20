@@ -19,6 +19,16 @@ pub const join = combinators.join;
 pub const Race = combinators.Race;
 pub const race = combinators.race;
 
+import "stream.gh" as streams;
+
+pub const Stream = builtin.Stream;
+pub const AsyncGenerator = builtin.AsyncGenerator;
+pub const Item = streams.Item;
+pub const Next = streams.Next;
+pub const next = streams.next;
+pub const CancelStream = streams.CancelStream;
+pub const cancel_stream = streams.cancel_stream;
+
 import "loop.gh" as event_loop;
 
 pub const Loop = event_loop.Loop;
@@ -51,6 +61,7 @@ pub import "io.gh" as io;
 
 test {
     import "combinators.gh";
+    import "stream.gh";
     import "loop.gh";
     import "fd.gh";
     import "io.gh";
@@ -64,7 +75,7 @@ const set_woken = fn(ctx: ^mut opaque) callconv(.c): void {
 
 /// Moves `future` out of its place, which it must not have been polled in, leaving one that's
 /// finished. A future may hold addresses into itself once polled, so it's used in place otherwise
-pub const take = fn(future: &mut auto): std.meta.Child(future) {
+pub const take = fn(future: &mut auto): std.meta.Child(@TypeOf(future)) {
     return future.take();
 };
 

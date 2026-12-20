@@ -799,7 +799,7 @@ auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
     // A compile-time frame's body ends, and its frame hands back what it returned
     if (generating_ && frame_body_) {
         auto output{void_value()};
-        if (generating_->context) {
+        if (generating_->kind == frame_kind::ASYNC) {
             const auto value{TRY(resolve_value(mod().data_of(inst).un.operand, src))};
             output = TRY(coerce_to(value,
                                    *generating_->yields,
@@ -811,7 +811,7 @@ auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
         jump_ = jump{.what = jump::kind::RETURN, .target = {}, .value = output};
         return void_value();
     }
-    if (generating_ && !generating_->context) {
+    if (generating_ && generating_->kind != frame_kind::ASYNC) {
         finish_generator();
         return void_value();
     }

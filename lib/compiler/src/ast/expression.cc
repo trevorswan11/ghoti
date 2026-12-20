@@ -1039,20 +1039,41 @@ namespace {
     return stdx::none;
 }
 
-// `async fn` or `gen fn`, with its kind's name current
+// Whether `async gen fn` starts at the current token
+[[nodiscard]] auto async_gen_at(syntax::parser& parser) -> bool {
+    const auto& token{parser.get_current_token()};
+    const auto& next{parser.get_peek_token()};
+    if (token.type != syntax::token_type_t::IDENT || token.is_raw_identifier() ||
+        token.slice != "async" || next.type != syntax::token_type_t::IDENT ||
+        next.is_raw_identifier() || next.slice != "gen") {
+        return false;
+    }
+    const syntax::parser::transaction tx{parser};
+    parser.advance();
+    return parser.peek_token_is(syntax::token_type_t::FUNCTION);
+}
+
+// The kind of `async fn`, `gen fn` or `async gen fn` starting at the current token
+[[nodiscard]] auto kind_at(syntax::parser& parser) -> stdx::option<function_kind> {
+    if (async_gen_at(parser)) { return function_kind::ASYNC_GEN; }
+    return kind_before_fn(parser.get_current_token(), parser.get_peek_token());
+}
+
+// `async fn`, `gen fn` or `async gen fn`, with its first keyword current
 [[nodiscard]] auto parse_kinded_function_expr(syntax::parser& parser, function_kind kind)
     -> stdx::result<expr_handle, syntax::diagnostic> {
-    parser.advance(); // current == fn
+    if (kind == function_kind::ASYNC_GEN) { parser.advance(); } // current == gen
+    parser.advance();                                           // current == fn
     const auto fn{TRY(function_expr::parse(parser))};
     parser.get_ast().get_as_mut<function_expr>(*fn).kind = kind;
     return fn;
 }
 
-// Whether `async fn` or `gen fn` comes next
+// Whether `async fn`, `gen fn` or `async gen fn` comes next
 [[nodiscard]] auto kinded_function_ahead(syntax::parser& parser) -> bool {
     const syntax::parser::transaction tx{parser};
     parser.advance();
-    return kind_before_fn(parser.get_current_token(), parser.get_peek_token()).has_value();
+    return kind_at(parser).has_value();
 }
 
 } // namespace
@@ -1522,9 +1543,7 @@ auto grouped_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, sy
 
 auto parse_identifier_reference(syntax::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic> {
-    if (const auto kind{kind_before_fn(parser.get_current_token(), parser.get_peek_token())}) {
-        return parse_kinded_function_expr(parser, *kind);
-    }
+    if (const auto kind{kind_at(parser)}) { return parse_kinded_function_expr(parser, *kind); }
     const auto ident{TRY(identifier_expr::parse(parser))};
     parser.note_identifier_reference(parser.get_ast().get_as<identifier_expr>(ident).name, ident);
     return ident;
@@ -3671,7 +3690,8 @@ auto interface_expr::parse(syntax::parser& parser)
                 stdx::option<function_kind> kind;
                 if (kinded_function_ahead(parser)) {
                     parser.advance(); // current == async / gen
-                    kind = kind_before_fn(parser.get_current_token(), parser.get_peek_token());
+                    kind = kind_at(parser);
+                    if (kind == function_kind::ASYNC_GEN) { parser.advance(); } // current == gen
                 }
                 TRY(parser.expect_peek(tt::FUNCTION));
                 parser.arm_signature_defaults();

@@ -79,7 +79,7 @@ struct range_bounds {
 // A function's `impl I` parameter bounds, read where its record lists them
 [[nodiscard]] auto impl_bounds_of(record_reader& rec) -> std::vector<impl_bound>;
 // Whether `func` is an `async fn` (true) or a `gen fn` (false), none when it's neither
-[[nodiscard]] auto frame_kind_of(const module_t& m, inst_id func) -> stdx::option<bool>;
+[[nodiscard]] auto frame_kind_of(const module_t& m, inst_id func) -> stdx::option<frame_kind>;
 
 // Whether a type body spells `auto` behind pointers, references, slices or an array
 [[nodiscard]] auto is_auto_pattern(const module_t& m, gsl::span<const inst_id> body) -> bool;

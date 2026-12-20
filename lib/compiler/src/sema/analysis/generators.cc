@@ -138,18 +138,20 @@ auto compilation::make_generator(analyzer&        sig,
                                  const unit&      u,
                                  std::string_view name,
                                  sema::type&      yields,
-                                 bool             is_async,
+                                 frame_kind       frame_of,
                                  const source&    src) -> result<gsl::not_null<generator_info*>> {
+    const bool returns{frame_of == frame_kind::ASYNC};
+    const bool polled{frame_of != frame_kind::GEN};
     const auto kind{yields.get_kind()};
     if (kind == sema::type_kind::AUTO) {
         return report(u,
                       src,
                       sema::error::TYPE_MISMATCH,
                       fmt::format("An `{} fn` names the type it {}, which its body can't infer",
-                                  is_async ? "async" : "gen",
-                                  is_async ? "returns" : "yields"));
+                                  keywords_of(frame_of),
+                                  returns ? "returns" : "yields"));
     }
-    const bool nothing{kind == sema::type_kind::VOID_ && !is_async};
+    const bool nothing{kind == sema::type_kind::VOID_ && !returns};
     if (nothing || kind == sema::type_kind::NORETURN ||
         (!sema::is_value_type(kind) && kind != sema::type_kind::VOID_) ||
         sema::is_comptime_numeric(kind) || sema::holds_type_values(yields)) {
@@ -157,18 +159,20 @@ auto compilation::make_generator(analyzer&        sig,
                       src,
                       sema::error::TYPE_MISMATCH,
                       fmt::format("An `{} fn` {} values at runtime, which '{}' has none of",
-                                  is_async ? "async" : "gen",
-                                  is_async ? "returns" : "yields",
+                                  keywords_of(frame_of),
+                                  returns ? "returns" : "yields",
                                   ctx_.type_display_name(yields)));
     }
 
-    auto& frame{ctx_.make_frame(name)};
-    auto& option{*TRY(sig.option_type(yields, src))};
-    auto& resumed{is_async ? *TRY(sig.prelude_instance("Poll", {&option}, src)) : option};
-    auto& made{
-        *TRY(sig.prelude_instance(is_async ? "AsyncFrame" : "Generator", {&frame, &yields}, src))};
+    auto&            frame{ctx_.make_frame(name)};
+    auto&            option{*TRY(sig.option_type(yields, src))};
+    auto&            resumed{polled ? *TRY(sig.prelude_instance("Poll", {&option}, src)) : option};
+    std::string_view made_by{frame_of == frame_kind::GEN     ? "Generator"
+                             : frame_of == frame_kind::ASYNC ? "AsyncFrame"
+                                                             : "AsyncGenerator"};
+    auto&            made{*TRY(sig.prelude_instance(made_by, {&frame, &yields}, src))};
     stdx::option<sema::type&> context;
-    if (is_async) {
+    if (polled) {
         context =
             ctx_.get_reference(sema::types::mut::MUTABLE, *TRY(prelude_type("Context", u, src)));
     }
@@ -180,6 +184,7 @@ auto compilation::make_generator(analyzer&        sig,
         .context = context,
         .resume_symbol =
             fmt::format("{}.resume.{}", name, frame.get_data().as<sema::types::frame_t>().id),
+        .kind = frame_of,
     })};
     generators_.emplace(&frame, &info);
     return &info;
@@ -241,7 +246,7 @@ auto compilation::analyze_generator(instance& fn, gir::function& constructor) ->
     {
         // An `async fn`'s body returns its output, which each `return` wraps in `Poll`
         auto* const returns{fn.return_type.get()};
-        if (gen.context) { fn.return_type = gen.yields; }
+        if (gen.kind == frame_kind::ASYNC) { fn.return_type = gen.yields; }
         const auto restore{gsl::finally([&] { fn.return_type = returns; })};
         analyzer   a{*this, *fn.owner, fn, body};
         a.generate(gen);
@@ -275,7 +280,7 @@ auto compilation::analyze_generator(instance& fn, gir::function& constructor) ->
         return report(*fn.owner,
                       src,
                       sema::error::TYPE_MISMATCH,
-                      gen.context
+                      gen.kind != frame_kind::GEN
                           ? fmt::format("'{}' awaits a call of itself, so its frame would hold "
                                         "itself; await a `&mut dyn builtin.Future` whose frame "
                                         "the caller allocates instead",
@@ -360,11 +365,11 @@ auto analyzer::analyze_gen_yield(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
     const auto  operand_ref{*rec.ref_field()};
     const auto  cancel_body{rec.body_field()};
-    if (!generating_ || generating_->context) {
+    if (!generating_ || generating_->kind == frame_kind::ASYNC) {
         return comp_.report(u_,
                             src,
                             sema::error::ILLEGAL_CONTROL_FLOW,
-                            "`yield` belongs in the body of a `gen fn`");
+                            "`yield` belongs in the body of a `gen fn` or `async gen fn`");
     }
     if (is_comptime() && !frame_body_) {
         return comp_.report(u_,
@@ -373,19 +378,16 @@ auto analyzer::analyze_gen_yield(inst_id inst) -> result<operand> {
                             "A `yield` runs only in its generator's body");
     }
 
-    auto&       gen{*generating_};
-    const auto  value{TRY(resolve_value(operand_ref, src))};
-    const auto  yielded{TRY(coerce_to(value, *gen.yields, src, {}))};
-    const auto& ut{gen.resumed->get_data().as<sema::types::union_t>()};
+    auto&      gen{*generating_};
+    const auto value{TRY(resolve_value(operand_ref, src))};
+    const auto yielded{TRY(coerce_to(value, *gen.yields, src, {}))};
+    const auto handed{TRY(yielded_value(gen, yielded, src))};
     // At compile time the frame hands the value back and waits to be resumed
     if (is_comptime()) {
-        const auto some{
-            TRY(union_of(*gen.resumed, named_field(ut.field_names, "some"), yielded, src))};
-        DISCARD(TRY(comptime_suspend(some, cancel_body, false)));
+        DISCARD(TRY(comptime_suspend(handed, cancel_body, false)));
         return void_value();
     }
-    const auto some{TRY(as_runtime(
-        TRY(union_of(*gen.resumed, named_field(ut.field_names, "some"), yielded, src)), src))};
+    const auto some{TRY(as_runtime(handed, src))};
 
     const auto resume{new_segment()};
     const auto cancel{new_segment()};
@@ -645,6 +647,24 @@ auto analyzer::builtin_resume(gsl::span<const ref> args, const source& src) -> r
     return operand{gir::value{*resumed, *gen->resumed}};
 }
 
+auto analyzer::yielded_value(generator_info& gen, const operand& yielded, const source& src)
+    -> result<operand> {
+    auto&       resumed{*gen.resumed};
+    const auto& un{resumed.get_data().as<sema::types::union_t>()};
+    if (gen.kind == frame_kind::GEN) {
+        return union_of(resumed, named_field(un.field_names, "some"), yielded, src);
+    }
+    // A stream's item is ready with it
+    const auto ready{named_field(un.field_names, "ready")};
+    auto&      option{*un.fields[ready]};
+    const auto some{
+        TRY(union_of(option,
+                     named_field(option.get_data().as<sema::types::union_t>().field_names, "some"),
+                     yielded,
+                     src))};
+    return union_of(resumed, ready, some, src);
+}
+
 auto analyzer::comptime_frame_value(generator_info& gen, u32 id) -> operand {
     auto&       pool{comp_.constants()};
     const auto& made{gen.type->get_data().as<sema::types::struct_t>()};
@@ -798,7 +818,7 @@ auto analyzer::ended_frame(generator_info& gen, const source& src) -> result<ope
 auto analyzer::finished_frame(generator_info& gen, result<operand> output, const source& src)
     -> result<operand> {
     if (!output) { return output; }
-    if (!gen.context || frame_cancelled_) { return ended_frame(gen, src); }
+    if (gen.kind != frame_kind::ASYNC || frame_cancelled_) { return ended_frame(gen, src); }
     auto&       resumed{*gen.resumed};
     const auto& un{resumed.get_data().as<sema::types::union_t>()};
     const auto  ready{named_field(un.field_names, "ready")};

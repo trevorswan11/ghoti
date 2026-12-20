@@ -245,8 +245,9 @@ struct where_item {
 // What calling a function literal does: run it, or make a future or a generator
 enum class function_kind : u8 {
     PLAIN,
-    ASYNC, // `async fn`
-    GEN,   // `gen fn`
+    ASYNC,     // `async fn`
+    GEN,       // `gen fn`
+    ASYNC_GEN, // `async gen fn`
 };
 
 struct function_expr {

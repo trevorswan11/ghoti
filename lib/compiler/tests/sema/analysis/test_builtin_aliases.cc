@@ -48,6 +48,7 @@ constexpr std::array PROBES{
     probe{"Poll", "(i32)"},
     probe{"Generator", "(u8, i32)"},
     probe{"AsyncFrame", "(u8, i32)"},
+    probe{"AsyncGenerator", "(u8, i32)"},
 };
 
 [[nodiscard]] auto probe_of(std::string_view name) -> std::string_view {

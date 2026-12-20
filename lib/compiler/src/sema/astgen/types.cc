@@ -675,8 +675,11 @@ auto generator::write_where(
 auto generator::lower_function(ast::node_id                        id,
                                const ast::function_expr&           fn,
                                stdx::option<const ast::decl_stmt&> decl) -> ref {
-    const bool generator{fn.kind == ast::function_kind::GEN};
-    const bool async_fn{fn.kind == ast::function_kind::ASYNC};
+    // An `async gen fn` both yields and awaits
+    const bool generator{fn.kind == ast::function_kind::GEN ||
+                         fn.kind == ast::function_kind::ASYNC_GEN};
+    const bool async_fn{fn.kind == ast::function_kind::ASYNC ||
+                        fn.kind == ast::function_kind::ASYNC_GEN};
     const auto inits{lower_capture_clause(fn)};
     auto&      boundary{push_scope(scope_kind::FUNCTION)};
     boundary.mutated   = mutated_within(id);

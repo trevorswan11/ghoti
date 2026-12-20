@@ -2720,6 +2720,9 @@ class analyzer {
                                       gsl::span<const inst_id> cancel_body,
                                       bool                     cleanup,
                                       const source&            src) -> result<operand>;
+    // What a `yield` hands back: `.some(yielded)`, or a stream's `.ready(.some(yielded))`
+    [[nodiscard]] auto yielded_value(generator_info& gen, const operand& yielded, const source& src)
+        -> result<operand>;
     // The `Generator` or `AsyncFrame` value of the compile-time frame `id`
     [[nodiscard]] auto comptime_frame_value(generator_info& gen, u32 id) -> operand;
 

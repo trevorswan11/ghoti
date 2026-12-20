@@ -1227,6 +1227,11 @@ TEST_CASE("formatter round trip: interfaces and impls") {
     round_trips("impl(H: type, comptime n: usize) Buf(H) { const cap = n; }");
 }
 
+TEST_CASE("formatter round trip: async generators") {
+    round_trips("const items = async gen fn(n: i32): i32 { yield n; };");
+    round_trips("const S = interface { pub const items = async gen fn(&mut self): i32; };");
+}
+
 TEST_CASE("formatter round trip: @cfg groups inside aggregate bodies") {
     round_trips("const S = struct { dev: u64, @cfg(os == .linux) { uid: u32, gid: u32 } "
                 "mode: u32, };");

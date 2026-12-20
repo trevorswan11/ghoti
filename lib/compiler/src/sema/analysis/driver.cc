@@ -390,7 +390,7 @@ auto compilation::finish_indexes() -> void {
         pending.owner->index.set_future(pending.name,
                                         {.output   = ctx_.type_display_name(*gen.yields),
                                          .size     = gir::size_of(*gen.type, layout),
-                                         .is_async = gen.context.has_value()});
+                                         .is_async = gen.kind == frame_kind::ASYNC});
     }
     pending_futures_.clear();
 }

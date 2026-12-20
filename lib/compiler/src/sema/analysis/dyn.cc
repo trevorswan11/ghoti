@@ -433,7 +433,7 @@ auto analyzer::analyze_dyn_type(inst_id inst) -> result<operand> {
                                                 "whose frame each impl sizes differently",
                                                 iface_name,
                                                 method.name,
-                                                *kind ? "async" : "gen"));
+                                                keywords_of(*kind)));
             }
             const auto shape{shape_of_signature(im, method.func)};
             if (shape.has_self && shape.how == ast::type_modifier::modifier::VALUE) {

@@ -387,9 +387,10 @@ auto written_header_of(const found_declaration& found) -> stdx::option<std::stri
 
     // The function's node starts at `fn`, after the word making it a generator
     switch (fn->kind) {
-    case ast::function_kind::ASYNC: return fmt::format("async {}", header);
-    case ast::function_kind::GEN:   return fmt::format("gen {}", header);
-    case ast::function_kind::PLAIN: return header;
+    case ast::function_kind::ASYNC:     return fmt::format("async {}", header);
+    case ast::function_kind::GEN:       return fmt::format("gen {}", header);
+    case ast::function_kind::ASYNC_GEN: return fmt::format("async gen {}", header);
+    case ast::function_kind::PLAIN:     return header;
     }
     return header;
 }
