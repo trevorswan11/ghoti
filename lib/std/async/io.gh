@@ -158,8 +158,9 @@ pub const BufferedReader = fn(comptime R: type): type where R: Reader {
             return self.read_until('\n', out).await;
         };
 
-        /// Each line as `read_line` gives it, read into `out` in turn, so a line is gone once
-        /// the next one is read. A failed read is the last item
+        /// Yields each line produced by `read_line`, reusing `out` as the buffer.
+        /// - Reading the next line overwrites the previous one.
+        /// - A read error is returned as the final item.
         pub const lines = async gen fn(&mut self, out: []mut u8): Result(Delimited, Error) {
             loop {
                 match (self.read_line(out).await) {
@@ -214,7 +215,7 @@ test BufferedReader "reads line by line across its inner reads" {
 @[testing] const each_line = async fn(): Result(bool, Error) {
     let mut src: Chunks = .{ .data = "one\ntwo\nthree", .step = 3 };
     let mut space: [4]u8 = undefined;
-    let mut reader = BufferedReader(Chunks).init(&mut src, space[..]);
+    let mut reader: BufferedReader(Chunks) = .init(&mut src, space[..]);
     let mut line: [8]u8 = undefined;
     let mut count: usize = 0;
     let mut lengths: usize = 0;

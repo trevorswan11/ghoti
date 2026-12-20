@@ -438,9 +438,7 @@ pub const Generator = fn(comptime Frame: type, comptime T: type): type {
             // A started body may hold addresses into its frame, so the generator can't move
             const check_place = fn(&mut self): void {
                 // At compile time the frame is a handle, which moving leaves whole
-                if comptime {
-                    return;
-                }
+                if comptime return;
                 let here = @intFromPtr(^self.frame);
                 if (self.started_at == 0) {
                     self.started_at = here;
@@ -554,9 +552,7 @@ pub const AsyncFrame = fn(comptime Frame: type, comptime T: type): type {
             // A started body may hold addresses into its frame, so the future can't move
             const check_place = fn(&mut self): void {
                 // At compile time the frame is a handle, which moving leaves whole
-                if comptime {
-                    return;
-                }
+                if comptime return;
                 let here = @intFromPtr(^self.frame);
                 if (self.started_at == 0) {
                     self.started_at = here;
@@ -574,14 +570,14 @@ pub const AsyncFrame = fn(comptime Frame: type, comptime T: type): type {
 pub const Stream = interface {
     Item: type;
 
-    /// Runs until the next item is ready, or the stream ends with `.none`, or it has to wait
+    /// Polls until the next item is ready, the stream ends (`.none`), or it needs to wait
     pub const poll_next = fn(&mut self, cx: &mut Context): Poll(Option(Item));
 
     /// Stops the stream and runs its pending `defer`s, which may take several polls
     pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(void);
 };
 
-/// What calling an `async gen fn` gives: its body's `Frame`, run to each item a poll at a time
+/// Wraps an `async gen fn` body's `Frame`, polling it to yield each item
 pub const AsyncGenerator = fn(comptime Frame: type, comptime T: type): type {
     return struct {
         frame: Frame,
@@ -606,9 +602,7 @@ pub const AsyncGenerator = fn(comptime Frame: type, comptime T: type): type {
             // A started body may hold addresses into its frame, so the stream can't move
             const check_place = fn(&mut self): void {
                 // At compile time the frame is a handle, which moving leaves whole
-                if comptime {
-                    return;
-                }
+                if comptime return;
                 let here = @intFromPtr(^self.frame);
                 if (self.started_at == 0) {
                     self.started_at = here;
