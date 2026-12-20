@@ -2140,6 +2140,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - What such a loop can't walk is reported at the iterable, as is a loop with no stream among its iterables, and a plain `for` over a stream says to add `.await`, which the LSP offers as a fix (#1401)
     - The LSP completes `.await` after a `for` loop's captures and `async fn`, `gen fn` and `async gen fn` where `fn` goes, and hover says an `async gen fn`'s call gives a stream
 - `BufferedReader.lines(out)` is an `async gen fn` giving each line as `read_line` does, and `std.testing.cancel_stream_at_each` cancels a stream at each poll it takes, checking it runs its cleanups
+- `std.async.stream` adapts streams with `map`, `filter`, `take`, `from_iter` and `collect`, and `TcpListener.incoming()` is a stream of accepted connections (#1402)
+- `std.async.io.FixedBufferStream` is an async reader and writer over bytes in memory, and `std.async.io.blocking(&mut r)` borrows a sync `std.io` reader or writer as an async one (#1402)
 - `@[track_caller]` on a function makes `@src()` there give where it was called, as do `@expect`, `@require`, `@fail` and `@skip`, through any tracked functions in between. Each call passes its place along, so a test helper's failure points at the test's line
     - A default parameter of `@src()` is the call's own place, as are the defaults of a tracked function
     - A tracked function can only be called: passing it as a `fn` value or through a `dyn` is a `TRACKED_FUNCTION_VALUE` error

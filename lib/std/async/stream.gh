@@ -8,6 +8,59 @@ pub const next = builtin.next;
 pub const CancelStream = builtin.CancelStream;
 pub const cancel_stream = builtin.cancel_stream;
 
+const Allocator = std.mem.Allocator;
+const AllocError = std.mem.AllocError;
+const ArrayList = std.ArrayList;
+
+/// Yields `f(x)` for each item `x` of `stream`, which it owns and ends when it's cancelled.
+/// Each item is moved into `f`.
+pub const map = async gen fn(
+    stream: impl builtin.Stream,
+    f: impl Fn(x: Item(@TypeOf(stream))): auto,
+): std.meta.return_type(@TypeOf(f)) {
+    for (stream) |x| .await {
+        yield f(x);
+    }
+};
+
+/// Yields the items of `stream` that `keep` accepts, which only looks at each one
+pub const filter = async gen fn(
+    stream: impl builtin.Stream,
+    keep: impl Fn(x: &Item(@TypeOf(stream))): bool,
+): Item(@TypeOf(stream)) {
+    for (stream) |x| .await {
+        if (keep(&x)) yield x;
+    }
+};
+
+/// Yields the first `n` items of `stream`, then ends it without asking for another
+pub const take = async gen fn(stream: impl builtin.Stream, n: usize): Item(@TypeOf(stream)) {
+    for (0..n, stream) |_, x| .await {
+        yield x;
+    }
+};
+
+/// Yields each item of the iterator `it`, as a stream that never waits
+pub const from_iter = async gen fn(it: impl builtin.Iterator): @TypeOf(it).Item {
+    let mut items = it;
+    while (items.next()) |x| {
+        yield x;
+    }
+};
+
+/// Collects every item of `stream` into a list the caller frees with `deinit(alloc)`
+pub const collect = async fn(
+    stream: impl builtin.Stream,
+    alloc: Allocator,
+): std.Result(ArrayList(Item(@TypeOf(stream))), AllocError) {
+    let mut list: ArrayList(Item(@TypeOf(stream))) = .new();
+    errdefer list.deinit(alloc);
+    for (stream) |x| .await {
+        list.push(alloc, x)?;
+    }
+    return .ok(list);
+};
+
 /// Yields `0` through `n - 1`, waiting once before each item
 @[testing] const counting = async gen fn(n: u32): u32 {
     let mut i: u32 = 0;
@@ -134,4 +187,61 @@ test Item "a `dyn Stream` is walked like the stream it erases" {
 
 test Next "a `for` over several streams cancels each it made wherever the loop is cancelled" {
     std.testing.cancel_at_each(zipped);
+}
+
+@[testing] const doubled = fn(x: u32): u32 {
+    return x * 2;
+};
+
+@[testing] const is_odd = fn(x: &u32): bool {
+    return x % 2 == 1;
+};
+
+/// Sums `counting(10)` through `filter`, `map` and `take`
+@[testing] const adapted = async fn(): u32 {
+    let mut total: u32 = 0;
+    for (take(map(filter(counting(10), is_odd), doubled), 3)) |v| .await {
+        total += v;
+    }
+    return total;
+};
+
+@[testing] const ADAPTED: u32 = std.async.block_on(adapted());
+
+test map "maps, filters and takes the items of a stream, at runtime and at compile time" {
+    testing.expect_equal(std.async.block_on(adapted()), 2 + 6 + 10)?;
+    testing.expect_equal(ADAPTED, 2 + 6 + 10)?;
+}
+
+@[testing] const words = gen fn(): []u8 {
+    yield "a";
+    yield "bb";
+    yield "ccc";
+};
+
+@[testing] const collected = async fn(alloc: Allocator): std.Result(u32, AllocError) {
+    let mut list = collect(from_iter(words()), alloc).await?;
+    defer list.deinit(alloc);
+    let mut total: u32 = 0;
+    for (list.items) |part| {
+        total += @intCast(u32, part.len);
+    }
+    return .ok(total * 10 + @intCast(u32, list.items.len));
+};
+
+test collect "gathers a stream made from an iterator into a list" {
+    testing.expect_equal(std.async.block_on(collected(testing.allocator))?, 63)?;
+}
+
+/// Takes one item of a guarded stream through `take`, which ends it after
+@[testing] const taken = async fn(c: &mut std.testing.Cleanups): u32 {
+    let mut total: u32 = 0;
+    for (take(guarded(c), 1)) |v| .await {
+        total += v;
+    }
+    return total;
+};
+
+test take "ends the stream it took from, wherever it's cancelled" {
+    std.testing.cancel_at_each(taken);
 }

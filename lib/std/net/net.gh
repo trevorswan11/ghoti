@@ -224,6 +224,13 @@ pub const Address = union(enum) {
             }
         };
 
+        /// Yields each connection as it's accepted, ending with the first error
+        pub const incoming = async gen fn(&mut self): Result(TcpStream, Error) {
+            loop {
+                yield .ok(self.accept().await?);
+            }
+        };
+
         /// Closes the listener. Must not be called while an `accept` is in flight.
         pub const close = fn(&mut self): void {
             fd_ops.close(self.ev, self.fd);
@@ -410,6 +417,13 @@ pub const Address = union(enum) {
             return .ok(.{ .ev = self.ev, .s = into });
         };
 
+        /// Yields each connection as it's accepted, ending with the first error
+        pub const incoming = async gen fn(&mut self): Result(TcpStream, Error) {
+            loop {
+                yield .ok(self.accept().await?);
+            }
+        };
+
         /// Closes the listener. Must not be called while an `accept` is in flight.
         pub const close = fn(&mut self): void {
             sys.close_socket(self.s);
@@ -554,6 +568,49 @@ pub const Address = union(enum) {
         let echoed = server.await?;
         return .ok(echoed == 9 and std.mem.eql(u8, got[..len], "ping pong"));
     };
+
+    /// Accepts `n` connections through `incoming` and counts the lines each sends
+    @[testing]
+    const count_lines = async fn(listener: &mut TcpListener, n: usize): Result(usize, Error) {
+        let mut lines: usize = 0;
+        for (0..n, listener.incoming()) |_, accepted| .await {
+            let mut conn = accepted?;
+            defer conn.close();
+            let mut space: [8]u8 = undefined;
+            let mut reader = std.async.io.BufferedReader(TcpStream).init(&mut conn, space[..]);
+            let mut line: [16]u8 = undefined;
+            for (reader.lines(line[..])) |read| .await {
+                _ = read?;
+                lines += 1;
+            }
+        }
+        return .ok(lines);
+    };
+
+    @[testing]
+    const send_lines = async fn(ev: &mut Loop, addr: Address, text: []u8): Result(void, Error) {
+        let mut client = TcpStream.connect(ev, addr).await?;
+        defer client.close();
+        client.write_all(text).await?;
+        client.shutdown_write()?;
+        return .ok;
+    };
+
+    @[testing] const lines_over_tcp = async fn(ev: &mut Loop): Result(usize, EchoError) {
+        let mut listener = TcpListener.bind(ev, Address.localhost(0))?;
+        defer listener.close();
+        let addr = listener.local_address()?;
+        let server = ev.spawn(count_lines(&mut listener, 2))?;
+        send_lines(ev, addr, "one\ntwo\n").await?;
+        send_lines(ev, addr, "three\n").await?;
+        return .ok(server.await?);
+    };
+
+    test TcpListener "takes connections from `incoming`, and their lines from `lines`" {
+        let mut ev = Loop.init(std.testing.allocator)?;
+        defer ev.deinit();
+        testing.expect_equal(ev.run(lines_over_tcp(&mut ev))??, 3)?;
+    }
 
     test TcpStream "echoes over loopback" {
         let mut ev = Loop.init(std.testing.allocator)?;

@@ -255,15 +255,37 @@ auto analyzer::check_bounded_body(generic_fn& g) -> result<void> {
     }
     if (stand_ins.empty()) { return {}; }
 
-    // What an `impl` bound names reads earlier parameters, so it's resolved once they're bound
-    for (const auto inst : param_body) {
-        if (m.tag_of(inst) != tag::param) { TRY(sig.prepare(inst)); }
+    // A `where` bound on a stand-in comes first, since a later parameter's `impl` bound may need it
+    const auto wheres{func_where(m, g.func)};
+    for (const auto& item : wheres) {
+        if (item.subject.empty()) { continue; }
+        const auto& at{m.src_of(item.bound.back())};
+        auto&       subject{*TRY(sig.eval_type(item.subject, at))};
+        const auto  info{comp_.stand_in_of(subject)};
+        if (!info) { continue; }
+        auto& iface{*TRY(sig.eval_type(item.bound, at))};
+        if (!is_bound_kind(iface.get_kind())) { return {}; }
+        comp_.bound_stand_in(*info, iface);
+        info->written.emplace_back(&iface);
+        if (!info->bound_at) { info->bound_at.emplace(at); }
     }
+
+    // An `impl` bound reads earlier parameters and their bounds, so each is resolved in turn
+    usize      prepared{0};
+    const auto prepare_through{[&](stdx::option<inst_id> last) -> result<void> {
+        while (prepared < param_body.size()) {
+            const auto inst{param_body[prepared++]};
+            if (m.tag_of(inst) != tag::param) { TRY(sig.prepare(inst)); }
+            if (last && inst == *last) { break; }
+        }
+        return {};
+    }};
     for (const auto& bound : impl_bounds) {
         if (bound.param >= params.size() || !param_stand_ins[bound.param]) { return {}; }
         auto&       info{*comp_.stand_in_of(*param_stand_ins[bound.param])};
         const auto& at{m.src_of(params[bound.param])};
         for (const auto written : bound.interfaces) {
+            TRY(prepare_through(as_inst(written)));
             auto& iface{*TRY(sig.resolve_type(written, at))};
             if (!is_bound_kind(iface.get_kind())) { return {}; }
             comp_.bound_stand_in(info, iface);
@@ -271,21 +293,17 @@ auto analyzer::check_bounded_body(generic_fn& g) -> result<void> {
         }
         if (!info.bound_at) { info.bound_at.emplace(at); }
     }
+    TRY(prepare_through(stdx::none));
 
-    // The bounds each stand-in takes, and facts about types built from them, as `[]T: I`
-    for (const auto& item : func_where(m, g.func)) {
+    // Facts about types built from stand-ins, as `[]T: I`
+    for (const auto& item : wheres) {
         if (item.subject.empty()) { continue; }
         const auto& at{m.src_of(item.bound.back())};
         auto&       subject{*TRY(sig.eval_type(item.subject, at))};
-        auto&       iface{*TRY(sig.eval_type(item.bound, at))};
+        if (comp_.stand_in_of(subject) || !comp_.stand_in_within(subject)) { continue; }
+        auto& iface{*TRY(sig.eval_type(item.bound, at))};
         if (!is_bound_kind(iface.get_kind())) { return {}; }
-        if (const auto info{comp_.stand_in_of(subject)}) {
-            comp_.bound_stand_in(*info, iface);
-            info->written.emplace_back(&iface);
-            if (!info->bound_at) { info->bound_at.emplace(at); }
-            continue;
-        }
-        if (comp_.stand_in_within(subject)) { comp_.add_stand_in_fact(subject, iface); }
+        comp_.add_stand_in_fact(subject, iface);
     }
 
     // An unbounded type parameter stays duck-typed: its stand-in is dependent, its uses unjudged

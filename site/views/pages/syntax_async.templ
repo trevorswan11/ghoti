@@ -55,6 +55,7 @@ pub const main = fn(): void {
 		<li><code>{ "std.async.next(&mut s)" }</code> is a future of the next item, and <code>{ "std.async.cancel_stream(&mut s)" }</code> stops a stream. Cancelling a <code>next</code>, as when it loses a <code>race</code> or a <code>timeout</code> runs out, only stops the wait: the stream stays where it was, and its next poll goes on from there</li>
 		<li>Like a <code>gen fn</code>, an <code>{ "async gen fn" }</code> returns nothing. One whose items are a <code>Result</code> or an <code>Option</code> can use <code>?</code>: the residual is its last item, after which its <code>errdefer</code>s and <code>defer</code>s run and it ends. Like a future, it stays where it is once polled</li>
 		<li><code>{ "std.testing.cancel_stream_at_each(make)" }</code> cancels a stream at each poll it takes, and panics when a run leaves a cleanup unrun</li>
+		<li><code>{ "std.async.stream" }</code> adapts streams: <code>{ "map(s, f)" }</code>, <code>{ "filter(s, keep)" }</code>, <code>{ "take(s, n)" }</code>, <code>{ "from_iter(it)" }</code> over an iterator, and <code>{ "collect(s, alloc).await" }</code> into an <code>ArrayList</code>. Each owns the stream it's given and ends it when it's cancelled, and <code>take</code> never asks { "for" } an item past its count</li>
 	</ul>
 	<pre>
 		<code class="language-ghoti">
