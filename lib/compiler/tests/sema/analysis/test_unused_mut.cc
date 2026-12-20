@@ -27,13 +27,16 @@ const Counter = struct {
 const write = fn(p: &mut i32): void { p = 1; };
 )"};
 
+// `body` as the statements of a function, after the prelude
+[[nodiscard]] auto program_of(std::string_view body) -> std::string {
+    return std::string{PRELUDE} + "pub const run = fn(): void {\n" + std::string{body} + "\n};\n";
+}
+
 // The diagnostics of `body` as the statements of a function
 [[nodiscard]] auto analyzed(std::string_view body, warning_level policy = warning_level::WARN)
     -> helpers::program_diagnostics {
     mod::memory_loader loader;
-    loader.add(helpers::TEST_FILENAME,
-               std::string{PRELUDE} + "pub const run = fn(): void {\n" + std::string{body} +
-                   "\n};\n");
+    loader.add(helpers::TEST_FILENAME, program_of(body));
     return helpers::diagnostics_of(
         loader, helpers::TEST_FILENAME, {.testing = true, .unused_mut_policy = policy}, {});
 }
@@ -46,8 +49,7 @@ const write = fn(p: &mut i32): void { p = 1; };
     std::vector<std::string> names;
     for (const auto& warning : found.warnings) {
         CHECK(warning.get_error() == sema::error::UNUSED_MUT);
-        const auto message{warning.get_message().value_or("")};
-        names.emplace_back(message.substr(1, message.find('\'', 1) - 1));
+        names.emplace_back(helpers::name_at(program_of(body), warning));
     }
     return names;
 }
@@ -55,16 +57,17 @@ const write = fn(p: &mut i32): void { p = 1; };
 } // namespace
 
 TEST_CASE("A `let mut` local nothing writes to warns, and offers to remove the `mut`") {
-    const auto found{analyzed(R"(
+    constexpr std::string_view body{R"(
     let mut kept: i32 = 1;
     let mut changed: i32 = 1;
     changed += kept;
-)")};
+)"};
+    const auto                 found{analyzed(body)};
     helpers::check_errors<sema::diagnostic>(found.errors);
     REQUIRE(found.warnings.size() == 1);
     const auto& warning{found.warnings[0]};
     CHECK(warning.get_error() == sema::error::UNUSED_MUT);
-    CHECK(warning.get_message() == "'kept' is declared `mut` but nothing writes to it");
+    CHECK(helpers::name_at(program_of(body), warning) == "kept");
 
     const auto fixes{warning.get_fixes()};
     REQUIRE(fixes.size() == 1);
@@ -131,13 +134,15 @@ TEST_CASE("A match, loop or destructuring that captures by `&mut` may write what
 }
 
 TEST_CASE("A `let mut` pattern warns for each name it binds that is never written") {
-    const auto found{analyzed(R"(
+    constexpr std::string_view body{R"(
     let mut .{ |still|, |moved| } = .{ 1, 2 };
     moved += still;
-)")};
+)"};
+    const auto                 found{analyzed(body)};
     helpers::check_errors<sema::diagnostic>(found.errors);
     REQUIRE(found.warnings.size() == 1);
-    CHECK(found.warnings[0].get_message() == "'still' is declared `mut` but nothing writes to it");
+    CHECK(found.warnings[0].get_error() == sema::error::UNUSED_MUT);
+    CHECK(helpers::name_at(program_of(body), found.warnings[0]) == "still");
     // The `mut` is the whole pattern's, so there is no edit that fixes one name
     CHECK(found.warnings[0].get_fixes().empty());
 }

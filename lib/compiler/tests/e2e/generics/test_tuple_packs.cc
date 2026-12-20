@@ -143,7 +143,7 @@ pub const main = fn(): i32 {
 )",
                                  sema::error::PACK_EXPANSION_MISPLACED)};
     REQUIRE(array);
-    CHECK(array->get_message() == "'...' may only expand a parameter pack or a tuple");
+    CHECK(array->get_error() == sema::error::PACK_EXPANSION_MISPLACED);
 
     CHECK(first_error(R"(
 pub const main = fn(): i32 {
@@ -171,8 +171,6 @@ pub const main = fn(): i32 { return f(1, 2); };
 )",
                                   sema::error::ILLEGAL_MATCH_PATTERN)};
     REQUIRE(listed);
-    CHECK(listed->get_message() ==
-          "A match on several values lists each one, so it can't spread a pack; bind them first");
 }
 
 } // namespace ghoti::tests

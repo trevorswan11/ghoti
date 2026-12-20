@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cctype>
 #include <concepts>
 #include <filesystem>
 #include <functional>
@@ -143,11 +144,27 @@ struct cfg_outcome {
         return std::ranges::contains(codes, code);
     }
 
+    // For text the program itself wrote, like a `@compileError` message: wording is not checked
     [[nodiscard]] auto any_message_contains(std::string_view needle) const -> bool {
         return std::ranges::any_of(messages,
                                    [&](const auto& message) { return message.contains(needle); });
     }
 };
+
+// The name written where `diag` starts in `source`, which says what it reports on
+[[nodiscard]] inline auto name_at(std::string_view source, const sema::diagnostic& diag)
+    -> std::string {
+    const auto at{UNWRAP(diag.location())};
+    usize      start{0};
+    for (usize line{0}; line < at.line; ++line) { start = source.find('\n', start) + 1; }
+    start += at.column;
+    usize end{start};
+    while (end < source.size() &&
+           (std::isalnum(static_cast<unsigned char>(source[end])) != 0 || source[end] == '_')) {
+        ++end;
+    }
+    return std::string{source.substr(start, end - start)};
+}
 
 // Analyzes `input` and collects every diagnostic, which includes AstGen's `@cfg` errors
 [[nodiscard]] auto run_cfg(std::string_view input, const std::vector<mock_file>& imports = {})
@@ -162,6 +179,10 @@ struct resolve_result {
     std::vector<sema::error> codes;
     std::vector<std::string> messages;
 
+    [[nodiscard]] auto has_code(sema::error code) const -> bool {
+        return std::ranges::contains(codes, code);
+    }
+    // For text the program itself wrote, like a `@compileError` message: wording is not checked
     [[nodiscard]] auto message_contains(std::string_view needle) const -> bool;
 };
 

@@ -156,15 +156,12 @@ TEST_CASE("A diagnostic names a builtin declaration by its std path where std is
     const auto with_std{
         helpers::messages_with_std(fmt::format("import std;\n{}", NOT_UNWRAPPABLE))};
     REQUIRE(!with_std.empty());
-    CHECK(with_std.front() ==
-          "the postfix '!' operator expects a type implementing 'std.ops.Unwrappable'; 'U' does "
-          "not implement it; add 'impl std.ops.Unwrappable for U'");
+    // Which name the message uses is the behavior here, so it reads the name and no more
+    CHECK(with_std.front().contains("'std.ops.Unwrappable'"));
 
     const auto without{helpers::messages_with_std(NOT_UNWRAPPABLE)};
     REQUIRE(!without.empty());
-    CHECK(without.front() ==
-          "the postfix '!' operator expects a type implementing 'builtin.Unwrappable'; 'U' does "
-          "not implement it; add 'impl builtin.Unwrappable for U'");
+    CHECK(without.front().contains("'builtin.Unwrappable'"));
 }
 
 TEST_CASE("Every std name in the table is a std path") {
@@ -176,7 +173,7 @@ TEST_CASE("Every std name in the table is a std path") {
 }
 
 TEST_CASE("Compile-time code reaching I/O in std is reported at the program's call into std") {
-    const auto messages{helpers::messages_with_std(R"(
+    const auto codes{helpers::codes_with_std(R"(
         import std;
         const real = fn(): i32 {
             if comptime {
@@ -190,10 +187,8 @@ TEST_CASE("Compile-time code reaching I/O in std is reported at the program's ca
         const R: i32 = real();
         pub const main = fn(): i32 { return R; };
     )")};
-    REQUIRE(messages.size() == 1);
-    CHECK(messages.front() ==
-          "This call can't run at compile time, since it reaches what only runtime code can do, "
-          "like I/O");
+    REQUIRE(codes.size() == 1);
+    CHECK(codes.front() == sema::error::COMPTIME_EVALUATION_FAILED);
 }
 
 } // namespace ghoti::tests

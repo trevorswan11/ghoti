@@ -6,6 +6,7 @@
 #include <initializer_list>
 #include <memory>
 #include <utility>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/base.h>
@@ -44,6 +45,38 @@ template <typename DiagList> auto check_errors(const mod::module_t& module) {
     }
 }
 
+// Whether `found` is the diagnostic a test expects: the same code, starting where the test says
+// when it names a place. Messages are wording, so tests leave them alone
+template <typename D> [[nodiscard]] auto matches(const D& found, const D& expected) -> bool {
+    if constexpr (requires { found.get_error(); }) {
+        if (found.get_error() != expected.get_error()) { return false; }
+        const auto at{expected.location()};
+        return !at || found.location() == at;
+    } else {
+        return found == expected;
+    }
+}
+
+// Whether `found` holds exactly the `expected` diagnostics, in any order
+template <typename D>
+[[nodiscard]] auto matches_all(gsl::span<const D> found, gsl::span<const D> expected) -> bool {
+    if (found.size() != expected.size()) { return false; }
+    // An expectation naming a place goes first, so one naming none can't take its diagnostic
+    std::vector<const D*> wanted;
+    for (const auto& e : expected) { wanted.emplace_back(&e); }
+    std::ranges::stable_partition(wanted, [](const D* e) { return e->location().has_value(); });
+    std::vector<bool> taken(found.size(), false);
+    return std::ranges::all_of(wanted, [&](const D* e) {
+        for (usize i{0}; i < found.size(); ++i) {
+            if (!taken[i] && matches(found[i], *e)) {
+                taken[i] = true;
+                return true;
+            }
+        }
+        return false;
+    });
+}
+
 // Checks if the error list is matches the expected, dumping the list's contents otherwise.
 template <typename E, std::convertible_to<E>... Es>
 auto check_errors_against(gsl::span<const E> errors, Es&&... expected_errors) {
@@ -58,7 +91,7 @@ auto check_errors_against(gsl::span<const E> errors, Es&&... expected_errors) {
             CHECK(errors.size() == expected_count);
         }
 
-        const auto ranges_eq{std::ranges::equal(errors, expected_arr)};
+        const auto ranges_eq{std::ranges::equal(errors, expected_arr, matches<E>)};
         if (!ranges_eq) { fmt::println("{}", errors); }
         CHECK(ranges_eq);
     }

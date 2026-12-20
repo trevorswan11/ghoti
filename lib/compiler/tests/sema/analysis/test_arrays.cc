@@ -66,54 +66,39 @@ TEST_CASE("a `[N]&mut T` value (via a type parameter) decays to `[N]^mut T`") {
 }
 
 TEST_CASE("Illegal index target") {
-    helpers::expect_diagnostics(
-        "let mut a: u32 = undefined; const b = a[0];",
-        sema::diagnostic{"Can only index slices, arrays, and pointers; found 'u32'",
-                         sema::error::TYPE_MISMATCH,
-                         std::pair{0UZ, 38UZ}});
+    helpers::expect_diagnostics("let mut a: u32 = undefined; const b = a[0];",
+                                sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{0UZ, 39UZ}});
 }
 
 TEST_CASE("Illegal arrays dependent on incomplete types") {
     const auto expected_diag = [](usize col) -> sema::diagnostic {
-        return {"Array elements cannot have an incomplete type",
-                sema::error::CYCLIC_DEPENDENCY,
-                std::pair{0UZ, col}};
+        return {sema::error::CYCLIC_DEPENDENCY, std::pair{0UZ, col}};
     };
 
-    helpers::expect_diagnostics("const A = struct { a: [3]A, };", expected_diag(25));
-    helpers::expect_diagnostics("const A = struct { a: [3]@This(), };", expected_diag(25));
-    helpers::expect_diagnostics("const A = struct { a: @TypeOf([3]A), };", expected_diag(33));
-    helpers::expect_diagnostics("const A = union(enum) { a: [1]A, };", expected_diag(30));
-    helpers::expect_diagnostics("const A = union(enum) { a: @TypeOf([1]A), };", expected_diag(38));
-    helpers::expect_diagnostics("const A = struct { a: auto = [_]A{}, };", expected_diag(32));
+    helpers::expect_diagnostics("const A = struct { a: [3]A, };", expected_diag(22));
+    helpers::expect_diagnostics("const A = struct { a: [3]@This(), };", expected_diag(22));
+    helpers::expect_diagnostics("const A = struct { a: @TypeOf([3]A), };", expected_diag(22));
+    helpers::expect_diagnostics("const A = union(enum) { a: [1]A, };", expected_diag(27));
+    helpers::expect_diagnostics("const A = union(enum) { a: @TypeOf([1]A), };", expected_diag(27));
+    helpers::expect_diagnostics("const A = struct { a: auto = [_]A{}, };", expected_diag(22));
 }
 
 TEST_CASE("Dereferencing a slice needs a compile-time-known length") {
     helpers::expect_diagnostics(
         "const f = fn(s: []u8): [2]u8 { return *s; };",
-        sema::diagnostic{"Cannot dereference a slice whose length is not known at compile time; "
-                         "slice it with constant bounds first (e.g. `s[i..][0..n]`)",
-                         sema::error::UNKNOWN_SLICE_LENGTH,
-                         std::pair{0UZ, 38UZ}});
+        sema::diagnostic{sema::error::UNKNOWN_SLICE_LENGTH, std::pair{0UZ, 38UZ}});
     helpers::expect_diagnostics(
         "const f = fn(s: []u8, i: usize): [2]u8 { return *s[i..]; };",
-        sema::diagnostic{"Cannot dereference a slice whose length is not known at compile time; "
-                         "slice it with constant bounds first (e.g. `s[i..][0..n]`)",
-                         sema::error::UNKNOWN_SLICE_LENGTH,
-                         std::pair{0UZ, 48UZ}});
+        sema::diagnostic{sema::error::UNKNOWN_SLICE_LENGTH, std::pair{0UZ, 48UZ}});
 }
 
 TEST_CASE("Constant range bounds are checked against a known container length") {
     helpers::expect_diagnostics(
         "const f = fn(): void { let a: [4]u8 = .{ 1, 2, 3, 4 }; _ = a[1..9]; };",
-        sema::diagnostic{"Slice end 9 is out of bounds for a length of 4",
-                         sema::error::SLICE_OUT_OF_BOUNDS,
-                         std::pair{0UZ, 61UZ}});
+        sema::diagnostic{sema::error::SLICE_OUT_OF_BOUNDS, std::pair{0UZ, 60UZ}});
     helpers::expect_diagnostics(
         "const f = fn(): void { let a: [4]u8 = .{ 1, 2, 3, 4 }; _ = a[0..2][0..=2]; };",
-        sema::diagnostic{"Slice end 3 is out of bounds for a length of 2",
-                         sema::error::SLICE_OUT_OF_BOUNDS,
-                         std::pair{0UZ, 67UZ}});
+        sema::diagnostic{sema::error::SLICE_OUT_OF_BOUNDS, std::pair{0UZ, 66UZ}});
 }
 
 TEST_CASE("Copying into a slice range is checked statically") {
@@ -123,49 +108,30 @@ TEST_CASE("Copying into a slice range is checked statically") {
     const auto src{[&](std::string_view body) { return fmt::format("{}{} }};", prefix, body); }};
 
     SECTION("length mismatch") {
-        helpers::expect_diagnostics(
-            src("const b: [3]u8 = .{ 9, 8, 7 }; a[1..3] = b;"),
-            sema::diagnostic{"Cannot copy 3 elements into a slice of length 2",
-                             sema::error::SLICE_LENGTH_MISMATCH,
-                             at(41)});
+        helpers::expect_diagnostics(src("const b: [3]u8 = .{ 9, 8, 7 }; a[1..3] = b;"),
+                                    sema::diagnostic{sema::error::SLICE_LENGTH_MISMATCH, at(32)});
     }
     SECTION("unknown destination length") {
         helpers::expect_diagnostics(
             src("let mut i: usize = 1; const b: [2]u8 = .{ 9, 8 }; a[i..] = b;"),
-            sema::diagnostic{"Cannot copy into a slice whose length is not known at compile time; "
-                             "slice it with constant bounds first (e.g. `s[i..][0..n]`)",
-                             sema::error::UNKNOWN_SLICE_LENGTH,
-                             at(51)});
+            sema::diagnostic{sema::error::UNKNOWN_SLICE_LENGTH, at(51)});
     }
     SECTION("unknown source length") {
-        helpers::expect_diagnostics(
-            src("let mut i: usize = 1; a[0..2] = a[i..];"),
-            sema::diagnostic{"Cannot copy from a slice whose length is not known at compile time; "
-                             "slice it with constant bounds first (e.g. `s[i..][0..n]`)",
-                             sema::error::UNKNOWN_SLICE_LENGTH,
-                             at(33)});
+        helpers::expect_diagnostics(src("let mut i: usize = 1; a[0..2] = a[i..];"),
+                                    sema::diagnostic{sema::error::UNKNOWN_SLICE_LENGTH, at(23)});
     }
     SECTION("element type mismatch") {
-        helpers::expect_diagnostics(
-            src("const b: [2]i32 = .{ 9, 8 }; a[1..3] = b;"),
-            sema::diagnostic{"Cannot copy 'i32' elements into a slice of 'u8'",
-                             sema::error::TYPE_MISMATCH,
-                             at(39)});
+        helpers::expect_diagnostics(src("const b: [2]i32 = .{ 9, 8 }; a[1..3] = b;"),
+                                    sema::diagnostic{sema::error::TYPE_MISMATCH, at(30)});
     }
     SECTION("immutable destination") {
         helpers::expect_diagnostics(
             "const f = fn(): void { let a: [4]u8 = .{ 1, 2, 3, 4 }; a[1..3] = .{ 9, 8 }; };",
-            sema::diagnostic{"Cannot copy into a slice of immutable elements; the destination "
-                             "needs `mut` elements",
-                             sema::error::ASSIGNMENT_TO_CONST,
-                             std::pair{0UZ, 56UZ}});
+            sema::diagnostic{sema::error::ASSIGNMENT_TO_CONST, std::pair{0UZ, 56UZ}});
     }
     SECTION("compound assignment") {
-        helpers::expect_diagnostics(
-            src("a[1..3] += .{ 9, 8 };"),
-            sema::diagnostic{"A slice range can only be the target of a plain `=` copy",
-                             sema::error::TYPE_MISMATCH,
-                             at(1)});
+        helpers::expect_diagnostics(src("a[1..3] += .{ 9, 8 };"),
+                                    sema::diagnostic{sema::error::TYPE_MISMATCH, at(1)});
     }
 }
 

@@ -175,7 +175,10 @@ auto analyzed_gir(std::string_view source) -> std::string {
     return text.str();
 }
 
-auto messages_with_std(std::string_view source) -> std::vector<std::string> {
+namespace {
+
+// The errors of a program whose root is `source`, built with std available
+[[nodiscard]] auto errors_with_std(std::string_view source) -> sema::diagnostics {
     tempfile root{"with_std.gh"};
     {
         std::ofstream out{root.path};
@@ -183,12 +186,23 @@ auto messages_with_std(std::string_view source) -> std::vector<std::string> {
     }
     mod::file_loader                                    loader;
     const std::pair<std::string, std::filesystem::path> std_lib{"std", UNWRAP(mod::find_stdlib())};
-    const auto               found{helpers::diagnostics_of(loader, root.path, {}, {&std_lib, 1})};
+    return helpers::diagnostics_of(loader, root.path, {}, {&std_lib, 1}).errors;
+}
+
+} // namespace
+
+auto messages_with_std(std::string_view source) -> std::vector<std::string> {
     std::vector<std::string> messages;
-    for (const auto& d : found.errors) {
+    for (const auto& d : errors_with_std(source)) {
         if (const auto message{d.get_message()}) { messages.emplace_back(*message); }
     }
     return messages;
+}
+
+auto codes_with_std(std::string_view source) -> std::vector<sema::error> {
+    std::vector<sema::error> codes;
+    for (const auto& d : errors_with_std(source)) { codes.emplace_back(d.get_error()); }
+    return codes;
 }
 
 } // namespace ghoti::tests::helpers

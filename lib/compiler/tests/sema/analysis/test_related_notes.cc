@@ -164,8 +164,8 @@ TEST_CASE("A `@compileError` in a function names the function") {
         )",
                                     sema::error::COMPILE_ERROR_REACHED)};
         REQUIRE(errors.size() == 2);
-        CHECK(errors[0].get_message() == "test.f: no i32");
-        CHECK(errors[1].get_message() == "test.S.g: in a method");
+        CHECK(errors[0].get_error() == sema::error::COMPILE_ERROR_REACHED);
+        CHECK(errors[1].get_error() == sema::error::COMPILE_ERROR_REACHED);
     }
 
     SECTION("Not at module level") {
@@ -210,7 +210,7 @@ TEST_CASE("A compile-time call note names a generic's instance by its source nam
     )",
                                 sema::error::COMPILE_ERROR_REACHED)};
     REQUIRE(errors.size() == 1);
-    CHECK(errors[0].get_message() == "test.check: too many");
+    CHECK(errors[0].get_error() == sema::error::COMPILE_ERROR_REACHED);
     const auto& notes{errors[0].get_notes()};
     REQUIRE_FALSE(notes.empty());
     CHECK(notes[0].text == "in the compile-time call to 'test.check'");

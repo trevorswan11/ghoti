@@ -48,13 +48,13 @@ TEST_CASE("@[target_features] takes only the target's CPU features") {
     CHECK(helpers::resolve_diags(R"(
         const f = @[target_features(1)] fn(): void {};
     )")
-              .message_contains("requires compile-time 'builtin.CpuFeature' values"));
+              .has_code(sema::error::ILLEGAL_ATTRIBUTE));
     // Another architecture's feature isn't one of the target's
     const auto neon{helpers::resolve_diags_for_target(R"(
         const f = @[target_features(.avx2)] fn(): void {};
     )",
                                                       "aarch64-unknown-linux-gnu")};
-    CHECK(neon.message_contains("has no field named 'avx2'"));
+    CHECK(neon.has_code(sema::error::UNDECLARED_IDENTIFIER));
     CHECK(neon.messages.size() == 1);
 }
 

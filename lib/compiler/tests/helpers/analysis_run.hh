@@ -49,6 +49,12 @@ class analysis_run {
         return found;
     }
 
+    [[nodiscard]] auto warning_codes() const -> std::vector<sema::error> {
+        std::vector<sema::error> found;
+        for (const auto& w : out().warnings) { found.emplace_back(w.get_error()); }
+        return found;
+    }
+
     [[nodiscard]] auto codes() const -> std::vector<sema::error> {
         std::vector<sema::error> found;
         for (const auto& d : out().diagnostics) { found.emplace_back(d.get_error()); }

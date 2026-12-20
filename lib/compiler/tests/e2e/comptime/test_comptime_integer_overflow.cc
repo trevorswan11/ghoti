@@ -44,12 +44,8 @@ TEST_CASE("wrapping and shifted compile-time results wrap to their type like run
 }
 
 TEST_CASE("compile-time overflow is an error") {
-    const auto overflow = [](std::string_view type, std::pair<usize, usize> at) {
-        return sema::diagnostic{fmt::format("Integer overflow in compile-time constant "
-                                            "expression: the result does not fit '{}'",
-                                            type),
-                                sema::error::COMPTIME_EVALUATION_FAILED,
-                                at};
+    const auto overflow = [](std::pair<usize, usize> at) {
+        return sema::diagnostic{sema::error::COMPTIME_EVALUATION_FAILED, at};
     };
 
     SECTION("addition") {
@@ -59,7 +55,7 @@ const f = fn(): void {
     const b = a + 1;
 };
 )",
-                                    overflow("i32", {3, 14}));
+                                    overflow({3, 14}));
     }
     SECTION("unsigned addition, subtraction and multiplication") {
         helpers::expect_diagnostics(R"(
@@ -68,21 +64,21 @@ const f = fn(): void {
     const b = a + 100;
 };
 )",
-                                    overflow("u8", {3, 14}));
+                                    overflow({3, 14}));
         helpers::expect_diagnostics(R"(
 const f = fn(): void {
     const a: u32 = 1;
     const b = a - 2;
 };
 )",
-                                    overflow("u32", {3, 14}));
+                                    overflow({3, 14}));
         helpers::expect_diagnostics(R"(
 const f = fn(): void {
     const a: u200 = 1 << 199;
     const b = a * 2;
 };
 )",
-                                    overflow("u200", {3, 14}));
+                                    overflow({3, 14}));
     }
     SECTION("a known overflow in a runtime body") {
         helpers::expect_diagnostics(R"(
@@ -91,7 +87,7 @@ const f = fn(): u8 {
     return a + 1;
 };
 )",
-                                    overflow("u8", {3, 11}));
+                                    overflow({3, 11}));
     }
     SECTION("multiplication past 64 bits") {
         helpers::expect_diagnostics(R"(
@@ -100,7 +96,7 @@ const f = fn(): void {
     const b = a * 2;
 };
 )",
-                                    overflow("i64", {3, 14}));
+                                    overflow({3, 14}));
     }
     SECTION("i128 itself") {
         helpers::expect_diagnostics(R"(
@@ -109,7 +105,7 @@ const f = fn(): void {
     const b = a + 1;
 };
 )",
-                                    overflow("i128", {3, 14}));
+                                    overflow({3, 14}));
     }
     SECTION("the minimum divided by negative one") {
         helpers::expect_diagnostics(R"(
@@ -118,7 +114,7 @@ const f = fn(): void {
     const b = a / -1;
 };
 )",
-                                    overflow("i8", {3, 14}));
+                                    overflow({3, 14}));
     }
     SECTION("negating the minimum") {
         helpers::expect_diagnostics(R"(
@@ -127,7 +123,7 @@ const f = fn(): void {
     const n = -m;
 };
 )",
-                                    overflow("i32", {3, 14}));
+                                    overflow({3, 14}));
     }
 }
 

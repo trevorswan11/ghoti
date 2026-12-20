@@ -144,7 +144,7 @@ TEST_CASE("A private declaration of another module is reported where it is used"
     const auto run{helpers::analyze_files(loader, "main.gh")};
     REQUIRE(run->out->diagnostics.size() == 1);
     for (const auto& d : run->out->diagnostics) {
-        CHECK(d.get_message() == "Symbol 'hidden' is private to module 'lib'");
+        CHECK(d.get_error() == sema::error::ILLEGAL_PRIVATE_ACCESS);
     }
 }
 

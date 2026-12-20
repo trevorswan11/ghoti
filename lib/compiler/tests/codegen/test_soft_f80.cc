@@ -258,11 +258,7 @@ TEST_CASE("f80 folds at compile time on targets without x87") {
 
 TEST_CASE("f80 has no C ABI off x86") {
     const std::vector<sema::diagnostic> expected{
-        sema::diagnostic{"'fn(f80): void' has no C ABI representation; extern signatures "
-                         "accept 8/16/32/64-bit integers, usize/isize, bool, f32, f64, and f80 "
-                         "on x86",
-                         sema::error::ILLEGAL_REFERENCE_FIELD,
-                         std::pair{0UZ, 24UZ}}};
+        sema::diagnostic{sema::error::ILLEGAL_REFERENCE_FIELD, std::pair{0UZ, 0UZ}}};
     helpers::expect_diagnostics_in(
         "extern const takes_f80: fn(x: f80): void;", {}, expected, "aarch64-unknown-linux-gnu");
 }

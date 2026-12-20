@@ -42,10 +42,8 @@ TEST_CASE("`u0` is a literal suffix, since `u0` is a type") {
 }
 
 TEST_CASE("Character escape errors") {
-    helpers::test_parser_fail(
-        "'\\f';",
-        syntax::diagnostic{
-            "Unknown escape sequence '\\f'", syntax::error::UNKNOWN_CHARACTER_ESCAPE, 0, 1});
+    helpers::test_parser_fail("'\\f';",
+                              syntax::diagnostic{syntax::error::UNKNOWN_CHARACTER_ESCAPE, 0, 1});
 }
 
 TEST_CASE("Float literals past quad's range parse") {

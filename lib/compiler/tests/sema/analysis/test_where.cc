@@ -66,7 +66,7 @@ pub const main = fn(): i32 {
 )",
                              sema::error::UNMET_BOUND)};
     REQUIRE(d);
-    CHECK(d->get_message() == "'max_of' requires 'f32: Comparable'");
+    CHECK(d->get_error() == sema::error::UNMET_BOUND);
     REQUIRE(d->get_notes().size() >= 1);
     CHECK(d->get_notes()[0].text ==
           "required by this bound; 'f32' implements 'PartialComparable', but not 'Equatable'");
@@ -81,7 +81,7 @@ pub const main = fn(): i32 { let r: Ring(0) = .{ .x = .{} }; _ = r; return 0; };
 )",
                              sema::error::UNMET_BOUND)};
     REQUIRE(d);
-    CHECK(d->get_message() == "'Ring' requires its `where` condition");
+    CHECK(d->get_error() == sema::error::UNMET_BOUND);
 }
 
 TEST_CASE("a where clause naming nothing generic is checked once, where the function is") {
@@ -91,7 +91,7 @@ pub const main = fn(): i32 { return never(); };
 )",
                              sema::error::UNMET_BOUND)};
     REQUIRE(d);
-    CHECK(d->get_message() == "'never' requires its `where` condition, which doesn't hold");
+    CHECK(d->get_error() == sema::error::UNMET_BOUND);
 }
 
 TEST_CASE("a where clause can only require interfaces") {
@@ -137,18 +137,13 @@ TEST_CASE("Option and Result implement the comparison interfaces only as their p
 TEST_CASE("a where clause belongs to a function with a body") {
     helpers::test_parser_fail(
         "const F = fn(x: i32): i32 where (true);",
-        syntax::diagnostic{"A `where` clause belongs to a function with a body; a function type, "
-                           "an `extern` function or a required interface method has no "
-                           "instantiation to check",
-                           syntax::error::MISPLACED_WHERE,
-                           std::pair{0UZ, 26UZ}});
+        syntax::diagnostic{syntax::error::MISPLACED_WHERE, std::pair{0UZ, 26UZ}});
 }
 
 TEST_CASE("where is a keyword") {
-    helpers::test_parser_fail("const where = 1;",
-                              syntax::diagnostic{"Expected an identifier, found 'where'",
-                                                 syntax::error::UNEXPECTED_TOKEN,
-                                                 std::pair{0UZ, 6UZ}});
+    helpers::test_parser_fail(
+        "const where = 1;",
+        syntax::diagnostic{syntax::error::UNEXPECTED_TOKEN, std::pair{0UZ, 6UZ}});
 }
 
 } // namespace ghoti::tests

@@ -61,37 +61,30 @@ TEST_CASE("a character literal is its code point, defaulting to u21") {
 TEST_CASE("a character literal must hold exactly one code point that fits its type") {
     helpers::test_parser_fail(
         "const c = 'ab';",
-        syntax::diagnostic{"Character literal must contain exactly one code point; found 2",
-                           syntax::error::INVALID_CHARACTER_LITERAL,
-                           std::pair{0UZ, 10UZ}});
+        syntax::diagnostic{syntax::error::INVALID_CHARACTER_LITERAL, std::pair{0UZ, 10UZ}});
     // A family emoji is five code points joined together
     helpers::test_parser_fail(
         "const c = '\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x91\xA7';",
-        syntax::diagnostic{"Character literal must contain exactly one code point; found 5",
-                           syntax::error::INVALID_CHARACTER_LITERAL,
-                           std::pair{0UZ, 10UZ}});
+        syntax::diagnostic{syntax::error::INVALID_CHARACTER_LITERAL, std::pair{0UZ, 10UZ}});
     helpers::expect_compile_error(
         "pub const main = fn(): i32 { let c: u8 = '\xF0\x9F\x98\x80'; return 0; };");
 }
 
 TEST_CASE("a malformed escape is reported at the escape") {
-    const auto at{[](std::string_view source, std::string_view message, usize column) {
-        helpers::test_parser_fail(source,
-                                  syntax::diagnostic{std::string{message},
-                                                     syntax::error::UNKNOWN_CHARACTER_ESCAPE,
-                                                     std::pair{0UZ, column}});
+    const auto at{[](std::string_view source, usize column) {
+        helpers::test_parser_fail(
+            source,
+            syntax::diagnostic{syntax::error::UNKNOWN_CHARACTER_ESCAPE, std::pair{0UZ, column}});
     }};
-    at(R"(const s = "ab\u{110000}";)",
-       "U+110000 is past the last Unicode code point, U+10FFFF",
-       13);
-    at(R"(const s = "ab\u{D800}";)", "U+D800 is a surrogate, not a Unicode scalar value", 13);
-    at(R"(const s = "\u41";)", "Expected '{' after '\\u'", 11);
-    at(R"(const s = "x\u{}";)", "Expected hex digits in '\\u{...}'", 12);
-    at(R"(const s = "\u{1234567}";)", "'\\u{...}' takes 1 to 6 hex digits", 11);
-    at(R"(const s = "\u{12";)", "Expected '}' to close '\\u{...}'", 11);
-    at(R"(const s = "\xG0";)", "Expected two hex digits after '\\x'", 11);
-    at(R"(const c = '\u{110000}';)", "U+110000 is past the last Unicode code point, U+10FFFF", 11);
-    at(R"(const @"a\q" = 1;)", "Unknown escape sequence '\\q'", 9);
+    at(R"(const s = "ab\u{110000}";)", 13);
+    at(R"(const s = "ab\u{D800}";)", 13);
+    at(R"(const s = "\u41";)", 11);
+    at(R"(const s = "x\u{}";)", 12);
+    at(R"(const s = "\u{1234567}";)", 11);
+    at(R"(const s = "\u{12";)", 11);
+    at(R"(const s = "\xG0";)", 11);
+    at(R"(const c = '\u{110000}';)", 11);
+    at(R"(const @"a\q" = 1;)", 9);
 }
 
 TEST_CASE("a raw identifier is the same name however it is spelled") {
@@ -106,9 +99,7 @@ TEST_CASE("a raw identifier is the same name however it is spelled") {
         pub const main = fn(): i32 { return @"cafe\u{301}"; };
     )");
     helpers::test_parser_fail("const @\"\xFF\" = 1;",
-                              syntax::diagnostic{"Raw identifier is not valid UTF-8",
-                                                 syntax::error::INVALID_UTF8,
-                                                 std::pair{0UZ, 6UZ}});
+                              syntax::diagnostic{syntax::error::INVALID_UTF8, std::pair{0UZ, 6UZ}});
     CHECK(syntax::identifier_needs_raw("\xF0\x9F\x98\x80"));
     CHECK(syntax::identifier_needs_raw("caf\xC3\xA9"));
 }

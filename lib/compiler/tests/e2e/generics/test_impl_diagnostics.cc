@@ -246,12 +246,14 @@ TEST_CASE("An impl whose target fails to evaluate leaves other types' impl looku
     REQUIRE(found.errors.size() == 2);
     CHECK(std::ranges::all_of(
         found.errors, [](const auto& d) { return d.get_error() == sema::error::TYPE_MISMATCH; }));
-    CHECK(std::ranges::any_of(found.errors, [](const auto& d) {
-        return std::string{d.get_message().value_or("")}.contains("'comptime_int' to 'type'");
-    }));
-    CHECK(std::ranges::any_of(found.errors, [](const auto& d) {
-        return std::string{d.get_message().value_or("")}.contains("'i32' to 'bool'");
-    }));
+    // One at the impl's target, one at the method's misused result
+    const auto on_line{[&](usize line) {
+        return std::ranges::any_of(found.errors, [&](const auto& d) {
+            return d.location() && d.location()->line == line;
+        });
+    }};
+    CHECK(on_line(1));
+    CHECK(on_line(9));
 }
 
 TEST_CASE("An impl of a declaration whose initializer looks up members isn't a cycle") {

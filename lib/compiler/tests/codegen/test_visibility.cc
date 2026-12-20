@@ -80,14 +80,10 @@ TEST_CASE("@typeInfo of a function declaration reflects its visibility") {
 }
 
 TEST_CASE("visibility needs a symbol other objects can link to") {
-    constexpr std::string_view message{
-        "Attribute 'visibility' needs a symbol other objects can link to: a 'pub', 'export', "
-        "'extern', or 'weak' declaration"};
     const std::vector<sema::diagnostic> expected{
-        sema::diagnostic{std::string{message}, sema::error::ILLEGAL_ATTRIBUTE, std::pair{0UZ, 2UZ}},
-        sema::diagnostic{std::string{message}, sema::error::ILLEGAL_ATTRIBUTE, std::pair{1UZ, 2UZ}},
-        sema::diagnostic{
-            std::string{message}, sema::error::ILLEGAL_ATTRIBUTE, std::pair{3UZ, 6UZ}}};
+        sema::diagnostic{sema::error::ILLEGAL_ATTRIBUTE, std::pair{0UZ, 2UZ}},
+        sema::diagnostic{sema::error::ILLEGAL_ATTRIBUTE, std::pair{1UZ, 2UZ}},
+        sema::diagnostic{sema::error::ILLEGAL_ATTRIBUTE, std::pair{3UZ, 6UZ}}};
     helpers::expect_diagnostics_in(R"(@[visibility(.hidden)] const internal = 1;
 @[visibility(.hidden)] const private_fn = fn(): void {};
 pub const f = fn(): void {
@@ -107,11 +103,7 @@ TEST_CASE("Protected visibility is rejected outside ELF") {
                                                         "arm64-apple-macos",
                                                         "wasm32-unknown-unknown")};
     const std::vector<sema::diagnostic> expected{
-        sema::diagnostic{fmt::format("Visibility '.protected' needs an ELF target; '{}' has no "
-                                     "protected symbols",
-                                     codegen::resolve_target_triple(triple).str()),
-                         sema::error::ILLEGAL_ATTRIBUTE,
-                         std::pair{0UZ, 13UZ}}};
+        sema::diagnostic{sema::error::ILLEGAL_ATTRIBUTE, std::pair{0UZ, 13UZ}}};
     helpers::expect_diagnostics_in(
         "@[visibility(.protected)] pub let mut g: i32 = 0;", {}, expected, triple);
 }

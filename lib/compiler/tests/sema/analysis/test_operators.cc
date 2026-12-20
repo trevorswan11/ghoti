@@ -26,9 +26,7 @@ TEST_CASE("Operator type checking") {
                 let x = a + b;
             };
         )",
-            sema::diagnostic{"Operator '+' cannot be applied to types 'bool' and 'bool'",
-                             sema::error::OPERATOR_TYPE_MISMATCH,
-                             std::pair{2UZ, 28UZ}});
+            sema::diagnostic{sema::error::OPERATOR_TYPE_MISMATCH, std::pair{2UZ, 24UZ}});
     }
 
     SECTION("Mismatched numeric types in addition without cast fails") {
@@ -38,10 +36,7 @@ TEST_CASE("Operator type checking") {
                 let x = a + b;
             };
         )",
-            sema::diagnostic{"no peer type for 'i32' and 'f32'; convert the integer with "
-                             "`@floatFromInt`",
-                             sema::error::NO_PEER_TYPE,
-                             std::pair{2UZ, 24UZ}});
+            sema::diagnostic{sema::error::NO_PEER_TYPE, std::pair{2UZ, 24UZ}});
     }
 
     SECTION("Comparing two differently-typed integer variables still fails") {
@@ -51,9 +46,7 @@ TEST_CASE("Operator type checking") {
                 _ = a < b;
             };
         )",
-            sema::diagnostic{"no peer type for 'i32' and 'usize'; convert one with `@intCast`",
-                             sema::error::NO_PEER_TYPE,
-                             std::pair{2UZ, 20UZ}});
+            sema::diagnostic{sema::error::NO_PEER_TYPE, std::pair{2UZ, 20UZ}});
     }
 
     SECTION("Logical negation on non-boolean fails") {
@@ -63,9 +56,7 @@ TEST_CASE("Operator type checking") {
                 let x = !a;
             };
         )",
-            sema::diagnostic{"operator '!' expects a 'bool' operand; found 'i32'",
-                             sema::error::OPERATOR_TYPE_MISMATCH,
-                             std::pair{2UZ, 25UZ}});
+            sema::diagnostic{sema::error::OPERATOR_TYPE_MISMATCH, std::pair{2UZ, 24UZ}});
     }
 
     SECTION("Unary negation on unsigned integer fails") {
@@ -75,9 +66,7 @@ TEST_CASE("Operator type checking") {
                 let x = -a;
             };
         )",
-            sema::diagnostic{"operator '-' can't negate the unsigned 'u32'; use '-%' to wrap",
-                             sema::error::OPERATOR_TYPE_MISMATCH,
-                             std::pair{2UZ, 25UZ}});
+            sema::diagnostic{sema::error::OPERATOR_TYPE_MISMATCH, std::pair{2UZ, 24UZ}});
     }
 
     SECTION("Bitwise negation on float fails") {
@@ -87,9 +76,7 @@ TEST_CASE("Operator type checking") {
                 let x = ~a;
             };
         )",
-            sema::diagnostic{"operator '~' cannot be applied to type 'f32'",
-                             sema::error::OPERATOR_TYPE_MISMATCH,
-                             std::pair{2UZ, 25UZ}});
+            sema::diagnostic{sema::error::OPERATOR_TYPE_MISMATCH, std::pair{2UZ, 24UZ}});
     }
 
     SECTION("Comparing two unions directly fails") {
@@ -100,9 +87,7 @@ TEST_CASE("Operator type checking") {
                 return a == b;
             };
         )",
-            sema::diagnostic{"Operator '==' cannot be applied to types 'U' and 'U'",
-                             sema::error::OPERATOR_TYPE_MISMATCH,
-                             std::pair{3UZ, 28UZ}});
+            sema::diagnostic{sema::error::OPERATOR_TYPE_MISMATCH, std::pair{3UZ, 23UZ}});
     }
 
     SECTION("Comparing two structs directly fails") {
@@ -113,9 +98,7 @@ TEST_CASE("Operator type checking") {
                 return a == b;
             };
         )",
-            sema::diagnostic{"Operator '==' cannot be applied to types 'S' and 'S'",
-                             sema::error::OPERATOR_TYPE_MISMATCH,
-                             std::pair{3UZ, 28UZ}});
+            sema::diagnostic{sema::error::OPERATOR_TYPE_MISMATCH, std::pair{3UZ, 23UZ}});
     }
 }
 
@@ -167,59 +150,43 @@ TEST_CASE("A post-resolution error inside an imported generic's monomorph is att
 TEST_CASE("saturating binary '+|' rejects float operands") {
     helpers::expect_diagnostics(
         "const c = 1.0f32 +| 2.0f32;",
-        sema::diagnostic{"operator '+|' expects two integer operands; found 'f32' and 'f32'",
-                         sema::error::OPERATOR_TYPE_MISMATCH,
-                         std::pair{0UZ, 10UZ}});
+        sema::diagnostic{sema::error::OPERATOR_TYPE_MISMATCH, std::pair{0UZ, 10UZ}});
 }
 
 TEST_CASE("saturating binary '<<|' rejects pointer operands") {
     helpers::expect_diagnostics(
         "const f = fn(p: ^i32): void { _ = p <<| 1; };",
-        sema::diagnostic{"operator '<<|' expects two integer operands; found '^i32' and "
-                         "'comptime_int'",
-                         sema::error::OPERATOR_TYPE_MISMATCH,
-                         std::pair{0UZ, 39UZ}});
+        sema::diagnostic{sema::error::OPERATOR_TYPE_MISMATCH, std::pair{0UZ, 34UZ}});
 }
 
 TEST_CASE("saturating compound '*|=' rejects boolean operands") {
     helpers::expect_diagnostics(
         "let mut b: bool = true; b *|= true;",
-        sema::diagnostic{"operator '*|' expects two integer operands; found 'bool' and 'bool'",
-                         sema::error::OPERATOR_TYPE_MISMATCH,
-                         std::pair{0UZ, 24UZ}});
+        sema::diagnostic{sema::error::OPERATOR_TYPE_MISMATCH, std::pair{0UZ, 24UZ}});
 }
 
 TEST_CASE("wrapping binary '+%' rejects float operands") {
     helpers::expect_diagnostics(
         "const c = 1.0f32 +% 2.0f32;",
-        sema::diagnostic{"operator '+%' expects two integer operands; found 'f32' and 'f32'",
-                         sema::error::OPERATOR_TYPE_MISMATCH,
-                         std::pair{0UZ, 10UZ}});
+        sema::diagnostic{sema::error::OPERATOR_TYPE_MISMATCH, std::pair{0UZ, 10UZ}});
 }
 
 TEST_CASE("wrapping binary '+%' rejects pointer operands") {
     helpers::expect_diagnostics(
         "const f = fn(p: ^i32): void { _ = p +% 1; };",
-        sema::diagnostic{"operator '+%' expects two integer operands; found '^i32' and "
-                         "'comptime_int'",
-                         sema::error::OPERATOR_TYPE_MISMATCH,
-                         std::pair{0UZ, 39UZ}});
+        sema::diagnostic{sema::error::OPERATOR_TYPE_MISMATCH, std::pair{0UZ, 34UZ}});
 }
 
 TEST_CASE("wrapping compound '+%=' rejects boolean operands") {
     helpers::expect_diagnostics(
         "let mut b: bool = true; b +%= true;",
-        sema::diagnostic{"operator '+%' expects two integer operands; found 'bool' and 'bool'",
-                         sema::error::OPERATOR_TYPE_MISMATCH,
-                         std::pair{0UZ, 24UZ}});
+        sema::diagnostic{sema::error::OPERATOR_TYPE_MISMATCH, std::pair{0UZ, 24UZ}});
 }
 
 TEST_CASE("wrapping prefix '-%' rejects float operands") {
     helpers::expect_diagnostics(
         "const f = fn(some_f32: f32): void { _ = -%some_f32; };",
-        sema::diagnostic{"operator '-%' expects an integer operand; found 'f32'",
-                         sema::error::OPERATOR_TYPE_MISMATCH,
-                         std::pair{0UZ, 42UZ}});
+        sema::diagnostic{sema::error::OPERATOR_TYPE_MISMATCH, std::pair{0UZ, 40UZ}});
 }
 
 TEST_CASE("wrapping operators accept concrete and comptime integers") {

@@ -22,37 +22,28 @@ TEST_CASE("Discard statement collection") {
 }
 
 TEST_CASE("Duplicate identifiers") {
-    helpers::expect_diagnostics("const a = 2; import a;",
-                                helpers::make_vector<mock_file>(mock_file{
-                                    .path = "a.gh", .source = "const foo = 1;", .name = "a"}),
-                                sema::diagnostic{"Redeclaration of symbol 'a'",
-                                                 sema::error::IDENTIFIER_REDECLARATION,
-                                                 std::pair{0UZ, 13UZ}});
+    helpers::expect_diagnostics(
+        "const a = 2; import a;",
+        helpers::make_vector<mock_file>(
+            mock_file{.path = "a.gh", .source = "const foo = 1;", .name = "a"}),
+        sema::diagnostic{sema::error::IDENTIFIER_REDECLARATION, std::pair{0UZ, 13UZ}});
 }
 
 TEST_CASE("Semantically illegal statements") {
-    helpers::expect_diagnostics("{}",
-                                sema::diagnostic{"Cannot have block at the top level",
-                                                 sema::error::ILLEGAL_TOP_LEVEL_STATEMENT,
-                                                 std::pair{0UZ, 0UZ}});
+    helpers::expect_diagnostics(
+        "{}", sema::diagnostic{sema::error::ILLEGAL_TOP_LEVEL_STATEMENT, std::pair{0UZ, 0UZ}});
 
-    helpers::expect_diagnostics("defer 2;",
-                                sema::diagnostic{"Cannot have defer outside of a function's scope",
-                                                 sema::error::ILLEGAL_TOP_LEVEL_STATEMENT,
-                                                 std::pair{0UZ, 0UZ}});
+    helpers::expect_diagnostics(
+        "defer 2;",
+        sema::diagnostic{sema::error::ILLEGAL_TOP_LEVEL_STATEMENT, std::pair{0UZ, 0UZ}});
 
-    helpers::expect_diagnostics("return 2;",
-                                sema::diagnostic{"Cannot return outside of a function",
-                                                 sema::error::ILLEGAL_CONTROL_FLOW,
-                                                 std::pair{0UZ, 0UZ}});
+    helpers::expect_diagnostics(
+        "return 2;", sema::diagnostic{sema::error::ILLEGAL_CONTROL_FLOW, std::pair{0UZ, 0UZ}});
 
-    helpers::expect_diagnostics("break; continue;",
-                                sema::diagnostic{"Cannot break outside of a loop",
-                                                 sema::error::ILLEGAL_CONTROL_FLOW,
-                                                 std::pair{0UZ, 0UZ}},
-                                sema::diagnostic{"Cannot continue outside of a loop",
-                                                 sema::error::ILLEGAL_CONTROL_FLOW,
-                                                 std::pair{0UZ, 7UZ}});
+    helpers::expect_diagnostics(
+        "break; continue;",
+        sema::diagnostic{sema::error::ILLEGAL_CONTROL_FLOW, std::pair{0UZ, 0UZ}},
+        sema::diagnostic{sema::error::ILLEGAL_CONTROL_FLOW, std::pair{0UZ, 7UZ}});
 }
 
 using namespace std::string_view_literals;
@@ -68,18 +59,14 @@ TEST_CASE("Restricted non-const top level declarations") {
     const auto binding{GENERATE("let"sv, "let mut"sv)};
     helpers::expect_diagnostics(
         fmt::format("{} {}", binding, input),
-        sema::diagnostic{fmt::format("All {}s must be declared with 'const'", desc),
-                         sema::error::ILLEGAL_NON_CONST_STATEMENT,
-                         std::pair{0UZ, 0UZ}});
+        sema::diagnostic{sema::error::ILLEGAL_NON_CONST_STATEMENT, std::pair{0UZ, 0UZ}});
 }
 
 TEST_CASE("Restricted non-const member types") {
     const auto [input, desc]{GENERATE(from_range(RESTRICTED_INPUTS))};
     helpers::expect_diagnostics(
         fmt::format("const S = struct {{ let mut {} }};", input),
-        sema::diagnostic{fmt::format("All {}s must be declared with 'const'", desc),
-                         sema::error::ILLEGAL_NON_CONST_STATEMENT,
-                         std::pair{0UZ, 19UZ}});
+        sema::diagnostic{sema::error::ILLEGAL_NON_CONST_STATEMENT, std::pair{0UZ, 19UZ}});
 }
 
 } // namespace ghoti::tests

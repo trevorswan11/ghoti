@@ -24,14 +24,9 @@ template <typename Expr> auto first_decl_value(const ast::AST& ast) -> const Exp
     return ast.get_as<Expr>(*decl.value);
 }
 
-auto tuple_body_error(std::string_view message, usize column) -> syntax::diagnostic {
-    return {std::string{message}, syntax::error::ILLEGAL_TUPLE_BODY, std::pair{0UZ, column}};
+auto tuple_body_error(usize column) -> syntax::diagnostic {
+    return {syntax::error::ILLEGAL_TUPLE_BODY, std::pair{0UZ, column}};
 }
-
-constexpr std::string_view MIXED{"A struct body cannot mix named fields and tuple elements"};
-constexpr std::string_view ONLY_TYPES{
-    "A tuple holds only its element types; declare members, attributes and `@cfg` groups on a "
-    "named struct that wraps it"};
 
 } // namespace
 
@@ -83,10 +78,9 @@ TEST_CASE("a tuple's last element may spread a pack") {
         first_decl_value<ast::struct_expr>(helpers::parse("const T = struct { A, B };", arena))
             .spreads_pack);
 
-    helpers::test_parser_fail("struct { Ts..., i32 };",
-                              syntax::diagnostic{"A pack spread must be a tuple's last element",
-                                                 syntax::error::PACK_EXPANSION_MISPLACED,
-                                                 std::pair{0UZ, 16UZ}});
+    helpers::test_parser_fail(
+        "struct { Ts..., i32 };",
+        syntax::diagnostic{syntax::error::PACK_EXPANSION_MISPLACED, std::pair{0UZ, 16UZ}});
     DISCARD(helpers::parse("impl(Ts: type...) I for struct { bool, Ts... } {}", arena));
 }
 
@@ -103,15 +97,12 @@ TEST_CASE("a positional literal spreads a pack or tuple") {
     CHECK(format_source("const t = .{0,args ...,9};") == "const t = .{ 0, args..., 9 };\n");
     CHECK(format_source("const s = @Tuple(&.{ Ts... });") == "const s = @Tuple(&.{ Ts... });\n");
 
-    helpers::test_parser_fail("const t = .{ .a = args... };",
-                              syntax::diagnostic{"A named field takes one value, not a spread pack",
-                                                 syntax::error::PACK_EXPANSION_MISPLACED,
-                                                 std::pair{0UZ, 22UZ}});
+    helpers::test_parser_fail(
+        "const t = .{ .a = args... };",
+        syntax::diagnostic{syntax::error::PACK_EXPANSION_MISPLACED, std::pair{0UZ, 22UZ}});
     helpers::test_parser_fail(
         "let .{ |a|... } = t;",
-        syntax::diagnostic{"A pattern lists a pattern for each value, so it can't spread a pack",
-                           syntax::error::PACK_EXPANSION_MISPLACED,
-                           std::pair{0UZ, 10UZ}});
+        syntax::diagnostic{syntax::error::PACK_EXPANSION_MISPLACED, std::pair{0UZ, 10UZ}});
 }
 
 TEST_CASE("a tuple type takes a pointer or reference modifier") {
@@ -141,33 +132,28 @@ TEST_CASE("a tuple type is usable as a type annotation") {
 }
 
 TEST_CASE("a struct body cannot mix named fields and tuple elements") {
-    helpers::test_parser_fail("struct { i32, b: bool };", tuple_body_error(MIXED, 14));
-    helpers::test_parser_fail("struct { a: i32, bool };", tuple_body_error(MIXED, 17));
+    helpers::test_parser_fail("struct { i32, b: bool };", tuple_body_error(14));
+    helpers::test_parser_fail("struct { a: i32, bool };", tuple_body_error(17));
 }
 
 TEST_CASE("a tuple body holds only element types") {
     SECTION("member after a comma") {
-        helpers::test_parser_fail("struct { i32, const x = 1; };",
-                                  tuple_body_error(ONLY_TYPES, 14));
+        helpers::test_parser_fail("struct { i32, const x = 1; };", tuple_body_error(14));
     }
     SECTION("member after an element") {
-        helpers::test_parser_fail("struct { i32 const x = 1; };", tuple_body_error(ONLY_TYPES, 13));
+        helpers::test_parser_fail("struct { i32 const x = 1; };", tuple_body_error(13));
     }
     SECTION("pub element") {
-        helpers::test_parser_fail("struct { i32, pub bool };", tuple_body_error(ONLY_TYPES, 14));
+        helpers::test_parser_fail("struct { i32, pub bool };", tuple_body_error(14));
     }
     SECTION("attributes") {
-        helpers::test_parser_fail("struct { i32, @[align(4)] bool };",
-                                  tuple_body_error(ONLY_TYPES, 14));
+        helpers::test_parser_fail("struct { i32, @[align(4)] bool };", tuple_body_error(14));
     }
     SECTION("default value") {
-        helpers::test_parser_fail(
-            "struct { i32 = 3, bool };",
-            tuple_body_error("A tuple element cannot have a default value", 13));
+        helpers::test_parser_fail("struct { i32 = 3, bool };", tuple_body_error(13));
     }
     SECTION("packed") {
-        helpers::test_parser_fail("packed struct { u3, u5 };",
-                                  tuple_body_error("A tuple cannot be `packed`", 7));
+        helpers::test_parser_fail("packed struct { u3, u5 };", tuple_body_error(7));
     }
 }
 
@@ -185,10 +171,7 @@ TEST_CASE("a tuple element is read by its index after a `.`") {
 
 TEST_CASE("a tuple element index is a plain decimal integer") {
     helpers::test_parser_fail(
-        "t.01;",
-        syntax::diagnostic{"A tuple element index cannot have a leading zero, found '01'",
-                           syntax::error::ILLEGAL_IDENTIFIER,
-                           std::pair{0UZ, 2UZ}});
+        "t.01;", syntax::diagnostic{syntax::error::ILLEGAL_IDENTIFIER, std::pair{0UZ, 2UZ}});
 }
 
 TEST_CASE("formatter lays a tuple type out like an argument list") {

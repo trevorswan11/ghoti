@@ -118,21 +118,13 @@ TEST_CASE("A C header import is an error where nothing in the build reads C") {
     CHECK(helpers::raised("const S = struct { import c \"a.h\" as a; };\nconst v: S = .{};",
                           sema::error::C_HEADER_IMPORT_UNAVAILABLE));
     // It needs a name like any file import
-    helpers::test_parser_fail(
-        "import c \"sqlite3.h\";",
-        syntax::diagnostic{"All file imports must be aliased to an identifier",
-                           syntax::error::FILE_IMPORT_MISSING_ALIAS,
-                           0,
-                           0});
+    helpers::test_parser_fail("import c \"sqlite3.h\";",
+                              syntax::diagnostic{syntax::error::FILE_IMPORT_MISSING_ALIAS, 0, 0});
 }
 
 TEST_CASE("An opaque's body holds no fields") {
-    helpers::test_parser_fail(
-        "const File = opaque { fd: i32 };",
-        syntax::diagnostic{"An opaque type has no fields; its body holds only declarations",
-                           syntax::error::ILLEGAL_OPAQUE_BODY,
-                           0,
-                           22});
+    helpers::test_parser_fail("const File = opaque { fd: i32 };",
+                              syntax::diagnostic{syntax::error::ILLEGAL_OPAQUE_BODY, 0, 22});
 }
 
 TEST_CASE("A '{' after a signature's 'opaque' still opens the body") {

@@ -115,7 +115,7 @@ TEST_CASE("Only an enum with a tag of at most 64 bits converts to `AnyError`") {
             return @truncate(i32, e.value);
         };
     )")};
-    CHECK(wide.message_contains("'Wide' has a tag wider than 64 bits"));
+    CHECK(wide.has_code(sema::error::TYPE_MISMATCH));
 
     CHECK(helpers::raised(R"(
         pub const main = fn(): i32 { let e: builtin.AnyError = 5; _ = e; return 0; };
@@ -130,7 +130,7 @@ TEST_CASE("Only an enum with a tag of at most 64 bits converts to `AnyError`") {
         };
         pub const main = fn(): i32 { _ = f(); return 0; };
     )")};
-    CHECK(residual.message_contains("only an enum's value converts to 'AnyError'"));
+    CHECK(residual.has_code(sema::error::UNWRAP_RETURN_TYPE_MISMATCH));
 }
 
 } // namespace ghoti::tests

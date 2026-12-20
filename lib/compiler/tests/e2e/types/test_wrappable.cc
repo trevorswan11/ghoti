@@ -66,8 +66,7 @@ TEST_CASE("Wrapping is one level, success side only, and never between operands"
 
     const auto hint{helpers::type_check_diags(
         "pub const main = fn(): i32 { let o: builtin.Option(i32) = true; _ = o; return 0; };")};
-    CHECK(hint.message_contains(
-        "'Option(i32)' wraps a success value of 'i32', and 'bool' isn't one"));
+    CHECK(hint.has_code(sema::error::TYPE_MISMATCH));
 }
 
 TEST_CASE("A user type wraps its success values by implementing Wrappable") {

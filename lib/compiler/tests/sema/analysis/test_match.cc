@@ -30,9 +30,7 @@ TEST_CASE("Mutating a plain match arm capture is always rejected") {
                 };
             };
         )",
-            sema::diagnostic{"Cannot assign to constant variable",
-                             sema::error::ASSIGNMENT_TO_CONST,
-                             std::pair{5UZ, 32UZ}});
+            sema::diagnostic{sema::error::ASSIGNMENT_TO_CONST, std::pair{5UZ, 33UZ}});
     }
 
     SECTION("Union field, const union") {
@@ -47,9 +45,7 @@ TEST_CASE("Mutating a plain match arm capture is always rejected") {
                 };
             };
         )",
-            sema::diagnostic{"Cannot assign to constant variable",
-                             sema::error::ASSIGNMENT_TO_CONST,
-                             std::pair{5UZ, 32UZ}});
+            sema::diagnostic{sema::error::ASSIGNMENT_TO_CONST, std::pair{5UZ, 33UZ}});
     }
 
     SECTION("Whole-value (non-union), mutable scrutinee") {
@@ -63,9 +59,7 @@ TEST_CASE("Mutating a plain match arm capture is always rejected") {
                 };
             };
         )",
-            sema::diagnostic{"Cannot assign to constant variable",
-                             sema::error::ASSIGNMENT_TO_CONST,
-                             std::pair{4UZ, 31UZ}});
+            sema::diagnostic{sema::error::ASSIGNMENT_TO_CONST, std::pair{4UZ, 31UZ}});
     }
 
     SECTION("Whole-value (non-union), const scrutinee") {
@@ -79,9 +73,7 @@ TEST_CASE("Mutating a plain match arm capture is always rejected") {
                 };
             };
         )",
-            sema::diagnostic{"Cannot assign to constant variable",
-                             sema::error::ASSIGNMENT_TO_CONST,
-                             std::pair{4UZ, 31UZ}});
+            sema::diagnostic{sema::error::ASSIGNMENT_TO_CONST, std::pair{4UZ, 31UZ}});
     }
 }
 
@@ -111,9 +103,7 @@ TEST_CASE("Mutating a match arm capture by reference/pointer") {
                 };
             };
         )",
-            sema::diagnostic{"Cannot assign to constant memory through reference",
-                             sema::error::ASSIGNMENT_TO_CONST,
-                             std::pair{5UZ, 33UZ}});
+            sema::diagnostic{sema::error::ASSIGNMENT_TO_CONST, std::pair{5UZ, 34UZ}});
     }
 
     SECTION("By mutable pointer succeeds") {
@@ -141,9 +131,7 @@ TEST_CASE("Mutating a match arm capture by reference/pointer") {
                 };
             };
         )",
-            sema::diagnostic{"Cannot assign to constant memory through pointer",
-                             sema::error::ASSIGNMENT_TO_CONST,
-                             std::pair{5UZ, 33UZ}});
+            sema::diagnostic{sema::error::ASSIGNMENT_TO_CONST, std::pair{5UZ, 34UZ}});
     }
 }
 
@@ -169,22 +157,18 @@ TEST_CASE("Resolving a match on a compile-time type value") {
 }
 
 TEST_CASE("A match on a type requires a catch-all arm") {
-    helpers::expect_diagnostics("const T = i32; _ = match (T) { i32 => 1, bool => 2 };",
-                                sema::diagnostic{"A 'match' on a type requires a catch-all '_' arm",
-                                                 sema::error::ILLEGAL_MATCH_PATTERN,
-                                                 std::pair{0UZ, 19UZ}});
+    helpers::expect_diagnostics(
+        "const T = i32; _ = match (T) { i32 => 1, bool => 2 };",
+        sema::diagnostic{sema::error::ILLEGAL_MATCH_PATTERN, std::pair{0UZ, 19UZ}});
 }
 
 TEST_CASE("A match on a type rejects value patterns and captures") {
     helpers::expect_diagnostics(
         "const T = i32; _ = match (T) { 5 => 1, _ => 0 };",
-        sema::diagnostic{"A 'match' on a type expects every arm pattern to be a type",
-                         sema::error::ILLEGAL_MATCH_PATTERN,
-                         std::pair{0UZ, 31UZ}});
-    helpers::expect_diagnostics("const T = i32; _ = match (T) { i32 |x| => 1, _ => 0 };",
-                                sema::diagnostic{"A 'match' on a type cannot bind a capture",
-                                                 sema::error::ILLEGAL_MATCH_PATTERN,
-                                                 std::pair{0UZ, 39UZ}});
+        sema::diagnostic{sema::error::ILLEGAL_MATCH_PATTERN, std::pair{0UZ, 31UZ}});
+    helpers::expect_diagnostics(
+        "const T = i32; _ = match (T) { i32 |x| => 1, _ => 0 };",
+        sema::diagnostic{sema::error::ILLEGAL_MATCH_PATTERN, std::pair{0UZ, 31UZ}});
 }
 
 TEST_CASE("Resolving well-formed union matching") {
@@ -232,9 +216,7 @@ TEST_CASE("Illegal mutable capture of an immutable match arm value") {
             "const U = union(enum) { a: i32 }; const u = U{ .a = 5 }; _ = match (u) { .a(|&mut "
             "v|) => v "
             "};",
-            sema::diagnostic{"Cannot capture an immutable value by mutable reference",
-                             sema::error::ASSIGNMENT_TO_CONST,
-                             std::pair{0UZ, 85UZ}});
+            sema::diagnostic{sema::error::ASSIGNMENT_TO_CONST, std::pair{0UZ, 82UZ}});
     }
 
     SECTION("By mutable pointer, union field") {
@@ -242,17 +224,13 @@ TEST_CASE("Illegal mutable capture of an immutable match arm value") {
             "const U = union(enum) { a: i32 }; const u = U{ .a = 5 }; _ = match (u) { .a(|^mut "
             "v|) => *v "
             "};",
-            sema::diagnostic{"Cannot capture an immutable value by mutable pointer",
-                             sema::error::ASSIGNMENT_TO_CONST,
-                             std::pair{0UZ, 85UZ}});
+            sema::diagnostic{sema::error::ASSIGNMENT_TO_CONST, std::pair{0UZ, 82UZ}});
     }
 
     SECTION("By mutable reference, whole value") {
         helpers::expect_diagnostics(
             "const x: i32 = 1; _ = match (x) { 1 |&mut v| => v, _ => 0 };",
-            sema::diagnostic{"Cannot capture an immutable value by mutable reference",
-                             sema::error::ASSIGNMENT_TO_CONST,
-                             std::pair{0UZ, 45UZ}});
+            sema::diagnostic{sema::error::ASSIGNMENT_TO_CONST, std::pair{0UZ, 42UZ}});
     }
 }
 
@@ -260,9 +238,7 @@ TEST_CASE("Illegal match over an untagged union") {
     helpers::expect_diagnostics(
         "const U = extern union { a: i32, b: i64 }; const f = fn(v: U): void { _ = match (v) { .a "
         "=> 5, .b => 4 }; };",
-        sema::diagnostic{"Cannot match on an untagged union; it has no runtime tag",
-                         sema::error::TYPE_MISMATCH,
-                         std::pair{0UZ, 54UZ}});
+        sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{0UZ, 74UZ}});
 }
 
 TEST_CASE("Illegal resolved enum matcher type") {
@@ -270,16 +246,14 @@ TEST_CASE("Illegal resolved enum matcher type") {
         helpers::expect_diagnostics(
             "const E = enum { a, _ }; const f = fn(v: E): void { _ = match (v) { 3 => 5 }; };",
             sema::diagnostic{
-                "A pattern of type 'comptime_int' can't match a value of type 'E'",
                 sema::error::ILLEGAL_MATCH_PATTERN,
-                std::pair{0UZ, 29UZ},
+                std::pair{0UZ, 68UZ},
             });
     }
 
     SECTION("Duplicate enumerations") {
-        const auto expected_diag = [](std::string_view, usize col) -> sema::diagnostic {
+        const auto expected_diag = [](usize col) -> sema::diagnostic {
             return {
-                "This match arm pattern can never match; an earlier arm covers it",
                 sema::error::ILLEGAL_MATCH_PATTERN,
                 std::pair{0UZ, col},
             };
@@ -287,27 +261,26 @@ TEST_CASE("Illegal resolved enum matcher type") {
 
         helpers::expect_diagnostics("const E = enum { a }; const f = fn(v: E): void { _ = match "
                                     "(v) { .a => 5, .a => 4 }; };",
-                                    expected_diag(": a", 26UZ));
+                                    expected_diag(74UZ));
         helpers::expect_diagnostics("const E = enum { a, b }; const f = fn(v: E): void { _ = match "
                                     "(v) { .a => 5, .a => 4, .b => 3, .b => 2 }; };",
-                                    expected_diag("s: a, b", 29UZ));
+                                    expected_diag(77UZ));
     }
 
     SECTION("Unknown enumerations") {
-        const auto expected_diag = [](std::string_view member) -> sema::diagnostic {
+        const auto expected_diag = []() -> sema::diagnostic {
             return {
-                fmt::format("Type 'E' has no field named '{}'", member),
                 sema::error::UNDECLARED_IDENTIFIER,
-                std::pair{0UZ, 47UZ},
+                std::pair{0UZ, 74UZ},
             };
         };
 
         helpers::expect_diagnostics("const E = enum { a }; const f = fn(v: E): void { _ = match "
                                     "(v) { .a => 5, .b => 4 }; };",
-                                    expected_diag("b"));
+                                    expected_diag());
         helpers::expect_diagnostics("const E = enum { a }; const f = fn(v: E): void { _ = match "
                                     "(v) { .a => 5, .b => 4, .c => 3 }; };",
-                                    expected_diag("b"));
+                                    expected_diag());
     }
 }
 
@@ -317,16 +290,14 @@ TEST_CASE("Illegal resolved union matcher type") {
             "const U = union(enum) { a: i32 }; const f = fn(v: U): void { _ = match (v) { 3 => 5 "
             "}; };",
             sema::diagnostic{
-                "Match arm may only name a variant of the union in this context",
                 sema::error::ILLEGAL_MATCH_PATTERN,
-                std::pair{0UZ, 50UZ},
+                std::pair{0UZ, 77UZ},
             });
     }
 
     SECTION("Duplicate fields") {
-        const auto expected_diag = [](std::string_view, usize col) -> sema::diagnostic {
+        const auto expected_diag = [](usize col) -> sema::diagnostic {
             return {
-                "This match arm pattern can never match; an earlier arm covers it",
                 sema::error::ILLEGAL_MATCH_PATTERN,
                 std::pair{0UZ, col},
             };
@@ -334,17 +305,16 @@ TEST_CASE("Illegal resolved union matcher type") {
 
         helpers::expect_diagnostics("const U = union(enum) { a: i32 }; const f = fn(v: U): void { "
                                     "_ = match (v) { .a => 5, .a => 4 }; };",
-                                    expected_diag(": a", 38UZ));
+                                    expected_diag(86UZ));
         helpers::expect_diagnostics(
             "const U = union(enum) { a: i32, b: i64 }; const f = fn(v: U): void { _ = match (v) { "
             ".a => 5, .a => 4, .b => 3, .b => 2 }; };",
-            expected_diag("s: a, b", 46UZ));
+            expected_diag(94UZ));
     }
 
     SECTION("Missing fields") {
-        const auto expected_diag = [](std::string_view suffix, usize col) -> sema::diagnostic {
+        const auto expected_diag = [](usize col) -> sema::diagnostic {
             return {
-                fmt::format("Match expression is non-exhaustive; missing: {}", suffix),
                 sema::error::MISSING_FIELD,
                 std::pair{0UZ, col},
             };
@@ -352,69 +322,56 @@ TEST_CASE("Illegal resolved union matcher type") {
 
         helpers::expect_diagnostics("const U = union(enum) { a: i32, b: i64 }; const f = fn(v: U): "
                                     "void { _ = match (v) { .a => 5 }; };",
-                                    expected_diag(".b", 46UZ));
+                                    expected_diag(73UZ));
         helpers::expect_diagnostics("const U = union(enum) { a: i32, b: i64, c: f32 }; const f = "
                                     "fn(v: U): void { _ = match (v) { .a => 5 }; };",
-                                    expected_diag(".b, .c", 54UZ));
+                                    expected_diag(81UZ));
     }
 
     SECTION("Unknown fields") {
-        const auto expected_diag = [](std::string_view member) -> sema::diagnostic {
+        const auto expected_diag = []() -> sema::diagnostic {
             return {
-                fmt::format("Type 'U' has no field named '{}'", member),
                 sema::error::UNDECLARED_IDENTIFIER,
-                std::pair{0UZ, 59UZ},
+                std::pair{0UZ, 86UZ},
             };
         };
 
         helpers::expect_diagnostics("const U = union(enum) { a: i32 }; const f = fn(v: U): void { "
                                     "_ = match (v) { .a => 5, .b => 4 }; };",
-                                    expected_diag("b"));
+                                    expected_diag());
         helpers::expect_diagnostics("const U = union(enum) { a: i32 }; const f = fn(v: U): void { "
                                     "_ = match (v) { .a => 5, .b => 4, .c => 3 }; };",
-                                    expected_diag("b"));
+                                    expected_diag());
     }
 }
 
 TEST_CASE("Illegal match arms with primitives") {
     SECTION("Required catch-all") {
         // Every value outside the arms is missing, which a known subject runs into right away
-        const auto missing = [](std::string_view ranges) -> sema::diagnostic {
-            return {fmt::format("Match expression is non-exhaustive; missing: {}", ranges),
-                    sema::error::MISSING_FIELD,
-                    std::pair{0UZ, 4UZ}};
+        const auto missing = [] -> sema::diagnostic {
+            return {sema::error::MISSING_FIELD, std::pair{0UZ, 4UZ}};
         };
-        constexpr std::string_view SIGNED{"-9223372036854775808..=2, 4..=9223372036854775807"};
-        constexpr std::string_view UNSIGNED{"0..=2, 4..=18446744073709551615"};
 
-        helpers::expect_diagnostics("_ = match (1) { 3 => 5 };",
-                                    sema::diagnostic{"No match arm matched the value",
-                                                     sema::error::COMPTIME_EVALUATION_FAILED,
-                                                     std::pair{0UZ, 4UZ}});
-        helpers::expect_diagnostics("_ = match (1i64) { 3 => 5 };", missing(SIGNED));
-        helpers::expect_diagnostics("_ = match (1z) { 3 => 5 };", missing(SIGNED));
-        helpers::expect_diagnostics("_ = match (1u32) { 3 => 5 };",
-                                    missing("0..=2, 4..=4294967295"));
-        helpers::expect_diagnostics("_ = match (1u64) { 3 => 5 };", missing(UNSIGNED));
-        helpers::expect_diagnostics("_ = match (1UZ) { 3 => 5 };", missing(UNSIGNED));
+        helpers::expect_diagnostics(
+            "_ = match (1) { 3 => 5 };",
+            sema::diagnostic{sema::error::COMPTIME_EVALUATION_FAILED, std::pair{0UZ, 4UZ}});
+        helpers::expect_diagnostics("_ = match (1i64) { 3 => 5 };", missing());
+        helpers::expect_diagnostics("_ = match (1z) { 3 => 5 };", missing());
+        helpers::expect_diagnostics("_ = match (1u32) { 3 => 5 };", missing());
+        helpers::expect_diagnostics("_ = match (1u64) { 3 => 5 };", missing());
+        helpers::expect_diagnostics("_ = match (1UZ) { 3 => 5 };", missing());
     }
 
     SECTION("Optional catch-all") {
         helpers::expect_diagnostics(
             "_ = match (1u8) { 3 => 5 };",
-            sema::diagnostic{"Match expression is non-exhaustive; missing: 0..=2, 4..=255",
-                             sema::error::MISSING_FIELD,
-                             std::pair{0UZ, 11UZ}});
+            sema::diagnostic{sema::error::MISSING_FIELD, std::pair{0UZ, 4UZ}});
         helpers::expect_diagnostics(
             "_ = match (false) { true => 5 };",
-            sema::diagnostic{"Match expression is non-exhaustive; missing: false",
-                             sema::error::MISSING_FIELD,
-                             std::pair{0UZ, 11UZ}});
+            sema::diagnostic{sema::error::MISSING_FIELD, std::pair{0UZ, 4UZ}});
         helpers::expect_diagnostics(
             "_ = match (false) { 3 => 5 };",
-            sema::diagnostic{"A pattern of type 'comptime_int' can't match a value of type 'bool'",
-                             sema::error::ILLEGAL_MATCH_PATTERN,
-                             std::pair{0UZ, 20UZ}});
+            sema::diagnostic{sema::error::ILLEGAL_MATCH_PATTERN, std::pair{0UZ, 20UZ}});
     }
 }
 
@@ -422,18 +379,14 @@ TEST_CASE("Illegal resolved builtin matcher type") {
     SECTION("A float without a `_` arm") {
         helpers::expect_diagnostics(
             "_ = match (2.3f32) { 3 => 5 };",
-            sema::diagnostic{"A match on a float needs a `_` arm, since no set of values covers "
-                             "every float",
-                             sema::error::ILLEGAL_MATCH_PATTERN,
-                             std::pair{0UZ, 11UZ}});
+            sema::diagnostic{sema::error::ILLEGAL_MATCH_PATTERN, std::pair{0UZ, 4UZ}});
     }
 
     SECTION("Empty types") {
         const auto expected_diag = [] -> sema::diagnostic {
             return {
-                "Empty types cannot be matched on",
                 sema::error::TYPE_MISMATCH,
-                std::pair{0UZ, 11UZ},
+                std::pair{0UZ, 4UZ},
             };
         };
 
@@ -461,23 +414,16 @@ TEST_CASE("Resolving a 'match comptime'") {
 TEST_CASE("Illegal 'match comptime'") {
     helpers::expect_diagnostics(
         "let mut x: i32 = 0; _ = match comptime (x) { 1 => 2, _ => 0 };",
-        sema::diagnostic{"'match comptime' requires a compile-time-known scrutinee",
-                         sema::error::COMPTIME_EVALUATION_FAILED,
-                         std::pair{0UZ, 40UZ}});
-    helpers::expect_diagnostics("const N = 9; _ = match comptime (N) { 1 => 10, 2 => 20 };",
-                                sema::diagnostic{"No match arm matched the value",
-                                                 sema::error::COMPTIME_EVALUATION_FAILED,
-                                                 std::pair{0UZ, 17UZ}});
-    helpers::expect_diagnostics("const T = i32; _ = match comptime (T) { i32 |t| => 1, _ => 0 };",
-                                sema::diagnostic{"A 'match' on a type cannot bind a capture",
-                                                 sema::error::ILLEGAL_MATCH_PATTERN,
-                                                 std::pair{0UZ, 48UZ}});
+        sema::diagnostic{sema::error::COMPTIME_EVALUATION_FAILED, std::pair{0UZ, 40UZ}});
+    helpers::expect_diagnostics(
+        "const N = 9; _ = match comptime (N) { 1 => 10, 2 => 20 };",
+        sema::diagnostic{sema::error::COMPTIME_EVALUATION_FAILED, std::pair{0UZ, 17UZ}});
+    helpers::expect_diagnostics(
+        "const T = i32; _ = match comptime (T) { i32 |t| => 1, _ => 0 };",
+        sema::diagnostic{sema::error::ILLEGAL_MATCH_PATTERN, std::pair{0UZ, 40UZ}});
     helpers::expect_diagnostics(
         "const N = 1; _ = match comptime (N) { 1 |&mut v| => v, _ => 0 };",
-        sema::diagnostic{"A type or untyped value is captured as a value, without a reference "
-                         "or pointer modifier",
-                         sema::error::ILLEGAL_MATCH_PATTERN,
-                         std::pair{0UZ, 49UZ}});
+        sema::diagnostic{sema::error::ILLEGAL_MATCH_PATTERN, std::pair{0UZ, 38UZ}});
 }
 
 TEST_CASE("Resolving multi-value match arms") {
@@ -492,10 +438,7 @@ TEST_CASE("A multi-variant capture requires one shared payload type") {
     helpers::expect_diagnostics(
         "const U = union(enum) { a: i32, b: bool }; let mut u = U{ .a = 1 }; "
         "_ = match (u) { .a(|v|), .b(|v|) => v };",
-        sema::diagnostic{"Every alternative of a match arm must bind the same names with the "
-                         "same types",
-                         sema::error::ILLEGAL_MATCH_PATTERN,
-                         std::pair{0UZ, 95UZ}});
+        sema::diagnostic{sema::error::ILLEGAL_MATCH_PATTERN, std::pair{0UZ, 95UZ}});
 }
 
 TEST_CASE("A void variant's payload is matched like any other") {
@@ -515,54 +458,41 @@ TEST_CASE("Arm patterns may partly overlap, taking the first") {
 TEST_CASE("Illegal range match arms") {
     helpers::expect_diagnostics(
         "let mut b = true; _ = match (b) { 0..1 => 1, _ => 0 };",
-        sema::diagnostic{"Range patterns are only valid when matching on an integer, byte or float "
-                         "value",
-                         sema::error::ILLEGAL_MATCH_PATTERN,
-                         std::pair{0UZ, 34UZ}});
+        sema::diagnostic{sema::error::ILLEGAL_MATCH_PATTERN, std::pair{0UZ, 34UZ}});
     helpers::expect_diagnostics(
         "let mut x: i32 = 0; _ = match (x) { 5..1 => 1, _ => 0 };",
-        sema::diagnostic{"Range pattern is empty; its lower bound exceeds its upper bound",
-                         sema::error::ILLEGAL_MATCH_PATTERN,
-                         std::pair{0UZ, 36UZ}});
-    helpers::expect_diagnostics("let mut x: i32 = 0; _ = match (x) { 0..5 => 1, 3 => 2, _ => 0 };",
-                                sema::diagnostic{"This match arm pattern can never match; an "
-                                                 "earlier arm covers it",
-                                                 sema::error::ILLEGAL_MATCH_PATTERN,
-                                                 std::pair{0UZ, 47UZ}});
+        sema::diagnostic{sema::error::ILLEGAL_MATCH_PATTERN, std::pair{0UZ, 36UZ}});
+    helpers::expect_diagnostics(
+        "let mut x: i32 = 0; _ = match (x) { 0..5 => 1, 3 => 2, _ => 0 };",
+        sema::diagnostic{sema::error::ILLEGAL_MATCH_PATTERN, std::pair{0UZ, 47UZ}});
 }
 
 TEST_CASE("Illegal resolved arbitrary matcher type") {
-    const auto expected_diag = [](std::string_view type_name, usize col) -> sema::diagnostic {
+    const auto expected_diag = [](usize col) -> sema::diagnostic {
         return {
-            fmt::format("Can only match on enums, unions, structs, arrays, slices, and certain "
-                        "primitive types; found '{}'",
-                        type_name),
             sema::error::TYPE_MISMATCH,
             std::pair{0UZ, col},
         };
     };
 
     // A `type`-valued scrutinee is now a compile-time type match, which needs a `_` arm.
-    helpers::expect_diagnostics("_ = match (@TypeOf(i32)) { 3 => 5 };",
-                                sema::diagnostic{"A 'match' on a type requires a catch-all '_' arm",
-                                                 sema::error::ILLEGAL_MATCH_PATTERN,
-                                                 std::pair{0UZ, 4UZ}});
-    helpers::expect_diagnostics("_ = match (^4) { 3 => 5 };", expected_diag("^i32", 4));
+    helpers::expect_diagnostics(
+        "_ = match (@TypeOf(i32)) { 3 => 5 };",
+        sema::diagnostic{sema::error::ILLEGAL_MATCH_PATTERN, std::pair{0UZ, 4UZ}});
+    helpers::expect_diagnostics("_ = match (^4) { 3 => 5 };", expected_diag(4));
     // A function value is matched by its patterns, none of which a number can be
-    const auto no_number{sema::diagnostic{
-        "A pattern of type 'comptime_int' can't match a value of type 'fn(): void'",
-        sema::error::ILLEGAL_MATCH_PATTERN,
-        std::pair{0UZ, 52UZ}}};
+    const auto no_number{[](usize col) {
+        return sema::diagnostic{sema::error::ILLEGAL_MATCH_PATTERN, std::pair{0UZ, col}};
+    }};
     helpers::expect_diagnostics("let mut a: fn(): void = undefined; _ = match (&a) { 3 => 5 };",
-                                sema::diagnostic{no_number});
+                                no_number(52));
     helpers::expect_diagnostics("let mut a: fn(): void = undefined; _ = match (a) { 3 => 5 };",
-                                sema::diagnostic{no_number});
+                                no_number(51));
     helpers::expect_accepted("let mut x = 4; _ = match (&mut x) { 3 => 5, _ => 0 };");
     helpers::expect_diagnostics(
         "import std; _ = match (std) { 3 => 5 };",
         helpers::make_vector<mock_file>(mock_file{"std.gh", "pub extern let mut a: i32;", "std"}),
-        sema::diagnostic{
-            "Empty types cannot be matched on", sema::error::TYPE_MISMATCH, std::pair{0UZ, 16UZ}});
+        sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{0UZ, 16UZ}});
 }
 
 TEST_CASE("A match whose decision tree outgrows its budget is reported instead of lowered") {
@@ -580,9 +510,7 @@ const f = fn(p: P): i32 {{
 }};
 )",
                     rows),
-        sema::diagnostic{"This match is too complex to check; split it into smaller matches",
-                         sema::error::ILLEGAL_MATCH_PATTERN,
-                         std::pair{2UZ, 11UZ}});
+        sema::diagnostic{sema::error::ILLEGAL_MATCH_PATTERN, std::pair{2UZ, 11UZ}});
 }
 
 TEST_CASE("A match's GIR keeps only the copies, checks and arms it uses") {

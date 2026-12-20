@@ -154,8 +154,7 @@ TEST_CASE("An array's `.len` and `.ptr` can't be assigned") {
 TEST_CASE("A block can't be indexed like a value") {
     helpers::test_parser_fail(
         "const f = fn(n: i32): i32 { if (n != 3) { return -1; }[1]; return 0; };",
-        syntax::diagnostic{
-            "Expected an expression, found ';'", syntax::error::MISSING_PREFIX_PARSER, 0, 57});
+        syntax::diagnostic{syntax::error::MISSING_PREFIX_PARSER, 0, 57});
 }
 
 TEST_CASE("@cfg inside an if nested in an operand is expanded") {
@@ -532,7 +531,7 @@ TEST_CASE("A number can't take a pointer in a compound assignment") {
 TEST_CASE("An array sized by a runtime value is an error, not a local without storage") {
     const auto runtime_length{[](std::string_view source) {
         const auto diags{helpers::type_check_diags(source)};
-        CHECK(diags.message_contains("An array's length must be known at compile time"));
+        CHECK(diags.has_code(sema::error::COMPTIME_EVALUATION_FAILED));
     }};
     runtime_length(R"(
         pub const f = fn(): u8 {

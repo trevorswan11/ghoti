@@ -138,7 +138,7 @@ TEST_CASE("`||` reports operands that are not enum types") {
         helpers::raised("const A = enum { a };\nconst X = i32 || A;", sema::error::TYPE_MISMATCH));
     const auto result{
         helpers::resolve_diags("const f = fn(t: bool): bool { return t || false; };")};
-    CHECK(result.message_contains("use 'or' for a logical or"));
+    CHECK(result.has_code(sema::error::TYPE_MISMATCH));
 }
 
 TEST_CASE("An enum does not widen into a merge it is no part of, nor a merge into its parts") {
@@ -149,14 +149,14 @@ TEST_CASE("An enum does not widen into a merge it is no part of, nor a merge int
         const AB = A || B;
         const f = fn(c: C): AB { return c; };
     )")};
-    CHECK(unrelated.message_contains("type 'C' is not assignable to function return type 'AB'"));
+    CHECK(unrelated.has_code(sema::error::RETURN_TYPE_MISMATCH));
     const auto narrowing{helpers::type_check_diags(R"(
         const A = enum { a };
         const B = enum { b };
         const AB = A || B;
         const f = fn(e: AB): A { return e; };
     )")};
-    CHECK(narrowing.message_contains("type 'AB' is not assignable to function return type 'A'"));
+    CHECK(narrowing.has_code(sema::error::RETURN_TYPE_MISMATCH));
 }
 
 } // namespace ghoti::tests

@@ -1391,7 +1391,7 @@ TEST_CASE("A parameter named twice in an impl target takes one value") {
         impl(T: type) Show for Pair(T, T) { pub const show = fn(&self): i32 { return 7; }; }
         const f = fn(): i32 { const q = Pair(u8, u16){ .a = 1, .b = 2 }; return q.show(); };
     )")};
-    CHECK(result.message_contains("has no field named 'show'"));
+    CHECK(result.has_code(sema::error::UNDECLARED_IDENTIFIER));
 }
 
 TEST_CASE("A nested impl target wins over one covering it") {

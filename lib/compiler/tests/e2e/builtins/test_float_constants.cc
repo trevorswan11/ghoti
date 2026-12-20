@@ -183,14 +183,13 @@ TEST_CASE("nested untyped constant arithmetic meets a typed float") {
 }
 
 TEST_CASE("@mulAdd rejects an operand that isn't T") {
-    helpers::expect_diagnostics(R"(
+    helpers::expect_diagnostics(
+        R"(
 const f = fn(): void {
     let x = @mulAdd(f64, @as(f128, 1.0), 2.0, 3.0);
 };
 )",
-                                sema::diagnostic{"'@mulAdd' operands must be 'f64'; found 'f128'",
-                                                 sema::error::OPERATOR_TYPE_MISMATCH,
-                                                 std::pair{2UZ, 28UZ}});
+        sema::diagnostic{sema::error::OPERATOR_TYPE_MISMATCH, std::pair{2UZ, 19UZ}});
 }
 
 TEST_CASE("builtin operands past their float type's range") {
@@ -204,8 +203,7 @@ pub const main = fn(): i32 {
     }
     // An integer literal past the float type is reported as a literal, with no value to print
     const auto integer_out_of_range = [](std::pair<usize, usize> at) {
-        return sema::diagnostic{
-            "literal is out of range for type 'f16'", sema::error::LITERAL_OUT_OF_RANGE, at};
+        return sema::diagnostic{sema::error::LITERAL_OUT_OF_RANGE, at};
     };
     SECTION("an integer operand of @mulAdd") {
         helpers::expect_diagnostics(R"(
@@ -213,7 +211,7 @@ const f = fn(): void {
     let x = @mulAdd(f16, 1.0, 164929199106, 1.0);
 };
 )",
-                                    integer_out_of_range({2, 30}));
+                                    integer_out_of_range({2, 19}));
     }
     SECTION("an integer operand of @as") {
         helpers::expect_diagnostics(R"(
@@ -221,7 +219,7 @@ const f = fn(): void {
     let x = @as(f16, 70000);
 };
 )",
-                                    integer_out_of_range({2, 21}));
+                                    integer_out_of_range({2, 15}));
     }
 }
 

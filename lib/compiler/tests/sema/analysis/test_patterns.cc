@@ -82,21 +82,17 @@ TEST_CASE("A destructuring checks its pattern and binds its names") {
     }
 }
 
-TEST_CASE("A capture's pattern that can fail says to match in the body, not to add an else") {
-    static constexpr std::string_view CAPTURE_ADVICE{
-        "A capture's pattern must fit every value it takes apart; capture the value whole and "
-        "`match` on it in the body; missing: .b"};
+TEST_CASE("A capture's pattern that can fail is told apart from a `let` that can add an else") {
+    static constexpr auto CAPTURE{sema::error::REFUTABLE_CAPTURE_PATTERN};
     const auto [body, expected]{GENERATE(
-        std::tuple{"let .a(|v|) = u; return v;",
-                   std::string_view{"This pattern can fail, so it needs an `else` or a `match`; "
-                                    "missing: .b"}},
-        std::tuple{"if (o) |.a(|v|)| { return v; } return 0;", CAPTURE_ADVICE},
-        std::tuple{"while (o) |.a(|v|)| { return v; } return 0;", CAPTURE_ADVICE},
-        std::tuple{"if (r) |_| {} else |.a(|v|)| { return v; } return 0;", CAPTURE_ADVICE},
-        std::tuple{"for (us) |.a(|v|)| { return v; } return 0;", CAPTURE_ADVICE},
+        std::tuple{"let .a(|v|) = u; return v;", sema::error::ILLEGAL_MATCH_PATTERN},
+        std::tuple{"if (o) |.a(|v|)| { return v; } return 0;", CAPTURE},
+        std::tuple{"while (o) |.a(|v|)| { return v; } return 0;", CAPTURE},
+        std::tuple{"if (r) |_| {} else |.a(|v|)| { return v; } return 0;", CAPTURE},
+        std::tuple{"for (us) |.a(|v|)| { return v; } return 0;", CAPTURE},
         std::tuple{"const g = fn(): builtin.Result(i32, U) { errdefer |.a(|v|)| { _ = v; } "
                    "return .{ .ok = 1 }; }; _ = g(); return 0;",
-                   CAPTURE_ADVICE})};
+                   CAPTURE})};
     CAPTURE(body);
     const auto run{helpers::analyze_rejected(fmt::format(R"(
         const U = union(enum) {{ a: i32, b: void }};
@@ -125,8 +121,7 @@ TEST_CASE("A capture's pattern that can fail says to match in the body, not to a
         pub const f = fn(u: U, o: Opt, r: Res, us: [2]U): i32 {{ {} }};
     )",
                                                          body))};
-    const auto messages{run.messages()};
-    CHECK(std::ranges::contains(messages, std::string{expected}));
+    CHECK(std::ranges::contains(run.codes(), expected));
 }
 
 TEST_CASE("A match on a type picks its arm in a runtime body") {

@@ -68,9 +68,7 @@ TEST_CASE("a `void` operand runs its compile-time checks and emits nothing") {
 
 TEST_CASE("`comptime` is redundant where evaluation already happens at compile time") {
     const auto redundant = [](usize col) -> syntax::diagnostic {
-        return {"Redundant 'comptime': this expression is already evaluated at compile time",
-                syntax::error::REDUNDANT_COMPTIME,
-                std::pair{0UZ, col}};
+        return {syntax::error::REDUNDANT_COMPTIME, std::pair{0UZ, col}};
     };
     helpers::test_parser_fail("const x = comptime 1;", redundant(10));
     helpers::test_parser_fail("let x = comptime 1;", redundant(8));
@@ -84,10 +82,9 @@ TEST_CASE("`comptime` is redundant where evaluation already happens at compile t
 }
 
 TEST_CASE("`comptime` needs an operand") {
-    helpers::test_parser_fail("const f = fn(): void { comptime; };",
-                              syntax::diagnostic{"Expected an expression after 'comptime'",
-                                                 syntax::error::PREFIX_MISSING_OPERAND,
-                                                 std::pair{0UZ, 23UZ}});
+    helpers::test_parser_fail(
+        "const f = fn(): void { comptime; };",
+        syntax::diagnostic{syntax::error::PREFIX_MISSING_OPERAND, std::pair{0UZ, 23UZ}});
 }
 
 TEST_CASE("`comptime` folds per instantiation of a generic") {

@@ -9,9 +9,7 @@ namespace ghoti::tests {
 
 TEST_CASE("Empty enum") {
     const auto expected_diag = [] -> syntax::diagnostic {
-        return {"Enums must be declared with at least one enumeration",
-                syntax::error::EMPTY_ENUM,
-                std::pair{0UZ, 0UZ}};
+        return {syntax::error::EMPTY_ENUM, std::pair{0UZ, 0UZ}};
     };
 
     helpers::test_parser_fail("enum {};", expected_diag());
@@ -19,82 +17,62 @@ TEST_CASE("Empty enum") {
 }
 
 TEST_CASE("Illegal underlying type") {
-    helpers::test_parser_fail(
-        "enum : 4 {A};",
-        syntax::diagnostic{"Expected a type", syntax::error::ILLEGAL_EXPLICIT_TYPE, 0, 5});
-    helpers::test_parser_fail(
-        R"(enum : "e" {A};)",
-        syntax::diagnostic{"Expected a type", syntax::error::ILLEGAL_EXPLICIT_TYPE, 0, 5});
+    helpers::test_parser_fail("enum : 4 {A};",
+                              syntax::diagnostic{syntax::error::ILLEGAL_EXPLICIT_TYPE, 0, 5});
+    helpers::test_parser_fail(R"(enum : "e" {A};)",
+                              syntax::diagnostic{syntax::error::ILLEGAL_EXPLICIT_TYPE, 0, 5});
 }
 
 TEST_CASE("Empty enum with decl") {
-    helpers::test_parser_fail(
-        "enum : i64 { const b = fn(&self, a: A): C { c; }; };",
-        syntax::diagnostic{"Enums must be declared with at least one enumeration",
-                           syntax::error::EMPTY_ENUM,
-                           std::pair{0UZ, 0UZ}});
+    helpers::test_parser_fail("enum : i64 { const b = fn(&self, a: A): C { c; }; };",
+                              syntax::diagnostic{syntax::error::EMPTY_ENUM, std::pair{0UZ, 0UZ}});
 }
 
 TEST_CASE("Out of order enum") {
-    helpers::test_parser_fail("enum : i64 { A = 2 const b = fn(&self, a: A): C { c; }; B = 2 };",
-                              syntax::diagnostic{"Expected ';', found '}'",
-                                                 syntax::error::UNEXPECTED_TOKEN,
-                                                 std::pair{0UZ, 62UZ}});
+    helpers::test_parser_fail(
+        "enum : i64 { A = 2 const b = fn(&self, a: A): C { c; }; B = 2 };",
+        syntax::diagnostic{syntax::error::UNEXPECTED_TOKEN, std::pair{0UZ, 62UZ}});
 }
 
 TEST_CASE("Illegal struct members") {
     helpers::test_parser_fail(
         "struct { extern let mut foo: bar; };",
-        syntax::diagnostic{"Member declarations may neither be marked extern nor export",
-                           syntax::error::INVALID_MEMBER,
-                           std::pair{0UZ, 9UZ}});
+        syntax::diagnostic{syntax::error::INVALID_MEMBER, std::pair{0UZ, 9UZ}});
 
-    helpers::test_parser_fail("struct { defer {}; };",
-                              syntax::diagnostic{"Expected an expression, found 'defer'",
-                                                 syntax::error::MISSING_PREFIX_PARSER,
-                                                 std::pair{0UZ, 9UZ}});
+    helpers::test_parser_fail(
+        "struct { defer {}; };",
+        syntax::diagnostic{syntax::error::MISSING_PREFIX_PARSER, std::pair{0UZ, 9UZ}});
 }
 
 TEST_CASE("Illegal union field name") {
     helpers::test_parser_fail("union(enum) { 2: i32 };",
-                              syntax::diagnostic{"Expected an identifier, found an integer literal",
-                                                 syntax::error::UNEXPECTED_TOKEN,
-                                                 0,
-                                                 14});
+                              syntax::diagnostic{syntax::error::UNEXPECTED_TOKEN, 0, 14});
 }
 
 TEST_CASE("Illegal union field type") {
-    helpers::test_parser_fail(
-        "union(enum) { a: 2 };",
-        syntax::diagnostic{"Expected a type", syntax::error::ILLEGAL_EXPLICIT_TYPE, 0, 15});
+    helpers::test_parser_fail("union(enum) { a: 2 };",
+                              syntax::diagnostic{syntax::error::ILLEGAL_EXPLICIT_TYPE, 0, 15});
 }
 
 TEST_CASE("Empty union") {
     helpers::test_parser_fail("union(enum) { };",
-                              syntax::diagnostic{"Unions must be declared with at least one field",
-                                                 syntax::error::EMPTY_UNION,
-                                                 std::pair{0UZ, 0UZ}});
+                              syntax::diagnostic{syntax::error::EMPTY_UNION, std::pair{0UZ, 0UZ}});
 }
 
 TEST_CASE("Empty union with decl") {
     helpers::test_parser_fail("union(enum) { const b = fn(&self, a: A): C { c; }; };",
-                              syntax::diagnostic{"Unions must be declared with at least one field",
-                                                 syntax::error::EMPTY_UNION,
-                                                 std::pair{0UZ, 0UZ}});
+                              syntax::diagnostic{syntax::error::EMPTY_UNION, std::pair{0UZ, 0UZ}});
 }
 
 TEST_CASE("Out of order union") {
     helpers::test_parser_fail(
         "union(enum) { a: i32, const b = fn(&self, a: A): C { c; }; b: i32, };",
-        syntax::diagnostic{
-            "Expected ';', found ','", syntax::error::UNEXPECTED_TOKEN, std::pair{0UZ, 65UZ}});
+        syntax::diagnostic{syntax::error::UNEXPECTED_TOKEN, std::pair{0UZ, 65UZ}});
 }
 
 TEST_CASE("Illegal modified type literal") {
     const auto expected_diag = [](usize col) -> syntax::diagnostic {
-        return {"A struct, union, enum, or interface literal cannot take a type modifier",
-                syntax::error::ILLEGAL_MODIFIED_TYPE_LITERAL,
-                std::pair{0UZ, col}};
+        return {syntax::error::ILLEGAL_MODIFIED_TYPE_LITERAL, std::pair{0UZ, col}};
     };
 
     helpers::test_parser_fail("const U = &union(enum) { a: i32 };", expected_diag(10UZ));

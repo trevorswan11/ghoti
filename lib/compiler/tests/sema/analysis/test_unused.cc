@@ -35,19 +35,19 @@ using sema::warning_level;
         loader, helpers::TEST_FILENAME, {.testing = true, .unused_policy = policy}, libraries);
 }
 
-// The sorted unused-name warnings of `source`, after checking it has no errors
+// The sorted names `source` warns are unused, after checking it has no errors
 [[nodiscard]] auto unused_of(std::string_view source) -> std::vector<std::string> {
     const auto found{analyzed(source, warning_level::WARN)};
     helpers::check_errors<sema::diagnostic>(found.errors);
 
-    std::vector<std::string> messages;
+    std::vector<std::string> names;
     for (const auto& warning : found.warnings) {
         CHECK(warning.get_error() == sema::error::UNUSED_DECLARATION);
         CHECK(warning.to_formattable().level == diagnostic_level::WARNING);
-        messages.emplace_back(warning.get_message().value_or(""));
+        names.emplace_back(helpers::name_at(source, warning));
     }
-    std::ranges::sort(messages);
-    return messages;
+    std::ranges::sort(names);
+    return names;
 }
 
 } // namespace
@@ -69,11 +69,11 @@ test "uses add" {
     _ = add(1, 2, 3);
 }
 )") == std::vector<std::string>{
-           "Declaration 'helper' is never used",
-           "Import 'lib' is never used",
-           "Local 'left' is never used",
-           "Local 'unused' is never used",
-           "Parameter 'b' is never used",
+           "b",
+           "helper",
+           "left",
+           "lib",
+           "unused",
        });
 }
 
@@ -98,8 +98,8 @@ pub const sibling = fn(): i32 {
     return inner;
 };
 )") == std::vector<std::string>{
-           "Local 'after' is never used",
-           "Local 'inner' is never used",
+           "after",
+           "inner",
        });
 }
 
@@ -151,20 +151,22 @@ pub const run = fn(s: S): usize {
     const len = 4;
     return s.len;
 };
-)") == std::vector<std::string>{"Local 'len' is never used"});
+)") == std::vector<std::string>{
+           "len",
+       });
 }
 
 TEST_CASE("Each unused warning offers to remove the name or prefix it with '_'") {
-    const auto found{analyzed(R"(
+    constexpr std::string_view source{R"(
 pub const run = fn(a: i32): void {
     const x = 1;
 };
-)",
-                              warning_level::WARN)};
+)"};
+    const auto                 found{analyzed(source, warning_level::WARN)};
     REQUIRE(found.warnings.size() == 2);
     for (const auto& warning : found.warnings) {
         const auto fixes{warning.get_fixes()};
-        const bool parameter{warning.get_message().value_or("").starts_with("Parameter")};
+        const bool parameter{helpers::name_at(source, warning) == "a"};
         REQUIRE(fixes.size() == (parameter ? 1 : 2));
         CHECK(fixes.back().title.starts_with("Rename it '_"));
         if (!parameter) {

@@ -13,10 +13,15 @@ namespace ghoti::tests {
 
 namespace {
 
-// The messages of a program, every declaration analyzed
-[[nodiscard]] auto checked_messages(std::string_view source) -> std::vector<std::string> {
+// The lines a program's bodies go past their bounds on, every declaration analyzed
+[[nodiscard]] auto exceeded_lines(std::string_view source) -> std::vector<usize> {
     const helpers::analysis_run run{source, {.check_all = true}};
-    return run.messages();
+    std::vector<usize>          lines;
+    for (const auto& d : run.out().diagnostics) {
+        CHECK(d.get_error() == sema::error::BODY_EXCEEDS_BOUNDS);
+        lines.emplace_back(UNWRAP(d.location()).line);
+    }
+    return lines;
 }
 
 } // namespace
@@ -41,8 +46,7 @@ TEST_CASE("a bounded body calling a method its bounds don't provide is reported 
     )")};
     CHECK(run.codes() ==
           std::vector{sema::error::BODY_EXCEEDS_BOUNDS, sema::error::BODY_EXCEEDS_BOUNDS});
-    CHECK(run.messages().front() ==
-          "'heaviest' calls `weight` on 'T', which its bounds don't provide");
+    CHECK(run.codes().front() == sema::error::BODY_EXCEEDS_BOUNDS);
 }
 
 TEST_CASE("a bounded body may use its bounds, what they require, and the operators they back") {
@@ -67,26 +71,20 @@ TEST_CASE("a bounded body may use its bounds, what they require, and the operato
 }
 
 TEST_CASE("a bounded type has no fields and no operators its bounds don't back") {
-    const auto messages{checked_messages(R"(
+    // The `<`, the field read and the `+`, each on its own line
+    CHECK(exceeded_lines(R"(
         const f = fn(comptime T: type, a: T, b: T): T where T: builtin.PartialEquatable {
             if (a < b) return b;
             _ = a.size;
             return a + b;
         };
-    )")};
-    REQUIRE(messages.size() == 3);
-    CHECK(messages[0] ==
-          "'f' uses `<` on 'T', which its bounds don't provide; `<` needs 'PartialComparable'");
-    CHECK(messages[1] == "'f' reads `size` of 'T', but a bounded type's bounds give it no fields");
-    CHECK(messages[2] == "'f' uses an operator on 'T' that no interface provides");
+    )") == std::vector<usize>{2, 3, 4});
 }
 
 TEST_CASE("an uncalled bounded generic is still checked") {
-    const auto messages{checked_messages(R"(
+    CHECK(exceeded_lines(R"(
         const g = fn(comptime T: type, x: T): i32 where T: builtin.Equatable { return x.len(); };
-    )")};
-    REQUIRE(messages.size() == 1);
-    CHECK(messages.front() == "'g' calls `len` on 'T', which its bounds don't provide");
+    )") == std::vector<usize>{1});
 }
 
 TEST_CASE("an unbounded generic stays duck-typed") {
@@ -100,7 +98,7 @@ TEST_CASE("an unbounded generic stays duck-typed") {
 
 TEST_CASE("what the check can't know isn't judged, and the rest still is (#809)") {
     // An unbounded type, a compile-time value and reflection on the bounded type
-    const auto messages{checked_messages(R"(
+    const auto lines{exceeded_lines(R"(
         const mixed = fn(comptime T: type, comptime U: type, comptime n: usize, a: T, u: U): i32
         where T: builtin.PartialEquatable, (n > 0) {
             _ = u.anything();
@@ -115,12 +113,12 @@ TEST_CASE("what the check can't know isn't judged, and the rest still is (#809)"
             return 0;
         };
     )")};
-    REQUIRE(messages.size() == 1);
-    CHECK(messages.front() == "'mixed' calls `missing` on 'T', which its bounds don't provide");
+    // Only the call in the bounded branch, `a.missing()`
+    CHECK(lines == std::vector<usize>{10});
 }
 
 TEST_CASE("a generic whose only type is unbounded isn't checked") {
-    CHECK(checked_messages(R"(
+    CHECK(exceeded_lines(R"(
         const just_value = fn(comptime T: type, comptime n: usize, x: T): i32 where (n > 0) {
             return x.anything();
         };
@@ -129,7 +127,7 @@ TEST_CASE("a generic whose only type is unbounded isn't checked") {
 }
 
 TEST_CASE("passing a bounded type on checks the callee's bounds against the caller's (#810)") {
-    const auto messages{checked_messages(R"(
+    const auto lines{exceeded_lines(R"(
         const smallest = fn(comptime T: type, items: []T): T where T: builtin.PartialComparable {
             return items[0];
         };
@@ -137,13 +135,12 @@ TEST_CASE("passing a bounded type on checks the callee's bounds against the call
             return smallest(T, items);
         };
     )")};
-    REQUIRE(messages.size() == 1);
-    CHECK(messages.front() ==
-          "'caller' passes 'T' to 'smallest', which requires 'T: PartialComparable'");
+    // The call passing `T` on
+    CHECK(lines == std::vector<usize>{5});
 }
 
 TEST_CASE("bounds a caller's bounds imply pass, and a callee's body isn't checked for it") {
-    CHECK(checked_messages(R"(
+    CHECK(exceeded_lines(R"(
         const smallest = fn(comptime T: type, items: []T): T where T: builtin.PartialComparable {
             return items[0];
         };
@@ -159,7 +156,7 @@ TEST_CASE("bounds a caller's bounds imply pass, and a callee's body isn't checke
 }
 
 TEST_CASE("an omitted default argument's bounds are checked at the call") {
-    const auto messages{checked_messages(R"(
+    const auto lines{exceeded_lines(R"(
         const asc = fn(comptime T: type): fn(lhs: &T, rhs: &T): bool where T: builtin.PartialComparable {
             return fn(lhs: &T, rhs: &T): bool { return *lhs < *rhs; };
         };
@@ -171,28 +168,24 @@ TEST_CASE("an omitted default argument's bounds are checked at the call") {
             sorts(T, items);
         };
     )")};
-    REQUIRE(messages.size() == 1);
-    CHECK(messages.front() ==
-          "'caller' passes 'T' to 'asc', which requires 'T: PartialComparable', "
-          "through the default arguments of 'sorts'");
+    // The call that leaves `sorts`'s default off
+    CHECK(lines == std::vector<usize>{9});
 }
 
 TEST_CASE("an auto parameter's type and an impl parameter's are bounded too (#811)") {
-    const auto messages{checked_messages(R"(
+    const auto lines{exceeded_lines(R"(
         const Shape = interface { pub const area = fn(&self): i32; };
         const total = fn(a: auto, b: @TypeOf(a)): i32 where @TypeOf(a): Shape {
             return a.area() + b.perimeter();
         };
         const one = fn(s: impl Shape): i32 { return s.area() + s.sides(); };
     )")};
-    REQUIRE(messages.size() == 2);
-    CHECK(messages[0] ==
-          "'total' calls `perimeter` on '@TypeOf(a)', which its bounds don't provide");
-    CHECK(messages[1] == "'one' calls `sides` on '@TypeOf(s)', which its bounds don't provide");
+    // `b.perimeter()` and `s.sides()`
+    CHECK(lines == std::vector<usize>{3, 5});
 }
 
 TEST_CASE("a where item on a type built from a bounded one is a fact the check uses") {
-    const auto messages{checked_messages(R"(
+    const auto lines{exceeded_lines(R"(
         const Shape = interface { pub const area = fn(&self): i32; };
         const same = fn(comptime T: type, xs: []T, ys: []T): bool
         where T: Shape, []T: builtin.PartialEquatable {
@@ -200,13 +193,12 @@ TEST_CASE("a where item on a type built from a bounded one is a fact the check u
             return xs[0] == ys[0];
         };
     )")};
-    REQUIRE(messages.size() == 1);
-    CHECK(messages.front() == "'same' uses `==` on 'T', which its bounds don't provide; `==` needs "
-                              "'PartialEquatable'");
+    // Only the element comparison, since the slices' is a fact the clause states
+    CHECK(lines == std::vector<usize>{5});
 }
 
 TEST_CASE("a parameterized impl's methods are checked against its where clause (#812)") {
-    const auto messages{checked_messages(R"(
+    const auto lines{exceeded_lines(R"(
         const Shape = interface { pub const area = fn(&self): i32; };
         const Box = fn(comptime T: type): type { return struct { item: T }; };
         impl(T: type) Shape for Box(T) where T: Shape {
@@ -216,13 +208,12 @@ TEST_CASE("a parameterized impl's methods are checked against its where clause (
             pub const eq = fn(&self, other: &Box(T)): bool { return self.item == other.item; };
         }
     )")};
-    REQUIRE(messages.size() == 1);
-    CHECK(messages.front() ==
-          "'impl Shape for Box(T)' calls `volume` on 'T', which its bounds don't provide");
+    // `self.item.volume()`
+    CHECK(lines == std::vector<usize>{4});
 }
 
 TEST_CASE("an impl over a bounded type constructor meets its bound through its own clause") {
-    CHECK(checked_messages(R"(
+    CHECK(exceeded_lines(R"(
         const Show = interface { pub const show = fn(&self): i32; };
         const Size = interface { pub const size = fn(&self): i32; };
         const Box = fn(comptime T: type): type where T: Show { return struct { item: T }; };
@@ -236,14 +227,13 @@ TEST_CASE("an impl over a bounded type constructor meets its bound through its o
               .empty());
 
     // Without the clause the impl passes an unbounded `T` on, which the ctor rejects
-    const auto messages{checked_messages(R"(
+    const auto lines{exceeded_lines(R"(
         const Show = interface { pub const show = fn(&self): i32; };
         const Size = interface { pub const size = fn(&self): i32; };
         const Box = fn(comptime T: type): type where T: Show { return struct { item: T }; };
         impl(T: type) Size for Box(T) { pub const size = fn(&self): i32 { return 0; }; }
     )")};
-    REQUIRE(messages.size() == 1);
-    CHECK(messages.front() == "'impl' passes 'T' to 'Box', which requires 'T: Show'");
+    CHECK(lines == std::vector<usize>{4});
 }
 
 TEST_CASE("an impl a program uses is checked as well") {
@@ -265,7 +255,7 @@ TEST_CASE("an impl a program uses is checked as well") {
 }
 
 TEST_CASE("a bounded type constructor's struct methods are checked (#813)") {
-    const auto messages{checked_messages(R"(
+    const auto lines{exceeded_lines(R"(
         const Shape = interface { pub const area = fn(&self): i32; };
         const Stack = fn(comptime T: type): type where T: Shape {
             return struct {
@@ -282,8 +272,8 @@ TEST_CASE("a bounded type constructor's struct methods are checked (#813)") {
             };
         };
     )")};
-    REQUIRE(messages.size() == 1);
-    CHECK(messages.front() == "'Stack' calls `weight` on 'T', which its bounds don't provide");
+    // `it.weight()`
+    CHECK(lines == std::vector<usize>{9});
 }
 
 } // namespace ghoti::tests

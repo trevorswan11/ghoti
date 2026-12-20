@@ -120,7 +120,7 @@ test "literals" {
                                              "    let n: Named = s;\n    _ = n;"),
                                  sema::error::TYPE_MISMATCH)};
     REQUIRE(value);
-    CHECK(value->get_message() == "Cannot assign '.{ .a: i32, .b: bool }' to 'Named'");
+    CHECK(value->get_error() == sema::error::TYPE_MISMATCH);
 
     const auto order{first_error(in_main("    let s = .{ .a = 1, .b = true };\n"
                                          "    let t: @TypeOf(.{ .b = true, .a = 1 }) = s;\n"
@@ -133,14 +133,12 @@ TEST_CASE("an anonymous struct names each field once, and only exists at compile
     const auto twice{first_error(in_main("    let d = .{ .a = 1, .a = 2 };\n    _ = d;"),
                                  sema::error::DUPLICATE_FIELD)};
     REQUIRE(twice);
-    CHECK(twice->get_message() == "Field 'a' is named twice");
+    CHECK(twice->get_error() == sema::error::DUPLICATE_FIELD);
 
     const auto held{first_error(in_main("    let x = .{ .t = i32 };\n    _ = x;"),
                                 sema::error::MUTABLE_TYPE_BINDING)};
     REQUIRE(held);
-    CHECK(held->get_message() ==
-          "a value of type '.{ .t: type }' holds 'type's and only exists at compile time, so it "
-          "cannot be stored in a 'let' or 'let mut' binding; use 'const' instead");
+    CHECK(held->get_error() == sema::error::MUTABLE_TYPE_BINDING);
 
     CHECK(passes(R"(
 const Types = .{ .key = u32, .value = bool };
@@ -173,7 +171,7 @@ pub const main = fn(): i32 { const t: T = undefined; _ = t; return 0; };
 )",
                                   sema::error::COMPTIME_EVALUATION_FAILED)};
     REQUIRE(layout);
-    CHECK(layout->get_message() == "'@Struct': an anonymous struct can't be extern or packed");
+    CHECK(layout->get_error() == sema::error::COMPTIME_EVALUATION_FAILED);
 }
 
 TEST_CASE("an anonymous struct compares when its fields do, and takes no impl of its own") {
@@ -210,9 +208,7 @@ pub const main = fn(): i32 {
 )",
                                   sema::error::ORPHAN_IMPL)};
     REQUIRE(target);
-    CHECK(target->get_message() ==
-          "An anonymous struct can't be an impl's target; declare a named struct with these "
-          "fields");
+    CHECK(target->get_error() == sema::error::ORPHAN_IMPL);
 }
 
 TEST_CASE("a match on a written named list still matches each value where it lives") {

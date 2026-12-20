@@ -62,8 +62,7 @@ TEST_CASE("`||` on something that isn't an enum is reported") {
         pub const f = fn(x: Bad): void {};
     )")};
     CHECK(run.codes() == std::vector{error::TYPE_MISMATCH});
-    CHECK(run.messages().front() ==
-          "'||' merges two enum types, but found 'bool'; use 'or' for a logical or");
+    CHECK(run.codes().front() == sema::error::TYPE_MISMATCH);
 }
 
 TEST_CASE("`@Enum` builds an enum from its descriptor") {

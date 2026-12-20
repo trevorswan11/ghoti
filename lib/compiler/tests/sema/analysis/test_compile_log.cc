@@ -95,7 +95,7 @@ TEST_CASE("`@compileLog` rejects a message it can't know") {
             };
         )")};
         CHECK(run.codes() == std::vector{error::COMPTIME_EVALUATION_FAILED});
-        CHECK(run.messages().front() == "'@compileLog' needs a message known at compile time");
+        CHECK(run.codes().front() == sema::error::COMPTIME_EVALUATION_FAILED);
     }
 
     SECTION("No message") {

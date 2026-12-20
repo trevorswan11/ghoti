@@ -582,7 +582,8 @@ TEST_CASE("Destructuring rejects what can't work") {
     SECTION("a pattern that can fail needs an else") {
         CHECK(rejects("let .ok(|v|) = r; return 0;", ILLEGAL));
         CHECK(rejects("let .{ .x = 0, .y = |y| } = p; return y;", ILLEGAL));
-        CHECK(rejects("for ([1]R{ r }) |.err(|e|)| { return e; } return 0;", ILLEGAL));
+        CHECK(rejects("for ([1]R{ r }) |.err(|e|)| { return e; } return 0;",
+                      sema::error::REFUTABLE_CAPTURE_PATTERN));
     }
 
     SECTION("an else has to leave") {
@@ -592,7 +593,8 @@ TEST_CASE("Destructuring rejects what can't work") {
     }
 
     SECTION("an else capture's pattern takes what the pattern before it leaves") {
-        CHECK(rejects("let .ok(.some(|v|)) = r else |.err(|e|)| return e; return v;", ILLEGAL));
+        CHECK(rejects("let .ok(.some(|v|)) = r else |.err(|e|)| return e; return v;",
+                      sema::error::REFUTABLE_CAPTURE_PATTERN));
     }
 
     SECTION("a folded value that doesn't fit") {
