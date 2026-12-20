@@ -1,4 +1,4 @@
-//! The smallest futures, and ones that wait for several at once
+//! Basic futures and combinators for waiting on multiple futures
 import std;
 
 const Future = builtin.Future;
@@ -11,12 +11,12 @@ pub const Output = fn(comptime F: type): type {
     return @typeInfo(std.meta.return_type(@TypeOf(F.poll))).union.fields[0].type;
 };
 
-/// How many futures a tuple of them holds
+/// Number of futures in the tuple type `Fs`
 const count = fn(comptime Fs: type): usize {
     return @typeInfo(Fs).struct.fields.len;
 };
 
-/// A tuple of each future's output, each in an `Option` when `optional` is set
+/// Tuple of each future's output type, wrapped in `Option` when `optional` is true
 const Outputs = fn(comptime Fs: type, comptime optional: bool): type {
     const fields = @typeInfo(Fs).struct.fields;
     comptime let mut types: [fields.len]type = undefined;
@@ -30,7 +30,8 @@ const Outputs = fn(comptime Fs: type, comptime optional: bool): type {
     return @Tuple(&types);
 };
 
-/// Cancels each future that hasn't finished, keeping what any gives, and tells whether all have
+/// Polls cancellation on each unfinished future, storing any outputs produced.
+/// Returns `true` once all futures have finished.
 const cancel_unfinished = fn(
     comptime Fs: type,
     futures: &mut Fs,
@@ -53,7 +54,7 @@ const cancel_unfinished = fn(
     return done;
 };
 
-/// What `ready` gives
+/// Future returned by `ready`
 pub const Ready = fn(comptime T: type): type {
     return struct {
         value: T,
@@ -63,7 +64,7 @@ pub const Ready = fn(comptime T: type): type {
             return .ready(self.value);
         };
 
-        /// It finished before it could be cancelled, so it still gives its value
+        /// Already ready before cancellation, so it still returns its value
         pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(T)) {
             _ = cx;
             return .ready(.some(self.value));
@@ -75,7 +76,7 @@ impl(T: type) Future for Ready(T) {
     const Output = T;
 }
 
-/// A future that is ready with `value` at its first poll
+/// Returns a future that immediately resolves to `value` on its first poll
 pub const ready = fn(value: auto): Ready(@TypeOf(value)) {
     return .{ .value = value };
 };
@@ -88,7 +89,7 @@ test ready "is ready at its first poll, and gives its value even when cancelled"
     });
 }
 
-/// What `yield_now` gives
+/// Future returned by `yield_now`
 pub const YieldNow = struct {
     yielded: bool = false,
 
@@ -110,7 +111,8 @@ impl Future for YieldNow {
     const Output = void;
 }
 
-/// A future that is pending once, after waking its waker, so other work can run before it's ready
+/// Returns a future that returns `.pending` once after waking its waker, allowing other work to
+/// run before it completes
 pub const yield_now = fn(): YieldNow {
     return .{};
 };
@@ -123,12 +125,12 @@ test yield_now "is pending once" {
     });
 }
 
-/// What `join` gives
+/// Future returned by `join`
 pub const Join = fn(comptime Fs: type): type {
     return struct {
         futures: Fs,
         outputs: Outputs(Fs, true),
-        /// Which futures finished, the cancelled ones included
+        /// Tracks which futures have finished, including cancelled ones
         finished: [count(Fs)]bool,
 
         pub const poll = fn(&mut self, cx: &mut Context): Poll(Outputs(Fs, false)) {
@@ -148,7 +150,7 @@ pub const Join = fn(comptime Fs: type): type {
             return .ready(self.unwrapped().unwrap());
         };
 
-        /// Cancels each future that hasn't finished, and gives every output if they all did anyway
+        /// Cancels unfinished futures; returns all outputs if every future produced one anyway
         pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(Outputs(Fs, false))) {
             let all =
                 cancel_unfinished(Fs, &mut self.futures, &mut self.outputs, &mut self.finished, cx);
@@ -156,7 +158,7 @@ pub const Join = fn(comptime Fs: type): type {
             return .ready(self.unwrapped());
         };
 
-        /// Every output, once each future gave one
+        /// Returns all outputs if every future produced a value, otherwise `.none`
         const unwrapped = fn(&self): Option(Outputs(Fs, false)) {
             let mut out: Outputs(Fs, false) = undefined;
             unroll for (0..count(Fs)) |i| {
@@ -174,8 +176,8 @@ impl(Fs: type) Future for Join(Fs) {
     const Output = Outputs(Fs, false);
 }
 
-/// Waits for every future, giving their outputs in order.
-/// Cancelling it cancels each one that hasn't finished
+/// Waits for all futures to complete and returns their outputs in order.
+/// Cancelling cancels each unfinished future.
 pub const join = fn(futures...): Join(@TypeOf(futures)) {
     const Fs = @TypeOf(futures);
     let mut outputs: Outputs(Fs, true) = undefined;
@@ -187,7 +189,7 @@ pub const join = fn(futures...): Join(@TypeOf(futures)) {
     return .{ .futures = futures, .outputs = outputs, .finished = finished };
 };
 
-/// Ready with `value` after `polls` polls that each yield
+/// Returns `value` after yielding `polls` times
 @[testing] const after = async fn(polls: usize, value: i32): i32 {
     let mut i: usize = 0;
     while (i < polls) : (i += 1) {
@@ -220,13 +222,13 @@ test join "and race clean up wherever they're cancelled" {
     std.testing.cancel_at_each(guarded);
 }
 
-/// What `race` gives
+/// Future returned by `race`
 pub const Race = fn(comptime Fs: type): type {
     return struct {
         futures: Fs,
         outputs: Outputs(Fs, true),
         finished: [count(Fs)]bool,
-        /// Set once one finished or the race was cancelled, after which the rest are cancelled
+        /// Set once a future completes or the race is cancelled; remaining futures are cancelled
         decided: bool,
 
         pub const poll = fn(&mut self, cx: &mut Context): Poll(Outputs(Fs, true)) {
@@ -247,7 +249,7 @@ pub const Race = fn(comptime Fs: type): type {
             return .ready(self.outputs);
         };
 
-        /// Cancels each future that hasn't finished, and gives the outputs if any finished anyway
+        /// Cancels each unfinished future; returns the output tuple if any future produced a value
         pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(Outputs(Fs, true))) {
             self.decided = true;
             if (!self.cancel_rest(cx)) return .pending;
@@ -273,9 +275,10 @@ impl(Fs: type) Future for Race(Fs) {
     const Output = Outputs(Fs, true);
 }
 
-/// Waits for the first future to finish, then cancels the rest and waits for them to stop. Each
-/// output is `.some` for the first and for any other that finished while it was being cancelled
-/// so no output is dropped unseen
+/// Waits for the first future to finish, then cancels the remaining futures and waits for them to
+/// stop.
+/// The winner's slot is `.some`, along with any other future that completed during cancellation,
+/// so no output is silently dropped.
 pub const race = fn(futures...): Race(@TypeOf(futures)) {
     const Fs = @TypeOf(futures);
     let mut outputs: Outputs(Fs, true) = undefined;

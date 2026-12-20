@@ -32,7 +32,7 @@ impl std.mem.AllocatorVTable for PageAllocator {
         let old_pages_len = std.mem.round_up_page(memory.len);
         let new_pages_len = std.mem.round_up_page(new_len);
         if (new_pages_len > old_pages_len) return false;
-        // `free` will only see `new_len`, so pages past it must go back now
+        // `free` will only receive `new_len`, so release trailing pages now.
         if (new_pages_len < old_pages_len) {
             if (std.os.shrink(memory.ptr, old_pages_len, new_pages_len) == .err) {
                 @panic("PageAllocator.resize: releasing the shrunk tail failed");
@@ -75,7 +75,7 @@ test PageAllocator "allocator test framework sad paths" {
     std.heap.test_allocator_errors(std.heap.page_allocator);
 }
 
-/// Allocates through the raw interface so tests choose the alignment at runtime
+/// Allocates via the raw interface so tests can specify alignment at runtime.
 @[testing] const raw_alloc = fn(len: usize, alignment: Alignment): ^mut u8 {
     return match (std.heap.page_allocator.raw_alloc(len, alignment, 0uz)) {
         .some(|p|) => p,

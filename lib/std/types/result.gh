@@ -31,7 +31,7 @@ test Result "== against a success value, an error and another result" {
     let fail_b: Result(u8, i9) = .err(-3);
     @expect(fail_a == fail_b);
 
-    // The same payload on different sides isn't equal
+    // Equal payloads in `.ok` and `.err` are not equal.
     let ok4: Result(i32, i32) = .ok(4);
     let err4: Result(i32, i32) = .err(4);
     @expect(ok4 != err4 and err4 != ok4);

@@ -3,10 +3,10 @@ import std;
 pub const Reader = interface {
     Error: type = std.io.Error;
 
-    /// Read `buf.len` into the provided byte buffer
+    /// Reads up to `buf.len` bytes into `buf`, returning the number of bytes read (`0` on EOF).
     pub const read = fn(&mut self, buf: []mut u8): std.Result(usize, Error);
 
-    /// Try to read into the provided byte buffer
+    /// Reads repeatedly until `buf` is full or EOF is reached, returning the total bytes read.
     pub const read_all = fn(&mut self, buf: []mut u8): std.Result(usize, Error) {
         let mut i: usize = 0;
         loop {

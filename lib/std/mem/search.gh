@@ -1,23 +1,23 @@
-//! Searching, counting and trimming slices by a `Pattern`, through SIMD instructions when possible.
+//! Slice searching, counting, and trimming by `Pattern`, using SIMD when available.
 //!
 //! Based on: https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/std/mem.zig
 import std;
 
 const eql = std.mem.eql;
 
-/// How the needle of `find`, `count`, `trim` and the rest matches the haystack
+/// Specifies how a needle is matched against a haystack in search, count, and trim functions.
 pub const Pattern = enum {
-    /// The needle is one `T`, matching an item equal to it
+    /// Matches a single element equal to the `T` needle.
     scalar,
-    /// The needle is a `[]T`, matching an item equal to any of its items
+    /// Matches any element present in the `[]T` needle slice.
     any,
-    /// The needle is a `[]T`, matching an item equal to none of its items
+    /// Matches any element absent from the `[]T` needle slice.
     not_any,
-    /// The needle is a `[]T`, matching a run of items equal to all of it, in order
+    /// Matches a contiguous subsequence equal to the `[]T` needle slice.
     sequence,
 };
 
-/// The needle's type for `pattern`: a `T` for `.scalar`, a `[]T` otherwise
+/// Needle type corresponding to `pattern`: `T` for `.scalar`, or `[]T` otherwise.
 pub const Needle = fn(comptime T: type, comptime pattern: Pattern): type {
     return match comptime (pattern) {
         .scalar => T,
@@ -25,10 +25,14 @@ pub const Needle = fn(comptime T: type, comptime pattern: Pattern): type {
     };
 };
 
-/// The index of the first match of `needle` in `haystack`. An empty `.sequence` matches at 0;
-/// an empty `.any` set matches nothing, and an empty `.not_any` set matches every item.
+/// Returns the index of the first match of `needle` in `haystack`, or `none`.
 ///
-/// To start the search at `i`, search `haystack[i..]` and add `i` to the result.
+/// Empty needles:
+/// - `.sequence`: matches at index 0.
+/// - `.any`: matches nothing.
+/// - `.not_any`: matches every element (index 0 if non-empty).
+///
+/// To start searching at offset `i`, search `haystack[i..]` and add `i` to the result.
 pub const find = fn(
     comptime T: type,
     comptime pattern: Pattern,
@@ -85,8 +89,8 @@ test find "at compile time" {
     @expect(eql(u8, trimmed, "roygbv"));
 }
 
-/// Every answer for one needle at each position of a haystack longer than several blocks,
-/// checked against a plain loop, so the vector loops, their tails and their overlaps all run
+/// Tests search, count, and trim operations at every index of a haystack spanning
+/// multiple SIMD blocks to cover vector loops, tails, and overlapping final loads.
 @[testing] const check_against_loops = fn(comptime T: type): void {
     const len = 4 * lanes(T) + 3;
     let mut hay: [len]T = undefined;
@@ -154,7 +158,7 @@ test find "agrees with a plain loop across block boundaries" {
     check_against_loops(f32);
 }
 
-/// A type `==` reaches through `PartialEquatable`, which the vector loops can't scan
+/// Struct type implementing `PartialEquatable`, used to test the non-vectorized fallback path.
 @[testing] const Point = struct { x: i32 };
 
 @[testing] impl std.cmp.PartialEquatable for Point {
@@ -173,7 +177,8 @@ test find "over a slice that isn't vectorized" {
 }
 
 test find "skips lanes that can't start a whole match" {
-    // A first and last item that match while the middle doesn't, in and past the first block
+    // Test candidates whose first and last bytes match while the middle differs, across block
+    // boundaries.
     const hay = "axxb ayyb azzb axyb";
     @expect(find(u8, .sequence, hay, "axyb") == .some(15));
     @expect(rfind(u8, .sequence, hay, "axxb") == .some(0));
@@ -188,7 +193,8 @@ test find "finds floats by ==" {
 }
 
 test find "with sets of bytes on both sides of 0x80" {
-    // 40 values, over every threshold for a byte table, with rows shared between the halves
+    // 40 values (above `SMALL_BYTE_SET` on all targets), including pairs sharing low/high table
+    // rows.
     let mut set: [40]u8 = undefined;
     for (0uz..16) |k| {
         set[k] = @truncate(u8, k);
@@ -220,8 +226,8 @@ test find "with sets of bytes on both sides of 0x80" {
     }
 }
 
-/// The index of the last match of `needle` in `haystack`. An empty `.sequence` matches at
-/// `haystack.len`.
+/// Returns the index of the last match of `needle` in `haystack`, or `none`.
+/// An empty `.sequence` matches at `haystack.len`.
 pub const rfind = fn(
     comptime T: type,
     comptime pattern: Pattern,
@@ -255,7 +261,7 @@ test rfind "with each pattern" {
     @expect(rfind(i32, .scalar, &values, -1) == .some(3));
 }
 
-/// Whether `needle` matches anywhere in `haystack`
+/// Returns true if `needle` matches anywhere in `haystack`.
 pub const contains = fn(
     comptime T: type,
     comptime pattern: Pattern,
@@ -273,8 +279,8 @@ test contains {
     @expect(contains(u8, .any, "a b", " \t"));
 }
 
-/// How many times `needle` matches in `haystack`. A `.sequence` isn't counted where it overlaps
-/// an earlier match, and must not be empty.
+/// Counts matches of `needle` in `haystack`.
+/// For `.sequence`, matches are non-overlapping and `needle` must not be empty.
 pub const count = fn(
     comptime T: type,
     comptime pattern: Pattern,
@@ -303,8 +309,8 @@ test count {
     @expect(count(u8, .not_any, "a,b;c", ",;") == 3);
 }
 
-/// Whether `needle` matches at least `minimum` times in `haystack`, counted as `count` does.
-/// Stops scanning once it has seen enough.
+/// Returns true if `needle` matches at least `minimum` times in `haystack`,
+/// using the same matching rules as `count`. Stops scanning once `minimum` is reached.
 pub const contains_at_least = fn(
     comptime T: type,
     comptime pattern: Pattern,
@@ -329,8 +335,9 @@ test contains_at_least {
     @expect(!contains_at_least(u8, .scalar, "", 'a', 1));
 }
 
-/// `slice` without its leading matches of `needle`. A `.sequence` is stripped as many whole
-/// times as it repeats: `trim_start(u8, .sequence, "ababc", "ab")` is `"c"`.
+/// Returns `slice` with leading matches of `needle` removed.
+/// A `.sequence` is removed repeatedly as a whole: `trim_start(u8, .sequence, "ababc", "ab")` is
+/// `"c"`.
 pub const trim_start = fn(
     comptime T: type,
     comptime pattern: Pattern,
@@ -349,7 +356,8 @@ pub const trim_start = fn(
     return slice[begin..];
 };
 
-/// `slice` without its trailing matches of `needle`, stripped as `trim_start` does
+/// Returns `slice` with trailing matches of `needle` removed, using the same rules as
+/// `trim_start`.
 pub const trim_end = fn(
     comptime T: type,
     comptime pattern: Pattern,
@@ -371,7 +379,7 @@ pub const trim_end = fn(
     return slice[..end];
 };
 
-/// `slice` without its leading and trailing matches of `needle`
+/// Returns `slice` with both leading and trailing matches of `needle` removed.
 pub const trim = fn(
     comptime T: type,
     comptime pattern: Pattern,
@@ -401,15 +409,15 @@ test trim "with each pattern" {
     @expect(eql(u8, trim(u8, .sequence, "abc", ""), "abc"));
 }
 
-/// Whether slices of `T` are scanned with vectors: `==` on a lane must mean what it means on a
-/// `T`, and the target needs a register that holds more than one
+/// Returns true if slices of `T` can be scanned with SIMD vectors (requires
+/// lane-wise `==` semantics matching `T` and a target vector width greater than 1).
 const vectorized = fn(comptime T: type): bool {
     const info = @typeInfo(T);
     return (info == .int or info == .float) and std.math.is_power_of_two(@bitSizeOf(T)) and
         std.simd.suggest_lanes(T) > 1;
 };
 
-/// How many `T` one block holds
+/// Number of `T` elements per SIMD block.
 const lanes = fn(comptime T: type): comptime_int {
     return std.simd.suggest_lanes(T);
 };
@@ -418,7 +426,7 @@ const Block = fn(comptime T: type): type {
     return @Vector(lanes(T), T);
 };
 
-/// One bit per lane of an `n`-lane block, lane `i` in bit `i`
+/// Bitmask with one bit per lane of an `n`-lane block (lane `i` maps to bit `i`).
 const Hits = fn(comptime n: comptime_int): type {
     return @Int(.unsigned, n);
 };
@@ -427,14 +435,14 @@ const Shift = fn(comptime n: comptime_int): type {
     return std.math.Log2Int(Hits(n));
 };
 
-/// The `n` items starting at `p`, which needs no alignment
+/// Loads `n` unaligned elements of type `T` starting at `p`.
 @[inline(.always)]
 const load = fn(comptime n: comptime_int, comptime T: type, p: ^T): @Vector(n, T) {
     return @maskedLoad(p, @as(@Vector(n, bool), @splat(true)), undefined);
 };
 
-/// Whether any lane is set. Checked before `hits`, which takes several instructions on targets
-/// without a move-mask, such as NEON.
+/// Returns true if any lane is true. Checked before calling `hits`, which is
+/// more expensive on targets without a move-mask instruction (such as NEON).
 @[inline(.always)] const any_set = fn(m: auto): bool {
     return @reduce(.or, m);
 };
@@ -451,20 +459,20 @@ const load = fn(comptime n: comptime_int, comptime T: type, p: ^T): @Vector(n, T
     return n - 1 - @as(usize, @clz(h));
 };
 
-/// `h` without the lanes below `k`, which must be less than `n`
+/// Clears bits below lane `k` in `h` (`k` must be less than `n`).
 @[inline(.always)] const drop_below = fn(comptime n: comptime_int, h: Hits(n), k: usize): Hits(n) {
     let shift = @intCast(Shift(n), k);
     return (h >> shift) << shift;
 };
 
-/// `h` without the lanes at or above `k`, which must be less than `n`
+/// Clears bits at or above lane `k` in `h` (`k` must be less than `n`).
 @[inline(.always)] const keep_below = fn(comptime n: comptime_int, h: Hits(n), k: usize): Hits(n) {
     return h & ((@as(Hits(n), 1) << @intCast(Shift(n), k)) - 1);
 };
 
 const u8x16 = @Vector(16, u8);
 
-/// Whether `lookup16` has an instruction behind it
+/// Returns true if the target supports hardware 16-byte table lookup (`lookup16`).
 const has_lookup16 = fn(): bool {
     @cfg (arch == .aarch64) {
         return builtin.cpu.has(.neon);
@@ -475,7 +483,7 @@ const has_lookup16 = fn(): bool {
     }
 };
 
-/// Byte `i` is `table[idx[i]]`, for every `idx[i]` below 16
+/// Performs a 16-byte table lookup, setting byte `i` to `table[idx[i]]` for `idx[i] < 16`.
 @[inline(.always)] const lookup16 = fn(table: u8x16, idx: u8x16): u8x16 {
     @cfg (arch == .aarch64) {
         @cfg (cpu.has(.neon)) {
@@ -489,20 +497,19 @@ const has_lookup16 = fn(): bool {
     unreachable;
 };
 
-/// Whether `pattern`'s answer is flipped once `invert` is applied
+/// Returns true if match results should be inverted for the given `pattern` and `invert` flag.
 const flipped = fn(comptime pattern: Pattern, comptime invert: bool): bool {
     return invert != (pattern == .not_any);
 };
 
-/// Compares items against the needle, or against each value of a set in turn, which beats a
-/// plain loop while the set is small
+/// Compares elements directly against a scalar needle or each element of a small set.
 const ItemMatcher = fn(comptime T: type, comptime pattern: Pattern, comptime invert: bool): type {
     return struct {
         needle: Needle(T, pattern),
 
-        /// Whether `block` may be called
+        /// True if `block` is supported for `T` on this target.
         pub const VECTOR = vectorized(T);
-        /// Lanes in a block
+        /// Number of lanes processed per `block` call.
         pub const WIDTH = lanes(T);
         const FLIP = flipped(pattern, invert);
 
@@ -539,9 +546,11 @@ const ItemMatcher = fn(comptime T: type, comptime pattern: Pattern, comptime inv
     return false;
 };
 
-/// Looks bytes up in a 256-bit set, so a block costs the same however many values the set
-/// holds. A byte `b` is bit `b >> 4` of row `b & 15`: rows for `b < 0x80` sit in `low`, the rest
-/// in `high`, and three 16-entry lookups test a block.
+/// 256-bit lookup table matcher for byte sets, giving constant work per block
+/// regardless of set size.
+///
+/// Byte `b` is stored at bit `b >> 4` of row `b & 15` (`low` holds `b < 0x80`
+/// and `high` holds `b >= 0x80`). Three 16-byte lookups test an entire block.
 const ByteSetMatcher = fn(comptime flip: bool): type {
     return struct {
         words: [4]u64,
@@ -589,8 +598,8 @@ const ByteSetMatcher = fn(comptime flip: bool): type {
     };
 };
 
-/// Sets of bytes larger than this use a `ByteSetMatcher`. Without `lookup16` it tests one byte
-/// at a time, which only beats a compare per value once the set is large.
+/// Byte sets larger than this threshold use `ByteSetMatcher`. Without
+/// `lookup16`, it falls back to scalar table checks, which only pay off for larger sets.
 const SMALL_BYTE_SET = if (has_lookup16()) 2 else 32;
 
 const find_item = fn(
@@ -627,7 +636,7 @@ const rfind_item = fn(
     return rfind_by(T, M, .{ .needle = needle }, slice);
 };
 
-/// How many items match, stopping early once there are `limit`
+/// Counts matching items, stopping once the count reaches at least `limit`.
 const count_items = fn(
     comptime T: type,
     comptime pattern: Pattern,
@@ -653,7 +662,7 @@ const find_by = fn(comptime T: type, comptime M: type, matcher: M, slice: []T): 
         const n = M.WIDTH;
         if (slice.len < n) break :simd;
 
-        // Two blocks a loop with one test for both, as Zig unrolls
+        // Process two blocks per iteration so both can be checked with a single branch.
         while (i + 2 * n <= slice.len) : (i += 2 * n) {
             let a = matcher.block(slice.ptr + i);
             let b = matcher.block(slice.ptr + i + n);
@@ -667,7 +676,7 @@ const find_by = fn(comptime T: type, comptime M: type, matcher: M, slice: []T): 
             if (any_set(a)) return .some(i + first_hit(n, hits(n, a)));
             i += n;
         }
-        // The last block overlaps lanes already searched, which held no match
+        // The final block overlaps previously checked lanes that contained no match.
         if (i < slice.len) {
             let start = slice.len - n;
             let a = matcher.block(slice.ptr + start);
@@ -703,7 +712,7 @@ const rfind_by = fn(comptime T: type, comptime M: type, matcher: M, slice: []T):
             if (any_set(a)) return .some(end - n + last_hit(n, hits(n, a)));
             end -= n;
         }
-        // The first block overlaps lanes already searched, which held no match
+        // The leading block overlaps previously checked lanes that contained no match.
         if (end > 0) {
             let a = matcher.block(slice.ptr);
             if (any_set(a)) return .some(last_hit(n, hits(n, a)));
@@ -733,7 +742,7 @@ const count_by = fn(
         const n = M.WIDTH;
         if (slice.len < n) break :simd;
 
-        // Each lane counts its own matches in a byte, emptied before it can wrap
+        // Accumulate per-lane counts in `u8` and flush at least every 255 blocks to avoid overflow.
         const Counts = @Vector(n, u8);
         let ones: Counts = @splat(1);
         let zeros: Counts = @splat(0);
@@ -747,7 +756,7 @@ const count_by = fn(
             found += @reduce(.add, @intCast(@Vector(n, u16), counts));
             if (found >= limit) return found;
         }
-        // The last block overlaps lanes already counted, so those are dropped
+        // Mask out overlapping lanes in the final block that were already counted.
         if (i < slice.len) {
             let start = slice.len - n;
             found += @popCount(drop_below(n, hits(n, matcher.block(slice.ptr + start)), i - start));
@@ -762,7 +771,8 @@ const count_by = fn(
     return found;
 };
 
-/// The positions in the block at `i` where the needle's first and last items both match
+/// Returns a mask of positions in the block at `i` matching both the needle's first and last
+/// items.
 @[inline(.always)] const sequence_candidates = fn(
     comptime T: type,
     haystack: []T,
@@ -776,7 +786,7 @@ const count_by = fn(
     return heads & tails;
 };
 
-/// Whether the items between the first and last of `needle` match at `at`
+/// Returns true if the interior elements of `needle` (excluding first and last) match at `at`.
 @[inline(.always)] const sequence_middle_matches = fn(
     comptime T: type,
     haystack: []T,
@@ -791,7 +801,7 @@ const find_sequence = fn(comptime T: type, haystack: []T, needle: []T): std.Opti
     if (needle.len == 0) return .some(0);
     if (needle.len == 1) return find_item(T, .scalar, false, haystack, needle[0]);
 
-    // Every position a match can start at is below `starts`
+    // Exclusive upper bound on valid match start positions.
     let starts = haystack.len - needle.len + 1;
     let mut i = 0uz;
     simd: {
@@ -838,7 +848,7 @@ const rfind_sequence = fn(comptime T: type, haystack: []T, needle: []T): std.Opt
     if (needle.len == 0) return .some(haystack.len);
     if (needle.len == 1) return rfind_item(T, .scalar, false, haystack, needle[0]);
 
-    // Positions below `end` are still to be searched
+    // Exclusive upper bound on start positions remaining to search.
     let mut end = haystack.len - needle.len + 1;
     simd: {
         if comptime break :simd;
@@ -882,7 +892,7 @@ const rfind_sequence = fn(comptime T: type, haystack: []T, needle: []T): std.Opt
     return .none;
 };
 
-/// How many times `needle` matches without overlap, stopping early once there are `limit`
+/// Counts non-overlapping matches of `needle`, stopping once the count reaches at least `limit`.
 const count_up_to = fn(
     comptime T: type,
     comptime pattern: Pattern,

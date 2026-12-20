@@ -1,16 +1,16 @@
-//! Portable helpers for `@Vector`: how wide to make one, and moving one in and out of slices.
+//! Portable helpers for `@Vector` sizing and slice loads/stores.
 //!
-//! The lane builtins (`@splat`, `@reduce`, `@shuffle`, `@select`, `@maskedLoad`, ...) and the
-//! per-lane operators are the core.
+//! Core lane operations are provided by builtins (`@splat`, `@reduce`, `@shuffle`, `@select`,
+//! `@maskedLoad`, etc.) and per-lane operators.
 import std;
 
 pub const ReduceOp = builtin.ReduceOp;
 
 @cfg (arch == .x86_64 or arch == .x86) {
-    /// `pshufb`, `movemask`, and the other x86 operations, under their C intrinsic names
+    /// x86 SIMD intrinsics (e.g., `pshufb`, `movemask`) under their C intrinsic names.
     pub import "x86.gh" as x86;
 } else @cfg (arch == .aarch64) {
-    /// `tbl` and the other NEON operations, under their ACLE names
+    /// AArch64 NEON intrinsics (e.g., `tbl`) under their ACLE names.
     pub import "aarch64.gh" as aarch64;
 }
 
@@ -44,17 +44,17 @@ pub const u64x4 = @Vector(4, u64);
 pub const f32x8 = @Vector(8, f32);
 pub const f64x4 = @Vector(4, f64);
 
-/// The lane type of the vector type `V`
+/// Returns the lane (element) type of vector type `V`.
 pub const Lane = fn(comptime V: type): type {
     return @typeInfo(V).vector.child;
 };
 
-/// How many lanes `V` has
+/// Returns the number of lanes in vector type `V`.
 pub const lanes_of = fn(comptime V: type): comptime_int {
     return @typeInfo(V).vector.len;
 };
 
-/// The widest vector register the compiled-for CPU is guaranteed to have, in bits; 0 for none
+/// Returns the widest vector register size (in bits) guaranteed for the target CPU, or `0` if none.
 const register_bits = fn(): comptime_int {
     @cfg (arch == .x86_64 or arch == .x86) {
         if comptime (builtin.cpu.has(.avx512f)) {
@@ -82,8 +82,8 @@ const register_bits = fn(): comptime_int {
     }
 };
 
-/// The number of `T` lanes that fill the widest vector register the compiled-for CPU is
-/// guaranteed to have, or 1 when it has none.
+/// Returns the number of `T` lanes that fill the widest guaranteed vector register for the
+/// target CPU, or `1` if the target has no vector registers.
 pub const suggest_lanes = fn(comptime T: type): comptime_int where (@sizeOf(T) > 0) {
     const lane_bits = @sizeOf(T) * 8;
     const bits = register_bits();
@@ -99,7 +99,7 @@ test suggest_lanes "fills a register" {
     }
 }
 
-/// A vector whose lanes count up from 0: `iota(@Vector(4, u8))` is `.{ 0, 1, 2, 3 }`
+/// Returns a vector whose lanes count from `0` (e.g. `iota(@Vector(4, u8))` is `.{ 0, 1, 2, 3 }`).
 pub const iota = fn(comptime V: type): V {
     let mut v: V = undefined;
     for (0..lanes_of(V)) |i| {
@@ -118,7 +118,7 @@ test iota "counts up from zero" {
     @expect(f[2] == 2.0);
 }
 
-/// Lane `i` of a `bool` vector as bit `i` of an integer
+/// Packs each lane of a `bool` vector into the corresponding bit of an unsigned integer.
 pub const bitmask = fn(
     v: auto,
 ): @Int(.unsigned, lanes_of(@TypeOf(v))) where (Lane(@TypeOf(v)) == bool) {
@@ -131,7 +131,7 @@ test bitmask "packs bool lanes into bits" {
     @expect(@TypeOf(bitmask(v > 0)) == u4);
 }
 
-/// The first `lanes_of(V)` elements of `s`, read without any alignment.
+/// Loads the first `lanes_of(V)` elements of `s` without alignment requirements.
 pub const load = fn(comptime V: type, s: []Lane(V)): V {
     const len = lanes_of(V);
     if (@runtimeSafety() and s.len < len) {
@@ -160,7 +160,7 @@ test load "and store move a vector through a slice" {
     @expect(b[0] and !b[1]);
 }
 
-/// Writes `v` to the first `lanes_of(V)` elements of `s`, without any alignment
+/// Stores `v` into the first `lanes_of(V)` elements of `s` without alignment requirements.
 pub const store = fn(s: []mut auto, v: auto): void {
     const len = lanes_of(@TypeOf(v));
     if (@runtimeSafety() and s.len < len) {
@@ -176,8 +176,8 @@ pub const store = fn(s: []mut auto, v: auto): void {
     @maskedStore(s.ptr, v, @as(@Vector(len, bool), @splat(true)));
 };
 
-/// `@reduce(op, v)` with a float sum or product folded strictly from the first lane to the last,
-/// so it rounds the same everywhere. `@reduce` itself adds in any order.
+/// Like `@reduce(op, v)`, except floating-point `.add` and `.mul` fold strictly from lane 0
+/// upward for deterministic rounding across targets.
 pub const reduce_ordered = fn(comptime op: ReduceOp, v: auto): Lane(@TypeOf(v)) {
     const ordered = (op == .add or op == .mul) and @typeInfo(Lane(@TypeOf(v))) == .float;
     if comptime (!ordered) {

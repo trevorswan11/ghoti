@@ -1,5 +1,5 @@
-//! What the program is compiled for, as the enums `@targetOs()` and the other target builtins
-//! return. `std.cpu.target` is the CPU.
+//! Target metadata enums returned by `@targetOs()` and other target builtins.
+//! For the target CPU description, see `std.cpu.target`.
 pub const Os = builtin.Os;
 pub const Arch = builtin.Arch;
 pub const Abi = builtin.Abi;

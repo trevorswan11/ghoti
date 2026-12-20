@@ -1,4 +1,4 @@
-//! In-memory stream for system-agnostic testing
+//! In-memory stream over a fixed byte slice for platform-independent testing.
 import std;
 
 const Result = std.Result;

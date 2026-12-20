@@ -1,4 +1,4 @@
-//! Stable in-place merge sort: insertion sorted blocks merged pairwise by SymMerge.
+//! Stable in-place merge sort using insertion-sorted blocks merged pairwise with SymMerge.
 //!
 //! Based on: https://cs.opensource.google/go/go/+/refs/tags/go1.23.0:src/sort/sort.go (`Stable`)
 //! Go is licensed under the BSD-3-Clause license
@@ -17,7 +17,7 @@ pub const stable = fn(
     stable_context(0, items.len, sort.slice_context(T, items, less_than));
 };
 
-/// `stable` over the index range `[a, b)` of `context`. Needs only `less_than` and `swap`
+/// Sorts the index range `[a, b)` of `context` stably using only `less_than` and `swap`.
 pub const stable_context = fn(a: usize, b: usize, context: impl sort.SortContext): void {
     @assert(a <= b);
     const block_size = 20uz;
@@ -40,9 +40,9 @@ pub const stable_context = fn(a: usize, b: usize, context: impl sort.SortContext
     }
 };
 
-/// Merges the sorted runs `[a, m)` and `[m, b)` in place
+/// Merges adjacent sorted runs `[a, m)` and `[m, b)` in place.
 const sym_merge = fn(a: usize, m: usize, b: usize, context: impl sort.SortContext): void {
-    // A lone item on the left is inserted after every item that isn't greater than it
+    // Insert a single left element after all elements <= it to preserve stability.
     if (m - a == 1) {
         let mut i = m;
         let mut j = b;
@@ -57,7 +57,7 @@ const sym_merge = fn(a: usize, m: usize, b: usize, context: impl sort.SortContex
         return;
     }
 
-    // A lone item on the right is inserted before every item that is greater than it
+    // Insert a single right element before all elements > it to preserve stability.
     if (b - m == 1) {
         let mut i = a;
         let mut j = m;
@@ -72,7 +72,7 @@ const sym_merge = fn(a: usize, m: usize, b: usize, context: impl sort.SortContex
         return;
     }
 
-    // Find the split around the midpoint that, once rotated, leaves two smaller merges
+    // Find a split around the midpoint that, once rotated, yields two smaller merges.
     let mid = a + (b - a) / 2;
     let n = mid + m;
     let mut start: usize = a;
@@ -93,14 +93,14 @@ const sym_merge = fn(a: usize, m: usize, b: usize, context: impl sort.SortContex
     if (mid < end and end < b) sym_merge(mid, end, b, context);
 };
 
-/// Swaps the `n` items starting at `a` with the `n` items starting at `b`
+/// Swaps `n` elements starting at `a` with `n` elements starting at `b`.
 const swap_range = fn(a: usize, b: usize, n: usize, context: impl sort.SortContext): void {
     for (0..n) |i| {
         context.swap(a + i, b + i);
     }
 };
 
-/// Rotates `[a, b)` so that `[m, b)` comes before `[a, m)`
+/// Rotates `[a, b)` in place so that `[m, b)` precedes `[a, m)`.
 const rotate = fn(a: usize, m: usize, b: usize, context: impl sort.SortContext): void {
     let mut i = m - a;
     let mut j = b - m;

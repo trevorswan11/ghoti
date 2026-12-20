@@ -7,10 +7,10 @@ import std;
 const mem = std.mem;
 const Alignment = mem.Alignment;
 
-/// The alignment every `malloc` result has, whatever its size.
+/// Minimum alignment guaranteed for every `malloc` result, regardless of size.
 ///
-/// Apple's allocator and the UCRT both hand out 16-byte aligned blocks on
-/// 64-bit targets, and 8-byte aligned blocks on 32-bit x86 Windows.
+/// Apple's allocator and the UCRT guarantee 16-byte alignment on 64-bit
+/// targets and 8-byte alignment on 32-bit x86 Windows.
 const MALLOC_ALIGNMENT: Alignment =
     if (@cfgValue(os == .windows and arch == .x86)) .@"8" else .@"16";
 const MAX_LEN = std.math.max_int(isize);
@@ -32,21 +32,21 @@ const to_option = fn(p: ^mut u8): std.Option(^mut u8) {
         size: usize,
     ): c_int;
 
-    /// The bytes usable at `ptr`, which may exceed what was asked for
+    /// Returns the usable allocation size at `ptr`, which may exceed the requested size.
     const usable_len = fn(ptr: ^mut u8, _: Alignment): usize {
         return c_malloc_size(ptr);
     };
 
     const over_aligned_alloc = fn(len: usize, alignment: Alignment): std.Option(^mut u8) {
-        // posix_memalign takes only multiples of the pointer size, which
-        // anything stricter than `MALLOC_ALIGNMENT` already is
+        // `posix_memalign` requires a multiple of the pointer size, which is already
+        // guaranteed for alignments stricter than `MALLOC_ALIGNMENT`.
         let mut p: ^mut u8 = nullptr;
         if (c_posix_memalign(^mut p, alignment.to_byte_units(), len) != 0) return .none;
         return .some(p);
     };
 
     const over_aligned_realloc = fn(_: ^mut u8, _: usize, _: Alignment): std.Option(^mut u8) {
-        // `realloc` would drop the alignment, so over-aligned blocks never move
+        // `realloc` does not preserve over-alignment, so over-aligned blocks cannot be relocated.
         return .none;
     };
 
@@ -74,7 +74,7 @@ const to_option = fn(p: ^mut u8): std.Option(^mut u8) {
         offset: usize,
     ): usize;
 
-    /// The bytes usable at `ptr`, which may exceed what was asked for
+    /// Returns the usable allocation size at `ptr`, which may exceed the requested size.
     const usable_len = fn(ptr: ^mut u8, alignment: Alignment): usize {
         if (alignment <= MALLOC_ALIGNMENT) return c_msize(ptr);
         return c_aligned_msize(ptr, alignment.to_byte_units(), 0uz);
@@ -84,7 +84,7 @@ const to_option = fn(p: ^mut u8): std.Option(^mut u8) {
         return to_option(c_aligned_malloc(len, alignment.to_byte_units()));
     };
 
-    /// The UCRT keeps the alignment across a move
+    /// UCRT's `_aligned_realloc` preserves alignment even when relocating the block.
     const over_aligned_realloc = fn(
         ptr: ^mut u8,
         new_len: usize,
@@ -98,13 +98,15 @@ const to_option = fn(p: ^mut u8): std.Option(^mut u8) {
     };
 }
 
-/// A wrapper around the C runtime's allocator supporting the full `Allocator`
+/// Wrapper around the C runtime allocator supporting the full `Allocator`
 /// interface, including arbitrary alignment.
 ///
-/// Requests no stricter than `malloc`'s guarantee go straight to `malloc`,
-/// `realloc`, and `free`. Stricter ones use `posix_memalign` on macOS and the
-/// UCRT's `_aligned_*` family on Windows. On macOS those blocks can grow in
-/// place but never move.
+/// - Requests aligned to at most `MALLOC_ALIGNMENT` call `malloc`, `realloc`,
+///   and `free` directly.
+/// - Stricter alignments use `posix_memalign` on macOS and the UCRT
+///   `_aligned_*` functions on Windows.
+/// - On macOS, over-aligned blocks can grow in place within their usable size
+///   but cannot be relocated by `remap`.
 ///
 /// Stateless and thread safe.
 pub const CAllocator = struct {};
@@ -130,7 +132,7 @@ impl std.mem.AllocatorVTable for CAllocator {
         _: usize,
     ): bool {
         @assert(new_len > 0uz, "new_len must be greater than zero");
-        // Shrinking keeps the block, and `free` doesn't need the length
+        // Shrinking keeps the existing block, and `free` does not require the original length.
         if (new_len <= memory.len) return true;
         return new_len <= usable_len(memory.ptr, alignment);
     };
@@ -142,7 +144,7 @@ impl std.mem.AllocatorVTable for CAllocator {
         new_len: usize,
         ret_addr: usize,
     ): std.Option(^mut u8) {
-        // `realloc` may copy even when the block could stay, so try in place first
+        // Try in-place resizing first because `realloc` may copy even when space is available.
         if (self.resize(memory, alignment, new_len, ret_addr)) return .some(memory.ptr);
         if (new_len > MAX_LEN) return .none;
         if (alignment <= MALLOC_ALIGNMENT) return to_option(c_realloc(memory.ptr, new_len));
@@ -172,7 +174,7 @@ test CAllocator "allocator test framework sad paths" {
     std.heap.test_allocator_errors(std.heap.c_allocator);
 }
 
-/// Allocates through the raw interface so tests choose the alignment at runtime
+/// Allocates via the raw interface so tests can specify alignment at runtime.
 @[testing] const raw_alloc = fn(len: usize, alignment: Alignment): ^mut u8 {
     return match (std.heap.c_allocator.raw_alloc(len, alignment, 0uz)) {
         .some(|p|) => p,

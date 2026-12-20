@@ -1,4 +1,4 @@
-//! Raw Windows (Win32) I/O primitives, backed by `kernel32`
+//! Raw Windows (Win32) primitives, backed by `kernel32`, `ws2_32`, `ntdll`, and `bcryptprimitives`
 @cfg (os == .windows);
 
 import std;
@@ -52,10 +52,10 @@ pub const STD_ERROR_HANDLE: u32 = 0xFFFFFFF4u32; /// (DWORD)-12
 pub const CP_UTF8: u32 = 65001u32;
 pub const MB_ERR_INVALID_CHARS: u32 = 0x00000008u32;
 
-const WIDE_MAX: usize = 32767uz; /// Largest UTF-16 path len on the stack, including the NUL
+const WIDE_MAX: usize = 32767uz; /// max stack UTF-16 path buffer length, including NUL
 const DWORD_MAX: usize = 0xFFFFFFFFuz;
 
-/// File System time stamps are represented with the following structure:
+/// Win32 `FILETIME` timestamp (100-ns intervals since 1601-01-01 UTC).
 pub const Filetime = extern struct {
     low: DWORD, /// dwLowDateTime
     high: DWORD, /// dwHighDateTime
@@ -256,7 +256,7 @@ const to_wide = fn(utf8: [:0]u8, out: ^mut [WIDE_MAX]u16): R(i32) {
     return if (n == 0i32) .err(@fromBackingInt(GetLastError())) else .ok(n);
 };
 
-/// Open the file at the provided path with the provided, access, share, disposition, and flags.
+/// Open the file at `path` with the given access, share mode, disposition, and flags.
 /// - https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew
 pub const open = fn(
     path: [:0]u8,
@@ -512,7 +512,6 @@ pub const stderr = fn(): R(Handle) {
 
 let mut cached_page_size: std.Option(usize) = .none;
 
-/// Fill `buf` from the system's random source with `ProcessPrng`, which can't fail
 /// Nanoseconds on the monotonic clock, which only moves forward
 pub const monotonic_ns = fn(): u64 {
     const NS_PER_S: u64 = 1000000000;
@@ -526,13 +525,14 @@ pub const monotonic_ns = fn(): u64 {
     return (ticks / per_s) * NS_PER_S + (ticks % per_s) * NS_PER_S / per_s;
 };
 
-/// Blocks the thread until the monotonic clock reads `deadline_ns`, in whole milliseconds
+/// Blocks the current thread until the monotonic clock reaches `deadline_ns`
+/// (millisecond granularity)
 pub const sleep_until_ns = fn(deadline_ns: u64): void {
     const NS_PER_MS: u64 = 1000000;
     loop {
         let now = monotonic_ns();
         if (now >= deadline_ns) return;
-        // Rounding up, so the wait never wakes before the deadline and spins
+        // Round up so `Sleep` does not wake early and busy-wait.
         let ms = (deadline_ns - now + NS_PER_MS - 1) / NS_PER_MS;
         Sleep(@intCast(u32, @min(ms, 0xfffffffe)));
     }
@@ -545,13 +545,13 @@ pub const INVALID_SOCKET: Socket = std.math.max_int(usize);
 // <ws2def.h>, <winsock2.h>
 pub const AF_INET: u16 = 2; /// IPv4
 pub const AF_INET6: u16 = 23; /// IPv6
-pub const SOCK_STREAM: u32 = 1; /// a connected byte stream, as TCP
-pub const SOCK_DGRAM: u32 = 2; /// separate datagrams, as UDP
+pub const SOCK_STREAM: u32 = 1; /// connected byte stream (TCP)
+pub const SOCK_DGRAM: u32 = 2; /// datagrams (UDP)
 pub const SOL_SOCKET: u32 = 0xffff;
 pub const SO_ERROR: u32 = 0x1007;
 const SO_UPDATE_ACCEPT_CONTEXT: i32 = 0x700b;
 const SO_UPDATE_CONNECT_CONTEXT: i32 = 0x7010;
-pub const SD_SEND: u32 = 1; /// no more sending, so the peer reads end of file
+pub const SD_SEND: u32 = 1; /// shut down the write half so the peer reads EOF
 const WSA_FLAG_OVERLAPPED: u32 = 0x01;
 const WSA_FLAG_NO_HANDLE_INHERIT: u32 = 0x80;
 const SIO_GET_EXTENSION_FUNCTION_POINTER: u32 = 0xc8000006;
@@ -566,8 +566,8 @@ const FILE_SKIP_SET_EVENT_ON_HANDLE: u8 = 0x2;
 const INFINITE: u32 = 0xffffffff;
 const WAIT_TIMEOUT: u32 = 258;
 
-/// What an overlapped call and the completion port share: `internal` holds the finished call's
-/// NTSTATUS and `internal_high` its byte count
+/// Win32 `OVERLAPPED` structure shared with the completion port.
+/// On completion, `internal` holds the NTSTATUS and `internal_high` holds the byte count.
 pub const Overlapped = extern struct {
     pub internal: usize = 0,
     pub internal_high: usize = 0,
@@ -576,7 +576,7 @@ pub const Overlapped = extern struct {
     event: usize = 0,
 };
 
-/// One completion `GetQueuedCompletionStatusEx` reports
+/// A single completion entry returned by `GetQueuedCompletionStatusEx`
 pub const OverlappedEntry = extern struct {
     pub key: usize = 0,
     pub overlapped: ^mut Overlapped,
@@ -584,13 +584,13 @@ pub const OverlappedEntry = extern struct {
     pub bytes: u32 = 0,
 };
 
-/// A buffer winsock reads into or writes from
+/// Win32 `WSABUF` buffer descriptor for Winsock calls
 pub const WsaBuf = extern struct {
     len: u32,
     buf: ^mut u8,
 };
 
-/// `GUID`, for asking winsock for an extension function
+/// Win32 `GUID` used to look up Winsock extension functions
 const Guid = extern struct {
     data1: u32,
     data2: u16,
@@ -758,12 +758,12 @@ extern("kernel32") const CreateNamedPipeW: extern fn(
 extern("kernel32") const GetCurrentProcessId: extern fn() callconv(.winapi): u32;
 extern("ntdll") const RtlNtStatusToDosError: extern fn(status: u32) callconv(.winapi): u32;
 
-/// The error the last winsock call left, which shares `Errno`'s numbering
+/// Returns the errno value from the last Winsock call (shares `Errno`'s numbering)
 const wsa_errno = fn(): Errno {
     return @fromBackingInt(@bitCast(u32, WSAGetLastError()));
 };
 
-/// Starts winsock for a loop, once per `winsock_end`
+/// Initializes Winsock; pair each call with `winsock_end`
 pub const winsock_start = fn(): R(void) {
     let mut data: [512]u8 = undefined;
     let r = WSAStartup(0x0202, ^mut data);
@@ -774,7 +774,7 @@ pub const winsock_end = fn(): void {
     _ = WSACleanup();
 };
 
-/// The error an overlapped call's NTSTATUS stands for
+/// Converts an overlapped operation's NTSTATUS code to `Errno`
 pub const status_errno = fn(status: u32): Errno {
     return @fromBackingInt(RtlNtStatusToDosError(status));
 };
@@ -785,7 +785,7 @@ pub const completion_port = fn(): R(Handle) {
     return if (port == nullptr) .err(@fromBackingInt(GetLastError())) else .ok(port);
 };
 
-/// Sends `h`'s completions to `port`, without also signalling the handle
+/// Associates `h` with `port` and skips signalling the handle event on completion
 pub const associate = fn(port: Handle, h: Handle): R(void) {
     if (CreateIoCompletionPort(h, port, 0, 0) ==
         nullptr) return .err(@fromBackingInt(GetLastError()));
@@ -793,7 +793,7 @@ pub const associate = fn(port: Handle, h: Handle): R(void) {
     return .ok;
 };
 
-/// Waits up to `timeout_ms`, or with no limit for `.none`, for completions into `entries`
+/// Waits for completions into `entries` (up to `timeout_ms`, or indefinitely for `.none`)
 pub const dequeue = fn(
     port: Handle,
     entries: []mut OverlappedEntry,
@@ -815,17 +815,17 @@ pub const dequeue = fn(
     return .ok(@as(usize, removed));
 };
 
-/// Asks the call `overlapped` started on `h` to stop. Its completion still arrives
+/// Requests cancellation of the overlapped operation on `h`. Its completion still arrives.
 pub const cancel_io = fn(h: Handle, overlapped: ^mut Overlapped): void {
     _ = CancelIoEx(h, overlapped);
 };
 
-/// The handle a socket is to the kernel
+/// Casts a Winsock `Socket` to a kernel `Handle`
 pub const socket_handle = fn(s: Socket): Handle {
     return @ptrFromInt(Handle, s);
 };
 
-/// A new overlapped socket, not inherited by child processes
+/// Creates a non-inheritable overlapped socket
 pub const socket = fn(family: u16, kind: u32): R(Socket) {
     let s = WSASocketW(
         @as(i32, family),
@@ -861,7 +861,7 @@ pub const shutdown = fn(s: Socket, how: u32): R(void) {
     return if (ws_shutdown(s, @intCast(i32, how)) == SOCKET_ERROR) .err(wsa_errno()) else .ok;
 };
 
-/// The extension function winsock gives for `id` on `s`
+/// Looks up the Winsock extension function pointer identified by `id` on `s`
 const extension = fn(s: Socket, id: Guid): R(usize) {
     let mut found: usize = 0;
     let mut returned: u32 = 0;
@@ -879,13 +879,13 @@ const extension = fn(s: Socket, id: Guid): R(usize) {
     return if (r == SOCKET_ERROR) .err(wsa_errno()) else .ok(found);
 };
 
-/// Whether an overlapped call that returned failure is in flight anyway
+/// Maps `ERROR_IO_PENDING` to `.ok` and returns any other error unchanged
 const pending_or = fn(e: Errno): R(void) {
     return if (e == .ERROR_IO_PENDING) .ok else .err(e);
 };
 
-/// Starts accepting a connection on `listener` into the fresh socket `into`, writing both
-/// addresses into `buf`, which holds at least `2 * (128 + 16)` bytes
+/// Starts accepting a connection on `listener` into the fresh socket `into`.
+/// `buf` receives local and remote addresses and must be at least `2 * (128 + 16)` bytes.
 pub const start_accept = fn(
     listener: Socket,
     into: Socket,
@@ -900,7 +900,7 @@ pub const start_accept = fn(
     return pending_or(wsa_errno());
 };
 
-/// Lets a socket `start_accept` accepted be used as a connection on its own
+/// Finalizes a socket accepted by `start_accept` via `SO_UPDATE_ACCEPT_CONTEXT`
 pub const accepted = fn(listener: Socket, s: Socket): R(void) {
     let r = ws_setsockopt(
         s,
@@ -925,7 +925,7 @@ pub const start_connect = fn(
     return pending_or(wsa_errno());
 };
 
-/// Lets a socket `start_connect` connected use the rest of winsock
+/// Finalizes a socket connected by `start_connect` via `SO_UPDATE_CONNECT_CONTEXT`
 pub const connected = fn(s: Socket): R(void) {
     let r = ws_setsockopt(s, @intCast(i32, SOL_SOCKET), SO_UPDATE_CONNECT_CONTEXT, nullptr, 0);
     return if (r == SOCKET_ERROR) .err(wsa_errno()) else .ok;
@@ -947,8 +947,8 @@ pub const start_send = fn(s: Socket, buf: []u8, overlapped: ^mut Overlapped): R(
     return pending_or(wsa_errno());
 };
 
-/// Starts receiving a datagram into `buf`, its sender written to `from` and `from_len`, which
-/// must stay where they are until it completes
+/// Starts receiving a datagram into `buf`, writing the sender to `from` and `from_len`.
+/// `from` and `from_len` must remain valid and pinned until the operation completes.
 pub const start_recv_from = fn(
     s: Socket,
     buf: []mut u8,
@@ -1002,10 +1002,10 @@ pub const start_write = fn(h: Handle, buf: []u8, overlapped: ^mut Overlapped): R
     return pending_or(@fromBackingInt(GetLastError()));
 };
 
-/// Numbers the pipes this process makes, so each has a name of its own
+/// Per-process counter used to generate unique named pipe names
 let mut pipe_count: u32 = 0;
 
-/// A pipe both of whose ends are overlapped: a named pipe this process alone opens
+/// Creates an overlapped, process-private named pipe, returning `[read_handle, write_handle]`
 pub const pipe = fn(): R([2]Handle) {
     pipe_count += 1;
     let mut name: [64]u16 = @splat(0);
@@ -1042,7 +1042,7 @@ pub const pipe = fn(): R([2]Handle) {
     return .ok(.{ reader, writer });
 };
 
-/// Writes `n` in decimal into `out` from `at`, giving where it ends
+/// Formats `n` as decimal UTF-16 digits into `out[at..]` and returns the end index
 const write_number = fn(out: []mut u16, at: usize, n: u32): usize {
     let mut digits: [10]u16 = undefined;
     let mut len: usize = 0;
@@ -1059,6 +1059,7 @@ const write_number = fn(out: []mut u16, at: usize, n: u32): usize {
     return at + len;
 };
 
+/// Fills `buf` from the system's random source using `ProcessPrng` (infallible)
 pub const random_bytes = fn(buf: []mut u8): R(void) {
     if (buf.len > 0uz) {
         _ = ProcessPrng(buf.ptr, buf.len);

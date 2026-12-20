@@ -1,10 +1,10 @@
-//! Ryu's power-of-five lookup and wide multiply backends, one per float width and build mode
+//! Ryu power-of-five lookup and wide-multiply backends, selected by float width and build mode.
 //! Paper: https://dl.acm.org/doi/pdf/10.1145/3360595
 //! Ported from: https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/std/fmt/float.zig
 //! Zig is licensed under the MIT license
 import "ryu_tables.gh" as tables;
 
-/// Picks the lookup table backend for float type `T`
+/// Selects the lookup table backend for float type `T`.
 pub const Backend = fn(comptime T: type): type {
     if comptime (@bitSizeOf(T) > 64) {
         return Backend128;
@@ -153,7 +153,7 @@ pub const pow5_bits = fn(e: u32): u32 {
     return @intCast(((@as(u64, e) * 163391164108059) >> 46) + 1);
 };
 
-/// Rebuilds the 64-bit table entries from much smaller tables for release_small builds
+/// Reconstructs 64-bit table entries from compressed tables for `release_small` builds.
 const Backend64Small = struct {
     pub const T = u64;
     pub const mul_shift = mul_shift64;

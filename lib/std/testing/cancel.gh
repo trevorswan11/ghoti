@@ -1,10 +1,10 @@
-//! Cancelling a future at each poll it takes
+//! Helpers for testing future and stream cancellation at every poll point.
 import std;
 
 const Option = builtin.Option;
 
-/// The cleanups a future under `cancel_at_each` must run. The future calls `enter` and then
-/// defers `leave`, for each scope whose cleanup must run however it ends
+/// Tracks scopes whose cleanups must run under `cancel_at_each`.
+/// Call `enter` when entering a scope and `defer leave` so every exit is counted.
 pub const Cleanups = struct {
     pub entered: usize = 0,
     pub left: usize = 0,
@@ -18,13 +18,13 @@ pub const Cleanups = struct {
     };
 };
 
-/// Records that the future polled last asked to be polled again
+/// Waker callback recording that the polled future or stream requested another poll.
 const set_woken = fn(ctx: ^mut opaque) callconv(.c): void {
     let woken = @ptrCast(^mut bool, ctx);
     *woken = true;
 };
 
-/// Polls `future` until it's ready, or cancels it after `cancel_after` polls, and gives the polls
+/// Polls `future` to completion, or cancels it after `cancel_after` polls. Returns poll count.
 const drive = fn(future: &mut auto, cancel_after: Option(usize)): usize {
     let mut woken = false;
     let mut cx: std.async.Context = .{
@@ -47,8 +47,8 @@ const drive = fn(future: &mut auto, cancel_after: Option(usize)): usize {
     }
 };
 
-/// Runs the future `make(&mut cleanups)` gives once to count the polls it takes, then once for
-/// each of those polls, cancelling it there. Every run must leave each scope it entered
+/// Runs the future returned by `make(&mut cleanups)` once to count its polls, then re-runs it
+/// cancelling at each poll point. Every run must exit every scope it entered.
 pub const cancel_at_each = fn(make: auto): void {
     let mut whole: Cleanups = .{};
     let mut first = make(&mut whole);
@@ -64,8 +64,7 @@ pub const cancel_at_each = fn(make: auto): void {
     }
 };
 
-/// Polls `stream` to its end, or cancels it after `cancel_after` polls.
-/// Returns the number of polls
+/// Polls `stream` to completion, or cancels it after `cancel_after` polls. Returns poll count.
 const drive_stream = fn(stream: &mut auto, cancel_after: Option(usize)): usize {
     let mut woken = false;
     let mut cx: std.async.Context = .{

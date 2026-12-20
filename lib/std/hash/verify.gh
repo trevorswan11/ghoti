@@ -4,7 +4,7 @@
 //! - https://codeberg.org/ziglang/zig/src/branch/master/lib/std/hash/crc.zig
 @[testing] import std;
 
-/// The hash of `value` from a fresh `T`
+/// Returns the hash of `value` computed with a fresh `T` hasher.
 @[testing] pub const hash_of = fn(
     comptime T: type,
     value: &auto,
@@ -15,7 +15,7 @@
     return h.finish();
 };
 
-/// The hash of `bytes` from a fresh `T`
+/// Returns the hash of `bytes` computed with a fresh `T` hasher.
 @[testing] pub const hash_bytes = fn(
     comptime T: type,
     seed: u64,
@@ -28,8 +28,9 @@
 
 /// Returns a verification code, the same as used by SMHasher.
 ///
-/// Hashes keys of the form {0}, {0,1}, {0,1,2}... up to N=255, using 256-N as seed. The hashes
-/// are concatenated little-endian and hashed with seed 0, and the low 32 bits are the code.
+/// Hashes keys `{}`, `{0}`, `{0, 1}`, ... up to length 255 using seed `256 - len`. The resulting
+/// hashes are concatenated in little-endian order and hashed with seed 0; the low 32 bits form
+/// the verification code.
 @[testing] pub const smhasher = fn(comptime T: type): u32 where T: std.hash.Hasher {
     let mut buf: [256]u8 = @splat(0);
     let mut all: [256 * 8]u8 = @splat(0);
@@ -63,7 +64,7 @@
 };
 
 /// Asserts that consecutive integer keys spread over both ends of the hash so that a
-/// Swiss table can use the top 7 bits as a tag and the low bits as the bucket index
+/// Swiss table can use the top 7 bits as a tag and the low bits as the bucket index.
 @[testing] pub const int_distribution = fn(comptime T: type): void where T: std.hash.Hasher {
     let mut tags: [128]bool = @splat(false);
     let mut buckets: [1024]bool = @splat(false);
@@ -80,7 +81,7 @@
     for (buckets) |hit| {
         if (hit) bucket_count += 1;
     }
-    // Uniform hashing fills every tag, and 1024 keys over 1024 buckets fill about 647
+    // Uniform hashing hits all 128 tags; 1024 keys over 1024 buckets fill ~647 on average.
     @expect(tag_count == 128);
     @expect(bucket_count > 600);
 };

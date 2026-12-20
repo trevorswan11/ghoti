@@ -19,7 +19,7 @@ impl std.mem.AllocatorVTable for ComptimeAllocator {
         @panic("std.heap.comptime_allocator only works at compile time");
     };
 
-    /// A block keeps the length it was made with.
+    /// In-place resizing is not supported.
     pub const resize = fn(
         &mut self,
         _: []mut u8,
@@ -30,7 +30,7 @@ impl std.mem.AllocatorVTable for ComptimeAllocator {
         return false;
     };
 
-    /// Callers allocate, copy and free instead.
+    /// Remapping is not supported; callers must allocate, copy, and free instead.
     pub const remap = fn(
         &mut self,
         _: []mut u8,

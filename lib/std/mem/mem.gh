@@ -13,8 +13,9 @@ test {
     import "allocator.gh";
 }
 
-/// Stored as a power-of-two. Alignments compare by strictness, so `a >= b` is "`a` is at least
-/// as strict as `b`", and `max` is the stricter of two
+/// Power-of-two alignment, stored as its base-2 logarithm.
+/// Alignments compare by strictness: `a >= b` means `a` is at least as strict
+/// as `b`, and `max` returns the stricter alignment.
 @[derive(std.cmp.Comparable, std.cmp.Equatable)]
 pub const Alignment = enum : std.math.Log2Int(usize) {
     @"1" = 0,
@@ -31,7 +32,7 @@ pub const Alignment = enum : std.math.Log2Int(usize) {
         return @fromBackingInt(@intCast(std.math.Log2Int(usize), @ctz(n)));
     };
 
-    /// `from_byte_units` over an optional byte count; `none` stays `none`
+    /// Converts an optional byte count to an `Alignment`, passing `none` through.
     pub const from_byte_units_optional = fn(maybe_n: std.Option(usize)): std.Option(Alignment) {
         return maybe_n.map(from_byte_units);
     };
@@ -44,7 +45,7 @@ pub const Alignment = enum : std.math.Log2Int(usize) {
         return from_byte_units(@alignOf(T));
     };
 
-    /// The smallest address `>= address` with this alignment.
+    /// Returns the smallest address `>= address` with this alignment.
     ///
     /// `address + to_byte_units() - 1` must not overflow `usize`.
     pub const forward = fn(self, address: usize): usize {
@@ -53,13 +54,13 @@ pub const Alignment = enum : std.math.Log2Int(usize) {
         return (address + mask) & ~mask;
     };
 
-    /// The largest address `<= address` with this alignment
+    /// Returns the largest address `<= address` with this alignment.
     pub const backward = fn(self, address: usize): usize {
         let mask = self.to_byte_units() - 1uz;
         return address & ~mask;
     };
 
-    /// Whether `address` has this alignment. Address `0` has every alignment.
+    /// Returns true if `address` satisfies this alignment. Address `0` satisfies all alignments.
     pub const check = fn(self, address: usize): bool {
         return @as(usize, @ctz(address)) >= @as(usize, @backingInt(self));
     };
@@ -135,7 +136,7 @@ test Alignment "orders by strictness, with max and min" {
     @expect(big.to_byte_units() == 1uz << 20);
 }
 
-/// The answer `forward` must give, computed by division instead of masking
+/// Reference implementation of `forward` using integer division instead of bit masking.
 @[testing] const ref_forward = fn(address: usize, bytes: usize): usize {
     return ((address + bytes - 1uz) / bytes) * bytes;
 };
@@ -174,7 +175,7 @@ test Alignment "forward, backward, check at the top of the address space" {
     @expect(huge.backward(top) == 1uz << 63);
 }
 
-/// Whether `alignment` is a valid alignment: a nonzero power of two
+/// Returns true if `alignment` is a nonzero power of two.
 pub const is_valid_align = fn(alignment: usize): bool {
     return is_valid_align_generic(usize, alignment);
 };
@@ -192,7 +193,7 @@ test is_valid_align {
     @expect(!is_valid_align_generic(u8, 255u8));
 }
 
-/// Whether `alignment` is a valid alignment: a nonzero power of two
+/// Returns true if `alignment` is a nonzero power of two.
 pub const is_valid_align_generic = fn(comptime T: type, alignment: T): bool {
     return alignment > 0 and std.math.is_power_of_two(alignment);
 };
@@ -236,8 +237,8 @@ pub const align_backward = fn(comptime T: type, address: T, alignment: T): T {
     return address & ~(alignment - 1);
 };
 
-/// `align_forward` with the alignment given as its base-2 logarithm, which
-/// must be less than the bit width of `usize`
+/// Same as `align_forward`, taking the alignment as its base-2 logarithm.
+/// `log2_alignment` must be less than `@bitSizeOf(usize)`.
 pub const align_forward_log2 = fn(address: usize, log2_alignment: u8): usize {
     @assert(
         @as(usize, log2_alignment) < @bitSizeOf(usize),
@@ -247,17 +248,17 @@ pub const align_forward_log2 = fn(address: usize, log2_alignment: u8): usize {
     return align_forward(usize, address, alignment);
 };
 
-/// Whether `address` is a multiple of `alignment`, a power of two
+/// Returns true if `address` is a multiple of the power-of-two `alignment`.
 pub const is_aligned = fn(address: usize, alignment: usize): bool {
     return is_aligned_generic(usize, address, alignment);
 };
 
-/// Whether `address` is a multiple of `alignment`, a power of two
+/// Returns true if `address` is a multiple of the power-of-two `alignment`.
 pub const is_aligned_generic = fn(comptime T: type, address: T, alignment: T): bool {
     return align_backward(T, address, alignment) == address;
 };
 
-/// `is_aligned` with the alignment given as its base-2 logarithm
+/// Same as `is_aligned`, taking the alignment as its base-2 logarithm.
 pub const is_aligned_log2 = fn(address: usize, log2_alignment: u8): bool {
     return @as(usize, @ctz(address)) >= @as(usize, log2_alignment);
 };
@@ -317,7 +318,7 @@ test eql "finds a difference at any byte of any length" {
         x[i] = @truncate(i * 7 + 3);
         y[i] = x[i];
     }
-    // Every length through each load strategy, and a difference at every byte of it
+    // Exercise every length and load path, flipping each byte position in turn.
     for (0..600) |len| {
         @expect(eql(u8, x[..len], y[..len]));
         if (len < 600) @expect(!eql(u8, x[..len], y[..len + 1]));
@@ -341,7 +342,7 @@ test eql "over other element types" {
     @expect(eql(bool, &.{ true, false }, &.{ true, false }));
     @expect(!eql(bool, &.{ true, false }, &.{ false, false }));
 
-    // A float isn't compared by its bytes: NaN differs from itself, and -0.0 equals 0.0
+    // Floats use value equality rather than byte equality: NaN != NaN and -0.0 == 0.0.
     let f = [_]f64{ 42.0, std.math.nan(f64) };
     @expect(!eql(f64, f[..], f[..]));
     @expect(eql(f64, &.{ -0.0 }, &.{ 0.0 }));
@@ -351,7 +352,7 @@ test eql "over other element types" {
     comptime @expect(folded);
 }
 
-/// Whether two `T` are equal exactly when their bytes are
+/// Returns true if equality of `T` values is equivalent to bytewise equality.
 const bytewise_equal = fn(comptime T: type): bool {
     return match comptime (@typeInfo(T)) {
         .int => @sizeOf(T) > 0 and @bitSizeOf(T) == @sizeOf(T) * 8,
@@ -394,21 +395,21 @@ test swap_nonoverlapping {
     @expect(eql(u32, buf[..], &.{ 5, 4, 6, 1, 2, 3 }));
 }
 
-/// How many bytes `eql_bytes` compares at once
+/// Number of bytes `eql_bytes` compares per iteration.
 const SCAN_BYTES =
     if (std.simd.suggest_lanes(u8) > 1) std.simd.suggest_lanes(u8) else @sizeOf(usize);
 
-/// The `n` bytes at `p`, which needs no alignment
+/// Loads `n` unaligned bytes starting at `p`.
 @[inline(.always)] const load_bytes = fn(comptime n: comptime_int, p: ^u8): @Vector(n, u8) {
     return @maskedLoad(p, @as(@Vector(n, bool), @splat(true)), undefined);
 };
 
-/// The `W` at `p`, which needs no alignment
+/// Loads an unaligned value of type `W` from `p`.
 @[inline(.always)] const load_word = fn(comptime W: type, p: ^u8): W {
     return *@ptrCast(^align(1) W, p);
 };
 
-/// Whether the `SCAN_BYTES` bytes at `a` and `b` differ
+/// Returns true if the `SCAN_BYTES` bytes at `a` and `b` differ.
 @[inline(.always)] const block_differs = fn(a: ^u8, b: ^u8): bool {
     if comptime (std.simd.suggest_lanes(u8) > 1) {
         return @reduce(.or, load_bytes(SCAN_BYTES, a) != load_bytes(SCAN_BYTES, b));
@@ -416,9 +417,9 @@ const SCAN_BYTES =
     return load_word(usize, a) != load_word(usize, b);
 };
 
-/// `eql` over and optimized for bytes.
+/// Byte-specialized equality check.
 ///
-/// Short slices take a few overlapping loads instead of a loop, and longer ones go a block at a time.
+/// Uses a few overlapping loads for short slices and block comparisons for longer ones.
 const eql_bytes = fn(a: []u8, b: []u8): bool {
     if (a.len != b.len) return false;
     let len = a.len;
@@ -438,7 +439,7 @@ const eql_bytes = fn(a: []u8, b: []u8): bool {
         return x == 0;
     }
 
-    // Up to a register's worth, two overlapping half-size loads from each end
+    // For slices up to one vector width, compare two overlapping half-width loads from each end.
     unroll for (1..6) |s| {
         const n = 16 << s;
         if comptime (n <= SCAN_BYTES) {
@@ -452,15 +453,15 @@ const eql_bytes = fn(a: []u8, b: []u8): bool {
         }
     }
 
-    // Every block but the last, which overlaps the one before it instead of running past the end
+    // Compare full blocks, then finish with an overlapping final block at the end of the slice.
     for (0..(len - 1) / SCAN_BYTES) |i| {
         if (block_differs(a.ptr + i * SCAN_BYTES, b.ptr + i * SCAN_BYTES)) return false;
     }
     return !block_differs(a.ptr + (len - SCAN_BYTES), b.ptr + (len - SCAN_BYTES));
 };
 
-/// How two slices order lexicographically: by the first elements that differ, a prefix first.
-/// `a < b` gives the same answer; this returns the whole `Order`.
+/// Compares two slices lexicographically, ordering by the first differing
+/// element and placing shorter prefixes before longer slices.
 pub const order = fn(
     comptime T: type,
     a: []T,
@@ -509,10 +510,11 @@ test ends_with {
     @expect(!ends_with(u8, "Bob", "Bobby"));
 }
 
-/// Copies `slices` end to end into one slice separated by `separator`.
-/// - The caller owns the returned slice
-/// - An empty `separator` concatenates them
-/// - Time complexity: O(total length)
+/// Joins `slices` into a newly allocated slice, inserting `separator` between
+/// adjacent elements.
+/// - The caller owns the returned slice.
+/// - An empty `separator` concatenates the slices directly.
+/// - Time complexity: O(total length).
 pub const join = fn(
     comptime T: type,
     alloc: Allocator,
@@ -707,8 +709,8 @@ test read_packed_int {
     @expect(read_packed_int(u24, wide, 8, .little) == 0x123456);
 }
 
-/// Calculates the distance between two pointers as `to` - `from`.
-/// The returned value is in units of `T`, what `to` points at: the distance in bytes divided by `@sizeOf(T)`.
+/// Calculates the element distance `to - from`.
+/// Returns the byte difference divided by `@sizeOf(T)`, where `T` is the child type of `to`.
 @[inline(.always)] pub const offset_from = fn(to: ^auto, from: @TypeOf(to)): isize {
     const T = std.meta.Child(@TypeOf(to));
     return @divExact(

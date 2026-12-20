@@ -1,5 +1,5 @@
-//! The slow path of `parse_float`: a big decimal that rounds any input correctly, used when
-//! Eisel-Lemire can't decide or for `f80` and `f128`, which it doesn't cover
+//! Slow-path fallback for `parse_float` using an exact big decimal.
+//! Used when Eisel-Lemire is inconclusive, and for `f80`/`f128` which it does not support.
 //! Method: "Simple Decimal Conversion" by Nigel Tao and Ken Thompson,
 //!         https://nigeltao.github.io/blog/2020/parse-number-f64-simple.html
 //! References: https://codeberg.org/ziglang/zig/src/tag/0.17.1/lib/std/fmt/parse_float/decimal.zig
@@ -15,7 +15,7 @@ const Mantissa = parse_.Mantissa;
 const BiasedFp = parse_.BiasedFp;
 const Stream = parse_.Stream;
 
-/// Shifts big enough to move the decimal point by `n` digits, indexed by `n`
+/// Binary shift counts large enough to move the decimal point by `n` digits, indexed by `n`.
 const POWERS = [_]u8{ 0, 3, 6, 9, 13, 16, 19, 23, 26, 29, 33, 36, 39, 43, 46, 49, 53, 56, 59 };
 const MAX_SHIFT = 60;
 
@@ -23,10 +23,9 @@ const get_shift = fn(n: usize): usize {
     return if (n < POWERS.len) POWERS[n] else MAX_SHIFT;
 };
 
-/// Rounds the decimal float `s`, with its sign already taken off, to `T`.
-/// It handles the near-halfway values that need many digits to decide which way they round,
-/// such as `16777217.0`, exactly halfway between two `f32`s.
-/// See https://arxiv.org/pdf/2101.11408.pdf#section.11
+/// Rounds unsigned decimal float text `s` to `T` using exact decimal arithmetic.
+/// Resolves near-halfway values requiring many digits to round correctly (e.g., `16777217.0`
+/// between two `f32` values). See https://arxiv.org/pdf/2101.11408.pdf#section.11.
 pub const convert_slow = fn(comptime T: type, s: []u8): BiasedFp(Mantissa(T)) {
     @branchHint(.cold);
     const M = Mantissa(T);
@@ -64,7 +63,7 @@ pub const convert_slow = fn(comptime T: type, s: []u8): BiasedFp(Mantissa(T)) {
         exp2 -= @intCast(i32, shift);
     }
 
-    // The value is in [1/2 .. 1], but the binary format wants [1 .. 2]
+    // Normalize from [1/2, 1] to the binary format's [1, 2] range.
     exp2 -= 1;
     while (min_exponent + 1 > exp2) {
         let n = @min(@intCast(usize, (min_exponent + 1) - exp2), MAX_SHIFT);
@@ -73,11 +72,11 @@ pub const convert_slow = fn(comptime T: type, s: []u8): BiasedFp(Mantissa(T)) {
     }
     if (exp2 - min_exponent >= infinite_power) return Fp.inf(T);
 
-    // Shift the leading digit up to the hidden bit and round off what is left
+    // Shift the leading bit into the implicit-bit position and round the remaining fraction.
     d.left_shift(fractional_bits + 1);
     let mut mantissa = d.round();
     if (mantissa >= (@as(M, 1) << (fractional_bits + 1))) {
-        // Rounding up carried past the hidden bit, so shift back down
+        // Carry overflowed past the implicit bit; shift right by 1 and re-round.
         d.right_shift(1);
         exp2 += 1;
         mantissa = d.round();
@@ -86,13 +85,13 @@ pub const convert_slow = fn(comptime T: type, s: []u8): BiasedFp(Mantissa(T)) {
     let mut power2 = exp2 - min_exponent;
     if (mantissa < (@as(M, 1) << fractional_bits)) power2 -= 1;
 
-    // Keep only the bits stored in the float, which for `f80` include its integer bit
+    // Mask to the stored mantissa bits (which include the explicit integer bit for `f80`).
     mantissa &= (@as(M, 1) << std.math.float_mantissa_bits(T)) - 1;
     return .{ .f = mantissa, .e = power2 };
 };
 
-/// A big decimal, `0.d1d2d3... * 10^decimal_point`, holding as many digits as rounding to `T`
-/// can depend on
+/// Multi-precision decimal `0.d1d2d3... * 10^decimal_point` storing enough digits for exact
+/// rounding to `T`.
 pub const Decimal = fn(comptime T: type): type {
     const M = Mantissa(T);
     const wide = M == u128;
@@ -100,9 +99,9 @@ pub const Decimal = fn(comptime T: type): type {
     return struct {
         /// The significant digits, each in [0, 9]
         digits: [MAX_DIGITS]u8 = @splat(0),
-        /// How many digits there are, which can be more than `digits` holds while parsing
+        /// Total significant digit count; may temporarily exceed `MAX_DIGITS` during parsing.
         num_digits: usize = 0,
-        /// Where the decimal point sits relative to the first digit
+        /// Position of the decimal point relative to the first significant digit.
         decimal_point: i32 = 0,
         /// Whether nonzero digits past `MAX_DIGITS` were dropped
         truncated: bool = false,
@@ -113,7 +112,7 @@ pub const Decimal = fn(comptime T: type): type {
         /// `emin` and precision `p2` that is `-emin + p2 + floor((emin + 1)·log10(2) - log10(1 - 2^-p2))`,
         /// 767 for `f64` and 11563 for `f128`
         pub const MAX_DIGITS = if comptime (wide) 11564 else 768;
-        /// The digits a decimal can be rounded to without overflowing the mantissa
+        /// Maximum decimal digits `round` can accumulate in `M` without overflowing.
         pub const MAX_DECIMAL_DIGITS = if comptime (wide) 37 else 18;
         pub const DECIMAL_POINT_RANGE = if comptime (wide) 32767 else 2047;
         /// Below `10^MIN_EXPONENT` every value rounds to 0
@@ -121,7 +120,7 @@ pub const Decimal = fn(comptime T: type): type {
         /// From `10^MAX_EXPONENT` up every value rounds to infinity
         pub const MAX_EXPONENT = if comptime (wide) 4934 else 310;
 
-        /// Appends a digit, only counting it once the buffer is full
+        /// Appends a digit if space remains; always increments `num_digits`.
         const try_add_digit = fn(&mut self, digit: u8): void {
             if (self.num_digits < MAX_DIGITS) self.digits[self.num_digits] = digit;
             self.num_digits += 1;
@@ -134,7 +133,7 @@ pub const Decimal = fn(comptime T: type): type {
             }
         };
 
-        /// The integer part, rounded half to even
+        /// Returns the integer part, rounded half to even.
         pub const round = fn(&mut self): M {
             if (self.num_digits == 0 or self.decimal_point < 0) return 0;
             if (self.decimal_point > MAX_DECIMAL_DIGITS) return std.math.max_int(M);
@@ -182,7 +181,7 @@ pub const Decimal = fn(comptime T: type): type {
             self.trim();
         };
 
-        /// Stores a digit a left shift produced, or notes that a nonzero one fell off the end
+        /// Stores a digit at `index`, or sets `truncated` if a nonzero digit passes `MAX_DIGITS`.
         const write_digit = fn(&mut self, index: usize, digit: M): void {
             if (index < MAX_DIGITS) {
                 self.digits[index] = @intCast(u8, digit);
@@ -241,7 +240,7 @@ pub const Decimal = fn(comptime T: type): type {
             self.trim();
         };
 
-        /// Parses the digits and exponent of a decimal float `parse_number` already accepted
+        /// Parses digits and exponent from a decimal float already validated by `parse_number`.
         pub const parse = fn(s: []u8): Self {
             let mut d: Self = .{};
             let mut stream = Stream.new(s);
@@ -272,7 +271,7 @@ pub const Decimal = fn(comptime T: type): type {
             }
 
             if (d.num_digits != 0) {
-                // Trailing zeros were stored as digits but add nothing, so drop them
+                // Remove trailing zeros that were appended during parsing.
                 let mut trailing_zeros: usize = 0;
                 let mut i = stream.offset;
                 while (i > 0) {
@@ -305,8 +304,9 @@ pub const Decimal = fn(comptime T: type): type {
             return d;
         };
 
-        /// How many digits a left shift by `shift` adds: the digits of `2^shift`, or one fewer
-        /// when the leading digits are below those of `5^shift`. See Go's strconv/decimal.go
+        /// Returns the number of digits added by multiplying by `2^shift`: `len(2^shift)` digits,
+        /// or one fewer if the leading digits are less than those of `5^shift`.
+        /// See Go's `strconv/decimal.go`.
         const number_of_digits_left_shift = fn(&self, shift: usize): usize {
             @assert(shift < SHIFT_CUTOFFS.len);
             let x = SHIFT_CUTOFFS[shift];

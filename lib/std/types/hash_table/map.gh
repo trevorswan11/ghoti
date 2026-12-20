@@ -59,12 +59,12 @@ pub const HashMap = fn(
         /// A key and its value.
         pub const Pair = KeyValue(K, V);
 
-        /// An empty map, which allocates nothing
+        /// Creates an empty map without allocating.
         pub const new = fn(): Self {
             return .{ .table = .new(), .seed = .none };
         };
 
-        /// An empty map that hashes with `seed` instead of a random one.
+        /// Creates an empty map that hashes with `seed` instead of a random seed.
         pub const with_seed = fn(seed: NonZero(u64)): Self {
             return .{ .table = .new(), .seed = .some(seed) };
         };
@@ -87,10 +87,9 @@ pub const HashMap = fn(
             self.table.deinit(allocator);
         };
 
-        /// A read-only view of the map, which a `const` can hold to keep a table built at
-        /// compile time and search it at runtime.
-        ///
-        /// The map must not change while it's in use.
+        /// A read-only view of a map that can be stored in a `const`.
+        /// Useful for building a map at compile time and querying it at runtime.
+        /// The map must not be modified while the view is in use.
         pub const Frozen = struct {
             table: table_.FrozenTable(Pair),
             seed: u64,
@@ -158,12 +157,12 @@ pub const HashMap = fn(
             };
         };
 
-        /// A read-only view of the map which a `const` can hold.
+        /// Returns a read-only view of the map that can be stored in a `const`.
         pub const frozen = fn(&self): Frozen {
             return .{ .table = self.table.frozen(), .seed = self.hash_seed() };
         };
 
-        /// The hash of a key.
+        /// Returns the hash of `key` using the map's seed.
         pub const hash = fn(&self, key: &auto): u64 where std.meta.Child(@TypeOf(key)): Hashable {
             let mut h = H.new(self.hash_seed());
             key.hash(&mut h);
@@ -174,7 +173,7 @@ pub const HashMap = fn(
             return if (self.seed) |seed| seed.get() else 0;
         };
 
-        /// Settles the seed before the first entry goes in.
+        /// Initializes the hash seed if it has not been set yet.
         const settle_seed = fn(&mut self): void {
             if (self.seed.is_some()) return;
             if comptime {
@@ -188,7 +187,7 @@ pub const HashMap = fn(
             }
         };
 
-        /// The entry whose key is equivalent to `q`.
+        /// Returns a reference to the pair whose key is equivalent to `q`.
         const find_pair = fn(
             &mut? self,
             q: &auto,
@@ -316,7 +315,7 @@ pub const HashMap = fn(
             return self.table.shrink_to(allocator, @max(min_capacity, self.len()), hasher);
         };
 
-        /// Returns the entry for `key` to look at or change in place.
+        /// Returns the entry for `key` for in-place inspection or modification.
         ///
         /// This reserves room for one more entry up front, so inserting into a vacant entry
         /// can't fail.
@@ -378,8 +377,8 @@ pub const HashMap = fn(
 
         /// Sets the value for `key`, returning the old value if the key was already there.
         ///
-        /// When it was, the stored key is kept and `key` isn't stored, so the caller frees
-        /// anything `key` and the returned value own.
+        /// If the key already exists, the stored key is kept and `key` is not stored;
+        /// the caller must free anything owned by `key` and the returned old value.
         pub const insert = fn(
             &mut self,
             allocator: Allocator,
@@ -470,7 +469,7 @@ pub const HashMap = fn(
             });
         };
 
-        /// The hash of a stored key under `seed`.
+        /// Returns the hash of `key` using `seed`.
         const hash_key = fn(seed: u64, key: &K): u64 {
             let mut h = H.new(seed);
             key.hash(&mut h);
@@ -1034,7 +1033,7 @@ test HashMap "a failed insert leaves the map unchanged" {
     map.verify();
 }
 
-/// A copy of `s` the map owns, freed by the test.
+/// Duplicates `s` with the test allocator for ownership tests.
 @[testing] const own = fn(s: []u8): Result([]mut u8, AllocError) {
     return testing.allocator.dupe(u8, s);
 };
@@ -1257,7 +1256,7 @@ pub const Entry = fn(comptime K: type, comptime V: type): type {
             };
         };
 
-        /// Like `or_insert_with`, but `default` is given the key.
+        /// Like `or_insert_with`, except `default` receives a reference to the key.
         pub const or_insert_with_key = fn(self, default: impl Fn(key: &K): V): &mut V {
             return match (self) {
                 .occupied(|occupied|) => occupied.slot(),
@@ -1305,7 +1304,7 @@ pub const OccupiedEntry = fn(comptime K: type, comptime V: type): type {
             return &mut? self.inner.get().1;
         };
 
-        /// The value in the table, whatever the entry's own mutability.
+        /// Returns a mutable reference to the value regardless of the entry's mutability.
         const slot = fn(&self): &mut V {
             return &mut self.inner.into_mut().1;
         };
@@ -1380,14 +1379,15 @@ pub const Iter = fn(comptime K: type, comptime V: type, comptime PairRef: type):
     return struct {
         inner: table_.Iter(KeyValue(K, V), PairRef),
 
-        /// The next key and value. The value is mutable when the map is; the key never is.
+        /// Returns the next key-value pair. The value is mutable when the map is;
+        /// the key is always immutable.
         pub const next = fn(&mut self): Option(struct { &K, ValueRef(PairRef, V) }) {
             let kv = self.inner.next()?;
             if comptime (@typeInfo(PairRef).reference.is_mut) return .some(.{ &kv.0, &mut kv.1 });
             return .some(.{ &kv.0, &kv.1 });
         };
 
-        /// The number of entries left to yield.
+        /// Returns the number of entries left to yield.
         @[inline(.always)] pub const len = fn(&self): usize {
             return self.inner.len();
         };
@@ -1399,12 +1399,12 @@ pub const Keys = fn(comptime K: type, comptime V: type): type {
     return struct {
         inner: table_.Iter(KeyValue(K, V), &KeyValue(K, V)),
 
-        /// The next key.
+        /// Returns the next key.
         pub const next = fn(&mut self): Option(&K) {
             return .some(&self.inner.next()?.0);
         };
 
-        /// The number of keys left to yield.
+        /// Returns the number of keys left to yield.
         @[inline(.always)] pub const len = fn(&self): usize {
             return self.inner.len();
         };
@@ -1416,14 +1416,14 @@ pub const Values = fn(comptime K: type, comptime V: type, comptime PairRef: type
     return struct {
         inner: table_.Iter(KeyValue(K, V), PairRef),
 
-        /// The next value, mutable when the map is.
+        /// Returns the next value (mutable when the map is).
         pub const next = fn(&mut self): Option(ValueRef(PairRef, V)) {
             let kv = self.inner.next()?;
             if comptime (@typeInfo(PairRef).reference.is_mut) return .some(&mut kv.1);
             return .some(&kv.1);
         };
 
-        /// The number of values left to yield.
+        /// Returns the number of values left to yield.
         @[inline(.always)] pub const len = fn(&self): usize {
             return self.inner.len();
         };
@@ -1440,7 +1440,7 @@ pub const Drain = fn(comptime K: type, comptime V: type): type {
             return self.inner.next();
         };
 
-        /// The number of entries left to yield.
+        /// Returns the number of entries left to yield.
         @[inline(.always)] pub const len = fn(&self): usize {
             return self.inner.len();
         };

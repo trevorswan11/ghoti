@@ -1,4 +1,4 @@
-//! Streams, whose items come a poll at a time as an `async gen fn` gives them
+//! Streams that yield items asynchronously from `async gen fn` generators
 import std;
 
 pub const Item = builtin.Item;
@@ -7,7 +7,7 @@ pub const next = builtin.next;
 pub const CancelStream = builtin.CancelStream;
 pub const cancel_stream = builtin.cancel_stream;
 
-/// Yields `0` to `n - 1`, waiting once before each
+/// Yields `0` through `n - 1`, waiting once before each item
 @[testing] const counting = async gen fn(n: u32): u32 {
     let mut i: u32 = 0;
     while (i < n) {
@@ -17,7 +17,7 @@ pub const cancel_stream = builtin.cancel_stream;
     }
 };
 
-/// Adds up everything `counting(n)` yields
+/// Sums all items yielded by `counting(n)`
 @[testing] const total_of = async fn(n: u32): u32 {
     let mut items = counting(n);
     let mut total: u32 = 0;
@@ -37,10 +37,10 @@ test next "runs an `async gen fn` at compile time too" {
     @expect(COUNTED == 10);
 }
 
-/// Counts the `defer`s an `async gen fn` runs once cancelled
+/// Tracks pending `defer` cleanup execution when an `async gen fn` is cancelled
 @[testing] const guarded = async gen fn(c: &mut std.testing.Cleanups): u32 {
     c.enter();
-    // Its cleanup waits, which cancelling has to let it do
+    // Cleanup yields asynchronously, so cancellation must poll it to completion
     defer {
         std.async.yield_now().await;
         c.leave();

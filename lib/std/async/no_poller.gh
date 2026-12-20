@@ -1,4 +1,4 @@
-//! The poller of a target whose loop can't wait for I/O yet. Its loop has timers only
+//! Stub poller for targets without async I/O support (timers only)
 import std;
 
 const Waker = builtin.Waker;
@@ -8,7 +8,7 @@ const Error = std.io.Error;
 pub const Interest = enum { read, write };
 
 pub const Poller = struct {
-    /// Nothing ever waits, so the loop only waits for timers
+    /// Always zero since no I/O operations can wait on this target
     pub waiting: usize = 0,
 
     pub const init = fn(): std.Result(Poller, Error) {

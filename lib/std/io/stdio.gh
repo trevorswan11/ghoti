@@ -1,11 +1,11 @@
-//! Basic wrappers over standard IO streams
+//! Basic wrappers over standard I/O streams.
 import std;
 
 const Result = std.Result;
 const Error = std.io.Error;
 const File = std.io.File;
 
-/// The standard output stream, infallible on POSIX
+/// Returns the standard output stream (infallible on POSIX).
 pub const stdout = fn(): Result(File, Error) {
     return match (std.os.stdout()) {
         .ok(|h|) => .ok(.{ .handle = h }),
@@ -13,7 +13,7 @@ pub const stdout = fn(): Result(File, Error) {
     };
 };
 
-/// The standard input stream, infallible on POSIX
+/// Returns the standard input stream (infallible on POSIX).
 pub const stdin = fn(): Result(File, Error) {
     return match (std.os.stdin()) {
         .ok(|h|) => .ok(.{ .handle = h }),
@@ -21,7 +21,7 @@ pub const stdin = fn(): Result(File, Error) {
     };
 };
 
-/// The standard error stream, infallible on POSIX
+/// Returns the standard error stream (infallible on POSIX).
 pub const stderr = fn(): Result(File, Error) {
     return match (std.os.stderr()) {
         .ok(|h|) => .ok(.{ .handle = h }),
@@ -31,7 +31,7 @@ pub const stderr = fn(): Result(File, Error) {
 
 const FmtError = std.fmt.Error;
 
-/// Formats `fmt` with `args` into `stream`, optionally followed by a newline
+/// Formats `fmt` with `args` into `stream`, optionally followed by a newline.
 const write_formatted = fn(
     stream: Result(File, Error),
     comptime newline: bool,
@@ -50,22 +50,22 @@ const write_formatted = fn(
     return .ok;
 };
 
-/// Prints `fmt` formatted with `args` to stdout
+/// Prints `fmt` formatted with `args` to stdout.
 pub const print = fn(comptime fmt: []u8, args...): Result(void, FmtError) {
     return write_formatted(stdout(), false, fmt, args...);
 };
 
-/// Prints `fmt` formatted with `args` to stdout, followed by a newline
+/// Prints `fmt` formatted with `args` to stdout, followed by a newline.
 pub const println = fn(comptime fmt: []u8, args...): Result(void, FmtError) {
     return write_formatted(stdout(), true, fmt, args...);
 };
 
-/// Prints `fmt` formatted with `args` to stderr
+/// Prints `fmt` formatted with `args` to stderr.
 pub const eprint = fn(comptime fmt: []u8, args...): Result(void, FmtError) {
     return write_formatted(stderr(), false, fmt, args...);
 };
 
-/// Prints `fmt` formatted with `args` to stderr, followed by a newline
+/// Prints `fmt` formatted with `args` to stderr, followed by a newline.
 pub const eprintln = fn(comptime fmt: []u8, args...): Result(void, FmtError) {
     return write_formatted(stderr(), true, fmt, args...);
 };

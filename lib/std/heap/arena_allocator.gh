@@ -11,13 +11,14 @@ const mem = std.mem;
 const Allocator = mem.Allocator;
 const Alignment = mem.Alignment;
 
-/// A header at the start of every block taken from `backing` followed by usable bytes.
+/// Header stored at the start of each block allocated from `backing`,
+/// followed by usable bytes.
 const Node = struct {
-    /// Bytes requested from `backing`, header included.
+    /// Total block size in bytes requested from `backing`, including this header.
     size: usize,
-    /// Offset into the usable bytes of the first byte not yet handed out.
+    /// Byte offset into the usable region where the next allocation begins.
     end_index: usize,
-    /// The next older block, or 0.
+    /// Address of the next older block in the list, or 0 if this is the oldest.
     next: usize,
 };
 
@@ -28,18 +29,18 @@ const node_at = fn(addr: usize): ^mut Node {
     return @ptrFromInt(^mut Node, addr);
 };
 
-/// The whole block with the header included
+/// Returns the full block slice, including its `Node` header.
 const node_slice = fn(addr: usize): []mut u8 {
     return @sliceFromPtr(@ptrFromInt(^mut u8, addr), node_at(addr).size);
 };
 
-/// Bytes a block can hand out.
+/// Returns the number of usable bytes in the block, excluding its header.
 const node_capacity = fn(addr: usize): usize {
     return node_at(addr).size - NODE_HEADER;
 };
 
-/// The offset at or after `end_index` where an allocation with `alignment`
-/// starts, or `none` if that address overflows.
+/// Returns the first byte offset at or after `end_index` that satisfies
+/// `alignment`, or `none` if computing the aligned address overflows.
 const aligned_index = fn(buf: usize, end_index: usize, alignment: Alignment): std.Option(usize) {
     let mask = alignment.to_byte_units() - 1uz;
     let .{ |bumped|, |bumped_overflowed| } = @addWithOverflow(buf + end_index, mask);
@@ -56,12 +57,12 @@ const aligned_index = fn(buf: usize, end_index: usize, alignment: Alignment): st
 ///
 /// Not thread safe.
 pub const ArenaAllocator = struct {
-    /// Where blocks come from. Must outlive the arena.
+    /// Backing allocator used for block allocations. Must outlive this arena.
     pub backing: Allocator,
-    /// Most recent block first, linked through `Node.next`; 0 when empty.
+    /// Head of the block list (most recent block first), linked via `Node.next`; 0 when empty.
     blocks: usize = 0uz,
 
-    /// What `reset` does with the memory the arena already holds.
+    /// Controls how `reset` handles memory already held by the arena.
     pub const ResetMode = union(enum) {
         /// Releases every block back to the backing allocator.
         free_all: void,
@@ -71,7 +72,7 @@ pub const ArenaAllocator = struct {
         /// less often than before. If `reset()` is used in a loop, this means that after the
         /// biggest operation, no memory allocations are performed anymore.
         retain_capacity: void,
-        /// Like `retain_capacity`, but keeps at most this many usable bytes.
+        /// Same as `retain_capacity`, capped at the specified number of usable bytes.
         retain_with_limit: usize,
     };
 
@@ -79,7 +80,7 @@ pub const ArenaAllocator = struct {
         return .{ .backing = backing };
     };
 
-    /// The `Allocator` view of this instance. `self` must outlive it.
+    /// Returns an `Allocator` interface backed by this arena. `self` must outlive it.
     pub const allocator = fn(&mut self): Allocator {
         return .{ .vtable = self };
     };
@@ -91,7 +92,7 @@ pub const ArenaAllocator = struct {
         self.blocks = 0uz;
     };
 
-    /// Usable bytes across every block, not counting block headers.
+    /// Returns the total usable bytes across all blocks, excluding headers.
     pub const query_capacity = fn(&self): usize {
         let mut capacity = 0uz;
         let mut it = self.blocks;
@@ -101,12 +102,12 @@ pub const ArenaAllocator = struct {
         return capacity;
     };
 
-    /// Forgets every allocation, invalidating all of them. `mode` decides
-    /// what happens to the blocks, see `ResetMode`.
+    /// Invalidates all existing allocations and handles retained blocks according
+    /// to `mode`.
     ///
-    /// Returns false if the retained block could not be resized to the
-    /// requested capacity. The arena is still fully usable then, it just
-    /// keeps the block it had.
+    /// Returns `false` if the retained block could not be resized or replaced to
+    /// match the target capacity; in that case, the arena remains usable and
+    /// retains its existing block.
     pub const reset = fn(&mut self, mode: ResetMode): bool {
         let limit: std.Option(usize) = match (mode) {
             .free_all => .some(0uz),
@@ -136,7 +137,7 @@ pub const ArenaAllocator = struct {
         let node = node_at(last);
         node.end_index = 0uz;
 
-        // `new_capacity <= capacity`, which already fit beside a header.
+        // `new_capacity <= capacity`, so adding `NODE_HEADER` cannot overflow.
         let new_size = NODE_HEADER + new_capacity;
         if (node.size == new_size) return true;
         if (self.backing.raw_resize(node_slice(last), NODE_ALIGNMENT, new_size, @returnAddress())) {
@@ -165,13 +166,13 @@ pub const ArenaAllocator = struct {
         }
     };
 
-    /// Whether `memory` ends exactly at the bump cursor of the current block,
-    /// so it can be grown, shrunk or reclaimed.
+    /// Returns true if `memory` ends at the current block's bump cursor and can
+    /// therefore be grown, shrunk, or reclaimed in place.
     const is_last_allocation = fn(&self, memory: []mut u8): bool {
         if (self.blocks == 0uz) return false;
         let node = node_at(self.blocks);
         let buf = self.blocks + NODE_HEADER;
-        // An allocation from an older block can end at this block's start.
+        // Guard against an older block's allocation ending exactly at this block's start.
         return memory.len <= node.end_index and
             @intFromPtr(memory.ptr) + memory.len == buf + node.end_index;
     };
@@ -209,7 +210,7 @@ impl mem.AllocatorVTable for ArenaAllocator {
             }
         }
 
-        // Room for the request at any alignment, plus half again so the blocks grow geometrically.
+        // Reserve space for the request at any alignment, then add 50% for geometric growth.
         let min_size = NODE_HEADER.checked_add(alignment.to_byte_units())?.checked_add(len)?;
         let big_enough = prev_capacity.checked_add(min_size)?.checked_add(16uz)?;
         let size = big_enough.checked_add(big_enough / 2uz)?;
@@ -364,7 +365,7 @@ test ArenaAllocator "realloc of the last allocation stays in place" {
     @expect(grown.ptr == buf.ptr);
     @expect(grown[3] == 3u32);
 
-    // Growing past the block moves into a new one and copies.
+    // Growing past the current block allocates a new block and copies contents.
     let huge = a.realloc(grown, 100000uz)?;
     @expect(huge.ptr != grown.ptr);
     @expect(huge[0] == 0u32 and huge[3] == 3u32);
@@ -471,7 +472,7 @@ test ArenaAllocator "reset while retaining a buffer" {
     arena.deinit();
 }
 
-/// Fails every backing allocation from the `index`-th on
+/// Runs allocations while failing every backing allocation from `index` onward.
 @[testing] const oom_at_backing_call = fn(comptime index: usize): void {
     let mut failing: FailingAllocator(.{ .fail_index = .some(index) }) =
         .new(std.heap.page_allocator);

@@ -34,14 +34,13 @@ pub const RawTable = fn(comptime T: type): type {
 
         const LAYOUT: TableLayout = .new(T);
 
-        /// An empty table, which allocates nothing
+        /// Creates an empty table without allocating.
         pub const new = fn(): Self {
             return .{ .table = RawTableInner.EMPTY };
         };
 
-        /// A read-only view of the table, which a `const` can hold.
-        ///
-        /// The table must not change while it's in use.
+        /// Returns a read-only view of the table that can be stored in a `const`.
+        /// The table must not be modified while the view is in use.
         pub const frozen = fn(&self): FrozenTable(T) {
             return .{
                 .ctrl = self.table.ctrl,
@@ -145,7 +144,7 @@ pub const RawTable = fn(comptime T: type): type {
 
         /// Marks all table buckets as empty.
         ///
-        /// The caller frees anything the elements own first.
+        /// The caller must free anything the elements own first.
         pub const clear = fn(&mut self): void {
             self.table.clear();
         };
@@ -291,10 +290,10 @@ pub const RawTable = fn(comptime T: type): type {
             return buck;
         };
 
-        /// Temporarily removes a bucket, applying the given function to the removed
-        /// element and optionally put back the returned value in the same bucket.
+        /// Temporarily removes a bucket, applying `f` to the removed element
+        /// and optionally putting back the returned value in the same bucket.
         ///
-        /// Returns tag for bucket if the bucket is emptied out.
+        /// Returns the former tag for the bucket if it is left empty.
         ///
         /// This does not check if the given bucket is actually occupied.
         pub const replace_bucket_with = fn(
@@ -385,13 +384,13 @@ pub const RawTable = fn(comptime T: type): type {
             return .some(self.bucket(index));
         };
 
-        /// Gets a reference to an element in the table, mutable when the table is.
+        /// Returns a reference to an element in the table (mutable if the table is mutable).
         pub const get = fn(&mut? self, hash: u64, eq: impl Fn(item: &T): bool): Option(&mut? T) {
             let buck = self.find(hash, eq)?;
             return .some(&mut? *buck.as_ptr());
         };
 
-        /// Gets a reference to the element at the given bucket index, mutable when the table is.
+        /// Returns a reference to the element at `index` (mutable if the table is mutable).
         pub const get_bucket = fn(&mut? self, index: usize): Option(&mut? T) {
             let buck = self.checked_bucket(index)?;
             return .some(&mut? *buck.as_ptr());
@@ -429,7 +428,7 @@ pub const RawTable = fn(comptime T: type): type {
         };
 
         /// Checks whether the bucket at `index` is full.
-        /// Asserts that the index is less than the number of buckets
+        /// Asserts that the index is less than the number of buckets.
         @[inline(.always)] pub const is_bucket_full = fn(&self, index: usize): bool {
             return self.table.is_bucket_full(index);
         };
@@ -456,11 +455,11 @@ pub const RawTable = fn(comptime T: type): type {
             return .{ .iter = self.iter(), .table = ^mut *self };
         };
 
-        /// Test-only check of the whole table, verifying:
-        /// - The counters fit
-        /// - That each full bucket's tag is the one `hasher` gives its element
-        /// - That the full count matches `len`
-        /// - Mirrored control bytes match
+        /// Verifies table invariants in tests:
+        /// - `len` and `capacity` are within bounds for `bucket_mask`.
+        /// - Each full bucket's tag matches the hash returned by `hasher`.
+        /// - The number of full buckets equals `len`.
+        /// - Mirrored control bytes match their corresponding buckets.
         @[testing] pub const verify = fn(&self, hasher: impl Fn(item: &T): u64): void {
             @expect(self.len() <= self.capacity());
             @expect(self.capacity() <= bucket_mask_to_capacity(self.table.bucket_mask));
@@ -574,7 +573,7 @@ test RawTable "insert, find and get" {
         return entry.key == 7;
     };
 
-    // Through a mutable table, `get` gives a mutable reference.
+    // Through a mutable table, `get` returns a mutable reference.
     table.get(Entry.hash_of(7), eq).unwrap().value = 1;
     @expect(lookup(table, 7).unwrap().value == 1);
     @expect(table.get(Entry.hash_of(7), eq).unwrap().value == 1);
@@ -757,7 +756,7 @@ test RawTable "get_bucket and checked_bucket" {
     @expect(full == 3);
     @expect(table.get_bucket(table.num_buckets()).is_none());
 
-    // Through an immutable table, `get_bucket` gives read-only references.
+    // Through an immutable table, `get_bucket` returns read-only references.
     let view = table;
     for (0..view.num_buckets()) |i| {
         if (view.get_bucket(i)) |entry| {
@@ -1382,8 +1381,8 @@ const RawTableInner = struct {
         @expect(find_key(RawTableInner.EMPTY, 0) == .none);
     }
 
-    /// Erases the [`Bucket`]'s control byte at the given index so that it does not
-    /// triggered as full, decreases the `items` of the table and, if it can be done,
+    /// Erases the [`Bucket`]'s control byte at the given index so that it is not
+    /// treated as full, decreases the `items` of the table and, if it can be done,
     /// increases `self.growth_left`.
     ///
     /// This function does not actually erase / drop the [`Bucket`] itself, i.e. it
@@ -1509,7 +1508,7 @@ const RawTableInner = struct {
         @expect(@intFromPtr(RawTableInner.EMPTY.ctrl_group(0)) % Group.WIDTH == 0);
     }
 
-    /// Gets the slice of all control bytes, as possibly uninitialized tags.
+    /// Returns the slice of all control bytes as possibly uninitialized tags.
     @[inline(.always)] const ctrl_slice = fn(&mut self): []mut Tag {
         return @sliceFromPtr(@ptrCast(^mut Tag, self.ctrl), self.num_ctrl_bytes());
     };
@@ -1697,7 +1696,7 @@ const RawTableInner = struct {
     /// or any changes to the `items` or `growth_left` field of the table.
     const set_ctrl = fn(&mut self, index: usize, ctrl: Tag): void {
         // Replicate the first Group.WIDTH control bytes at the end of
-        // the array without using a branch. If the tables smaller than
+        // the array without using a branch. If the table is smaller than
         // the group width (self.num_buckets() < Group.WIDTH),
         // `index2 = Group.WIDTH + index`, otherwise `index2` is:
         //
@@ -2158,7 +2157,7 @@ pub const FullBucketsIndices = struct {
     /// Number of full buckets left to yield.
     items: usize,
 
-    /// The index of the next full bucket.
+    /// Returns the index of the next full bucket.
     pub const next = fn(&mut self): Option(usize) {
         if (self.items == 0) return .none;
         self.items -= 1;
@@ -2182,13 +2181,13 @@ pub const FullBucketsIndices = struct {
 /// A read-only view of a table, supporting read-only lookups and iteration only.
 pub const FrozenTable = fn(comptime T: type): type {
     return struct {
-        ctrl: ^u8, // musn't be mutable so that this can be kept in a const declaration
+        ctrl: ^u8, // must not be mutable so that this can be kept in a const declaration
         bucket_mask: usize,
         items: usize,
 
         const Self = @This();
 
-        /// The element `eq` accepts among those stored with `hash`.
+        /// Returns the element stored with `hash` that satisfies `eq`, or `.none` if not found.
         pub const find = fn(&self, hash: u64, eq: impl Fn(item: &T): bool): Option(&T) {
             if (self.items == 0) return .none;
             let tag_hash: Tag = .new(hash);
@@ -2205,12 +2204,12 @@ pub const FrozenTable = fn(comptime T: type): type {
             }
         };
 
-        /// The element in full bucket `index` that sits before the control bytes.
+        /// Returns a reference to the element in full bucket `index`.
         pub const bucket = fn(&self, index: usize): &T {
             return &*(@ptrCast(^T, self.ctrl) - (index + 1));
         };
 
-        /// The number of elements.
+        /// Returns the number of elements in the table.
         pub const len = fn(&self): usize {
             return self.items;
         };
@@ -2243,8 +2242,8 @@ pub const FrozenIter = fn(comptime T: type): type {
 
 /// Iterator which returns a `Bucket` for every full bucket in a table.
 ///
-/// It must not outlive the table, and the table must not change while it's in use, except
-/// through the buckets it yields. Copying it gives an independent iterator from the same spot.
+/// It must not outlive the table, and the table must not change while it's in use, except through
+/// the buckets it yields. Copying it produces an independent iterator at the same position.
 pub const RawIter = fn(comptime T: type): type {
     return struct {
         /// Mask of full buckets in the current group. Bits are cleared from this
@@ -2279,7 +2278,7 @@ pub const RawIter = fn(comptime T: type): type {
             };
         };
 
-        /// The next full bucket.
+        /// Returns the next full bucket.
         pub const next = fn(&mut self): Option(Bucket(T)) {
             if (self.items == 0) return .none;
             self.items -= 1;
@@ -2298,7 +2297,7 @@ pub const RawIter = fn(comptime T: type): type {
             }
         };
 
-        /// The number of elements left to yield.
+        /// Returns the number of elements left to yield.
         @[inline(.always)] pub const len = fn(&self): usize {
             return self.items;
         };
@@ -2341,7 +2340,7 @@ test RawIter "over an empty table" {
     @expect(none.next().is_none());
 }
 
-/// A zeroed `seen` flag per key.
+/// Allocates a zero-initialized `seen` flag slice of length `n`.
 @[testing] const try_alloc_seen = fn(n: usize): Result([]mut bool, AllocError) {
     let seen = testing.allocator.alloc(bool, n)?;
     @memset(seen, false);
@@ -2463,7 +2462,7 @@ pub const RawExtractIf = fn(comptime T: type): type {
             return .none;
         };
 
-        /// The number of elements left to check.
+        /// Returns the number of elements left to check.
         @[inline(.always)] pub const len = fn(&self): usize {
             return self.iter.len();
         };
@@ -2546,12 +2545,12 @@ test RawExtractIf "over an empty table" {
     @expect(iter.next(all).is_none());
 }
 
-/// Helps spread the tags with a `key`
+/// Mixes `key` with a golden-ratio multiplier to spread hash tags.
 @[testing] const mix = fn(key: u64): u64 {
     return key *% 0x9e37_79b9_7f4a_7c15;
 };
 
-/// The hasher for test tables, whose buckets each hold their key as a `u64`.
+/// Hasher for test tables storing `u64` keys directly in buckets.
 @[testing] const hash_key = fn(table: &RawTableInner, index: usize): u64 {
     return mix(table.bucket(u64, index).read());
 };
@@ -2572,7 +2571,7 @@ test RawExtractIf "over an empty table" {
     return table.find_inner(mix(key), eq);
 };
 
-/// A table of `u64` keys with room for `capacity`, holding the keys `0..n`.
+/// Creates a table of `u64` keys with room for `capacity` entries, populated with `0..n`.
 @[testing] const with_keys = fn(capacity: usize, n: usize): RawTableInner {
     let mut table = RawTableInner.with_capacity(
         testing.allocator,

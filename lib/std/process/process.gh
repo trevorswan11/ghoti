@@ -1,8 +1,8 @@
-//! Utilities for interacting with processes, including the currently running one..
+//! Utilities for interacting with processes, including the current process.
 import std;
 
-/// What a value means as the process's exit code, so `main` can return it. Every sized integer
-/// implements it; see `builtin.ExitCode`.
+/// Converts a value returned from `main` into a process exit code.
+/// Implemented by every sized integer; see `builtin.ExitCode`.
 pub const ExitCode = builtin.ExitCode;
 
 test {
@@ -18,19 +18,19 @@ test {
     @expect(!@implements(bool, ExitCode));
 }
 
-/// Why `env_var` has no value to give
+/// Error returned when `env_var` cannot retrieve a variable
 pub const EnvVarError = enum : u8 {
     /// The environment has no variable by that name
     not_present,
-    /// The name is empty or holds `=` or a NUL, which no variable's name does
+    /// The name is empty or contains `=` or a NUL byte
     invalid_name,
     /// The allocator had no memory for the value
     out_of_memory,
-    /// The value isn't valid UTF-16, so it has no UTF-8 spelling (Windows only)
+    /// The value is not valid UTF-16 and cannot be converted to UTF-8 (Windows only)
     not_unicode,
 };
 
-/// Whether `name` can name an environment variable
+/// Returns whether `name` is a valid environment variable name
 const is_valid_name = fn(name: []u8): bool {
     if (name.len == 0) return false;
     for (name) |byte| {
@@ -40,8 +40,9 @@ const is_valid_name = fn(name: []u8): bool {
 };
 
 @cfg (std.os.HAS_BACKEND) {
-    /// The value of the environment variable `name`, copied into memory from `allocator`, which
-    /// the caller frees. Names are case-sensitive, except on Windows.
+    /// Returns a copy of environment variable `name`, allocated with `allocator`.
+    /// The caller owns the returned slice and must free it.
+    /// Names are case-sensitive except on Windows.
     pub const env_var = fn(
         allocator: std.mem.Allocator,
         name: []u8,
@@ -81,7 +82,7 @@ const is_valid_name = fn(name: []u8): bool {
 }
 
 @cfg (std.os.HAS_BACKEND and os != .windows) {
-    /// Finds `name=` among the `NAME=value` entries and copies what follows it
+    /// Searches `NAME=value` entries for `name=` and returns a copy of its value
     const posix_env_var = fn(
         allocator: std.mem.Allocator,
         name: []u8,
@@ -91,7 +92,7 @@ const is_valid_name = fn(name: []u8): bool {
         let mut i = 0uz;
         while (env[i] != nullptr) : (i += 1) {
             let entry = env[i];
-            // `name` holds no NUL, so a shorter entry stops the match at its end
+            // `name` contains no NUL bytes, so matching stops at the end of any shorter entry.
             let mut at = 0uz;
             while (at < name.len and entry[at] == name[at]) : (at += 1) {}
             if (at != name.len or entry[at] != '=') continue;
@@ -114,7 +115,7 @@ const is_valid_name = fn(name: []u8): bool {
     const MB_ERR_INVALID_CHARS: u32 = 0x00000008u32;
     const WC_ERR_INVALID_CHARS: u32 = 0x00000080u32;
     const ERROR_ENVVAR_NOT_FOUND: u32 = 203u32;
-    /// The longest name or value Windows keeps
+    /// Maximum length of an environment variable name or value on Windows
     const ENV_MAX: usize = 32767uz;
 
     extern("kernel32") const GetEnvironmentVariableW: extern fn(
@@ -143,7 +144,7 @@ const is_valid_name = fn(name: []u8): bool {
         used_default: ^mut i32,
     ) callconv(.winapi): i32;
 
-    /// Asks Windows for `name` in UTF-16 and gives its value back in UTF-8
+    /// Queries Windows for `name` in UTF-16 and returns its value encoded as UTF-8
     const windows_env_var = fn(
         allocator: std.mem.Allocator,
         name: []u8,
@@ -167,7 +168,7 @@ const is_valid_name = fn(name: []u8): bool {
         );
         wide_name[@intCast(usize, wide_len)] = 0;
 
-        // The size asked for counts the NUL. It can grow between asking and reading, so read again
+        // The queried capacity includes the NUL terminator; retry if it grows before reading.
         let mut cap = GetEnvironmentVariableW(wide_name.ptr, nullptr, 0u32);
         loop {
             if (cap == 0u32) return .err(.not_present);
@@ -181,13 +182,13 @@ const is_valid_name = fn(name: []u8): bool {
                 cap = got;
                 continue;
             }
-            // Nothing read is an empty value unless the variable went away in between
+            // A zero return means an empty value unless `ERROR_ENVVAR_NOT_FOUND` indicates removal.
             if (got == 0u32 and GetLastError() == ERROR_ENVVAR_NOT_FOUND) return .err(.not_present);
             return utf8_of(allocator, wide_value[..@as(usize, got)]);
         }
     };
 
-    /// `wide` as UTF-8, in memory from `allocator`
+    /// Converts UTF-16 `wide` to UTF-8, allocated with `allocator`
     const utf8_of = fn(
         allocator: std.mem.Allocator,
         wide: []u16,

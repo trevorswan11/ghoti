@@ -5,7 +5,7 @@ pub const Align = enum : i32 {
     right,
     center,
 
-    /// Converts the provided byte to an alignment character
+    /// Converts an alignment specifier byte (`<`, `>`, or `^`) to its `Align` value.
     pub const from = fn(comptime c: u8): @This() {
         return match comptime (c) {
             '<' => .left,
@@ -71,7 +71,7 @@ test Kind.is_valid "at compile time" {
     }
     const k_invalid = Kind.is_valid('z');
     @expect(k_invalid == false);
-    // `?` picks `Debug` over `Display` rather than naming a kind
+    // `?` selects `Debug` formatting instead of naming a kind.
     @expect(!Kind.is_valid('?'));
 }
 
@@ -85,16 +85,16 @@ pub const Spec = struct {
     pub width: std.Option(usize) = .none,
     pub precision: std.Option(usize) = .none,
     pub kind: std.Option(Kind) = .none, // none means default '{}'
-    /// `?`: formats through `std.fmt.Debug` rather than `std.fmt.Display`. With `#`, the
-    /// builders print one field or element per line
+    /// When set (`?`), format with `std.fmt.Debug` instead of `std.fmt.Display`.
+    /// Combined with `#`, debug builders print one field or element per line.
     pub debug: bool = false,
 
-    /// Whether `{:#?}` asked for the builders' multi-line form
+    /// Returns whether `{:#?}` multi-line formatting is enabled.
     pub const pretty = fn(&self): bool {
         return self.debug and self.alt;
     };
 
-    /// Populates the spec with parsed information from its body
+    /// Parses the format specifier body starting at `start` and populates `self`.
     pub const parse_body = fn(&mut self, comptime fmt: []u8, comptime start: usize): usize {
         comptime let mut i = start;
 
@@ -191,7 +191,7 @@ pub const Placeholder = struct {
             s.arg_idx = .some(parse_usize(fmt[digit_start..i]));
         }
 
-        // Without a colon the spec is extremely simple
+        // Without a colon, all spec fields remain at their defaults.
         if comptime (i < fmt.len and fmt[i] == ':') {
             i += 1;
             i = s.parse_body(fmt, i);
@@ -225,7 +225,7 @@ test Placeholder.parse "at compile time" {
     @expect(p_spec.spec.width == .some(8uz));
     @expect(p_spec.spec.kind == .some(Kind.x));
 
-    // `?` follows any kind and picks `Debug`
+    // `?` follows an optional kind specifier and selects `Debug`.
     const p_debug: Placeholder = .parse("{:>6?}", 0);
     @expect(p_debug.next == 6);
     @expect(p_debug.spec.debug and p_debug.spec.kind == .none);
@@ -247,8 +247,8 @@ test is_digit "at compile time" {
     @expect(da == false);
 }
 
-/// Parses a width, precision, or argument index that `is_digit` has already scanned,
-/// rejecting one too large for `usize`
+/// Parses a decimal digit slice (width, precision, or argument index) as `usize`,
+/// raising a compile error if it overflows.
 pub const parse_usize = fn(comptime digits: []u8): usize {
     return match comptime (std.fmt.parse_int(usize, digits, 10)) {
         .ok(|n|) => n,
@@ -301,10 +301,10 @@ test next_placeholder "at compile time" {
     @expect(p4 == 4);
 }
 
-/// Checks `fmt` against `arg_count` arguments at compile time according to:
-/// - A `{}` takes the next argument not yet taken by a `{}`
-/// - A `{N}` names an argument at an index
-/// - Every argument must be used at least once
+/// Validates `fmt` against `arg_count` arguments at compile time:
+/// - Implicit `{}` placeholders consume arguments sequentially.
+/// - Explicit `{N}` placeholders reference argument `N` directly.
+/// - Every argument must be referenced at least once.
 pub const validate = fn(comptime fmt: []u8, comptime arg_count: usize): void {
     comptime let mut i: usize = 0;
     comptime let mut next_implicit: usize = 0;
@@ -316,7 +316,7 @@ pub const validate = fn(comptime fmt: []u8, comptime arg_count: usize): void {
                 continue;
             }
 
-            // Placeholder.parse will compile error internally if the spec is bad
+            // `Placeholder.parse` reports a compile error if the spec is invalid.
             const parsed: Placeholder = .parse(fmt, i);
             if comptime (parsed.next > fmt.len or fmt[parsed.next - 1] != '}') {
                 @compileError("unterminated placeholder, expected '}'");
@@ -408,7 +408,7 @@ test pad "applies default and explicit alignment" {
     @expect("    hi" == backing[..stream.pos]);
 }
 
-/// Write N bytes of value `byte` to the writer
+/// Writes `byte` to `w` `n` times.
 pub const write_fill_n = fn(
     w: &mut dyn std.io.Writer,
     byte: u8,
@@ -420,8 +420,8 @@ pub const write_fill_n = fn(
     return .ok;
 };
 
-/// Writes `body` padded per `spec`, where `body[..prefix_len]` is a sign/radix prefix.
-/// The zero flag overrides fill/align and places '0's between the prefix and the digits
+/// Writes `body` padded according to `spec`, treating `body[..prefix_len]` as a sign/radix prefix.
+/// When `spec.zero` is set, it overrides fill and alignment and inserts `'0'` after the prefix.
 pub const pad_number = fn(
     w: &mut dyn std.io.Writer,
     spec: Spec,
@@ -482,7 +482,7 @@ test pad_number "places zeros after the prefix and defers to pad otherwise" {
     @expect("**42**" == backing[..stream.pos]);
 }
 
-/// Writes a literal/escaped curly brace sequence to the writer
+/// Writes `raw` to `w`, unescaping `{{` and `}}` into single braces.
 pub const write_literal = fn(
     w: &mut dyn std.io.Writer,
     raw: []u8,

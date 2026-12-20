@@ -1,6 +1,6 @@
-//! Program entry: what runs before `main` and after it returns.
+//! Program entry points and startup/exit glue around `main`.
 
-/// A `[:0]u8` as its two words, for building argument slices from raw pointers
+/// Layout-compatible representation of `[:0]u8` for building argument slices from raw pointers.
 const RawArg = extern struct {
     ptr: ^u8,
     len: usize,
@@ -8,14 +8,14 @@ const RawArg = extern struct {
 
 const Arg = [:0]u8;
 
-/// The length of a NUL-terminated string
+/// Returns the length of a NUL-terminated string.
 @[no_builtins] const c_strlen = fn(s: ^u8): usize {
     let mut n: usize = 0;
     while (s[n] != 0) : (n += 1) {}
     return n;
 };
 
-/// Fills `slots` with an argument slice per `argv` entry
+/// Populates `slots` with argument slices parsed from `argv`.
 @[no_builtins] const args_from_argv = fn(argc: usize, argv: ^^u8, slots: ^mut RawArg): []Arg {
     for (0..argc) |i| {
         slots[i] = .{ .ptr = argv[i], .len = c_strlen(argv[i]) };
@@ -23,17 +23,17 @@ const Arg = [:0]u8;
     return @sliceFromPtr(@ptrCast(^mut Arg, slots), argc);
 };
 
-/// Whether `main` takes nothing or just its arguments
+/// Returns whether `main` takes no parameters or a single `[][:0]u8` parameter.
 const takes_no_args_or_argv = fn(comptime params: []type): bool {
     return params.len == 0 or (params.len == 1 and params[0] == []Arg);
 };
 
-/// Whether a test runner takes the arguments and the tests, and gives the exit code
+/// Returns whether a test runner has signature `fn([][:0]u8, []builtin.Test): i32`.
 @[testing] const is_test_runner = fn(comptime params: []type, comptime ret: type): bool {
     return params.len == 2 and params[0] == []Arg and params[1] == []builtin.Test and ret == i32;
 };
 
-/// Runs `main` or the tests, giving the exit code
+/// Runs `main` or the test runner and returns the process exit code.
 const run = fn(args: []Arg): i32 {
     @cfg (testing) {
         const info = @typeInfo(@TypeOf(@entryTestRunner())).function;
@@ -60,7 +60,7 @@ const run = fn(args: []Arg): i32 {
 };
 
 @cfg (!testing) {
-    /// Calls `main`, passing its arguments if it takes them
+    /// Calls `main`, passing `args` if it accepts them.
     const call_main = fn(args: []Arg): @typeInfo(@TypeOf(@entryMain())).function.return_type {
         if comptime (@typeInfo(@TypeOf(@entryMain())).function.params.len == 1) {
             return @entryMain()(args);
@@ -70,8 +70,10 @@ const run = fn(args: []Arg): i32 {
         }
     };
 
-    /// The exit code `main`'s result means: its own as a `builtin.ExitCode`, or a `Result`'s
-    /// value's (`0` for `void`) or error's
+    /// Converts `main`'s return value into a process exit code.
+    ///
+    /// Supports types implementing `builtin.ExitCode`, and `Result` values whose success
+    /// (`void`, `ExitCode`, or enum) and error (`ExitCode` or enum) types map to exit codes.
     const exit_code_of = fn(result: auto): i32 {
         const Result = @TypeOf(result);
         if comptime (@implements(Result, builtin.ExitCode)) {
@@ -118,7 +120,7 @@ const run = fn(args: []Arg): i32 {
     const WANTS_ARGS = @typeInfo(@TypeOf(@entryMain())).function.params.len == 1;
 }
 
-/// No arguments, for a program that doesn't read them
+/// Returns an empty argument slice for programs that do not read arguments.
 const no_args = fn(): []Arg {
     return @sliceFromPtr(@ptrFromInt(^mut Arg, @alignOf(Arg)), 0);
 };
@@ -129,9 +131,9 @@ const no_args = fn(): []Arg {
         @export(linux_main, .{ .name = "__ghoti_linux_main" });
     }
 
-    /// The kernel leaves `argc` at the stack pointer and `argv` after it. Room
-    /// for the argument slices is taken from the stack below them, and `main`'s result becomes
-    /// the `exit_group` status.
+    /// Linux entry point. The kernel places `argc` at the stack pointer followed by `argv`.
+    /// Reserves space for argument slices below the stack pointer, calls `__ghoti_linux_main`,
+    /// and passes its return value to `exit_group`.
     @[naked] const linux_start = fn() callconv(.c): void {
         @cfg (arch == .x86_64) {
             asm {
@@ -250,12 +252,12 @@ const no_args = fn(): []Arg {
         }
     };
 
-    /// The environment, the null-terminated list after `argv`'s
+    /// Pointer to the null-terminated environment list following `argv`.
     export let mut __ghoti_environ: ^^u8 = nullptr; // exported for `std.process`
 
     const linux_main = fn(argc: c_int, argv: ^^u8, slots: ^mut RawArg) callconv(.c): c_int {
         __ghoti_environ = argv + @intCast(usize, argc) + 1;
-        // `threadlocal` needs the thread pointer set before anything reads one
+        // Set the thread pointer before any `threadlocal` variable is accessed.
         @cfg (arch == .x86_64 or arch == .aarch64) {
             init_tls(@intCast(usize, argc), argv);
         }
@@ -265,10 +267,10 @@ const no_args = fn(): []Arg {
     @cfg (arch == .x86_64 or arch == .aarch64) {
         // <elf.h>
         const AT_NULL: usize = 0;
-        const AT_PHDR: usize = 3; /// where the program headers were loaded
-        const AT_PHNUM: usize = 5; /// how many program headers there are
-        const PT_PHDR: u32 = 6; /// the program header table itself
-        const PT_TLS: u32 = 7; /// the thread-local storage template
+        const AT_PHDR: usize = 3; /// Address of the loaded program header table.
+        const AT_PHNUM: usize = 5; /// Number of program headers.
+        const PT_PHDR: u32 = 6; /// Program header table entry.
+        const PT_TLS: u32 = 7; /// Thread-local storage template segment.
 
         const ElfPhdr = extern struct {
             p_type: u32,
@@ -285,9 +287,9 @@ const no_args = fn(): []Arg {
             return (x + alignment - 1) & ~(alignment - 1);
         };
 
-        /// Gives the main thread its static thread-local storage from the executable's `PT_TLS` template.
+        /// Initializes static thread-local storage for the main thread from the `PT_TLS` segment.
         @[no_builtins] const init_tls = fn(argc: usize, argv: ^^u8): void {
-            // The environment and then the auxiliary vector follow `argv` to find program headers
+            // Walk past the environment list to reach the aux vector and locate program headers.
             const word = @sizeOf(usize);
             let mut at = @intFromPtr(argv) + (argc + 1) * word;
             while (*@ptrFromInt(^usize, at) != 0) : (at += word) {}
@@ -303,7 +305,7 @@ const no_args = fn(): []Arg {
             }
             if (phdr_addr == 0) return;
 
-            // A position-independent executable runs away from the addresses it was linked at
+            // Compute the load bias for position-independent executables.
             let mut bias: usize = 0;
             let mut tls_at: usize = phnum;
             for (0..phnum) |i| {
@@ -319,7 +321,7 @@ const no_args = fn(): []Arg {
             let template = @intCast(usize, tls.p_vaddr) + bias;
 
             @cfg (arch == .x86_64) {
-                // The block ends at the thread pointer, whose first word points at it
+                // x86_64 variant II: TLS block precedes the thread pointer, which points to itself.
                 let block_len = align_up(mem_len, alignment);
                 let base = map_zeroed(alignment + block_len + word);
                 let tp = align_up(base + block_len, alignment);
@@ -327,7 +329,7 @@ const no_args = fn(): []Arg {
                 *@ptrFromInt(^mut usize, tp) = tp;
                 set_thread_pointer(tp);
             } else @cfg (arch == .aarch64) {
-                // A two-word control block at the thread pointer, then the block
+                // AArch64 variant I: two-word TCB at the thread pointer, followed by the TLS block.
                 let tcb_len = align_up(2 * word, alignment);
                 let base = map_zeroed(alignment + tcb_len + mem_len);
                 let tp = align_up(base, alignment);
@@ -336,14 +338,14 @@ const no_args = fn(): []Arg {
             }
         };
 
-        /// `.tdata`'s initial values; the rest of the block stays zeroed for `.tbss`
+        /// Copies initial `.tdata` bytes; the remainder stays zeroed for `.tbss`.
         @[no_builtins] const copy_bytes = fn(dst: usize, src: usize, len: usize): void {
             for (0..len) |i| {
                 *@ptrFromInt(^mut u8, dst + i) = *@ptrFromInt(^u8, src + i);
             }
         };
 
-        /// Zeroed read-write pages, by raw `mmap` since the program may not import std
+        /// Maps zeroed read-write pages via raw `mmap` (usable before `std` is imported).
         const map_zeroed = fn(len: usize): usize {
             const prot: usize = 0x3; // PROT_READ | PROT_WRITE
             const flags: usize = 0x22; // MAP_PRIVATE | MAP_ANONYMOUS
@@ -395,7 +397,7 @@ const no_args = fn(): []Arg {
                     ),
                 };
             }
-            // A failed call returns a negated errno, and nothing works without the storage
+            // `mmap` returns a negated errno on failure; TLS setup cannot proceed without it.
             if (ret > @bitCast(usize, -4096z)) @trap();
             return ret;
         };
@@ -452,7 +454,7 @@ const no_args = fn(): []Arg {
     const MEM_COMMIT_RESERVE: u32 = 0x3000;
     const PAGE_READWRITE: u32 = 4;
 
-    /// Zeroed, writable pages for `size` bytes
+    /// Allocates `size` bytes of zeroed read-write memory.
     const alloc = fn(size: usize): ^mut u8 {
         let pages = VirtualAlloc(
             nullptr,
@@ -460,7 +462,7 @@ const no_args = fn(): []Arg {
             MEM_COMMIT_RESERVE,
             PAGE_READWRITE,
         );
-        // With no memory for its arguments the program can't start
+        // Cannot start without memory for command-line arguments.
         if (!pages) @trap();
         return @ptrCast(^mut u8, pages);
     };
@@ -469,8 +471,8 @@ const no_args = fn(): []Arg {
         return c == ' ' or c == '\t';
     };
 
-    /// Splits the UTF-8 command line `line` as `CommandLineToArgvW` does and gives the count.
-    /// With `write`, each argument goes NUL-terminated to `out` and its slice to `slots`.
+    /// Splits a UTF-8 command line using `CommandLineToArgvW` rules and returns the argument count.
+    /// When `write` is `true`, writes NUL-terminated arguments to `out` and slices to `slots`.
     @[no_builtins] const split_command_line = fn(
         line: []u8,
         write: bool,
@@ -583,7 +585,7 @@ const no_args = fn(): []Arg {
         return count;
     };
 
-    /// The process's arguments, from its UTF-16 command line
+    /// Parses the process's UTF-16 command line into UTF-8 argument slices.
     const windows_args = fn(): []Arg {
         let wide = GetCommandLineW();
         let len = WideCharToMultiByte(CP_UTF8, 0, wide, -1, nullptr, 0, nullptr, nullptr);
@@ -591,9 +593,9 @@ const no_args = fn(): []Arg {
             return no_args();
         }
         let bytes = @intCast(usize, len);
-        // One block for the program's lifetime, sized for the most arguments a line this long
-        // holds: blanks separate them, so at most `bytes / 2 + 1`, each at most its own text
-        // plus a NUL. The slices come first, where the block's page alignment suits them
+        // Allocate one lifetime buffer sized for the worst case: at most `bytes / 2 + 1`
+        // arguments (separated by blanks), each up to its own text plus a NUL byte.
+        // Slices come first to inherit page alignment.
         let max_args = bytes / 2 + 1;
         let slots_size = max_args * @sizeOf(RawArg);
         let block = alloc(slots_size + bytes + bytes + max_args);
@@ -606,9 +608,9 @@ const no_args = fn(): []Arg {
         return @sliceFromPtr(@ptrCast(^mut Arg, slots), count);
     };
 
-    /// The program's exit code; a linked MinGW runtime calls it and exits through `exit`
+    /// Windows entry wrapper returning the exit code (called by MinGW runtime if linked).
     const windows_main = fn() callconv(.c): c_int {
-        // `fninit` gives x87 the full 64-bit significand other targets start with
+        // `fninit` sets x87 to 64-bit significand precision to match other targets.
         @cfg (arch == .x86 or arch == .x86_64) {
             asm { template: "fninit", clobbers: ("fpsr", "fpcr", "dirflag"), options: (volatile) };
         }
@@ -619,7 +621,7 @@ const no_args = fn(): []Arg {
         }
     };
 
-    /// The process entry when no C runtime is linked, which Windows calls with no arguments
+    /// Bare Windows entry point when no C runtime is linked (invoked with no arguments).
     const windows_start = fn() callconv(.c): noreturn {
         ExitProcess(@bitCast(u32, windows_main()));
     };
@@ -628,7 +630,7 @@ const no_args = fn(): []Arg {
         @export(freestanding_main, .{ .name = "main" });
     }
 
-    /// With no C runtime there are no arguments to read
+    /// Entry point for freestanding and UEFI targets (no arguments available).
     const freestanding_main = fn() callconv(.c): c_int {
         return run(no_args());
     };
@@ -643,14 +645,14 @@ const no_args = fn(): []Arg {
         @export(posix_main, .{ .name = "main" });
     }
 
-    /// The C runtime's `main`
+    /// C runtime entry point.
     const posix_main = fn(argc: c_int, argv: ^^u8) callconv(.c): c_int {
         if comptime (!WANTS_ARGS) {
             return run(no_args());
         } else {
             let n = @intCast(usize, argc);
             let block = malloc(n * @sizeOf(RawArg) + 1);
-            // With no memory for its arguments the program can't start
+            // Cannot start without memory for command-line arguments.
             if (!block) @trap();
             let slots = @ptrCast(^mut RawArg, block);
             return run(args_from_argv(n, argv, slots));

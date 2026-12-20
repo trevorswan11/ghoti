@@ -10,7 +10,7 @@ const Fnv1a = fn(comptime T: type, comptime _prime: T, comptime _offset: T): typ
 };
 
 impl(T: type, prime: T, offset: T) std.hash.Hasher for Fnv1a(T, prime, offset) {
-    /// The seed is folded into the offset basis, so a seed of 0 gives the reference FNV-1a
+    /// XORs `seed` into the offset basis, so a seed of 0 produces the reference FNV-1a.
     pub const new = fn(seed: u64): @This() {
         return .{ .value = offset ^ @truncate(T, seed) };
     };

@@ -1,4 +1,4 @@
-//! Spans of time and clock utilities
+//! Time spans and monotonic clock utilities.
 import std;
 
 // Divisions of a nanosecond.
@@ -31,13 +31,13 @@ pub const S_PER_HOUR = S_PER_MIN * 60;
 pub const S_PER_DAY = S_PER_HOUR * 24;
 pub const S_PER_WEEK = S_PER_DAY * 7;
 
-/// A span of time in whole nanoseconds, never negative.
-/// All arithmetic saturates rather than wraps
+/// Non-negative span of time stored in whole nanoseconds.
+/// All arithmetic saturates instead of wrapping.
 @[derive(std.cmp.Comparable, std.hash.Hashable)] pub const Duration = struct {
     pub nanos: u64,
 
-    pub const ZERO: Duration = .{ .nanos = 0 }; /// No time at all
-    pub const FOREVER: Duration = .{ .nanos = std.math.max_int(u64) }; /// The longest span there is
+    pub const ZERO: Duration = .{ .nanos = 0 }; /// Zero-length duration.
+    pub const FOREVER: Duration = .{ .nanos = std.math.max_int(u64) }; /// Maximum duration.
 
     pub const from_nanos = fn(nanos: u64): Duration {
         return .{ .nanos = nanos };
@@ -55,33 +55,33 @@ pub const S_PER_WEEK = S_PER_DAY * 7;
         return scaled(nanos, NS_PER_S);
     };
 
-    /// The whole microseconds in it
+    /// Returns the duration truncated to whole microseconds.
     pub const as_us = fn(self): u64 {
         return self.nanos / NS_PER_US;
     };
 
-    /// The whole milliseconds in it
+    /// Returns the duration truncated to whole milliseconds.
     pub const as_ms = fn(self): u64 {
         return self.nanos / NS_PER_MS;
     };
 
-    /// The whole seconds in it
+    /// Returns the duration truncated to whole seconds.
     pub const as_secs = fn(self): u64 {
         return self.nanos / NS_PER_S;
     };
 
-    /// Both spans together, or `FOREVER` when that overflows
+    /// Adds two durations, saturating at `FOREVER` on overflow.
     pub const plus = fn(self, other: Duration): Duration {
         let .{ |ns|, |overflowed| } = @addWithOverflow(self.nanos, other.nanos);
         return .{ .nanos = if (overflowed) std.math.max_int(u64) else ns };
     };
 
-    /// What's left after taking `other` away, or `ZERO` when it's longer
+    /// Subtracts `other` from `self`, saturating at `ZERO` on underflow.
     pub const minus = fn(self, other: Duration): Duration {
         return .{ .nanos = if (other.nanos > self.nanos) 0 else self.nanos - other.nanos };
     };
 
-    /// The span `n` times over, or `FOREVER` when that overflows
+    /// Multiplies the duration by `n`, saturating at `FOREVER` on overflow.
     pub const times = fn(self, n: u64): Duration {
         return scaled(self.nanos, n);
     };
@@ -115,28 +115,28 @@ test Duration "compares by length" {
     @expect(Duration.millis(2).max(Duration.micros(5)) == Duration.millis(2));
 }
 
-/// A point on the monotonic clock. Only its distance from another `Instant` means anything
+/// Point on a monotonic clock. Meaningful only relative to another `Instant`.
 @[derive(std.cmp.Comparable, std.hash.Hashable)] pub const Instant = struct {
     pub nanos: u64,
 
     @cfg (std.os.HAS_BACKEND) {
-        /// Where the monotonic clock is now
+        /// Returns the current monotonic clock reading.
         pub const now = fn(): Instant {
             return .{ .nanos = std.os.monotonic_ns() };
         };
 
-        /// How long ago this was, as the clock reads now
+        /// Returns the duration elapsed since `self`.
         pub const elapsed = fn(self): Duration {
             return now().since(self);
         };
     }
 
-    /// The span from `earlier` to this, or `zero` when `earlier` is actually later
+    /// Returns the duration from `earlier` to `self`, or `Duration.ZERO` if `earlier` is later.
     pub const since = fn(self, earlier: Instant): Duration {
         return .{ .nanos = if (earlier.nanos > self.nanos) 0 else self.nanos - earlier.nanos };
     };
 
-    /// The point `d` after this one, the last representable point when that overflows
+    /// Returns the instant `d` after `self`, saturating at the maximum value on overflow.
     pub const after = fn(self, d: Duration): Instant {
         return .{ .nanos = Duration.from_nanos(self.nanos).plus(d).nanos };
     };
@@ -152,7 +152,7 @@ test Instant "measures spans and moves forward" {
 }
 
 @cfg (std.os.HAS_BACKEND) {
-    /// Blocks the thread for at least `d`
+    /// Blocks the current thread for at least `d`.
     pub const sleep = fn(d: Duration): void {
         std.os.sleep_until_ns(Instant.now().after(d).nanos);
     };

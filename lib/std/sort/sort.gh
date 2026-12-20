@@ -1,12 +1,11 @@
-//! In-place sorting of slices, and of index ranges through a context.
+//! In-place sorting for slices and index-based contexts.
 //!
-//! Every slice sort takes the item type, the items, and a `less_than(lhs: &T, rhs: &T)` function,
-//! and sorts in ascending order of `less_than`. Without one it sorts ascending by `<`, through
-//! `std.cmp.PartialComparable`, so `pdq(T, items)` sorts any comparable type. The comparator takes
-//! references so large items aren't copied for every comparison.
+//! Slice sorts take the element type, slice, and an optional `less_than(lhs: &T, rhs: &T): bool`
+//! comparator (defaulting to `<` via `std.cmp.PartialComparable`). Comparators take references
+//! to avoid copying large elements.
 //!
-//! The `_context` variants sort the index range `[a, b)` of a context with `less_than(i, j)` and
-//! `swap(i, j)` methods, for data that isn't one slice, such as parallel arrays.
+//! The `_context` variants sort the index range `[a, b)` of a `SortContext`, which supports
+//! non-slice layouts such as parallel arrays.
 //!
 //! Based on: https://codeberg.org/ziglang/zig/src/tag/0.16.0/lib/std/sort.zig
 //! Zig is licensed under the MIT license
@@ -25,13 +24,13 @@ test {
     import "stable.gh";
 }
 
-/// Specializes how comparisons and swaps should occur for arbitrary data
+/// Interface abstracting comparisons and swaps over indexable data.
 pub const SortContext = interface {
     pub const less_than = fn(self, a: usize, b: usize): bool;
     pub const swap = fn(self, a: usize, b: usize): void;
 };
 
-/// Adapts a slice and a less-than function to the index-based `_context` interface
+/// Adapter exposing a slice and comparator as a `SortContext`.
 pub const SliceContext = fn(comptime T: type, comptime LessThan: type): type {
     return struct {
         items: []mut T,
@@ -51,7 +50,7 @@ impl(T: type, LessThan: type) SortContext for SliceContext(T, LessThan) {
     };
 }
 
-/// Wraps `items` so the `_context` sorts can order it with `less_than(lhs, rhs)`
+/// Wraps `items` and `less_than` as a `SliceContext` for `_context` sort functions.
 pub const slice_context = fn(
     comptime T: type,
     items: []mut T,
@@ -70,7 +69,7 @@ pub const insertion = fn(
     insertion_context(0, items.len, slice_context(T, items, less_than));
 };
 
-/// `insertion` over the index range `[a, b)` of `context`
+/// Sorts the index range `[a, b)` of `context` using insertion sort.
 pub const insertion_context = fn(a: usize, b: usize, context: impl SortContext): void {
     @assert(a <= b);
     let mut i = a + 1;
@@ -91,7 +90,7 @@ pub const heap = fn(
     heap_context(0, items.len, slice_context(T, items, less_than));
 };
 
-/// `heap` over the index range `[a, b)` of `context`
+/// Sorts the index range `[a, b)` of `context` using heapsort.
 pub const heap_context = fn(a: usize, b: usize, context: impl SortContext): void {
     @assert(a <= b);
     // Build the heap in linear time
@@ -110,11 +109,11 @@ pub const heap_context = fn(a: usize, b: usize, context: impl SortContext): void
     }
 };
 
-/// Restores the heap property below `target` in the heap `[a, b)`
+/// Restores the max-heap property below `target` in `[a, b)`.
 const sift_down = fn(a: usize, target: usize, b: usize, context: impl SortContext): void {
     let mut cur = target;
-    // Children of offset `k` are at offsets `2k + 1` and `2k + 2`
-    let half = (b - a) / 2; // check against half the length to prevent overflow
+    // Children of offset `k` are at offsets `2k + 1` and `2k + 2`.
+    let half = (b - a) / 2; // Compare against half the length to avoid overflow.
     while (cur - a < half) {
         let mut child = 2 * (cur - a) + a + 1;
         if (child + 1 < b and context.less_than(child, child + 1)) child += 1;
@@ -124,7 +123,7 @@ const sift_down = fn(a: usize, target: usize, b: usize, context: impl SortContex
     }
 };
 
-/// Whether `items` is in ascending order of `less_than`
+/// Returns whether `items` is sorted in ascending order according to `less_than`.
 pub const is_sorted = fn(
     comptime T: type,
     items: []T,
@@ -160,7 +159,7 @@ test is_sorted {
     @expect(!is_sorted(u8, "zyxw", asc(u8)));
 }
 
-/// A comparator for ascending order by `<`, which every sort here uses when given none
+/// Default ascending comparator using `<`.
 pub const asc = fn(
     comptime T: type,
 ): fn(lhs: &T, rhs: &T): bool where T: std.cmp.PartialComparable {
@@ -169,7 +168,7 @@ pub const asc = fn(
     };
 };
 
-/// A comparator for descending order by `>`
+/// Descending comparator using `>`.
 pub const desc = fn(
     comptime T: type,
 ): fn(lhs: &T, rhs: &T): bool where T: std.cmp.PartialComparable {
@@ -196,7 +195,7 @@ pub const desc = fn(
     }
 };
 
-/// Sorts a copy of `input` with every algorithm, ascending and descending, against `expected`
+/// Sorts a copy of `input` ascending and descending with every algorithm against `expected`.
 @[testing] const check = fn(input: []i32, expected: []i32): void {
     for (algorithms) |algorithm| {
         let mut buf: [16]i32 = undefined;
@@ -226,7 +225,7 @@ test "sort small inputs" {
     check(&.{ 2, -5, 9, 0, 9, -5, 3 }, &.{ -5, -5, 0, 2, 3, 9, 9 });
 }
 
-/// Fills `items` with pseudorandom values in `[0, modulus)`
+/// Fills `items` with pseudorandom values in `[0, modulus)`.
 @[testing] const fill_random = fn(items: []mut i32, seed: u32, modulus: u32): void {
     let mut rng = std.random.Xorshift64.new(@intCast(u64, seed));
     for (items) |&mut item| {
@@ -234,7 +233,7 @@ test "sort small inputs" {
     }
 };
 
-/// Fills `items` with `0, 1, 2, ...`, each value taken modulo `modulus`, reversed if `descending`
+/// Fills `items` with `0, 1, 2, ...` modulo `modulus` (reversed if `descending`).
 @[testing] const fill_pattern = fn(items: []mut i32, modulus: usize, descending: bool): void {
     for (items, 0..) |&mut item, i| {
         let k = if (descending) items.len - i else i;
@@ -282,7 +281,7 @@ test "sort large inputs" {
     age: u8,
 };
 
-/// Picks the field to order people by
+/// Selects the `Person` field to compare by.
 @[testing] const ByField = enum { name, age };
 
 @[testing] const person_less_than = fn(field: ByField, lhs: Person, rhs: Person): bool {
@@ -370,7 +369,7 @@ test "sort with a capturing closure" {
 }
 
 test "sorts stay in bounds with an inconsistent comparator" {
-    // Claims every item is less than every other. The order is meaningless, but sorting must finish
+    // Always returns true; the order is meaningless, but sorting must terminate safely.
     let always = fn(lhs: &i32, rhs: &i32): bool {
         _ = lhs;
         _ = rhs;
@@ -457,7 +456,7 @@ test "stable sort keeps equal items in order across merges" {
     }
 }
 
-/// Orders two parallel arrays by the first, through only `less_than` and `swap` on indices
+/// Orders two parallel arrays by `keys`, swapping both arrays together.
 @[testing] const ParallelContext = struct {
     keys: []mut u8,
     values: []mut u8,

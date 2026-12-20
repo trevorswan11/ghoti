@@ -1,4 +1,4 @@
-//! A bump allocator that is entirely based off of a backing buffer rather than the OS.
+//! A bump allocator backed by a caller-provided buffer rather than the OS.
 //!
 //! Based on MIT licensed implementations:
 //! - https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/std/heap/FixedBufferAllocator.zig
@@ -15,34 +15,34 @@ const Alignment = mem.Alignment;
 /// Only the most recent allocation can be grown, shrunk, or reclaimed by
 /// `free`; freeing anything else is a no-op until `reset`. Not thread safe.
 pub const FixedBufferAllocator = struct {
-    /// The memory allocations are carved from. It must outlive the allocator.
+    /// Backing buffer from which allocations are carved. Must outlive this allocator.
     pub buffer: []mut u8,
-    /// Offset into `buffer` of the first byte not yet handed out.
+    /// Byte offset into `buffer` where the next allocation begins.
     pub end_index: usize = 0uz,
 
     pub const new = fn(memory: []mut u8): FixedBufferAllocator {
         return .{ .buffer = memory };
     };
 
-    /// The `Allocator` view of this instance. `self` must outlive it.
+    /// Returns an `Allocator` interface backed by this instance. `self` must outlive it.
     pub const allocator = fn(&mut self): Allocator {
         return .{ .vtable = self };
     };
 
-    /// Forgets every allocation, making the whole buffer available again.
-    /// Invalidates all pointers handed out by this allocator in the past.
+    /// Resets the allocator, making the entire buffer available again.
+    /// Invalidates all previously returned pointers.
     pub const reset = fn(&mut self): void {
         self.end_index = 0uz;
     };
 
-    /// Whether `ptr` points into `buffer`
+    /// Returns true if `ptr` falls within `buffer`.
     pub const owns_ptr = fn(&self, ptr: ^opaque): bool {
         let base = @intFromPtr(self.buffer.ptr);
         let addr = @intFromPtr(ptr);
         return addr >= base and addr - base < self.buffer.len;
     };
 
-    /// Whether all of `slice` lies inside `buffer`
+    /// Returns true if the entire `slice` lies within `buffer`.
     pub const owns_slice = fn(&self, slice: []auto): bool {
         let base = @intFromPtr(self.buffer.ptr);
         let addr = @intFromPtr(slice.ptr);
@@ -50,8 +50,8 @@ pub const FixedBufferAllocator = struct {
             slice.len <= self.buffer.len - (addr - base);
     };
 
-    /// Whether `slice` ends exactly where the next allocation would start, so
-    /// it can still be resized or reclaimed.
+    /// Returns true if `slice` ends at the bump cursor and can therefore be
+    /// resized or reclaimed in place.
     ///
     /// This has false negatives when padding for alignment was inserted before
     /// the last allocation and `slice` covers that padding.
@@ -92,9 +92,9 @@ impl mem.AllocatorVTable for FixedBufferAllocator {
             "memory is not from this allocator",
         );
 
-        // Earlier allocations can't move the end
+        // Only the most recent allocation can move `end_index`.
         if (!self.is_last_allocation(memory)) {
-            // Shrinking in place just leaves the tail unused
+            // Shrinking an earlier allocation leaves its trailing bytes unused.
             return new_len <= memory.len;
         }
         let start = self.end_index - memory.len;

@@ -7,8 +7,8 @@ pub const AllocError = enum : u8 {
 const Alignment = std.mem.Alignment;
 const Layout = std.mem.Layout;
 
-/// The address handed out for zero-byte allocations: aligned for `T`, never
-/// null, and never dereferenced. These never reach an implementation.
+/// Sentinel address returned for zero-byte allocations: properly aligned for
+/// `T`, non-null, and never dereferenced. Zero-byte requests bypass the vtable.
 const dangling = fn(comptime T: type): ^mut T {
     return @ptrFromInt(^mut T, Alignment.of(T).backward(std.math.max_int(usize)));
 };
@@ -17,7 +17,7 @@ pub const AllocatorVTable = interface {
     /// Return a pointer to `len` bytes with specified `alignment`, or return
     /// `none` indicating the allocation failed.
     ///
-    /// `new_len` must be greater than zero.
+    /// `len` must be greater than zero.
     pub const alloc = fn(
         &mut self,
         len: usize,
@@ -54,11 +54,11 @@ pub const AllocatorVTable = interface {
     /// the original `alloc` call.
     ///
     /// A non-`none` return value indicates the resize was successful. The
-    /// allocation may have same address, or may have been relocated. In either
-    /// case, the allocation now has size of `new_len`. A `none` return value
+    /// allocation may have the same address, or may have been relocated. In either
+    /// case, the allocation now has a size of `new_len`. A `none` return value
     /// indicates that the resize would be equivalent to allocating new memory,
     /// copying the bytes from the old memory, and then freeing the old memory.
-    /// In such case, it is more efficient for the caller to perform the copy.
+    /// In that case, it is more efficient for the caller to perform the copy.
     ///
     /// `new_len` must be greater than zero.
     pub const remap = fn(
@@ -85,7 +85,8 @@ pub const AllocatorVTable = interface {
 
 /// The standard memory allocation interface.
 ///
-/// Frees instead of resizing to zero.
+/// Resizing or remapping to length 0 frees the allocation instead of passing
+/// a zero-length request to the vtable.
 pub const Allocator = struct {
     pub vtable: ^mut dyn AllocatorVTable,
 
@@ -141,7 +142,7 @@ pub const Allocator = struct {
         return self.create_with_ret_addr(T, @returnAddress());
     };
 
-    /// `create`, reporting `ret_addr` to the implementation as the caller.
+    /// Same as `create`, forwarding `ret_addr` as the caller return address.
     pub const create_with_ret_addr = fn(
         self,
         comptime T: type,
@@ -181,7 +182,7 @@ pub const Allocator = struct {
         return self.alloc_with_ret_addr(T, len, @returnAddress());
     };
 
-    /// `alloc`, reporting `ret_addr` to the implementation as the caller.
+    /// Same as `alloc`, forwarding `ret_addr` as the caller return address.
     pub const alloc_with_ret_addr = fn(
         self,
         comptime T: type,
@@ -212,7 +213,7 @@ pub const Allocator = struct {
         return self.alloc_layout_with_ret_addr(layout, @returnAddress());
     };
 
-    /// `alloc_layout`, reporting `ret_addr` to the implementation as the caller.
+    /// Same as `alloc_layout`, forwarding `ret_addr` as the caller return address.
     pub const alloc_layout_with_ret_addr = fn(
         self,
         layout: Layout,
@@ -235,7 +236,7 @@ pub const Allocator = struct {
         return self.free_layout_with_ret_addr(mem, layout, @returnAddress());
     };
 
-    /// `free_layout`, reporting `ret_addr` to the implementation as the caller.
+    /// Same as `free_layout`, forwarding `ret_addr` as the caller return address.
     pub const free_layout_with_ret_addr = fn(
         self,
         mem: []mut u8,
@@ -254,10 +255,10 @@ pub const Allocator = struct {
         return self.free_with_ret_addr(mem, @returnAddress());
     };
 
-    /// `free`, reporting `ret_addr` to the implementation as the caller.
+    /// Same as `free`, forwarding `ret_addr` as the caller return address.
     ///
-    /// A sentinel-terminated slice (from `dupeZ`) frees its terminator too, so
-    /// the implementation sees the same length that was allocated.
+    /// For sentinel-terminated slices (such as from `dupeZ`), the terminator is
+    /// included in the freed size so the vtable sees the originally allocated length.
     pub const free_with_ret_addr = fn(self, mem: []mut auto, ret_addr: usize): void {
         const info = @typeInfo(@TypeOf(mem));
         const T = info.slice.child;
@@ -307,11 +308,11 @@ pub const Allocator = struct {
     /// without copying bytes (for example by remapping pages).
     ///
     /// A non-`none` return value indicates the resize was successful. The
-    /// allocation may have same address, or may have been relocated. In either
-    /// case, the allocation now has size of `new_len`. A `none` return value
+    /// allocation may have the same address, or may have been relocated. In either
+    /// case, the allocation now has a size of `new_len`. A `none` return value
     /// indicates that the resize would be equivalent to allocating new memory,
     /// copying the bytes from the old memory, and then freeing the old memory.
-    /// In such case, it is more efficient for the caller to perform the copy.
+    /// In that case, it is more efficient for the caller to perform the copy.
     ///
     /// `new_len` may be 0, in which case the allocation is freed.
     pub const remap = fn(self, mem: []mut auto, new_len: usize): std.Option(
@@ -320,7 +321,7 @@ pub const Allocator = struct {
         return self.remap_with_ret_addr(mem, new_len, @returnAddress());
     };
 
-    /// `remap`, reporting `ret_addr` to the implementation as the caller.
+    /// Same as `remap`, forwarding `ret_addr` as the caller return address.
     pub const remap_with_ret_addr = fn(
         self,
         mem: []mut auto,
@@ -364,8 +365,8 @@ pub const Allocator = struct {
         return self.realloc_with_ret_addr(mem, new_len, @returnAddress());
     };
 
-    /// `realloc`, reporting `ret_addr` to the implementation as the caller of
-    /// every underlying remap, alloc, and free.
+    /// Same as `realloc`, forwarding `ret_addr` as the caller return address for
+    /// every underlying `remap`, `alloc`, and `free`.
     pub const realloc_with_ret_addr = fn(
         self,
         mem: []mut auto,
@@ -401,7 +402,8 @@ pub const Allocator = struct {
         return .ok(new_buf);
     };
 
-    /// Copies `slice` to newly allocated memory, appending a null terminator. Caller owns the memory.
+    /// Copies `slice` to newly allocated memory and appends a null terminator.
+    /// Caller owns the returned slice.
     pub const dupeZ = fn(self, comptime T: type, slice: []T): std.Result([:0]mut T, AllocError) {
         let .{ |len_with_null|, |len_with_null_overflowed| } = @addWithOverflow(slice.len, 1uz);
         if (len_with_null_overflowed) {
@@ -411,7 +413,7 @@ pub const Allocator = struct {
         @memcpy(new_buf[..slice.len], slice);
         new_buf[slice.len] = @bitCast(0);
 
-        // The same slice without the terminator in its length
+        // Reinterpret as a sentinel-terminated slice excluding the terminator from `len`.
         let mut terminated = new_buf[..slice.len];
         return .ok(*@ptrCast(^mut [:0]mut T, ^mut terminated));
     };
@@ -420,7 +422,7 @@ pub const Allocator = struct {
 @cfg (std.os.HAS_BACKEND) {
     @[testing] const FailingAllocator = std.testing.FailingAllocator;
 
-    /// The `ret_addr` each typed `Allocator` method reported, per operation.
+    /// Recorded `ret_addr` values forwarded by each typed `Allocator` method.
     @[testing] const Sites = struct {
         pub create: usize,
         pub destroy: usize,
@@ -437,7 +439,7 @@ pub const Allocator = struct {
         pub free_layout: usize,
     };
 
-    /// Records the last `ret_addr` each operation received
+    /// Test allocator that records the most recent `ret_addr` received per operation.
     @[testing] const RecordingAllocator = struct {
         pub last_alloc: usize = 0uz,
         pub last_resize: usize = 0uz,
@@ -448,7 +450,7 @@ pub const Allocator = struct {
             return .{ .vtable = self };
         };
 
-        /// Runs every typed method once and records what the implementation saw.
+        /// Calls each typed `Allocator` method once and returns the recorded `ret_addr` values.
         @[inline(.never), testing] pub const exercise = fn(
             &mut self,
             comptime variant: usize,
@@ -613,14 +615,14 @@ pub const Allocator = struct {
         a.free_layout(mem, layout);
         @expect(!state.has_induced_failure);
 
-        // A real request still does, and fails
+        // Non-zero requests still reach the vtable and fail.
         @expect(a.alloc_layout(.from_size_align(1, 1)) == .err);
         @expect(state.has_induced_failure);
     }
 
     test Allocator "zero-byte requests never reach the implementation" {
-        // Every request that reaches this allocator fails, so success here
-        // means `Allocator` answered it without the vtable.
+        // FailingAllocator fails on the first call, so succeeding below verifies
+        // that `Allocator` handled zero-byte requests without invoking the vtable.
         let mut state: FailingAllocator(.{ .fail_index = .some(0uz) }) =
             .new(std.heap.page_allocator);
         let a = state.allocator();
@@ -650,7 +652,7 @@ pub const Allocator = struct {
         @expect(!state.has_induced_failure, "nothing reached the implementation");
         @expect(state.allocations == 0uz and state.deallocations == 0uz);
 
-        // A real request still does.
+        // Non-zero requests still reach the vtable and fail.
         @expect(a.alloc(u8, 1uz) == .err);
         @expect(state.has_induced_failure);
     }

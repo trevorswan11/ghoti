@@ -33,18 +33,18 @@ extern const __ghoti_test_take_skipped: fn(): bool;
 
     pub const TestingAllocator = std.heap.GeneralPurposeAllocator(ALLOCATOR_CONFIG);
 
-    /// The state behind `allocator`. The test runner checks it for leaks after
-    /// every test and empties it before the next.
+    /// Backing state for `allocator`. The test runner checks for leaks after each test and
+    /// resets it before the next.
     pub let mut allocator_instance: TestingAllocator = .{ .backing = std.heap.page_allocator };
 
-    /// A general purpose debug allocator for tests. Checks memory leaks and misuse,
-    /// failing with each problem reported at the end of a test.
+    /// General-purpose debug allocator for tests. Checks for leaks and misuse and reports
+    /// any failures at the end of each test.
     pub let allocator: std.mem.Allocator = .{ .vtable = ^mut allocator_instance };
 
-    /// Misuses `allocator` caught in the running test
+    /// Number of allocator misuses recorded during the current test.
     let mut misuses: usize = 0;
-    /// The first few misuses of the running test, printed once it ends so a
-    /// test that provokes misuse on purpose can clear `misuses` and stay quiet
+    /// Stores the first few misuses until the test ends, allowing tests that intentionally
+    /// trigger misuse to reset `misuses` without emitting failure output.
     const MAX_MISUSE_REPORTS = 4uz;
     let mut misuse_reports: [MAX_MISUSE_REPORTS]gpa.SafetyReport = undefined;
 
@@ -55,7 +55,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         misuses += 1;
     };
 
-    /// Leaks found when the running test's allocator is emptied
+    /// Leak tracking state populated when the test allocator is torn down.
     const MAX_LEAK_REPORTS = 8uz;
     let mut leaks: usize = 0;
     let mut leaked_bytes: usize = 0;
@@ -80,16 +80,16 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         }
     };
 
-    let mut current: Test = undefined; /// The test being run
-    let mut header_printed = false; /// Whether the current test's header has been printed yet
+    let mut current: Test = undefined; /// Currently executing test.
+    let mut header_printed = false; /// Whether the current test's header has been printed.
 
     let mut last_file: []u8 = "";
     let mut last_line: u32 = 0;
     let mut last_column: u32 = 0;
     let mut last_msg: []u8 = "";
-    let mut repeats: usize = 0; /// How many times the running test failed again
+    let mut repeats: usize = 0; /// Count of consecutive identical failures.
 
-    /// Names the running test the first time something about it is reported
+    /// Prints the current test's failure header on the first reported issue.
     const begin_failure = fn(): void {
         if (header_printed) return;
         header_printed = true;
@@ -140,7 +140,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
                 std.io.eprintln("    ... and {} more", misuses - shown)!;
             }
         }
-        // Always deinit so a skipped or failed test's allocations don't leak into the next test
+        // Always deinit so allocations from skipped or failed tests do not carry over.
         let leaked = allocator_instance.deinit();
         if (leaks > MAX_LEAK_REPORTS) {
             std.io.eprintln("    ... and {} more", leaks - MAX_LEAK_REPORTS)!;
@@ -170,7 +170,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
             } else if (!passed or leaked or misuses > 0) {
                 failures += 1;
                 if (!header_printed) {
-                    // Failed without a check saying why
+                    // Failed without reporting a specific check failure.
                     begin_failure();
                     std.io.eprintln("  returned a failure")!;
                 }
@@ -204,7 +204,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         @expect(ALLOCATOR_CONFIG.capture_return_address);
         let p = allocator.create(u64)?;
         allocator.destroy(p);
-        // Freed slots are poisoned, not reused
+        // Freed slots are poisoned rather than immediately reused.
         @expect(*p == 0xAAAAAAAAAAAAAAAAu64);
         let q = allocator.create(u64)?;
         @expect(q != p);
@@ -216,12 +216,11 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         allocator.destroy(p);
         allocator.destroy(p);
         @expect(misuses == 1);
-        // Clear it so this test, which provoked the misuse on purpose, passes
+        // Clear the count because this test intentionally triggered the misuse.
         misuses = 0;
     }
 
-    /// A test's name, or where it is declared when it has none
-    /// `<tag> name (file:line:column)`, or just the location for an unnamed test
+    /// Prints `<tag> name (file:line:column)`, or `<tag> file:line:column` for unnamed tests.
     const print_header = fn(comptime tag: []u8): void {
         let loc = current.loc;
         if (current.name.len > 0) {
@@ -242,7 +241,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
     ///     <label>: message
     ///       at file:line:column in function
     ///
-    /// A check that fails again right after itself is only counted.
+    /// Consecutive identical failures from the same location are collapsed into a count.
     const report = fn(label: []u8, msg: []u8, loc: std.SourceLocation): void {
         if (loc.line == last_line and loc.column == last_column and
             std.mem.eql(u8, loc.file, last_file) and std.mem.eql(u8, msg, last_msg)) {
@@ -261,7 +260,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         } else {
             std.io.eprintln("  {}", label)!;
         }
-        // A test body's generated name adds nothing to the header
+        // Skip compiler-generated test wrapper function names.
         let named = match (loc.function) {
             .some(|function|) => !std.mem.starts_with(u8, function, "__ghoti_test_fn"),
             .none => false,

@@ -1,4 +1,4 @@
-//! Reading, writing, and closing a non-blocking descriptor on a loop, as std's sockets and pipes do
+//! Non-blocking descriptor I/O (read, write, close) and pipes on a `Loop`
 import std;
 
 const Loop = std.async.Loop;
@@ -6,7 +6,7 @@ const Error = std.io.Error;
 const Option = std.Option;
 const Result = std.Result;
 
-/// A read of `n` bytes into `buf`, where 0 bytes into a buffer with room is the end
+/// Converts a read count into `.none` on EOF (`0` bytes read into a non-empty buffer)
 const counted = fn(n: usize, buf: []mut u8): Option(usize) {
     return if (n == 0 and buf.len != 0) .none else .some(n);
 };
@@ -15,7 +15,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
     const sys = std.os.backend;
     const Handle = sys.Handle;
 
-    /// Reads what has arrived on `fd` into `buf`, waiting until something has, or `.none` at the end
+    /// Reads available bytes from `fd` into `buf`, waiting until ready; returns `.none` at EOF
     pub const read = async fn(
         ev: &mut Loop,
         fd: Handle,
@@ -30,7 +30,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
         }
     };
 
-    /// Writes some of `buf` to `fd`, waiting until any can be written, and tells how much
+    /// Writes part of `buf` to `fd`, waiting until writable, and returns the byte count written
     pub const write = async fn(ev: &mut Loop, fd: Handle, buf: []u8): Result(usize, Error) {
         loop {
             match (sys.write(fd, buf)) {
@@ -41,8 +41,8 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
         }
     };
 
-    /// Sends some of `buf` on the connected socket `fd`, waiting until any can be sent. A peer
-    /// that closed gives `.broken_pipe` rather than a signal
+    /// Sends part of `buf` on the connected socket `fd`, waiting until writable.
+    /// Returns `.broken_pipe` instead of raising a signal if the peer closed the connection.
     pub const send = async fn(ev: &mut Loop, fd: Handle, buf: []u8): Result(usize, Error) {
         loop {
             match (sys.send(fd, buf)) {
@@ -71,13 +71,13 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
         return .ok;
     };
 
-    /// Closes `fd`, which nothing may be waiting on
+    /// Closes `fd`; no task may be waiting on it.
     pub const close = fn(ev: &mut Loop, fd: Handle): void {
         ev.forget(fd);
         _ = sys.close(fd);
     };
 
-    /// Names a pipe end's own methods don't hide
+    /// Aliases to avoid shadowing by `PipeEnd` methods
     const read_fd = read;
     const write_fd = write;
     const close_fd = close;
@@ -87,34 +87,34 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
         ev: &mut Loop,
         fd: Handle,
 
-        /// Closes this end. Nothing may be reading or writing it
+        /// Closes this pipe end. No read or write may be in progress.
         pub const close = fn(&mut self): void {
             close_fd(self.ev, self.fd);
         };
     };
 
     impl std.async.io.Reader for PipeEnd {
-        /// Reads what has arrived into `buf`, waiting until something has, or `.none` once the
-        /// write end closed
+        /// Reads available bytes into `buf`, waiting until ready.
+        /// Returns `.none` once the write end is closed.
         pub const read = async fn(&mut self, buf: []mut u8): Result(Option(usize), Error) {
             return read_fd(self.ev, self.fd, buf).await;
         };
     }
 
     impl std.async.io.Writer for PipeEnd {
-        /// Writes some of `buf`, waiting until any can be written, and tells how much
+        /// Writes part of `buf`, waiting until writable, and returns the byte count written
         pub const write = async fn(&mut self, buf: []u8): Result(usize, Error) {
             return write_fd(self.ev, self.fd, buf).await;
         };
     }
 
-    /// A pipe: what's written to `writer` is read from `reader`
+    /// A unidirectional pipe: bytes written to `writer` are read from `reader`
     pub const Pipe = struct {
         pub reader: PipeEnd,
         pub writer: PipeEnd,
     };
 
-    /// A new pipe on `ev`, both ends non-blocking
+    /// Creates a non-blocking pipe attached to `ev`
     pub const pipe = fn(ev: &mut Loop): Result(Pipe, Error) {
         let ends = sys.pipe().map_err(Error.from_os)?;
         return .ok(.{
@@ -129,7 +129,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
     const iocp = std.async.iocp;
     const Handle = sys.Handle;
 
-    /// A read of `buf` that finished, where a pipe whose writer closed is the end
+    /// Maps a completed read result into `Option`, treating `.broken_pipe` and EOF as `.none`
     const at_end = fn(done: Result(usize, Error), buf: []mut u8): Result(Option(usize), Error) {
         return match (done) {
             .ok(|n|) => .ok(counted(n, buf)),
@@ -138,8 +138,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
         };
     };
 
-    /// Reads what has arrived on the overlapped handle `h` into `buf`, waiting until something
-    /// has, or `.none` at the end
+    /// Reads from overlapped handle `h` into `buf`, waiting for completion; returns `.none` at EOF
     pub const read = async fn(
         ev: &mut Loop,
         h: Handle,
@@ -152,7 +151,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
         return at_end(ev.completed(&mut op).await, buf);
     };
 
-    /// Writes some of `buf` to the overlapped handle `h`, and tells how much
+    /// Writes part of `buf` to overlapped handle `h` and returns the byte count written
     pub const write = async fn(ev: &mut Loop, h: Handle, buf: []u8): Result(usize, Error) {
         let mut op: iocp.Completion = .{ .handle = h };
         sys.start_write(h, buf, ^mut op.overlapped).map_err(Error.from_os)?;
@@ -168,13 +167,13 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
         return .ok;
     };
 
-    /// Closes `h`, which nothing may be reading or writing
+    /// Closes `h`; no read or write may be in progress.
     pub const close = fn(ev: &mut Loop, h: Handle): void {
         _ = ev;
         _ = sys.close(h);
     };
 
-    /// Names a pipe end's own methods don't hide
+    /// Aliases to avoid shadowing by `PipeEnd` methods
     const read_fd = read;
     const write_fd = write;
     const close_fd = close;
@@ -184,34 +183,34 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
         ev: &mut Loop,
         h: Handle,
 
-        /// Closes this end. Nothing may be reading or writing it
+        /// Closes this pipe end. No read or write may be in progress.
         pub const close = fn(&mut self): void {
             close_fd(self.ev, self.h);
         };
     };
 
     impl std.async.io.Reader for PipeEnd {
-        /// Reads what has arrived into `buf`, waiting until something has, or `.none` once the
-        /// write end closed
+        /// Reads available bytes into `buf`, waiting for completion.
+        /// Returns `.none` once the write end is closed.
         pub const read = async fn(&mut self, buf: []mut u8): Result(Option(usize), Error) {
             return read_fd(self.ev, self.h, buf).await;
         };
     }
 
     impl std.async.io.Writer for PipeEnd {
-        /// Writes some of `buf`, and tells how much
+        /// Writes part of `buf` and returns the byte count written
         pub const write = async fn(&mut self, buf: []u8): Result(usize, Error) {
             return write_fd(self.ev, self.h, buf).await;
         };
     }
 
-    /// A pipe where what's written to `writer` is read from `reader`
+    /// A unidirectional pipe: bytes written to `writer` are read from `reader`
     pub const Pipe = struct {
         pub reader: PipeEnd,
         pub writer: PipeEnd,
     };
 
-    /// A new pipe on `ev`, both ends overlapped
+    /// Creates an overlapped pipe associated with `ev`
     pub const pipe = fn(ev: &mut Loop): Result(Pipe, Error) {
         let ends = sys.pipe().map_err(Error.from_os)?;
         errdefer {

@@ -1,8 +1,7 @@
-//! Hashing based on a `Hashable` interface whose value feeds itself to a `Hasher`,
-//! which turns the bytes into a `u64`.
+//! Hashing via the `Hashable` and `Hasher` interfaces.
 //!
-//! Values that are `==` hash the same. Integers are written in native byte order, so a hash is
-//! stable within one target but not across targets or releases.
+//! Values that compare equal (`==`) must produce the same hash. Integers are written in native
+//! byte order, so hashes are stable within a single target but not across targets or releases.
 import std;
 
 import "fnv.gh" as fnv;
@@ -41,20 +40,22 @@ test {
     import "rapidhash.gh";
 }
 
-/// An algorithm that turns a sequence of writes into a `u64`
+/// Hash algorithm that turns a sequence of writes into a `u64`.
 ///
-/// The same sequence of writes must give the same hash. Nothing more is promised: writing `a`
-/// then `b` may hash differently from writing `a ++ b`, and a hasher may override the integer
-/// writes to mix a value directly instead of feeding its bytes to `write`.
+/// Identical sequences of writes must produce the same hash. Writing `a` then `b` may differ
+/// from writing `a ++ b`, and implementations may override integer write methods to mix values
+/// directly instead of forwarding bytes to `write`.
 pub const Hasher = interface {
-    /// A fresh hasher. A hasher that has no use for a seed may ignore it.
-    /// A seed of 0 must give the algorithm's reference output.
+    /// Creates a new hasher initialized with `seed`.
+    ///
+    /// Unseeded hashers may ignore `seed`. A seed of 0 must produce the algorithm's reference
+    /// output.
     pub const new = fn(seed: u64): @This();
 
-    /// Feeds bytes in
+    /// Feeds `bytes` into the hasher.
     pub const write = fn(&mut self, bytes: []u8): void;
 
-    /// The hash of everything written so far, preserving state.
+    /// Returns the hash of all data written so far without mutating the hasher state.
     pub const finish = fn(&self): u64;
     pub const write_u8 = fn(&mut self, x: u8): void {
         let bytes: [1]u8 = .{ x };
@@ -81,22 +82,26 @@ pub const Hasher = interface {
         self.write(bytes[..]);
     };
 
-    /// A length written before a variable number of items.
-    /// Meant to result in `("ab", "c")` and `("a", "bc")` hashing differently
+    /// Writes a length prefix before a variable number of items so that sequences
+    /// like `("ab", "c")` and `("a", "bc")` hash differently.
     pub const write_len = fn(&mut self, n: usize): void {
         self.write_usize(n);
     };
 };
 
-/// A value that can feed itself to a `Hasher`. Values that are `==` must hash the same, so a
-/// type that writes `eq` by hand writes `hash` to match.
-/// - Integers, `bool`, `void`, pointers, and the slices and arrays of `Hashable` types implement it.
-/// - References are transparent and do not implement this, and floats don't as they aren't Equatable.
+/// A value that can feed itself into a `Hasher`.
+///
+/// Values that compare equal (`==`) must hash identically, so types with custom `eq`
+/// implementations must implement a matching `hash`.
+/// - Implemented for integers, `bool`, `void`, pointers, and slices/arrays of `Hashable` types.
+/// - References are transparent and do not implement `Hashable`; floats do not because they are
+///   not `Equatable`.
 pub const Hashable = interface : std.cmp.Equatable {
-    /// The default hashes a struct field by field.
-    /// - Fields marked with `std.cmp.Skip` are skipped
-    /// - Structs are compared in field declration order
-    /// - Union must be tagged and are compared by their tag, then their payload
+    /// Default implementation for structs, tagged unions, and enums.
+    /// - Fields and variants marked with `std.cmp.Skip` are skipped.
+    /// - Structs are hashed in field declaration order.
+    /// - Unions must be tagged and are hashed by tag index, then payload.
+    /// - Enums are hashed by their backing integer.
     pub const hash = fn(&self, hasher: &mut impl Hasher): void {
         const T = @This();
         const info = @typeInfo(T);
@@ -269,7 +274,7 @@ test Hashable "hashing folds at compile time" {
     @expect(folded == pair_hash(first));
 }
 
-/// Reports a field the default `hash` can't hash, naming it
+/// Emits a compile error naming a field that is not `Hashable`.
 const require_field = fn(comptime T: type, comptime name: []u8, comptime F: type): void {
     if comptime (!@implements(F, Hashable)) {
         @compileError(@typeName(T) ++ "." ++ name ++ " is a '" ++ @typeName(F) ++
@@ -277,8 +282,8 @@ const require_field = fn(comptime T: type, comptime name: []u8, comptime F: type
     }
 };
 
-// Every integer width. A value is zero-extended to the next of 8, 16, 32, 64 or 128 bits, or to
-// a multiple of 64 past that, so padding bits never reach the hasher.
+// Supports all integer widths by zero-extending to the next power-of-two width up to 128 bits,
+// or the next multiple of 64 bits above 128, so padding bits never affect the hash.
 impl(s: std.meta.Signedness, n: u16) Hashable for @Int(s, n) {
     pub const hash = fn(&self, hasher: &mut impl Hasher): void {
         const Bits = @Int(.unsigned, n);
@@ -321,7 +326,7 @@ impl Hashable for bool {
     };
 }
 
-// `void` has one value, so it writes nothing
+// `void` has only one value, so hashing it writes nothing.
 impl Hashable for void {
     pub const hash = fn(&self, hasher: &mut impl Hasher): void {
         _ = self;
@@ -329,7 +334,7 @@ impl Hashable for void {
     };
 }
 
-// The length is runtime known so it is written.
+// Slice length is runtime-known, so it is written as a prefix.
 impl(T: type) Hashable for []T where T: Hashable {
     pub const hash = fn(&self, hasher: &mut impl Hasher): void {
         hasher.write_len(self.len);
@@ -343,7 +348,7 @@ impl(T: type) Hashable for []T where T: Hashable {
     };
 }
 
-// The length is part of the type so it isn't written.
+// Array length is part of the type, so it is not written.
 impl(T: type, n: usize) Hashable for [n]T where T: Hashable {
     pub const hash = fn(&self, hasher: &mut impl Hasher): void {
         if comptime (T == u8) {
@@ -356,7 +361,7 @@ impl(T: type, n: usize) Hashable for [n]T where T: Hashable {
     };
 }
 
-// Hashes the address to stay consistent with `==`
+// Hashes the pointer address to stay consistent with `==`.
 impl(T: type) Hashable for ^T {
     pub const hash = fn(&self, hasher: &mut impl Hasher): void {
         hasher.write_usize(@intFromPtr(*self));
@@ -369,23 +374,23 @@ impl(T: type, E: type) Hashable for std.Result(T, E) where T: Hashable, E: Hasha
 
 impl Hashable for std.cmp.Order {}
 
-// The arity is part of the type so it isn't written, and each element is hashed in order.
+// Tuple arity is part of the type, so it is not written; elements are hashed in order.
 impl(Ts: type...) Hashable for struct { Ts... } where Ts...: Hashable {}
 
 impl(Ts: type...) Hashable for extern struct { Ts... } where Ts...: Hashable {}
 
-// An anonymous struct hashes its fields in order
+// Anonymous structs hash their fields in declaration order.
 impl(T: type) Hashable for T where (std.meta.anonymous_with(T, Hashable)) {}
 
 @[testing] import "verify.gh" as verify;
 
 @cfg (std.os.HAS_BACKEND) {
-    let mut seed_key: u64 = 0; /// Provides by the OS
-    let mut seeds_given: u64 = 0; /// Number of seeds given from the key
+    let mut seed_key: u64 = 0; /// Process-wide key seeded from the OS.
+    let mut seeds_given: u64 = 0; /// Counter of seeds generated from `seed_key`.
 
-    /// A fresh seed for a keyed hasher.
-    /// - Each call gives a new seed on any thread.
-    /// - The OS is asked once per process
+    /// Returns a fresh seed for a keyed hasher.
+    /// - Thread-safe; each call produces a distinct seed.
+    /// - Queries the OS entropy source only once per process.
     pub const random_seed = fn(): u64 {
         let mut key = @atomicLoad(u64, ^mut seed_key, .acquire);
         if (key == 0) {
@@ -395,7 +400,7 @@ impl(T: type) Hashable for T where (std.meta.anonymous_with(T, Hashable)) {}
             key = if (won) fresh else actual;
         }
 
-        // The `n`th output of a SplitMix64 stream over its key.
+        // Produces the `n`th value from a SplitMix64 stream derived from `key`.
         let n = @atomicRmw(u64, ^mut seeds_given, .add, 1, .relaxed);
         let mut stream: std.random.SplitMix64 = .new(key +% n *% 0x9E3779B97F4A7C15u64);
         return stream.next();

@@ -3,10 +3,10 @@ import std;
 pub const Writer = interface {
     Error: type = std.io.Error;
 
-    /// Write the contents of `bytes`, returning the total number of bytes written
+    /// Writes up to `bytes.len` bytes from `bytes`, returning the number of bytes written.
     pub const write = fn(&mut self, bytes: []u8): std.Result(usize, Error);
 
-    /// Write all the contents of `bytes` until it's 'empty'
+    /// Writes all bytes in `bytes`, looping until complete or an error occurs.
     pub const write_all = fn(&mut self, bytes: []u8): std.Result(void, Error) {
         let mut off: usize = 0;
         loop {
@@ -19,7 +19,7 @@ pub const Writer = interface {
         return .ok;
     };
 
-    /// Write a single byte
+    /// Writes a single byte.
     pub const write_byte = fn(&mut self, b: u8): std.Result(void, Error) {
         let one = [1uz]u8{ b };
         return self.write_all(one[..]);

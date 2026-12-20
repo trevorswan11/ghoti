@@ -5,8 +5,8 @@ import "../hash/wyhash.gh" as wyhash;
 
 pub const Wyrand = wyhash.Wyrand;
 
-/// Steele, Lea & Flood's SplitMix64. Every seed is valid, and nearby seeds give
-/// unrelated streams, which makes it a good seeder for other generators.
+/// Steele, Lea & Flood's SplitMix64 PRNG. Every seed is valid, and nearby seeds produce
+/// unrelated streams, making it well suited for seeding other generators.
 pub const SplitMix64 = struct {
     pub state: u64,
 
@@ -31,9 +31,9 @@ test SplitMix64 "matches the reference stream" {
     @expect(rng.next() == 9817491932198370423u64);
 }
 
-/// The build's compile-time seed as provided by `@comptimeSeed()`.
+/// Returns the build's compile-time seed from `@comptimeSeed()`.
 ///
-/// This is fixed across builds from the compiler unless altering through build config.
+/// Remains fixed across builds unless overridden via build configuration.
 pub const comptime_seed = fn(): u64 {
     return @comptimeSeed();
 };
@@ -42,7 +42,7 @@ test comptime_seed "is one value, which streams build on" {
     const seed = comptime_seed();
     @expect(seed == @comptimeSeed());
 
-    // Each salt gives its own stream, and a stream is the same every time it is made
+    // Each salt produces a distinct, deterministic stream.
     const first = comptime_value(1);
     const again = comptime_value(1);
     const other = comptime_value(2);
@@ -50,25 +50,25 @@ test comptime_seed "is one value, which streams build on" {
     @expect(first != other);
 }
 
-/// A stream of values from the compile-time seed.
-/// `salt` is used to tell apart the streams and get different ordering
+/// Returns a deterministic PRNG stream seeded from `@comptimeSeed()` and `salt`.
+/// Use distinct `salt` values to derive independent streams.
 pub const comptime_stream = fn(salt: u64): SplitMix64 {
     let mut mixer: SplitMix64 = .new(salt);
     return .new(@comptimeSeed() ^ mixer.next());
 };
 
-/// The first value of `comptime_stream(salt)`.
+/// Returns the first value of `comptime_stream(salt)`.
 pub const comptime_value = fn(salt: u64): u64 {
     let mut stream = comptime_stream(salt);
     return stream.next();
 };
 
-/// Marsaglia's xorshift64 (shifts 13, 7, 17): one `u64` of state, period
-/// 2^64 - 1. A state of 0 after initialization traps the generator.
+/// Marsaglia's xorshift64 PRNG (shifts 13, 7, 17) with period `2^64 - 1`.
+/// State must remain nonzero.
 pub const Xorshift64 = struct {
     pub state: u64,
 
-    /// A generator seeded from any `seed` (including 0)
+    /// Creates a generator seeded from any `seed` (including `0`).
     pub const new = fn(seed: u64): Xorshift64 {
         let mut mix: SplitMix64 = .new(seed);
         let mut state = mix.next();
@@ -76,7 +76,7 @@ pub const Xorshift64 = struct {
         return .{ .state = state };
     };
 
-    /// A generator that starts from exactly `state`, which must not be 0.
+    /// Creates a generator starting from an exact nonzero `state`.
     ///
     /// Use this to reproduce a known xorshift64 stream. Prefer `new` otherwise.
     pub const from_state = fn(state: u64): Xorshift64 {
@@ -93,12 +93,12 @@ pub const Xorshift64 = struct {
         return x;
     };
 
-    /// A uniformly distributed at most 64-bit integer of type `T`
+    /// Returns a uniformly distributed integer of type `T` (at most 64 bits wide).
     pub const int = fn(&mut self, comptime T: type): T where
         (@typeInfo(T) == .int and @typeInfo(T).int.bits <= 64) {
         const info = @typeInfo(T).int;
         const Bits = @Int(.unsigned, info.bits);
-        // The high bits are the better mixed ones
+        // Use the high bits because they have better statistical quality.
         let bits = @truncate(Bits, self.next() >> @intCast(u6, 64 - info.bits));
         return @bitCast(T, bits);
     };
@@ -130,9 +130,8 @@ pub const Xorshift64 = struct {
         };
     };
 
-    /// A uniformly distributed integer in `[0, less_than)`, without modulo
-    /// bias. `T` is unsigned and at most 64 bits wide.
-    /// Asserts that `less_than` is greater than zero.
+    /// Returns a uniformly distributed unsigned integer (<= 64 bits) in `[0, less_than)` without
+    /// modulo bias. Asserts that `less_than > 0`.
     pub const below = fn(&mut self, comptime T: type, less_than: T): T where
         (is_at_most_64_bit_uint(T)) {
         @assert(less_than > 0, "less_than must be greater than zero");
@@ -167,7 +166,7 @@ pub const Xorshift64 = struct {
         }
     }
 
-    /// true or false with equal probability
+    /// Returns `true` or `false` with equal probability.
     pub const boolean = fn(&mut self): bool {
         return (self.next() >> 63) == 1u64;
     };
@@ -247,8 +246,8 @@ test Xorshift64 "boolean, fill and shuffle" {
 }
 
 @cfg (std.os.HAS_BACKEND) {
-    /// A fresh seed from the OS's secure random source.
-    /// Panics if the OS fails, which the supported backends never do once booted.
+    /// Returns a fresh seed from the OS's secure random source.
+    /// Panics if the OS call fails (supported backends should not fail once booted).
     pub const os_seed = fn(): u64 {
         let mut bytes: [8]u8 = undefined;
         if (std.os.random_bytes(bytes[..]) == .err) {
@@ -258,7 +257,7 @@ test Xorshift64 "boolean, fill and shuffle" {
     };
 
     test os_seed "gives a different seed each call" {
-        // 64 random bits colliding three times running is not a real outcome
+        // Three identical 64-bit OS seeds in a row should never happen in practice.
         let a = os_seed();
         let b = os_seed();
         let c = os_seed();
