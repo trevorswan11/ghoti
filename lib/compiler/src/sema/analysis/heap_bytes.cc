@@ -368,7 +368,7 @@ auto analyzer::step_memory(ip::index ptr, const big_int& by, const source& src)
         if (to.is_negative() || !small || *small > len) {
             return comp_.report(u_,
                                 src,
-                                sema::error::COMPTIME_EVALUATION_FAILED,
+                                sema::error::COMPTIME_POINTER_OUT_OF_BOUNDS,
                                 fmt::format("This moves a compile-time pointer outside its "
                                             "memory, to {} of {}",
                                             to.to_string(),
@@ -494,7 +494,7 @@ auto analyzer::frozen_bytes(u32 alloc, frozen_values& done, const source& src)
         if (gir::struct_field_offset(st, i, target_layout) == layout[i].byte) { continue; }
         return comp_.report(u_,
                             src,
-                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            sema::error::COMPTIME_MISALIGNED_VALUE,
                             fmt::format("A '{}' at byte {} of compile-time memory isn't aligned "
                                         "for its type, so the memory can't become a global",
                                         ctx.type_display_name(*fields[i]),

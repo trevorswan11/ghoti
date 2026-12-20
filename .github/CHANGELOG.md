@@ -2144,3 +2144,4 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `expect_some`, `expect_ok` and `expect_err` give what they unwrap: `let first = std.testing.expect_some(list.first())?;`
     - A check at compile time fails the build at the test's `?`
 - `std.fmt.supports_debug(T)` says whether `{:?}` can print a `T`
+- Errors that shared a code but are different mistakes have codes of their own: a capture's pattern that can fail is `REFUTABLE_CAPTURE_PATTERN` rather than `ILLEGAL_MATCH_PATTERN`, and compile-time memory reports `COMPTIME_USE_AFTER_FREE`, `COMPTIME_DOUBLE_FREE`, `COMPTIME_INVALID_FREE`, `COMPTIME_ALLOC_EMPTY`, `COMPTIME_ALLOC_ALIGNMENT`, `COMPTIME_BLOCK_UNTYPED`, `COMPTIME_BLOCK_SIZE`, `COMPTIME_BLOCK_ALIGNMENT`, `COMPTIME_POINTER_OUT_OF_BOUNDS` and `COMPTIME_MISALIGNED_VALUE` rather than `COMPTIME_EVALUATION_FAILED`

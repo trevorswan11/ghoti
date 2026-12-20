@@ -158,7 +158,7 @@ auto analyzer::step_address(ip::index ptr, const big_int& by, const source& src)
         if (to.is_negative() || !byte || *byte > comp_.alloc_at(comptime_place{*alloc}).heap->len) {
             return comp_.report(u_,
                                 src,
-                                sema::error::COMPTIME_EVALUATION_FAILED,
+                                sema::error::COMPTIME_POINTER_OUT_OF_BOUNDS,
                                 "This moves a compile-time pointer outside its memory");
         }
         const ip::memory_value at{.alloc     = *alloc,
@@ -202,7 +202,7 @@ auto analyzer::step_address(ip::index ptr, const big_int& by, const source& src)
     if (to.is_negative() || !index || *index > parent->len) {
         return comp_.report(u_,
                             src,
-                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            sema::error::COMPTIME_POINTER_OUT_OF_BOUNDS,
                             fmt::format("This moves a compile-time pointer outside its array, to "
                                         "{} of {}",
                                         to.to_string(),
