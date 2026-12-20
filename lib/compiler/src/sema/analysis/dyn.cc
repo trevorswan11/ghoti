@@ -145,6 +145,7 @@ auto compilation::vtable_for(impl_instance& applied) -> result<std::string_view>
                                       method.name));
         }
 
+        TRY(reject_tracked_value(*fn->fn, impl_unit, at_impl));
         request_body(*fn->fn);
         vtable.slots.emplace_back(fn->fn->symbol);
     }

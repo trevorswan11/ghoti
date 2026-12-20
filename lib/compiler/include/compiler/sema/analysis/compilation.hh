@@ -223,6 +223,8 @@ class compilation {
     [[nodiscard]] auto new_generic_value(generic_fn& g, sema::type& signature) -> sema::type&;
     // `signature` taking an environment of `env_type` by `&mut` first
     [[nodiscard]] auto with_environment(sema::type& signature, sema::type& env_type) -> sema::type&;
+    // The type of `fn`'s GIR function, which takes the caller's location last when it is tracked
+    [[nodiscard]] auto gir_type(const instance& fn) -> result<gsl::not_null<sema::type*>>;
     // `fn_type` called the C way when it names no convention of its own, as a C symbol is
     [[nodiscard]] auto c_side(sema::type& fn_type) -> sema::type&;
 
@@ -286,6 +288,13 @@ class compilation {
         -> stdx::option<result<operand>>;
     // Whether a call to `fn` may drop its result
     [[nodiscard]] auto is_discardable(instance& fn) -> bool;
+    // A compile-time argument as a call would write it, a struct naming only its changed fields
+    [[nodiscard]] auto display_value(ip::index value) -> std::string;
+    // Whether `fn` is `@[track_caller]`, so a call passes it the caller's location last
+    [[nodiscard]] auto tracks_caller(const instance& fn) const -> bool;
+    // Reports `fn` used as a value at `src` of `u` when it is tracked, which only a call can pass
+    [[nodiscard]] auto reject_tracked_value(const instance& fn, const unit& u, const source& src)
+        -> result<void>;
     // Per unit, whether the test build runs its tests
     [[nodiscard]] auto test_units() const -> std::vector<bool>;
     // Analyzes a `test` block into a test function
@@ -1017,8 +1026,6 @@ class compilation {
         -> result<operand>;
     // How `@typeName` names a type a ctor instance creates: `Box(u8)`
     [[nodiscard]] auto instance_display_name(const instance& call) -> std::string;
-    // A compile-time argument as a call would write it, a struct naming only its changed fields
-    [[nodiscard]] auto display_value(ip::index value) -> std::string;
     // Whether a plain impl names a declaration whose value is still resolving
     [[nodiscard]] auto resolving_target(const impl_entry& entry) const -> bool;
     // Marks an impl that matches nothing, reported where it's written

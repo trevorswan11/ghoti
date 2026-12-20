@@ -2135,3 +2135,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - An `async gen fn` returns nothing, as a `gen fn` does, and an interface's `async gen fn` is met only by one of the same kind
 - `for (s) |x| .await { ... }` (#1381) takes each item of a stream as it comes, in an `async fn` or `async gen fn`. A stream the loop made, as in `for (lines(r)) |l| .await`, is cancelled on every way out of the loop, while one it borrows is left to its owner. `builtin.next` and `builtin.cancel_stream` back it, so it needs no `std`
 - `BufferedReader.lines(out)` is an `async gen fn` giving each line as `read_line` does, and `std.testing.cancel_stream_at_each` cancels a stream at each poll it takes, checking it runs its cleanups
+- `@[track_caller]` on a function makes `@src()` there give where it was called, as do `@expect`, `@require`, `@fail` and `@skip`, through any tracked functions in between. Each call passes its place along, so a test helper's failure points at the test's line
+    - A default parameter of `@src()` is the call's own place, as are the defaults of a tracked function
+    - A tracked function can only be called: passing it as a `fn` value or through a `dyn` is a `TRACKED_FUNCTION_VALUE` error
+- A test's `?` that fails at compile time names the residual it found

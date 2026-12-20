@@ -2222,6 +2222,14 @@ class analyzer {
     [[nodiscard]] auto builtin_export(gsl::span<const ref> args, const source& src)
         -> result<operand>;
     [[nodiscard]] auto builtin_src(const source& src) -> result<operand>;
+    // A `builtin.SourceLocation` of `at` in this body's file, in the enclosing function
+    [[nodiscard]] auto location_value(source_location at, const source& src) -> result<operand>;
+    // What a call at `src` passes a tracked callee: this body's own caller when it is tracked too
+    [[nodiscard]] auto call_location(const source& src) -> result<operand>;
+    // The leftmost operand of the call at `src`, where its location is reported
+    [[nodiscard]] auto call_start(const source& src) const -> source;
+    // A tracked body's runtime caller location, which its test builtins pass their handlers
+    [[nodiscard]] auto tracked_location() const -> stdx::option<gir::value>;
     [[nodiscard]] auto builtin_entry_test_runner(const source& src) -> result<operand>;
     [[nodiscard]] auto builtin_test_functions(const source& src) -> result<operand>;
     // Reports an entry builtin used outside the program's entry code
@@ -2773,6 +2781,8 @@ class analyzer {
     bool hintless_body_{false};
     // The next call goes through a local binding, which takes no declaration's defaults
     bool defaults_hidden_{false};
+    // A `@[track_caller]` body's caller location, which `@src()` and the test builtins report
+    stdx::option<operand> caller_location_{};
     // What `@setRuntimeSafety` set in each body being analyzed, innermost last
     std::vector<stdx::option<bool>> safety_scopes_;
     // How many `{}` blocks enclose the code being analyzed, which `@setEval*Limit` may scope over

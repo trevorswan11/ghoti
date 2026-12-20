@@ -239,6 +239,16 @@ auto compilation::with_environment(sema::type& signature, sema::type& env_type) 
     return ctx_.get_function(params, sig.return_type, false, sig.conv, false);
 }
 
+auto compilation::gir_type(const instance& fn) -> result<gsl::not_null<sema::type*>> {
+    const auto sig{fn.type->get_data().as_opt<sema::types::function>()};
+    if (!sig || !tracks_caller(fn)) { return fn.type; }
+    auto& location{*TRY(prelude_type("SourceLocation", *fn.owner, fn.owner->uir->src_of(fn.func)))};
+    auto  params{ctx_.pool.get_many_unsafe(sig->params.size() + 1)};
+    for (usize i{0}; i < sig->params.size(); ++i) { params[i] = sig->params[i]; }
+    params[sig->params.size()] = &location;
+    return &ctx_.get_function(params, sig->return_type, sig->is_variadic, sig->conv, sig->erased);
+}
+
 auto compilation::c_side(sema::type& fn_type) -> sema::type& {
     const auto sig{fn_type.get_data().as_opt<sema::types::function>()};
     if (!sig || sig->conv != ast::calling_convention::AUTO) { return fn_type; }
@@ -1055,6 +1065,9 @@ auto analyzer::call_thunk(instance& body, gsl::span<const ref> args, const sourc
         const auto coerced{TRY(coerce_to(given, *impl.params[i], src, site))};
         values.emplace_back(TRY(as_runtime(coerced, src)));
     }
+    if (comp_.tracks_caller(body)) {
+        values.emplace_back(TRY(as_runtime(TRY(call_location(src)), src)));
+    }
 
     comp_.request_body(body);
     auto&      ret{*body.return_type};
@@ -1093,6 +1106,9 @@ auto analyzer::call_closure(const operand&       callee,
         const auto given{TRY(argument_for(*body.params[i], args[i], site, src))};
         const auto coerced{TRY(coerce_to(given, *body.params[i], src, site))};
         values.emplace_back(TRY(as_runtime(coerced, src)));
+    }
+    if (comp_.tracks_caller(body)) {
+        values.emplace_back(TRY(as_runtime(TRY(call_location(src)), src)));
     }
 
     comp_.request_body(body);
@@ -1208,6 +1224,7 @@ auto analyzer::as_erased_callable(const operand& op, sema::type& target, const s
     if (const auto fn{op.as_opt<function_ref>()}) {
         auto& thin{*fn->fn->type};
         if (&ctx.with_erasure(thin, true) != &signature) { return stdx::none; }
+        TRY(comp_.reject_tracked_value(*fn->fn, u_, src));
         TRY(require_runtime(src));
         comp_.request_body(*fn->fn);
         const auto code{constant(comp_.constants().intern(fn->fn->symbol, thin), thin)};

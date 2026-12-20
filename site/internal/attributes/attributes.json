@@ -17,6 +17,19 @@
             ]
         },
         {
+            "name": "track_caller",
+            "signature": "track_caller",
+            "min_args": 0,
+            "max_args": 0,
+            "targets": [
+                "fn_decl",
+                "fn"
+            ],
+            "doc": [
+                "Reports the caller's location from inside the function: `@src()`, `@expect`, `@require`, `@fail` and `@skip` there see where it was called, through any tracked callers in between. A default parameter of `@src()` makes the call's defaults tracked too. A tracked function can only be called, not used as a value."
+            ]
+        },
+        {
             "name": "inline",
             "signature": "inline(builtin.Inline)",
             "min_args": 1,

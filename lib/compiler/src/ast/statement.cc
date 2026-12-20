@@ -455,18 +455,40 @@ auto decl_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, synta
                                                        false))};
 
         // A `@[testing]` function's wrappers call it, so they're `@[testing]` as well
-        const auto testing_of{[](const stdx::option<attribute_list>& list) {
-            return list ? list->find(attribute_kind::TESTING) : stdx::none;
+        const auto listed{[&](attribute_kind kind) {
+            const auto of{[&](const stdx::option<attribute_list>& list) {
+                return list ? list->find(kind) : stdx::none;
+            }};
+            return of(ast.get_as<decl_stmt>(*decl).attributes)
+                .or_else([&] { return of(ast.get_as<function_expr>(**decl_value).attributes); })
+                .transform([](const attribute& a) { return a; });
         }};
-        const auto testing{
-            testing_of(ast.get_as<decl_stmt>(*decl).attributes)
-                .or_else(
-                    [&] { return testing_of(ast.get_as<function_expr>(**decl_value).attributes); })
-                .transform([](const attribute& a) { return a; })};
+        const auto testing{listed(attribute_kind::TESTING)};
+
+        // A tracked function's wrappers pass its caller along, and a default of `@src()` is the
+        // call's own place
+        const auto  is_src{[&](const function_expr::parameter& p) {
+            const auto call{p.default_value ? ast.get_as_opt<call_expr>(*p.default_value)
+                                            : stdx::none};
+            return call && call->function.is<identifier_expr>() &&
+                   call->function.get_builtin() == syntax::builtin_t::SRC;
+        }};
+        const auto& params{ast.get_as<function_expr>(**decl_value).parameters};
+        const bool  tracked{listed(attribute_kind::TRACK_CALLER).has_value() ||
+                            std::ranges::any_of(params, is_src)};
         for (const auto& wrapper : wrappers) {
-            if (testing) {
-                ast.get_as_mut<function_expr>(*wrapper.fn)
-                    .attributes.emplace(attribute_list{.items = {*testing}});
+            attribute_list inherited;
+            if (testing) { inherited.items.emplace_back(*testing); }
+            if (tracked) {
+                inherited.items.emplace_back(attribute{
+                    .name = identifier_handle{ast.add_node(
+                        decl_name_token, decl_name_token, identifier_expr{"track_caller"})},
+                    .kind = attribute_kind::TRACK_CALLER,
+                    .args = {},
+                });
+            }
+            if (!inherited.items.empty()) {
+                ast.get_as_mut<function_expr>(*wrapper.fn).attributes.emplace(std::move(inherited));
             }
             const auto wrapper_decl{parser.add_node<stmt_handle, decl_stmt>(
                 decl_name_token,

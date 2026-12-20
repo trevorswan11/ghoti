@@ -171,6 +171,7 @@ enum class error : u8 {
     INVALID_MANIFEST,
     NOT_IMPLEMENTED,
     PINNED_COPY,
+    TRACKED_FUNCTION_VALUE,
 };
 
 using diagnostic  = diagnostic<error>;

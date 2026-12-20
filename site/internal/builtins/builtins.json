@@ -276,7 +276,7 @@
                     "name": "@src",
                     "signature": "@src(): builtin.SourceLocation",
                     "doc": [
-                        "The source location of the call itself: its `file`, `line`, `column`, and the `function` it is in, empty outside of one."
+                        "The source location of the call itself: its `file`, `line`, `column`, and the `function` it is in, empty outside of one. In a `@[track_caller]` function it is the caller's location instead."
                     ]
                 },
                 {

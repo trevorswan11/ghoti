@@ -1504,6 +1504,7 @@ auto analyzer::as_runtime(const operand& op, const source& src) -> result<gir::v
 
     // A function item's value is its code address, named by its symbol
     if (const auto fn{typed.as_opt<function_ref>()}; fn && !fn->fn->env) {
+        TRY(comp_.reject_tracked_value(*fn->fn, u_, src));
         TRY(require_runtime(src));
         comp_.request_body(*fn->fn);
         auto& type{*fn->fn->type};

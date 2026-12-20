@@ -783,6 +783,9 @@ auto analyzer::call_with(instance&            target,
                                                   .callee    = comp_.callee_name(target)}))};
                 values.emplace_back(TRY(require_comptime(coerced, src)));
             }
+            if (comp_.tracks_caller(target)) {
+                values.emplace_back(TRY(require_comptime(TRY(call_location(src)), src)));
+            }
 
             const auto depth{comp_.runtime_depth_scope(absolute_runtime_depth())};
             return comp_.call_comptime(u_, src, target, std::move(values));
@@ -839,6 +842,11 @@ auto analyzer::call_with(instance&            target,
     // A generator's own body sees its output as the return type, but a call of it is a frame
     auto& ret{target.generator ? *target.generator->type : *target.return_type};
 
+    // A tracked callee takes where it was called last
+    if (comp_.tracks_caller(target)) {
+        values.emplace_back(TRY(as_runtime(TRY(call_location(src)), src)));
+    }
+
     // A local generic's instance takes the environment first
     if (target.env && env) {
         auto first{*env};
@@ -847,10 +855,11 @@ auto analyzer::call_with(instance&            target,
     }
 
     // Call a type's member function through its name as a constant
+    auto&      callee_type{*TRY(comp_.gir_type(target))};
     const auto result{
         through_member
             ? builder_.emit_indirect_call(
-                  constant(comp_.constants().intern(target.symbol, *target.type), *target.type),
+                  constant(comp_.constants().intern(target.symbol, callee_type), callee_type),
                   std::move(values),
                   ret)
             : builder_.emit_call(target.symbol, std::move(values), ret)};

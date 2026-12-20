@@ -1523,6 +1523,7 @@ auto analyzer::check_operands(gir::value checked, gir::value message, const sour
     call_args.emplace_back(constant(pool.intern(u64{at.line}, u32_type), u32_type));
     call_args.emplace_back(constant(pool.intern(u64{at.column}, u32_type), u32_type));
     call_args.emplace_back(message);
+    if (const auto whole{tracked_location()}) { call_args.emplace_back(*whole); }
     return call_args;
 }
 

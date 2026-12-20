@@ -391,12 +391,47 @@ auto analyzer::analyze_test(gsl::span<const inst_id> body) -> result<void> {
 }
 
 auto analyzer::builtin_src(const source& src) -> result<operand> {
+    if (caller_location_) { return *caller_location_; }
+    return location_value(builtin_name_location(src), src);
+}
+
+auto analyzer::tracked_location() const -> stdx::option<gir::value> {
+    if (!caller_location_) { return stdx::none; }
+    return caller_location_->as_opt<gir::value>().transform([](const gir::value& v) { return v; });
+}
+
+auto analyzer::call_start(const source& src) const -> source {
+    // A call is located where it starts, at its callee's leftmost operand
+    const auto& ast{u_.source->ast};
+    auto        at{src};
+    while (const auto node{at.as_opt<ast::node_id>()}) {
+        if (const auto call{ast.get_as_opt<ast::call_expr>(*node)}) {
+            at = source{call->function};
+        } else if (const auto dot{ast.get_as_opt<ast::dot_expr>(*node)}) {
+            at = source{dot->object};
+        } else if (const auto index{ast.get_as_opt<ast::index_expr>(*node)}) {
+            at = source{index->array};
+        } else {
+            break;
+        }
+    }
+    return at;
+}
+
+auto analyzer::call_location(const source& src) -> result<operand> {
+    // A runtime location can't reach a call made at compile time, which reports its own place
+    if (caller_location_ && (!is_comptime() || comptime_value(*caller_location_))) {
+        return *caller_location_;
+    }
+    return location_value(comp_.location_of(u_, call_start(src)).one_based(), src);
+}
+
+auto analyzer::location_value(source_location at, const source& src) -> result<operand> {
     auto&      ctx{comp_.ctx()};
     auto&      pool{comp_.constants()};
     auto&      location_type{*TRY(comp_.prelude_type("SourceLocation", u_, src))};
     auto&      u32_type{ctx.get_int(32, false)};
     auto&      path_type{ctx.get_slice(sema::types::mut::CONSTANT, false, ctx.get_int(8, false))};
-    const auto at{builtin_name_location(src)};
     const auto file{pool.intern(u_.source->path.string(), path_type)};
     const auto line{pool.intern(u64{at.line}, u32_type)};
     const auto column{pool.intern(u64{at.column}, u32_type)};
@@ -456,6 +491,7 @@ auto analyzer::emit_skip(const gir::value& message, const source& src) -> result
     call_args.emplace_back(constant(pool.intern(u_.source->path.string(), text_type), text_type));
     call_args.emplace_back(constant(pool.intern(u64{at.line}, u32_type), u32_type));
     call_args.emplace_back(constant(pool.intern(u64{at.column}, u32_type), u32_type));
+    if (const auto whole{tracked_location()}) { call_args.emplace_back(*whole); }
     DISCARD(
         builder_.emit_builtin_call("@skip", std::move(call_args), builtin(sema::type_kind::VOID_)));
 
@@ -508,6 +544,40 @@ auto lists_discardable(const module_t& m, gsl::span<const inst_id> attrs) -> boo
         const auto args{rec.refs_field()};
         return args.empty() || as_well_known(args.front()) == well_known::bool_true;
     });
+}
+
+auto lists_attribute(const module_t& m, gsl::span<const inst_id> attrs, ast::attribute_kind kind)
+    -> bool {
+    return std::ranges::any_of(attrs, [&](inst_id inst) {
+        if (m.tag_of(inst) != tag::attribute) { return false; }
+        record_reader rec{m, m.data_of(inst).pl.extra};
+        return static_cast<ast::attribute_kind>(rec.u32_field()) == kind;
+    });
+}
+
+auto compilation::tracks_caller(const instance& fn) const -> bool {
+    // A frame's body is split into resumes, which have no single caller to report
+    if (fn.generator) { return false; }
+    if (fn.attributes) { return fn.attributes->track_caller; }
+    const auto&    m{*fn.owner->uir};
+    const auto&    d{m.decl_at(fn.decl)};
+    constexpr auto TRACK{ast::attribute_kind::TRACK_CALLER};
+    if (d.attrs_body && lists_attribute(m, m.body(*d.attrs_body), TRACK)) { return true; }
+    if (std::to_underlying(fn.func) == 0 || m.tag_of(fn.func) != tag::func) { return false; }
+    record_reader rec{m, m.data_of(fn.func).pl.extra};
+    rec.skip_body().skip_body().skip_body().skip_u32().skip_u32();
+    return lists_attribute(m, rec.body_field(), TRACK);
+}
+
+auto compilation::reject_tracked_value(const instance& fn, const unit& u, const source& src)
+    -> result<void> {
+    if (!tracks_caller(fn)) { return {}; }
+    return report(u,
+                  src,
+                  sema::error::TRACKED_FUNCTION_VALUE,
+                  fmt::format("'{}' is '@[track_caller]', so it can only be called, not used as a "
+                              "value: a value has no caller to report",
+                              fn.source_name.empty() ? fn.symbol : fn.source_name));
 }
 
 auto compilation::is_discardable(instance& fn) -> bool {
