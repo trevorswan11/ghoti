@@ -597,8 +597,11 @@ auto analyzer::analyze_residual(inst_id inst) -> result<operand> {
         kept = slot_value{.address = slot.address, .type = &from};
     }
 
-    // A failed test has nothing to rebuild
+    // A failed test has nothing to rebuild, and names a residual it knows
     if (p.test_failure) {
+        if (const auto known{comptime_value(residual)}; known && is_comptime()) {
+            *p.test_failure += fmt::format(": {}", comp_.display_value(*known));
+        }
         p.rewrapped.emplace(void_value());
         return kept;
     }
