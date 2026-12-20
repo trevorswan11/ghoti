@@ -369,7 +369,7 @@ const mode = builtin.CallModifier.never_inline;
 
     CHECK(hover_at(2, 1, 24).contains("A set of the target architecture's `CpuFeature`s"));
     CHECK(hover_at(3, 3, 25).contains("The CPU code is generated for"));
-    CHECK(hover_at(4, 5, 40).contains("Never inlined"));
+    CHECK(hover_at(4, 5, 40).contains("Prevents inlining at this call site"));
 
     lsp::write_message(proc.stdin_stream(),
                        {{"jsonrpc", "2.0"}, {"id", 9}, {"method", "shutdown"}});
