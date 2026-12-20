@@ -3,6 +3,7 @@
 //! https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/compiler_rt/int_from_float.zig
 //! https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/compiler_rt/int_from_float_test.zig
 import std;
+@[testing] const testing = std.testing;
 import "compiler_rt.gh" as compiler_rt;
 
 const math = std.math;
@@ -89,7 +90,7 @@ const __fixsfsi = fn(a: f32) callconv(.c): i32 {
 test i32_int_from_float_f32 {
     import "cases/int_from_float/fixsfsi.gh" as fixsfsi_cases;
     for (fixsfsi_cases.cases) |case| {
-        @expect(i32_int_from_float_f32(case.a) == case.expected);
+        testing.expect_equal(i32_int_from_float_f32(case.a), case.expected)?;
     }
 }
 
@@ -104,7 +105,7 @@ const __fixsfdi = fn(a: f32) callconv(.c): i64 {
 test i64_int_from_float_f32 {
     import "cases/int_from_float/fixsfdi.gh" as fixsfdi_cases;
     for (fixsfdi_cases.cases) |case| {
-        @expect(i64_int_from_float_f32(case.a) == case.expected);
+        testing.expect_equal(i64_int_from_float_f32(case.a), case.expected)?;
     }
 }
 
@@ -119,7 +120,7 @@ const __fixsfti = fn(a: f32) callconv(.c): i128 {
 test i128_int_from_float_f32 {
     import "cases/int_from_float/fixsfti.gh" as fixsfti_cases;
     for (fixsfti_cases.cases) |case| {
-        @expect(i128_int_from_float_f32(case.a) == case.expected);
+        testing.expect_equal(i128_int_from_float_f32(case.a), case.expected)?;
     }
 }
 
@@ -142,7 +143,7 @@ const __fixdfsi = fn(a: f64) callconv(.c): i32 {
 test i32_int_from_float_f64 {
     import "cases/int_from_float/fixdfsi.gh" as fixdfsi_cases;
     for (fixdfsi_cases.cases) |case| {
-        @expect(i32_int_from_float_f64(case.a) == case.expected);
+        testing.expect_equal(i32_int_from_float_f64(case.a), case.expected)?;
     }
 }
 
@@ -157,7 +158,7 @@ const __fixdfdi = fn(a: f64) callconv(.c): i64 {
 test i64_int_from_float_f64 {
     import "cases/int_from_float/fixdfdi.gh" as fixdfdi_cases;
     for (fixdfdi_cases.cases) |case| {
-        @expect(i64_int_from_float_f64(case.a) == case.expected);
+        testing.expect_equal(i64_int_from_float_f64(case.a), case.expected)?;
     }
 }
 
@@ -172,7 +173,7 @@ const __fixdfti = fn(a: f64) callconv(.c): i128 {
 test i128_int_from_float_f64 {
     import "cases/int_from_float/fixdfti.gh" as fixdfti_cases;
     for (fixdfti_cases.cases) |case| {
-        @expect(i128_int_from_float_f64(case.a) == case.expected);
+        testing.expect_equal(i128_int_from_float_f64(case.a), case.expected)?;
     }
 }
 
@@ -227,7 +228,7 @@ const __fixtfsi = fn(a: f128) callconv(.c): i32 {
 test i32_int_from_float_f128 {
     import "cases/int_from_float/fixtfsi.gh" as fixtfsi_cases;
     for (fixtfsi_cases.cases) |case| {
-        @expect(i32_int_from_float_f128(case.a) == case.expected);
+        testing.expect_equal(i32_int_from_float_f128(case.a), case.expected)?;
     }
 }
 
@@ -242,7 +243,7 @@ const __fixtfdi = fn(a: f128) callconv(.c): i64 {
 test i64_int_from_float_f128 {
     import "cases/int_from_float/fixtfdi.gh" as fixtfdi_cases;
     for (fixtfdi_cases.cases) |case| {
-        @expect(i64_int_from_float_f128(case.a) == case.expected);
+        testing.expect_equal(i64_int_from_float_f128(case.a), case.expected)?;
     }
 }
 
@@ -257,7 +258,7 @@ const __fixtfti = fn(a: f128) callconv(.c): i128 {
 test i128_int_from_float_f128 {
     import "cases/int_from_float/fixtfti.gh" as fixtfti_cases;
     for (fixtfti_cases.cases) |case| {
-        @expect(i128_int_from_float_f128(case.a) == case.expected);
+        testing.expect_equal(i128_int_from_float_f128(case.a), case.expected)?;
     }
 }
 
@@ -331,8 +332,8 @@ const __fixunshfti = fn(a: f16) callconv(.c): u128 {
 };
 
 test u128_int_from_float_f16 {
-    @expect(u128_int_from_float_f16(math.inf(f16)) == math.max_int(u128));
-    @expect(u128_int_from_float_f16(math.float_max(f16)) == 65504);
+    testing.expect_equal(u128_int_from_float_f16(math.inf(f16)), math.max_int(u128))?;
+    testing.expect_equal(u128_int_from_float_f16(math.float_max(f16)), 65504)?;
 }
 
 const __fixunshfei = fn(r: ^mut u8, bits: usize, a: f16) callconv(.c): void {
@@ -354,7 +355,7 @@ const __fixunssfsi = fn(a: f32) callconv(.c): u32 {
 test u32_int_from_float_f32 {
     import "cases/int_from_float/fixunssfsi.gh" as fixunssfsi_cases;
     for (fixunssfsi_cases.cases) |case| {
-        @expect(u32_int_from_float_f32(case.a) == case.expected);
+        testing.expect_equal(u32_int_from_float_f32(case.a), case.expected)?;
     }
 }
 
@@ -369,7 +370,7 @@ const __fixunssfdi = fn(a: f32) callconv(.c): u64 {
 test u64_int_from_float_f32 {
     import "cases/int_from_float/fixunssfdi.gh" as fixunssfdi_cases;
     for (fixunssfdi_cases.cases) |case| {
-        @expect(u64_int_from_float_f32(case.a) == case.expected);
+        testing.expect_equal(u64_int_from_float_f32(case.a), case.expected)?;
     }
 }
 
@@ -384,7 +385,7 @@ const __fixunssfti = fn(a: f32) callconv(.c): u128 {
 test u128_int_from_float_f32 {
     import "cases/int_from_float/fixunssfti.gh" as fixunssfti_cases;
     for (fixunssfti_cases.cases) |case| {
-        @expect(u128_int_from_float_f32(case.a) == case.expected);
+        testing.expect_equal(u128_int_from_float_f32(case.a), case.expected)?;
     }
 }
 
@@ -407,7 +408,7 @@ const __fixunsdfsi = fn(a: f64) callconv(.c): u32 {
 test u32_int_from_float_f64 {
     import "cases/int_from_float/fixunsdfsi.gh" as fixunsdfsi_cases;
     for (fixunsdfsi_cases.cases) |case| {
-        @expect(u32_int_from_float_f64(case.a) == case.expected);
+        testing.expect_equal(u32_int_from_float_f64(case.a), case.expected)?;
     }
 }
 
@@ -422,7 +423,7 @@ const __fixunsdfdi = fn(a: f64) callconv(.c): u64 {
 test u64_int_from_float_f64 {
     import "cases/int_from_float/fixunsdfdi.gh" as fixunsdfdi_cases;
     for (fixunsdfdi_cases.cases) |case| {
-        @expect(u64_int_from_float_f64(case.a) == case.expected);
+        testing.expect_equal(u64_int_from_float_f64(case.a), case.expected)?;
     }
 }
 
@@ -437,7 +438,7 @@ const __fixunsdfti = fn(a: f64) callconv(.c): u128 {
 test u128_int_from_float_f64 {
     import "cases/int_from_float/fixunsdfti.gh" as fixunsdfti_cases;
     for (fixunsdfti_cases.cases) |case| {
-        @expect(u128_int_from_float_f64(case.a) == case.expected);
+        testing.expect_equal(u128_int_from_float_f64(case.a), case.expected)?;
     }
 }
 
@@ -474,9 +475,9 @@ const __fixunsxfti = fn(a: compiler_rt.f80) callconv(.c): u128 {
 };
 
 test u128_int_from_float_f80 {
-    @expect(u128_int_from_float_f80(math.inf(f80)) == math.max_int(u128));
-    @expect(u128_int_from_float_f80(math.float_max(f80)) == math.max_int(u128));
-    @expect(u128_int_from_float_f80(math.max_int(u64)) == math.max_int(u64));
+    testing.expect_equal(u128_int_from_float_f80(math.inf(f80)), math.max_int(u128))?;
+    testing.expect_equal(u128_int_from_float_f80(math.float_max(f80)), math.max_int(u128))?;
+    testing.expect_equal(u128_int_from_float_f80(math.max_int(u64)), math.max_int(u64))?;
 }
 
 const __fixunsxfei = fn(r: ^mut u8, bits: usize, a: compiler_rt.f80) callconv(.c): void {
@@ -498,7 +499,7 @@ const __fixunstfsi = fn(a: f128) callconv(.c): u32 {
 test u32_int_from_float_f128 {
     import "cases/int_from_float/fixunstfsi.gh" as fixunstfsi_cases;
     for (fixunstfsi_cases.cases) |case| {
-        @expect(u32_int_from_float_f128(case.a) == case.expected);
+        testing.expect_equal(u32_int_from_float_f128(case.a), case.expected)?;
     }
 }
 
@@ -513,7 +514,7 @@ const __fixunstfdi = fn(a: f128) callconv(.c): u64 {
 test u64_int_from_float_f128 {
     import "cases/int_from_float/fixunstfdi.gh" as fixunstfdi_cases;
     for (fixunstfdi_cases.cases) |case| {
-        @expect(u64_int_from_float_f128(case.a) == case.expected);
+        testing.expect_equal(u64_int_from_float_f128(case.a), case.expected)?;
     }
 }
 
@@ -528,7 +529,7 @@ const __fixunstfti = fn(a: f128) callconv(.c): u128 {
 test u128_int_from_float_f128 {
     import "cases/int_from_float/fixunstfti.gh" as fixunstfti_cases;
     for (fixunstfti_cases.cases) |case| {
-        @expect(u128_int_from_float_f128(case.a) == case.expected);
+        testing.expect_equal(u128_int_from_float_f128(case.a), case.expected)?;
     }
 }
 
@@ -706,7 +707,7 @@ const big_int_from_float = fn(comptime is_signed: bool, r: ^mut u8, bits: usize,
     }
 };
 
-@[testing] const test_int_from_float = fn(comptime T: type, expected: T, a: auto): void {
+@[testing] const test_int_from_float = fn(comptime T: type, expected: T, a: auto): testing.Check {
     const F = @TypeOf(a);
     let mut actual: T = undefined;
     let r = @ptrCast(^mut u8, ^mut actual);
@@ -714,56 +715,57 @@ const big_int_from_float = fn(comptime is_signed: bool, r: ^mut u8, bits: usize,
         .signed => big_int_from_float(true, r, @bitSizeOf(T), @as(F, a)),
         .unsigned => big_int_from_float(false, r, @bitSizeOf(T), @as(F, a)),
     }
-    @expect(expected == actual);
+    testing.expect_equal(expected, actual)?;
+    return .ok;
 };
 
 test signed_int_from_float_f32 {
-    test_int_from_float(i256, -1 << 127, @as(f32, -0x1p127));
-    test_int_from_float(i256, -1 << 100, @as(f32, -0x1p100));
-    test_int_from_float(i256, -1 << 50, @as(f32, -0x1p50));
-    test_int_from_float(i256, -1 << 1, @as(f32, -0x1p1));
-    test_int_from_float(i256, -1 << 0, @as(f32, -0x1p0));
-    test_int_from_float(i256, 0, @as(f32, 0));
-    test_int_from_float(i256, 1 << 0, @as(f32, 0x1p0));
-    test_int_from_float(i256, 1 << 1, @as(f32, 0x1p1));
-    test_int_from_float(i256, 1 << 50, @as(f32, 0x1p50));
-    test_int_from_float(i256, 1 << 100, @as(f32, 0x1p100));
-    test_int_from_float(i256, 1 << 127, @as(f32, 0x1p127));
+    test_int_from_float(i256, -1 << 127, @as(f32, -0x1p127))?;
+    test_int_from_float(i256, -1 << 100, @as(f32, -0x1p100))?;
+    test_int_from_float(i256, -1 << 50, @as(f32, -0x1p50))?;
+    test_int_from_float(i256, -1 << 1, @as(f32, -0x1p1))?;
+    test_int_from_float(i256, -1 << 0, @as(f32, -0x1p0))?;
+    test_int_from_float(i256, 0, @as(f32, 0))?;
+    test_int_from_float(i256, 1 << 0, @as(f32, 0x1p0))?;
+    test_int_from_float(i256, 1 << 1, @as(f32, 0x1p1))?;
+    test_int_from_float(i256, 1 << 50, @as(f32, 0x1p50))?;
+    test_int_from_float(i256, 1 << 100, @as(f32, 0x1p100))?;
+    test_int_from_float(i256, 1 << 127, @as(f32, 0x1p127))?;
 }
 
 test unsigned_int_from_float_f32 {
-    test_int_from_float(u256, 0, @as(f32, 0));
-    test_int_from_float(u256, 1 << 0, @as(f32, 0x1p0));
-    test_int_from_float(u256, 1 << 1, @as(f32, 0x1p1));
-    test_int_from_float(u256, 1 << 50, @as(f32, 0x1p50));
-    test_int_from_float(u256, 1 << 100, @as(f32, 0x1p100));
-    test_int_from_float(u256, 1 << 127, @as(f32, 0x1p127));
+    test_int_from_float(u256, 0, @as(f32, 0))?;
+    test_int_from_float(u256, 1 << 0, @as(f32, 0x1p0))?;
+    test_int_from_float(u256, 1 << 1, @as(f32, 0x1p1))?;
+    test_int_from_float(u256, 1 << 50, @as(f32, 0x1p50))?;
+    test_int_from_float(u256, 1 << 100, @as(f32, 0x1p100))?;
+    test_int_from_float(u256, 1 << 127, @as(f32, 0x1p127))?;
 }
 
 test signed_int_from_float_f64 {
-    test_int_from_float(i256, -1 << 255, @as(f64, -0x1p255));
-    test_int_from_float(i256, -1 << 127, @as(f64, -0x1p127));
-    test_int_from_float(i256, -1 << 100, @as(f64, -0x1p100));
-    test_int_from_float(i256, -1 << 50, @as(f64, -0x1p50));
-    test_int_from_float(i256, -1 << 1, @as(f64, -0x1p1));
-    test_int_from_float(i256, -1 << 0, @as(f64, -0x1p0));
-    test_int_from_float(i256, 0, @as(f64, 0));
-    test_int_from_float(i256, 1 << 0, @as(f64, 0x1p0));
-    test_int_from_float(i256, 1 << 1, @as(f64, 0x1p1));
-    test_int_from_float(i256, 1 << 50, @as(f64, 0x1p50));
-    test_int_from_float(i256, 1 << 100, @as(f64, 0x1p100));
-    test_int_from_float(i256, 1 << 127, @as(f64, 0x1p127));
-    test_int_from_float(i256, 1 << 254, @as(f64, 0x1p254));
+    test_int_from_float(i256, -1 << 255, @as(f64, -0x1p255))?;
+    test_int_from_float(i256, -1 << 127, @as(f64, -0x1p127))?;
+    test_int_from_float(i256, -1 << 100, @as(f64, -0x1p100))?;
+    test_int_from_float(i256, -1 << 50, @as(f64, -0x1p50))?;
+    test_int_from_float(i256, -1 << 1, @as(f64, -0x1p1))?;
+    test_int_from_float(i256, -1 << 0, @as(f64, -0x1p0))?;
+    test_int_from_float(i256, 0, @as(f64, 0))?;
+    test_int_from_float(i256, 1 << 0, @as(f64, 0x1p0))?;
+    test_int_from_float(i256, 1 << 1, @as(f64, 0x1p1))?;
+    test_int_from_float(i256, 1 << 50, @as(f64, 0x1p50))?;
+    test_int_from_float(i256, 1 << 100, @as(f64, 0x1p100))?;
+    test_int_from_float(i256, 1 << 127, @as(f64, 0x1p127))?;
+    test_int_from_float(i256, 1 << 254, @as(f64, 0x1p254))?;
 }
 
 test unsigned_int_from_float_f64 {
-    test_int_from_float(u256, 0, @as(f64, 0));
-    test_int_from_float(u256, 1 << 0, @as(f64, 0x1p0));
-    test_int_from_float(u256, 1 << 1, @as(f64, 0x1p1));
-    test_int_from_float(u256, 1 << 50, @as(f64, 0x1p50));
-    test_int_from_float(u256, 1 << 100, @as(f64, 0x1p100));
-    test_int_from_float(u256, 1 << 127, @as(f64, 0x1p127));
-    test_int_from_float(u256, 1 << 255, @as(f64, 0x1p255));
+    test_int_from_float(u256, 0, @as(f64, 0))?;
+    test_int_from_float(u256, 1 << 0, @as(f64, 0x1p0))?;
+    test_int_from_float(u256, 1 << 1, @as(f64, 0x1p1))?;
+    test_int_from_float(u256, 1 << 50, @as(f64, 0x1p50))?;
+    test_int_from_float(u256, 1 << 100, @as(f64, 0x1p100))?;
+    test_int_from_float(u256, 1 << 127, @as(f64, 0x1p127))?;
+    test_int_from_float(u256, 1 << 255, @as(f64, 0x1p255))?;
 }
 
 test big_int_from_float "matches the fixed-width path" {
@@ -780,72 +782,72 @@ test big_int_from_float "matches the fixed-width path" {
     for (values) |v| {
         let mut wide: i256 = undefined;
         signed_int_from_float_f64(@ptrCast(^mut u8, ^mut wide), 256, v);
-        @expect(wide == i128_int_from_float_f64(v));
+        testing.expect_equal(wide, i128_int_from_float_f64(v))?;
 
         let mut narrow: i128 = undefined;
         signed_int_from_float_f64(@ptrCast(^mut u8, ^mut narrow), 128, v);
-        @expect(narrow == i128_int_from_float_f64(v));
+        testing.expect_equal(narrow, i128_int_from_float_f64(v))?;
 
         let mut unsigned: u128 = undefined;
         unsigned_int_from_float_f64(@ptrCast(^mut u8, ^mut unsigned), 128, v);
-        @expect(unsigned == u128_int_from_float_f64(v));
+        testing.expect_equal(unsigned, u128_int_from_float_f64(v))?;
     }
 
     let extended: [4]f80 = .{ 0x1.FFFFFFFFFFFFFFFEp63, -0x1p63, 12.75, -0x1.8p100 };
     for (extended) |v| {
         let mut wide: i256 = undefined;
         signed_int_from_float_f80(@ptrCast(^mut u8, ^mut wide), 256, v);
-        @expect(wide == i128_int_from_float_f80(v));
+        testing.expect_equal(wide, i128_int_from_float_f80(v))?;
     }
 
     let quad: [3]f128 = .{ 0x1.23456789ABCDEF0123456789ABCDp120, -0x1.8p2, 0x1p-3 };
     for (quad) |v| {
         let mut wide: i256 = undefined;
         signed_int_from_float_f128(@ptrCast(^mut u8, ^mut wide), 256, v);
-        @expect(wide == i128_int_from_float_f128(v));
+        testing.expect_equal(wide, i128_int_from_float_f128(v))?;
     }
 
     let half: [3]f16 = .{ 65504, -65504, -2.5 };
     for (half) |v| {
         let mut wide: i256 = undefined;
         signed_int_from_float_f16(@ptrCast(^mut u8, ^mut wide), 256, v);
-        @expect(wide == i128_int_from_float_f16(v));
+        testing.expect_equal(wide, i128_int_from_float_f16(v))?;
     }
 }
 
 test big_int_from_float "saturates" {
-    test_int_from_float(i256, math.max_int(i256), math.inf(f64));
-    test_int_from_float(i256, math.min_int(i256), -math.inf(f64));
-    test_int_from_float(i256, math.max_int(i256), @as(f64, 0x1p256));
-    test_int_from_float(i256, math.min_int(i256), @as(f64, -0x1p255));
-    test_int_from_float(u256, math.max_int(u256), math.inf(f64));
-    test_int_from_float(u256, math.max_int(u256), @as(f64, 0x1p256));
-    test_int_from_float(u256, 0, -math.inf(f64));
-    test_int_from_float(u256, 0, @as(f64, -0x1p200));
-    test_int_from_float(i256, 0, @as(f64, -0.5));
-    test_int_from_float(u256, 0, @as(f64, 0.99));
+    test_int_from_float(i256, math.max_int(i256), math.inf(f64))?;
+    test_int_from_float(i256, math.min_int(i256), -math.inf(f64))?;
+    test_int_from_float(i256, math.max_int(i256), @as(f64, 0x1p256))?;
+    test_int_from_float(i256, math.min_int(i256), @as(f64, -0x1p255))?;
+    test_int_from_float(u256, math.max_int(u256), math.inf(f64))?;
+    test_int_from_float(u256, math.max_int(u256), @as(f64, 0x1p256))?;
+    test_int_from_float(u256, 0, -math.inf(f64))?;
+    test_int_from_float(u256, 0, @as(f64, -0x1p200))?;
+    test_int_from_float(i256, 0, @as(f64, -0.5))?;
+    test_int_from_float(u256, 0, @as(f64, 0.99))?;
 }
 
 test big_int_from_float "odd widths" {
     // The bits past `bits` in the top byte carry the sign
     let mut positive: u256 = 0;
     signed_int_from_float_f64(@ptrCast(^mut u8, ^mut positive), 197, 0x1p195);
-    @expect(positive == 1 << 195);
+    testing.expect(positive == 1 << 195)?;
     let mut negative: i256 = 0;
     signed_int_from_float_f64(@ptrCast(^mut u8, ^mut negative), 197, -0x1p196);
-    @expect(@as(i200, @truncate(negative)) == -(1 << 196));
+    testing.expect_equal(@as(i200, @truncate(negative)), -(1 << 196))?;
 
     // Saturation stops at `bits`, and bytes past the integer are never written
     let mut big: [4]u64 = .{ 0, 0, 0, 0xAAAA_AAAA_AAAA_AAAA };
     unsigned_int_from_float_f64(@ptrCast(^mut u8, ^mut big), 201, math.inf(f64));
-    @expect(big[0] == math.max_int(u64) and big[2] == math.max_int(u64));
+    testing.expect(big[0] == math.max_int(u64) and big[2] == math.max_int(u64))?;
     @cfg (endian == .little) {
-        @expect(big[3] == 0xAAAA_AAAA_AAAA_01FF);
+        testing.expect_equal(big[3], 0xAAAA_AAAA_AAAA_01FF)?;
     }
     let mut smin: i256 = 0;
     signed_int_from_float_f64(@ptrCast(^mut u8, ^mut smin), 197, -0x1p300);
-    @expect(@as(i197, @truncate(smin)) == math.min_int(i197));
+    testing.expect_equal(@as(i197, @truncate(smin)), math.min_int(i197))?;
     let mut smax: i256 = 0;
     signed_int_from_float_f64(@ptrCast(^mut u8, ^mut smax), 197, 0x1p300);
-    @expect(smax == math.max_int(i197));
+    testing.expect_equal(smax, math.max_int(i197))?;
 }

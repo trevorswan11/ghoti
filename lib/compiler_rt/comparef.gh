@@ -2,6 +2,7 @@
 //!
 //! https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/compiler_rt/comparef.zig
 import std;
+@[testing] const testing = std.testing;
 import "compiler_rt.gh" as compiler_rt;
 
 const math = std.math;
@@ -171,7 +172,7 @@ test __cmpsf2 {
     for (arguments, 0..) |arg_i, i| {
         for (arguments, 0..) |arg_j, j| {
             let expected_unord = i == 0 or j == 0;
-            @expect(expected_unord == unord_f32(arg_i, arg_j));
+            testing.expect_equal(expected_unord, unord_f32(arg_i, arg_j))?;
 
             let expected_order: std.Option(Order) = if (expected_unord) .none
                 else match (std.math.order(i - @intFromBool(i >= 9), j - @intFromBool(j >= 9))) {
@@ -179,7 +180,7 @@ test __cmpsf2 {
                     .eq => .some(.eq),
                     .gt => .some(.gt),
                 };
-            @expect(expected_order == cmp_f32(arg_i, arg_j));
+            testing.expect_equal(expected_order, cmp_f32(arg_i, arg_j))?;
         }
     }
 }
@@ -230,7 +231,7 @@ test __cmpdf2 {
     for (arguments, 0..) |arg_i, i| {
         for (arguments, 0..) |arg_j, j| {
             let expected_unord = i == 0 or j == 0;
-            @expect(expected_unord == unord_f64(arg_i, arg_j));
+            testing.expect_equal(expected_unord, unord_f64(arg_i, arg_j))?;
 
             let expected_order: std.Option(Order) = if (expected_unord) .none
                 else match (std.math.order(i - @intFromBool(i >= 9), j - @intFromBool(j >= 9))) {
@@ -238,7 +239,7 @@ test __cmpdf2 {
                     .eq => .some(.eq),
                     .gt => .some(.gt),
                 };
-            @expect(expected_order == cmp_f64(arg_i, arg_j));
+            testing.expect_equal(expected_order, cmp_f64(arg_i, arg_j))?;
         }
     }
 }

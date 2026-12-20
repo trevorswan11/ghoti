@@ -4,6 +4,7 @@
 //! https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/compiler_rt/fmodq_test.zig
 //! https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/compiler_rt/fmodx_test.zig
 import std;
+@[testing] const testing = std.testing;
 import "compiler_rt.gh" as compiler_rt;
 
 const math = std.math;
@@ -33,13 +34,13 @@ const __fmodh = fn(a: f16, b: f16) callconv(.c): f16 {
 };
 
 test fmod_f16 {
-    @expect(math.is_nan(fmod_f16(math.nan(f16), 1.0)));
-    @expect(math.is_nan(fmod_f16(math.inf(f16), 1.0)));
-    @expect(math.is_nan(fmod_f16(1.0, 0.0)));
-    @expect(math.is_negative_zero(fmod_f16(-0.0, 2.0)));
-    @expect(fmod_f16(-32.0, 10.0) == -2.0);
-    @expect(fmod_f16(32.0, -10.0) == 2.0);
-    @expect(fmod_f16(65504, 3.0) == 2.0);
+    testing.expect(math.is_nan(fmod_f16(math.nan(f16), 1.0)))?;
+    testing.expect(math.is_nan(fmod_f16(math.inf(f16), 1.0)))?;
+    testing.expect(math.is_nan(fmod_f16(1.0, 0.0)))?;
+    testing.expect(math.is_negative_zero(fmod_f16(-0.0, 2.0)))?;
+    testing.expect_equal(fmod_f16(-32.0, 10.0), -2.0)?;
+    testing.expect_equal(fmod_f16(32.0, -10.0), 2.0)?;
+    testing.expect_equal(fmod_f16(65504, 3.0), 2.0)?;
 }
 
 const fmodf = fn(a: f32, b: f32) callconv(.c): f32 {
@@ -51,7 +52,7 @@ const fmodf = fn(a: f32, b: f32) callconv(.c): f32 {
 };
 
 test fmod_f32 {
-    test_fmod_generic(f32);
+    test_fmod_generic(f32)?;
 }
 
 const fmod = fn(a: f64, b: f64) callconv(.c): f64 {
@@ -63,35 +64,36 @@ const fmod = fn(a: f64, b: f64) callconv(.c): f64 {
 };
 
 test fmod_f64 {
-    test_fmod_generic(f64);
+    test_fmod_generic(f64)?;
 }
 
-@[testing] const test_fmod_generic = fn(comptime T: type): void {
+@[testing] const test_fmod_generic = fn(comptime T: type): testing.Check {
     let f = if comptime (T == f32) fmod_f32 else fmod_f64;
     let nan_val = math.nan(T);
     let inf_val = math.inf(T);
 
-    @expect(math.is_nan(f(nan_val, 1.0)));
-    @expect(math.is_nan(f(1.0, nan_val)));
-    @expect(math.is_nan(f(inf_val, 1.0)));
-    @expect(math.is_nan(f(0.0, 0.0)));
-    @expect(math.is_nan(f(1.0, 0.0)));
+    testing.expect(math.is_nan(f(nan_val, 1.0)))?;
+    testing.expect(math.is_nan(f(1.0, nan_val)))?;
+    testing.expect(math.is_nan(f(inf_val, 1.0)))?;
+    testing.expect(math.is_nan(f(0.0, 0.0)))?;
+    testing.expect(math.is_nan(f(1.0, 0.0)))?;
 
-    @expect(math.is_positive_zero(f(0.0, 2.0)));
-    @expect(math.is_negative_zero(f(-0.0, 2.0)));
+    testing.expect(math.is_positive_zero(f(0.0, 2.0)))?;
+    testing.expect(math.is_negative_zero(f(-0.0, 2.0)))?;
 
-    @expect(f(-32.0, 10.0) == -2.0);
-    @expect(f(-32.0, -10.0) == -2.0);
-    @expect(f(32.0, 10.0) == 2.0);
-    @expect(f(32.0, -10.0) == 2.0);
+    testing.expect_equal(f(-32.0, 10.0), -2.0)?;
+    testing.expect_equal(f(-32.0, -10.0), -2.0)?;
+    testing.expect_equal(f(32.0, 10.0), 2.0)?;
+    testing.expect_equal(f(32.0, -10.0), 2.0)?;
 
     // Subnormal operands and results
     let tiny = math.float_true_min(T);
-    @expect(f(7 * tiny, 2 * tiny) == tiny);
+    testing.expect_equal(f(7 * tiny, 2 * tiny), tiny)?;
     // The smallest normal is 2^23 (f32) or 2^52 (f64) times `tiny`, leaving 2 or 1 of it mod 3
-    @expect(f(math.float_min(T), 3 * tiny) == if comptime (T == f32) 2 * tiny else tiny);
-    @expect(f(1.0, inf_val) == 1.0);
-    @expect(f(math.float_max(T), 1.0) == 0.0);
+    testing.expect(f(math.float_min(T), 3 * tiny) == if comptime (T == f32) 2 * tiny else tiny)?;
+    testing.expect_equal(f(1.0, inf_val), 1.0)?;
+    testing.expect_equal(f(math.float_max(T), 1.0), 0.0)?;
+    return .ok;
 };
 
 @cfg (compiler_rt.is_windows_msvc) {
@@ -194,19 +196,19 @@ const __fmodx = fn(a: u80, b: u80) callconv(.c): u80 {
 test fmod_f80 {
     import "cases/fmod/fmodx.gh" as fmodx_cases;
     for (fmodx_cases.cases) |case| {
-        @expect(fmod_f80(case.a, case.b) == case.expected);
+        testing.expect_equal(fmod_f80(case.a, case.b), case.expected)?;
     }
-    @expect(math.is_negative_zero(fmod_f80(-0.0, 1.0)));
+    testing.expect(math.is_negative_zero(fmod_f80(-0.0, 1.0)))?;
 
-    @expect(math.is_nan(fmod_f80(1.0, math.nan(f80))));
-    @expect(math.is_nan(fmod_f80(1.0, -math.nan(f80))));
-    @expect(math.is_nan(fmod_f80(math.nan(f80), 1.0)));
-    @expect(math.is_nan(fmod_f80(-math.nan(f80), 1.0)));
+    testing.expect(math.is_nan(fmod_f80(1.0, math.nan(f80))))?;
+    testing.expect(math.is_nan(fmod_f80(1.0, -math.nan(f80))))?;
+    testing.expect(math.is_nan(fmod_f80(math.nan(f80), 1.0)))?;
+    testing.expect(math.is_nan(fmod_f80(-math.nan(f80), 1.0)))?;
 
-    @expect(fmod_f80(1.0, math.inf(f80)) == 1.0);
-    @expect(fmod_f80(1.0, -math.inf(f80)) == 1.0);
-    @expect(math.is_nan(fmod_f80(math.inf(f80), 1.0)));
-    @expect(math.is_nan(fmod_f80(-math.inf(f80), 1.0)));
+    testing.expect_equal(fmod_f80(1.0, math.inf(f80)), 1.0)?;
+    testing.expect_equal(fmod_f80(1.0, -math.inf(f80)), 1.0)?;
+    testing.expect(math.is_nan(fmod_f80(math.inf(f80), 1.0)))?;
+    testing.expect(math.is_nan(fmod_f80(-math.inf(f80), 1.0)))?;
 }
 
 const fmodq = fn(a: f128, b: f128) callconv(.c): f128 {
@@ -307,19 +309,19 @@ const fmodq = fn(a: f128, b: f128) callconv(.c): f128 {
 test fmod_f128 {
     import "cases/fmod/fmodq.gh" as fmodq_cases;
     for (fmodq_cases.cases) |case| {
-        @expect(fmod_f128(case.a, case.b) == case.expected);
+        testing.expect_equal(fmod_f128(case.a, case.b), case.expected)?;
     }
-    @expect(math.is_negative_zero(fmod_f128(-0.0, 1.0)));
+    testing.expect(math.is_negative_zero(fmod_f128(-0.0, 1.0)))?;
 
-    @expect(math.is_nan(fmod_f128(1.0, math.nan(f128))));
-    @expect(math.is_nan(fmod_f128(1.0, -math.nan(f128))));
-    @expect(math.is_nan(fmod_f128(math.nan(f128), 1.0)));
-    @expect(math.is_nan(fmod_f128(-math.nan(f128), 1.0)));
+    testing.expect(math.is_nan(fmod_f128(1.0, math.nan(f128))))?;
+    testing.expect(math.is_nan(fmod_f128(1.0, -math.nan(f128))))?;
+    testing.expect(math.is_nan(fmod_f128(math.nan(f128), 1.0)))?;
+    testing.expect(math.is_nan(fmod_f128(-math.nan(f128), 1.0)))?;
 
-    @expect(fmod_f128(1.0, math.inf(f128)) == 1.0);
-    @expect(fmod_f128(1.0, -math.inf(f128)) == 1.0);
-    @expect(math.is_nan(fmod_f128(math.inf(f128), 1.0)));
-    @expect(math.is_nan(fmod_f128(-math.inf(f128), 1.0)));
+    testing.expect_equal(fmod_f128(1.0, math.inf(f128)), 1.0)?;
+    testing.expect_equal(fmod_f128(1.0, -math.inf(f128)), 1.0)?;
+    testing.expect(math.is_nan(fmod_f128(math.inf(f128), 1.0)))?;
+    testing.expect(math.is_nan(fmod_f128(-math.inf(f128), 1.0)))?;
 }
 
 const fmodl = fn(a: c_longdouble, b: c_longdouble) callconv(.c): c_longdouble {

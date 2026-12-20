@@ -2,6 +2,7 @@
 //!
 //! https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/compiler_rt/addf3.zig
 import std;
+@[testing] const testing = std.testing;
 import "compiler_rt.gh" as compiler_rt;
 
 const math = std.math;
@@ -280,40 +281,40 @@ const __subtf3 = fn(a: f128, b: f128) callconv(.c): f128 {
 @[testing] const qnan128 = math.nan(f128);
 
 test __addtf3 {
-    @expect(test__addtf3(qnan128, 0x1.23456789abcdefp+5, 0x7fff800000000000, 0x0));
+    testing.expect(test__addtf3(qnan128, 0x1.23456789abcdefp+5, 0x7fff800000000000, 0x0))?;
 
     // NaN + any = NaN
-    @expect(test__addtf3(
+    testing.expect(test__addtf3(
         @bitCast(f128, (0x7fff000000000000u128 << 64) | 0x800030000000u128),
         0x1.23456789abcdefp+5,
         0x7fff800000000000,
         0x0,
-    ));
+    ))?;
 
     // inf + inf = inf
-    @expect(test__addtf3(math.inf(f128), math.inf(f128), 0x7fff000000000000, 0x0));
+    testing.expect(test__addtf3(math.inf(f128), math.inf(f128), 0x7fff000000000000, 0x0))?;
 
     // inf + any = inf
-    @expect(test__addtf3(
+    testing.expect(test__addtf3(
         math.inf(f128),
         0x1.2335653452436234723489432abcdefp+5,
         0x7fff000000000000,
         0x0,
-    ));
+    ))?;
 
     // any + any
-    @expect(test__addtf3(
+    testing.expect(test__addtf3(
         0x1.23456734245345543849abcdefp+5,
         0x1.edcba52449872455634654321fp-1,
         0x40042afc95c8b579,
         0x61e58dd6c51eb77c,
-    ));
-    @expect(test__addtf3(
+    ))?;
+    testing.expect(test__addtf3(
         0x1.edcba52449872455634654321fp-1,
         0x1.23456734245345543849abcdefp+5,
         0x40042afc95c8b579,
         0x61e58dd6c51eb77c,
-    ));
+    ))?;
 }
 
 @[testing] const test__subtf3 = fn(a: f128, b: f128, expected_hi: u64, expected_lo: u64): bool {
@@ -323,32 +324,32 @@ test __addtf3 {
 
 test __subtf3 {
     // qNaN - any = qNaN
-    @expect(test__subtf3(qnan128, 0x1.23456789abcdefp+5, 0x7fff800000000000, 0x0));
+    testing.expect(test__subtf3(qnan128, 0x1.23456789abcdefp+5, 0x7fff800000000000, 0x0))?;
 
     // NaN + any = NaN
-    @expect(test__subtf3(
+    testing.expect(test__subtf3(
         @bitCast(f128, (0x7fff000000000000u128 << 64) | 0x800030000000u128),
         0x1.23456789abcdefp+5,
         0x7fff800000000000,
         0x0,
-    ));
+    ))?;
 
     // inf - any = inf
-    @expect(test__subtf3(math.inf(f128), 0x1.23456789abcdefp+5, 0x7fff000000000000, 0x0));
+    testing.expect(test__subtf3(math.inf(f128), 0x1.23456789abcdefp+5, 0x7fff000000000000, 0x0))?;
 
     // any + any
-    @expect(test__subtf3(
+    testing.expect(test__subtf3(
         0x1.234567829a3bcdef5678ade36734p+5,
         0x1.ee9d7c52354a6936ab8d7654321fp-1,
         0x40041b8af1915166,
         0xa44a7bca780a166c,
-    ));
-    @expect(test__subtf3(
+    ))?;
+    testing.expect(test__subtf3(
         0x1.ee9d7c52354a6936ab8d7654321fp-1,
         0x1.234567829a3bcdef5678ade36734p+5,
         0xc0041b8af1915166,
         0xa44a7bca780a166c,
-    ));
+    ))?;
 }
 
 @[testing] const qnan80 = math.nan(f80);
@@ -364,81 +365,85 @@ test __subtf3 {
 
 test __addxf3 {
     // NaN + any = NaN
-    @expect(test__addxf3(qnan80, 0x1.23456789abcdefp+5, @bitCast(qnan80)));
-    @expect(test__addxf3(
+    testing.expect(test__addxf3(qnan80, 0x1.23456789abcdefp+5, @bitCast(qnan80)))?;
+    testing.expect(test__addxf3(
         @bitCast(0x7fff_8000_8000_3000_0000u80),
         0x1.23456789abcdefp+5,
         @bitCast(qnan80),
-    ));
+    ))?;
 
     // any + NaN = NaN
-    @expect(test__addxf3(0x1.23456789abcdefp+5, qnan80, @bitCast(qnan80)));
-    @expect(test__addxf3(
+    testing.expect(test__addxf3(0x1.23456789abcdefp+5, qnan80, @bitCast(qnan80)))?;
+    testing.expect(test__addxf3(
         0x1.23456789abcdefp+5,
         @bitCast(0x7fff_8000_8000_3000_0000),
         @bitCast(qnan80),
-    ));
+    ))?;
 
     // NaN + inf = NaN
-    @expect(test__addxf3(qnan80, math.inf(f80), @bitCast(qnan80)));
+    testing.expect(test__addxf3(qnan80, math.inf(f80), @bitCast(qnan80)))?;
 
     // inf + NaN = NaN
-    @expect(test__addxf3(math.inf(f80), qnan80, @bitCast(qnan80)));
+    testing.expect(test__addxf3(math.inf(f80), qnan80, @bitCast(qnan80)))?;
 
     // inf + inf = inf
-    @expect(test__addxf3(math.inf(f80), math.inf(f80), @bitCast(math.inf(f80))));
+    testing.expect(test__addxf3(math.inf(f80), math.inf(f80), @bitCast(math.inf(f80))))?;
 
     // inf + -inf = NaN
-    @expect(test__addxf3(math.inf(f80), -math.inf(f80), @bitCast(qnan80)));
+    testing.expect(test__addxf3(math.inf(f80), -math.inf(f80), @bitCast(qnan80)))?;
 
     // -inf + inf = NaN
-    @expect(test__addxf3(-math.inf(f80), math.inf(f80), @bitCast(qnan80)));
+    testing.expect(test__addxf3(-math.inf(f80), math.inf(f80), @bitCast(qnan80)))?;
 
     // inf + any = inf
-    @expect(test__addxf3(
+    testing.expect(test__addxf3(
         math.inf(f80),
         0x1.2335653452436234723489432abcdefp+5,
         @bitCast(math.inf(f80)),
-    ));
+    ))?;
 
     // any + inf = inf
-    @expect(test__addxf3(
+    testing.expect(test__addxf3(
         0x1.2335653452436234723489432abcdefp+5,
         math.inf(f80),
         @bitCast(math.inf(f80)),
-    ));
+    ))?;
 
     // any + any
-    @expect(test__addxf3(0x1.23456789abcdp+5, 0x1.dcba987654321p+5, 0x4005_BFFFFFFFFFFFC400));
-    @expect(test__addxf3(
+    testing.expect(test__addxf3(
+        0x1.23456789abcdp+5,
+        0x1.dcba987654321p+5,
+        0x4005_BFFFFFFFFFFFC400,
+    ))?;
+    testing.expect(test__addxf3(
         0x1.23456734245345543849abcdefp+5,
         0x1.edcba52449872455634654321fp-1,
         0x4004_957E_4AE4_5ABC_B0F3,
-    ));
-    @expect(test__addxf3(0x1.ffff_ffff_ffff_fffcp+0, 0x1.0p-63, 0x3FFF_FFFFFFFFFFFFFFFF)); // exact
-    @expect(test__addxf3(0x1.ffff_ffff_ffff_fffep+0, 0x0.0p0, 0x3FFF_FFFFFFFFFFFFFFFF)); // exact
-    @expect(test__addxf3(0x1.ffff_ffff_ffff_fffcp+0, 0x1.4p-63, 0x3FFF_FFFFFFFFFFFFFFFF)); // round down
-    @expect(test__addxf3(0x1.ffff_ffff_ffff_fffcp+0, 0x1.8p-63, 0x4000_8000000000000000)); // round up to even
-    @expect(test__addxf3(0x1.ffff_ffff_ffff_fffcp+0, 0x1.cp-63, 0x4000_8000000000000000)); // round up
-    @expect(test__addxf3(0x1.ffff_ffff_ffff_fffcp+0, 0x2.0p-63, 0x4000_8000000000000000)); // exact
-    @expect(test__addxf3(0x1.ffff_ffff_ffff_fffcp+0, 0x2.1p-63, 0x4000_8000000000000000)); // round down
-    @expect(test__addxf3(0x1.ffff_ffff_ffff_fffcp+0, 0x3.0p-63, 0x4000_8000000000000000)); // round down to even
-    @expect(test__addxf3(0x1.ffff_ffff_ffff_fffcp+0, 0x3.1p-63, 0x4000_8000000000000001)); // round up
-    @expect(test__addxf3(0x1.ffff_ffff_ffff_fffcp+0, 0x4.0p-63, 0x4000_8000000000000001)); // exact
+    ))?;
+    testing.expect(test__addxf3(0x1.ffff_ffff_ffff_fffcp+0, 0x1.0p-63, 0x3FFF_FFFFFFFFFFFFFFFF))?; // exact
+    testing.expect(test__addxf3(0x1.ffff_ffff_ffff_fffep+0, 0x0.0p0, 0x3FFF_FFFFFFFFFFFFFFFF))?; // exact
+    testing.expect(test__addxf3(0x1.ffff_ffff_ffff_fffcp+0, 0x1.4p-63, 0x3FFF_FFFFFFFFFFFFFFFF))?; // round down
+    testing.expect(test__addxf3(0x1.ffff_ffff_ffff_fffcp+0, 0x1.8p-63, 0x4000_8000000000000000))?; // round up to even
+    testing.expect(test__addxf3(0x1.ffff_ffff_ffff_fffcp+0, 0x1.cp-63, 0x4000_8000000000000000))?; // round up
+    testing.expect(test__addxf3(0x1.ffff_ffff_ffff_fffcp+0, 0x2.0p-63, 0x4000_8000000000000000))?; // exact
+    testing.expect(test__addxf3(0x1.ffff_ffff_ffff_fffcp+0, 0x2.1p-63, 0x4000_8000000000000000))?; // round down
+    testing.expect(test__addxf3(0x1.ffff_ffff_ffff_fffcp+0, 0x3.0p-63, 0x4000_8000000000000000))?; // round down to even
+    testing.expect(test__addxf3(0x1.ffff_ffff_ffff_fffcp+0, 0x3.1p-63, 0x4000_8000000000000001))?; // round up
+    testing.expect(test__addxf3(0x1.ffff_ffff_ffff_fffcp+0, 0x4.0p-63, 0x4000_8000000000000001))?; // exact
 
-    @expect(test__addxf3(0x1.0fff_ffff_ffff_fffep+0, 0x1.0p-63, 0x3FFF_8800000000000000)); // exact
-    @expect(test__addxf3(0x1.0fff_ffff_ffff_fffep+0, 0x1.7p-63, 0x3FFF_8800000000000000)); // round down
-    @expect(test__addxf3(0x1.0fff_ffff_ffff_fffep+0, 0x1.8p-63, 0x3FFF_8800000000000000)); // round down to even
-    @expect(test__addxf3(0x1.0fff_ffff_ffff_fffep+0, 0x1.9p-63, 0x3FFF_8800000000000001)); // round up
-    @expect(test__addxf3(0x1.0fff_ffff_ffff_fffep+0, 0x2.0p-63, 0x3FFF_8800000000000001)); // exact
-    @expect(test__addxf3(
+    testing.expect(test__addxf3(0x1.0fff_ffff_ffff_fffep+0, 0x1.0p-63, 0x3FFF_8800000000000000))?; // exact
+    testing.expect(test__addxf3(0x1.0fff_ffff_ffff_fffep+0, 0x1.7p-63, 0x3FFF_8800000000000000))?; // round down
+    testing.expect(test__addxf3(0x1.0fff_ffff_ffff_fffep+0, 0x1.8p-63, 0x3FFF_8800000000000000))?; // round down to even
+    testing.expect(test__addxf3(0x1.0fff_ffff_ffff_fffep+0, 0x1.9p-63, 0x3FFF_8800000000000001))?; // round up
+    testing.expect(test__addxf3(0x1.0fff_ffff_ffff_fffep+0, 0x2.0p-63, 0x3FFF_8800000000000001))?; // exact
+    testing.expect(test__addxf3(
         0x0.ffff_ffff_ffff_fffcp-16382,
         0x0.0000_0000_0000_0002p-16382,
         0x0000_7FFFFFFFFFFFFFFF,
-    )); // exact
-    @expect(test__addxf3(
+    ))?; // exact
+    testing.expect(test__addxf3(
         0x0.1fff_ffff_ffff_fffcp-16382,
         0x0.0000_0000_0000_0002p-16382,
         0x0000_0FFFFFFFFFFFFFFF,
-    )); // exact
+    ))?; // exact
 }
