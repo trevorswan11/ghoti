@@ -1,4 +1,4 @@
-#include <string>
+#include <algorithm>
 #include <string_view>
 #include <vector>
 
@@ -11,6 +11,7 @@
 #include <llvm/IR/Module.h>
 #include <llvm/Support/Casting.h>
 
+#include "compiler/sema/error.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 #include "support/test.hh"
@@ -88,30 +89,28 @@ TEST_CASE("@call marks the LLVM call") {
 }
 
 TEST_CASE("@call rejects a modifier it can't honor") {
-    const auto error_of{[](std::string_view source) {
+    const auto reports{[](std::string_view source, sema::error code) {
         auto [ctx, idx]{helpers::expect_compile_error(source)};
         const auto diags{ctx->root_mod.diagnostics.as_opt<sema::diagnostics>()};
         REQUIRE(diags);
-        std::string messages;
-        for (const auto& diag : *diags) { messages += diag.get_message().value_or(""); }
-        return messages;
+        return std::ranges::any_of(*diags, [&](const auto& d) { return d.get_error() == code; });
     }};
 
     SECTION("an inline modifier against the function's own attribute") {
-        CHECK(error_of(R"(
+        CHECK(reports(R"(
             const f = @[inline(.never)] fn(x: i32): i32 { return x; };
             pub const main = fn(): i32 { return @call(.always_inline, f, 1); };
-        )")
-                  .contains("the function is `@[inline(.never)]`"));
-        CHECK(error_of(R"(
+        )",
+                      sema::error::IMPOSSIBLE_CALL_MODIFIER));
+        CHECK(reports(R"(
             const f = @[inline(.always)] fn(x: i32): i32 { return x; };
             pub const main = fn(): i32 { return @call(.never_inline, f, 1); };
-        )")
-                  .contains("the function is `@[inline(.always)]`"));
+        )",
+                      sema::error::IMPOSSIBLE_CALL_MODIFIER));
     }
 
     SECTION("a tail call that isn't returned directly") {
-        CHECK(error_of(R"(
+        CHECK(reports(R"(
             let mut counter: i32 = 0;
             const f = fn(x: i32): i32 { return x; };
             const g = fn(x: i32): i32 {
@@ -119,37 +118,37 @@ TEST_CASE("@call rejects a modifier it can't honor") {
                 return @call(.always_tail, f, x);
             };
             pub const main = fn(): i32 { return g(1); };
-        )")
-                  .contains("the call must be returned directly"));
+        )",
+                      sema::error::IMPOSSIBLE_CALL_MODIFIER));
     }
 
     SECTION("a tail call to a different prototype") {
-        CHECK(error_of(R"(
+        CHECK(reports(R"(
             const f = fn(x: i64): i32 { return @intCast(i32, x); };
             const g = fn(x: i32): i32 { return @call(.always_tail, f, @intCast(i64, x)); };
             pub const main = fn(): i32 { return g(1); };
-        )")
-                  .contains("needs the same parameters, result, and calling convention"));
+        )",
+                      sema::error::IMPOSSIBLE_CALL_MODIFIER));
     }
 
     SECTION("a compile-time call of runtime values") {
-        CHECK(error_of(R"(
+        CHECK(reports(R"(
             const f = fn(x: i32): i32 { return x; };
             pub const main = fn(): i32 {
                 let mut r: i32 = 0;
                 r = @call(.compile_time, f, r);
                 return r;
             };
-        )")
-                  .contains("can't be evaluated at compile time"));
+        )",
+                      sema::error::COMPTIME_EVALUATION_FAILED));
     }
 
     SECTION("a builtin, an unknown modifier, and a malformed call") {
         CHECK(helpers::resolve_diags("const f = fn(): f64 { return @call(.auto, @sqrt, 1.0); };")
-                  .message_contains("a builtin isn't one"));
+                  .has_code(sema::error::TYPE_MISMATCH));
         CHECK(helpers::resolve_diags("const add = fn(a: i32): i32 { return a; }; "
                                      "const f = fn(): i32 { return @call(.sometimes, add, 1); };")
-                  .message_contains("'CallModifier' has no field named 'sometimes'"));
+                  .has_code(sema::error::UNDECLARED_IDENTIFIER));
     }
 }
 

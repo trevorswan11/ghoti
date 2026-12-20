@@ -81,10 +81,8 @@ TEST_CASE("a ghoti function doesn't fit a C function pointer") {
         const take = fn(f: C): i64 { return f(1); };
         const run = fn(): i64 { return take(g); };
     )")};
-    CHECK(found.message_contains("'fn(i64): i64' is not assignable to parameter type 'extern "
-                                 "fn(i64): i64'"));
-    CHECK(found.message_contains("it uses calling convention '.auto', not '.c'; declare the "
-                                 "function with `callconv(.c)` to hand it to C"));
+    CHECK(found.has_code(sema::error::TYPE_MISMATCH));
+    CHECK(found.has_code(sema::error::TYPE_MISMATCH));
 }
 
 TEST_CASE("`@export` needs a function with a C-side convention") {

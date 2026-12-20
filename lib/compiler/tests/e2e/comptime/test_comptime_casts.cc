@@ -3,6 +3,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "compiler/sema/error.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 
@@ -10,13 +11,11 @@ namespace ghoti::tests {
 
 namespace {
 
-[[nodiscard]] auto error_mentions(std::string_view source, std::string_view needle) -> bool {
+[[nodiscard]] auto error_code_is(std::string_view source, sema::error code) -> bool {
     auto [ctx, idx]{helpers::expect_compile_error(source)};
     const auto diags{ctx->root_mod.diagnostics.as_opt<sema::diagnostics>()};
-    return diags && std::ranges::any_of(*diags, [&](const auto& d) {
-               const auto& msg{d.get_message()};
-               return msg && msg->contains(needle);
-           });
+    return diags &&
+           std::ranges::any_of(*diags, [&](const auto& d) { return d.get_error() == code; });
 }
 
 } // namespace
@@ -106,84 +105,84 @@ TEST_CASE("A compile-time typed value casts to comptime_float") {
 }
 
 TEST_CASE("A cast to an untyped number needs a compile-time operand") {
-    CHECK(error_mentions(R"(
+    CHECK(error_code_is(R"(
         const f = fn(x: i32): i32 {
             let y = @intCast(comptime_int, x);
             return 1;
         };
         pub const main = fn(): i32 { let mut a: i32 = 7; a += 1; return f(a); };
     )",
-                         "a runtime 'i32' cannot become 'comptime_int'"));
-    CHECK(error_mentions(R"(
+                        sema::error::COMPTIME_EVALUATION_FAILED));
+    CHECK(error_code_is(R"(
         const f = fn(x: i32): i32 {
             let y = @as(comptime_int, x);
             return 1;
         };
         pub const main = fn(): i32 { let mut a: i32 = 7; a += 1; return f(a); };
     )",
-                         "a runtime 'i32' cannot become 'comptime_int'"));
-    CHECK(error_mentions(R"(
+                        sema::error::COMPTIME_EVALUATION_FAILED));
+    CHECK(error_code_is(R"(
         const f = fn(x: i32): i32 {
             let y: comptime_int = x;
             return 1;
         };
         pub const main = fn(): i32 { let mut a: i32 = 7; a += 1; return f(a); };
     )",
-                         "a runtime 'i32' cannot become 'comptime_int'"));
-    CHECK(error_mentions(R"(
+                        sema::error::COMPTIME_EVALUATION_FAILED));
+    CHECK(error_code_is(R"(
         const f = fn(x: f32): i32 {
             let y = @floatCast(comptime_float, x);
             return 1;
         };
         pub const main = fn(): i32 { let mut a: f32 = 7.0; a += 1.0; return f(a); };
     )",
-                         "a runtime 'f32' cannot become 'comptime_float'"));
-    CHECK(error_mentions(R"(
+                        sema::error::COMPTIME_EVALUATION_FAILED));
+    CHECK(error_code_is(R"(
         const f = fn(x: f32): i32 {
             let y = @intFromFloat(comptime_int, x);
             return 1;
         };
         pub const main = fn(): i32 { let mut a: f32 = 7.0; a += 1.0; return f(a); };
     )",
-                         "a runtime 'f32' cannot become 'comptime_int'"));
-    CHECK(error_mentions(R"(
+                        sema::error::COMPTIME_EVALUATION_FAILED));
+    CHECK(error_code_is(R"(
         const f = fn(x: i32): i32 {
             let y = @floatFromInt(comptime_float, x);
             return 1;
         };
         pub const main = fn(): i32 { let mut a: i32 = 7; a += 1; return f(a); };
     )",
-                         "a runtime 'i32' cannot become 'comptime_float'"));
+                        sema::error::COMPTIME_EVALUATION_FAILED));
 }
 
 TEST_CASE("An untyped number has no width or bit layout to cast through") {
-    CHECK(error_mentions(R"(
+    CHECK(error_code_is(R"(
         pub const main = fn(): i32 {
             const x: i32 = 5;
             const y = @truncate(comptime_int, x);
             return y;
         };
     )",
-                         "has no width to truncate to"));
-    CHECK(error_mentions(R"(
+                        sema::error::TYPE_MISMATCH));
+    CHECK(error_code_is(R"(
         pub const main = fn(): i32 {
             const x: i32 = 5;
             const y = @bitCast(comptime_int, x);
             return y;
         };
     )",
-                         "has no bit layout"));
+                        sema::error::TYPE_MISMATCH));
 }
 
 TEST_CASE("An untyped annotation on a 'let mut' needs 'comptime'") {
-    CHECK(error_mentions(R"(
+    CHECK(error_code_is(R"(
         pub const main = fn(): i32 {
             let mut y: comptime_int = 0;
             y += 1;
             return y;
         };
     )",
-                         "use 'comptime let mut'"));
+                        sema::error::COMPILE_TIME_ONLY_VALUE));
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             comptime let mut y: comptime_int = 2;

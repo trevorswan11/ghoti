@@ -2,6 +2,7 @@
 //!
 //! https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/compiler_rt/sqrt.zig
 import std;
+@[testing] const testing = std.testing;
 import "compiler_rt.gh" as compiler_rt;
 
 const math = std.math;
@@ -90,19 +91,19 @@ pub const sqrt_f16 = fn(x: f16): f16 {
 test sqrt_f16 {
     import "cases/sqrt/sqrth.gh" as sqrth_cases;
     for (sqrth_cases.cases) |case| {
-        @expect(sqrt_f16(case.x) == case.expected);
+        testing.expect_equal(sqrt_f16(case.x), case.expected)?;
     }
     // sqrt(±0) is ±0
-    @expect(math.is_positive_zero(sqrt_f16(0x0.0p0)));
-    @expect(math.is_negative_zero(sqrt_f16(-0x0.0p0)));
+    testing.expect(math.is_positive_zero(sqrt_f16(0x0.0p0)))?;
+    testing.expect(math.is_negative_zero(sqrt_f16(-0x0.0p0)))?;
     // sqrt(inf) is inf
-    @expect(math.is_positive_inf(sqrt_f16(math.inf(f16))));
+    testing.expect(math.is_positive_inf(sqrt_f16(math.inf(f16))))?;
     // sqrt(nan) is nan
-    @expect(math.is_nan(sqrt_f16(math.nan(f16))));
+    testing.expect(math.is_nan(sqrt_f16(math.nan(f16))))?;
     // sqrt(-ve) is nan
-    @expect(math.is_nan(sqrt_f16(-0x1p-14)));
-    @expect(math.is_nan(sqrt_f16(-0x1p+0)));
-    @expect(math.is_nan(sqrt_f16(-math.inf(f16))));
+    testing.expect(math.is_nan(sqrt_f16(-0x1p-14)))?;
+    testing.expect(math.is_nan(sqrt_f16(-0x1p+0)))?;
+    testing.expect(math.is_nan(sqrt_f16(-math.inf(f16))))?;
 }
 
 const sqrtf = fn(x: f32) callconv(.c): f32 {
@@ -160,19 +161,19 @@ pub const sqrt_f32 = fn(x: f32): f32 {
 test sqrt_f32 {
     import "cases/sqrt/sqrtf.gh" as sqrtf_cases;
     for (sqrtf_cases.cases) |case| {
-        @expect(sqrt_f32(case.x) == case.expected);
+        testing.expect_equal(sqrt_f32(case.x), case.expected)?;
     }
     // sqrt(±0) is ±0
-    @expect(math.is_positive_zero(sqrt_f32(0x0.0p0)));
-    @expect(math.is_negative_zero(sqrt_f32(-0x0.0p0)));
+    testing.expect(math.is_positive_zero(sqrt_f32(0x0.0p0)))?;
+    testing.expect(math.is_negative_zero(sqrt_f32(-0x0.0p0)))?;
     // sqrt(inf) is inf
-    @expect(math.is_positive_inf(sqrt_f32(math.inf(f32))));
+    testing.expect(math.is_positive_inf(sqrt_f32(math.inf(f32))))?;
     // sqrt(nan) is nan
-    @expect(math.is_nan(sqrt_f32(math.nan(f32))));
+    testing.expect(math.is_nan(sqrt_f32(math.nan(f32))))?;
     // sqrt(-ve) is nan
-    @expect(math.is_nan(sqrt_f32(-0x1p-149)));
-    @expect(math.is_nan(sqrt_f32(-0x1p0)));
-    @expect(math.is_nan(sqrt_f32(-math.inf(f32))));
+    testing.expect(math.is_nan(sqrt_f32(-0x1p-149)))?;
+    testing.expect(math.is_nan(sqrt_f32(-0x1p0)))?;
+    testing.expect(math.is_nan(sqrt_f32(-math.inf(f32))))?;
 }
 
 const sqrt = fn(x: f64) callconv(.c): f64 {
@@ -264,19 +265,19 @@ pub const sqrt_f64 = fn(x: f64): f64 {
 test sqrt_f64 {
     import "cases/sqrt/sqrt.gh" as sqrt_cases;
     for (sqrt_cases.cases) |case| {
-        @expect(sqrt_f64(case.x) == case.expected);
+        testing.expect_equal(sqrt_f64(case.x), case.expected)?;
     }
     // sqrt(±0) is ±0
-    @expect(math.is_positive_zero(sqrt_f64(0x0.0p0)));
-    @expect(math.is_negative_zero(sqrt_f64(-0x0.0p0)));
+    testing.expect(math.is_positive_zero(sqrt_f64(0x0.0p0)))?;
+    testing.expect(math.is_negative_zero(sqrt_f64(-0x0.0p0)))?;
     // sqrt(inf) is inf
-    @expect(math.is_positive_inf(sqrt_f64(math.inf(f64))));
+    testing.expect(math.is_positive_inf(sqrt_f64(math.inf(f64))))?;
     // sqrt(nan) is nan
-    @expect(math.is_nan(sqrt_f64(math.nan(f64))));
+    testing.expect(math.is_nan(sqrt_f64(math.nan(f64))))?;
     // sqrt(-ve) is nan
-    @expect(math.is_nan(sqrt_f64(-0x1p-1074)));
-    @expect(math.is_nan(sqrt_f64(-0x1p0)));
-    @expect(math.is_nan(sqrt_f64(-math.inf(f64))));
+    testing.expect(math.is_nan(sqrt_f64(-0x1p-1074)))?;
+    testing.expect(math.is_nan(sqrt_f64(-0x1p0)))?;
+    testing.expect(math.is_nan(sqrt_f64(-math.inf(f64))))?;
 }
 
 @cfg (compiler_rt.is_windows_msvc) {
@@ -378,19 +379,19 @@ pub const sqrt_f80 = fn(x: f80): f80 {
 test __sqrtx {
     import "cases/sqrt/sqrtx.gh" as sqrtx_cases;
     for (sqrtx_cases.cases) |case| {
-        @expect(sqrt_f80(case.x) == case.expected);
+        testing.expect_equal(sqrt_f80(case.x), case.expected)?;
     }
     // sqrt(±0) is ±0
-    @expect(math.is_positive_zero(sqrt_f80(0x0.0p0)));
-    @expect(math.is_negative_zero(sqrt_f80(-0x0.0p0)));
+    testing.expect(math.is_positive_zero(sqrt_f80(0x0.0p0)))?;
+    testing.expect(math.is_negative_zero(sqrt_f80(-0x0.0p0)))?;
     // sqrt(inf) is inf
-    @expect(math.is_positive_inf(sqrt_f80(math.inf(f80))));
+    testing.expect(math.is_positive_inf(sqrt_f80(math.inf(f80))))?;
     // sqrt(nan) is nan
-    @expect(math.is_nan(sqrt_f80(math.nan(f80))));
+    testing.expect(math.is_nan(sqrt_f80(math.nan(f80))))?;
     // sqrt(-ve) is nan
-    @expect(math.is_nan(sqrt_f80(-0x1p-16442)));
-    @expect(math.is_nan(sqrt_f80(-0x1p0)));
-    @expect(math.is_nan(sqrt_f80(-math.inf(f80))));
+    testing.expect(math.is_nan(sqrt_f80(-0x1p-16442)))?;
+    testing.expect(math.is_nan(sqrt_f80(-0x1p0)))?;
+    testing.expect(math.is_nan(sqrt_f80(-math.inf(f80))))?;
 }
 
 const sqrtq = fn(x: f128) callconv(.c): f128 {
@@ -480,19 +481,19 @@ pub const sqrt_f128 = fn(x: f128): f128 {
 test sqrt_f128 {
     import "cases/sqrt/sqrtq.gh" as sqrtq_cases;
     for (sqrtq_cases.cases) |case| {
-        @expect(sqrt_f128(case.x) == case.expected);
+        testing.expect_equal(sqrt_f128(case.x), case.expected)?;
     }
     // sqrt(±0) is ±0
-    @expect(math.is_positive_zero(sqrt_f128(0x0.0p0)));
-    @expect(math.is_negative_zero(sqrt_f128(-0x0.0p0)));
+    testing.expect(math.is_positive_zero(sqrt_f128(0x0.0p0)))?;
+    testing.expect(math.is_negative_zero(sqrt_f128(-0x0.0p0)))?;
     // sqrt(inf) is inf
-    @expect(math.is_positive_inf(sqrt_f128(math.inf(f128))));
+    testing.expect(math.is_positive_inf(sqrt_f128(math.inf(f128))))?;
     // sqrt(nan) is nan
-    @expect(math.is_nan(sqrt_f128(math.nan(f128))));
+    testing.expect(math.is_nan(sqrt_f128(math.nan(f128))))?;
     // sqrt(-ve) is nan
-    @expect(math.is_nan(sqrt_f128(-0x1p-16442)));
-    @expect(math.is_nan(sqrt_f128(-0x1p0)));
-    @expect(math.is_nan(sqrt_f128(-math.inf(f128))));
+    testing.expect(math.is_nan(sqrt_f128(-0x1p-16442)))?;
+    testing.expect(math.is_nan(sqrt_f128(-0x1p0)))?;
+    testing.expect(math.is_nan(sqrt_f128(-math.inf(f128))))?;
 }
 
 pub const sqrtl = fn(x: c_longdouble) callconv(.c): c_longdouble {

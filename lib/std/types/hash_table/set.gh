@@ -495,9 +495,9 @@ pub const HashSet = fn(
         };
 
         /// Checks the table's structure and that each value sits under its hash.
-        @[testing] pub const verify = fn(&self): void {
+        @[testing] pub const verify = fn(&self): testing.Check {
             let seed = self.hash_seed();
-            self.table.verify(fn(value: &K): u64 {
+            return self.table.verify(fn(value: &K): u64 {
                 return hash_value(seed, value);
             });
         };
@@ -535,61 +535,62 @@ pub const HashSet = fn(
 };
 
 /// Checks that `it` yields exactly `expected`, each once, in any order.
-@[testing] const expect_yields = fn(it: &mut auto, expected: []i32): void {
+@[testing] const expect_yields = fn(it: &mut auto, expected: []i32): testing.Check {
     let mut seen: usize = 0;
     while (it.next()) |value| {
-        @expect(std.mem.contains(i32, .scalar, expected, value));
+        testing.expect(std.mem.contains(i32, .scalar, expected, value))?;
         seen += 1;
     }
-    @expect(seen == expected.len);
+    testing.expect_equal(seen, expected.len)?;
+    return .ok;
 };
 
 test HashSet "empty sets allocate nothing and hold nothing" {
     let mut set: Set = .new();
     defer set.deinit(testing.allocator);
-    @expect(set.allocation_size() == 0 and set.capacity() == 0 and set.is_empty());
-    @expect(!set.contains(1i32) and set.get(1i32).is_none());
-    @expect(!set.remove(1i32) and set.take(1i32).is_none());
+    testing.expect(set.allocation_size() == 0 and set.capacity() == 0 and set.is_empty())?;
+    testing.expect(!set.contains(1i32) and set.get(1i32).is_none())?;
+    testing.expect(!set.remove(1i32) and set.take(1i32).is_none())?;
     let mut it = set.iter();
-    @expect(it.next().is_none());
+    testing.expect(it.next().is_none())?;
 
     let mut sized = Set.with_capacity(testing.allocator, 0)?;
     defer sized.deinit(testing.allocator);
     sized.shrink_to_fit(testing.allocator)?;
-    @expect(sized.allocation_size() == 0);
+    testing.expect_equal(sized.allocation_size(), 0)?;
 }
 
 test HashSet "insert, contains, get, remove and take" {
     let mut set: Set = .new();
     defer set.deinit(testing.allocator);
-    @expect(set.insert(testing.allocator, 1)?);
-    @expect(set.insert(testing.allocator, 2)?);
-    @expect(!set.insert(testing.allocator, 1)?);
-    @expect(set.len() == 2 and set.contains(1i32) and !set.contains(3i32));
-    @expect(set.get(2i32).unwrap() == 2);
+    testing.expect(set.insert(testing.allocator, 1)?)?;
+    testing.expect(set.insert(testing.allocator, 2)?)?;
+    testing.expect(!set.insert(testing.allocator, 1)?)?;
+    testing.expect(set.len() == 2 and set.contains(1i32) and !set.contains(3i32))?;
+    testing.expect_equal(set.get(2i32).unwrap(), 2)?;
 
-    @expect(set.remove(1i32) and !set.remove(1i32));
-    @expect(set.take(2i32).unwrap() == 2 and set.is_empty());
-    set.verify();
+    testing.expect(set.remove(1i32) and !set.remove(1i32))?;
+    testing.expect(set.take(2i32).unwrap() == 2 and set.is_empty())?;
+    set.verify()?;
 }
 
 test HashSet "grows through many insertions and removals" {
     let mut set: HashSet(u64) = .new();
     defer set.deinit(testing.allocator);
     for (0..2000) |k| {
-        @expect(set.insert(testing.allocator, @intCast(u64, k))?);
+        testing.expect(set.insert(testing.allocator, @intCast(u64, k))?)?;
     }
-    set.verify();
+    set.verify()?;
     for (0..2000) |k| {
         let value = @intCast(u64, k);
-        if (value % 2 == 1) @expect(set.remove(value));
+        if (value % 2 == 1) testing.expect(set.remove(value))?;
     }
-    @expect(set.len() == 1000);
+    testing.expect_equal(set.len(), 1000)?;
     for (0..2000) |k| {
         let value = @intCast(u64, k);
-        @expect(set.contains(value) == (value % 2 == 0));
+        testing.expect_equal(set.contains(value), (value % 2 == 0))?;
     }
-    set.verify();
+    set.verify()?;
 }
 
 test HashSet "is_disjoint" {
@@ -597,14 +598,14 @@ test HashSet "is_disjoint" {
     defer a.deinit(testing.allocator);
     let mut b: Set = .new();
     defer b.deinit(testing.allocator);
-    @expect(a.is_disjoint(b) and b.is_disjoint(a));
+    testing.expect(a.is_disjoint(b) and b.is_disjoint(a))?;
     _ = a.insert(testing.allocator, 0)?;
     _ = a.insert(testing.allocator, 5)?;
     _ = b.insert(testing.allocator, 2)?;
     _ = b.insert(testing.allocator, 7)?;
-    @expect(a.is_disjoint(b) and b.is_disjoint(a));
+    testing.expect(a.is_disjoint(b) and b.is_disjoint(a))?;
     _ = a.insert(testing.allocator, 7)?;
-    @expect(!a.is_disjoint(b) and !b.is_disjoint(a));
+    testing.expect(!a.is_disjoint(b) and !b.is_disjoint(a))?;
 }
 
 test HashSet "is_subset and is_superset" {
@@ -612,11 +613,11 @@ test HashSet "is_subset and is_superset" {
     defer a.deinit(testing.allocator);
     let mut b = of(&[_]i32{ 0, 7, 19, 250, 11, 200 })?;
     defer b.deinit(testing.allocator);
-    @expect(!a.is_subset(b) and !b.is_superset(a));
+    testing.expect(!a.is_subset(b) and !b.is_superset(a))?;
     _ = b.insert(testing.allocator, 5)?;
-    @expect(a.is_subset(b) and b.is_superset(a));
-    @expect(!b.is_subset(a) and !a.is_superset(b));
-    @expect(a.is_subset(a) and a.is_superset(a));
+    testing.expect(a.is_subset(b) and b.is_superset(a))?;
+    testing.expect(!b.is_subset(a) and !a.is_superset(b))?;
+    testing.expect(a.is_subset(a) and a.is_superset(a))?;
 }
 
 test HashSet "iter" {
@@ -627,11 +628,11 @@ test HashSet "iter" {
     }
     let mut seen: u32 = 0;
     let mut it = set.iter();
-    @expect(it.len() == 32);
+    testing.expect_equal(it.len(), 32)?;
     while (it.next()) |value| {
         seen |= 1u32 << @intCast(u5, value);
     }
-    @expect(seen == 0xFFFF_FFFF and it.len() == 0);
+    testing.expect(seen == 0xFFFF_FFFF and it.len() == 0)?;
 }
 
 test HashSet "intersection" {
@@ -641,9 +642,9 @@ test HashSet "intersection" {
     defer b.deinit(testing.allocator);
     let expected = [_]i32{ 3, 5, 11, 77 };
     let mut ab = a.intersection(b);
-    expect_yields(&mut ab, &expected);
+    expect_yields(&mut ab, &expected)?;
     let mut ba = b.intersection(a);
-    expect_yields(&mut ba, &expected);
+    expect_yields(&mut ba, &expected)?;
 }
 
 test HashSet "difference" {
@@ -652,9 +653,9 @@ test HashSet "difference" {
     let mut b = of(&[_]i32{ 3, 9 })?;
     defer b.deinit(testing.allocator);
     let mut ab = a.difference(b);
-    expect_yields(&mut ab, &[_]i32{ 1, 5, 11 });
+    expect_yields(&mut ab, &[_]i32{ 1, 5, 11 })?;
     let mut ba = b.difference(a);
-    expect_yields(&mut ba, &[_]i32{});
+    expect_yields(&mut ba, &[_]i32{})?;
 }
 
 test HashSet "symmetric_difference" {
@@ -663,7 +664,7 @@ test HashSet "symmetric_difference" {
     let mut b = of(&[_]i32{ -2, 3, 9, 14, 22 })?;
     defer b.deinit(testing.allocator);
     let mut both = a.symmetric_difference(b);
-    expect_yields(&mut both, &[_]i32{ -2, 1, 5, 11, 14, 22 });
+    expect_yields(&mut both, &[_]i32{ -2, 1, 5, 11, 14, 22 })?;
 }
 
 test HashSet "union" {
@@ -673,9 +674,9 @@ test HashSet "union" {
     defer b.deinit(testing.allocator);
     let expected = [_]i32{ -2, 1, 3, 5, 9, 11, 13, 16, 19, 24 };
     let mut ab = a.union(b);
-    expect_yields(&mut ab, &expected);
+    expect_yields(&mut ab, &expected)?;
     let mut ba = b.union(a);
-    expect_yields(&mut ba, &expected);
+    expect_yields(&mut ba, &expected)?;
 }
 
 test HashSet "eql ignores order and capacity" {
@@ -686,9 +687,9 @@ test HashSet "eql ignores order and capacity" {
     for ([_]i32{ 3, 2, 1 }) |value| {
         _ = b.insert(testing.allocator, value)?;
     }
-    @expect(a.eql(b) and b.eql(a));
+    testing.expect(a.eql(b) and b.eql(a))?;
     _ = b.insert(testing.allocator, 4)?;
-    @expect(!a.eql(b) and !b.eql(a));
+    testing.expect(!a.eql(b) and !b.eql(a))?;
 }
 
 test HashSet "retain, extract_if and drain" {
@@ -701,30 +702,30 @@ test HashSet "retain, extract_if and drain" {
     set.retain(fn(value: &i32): bool {
         return value % 3 != 0;
     });
-    @expect(set.len() == 8 and !set.contains(6i32) and set.contains(7i32));
-    set.verify();
+    testing.expect(set.len() == 8 and !set.contains(6i32) and set.contains(7i32))?;
+    set.verify()?;
 
     let mut extract = set.extract_if();
     let mut extracted: usize = 0;
     while (extract.next(fn(value: &i32): bool {
         return value % 2 == 0;
     })) |value| {
-        @expect(value % 2 == 0);
+        testing.expect_equal(value % 2, 0)?;
         extracted += 1;
     }
-    @expect(extracted == 4 and set.len() == 4);
-    set.verify();
+    testing.expect(extracted == 4 and set.len() == 4)?;
+    set.verify()?;
 
     // Removals may leave tombstones that count against `capacity`, so the drain is checked to
     // keep the allocation instead
     let size = set.allocation_size();
     let mut drain = set.drain();
-    @expect(drain.len() == 4);
+    testing.expect_equal(drain.len(), 4)?;
     let mut sum: i32 = 0;
     while (drain.next()) |value| {
         sum += value;
     }
-    @expect(sum == 1 + 5 + 7 + 11 and set.is_empty() and set.allocation_size() == size);
+    testing.expect(sum == 1 + 5 + 7 + 11 and set.is_empty() and set.allocation_size() == size)?;
 }
 
 test HashSet "entry, get_or_insert and get_or_insert_with" {
@@ -732,18 +733,18 @@ test HashSet "entry, get_or_insert and get_or_insert_with" {
     defer set.deinit(testing.allocator);
 
     match (set.entry(testing.allocator, 4)?) {
-        .occupied => @expect(false),
-        .vacant(|vacant|) => @expect(vacant.into_value() == 4),
+        .occupied => testing.expect(false)?,
+        .vacant(|vacant|) => testing.expect_equal(vacant.into_value(), 4)?,
     }
-    @expect(set.is_empty());
+    testing.expect(set.is_empty())?;
 
     set.entry(testing.allocator, 4)?.or_insert();
     let entry = set.entry(testing.allocator, 4)?;
-    @expect(entry == .occupied and entry.get() == 4);
-    @expect(entry.insert().remove() == 4 and set.is_empty());
+    testing.expect(entry == .occupied and entry.get() == 4)?;
+    testing.expect(entry.insert().remove() == 4 and set.is_empty())?;
 
-    @expect(set.get_or_insert(testing.allocator, 5)? == 5);
-    @expect(set.get_or_insert(testing.allocator, 5)? == 5 and set.len() == 1);
+    testing.expect_equal(set.get_or_insert(testing.allocator, 5)?, 5)?;
+    testing.expect(set.get_or_insert(testing.allocator, 5)? == 5 and set.len() == 1)?;
 
     let mut made: usize = 0;
     for (0..2) |_| {
@@ -755,10 +756,10 @@ test HashSet "entry, get_or_insert and get_or_insert_with" {
                 return 6;
             },
         )?;
-        @expect(got == 6);
+        testing.expect_equal(got, 6)?;
     }
-    @expect(made == 1 and set.len() == 2);
-    set.verify();
+    testing.expect(made == 1 and set.len() == 2)?;
+    set.verify()?;
 }
 
 test HashSet "reserve, shrink_to and clear" {
@@ -766,21 +767,21 @@ test HashSet "reserve, shrink_to and clear" {
     defer set.deinit(testing.allocator);
     set.reserve(testing.allocator, 100)?;
     let cap = set.capacity();
-    @expect(cap >= 100);
+    testing.expect(cap >= 100)?;
     for (0..100) |k| {
         _ = set.insert(testing.allocator, @intCast(u64, k))?;
     }
-    @expect(set.capacity() == cap);
+    testing.expect_equal(set.capacity(), cap)?;
     set.retain(fn(value: &u64): bool {
         return value < 10;
     });
     set.shrink_to(testing.allocator, 50)?;
-    @expect(set.capacity() >= 50 and set.capacity() < cap);
+    testing.expect(set.capacity() >= 50 and set.capacity() < cap)?;
     set.shrink_to_fit(testing.allocator)?;
-    @expect(set.capacity() >= 10 and set.capacity() < 50 and set.len() == 10);
-    set.verify();
+    testing.expect(set.capacity() >= 10 and set.capacity() < 50 and set.len() == 10)?;
+    set.verify()?;
     set.clear();
-    @expect(set.is_empty() and set.capacity() > 0);
+    testing.expect(set.is_empty() and set.capacity() > 0)?;
 }
 
 test HashSet "clone is independent" {
@@ -788,10 +789,10 @@ test HashSet "clone is independent" {
     defer set.deinit(testing.allocator);
     let mut copy = set.clone(testing.allocator)?;
     defer copy.deinit(testing.allocator);
-    @expect(copy.eql(set) and copy.seed == set.seed);
+    testing.expect(copy.eql(set) and copy.seed == set.seed)?;
     _ = set.remove(2i32);
-    @expect(!set.contains(2i32) and copy.contains(2i32));
-    copy.verify();
+    testing.expect(!set.contains(2i32) and copy.contains(2i32))?;
+    copy.verify()?;
 }
 
 test HashSet "a pinned seed hashes the same every run" {
@@ -801,9 +802,9 @@ test HashSet "a pinned seed hashes the same every run" {
     let mut b = Set.with_capacity(testing.allocator, 8, .some(seed))?;
     defer b.deinit(testing.allocator);
     _ = a.insert(testing.allocator, 5)?;
-    @expect(a.seed == .some(seed) and b.seed == .some(seed));
-    @expect(a.hash(5i32) == b.hash(5i32));
-    @expect(@sizeOf(Set) == @sizeOf(HashTable(i32)) + @sizeOf(u64));
+    testing.expect(a.seed == .some(seed) and b.seed == .some(seed))?;
+    testing.expect_equal(a.hash(5i32), b.hash(5i32))?;
+    testing.expect_equal(@sizeOf(Set), @sizeOf(HashTable(i32)) + @sizeOf(u64))?;
 }
 
 test HashSet "looks up `[]mut u8` values with `[]u8`, through another hasher" {
@@ -814,16 +815,16 @@ test HashSet "looks up `[]mut u8` values with `[]u8`, through another hasher" {
     _ = set.insert(testing.allocator, buf[1..3])?;
     let ab: []u8 = "ab";
     let ac: []u8 = "ac";
-    @expect(set.contains(ab) and !set.contains(ac));
-    @expect(set.remove(ab) and set.len() == 1);
-    set.verify();
+    testing.expect(set.contains(ab) and !set.contains(ac))?;
+    testing.expect(set.remove(ab) and set.len() == 1)?;
+    set.verify()?;
 }
 
 test HashSet "void makes at most one value" {
     let mut set: HashSet(void) = .new();
     defer set.deinit(testing.allocator);
-    @expect(set.insert(testing.allocator, {})? and !set.insert(testing.allocator, {})?);
-    @expect(set.len() == 1 and set.contains({}));
+    testing.expect(set.insert(testing.allocator, {})? and !set.insert(testing.allocator, {})?)?;
+    testing.expect(set.len() == 1 and set.contains({}))?;
 }
 
 /// A set whose values are allocated, so the leak check catches any it drops.
@@ -846,25 +847,25 @@ test HashSet "owned values: insert, replace and take" {
     let mut set: Owned = .new();
     defer set.deinit(testing.allocator);
     defer free_values(&mut set);
-    @expect(set.insert(testing.allocator, own("a")?)?);
+    testing.expect(set.insert(testing.allocator, own("a")?)?)?;
 
     // An equal value isn't stored, so it's the caller's to free
     let again = own("a")?;
-    @expect(!set.insert(testing.allocator, again)?);
+    testing.expect(!set.insert(testing.allocator, again)?)?;
     testing.allocator.free(again);
 
     // `replace` stores the new value and hands back the old one
     let fresh = own("a")?;
     let old = set.replace(testing.allocator, fresh)?.unwrap();
-    @expect(old.ptr != fresh.ptr and set.get(fresh).unwrap().ptr == fresh.ptr);
+    testing.expect(old.ptr != fresh.ptr and set.get(fresh).unwrap().ptr == fresh.ptr)?;
     testing.allocator.free(old);
-    @expect(set.replace(testing.allocator, own("b")?)?.is_none());
+    testing.expect(set.replace(testing.allocator, own("b")?)?.is_none())?;
 
     // `take` hands back the stored value
     let b: []u8 = "b";
     testing.allocator.free(set.take(b).unwrap());
-    @expect(set.len() == 1);
-    set.verify();
+    testing.expect_equal(set.len(), 1)?;
+    set.verify()?;
 }
 
 test HashSet "owned values: entries, retain and drain" {
@@ -881,10 +882,10 @@ test HashSet "owned values: entries, retain and drain" {
             testing.allocator.free(key);
             testing.allocator.free(occupied.remove());
         },
-        .vacant => @expect(false),
+        .vacant => testing.expect(false)?,
     }
     match (set.entry(testing.allocator, own("e")?)?) {
-        .occupied => @expect(false),
+        .occupied => testing.expect(false)?,
         .vacant(|vacant|) => testing.allocator.free(vacant.into_value()),
     }
 
@@ -893,13 +894,13 @@ test HashSet "owned values: entries, retain and drain" {
         testing.allocator.free(value);
         return false;
     });
-    @expect(set.len() == 2);
+    testing.expect_equal(set.len(), 2)?;
 
     let mut drain = set.drain();
     while (drain.next()) |value| {
         testing.allocator.free(value);
     }
-    @expect(set.is_empty());
+    testing.expect(set.is_empty())?;
 }
 
 test HashSet "a failed insert leaves the set unchanged" {
@@ -913,11 +914,11 @@ test HashSet "a failed insert leaves the set unchanged" {
     }
 
     let size = set.allocation_size();
-    @expect(set.insert(allocator, 3).is_err_and(fn(err: &AllocError): bool {
+    testing.expect(set.insert(allocator, 3).is_err_and(fn(err: &AllocError): bool {
         return err == .out_of_memory;
-    }));
-    @expect(set.len() == 3 and set.allocation_size() == size and !set.contains(3i32));
-    set.verify();
+    }))?;
+    testing.expect(set.len() == 3 and set.allocation_size() == size and !set.contains(3i32))?;
+    set.verify()?;
 }
 
 test HashSet "a frozen view reads what the set holds" {
@@ -931,17 +932,17 @@ test HashSet "a frozen view reads what the set holds" {
     let view = set.frozen();
     let even: u32 = 8;
     let odd: u32 = 9;
-    @expect(view.contains(&even));
-    @expect(!view.contains(&odd));
-    @expect(*view.get(&even).unwrap() == 8);
-    @expect(view.len() == 10uz);
+    testing.expect(view.contains(&even))?;
+    testing.expect(!view.contains(&odd))?;
+    testing.expect_equal(*view.get(&even).unwrap(), 8)?;
+    testing.expect_equal(view.len(), 10uz)?;
 
     let mut count: usize = 0;
     let mut values = view.iter();
     while (values.next()) |_| {
         count += 1;
     }
-    @expect(count == 10uz);
+    testing.expect_equal(count, 10uz)?;
 }
 
 /// A view into a single value's slot of a `HashSet`, either full or empty.

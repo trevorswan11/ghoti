@@ -300,7 +300,7 @@ pub const DebugTuple = struct {
 const Mode = enum { display, debug };
 
 /// Returns whether `T` supports formatting in `mode`.
-const supports = fn(comptime T: type, comptime mode: Mode): bool {
+pub const supports = fn(comptime T: type, comptime mode: Mode): bool {
     return match comptime (@typeInfo(T)) {
         .array(|info|) => supports(info.child, mode),
         .vector(|info|) => supports(info.child, mode),

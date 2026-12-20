@@ -1,5 +1,6 @@
 //! Raw OS primitives for the target platform with a defined backend implementation
 import std;
+@[testing] const testing = std.testing;
 
 /// Whether `std` has an OS backend for the target. OS-dependent APIs are gated on this flag.
 pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
@@ -50,17 +51,17 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
 
     test random_bytes "fills the whole buffer" {
         let mut big: [4096]u8 = @splat(0);
-        @expect(random_bytes(big[..]) == .ok);
+        testing.expect_equal(random_bytes(big[..]), .ok)?;
         // Every byte of a 512-byte window staying zero would be a 2^-4096 event
         for (0uz..8uz) |w| {
             let mut any = false;
             for (big[w * 512uz..(w + 1uz) * 512uz]) |byte| {
                 if (byte != 0) any = true;
             }
-            @expect(any, "a window was left unwritten");
+            testing.expect(any, "a window was left unwritten")?;
         }
         let mut none: [0]u8 = undefined;
-        @expect(random_bytes(none[..]) == .ok);
+        testing.expect_equal(random_bytes(none[..]), .ok)?;
     }
 
     /// Nanoseconds on a monotonically increasing clock
@@ -70,8 +71,8 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
         let start = monotonic_ns();
         sleep_until_ns(start + 2000000);
         let after = monotonic_ns();
-        @expect(after >= start + 2000000);
-        @expect(monotonic_ns() >= after);
+        testing.expect(after >= start + 2000000)?;
+        testing.expect(monotonic_ns() >= after)?;
     }
     /// Blocks the current thread until `monotonic_ns()` reaches at least `deadline_ns`
     pub const sleep_until_ns = backend.sleep_until_ns;
@@ -181,11 +182,11 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
 
     test "threadlocal storage starts from its initial values" {
         tls_counter += 1;
-        @expect(tls_counter == 42);
-        @expect(std.mem.eql(u32, tls_zeroed[..], @splat(@TypeOf(tls_zeroed), 0)[..]));
+        testing.expect_equal(tls_counter, 42)?;
+        testing.expect(std.mem.eql(u32, tls_zeroed[..], @splat(@TypeOf(tls_zeroed), 0)[..]))?;
         tls_zeroed[2] = 7;
-        @expect(tls_zeroed[2] == 7);
-        @expect(tls_aligned == 9);
-        @expect(@intFromPtr(^tls_aligned) % TLS_ALIGN_GUARANTEE == 0);
+        testing.expect_equal(tls_zeroed[2], 7)?;
+        testing.expect_equal(tls_aligned, 9)?;
+        testing.expect_equal(@intFromPtr(^tls_aligned) % TLS_ALIGN_GUARANTEE, 0)?;
     }
 }

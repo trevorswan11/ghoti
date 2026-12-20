@@ -1,5 +1,6 @@
 //! Non-blocking descriptor I/O (read, write, close) and pipes on a `Loop`
 import std;
+@[testing] const testing = std.testing;
 
 const Loop = std.async.Loop;
 const Error = std.io.Error;
@@ -240,7 +241,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
     test pipe "carries bytes from the write end to the read end" {
         let mut ev = Loop.init(std.testing.allocator)?;
         defer ev.deinit();
-        @expect(ev.run(through_pipe(&mut ev))??);
+        testing.expect(ev.run(through_pipe(&mut ev))??)?;
     }
 
     @[testing] const piped_lines = async fn(ev: &mut Loop): Result(bool, Error) {
@@ -258,7 +259,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
         for (reader.lines(line[..])) |got| .await {
             count += 1;
             if (count == 2) {
-                @expect(std.mem.eql(u8, got?.bytes, "two\n"));
+                if (!std.mem.eql(u8, got?.bytes, "two\n")) return .ok(false);
                 break;
             }
         }
@@ -268,6 +269,6 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
     test pipe "a `for` loop takes its lines as the loop reads them, and can leave early" {
         let mut ev = Loop.init(std.testing.allocator)?;
         defer ev.deinit();
-        @expect(ev.run(piped_lines(&mut ev))??);
+        testing.expect(ev.run(piped_lines(&mut ev))??)?;
     }
 }

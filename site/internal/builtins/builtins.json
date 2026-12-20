@@ -276,7 +276,7 @@
                     "name": "@src",
                     "signature": "@src(): builtin.SourceLocation",
                     "doc": [
-                        "The source location of the call itself: its `file`, `line`, `column`, and the `function` it is in, empty outside of one."
+                        "The source location of the call itself: its `file`, `line`, `column`, and the `function` it is in, empty outside of one. In a `@[track_caller]` function it is the caller's location instead."
                     ]
                 },
                 {
@@ -1047,14 +1047,14 @@
                     "name": "@expect",
                     "signature": "@expect(cond: bool, message: []u8 = \"\"): bool",
                     "doc": [
-                        "Fails the test when `cond` is `false` and keeps going, returning `cond`. A failure calls the weak `builtin.expect_handler` hook with the message and source location. A condition known to be false at compile time fails the build."
+                        "Fails the test when `cond` is `false` and keeps going, returning `cond`. A failure calls the weak `builtin.expect_handler` hook with the message and source location. A condition known to be false at compile time fails the build. Tests usually check through `std.testing` instead, whose checks say what they found: `std.testing.expect_equal(x, 3)?`."
                     ]
                 },
                 {
                     "name": "@require",
                     "signature": "@require(cond: bool, message: []u8 = \"\"): void",
                     "doc": [
-                        "Fails the test when `cond` is `false` and stops it. In a helper it stops the test that called it, through any helpers in between. A failure calls the weak `builtin.require_handler` hook with the message and source location."
+                        "Fails the test when `cond` is `false` and stops it. In a helper it stops the test that called it, through any helpers in between. A failure calls the weak `builtin.require_handler` hook with the message and source location. Tests usually check through `std.testing` instead, propagating a failed check with `?`."
                     ]
                 },
                 {

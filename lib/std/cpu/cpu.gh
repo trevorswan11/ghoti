@@ -3,6 +3,7 @@
 //! `builtin.cpu` describes the CPU the code was compiled for, whereas `detect` queries
 //! the running machine so `@[target_features(...)]` functions are only called when supported.
 import std;
+@[testing] const testing = std.testing;
 
 pub const Cpu = builtin.Cpu;
 pub const CpuFeature = builtin.CpuFeature;
@@ -69,11 +70,14 @@ pub const detect = fn(): builtin.CpuFeatureSet {
 test detect "finds every feature the code was compiled for" {
     let found = detect();
     for (0..found.words.len) |i| {
-        @expect((found.words[i] & builtin.cpu.features.words[i]) == builtin.cpu.features.words[i]);
+        testing.expect_equal(
+            (found.words[i] & builtin.cpu.features.words[i]),
+            builtin.cpu.features.words[i],
+        )?;
     }
     @cfg (arch == .x86_64) {
-        @expect(found.has(.sse2));
-        @expect(found.has(.@"64bit"));
+        testing.expect(found.has(.sse2))?;
+        testing.expect(found.has(.@"64bit"))?;
     }
 }
 
@@ -468,7 +472,7 @@ const bit = fn(word: u64, n: u6): bool {
     test sum_avx2 "runs where detect finds its target features" {
         const xs: [8]i32 = .{ 1, 2, 3, 4, 5, 6, 7, 8 };
         if (detect().has(.avx2)) {
-            @expect(sum_avx2(xs[..]) == 36);
+            testing.expect_equal(sum_avx2(xs[..]), 36)?;
         }
     }
 }

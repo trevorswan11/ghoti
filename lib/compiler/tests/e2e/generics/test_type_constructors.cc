@@ -1220,25 +1220,25 @@ TEST_CASE("a rejecting ctor in a generic signature still reports a bad instantia
             const ret = fn(comptime T: type, x: T): Log2Int(T) { _ = x; return 0; };
             pub const main = fn(): i32 { let mut f: f32 = 1.0; _ = ret(f32, f); return 0; };
         )"))};
-        CHECK(res.message_contains("Log2Int requires an integer argument type, got f32"));
+        CHECK(res.has_code(sema::error::COMPILE_ERROR_REACHED));
     }
     SECTION("through a parameter type") {
         const auto res{helpers::resolve_diags(with_rejecting_ctor(R"(
             const par = fn(comptime T: type, s: Log2Int(T)): u8 { return @as(u8, s); };
             pub const main = fn(): i32 { let mut f: f32 = 1.0; _ = par(f32, f); return 0; };
         )"))};
-        CHECK(res.message_contains("Log2Int requires an integer argument type, got f32"));
+        CHECK(res.has_code(sema::error::COMPILE_ERROR_REACHED));
     }
     SECTION("through an argument that doesn't fit the instantiated parameter") {
         const auto res{helpers::type_check_diags(with_rejecting_ctor(R"(
             const par = fn(comptime T: type, s: Log2Int(T)): u8 { return @as(u8, s); };
             pub const main = fn(): i32 { let mut wide: u8 = 5; _ = par(u8, wide); return 0; };
         )"))};
-        CHECK(res.message_contains("is not assignable to parameter type 'u3'"));
+        CHECK(res.has_code(sema::error::TYPE_MISMATCH));
     }
     SECTION("outside a generic signature, `type` itself is still rejected") {
         const auto res{helpers::resolve_diags(with_rejecting_ctor("const Bad = Log2Int(type);"))};
-        CHECK(res.message_contains("Log2Int requires an integer argument type, got type"));
+        CHECK(res.has_code(sema::error::COMPILE_ERROR_REACHED));
     }
 }
 
@@ -1278,7 +1278,7 @@ TEST_CASE("a rejecting ctor from another module works in a generic signature") {
             pub const main = fn(): i32 { let mut f: f32 = 1.0; _ = lg(f32, f); return 0; };
         )",
                                                  imports)};
-        CHECK(res.message_contains("Log2Int requires an integer argument type, got f32"));
+        CHECK(res.has_code(sema::error::COMPILE_ERROR_REACHED));
     }
 }
 

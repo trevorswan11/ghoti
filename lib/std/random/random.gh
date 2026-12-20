@@ -1,5 +1,6 @@
 //! Pseudorandom number generators. None of them are cryptographically secure.
 import std;
+@[testing] const testing = std.testing;
 
 import "../hash/wyhash.gh" as wyhash;
 
@@ -26,9 +27,9 @@ pub const SplitMix64 = struct {
 test SplitMix64 "matches the reference stream" {
     // Seed 1234567, from the reference implementation
     let mut rng: SplitMix64 = .new(1234567u64);
-    @expect(rng.next() == 6457827717110365317u64);
-    @expect(rng.next() == 3203168211198807973u64);
-    @expect(rng.next() == 9817491932198370423u64);
+    testing.expect_equal(rng.next(), 6457827717110365317u64)?;
+    testing.expect_equal(rng.next(), 3203168211198807973u64)?;
+    testing.expect_equal(rng.next(), 9817491932198370423u64)?;
 }
 
 /// Returns the build's compile-time seed from `@comptimeSeed()`.
@@ -40,14 +41,14 @@ pub const comptime_seed = fn(): u64 {
 
 test comptime_seed "is one value, which streams build on" {
     const seed = comptime_seed();
-    @expect(seed == @comptimeSeed());
+    testing.expect_equal(seed, @comptimeSeed())?;
 
     // Each salt produces a distinct, deterministic stream.
     const first = comptime_value(1);
     const again = comptime_value(1);
     const other = comptime_value(2);
-    @expect(first == again);
-    @expect(first != other);
+    testing.expect_equal(first, again)?;
+    testing.expect_not_equal(first, other)?;
 }
 
 /// Returns a deterministic PRNG stream seeded from `@comptimeSeed()` and `salt`.
@@ -112,12 +113,12 @@ pub const Xorshift64 = struct {
             if (v < 0i16) negative = true;
             if (v > 0i16) positive = true;
         }
-        @expect(negative and positive);
+        testing.expect(negative and positive)?;
         let mut hits: [4uz]bool = @splat(false);
         for (0uz..64uz) |_| {
             hits[@intCast(usize, rng.int(u2))] = true;
         }
-        @expect(hits[0] and hits[1] and hits[2] and hits[3]);
+        testing.expect(hits[0] and hits[1] and hits[2] and hits[3])?;
     }
 
     const is_at_most_64_bit_uint = fn(comptime T: type): bool {
@@ -153,16 +154,16 @@ pub const Xorshift64 = struct {
         let mut seen: [7uz]usize = @splat(0uz);
         for (0uz..7000uz) |_| {
             let v = rng.below(usize, 7uz);
-            @expect(v < 7uz);
+            testing.expect(v < 7uz)?;
             seen[v] += 1uz;
         }
         for (seen) |count| {
             // Expected 1000 each; a fair generator lands well inside this
-            @expect(count > 850uz and count < 1150uz);
+            testing.expect(count > 850uz and count < 1150uz)?;
         }
         for (0uz..100uz) |_| {
-            @expect(rng.below(u8, 1u8) == 0u8);
-            @expect(rng.below(u64, std.math.max_int(u64)) < std.math.max_int(u64));
+            testing.expect_equal(rng.below(u8, 1u8), 0u8)?;
+            testing.expect(rng.below(u64, std.math.max_int(u64)) < std.math.max_int(u64))?;
         }
     }
 
@@ -200,18 +201,18 @@ pub const Xorshift64 = struct {
 
 test Xorshift64 "matches the reference stream" {
     let mut rng: Xorshift64 = .from_state(1u64);
-    @expect(rng.next() == 1082269761u64);
-    @expect(rng.next() == 1152992998833853505u64);
-    @expect(rng.next() == 11177516664432764457u64);
+    testing.expect_equal(rng.next(), 1082269761u64)?;
+    testing.expect_equal(rng.next(), 1152992998833853505u64)?;
+    testing.expect_equal(rng.next(), 11177516664432764457u64)?;
 }
 
 test Xorshift64 "new accepts every seed" {
     let mut zero: Xorshift64 = .new(0u64);
-    @expect(zero.state != 0u64);
-    @expect(zero.next() != 0u64);
+    testing.expect_not_equal(zero.state, 0u64)?;
+    testing.expect_not_equal(zero.next(), 0u64)?;
     let a: Xorshift64 = .new(1u64);
     let b: Xorshift64 = .new(2u64);
-    @expect(a.state != b.state, "nearby seeds diverge");
+    testing.expect(a.state != b.state, "nearby seeds diverge")?;
 }
 
 test Xorshift64 "boolean, fill and shuffle" {
@@ -220,7 +221,7 @@ test Xorshift64 "boolean, fill and shuffle" {
     for (0uz..1000uz) |_| {
         if (rng.boolean()) trues += 1uz;
     }
-    @expect(trues > 400uz and trues < 600uz);
+    testing.expect(trues > 400uz and trues < 600uz)?;
 
     let mut bytes: [13uz]u8 = @splat(0u8);
     rng.fill(bytes[..]);
@@ -228,7 +229,7 @@ test Xorshift64 "boolean, fill and shuffle" {
     for (bytes) |b| {
         if (b != 0u8) nonzero += 1uz;
     }
-    @expect(nonzero >= 10uz, "fill reaches every byte, including the tail");
+    testing.expect(nonzero >= 10uz, "fill reaches every byte, including the tail")?;
 
     let mut items: [10uz]u32 = undefined;
     for (0uz..10uz) |i| {
@@ -241,8 +242,8 @@ test Xorshift64 "boolean, fill and shuffle" {
         sum += v;
         if (v != @intCast(u32, i)) moved = true;
     }
-    @expect(sum == 45u32, "a permutation");
-    @expect(moved);
+    testing.expect(sum == 45u32, "a permutation")?;
+    testing.expect(moved)?;
 }
 
 @cfg (std.os.HAS_BACKEND) {
@@ -261,6 +262,6 @@ test Xorshift64 "boolean, fill and shuffle" {
         let a = os_seed();
         let b = os_seed();
         let c = os_seed();
-        @expect(a != b or b != c);
+        testing.expect(a != b or b != c)?;
     }
 }

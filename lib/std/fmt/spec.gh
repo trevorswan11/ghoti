@@ -1,4 +1,5 @@
 import std;
+@[testing] const testing = std.testing;
 
 pub const Align = enum : i32 {
     left,
@@ -26,20 +27,20 @@ pub const Align = enum : i32 {
 
 test Align "at compile time" {
     const a_left = Align.from('<');
-    @expect(a_left == .left);
+    testing.expect_equal(a_left, .left)?;
     const a_right = Align.from('>');
-    @expect(a_right == .right);
+    testing.expect_equal(a_right, .right)?;
     const a_center = Align.from('^');
-    @expect(a_center == .center);
+    testing.expect_equal(a_center, .center)?;
 
     const v_left = Align.is_valid('<');
-    @expect(v_left == true);
+    testing.expect_equal(v_left, true)?;
     const v_right = Align.is_valid('>');
-    @expect(v_right == true);
+    testing.expect_equal(v_right, true)?;
     const v_center = Align.is_valid('^');
-    @expect(v_center == true);
+    testing.expect_equal(v_center, true)?;
     const v_bad = Align.is_valid('x');
-    @expect(v_bad == false);
+    testing.expect_equal(v_bad, false)?;
 }
 
 pub const Kind = enum : u8 {
@@ -67,12 +68,12 @@ test Kind.is_valid "at compile time" {
     const kinds = [_]u8{ 'd', 'x', 'X', 'b', 'o', 'c', 's', 'e', 'f', 'p' };
     unroll for (kinds) |kind| {
         const k = Kind.is_valid(kind);
-        @expect(k == true);
+        testing.expect_equal(k, true)?;
     }
     const k_invalid = Kind.is_valid('z');
-    @expect(k_invalid == false);
+    testing.expect_equal(k_invalid, false)?;
     // `?` selects `Debug` formatting instead of naming a kind.
-    @expect(!Kind.is_valid('?'));
+    testing.expect(!Kind.is_valid('?'))?;
 }
 
 pub const Spec = struct {
@@ -166,15 +167,15 @@ pub const Spec = struct {
 test Spec.parse_body "parses all spec inputs at compile time" {
     comptime let mut s: Spec = .{};
     const end = s.parse_body("*^+08.3f}", 0);
-    @expect(end == 8);
-    @expect(s.fill == '*');
-    @expect(s.align == .some(Align.center));
-    @expect(s.plus == true);
-    @expect(s.alt == false);
-    @expect(s.zero == true);
-    @expect(s.width == .some(8uz));
-    @expect(s.precision == .some(3uz));
-    @expect(s.kind == .some(Kind.f));
+    testing.expect_equal(end, 8)?;
+    testing.expect_equal(s.fill, '*')?;
+    testing.expect_equal(s.align, .some(Align.center))?;
+    testing.expect_equal(s.plus, true)?;
+    testing.expect_equal(s.alt, false)?;
+    testing.expect_equal(s.zero, true)?;
+    testing.expect_equal(s.width, .some(8uz))?;
+    testing.expect_equal(s.precision, .some(3uz))?;
+    testing.expect_equal(s.kind, .some(Kind.f))?;
 }
 
 pub const Placeholder = struct {
@@ -206,32 +207,32 @@ pub const Placeholder = struct {
 
 test Placeholder.parse "at compile time" {
     const p_empty = Placeholder.parse("{}", 0);
-    @expect(p_empty.next == 2);
-    @expect(p_empty.spec.fill == ' ');
-    @expect(p_empty.spec.plus == false);
-    @expect(p_empty.spec.alt == false);
-    @expect(p_empty.spec.zero == false);
-    @expect(p_empty.spec.arg_idx == .none);
+    testing.expect_equal(p_empty.next, 2)?;
+    testing.expect_equal(p_empty.spec.fill, ' ')?;
+    testing.expect_equal(p_empty.spec.plus, false)?;
+    testing.expect_equal(p_empty.spec.alt, false)?;
+    testing.expect_equal(p_empty.spec.zero, false)?;
+    testing.expect_equal(p_empty.spec.arg_idx, .none)?;
 
     const p_idx: Placeholder = .parse("{3}", 0);
-    @expect(p_idx.next == 3);
-    @expect(p_idx.spec.arg_idx == .some(3uz));
+    testing.expect_equal(p_idx.next, 3)?;
+    testing.expect_equal(p_idx.spec.arg_idx, .some(3uz))?;
 
     const p_spec: Placeholder = .parse("{2:#08x}", 0);
-    @expect(p_spec.next == 8);
-    @expect(p_spec.spec.arg_idx == .some(2uz));
-    @expect(p_spec.spec.alt == true);
-    @expect(p_spec.spec.zero == true);
-    @expect(p_spec.spec.width == .some(8uz));
-    @expect(p_spec.spec.kind == .some(Kind.x));
+    testing.expect_equal(p_spec.next, 8)?;
+    testing.expect_equal(p_spec.spec.arg_idx, .some(2uz))?;
+    testing.expect_equal(p_spec.spec.alt, true)?;
+    testing.expect_equal(p_spec.spec.zero, true)?;
+    testing.expect_equal(p_spec.spec.width, .some(8uz))?;
+    testing.expect_equal(p_spec.spec.kind, .some(Kind.x))?;
 
     // `?` follows an optional kind specifier and selects `Debug`.
     const p_debug: Placeholder = .parse("{:>6?}", 0);
-    @expect(p_debug.next == 6);
-    @expect(p_debug.spec.debug and p_debug.spec.kind == .none);
-    @expect(p_debug.spec.width == .some(6uz));
+    testing.expect_equal(p_debug.next, 6)?;
+    testing.expect(p_debug.spec.debug and p_debug.spec.kind == .none)?;
+    testing.expect_equal(p_debug.spec.width, .some(6uz))?;
     const p_hex: Placeholder = .parse("{:#x?}", 0);
-    @expect(p_hex.spec.debug and p_hex.spec.kind == .some(Kind.x) and p_hex.spec.pretty());
+    testing.expect(p_hex.spec.debug and p_hex.spec.kind == .some(Kind.x) and p_hex.spec.pretty())?;
 }
 
 pub const is_digit = fn(comptime c: u8): bool {
@@ -240,11 +241,11 @@ pub const is_digit = fn(comptime c: u8): bool {
 
 test is_digit "at compile time" {
     const d0 = is_digit('0');
-    @expect(d0 == true);
+    testing.expect_equal(d0, true)?;
     const d9 = is_digit('9');
-    @expect(d9 == true);
+    testing.expect_equal(d9, true)?;
     const da = is_digit('a');
-    @expect(da == false);
+    testing.expect_equal(da, false)?;
 }
 
 /// Parses a decimal digit slice (width, precision, or argument index) as `usize`,
@@ -258,13 +259,13 @@ pub const parse_usize = fn(comptime digits: []u8): usize {
 
 test parse_usize "at compile time" {
     const n0 = parse_usize("0");
-    @expect(n0 == 0);
+    testing.expect_equal(n0, 0)?;
     const n42 = parse_usize("42");
-    @expect(n42 == 42);
+    testing.expect_equal(n42, 42)?;
     const n1234 = parse_usize("1234");
-    @expect(n1234 == 1234);
+    testing.expect_equal(n1234, 1234)?;
     const n32 = parse_usize("4294967295");
-    @expect(n32 == std.math.max_int(u32));
+    testing.expect_equal(n32, std.math.max_int(u32))?;
 }
 
 pub const next_placeholder = fn(comptime fmt: []u8, comptime from: usize): usize {
@@ -292,13 +293,13 @@ pub const next_placeholder = fn(comptime fmt: []u8, comptime from: usize): usize
 
 test next_placeholder "at compile time" {
     const p1 = next_placeholder("a{{b}}c{}", 0);
-    @expect(p1 == 7);
+    testing.expect_equal(p1, 7)?;
     const p2 = next_placeholder("no placeholders", 0);
-    @expect(p2 == 15);
+    testing.expect_equal(p2, 15)?;
     const p3 = next_placeholder("{}", 0);
-    @expect(p3 == 0);
+    testing.expect_equal(p3, 0)?;
     const p4 = next_placeholder("{{}}", 0);
-    @expect(p4 == 4);
+    testing.expect_equal(p4, 4)?;
 }
 
 /// Validates `fmt` against `arg_count` arguments at compile time:
@@ -400,12 +401,15 @@ test pad "applies default and explicit alignment" {
     let mut backing: [16]u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
 
-    @expect(pad(^mut stream, .{ .width = .some(6) }, "hi", .left) == .ok);
-    @expect("hi    " == backing[..stream.pos]);
+    testing.expect_equal(pad(^mut stream, .{ .width = .some(6) }, "hi", .left), .ok)?;
+    testing.expect_equal(backing[..stream.pos], "hi    ")?;
 
     stream.pos = 0;
-    @expect(pad(^mut stream, .{ .width = .some(6), .align = .some(.right) }, "hi", .left) == .ok);
-    @expect("    hi" == backing[..stream.pos]);
+    testing.expect_equal(
+        pad(^mut stream, .{ .width = .some(6), .align = .some(.right) }, "hi", .left),
+        .ok,
+    )?;
+    testing.expect_equal(backing[..stream.pos], "    hi")?;
 }
 
 /// Writes `byte` to `w` `n` times.
@@ -447,16 +451,22 @@ test pad_number "places zeros after the prefix and defers to pad otherwise" {
     let mut backing: [16]u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
 
-    @expect(pad_number(&mut stream, .{}, "-0x1f", 3) == .ok);
-    @expect("-0x1f" == backing[..stream.pos]);
+    testing.expect_equal(pad_number(&mut stream, .{}, "-0x1f", 3), .ok)?;
+    testing.expect_equal(backing[..stream.pos], "-0x1f")?;
 
     stream.pos = 0;
-    @expect(pad_number(&mut stream, .{ .width = .some(3), .zero = true }, "-0x1f", 3) == .ok);
-    @expect("-0x1f" == backing[..stream.pos]);
+    testing.expect_equal(
+        pad_number(&mut stream, .{ .width = .some(3), .zero = true }, "-0x1f", 3),
+        .ok,
+    )?;
+    testing.expect_equal(backing[..stream.pos], "-0x1f")?;
 
     stream.pos = 0;
-    @expect(pad_number(&mut stream, .{ .width = .some(8), .zero = true }, "-0x1f", 3) == .ok);
-    @expect("-0x0001f" == backing[..stream.pos]);
+    testing.expect_equal(
+        pad_number(&mut stream, .{ .width = .some(8), .zero = true }, "-0x1f", 3),
+        .ok,
+    )?;
+    testing.expect_equal(backing[..stream.pos], "-0x0001f")?;
 
     stream.pos = 0;
     let zero_with_align: Spec = .{
@@ -465,21 +475,24 @@ test pad_number "places zeros after the prefix and defers to pad otherwise" {
         .fill = '*',
         .align = .some(.left),
     };
-    @expect(pad_number(&mut stream, zero_with_align, "-42", 1) == .ok);
-    @expect("-00042" == backing[..stream.pos]);
+    testing.expect_equal(pad_number(&mut stream, zero_with_align, "-42", 1), .ok)?;
+    testing.expect_equal(backing[..stream.pos], "-00042")?;
 
     stream.pos = 0;
-    @expect(pad_number(&mut stream, .{ .width = .some(6) }, "-42", 1) == .ok);
-    @expect("   -42" == backing[..stream.pos]);
+    testing.expect_equal(pad_number(&mut stream, .{ .width = .some(6) }, "-42", 1), .ok)?;
+    testing.expect_equal(backing[..stream.pos], "   -42")?;
 
     stream.pos = 0;
-    @expect(pad_number(
-        &mut stream,
-        .{ .width = .some(6), .fill = '*', .align = .some(.center) },
-        "42",
-        0,
-    ) == .ok);
-    @expect("**42**" == backing[..stream.pos]);
+    testing.expect_equal(
+        pad_number(
+            &mut stream,
+            .{ .width = .some(6), .fill = '*', .align = .some(.center) },
+            "42",
+            0,
+        ),
+        .ok,
+    )?;
+    testing.expect_equal(backing[..stream.pos], "**42**")?;
 }
 
 /// Writes `raw` to `w`, unescaping `{{` and `}}` into single braces.
@@ -511,6 +524,6 @@ pub const write_literal = fn(
 test write_literal "unescapes braces and coalesces runs" {
     let mut backing: [16]u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
-    @expect(write_literal(&mut stream, "a{{b}}c") == .ok);
-    @expect("a{b}c" == backing[..stream.pos]);
+    testing.expect_equal(write_literal(&mut stream, "a{{b}}c"), .ok)?;
+    testing.expect_equal(backing[..stream.pos], "a{b}c")?;
 }

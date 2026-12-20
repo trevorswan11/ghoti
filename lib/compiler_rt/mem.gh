@@ -1,5 +1,6 @@
 //! The C memory routines LLVM calls on its own, for targets without a libc
 import std;
+@[testing] const testing = std.testing;
 import "compiler_rt.gh" as compiler_rt;
 
 const symbol = compiler_rt.symbol;
@@ -86,7 +87,7 @@ test memcpy "copies every byte, aligned or not" {
             _ = memcpy(dst.ptr + off, src.ptr + 1, len);
             for (0..208) |k| {
                 let expected: u8 = if (k >= off and k < off + len) src[k - off + 1] else 0;
-                @expect(dst[k] == expected);
+                testing.expect_equal(dst[k], expected)?;
             }
         }
     }
@@ -121,7 +122,7 @@ test memmove "handles overlap in both directions" {
                     want[to + k] = @truncate(u8, from + k);
                 }
                 for (0..256) |k| {
-                    @expect(buf[k] == want[k]);
+                    testing.expect_equal(buf[k], want[k])?;
                 }
             }
         }
@@ -169,7 +170,7 @@ test memset "fills with the low byte of its argument" {
             _ = memset(buf.ptr + off, 0x1AB, len);
             for (0..160) |k| {
                 let expected: u8 = if (k >= off and k < off + len) 0xAB else 0x11;
-                @expect(buf[k] == expected);
+                testing.expect_equal(buf[k], expected)?;
             }
         }
     }
@@ -230,15 +231,15 @@ test memcmp "orders by the first differing byte; bcmp only says whether they dif
     for (0..17) |k| {
         b[k] = a[k];
     }
-    @expect(memcmp(a.ptr, b.ptr, 17) == 0);
-    @expect(bcmp(a.ptr, b.ptr, 17) == 0);
-    @expect(memcmp(a.ptr, b.ptr, 0) == 0);
+    testing.expect_equal(memcmp(a.ptr, b.ptr, 17), 0)?;
+    testing.expect_equal(bcmp(a.ptr, b.ptr, 17), 0)?;
+    testing.expect_equal(memcmp(a.ptr, b.ptr, 0), 0)?;
 
     b[13] = 200;
-    @expect(memcmp(a.ptr, b.ptr, 17) < 0);
-    @expect(memcmp(b.ptr, a.ptr, 17) > 0);
-    @expect(bcmp(a.ptr, b.ptr, 17) != 0);
-    @expect(bcmp(a.ptr + 1, b.ptr + 1, 12) == 0);
+    testing.expect(memcmp(a.ptr, b.ptr, 17) < 0)?;
+    testing.expect(memcmp(b.ptr, a.ptr, 17) > 0)?;
+    testing.expect_not_equal(bcmp(a.ptr, b.ptr, 17), 0)?;
+    testing.expect_equal(bcmp(a.ptr + 1, b.ptr + 1, 12), 0)?;
 }
 
 test memcmp "and bcmp find a difference anywhere in a long range" {
@@ -249,18 +250,18 @@ test memcmp "and bcmp find a difference anywhere in a long range" {
         b[k] = a[k];
     }
     for (0..3) |start| {
-        @expect(memcmp(a.ptr + start, b.ptr + start, 150) == 0);
-        @expect(bcmp(a.ptr + start, b.ptr + start, 150) == 0);
+        testing.expect_equal(memcmp(a.ptr + start, b.ptr + start, 150), 0)?;
+        testing.expect_equal(bcmp(a.ptr + start, b.ptr + start, 150), 0)?;
     }
     for (0..150) |at| {
         b[at] +%= 1;
         let a_first = a[at] < b[at];
-        @expect((memcmp(a.ptr, b.ptr, 150) < 0) == a_first);
-        @expect((memcmp(b.ptr, a.ptr, 150) > 0) == a_first);
-        @expect(bcmp(a.ptr, b.ptr, 150) != 0);
+        testing.expect_equal((memcmp(a.ptr, b.ptr, 150) < 0), a_first)?;
+        testing.expect_equal((memcmp(b.ptr, a.ptr, 150) > 0), a_first)?;
+        testing.expect_not_equal(bcmp(a.ptr, b.ptr, 150), 0)?;
         // A range that stops before the difference still matches
-        @expect(memcmp(a.ptr, b.ptr, at) == 0);
-        @expect(bcmp(a.ptr, b.ptr, at) == 0);
+        testing.expect_equal(memcmp(a.ptr, b.ptr, at), 0)?;
+        testing.expect_equal(bcmp(a.ptr, b.ptr, at), 0)?;
         b[at] = a[at];
     }
 }

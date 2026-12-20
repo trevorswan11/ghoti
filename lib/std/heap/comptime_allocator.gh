@@ -3,6 +3,7 @@
 //! Only comptime scopes may use the provided allocator. A block that 'leaks' is
 //! automatically reclaimed by the compiler without error.
 import std;
+@[testing] const testing = std.testing;
 
 pub const ComptimeAllocator = struct {};
 
@@ -72,7 +73,7 @@ const sum_of_squares = fn(allocator: std.mem.Allocator, n: usize): std.Result(us
 
 test ComptimeAllocator "an ArrayList grows, is read and freed at compile time" {
     const total = sum_of_squares(std.heap.comptime_allocator, 100uz)?;
-    @expect(total == 328350uz);
+    testing.expect_equal(total, 328350uz)?;
 }
 
 @[testing] const owned = fn(allocator: std.mem.Allocator): std.Result(usize, std.AnyError) {
@@ -86,7 +87,7 @@ test ComptimeAllocator "an ArrayList grows, is read and freed at compile time" {
 };
 
 test ComptimeAllocator "an owned slice is taken and freed" {
-    @expect(comptime owned(std.heap.comptime_allocator)? == 9uz);
+    testing.expect_equal(comptime owned(std.heap.comptime_allocator)?, 9uz)?;
 }
 
 @[testing] const created = fn(allocator: std.mem.Allocator): std.Result(i32, std.AnyError) {
@@ -98,7 +99,7 @@ test ComptimeAllocator "an owned slice is taken and freed" {
 };
 
 test ComptimeAllocator "create and destroy" {
-    @expect(comptime created(std.heap.comptime_allocator)? == 42);
+    testing.expect_equal(comptime created(std.heap.comptime_allocator)?, 42)?;
 }
 
 @[testing] const joined = fn(allocator: std.mem.Allocator): std.Result([]u8, std.AnyError) {
@@ -120,10 +121,10 @@ test ComptimeAllocator "std's allocating functions run at compile time" {
     const path = joined(std.heap.comptime_allocator)?;
     const text = duped(std.heap.comptime_allocator)?;
     const sum = printed(std.heap.comptime_allocator)?;
-    @expect(std.mem.eql(u8, path, "a/bc/def"));
-    @expect(std.mem.eql(u8, text, "hey"));
-    @expect(text.len == 3uz);
-    @expect(std.mem.eql(u8, sum, "2 + 40 = 42"));
+    testing.expect(std.mem.eql(u8, path, "a/bc/def"))?;
+    testing.expect(std.mem.eql(u8, text, "hey"))?;
+    testing.expect_equal(text.len, 3uz)?;
+    testing.expect(std.mem.eql(u8, sum, "2 + 40 = 42"))?;
 }
 
 @[testing]
@@ -167,11 +168,11 @@ test ComptimeAllocator "a HashMap and a HashSet grow, are read and freed at comp
     for (0u64..50u64) |i| {
         if (i % 3 != 0) want += i * i;
     }
-    @expect(total == want);
+    testing.expect_equal(total, want)?;
 
     const values = [_]u32{ 5, 3, 5, 9, 3, 1 };
     const count = distinct(std.heap.comptime_allocator, values[..])?;
-    @expect(count == 4uz);
+    testing.expect_equal(count, 4uz)?;
 }
 
 @[testing]
@@ -185,7 +186,7 @@ const value_of = fn(allocator: std.mem.Allocator, key: u32): std.Result(&u64, st
 
 test ComptimeAllocator "a value in a HashMap's table is kept in a const" {
     const seven = value_of(std.heap.comptime_allocator, 7)?;
-    @expect(*seven == 700);
+    testing.expect_equal(*seven, 700)?;
 }
 
 @[testing] const count_empty = fn(): usize {
@@ -200,7 +201,7 @@ test ComptimeAllocator "a value in a HashMap's table is kept in a const" {
 
 test ComptimeAllocator "an empty HashMap's shared table is read at compile time" {
     const n = count_empty();
-    @expect(n == 0uz);
+    testing.expect_equal(n, 0uz)?;
 }
 
 @[testing] const Keyword = enum { @"if", @"else", @"while", @"fn", @"return" };
@@ -225,12 +226,12 @@ test ComptimeAllocator "an empty HashMap's shared table is read at compile time"
 };
 
 test ComptimeAllocator "a HashMap built at compile time is a const searched at runtime" {
-    @expect(classify("while") == .some(.while));
-    @expect(classify("struct") == .none);
-    @expect(KEYWORDS.len() == 5uz);
+    testing.expect_equal(classify("while"), .some(.while))?;
+    testing.expect_equal(classify("struct"), .none)?;
+    testing.expect_equal(KEYWORDS.len(), 5uz)?;
 
     const at_compile_time = classify("fn");
-    @expect(at_compile_time == .some(.fn));
+    testing.expect_equal(at_compile_time, .some(.fn))?;
 }
 
 @[testing] const primes_of = fn(
@@ -258,7 +259,7 @@ test ComptimeAllocator "a HashSet built at compile time is a const searched at r
     const small_primes = primes_of(std.heap.comptime_allocator)?;
     let seven: u32 = 7;
     let nine: u32 = 9;
-    @expect(small_primes.contains(&seven));
-    @expect(!small_primes.contains(&nine));
-    @expect(small_primes.len() == 25uz);
+    testing.expect(small_primes.contains(&seven))?;
+    testing.expect(!small_primes.contains(&nine))?;
+    testing.expect_equal(small_primes.len(), 25uz)?;
 }

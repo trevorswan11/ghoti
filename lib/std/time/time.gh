@@ -1,5 +1,6 @@
 //! Time spans and monotonic clock utilities.
 import std;
+@[testing] const testing = std.testing;
 
 // Divisions of a nanosecond.
 pub const NS_PER_US = 1000;
@@ -94,25 +95,25 @@ pub const S_PER_WEEK = S_PER_DAY * 7;
 };
 
 test Duration "builds from each unit and reads back" {
-    @expect(Duration.millis(1500).as_secs() == 1);
-    @expect(Duration.millis(1500).as_ms() == 1500);
-    @expect(Duration.secs(2).nanos == 2000000000);
-    @expect(Duration.micros(7).as_us() == 7);
-    @expect(Duration.from_nanos(999).as_us() == 0);
+    testing.expect_equal(Duration.millis(1500).as_secs(), 1)?;
+    testing.expect_equal(Duration.millis(1500).as_ms(), 1500)?;
+    testing.expect_equal(Duration.secs(2).nanos, 2000000000)?;
+    testing.expect_equal(Duration.micros(7).as_us(), 7)?;
+    testing.expect_equal(Duration.from_nanos(999).as_us(), 0)?;
 }
 
 test Duration "saturates instead of wrapping" {
-    @expect(Duration.secs(std.math.max_int(u64)) == Duration.FOREVER);
-    @expect(Duration.FOREVER.plus(Duration.millis(1)) == Duration.FOREVER);
-    @expect(Duration.millis(1).minus(Duration.secs(1)) == Duration.ZERO);
-    @expect(Duration.FOREVER.times(2) == Duration.FOREVER);
-    @expect(Duration.millis(3).times(4) == Duration.millis(12));
+    testing.expect_equal(Duration.secs(std.math.max_int(u64)), Duration.FOREVER)?;
+    testing.expect_equal(Duration.FOREVER.plus(Duration.millis(1)), Duration.FOREVER)?;
+    testing.expect_equal(Duration.millis(1).minus(Duration.secs(1)), Duration.ZERO)?;
+    testing.expect_equal(Duration.FOREVER.times(2), Duration.FOREVER)?;
+    testing.expect_equal(Duration.millis(3).times(4), Duration.millis(12))?;
 }
 
 test Duration "compares by length" {
-    @expect(Duration.millis(1) < Duration.secs(1));
-    @expect(Duration.micros(1000) == Duration.millis(1));
-    @expect(Duration.millis(2).max(Duration.micros(5)) == Duration.millis(2));
+    testing.expect(Duration.millis(1) < Duration.secs(1))?;
+    testing.expect_equal(Duration.micros(1000), Duration.millis(1))?;
+    testing.expect_equal(Duration.millis(2).max(Duration.micros(5)), Duration.millis(2))?;
 }
 
 /// Point on a monotonic clock. Meaningful only relative to another `Instant`.
@@ -145,10 +146,10 @@ test Duration "compares by length" {
 test Instant "measures spans and moves forward" {
     let start: Instant = .{ .nanos = 100 };
     let later = start.after(Duration.from_nanos(50));
-    @expect(later.nanos == 150);
-    @expect(later.since(start) == Duration.from_nanos(50));
-    @expect(start.since(later) == Duration.ZERO);
-    @expect(start < later);
+    testing.expect_equal(later.nanos, 150)?;
+    testing.expect_equal(later.since(start), Duration.from_nanos(50))?;
+    testing.expect_equal(start.since(later), Duration.ZERO)?;
+    testing.expect(start < later)?;
 }
 
 @cfg (std.os.HAS_BACKEND) {
@@ -162,6 +163,6 @@ test Instant "measures spans and moves forward" {
     test sleep "waits at least as long as asked" {
         let start = Instant.now();
         sleep(Duration.millis(2));
-        @expect(start.elapsed() >= Duration.millis(2));
+        testing.expect(start.elapsed() >= Duration.millis(2))?;
     }
 }

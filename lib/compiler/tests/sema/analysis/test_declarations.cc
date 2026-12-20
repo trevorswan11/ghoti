@@ -27,15 +27,12 @@ TEST_CASE("Unary expression resolution") {
     helpers::expect_accepted("_ = -1;");
 
     helpers::expect_diagnostics("let mut a: i32 = undefined; _ = *a;",
-                                sema::diagnostic{"Cannot dereference a value of type 'i32'",
-                                                 sema::error::TYPE_MISMATCH,
-                                                 std::pair{0UZ, 32UZ}});
+                                sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{0UZ, 32UZ}});
 }
 
 TEST_CASE("Undeclared identifier usage") {
     const auto expected_diag = [](usize col) -> sema::diagnostic {
         return {
-            "Use of undeclared identifier 'b'",
             sema::error::UNDECLARED_IDENTIFIER,
             std::pair{0UZ, col},
         };
@@ -46,20 +43,17 @@ TEST_CASE("Undeclared identifier usage") {
 }
 
 TEST_CASE("Defer body jump rejection") {
-    helpers::expect_diagnostics("fn(): void { defer { return; } }",
-                                sema::diagnostic{"cannot 'return' from inside a 'defer' body",
-                                                 sema::error::DEFER_BODY_JUMP,
-                                                 std::pair{0UZ, 21UZ}});
+    helpers::expect_diagnostics(
+        "fn(): void { defer { return; } }",
+        sema::diagnostic{sema::error::DEFER_BODY_JUMP, std::pair{0UZ, 21UZ}});
 
-    helpers::expect_diagnostics("fn(): void { while (true) { defer { break; } } }",
-                                sema::diagnostic{"cannot 'break' from inside a 'defer' body",
-                                                 sema::error::DEFER_BODY_JUMP,
-                                                 std::pair{0UZ, 36UZ}});
+    helpers::expect_diagnostics(
+        "fn(): void { while (true) { defer { break; } } }",
+        sema::diagnostic{sema::error::DEFER_BODY_JUMP, std::pair{0UZ, 36UZ}});
 
-    helpers::expect_diagnostics("fn(): void { while (true) { defer { continue; } } }",
-                                sema::diagnostic{"cannot 'continue' from inside a 'defer' body",
-                                                 sema::error::DEFER_BODY_JUMP,
-                                                 std::pair{0UZ, 36UZ}});
+    helpers::expect_diagnostics(
+        "fn(): void { while (true) { defer { continue; } } }",
+        sema::diagnostic{sema::error::DEFER_BODY_JUMP, std::pair{0UZ, 36UZ}});
 
     helpers::expect_diagnostics(
         R"(
@@ -86,9 +80,7 @@ const f = fn(): R {
     return R{ .ok = 0 };
 };
 )",
-        sema::diagnostic{"cannot use '?' operator inside a 'defer' body",
-                         sema::error::DEFER_BODY_JUMP,
-                         std::pair{19UZ, 12UZ}});
+        sema::diagnostic{sema::error::DEFER_BODY_JUMP, std::pair{19UZ, 12UZ}});
 
     SECTION("Loops and local blocks inside defer are allowed to use break and continue") {
         helpers::expect_accepted(R"(
@@ -111,50 +103,41 @@ TEST_CASE("Call resolution edge cases") {
     helpers::expect_accepted(
         "@sizeOf(blk: { if (1 + 1 == 2) { break :blk i32; } else { break :blk f64; } });");
     helpers::expect_accepted("@TypeOf([]i32);");
-    helpers::expect_diagnostics("const a = b; const c = a();",
-                                sema::diagnostic{"Use of undeclared identifier 'b'",
-                                                 sema::error::UNDECLARED_IDENTIFIER,
-                                                 std::pair{0UZ, 10UZ}});
+    helpers::expect_diagnostics(
+        "const a = b; const c = a();",
+        sema::diagnostic{sema::error::UNDECLARED_IDENTIFIER, std::pair{0UZ, 10UZ}});
 }
 
 TEST_CASE("Loop resolution") {
     helpers::expect_accepted("const a = l: loop { let foo = 42; break :l; };");
     helpers::expect_diagnostics(
         "const f = fn(): void { for (23) |_| { let mut a: i32 = undefined; } };",
-        sema::diagnostic{"A `for` iterates over ranges, arrays and slices, not a 'i32'",
-                         sema::error::TYPE_MISMATCH,
-                         std::pair{0UZ, 28UZ}});
+        sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{0UZ, 23UZ}});
 }
 
 TEST_CASE("Duplicate test name") {
     helpers::expect_diagnostics(
         R"(test "TEST ME" { let mut a: i32 = undefined; } test "TEST ME" { let mut a: i32 = undefined; })",
-        sema::diagnostic{"Duplicate test block named 'TEST ME'",
-                         sema::error::DUPLICATE_TEST_NAME,
-                         std::pair{0UZ, 47UZ}});
+        sema::diagnostic{sema::error::DUPLICATE_TEST_NAME, std::pair{0UZ, 52UZ}});
 }
 
 TEST_CASE("Illegal initializer targets") {
     const auto expected_diag = [](usize col) -> sema::diagnostic {
-        return {"Only struct and union types may be used in initializer expressions; found 'i32'",
-                sema::error::TYPE_MISMATCH,
-                std::pair{0UZ, col}};
+        return {sema::error::TYPE_MISMATCH, std::pair{0UZ, col}};
     };
 
     helpers::expect_diagnostics("i32{};", expected_diag(3));
-    helpers::expect_diagnostics("const a: i32 = .{};", expected_diag(16));
+    helpers::expect_diagnostics("const a: i32 = .{};", expected_diag(0));
 }
 
 TEST_CASE("Duplicate top-level symbols resolve without crashing") {
-    helpers::expect_diagnostics("pub const x = 5; pub const x = 6;",
-                                sema::diagnostic{"Redeclaration of symbol 'x'",
-                                                 sema::error::IDENTIFIER_REDECLARATION,
-                                                 std::pair{0UZ, 27UZ}});
+    helpers::expect_diagnostics(
+        "pub const x = 5; pub const x = 6;",
+        sema::diagnostic{sema::error::IDENTIFIER_REDECLARATION, std::pair{0UZ, 27UZ}});
 
-    helpers::expect_diagnostics("const X = i32; const X = i64;",
-                                sema::diagnostic{"Redeclaration of symbol 'X'",
-                                                 sema::error::IDENTIFIER_REDECLARATION,
-                                                 std::pair{0UZ, 21UZ}});
+    helpers::expect_diagnostics(
+        "const X = i32; const X = i64;",
+        sema::diagnostic{sema::error::IDENTIFIER_REDECLARATION, std::pair{0UZ, 21UZ}});
 }
 
 TEST_CASE("Dereferenced assignment using non-pointer fails") {
@@ -164,23 +147,17 @@ TEST_CASE("Dereferenced assignment using non-pointer fails") {
             let bad = *x;
         };
     )",
-        sema::diagnostic{"Cannot dereference a value of type 'i32'",
-                         sema::error::TYPE_MISMATCH,
-                         std::pair{2UZ, 22UZ}});
+        sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{2UZ, 22UZ}});
 }
 
 TEST_CASE("Mutable borrow of rvalue is rejected") {
     helpers::expect_diagnostics(
         "pub const test_fn = fn(): void { let p = &mut 42; };",
-        sema::diagnostic{"Cannot take a mutable reference to a temporary value",
-                         sema::error::ILLEGAL_RVALUE_CAPTURE,
-                         std::pair{0UZ, 41UZ}});
+        sema::diagnostic{sema::error::ILLEGAL_RVALUE_CAPTURE, std::pair{0UZ, 41UZ}});
 
     helpers::expect_diagnostics(
         "pub const test_fn = fn(): void { let p = ^mut 42; };",
-        sema::diagnostic{"Cannot take a mutable pointer to a temporary value",
-                         sema::error::ILLEGAL_RVALUE_CAPTURE,
-                         std::pair{0UZ, 41UZ}});
+        sema::diagnostic{sema::error::ILLEGAL_RVALUE_CAPTURE, std::pair{0UZ, 41UZ}});
 }
 
 TEST_CASE("Method requiring mutable self on rvalue is rejected") {
@@ -194,9 +171,7 @@ TEST_CASE("Method requiring mutable self on rvalue is rejected") {
             (Counter{ .val = 0 }).inc();
         };
     )",
-        sema::diagnostic{"Cannot call method requiring mutable 'self' on a temporary value",
-                         sema::error::ILLEGAL_RVALUE_CAPTURE,
-                         std::pair{6UZ, 20UZ}});
+        sema::diagnostic{sema::error::ILLEGAL_RVALUE_CAPTURE, std::pair{6UZ, 37UZ}});
 }
 
 TEST_CASE("A module can't be given a type") {

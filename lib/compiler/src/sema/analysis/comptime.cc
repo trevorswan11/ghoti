@@ -401,7 +401,8 @@ auto analyzer::eval_call(gsl::span<const ip::index> args) -> result<operand> {
     const auto    params{params_of(mod(), rec.body_field())};
     rec.skip_body();
     const auto body{rec.body_field()};
-    for (usize i{0}, arg{0}; const auto param : params) {
+    usize      arg{0};
+    for (usize i{0}; const auto param : params) {
         const auto binding{fn_->bindings.empty() ? stdx::option<param_binding>{}
                                                  : stdx::option<param_binding>{fn_->bindings[i]}};
         ++i;
@@ -444,6 +445,7 @@ auto analyzer::eval_call(gsl::span<const ip::index> args) -> result<operand> {
 
         values_.insert_or_assign(param, operand{args[arg++]});
     }
+    if (comp_.tracks_caller(*fn_) && arg < args.size()) { caller_location_.emplace(args[arg]); }
 
     DISCARD(TRY(analyze_body(body)));
     if (jump_ && jump_->what == jump::kind::RETURN) { return *jump_->value; }

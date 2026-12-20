@@ -14,11 +14,11 @@
 
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
+#include "compiler/ast/id.hh"
 #include "compiler/ast/primitive.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/sema/alignment.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/helpers.hh"
@@ -307,6 +307,7 @@ auto analyzer::fold_attributes(gsl::span<const inst_id> body, const attribute_si
         case attribute_kind::DEPRECATED:  check_deprecation_message(item); break;
         case attribute_kind::VISIBILITY:  resolved.visibility = attribute_visibility(item); break;
         case attribute_kind::TESTING:     resolved.testing = true; break;
+        case attribute_kind::TRACK_CALLER: resolved.track_caller = true; break;
         case attribute_kind::NO_BUILTINS: resolved.no_builtins = attribute_bool(item); break;
         case attribute_kind::TARGET_FEATURES:
             resolved.target_features = attribute_features(item);

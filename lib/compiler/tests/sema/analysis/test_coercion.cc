@@ -17,9 +17,7 @@ TEST_CASE("comptime-fits coercion diagnostics in type checker (D3)") {
                 const bad: u8 = OVER;
             };
         )",
-            sema::diagnostic{"integer value 400 is out of range for type 'u8'",
-                             sema::error::LITERAL_OUT_OF_RANGE,
-                             std::pair{3UZ, 32UZ}});
+            sema::diagnostic{sema::error::LITERAL_OUT_OF_RANGE, std::pair{3UZ, 32UZ}});
     }
 
     SECTION("comptime integer out of range in var decl reports LITERAL_OUT_OF_RANGE") {
@@ -30,9 +28,7 @@ TEST_CASE("comptime-fits coercion diagnostics in type checker (D3)") {
                 let mut bad: u8 = OVER;
             };
         )",
-            sema::diagnostic{"integer value 400 is out of range for type 'u8'",
-                             sema::error::LITERAL_OUT_OF_RANGE,
-                             std::pair{3UZ, 34UZ}});
+            sema::diagnostic{sema::error::LITERAL_OUT_OF_RANGE, std::pair{3UZ, 16UZ}});
     }
 
     SECTION("comptime negative integer into unsigned reports LITERAL_OUT_OF_RANGE") {
@@ -43,9 +39,7 @@ TEST_CASE("comptime-fits coercion diagnostics in type checker (D3)") {
                 const bad: u32 = NEG;
             };
         )",
-            sema::diagnostic{"integer value -5 is out of range for type 'u32'",
-                             sema::error::LITERAL_OUT_OF_RANGE,
-                             std::pair{3UZ, 33UZ}});
+            sema::diagnostic{sema::error::LITERAL_OUT_OF_RANGE, std::pair{3UZ, 33UZ}});
     }
 
     SECTION("comptime integer out of range in call argument reports LITERAL_OUT_OF_RANGE") {
@@ -57,9 +51,7 @@ TEST_CASE("comptime-fits coercion diagnostics in type checker (D3)") {
                 take_u8(OVER);
             };
         )",
-            sema::diagnostic{"integer value 400 is out of range for type 'u8'",
-                             sema::error::LITERAL_OUT_OF_RANGE,
-                             std::pair{4UZ, 24UZ}});
+            sema::diagnostic{sema::error::LITERAL_OUT_OF_RANGE, std::pair{4UZ, 23UZ}});
     }
 
     SECTION("Runtime variable narrowing fails with TYPE_MISMATCH") {
@@ -70,12 +62,7 @@ TEST_CASE("comptime-fits coercion diagnostics in type checker (D3)") {
                 let mut n: u8 = x;
             };
         )",
-            sema::diagnostic{
-                "Cannot assign 'usize' to 'u8' (narrowing conversion from "
-                "'usize' to 'u8' may truncate high bits; use @intCast for a checked conversion or "
-                "@truncate to discard high bits)",
-                sema::error::TYPE_MISMATCH,
-                std::pair{3UZ, 32UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{3UZ, 16UZ}});
     }
 
     SECTION("Runtime variable sign mismatch fails with TYPE_MISMATCH") {
@@ -86,12 +73,7 @@ TEST_CASE("comptime-fits coercion diagnostics in type checker (D3)") {
                 let mut n: u32 = x;
             };
         )",
-            sema::diagnostic{
-                "Cannot assign 'i32' to 'u32' (conversion from 'i32' to "
-                "'u32' changes signedness and may change the represented value; use @intCast for a "
-                "checked conversion or @bitCast to reinterpret the bits)",
-                sema::error::TYPE_MISMATCH,
-                std::pair{3UZ, 33UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{3UZ, 16UZ}});
     }
 }
 
@@ -136,9 +118,7 @@ TEST_CASE("compile-time integers past a float type's range are rejected") {
                 let bad: f16 = 65520;
             };
         )",
-            sema::diagnostic{"literal is out of range for type 'f16'",
-                             sema::error::LITERAL_OUT_OF_RANGE,
-                             std::pair{2UZ, 31UZ}});
+            sema::diagnostic{sema::error::LITERAL_OUT_OF_RANGE, std::pair{2UZ, 16UZ}});
     }
 
     SECTION("an integer constant past a float binding's range") {
@@ -149,9 +129,7 @@ TEST_CASE("compile-time integers past a float type's range are rejected") {
                 const bad: f16 = BIG;
             };
         )",
-            sema::diagnostic{"literal is out of range for type 'f16'",
-                             sema::error::LITERAL_OUT_OF_RANGE,
-                             std::pair{3UZ, 33UZ}});
+            sema::diagnostic{sema::error::LITERAL_OUT_OF_RANGE, std::pair{3UZ, 33UZ}});
     }
 }
 

@@ -262,6 +262,13 @@ auto analyzer::analyze_function() -> result<void> {
         }
     }
 
+    // A tracked function takes where it was called after its own parameters
+    if (comp_.tracks_caller(*fn_)) {
+        auto&       location{*TRY(comp_.prelude_type("SourceLocation", u_, src_of(fn_->func)))};
+        const auto& added{gir_fn_->add_param("caller", location)};
+        caller_location_.emplace(gir::value{added.id, location});
+    }
+
     if (env_self) { bind_environment(*fn_->env, *env_self); }
 
     // Attribute args read comptime params above; sealed fns keep theirs, so folding stays local

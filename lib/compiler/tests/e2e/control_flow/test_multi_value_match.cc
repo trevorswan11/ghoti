@@ -196,7 +196,7 @@ TEST_CASE("A match on several values captures each where it lives") {
         )")};
         CHECK(warned.codes().empty());
         REQUIRE(warned.warnings().size() == 1);
-        CHECK(warned.warnings().front().contains("lists the same place twice"));
+        CHECK(warned.warning_codes().front() == sema::error::ALIASED_MUTABLE_CAPTURE);
     }
 
     SECTION("places that overlap warn, and disjoint ones don't") {
@@ -313,11 +313,11 @@ TEST_CASE("A match on several values works with every kind of value") {
 
     SECTION("a pointer is rejected, and a float needs a pattern for every other value") {
         CHECK(diags("const f = fn(p: ^O, b: O): i32 { return match (.{ p, b }) { _ => 1 }; };")
-                  .message_contains("found '^O'"));
+                  .has_code(sema::error::TYPE_MISMATCH));
         CHECK(
             diags("const f = fn(x: f64, b: bool): i32 { return match (.{ x, b }) { .{ 1.0, true } "
                   "=> 1, .{ _, false } => 2 }; };")
-                .message_contains("missing: .{ _, true }"));
+                .has_code(sema::error::MISSING_FIELD));
     }
 }
 

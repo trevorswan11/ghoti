@@ -703,14 +703,14 @@ auto analyzer::check_heap_use(const comptime_alloc& block, const source& src) ->
     if (block.heap->freed) {
         return comp_.report(u_,
                             src,
-                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            sema::error::COMPTIME_USE_AFTER_FREE,
                             "This compile-time memory is used after it was freed",
                             block.heap->freed);
     }
     if (!block.type && !block.heap->cells) {
         return comp_.report(u_,
                             src,
-                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            sema::error::COMPTIME_BLOCK_UNTYPED,
                             "A block from `@comptimeAlloc` has no type until a `@ptrCast` gives "
                             "it one, such as `@ptrCast(^mut T, p)`");
     }
@@ -888,13 +888,13 @@ auto analyzer::builtin_comptime_alloc(gsl::span<const ref> args, const source& s
     if (!len || *len == 0 || *len > most) {
         return comp_.report(u_,
                             src,
-                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            sema::error::COMPTIME_ALLOC_EMPTY,
                             "`@comptimeAlloc` needs a length of at least one byte");
     }
     if (!alignment || *alignment > most || !std::has_single_bit(static_cast<u64>(*alignment))) {
         return comp_.report(u_,
                             src,
-                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            sema::error::COMPTIME_ALLOC_ALIGNMENT,
                             "`@comptimeAlloc` needs an alignment that is a power of two");
     }
 
@@ -942,13 +942,13 @@ auto analyzer::builtin_comptime_free(gsl::span<const ref> args, const source& sr
     if (!block || !block->heap) {
         return comp_.report(u_,
                             src,
-                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            sema::error::COMPTIME_INVALID_FREE,
                             "`@comptimeFree` frees only a block from `@comptimeAlloc`");
     }
     if (block->heap->freed) {
         return comp_.report(u_,
                             src,
-                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            sema::error::COMPTIME_DOUBLE_FREE,
                             "This compile-time memory was already freed",
                             block->heap->freed);
     }
@@ -967,7 +967,7 @@ auto analyzer::builtin_comptime_free(gsl::span<const ref> args, const source& sr
     if (!at_start) {
         return comp_.report(u_,
                             src,
-                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            sema::error::COMPTIME_INVALID_FREE,
                             "`@comptimeFree` needs a pointer to the start of its block");
     }
 
@@ -1014,7 +1014,7 @@ auto analyzer::type_heap_block(const ip::memory_value& memory,
     if (size == 0 || block.heap->len % size != 0) {
         return comp_.report(u_,
                             src,
-                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            sema::error::COMPTIME_BLOCK_SIZE,
                             fmt::format("A compile-time block of {} bytes can't hold a whole "
                                         "number of '{}', which takes {} bytes",
                                         block.heap->len,
@@ -1024,7 +1024,7 @@ auto analyzer::type_heap_block(const ip::memory_value& memory,
     if (alignment > block.heap->alignment) {
         return comp_.report(u_,
                             src,
-                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            sema::error::COMPTIME_BLOCK_ALIGNMENT,
                             fmt::format("A compile-time block aligned to {} bytes can't hold '{}', "
                                         "which needs {}",
                                         block.heap->alignment,

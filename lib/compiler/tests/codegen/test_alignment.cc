@@ -93,9 +93,7 @@ TEST_CASE("@alignCast of a runtime address that isn't aligned panics", "[.panic]
 TEST_CASE("@alignCast of an address known at compile time is checked there") {
     helpers::expect_diagnostics(
         "const p = @alignCast(^u32, @ptrFromInt(^align(1) u32, 0x1001));",
-        sema::diagnostic{"'@alignCast' of address 0x1001, which is not 4-byte aligned for '^u32'",
-                         sema::error::COMPTIME_EVALUATION_FAILED,
-                         std::pair{0UZ, 27UZ}});
+        sema::diagnostic{sema::error::COMPTIME_EVALUATION_FAILED, std::pair{0UZ, 38UZ}});
     CHECK(helpers::compile_and_run(R"(
         const at = @alignCast(^u32, @ptrFromInt(^align(1) u32, 0x1000));
         pub const main = fn(): i32 { return if (@intFromPtr(at) == 0x1000) 0 else 1; };

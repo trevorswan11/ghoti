@@ -1,5 +1,6 @@
 //! Extension interfaces for built-in types.
 import std;
+@[testing] const testing = std.testing;
 
 const math = std.math;
 
@@ -16,21 +17,21 @@ pub const IntExt = fn(comptime T: type): type {
 };
 
 test IntExt "checked_add" {
-    @expect((4u8).checked_add(254u8) == .none);
-    @expect((4u8).checked_add(math.max_int(u8)) == .none);
-    @expect((4i32).checked_add(254) == .some(258));
+    testing.expect_equal((4u8).checked_add(254u8), .none)?;
+    testing.expect_equal((4u8).checked_add(math.max_int(u8)), .none)?;
+    testing.expect_equal((4i32).checked_add(254), .some(258))?;
 }
 
 test IntExt "checked_sub" {
-    @expect((4u8).checked_sub(254u8) == .none);
-    @expect((-3i32).checked_sub(math.max_int(i32)) == .none);
-    @expect((-1i32).checked_sub(2) == .some(-3));
+    testing.expect_equal((4u8).checked_sub(254u8), .none)?;
+    testing.expect_equal((-3i32).checked_sub(math.max_int(i32)), .none)?;
+    testing.expect_equal((-1i32).checked_sub(2), .some(-3))?;
 }
 
 test IntExt "checked_mul" {
-    @expect((4u8).checked_mul(254u8) == .none);
-    @expect((-3i32).checked_mul(math.max_int(i32)) == .none);
-    @expect((-1i32).checked_mul(2) == .some(-2));
+    testing.expect_equal((4u8).checked_mul(254u8), .none)?;
+    testing.expect_equal((-3i32).checked_mul(math.max_int(i32)), .none)?;
+    testing.expect_equal((-1i32).checked_mul(2), .some(-2))?;
 }
 
 impl(T: type) IntExt(T) for T where (@typeInfo(@TypeOf(T)) == .int) {

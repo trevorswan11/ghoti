@@ -2,6 +2,7 @@
 //!
 //! https://tools.ietf.org/html/draft-eastlake-fnv-14
 import std;
+@[testing] const testing = std.testing;
 
 @[testing] import "verify.gh" as verify;
 
@@ -31,20 +32,26 @@ impl(T: type, prime: T, offset: T) std.hash.Hasher for Fnv1a(T, prime, offset) {
 pub const Fnv1a_32 = Fnv1a(u32, 0x01000193, 0x811c9dc5);
 
 test Fnv1a_32 {
-    @expect(verify.hash_of(Fnv1a_32, "") == 0x811c9dc5);
-    @expect(verify.hash_of(Fnv1a_32, "a") == 0xe40c292c);
-    @expect(verify.hash_of(Fnv1a_32, "foobar") == 0xbf9cf968);
-    @expect(verify.hash_of(Fnv1a_32, "foobar", 1) != verify.hash_of(Fnv1a_32, "foobar"));
-    verify.iterative_api(Fnv1a_32);
+    testing.expect_equal(verify.hash_of(Fnv1a_32, ""), 0x811c9dc5)?;
+    testing.expect_equal(verify.hash_of(Fnv1a_32, "a"), 0xe40c292c)?;
+    testing.expect_equal(verify.hash_of(Fnv1a_32, "foobar"), 0xbf9cf968)?;
+    testing.expect_not_equal(
+        verify.hash_of(Fnv1a_32, "foobar", 1),
+        verify.hash_of(Fnv1a_32, "foobar"),
+    )?;
+    verify.iterative_api(Fnv1a_32)?;
 }
 
 /// FNV1a is a fast, non-cryptographic hash function with fairly good distribution properties.
 pub const Fnv1a_64 = Fnv1a(u64, 0x100000001b3, 0xcbf29ce484222325);
 
 test Fnv1a_64 {
-    @expect(verify.hash_of(Fnv1a_64, "") == 0xcbf29ce484222325);
-    @expect(verify.hash_of(Fnv1a_64, "a") == 0xaf63dc4c8601ec8c);
-    @expect(verify.hash_of(Fnv1a_64, "foobar") == 0x85944171f73967e8);
-    @expect(verify.hash_of(Fnv1a_64, "foobar", 1) != verify.hash_of(Fnv1a_64, "foobar"));
-    verify.iterative_api(Fnv1a_64);
+    testing.expect_equal(verify.hash_of(Fnv1a_64, ""), 0xcbf29ce484222325)?;
+    testing.expect_equal(verify.hash_of(Fnv1a_64, "a"), 0xaf63dc4c8601ec8c)?;
+    testing.expect_equal(verify.hash_of(Fnv1a_64, "foobar"), 0x85944171f73967e8)?;
+    testing.expect_not_equal(
+        verify.hash_of(Fnv1a_64, "foobar", 1),
+        verify.hash_of(Fnv1a_64, "foobar"),
+    )?;
+    verify.iterative_api(Fnv1a_64)?;
 }

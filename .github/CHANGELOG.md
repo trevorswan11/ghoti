@@ -2135,3 +2135,13 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - An `async gen fn` returns nothing, as a `gen fn` does, and an interface's `async gen fn` is met only by one of the same kind
 - `for (s) |x| .await { ... }` (#1381) takes each item of a stream as it comes, in an `async fn` or `async gen fn`. A stream the loop made, as in `for (lines(r)) |l| .await`, is cancelled on every way out of the loop, while one it borrows is left to its owner. `builtin.next` and `builtin.cancel_stream` back it, so it needs no `std`
 - `BufferedReader.lines(out)` is an `async gen fn` giving each line as `read_line` does, and `std.testing.cancel_stream_at_each` cancels a stream at each poll it takes, checking it runs its cleanups
+- `@[track_caller]` on a function makes `@src()` there give where it was called, as do `@expect`, `@require`, `@fail` and `@skip`, through any tracked functions in between. Each call passes its place along, so a test helper's failure points at the test's line
+    - A default parameter of `@src()` is the call's own place, as are the defaults of a tracked function
+    - A tracked function can only be called: passing it as a `fn` value or through a `dyn` is a `TRACKED_FUNCTION_VALUE` error
+- A test's `?` that fails at compile time names the residual it found
+- `std.testing` checks: `expect`, `expect_equal`, `expect_not_equal`, `expect_approx_eq_abs`, `expect_approx_eq_rel`, `expect_some`, `expect_none`, `expect_ok`, `expect_err`, `expect_contains` and `fail`. Each gives a `std.testing.Check` that a test or `@[testing]` helper propagates with `?`, and reports a failure at the caller's line
+    - `expect_equal(actual, expected)` prints both values, where slices and arrays first differ and their lengths, and for a struct with no `Debug` impl the first `pub` field that differs
+    - `expect_some`, `expect_ok` and `expect_err` give what they unwrap: `let first = std.testing.expect_some(list.first())?;`
+    - A check at compile time fails the build at the test's `?`
+- `std.fmt.supports_debug(T)` says whether `{:?}` can print a `T`
+- Errors that shared a code but are different mistakes have codes of their own: a capture's pattern that can fail is `REFUTABLE_CAPTURE_PATTERN` rather than `ILLEGAL_MATCH_PATTERN`, and compile-time memory reports `COMPTIME_USE_AFTER_FREE`, `COMPTIME_DOUBLE_FREE`, `COMPTIME_INVALID_FREE`, `COMPTIME_ALLOC_EMPTY`, `COMPTIME_ALLOC_ALIGNMENT`, `COMPTIME_BLOCK_UNTYPED`, `COMPTIME_BLOCK_SIZE`, `COMPTIME_BLOCK_ALIGNMENT`, `COMPTIME_POINTER_OUT_OF_BOUNDS` and `COMPTIME_MISALIGNED_VALUE` rather than `COMPTIME_EVALUATION_FAILED`

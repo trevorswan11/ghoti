@@ -29,9 +29,7 @@ namespace {
     for (const auto* list : {&found.warnings, &found.errors}) {
         for (const auto& d : *list) {
             if (d.get_error() != sema::error::UNUSED_DECLARATION) { continue; }
-            const auto message{d.get_message().value_or("")};
-            const auto open{message.find('\'')};
-            names.emplace_back(message.substr(open + 1, message.find('\'', open + 1) - open - 1));
+            names.emplace_back(helpers::name_at(source, d));
         }
     }
     std::ranges::sort(names);

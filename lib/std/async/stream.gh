@@ -1,5 +1,6 @@
 //! Streams that yield items asynchronously from `async gen fn` generators
 import std;
+@[testing] const testing = std.testing;
 
 pub const Item = builtin.Item;
 pub const Next = builtin.Next;
@@ -28,13 +29,13 @@ pub const cancel_stream = builtin.cancel_stream;
 };
 
 test next "takes each item of an `async gen fn` in turn, then `.none`" {
-    @expect(std.async.block_on(total_of(5)) == 10);
+    testing.expect_equal(std.async.block_on(total_of(5)), 10)?;
 }
 
 @[testing] const COUNTED: u32 = std.async.block_on(total_of(5));
 
 test next "runs an `async gen fn` at compile time too" {
-    @expect(COUNTED == 10);
+    testing.expect_equal(COUNTED, 10)?;
 }
 
 /// Tracks pending `defer` cleanup execution when an `async gen fn` is cancelled

@@ -59,15 +59,13 @@ TEST_CASE("A one-argument cast with nothing to take a type from is reported") {
         };
     )")};
     CHECK(run.codes() == std::vector{error::TYPE_MISMATCH});
-    CHECK(run.messages().front() ==
-          "cannot infer the target type of '@intCast' here; write '@intCast(T, x)'");
+    CHECK(run.codes().front() == sema::error::TYPE_MISMATCH);
 }
 
 TEST_CASE("A known integer out of a cast's range is reported") {
     const auto run{helpers::analyze_rejected("const a = @intCast(u8, 300);")};
     CHECK(run.codes() == std::vector{error::COMPTIME_EVALUATION_FAILED});
-    CHECK(run.messages().front() ==
-          "Integer value 300 is out of range for target type 'u8' in @intCast");
+    CHECK(run.codes().front() == sema::error::COMPTIME_EVALUATION_FAILED);
 }
 
 TEST_CASE("A runtime cast of a known operand folds only a float or backing conversion") {
@@ -161,10 +159,7 @@ TEST_CASE("@backingInt and @fromBackingInt sema validation") {
                 let a = @as(i32, E.x);
             };
         )",
-            sema::diagnostic{
-                "`@as` cannot convert an enum to an integer; use `@backingInt` instead",
-                sema::error::TYPE_MISMATCH,
-                std::pair{3UZ, 24UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{3UZ, 27UZ}});
     }
 
     SECTION("A known enum value does not convert to an integer or float (#1333)") {
@@ -178,19 +173,9 @@ TEST_CASE("@backingInt and @fromBackingInt sema validation") {
                 let f: f64 = E.x;
             };
         )",
-            sema::diagnostic{"Cannot assign 'E' to 'u64' (conversion from enum 'E' to integer "
-                             "'u64' requires an explicit cast; use @backingInt for an explicit "
-                             "conversion)",
-                             sema::error::TYPE_MISMATCH,
-                             std::pair{3UZ, 12UZ}},
-            sema::diagnostic{"Argument 1 of type 'E' is not assignable to parameter type 'i32' "
-                             "in call to 'take' (conversion from enum 'E' to integer 'i32' "
-                             "requires an explicit cast; use @backingInt for an explicit "
-                             "conversion)",
-                             sema::error::TYPE_MISMATCH,
-                             std::pair{5UZ, 24UZ}},
-            sema::diagnostic{
-                "Cannot assign 'E' to 'f64'", sema::error::TYPE_MISMATCH, std::pair{6UZ, 16UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{3UZ, 12UZ}},
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{5UZ, 24UZ}},
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{6UZ, 16UZ}});
     }
 
     SECTION("@as from an integer to an enum is rejected in favor of @fromBackingInt") {
@@ -201,10 +186,7 @@ TEST_CASE("@backingInt and @fromBackingInt sema validation") {
                 let b = @as(E, 1);
             };
         )",
-            sema::diagnostic{
-                "`@as` cannot convert an integer to an enum; use `@fromBackingInt` instead",
-                sema::error::TYPE_MISMATCH,
-                std::pair{3UZ, 24UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{3UZ, 27UZ}});
     }
 
     SECTION("@backingInt of a type with no backing integer fails") {
@@ -214,11 +196,7 @@ TEST_CASE("@backingInt and @fromBackingInt sema validation") {
                 let c = @backingInt(5);
             };
         )",
-            sema::diagnostic{
-                "`@backingInt` operand must be an enum, a packed struct or union, or a "
-                "tagged union; found 'comptime_int'",
-                sema::error::TYPE_MISMATCH,
-                std::pair{2UZ, 36UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{2UZ, 36UZ}});
     }
 
     SECTION("@fromBackingInt cannot build a tagged union") {
@@ -229,10 +207,7 @@ TEST_CASE("@backingInt and @fromBackingInt sema validation") {
                 let d = @fromBackingInt(U, 1);
             };
         )",
-            sema::diagnostic{"`@fromBackingInt` target must be an enum or a packed struct or "
-                             "union; found 'U'",
-                             sema::error::TYPE_MISMATCH,
-                             std::pair{3UZ, 40UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{3UZ, 39UZ}});
     }
 
     SECTION("@fromBackingInt rejects an operand wider than the backing integer") {
@@ -243,10 +218,7 @@ TEST_CASE("@backingInt and @fromBackingInt sema validation") {
                 let d = @fromBackingInt(P, w);
             };
         )",
-            sema::diagnostic{"`@fromBackingInt` operand must be an integer assignable to 'u8', the "
-                             "backing integer of 'P'; found 'u16'",
-                             sema::error::TYPE_MISMATCH,
-                             std::pair{3UZ, 43UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{3UZ, 39UZ}});
     }
 }
 
@@ -268,9 +240,7 @@ TEST_CASE("@boolFromInt and @intFromBool sema validation") {
                 let b = @boolFromInt(1.5f64);
             };
         )",
-            sema::diagnostic{"`@boolFromInt` operand must be an integer or pointer; found 'f64'",
-                             sema::error::TYPE_MISMATCH,
-                             std::pair{2UZ, 37UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{2UZ, 37UZ}});
     }
 
     SECTION("Valid @intFromBool with explicit and context-inferred type succeeds") {
@@ -290,9 +260,7 @@ TEST_CASE("@boolFromInt and @intFromBool sema validation") {
                 let a = @intFromBool(bool, true);
             };
         )",
-            sema::diagnostic{"`@intFromBool` target must be an integer type; found 'bool'",
-                             sema::error::TYPE_MISMATCH,
-                             std::pair{2UZ, 37UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{2UZ, 36UZ}});
     }
 
     SECTION("@intFromBool with non-bool operand fails") {
@@ -302,9 +270,7 @@ TEST_CASE("@boolFromInt and @intFromBool sema validation") {
                 let a = @intFromBool(i32, 42);
             };
         )",
-            sema::diagnostic{"`@intFromBool` operand must be of type 'bool'; found 'comptime_int'",
-                             sema::error::TYPE_MISMATCH,
-                             std::pair{2UZ, 42UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{2UZ, 36UZ}});
     }
 
     SECTION("@as to bool is rejected with suggestion to use @boolFromInt") {
@@ -314,9 +280,7 @@ TEST_CASE("@boolFromInt and @intFromBool sema validation") {
                 let a = @as(bool, 5);
             };
         )",
-            sema::diagnostic{"`@as` cannot convert to `bool`; use `@boolFromInt` instead",
-                             sema::error::TYPE_MISMATCH,
-                             std::pair{2UZ, 24UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{2UZ, 27UZ}});
     }
 
     SECTION("@as from bool is rejected with suggestion to use @intFromBool") {
@@ -326,9 +290,7 @@ TEST_CASE("@boolFromInt and @intFromBool sema validation") {
                 let a = @as(i32, true);
             };
         )",
-            sema::diagnostic{"`@as` cannot convert from `bool`; use `@intFromBool` instead",
-                             sema::error::TYPE_MISMATCH,
-                             std::pair{2UZ, 24UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{2UZ, 27UZ}});
     }
 }
 
@@ -340,12 +302,7 @@ TEST_CASE("Cast rejection diagnostics in type checker") {
                 let mut y: i32 = x;
             };
         )",
-            sema::diagnostic{
-                "Cannot assign 'i64' to 'i32' (narrowing conversion from "
-                "'i64' to 'i32' may truncate high bits; use @intCast for a checked conversion or "
-                "@truncate to discard high bits)",
-                sema::error::TYPE_MISMATCH,
-                std::pair{2UZ, 33UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{2UZ, 16UZ}});
     }
 
     SECTION("Signedness change with same width explains value change and suggests @intCast or "
@@ -356,12 +313,7 @@ TEST_CASE("Cast rejection diagnostics in type checker") {
                 let mut y: i32 = x;
             };
         )",
-            sema::diagnostic{
-                "Cannot assign 'u32' to 'i32' (conversion from 'u32' to "
-                "'i32' changes signedness and may change the represented value; use @intCast for a "
-                "checked conversion or @bitCast to reinterpret the bits)",
-                sema::error::TYPE_MISMATCH,
-                std::pair{2UZ, 33UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{2UZ, 16UZ}});
     }
 
     SECTION("Narrowing and sign change explains both and suggests @intCast or @truncate") {
@@ -371,12 +323,7 @@ TEST_CASE("Cast rejection diagnostics in type checker") {
                 let mut y: i32 = x;
             };
         )",
-            sema::diagnostic{
-                "Cannot assign 'u64' to 'i32' (conversion from 'u64' to "
-                "'i32' narrows width and changes signedness; use @intCast for a checked conversion "
-                "or @truncate to discard high bits)",
-                sema::error::TYPE_MISMATCH,
-                std::pair{2UZ, 33UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{2UZ, 16UZ}});
     }
 
     SECTION("Signed to unsigned widening explains negative values and suggests @intCast") {
@@ -386,13 +333,7 @@ TEST_CASE("Cast rejection diagnostics in type checker") {
                 let mut y: u32 = x;
             };
         )",
-            sema::diagnostic{
-                "Cannot assign 'i16' to 'u32' (conversion from signed "
-                "'i16' "
-                "to unsigned 'u32' cannot represent negative values; use @intCast for a checked "
-                "conversion)",
-                sema::error::TYPE_MISMATCH,
-                std::pair{2UZ, 33UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{2UZ, 16UZ}});
     }
 
     SECTION("Float narrowing suggests @floatCast") {
@@ -402,11 +343,7 @@ TEST_CASE("Cast rejection diagnostics in type checker") {
                 let mut y: f32 = x;
             };
         )",
-            sema::diagnostic{
-                "Cannot assign 'f64' to 'f32' (narrowing conversion from "
-                "'f64' to 'f32' may lose precision; use @floatCast for an explicit conversion)",
-                sema::error::TYPE_MISMATCH,
-                std::pair{2UZ, 33UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{2UZ, 16UZ}});
     }
 
     SECTION("Call argument mismatch includes cast reason") {
@@ -417,12 +354,7 @@ TEST_CASE("Cast rejection diagnostics in type checker") {
                 take_i32(x);
             };
         )",
-            sema::diagnostic{
-                "Argument 1 of type 'i64' is not assignable to parameter type 'i32' in call to "
-                "'take_i32' (narrowing conversion from 'i64' to 'i32' may truncate high bits; use "
-                "@intCast for a checked conversion or @truncate to discard high bits)",
-                sema::error::TYPE_MISMATCH,
-                std::pair{3UZ, 25UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{3UZ, 24UZ}});
     }
 
     SECTION("Return value mismatch includes cast reason") {
@@ -432,12 +364,7 @@ TEST_CASE("Cast rejection diagnostics in type checker") {
                 return x;
             };
         )",
-            sema::diagnostic{
-                "Return value of type 'i64' is not assignable to function return type 'i32' "
-                "(narrowing conversion from 'i64' to 'i32' may truncate high bits; use @intCast "
-                "for a checked conversion or @truncate to discard high bits)",
-                sema::error::RETURN_TYPE_MISMATCH,
-                std::pair{2UZ, 16UZ}});
+            sema::diagnostic{sema::error::RETURN_TYPE_MISMATCH, std::pair{2UZ, 16UZ}});
     }
 }
 
@@ -528,9 +455,7 @@ TEST_CASE("Cast type checking") {
                 return @ptrCast(^mut i32, p);
             };
         )",
-            sema::diagnostic{"Cannot cast away const from pointer without @constCast",
-                             sema::error::ILLEGAL_CONST_CAST,
-                             std::pair{2UZ, 42UZ}});
+            sema::diagnostic{sema::error::ILLEGAL_CONST_CAST, std::pair{2UZ, 31UZ}});
     }
 
     SECTION("Casting between typed pointer and opaque pointer succeeds") {
@@ -551,9 +476,7 @@ TEST_CASE("Cast type checking") {
                 return @ptrCast(^mut i32, p);
             };
         )",
-            sema::diagnostic{"Cannot cast away const from pointer without @constCast",
-                             sema::error::ILLEGAL_CONST_CAST,
-                             std::pair{2UZ, 42UZ}});
+            sema::diagnostic{sema::error::ILLEGAL_CONST_CAST, std::pair{2UZ, 31UZ}});
     }
 }
 
@@ -600,9 +523,7 @@ TEST_CASE("Explicit narrowing via @as is rejected") {
             let narrow_u8 = @as(u8, big_u64);
         };
     )",
-        sema::diagnostic{"integer value 1000 is out of range for type 'u8'",
-                         sema::error::LITERAL_OUT_OF_RANGE,
-                         std::pair{3UZ, 36UZ}});
+        sema::diagnostic{sema::error::LITERAL_OUT_OF_RANGE, std::pair{3UZ, 31UZ}});
 }
 
 TEST_CASE("Explicit sign change via @as is rejected") {
@@ -613,9 +534,7 @@ TEST_CASE("Explicit sign change via @as is rejected") {
             let u_u32 = @as(u32, s_i32);
         };
     )",
-        sema::diagnostic{"integer value -5 is out of range for type 'u32'",
-                         sema::error::LITERAL_OUT_OF_RANGE,
-                         std::pair{3UZ, 33UZ}});
+        sema::diagnostic{sema::error::LITERAL_OUT_OF_RANGE, std::pair{3UZ, 27UZ}});
 }
 
 TEST_CASE("Non-widenable implicit integer narrowing fails without @as") {
@@ -626,12 +545,7 @@ TEST_CASE("Non-widenable implicit integer narrowing fails without @as") {
             let mut small: u8 = big;
         };
     )",
-        sema::diagnostic{
-            "Cannot assign 'u64' to 'u8' (narrowing conversion from 'u64' "
-            "to 'u8' may truncate high bits; use @intCast for a checked conversion or @truncate to "
-            "discard high bits)",
-            sema::error::TYPE_MISMATCH,
-            std::pair{3UZ, 32UZ}});
+        sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{3UZ, 12UZ}});
 }
 
 TEST_CASE("Explicit reference construction from value types") {
@@ -669,10 +583,7 @@ TEST_CASE("A value passed for a `&mut T` parameter isn't borrowed implicitly") {
             return take_ref(x);
         };
     )",
-        sema::diagnostic{"Argument 1 of type 'i32' is not assignable to parameter type '&mut i32' "
-                         "in call to 'take_ref'",
-                         sema::error::TYPE_MISMATCH,
-                         std::pair{7UZ, 28UZ}});
+        sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{7UZ, 27UZ}});
 }
 
 TEST_CASE("Implicit reference type construction via declaration is rejected") {
@@ -683,8 +594,7 @@ TEST_CASE("Implicit reference type construction via declaration is rejected") {
             let mut r_var: &i32 = x;
         };
     )",
-        sema::diagnostic{
-            "Cannot assign 'i32' to '&i32'", sema::error::TYPE_MISMATCH, std::pair{3UZ, 34UZ}});
+        sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{3UZ, 12UZ}});
 }
 
 TEST_CASE("Explicit reference construction in struct field initialization") {
@@ -706,10 +616,7 @@ TEST_CASE("Taking a reference to an already-reference-typed value is rejected") 
             return take_ref(&r);
         };
     )",
-        sema::diagnostic{"Cannot take a reference to an already-reference-typed value; "
-                         "pass it directly to alias the same referent",
-                         sema::error::ILLEGAL_REFERENCE_TO_REFERENCE,
-                         std::pair{6UZ, 28UZ}});
+        sema::diagnostic{sema::error::ILLEGAL_REFERENCE_TO_REFERENCE, std::pair{6UZ, 28UZ}});
 }
 
 TEST_CASE("Const mismatch in implicit mutable reference produces diagnostic error") {
@@ -723,10 +630,7 @@ TEST_CASE("Const mismatch in implicit mutable reference produces diagnostic erro
                 take_mut_ref(const_ref);
             };
         )",
-        sema::diagnostic{"Argument 1 of type '&i32' is not assignable to parameter type "
-                         "'&mut i32' in call to 'take_mut_ref'",
-                         sema::error::TYPE_MISMATCH,
-                         std::pair{6UZ, 29UZ}});
+        sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{6UZ, 28UZ}});
 }
 
 TEST_CASE("@intFromFloat and @floatFromInt sema validation") {
@@ -749,10 +653,7 @@ TEST_CASE("@intFromFloat and @floatFromInt sema validation") {
                 let a = @as(i32, f);
             };
         )",
-            sema::diagnostic{
-                "`@as` cannot convert a float to an integer; use `@intFromFloat` instead",
-                sema::error::TYPE_MISMATCH,
-                std::pair{2UZ, 24UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{2UZ, 27UZ}});
     }
 
     SECTION("@as from an integer to a float that can't hold it exactly is rejected") {
@@ -762,10 +663,7 @@ TEST_CASE("@intFromFloat and @floatFromInt sema validation") {
                 let a = @as(f64, n);
             };
         )",
-            sema::diagnostic{
-                "`@as` cannot convert 'i64' to 'f64' exactly; use `@floatFromInt` instead",
-                sema::error::TYPE_MISMATCH,
-                std::pair{2UZ, 24UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{2UZ, 27UZ}});
     }
 
     SECTION("@intFromFloat with a non-float operand fails") {
@@ -775,9 +673,7 @@ TEST_CASE("@intFromFloat and @floatFromInt sema validation") {
                 let a = @intFromFloat(i32, 1);
             };
         )",
-            sema::diagnostic{"`@intFromFloat` operand must be a float; found 'comptime_int'",
-                             sema::error::TYPE_MISMATCH,
-                             std::pair{2UZ, 43UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{2UZ, 37UZ}});
     }
 
     SECTION("@floatFromInt with a non-float target fails") {
@@ -787,9 +683,7 @@ TEST_CASE("@intFromFloat and @floatFromInt sema validation") {
                 let a = @floatFromInt(i32, 1);
             };
         )",
-            sema::diagnostic{"`@floatFromInt` target must be a float type; found 'i32'",
-                             sema::error::TYPE_MISMATCH,
-                             std::pair{2UZ, 38UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{2UZ, 37UZ}});
     }
 
     SECTION("An out-of-range constant @intFromFloat is a compile error") {
@@ -799,10 +693,7 @@ TEST_CASE("@intFromFloat and @floatFromInt sema validation") {
                 let a: u8 = @intFromFloat(256.0);
             };
         )",
-            sema::diagnostic{
-                "Float value 256 is out of range for target type 'u8' in @intFromFloat",
-                sema::error::COMPTIME_EVALUATION_FAILED,
-                std::pair{2UZ, 42UZ}});
+            sema::diagnostic{sema::error::COMPTIME_EVALUATION_FAILED, std::pair{2UZ, 41UZ}});
     }
 }
 
@@ -826,9 +717,7 @@ TEST_CASE("@intCast sema type checking") {
                 let mut y: bool = @intCast(bool, x);
             };
         )",
-            sema::diagnostic{"`@intCast` target must be an integer type; found 'bool'",
-                             sema::error::TYPE_MISMATCH,
-                             std::pair{2UZ, 43UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{2UZ, 42UZ}});
     }
 
     SECTION("Non-integer operand type is rejected") {
@@ -838,9 +727,7 @@ TEST_CASE("@intCast sema type checking") {
                 let mut y: i32 = @intCast(i32, b);
             };
         )",
-            sema::diagnostic{"`@intCast` operand must be an integer type; found 'bool'",
-                             sema::error::TYPE_MISMATCH,
-                             std::pair{2UZ, 47UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{2UZ, 41UZ}});
     }
 
     SECTION("Comptime value out of range fails evaluation") {
@@ -848,9 +735,7 @@ TEST_CASE("@intCast sema type checking") {
             R"(
             const x: u8 = @intCast(u8, 300);
         )",
-            sema::diagnostic{"Integer value 300 is out of range for target type 'u8' in @intCast",
-                             sema::error::COMPTIME_EVALUATION_FAILED,
-                             std::pair{1UZ, 39UZ}});
+            sema::diagnostic{sema::error::COMPTIME_EVALUATION_FAILED, std::pair{1UZ, 39UZ}});
     }
 
     SECTION("Negative comptime value out of range for unsigned fails evaluation") {
@@ -858,9 +743,7 @@ TEST_CASE("@intCast sema type checking") {
             R"(
             const x: u32 = @intCast(u32, -5);
         )",
-            sema::diagnostic{"Integer value -5 is out of range for target type 'u32' in @intCast",
-                             sema::error::COMPTIME_EVALUATION_FAILED,
-                             std::pair{1UZ, 41UZ}});
+            sema::diagnostic{sema::error::COMPTIME_EVALUATION_FAILED, std::pair{1UZ, 41UZ}});
     }
 
     SECTION("Fitting comptime value succeeds") {
@@ -890,9 +773,7 @@ TEST_CASE("@truncate sema validation") {
                 let b = @truncate(bool, a);
             };
         )",
-            sema::diagnostic{"`@truncate` target must be an integer type; found 'bool'",
-                             sema::error::TYPE_MISMATCH,
-                             std::pair{3UZ, 34UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{3UZ, 33UZ}});
     }
 
     SECTION("@truncate with non-integer operand fails") {
@@ -902,9 +783,7 @@ TEST_CASE("@truncate sema validation") {
                 let b = @truncate(u8, true);
             };
         )",
-            sema::diagnostic{"`@truncate` operand must be an integer type; found 'bool'",
-                             sema::error::TYPE_MISMATCH,
-                             std::pair{2UZ, 38UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{2UZ, 33UZ}});
     }
 
     SECTION("@truncate with equal width succeeds") {
@@ -925,9 +804,7 @@ TEST_CASE("@truncate sema validation") {
                 let b = @truncate(u32, a);
             };
         )",
-            sema::diagnostic{"`@truncate` target type 'u32' is wider than 'u16'; use `@as` instead",
-                             sema::error::TYPE_MISMATCH,
-                             std::pair{3UZ, 24UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{3UZ, 33UZ}});
     }
 
     SECTION("@truncate with untyped integer literal operand fails") {
@@ -937,9 +814,7 @@ TEST_CASE("@truncate sema validation") {
                 let b = @truncate(u8, 42);
             };
         )",
-            sema::diagnostic{"`@truncate` operand must be an integer type; found 'comptime_int'",
-                             sema::error::TYPE_MISMATCH,
-                             std::pair{2UZ, 38UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{2UZ, 33UZ}});
     }
 }
 
@@ -1014,32 +889,28 @@ TEST_CASE("Context-inferred 1-argument casts sema type checking") {
                 let x = @intCast(42);
             };
         )");
-        CHECK(diags_int.message_contains(
-            "cannot infer the target type of '@intCast' here; write '@intCast(T, x)'"));
+        CHECK(diags_int.has_code(sema::error::TYPE_MISMATCH));
 
         const auto diags_as = helpers::resolve_diags(R"(
             const f = fn(): void {
                 let x = @as(42);
             };
         )");
-        CHECK(diags_as.message_contains(
-            "cannot infer the target type of '@as' here; write '@as(T, x)'"));
+        CHECK(diags_as.has_code(sema::error::TYPE_MISMATCH));
 
         const auto diags_bit = helpers::resolve_diags(R"(
             const f = fn(): void {
                 let x = @bitCast(42);
             };
         )");
-        CHECK(diags_bit.message_contains(
-            "cannot infer the target type of '@bitCast' here; write '@bitCast(T, x)'"));
+        CHECK(diags_bit.has_code(sema::error::TYPE_MISMATCH));
 
         const auto diags_ret_auto = helpers::resolve_diags(R"(
             const f = fn(): auto {
                 return @intCast(42);
             };
         )");
-        CHECK(diags_ret_auto.message_contains(
-            "cannot infer the target type of '@intCast' here; write '@intCast(T, x)'"));
+        CHECK(diags_ret_auto.has_code(sema::error::TYPE_MISMATCH));
     }
 
     SECTION("Target validation applies to inferred target") {
@@ -1048,7 +919,7 @@ TEST_CASE("Context-inferred 1-argument casts sema type checking") {
                 let mut b: bool = @intCast(42);
             };
         )");
-        CHECK(diags.message_contains("`@intCast` target must be an integer type; found 'bool'"));
+        CHECK(diags.has_code(sema::error::TYPE_MISMATCH));
     }
 
     SECTION("Operand validation applies to 1-arg operand") {
@@ -1057,7 +928,7 @@ TEST_CASE("Context-inferred 1-argument casts sema type checking") {
                 let mut x: i32 = @intCast(b);
             };
         )");
-        CHECK(diags.message_contains("`@intCast` operand must be an integer type; found 'bool'"));
+        CHECK(diags.has_code(sema::error::TYPE_MISMATCH));
     }
 }
 

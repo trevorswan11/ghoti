@@ -9,27 +9,12 @@
 namespace ghoti::tests {
 
 TEST_CASE("A union must name its tag") {
-    helpers::test_parser_fail(
-        "const U = union { a: i32 };",
-        syntax::diagnostic{"A union names its tag: `union(enum)` for a tagged union, "
-                           "`union(MyEnum)` to tag it with an enum, `union(void)` for an untagged "
-                           "one, or `extern union` for the C layout",
-                           syntax::error::MISSING_UNION_TAG,
-                           0,
-                           10});
-    helpers::test_parser_fail(
-        "const U = extern union(enum) { a: i32 };",
-        syntax::diagnostic{"An `extern` union has no tag, so it cannot name one",
-                           syntax::error::ILLEGAL_UNION_TAG,
-                           0,
-                           22});
-    helpers::test_parser_fail(
-        "const U = packed union(enum) { a: u8 };",
-        syntax::diagnostic{"A `packed` union has no tag, so it cannot name one; its `(...)` "
-                           "names a backing integer",
-                           syntax::error::ILLEGAL_UNION_TAG,
-                           0,
-                           22});
+    helpers::test_parser_fail("const U = union { a: i32 };",
+                              syntax::diagnostic{syntax::error::MISSING_UNION_TAG, 0, 10});
+    helpers::test_parser_fail("const U = extern union(enum) { a: i32 };",
+                              syntax::diagnostic{syntax::error::ILLEGAL_UNION_TAG, 0, 22});
+    helpers::test_parser_fail("const U = packed union(enum) { a: u8 };",
+                              syntax::diagnostic{syntax::error::ILLEGAL_UNION_TAG, 0, 22});
 }
 
 TEST_CASE("A union tagged by an enum reads as that enum") {

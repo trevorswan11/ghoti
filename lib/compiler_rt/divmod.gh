@@ -6,6 +6,7 @@
 //! https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/compiler_rt/aulldiv.zig
 //! https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/compiler_rt/aullrem.zig
 import std;
+@[testing] const testing = std.testing;
 import "compiler_rt.gh" as compiler_rt;
 
 const HalveInt = compiler_rt.HalveInt;
@@ -134,15 +135,15 @@ const pack_divmod = fn(comptime T: type, quotient: auto, remainder: @TypeOf(quot
 
 test pack_divmod "aeabi divmod packs the quotient and remainder" {
     let a = unpack_divmod(i32, aeabi_idivmod(-7, 2));
-    @expect(a[0] == -3 and a[1] == -1);
+    testing.expect(a[0] == -3 and a[1] == -1)?;
     let b = unpack_divmod(i32, aeabi_idivmod(std.math.min_int(i32), -1));
-    @expect(b[0] == std.math.min_int(i32) and b[1] == 0);
+    testing.expect(b[0] == std.math.min_int(i32) and b[1] == 0)?;
     let c = unpack_divmod(u32, aeabi_uidivmod(0xFFFF_FFFF, 10));
-    @expect(c[0] == 429496729 and c[1] == 5);
+    testing.expect(c[0] == 429496729 and c[1] == 5)?;
     let d = unpack_divmod(i64, aeabi_ldivmod(-0x1234_5678_9ABC_DEF0, 0x1_0000_0001));
-    @expect(d[0] == -0x1234_5678 and d[1] == -0x8888_8878);
+    testing.expect(d[0] == -0x1234_5678 and d[1] == -0x8888_8878)?;
     let e = unpack_divmod(u64, aeabi_uldivmod(0xFFFF_FFFF_FFFF_FFFF, 0x1_0000_0000));
-    @expect(e[0] == 0xFFFF_FFFF and e[1] == 0xFFFF_FFFF);
+    testing.expect(e[0] == 0xFFFF_FFFF and e[1] == 0xFFFF_FFFF)?;
 }
 
 @cfg (compiler_rt.want_windows_x86_msvc_abi) {
@@ -167,17 +168,19 @@ const __udivmodti4 = fn(a: u128, b: u128, maybe_rem: ^mut u128) callconv(.c): u1
     return udivmod(u128, a, b, maybe_rem);
 };
 
-@[testing] const test__udivmodti4 = fn(a: u128, b: u128, expected_q: u128, expected_r: u128): void {
+@[testing]
+const test__udivmodti4 = fn(a: u128, b: u128, expected_q: u128, expected_r: u128): testing.Check {
     let mut r: u128 = undefined;
     let q = __udivmodti4(a, b, ^mut r);
-    @expect(expected_q == q);
-    @expect(expected_r == r);
+    testing.expect_equal(expected_q, q)?;
+    testing.expect_equal(expected_r, r)?;
+    return .ok;
 };
 
 test __udivmodti4 {
     import "cases/divmod/udivmodti4.gh" as udivmodti4_cases;
     for (udivmodti4_cases.cases) |case| {
-        test__udivmodti4(case[0], case[1], case[2], case[3]);
+        test__udivmodti4(case[0], case[1], case[2], case[3])?;
     }
 }
 
@@ -187,17 +190,19 @@ const __udivmodsi4 = fn(a: u32, b: u32, rem: ^mut u32) callconv(.c): u32 {
     return d;
 };
 
-@[testing] const test__udivmodsi4 = fn(a: u32, b: u32, expected_q: u32, expected_r: u32): void {
+@[testing]
+const test__udivmodsi4 = fn(a: u32, b: u32, expected_q: u32, expected_r: u32): testing.Check {
     let mut r: u32 = undefined;
     let q = __udivmodsi4(a, b, ^mut r);
-    @expect(q == expected_q);
-    @expect(r == expected_r);
+    testing.expect_equal(q, expected_q)?;
+    testing.expect_equal(r, expected_r)?;
+    return .ok;
 };
 
 test __udivmodsi4 {
     import "cases/divmod/udivmodsi4.gh" as udivmodsi4_cases;
     for (udivmodsi4_cases.cases) |case| {
-        test__udivmodsi4(case[0], case[1], case[2], case[3]);
+        test__udivmodsi4(case[0], case[1], case[2], case[3])?;
     }
 }
 
@@ -205,17 +210,19 @@ const __udivmoddi4 = fn(a: u64, b: u64, maybe_rem: ^mut u64) callconv(.c): u64 {
     return udivmod(u64, a, b, maybe_rem);
 };
 
-@[testing] const test__udivmoddi4 = fn(a: u64, b: u64, expected_q: u64, expected_r: u64): void {
+@[testing]
+const test__udivmoddi4 = fn(a: u64, b: u64, expected_q: u64, expected_r: u64): testing.Check {
     let mut r: u64 = undefined;
     let q = __udivmoddi4(a, b, ^mut r);
-    @expect(expected_q == q);
-    @expect(expected_r == r);
+    testing.expect_equal(expected_q, q)?;
+    testing.expect_equal(expected_r, r)?;
+    return .ok;
 };
 
 test __udivmoddi4 {
     import "cases/divmod/udivmoddi4.gh" as udivmoddi4_cases;
     for (udivmoddi4_cases.cases) |case| {
-        test__udivmoddi4(case[0], case[1], case[2], case[3]);
+        test__udivmoddi4(case[0], case[1], case[2], case[3])?;
     }
 }
 
@@ -225,11 +232,13 @@ const __divmodti4 = fn(a: i128, b: i128, rem: ^mut i128) callconv(.c): i128 {
     return d;
 };
 
-@[testing] const test__divmodti4 = fn(a: i128, b: i128, expected_q: i128, expected_r: i128): void {
+@[testing]
+const test__divmodti4 = fn(a: i128, b: i128, expected_q: i128, expected_r: i128): testing.Check {
     let mut r: i128 = undefined;
     let q = __divmodti4(a, b, ^mut r);
-    @expect(q == expected_q);
-    @expect(r == expected_r);
+    testing.expect_equal(q, expected_q)?;
+    testing.expect_equal(r, expected_r)?;
+    return .ok;
 };
 
 test __divmodti4 {
@@ -259,7 +268,7 @@ test __divmodti4 {
     };
 
     for (cases) |case| {
-        test__divmodti4(case[0], case[1], case[2], case[3]);
+        test__divmodti4(case[0], case[1], case[2], case[3])?;
     }
 }
 
@@ -269,11 +278,13 @@ const __divmodsi4 = fn(a: i32, b: i32, rem: ^mut i32) callconv(.c): i32 {
     return d;
 };
 
-@[testing] const test__divmodsi4 = fn(a: i32, b: i32, expected_q: i32, expected_r: i32): void {
+@[testing]
+const test__divmodsi4 = fn(a: i32, b: i32, expected_q: i32, expected_r: i32): testing.Check {
     let mut r: i32 = undefined;
     let q = __divmodsi4(a, b, ^mut r);
-    @expect(q == expected_q);
-    @expect(r == expected_r);
+    testing.expect_equal(q, expected_q)?;
+    testing.expect_equal(r, expected_r)?;
+    return .ok;
 };
 
 test __divmodsi4 {
@@ -293,7 +304,7 @@ test __divmodsi4 {
     };
 
     for (cases) |case| {
-        test__divmodsi4(case[0], case[1], case[2], case[3]);
+        test__divmodsi4(case[0], case[1], case[2], case[3])?;
     }
 }
 
@@ -303,11 +314,13 @@ const __divmoddi4 = fn(a: i64, b: i64, rem: ^mut i64) callconv(.c): i64 {
     return d;
 };
 
-@[testing] const test__divmoddi4 = fn(a: i64, b: i64, expected_q: i64, expected_r: i64): void {
+@[testing]
+const test__divmoddi4 = fn(a: i64, b: i64, expected_q: i64, expected_r: i64): testing.Check {
     let mut r: i64 = undefined;
     let q: i64 = __divmoddi4(a, b, ^mut r);
-    @expect(q == expected_q);
-    @expect(r == expected_r);
+    testing.expect_equal(q, expected_q)?;
+    testing.expect_equal(r, expected_r)?;
+    return .ok;
 };
 
 test __divmoddi4 {
@@ -327,7 +340,7 @@ test __divmoddi4 {
     };
 
     for (cases) |case| {
-        test__divmoddi4(case[0], case[1], case[2], case[3]);
+        test__divmoddi4(case[0], case[1], case[2], case[3])?;
     }
 }
 
@@ -335,32 +348,34 @@ const __divti3 = fn(a: i128, b: i128) callconv(.c): i128 {
     return div(a, b);
 };
 
-@[testing] const test__divti3 = fn(a: i128, b: i128, expected: i128): void {
+@[testing] const test__divti3 = fn(a: i128, b: i128, expected: i128): testing.Check {
     let x = __divti3(a, b);
-    @expect(x == expected);
+    testing.expect_equal(x, expected)?;
+    return .ok;
 };
 
 test __divti3 {
-    test__divti3(0, 1, 0);
-    test__divti3(0, -1, 0);
-    test__divti3(2, 1, 2);
-    test__divti3(2, -1, -2);
-    test__divti3(-2, 1, -2);
-    test__divti3(-2, -1, 2);
+    test__divti3(0, 1, 0)?;
+    test__divti3(0, -1, 0)?;
+    test__divti3(2, 1, 2)?;
+    test__divti3(2, -1, -2)?;
+    test__divti3(-2, 1, -2)?;
+    test__divti3(-2, -1, 2)?;
 
-    test__divti3(@bitCast(i128, 0x8 << 124), 1, @bitCast(i128, 0x8 << 124));
-    test__divti3(@bitCast(i128, 0x8 << 124), -1, @bitCast(i128, 0x8 << 124));
-    test__divti3(@bitCast(i128, 0x8 << 124), -2, @bitCast(i128, 0x4 << 124));
-    test__divti3(@bitCast(i128, 0x8 << 124), 2, @bitCast(i128, 0xc << 124));
+    test__divti3(@bitCast(i128, 0x8 << 124), 1, @bitCast(i128, 0x8 << 124))?;
+    test__divti3(@bitCast(i128, 0x8 << 124), -1, @bitCast(i128, 0x8 << 124))?;
+    test__divti3(@bitCast(i128, 0x8 << 124), -2, @bitCast(i128, 0x4 << 124))?;
+    test__divti3(@bitCast(i128, 0x8 << 124), 2, @bitCast(i128, 0xc << 124))?;
 }
 
 const __divsi3 = fn(n: i32, d: i32) callconv(.c): i32 {
     return div_i32(n, d);
 };
 
-@[testing] const test__divsi3 = fn(a: i32, b: i32, expected: i32): void {
+@[testing] const test__divsi3 = fn(a: i32, b: i32, expected: i32): testing.Check {
     let q = __divsi3(a, b);
-    @expect(q == expected);
+    testing.expect_equal(q, expected)?;
+    return .ok;
 };
 
 test __divsi3 {
@@ -378,7 +393,7 @@ test __divsi3 {
     };
 
     for (cases) |case| {
-        test__divsi3(case[0], case[1], case[2]);
+        test__divsi3(case[0], case[1], case[2])?;
     }
 }
 
@@ -386,9 +401,10 @@ const __divdi3 = fn(n: i64, d: i64) callconv(.c): i64 {
     return div_i64(n, d);
 };
 
-@[testing] const test__divdi3 = fn(a: i64, b: i64, expected: i64): void {
+@[testing] const test__divdi3 = fn(a: i64, b: i64, expected: i64): testing.Check {
     let q = __divdi3(a, b);
-    @expect(q == expected);
+    testing.expect_equal(q, expected)?;
+    return .ok;
 };
 
 test __divdi3 {
@@ -406,7 +422,7 @@ test __divdi3 {
     };
 
     for (cases) |case| {
-        test__divdi3(case[0], case[1], case[2]);
+        test__divdi3(case[0], case[1], case[2])?;
     }
 }
 
@@ -418,15 +434,16 @@ const __udivsi3 = fn(n: u32, d: u32) callconv(.c): u32 {
     return div_u32(n, d);
 };
 
-@[testing] const test__udivsi3 = fn(a: u32, b: u32, expected: u32): void {
+@[testing] const test__udivsi3 = fn(a: u32, b: u32, expected: u32): testing.Check {
     let q = __udivsi3(a, b);
-    @expect(q == expected);
+    testing.expect_equal(q, expected)?;
+    return .ok;
 };
 
 test __udivsi3 {
     import "cases/divmod/udivsi3.gh" as udivsi3_cases;
     for (udivsi3_cases.cases) |case| {
-        test__udivsi3(case[0], case[1], case[2]);
+        test__udivsi3(case[0], case[1], case[2])?;
     }
 }
 
@@ -450,25 +467,26 @@ const __modti3 = fn(a: i128, b: i128) callconv(.c): i128 {
     return mod(a, b);
 };
 
-@[testing] const test__modti3 = fn(a: i128, b: i128, expected: i128): void {
+@[testing] const test__modti3 = fn(a: i128, b: i128, expected: i128): testing.Check {
     let x = __modti3(a, b);
-    @expect(x == expected);
+    testing.expect_equal(x, expected)?;
+    return .ok;
 };
 
 test __modti3 {
-    test__modti3(0, 1, 0);
-    test__modti3(0, -1, 0);
-    test__modti3(5, 3, 2);
-    test__modti3(5, -3, 2);
-    test__modti3(-5, 3, -2);
-    test__modti3(-5, -3, -2);
+    test__modti3(0, 1, 0)?;
+    test__modti3(0, -1, 0)?;
+    test__modti3(5, 3, 2)?;
+    test__modti3(5, -3, 2)?;
+    test__modti3(-5, 3, -2)?;
+    test__modti3(-5, -3, -2)?;
 
-    test__modti3(0x8000000000000000, 1, 0x0);
-    test__modti3(0x8000000000000000, -1, 0x0);
-    test__modti3(0x8000000000000000, 2, 0x0);
-    test__modti3(0x8000000000000000, -2, 0x0);
-    test__modti3(0x8000000000000000, 3, 2);
-    test__modti3(0x8000000000000000, -3, 2);
+    test__modti3(0x8000000000000000, 1, 0x0)?;
+    test__modti3(0x8000000000000000, -1, 0x0)?;
+    test__modti3(0x8000000000000000, 2, 0x0)?;
+    test__modti3(0x8000000000000000, -2, 0x0)?;
+    test__modti3(0x8000000000000000, 3, 2)?;
+    test__modti3(0x8000000000000000, -3, 2)?;
 
     const make_ti = fn(high: u64, low: u64): i128 {
         let mut result: u128 = high;
@@ -477,21 +495,22 @@ test __modti3 {
         return @bitCast(result);
     };
 
-    test__modti3(make_ti(0x8000000000000000, 0), 1, 0x0);
-    test__modti3(make_ti(0x8000000000000000, 0), -1, 0x0);
-    test__modti3(make_ti(0x8000000000000000, 0), 2, 0x0);
-    test__modti3(make_ti(0x8000000000000000, 0), -2, 0x0);
-    test__modti3(make_ti(0x8000000000000000, 0), 3, -2);
-    test__modti3(make_ti(0x8000000000000000, 0), -3, -2);
+    test__modti3(make_ti(0x8000000000000000, 0), 1, 0x0)?;
+    test__modti3(make_ti(0x8000000000000000, 0), -1, 0x0)?;
+    test__modti3(make_ti(0x8000000000000000, 0), 2, 0x0)?;
+    test__modti3(make_ti(0x8000000000000000, 0), -2, 0x0)?;
+    test__modti3(make_ti(0x8000000000000000, 0), 3, -2)?;
+    test__modti3(make_ti(0x8000000000000000, 0), -3, -2)?;
 }
 
 const __modsi3 = fn(n: i32, d: i32) callconv(.c): i32 {
     return n - __divsi3(n, d) *% d;
 };
 
-@[testing] const test__modsi3 = fn(a: i32, b: i32, expected_r: i32): void {
+@[testing] const test__modsi3 = fn(a: i32, b: i32, expected_r: i32): testing.Check {
     let r = __modsi3(a, b);
-    @expect(r == expected_r);
+    testing.expect_equal(r, expected_r)?;
+    return .ok;
 };
 
 test __modsi3 {
@@ -510,7 +529,7 @@ test __modsi3 {
     };
 
     for (cases) |case| {
-        test__modsi3(case[0], case[1], case[2]);
+        test__modsi3(case[0], case[1], case[2])?;
     }
 }
 
@@ -522,9 +541,10 @@ const __moddi3 = fn(a: i64, b: i64) callconv(.c): i64 {
     return (@bitCast(i64, r) ^ (a >> 63)) -% (a >> 63);
 };
 
-@[testing] const test__moddi3 = fn(a: i64, b: i64, expected_r: i64): void {
+@[testing] const test__moddi3 = fn(a: i64, b: i64, expected_r: i64): testing.Check {
     let r = __moddi3(a, b);
-    @expect(r == expected_r);
+    testing.expect_equal(r, expected_r)?;
+    return .ok;
 };
 
 test __moddi3 {
@@ -544,7 +564,7 @@ test __moddi3 {
     };
 
     for (cases) |case| {
-        test__moddi3(case[0], case[1], case[2]);
+        test__moddi3(case[0], case[1], case[2])?;
     }
 }
 
@@ -558,15 +578,16 @@ const __umodsi3 = fn(n: u32, d: u32) callconv(.c): u32 {
     return n - __udivsi3(n, d) * d;
 };
 
-@[testing] const test__umodsi3 = fn(a: u32, b: u32, expected_r: u32): void {
+@[testing] const test__umodsi3 = fn(a: u32, b: u32, expected_r: u32): testing.Check {
     let r = __umodsi3(a, b);
-    @expect(r == expected_r);
+    testing.expect_equal(r, expected_r)?;
+    return .ok;
 };
 
 test __umodsi3 {
     import "cases/divmod/umodsi3.gh" as umodsi3_cases;
     for (umodsi3_cases.cases) |case| {
-        test__umodsi3(case[0], case[1], case[2]);
+        test__umodsi3(case[0], case[1], case[2])?;
     }
 }
 
@@ -576,9 +597,10 @@ const __umoddi3 = fn(a: u64, b: u64) callconv(.c): u64 {
     return r;
 };
 
-@[testing] const test__umoddi3 = fn(a: u64, b: u64, expected_r: u64): void {
+@[testing] const test__umoddi3 = fn(a: u64, b: u64, expected_r: u64): testing.Check {
     let r = __umoddi3(a, b);
-    @expect(r == expected_r);
+    testing.expect_equal(r, expected_r)?;
+    return .ok;
 };
 
 test __umoddi3 {
@@ -591,7 +613,7 @@ test __umoddi3 {
     };
 
     for (cases) |case| {
-        test__umoddi3(case[0], case[1], case[2]);
+        test__umoddi3(case[0], case[1], case[2])?;
     }
 }
 

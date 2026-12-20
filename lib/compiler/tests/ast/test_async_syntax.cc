@@ -64,14 +64,10 @@ TEST_CASE("the formatter keeps `async fn`, `gen fn`, `.await` and `yield`") {
 }
 
 TEST_CASE("`await` and `yield` are reserved") {
-    helpers::test_parser_fail("let await = 3;",
-                              syntax::diagnostic{"Expected an identifier, found 'await'",
-                                                 syntax::error::UNEXPECTED_TOKEN,
-                                                 std::pair{0UZ, 4UZ}});
-    helpers::test_parser_fail("let yield = 3;",
-                              syntax::diagnostic{"Expected an identifier, found 'yield'",
-                                                 syntax::error::UNEXPECTED_TOKEN,
-                                                 std::pair{0UZ, 4UZ}});
+    helpers::test_parser_fail(
+        "let await = 3;", syntax::diagnostic{syntax::error::UNEXPECTED_TOKEN, std::pair{0UZ, 4UZ}});
+    helpers::test_parser_fail(
+        "let yield = 3;", syntax::diagnostic{syntax::error::UNEXPECTED_TOKEN, std::pair{0UZ, 4UZ}});
 }
 
 } // namespace ghoti::tests

@@ -3,6 +3,7 @@
 //!
 //! https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/compiler_rt/atomics.zig
 import std;
+@[testing] const testing = std.testing;
 import "compiler_rt.gh" as compiler_rt;
 
 const math = std.math;
@@ -654,8 +655,8 @@ test __atomic_load "and __atomic_store copy an odd-sized object" {
     __atomic_store(13, obj.ptr, src.ptr, 5);
     __atomic_load(13, obj.ptr, dst.ptr, 5);
     for (0..13) |i| {
-        @expect(obj[i] == src[i]);
-        @expect(dst[i] == src[i]);
+        testing.expect_equal(obj[i], src[i])?;
+        testing.expect_equal(dst[i], src[i])?;
     }
 }
 
@@ -670,8 +671,8 @@ test __atomic_exchange "returns the old bytes and stores the new ones" {
     }
     __atomic_exchange(13, obj.ptr, val.ptr, old.ptr, 5);
     for (0..13) |i| {
-        @expect(old[i] == @truncate(u8, i));
-        @expect(obj[i] == @truncate(u8, 100 + i));
+        testing.expect_equal(old[i], @truncate(u8, i))?;
+        testing.expect_equal(obj[i], @truncate(u8, 100 + i))?;
     }
 }
 
@@ -684,9 +685,12 @@ test __atomic_compare_exchange "swaps on a match and reports the value on a mism
         expected[i] = @truncate(u8, i);
         desired[i] = @truncate(u8, 50 + i);
     }
-    @expect(__atomic_compare_exchange(13, obj.ptr, expected.ptr, desired.ptr, 5, 5) == 1);
+    testing.expect_equal(
+        __atomic_compare_exchange(13, obj.ptr, expected.ptr, desired.ptr, 5, 5),
+        1,
+    )?;
     for (0..13) |i| {
-        @expect(obj[i] == @truncate(u8, 50 + i));
+        testing.expect_equal(obj[i], @truncate(u8, 50 + i))?;
     }
 
     // Only the last byte differs, so a byte-at-a-time comparison has to reach it
@@ -694,9 +698,12 @@ test __atomic_compare_exchange "swaps on a match and reports the value on a mism
         expected[i] = @truncate(u8, 50 + i);
     }
     expected[12] = 0;
-    @expect(__atomic_compare_exchange(13, obj.ptr, expected.ptr, desired.ptr, 5, 5) == 0);
+    testing.expect_equal(
+        __atomic_compare_exchange(13, obj.ptr, expected.ptr, desired.ptr, 5, 5),
+        0,
+    )?;
     for (0..13) |i| {
-        @expect(expected[i] == @truncate(u8, 50 + i));
+        testing.expect_equal(expected[i], @truncate(u8, 50 + i))?;
     }
 }
 
@@ -711,38 +718,38 @@ test atomic_store_n "sized loads and stores round-trip every width" {
     __atomic_store_4(^mut c, 0xDEADBEEF, 5);
     __atomic_store_8(^mut d, 0x0123_4567_89AB_CDEF, 5);
     __atomic_store_16(^mut e, 0x0123_4567_89AB_CDEF_FEDC_BA98_7654_3210, 5);
-    @expect(__atomic_load_1(^mut a, 5) == 0xA5);
-    @expect(__atomic_load_2(^mut b, 5) == 0xBEEF);
-    @expect(__atomic_load_4(^mut c, 5) == 0xDEADBEEF);
-    @expect(__atomic_load_8(^mut d, 5) == 0x0123_4567_89AB_CDEF);
-    @expect(__atomic_load_16(^mut e, 5) == 0x0123_4567_89AB_CDEF_FEDC_BA98_7654_3210);
+    testing.expect_equal(__atomic_load_1(^mut a, 5), 0xA5)?;
+    testing.expect_equal(__atomic_load_2(^mut b, 5), 0xBEEF)?;
+    testing.expect_equal(__atomic_load_4(^mut c, 5), 0xDEADBEEF)?;
+    testing.expect_equal(__atomic_load_8(^mut d, 5), 0x0123_4567_89AB_CDEF)?;
+    testing.expect_equal(__atomic_load_16(^mut e, 5), 0x0123_4567_89AB_CDEF_FEDC_BA98_7654_3210)?;
 }
 
 test __atomic_exchange_4 "sized exchanges return the old value" {
     let mut a: u8 = 1;
     let mut e: u128 = 1;
-    @expect(__atomic_exchange_1(^mut a, 2, 5) == 1);
-    @expect(a == 2);
-    @expect(__atomic_exchange_16(^mut e, 2, 5) == 1);
-    @expect(e == 2);
+    testing.expect_equal(__atomic_exchange_1(^mut a, 2, 5), 1)?;
+    testing.expect_equal(a, 2)?;
+    testing.expect_equal(__atomic_exchange_16(^mut e, 2, 5), 1)?;
+    testing.expect_equal(e, 2)?;
 }
 
 test __atomic_compare_exchange_4 "sized compare-exchanges swap on a match and report the value on a mismatch" {
     let mut x: u32 = 5;
     let mut expected: u32 = 5;
-    @expect(__atomic_compare_exchange_4(^mut x, ^mut expected, 9, 5, 5) == 1);
-    @expect(x == 9);
-    @expect(__atomic_compare_exchange_4(^mut x, ^mut expected, 7, 5, 5) == 0);
-    @expect(x == 9);
-    @expect(expected == 9);
+    testing.expect_equal(__atomic_compare_exchange_4(^mut x, ^mut expected, 9, 5, 5), 1)?;
+    testing.expect_equal(x, 9)?;
+    testing.expect_equal(__atomic_compare_exchange_4(^mut x, ^mut expected, 7, 5, 5), 0)?;
+    testing.expect_equal(x, 9)?;
+    testing.expect_equal(expected, 9)?;
 
     let mut y: u128 = 5;
     let mut expected_y: u128 = 5;
-    @expect(__atomic_compare_exchange_16(^mut y, ^mut expected_y, 9, 5, 5) == 1);
-    @expect(y == 9);
-    @expect(__atomic_compare_exchange_16(^mut y, ^mut expected_y, 7, 5, 5) == 0);
-    @expect(y == 9);
-    @expect(expected_y == 9);
+    testing.expect_equal(__atomic_compare_exchange_16(^mut y, ^mut expected_y, 9, 5, 5), 1)?;
+    testing.expect_equal(y, 9)?;
+    testing.expect_equal(__atomic_compare_exchange_16(^mut y, ^mut expected_y, 7, 5, 5), 0)?;
+    testing.expect_equal(y, 9)?;
+    testing.expect_equal(expected_y, 9)?;
 }
 
 /// One fetch op, natively or through `wide_update` on a 4-byte word
@@ -757,55 +764,56 @@ test __atomic_compare_exchange_4 "sized compare-exchanges swap on a match and re
 };
 
 /// Checks every fetch op on `T`
-@[testing] const check_fetch_ops = fn(comptime T: type, comptime wide: bool): void {
+@[testing] const check_fetch_ops = fn(comptime T: type, comptime wide: bool): testing.Check {
     const high = @as(T, 1) << (@bitSizeOf(T) - 1);
     let mut x: T = 10;
-    @expect(fetch(T, wide, .add, ^mut x, 5) == 10);
-    @expect(x == 15);
-    @expect(fetch(T, wide, .sub, ^mut x, 20) == 15);
-    @expect(x == @as(T, 15) -% 20);
+    testing.expect_equal(fetch(T, wide, .add, ^mut x, 5), 10)?;
+    testing.expect_equal(x, 15)?;
+    testing.expect_equal(fetch(T, wide, .sub, ^mut x, 20), 15)?;
+    testing.expect_equal(x, @as(T, 15) -% 20)?;
     x = 0b1100;
-    @expect(fetch(T, wide, .band, ^mut x, 0b1010) == 0b1100);
-    @expect(x == 0b1000);
-    @expect(fetch(T, wide, .bor, ^mut x, 0b0011) == 0b1000);
-    @expect(x == 0b1011);
-    @expect(fetch(T, wide, .bxor, ^mut x, 0b0110) == 0b1011);
-    @expect(x == 0b1101);
-    @expect(fetch(T, wide, .nand, ^mut x, 0b0101) == 0b1101);
-    @expect(x == ~@as(T, 0b0101));
-    @expect(fetch(T, wide, .xchg, ^mut x, 3) == ~@as(T, 0b0101));
-    @expect(x == 3);
+    testing.expect_equal(fetch(T, wide, .band, ^mut x, 0b1010), 0b1100)?;
+    testing.expect_equal(x, 0b1000)?;
+    testing.expect_equal(fetch(T, wide, .bor, ^mut x, 0b0011), 0b1000)?;
+    testing.expect_equal(x, 0b1011)?;
+    testing.expect_equal(fetch(T, wide, .bxor, ^mut x, 0b0110), 0b1011)?;
+    testing.expect_equal(x, 0b1101)?;
+    testing.expect_equal(fetch(T, wide, .nand, ^mut x, 0b0101), 0b1101)?;
+    testing.expect_equal(x, ~@as(T, 0b0101))?;
+    testing.expect_equal(fetch(T, wide, .xchg, ^mut x, 3), ~@as(T, 0b0101))?;
+    testing.expect_equal(x, 3)?;
 
     // A set high bit must compare as large, which a signed max/min would get backwards
-    @expect(fetch(T, wide, .umax, ^mut x, high) == 3);
-    @expect(x == high);
-    @expect(fetch(T, wide, .umax, ^mut x, 3) == high);
-    @expect(x == high);
-    @expect(fetch(T, wide, .umin, ^mut x, 3) == high);
-    @expect(x == 3);
-    @expect(fetch(T, wide, .umin, ^mut x, high) == 3);
-    @expect(x == 3);
+    testing.expect_equal(fetch(T, wide, .umax, ^mut x, high), 3)?;
+    testing.expect_equal(x, high)?;
+    testing.expect_equal(fetch(T, wide, .umax, ^mut x, 3), high)?;
+    testing.expect_equal(x, high)?;
+    testing.expect_equal(fetch(T, wide, .umin, ^mut x, 3), high)?;
+    testing.expect_equal(x, 3)?;
+    testing.expect_equal(fetch(T, wide, .umin, ^mut x, high), 3)?;
+    testing.expect_equal(x, 3)?;
+    return .ok;
 };
 
 test apply_op "fetch ops at every width" {
-    check_fetch_ops(u8, false);
-    check_fetch_ops(u16, false);
-    check_fetch_ops(u32, false);
-    check_fetch_ops(u64, false);
-    check_fetch_ops(u128, false);
+    check_fetch_ops(u8, false)?;
+    check_fetch_ops(u16, false)?;
+    check_fetch_ops(u32, false)?;
+    check_fetch_ops(u64, false)?;
+    check_fetch_ops(u128, false)?;
 }
 
 test __atomic_fetch_add_4 "exported fetch wrappers forward their op" {
     let mut x: u16 = 0x8000;
-    @expect(__atomic_fetch_umax_2(^mut x, 1, 5) == 0x8000);
-    @expect(x == 0x8000);
-    @expect(__atomic_fetch_umin_2(^mut x, 1, 5) == 0x8000);
-    @expect(x == 1);
+    testing.expect_equal(__atomic_fetch_umax_2(^mut x, 1, 5), 0x8000)?;
+    testing.expect_equal(x, 0x8000)?;
+    testing.expect_equal(__atomic_fetch_umin_2(^mut x, 1, 5), 0x8000)?;
+    testing.expect_equal(x, 1)?;
 }
 
 test wide_update "emulates narrow fetch ops with a CAS on the containing word" {
-    check_fetch_ops(u8, true);
-    check_fetch_ops(u16, true);
+    check_fetch_ops(u8, true)?;
+    check_fetch_ops(u16, true)?;
 }
 
 test wide_update "leaves the rest of the word untouched at every offset" {
@@ -815,10 +823,13 @@ test wide_update "leaves the rest of the word untouched at every offset" {
         for (0..8) |k| {
             bytes[k] = @truncate(u8, 0x10 + k);
         }
-        @expect(wide_update(u8, 4, .add, bytes + off, 0x40) == @truncate(u8, 0x10 + off));
+        testing.expect_equal(
+            wide_update(u8, 4, .add, bytes + off, 0x40),
+            @truncate(u8, 0x10 + off),
+        )?;
         for (0..8) |k| {
             let want: u8 = if (k == off) @truncate(u8, 0x50 + k) else @truncate(u8, 0x10 + k);
-            @expect(bytes[k] == want);
+            testing.expect_equal(bytes[k], want)?;
         }
     }
     for (0..2) |half| {
@@ -828,11 +839,11 @@ test wide_update "leaves the rest of the word untouched at every offset" {
         }
         let halves = @ptrCast(^mut u16, bytes + off);
         let before = *halves;
-        @expect(wide_update(u16, 4, .xchg, halves, 0xABCD) == before);
-        @expect(*halves == 0xABCD);
+        testing.expect_equal(wide_update(u16, 4, .xchg, halves, 0xABCD), before)?;
+        testing.expect_equal(*halves, 0xABCD)?;
         for (0..8) |k| {
             if (k != off and k != off + 1) {
-                @expect(bytes[k] == @truncate(u8, 0x10 + k));
+                testing.expect_equal(bytes[k], @truncate(u8, 0x10 + k))?;
             }
         }
     }

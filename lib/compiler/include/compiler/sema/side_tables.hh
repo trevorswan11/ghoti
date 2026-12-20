@@ -63,6 +63,7 @@ struct resolved_attributes {
     bool                           cold{false};    // `@branchHint(.cold)` opens the body
     bool                           testing{false}; // `@[testing]`: a test helper
     bool                           no_builtins{false};
+    bool                           track_caller{false}; // `@[track_caller]`
     // `@[target_features(...)]`, as LLVM spells them: `+avx2`
     std::vector<std::string> target_features{};
     // An attribute whose argument names a parameter so only folds per instantiation

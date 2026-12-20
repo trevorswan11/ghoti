@@ -106,8 +106,7 @@ TEST_CASE("A constructor pattern as a return type infers the result and checks i
         const bad = fn(x: i32): Box(auto) { return x; };
         const use = fn(): void { _ = bad(1); };
     )"))};
-    CHECK(found.message_contains(
-        "'bad' returns 'i32', which doesn't match 'Box(auto)' (it isn't an instance of 'Box')"));
+    CHECK(found.has_code(sema::error::RETURN_TYPE_MISMATCH));
 }
 
 TEST_CASE("A constructor pattern's mismatch names the constructor or the argument") {
@@ -188,8 +187,7 @@ TEST_CASE("An untyped literal given to a constructor pattern takes the instance 
         const f = fn(v: Vec(auto, auto)): usize { return v.xs.len; };
         const g = fn(): void { _ = f(.{ .xs = .{ 1, 2 } }); };
     )"))};
-    CHECK(found.message_contains("an untyped literal doesn't say what argument 2 of "
-                                 "'Vec(auto, auto)' is; write the instance's type before it"));
+    CHECK(found.has_code(sema::error::TYPE_MISMATCH));
 }
 
 TEST_CASE("A constructor pattern parameter takes a default") {
@@ -248,9 +246,7 @@ TEST_CASE("An immutable binding typed by a constructor pattern takes its value's
     const auto found{helpers::type_check_diags(with_ctors(R"(
         const f = fn(): void { const p: Box(auto) = Pair(i32, i32){ .a = 1, .b = 2 }; _ = p; };
     )"))};
-    CHECK(found.message_contains(
-        "a value of type 'Pair(i32, i32)' doesn't match 'Box(auto)' (it isn't an instance of "
-        "'Box')"));
+    CHECK(found.has_code(sema::error::TYPE_MISMATCH));
 }
 
 TEST_CASE("A defaulted argument reads an earlier constructor pattern parameter") {

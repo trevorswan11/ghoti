@@ -92,19 +92,19 @@ TEST_CASE("`^.{...}` is rejected in favor of `&.{...}`") {
         const take = fn(s: []i32): i32 { return s[0]; };
         pub const main = fn(): i32 { return take(^.{ 1, 2 }); };
     )")};
-    CHECK(diags.message_contains("a slice literal is written `&.{ ... }`"));
+    CHECK(diags.has_code(sema::error::TYPE_MISMATCH));
 }
 
 TEST_CASE("`&.{...}` reports a missing or non-slice destination") {
     CHECK(helpers::type_check_diags("pub const main = fn(): i32 { const p = &.{ 1, 2 }; _ = p; "
                                     "return 0; };")
-              .message_contains("`&.{ ... }` needs a slice type to take"));
+              .has_code(sema::error::TYPE_MISMATCH));
     CHECK(helpers::type_check_diags("pub const main = fn(): i32 { const q: ^[2]i32 = &.{ 1, 2 }; "
                                     "return q[0]; };")
-              .message_contains("`&.{ ... }` makes a slice, not a '^[2]i32'"));
+              .has_code(sema::error::TYPE_MISMATCH));
     CHECK(helpers::type_check_diags("pub const main = fn(): i32 { const s: []mut i32 = &.{ 1, 2 "
                                     "}; return s[0]; };")
-              .message_contains("the elements of `&.{ ... }` are constant"));
+              .has_code(sema::error::TYPE_MISMATCH));
 }
 
 TEST_CASE("An empty `&.{}` is a mutable slice, but not a mutable sentinel slice") {
@@ -120,7 +120,7 @@ TEST_CASE("An empty `&.{}` is a mutable slice, but not a mutable sentinel slice"
     )") == 0);
     CHECK(helpers::type_check_diags("pub const main = fn(): i32 { const s: [:0]mut u8 = &.{}; "
                                     "return @intCast(s.len); };")
-              .message_contains("the elements of `&.{ ... }` are constant"));
+              .has_code(sema::error::TYPE_MISMATCH));
 }
 
 TEST_CASE("A known empty slice's `.ptr` is a non-null aligned address") {

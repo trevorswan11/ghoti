@@ -204,15 +204,14 @@ TEST_CASE("a comptime_int call result out of range for a bound generic parameter
         const take = fn(comptime T: type, v: T): T { return v; };
         pub const main = fn(): i32 { _ = take(u16, big()); return 0; };
     )")};
-    CHECK(res.message_contains("out of range for type 'u16'"));
+    CHECK(res.has_code(sema::error::LITERAL_OUT_OF_RANGE));
 }
 
 TEST_CASE("An untyped integer chosen at runtime has to fit the `i32` it is stored as") {
     const auto diags{helpers::type_check_diags(R"(
         pub const f = fn(x: bool): i64 { let y = if (x) 1 else 3000000000; return y; };
     )")};
-    CHECK(diags.message_contains("integer value 3000000000 is out of range for 'i32', the type "
-                                 "an untyped integer chosen at runtime is stored as"));
+    CHECK(diags.has_code(sema::error::LITERAL_OUT_OF_RANGE));
     // A typed binding or a direct return gives the choice its type
     CHECK(helpers::compile_and_run(R"(
         const pick = fn(x: bool): i64 { let y: i64 = if (x) 1 else 3000000000; return y; };

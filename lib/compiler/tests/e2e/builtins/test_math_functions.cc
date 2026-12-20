@@ -102,10 +102,7 @@ TEST_CASE("math builtins reject integers, types, and results past the range") {
             let x = @sqrt(n);
         };
     )",
-                                sema::diagnostic{"'@sqrt' operand must be a float; found 'i32'; "
-                                                 "convert it with `@floatFromInt`",
-                                                 sema::error::TYPE_MISMATCH,
-                                                 std::pair{2UZ, 26UZ}});
+                                sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{2UZ, 25UZ}});
     helpers::expect_compile_error("pub const main = fn(): i32 { let x = @sin(f32); return 0; };");
     helpers::expect_compile_error("pub const main = fn(): i32 { let b = @exp(true); return 0; };");
 

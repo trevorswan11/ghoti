@@ -1,5 +1,6 @@
 //! A writer that buffers small writes before forwarding them to an inner writer.
 import std;
+@[testing] const testing = std.testing;
 
 const Result = std.Result;
 const Error = std.io.Error;
@@ -49,18 +50,18 @@ test BufferedWriter "holds writes until flushed or full" {
     };
     let w: &mut dyn std.io.Writer = &mut buffered;
 
-    @expect(w.write_all("abc") == .ok);
-    @expect(sink.pos == 0);
-    @expect(w.write_all("defgh") == .ok);
-    @expect(sink.pos == 0);
+    testing.expect_equal(w.write_all("abc"), .ok)?;
+    testing.expect_equal(sink.pos, 0)?;
+    testing.expect_equal(w.write_all("defgh"), .ok)?;
+    testing.expect_equal(sink.pos, 0)?;
     // The ninth byte overflows the buffer, flushing the first eight.
-    @expect(w.write_all("i") == .ok);
-    @expect(sink.pos == 8);
-    @expect(buffered.flush() == .ok);
-    @expect("abcdefghi" == backing[..sink.pos]);
+    testing.expect_equal(w.write_all("i"), .ok)?;
+    testing.expect_equal(sink.pos, 8)?;
+    testing.expect_equal(buffered.flush(), .ok)?;
+    testing.expect_equal(backing[..sink.pos], "abcdefghi")?;
 
     // Writes larger than the buffer bypass it after flushing pending bytes.
-    @expect(w.write_all("xy") == .ok);
-    @expect(w.write_all("0123456789") == .ok);
-    @expect("abcdefghixy0123456789" == backing[..sink.pos]);
+    testing.expect_equal(w.write_all("xy"), .ok)?;
+    testing.expect_equal(w.write_all("0123456789"), .ok)?;
+    testing.expect_equal(backing[..sink.pos], "abcdefghixy0123456789")?;
 }

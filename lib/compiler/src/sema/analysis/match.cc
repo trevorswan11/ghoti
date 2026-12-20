@@ -1204,16 +1204,19 @@ auto analyzer::check_decision_tree(const pattern::decision_tree&          tree,
 
     if (!tree.missing.empty() && (match_flags & flags::MATCH_BINDING) != 0) {
         // A capture's `else` runs when its value can't be unwrapped, never when a pattern misses
+        const bool capture{(match_flags & flags::MATCH_CAPTURE) != 0};
         const auto advice{
-            (match_flags & flags::MATCH_CAPTURE) != 0
-                ? "A capture's pattern must fit every value it takes apart; capture the value "
-                  "whole and `match` on it in the body"
+            capture ? "A capture's pattern must fit every value it takes apart; capture the value "
+                      "whole and `match` on it in the body"
             : arms.size() > 1
                 ? "An `else` capture's pattern must take every value the pattern before it leaves"
                 : "This pattern can fail, so it needs an `else` or a `match`"};
+        // A `let` can add an `else`, which a capture can't
+        const auto code{capture || arms.size() > 1 ? sema::error::REFUTABLE_CAPTURE_PATTERN
+                                                   : sema::error::ILLEGAL_MATCH_PATTERN};
         return comp_.report(u_,
                             src_of(*as_inst(arms.front().patterns.front())),
-                            sema::error::ILLEGAL_MATCH_PATTERN,
+                            code,
                             fmt::format("{}; missing: {}", advice, fmt::join(tree.missing, ", ")));
     }
 

@@ -206,11 +206,20 @@ export const x = 1;                     // Illegal, a const has no symbol to exp
 				<li>The <code>builtin</code> default can't do I/O, so it reports nothing: a failing test only shows as an exit code of 1. Add <code>import std;</code> to see what failed</li>
 			</ul>
 		</li>
-		<li><code>{ "@expect" }(cond)</code> fails the test and keeps going, <code>{ "@require" }(cond)</code> fails it and stops, and <code>{ "@skip" }()</code> stops it without failing</li>
+		<li>
+			<code>std.testing</code>'s checks are how a test checks things: <code>expect</code>, <code>expect_equal</code>, <code>expect_not_equal</code>, <code>expect_approx_eq_abs</code>, <code>expect_approx_eq_rel</code>, <code>expect_some</code>, <code>expect_none</code>, <code>expect_ok</code>, <code>expect_err</code>, <code>expect_contains</code> and <code>fail</code>
+			<ul>
+				<li>Each gives a <code>std.testing.Check</code>, and <code>?</code> stops the test when one fails: <code>std.testing.expect_equal(list.len, 3)?;</code></li>
+				<li>A failure prints what the check found, like both values of an <code>expect_equal</code> and where two slices first differ, at the line that called it</li>
+				<li><code>expect_some</code>, <code>expect_ok</code> and <code>expect_err</code> give what they unwrap: <code>let first = std.testing.expect_some(list.first())?;</code></li>
+			</ul>
+		</li>
+		<li><code>{ "@expect" }(cond)</code> and <code>{ "@require" }(cond)</code> are the builtins underneath, for code that can't import <code>std</code>: the first fails the test and keeps going, the second fails it and stops. <code>{ "@skip" }()</code> stops a test without failing it</li>
 		<li>A postfix <code>?</code> in a test block unwraps as anywhere else, and a residual (an error, an empty optional) fails the test and stops it, as a failed <code>{ "@require" }</code> does: <code>let v = parse(input)?;</code>. One known at compile time fails the build</li>
 		<li>
 			A function marked <code>{ "@[testing]" }</code> may use them too, so a check too involved for one expression can live in a helper
 			<ul>
+				<li>A helper returns a <code>std.testing.Check</code> and its caller propagates it with <code>?</code>. Marked <code>{ "@[track_caller]" }</code>, its failures point at the line that called it</li>
 				<li>A <code>{ "@require" }</code> or <code>{ "@skip" }</code> in a helper stops the test that called it, through any helpers in between</li>
 				<li>A helper is only called directly, from a test, another <code>{ "@[testing]" }</code> declaration or <code>impl</code>, or a <code>{ "@cfg(testing)" }</code> arm</li>
 			</ul>
@@ -218,7 +227,9 @@ export const x = 1;                     // Illegal, a const has no symbol to exp
 	</ul>
 	<pre>
 		<code class="language-ghoti">
-			{ `test "addition logic" {
+			{ `import std;
+
+test "addition logic" {
     let x = 1 + 1;
     _ = x;
 }
@@ -228,15 +239,15 @@ test {
     _ = y;
 }
 
-@[testing]
-const check_sum = fn(a: i32, b: i32, expected: i32): void {
-    @require(a >= 0 and b >= 0, "negative input");
-    @expect(a + b == expected);
+@[testing, track_caller]
+const check_sum = fn(a: i32, b: i32, expected: i32): std.testing.Check {
+    std.testing.expect(a >= 0 and b >= 0, "negative input")?;
+    return std.testing.expect_equal(a + b, expected);
 };
 
 test "sums" {
-    check_sum(1, 2, 3);
-    check_sum(40, 2, 42);
+    check_sum(1, 2, 3)?;
+    check_sum(40, 2, 42)?;
 }
 
 // Only test builds have Pair or its impl
@@ -248,7 +259,7 @@ test "sums" {
 
 test "pairs" {
     let p: Pair = .{ .a = 1, .b = 2 };
-    @expect(p.sum() == 3);
+    std.testing.expect_equal(p.sum(), 3)?;
 }` }
 		</code>
 	</pre>

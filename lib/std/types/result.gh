@@ -1,43 +1,44 @@
 import std;
+@[testing] const testing = std.testing;
 
 pub const Result = builtin.Result;
 
 test Result "constructors build each variant" {
     let a: Result(i32, bool) = .ok(1);
-    @expect(match (a) {
+    testing.expect(match (a) {
         .ok(|v|) => v == 1,
         .err => false,
-    });
+    })?;
 
     let b: Result(i32, bool) = .err(true);
-    @expect(match (b) {
+    testing.expect(match (b) {
         .ok => false,
         .err(|e|) => e,
-    });
+    })?;
 
     let c: Result(void, bool) = .ok;
-    @expect(c == .ok);
+    testing.expect_equal(c, .ok)?;
     let d: Result(void, bool) = .err(false);
-    @expect(d == .err);
+    testing.expect(d == .err)?;
 }
 
 test Result "== against a success value, an error and another result" {
     let mut r: Result(i32, bool) = .ok(1);
-    @expect(r == .ok(1) and r != .ok(2) and r != .err(true));
+    testing.expect(r == .ok(1) and r != .ok(2) and r != .err(true))?;
     r = .err(true);
-    @expect(r != .ok(1) and r == .err(true) and r != .err(false));
+    testing.expect(r != .ok(1) and r == .err(true) and r != .err(false))?;
 
     let fail_a: Result(u8, i9) = .err(-3);
     let fail_b: Result(u8, i9) = .err(-3);
-    @expect(fail_a == fail_b);
+    testing.expect_equal(fail_a, fail_b)?;
 
     // Equal payloads in `.ok` and `.err` are not equal.
     let ok4: Result(i32, i32) = .ok(4);
     let err4: Result(i32, i32) = .err(4);
-    @expect(ok4 != err4 and err4 != ok4);
+    testing.expect(ok4 != err4 and err4 != ok4)?;
 
     let done: Result(void, bool) = .ok;
-    @expect(done == .ok and done != .err(false));
+    testing.expect(done == .ok and done != .err(false))?;
 }
 
 test Result "map transforms ok variant" {
@@ -46,7 +47,7 @@ test Result "map transforms ok variant" {
         return "Hello, World!";
     });
 
-    @expect(mapped == .ok("Hello, World!"));
+    testing.expect_equal(mapped, .ok("Hello, World!"))?;
 }
 
 test Result "map_err transforms error variant" {
@@ -54,13 +55,13 @@ test Result "map_err transforms error variant" {
     let mapped = a.map_err(fn(_: i32): bool {
         return false;
     });
-    @expect(mapped == .err(false));
+    testing.expect_equal(mapped, .err(false))?;
 
     let b: Result(void, i32) = .err(2);
     let mapped_u8 = b.map_err(fn(_: i32): u8 {
         return 7;
     });
-    @expect(mapped_u8 == .err(7));
+    testing.expect_equal(mapped_u8, .err(7))?;
 }
 
 test Result "map takes a capturing closure" {
@@ -69,48 +70,54 @@ test Result "map takes a capturing closure" {
     let mapped = a.map(fn(val: i32): i64 {
         return @as(i64, val) + offset;
     });
-    @expect(mapped == .ok(42));
+    testing.expect_equal(mapped, .ok(42))?;
 }
 
 test Result "is_ok, is_err and their predicate forms" {
     let ok: Result(i32, u8) = .ok(4);
     let err: Result(i32, u8) = .err(2);
-    @expect(ok.is_ok() and !ok.is_err());
-    @expect(err.is_err() and !err.is_ok());
-    @expect(ok.is_ok_and(fn(v: &i32): bool {
+    testing.expect(ok.is_ok() and !ok.is_err())?;
+    testing.expect(err.is_err() and !err.is_ok())?;
+    testing.expect(ok.is_ok_and(fn(v: &i32): bool {
         return *v == 4;
-    }));
-    @expect(err.is_err_and(fn(e: &u8): bool {
+    }))?;
+    testing.expect(err.is_err_and(fn(e: &u8): bool {
         return *e == 2;
-    }));
-    @expect(!err.is_ok_and(fn(_: &i32): bool {
+    }))?;
+    testing.expect(!err.is_ok_and(fn(_: &i32): bool {
         return true;
-    }));
+    }))?;
 }
 
 test Result "ok_value and err_value" {
     let ok: Result(i32, u8) = .ok(4);
     let err: Result(i32, u8) = .err(2);
-    @expect(ok.ok_value().unwrap() == 4);
-    @expect(ok.err_value().is_none());
-    @expect(err.err_value().unwrap() == 2);
-    @expect(err.ok_value().is_none());
+    testing.expect_equal(ok.ok_value().unwrap(), 4)?;
+    testing.expect(ok.err_value().is_none())?;
+    testing.expect_equal(err.err_value().unwrap(), 2)?;
+    testing.expect(err.ok_value().is_none())?;
 }
 
 test Result "unwrap, expect, unwrap_err, unwrap_or and unwrap_or_else" {
     let ok: Result(i32, u8) = .ok(4);
     let err: Result(i32, u8) = .err(2);
-    @expect(ok.unwrap() == 4);
-    @expect(ok.expect("ok") == 4);
-    @expect(err.unwrap_err() == 2);
-    @expect(err.expect_err("err") == 2);
-    @expect(err.unwrap_or(9) == 9);
-    @expect(err.unwrap_or_else(fn(e: u8): i32 {
-        return @as(i32, e) * 10;
-    }) == 20);
-    @expect(ok.unwrap_or_else(fn(_: u8): i32 {
-        return 0;
-    }) == 4);
+    testing.expect_equal(ok.unwrap(), 4)?;
+    testing.expect_equal(ok.expect("ok"), 4)?;
+    testing.expect_equal(err.unwrap_err(), 2)?;
+    testing.expect_equal(err.expect_err("err"), 2)?;
+    testing.expect_equal(err.unwrap_or(9), 9)?;
+    testing.expect_equal(
+        err.unwrap_or_else(fn(e: u8): i32 {
+            return @as(i32, e) * 10;
+        }),
+        20,
+    )?;
+    testing.expect_equal(
+        ok.unwrap_or_else(fn(_: u8): i32 {
+            return 0;
+        }),
+        4,
+    )?;
 }
 
 test Result "map_or and map_or_else" {
@@ -120,14 +127,17 @@ test Result "map_or and map_or_else" {
         return v * 2;
     };
 
-    @expect(ok.map_or(0, double) == 8);
-    @expect(err.map_or(5, double) == 5);
-    @expect(err.map_or_else(
-        fn(e: u8): i32 {
-            return @as(i32, e);
-        },
-        double,
-    ) == 2);
+    testing.expect_equal(ok.map_or(0, double), 8)?;
+    testing.expect_equal(err.map_or(5, double), 5)?;
+    testing.expect_equal(
+        err.map_or_else(
+            fn(e: u8): i32 {
+                return @as(i32, e);
+            },
+            double,
+        ),
+        2,
+    )?;
 }
 
 test Result "inspect and inspect_err" {
@@ -144,7 +154,7 @@ test Result "inspect and inspect_err" {
     _ = err.inspect(fn(_: &i32): void |&mut seen| {
         seen = 100;
     });
-    @expect(seen == 4 and seen_err == 2);
+    testing.expect(seen == 4 and seen_err == 2)?;
 }
 
 test Result "and_then and or_else" {
@@ -154,18 +164,21 @@ test Result "and_then and or_else" {
     };
 
     let eight: Result(i32, u8) = .ok(8);
-    @expect(eight.and_then(checked_half).and_then(checked_half).unwrap() == 2);
-    @expect(eight.and_then(checked_half).and_then(checked_half).and_then(checked_half).and_then(
-        checked_half,
-    ).unwrap_err() == 1);
+    testing.expect_equal(eight.and_then(checked_half).and_then(checked_half).unwrap(), 2)?;
+    testing.expect_equal(
+        eight.and_then(checked_half).and_then(checked_half).and_then(checked_half).and_then(
+            checked_half,
+        ).unwrap_err(),
+        1,
+    )?;
 
     let err: Result(i32, u8) = .err(3);
     const recover = fn(e: u8): Result(i32, bool) {
         return .ok(@as(i32, e));
     };
 
-    @expect(err.or_else(recover).unwrap() == 3);
-    @expect(eight.or_else(recover).unwrap() == 8);
+    testing.expect_equal(err.or_else(recover).unwrap(), 3)?;
+    testing.expect_equal(eight.or_else(recover).unwrap(), 8)?;
 }
 
 test Result "as_ref and flatten" {
@@ -176,13 +189,13 @@ test Result "as_ref and flatten" {
         },
         .err => {},
     }
-    @expect(r.unwrap() == 5);
+    testing.expect_equal(r.unwrap(), 5)?;
     let frozen = r;
     let read: Result(&i32, &u8) = frozen.as_ref();
-    @expect(*read.unwrap() == 5);
+    testing.expect_equal(*read.unwrap(), 5)?;
 
     let nested: Result(Result(i32, u8), u8) = .ok(.ok(6));
-    @expect(nested.flatten().unwrap() == 6);
+    testing.expect_equal(nested.flatten().unwrap(), 6)?;
     let outer: Result(Result(i32, u8), u8) = .err(9);
-    @expect(outer.flatten().unwrap_err() == 9);
+    testing.expect_equal(outer.flatten().unwrap_err(), 9)?;
 }

@@ -1,5 +1,6 @@
 //! Multiplication and division of integers too wide for LLVM to expand inline
 @[testing] import std;
+@[testing] const testing = std.testing;
 import "compiler_rt.gh" as compiler_rt;
 
 const symbol = compiler_rt.symbol;
@@ -365,34 +366,35 @@ const __ghoti_smodei = fn(r: ^mut Limb, a: ^Limb, b: ^Limb, bits: usize) callcon
     return r;
 };
 
-@[testing] const check_against_native = fn(comptime T: type, rng: ^mut Rng): void {
+@[testing] const check_against_native = fn(comptime T: type, rng: ^mut Rng): testing.Check {
     let a = random_operand(T, rng);
     let b = random_operand(T, rng);
-    @expect(wide_mul(T, a, b) == a *% b);
+    testing.expect_equal(wide_mul(T, a, b), a *% b)?;
 
     let mut product: T = undefined;
     let .{ |native|, |overflowed| } = @mulWithOverflow(a, b);
-    @expect(wide_mul_overflows(T, a, b, ^mut product) == overflowed);
-    @expect(product == native);
+    testing.expect_equal(wide_mul_overflows(T, a, b, ^mut product), overflowed)?;
+    testing.expect_equal(product, native)?;
 
     if (b == 0 or (is_signed_int(T) and b == -1)) {
         return;
     }
-    @expect(wide_div(T, a, b) == @divTrunc(a, b));
-    @expect(wide_rem(T, a, b) == @rem(a, b));
+    testing.expect_equal(wide_div(T, a, b), @divTrunc(a, b))?;
+    testing.expect_equal(wide_rem(T, a, b), @rem(a, b))?;
+    return .ok;
 };
 
 test multiply "and divide agree with LLVM's own expansion" {
     let mut rng = Rng{ .state = 0x9E37_79B9_7F4A_7C15 };
     for (0..400) |_| {
-        check_against_native(u64, ^mut rng);
-        check_against_native(i64, ^mut rng);
-        check_against_native(u160, ^mut rng);
-        check_against_native(i160, ^mut rng);
-        check_against_native(u256, ^mut rng);
-        check_against_native(i256, ^mut rng);
-        check_against_native(u512, ^mut rng);
-        check_against_native(i512, ^mut rng);
+        check_against_native(u64, ^mut rng)?;
+        check_against_native(i64, ^mut rng)?;
+        check_against_native(u160, ^mut rng)?;
+        check_against_native(i160, ^mut rng)?;
+        check_against_native(u256, ^mut rng)?;
+        check_against_native(i256, ^mut rng)?;
+        check_against_native(u512, ^mut rng)?;
+        check_against_native(i512, ^mut rng)?;
     }
 }
 
@@ -401,11 +403,11 @@ test __ghoti_smuloei "overflows at the type's edges" {
     let max: i256 = std.math.max_int(i256);
     let mut r: i256 = undefined;
 
-    @expect(wide_mul_overflows(i256, min, -1, ^mut r));
-    @expect(r == min);
-    @expect(!wide_mul_overflows(i256, max, -1, ^mut r));
-    @expect(r == -max);
-    @expect(wide_mul_overflows(i256, max, 2, ^mut r));
-    @expect(!wide_mul_overflows(i256, min / 2, 2, ^mut r));
-    @expect(r == min);
+    testing.expect(wide_mul_overflows(i256, min, -1, ^mut r))?;
+    testing.expect_equal(r, min)?;
+    testing.expect(!wide_mul_overflows(i256, max, -1, ^mut r))?;
+    testing.expect_equal(r, -max)?;
+    testing.expect(wide_mul_overflows(i256, max, 2, ^mut r))?;
+    testing.expect(!wide_mul_overflows(i256, min / 2, 2, ^mut r))?;
+    testing.expect_equal(r, min)?;
 }

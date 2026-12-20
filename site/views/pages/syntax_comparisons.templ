@@ -65,8 +65,8 @@ const newest = fn(a: Version, b: Version): Version {
 
 test "versions order by major, then minor" {
     const v1 = Version{ .major = 1, .minor = 4 };
-    @expect(v1 < .{ .major = 2, .minor = 0 });
-    @expect(newest(v1, .{ .major = 1, .minor = 9 }).minor == 9);
+    std.testing.expect(v1 < .{ .major = 2, .minor = 0 })?;
+    std.testing.expect_equal(newest(v1, .{ .major = 1, .minor = 9 }).minor, 9)?;
 }` }
 		</code>
 	</pre>

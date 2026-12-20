@@ -21,9 +21,8 @@ TEST_CASE("Cross-module public vs private declaration access") {
         helpers::expect_diagnostics(R"(import "math.gh" as math; const res = math.secret;)",
                                     {mock_file{.path = "math.gh", .source = math_gh}},
                                     sema::diagnostic{
-                                        "Symbol 'secret' is private to module 'math'",
                                         sema::error::ILLEGAL_PRIVATE_ACCESS,
-                                        std::pair{0UZ, 43UZ},
+                                        std::pair{0UZ, 42UZ},
                                     });
     }
 }
@@ -57,9 +56,8 @@ TEST_CASE("Cross-module public vs private struct field and member access") {
                const py = p.y;)",
             {mock_file{.path = "point.gh", .source = point_gh}},
             sema::diagnostic{
-                "Field 'y' of 'Point' is private",
                 sema::error::ILLEGAL_PRIVATE_ACCESS,
-                std::pair{2UZ, 28UZ},
+                std::pair{2UZ, 27UZ},
             });
     }
 
@@ -68,9 +66,8 @@ TEST_CASE("Cross-module public vs private struct field and member access") {
             R"(import "point.gh" as point; const p = point.Point.secret_helper;)",
             {mock_file{.path = "point.gh", .source = point_gh}},
             sema::diagnostic{
-                "Member 'secret_helper' of struct 'Point' is private",
                 sema::error::ILLEGAL_PRIVATE_ACCESS,
-                std::pair{0UZ, 50UZ},
+                std::pair{0UZ, 49UZ},
             });
     }
 }
@@ -99,9 +96,8 @@ TEST_CASE("Cross-module public vs private enum member access") {
             R"(import "color.gh" as color; const code = color.Color.secret_code;)",
             {mock_file{.path = "color.gh", .source = color_gh}},
             sema::diagnostic{
-                "Member 'secret_code' of enum 'Color' is private",
                 sema::error::ILLEGAL_PRIVATE_ACCESS,
-                std::pair{0UZ, 53UZ},
+                std::pair{0UZ, 52UZ},
             });
     }
 }
@@ -124,9 +120,8 @@ TEST_CASE("Cross-module public vs private union member access") {
         helpers::expect_diagnostics(R"(import "data.gh" as data; const t = data.Value.secret_tag;)",
                                     {mock_file{.path = "data.gh", .source = data_gh}},
                                     sema::diagnostic{
-                                        "Member 'secret_tag' of union 'Value' is private",
                                         sema::error::ILLEGAL_PRIVATE_ACCESS,
-                                        std::pair{0UZ, 47UZ},
+                                        std::pair{0UZ, 46UZ},
                                     });
     }
 }
@@ -145,9 +140,8 @@ TEST_CASE("Cross-module re-exported symbol access") {
                                     {mock_file{.path = "std.gh", .source = std_priv_gh},
                                      mock_file{.path = "io.gh", .source = io_gh}},
                                     sema::diagnostic{
-                                        "Symbol 'io' is private to module 'std'",
                                         sema::error::ILLEGAL_PRIVATE_ACCESS,
-                                        std::pair{0UZ, 38UZ},
+                                        std::pair{0UZ, 37UZ},
                                     });
     }
 }

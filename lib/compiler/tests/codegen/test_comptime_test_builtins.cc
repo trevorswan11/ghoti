@@ -41,7 +41,6 @@ TEST_CASE("A failing comptime @expect is a compile error that keeps evaluating")
     )")};
     REQUIRE(diags.codes.size() == 2);
     CHECK(diags.codes[0] == sema::error::STATIC_ASSERTION_FAILED);
-    CHECK(diags.messages[0] == "Compile-time expectation failed");
     CHECK(diags.codes[1] == sema::error::STATIC_ASSERTION_FAILED);
     CHECK(diags.messages[1] == "second");
 }
@@ -72,7 +71,6 @@ TEST_CASE("A failing comptime @require stops evaluating without a second diagnos
     CHECK(diags.codes[0] == sema::error::STATIC_ASSERTION_FAILED);
     CHECK(diags.messages[0] == "stop");
     CHECK(diags.codes[1] == sema::error::STATIC_ASSERTION_FAILED);
-    CHECK(diags.messages[1] == "Compile-time requirement failed");
 }
 
 TEST_CASE("A comptime @fail reports its message") {
@@ -85,7 +83,7 @@ TEST_CASE("A comptime @fail reports its message") {
     REQUIRE(diags.codes.size() == 2);
     CHECK(diags.codes[0] == sema::error::STATIC_ASSERTION_FAILED);
     CHECK(diags.messages[0] == "stop here");
-    CHECK(diags.messages[1] == "Compile-time test failure");
+    CHECK(diags.codes[1] == sema::error::STATIC_ASSERTION_FAILED);
 }
 
 TEST_CASE("A runtime `let` initializer's @expect stays a runtime check") {

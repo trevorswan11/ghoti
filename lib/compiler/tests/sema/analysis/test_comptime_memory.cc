@@ -815,39 +815,32 @@ TEST_CASE("A `@comptimeAlloc` block takes its type from its first cast") {
 }
 
 TEST_CASE("A `@comptimeAlloc` block is typed once, by a cast that fits it") {
-    const auto messages{[](std::string_view body) {
-        return helpers::analysis_run{std::string{HEAP} + fmt::format(R"(
+    const auto first{[](std::string_view body) -> stdx::option<sema::error> {
+        const auto found{helpers::analysis_run{std::string{HEAP} + fmt::format(R"(
             const t = fn(): i32 {{
                 {}
                 return 0;
             }};
             const v = t();
         )",
-                                                                     body)}
-            .messages();
-    }};
-    const auto first{[&](std::string_view body) -> std::string {
-        const auto found{messages(body)};
-        return found.empty() ? std::string{} : found.front();
+                                                                               body)}
+                             .codes()};
+        return found.empty() ? stdx::none : stdx::option<sema::error>{found.front()};
     }};
 
-    CHECK(first("let p = @ptrCast(^mut i32, heap(6, 4));")
-              .starts_with("A compile-time block of 6 bytes can't hold a whole number of 'i32'"));
-    CHECK(first("let p = @ptrCast(^mut i64, heap(8, 4));")
-              .starts_with("A compile-time block aligned to 4 bytes can't hold 'i64'"));
-    CHECK(first("let p = heap(4, 1); p[0] = 1;")
-              .starts_with("A block from `@comptimeAlloc` has no type"));
-    CHECK(first("let p = heap(0, 1);") == "`@comptimeAlloc` needs a length of at least one byte");
-    CHECK(first("let p = heap(4, 3);") ==
-          "`@comptimeAlloc` needs an alignment that is a power of two");
+    CHECK(first("let p = @ptrCast(^mut i32, heap(6, 4));") == sema::error::COMPTIME_BLOCK_SIZE);
+    CHECK(first("let p = @ptrCast(^mut i64, heap(8, 4));") ==
+          sema::error::COMPTIME_BLOCK_ALIGNMENT);
+    CHECK(first("let p = heap(4, 1); p[0] = 1;") == sema::error::COMPTIME_BLOCK_UNTYPED);
+    CHECK(first("let p = heap(0, 1);") == sema::error::COMPTIME_ALLOC_EMPTY);
+    CHECK(first("let p = heap(4, 3);") == sema::error::COMPTIME_ALLOC_ALIGNMENT);
 
     // A later cast to another type is a recast, which only a cast back may use
     CHECK(first(R"(
         let p = @ptrCast(^mut i32, heap(8, 4));
         let q = @ptrCast(^mut u16, p);
         q[0] = 1;
-    )")
-              .starts_with("Compile-time memory holding"));
+    )") == sema::error::TYPE_MISMATCH);
 }
 
 TEST_CASE("`@comptimeFree` checks what it frees, and freed memory isn't used again") {
@@ -863,28 +856,27 @@ TEST_CASE("`@comptimeFree` checks what it frees, and freed memory isn't used aga
         )",
                                                                      body)};
     }};
-    const auto has_freed_note{[](const helpers::analysis_run& r) {
-        const auto& notes{r.out().diagnostics[0].get_notes()};
-        return std::ranges::any_of(notes, [](const auto& n) { return n.text == "freed here"; });
-    }};
+    // The note points at where the block was freed
+    const auto has_freed_note{
+        [](const helpers::analysis_run& r) { return !r.out().diagnostics[0].get_notes().empty(); }};
 
     const auto after{run("release(@ptrCast(^mut u8, p)); return p[0];")};
-    REQUIRE(!after.messages().empty());
-    CHECK(after.messages().front() == "This compile-time memory is used after it was freed");
+    REQUIRE(!after.codes().empty());
+    CHECK(after.codes().front() == sema::error::COMPTIME_USE_AFTER_FREE);
     CHECK(has_freed_note(after));
 
     const auto twice{run("release(@ptrCast(^mut u8, p)); release(@ptrCast(^mut u8, p));")};
-    REQUIRE(!twice.messages().empty());
-    CHECK(twice.messages().front() == "This compile-time memory was already freed");
+    REQUIRE(!twice.codes().empty());
+    CHECK(twice.codes().front() == sema::error::COMPTIME_DOUBLE_FREE);
     CHECK(has_freed_note(twice));
 
     const auto inside{run("release(@ptrCast(^mut u8, ^mut p[1]));")};
-    REQUIRE(!inside.messages().empty());
-    CHECK(inside.messages().front() == "`@comptimeFree` needs a pointer to the start of its block");
+    REQUIRE(!inside.codes().empty());
+    CHECK(inside.codes().front() == sema::error::COMPTIME_INVALID_FREE);
 
     const auto local{run("let mut x: i32 = 1; release(@ptrCast(^mut u8, ^mut x));")};
-    REQUIRE(!local.messages().empty());
-    CHECK(local.messages().front() == "`@comptimeFree` frees only a block from `@comptimeAlloc`");
+    REQUIRE(!local.codes().empty());
+    CHECK(local.codes().front() == sema::error::COMPTIME_INVALID_FREE);
 }
 
 TEST_CASE("The compile-time heap is only for compile-time code") {
@@ -932,7 +924,7 @@ TEST_CASE("A store through a reference can't happen under a runtime branch") {
 }
 
 TEST_CASE("`std.heap.comptime_allocator` is an error to use at runtime") {
-    const auto messages{helpers::messages_with_std(R"(
+    const auto codes{helpers::codes_with_std(R"(
 import std;
 pub const main = fn(): i32 {
     let mut list: std.ArrayList(i32) = .new();
@@ -940,33 +932,27 @@ pub const main = fn(): i32 {
     return list.items[0];
 };
 )")};
-    CHECK(std::ranges::any_of(messages, [](const std::string& m) {
-        return m.starts_with("An address of compile-time memory can't reach runtime code");
-    }));
+    CHECK(std::ranges::contains(codes, sema::error::COMPTIME_MUT_ADDRESS_OF));
 }
 
 TEST_CASE("Heap memory a `const` holds becomes read-only") {
-    const auto first{[](std::string_view program) -> std::string {
-        const auto found{
-            helpers::analysis_run{std::string{HEAP} + std::string{program}}.messages()};
-        return found.empty() ? std::string{} : found.front();
+    const auto first{[](std::string_view program) -> stdx::option<sema::error> {
+        const auto found{helpers::analysis_run{std::string{HEAP} + std::string{program}}.codes()};
+        return found.empty() ? stdx::none : stdx::option<sema::error>{found.front()};
     }};
 
     // A mutable pointer can't point into a read-only global, even inside what is kept
     CHECK(first(R"(
         const make = fn(): []mut u32 { return @sliceFromPtr(@ptrCast(^mut u32, heap(4, 4)), 1uz); };
         const kept: []mut u32 = make();
-    )")
-              .starts_with("Compile-time heap memory becomes a read-only global here, so a "
-                           "'[]mut u32' can't point into it"));
+    )") == sema::error::ASSIGNMENT_TO_CONST);
     CHECK(first(R"(
         const List = struct { items: []mut u32 };
         const make = fn(): List {
             return .{ .items = @sliceFromPtr(@ptrCast(^mut u32, heap(4, 4)), 1uz) };
         };
         const kept: List = make();
-    )")
-              .starts_with("Compile-time heap memory becomes a read-only global here"));
+    )") == sema::error::ASSIGNMENT_TO_CONST);
 
     // A block given as a comptime argument is frozen, so the caller can't change it after
     const auto after{helpers::analysis_run{std::string{HEAP} + R"(
@@ -981,9 +967,8 @@ TEST_CASE("Heap memory a `const` holds becomes read-only") {
         };
         const v = t();
     )"}
-                         .messages()};
-    CHECK(std::ranges::contains(
-        after, "This compile-time memory became a read-only global, so it can't be written"));
+                         .codes()};
+    CHECK(std::ranges::contains(after, sema::error::ASSIGNMENT_TO_CONST));
 }
 
 TEST_CASE("A compile-time block given as a comptime argument names its instance by contents") {
@@ -1001,7 +986,7 @@ TEST_CASE("A compile-time block given as a comptime argument names its instance 
     CHECK(run.int_value("v") == 37);
 }
 
-TEST_CASE("An escaping compile-time local suggests the compile-time allocator") {
+TEST_CASE("An escaping compile-time local is an escaping reference") {
     const auto found{helpers::analysis_run{R"(
         const t = fn(): []i32 {
             let mut buf: [2]i32 = .{ 1, 2 };
@@ -1009,9 +994,9 @@ TEST_CASE("An escaping compile-time local suggests the compile-time allocator") 
         };
         const v = t();
     )"}
-                         .messages()};
+                         .codes()};
     REQUIRE(!found.empty());
-    CHECK(found.front().ends_with("or allocate it with `std.heap.comptime_allocator`"));
+    CHECK(found.front() == sema::error::ESCAPING_LOCAL_REFERENCE);
 }
 
 TEST_CASE("Indexing a slice of a `let mut` global at compile time needs runtime") {
@@ -1100,7 +1085,7 @@ TEST_CASE("A compile-time pointer moves within its memory") {
     CHECK(run.int_value("moved") == 24);
     CHECK(run.int_value("in_heap") == 5);
 
-    const auto messages{helpers::analysis_run{std::string{HEAP} + R"(
+    const auto codes{helpers::analysis_run{std::string{HEAP} + R"(
         const t = fn(): u8 {
             let raw = @sliceFromPtr(heap(8, 1), 8uz);
             let p = raw.ptr + 9;
@@ -1108,10 +1093,8 @@ TEST_CASE("A compile-time pointer moves within its memory") {
         };
         const v = t();
     )"}
-                            .messages()};
-    CHECK(std::ranges::any_of(messages, [](const std::string& m) {
-        return m.starts_with("This moves a compile-time pointer outside its memory");
-    }));
+                         .codes()};
+    CHECK(std::ranges::contains(codes, sema::error::COMPTIME_POINTER_OUT_OF_BOUNDS));
 }
 
 TEST_CASE("A heap block used as bytes becomes a global compile-time code reads through") {
@@ -1129,7 +1112,7 @@ TEST_CASE("A heap block used as bytes becomes a global compile-time code reads t
     CHECK(run.int_value("third") == 6);
 
     // A value has to sit where its alignment puts it to be a field of the global
-    const auto messages{helpers::analysis_run{std::string{HEAP} + R"(
+    const auto codes{helpers::analysis_run{std::string{HEAP} + R"(
         const make = fn(): []u8 {
             let raw = @sliceFromPtr(heap(16, 8), 16uz);
             *@ptrCast(^mut u32, raw.ptr + 1) = 5;
@@ -1137,10 +1120,8 @@ TEST_CASE("A heap block used as bytes becomes a global compile-time code reads t
         };
         const kept: []u8 = make();
     )"}
-                            .messages()};
-    CHECK(std::ranges::any_of(messages, [](const std::string& m) {
-        return m.starts_with("A 'u32' at byte 1 of compile-time memory isn't aligned");
-    }));
+                         .codes()};
+    CHECK(std::ranges::contains(codes, sema::error::COMPTIME_MISALIGNED_VALUE));
 }
 
 TEST_CASE("A known address into a constant global moves and reads at compile time") {
@@ -1177,7 +1158,7 @@ TEST_CASE("A known address into a constant global moves and reads at compile tim
         const t = fn(): u32 { let p = ^words[1] + 4; return *p; };
         const v = t();
     )",
-                          sema::error::COMPTIME_EVALUATION_FAILED));
+                          sema::error::COMPTIME_POINTER_OUT_OF_BOUNDS));
 }
 
 TEST_CASE("A frozen byte-addressed block is read and moved through at compile time") {

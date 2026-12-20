@@ -1,4 +1,5 @@
 import std;
+@[testing] const testing = std.testing;
 import core;
 
 import "allocator.gh" as allocator;
@@ -71,69 +72,78 @@ test Alignment "methods agree with the free functions" {
         let a = Alignment.from_byte_units(1uz << log2);
         let bytes = a.to_byte_units();
         for (0uz..600uz) |address| {
-            @expect(align_forward(usize, address, bytes) == a.forward(address));
-            @expect(align_backward(usize, address, bytes) == a.backward(address));
-            @expect(align_forward_log2(address, @intCast(u8, log2)) == a.forward(address));
-            @expect(is_aligned(address, bytes) == a.check(address));
-            @expect(is_aligned_log2(address, @intCast(u8, log2)) == a.check(address));
+            testing.expect_equal(align_forward(usize, address, bytes), a.forward(address))?;
+            testing.expect_equal(align_backward(usize, address, bytes), a.backward(address))?;
+            testing.expect_equal(
+                align_forward_log2(address, @intCast(u8, log2)),
+                a.forward(address),
+            )?;
+            testing.expect_equal(is_aligned(address, bytes), a.check(address))?;
+            testing.expect_equal(is_aligned_log2(address, @intCast(u8, log2)), a.check(address))?;
         }
     }
 }
 
 test Alignment.from_byte_units {
-    @expect(Alignment.from_byte_units(0b1) == .@"1");
-    @expect(Alignment.from_byte_units(0b1000) == .@"8");
-    @expect(Alignment.from_byte_units(0b100000) == .@"32");
+    testing.expect_equal(Alignment.from_byte_units(0b1), .@"1")?;
+    testing.expect_equal(Alignment.from_byte_units(0b1000), .@"8")?;
+    testing.expect_equal(Alignment.from_byte_units(0b100000), .@"32")?;
 }
 
 test Alignment.to_byte_units {
-    @expect(Alignment.to_byte_units(.@"1") == 0b1);
-    @expect(Alignment.to_byte_units(.@"8") == 0b1000);
-    @expect(Alignment.to_byte_units(.@"32") == 0b100000);
+    testing.expect_equal(Alignment.to_byte_units(.@"1"), 0b1)?;
+    testing.expect_equal(Alignment.to_byte_units(.@"8"), 0b1000)?;
+    testing.expect_equal(Alignment.to_byte_units(.@"32"), 0b100000)?;
 }
 
 test Alignment.of {
-    @expect(Alignment.of(i32) == .@"4");
-    @expect(Alignment.of(i64) == .@"8");
+    testing.expect_equal(Alignment.of(i32), .@"4")?;
+    testing.expect_equal(Alignment.of(i64), .@"8")?;
 
-    @expect(Alignment.of(struct {
-        a: i32,
-        b: i32,
-    }) == .@"4");
+    testing.expect_equal(
+        Alignment.of(struct {
+            a: i32,
+            b: i32,
+        }),
+        .@"4",
+    )?;
 
-    @expect(Alignment.of(struct {
-        a: i32,
-        b: i64,
-    }) == .@"8");
+    testing.expect_equal(
+        Alignment.of(struct {
+            a: i32,
+            b: i64,
+        }),
+        .@"8",
+    )?;
 }
 
 test Alignment.from_byte_units_optional {
-    @expect(Alignment.from_byte_units_optional(.some(16uz)) == .some(Alignment.@"16"));
-    @expect(Alignment.from_byte_units_optional(.none) == .none);
+    testing.expect_equal(Alignment.from_byte_units_optional(.some(16uz)), .some(Alignment.@"16"))?;
+    testing.expect_equal(Alignment.from_byte_units_optional(.none), .none)?;
 }
 
 test Alignment "orders by strictness, with max and min" {
     const a1: Alignment = .@"1";
     const a8: Alignment = .@"8";
-    @expect(a1.cmp(a8) == .lt);
-    @expect(a8.cmp(a1) == .gt);
-    @expect(a8.cmp(a8) == .eq);
+    testing.expect_equal(a1.cmp(a8), .lt)?;
+    testing.expect_equal(a8.cmp(a1), .gt)?;
+    testing.expect_equal(a8.cmp(a8), .eq)?;
 
-    @expect(a8 > a1);
-    @expect(a8 >= a8);
-    @expect(!(a1 >= a8));
-    @expect(a1 != a8);
+    testing.expect(a8 > a1)?;
+    testing.expect(a8 >= a8)?;
+    testing.expect(!(a1 >= a8))?;
+    testing.expect_not_equal(a1, a8)?;
 
-    @expect(a1.max(a8) == .@"8");
-    @expect(a8.max(a1) == .@"8");
-    @expect(a1.min(a8) == .@"1");
-    @expect(a8.min(a1) == .@"1");
-    @expect(a8.max(a8) == .@"8");
+    testing.expect_equal(a1.max(a8), .@"8")?;
+    testing.expect_equal(a8.max(a1), .@"8")?;
+    testing.expect_equal(a1.min(a8), .@"1")?;
+    testing.expect_equal(a8.min(a1), .@"1")?;
+    testing.expect_equal(a8.max(a8), .@"8")?;
 
     // Alignments past the named tags are valid too.
     let big = Alignment.from_byte_units(1uz << 20);
-    @expect(big.max(a8) == big and big.min(a8) == a8);
-    @expect(big.to_byte_units() == 1uz << 20);
+    testing.expect(big.max(a8) == big and big.min(a8) == a8)?;
+    testing.expect(big.to_byte_units() == 1uz << 20)?;
 }
 
 /// Reference implementation of `forward` using integer division instead of bit masking.
@@ -148,12 +158,12 @@ test Alignment "forward, backward, check against division" {
         for (0uz..600uz) |address| {
             let fwd = a.forward(address);
             let bwd = a.backward(address);
-            @expect(fwd == ref_forward(address, bytes));
-            @expect(bwd == (address / bytes) * bytes);
-            @expect(a.check(address) == (address % bytes == 0uz));
-            @expect(a.check(fwd) and a.check(bwd));
-            @expect(bwd <= address and address <= fwd);
-            @expect(fwd - bwd == (if (a.check(address)) 0uz else bytes));
+            testing.expect_equal(fwd, ref_forward(address, bytes))?;
+            testing.expect_equal(bwd, (address / bytes) * bytes)?;
+            testing.expect_equal(a.check(address), (address % bytes == 0uz))?;
+            testing.expect(a.check(fwd) and a.check(bwd))?;
+            testing.expect(bwd <= address and address <= fwd)?;
+            testing.expect_equal(fwd - bwd, (if (a.check(address)) 0uz else bytes))?;
         }
     }
 }
@@ -161,18 +171,18 @@ test Alignment "forward, backward, check against division" {
 test Alignment "forward, backward, check at the top of the address space" {
     const top = std.math.max_int(usize);
     const a: Alignment = .@"64";
-    @expect(a.backward(top) == top - 63uz);
-    @expect(a.check(top - 63uz));
-    @expect(!a.check(top));
-    @expect(a.forward(top - 63uz) == top - 63uz);
-    @expect(a.forward(top - 127uz) == top - 127uz); // 2^64 - 128 is already aligned
-    @expect(a.forward(top - 126uz) == top - 63uz);
+    testing.expect_equal(a.backward(top), top - 63uz)?;
+    testing.expect(a.check(top - 63uz))?;
+    testing.expect(!a.check(top))?;
+    testing.expect_equal(a.forward(top - 63uz), top - 63uz)?;
+    testing.expect_equal(a.forward(top - 127uz), top - 127uz)?; // 2^64 - 128 is already aligned
+    testing.expect_equal(a.forward(top - 126uz), top - 63uz)?;
     // 0 is aligned to everything, including the largest alignment.
     let huge = Alignment.from_byte_units(1uz << 63);
-    @expect(huge.check(0uz));
-    @expect(huge.check(1uz << 63));
-    @expect(!huge.check(1uz << 62));
-    @expect(huge.backward(top) == 1uz << 63);
+    testing.expect(huge.check(0uz))?;
+    testing.expect(huge.check(1uz << 63))?;
+    testing.expect(!huge.check(1uz << 62))?;
+    testing.expect(huge.backward(top) == 1uz << 63)?;
 }
 
 /// Returns true if `alignment` is a nonzero power of two.
@@ -181,16 +191,16 @@ pub const is_valid_align = fn(alignment: usize): bool {
 };
 
 test is_valid_align {
-    @expect(!is_valid_align(0uz));
-    @expect(is_valid_align(1uz));
-    @expect(is_valid_align(2uz));
-    @expect(!is_valid_align(3uz));
-    @expect(is_valid_align(4096uz));
-    @expect(!is_valid_align(4095uz));
-    @expect(is_valid_align(1uz << 63));
-    @expect(is_valid_align_generic(u8, 128u8));
-    @expect(!is_valid_align_generic(u8, 0u8));
-    @expect(!is_valid_align_generic(u8, 255u8));
+    testing.expect(!is_valid_align(0uz))?;
+    testing.expect(is_valid_align(1uz))?;
+    testing.expect(is_valid_align(2uz))?;
+    testing.expect(!is_valid_align(3uz))?;
+    testing.expect(is_valid_align(4096uz))?;
+    testing.expect(!is_valid_align(4095uz))?;
+    testing.expect(is_valid_align(1uz << 63))?;
+    testing.expect(is_valid_align_generic(u8, 128u8))?;
+    testing.expect(!is_valid_align_generic(u8, 0u8))?;
+    testing.expect(!is_valid_align_generic(u8, 255u8))?;
 }
 
 /// Returns true if `alignment` is a nonzero power of two.
@@ -211,21 +221,21 @@ pub const align_forward = fn(comptime T: type, address: T, alignment: T): T {
 };
 
 test align_forward "and align_backward" {
-    @expect(align_forward(usize, 0uz, 8uz) == 0uz);
-    @expect(align_forward(usize, 1uz, 8uz) == 8uz);
-    @expect(align_forward(usize, 8uz, 8uz) == 8uz);
-    @expect(align_forward(usize, 9uz, 8uz) == 16uz);
-    @expect(align_forward(usize, 17uz, 1uz) == 17uz);
-    @expect(align_forward(u8, 200u8, 32u8) == 224u8);
+    testing.expect_equal(align_forward(usize, 0uz, 8uz), 0uz)?;
+    testing.expect_equal(align_forward(usize, 1uz, 8uz), 8uz)?;
+    testing.expect_equal(align_forward(usize, 8uz, 8uz), 8uz)?;
+    testing.expect_equal(align_forward(usize, 9uz, 8uz), 16uz)?;
+    testing.expect_equal(align_forward(usize, 17uz, 1uz), 17uz)?;
+    testing.expect_equal(align_forward(u8, 200u8, 32u8), 224u8)?;
 
-    @expect(align_backward(usize, 0uz, 8uz) == 0uz);
-    @expect(align_backward(usize, 7uz, 8uz) == 0uz);
-    @expect(align_backward(usize, 8uz, 8uz) == 8uz);
-    @expect(align_backward(usize, 15uz, 8uz) == 8uz);
-    @expect(align_backward(u8, 255u8, 32u8) == 224u8);
+    testing.expect_equal(align_backward(usize, 0uz, 8uz), 0uz)?;
+    testing.expect_equal(align_backward(usize, 7uz, 8uz), 0uz)?;
+    testing.expect_equal(align_backward(usize, 8uz, 8uz), 8uz)?;
+    testing.expect_equal(align_backward(usize, 15uz, 8uz), 8uz)?;
+    testing.expect_equal(align_backward(u8, 255u8, 32u8), 224u8)?;
 
-    @expect(align_forward_log2(9uz, 3u8) == 16uz);
-    @expect(align_forward_log2(9uz, 0u8) == 9uz);
+    testing.expect_equal(align_forward_log2(9uz, 3u8), 16uz)?;
+    testing.expect_equal(align_forward_log2(9uz, 0u8), 9uz)?;
 }
 
 /// Rounds `address` down to the previous multiple of `alignment`, a power of two
@@ -306,9 +316,9 @@ pub const eql = fn(comptime T: type, a: []T, b: []T): bool where T: std.cmp.Part
 };
 
 test eql "over bytes" {
-    @expect(eql(u8, "abcd", "abcd"));
-    @expect(!eql(u8, "abcdef", "abZdef"));
-    @expect(!eql(u8, "abcdefg", "abcdef"));
+    testing.expect(eql(u8, "abcd", "abcd"))?;
+    testing.expect(!eql(u8, "abcdef", "abZdef"))?;
+    testing.expect(!eql(u8, "abcdefg", "abcdef"))?;
 }
 
 test eql "finds a difference at any byte of any length" {
@@ -320,36 +330,36 @@ test eql "finds a difference at any byte of any length" {
     }
     // Exercise every length and load path, flipping each byte position in turn.
     for (0..600) |len| {
-        @expect(eql(u8, x[..len], y[..len]));
-        if (len < 600) @expect(!eql(u8, x[..len], y[..len + 1]));
+        testing.expect(eql(u8, x[..len], y[..len]))?;
+        if (len < 600) testing.expect(!eql(u8, x[..len], y[..len + 1]))?;
         for (0..len) |i| {
             y[i] ^= 0x40;
-            @expect(!eql(u8, x[..len], y[..len]));
+            testing.expect(!eql(u8, x[..len], y[..len]))?;
             y[i] ^= 0x40;
         }
     }
     // Unaligned starts
-    @expect(eql(u8, x[1..200], y[1..200]));
-    @expect(!eql(u8, x[1..200], y[2..201]));
+    testing.expect(eql(u8, x[1..200], y[1..200]))?;
+    testing.expect(!eql(u8, x[1..200], y[2..201]))?;
 }
 
 test eql "over other element types" {
     let a = [_]u32{ 1, 2, 3, 4, 5, 6, 7, 8, 9 };
     let b = [_]u32{ 1, 2, 3, 4, 5, 6, 7, 8, 0 };
-    @expect(eql(u32, a[..], a[..]));
-    @expect(!eql(u32, a[..], b[..]));
-    @expect(eql(u32, a[..8], b[..8]));
-    @expect(eql(bool, &.{ true, false }, &.{ true, false }));
-    @expect(!eql(bool, &.{ true, false }, &.{ false, false }));
+    testing.expect(eql(u32, a[..], a[..]))?;
+    testing.expect(!eql(u32, a[..], b[..]))?;
+    testing.expect(eql(u32, a[..8], b[..8]))?;
+    testing.expect(eql(bool, &.{ true, false }, &.{ true, false }))?;
+    testing.expect(!eql(bool, &.{ true, false }, &.{ false, false }))?;
 
     // Floats use value equality rather than byte equality: NaN != NaN and -0.0 == 0.0.
     let f = [_]f64{ 42.0, std.math.nan(f64) };
-    @expect(!eql(f64, f[..], f[..]));
-    @expect(eql(f64, &.{ -0.0 }, &.{ 0.0 }));
+    testing.expect(!eql(f64, f[..], f[..]))?;
+    testing.expect(eql(f64, &.{ -0.0 }, &.{ 0.0 }))?;
 
     const folded = eql(u8, "abcdefghijklmnopqrstuvwxyz", "abcdefghijklmnopqrstuvwxyz") and
         !eql(u32, &.{ 1, 2 }, &.{ 1, 3 });
-    comptime @expect(folded);
+    comptime testing.expect(folded)?;
 }
 
 /// Returns true if equality of `T` values is equivalent to bytewise equality.
@@ -387,12 +397,12 @@ pub const swap_nonoverlapping = fn(comptime T: type, a: ^mut T, b: ^mut T, n: us
 test swap_nonoverlapping {
     let mut buf: [6]u32 = .{ 1, 2, 3, 4, 5, 6 };
     swap_nonoverlapping(u32, ^mut buf[0], ^mut buf[3], 3);
-    @expect(eql(u32, buf[..], &.{ 4, 5, 6, 1, 2, 3 }));
+    testing.expect(eql(u32, buf[..], &.{ 4, 5, 6, 1, 2, 3 }))?;
 
     swap_nonoverlapping(u32, ^mut buf[0], ^mut buf[1], 1);
-    @expect(eql(u32, buf[..], &.{ 5, 4, 6, 1, 2, 3 }));
+    testing.expect(eql(u32, buf[..], &.{ 5, 4, 6, 1, 2, 3 }))?;
     swap_nonoverlapping(u32, ^mut buf[0], ^mut buf[0], 0);
-    @expect(eql(u32, buf[..], &.{ 5, 4, 6, 1, 2, 3 }));
+    testing.expect(eql(u32, buf[..], &.{ 5, 4, 6, 1, 2, 3 }))?;
 }
 
 /// Number of bytes `eql_bytes` compares per iteration.
@@ -476,12 +486,12 @@ pub const order = fn(
 };
 
 test order {
-    @expect(order(u8, "abc", "abd") == .lt);
-    @expect(order(u8, "abd", "abc") == .gt);
-    @expect(order(u8, "ab", "abc") == .lt);
-    @expect(order(u8, "abc", "abc") == .eq);
-    @expect(order(u8, "", "") == .eq);
-    @expect(order(i32, &.{ 1, 5 }, &.{ 2 }) == .lt);
+    testing.expect_equal(order(u8, "abc", "abd"), .lt)?;
+    testing.expect_equal(order(u8, "abd", "abc"), .gt)?;
+    testing.expect_equal(order(u8, "ab", "abc"), .lt)?;
+    testing.expect_equal(order(u8, "abc", "abc"), .eq)?;
+    testing.expect_equal(order(u8, "", ""), .eq)?;
+    testing.expect_equal(order(i32, &.{ 1, 5 }, &.{ 2 }), .lt)?;
 }
 
 /// Returns true if haystack starts with needle.
@@ -491,9 +501,9 @@ pub const starts_with = fn(comptime T: type, haystack: []T, needle: []T): bool {
 };
 
 test starts_with {
-    @expect(starts_with(u8, "Bob", "Bo"));
-    @expect(!starts_with(u8, "haystack", "aystack"));
-    @expect(!starts_with(u8, "Needle in haystack", "haystack"));
+    testing.expect(starts_with(u8, "Bob", "Bo"))?;
+    testing.expect(!starts_with(u8, "haystack", "aystack"))?;
+    testing.expect(!starts_with(u8, "Needle in haystack", "haystack"))?;
 }
 
 /// Returns true if haystack ends with needle.
@@ -504,10 +514,10 @@ pub const ends_with = fn(comptime T: type, haystack: []T, needle: []T): bool {
 };
 
 test ends_with {
-    @expect(ends_with(u8, "Needle in haystack", "haystack"));
-    @expect(ends_with(u8, "haystack", ""));
-    @expect(!ends_with(u8, "Bob", "Bo"));
-    @expect(!ends_with(u8, "Bob", "Bobby"));
+    testing.expect(ends_with(u8, "Needle in haystack", "haystack"))?;
+    testing.expect(ends_with(u8, "haystack", ""))?;
+    testing.expect(!ends_with(u8, "Bob", "Bo"))?;
+    testing.expect(!ends_with(u8, "Bob", "Bobby"))?;
 }
 
 /// Joins `slices` into a newly allocated slice, inserting `separator` between
@@ -553,7 +563,7 @@ test join "puts the separator between each two" {
     let parts: [3][]u8 = .{ "/nix/store", "raylib", "include" };
     let path = join(u8, alloc, "/", parts[..])?;
     defer alloc.free(path);
-    @expect(eql(u8, path, "/nix/store/raylib/include"));
+    testing.expect(eql(u8, path, "/nix/store/raylib/include"))?;
 }
 
 test join "with no separator, concatenates" {
@@ -561,7 +571,7 @@ test join "with no separator, concatenates" {
     let parts: [2][]u8 = .{ "abc", "def" };
     let both = join(u8, alloc, "", parts[..])?;
     defer alloc.free(both);
-    @expect(eql(u8, both, "abcdef"));
+    testing.expect(eql(u8, both, "abcdef"))?;
 }
 
 test join "any element type, empty slices included" {
@@ -574,7 +584,7 @@ test join "any element type, empty slices included" {
     let joined = join(i32, alloc, sep[..], parts[..])?;
     defer alloc.free(joined);
     let want: [5]i32 = .{ 1, 2, 0, 0, 3 };
-    @expect(eql(i32, joined, want[..]));
+    testing.expect(eql(i32, joined, want[..]))?;
 }
 
 test join "nothing to join, or one slice" {
@@ -582,12 +592,12 @@ test join "nothing to join, or one slice" {
     let none: [0][]u8 = .{};
     let empty = join(u8, alloc, ", ", none[..])?;
     defer alloc.free(empty);
-    @expect(empty.len == 0uz);
+    testing.expect_equal(empty.len, 0uz)?;
 
     let one: [1][]u8 = .{ "solo" };
     let solo = join(u8, alloc, ", ", one[..])?;
     defer alloc.free(solo);
-    @expect(eql(u8, solo, "solo"));
+    testing.expect(eql(u8, solo, "solo"))?;
 }
 
 /// Reads an integer from the leading bytes of `bytes` in the given byte order.
@@ -608,26 +618,32 @@ pub const read_int = fn(comptime T: type, bytes: []u8, endian: std.target.Endian
 };
 
 test read_int {
-    @expect(read_int(u0, "", .little) == 0);
-    @expect(read_int(u8, "\x12", .big) == 0x12);
-    @expect(read_int(u16, "\x12\x34", .big) == 0x1234);
-    @expect(read_int(u16, "\x12\x34", .little) == 0x3412);
-    @expect(read_int(u32, "\x12\x34\x56\x78", .big) == 0x12345678);
-    @expect(read_int(u32, "\x12\x34\x56\x78", .little) == 0x78563412);
-    @expect(read_int(i16, "\xff\xfe", .big) == -2);
-    @expect(read_int(i16, "\xfe\xff", .little) == -2);
-    @expect(read_int(u24, "\x12\x34\x56", .big) == 0x123456);
-    @expect(read_int(u24, "\x12\x34\x56", .little) == 0x563412);
-    @expect(read_int(u12, "\x01\x23", .big) == 0x123);
-    @expect(read_int(u64, "\x01\x02\x03\x04\x05\x06\x07\x08", .little) == 0x0807060504030201);
-    @expect(read_int(u64, "\x01\x02\x03\x04\x05\x06\x07\x08", .big) == 0x0102030405060708);
+    testing.expect_equal(read_int(u0, "", .little), 0)?;
+    testing.expect_equal(read_int(u8, "\x12", .big), 0x12)?;
+    testing.expect_equal(read_int(u16, "\x12\x34", .big), 0x1234)?;
+    testing.expect_equal(read_int(u16, "\x12\x34", .little), 0x3412)?;
+    testing.expect_equal(read_int(u32, "\x12\x34\x56\x78", .big), 0x12345678)?;
+    testing.expect_equal(read_int(u32, "\x12\x34\x56\x78", .little), 0x78563412)?;
+    testing.expect_equal(read_int(i16, "\xff\xfe", .big), -2)?;
+    testing.expect_equal(read_int(i16, "\xfe\xff", .little), -2)?;
+    testing.expect_equal(read_int(u24, "\x12\x34\x56", .big), 0x123456)?;
+    testing.expect_equal(read_int(u24, "\x12\x34\x56", .little), 0x563412)?;
+    testing.expect_equal(read_int(u12, "\x01\x23", .big), 0x123)?;
+    testing.expect_equal(
+        read_int(u64, "\x01\x02\x03\x04\x05\x06\x07\x08", .little),
+        0x0807060504030201,
+    )?;
+    testing.expect_equal(
+        read_int(u64, "\x01\x02\x03\x04\x05\x06\x07\x08", .big),
+        0x0102030405060708,
+    )?;
 }
 
 test read_int "folds at compile time" {
     const little = read_int(u32, "\x12\x34\x56\x78", .little);
     const big = read_int(u12, "\x01\x23", .big);
     const signed = read_int(i16, "\xfe\xff", .little);
-    @expect(little == 0x78563412 and big == 0x123 and signed == -2);
+    testing.expect(little == 0x78563412 and big == 0x123 and signed == -2)?;
 }
 
 const NATIVE_ENDIAN: std.target.Endian =
@@ -687,26 +703,26 @@ pub const read_packed_int = fn(
 test read_packed_int {
     // 0b1010_0110_1100_0011 little-endian, read at assorted offsets
     const le = "\xc3\xa6";
-    @expect(read_packed_int(u3, le, 0, .little) == 0b011);
-    @expect(read_packed_int(u7, le, 3, .little) == 0b1011000);
-    @expect(read_packed_int(u6, le, 10, .little) == 0b101001);
-    @expect(read_packed_int(u16, le, 0, .little) == 0xa6c3);
-    @expect(read_packed_int(u8, le, 4, .little) == 0x6c);
-    @expect(read_packed_int(i4, le, 12, .little) == -6);
+    testing.expect_equal(read_packed_int(u3, le, 0, .little), 0b011)?;
+    testing.expect_equal(read_packed_int(u7, le, 3, .little), 0b1011000)?;
+    testing.expect_equal(read_packed_int(u6, le, 10, .little), 0b101001)?;
+    testing.expect_equal(read_packed_int(u16, le, 0, .little), 0xa6c3)?;
+    testing.expect_equal(read_packed_int(u8, le, 4, .little), 0x6c)?;
+    testing.expect_equal(read_packed_int(i4, le, 12, .little), -6)?;
 
     // The same integer stored big-endian packs from the end of the buffer
     const be = "\xa6\xc3";
-    @expect(read_packed_int(u3, be, 0, .big) == 0b011);
-    @expect(read_packed_int(u7, be, 3, .big) == 0b1011000);
-    @expect(read_packed_int(u6, be, 10, .big) == 0b101001);
-    @expect(read_packed_int(u16, be, 0, .big) == 0xa6c3);
-    @expect(read_packed_int(u8, be, 4, .big) == 0x6c);
-    @expect(read_packed_int(i4, be, 12, .big) == -6);
+    testing.expect_equal(read_packed_int(u3, be, 0, .big), 0b011)?;
+    testing.expect_equal(read_packed_int(u7, be, 3, .big), 0b1011000)?;
+    testing.expect_equal(read_packed_int(u6, be, 10, .big), 0b101001)?;
+    testing.expect_equal(read_packed_int(u16, be, 0, .big), 0xa6c3)?;
+    testing.expect_equal(read_packed_int(u8, be, 4, .big), 0x6c)?;
+    testing.expect_equal(read_packed_int(i4, be, 12, .big), -6)?;
 
     // Wider than a byte and straddling a byte boundary on both ends
     const wide = "\x78\x56\x34\x12\x00";
-    @expect(read_packed_int(u32, wide, 4, .little) == 0x01234567);
-    @expect(read_packed_int(u24, wide, 8, .little) == 0x123456);
+    testing.expect_equal(read_packed_int(u32, wide, 4, .little), 0x01234567)?;
+    testing.expect_equal(read_packed_int(u24, wide, 8, .little), 0x123456)?;
 }
 
 /// Calculates the element distance `to - from`.
@@ -726,18 +742,18 @@ test offset_from "basic primitive array" {
     let p4 = ^arr[4];
 
     // Zero distance (same pointer)
-    @expect(offset_from(p0, p0) == 0);
-    @expect(offset_from(p4, p4) == 0);
+    testing.expect_equal(offset_from(p0, p0), 0)?;
+    testing.expect_equal(offset_from(p4, p4), 0)?;
 
     // Positive distance (to > from)
-    @expect(offset_from(p2, p0) == 2);
-    @expect(offset_from(p4, p0) == 4);
-    @expect(offset_from(p4, p2) == 2);
+    testing.expect_equal(offset_from(p2, p0), 2)?;
+    testing.expect_equal(offset_from(p4, p0), 4)?;
+    testing.expect_equal(offset_from(p4, p2), 2)?;
 
     // Negative distance (to < from)
-    @expect(offset_from(p0, p2) == -2);
-    @expect(offset_from(p0, p4) == -4);
-    @expect(offset_from(p2, p4) == -2);
+    testing.expect_equal(offset_from(p0, p2), -2)?;
+    testing.expect_equal(offset_from(p0, p4), -4)?;
+    testing.expect_equal(offset_from(p2, p4), -2)?;
 }
 
 test offset_from "padded struct" {
@@ -756,8 +772,8 @@ test offset_from "padded struct" {
     let last = ^items[2];
 
     // Ensures @sizeOf(T) uses padded stride (16 bytes), not unpadded size (9 bytes)
-    @expect(offset_from(last, first) == 2);
-    @expect(offset_from(first, last) == -2);
+    testing.expect_equal(offset_from(last, first), 2)?;
+    testing.expect_equal(offset_from(first, last), -2)?;
 }
 
 const optimize = core.mem.optimize;

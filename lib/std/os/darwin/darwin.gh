@@ -2,6 +2,7 @@
 @cfg (os == .macos);
 
 import std;
+@[testing] const testing = std.testing;
 pub import "errno.gh" as errno;
 
 pub const Handle = i32;
@@ -512,6 +513,6 @@ pub const page_size = fn(): usize {
 
 test page_size "returns non-zero power of two page size" {
     let ps = page_size();
-    @expect(ps > 0uz);
-    @expect((ps & (ps - 1uz)) == 0uz);
+    testing.expect(ps > 0uz)?;
+    testing.expect_equal((ps & (ps - 1uz)), 0uz)?;
 }

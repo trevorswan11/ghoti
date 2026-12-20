@@ -1,6 +1,5 @@
 #include "helpers/astgen.hh"
 
-#include <algorithm>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -18,29 +17,15 @@
 #include "compiler/module/memory_loader.hh"
 #include "compiler/module/module.hh"
 #include "compiler/sema/astgen/astgen.hh"
-#include "compiler/sema/cfg_evaluator.hh"
 #include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/uir/dumper.hh"
 #include "compiler/syntax/error.hh"
-#include "helpers/analysis.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
 #include "support/test.hh"
 
 namespace ghoti::tests::helpers {
-
-namespace {
-
-[[nodiscard]] auto sorted_keys(gsl::span<const sema::diagnostic> diags)
-    -> std::vector<std::string> {
-    std::vector<std::string> keys;
-    for (const auto& d : diags) { keys.emplace_back(d.identity()); }
-    std::ranges::sort(keys);
-    return keys;
-}
-
-} // namespace
 
 astgen_test_context::astgen_test_context(const std::vector<mock_file>& imports,
                                          const std::filesystem::path&  root_path,
@@ -93,14 +78,14 @@ auto check_astgen_against(std::string_view                  input,
                           const std::vector<mock_file>&     imports,
                           gsl::span<const sema::diagnostic> expected) -> void {
     // The collector always walked test bodies, which AstGen lowers only for a test build
-    const auto lowered{lower_uir(input, imports, true)};
-    const auto actual{sorted_keys(lowered.diagnostics)};
-    const auto wanted{sorted_keys(expected)};
-    if (actual != wanted) {
+    const auto                              lowered{lower_uir(input, imports, true)};
+    const gsl::span<const sema::diagnostic> found{lowered.diagnostics};
+    const bool                              same{matches_all(found, expected)};
+    if (!same) {
         fmt::println("AstGen reported:\n{}", lowered.diagnostics);
-        fmt::println("expected:\n{}", fmt::join(wanted, "\n"));
+        fmt::println("expected:\n{}", expected);
     }
-    CHECK(actual == wanted);
+    CHECK(same);
 }
 
 } // namespace ghoti::tests::helpers

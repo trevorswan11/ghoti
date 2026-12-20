@@ -16,6 +16,336 @@ test {
 
 pub const Test = builtin.Test;
 
+/// What a failed check gives once it has reported why. A test or `@[testing]` helper
+/// propagates it with `?` which stops the test.
+pub const Failure = enum { failed };
+
+/// The outcome of a check
+pub const Check = std.Result(void, Failure);
+
+/// Checks that `ok` holds.
+///
+///     std.testing.expect(list.is_empty(), "the list starts empty")?;
+@[track_caller, testing] pub const expect = fn(ok: bool, message: []u8 = ""): Check {
+    if (ok) return .ok;
+    if (message.len > 0) {
+        _ = opens_report("expect failed: {}", message);
+    } else {
+        _ = opens_report("expect failed");
+    }
+    return .err(failed());
+};
+
+test expect "passes on true" {
+    expect(true)?;
+    expect(1 < 2, "ordered")?;
+}
+
+/// Checks that `actual == expected`, printing both when they differ. Slices and arrays also
+/// report the first index they differ at.
+///
+///     std.testing.expect_equal(list.len, 3)?;
+///     std.testing.expect_equal(parse(u8, "256"), .err(.overflow))?;
+@[track_caller, testing]
+pub const expect_equal = fn(actual: auto, expected: Expected(@TypeOf(actual))): Check {
+    if (actual == expected) return .ok;
+    const info = @typeInfo(@TypeOf(actual));
+    if comptime (info == .slice or info == .array) {
+        let at = first_difference(actual, expected);
+        if (opens_report("expect_equal failed: they first differ at index {}", at)) {
+            if (actual.len != expected.len) {
+                detail("lengths:  expected {}, actual {}", expected.len, actual.len);
+            }
+            show_around("expected:", expected, at);
+            show_around("actual:  ", actual, at);
+        }
+    } else {
+        if (opens_report("expect_equal failed")) {
+            if comptime (std.fmt.supports_debug(@TypeOf(actual))) {
+                show("expected:", expected);
+                show("actual:  ", actual);
+            } else {
+                detail(
+                    "both are a '{}', which has no std.fmt.Debug impl",
+                    @typeName(@TypeOf(actual)),
+                );
+                show_field_difference(actual, expected);
+            }
+        }
+    }
+    return .err(failed());
+};
+
+test expect_equal "compares numbers, slices, options and results" {
+    expect_equal(1 + 1, 2)?;
+    let s: []u8 = "abc";
+    expect_equal(s, "abc")?;
+    let a = [_]i32{ 1, 2 };
+    expect_equal(a[..], &[_]i32{ 1, 2 })?;
+    let o: std.Option(i32) = .some(3);
+    expect_equal(o, .some(3))?;
+    let r: std.Result(i32, Failure) = .err(.failed);
+    expect_equal(r, .err(.failed))?;
+}
+
+test expect_equal "runs at compile time" {
+    comptime expect_equal(2, 2)?;
+}
+
+/// Checks that `actual != unexpected`.
+@[track_caller, testing]
+pub const expect_not_equal = fn(actual: auto, unexpected: Expected(@TypeOf(actual))): Check {
+    if (actual != unexpected) return .ok;
+    if (opens_report("expect_not_equal failed: both are equal")) show("value:   ", actual);
+    return .err(failed());
+};
+
+test expect_not_equal {
+    let s: []u8 = "abc";
+    expect_not_equal(s, "abd")?;
+}
+
+/// Checks that the float `actual` is within `tolerance` of `expected`.
+@[track_caller, testing] pub const expect_approx_eq_abs = fn(
+    actual: auto,
+    expected: @TypeOf(actual),
+    tolerance: @TypeOf(actual),
+): Check {
+    if (std.math.approx_eq_abs(@TypeOf(actual), actual, expected, tolerance)) return .ok;
+    if (opens_report("expect_approx_eq_abs failed: off by more than {}", tolerance)) {
+        show("expected:", expected);
+        show("actual:  ", actual);
+    }
+    return .err(failed());
+};
+
+test expect_approx_eq_abs {
+    expect_approx_eq_abs(@as(f64, 0.1 + 0.2), 0.3, 1e-9)?;
+}
+
+/// Checks that the float `actual` is within `tolerance` of `expected`, relative to the larger of the two.
+@[track_caller, testing] pub const expect_approx_eq_rel = fn(
+    actual: auto,
+    expected: @TypeOf(actual),
+    tolerance: @TypeOf(actual),
+): Check {
+    if (std.math.approx_eq_rel(@TypeOf(actual), actual, expected, tolerance)) return .ok;
+    if (opens_report("expect_approx_eq_rel failed: off by more than {} relatively", tolerance)) {
+        show("expected:", expected);
+        show("actual:  ", actual);
+    }
+    return .err(failed());
+};
+
+test expect_approx_eq_rel {
+    expect_approx_eq_rel(@as(f64, 1000.0), 1000.5, 1e-3)?;
+}
+
+/// Checks that `option` is `.some`, and gives what it holds.
+///
+///     let first = std.testing.expect_some(list.first())?;
+@[track_caller, testing]
+pub const expect_some = fn(option: auto): std.Result(Held(@TypeOf(option), 0), Failure) {
+    if (option) |value| return .ok(value);
+    _ = opens_report("expect_some failed: found .none");
+    return .err(failed());
+};
+
+test expect_some "gives what the option holds" {
+    let o: std.Option(i32) = .some(4);
+    expect_equal(expect_some(o)?, 4)?;
+}
+
+/// Checks that `option` is `.none`, printing what it holds otherwise.
+@[track_caller, testing] pub const expect_none = fn(option: auto): Check {
+    let .some(|value|) = option else return .ok;
+    if (opens_report("expect_none failed: found .some")) show("held:    ", value);
+    return .err(failed());
+};
+
+test expect_none {
+    let n: std.Option(i32) = .none;
+    expect_none(n)?;
+}
+
+/// Checks that `result` is `.ok`, and gives its value. A `.err` is printed.
+///
+///     let parsed = std.testing.expect_ok(parse_int(u8, "42", 10))?;
+@[track_caller, testing]
+pub const expect_ok = fn(result: auto): std.Result(Held(@TypeOf(result), 0), Failure) {
+    match (result) {
+        .ok(|value|) => return .ok(value),
+        .err(|e|) => if (opens_report("expect_ok failed: found .err")) show("error:   ", e),
+    }
+    return .err(failed());
+};
+
+test expect_ok "gives the value" {
+    let r: std.Result(i32, Failure) = .ok(7);
+    expect_equal(expect_ok(r)?, 7)?;
+}
+
+/// Checks that `result` is `.err`, and gives its error. An `.ok` is printed.
+///
+///     std.testing.expect_equal(std.testing.expect_err(open("missing"))?, .not_found)?;
+@[track_caller, testing]
+pub const expect_err = fn(result: auto): std.Result(Held(@TypeOf(result), 1), Failure) {
+    match (result) {
+        .err(|e|) => return .ok(e),
+        .ok(|value|) => if (opens_report("expect_err failed: found .ok")) show("value:   ", value),
+    }
+    return .err(failed());
+};
+
+test expect_err "gives the error" {
+    let r: std.Result(i32, Failure) = .err(.failed);
+    expect_equal(expect_err(r)?, .failed)?;
+}
+
+/// Checks that the slice `haystack` contains `needle` somewhere.
+@[track_caller, testing]
+pub const expect_contains = fn(haystack: auto, needle: @TypeOf(haystack)): Check {
+    if (std.mem.contains(std.meta.Elem(@TypeOf(haystack)), .sequence, haystack, needle)) {
+        return .ok;
+    }
+    if (opens_report("expect_contains failed")) {
+        show("haystack:", haystack);
+        show("needle:  ", needle);
+    }
+    return .err(failed());
+};
+
+test expect_contains {
+    let s: []u8 = "haystack";
+    expect_contains(s, "st")?;
+}
+
+/// Fails the test with `message`, for a path it should never take.
+///
+///     _ => return std.testing.fail("the parser accepted a bad header"),
+@[track_caller, testing] pub const fail = fn(message: []u8): Check {
+    _ = opens_report("failed: {}", message);
+    return .err(failed());
+};
+
+/// The type a check takes an expected value of `T` in
+const Expected = fn(comptime T: type): type {
+    const info = @typeInfo(T);
+    if comptime (info == .slice) {
+        // readonly so that a literal is acceptable
+        return []info.slice.child;
+    }
+    return T;
+};
+
+/// What the `Option` or `Result` type `T` holds in its field `index`
+const Held = fn(comptime T: type, comptime index: usize): type {
+    return @typeInfo(T).union.fields[index].type;
+};
+
+/// Where the slices or arrays `a` and `b` first differ
+const first_difference = fn(a: auto, b: Expected(@TypeOf(a))): usize {
+    let shared = @min(a.len, b.len);
+    for (0uz..shared) |i| {
+        if (a[i] != b[i]) return i;
+    }
+    return shared;
+};
+
+/// Starts the report of a failed check with its summary line. Gives `false`, printing nothing, when:
+/// - Running at compile time
+/// - Where there is no OS to print to
+const opens_report = fn(comptime summary: []u8, args...): bool {
+    if comptime {
+        return false;
+    } else {
+        @cfg (std.os.HAS_BACKEND) {
+            open_report(summary, args...);
+            return true;
+        } else {
+            return false;
+        }
+    }
+};
+
+/// Ends the report of a failed check with where it was called, failing its test
+@[track_caller, testing] const failed = fn(): Failure {
+    if comptime {
+        return .failed;
+    } else {
+        @cfg (std.os.HAS_BACKEND) {
+            close_report(@src());
+        } else {
+            _ = @expect(false);
+        }
+        return .failed;
+    }
+};
+
+/// Prints one indented line of a failed check's details.
+const detail = fn(comptime fmt: []u8, args...): void {
+    @cfg (std.os.HAS_BACKEND) {
+        report_line(("    " ++ fmt)[..], args...);
+    }
+};
+
+/// Prints `label` and `value`, through `{:?}` when it can print one.
+const show = fn(comptime label: []u8, value: auto): void {
+    const T = @TypeOf(value);
+    @cfg (std.os.HAS_BACKEND) {
+        if comptime (std.fmt.supports_debug(T)) {
+            report_line(("    " ++ label ++ " {:?}")[..], value);
+        } else {
+            report_line(
+                ("    " ++ label ++ " a '{}', which has no std.fmt.Debug impl to print it")[..],
+                @typeName(T),
+            );
+        }
+    }
+};
+
+/// Prints the first `pub` field the unequal structs `actual` and `expected` differ in, for a
+/// struct `{:?}` can't print.
+const show_field_difference = fn(actual: auto, expected: Expected(@TypeOf(actual))): void {
+    const info = @typeInfo(@TypeOf(actual));
+    if comptime (info != .struct) return;
+    unroll for (info.struct.fields) |field| {
+        if comptime (field.is_pub and @implements(field.type, std.cmp.PartialEquatable)) {
+            if (@field(actual, field.name) != @field(expected, field.name)) {
+                detail("they first differ in .{}", field.name);
+                show("expected:", @field(expected, field.name));
+                show("actual:  ", @field(actual, field.name));
+                return;
+            }
+        }
+    }
+};
+
+/// How many elements of a long slice or array a report shows around where it differs.
+const SHOWN = 16uz;
+
+/// Prints `label` and the elements of the slice or array `value` around index `at`.
+const show_around = fn(comptime label: []u8, value: auto, at: usize): void {
+    if comptime (!std.fmt.supports_debug(@TypeOf(value))) {
+        show(label, value);
+        return;
+    }
+    if (value.len <= SHOWN) {
+        show(label, value);
+        return;
+    }
+    let start = if (at > SHOWN / 2) @min(at - SHOWN / 2, value.len - SHOWN) else 0;
+    @cfg (std.os.HAS_BACKEND) {
+        report_line(
+            ("    " ++ label ++ " {:?} (elements {}..{} of {})")[..],
+            value[start..start + SHOWN],
+            start,
+            start + SHOWN,
+            value.len,
+        );
+    }
+};
+
 extern const __ghoti_test_take_skipped: fn(): bool;
 
 @cfg (std.os.HAS_BACKEND) {
@@ -159,6 +489,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
             header_printed = false;
             last_file = "";
             repeats = 0;
+            check_reported = false;
             misuses = 0;
             leaks = 0;
             leaked_bytes = 0;
@@ -195,19 +526,19 @@ extern const __ghoti_test_take_skipped: fn(): bool;
     };
 
     test "testing allocator passes the allocator suite" {
-        std.heap.test_allocator(allocator);
-        std.heap.test_allocator_errors(allocator);
+        std.heap.test_allocator(allocator)?;
+        std.heap.test_allocator_errors(allocator)?;
     }
 
     test "testing allocator is fully checked in every mode" {
-        @expect(ALLOCATOR_CONFIG.safety and ALLOCATOR_CONFIG.poison_on_free);
-        @expect(ALLOCATOR_CONFIG.capture_return_address);
+        expect(ALLOCATOR_CONFIG.safety and ALLOCATOR_CONFIG.poison_on_free)?;
+        expect(ALLOCATOR_CONFIG.capture_return_address)?;
         let p = allocator.create(u64)?;
         allocator.destroy(p);
         // Freed slots are poisoned rather than immediately reused.
-        @expect(*p == 0xAAAAAAAAAAAAAAAAu64);
+        expect_equal(*p, 0xAAAAAAAAAAAAAAAAu64)?;
         let q = allocator.create(u64)?;
-        @expect(q != p);
+        expect_not_equal(q, p)?;
         allocator.destroy(q);
     }
 
@@ -215,7 +546,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         let p = allocator.create(u32)?;
         allocator.destroy(p);
         allocator.destroy(p);
-        @expect(misuses == 1);
+        expect_equal(misuses, 1)?;
         // Clear the count because this test intentionally triggered the misuse.
         misuses = 0;
     }
@@ -260,29 +591,240 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         } else {
             std.io.eprintln("  {}", label)!;
         }
-        // Skip compiler-generated test wrapper function names.
+        print_location(loc);
+    };
+
+    /// Prints `    at file:line:column`, naming the function unless the compiler made it.
+    const print_location = fn(loc: std.SourceLocation): void {
         let named = match (loc.function) {
             .some(|function|) => !std.mem.starts_with(u8, function, "__ghoti_test_fn"),
             .none => false,
         };
         if (named) {
-            std.io.eprintln(
+            report_line(
                 "    at {}:{}:{} in {}",
                 loc.file,
                 loc.line,
                 loc.column,
                 loc.function.unwrap(),
-            )!;
+            );
         } else {
-            std.io.eprintln("    at {}:{}:{}", loc.file, loc.line, loc.column)!;
+            report_line("    at {}:{}:{}", loc.file, loc.line, loc.column);
         }
     };
 
+    /// Whether a check reported its own failure, so the `?` that stops the test after it
+    /// prints nothing more.
+    let mut check_reported = false;
+    /// Set while a check fails its test through `@expect`, which then prints nothing.
+    let mut failing_check = false;
+
+    /// Where failed checks write their reports instead of failing the test, while a test of
+    /// std.testing reads them back, and how much they wrote.
+    let mut captured: std.Option([]mut u8) = .none;
+    let mut captured_len: usize = 0;
+
+    /// Prints one line of a failed check's report, to stderr or to `captured`.
+    const report_line = fn(comptime fmt: []u8, args...): void {
+        let .some(|buf|) = captured else {
+            std.io.eprintln(fmt, args...)!;
+            return;
+        }
+        let rest = buf[captured_len..];
+        // A report too long for the buffer keeps what fit
+        captured_len += match (std.fmt.buf_print(rest, fmt, args...)) {
+            .ok(|text|) => text.len,
+            .err => rest.len,
+        };
+        if (captured_len < buf.len) {
+            buf[captured_len] = '\n';
+            captured_len += 1;
+        }
+    };
+
+    /// Runs `check`, giving the report it writes in place of failing the running test.
+    @[testing] const report_of = fn(buf: []mut u8, check: fn(): Check): []u8 {
+        captured = .some(buf);
+        captured_len = 0;
+        defer captured = .none;
+        _ = check();
+        return buf[..captured_len];
+    };
+
+    test expect "reports its message where it was called" {
+        let mut buf: [256]u8 = undefined;
+        let printed = report_of(
+            buf[..],
+            fn(): Check {
+                return expect(1 > 2, "one beats two");
+            },
+        );
+        expect_contains(printed, "  expect failed: one beats two\n    at ")?;
+        expect_contains(printed, "testing.gh:")?;
+    }
+
+    test expect_equal "reports both values" {
+        let mut buf: [256]u8 = undefined;
+        let printed = report_of(
+            buf[..],
+            fn(): Check {
+                return expect_equal(@as(i32, 3), 4);
+            },
+        );
+        expect_contains(
+            printed,
+            "  expect_equal failed\n    expected: 4\n    actual:   3\n    at ",
+        )?;
+    }
+
+    test expect_equal "names where strings first differ, and their lengths" {
+        let mut buf: [512]u8 = undefined;
+        let printed = report_of(
+            buf[..],
+            fn(): Check {
+                return expect_equal(@as([]u8, "ab"), "abc");
+            },
+        );
+        expect_contains(
+            printed,
+            ("they first differ at index 2\n    lengths:  expected 3, actual 2\n" ++
+                "    expected: \"abc\"\n    actual:   \"ab\"\n")[..],
+        )?;
+    }
+
+    test expect_equal "shows a long slice around where it differs" {
+        let mut buf: [512]u8 = undefined;
+        let printed = report_of(
+            buf[..],
+            fn(): Check {
+                let mut a: [40]u32 = undefined;
+                for (0uz..40uz) |i| {
+                    a[i] = @intCast(u32, i);
+                }
+                let mut b = a;
+                b[30] = 99;
+                return expect_equal(a[..], b[..]);
+            },
+        );
+        expect_contains(printed, "they first differ at index 30\n")?;
+        expect_contains(printed, "(elements 22..38 of 40)")?;
+    }
+
+    @[testing, derive(std.cmp.PartialEquatable)] const Unprintable = struct {
+        pub a: i32,
+        pub b: []u8,
+    };
+
+    test expect_equal "names the first field a struct with no Debug impl differs in" {
+        let mut buf: [512]u8 = undefined;
+        let printed = report_of(
+            buf[..],
+            fn(): Check {
+                return expect_equal(Unprintable{ .a = 1, .b = "x" }, .{ .a = 1, .b = "y" });
+            },
+        );
+        expect_contains(
+            printed,
+            ("    both are a 'Unprintable', which has no std.fmt.Debug impl\n" ++
+                "    they first differ in .b\n    expected: \"y\"\n    actual:   \"x\"\n")[..],
+        )?;
+    }
+
+    test expect_some "reports a .none" {
+        let mut buf: [256]u8 = undefined;
+        let printed = report_of(
+            buf[..],
+            fn(): Check {
+                let n: std.Option(i32) = .none;
+                _ = expect_some(n)?;
+                return .ok;
+            },
+        );
+        expect_contains(printed, "  expect_some failed: found .none\n")?;
+    }
+
+    test expect_none "reports what it found" {
+        let mut buf: [256]u8 = undefined;
+        let printed = report_of(
+            buf[..],
+            fn(): Check {
+                let s: std.Option(i32) = .some(3);
+                return expect_none(s);
+            },
+        );
+        expect_contains(printed, "  expect_none failed: found .some\n    held:     3\n")?;
+    }
+
+    test expect_ok "reports the error" {
+        let mut buf: [256]u8 = undefined;
+        let printed = report_of(
+            buf[..],
+            fn(): Check {
+                let r: std.Result(i32, Failure) = .err(.failed);
+                _ = expect_ok(r)?;
+                return .ok;
+            },
+        );
+        expect_contains(printed, "  expect_ok failed: found .err\n    error:    failed\n")?;
+    }
+
+    test expect_err "reports the value" {
+        let mut buf: [256]u8 = undefined;
+        let printed = report_of(
+            buf[..],
+            fn(): Check {
+                let r: std.Result(i32, Failure) = .ok(2);
+                _ = expect_err(r)?;
+                return .ok;
+            },
+        );
+        expect_contains(printed, "  expect_err failed: found .ok\n    value:    2\n")?;
+    }
+
+    test fail "reports its message" {
+        let mut buf: [256]u8 = undefined;
+        let printed = report_of(
+            buf[..],
+            fn(): Check {
+                return fail("never");
+            },
+        );
+        expect_contains(printed, "  failed: never\n")?;
+    }
+
+    /// Starts a failed check's report with its summary line. Its details follow, then
+    /// `close_report`.
+    const open_report = fn(comptime summary: []u8, args...): void {
+        if (captured.is_none()) {
+            flush_repeats();
+            last_file = "";
+            check_reported = false;
+            begin_failure();
+        }
+        report_line(("  " ++ summary)[..], args...);
+    };
+
+    /// Ends a failed check's report with where it was made, and fails the running test.
+    @[testing] const close_report = fn(loc: std.SourceLocation): void {
+        print_location(loc);
+        if (captured.is_some()) return;
+        failing_check = true;
+        _ = @expect(false);
+        failing_check = false;
+        check_reported = true;
+    };
+
     pub const expect_handler = fn(msg: []u8, loc: std.SourceLocation): void {
+        if (failing_check) return;
+        check_reported = false;
         report("expect failed", msg, loc);
     };
 
     pub const require_handler = fn(msg: []u8, loc: std.SourceLocation): void {
+        if (check_reported) {
+            check_reported = false;
+            return;
+        }
         report("require failed", msg, loc);
     };
 

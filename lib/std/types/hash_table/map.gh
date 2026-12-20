@@ -462,9 +462,9 @@ pub const HashMap = fn(
         };
 
         /// Checks the table's structure and that each entry sits under its key's hash.
-        @[testing] pub const verify = fn(&self): void {
+        @[testing] pub const verify = fn(&self): testing.Check {
             let seed = self.hash_seed();
-            self.table.verify(fn(kv: &Pair): u64 {
+            return self.table.verify(fn(kv: &Pair): u64 {
                 return hash_key(seed, kv.0);
             });
         };
@@ -483,51 +483,51 @@ pub const HashMap = fn(
 test HashMap "insert, get and remove" {
     let mut map: HashMap(u32, u32) = .new();
     defer map.deinit(testing.allocator);
-    @expect(map.is_empty() and map.get(1u32).is_none());
+    testing.expect(map.is_empty() and map.get(1u32).is_none())?;
 
-    @expect(map.insert(testing.allocator, 1, 10)?.is_none());
-    @expect(map.insert(testing.allocator, 2, 20)?.is_none());
-    @expect(map.len() == 2);
-    @expect(map.get(1u32).unwrap() == 10);
-    @expect(map.insert(testing.allocator, 1, 11)?.unwrap() == 10);
-    @expect(map.len() == 2 and map.get(1u32).unwrap() == 11);
+    testing.expect(map.insert(testing.allocator, 1, 10)?.is_none())?;
+    testing.expect(map.insert(testing.allocator, 2, 20)?.is_none())?;
+    testing.expect_equal(map.len(), 2)?;
+    testing.expect(map.get(1u32).unwrap() == 10)?;
+    testing.expect_equal(map.insert(testing.allocator, 1, 11)?.unwrap(), 10)?;
+    testing.expect(map.len() == 2 and map.get(1u32).unwrap() == 11)?;
 
-    @expect(map.remove(1u32).unwrap() == 11);
-    @expect(map.remove(1u32).is_none());
-    @expect(map.len() == 1 and !map.contains_key(1u32));
-    map.verify();
+    testing.expect_equal(map.remove(1u32).unwrap(), 11)?;
+    testing.expect(map.remove(1u32).is_none())?;
+    testing.expect(map.len() == 1 and !map.contains_key(1u32))?;
+    map.verify()?;
 }
 
 test HashMap "empty maps allocate nothing and find nothing" {
     let mut map: HashMap(u32, u32) = .new();
     defer map.deinit(testing.allocator);
-    @expect(map.allocation_size() == 0 and map.capacity() == 0);
-    @expect(map.remove(0u32).is_none());
-    @expect(map.get_key_value(0u32).is_none());
+    testing.expect(map.allocation_size() == 0 and map.capacity() == 0)?;
+    testing.expect(map.remove(0u32).is_none())?;
+    testing.expect(map.get_key_value(0u32).is_none())?;
     let mut it = map.iter();
-    @expect(it.next().is_none());
+    testing.expect(it.next().is_none())?;
     let mut keys = map.keys();
-    @expect(keys.next().is_none());
+    testing.expect(keys.next().is_none())?;
     let mut drain = map.drain();
-    @expect(drain.next().is_none());
+    testing.expect(drain.next().is_none())?;
 
     // An entry reserves room, but a key never inserted leaves the map empty
     let e = map.entry(testing.allocator, 3)?;
-    @expect(e.key() == 3u32);
-    @expect(map.is_empty() and map.capacity() > 0);
+    testing.expect_equal(e.key(), 3u32)?;
+    testing.expect(map.is_empty() and map.capacity() > 0)?;
 }
 
 test HashMap "with_capacity holds that many without growing" {
     let mut map = HashMap(u64, u64).with_capacity(testing.allocator, 100)?;
     defer map.deinit(testing.allocator);
-    @expect(map.capacity() >= 100);
+    testing.expect(map.capacity() >= 100)?;
     let size = map.allocation_size();
     for (0..100) |k| {
         let key = @intCast(u64, k);
         _ = map.insert(testing.allocator, key, key * 2)?;
     }
-    @expect(map.allocation_size() == size and map.len() == 100);
-    map.verify();
+    testing.expect(map.allocation_size() == size and map.len() == 100)?;
+    map.verify()?;
 }
 
 test HashMap "grows through many insertions and removals" {
@@ -535,29 +535,29 @@ test HashMap "grows through many insertions and removals" {
     defer map.deinit(testing.allocator);
     for (0..2000) |k| {
         let key = @intCast(u64, k);
-        @expect(map.insert(testing.allocator, key, key + 1)?.is_none());
-        @expect(map.len() == k + 1);
+        testing.expect(map.insert(testing.allocator, key, key + 1)?.is_none())?;
+        testing.expect_equal(map.len(), k + 1)?;
     }
-    map.verify();
+    map.verify()?;
     for (0..2000) |k| {
         let key = @intCast(u64, k);
-        @expect(map.get(key).unwrap() == key + 1);
+        testing.expect(map.get(key).unwrap() == key + 1)?;
     }
 
     // Remove the odd keys, then put them back with new values
     for (0..2000) |k| {
         let key = @intCast(u64, k);
-        if (key % 2 == 1) @expect(map.remove(key).unwrap() == key + 1);
+        if (key % 2 == 1) testing.expect_equal(map.remove(key).unwrap(), key + 1)?;
     }
-    @expect(map.len() == 1000);
-    map.verify();
+    testing.expect_equal(map.len(), 1000)?;
+    map.verify()?;
     for (0..2000) |k| {
         let key = @intCast(u64, k);
-        @expect(map.contains_key(key) == (key % 2 == 0));
-        if (key % 2 == 1) @expect(map.insert(testing.allocator, key, key)?.is_none());
+        testing.expect_equal(map.contains_key(key), (key % 2 == 0))?;
+        if (key % 2 == 1) testing.expect(map.insert(testing.allocator, key, key)?.is_none())?;
     }
-    @expect(map.len() == 2000);
-    map.verify();
+    testing.expect_equal(map.len(), 2000)?;
+    map.verify()?;
 }
 
 test HashMap "get changes the value through a mutable map" {
@@ -567,11 +567,11 @@ test HashMap "get changes the value through a mutable map" {
     _ = map.insert(testing.allocator, 2, 8)?;
     _ = map.insert(testing.allocator, 5, 14)?;
     map.get(5u32).unwrap() = 100;
-    @expect(map.get(5u32).unwrap() == 100);
+    testing.expect(map.get(5u32).unwrap() == 100)?;
 
     let view: &HashMap(u32, u32) = &map;
     let read: &u32 = view.get(1u32).unwrap();
-    @expect(read == 12);
+    testing.expect_equal(read, 12)?;
 }
 
 test HashMap "get_key_value and remove_entry give back the stored key" {
@@ -580,12 +580,12 @@ test HashMap "get_key_value and remove_entry give back the stored key" {
     _ = map.insert(testing.allocator, 1, 10)?;
 
     let .{ |key|, |value| } = map.get_key_value(1u32).unwrap();
-    @expect(key == 1 and value == 10);
+    testing.expect(key == 1 and value == 10)?;
     value = 11;
 
     let removed = map.remove_entry(1u32).unwrap();
-    @expect(removed == .{ 1, 11 });
-    @expect(map.remove_entry(1u32).is_none() and map.is_empty());
+    testing.expect_equal(removed, .{ 1, 11 })?;
+    testing.expect(map.remove_entry(1u32).is_none() and map.is_empty())?;
 }
 
 test HashMap "looks up `[]mut u8` keys with `[]u8`" {
@@ -598,15 +598,15 @@ test HashMap "looks up `[]mut u8` keys with `[]u8`" {
     let ab: []u8 = "ab";
     let bc: []u8 = "bc";
     let ac: []u8 = "ac";
-    @expect(map.get(ab).unwrap() == 1 and map.get(bc).unwrap() == 2);
-    @expect(!map.contains_key(ac));
+    testing.expect(map.get(ab).unwrap() == 1 and map.get(bc).unwrap() == 2)?;
+    testing.expect(!map.contains_key(ac))?;
 
     // A key looks up itself too
     let key: []mut u8 = buf[..2];
-    @expect(map.get(key).unwrap() == 1);
-    @expect(map.remove(bc).unwrap() == 2 and map.len() == 1);
+    testing.expect(map.get(key).unwrap() == 1)?;
+    testing.expect(map.remove(bc).unwrap() == 2 and map.len() == 1)?;
     buf[2] = 'z';
-    map.verify();
+    map.verify()?;
 }
 
 test HashMap "looks up `[]u8` keys with `[]mut u8`" {
@@ -616,9 +616,9 @@ test HashMap "looks up `[]u8` keys with `[]mut u8`" {
 
     let mut buf: [3]u8 = .{ 'k', 'e', 'y' };
     let query: []mut u8 = buf[..];
-    @expect(map.get(query).unwrap() == 7);
+    testing.expect(map.get(query).unwrap() == 7)?;
     buf[0] = 'K';
-    @expect(map.get(query).is_none());
+    testing.expect(map.get(query).is_none())?;
 }
 
 test HashMap "derived struct keys" {
@@ -626,9 +626,9 @@ test HashMap "derived struct keys" {
     defer map.deinit(testing.allocator);
     _ = map.insert(testing.allocator, .{ .x = 0, .y = 0 }, "origin")?;
     _ = map.insert(testing.allocator, .{ .x = 1, .y = -1 }, "corner")?;
-    @expect(std.mem.eql(u8, map.get(Point{ .x = 1, .y = -1 }).unwrap(), "corner"));
-    @expect(map.get(Point{ .x = -1, .y = 1 }).is_none());
-    map.verify();
+    testing.expect(std.mem.eql(u8, map.get(Point{ .x = 1, .y = -1 }).unwrap(), "corner"))?;
+    testing.expect(map.get(Point{ .x = -1, .y = 1 }).is_none())?;
+    map.verify()?;
 }
 
 test HashMap "void values make a set" {
@@ -637,8 +637,8 @@ test HashMap "void values make a set" {
     for ([_]u32{ 3, 1, 3, 2, 1 }) |key| {
         _ = map.insert(testing.allocator, key, {})?;
     }
-    @expect(map.len() == 3);
-    @expect(map.contains_key(2u32) and !map.contains_key(4u32));
+    testing.expect_equal(map.len(), 3)?;
+    testing.expect(map.contains_key(2u32) and !map.contains_key(4u32))?;
 }
 
 test HashMap "another hasher" {
@@ -651,10 +651,10 @@ test HashMap "another hasher" {
     let one: []u8 = "one";
     let two: []u8 = "two";
     let three: []u8 = "three";
-    @expect(map.len() == 3);
-    @expect(map.get(one).unwrap() == 3 and map.get(two).unwrap() == 2);
-    @expect(map.get(three).unwrap() == 1);
-    map.verify();
+    testing.expect_equal(map.len(), 3)?;
+    testing.expect(map.get(one).unwrap() == 3 and map.get(two).unwrap() == 2)?;
+    testing.expect(map.get(three).unwrap() == 1)?;
+    map.verify()?;
 }
 
 test HashMap "a pinned seed hashes the same every run" {
@@ -664,21 +664,24 @@ test HashMap "a pinned seed hashes the same every run" {
     let mut b = HashMap(u32, u32).with_capacity(testing.allocator, 8, .some(seed))?;
     defer b.deinit(testing.allocator);
     _ = a.insert(testing.allocator, 5, 0)?;
-    @expect(a.seed == .some(seed) and b.seed == .some(seed));
-    @expect(a.hash(5u32) == b.hash(5u32));
+    testing.expect(a.seed == .some(seed) and b.seed == .some(seed))?;
+    testing.expect_equal(a.hash(5u32), b.hash(5u32))?;
 }
 
 test HashMap "the seed is the only state past the table" {
-    @expect(@sizeOf(HashMap(u32, u32)) == @sizeOf(HashTable(KeyValue(u32, u32))) + @sizeOf(u64));
+    testing.expect_equal(
+        @sizeOf(HashMap(u32, u32)),
+        @sizeOf(HashTable(KeyValue(u32, u32))) + @sizeOf(u64),
+    )?;
 }
 
 test HashMap "a seed is picked when the map first allocates" {
     let mut map: HashMap(u32, u32) = .new();
     defer map.deinit(testing.allocator);
-    @expect(map.seed.is_none() and !map.contains_key(1u32));
+    testing.expect(map.seed.is_none() and !map.contains_key(1u32))?;
     _ = map.insert(testing.allocator, 1, 1)?;
     let settled = map.seed;
-    @expect(settled.is_some() == std.os.HAS_BACKEND);
+    testing.expect_equal(settled.is_some(), std.os.HAS_BACKEND)?;
 
     // Growing and clearing keep it
     for (2..100) |k| {
@@ -686,8 +689,8 @@ test HashMap "a seed is picked when the map first allocates" {
     }
     map.clear();
     map.reserve(testing.allocator, 1000)?;
-    @expect(map.seed == settled);
-    map.verify();
+    testing.expect_equal(map.seed, settled)?;
+    map.verify()?;
 }
 
 test HashMap "entry: occupied and vacant" {
@@ -700,12 +703,12 @@ test HashMap "entry: occupied and vacant" {
     // Replacing an existing value
     match (map.entry(testing.allocator, 1)?) {
         .occupied(|occupied|) => {
-            @expect(occupied.key() == 1 and occupied.get() == 10);
-            @expect(occupied.insert(100) == 10);
+            testing.expect(occupied.key() == 1 and occupied.get() == 10)?;
+            testing.expect_equal(occupied.insert(100), 10)?;
         },
-        .vacant => @expect(false),
+        .vacant => testing.expect(false)?,
     }
-    @expect(map.get(1u32).unwrap() == 100 and map.len() == 3);
+    testing.expect(map.get(1u32).unwrap() == 100 and map.len() == 3)?;
 
     // Changing a value in place
     match (map.entry(testing.allocator, 2)?) {
@@ -713,27 +716,27 @@ test HashMap "entry: occupied and vacant" {
             let mut writable = occupied;
             writable.get() *= 10;
         },
-        .vacant => @expect(false),
+        .vacant => testing.expect(false)?,
     }
-    @expect(map.get(2u32).unwrap() == 200);
+    testing.expect(map.get(2u32).unwrap() == 200)?;
 
     // Removing an entry
     match (map.entry(testing.allocator, 3)?) {
-        .occupied(|occupied|) => @expect(occupied.remove() == 30),
-        .vacant => @expect(false),
+        .occupied(|occupied|) => testing.expect_equal(occupied.remove(), 30)?,
+        .vacant => testing.expect(false)?,
     }
-    @expect(map.get(3u32).is_none() and map.len() == 2);
+    testing.expect(map.get(3u32).is_none() and map.len() == 2)?;
 
     // Inserting a new key
     match (map.entry(testing.allocator, 10)?) {
-        .occupied => @expect(false),
+        .occupied => testing.expect(false)?,
         .vacant(|vacant|) => {
-            @expect(vacant.key == 10);
-            @expect(vacant.insert(1000) == 1000);
+            testing.expect_equal(vacant.key, 10)?;
+            testing.expect(vacant.insert(1000) == 1000)?;
         },
     }
-    @expect(map.get(10u32).unwrap() == 1000 and map.len() == 3);
-    map.verify();
+    testing.expect(map.get(10u32).unwrap() == 1000 and map.len() == 3)?;
+    map.verify()?;
 }
 
 test HashMap "entry: or_insert, or_insert_with, or_insert_with_key and and_modify" {
@@ -747,8 +750,8 @@ test HashMap "entry: or_insert, or_insert_with, or_insert_with_key and and_modif
     for ([_]u32{ 1, 2, 1, 3, 1, 2 }) |key| {
         _ = map.entry(testing.allocator, key)?.and_modify(increment).or_insert(1);
     }
-    @expect(map.get(1u32).unwrap() == 3 and map.get(2u32).unwrap() == 2);
-    @expect(map.get(3u32).unwrap() == 1);
+    testing.expect(map.get(1u32).unwrap() == 3 and map.get(2u32).unwrap() == 2)?;
+    testing.expect(map.get(3u32).unwrap() == 1)?;
 
     let mut calls: usize = 0;
     let make = fn(): u32 {
@@ -757,31 +760,31 @@ test HashMap "entry: or_insert, or_insert_with, or_insert_with_key and and_modif
     };
 
     for (0..2) |_| {
-        @expect(map.entry(testing.allocator, 9)?.or_insert_with(make) == 90);
+        testing.expect(map.entry(testing.allocator, 9)?.or_insert_with(make) == 90)?;
     }
-    @expect(calls == 1);
+    testing.expect_equal(calls, 1)?;
 
     let square = fn(key: &u32): u32 {
         return key * key;
     };
 
-    @expect(map.entry(testing.allocator, 7)?.or_insert_with_key(square) == 49);
-    @expect(map.entry(testing.allocator, 7)?.or_insert_with_key(square) == 49);
+    testing.expect(map.entry(testing.allocator, 7)?.or_insert_with_key(square) == 49)?;
+    testing.expect(map.entry(testing.allocator, 7)?.or_insert_with_key(square) == 49)?;
 
     // `Entry.insert` overwrites
     let entry = map.entry(testing.allocator, 7)?.insert(8);
-    @expect(entry.get() == 8 and map.len() == 5);
-    map.verify();
+    testing.expect(entry.get() == 8 and map.len() == 5)?;
+    map.verify()?;
 }
 
 test HashMap "a vacant entry gives its key back" {
     let mut map: HashMap(u32, u32) = .new();
     defer map.deinit(testing.allocator);
     match (map.entry(testing.allocator, 4)?) {
-        .occupied => @expect(false),
-        .vacant(|vacant|) => @expect(vacant.into_key() == 4),
+        .occupied => testing.expect(false)?,
+        .vacant(|vacant|) => testing.expect_equal(vacant.into_key(), 4)?,
     }
-    @expect(map.is_empty());
+    testing.expect(map.is_empty())?;
 }
 
 test HashMap "taking entries doesn't corrupt the table" {
@@ -798,27 +801,27 @@ test HashMap "taking entries doesn't corrupt the table" {
                 .occupied(|occupied|) => {
                     _ = occupied.remove_entry();
                 },
-                .vacant => @expect(false),
+                .vacant => testing.expect(false)?,
             }
         }
-        map.verify();
+        map.verify()?;
     }
-    @expect(map.len() == 33);
+    testing.expect_equal(map.len(), 33)?;
 }
 
 test HashMap "try_insert leaves an existing key alone" {
     let mut map: HashMap(u32, u32) = .new();
     defer map.deinit(testing.allocator);
     let first = map.try_insert(testing.allocator, 1, 10)?;
-    @expect(first.unwrap() == 10);
+    testing.expect(first.unwrap() == 10)?;
 
     match (map.try_insert(testing.allocator, 1, 20)?) {
-        .ok => @expect(false),
+        .ok => testing.expect(false)?,
         .err(|err|) => {
-            @expect(err.value == 20 and err.entry.get() == 10);
+            testing.expect(err.value == 20 and err.entry.get() == 10)?;
         },
     }
-    @expect(map.get(1u32).unwrap() == 10 and map.len() == 1);
+    testing.expect(map.get(1u32).unwrap() == 10 and map.len() == 1)?;
 }
 
 test HashMap "iter, keys and values" {
@@ -831,20 +834,20 @@ test HashMap "iter, keys and values" {
 
     let mut seen: u64 = 0;
     let mut it = map.iter();
-    @expect(it.len() == 32);
+    testing.expect_equal(it.len(), 32)?;
     while (it.next()) |.{ |key|, |value| }| {
-        @expect(value == key * 2);
+        testing.expect(value == key * 2)?;
         seen |= 1u64 << @intCast(u6, key);
         value += 1;
     }
-    @expect(seen == 0xFFFF_FFFF and it.len() == 0);
+    testing.expect(seen == 0xFFFF_FFFF and it.len() == 0)?;
 
     let mut key_sum: u64 = 0;
     let mut keys = map.keys();
     while (keys.next()) |key| {
         key_sum += key;
     }
-    @expect(key_sum == 31 * 32 / 2);
+    testing.expect_equal(key_sum, 31 * 32 / 2)?;
 
     let mut values = map.values();
     while (values.next()) |value| {
@@ -858,7 +861,7 @@ test HashMap "iter, keys and values" {
         let read: &u64 = value;
         value_sum += read;
     }
-    @expect(value_sum == 31 * 32);
+    testing.expect_equal(value_sum, 31 * 32)?;
 }
 
 test HashMap "retain" {
@@ -872,16 +875,16 @@ test HashMap "retain" {
         value += 1;
         return key % 2 == 0;
     });
-    @expect(map.len() == 50);
+    testing.expect_equal(map.len(), 50)?;
     for (0..100) |k| {
         let key = @intCast(u64, k);
         if (key % 2 == 0) {
-            @expect(map.get(key).unwrap() == key * 10 + 1);
+            testing.expect(map.get(key).unwrap() == key * 10 + 1)?;
         } else {
-            @expect(!map.contains_key(key));
+            testing.expect(!map.contains_key(key))?;
         }
     }
-    map.verify();
+    map.verify()?;
 }
 
 test HashMap "extract_if" {
@@ -900,15 +903,15 @@ test HashMap "extract_if" {
     let mut extract = map.extract_if();
     let mut count: usize = 0;
     while (extract.next(even)) |.{ |key|, |value| }| {
-        @expect(key % 2 == 0 and value == key * 10 + 1);
+        testing.expect(key % 2 == 0 and value == key * 10 + 1)?;
         count += 1;
     }
-    @expect(count == 4 and map.len() == 4);
+    testing.expect(count == 4 and map.len() == 4)?;
     for (0..8) |k| {
         let key = @intCast(u64, k);
-        if (key % 2 == 1) @expect(map.get(key).unwrap() == key * 10 + 1);
+        if (key % 2 == 1) testing.expect(map.get(key).unwrap() == key * 10 + 1)?;
     }
-    map.verify();
+    map.verify()?;
 }
 
 test HashMap "drain" {
@@ -921,18 +924,18 @@ test HashMap "drain" {
     let cap = map.capacity();
 
     let mut drain = map.drain();
-    @expect(drain.len() == 40);
+    testing.expect_equal(drain.len(), 40)?;
     let mut sum: u64 = 0;
     while (drain.next()) |.{ |key|, |value| }| {
-        @expect(key == value);
+        testing.expect_equal(key, value)?;
         sum += key;
     }
-    @expect(sum == 39 * 40 / 2 and map.is_empty() and map.capacity() == cap);
+    testing.expect(sum == 39 * 40 / 2 and map.is_empty() and map.capacity() == cap)?;
 
     // The drained map is usable again
     _ = map.insert(testing.allocator, 1, 1)?;
-    @expect(map.get(1u64).unwrap() == 1);
-    map.verify();
+    testing.expect(map.get(1u64).unwrap() == 1)?;
+    map.verify()?;
 }
 
 test HashMap "reserve, shrink_to, shrink_to_fit and clear" {
@@ -940,29 +943,29 @@ test HashMap "reserve, shrink_to, shrink_to_fit and clear" {
     defer map.deinit(testing.allocator);
     map.reserve(testing.allocator, 100)?;
     let cap = map.capacity();
-    @expect(cap >= 100);
+    testing.expect(cap >= 100)?;
     for (0..100) |k| {
         let key = @intCast(u64, k);
         _ = map.insert(testing.allocator, key, key)?;
     }
-    @expect(map.capacity() == cap);
+    testing.expect_equal(map.capacity(), cap)?;
 
     map.retain(fn(key: &u64, _: &mut u64): bool {
         return key < 10;
     });
     map.shrink_to(testing.allocator, 50)?;
-    @expect(map.capacity() >= 50 and map.capacity() < cap);
+    testing.expect(map.capacity() >= 50 and map.capacity() < cap)?;
     map.shrink_to_fit(testing.allocator)?;
-    @expect(map.capacity() >= 10 and map.capacity() < 50);
+    testing.expect(map.capacity() >= 10 and map.capacity() < 50)?;
     for (0..10) |k| {
-        @expect(map.get(@intCast(u64, k)).unwrap() == @intCast(u64, k));
+        testing.expect(map.get(@intCast(u64, k)).unwrap() == @intCast(u64, k))?;
     }
-    map.verify();
+    map.verify()?;
 
     map.clear();
-    @expect(map.is_empty() and map.capacity() > 0);
+    testing.expect(map.is_empty() and map.capacity() > 0)?;
     map.shrink_to_fit(testing.allocator)?;
-    @expect(map.allocation_size() == 0);
+    testing.expect_equal(map.allocation_size(), 0)?;
 }
 
 test HashMap "capacity is never less than len" {
@@ -971,7 +974,7 @@ test HashMap "capacity is never less than len" {
     for (0..300) |k| {
         let key = @intCast(u64, k);
         _ = map.insert(testing.allocator, key, key)?;
-        @expect(map.capacity() >= map.len());
+        testing.expect(map.capacity() >= map.len())?;
     }
 }
 
@@ -985,13 +988,13 @@ test HashMap "clone is independent" {
 
     let mut copy = map.clone(testing.allocator)?;
     defer copy.deinit(testing.allocator);
-    @expect(copy.eql(map));
+    testing.expect(copy.eql(map))?;
     _ = map.remove(3u32);
     copy.get(4u32).unwrap() = 40;
-    @expect(!map.contains_key(3u32) and copy.contains_key(3u32));
-    @expect(map.get(4u32).unwrap() == 4);
-    @expect(!copy.eql(map));
-    copy.verify();
+    testing.expect(!map.contains_key(3u32) and copy.contains_key(3u32))?;
+    testing.expect(map.get(4u32).unwrap() == 4)?;
+    testing.expect(!copy.eql(map))?;
+    copy.verify()?;
 }
 
 test HashMap "eql compares keys and values, not order" {
@@ -999,18 +1002,18 @@ test HashMap "eql compares keys and values, not order" {
     defer a.deinit(testing.allocator);
     let mut b: HashMap(u32, u32) = .new();
     defer b.deinit(testing.allocator);
-    @expect(a.eql(b));
+    testing.expect(a.eql(b))?;
 
     for (0..10) |k| {
         let key = @intCast(u32, k);
         _ = a.insert(testing.allocator, key, key)?;
         _ = b.insert(testing.allocator, 9 - key, 9 - key)?;
     }
-    @expect(a.eql(b) and b.eql(a));
+    testing.expect(a.eql(b) and b.eql(a))?;
     b.get(0u32).unwrap() = 1;
-    @expect(!a.eql(b));
+    testing.expect(!a.eql(b))?;
     _ = b.remove(0u32);
-    @expect(!a.eql(b) and !b.eql(a));
+    testing.expect(!a.eql(b) and !b.eql(a))?;
 }
 
 test HashMap "a failed insert leaves the map unchanged" {
@@ -1025,12 +1028,12 @@ test HashMap "a failed insert leaves the map unchanged" {
     }
 
     let size = map.allocation_size();
-    @expect(map.insert(allocator, 3, 3).is_err_and(fn(err: &AllocError): bool {
+    testing.expect(map.insert(allocator, 3, 3).is_err_and(fn(err: &AllocError): bool {
         return err == .out_of_memory;
-    }));
-    @expect(map.len() == 3 and map.allocation_size() == size);
-    @expect(!map.contains_key(3u32) and map.get(2u32).unwrap() == 2);
-    map.verify();
+    }))?;
+    testing.expect(map.len() == 3 and map.allocation_size() == size)?;
+    testing.expect(!map.contains_key(3u32) and map.get(2u32).unwrap() == 2)?;
+    map.verify()?;
 }
 
 /// Duplicates `s` with the test allocator for ownership tests.
@@ -1056,26 +1059,26 @@ test HashMap "owned keys and values: insert, overwrite and remove_entry" {
     defer map.deinit(testing.allocator);
     defer free_entries(&mut map);
 
-    @expect(map.insert(testing.allocator, own("a")?, own("1")?)?.is_none());
-    @expect(map.insert(testing.allocator, own("b")?, own("2")?)?.is_none());
+    testing.expect(map.insert(testing.allocator, own("a")?, own("1")?)?.is_none())?;
+    testing.expect(map.insert(testing.allocator, own("b")?, own("2")?)?.is_none())?;
 
     // Overwriting keeps the stored key
     let again = own("a")?;
     let old = map.insert(testing.allocator, again, own("one")?)?.unwrap();
-    @expect(std.mem.eql(u8, old, "1"));
+    testing.expect(std.mem.eql(u8, old, "1"))?;
     testing.allocator.free(old);
     testing.allocator.free(again);
 
     let a: []u8 = "a";
-    @expect(std.mem.eql(u8, map.get(a).unwrap(), "one"));
+    testing.expect(std.mem.eql(u8, map.get(a).unwrap(), "one"))?;
 
     // `remove_entry` hands back the stored key and value
     let .{ |key|, |value| } = map.remove_entry(a).unwrap();
-    @expect(std.mem.eql(u8, key, "a") and std.mem.eql(u8, value, "one"));
+    testing.expect(std.mem.eql(u8, key, "a") and std.mem.eql(u8, value, "one"))?;
     testing.allocator.free(key);
     testing.allocator.free(value);
-    @expect(map.len() == 1);
-    map.verify();
+    testing.expect_equal(map.len(), 1)?;
+    map.verify()?;
 }
 
 test HashMap "owned keys and values: entries" {
@@ -1094,14 +1097,14 @@ test HashMap "owned keys and values: entries" {
             testing.allocator.free(occupied.slot());
             _ = occupied.insert(own("w")?);
         },
-        .vacant => @expect(false),
+        .vacant => testing.expect(false)?,
     }
     let k: []u8 = "k";
-    @expect(std.mem.eql(u8, map.get(k).unwrap(), "w"));
+    testing.expect(std.mem.eql(u8, map.get(k).unwrap(), "w"))?;
 
     // A vacant entry gives its key back when nothing is inserted
     match (map.entry(testing.allocator, own("x")?)?) {
-        .occupied => @expect(false),
+        .occupied => testing.expect(false)?,
         .vacant(|vacant|) => testing.allocator.free(vacant.into_key()),
     }
 
@@ -1116,7 +1119,7 @@ test HashMap "owned keys and values: entries" {
             return own("z").unwrap();
         });
     }
-    @expect(made == 1 and map.len() == 2);
+    testing.expect(made == 1 and map.len() == 2)?;
 
     // Removing through the entry hands back what it stored
     let y = own("y")?;
@@ -1127,10 +1130,10 @@ test HashMap "owned keys and values: entries" {
             testing.allocator.free(stored);
             testing.allocator.free(value);
         },
-        .vacant => @expect(false),
+        .vacant => testing.expect(false)?,
     }
-    @expect(map.len() == 1);
-    map.verify();
+    testing.expect_equal(map.len(), 1)?;
+    map.verify()?;
 }
 
 test HashMap "owned keys and values: try_insert gives back what it didn't store" {
@@ -1141,14 +1144,14 @@ test HashMap "owned keys and values: try_insert gives back what it didn't store"
 
     let key = own("k")?;
     match (map.try_insert(testing.allocator, key, own("w")?)?) {
-        .ok => @expect(false),
+        .ok => testing.expect(false)?,
         .err(|err|) => {
-            @expect(std.mem.eql(u8, err.entry.get(), "v"));
+            testing.expect(std.mem.eql(u8, err.entry.get(), "v"))?;
             testing.allocator.free(key);
             testing.allocator.free(err.value);
         },
     }
-    @expect(map.len() == 1);
+    testing.expect_equal(map.len(), 1)?;
 }
 
 test HashMap "owned keys and values: retain, extract_if and drain" {
@@ -1166,7 +1169,7 @@ test HashMap "owned keys and values: retain, extract_if and drain" {
         testing.allocator.free(value);
         return false;
     });
-    @expect(map.len() == 5);
+    testing.expect_equal(map.len(), 5)?;
 
     // `extract_if` and `drain` hand back what they remove
     let mut extract = map.extract_if();
@@ -1176,14 +1179,14 @@ test HashMap "owned keys and values: retain, extract_if and drain" {
         testing.allocator.free(key);
         testing.allocator.free(value);
     }
-    @expect(map.len() == 2);
+    testing.expect_equal(map.len(), 2)?;
 
     let mut drain = map.drain();
     while (drain.next()) |.{ |key|, |value| }| {
         testing.allocator.free(key);
         testing.allocator.free(value);
     }
-    @expect(map.is_empty());
+    testing.expect(map.is_empty())?;
 }
 
 test HashMap "a frozen view reads what the map holds" {
@@ -1197,21 +1200,21 @@ test HashMap "a frozen view reads what the map holds" {
     let view = map.frozen();
     let present: u32 = 17;
     let missing: u32 = 99;
-    @expect(*view.get(&present).unwrap() == 51);
-    @expect(view.get_key_value(&present).unwrap().0 == 17);
-    @expect(!view.contains_key(&missing));
-    @expect(view.len() == 40uz);
+    testing.expect_equal(*view.get(&present).unwrap(), 51)?;
+    testing.expect_equal(view.get_key_value(&present).unwrap().0, 17)?;
+    testing.expect(!view.contains_key(&missing))?;
+    testing.expect_equal(view.len(), 40uz)?;
 
     let mut total: u64 = 0;
     let mut entries = view.iter();
     while (entries.next()) |pair| {
         total += pair.1;
     }
-    @expect(total == 3 * 780);
+    testing.expect_equal(total, 3 * 780)?;
 
     let empty: HashMap(u32, u64) = .new();
-    @expect(empty.frozen().is_empty());
-    @expect(!empty.frozen().contains_key(&present));
+    testing.expect(empty.frozen().is_empty())?;
+    testing.expect(!empty.frozen().contains_key(&present))?;
 }
 
 /// A view into a single key's slot of a `HashMap`, either full or empty.

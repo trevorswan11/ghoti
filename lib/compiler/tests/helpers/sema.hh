@@ -1,14 +1,13 @@
 #pragma once
 
 #include <algorithm>
+#include <cctype>
 #include <concepts>
 #include <filesystem>
-#include <functional>
 #include <iostream>
 #include <ostream>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -23,15 +22,11 @@
 #include <stdx/utility.hh>
 #include <stdx/variant.hh>
 
-#include "compiler/ast/handle.hh"
-#include "compiler/ast/id.hh"
-#include "compiler/ast/kind.hh"
 #include "compiler/module/memory_loader.hh"
 #include "compiler/module/module.hh"
 #include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
-#include "compiler/syntax/error.hh"
 #include "helpers/analysis.hh"
 #include "helpers/common.hh"
 
@@ -143,11 +138,27 @@ struct cfg_outcome {
         return std::ranges::contains(codes, code);
     }
 
+    // For text the program itself wrote, like a `@compileError` message: wording is not checked
     [[nodiscard]] auto any_message_contains(std::string_view needle) const -> bool {
         return std::ranges::any_of(messages,
                                    [&](const auto& message) { return message.contains(needle); });
     }
 };
+
+// The name written where `diag` starts in `source`, which says what it reports on
+[[nodiscard]] inline auto name_at(std::string_view source, const sema::diagnostic& diag)
+    -> std::string {
+    const auto at{UNWRAP(diag.location())};
+    usize      start{0};
+    for (usize line{0}; line < at.line; ++line) { start = source.find('\n', start) + 1; }
+    start += at.column;
+    usize end{start};
+    while (end < source.size() &&
+           (std::isalnum(static_cast<unsigned char>(source[end])) != 0 || source[end] == '_')) {
+        ++end;
+    }
+    return std::string{source.substr(start, end - start)};
+}
 
 // Analyzes `input` and collects every diagnostic, which includes AstGen's `@cfg` errors
 [[nodiscard]] auto run_cfg(std::string_view input, const std::vector<mock_file>& imports = {})
@@ -162,6 +173,10 @@ struct resolve_result {
     std::vector<sema::error> codes;
     std::vector<std::string> messages;
 
+    [[nodiscard]] auto has_code(sema::error code) const -> bool {
+        return std::ranges::contains(codes, code);
+    }
+    // For text the program itself wrote, like a `@compileError` message: wording is not checked
     [[nodiscard]] auto message_contains(std::string_view needle) const -> bool;
 };
 

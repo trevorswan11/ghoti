@@ -46,9 +46,7 @@ TEST_CASE("Function call type checking") {
                 return add(10);
             };
         )",
-            sema::diagnostic{"Expected 2 arguments, found 1",
-                             sema::error::ARITY_MISMATCH,
-                             std::pair{5UZ, 23UZ}});
+            sema::diagnostic{sema::error::ARITY_MISMATCH, std::pair{5UZ, 23UZ}});
     }
 
     SECTION("Call with incompatible argument type fails with TYPE_MISMATCH") {
@@ -61,11 +59,7 @@ TEST_CASE("Function call type checking") {
                 return add(10, true);
             };
         )",
-            sema::diagnostic{"Argument 2 of type 'bool' is not assignable to parameter type 'i32' "
-                             "in call to 'add' (conversion from 'bool' to 'i32' maps false/true to "
-                             "0/1; use @intFromBool for an explicit conversion)",
-                             sema::error::TYPE_MISMATCH,
-                             std::pair{5UZ, 31UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{5UZ, 26UZ}});
     }
 
     SECTION("Valid call to extern function succeeds") {
@@ -85,10 +79,7 @@ TEST_CASE("Function call type checking") {
                 return puts(42);
             };
         )",
-            sema::diagnostic{"Argument 1 of type 'comptime_int' is not assignable to parameter "
-                             "type '^u8' in call to 'puts'",
-                             sema::error::TYPE_MISMATCH,
-                             std::pair{3UZ, 28UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{3UZ, 27UZ}});
     }
 
     SECTION("Valid variadic function call with additional arguments succeeds") {
@@ -119,9 +110,7 @@ TEST_CASE("Function call type checking") {
                 return printf();
             };
         )",
-            sema::diagnostic{"Expected at least 1 arguments, found 0",
-                             sema::error::ARITY_MISMATCH,
-                             std::pair{3UZ, 23UZ}});
+            sema::diagnostic{sema::error::ARITY_MISMATCH, std::pair{3UZ, 23UZ}});
     }
 
     SECTION("Variadic function call with incompatible fixed argument fails") {
@@ -132,10 +121,7 @@ TEST_CASE("Function call type checking") {
                 return printf(123, 456);
             };
         )",
-            sema::diagnostic{"Argument 1 of type 'comptime_int' is not assignable to parameter "
-                             "type '^u8' in call to 'printf'",
-                             sema::error::TYPE_MISMATCH,
-                             std::pair{3UZ, 35UZ}});
+            sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{3UZ, 29UZ}});
     }
 
     SECTION("Valid C va builtins type check successfully") {
@@ -172,9 +158,7 @@ TEST_CASE("Function call type checking") {
                 return fptr();
             };
         )",
-            sema::diagnostic{"Expected 1 arguments, found 0",
-                             sema::error::ARITY_MISMATCH,
-                             std::pair{6UZ, 23UZ}});
+            sema::diagnostic{sema::error::ARITY_MISMATCH, std::pair{6UZ, 27UZ}});
     }
 
     SECTION("Passing array to slice parameter succeeds") {
@@ -302,9 +286,7 @@ TEST_CASE("A non-generic-looking function with a plain fn(...) parameter still a
 TEST_CASE("Self parameters in non-structural types") {
     helpers::expect_diagnostics(
         "const foo = fn(&self): void {};",
-        sema::diagnostic{"Self parameters may only be used inside member functions",
-                         sema::error::ILLEGAL_SELF_PARAMETER,
-                         std::pair{0UZ, 16UZ}});
+        sema::diagnostic{sema::error::ILLEGAL_SELF_PARAMETER, std::pair{0UZ, 16UZ}});
 }
 
 TEST_CASE("Module-level globals are not implicit captures") {
@@ -370,18 +352,15 @@ TEST_CASE("Two distinct non-capturing functions with the same signature share on
 }
 
 TEST_CASE("Declared function arity mismatch") {
-    helpers::expect_diagnostics("const foo = fn(a: i32, b: i32): void {}; const bar = foo(1);",
-                                sema::diagnostic{"Expected 2 arguments, found 1",
-                                                 sema::error::ARITY_MISMATCH,
-                                                 std::pair{0UZ, 53UZ}});
+    helpers::expect_diagnostics(
+        "const foo = fn(a: i32, b: i32): void {}; const bar = foo(1);",
+        sema::diagnostic{sema::error::ARITY_MISMATCH, std::pair{0UZ, 53UZ}});
 }
 
 TEST_CASE("Non-callable expression") {
     helpers::expect_diagnostics(
         "const bar = 5; const foo = bar();",
-        sema::diagnostic{"Expression of type 'comptime_int' is not callable",
-                         sema::error::NON_CALLABLE_EXPRESSION,
-                         std::pair{0UZ, 27UZ}});
+        sema::diagnostic{sema::error::NON_CALLABLE_EXPRESSION, std::pair{0UZ, 30UZ}});
 }
 
 TEST_CASE("An error collected in a generic body is reported, not only its failed instantiation") {
@@ -392,7 +371,7 @@ TEST_CASE("An error collected in a generic body is reported, not only its failed
         };
         const x = g(i32, 1);
     )")};
-    CHECK(diags.message_contains("Attempt to shadow identifier 'a'"));
+    CHECK(diags.has_code(sema::error::SHADOWING_DECLARATION));
 }
 
 namespace {

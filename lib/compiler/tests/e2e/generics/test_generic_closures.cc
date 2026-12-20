@@ -358,8 +358,8 @@ TEST_CASE("A self-calling local generic with an inferred return is reported by i
             return g(@as(i32, 4)) + h(@as(i32, 3));
         };
     )")};
-    CHECK(outcome.message_contains("'g' calls itself with the same arguments"));
-    CHECK(outcome.message_contains("'h' calls itself with the same arguments"));
+    CHECK(outcome.has_code(sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED));
+    CHECK(outcome.has_code(sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED));
 }
 
 } // namespace ghoti::tests

@@ -1,4 +1,5 @@
 import std;
+@[testing] const testing = std.testing;
 import core;
 
 const constants_ = core.math.constants;
@@ -110,11 +111,11 @@ pub const shl = fn(comptime T: type, a: T, shift_amt: auto): T {
 };
 
 test shl {
-    @expect(shl(u32, 1, 0) == 1);
-    @expect(shl(u32, 1, 4) == 16);
-    @expect(shl(u32, 16, -2) == 4);
-    @expect(shl(u32, 1, 32) == 0);
-    @expect(shl(u32, 1, -32) == 0);
+    testing.expect_equal(shl(u32, 1, 0), 1)?;
+    testing.expect_equal(shl(u32, 1, 4), 16)?;
+    testing.expect_equal(shl(u32, 16, -2), 4)?;
+    testing.expect_equal(shl(u32, 1, 32), 0)?;
+    testing.expect_equal(shl(u32, 1, -32), 0)?;
 }
 
 const isinf = core.math.isinf;
@@ -138,15 +139,15 @@ pub const is_power_of_two = fn(int: auto): bool {
 };
 
 test is_power_of_two {
-    @expect(is_power_of_two(1u8));
-    @expect(is_power_of_two(2));
-    @expect(!is_power_of_two(3i16));
-    @expect(is_power_of_two(4));
-    @expect(!is_power_of_two(31u32));
-    @expect(is_power_of_two(32));
-    @expect(!is_power_of_two(63i64));
-    @expect(is_power_of_two(128));
-    @expect(is_power_of_two(256u128));
+    testing.expect(is_power_of_two(1u8))?;
+    testing.expect(is_power_of_two(2))?;
+    testing.expect(!is_power_of_two(3i16))?;
+    testing.expect(is_power_of_two(4))?;
+    testing.expect(!is_power_of_two(31u32))?;
+    testing.expect(is_power_of_two(32))?;
+    testing.expect(!is_power_of_two(63i64))?;
+    testing.expect(is_power_of_two(128))?;
+    testing.expect(is_power_of_two(256u128))?;
 }
 
 /// Casts `x` to integer type `T`, returning `.none` if it does not fit.
@@ -173,19 +174,19 @@ pub const int_cast = fn(comptime T: type, x: auto): std.Option(T) {
 };
 
 test int_cast {
-    @expect(int_cast(u8, 300) == .none);
-    @expect(int_cast(u8, 300u32) == .none);
-    @expect(int_cast(i8, -200) == .none);
-    @expect(int_cast(i8, -200i32) == .none);
-    @expect(int_cast(u8, -1) == .none);
-    @expect(int_cast(u8, -1i8) == .none);
-    @expect(int_cast(u64, -1) == .none);
-    @expect(int_cast(u64, -1i8) == .none);
+    testing.expect_equal(int_cast(u8, 300), .none)?;
+    testing.expect_equal(int_cast(u8, 300u32), .none)?;
+    testing.expect_equal(int_cast(i8, -200), .none)?;
+    testing.expect_equal(int_cast(i8, -200i32), .none)?;
+    testing.expect_equal(int_cast(u8, -1), .none)?;
+    testing.expect_equal(int_cast(u8, -1i8), .none)?;
+    testing.expect_equal(int_cast(u64, -1), .none)?;
+    testing.expect_equal(int_cast(u64, -1i8), .none)?;
 
-    @expect(int_cast(u8, 255)? == 255u8);
-    @expect(int_cast(u8, 255u32)? == 255u8);
-    @expect(@TypeOf(int_cast(u8, 255)?) == u8);
-    @expect(@TypeOf(int_cast(u8, 255u32)?) == u8);
+    testing.expect_equal(int_cast(u8, 255)?, 255u8)?;
+    testing.expect_equal(int_cast(u8, 255u32)?, 255u8)?;
+    testing.expect(@TypeOf(int_cast(u8, 255)?) == u8)?;
+    testing.expect(@TypeOf(int_cast(u8, 255u32)?) == u8)?;
 }
 
 /// `a + b`, or `none` on overflow for a fixed-size integer.
@@ -199,9 +200,9 @@ pub const checked_add = fn(
 };
 
 test checked_add {
-    @expect(checked_add(4u8, 254u8) == .none);
-    @expect(checked_add(4u8, max_int(u8)) == .none);
-    @expect(checked_add(4i32, 254) == .some(258));
+    testing.expect_equal(checked_add(4u8, 254u8), .none)?;
+    testing.expect_equal(checked_add(4u8, max_int(u8)), .none)?;
+    testing.expect_equal(checked_add(4i32, 254), .some(258))?;
 }
 
 /// `a - b`, or `none` on overflow for a fixed-size integer.
@@ -216,9 +217,9 @@ pub const checked_sub = fn(
 };
 
 test checked_sub {
-    @expect(checked_sub(4u8, 254u8) == .none);
-    @expect(checked_sub(-3i32, max_int(i32)) == .none);
-    @expect(checked_sub(-1i32, 2) == .some(-3));
+    testing.expect_equal(checked_sub(4u8, 254u8), .none)?;
+    testing.expect_equal(checked_sub(-3i32, max_int(i32)), .none)?;
+    testing.expect_equal(checked_sub(-1i32, 2), .some(-3))?;
 }
 
 /// `a * b`, or `none` on overflow for a fixed-size integer.
@@ -233,9 +234,9 @@ pub const checked_mul = fn(
 };
 
 test checked_mul {
-    @expect(checked_mul(4u8, 254u8) == .none);
-    @expect(checked_mul(-3i32, max_int(i32)) == .none);
-    @expect(checked_mul(-1i32, 2) == .some(-2));
+    testing.expect_equal(checked_mul(4u8, 254u8), .none)?;
+    testing.expect_equal(checked_mul(-3i32, max_int(i32)), .none)?;
+    testing.expect_equal(checked_mul(-1i32, 2), .some(-2))?;
 }
 
 const limits_ = core.math.limits;
@@ -252,14 +253,14 @@ pub const max = fn(a: auto, b: auto, c...): auto {
 };
 
 test max {
-    @expect(max(1, 2) == 2);
-    @expect(max(-4, -123) == -4);
-    @expect(max(-4, -123, 45) == 45);
-    @expect(max(-4, -123, 45, 78, 90, -23) == 90);
+    testing.expect_equal(max(1, 2), 2)?;
+    testing.expect_equal(max(-4, -123), -4)?;
+    testing.expect_equal(max(-4, -123, 45), 45)?;
+    testing.expect_equal(max(-4, -123, 45, 78, 90, -23), 90)?;
     comptime {
-        @expect(max(1, 2) == 2);
-        @expect(max(-4, -123, 45) == 45);
-        @expect(max(-4, -123, 45, 78, 90, -23) == 90);
+        testing.expect_equal(max(1, 2), 2)?;
+        testing.expect_equal(max(-4, -123, 45), 45)?;
+        testing.expect_equal(max(-4, -123, 45, 78, 90, -23), 90)?;
     }
 }
 
@@ -273,14 +274,14 @@ pub const min = fn(a: auto, b: auto, c...): auto {
 };
 
 test min {
-    @expect(min(1, 2) == 1);
-    @expect(min(-4, -123) == -123);
-    @expect(min(-4, -123, 45) == -123);
-    @expect(min(-4, -1, 45, 78, 90, -23) == -23);
+    testing.expect_equal(min(1, 2), 1)?;
+    testing.expect_equal(min(-4, -123), -123)?;
+    testing.expect_equal(min(-4, -123, 45), -123)?;
+    testing.expect_equal(min(-4, -1, 45, 78, 90, -23), -23)?;
     comptime {
-        @expect(min(1, 2) == 1);
-        @expect(min(-4, -123, 45) == -123);
-        @expect(min(-4, -1, 45, 78, 90, -23) == -23);
+        testing.expect_equal(min(1, 2), 1)?;
+        testing.expect_equal(min(-4, -123, 45), -123)?;
+        testing.expect_equal(min(-4, -1, 45, 78, 90, -23), -23)?;
     }
 }
 
@@ -295,9 +296,9 @@ pub const order = fn(a: auto, b: auto): Order where @TypeOf(a, b): std.cmp.Parti
 };
 
 test order {
-    @expect(order(0, 0) == .eq);
-    @expect(order(1, 0) == .gt);
-    @expect(order(-1, 0) == .lt);
+    testing.expect_equal(order(0, 0), .eq)?;
+    testing.expect_equal(order(1, 0), .gt)?;
+    testing.expect_equal(order(-1, 0), .lt)?;
 }
 
 /// Compares two floats using IEEE 754 total ordering (matches Rust's `f64::total_cmp`).
@@ -318,15 +319,15 @@ test total_cmp "orders every float, NaNs included" {
     let zero: f64 = 0.0;
     let not_a_number = zero / zero;
     let infinity = 1.0 / zero;
-    @expect(total_cmp(-infinity, -1.0) == .lt);
-    @expect(total_cmp(-1.0, -0.0) == .lt);
-    @expect(total_cmp(-0.0, 0.0) == .lt);
-    @expect(total_cmp(0.0, 1.0) == .lt);
-    @expect(total_cmp(1.0, infinity) == .lt);
-    @expect(total_cmp(infinity, not_a_number) == .lt);
-    @expect(total_cmp(not_a_number, not_a_number) == .eq);
-    @expect(total_cmp(-not_a_number, -infinity) == .lt);
-    @expect(total_cmp(@as(f32, 2.5), 2.5) == .eq);
+    testing.expect_equal(total_cmp(-infinity, -1.0), .lt)?;
+    testing.expect_equal(total_cmp(-1.0, -0.0), .lt)?;
+    testing.expect_equal(total_cmp(-0.0, 0.0), .lt)?;
+    testing.expect_equal(total_cmp(0.0, 1.0), .lt)?;
+    testing.expect_equal(total_cmp(1.0, infinity), .lt)?;
+    testing.expect_equal(total_cmp(infinity, not_a_number), .lt)?;
+    testing.expect_equal(total_cmp(not_a_number, not_a_number), .eq)?;
+    testing.expect_equal(total_cmp(-not_a_number, -infinity), .lt)?;
+    testing.expect_equal(total_cmp(@as(f32, 2.5), 2.5), .eq)?;
 }
 
 /// Returns a less-than comparator for sorting floats by IEEE 754 total order,
@@ -342,9 +343,9 @@ test total_order "sorts floats with NaNs" {
     let not_a_number = zero / zero;
     let mut items = [_]f32{ 3.0, not_a_number, -1.0, 0.0, -0.0 };
     std.sort.pdq(f32, items[..], total_order(f32));
-    @expect(items[0] == -1.0 and items[3] == 3.0);
-    @expect(total_cmp(items[1], -0.0) == .eq and total_cmp(items[2], 0.0) == .eq);
-    @expect(items[4] != items[4]);
+    testing.expect(items[0] == -1.0 and items[3] == 3.0)?;
+    testing.expect(total_cmp(items[1], -0.0) == .eq and total_cmp(items[2], 0.0) == .eq)?;
+    testing.expect_not_equal(items[4], items[4])?;
 }
 
 /// Maps a float's bits to a signed integer whose order matches `total_cmp`.
@@ -395,10 +396,10 @@ pub const CompareOperator = enum {
 test CompareOperator.reverse {
     const ops = [6uz]CompareOperator{ .lt, .lte, .eq, .gte, .gt, .neq };
     for (ops) |op| {
-        @expect(op.reverse().reverse() == op);
+        testing.expect_equal(op.reverse().reverse(), op)?;
         for (0..3uz) |a| {
             for (0..3uz) |b| {
-                @expect(compare(a, op, b) == compare(b, op.reverse(), a));
+                testing.expect_equal(compare(a, op, b), compare(b, op.reverse(), a))?;
             }
         }
     }
@@ -417,14 +418,14 @@ pub const compare = fn(a: auto, op: CompareOperator, b: auto): bool {
 };
 
 test compare {
-    @expect(compare(1, .lt, 2));
-    @expect(!compare(2, .lt, 2));
-    @expect(compare(2, .lte, 2));
-    @expect(compare(3u8, .eq, 3u8));
-    @expect(compare(-1i32, .gte, -1i32));
-    @expect(compare(5uz, .gt, 4uz));
-    @expect(compare(1.5f64, .neq, 2.5f64));
-    @expect(!compare(7, .neq, 7));
+    testing.expect(compare(1, .lt, 2))?;
+    testing.expect(!compare(2, .lt, 2))?;
+    testing.expect(compare(2, .lte, 2))?;
+    testing.expect(compare(3u8, .eq, 3u8))?;
+    testing.expect(compare(-1i32, .gte, -1i32))?;
+    testing.expect(compare(5uz, .gt, 4uz))?;
+    testing.expect(compare(1.5f64, .neq, 2.5f64))?;
+    testing.expect(!compare(7, .neq, 7))?;
 }
 
 /// Returns whether type `V` can be compared numerically against type `T` by value.
@@ -474,48 +475,48 @@ pub const IntFittingRange = fn(
 };
 
 test IntFittingRange {
-    @expect(IntFittingRange(0, 0) == u0);
-    @expect(IntFittingRange(0, 1) == u1);
-    @expect(IntFittingRange(0, 2) == u2);
-    @expect(IntFittingRange(0, 3) == u2);
-    @expect(IntFittingRange(0, 4) == u3);
-    @expect(IntFittingRange(0, 7) == u3);
-    @expect(IntFittingRange(0, 8) == u4);
-    @expect(IntFittingRange(0, 9) == u4);
-    @expect(IntFittingRange(0, 15) == u4);
-    @expect(IntFittingRange(0, 16) == u5);
-    @expect(IntFittingRange(0, 17) == u5);
-    @expect(IntFittingRange(0, 4095) == u12);
-    @expect(IntFittingRange(2000, 4095) == u12);
-    @expect(IntFittingRange(0, 4096) == u13);
-    @expect(IntFittingRange(2000, 4096) == u13);
-    @expect(IntFittingRange(0, 4097) == u13);
-    @expect(IntFittingRange(2000, 4097) == u13);
-    @expect(IntFittingRange(0, 123456789123456798123456789) == u87);
+    testing.expect(IntFittingRange(0, 0) == u0)?;
+    testing.expect(IntFittingRange(0, 1) == u1)?;
+    testing.expect(IntFittingRange(0, 2) == u2)?;
+    testing.expect(IntFittingRange(0, 3) == u2)?;
+    testing.expect(IntFittingRange(0, 4) == u3)?;
+    testing.expect(IntFittingRange(0, 7) == u3)?;
+    testing.expect(IntFittingRange(0, 8) == u4)?;
+    testing.expect(IntFittingRange(0, 9) == u4)?;
+    testing.expect(IntFittingRange(0, 15) == u4)?;
+    testing.expect(IntFittingRange(0, 16) == u5)?;
+    testing.expect(IntFittingRange(0, 17) == u5)?;
+    testing.expect(IntFittingRange(0, 4095) == u12)?;
+    testing.expect(IntFittingRange(2000, 4095) == u12)?;
+    testing.expect(IntFittingRange(0, 4096) == u13)?;
+    testing.expect(IntFittingRange(2000, 4096) == u13)?;
+    testing.expect(IntFittingRange(0, 4097) == u13)?;
+    testing.expect(IntFittingRange(2000, 4097) == u13)?;
+    testing.expect(IntFittingRange(0, 123456789123456798123456789) == u87)?;
 
-    @expect(IntFittingRange(-1, -1) == i1);
-    @expect(IntFittingRange(-1, 0) == i1);
-    @expect(IntFittingRange(-1, 1) == i2);
-    @expect(IntFittingRange(-2, -2) == i2);
-    @expect(IntFittingRange(-2, -1) == i2);
-    @expect(IntFittingRange(-2, 0) == i2);
-    @expect(IntFittingRange(-2, 1) == i2);
-    @expect(IntFittingRange(-2, 2) == i3);
-    @expect(IntFittingRange(-1, 2) == i3);
-    @expect(IntFittingRange(-1, 3) == i3);
-    @expect(IntFittingRange(-1, 4) == i4);
-    @expect(IntFittingRange(-1, 7) == i4);
-    @expect(IntFittingRange(-1, 8) == i5);
-    @expect(IntFittingRange(-1, 9) == i5);
-    @expect(IntFittingRange(-1, 15) == i5);
-    @expect(IntFittingRange(-1, 16) == i6);
-    @expect(IntFittingRange(-1, 17) == i6);
-    @expect(IntFittingRange(-1, 4095) == i13);
-    @expect(IntFittingRange(-4096, 4095) == i13);
-    @expect(IntFittingRange(-1, 4096) == i14);
-    @expect(IntFittingRange(-4097, 4095) == i14);
-    @expect(IntFittingRange(-1, 4097) == i14);
-    @expect(IntFittingRange(-1, 123456789123456798123456789) == i88);
+    testing.expect(IntFittingRange(-1, -1) == i1)?;
+    testing.expect(IntFittingRange(-1, 0) == i1)?;
+    testing.expect(IntFittingRange(-1, 1) == i2)?;
+    testing.expect(IntFittingRange(-2, -2) == i2)?;
+    testing.expect(IntFittingRange(-2, -1) == i2)?;
+    testing.expect(IntFittingRange(-2, 0) == i2)?;
+    testing.expect(IntFittingRange(-2, 1) == i2)?;
+    testing.expect(IntFittingRange(-2, 2) == i3)?;
+    testing.expect(IntFittingRange(-1, 2) == i3)?;
+    testing.expect(IntFittingRange(-1, 3) == i3)?;
+    testing.expect(IntFittingRange(-1, 4) == i4)?;
+    testing.expect(IntFittingRange(-1, 7) == i4)?;
+    testing.expect(IntFittingRange(-1, 8) == i5)?;
+    testing.expect(IntFittingRange(-1, 9) == i5)?;
+    testing.expect(IntFittingRange(-1, 15) == i5)?;
+    testing.expect(IntFittingRange(-1, 16) == i6)?;
+    testing.expect(IntFittingRange(-1, 17) == i6)?;
+    testing.expect(IntFittingRange(-1, 4095) == i13)?;
+    testing.expect(IntFittingRange(-4096, 4095) == i13)?;
+    testing.expect(IntFittingRange(-1, 4096) == i14)?;
+    testing.expect(IntFittingRange(-4097, 4095) == i14)?;
+    testing.expect(IntFittingRange(-1, 4097) == i14)?;
+    testing.expect(IntFittingRange(-1, 123456789123456798123456789) == i88)?;
 }
 
 /// Returns the nearest power of two less than or equal to `value`, or
@@ -526,24 +527,25 @@ pub const floor_power_of_two = fn(comptime T: type, value: T): T where (@typeInf
     return @as(T, 1) << log2_int(uT, @intCast(value));
 };
 
-@[testing] const test_floor_power_of_two = fn(): void {
-    @expect(floor_power_of_two(u32, 63) == 32);
-    @expect(floor_power_of_two(u32, 64) == 64);
-    @expect(floor_power_of_two(u32, 65) == 64);
-    @expect(floor_power_of_two(u32, 0) == 0);
-    @expect(floor_power_of_two(u4, 7) == 4);
-    @expect(floor_power_of_two(u4, 8) == 8);
-    @expect(floor_power_of_two(u4, 9) == 8);
-    @expect(floor_power_of_two(u4, 0) == 0);
-    @expect(floor_power_of_two(i4, 7) == 4);
-    @expect(floor_power_of_two(i4, -8) == 0);
-    @expect(floor_power_of_two(i4, -1) == 0);
-    @expect(floor_power_of_two(i4, 0) == 0);
+@[testing] const test_floor_power_of_two = fn(): testing.Check {
+    testing.expect_equal(floor_power_of_two(u32, 63), 32)?;
+    testing.expect_equal(floor_power_of_two(u32, 64), 64)?;
+    testing.expect_equal(floor_power_of_two(u32, 65), 64)?;
+    testing.expect_equal(floor_power_of_two(u32, 0), 0)?;
+    testing.expect_equal(floor_power_of_two(u4, 7), 4)?;
+    testing.expect_equal(floor_power_of_two(u4, 8), 8)?;
+    testing.expect_equal(floor_power_of_two(u4, 9), 8)?;
+    testing.expect_equal(floor_power_of_two(u4, 0), 0)?;
+    testing.expect_equal(floor_power_of_two(i4, 7), 4)?;
+    testing.expect_equal(floor_power_of_two(i4, -8), 0)?;
+    testing.expect_equal(floor_power_of_two(i4, -1), 0)?;
+    testing.expect_equal(floor_power_of_two(i4, 0), 0)?;
+    return .ok;
 };
 
 test floor_power_of_two {
-    test_floor_power_of_two();
-    comptime test_floor_power_of_two();
+    test_floor_power_of_two()?;
+    comptime test_floor_power_of_two()?;
 }
 
 /// Returns the next power of two greater than or equal to `value`.
@@ -561,21 +563,22 @@ pub const ceil_power_of_two_promote = fn(
     return @as(PromotedType, 1) << @intCast(ShiftType, info.int.bits - @clz(value - 1));
 };
 
-@[testing] const test_ceil_power_of_two_promote = fn(): void {
-    @expect(ceil_power_of_two_promote(u32, 1) == 1u33);
-    @expect(ceil_power_of_two_promote(u32, 2) == 2u33);
-    @expect(ceil_power_of_two_promote(u32, 63) == 64u33);
-    @expect(ceil_power_of_two_promote(u32, 64) == 64u33);
-    @expect(ceil_power_of_two_promote(u32, 65) == 128u33);
-    @expect(ceil_power_of_two_promote(u5, 7) == 8u6);
-    @expect(ceil_power_of_two_promote(u5, 8) == 8u6);
-    @expect(ceil_power_of_two_promote(u5, 9) == 16u6);
-    @expect(ceil_power_of_two_promote(u4, 9) == 16u5);
+@[testing] const test_ceil_power_of_two_promote = fn(): testing.Check {
+    testing.expect_equal(ceil_power_of_two_promote(u32, 1), 1u33)?;
+    testing.expect_equal(ceil_power_of_two_promote(u32, 2), 2u33)?;
+    testing.expect_equal(ceil_power_of_two_promote(u32, 63), 64u33)?;
+    testing.expect_equal(ceil_power_of_two_promote(u32, 64), 64u33)?;
+    testing.expect_equal(ceil_power_of_two_promote(u32, 65), 128u33)?;
+    testing.expect_equal(ceil_power_of_two_promote(u5, 7), 8u6)?;
+    testing.expect_equal(ceil_power_of_two_promote(u5, 8), 8u6)?;
+    testing.expect_equal(ceil_power_of_two_promote(u5, 9), 16u6)?;
+    testing.expect_equal(ceil_power_of_two_promote(u4, 9), 16u5)?;
+    return .ok;
 };
 
 test ceil_power_of_two_promote {
-    test_ceil_power_of_two_promote();
-    comptime test_ceil_power_of_two_promote();
+    test_ceil_power_of_two_promote()?;
+    comptime test_ceil_power_of_two_promote()?;
 }
 
 /// Returns the next power of two (if the value is not already a power of two).
@@ -593,19 +596,20 @@ pub const ceil_power_of_two = fn(
     return .some(@intCast(x));
 };
 
-@[testing] const test_ceil_power_of_two = fn(): void {
-    @expect(ceil_power_of_two(u32, 1) == .some(1u32));
-    @expect(ceil_power_of_two(u32, 2) == .some(2u32));
-    @expect(ceil_power_of_two(u32, 63) == .some(64u32));
-    @expect(ceil_power_of_two(u32, 64) == .some(64u32));
-    @expect(ceil_power_of_two(u32, 65) == .some(128u32));
-    @expect(ceil_power_of_two(u5, 7) == .some(8u5));
-    @expect(ceil_power_of_two(u5, 8) == .some(8u5));
-    @expect(ceil_power_of_two(u5, 9) == .some(16u5));
-    @expect(ceil_power_of_two(u4, 9) == .none);
+@[testing] const test_ceil_power_of_two = fn(): testing.Check {
+    testing.expect_equal(ceil_power_of_two(u32, 1), .some(1u32))?;
+    testing.expect_equal(ceil_power_of_two(u32, 2), .some(2u32))?;
+    testing.expect_equal(ceil_power_of_two(u32, 63), .some(64u32))?;
+    testing.expect_equal(ceil_power_of_two(u32, 64), .some(64u32))?;
+    testing.expect_equal(ceil_power_of_two(u32, 65), .some(128u32))?;
+    testing.expect_equal(ceil_power_of_two(u5, 7), .some(8u5))?;
+    testing.expect_equal(ceil_power_of_two(u5, 8), .some(8u5))?;
+    testing.expect_equal(ceil_power_of_two(u5, 9), .some(16u5))?;
+    testing.expect_equal(ceil_power_of_two(u4, 9), .none)?;
+    return .ok;
 };
 
 test ceil_power_of_two {
-    test_ceil_power_of_two();
-    comptime test_ceil_power_of_two();
+    test_ceil_power_of_two()?;
+    comptime test_ceil_power_of_two()?;
 }

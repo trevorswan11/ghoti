@@ -226,9 +226,7 @@ TEST_CASE("comptime parameter: @compileError fires only for the offending instan
 TEST_CASE("comptime parameter: a `type` parameter must be written `comptime`") {
     helpers::expect_diagnostics(
         "const zero = fn(t: type): t { return 0; };",
-        sema::diagnostic{"A parameter of type 'type' must be written 'comptime t: type'",
-                         sema::error::TYPE_PARAM_NOT_COMPTIME,
-                         std::pair{0UZ, 16UZ}});
+        sema::diagnostic{sema::error::TYPE_PARAM_NOT_COMPTIME, std::pair{0UZ, 16UZ}});
 }
 
 TEST_CASE("comptime parameter: an all-comptime signature still works") {
@@ -322,11 +320,10 @@ TEST_CASE("a `comptime T: type` parameter is not replaced by a later module type
             return @intCast(i32, id(u64, 300) - 290);
         };
     )"};
-    helpers::check_astgen_against(source,
-                                  {},
-                                  std::vector<sema::diagnostic>{{"Attempt to shadow identifier 'T'",
-                                                                 sema::error::SHADOWING_DECLARATION,
-                                                                 std::pair{1UZ, 31UZ}}});
+    helpers::check_astgen_against(
+        source,
+        {},
+        std::vector<sema::diagnostic>{{sema::error::SHADOWING_DECLARATION, std::pair{1UZ, 31UZ}}});
 }
 
 TEST_CASE("an impl parameter is not replaced by a later module type of that name") {
@@ -345,14 +342,11 @@ TEST_CASE("an impl parameter is not replaced by a later module type of that name
             return w.show();
         };
     )"};
-    helpers::check_astgen_against(source,
-                                  {},
-                                  std::vector<sema::diagnostic>{{"Attempt to shadow identifier 'E'",
-                                                                 sema::error::SHADOWING_DECLARATION,
-                                                                 std::pair{2UZ, 33UZ}},
-                                                                {"Attempt to shadow identifier 'E'",
-                                                                 sema::error::SHADOWING_DECLARATION,
-                                                                 std::pair{3UZ, 13UZ}}});
+    helpers::check_astgen_against(
+        source,
+        {},
+        std::vector<sema::diagnostic>{{sema::error::SHADOWING_DECLARATION, std::pair{2UZ, 33UZ}},
+                                      {sema::error::SHADOWING_DECLARATION, std::pair{3UZ, 13UZ}}});
 }
 
 } // namespace ghoti::tests

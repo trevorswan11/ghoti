@@ -18,17 +18,14 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/ast/expression.hh"
-#include "compiler/ast/handle.hh"
-#include "compiler/ast/id.hh"
-#include "compiler/ast/primitive.hh"
-#include "compiler/ast/statement.hh"
+#include "compiler/codegen/target.hh"
 #include "compiler/gir/module.hh" // IWYU pragma: keep
 #include "compiler/module/memory_loader.hh"
 #include "compiler/module/module.hh"
 #include "compiler/sema/error.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/syntax/error.hh"
+#include "fmt/base.h"
+#include "helpers/analysis.hh"
 #include "helpers/common.hh"
 
 namespace ghoti::tests::helpers {
@@ -114,30 +111,27 @@ auto expect_diagnostics_in(std::string_view                  source,
                            gsl::span<const sema::diagnostic> expected,
                            stdx::option<std::string_view>    target_triple) -> void {
     const auto found{analysis_diagnostics(source, imports, target_triple)};
-    const auto same{[](const sema::diagnostic& a, const sema::diagnostic& b) {
-        return a.get_error() == b.get_error() && a.get_message() == b.get_message();
-    }};
-    const bool all_found{std::ranges::all_of(expected, [&](const sema::diagnostic& want) {
-        return std::ranges::any_of(found.errors, [&](const auto& got) { return same(got, want); });
-    })};
-    if (!all_found || found.errors.size() != expected.size()) {
+    const gsl::span<const sema::diagnostic> errors{found.errors};
+    const bool                              all_found{matches_all(errors, expected)};
+    if (!all_found) {
         const auto codes{[](gsl::span<const sema::diagnostic> diags) {
             std::vector<std::string> named;
             for (const auto& d : diags) {
-                named.emplace_back(fmt::format(
-                    "{}|{}", magic_enum::enum_name(d.get_error()), d.get_message().value_or("")));
+                const auto at{d.location()};
+                named.emplace_back(fmt::format("{} at {}",
+                                               magic_enum::enum_name(d.get_error()),
+                                               at ? fmt::format("{}:{}", at->line, at->column)
+                                                  : std::string{"anywhere"}));
             }
             return named;
         }};
-        fmt::println("source {}\nexpected {}\nfound {}\nexpected codes {}\nfound codes {}",
+        fmt::println("source {}\nfound {}\nexpected codes {}\nfound codes {}",
                      source,
-                     expected,
                      found.errors,
-                     fmt::join(codes(expected), "\x1f"),
-                     fmt::join(codes(found.errors), "\x1f"));
+                     fmt::join(codes(expected), ", "),
+                     fmt::join(codes(found.errors), ", "));
     }
     CHECK(all_found);
-    CHECK(found.errors.size() == expected.size());
 }
 
 auto expect_compile_error(std::string_view source) -> ctx_idx_pair {

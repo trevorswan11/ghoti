@@ -2,6 +2,7 @@
 //!
 //! Based on: https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/std/mem.zig
 import std;
+@[testing] const testing = std.testing;
 
 const mem = std.mem;
 @[testing] const eql = mem.eql;
@@ -80,42 +81,42 @@ pub const TokenIterator = fn(comptime T: type, comptime delimiter_type: Delimite
 test TokenIterator "reset" {
     {
         let mut it = tokenize(u8, .any, "   abc def   ghi  ", " ");
-        @expect(eql(u8, it.next()?, "abc"));
-        @expect(eql(u8, it.next()?, "def"));
-        @expect(eql(u8, it.next()?, "ghi"));
+        testing.expect(eql(u8, it.next()?, "abc"))?;
+        testing.expect(eql(u8, it.next()?, "def"))?;
+        testing.expect(eql(u8, it.next()?, "ghi"))?;
 
         it.reset();
 
-        @expect(eql(u8, it.next()?, "abc"));
-        @expect(eql(u8, it.next()?, "def"));
-        @expect(eql(u8, it.next()?, "ghi"));
-        @expect(it.next() == .none);
+        testing.expect(eql(u8, it.next()?, "abc"))?;
+        testing.expect(eql(u8, it.next()?, "def"))?;
+        testing.expect(eql(u8, it.next()?, "ghi"))?;
+        testing.expect_equal(it.next(), .none)?;
     }
     {
         let mut it = tokenize(u8, .sequence, "<><>abc<>def<><>ghi<>", "<>");
-        @expect(eql(u8, it.next()?, "abc"));
-        @expect(eql(u8, it.next()?, "def"));
-        @expect(eql(u8, it.next()?, "ghi"));
+        testing.expect(eql(u8, it.next()?, "abc"))?;
+        testing.expect(eql(u8, it.next()?, "def"))?;
+        testing.expect(eql(u8, it.next()?, "ghi"))?;
 
         it.reset();
 
-        @expect(eql(u8, it.next()?, "abc"));
-        @expect(eql(u8, it.next()?, "def"));
-        @expect(eql(u8, it.next()?, "ghi"));
-        @expect(it.next() == .none);
+        testing.expect(eql(u8, it.next()?, "abc"))?;
+        testing.expect(eql(u8, it.next()?, "def"))?;
+        testing.expect(eql(u8, it.next()?, "ghi"))?;
+        testing.expect_equal(it.next(), .none)?;
     }
     {
         let mut it = tokenize(u8, .scalar, "   abc def   ghi  ", ' ');
-        @expect(eql(u8, it.next()?, "abc"));
-        @expect(eql(u8, it.next()?, "def"));
-        @expect(eql(u8, it.next()?, "ghi"));
+        testing.expect(eql(u8, it.next()?, "abc"))?;
+        testing.expect(eql(u8, it.next()?, "def"))?;
+        testing.expect(eql(u8, it.next()?, "ghi"))?;
 
         it.reset();
 
-        @expect(eql(u8, it.next()?, "abc"));
-        @expect(eql(u8, it.next()?, "def"));
-        @expect(eql(u8, it.next()?, "ghi"));
-        @expect(it.next() == .none);
+        testing.expect(eql(u8, it.next()?, "abc"))?;
+        testing.expect(eql(u8, it.next()?, "def"))?;
+        testing.expect(eql(u8, it.next()?, "ghi"))?;
+        testing.expect_equal(it.next(), .none)?;
     }
 }
 
@@ -155,62 +156,62 @@ pub const tokenize = fn(
 
 test tokenize "with scalar" {
     let mut it = tokenize(u8, .scalar, "   abc def   ghi  ", ' ');
-    @expect(eql(u8, it.next()?, "abc"));
-    @expect(eql(u8, it.peek()?, "def"));
-    @expect(eql(u8, it.next()?, "def"));
-    @expect(eql(u8, it.next()?, "ghi"));
-    @expect(it.next() == .none);
+    testing.expect(eql(u8, it.next()?, "abc"))?;
+    testing.expect(eql(u8, it.peek()?, "def"))?;
+    testing.expect(eql(u8, it.next()?, "def"))?;
+    testing.expect(eql(u8, it.next()?, "ghi"))?;
+    testing.expect_equal(it.next(), .none)?;
 
     it = tokenize(u8, .scalar, "..\\bob", '\\');
-    @expect(eql(u8, it.next()?, ".."));
-    @expect(eql(u8, "..", "..\\bob"[..it.index]));
-    @expect(eql(u8, it.next()?, "bob"));
-    @expect(it.next() == .none);
+    testing.expect(eql(u8, it.next()?, ".."))?;
+    testing.expect(eql(u8, "..", "..\\bob"[..it.index]))?;
+    testing.expect(eql(u8, it.next()?, "bob"))?;
+    testing.expect_equal(it.next(), .none)?;
 
     it = tokenize(u8, .scalar, "//a/b", '/');
-    @expect(eql(u8, it.next()?, "a"));
-    @expect(eql(u8, it.next()?, "b"));
-    @expect(eql(u8, "//a/b", "//a/b"[..it.index]));
-    @expect(it.next() == .none);
+    testing.expect(eql(u8, it.next()?, "a"))?;
+    testing.expect(eql(u8, it.next()?, "b"))?;
+    testing.expect(eql(u8, "//a/b", "//a/b"[..it.index]))?;
+    testing.expect_equal(it.next(), .none)?;
 
     it = tokenize(u8, .scalar, "|", '|');
-    @expect(it.next() == .none);
-    @expect(it.peek() == .none);
+    testing.expect_equal(it.next(), .none)?;
+    testing.expect_equal(it.peek(), .none)?;
 
     it = tokenize(u8, .scalar, "", '|');
-    @expect(it.next() == .none);
-    @expect(it.peek() == .none);
+    testing.expect_equal(it.next(), .none)?;
+    testing.expect_equal(it.peek(), .none)?;
 
     it = tokenize(u8, .scalar, "hello", ' ');
-    @expect(eql(u8, it.next()?, "hello"));
-    @expect(it.next() == .none);
+    testing.expect(eql(u8, it.next()?, "hello"))?;
+    testing.expect_equal(it.next(), .none)?;
 }
 
 test tokenize "with any" {
     let mut it = tokenize(u8, .any, "a|b,c/d e", " /,|");
-    @expect(eql(u8, it.next()?, "a"));
-    @expect(eql(u8, it.peek()?, "b"));
-    @expect(eql(u8, it.next()?, "b"));
-    @expect(eql(u8, it.next()?, "c"));
-    @expect(eql(u8, it.next()?, "d"));
-    @expect(eql(u8, it.next()?, "e"));
-    @expect(it.next() == .none);
-    @expect(it.peek() == .none);
+    testing.expect(eql(u8, it.next()?, "a"))?;
+    testing.expect(eql(u8, it.peek()?, "b"))?;
+    testing.expect(eql(u8, it.next()?, "b"))?;
+    testing.expect(eql(u8, it.next()?, "c"))?;
+    testing.expect(eql(u8, it.next()?, "d"))?;
+    testing.expect(eql(u8, it.next()?, "e"))?;
+    testing.expect_equal(it.next(), .none)?;
+    testing.expect_equal(it.peek(), .none)?;
 
     it = tokenize(u8, .any, "hello", "");
-    @expect(eql(u8, it.next()?, "hello"));
-    @expect(it.next() == .none);
+    testing.expect(eql(u8, it.next()?, "hello"))?;
+    testing.expect_equal(it.next(), .none)?;
 }
 
 test tokenize "with sequence" {
     let mut it = tokenize(u8, .sequence, "a<>b<><>c><>d><", "<>");
-    @expect(eql(u8, it.next()?, "a"));
-    @expect(eql(u8, it.peek()?, "b"));
-    @expect(eql(u8, it.next()?, "b"));
-    @expect(eql(u8, it.next()?, "c>"));
-    @expect(eql(u8, it.next()?, "d><"));
-    @expect(it.next() == .none);
-    @expect(it.peek() == .none);
+    testing.expect(eql(u8, it.next()?, "a"))?;
+    testing.expect(eql(u8, it.peek()?, "b"))?;
+    testing.expect(eql(u8, it.next()?, "b"))?;
+    testing.expect(eql(u8, it.next()?, "c>"))?;
+    testing.expect(eql(u8, it.next()?, "d><"))?;
+    testing.expect_equal(it.next(), .none)?;
+    testing.expect_equal(it.peek(), .none)?;
 }
 
 test tokenize "at compile time" {
@@ -222,5 +223,5 @@ test tokenize "at compile time" {
         }
         break :blk n;
     };
-    @expect(count == 3);
+    testing.expect_equal(count, 3)?;
 }

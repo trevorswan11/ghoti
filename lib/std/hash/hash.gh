@@ -3,6 +3,7 @@
 //! Values that compare equal (`==`) must produce the same hash. Integers are written in native
 //! byte order, so hashes are stable within a single target but not across targets or releases.
 import std;
+@[testing] const testing = std.testing;
 
 import "fnv.gh" as fnv;
 
@@ -138,13 +139,13 @@ pub const Hashable = interface : std.cmp.Equatable {
 };
 
 test Hashable "integers hash their zero-extended bits" {
-    @expect(hash_of(&@as(u8, 5)) == verify.hash_bytes(Fnv1a_64, 0, &[_]u8{ 5 }));
-    @expect(hash_of(&@as(u7, 5)) == hash_of(&@as(u8, 5)));
-    @expect(hash_of(&@as(i8, -1)) == hash_of(&@as(u8, 0xFF)));
-    @expect(hash_of(&@as(u32, 7)) == hash_of(&@as(u32, 7)));
-    @expect(hash_of(&@as(u32, 7)) != hash_of(&@as(u32, 8)));
-    @expect(hash_of(&@as(u200, 1)) == hash_of(&@as(u256, 1)));
-    @expect(hash_of(&true) != hash_of(&false));
+    testing.expect_equal(hash_of(&@as(u8, 5)), verify.hash_bytes(Fnv1a_64, 0, &[_]u8{ 5 }))?;
+    testing.expect_equal(hash_of(&@as(u7, 5)), hash_of(&@as(u8, 5)))?;
+    testing.expect_equal(hash_of(&@as(i8, -1)), hash_of(&@as(u8, 0xFF)))?;
+    testing.expect_equal(hash_of(&@as(u32, 7)), hash_of(&@as(u32, 7)))?;
+    testing.expect_not_equal(hash_of(&@as(u32, 7)), hash_of(&@as(u32, 8)))?;
+    testing.expect_equal(hash_of(&@as(u200, 1)), hash_of(&@as(u256, 1)))?;
+    testing.expect_not_equal(hash_of(&true), hash_of(&false))?;
 }
 
 test Hashable "a tuple hashes its elements in order" {
@@ -152,24 +153,24 @@ test Hashable "a tuple hashes its elements in order" {
 
     const swapped: struct { u32, u32 } = .{ 2, 1 };
 
-    @expect(hash_of(&key) == hash_of(&@as(struct { u32, u32 }, .{ 1, 2 })));
-    @expect(hash_of(&key) != hash_of(&swapped));
-    @expect(hash_of(&key) == hash_of(&[_]u32{ 1, 2 }));
+    testing.expect_equal(hash_of(&key), hash_of(&@as(struct { u32, u32 }, .{ 1, 2 })))?;
+    testing.expect_not_equal(hash_of(&key), hash_of(&swapped))?;
+    testing.expect_equal(hash_of(&key), hash_of(&[_]u32{ 1, 2 }))?;
     const nested: struct { struct { u8, bool }, []u8 } = .{ .{ 1, true }, "ab" };
 
-    @expect(hash_of(&nested) == hash_of(&nested));
-    comptime @expect(@implements(struct { u32, []u8 }, Hashable));
-    comptime @expect(!@implements(struct { u32, f64 }, Hashable));
+    testing.expect_equal(hash_of(&nested), hash_of(&nested))?;
+    comptime testing.expect(@implements(struct { u32, []u8 }, Hashable))?;
+    comptime testing.expect(!@implements(struct { u32, f64 }, Hashable))?;
 }
 
 test Hashable "an anonymous struct hashes its fields in order" {
     const key = .{ .x = @as(u32, 1), .y = @as(u32, 2) };
     const same = .{ .x = @as(u32, 1), .y = @as(u32, 2) };
     const other = .{ .x = @as(u32, 2), .y = @as(u32, 1) };
-    @expect(hash_of(&key) == hash_of(&same) and hash_of(&key) != hash_of(&other));
-    @expect(hash_of(&key) == hash_of(&@as(struct { u32, u32 }, .{ 1, 2 })));
-    comptime @expect(@implements(@TypeOf(key), Hashable));
-    comptime @expect(!@implements(@TypeOf(.{ .x = 1.5 }), Hashable));
+    testing.expect(hash_of(&key) == hash_of(&same) and hash_of(&key) != hash_of(&other))?;
+    testing.expect_equal(hash_of(&key), hash_of(&@as(struct { u32, u32 }, .{ 1, 2 })))?;
+    comptime testing.expect(@implements(@TypeOf(key), Hashable))?;
+    comptime testing.expect(!@implements(@TypeOf(.{ .x = 1.5 }), Hashable))?;
 }
 
 @[testing, derive(std.cmp.Equatable, Hashable)] const Pair = struct { first: []u8, second: []u8 };
@@ -179,12 +180,14 @@ test Hashable "a slice writes its length, then its items" {
     const c: []u8 = "c";
     const a: []u8 = "a";
     const bc: []u8 = "bc";
-    @expect(hash_of(&Pair{ .first = ab, .second = c }) !=
-        hash_of(&Pair{ .first = a, .second = bc }));
-    @expect(hash_of(&[_]u16{ 1, 2 }) == hash_of(&[_]u16{ 1, 2 }));
+    testing.expect_not_equal(
+        hash_of(&Pair{ .first = ab, .second = c }),
+        hash_of(&Pair{ .first = a, .second = bc }),
+    )?;
+    testing.expect_equal(hash_of(&[_]u16{ 1, 2 }), hash_of(&[_]u16{ 1, 2 }))?;
     let mut buf: [2]u8 = .{ 'a', 'b' };
     let view: []mut u8 = buf[..];
-    @expect(hash_of(&view) == hash_of(&ab));
+    testing.expect_equal(hash_of(&view), hash_of(&ab))?;
 }
 
 @[testing, derive(std.cmp.Equatable, Hashable)] const Entry = struct {
@@ -203,62 +206,62 @@ test Hashable "a slice writes its length, then its items" {
 test Hashable "derived hashes agree with `==`" {
     const a = Entry{ .key = 1, .hits = 5 };
     const b = Entry{ .key = 1, .hits = 9 };
-    @expect(a == b and hash_of(&a) == hash_of(&b));
-    @expect(hash_of(&a) != hash_of(&Entry{ .key = 2, .hits = 5 }));
+    testing.expect(a == b and hash_of(&a) == hash_of(&b))?;
+    testing.expect_not_equal(hash_of(&a), hash_of(&Entry{ .key = 2, .hits = 5 }))?;
 
     const circle: Shape = .{ .circle = 3 };
     const square: Shape = .{ .square = 3 };
-    @expect(hash_of(&circle) != hash_of(&square));
-    @expect(hash_of(&circle) == hash_of(&Shape{ .circle = 3 }));
+    testing.expect_not_equal(hash_of(&circle), hash_of(&square))?;
+    testing.expect_equal(hash_of(&circle), hash_of(&Shape{ .circle = 3 }))?;
 
-    @expect(hash_of(&Color.red) != hash_of(&Color.green));
-    @expect(hash_of(&Color.blue) == hash_of(&Color.blue));
+    testing.expect_not_equal(hash_of(&Color.red), hash_of(&Color.green))?;
+    testing.expect_equal(hash_of(&Color.blue), hash_of(&Color.blue))?;
 }
 
 test Hashable "Option, Result and Order hash their contents" {
     const some: std.Option(u32) = .some(3);
     const none: std.Option(u32) = .none;
-    @expect(hash_of(&some) == hash_of(&@as(std.Option(u32), .some(3))) and
-        hash_of(&some) != hash_of(&none));
+    testing.expect(hash_of(&some) == hash_of(&@as(std.Option(u32), .some(3))) and
+        hash_of(&some) != hash_of(&none))?;
     const ok: std.Result(u32, u8) = .ok(1);
     const err: std.Result(u32, u8) = .err(1);
-    @expect(hash_of(&ok) != hash_of(&err));
-    @expect(hash_of(&std.cmp.Order.lt) != hash_of(&std.cmp.Order.gt));
+    testing.expect_not_equal(hash_of(&ok), hash_of(&err))?;
+    testing.expect_not_equal(hash_of(&std.cmp.Order.lt), hash_of(&std.cmp.Order.gt))?;
 }
 
 test Hashable "an Option that keeps its tag in its payload hashes by its variant" {
     const text: std.Option([]u8) = .some("ab");
     const empty: std.Option([]u8) = .some("");
     const none: std.Option([]u8) = .none;
-    @expect(@sizeOf(std.Option([]u8)) == @sizeOf([]u8));
-    @expect(hash_of(&text) == hash_of(&@as(std.Option([]u8), .some("ab"))));
-    @expect(hash_of(&text) != hash_of(&none) and hash_of(&empty) != hash_of(&none));
-    @expect(text == .some("ab") and text != none and empty != none);
+    testing.expect_equal(@sizeOf(std.Option([]u8)), @sizeOf([]u8))?;
+    testing.expect_equal(hash_of(&text), hash_of(&@as(std.Option([]u8), .some("ab"))))?;
+    testing.expect(hash_of(&text) != hash_of(&none) and hash_of(&empty) != hash_of(&none))?;
+    testing.expect(text == .some("ab") and text != none and empty != none)?;
 }
 
 test Hashable "pointers hash their address and references hash as what they refer to" {
     let pair = [_]u32{ 1, 1 };
     let first = ^pair[0];
     let second = ^pair[1];
-    @expect(hash_of(&first) != hash_of(&second));
+    testing.expect_not_equal(hash_of(&first), hash_of(&second))?;
     let mut direct: Fnv1a_64 = .new(0);
     first.hash(&mut direct);
-    @expect(direct.finish() == hash_of(&first));
+    testing.expect_equal(direct.finish(), hash_of(&first))?;
     const x: u32 = 1;
     const y: u32 = 1;
     const r: &u32 = &x;
     let mut h: Fnv1a_64 = .new(0);
     r.hash(&mut h);
-    @expect(h.finish() == hash_of(&y));
+    testing.expect_equal(h.finish(), hash_of(&y))?;
 }
 
 test Hashable "only `Equatable` types are `Hashable`" {
-    @expect(@implements(u7, Hashable) and @implements(i200, Hashable));
-    @expect(@implements([]u8, Hashable) and @implements([]mut u8, Hashable));
-    @expect(@implements([4][]u8, Hashable) and @implements(&[]u8, Hashable));
-    @expect(@implements(^f32, Hashable));
-    @expect(!@implements(f32, Hashable) and !@implements([]f64, Hashable));
-    @expect(!@implements(struct { a: u8 }, Hashable));
+    testing.expect(@implements(u7, Hashable) and @implements(i200, Hashable))?;
+    testing.expect(@implements([]u8, Hashable) and @implements([]mut u8, Hashable))?;
+    testing.expect(@implements([4][]u8, Hashable) and @implements(&[]u8, Hashable))?;
+    testing.expect(@implements(^f32, Hashable))?;
+    testing.expect(!@implements(f32, Hashable) and !@implements([]f64, Hashable))?;
+    testing.expect(!@implements(struct { a: u8 }, Hashable))?;
 }
 
 @[testing] const pair_hash = fn(first: []u8): u64 {
@@ -271,7 +274,7 @@ test Hashable "only `Equatable` types are `Hashable`" {
 test Hashable "hashing folds at compile time" {
     const folded = pair_hash("ab");
     let first: []u8 = "ab";
-    @expect(folded == pair_hash(first));
+    testing.expect_equal(folded, pair_hash(first))?;
 }
 
 /// Emits a compile error naming a field that is not `Hashable`.
@@ -410,7 +413,7 @@ impl(T: type) Hashable for T where (std.meta.anonymous_with(T, Hashable)) {}
         let a = random_seed();
         let b = random_seed();
         let c = random_seed();
-        @expect(a != b and b != c and a != c);
+        testing.expect(a != b and b != c and a != c)?;
     }
 
     test random_seed "seeds hashers that disagree" {
@@ -418,6 +421,6 @@ impl(T: type) Hashable for T where (std.meta.anonymous_with(T, Hashable)) {}
         let mut h2 = Wyhash.new(random_seed());
         h1.write("key");
         h2.write("key");
-        @expect(h1.finish() != h2.finish());
+        testing.expect_not_equal(h1.finish(), h2.finish())?;
     }
 }

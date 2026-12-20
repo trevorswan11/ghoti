@@ -2,6 +2,7 @@
 @cfg (arch == .aarch64);
 
 import std;
+@[testing] const testing = std.testing;
 
 const u8x16 = @Vector(16, u8);
 
@@ -42,8 +43,8 @@ test "tbl looks bytes up in a table" {
         idx[0] = 2;
         idx[1] = 15;
         let looked = vqtbl1q_u8(table, idx);
-        @expect(looked[0] == 'c' and looked[1] == 'p' and looked[2] == 0);
+        testing.expect(looked[0] == 'c' and looked[1] == 'p' and looked[2] == 0)?;
         let kept = vqtbx1q_u8(@splat('?'), table, idx);
-        @expect(kept[2] == '?');
+        testing.expect_equal(kept[2], '?')?;
     }
 }

@@ -929,8 +929,8 @@ auto compilation::analyze_body(instance& fn) -> result<void> {
 
     const auto variadic{fn.type->get_data().as_opt<sema::types::function>().transform(
         [](const sema::types::function& sig) { return sig.is_variadic; })};
-    auto&      gir_fn{
-        gir_.add_function(fn.symbol, *fn.type, false, false, variadic.value_or(false), fn.linkage)};
+    auto&      gir_fn{gir_.add_function(
+        fn.symbol, *TRY(gir_type(fn)), false, false, variadic.value_or(false), fn.linkage)};
     if (const auto sig{fn.type->get_data().as_opt<sema::types::function>()}) {
         gir_fn.set_calling_conv(sig->conv);
     }
@@ -966,7 +966,7 @@ auto compilation::analyze_body(instance& fn) -> result<void> {
         const auto conv{fn.type->get_data().as<sema::types::function>().conv};
         fn.type = &ctx_.get_function(span, *fn.return_type, false, conv, false);
         if (fn.env) { fn.type = &with_environment(*fn.type, *fn.env->type); }
-        gir_fn.set_type(*fn.type);
+        gir_fn.set_type(*TRY(gir_type(fn)));
     }
 
     if (!analyzed) { return stdx::err{analyzed.error()}; }

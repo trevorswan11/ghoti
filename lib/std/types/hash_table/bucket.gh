@@ -3,6 +3,7 @@
 //! Based on MIT licensed implementations:
 //! - https://github.com/rust-lang/hashbrown/blob/main/src/raw.rs
 import std;
+@[testing] const testing = std.testing;
 
 import "control.gh" as control;
 
@@ -86,52 +87,53 @@ pub const capacity_to_buckets = fn(cap: usize, table_layout: TableLayout): Optio
 test capacity_to_buckets {
     const words = TableLayout.new(u64);
     // Small tables keep at least one bucket empty
-    @expect(capacity_to_buckets(1, words)? == 4);
-    @expect(capacity_to_buckets(3, words)? == 4);
-    @expect(capacity_to_buckets(4, words)? == 8);
-    @expect(capacity_to_buckets(7, words)? == 8);
-    @expect(capacity_to_buckets(8, words)? == 16);
-    @expect(capacity_to_buckets(14, words)? == 16);
+    testing.expect_equal(capacity_to_buckets(1, words)?, 4)?;
+    testing.expect_equal(capacity_to_buckets(3, words)?, 4)?;
+    testing.expect_equal(capacity_to_buckets(4, words)?, 8)?;
+    testing.expect_equal(capacity_to_buckets(7, words)?, 8)?;
+    testing.expect_equal(capacity_to_buckets(8, words)?, 16)?;
+    testing.expect_equal(capacity_to_buckets(14, words)?, 16)?;
 
     // Larger tables load up to 7/8
-    @expect(capacity_to_buckets(15, words)? == 32);
-    @expect(capacity_to_buckets(28, words)? == 32);
-    @expect(capacity_to_buckets(29, words)? == 64);
-    @expect(capacity_to_buckets(100, words)? == 128);
-    @expect(capacity_to_buckets(1 << 20, words)? == 1 << 21);
+    testing.expect_equal(capacity_to_buckets(15, words)?, 32)?;
+    testing.expect_equal(capacity_to_buckets(28, words)?, 32)?;
+    testing.expect_equal(capacity_to_buckets(29, words)?, 64)?;
+    testing.expect_equal(capacity_to_buckets(100, words)?, 128)?;
+    testing.expect(capacity_to_buckets(1 << 20, words)? == 1 << 21)?;
 }
 
 /// Verifies that `buckets * @sizeOf(T) >= ctrl_align` and `buckets` is a power of two.
-@[testing] const check_minimum_buckets = fn(comptime T: type): void {
+@[testing] const check_minimum_buckets = fn(comptime T: type): testing.Check {
     const layout = TableLayout.new(T);
     let buckets = capacity_to_buckets(1, layout).unwrap();
-    @expect(buckets * @sizeOf(T) >= layout.ctrl_align);
-    @expect(math.is_power_of_two(buckets));
+    testing.expect(buckets * @sizeOf(T) >= layout.ctrl_align)?;
+    testing.expect(math.is_power_of_two(buckets))?;
+    return .ok;
 };
 
 test capacity_to_buckets "fills the control alignment for small types" {
-    check_minimum_buckets(u8);
-    check_minimum_buckets(u16);
-    check_minimum_buckets([3]u8);
-    check_minimum_buckets(u32);
-    @expect(capacity_to_buckets(1, .new(u8))? == Group.WIDTH);
+    check_minimum_buckets(u8)?;
+    check_minimum_buckets(u16)?;
+    check_minimum_buckets([3]u8)?;
+    check_minimum_buckets(u32)?;
+    testing.expect_equal(capacity_to_buckets(1, .new(u8))?, Group.WIDTH)?;
 }
 
 test capacity_to_buckets "leaves room for the requested capacity" {
     const words = TableLayout.new(u64);
     for (1..200) |cap| {
         let buckets = capacity_to_buckets(cap, words)?;
-        @expect(math.is_power_of_two(buckets));
-        @expect(bucket_mask_to_capacity(buckets - 1) >= cap);
+        testing.expect(math.is_power_of_two(buckets))?;
+        testing.expect(bucket_mask_to_capacity(buckets - 1) >= cap)?;
     }
 }
 
 test capacity_to_buckets "overflow" {
     const words = TableLayout.new(u64);
     // `cap * 8` overflows
-    @expect(capacity_to_buckets(math.max_int(usize) / 8 + 1, words).is_none());
+    testing.expect(capacity_to_buckets(math.max_int(usize) / 8 + 1, words).is_none())?;
     // The `/ 7` keeps the next power of two in range
-    @expect(capacity_to_buckets(math.max_int(usize) / 8, words).is_some());
+    testing.expect(capacity_to_buckets(math.max_int(usize) / 8, words).is_some())?;
 }
 
 /// `maximum_buckets_in` relies on the property that for non-ZST `T`, any
@@ -167,14 +169,14 @@ test capacity_to_buckets "overflow" {
 
 test bucket_mask_to_capacity {
     // 1, 2, 4 and 8 buckets keep one empty
-    @expect(bucket_mask_to_capacity(0) == 0);
-    @expect(bucket_mask_to_capacity(1) == 1);
-    @expect(bucket_mask_to_capacity(3) == 3);
-    @expect(bucket_mask_to_capacity(7) == 7);
+    testing.expect_equal(bucket_mask_to_capacity(0), 0)?;
+    testing.expect_equal(bucket_mask_to_capacity(1), 1)?;
+    testing.expect_equal(bucket_mask_to_capacity(3), 3)?;
+    testing.expect_equal(bucket_mask_to_capacity(7), 7)?;
     // Larger tables keep 1/8 empty
-    @expect(bucket_mask_to_capacity(15) == 14);
-    @expect(bucket_mask_to_capacity(31) == 28);
-    @expect(bucket_mask_to_capacity(1023) == 896);
+    testing.expect_equal(bucket_mask_to_capacity(15), 14)?;
+    testing.expect_equal(bucket_mask_to_capacity(31), 28)?;
+    testing.expect_equal(bucket_mask_to_capacity(1023), 896)?;
 }
 
 /// Helper which allows the max calculation for `ctrl_align` to be statically computed for each `T`
@@ -192,16 +194,16 @@ pub const TableLayout = struct {
 
     test new {
         let small = new(u8);
-        @expect(small.size == 1 and small.ctrl_align == Group.WIDTH);
+        testing.expect(small.size == 1 and small.ctrl_align == Group.WIDTH)?;
 
         let word = new(u64);
-        @expect(word.size == 8 and word.ctrl_align == @max(8, Group.WIDTH));
+        testing.expect(word.size == 8 and word.ctrl_align == @max(8, Group.WIDTH))?;
 
         const Wide = struct { a: u64, b: u8 };
 
         let wide = new(Wide);
-        @expect(wide.size == @sizeOf(Wide));
-        @expect(wide.ctrl_align == @max(@alignOf(Wide), Group.WIDTH));
+        testing.expect_equal(wide.size, @sizeOf(Wide))?;
+        testing.expect_equal(wide.ctrl_align, @max(@alignOf(Wide), Group.WIDTH))?;
     }
 
     /// Calculates the allocation layout and control-byte offset for `buckets` buckets.
@@ -227,38 +229,38 @@ pub const TableLayout = struct {
     test calculate_layout_for {
         // Data fills the front exactly, with control bytes for every bucket plus a mirrored group
         let words = new(u32).calculate_layout_for(8)?;
-        @expect(words.1 == 32);
-        @expect(words.0.size == 32 + 8 + Group.WIDTH);
-        @expect(words.0.align.to_byte_units() == @max(4, Group.WIDTH));
+        testing.expect_equal(words.1, 32)?;
+        testing.expect_equal(words.0.size, 32 + 8 + Group.WIDTH)?;
+        testing.expect_equal(words.0.align.to_byte_units(), @max(4, Group.WIDTH))?;
 
         // Data that doesn't end on the control alignment is padded up to it
         let odd = new([3]u8).calculate_layout_for(4)?;
-        @expect(odd.1 == 16);
-        @expect(odd.0.size == 16 + 4 + Group.WIDTH);
-        @expect(odd.0.align.to_byte_units() == Group.WIDTH);
+        testing.expect_equal(odd.1, 16)?;
+        testing.expect_equal(odd.0.size, 16 + 4 + Group.WIDTH)?;
+        testing.expect_equal(odd.0.align.to_byte_units(), Group.WIDTH)?;
     }
 
     test calculate_layout_for "zero-sized types have no data section" {
         const Empty = struct {};
 
         let layout = new(Empty).calculate_layout_for(16)?;
-        @expect(layout.1 == 0);
-        @expect(layout.0.size == 16 + Group.WIDTH);
-        @expect(layout.0.align.to_byte_units() == Group.WIDTH);
+        testing.expect_equal(layout.1, 0)?;
+        testing.expect_equal(layout.0.size, 16 + Group.WIDTH)?;
+        testing.expect_equal(layout.0.align.to_byte_units(), Group.WIDTH)?;
     }
 
     test calculate_layout_for "overflow" {
         const quarter = math.max_int(usize) / 4 + 1;
         // Overflows computing the data size
-        @expect(new(u64).calculate_layout_for(quarter).is_none());
+        testing.expect(new(u64).calculate_layout_for(quarter).is_none())?;
         // Overflows adding the control bytes
-        @expect(new(u8).calculate_layout_for(quarter * 2).is_none());
+        testing.expect(new(u8).calculate_layout_for(quarter * 2).is_none())?;
         // Fits in `usize` but goes past the max of `isize`
-        @expect(new(u16).calculate_layout_for(quarter).is_none());
-        @expect(new(u8).calculate_layout_for(quarter).is_none());
+        testing.expect(new(u16).calculate_layout_for(quarter).is_none())?;
+        testing.expect(new(u8).calculate_layout_for(quarter).is_none())?;
         // Half of that fits
         let fits = new(u8).calculate_layout_for(quarter / 2)?;
-        @expect(fits.0.size == quarter + Group.WIDTH);
+        testing.expect_equal(fits.0.size, quarter + Group.WIDTH)?;
     }
 };
 
@@ -430,17 +432,17 @@ test Bucket "indexes back from the base" {
 
     for (0..4) |i| {
         let bucket = B.from_base_index(base, i);
-        @expect(bucket.to_base_index(base) == i);
-        @expect(bucket.as_ptr() == ^mut data[3 - i]);
-        @expect(bucket.read() == @intCast(u32, i) * 10);
-        @expect(bucket.as_ref() == @intCast(u32, i) * 10);
+        testing.expect_equal(bucket.to_base_index(base), i)?;
+        testing.expect_equal(bucket.as_ptr(), ^mut data[3 - i])?;
+        testing.expect_equal(bucket.read(), @intCast(u32, i) * 10)?;
+        testing.expect(bucket.as_ref() == @intCast(u32, i) * 10)?;
     }
 
     // `next_n` walks towards higher indices, which are lower addresses
     let first = B.from_base_index(base, 0);
-    @expect(first.next_n(0).to_base_index(base) == 0);
-    @expect(first.next_n(3).to_base_index(base) == 3);
-    @expect(B.from_base_index(base, 1).next_n(2).read() == 30);
+    testing.expect_equal(first.next_n(0).to_base_index(base), 0)?;
+    testing.expect_equal(first.next_n(3).to_base_index(base), 3)?;
+    testing.expect_equal(B.from_base_index(base, 1).next_n(2).read(), 30)?;
 }
 
 test Bucket "writes through to its element" {
@@ -451,10 +453,10 @@ test Bucket "writes through to its element" {
     B.from_base_index(base, 0).write(7);
     B.from_base_index(base, 2).write(9);
     B.from_base_index(base, 3).as_ref() += 5;
-    @expect(data[3] == 7);
-    @expect(data[2] == 0);
-    @expect(data[1] == 9);
-    @expect(data[0] == 5);
+    testing.expect_equal(data[3], 7)?;
+    testing.expect_equal(data[2], 0)?;
+    testing.expect_equal(data[1], 9)?;
+    testing.expect_equal(data[0], 5)?;
 }
 
 test Bucket "of a ZST tracks its index" {
@@ -463,9 +465,9 @@ test Bucket "of a ZST tracks its index" {
     const B = Bucket(Empty);
     let base: ^mut Empty = @ptrFromInt(1);
     let bucket = B.from_base_index(base, 5);
-    @expect(bucket.to_base_index(base) == 5);
-    @expect(bucket.next_n(2).to_base_index(base) == 7);
-    @expect(@intFromPtr(bucket.as_ptr()) == @alignOf(Empty));
+    testing.expect_equal(bucket.to_base_index(base), 5)?;
+    testing.expect_equal(bucket.next_n(2).to_base_index(base), 7)?;
+    testing.expect_equal(@intFromPtr(bucket.as_ptr()), @alignOf(Empty))?;
     bucket.write(.{});
     _ = bucket.read();
 }

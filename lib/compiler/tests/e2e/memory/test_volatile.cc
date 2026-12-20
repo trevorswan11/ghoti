@@ -187,7 +187,7 @@ TEST_CASE("volatile qualifies a value, never a pointer, reference, slice, or arr
     SECTION("An alias is checked by what it names") {
         CHECK(helpers::resolve_diags("const P = ^u32; const f = fn(): void { let p: volatile P = "
                                      "undefined; _ = p; };")
-                  .message_contains("`volatile` can't qualify '^u32' itself"));
+                  .has_code(sema::error::ILLEGAL_VOLATILE_QUALIFIER));
     }
 }
 

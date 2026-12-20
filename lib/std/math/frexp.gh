@@ -2,6 +2,7 @@
 //!
 //! https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/std/math/frexp.zig
 import std;
+@[testing] const testing = std.testing;
 
 const math = std.math;
 
@@ -99,54 +100,54 @@ test frexp {
         // value == significand * (2 ^ exponent)
         x = @as(T, 1234.5678);
         result = frexp(x);
-        @expect(result.exponent == 11);
-        @expect(math.approx_eq_abs(T, @as(T, 0.602816), result.significand, @as(T, 1e-4)));
-        @expect(x == math.ldexp(result.significand, result.exponent));
+        testing.expect_equal(result.exponent, 11)?;
+        testing.expect(math.approx_eq_abs(T, @as(T, 0.602816), result.significand, @as(T, 1e-4)))?;
+        testing.expect_equal(x, math.ldexp(result.significand, result.exponent))?;
 
         // float maximum
         x = math.float_max(T);
         result = frexp(x);
-        @expect(result.exponent == max_exponent);
-        @expect(result.significand == @as(T, 1.0) - math.float_eps(T) / @as(T, 2.0));
-        @expect(x == math.ldexp(result.significand, result.exponent));
+        testing.expect_equal(result.exponent, max_exponent)?;
+        testing.expect_equal(result.significand, @as(T, 1.0) - math.float_eps(T) / @as(T, 2.0))?;
+        testing.expect_equal(x, math.ldexp(result.significand, result.exponent))?;
 
         // float minimum
         x = math.float_min(T);
         result = frexp(x);
-        @expect(result.exponent == min_exponent);
-        @expect(result.significand == @as(T, 0.5));
-        @expect(x == math.ldexp(result.significand, result.exponent));
+        testing.expect_equal(result.exponent, min_exponent)?;
+        testing.expect_equal(result.significand, @as(T, 0.5))?;
+        testing.expect_equal(x, math.ldexp(result.significand, result.exponent))?;
 
         // float true minimum
         // subnormal -> {normal, exponent}
         x = math.float_true_min(T);
         result = frexp(x);
-        @expect(result.exponent == truemin_exponent);
-        @expect(result.significand == @as(T, 0.5));
-        @expect(x == math.ldexp(result.significand, result.exponent));
+        testing.expect_equal(result.exponent, truemin_exponent)?;
+        testing.expect_equal(result.significand, @as(T, 0.5))?;
+        testing.expect_equal(x, math.ldexp(result.significand, result.exponent))?;
 
         // infinity -> {infinity, zero} (+)
         result = frexp(math.inf(T));
-        @expect(result.exponent == 0);
-        @expect(math.is_positive_inf(result.significand));
+        testing.expect_equal(result.exponent, 0)?;
+        testing.expect(math.is_positive_inf(result.significand))?;
 
         // infinity -> {infinity, zero} (-)
         result = frexp(-math.inf(T));
-        @expect(result.exponent == 0);
-        @expect(math.is_negative_inf(result.significand));
+        testing.expect_equal(result.exponent, 0)?;
+        testing.expect(math.is_negative_inf(result.significand))?;
 
         // zero -> {zero, zero} (+)
         result = frexp(@as(T, 0.0));
-        @expect(result.exponent == 0);
-        @expect(math.is_positive_zero(result.significand));
+        testing.expect_equal(result.exponent, 0)?;
+        testing.expect(math.is_positive_zero(result.significand))?;
 
         // zero -> {zero, zero} (-)
         result = frexp(@as(T, -0.0));
-        @expect(result.exponent == 0);
-        @expect(math.is_negative_zero(result.significand));
+        testing.expect_equal(result.exponent, 0)?;
+        testing.expect(math.is_negative_zero(result.significand))?;
 
         // nan -> {nan, undefined}
         result = frexp(math.nan(T));
-        @expect(math.is_nan(result.significand));
+        testing.expect(math.is_nan(result.significand))?;
     }
 }

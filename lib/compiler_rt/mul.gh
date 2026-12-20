@@ -7,6 +7,7 @@
 //! https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/compiler_rt/mulodi4_test.zig
 //! https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/compiler_rt/muloti4_test.zig
 import std;
+@[testing] const testing = std.testing;
 import "compiler_rt.gh" as compiler_rt;
 
 const math = std.math;
@@ -37,7 +38,7 @@ const __mulsi3 = fn(a: i32, b: i32) callconv(.c): i32 {
 test __mulsi3 {
     import "cases/mul/mulsi3.gh" as mulsi3_cases;
     for (mulsi3_cases.cases) |case| {
-        @expect(__mulsi3(case.a, case.b) == case.result);
+        testing.expect_equal(__mulsi3(case.a, case.b), case.result)?;
     }
 }
 
@@ -55,9 +56,9 @@ const __muldi3 = fn(a: i64, b: i64) callconv(.c): i64 {
 test __muldi3 {
     import "cases/mul/muldi3.gh" as muldi3_cases;
     for (muldi3_cases.cases) |case| {
-        @expect(__muldi3(case.a, case.b) == case.expected);
-        @expect(mul_x(i64, case.a, case.b) == case.expected);
-        @expect(mul_shift_add(i64, case.a, case.b) == case.expected);
+        testing.expect_equal(__muldi3(case.a, case.b), case.expected)?;
+        testing.expect_equal(mul_x(i64, case.a, case.b), case.expected)?;
+        testing.expect_equal(mul_shift_add(i64, case.a, case.b), case.expected)?;
     }
 }
 
@@ -68,7 +69,7 @@ const __multi3 = fn(a: i128, b: i128) callconv(.c): i128 {
 test __multi3 {
     import "cases/mul/multi3.gh" as multi3_cases;
     for (multi3_cases.cases) |case| {
-        @expect(__multi3(case.a, case.b) == case.expected);
+        testing.expect_equal(__multi3(case.a, case.b), case.expected)?;
     }
 }
 
@@ -173,38 +174,39 @@ const __muloti4 = fn(a: i128, b: i128, overflow: ^mut c_int) callconv(.c): i128 
     comptime ST: type,
     actual: extern fn(a: ST, b: ST, overflow: ^mut c_int) callconv(.c): ST,
     case: auto,
-): void {
+): testing.Check {
     let mut overflow: c_int = undefined;
     let x = actual(case.a, case.b, ^mut overflow);
-    @expect(overflow == case.expected_overflow);
-    @expect(case.expected_overflow != 0 or x == case.expected);
+    testing.expect_equal(overflow, case.expected_overflow)?;
+    testing.expect(case.expected_overflow != 0 or x == case.expected)?;
 
     let small = mulo_xi4_generic_small(ST, case.a, case.b, ^mut overflow);
-    @expect(overflow == case.expected_overflow);
-    @expect(case.expected_overflow != 0 or small == case.expected);
+    testing.expect_equal(overflow, case.expected_overflow)?;
+    testing.expect(case.expected_overflow != 0 or small == case.expected)?;
 
     let fast = mulo_xi4_generic_fast(ST, case.a, case.b, ^mut overflow);
-    @expect(overflow == case.expected_overflow);
-    @expect(case.expected_overflow != 0 or fast == case.expected);
+    testing.expect_equal(overflow, case.expected_overflow)?;
+    testing.expect(case.expected_overflow != 0 or fast == case.expected)?;
+    return .ok;
 };
 
 test __mulosi4 {
     import "cases/mul/mulosi4.gh" as mulosi4_cases;
     for (mulosi4_cases.cases) |case| {
-        test_mulo(i32, __mulosi4, case);
+        test_mulo(i32, __mulosi4, case)?;
     }
 }
 
 test __mulodi4 {
     import "cases/mul/mulodi4.gh" as mulodi4_cases;
     for (mulodi4_cases.cases) |case| {
-        test_mulo(i64, __mulodi4, case);
+        test_mulo(i64, __mulodi4, case)?;
     }
 }
 
 test __muloti4 {
     import "cases/mul/muloti4.gh" as muloti4_cases;
     for (muloti4_cases.cases) |case| {
-        test_mulo(i128, __muloti4, case);
+        test_mulo(i128, __muloti4, case)?;
     }
 }

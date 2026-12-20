@@ -1,4 +1,5 @@
 import std;
+@[testing] const testing = std.testing;
 
 /// An integer that is never zero.
 /// `Option(NonZero(T))` has the same size as `T`, representing `.none` as `0`.
@@ -73,63 +74,63 @@ impl(T: type) std.fmt.Debug for NonZero(T) where T: std.fmt.Debug {
 
 test NonZero "an Option of it is the size of its integer" {
     unroll for ([_]type{ u8, i8, u16, i16, u32, i32, u64, i64, u128, i128, usize, isize }) |T| {
-        @expect(@sizeOf(NonZero(T)) == @sizeOf(T));
-        @expect(@sizeOf(std.Option(NonZero(T))) == @sizeOf(T));
-        @expect(@alignOf(std.Option(NonZero(T))) == @alignOf(T));
+        testing.expect_equal(@sizeOf(NonZero(T)), @sizeOf(T))?;
+        testing.expect_equal(@sizeOf(std.Option(NonZero(T))), @sizeOf(T))?;
+        testing.expect_equal(@alignOf(std.Option(NonZero(T))), @alignOf(T))?;
     }
 }
 
 test NonZero "new refuses zero" {
-    @expect(NonZero(u32).new(0).is_none());
-    @expect(NonZero(u32).new(7).unwrap().get() == 7);
-    @expect(NonZero(i8).new(-1).unwrap().get() == -1);
-    @expect(NonZero(u8).new_unchecked(255).get() == 255);
+    testing.expect(NonZero(u32).new(0).is_none())?;
+    testing.expect_equal(NonZero(u32).new(7).unwrap().get(), 7)?;
+    testing.expect_equal(NonZero(i8).new(-1).unwrap().get(), -1)?;
+    testing.expect_equal(NonZero(u8).new_unchecked(255).get(), 255)?;
 }
 
 test NonZero "none is zero" {
     let some: std.Option(NonZero(u32)) = NonZero(u32).new(9);
     let none: std.Option(NonZero(u32)) = .none;
-    @expect(*@ptrCast(^u32, ^some) == 9);
-    @expect(*@ptrCast(^u32, ^none) == 0);
+    testing.expect_equal(*@ptrCast(^u32, ^some), 9)?;
+    testing.expect_equal(*@ptrCast(^u32, ^none), 0)?;
 }
 
 test NonZero "checked arithmetic is none on overflow and on zero" {
     const five = NonZero(u8).new_unchecked(5);
-    @expect(five.checked_add(250).unwrap().get() == 255);
-    @expect(five.checked_add(251).is_none());
-    @expect(five.checked_sub(5).is_none());
-    @expect(five.checked_sub(6).is_none());
-    @expect(five.checked_sub(4).unwrap().get() == 1);
-    @expect(five.checked_mul(.new_unchecked(51)).unwrap().get() == 255);
-    @expect(five.checked_mul(.new_unchecked(52)).is_none());
+    testing.expect_equal(five.checked_add(250).unwrap().get(), 255)?;
+    testing.expect(five.checked_add(251).is_none())?;
+    testing.expect(five.checked_sub(5).is_none())?;
+    testing.expect(five.checked_sub(6).is_none())?;
+    testing.expect_equal(five.checked_sub(4).unwrap().get(), 1)?;
+    testing.expect_equal(five.checked_mul(.new_unchecked(51)).unwrap().get(), 255)?;
+    testing.expect(five.checked_mul(.new_unchecked(52)).is_none())?;
 
     const minus = NonZero(i8).new_unchecked(-5);
-    @expect(minus.checked_add(5).is_none());
-    @expect(minus.checked_add(4).unwrap().get() == -1);
+    testing.expect(minus.checked_add(5).is_none())?;
+    testing.expect_equal(minus.checked_add(4).unwrap().get(), -1)?;
 }
 
 test NonZero "saturating arithmetic stays in range" {
     const big = NonZero(u8).new_unchecked(200);
-    @expect(big.saturating_add(100).get() == 255);
-    @expect(big.saturating_add(0).get() == 200);
-    @expect(big.saturating_mul(.new_unchecked(2)).get() == 255);
+    testing.expect_equal(big.saturating_add(100).get(), 255)?;
+    testing.expect_equal(big.saturating_add(0).get(), 200)?;
+    testing.expect_equal(big.saturating_mul(.new_unchecked(2)).get(), 255)?;
     const low = NonZero(i8).new_unchecked(-100);
-    @expect(low.saturating_mul(.new_unchecked(2)).get() == -128);
-    @expect(low.saturating_mul(.new_unchecked(-2)).get() == 127);
+    testing.expect_equal(low.saturating_mul(.new_unchecked(2)).get(), -128)?;
+    testing.expect_equal(low.saturating_mul(.new_unchecked(-2)).get(), 127)?;
 }
 
 test NonZero "compares, hashes and formats as its integer" {
     const a = NonZero(u32).new_unchecked(3);
     const b = NonZero(u32).new_unchecked(4);
-    @expect(a == a and a != b and a < b and b >= a);
-    @expect(std.cmp.Comparable.max(&a, &b).get() == 4);
+    testing.expect(a == a and a != b and a < b and b >= a)?;
+    testing.expect_equal(std.cmp.Comparable.max(&a, &b).get(), 4)?;
 
     let mut hasher_a = std.hash.Fnv1a_64.new(0);
     let mut hasher_int = std.hash.Fnv1a_64.new(0);
     a.hash(&mut hasher_a);
     @as(u32, 3).hash(&mut hasher_int);
-    @expect(hasher_a.finish() == hasher_int.finish());
+    testing.expect_equal(hasher_a.finish(), hasher_int.finish())?;
 
     let mut buf: [16]u8 = undefined;
-    @expect(std.mem.eql(u8, std.fmt.buf_print(buf[..], "{} {:?}", a, b)?, "3 4"));
+    testing.expect(std.mem.eql(u8, std.fmt.buf_print(buf[..], "{} {:?}", a, b)?, "3 4"))?;
 }

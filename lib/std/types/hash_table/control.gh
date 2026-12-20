@@ -8,6 +8,7 @@
 //! - https://github.com/rust-lang/hashbrown/blob/main/src/control/group/neon.rs
 //! - https://github.com/rust-lang/hashbrown/blob/main/src/control/group/sse2.rs
 import std;
+@[testing] const testing = std.testing;
 
 /// Single tag in a control group.
 @[derive(std.cmp.PartialEquatable, std.cmp.Equatable)] pub const Tag = packed struct(u8) {
@@ -18,18 +19,18 @@ import std;
     pub const EMPTY: Tag = @fromBackingInt(0b1111_1111);
 
     test EMPTY {
-        @expect(EMPTY.fingerprint == 0x7f);
-        @expect(EMPTY.special == 1);
-        @expect(@backingInt(EMPTY) == 0xff);
+        testing.expect_equal(EMPTY.fingerprint, 0x7f)?;
+        testing.expect_equal(EMPTY.special, 1)?;
+        testing.expect_equal(@backingInt(EMPTY), 0xff)?;
     }
 
     /// Control tag value for a deleted bucket.
     pub const DELETED: Tag = @fromBackingInt(0b1000_0000);
 
     test DELETED {
-        @expect(DELETED.fingerprint == 0);
-        @expect(DELETED.special == 1);
-        @expect(@backingInt(DELETED) == 0x80);
+        testing.expect_equal(DELETED.fingerprint, 0)?;
+        testing.expect_equal(DELETED.special, 1)?;
+        testing.expect_equal(@backingInt(DELETED), 0x80)?;
     }
 
     /// Creates a control tag representing a full bucket with the given hash.
@@ -44,9 +45,9 @@ import std;
 
     test new {
         let t = new(std.math.max_int(usize));
-        @expect(t.fingerprint == 0x7f);
-        @expect(t.special == 0);
-        @expect(@backingInt(t) == 0x7f);
+        testing.expect_equal(t.fingerprint, 0x7f)?;
+        testing.expect_equal(t.special, 0)?;
+        testing.expect_equal(@backingInt(t), 0x7f)?;
     }
 
     /// Checks whether a control tag represents a full bucket (top bit is clear).
@@ -55,9 +56,9 @@ import std;
     };
 
     test is_full {
-        @expect(!EMPTY.is_full());
-        @expect(!DELETED.is_full());
-        @expect(Tag.new(0x7f7f7f7f7f7f7f7f).is_full());
+        testing.expect(!EMPTY.is_full())?;
+        testing.expect(!DELETED.is_full())?;
+        testing.expect(Tag.new(0x7f7f7f7f7f7f7f7f).is_full())?;
     }
 
     /// Checks whether a control tag represents a special value (top bit is set).
@@ -66,9 +67,9 @@ import std;
     };
 
     test is_special {
-        @expect(EMPTY.is_special());
-        @expect(DELETED.is_special());
-        @expect(!Tag.new(0x7f7f7f7f7f7f7f7f).is_special());
+        testing.expect(EMPTY.is_special())?;
+        testing.expect(DELETED.is_special())?;
+        testing.expect(!Tag.new(0x7f7f7f7f7f7f7f7f).is_special())?;
     }
 
     /// Checks whether a special control value is EMPTY (just check 1 bit).
@@ -78,8 +79,8 @@ import std;
     };
 
     test special_is_empty {
-        @expect(EMPTY.special_is_empty());
-        @expect(!DELETED.special_is_empty());
+        testing.expect(EMPTY.special_is_empty())?;
+        testing.expect(!DELETED.special_is_empty())?;
     }
 };
 
@@ -99,15 +100,17 @@ test TagSliceExt {
     let mut backing: [10]Tag = undefined;
     let mut tags: []mut Tag = backing[..];
     tags.fill_tag(.EMPTY);
-    @expect(std.mem.eql(Tag, tags, @splat([10]Tag, Tag.EMPTY)[..]));
+    testing.expect(std.mem.eql(Tag, tags, @splat([10]Tag, Tag.EMPTY)[..]))?;
 }
 
 test TagSliceExt "fills a temporary slice" {
     let mut backing: [8]Tag = @splat(Tag.EMPTY);
     backing[..4].fill_tag(.DELETED);
-    @expect(backing[3] == Tag.DELETED and backing[4] == Tag.EMPTY);
+    testing.expect(backing[3] == Tag.DELETED and backing[4] == Tag.EMPTY)?;
     backing[2..6].fill_empty();
-    @expect(backing[1] == Tag.DELETED and backing[2] == Tag.EMPTY and backing[5] == Tag.EMPTY);
+    testing.expect(
+        backing[1] == Tag.DELETED and backing[2] == Tag.EMPTY and backing[5] == Tag.EMPTY,
+    )?;
 }
 
 impl TagSliceExt for []mut Tag {
@@ -188,34 +191,34 @@ pub const BitMask = fn(
 test BitMask {
     const M = BitMask(u16, 1, 0xffff, 0xffff);
     let m: M = .{ .word = 0b0010_1000 };
-    @expect(m.any_bit_set());
-    @expect(!(M{ .word = 0 }).any_bit_set());
-    @expect(m.lowest_set_bit()? == 3);
-    @expect((M{ .word = 0 }).lowest_set_bit() == .none);
-    @expect(m.trailing_zeros() == 3);
-    @expect(m.leading_zeros() == 10);
-    @expect(m.remove_lowest_bit().word == 0b0010_0000);
-    @expect(m.invert().word == 0xffd7);
+    testing.expect(m.any_bit_set())?;
+    testing.expect(!(M{ .word = 0 }).any_bit_set())?;
+    testing.expect_equal(m.lowest_set_bit()?, 3)?;
+    testing.expect_equal((M{ .word = 0 }).lowest_set_bit(), .none)?;
+    testing.expect_equal(m.trailing_zeros(), 3)?;
+    testing.expect_equal(m.leading_zeros(), 10)?;
+    testing.expect_equal(m.remove_lowest_bit().word, 0b0010_0000)?;
+    testing.expect_equal(m.invert().word, 0xffd7)?;
 
     let mut it = m.iter();
-    @expect(it.next()? == 3);
-    @expect(it.next()? == 5);
-    @expect(it.next() == .none);
+    testing.expect_equal(it.next()?, 3)?;
+    testing.expect_equal(it.next()?, 5)?;
+    testing.expect_equal(it.next(), .none)?;
 }
 
 test BitMask "with a byte stride" {
     const M = BitMask(u64, 8, 0x8080_8080_8080_8080, 0x8080_8080_8080_8080);
     // Elements 1 and 6 set, element 6 with stray low bits as NEON produces
     let m: M = .{ .word = 0x00ff_0000_0000_8000 };
-    @expect(m.lowest_set_bit()? == 1);
-    @expect(m.trailing_zeros() == 1);
-    @expect(m.leading_zeros() == 1);
-    @expect((M{ .word = 0 }).trailing_zeros() == 8);
+    testing.expect_equal(m.lowest_set_bit()?, 1)?;
+    testing.expect_equal(m.trailing_zeros(), 1)?;
+    testing.expect_equal(m.leading_zeros(), 1)?;
+    testing.expect_equal((M{ .word = 0 }).trailing_zeros(), 8)?;
 
     let mut it = m.iter();
-    @expect(it.next()? == 1);
-    @expect(it.next()? == 6);
-    @expect(it.next() == .none);
+    testing.expect_equal(it.next()?, 1)?;
+    testing.expect_equal(it.next()?, 6)?;
+    testing.expect_equal(it.next(), .none)?;
 }
 
 /// Iterator over the indices of the set elements of a `BitMask`.
@@ -311,7 +314,7 @@ pub const Sse2Group = struct {
 };
 
 /// Checks a backend's matches on the first `G.WIDTH` bytes of `bytes` against a reference.
-@[testing] const check_group = fn(comptime G: type, bytes: []u8): void {
+@[testing] const check_group = fn(comptime G: type, bytes: []u8): testing.Check {
     let ptr = @ptrCast(^Tag, bytes.ptr);
     let g: G = .load(ptr);
     let probe: Tag = .new(0x5a00_0000_0000_0000);
@@ -328,29 +331,30 @@ pub const Sse2Group = struct {
     let all = if (G.WIDTH == @bitSizeOf(usize)) std.math.max_int(usize)
         else (1uz << @intCast(u6, G.WIDTH)) - 1;
 
-    @expect(collect(G, g.match_empty()) == want_empty);
-    @expect(collect(G, g.match_empty_or_deleted()) == want_special);
-    @expect(collect(G, g.match_full()) == all & ~want_special);
+    testing.expect_equal(collect(G, g.match_empty()), want_empty)?;
+    testing.expect_equal(collect(G, g.match_empty_or_deleted()), want_special)?;
+    testing.expect_equal(collect(G, g.match_full()), all & ~want_special)?;
 
     // The generic backend may report a false positive, but never misses
     let got_tag = collect(G, g.match_tag(probe));
     if comptime (G == GenericGroup) {
-        @expect(got_tag & want_tag == want_tag);
+        testing.expect_equal(got_tag & want_tag, want_tag)?;
     } else {
-        @expect(got_tag == want_tag);
+        testing.expect_equal(got_tag, want_tag)?;
     }
 
     let converted = g.convert_special_to_empty_and_full_to_deleted();
     @[align(16)] let mut out: [16]u8 = @splat(0);
     converted.store_aligned(@alignCast(^align(G.WIDTH) mut Tag, @ptrCast(^mut Tag, ^mut out)));
     for (0..G.WIDTH) |i| {
-        @expect(out[i] == if (bytes[i] & 0x80 != 0) 0xff else 0x80);
+        testing.expect(out[i] == if (bytes[i] & 0x80 != 0) 0xff else 0x80)?;
     }
 
     // Round trip: the old special tags are now the empty ones and nothing is full
     let back = G.load_aligned(@alignCast(^align(G.WIDTH) Tag, @ptrCast(^Tag, ^out)));
-    @expect(collect(G, back.match_empty()) == want_special);
-    @expect(!back.match_full().any_bit_set());
+    testing.expect_equal(collect(G, back.match_empty()), want_special)?;
+    testing.expect(!back.match_full().any_bit_set())?;
+    return .ok;
 };
 
 /// 16-byte control groups mixing `Tag.EMPTY` (`0xff`), `Tag.DELETED` (`0x80`), and full tags.
@@ -367,7 +371,7 @@ pub const Sse2Group = struct {
 
 test Sse2Group {
     for (group_patterns) |p| {
-        check_group(Sse2Group, p);
+        check_group(Sse2Group, p)?;
     }
 }
 
@@ -443,7 +447,7 @@ pub const NeonGroup = struct {
 
 test NeonGroup {
     for (group_patterns) |p| {
-        check_group(NeonGroup, p);
+        check_group(NeonGroup, p)?;
     }
 }
 
@@ -528,7 +532,7 @@ pub const GenericGroup = struct {
 
 test GenericGroup {
     for (group_patterns) |p| {
-        check_group(GenericGroup, p);
+        check_group(GenericGroup, p)?;
     }
 }
 
@@ -546,8 +550,8 @@ test Group "loads unaligned" {
     buf[3] = 0xff;
     buf[5] = 0x80;
     let g = Group.load(@ptrCast(^Tag, ^buf[1]));
-    @expect(g.match_empty().lowest_set_bit()? == 2);
-    @expect(g.match_empty_or_deleted().leading_zeros() == Group.WIDTH - 5);
+    testing.expect_equal(g.match_empty().lowest_set_bit()?, 2)?;
+    testing.expect_equal(g.match_empty_or_deleted().leading_zeros(), Group.WIDTH - 5)?;
 }
 
 /// Primary hash function, used to select the initial bucket to probe from.
@@ -581,14 +585,14 @@ pub const ProbeSeq = struct {
         const mask = 8 * Group.WIDTH - 1;
         let mut seq: ProbeSeq = .{ .pos = 3, .stride = 0 };
         seq.move_next(mask);
-        @expect(seq.stride == Group.WIDTH and seq.pos == 3 + Group.WIDTH);
+        testing.expect(seq.stride == Group.WIDTH and seq.pos == 3 + Group.WIDTH)?;
         seq.move_next(mask);
-        @expect(seq.stride == 2 * Group.WIDTH and seq.pos == 3 + 3 * Group.WIDTH);
+        testing.expect(seq.stride == 2 * Group.WIDTH and seq.pos == 3 + 3 * Group.WIDTH)?;
 
         // Wraps around the end of the table
         seq.move_next(mask);
         seq.move_next(mask);
-        @expect(seq.pos == (3 + 10 * Group.WIDTH) & mask);
+        testing.expect_equal(seq.pos, (3 + 10 * Group.WIDTH) & mask)?;
     }
 };
 
@@ -601,13 +605,13 @@ test ProbeSeq "visits every group exactly once" {
         for (0..groups) |i| {
             if (i != 0) seq.move_next(mask);
             // Every position stays `start` modulo the group width
-            @expect(seq.pos % Group.WIDTH == start % Group.WIDTH);
+            testing.expect_equal(seq.pos % Group.WIDTH, start % Group.WIDTH)?;
             let group = seq.pos / Group.WIDTH;
-            @expect(!seen[group]);
+            testing.expect(!seen[group])?;
             seen[group] = true;
         }
         for (seen) |s| {
-            @expect(s);
+            testing.expect(s)?;
         }
     }
 }

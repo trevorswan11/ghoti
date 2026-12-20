@@ -1,5 +1,6 @@
 //! Single-threaded event loop driving a root future, spawned tasks, timers, and I/O
 import std;
+@[testing] const testing = std.testing;
 import "combinators.gh" as combinators;
 
 const Context = builtin.Context;
@@ -400,9 +401,9 @@ test Loop "a virtual clock jumps straight to each deadline, in order" {
     defer ev.deinit();
     let mut log: Log = .{};
     let out = ev.run(spawn_three(&mut ev, &mut log))??;
-    @expect(out == 3 + 10 + 200);
-    @expect(log.is(&.{ 1, 2, 3 }));
-    @expect(ev.now().nanos == Duration.millis(30).nanos);
+    testing.expect_equal(out, 3 + 10 + 200)?;
+    testing.expect(log.is(&.{ 1, 2, 3 }))?;
+    testing.expect_equal(ev.now().nanos, Duration.millis(30).nanos)?;
 }
 
 /// Runs `spawn_three` on a virtual loop at compile time, returning the output plus elapsed ms
@@ -421,7 +422,7 @@ test Loop "a virtual clock jumps straight to each deadline, in order" {
 @[testing] const SPAWNED: u32 = at_compile_time();
 
 test Loop "runs tasks and timers at compile time on a virtual clock" {
-    @expect(SPAWNED == 3 + 10 + 200 + 30);
+    testing.expect_equal(SPAWNED, 3 + 10 + 200 + 30)?;
 }
 
 @cfg (std.os.HAS_BACKEND) {
@@ -567,9 +568,9 @@ test Task "cancelling a task runs its cleanups and gives nothing" {
     let mut ev = Loop.init_virtual(std.testing.allocator);
     defer ev.deinit();
     let mut log: Log = .{};
-    @expect(ev.run(cancel_one(&mut ev, &mut log))??);
-    @expect(log.is(&.{ 105 }));
-    @expect(ev.now().nanos == Duration.millis(10).nanos);
+    testing.expect(ev.run(cancel_one(&mut ev, &mut log))??)?;
+    testing.expect(log.is(&.{ 105 }))?;
+    testing.expect_equal(ev.now().nanos, Duration.millis(10).nanos)?;
 }
 
 @[testing] const cancel_finished = async fn(
@@ -585,7 +586,7 @@ test Task "cancelling a task that finished anyway gives its output" {
     let mut ev = Loop.init_virtual(std.testing.allocator);
     defer ev.deinit();
     let mut log: Log = .{};
-    @expect(ev.run(cancel_finished(&mut ev, &mut log))??? == 7);
+    testing.expect_equal(ev.run(cancel_finished(&mut ev, &mut log))???, 7)?;
 }
 
 @[testing] const detach_one = async fn(ev: &mut Loop, log: &mut Log): std.Result(void, AllocError) {
@@ -599,8 +600,8 @@ test Task "a detached task runs on and frees itself" {
     defer ev.deinit();
     let mut log: Log = .{};
     ev.run(detach_one(&mut ev, &mut log))??;
-    @expect(log.is(&.{ 4 }));
-    @expect(ev.tasks == 0);
+    testing.expect(log.is(&.{ 4 }))?;
+    testing.expect_equal(ev.tasks, 0)?;
 }
 
 /// Future returned by `Task.cancel`
@@ -707,8 +708,8 @@ test Group "waits for every task" {
     let mut ev = Loop.init_virtual(std.testing.allocator);
     defer ev.deinit();
     let mut log: Log = .{};
-    @expect(ev.run(group_wait(&mut ev, &mut log))?? == 20);
-    @expect(log.is(&.{ 1, 2 }));
+    testing.expect_equal(ev.run(group_wait(&mut ev, &mut log))??, 20)?;
+    testing.expect(log.is(&.{ 1, 2 }))?;
 }
 
 @[testing]
@@ -726,8 +727,8 @@ test Group "cancelling stops the tasks still running, and runs their cleanups" {
     defer ev.deinit();
     let mut log: Log = .{};
     ev.run(group_cancel(&mut ev, &mut log))??;
-    @expect(log.is(&.{ 1, 101, 102 }));
-    @expect(ev.now().nanos == Duration.millis(10).nanos);
+    testing.expect(log.is(&.{ 1, 101, 102 }))?;
+    testing.expect_equal(ev.now().nanos, Duration.millis(10).nanos)?;
 }
 
 /// Future returned by `Group.wait` and `Group.cancel`
@@ -813,7 +814,7 @@ pub const sleep = fn(ev: &mut Loop, duration: Duration): Sleep {
 test sleep "a zero sleep is ready at once" {
     let mut ev = Loop.init_virtual(std.testing.allocator);
     defer ev.deinit();
-    @expect(ev.run(zero_sleep(&mut ev))? == 0);
+    testing.expect_equal(ev.run(zero_sleep(&mut ev))?, 0)?;
 }
 
 /// Future returned by `timeout`
@@ -874,9 +875,9 @@ test timeout "gives the output in time, and cancels the future after" {
     let mut ev = Loop.init_virtual(std.testing.allocator);
     defer ev.deinit();
     let mut log: Log = .{};
-    @expect(ev.run(in_time(&mut ev, &mut log))? == 11);
-    @expect(log.is(&.{ 1, 102 }));
-    @expect(ev.now().nanos == Duration.millis(15).nanos);
+    testing.expect_equal(ev.run(in_time(&mut ev, &mut log))?, 11)?;
+    testing.expect(log.is(&.{ 1, 102 }))?;
+    testing.expect_equal(ev.now().nanos, Duration.millis(15).nanos)?;
 }
 
 @cfg (std.os.HAS_BACKEND) {
@@ -889,6 +890,6 @@ test timeout "gives the output in time, and cancels the future after" {
         defer ev.deinit();
         let start = Instant.now();
         ev.run(real_nap(&mut ev))?;
-        @expect(start.elapsed() >= Duration.millis(2));
+        testing.expect(start.elapsed() >= Duration.millis(2))?;
     }
 }

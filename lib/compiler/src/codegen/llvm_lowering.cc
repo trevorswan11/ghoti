@@ -781,6 +781,16 @@ auto llvm_lowering::emit_context_handler_call(const gir::instruction& inst,
     auto* msg_arg{make_arg(inst.operands[msg_idx], fn_ty->getParamType(0))};
     if (!msg_arg) { return; }
 
+    // A tracked function passes its caller's whole location after everything else
+    const auto whole_idx{std::max(msg_idx, loc_idx + 2) + 1};
+    if (whole_idx < inst.operands.size()) {
+        if (auto* whole{lower_value(inst.operands[whole_idx])}) {
+            builder_.CreateCall(handler_fn, {msg_arg, whole})
+                ->setCallingConv(handler_fn->getCallingConv());
+            return;
+        }
+    }
+
     auto* loc_ty{llvm::cast<llvm::StructType>(fn_ty->getParamType(1))};
     auto* file_arg{make_arg(inst.operands[loc_idx], loc_ty->getElementType(0))};
     auto* line_v{lower_value(inst.operands[loc_idx + 1])};

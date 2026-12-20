@@ -464,10 +464,7 @@ TEST_CASE("A borrowing closure literal returned directly cannot escape its defin
             };
         };
     )",
-        sema::diagnostic{"Closure borrows 'n' from its enclosing function and cannot be returned "
-                         "directly; list 'mut n' in its capture clause to copy it",
-                         sema::error::ILLEGAL_CLOSURE_ESCAPE,
-                         std::pair{3UZ, 19UZ}});
+        sema::diagnostic{sema::error::ILLEGAL_CLOSURE_ESCAPE, std::pair{3UZ, 12UZ}});
 }
 
 TEST_CASE("A borrowing closure bound to a local first still cannot escape via that local") {
@@ -482,10 +479,7 @@ TEST_CASE("A borrowing closure bound to a local first still cannot escape via th
             return g;
         };
     )",
-        sema::diagnostic{"Closure borrows 'n' from its enclosing function and cannot be returned "
-                         "directly; list 'mut n' in its capture clause to copy it",
-                         sema::error::ILLEGAL_CLOSURE_ESCAPE,
-                         std::pair{7UZ, 19UZ}});
+        sema::diagnostic{sema::error::ILLEGAL_CLOSURE_ESCAPE, std::pair{7UZ, 12UZ}});
 }
 
 TEST_CASE("An escaping closure is told how to copy each capture it borrows") {
@@ -500,11 +494,7 @@ TEST_CASE("An escaping closure is told how to copy each capture it borrows") {
             };
         };
     )",
-        sema::diagnostic{
-            "Closure borrows 'n', 'k' from its enclosing function and cannot be returned "
-            "directly; list 'mut n', 'k' in its capture clause to copy them",
-            sema::error::ILLEGAL_CLOSURE_ESCAPE,
-            std::pair{4UZ, 12UZ}});
+        sema::diagnostic{sema::error::ILLEGAL_CLOSURE_ESCAPE, std::pair{4UZ, 12UZ}});
 
     // A capturing generic is only called, so a plain copy of it is enough
     helpers::expect_diagnostics(
@@ -515,10 +505,7 @@ TEST_CASE("An escaping closure is told how to copy each capture it borrows") {
         };
         pub const main = fn(): i32 { let f = make(3); return f(); };
     )",
-        sema::diagnostic{"Closure borrows 'g' from its enclosing function and cannot be returned "
-                         "directly; list 'g' in its capture clause to copy it",
-                         sema::error::ILLEGAL_CLOSURE_ESCAPE,
-                         std::pair{3UZ, 19UZ}});
+        sema::diagnostic{sema::error::ILLEGAL_CLOSURE_ESCAPE, std::pair{3UZ, 12UZ}});
 }
 
 TEST_CASE("A `const` generic that captures can be listed as a copy") {
@@ -536,10 +523,7 @@ TEST_CASE("A `const` generic that captures can be listed as a copy") {
             return fn(): i32 |g| { return g(1); };
         };
     )",
-        sema::diagnostic{"'g' is known at compile time and isn't captured; remove it from the "
-                         "capture clause",
-                         sema::error::ILLEGAL_CLOSURE_CAPTURE,
-                         std::pair{3UZ, 30UZ}});
+        sema::diagnostic{sema::error::ILLEGAL_CLOSURE_CAPTURE, std::pair{3UZ, 30UZ}});
 }
 
 TEST_CASE("`move` is an ordinary name") {

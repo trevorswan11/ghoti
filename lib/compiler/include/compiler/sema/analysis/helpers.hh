@@ -52,6 +52,10 @@ namespace ghoti::sema::analysis {
 [[nodiscard]] auto declares_literal(const module_t& m, const decl& d, inst_id func) -> bool;
 // Whether an attribute list holds `@[discardable]` with no condition or a `true` one
 [[nodiscard]] auto lists_discardable(const module_t& m, gsl::span<const inst_id> attrs) -> bool;
+// Whether an attribute list holds `kind`, whatever its arguments
+[[nodiscard]] auto lists_attribute(const module_t&          m,
+                                   gsl::span<const inst_id> attrs,
+                                   ast::attribute_kind      kind) -> bool;
 
 // An element as a container of `constant` mutability holds it. A pointer, reference or slice keeps
 // its own mutability, which is its pointee's
