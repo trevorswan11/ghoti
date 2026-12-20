@@ -341,6 +341,23 @@ TEST_CASE("Programs analyzed together over a frozen std layer stay apart as they
     CHECK(expected.size() == 2);
 }
 
+TEST_CASE("Freezing std leaves each module's indexed names in order with no repeats") {
+    mod::overlay_loader loader;
+    analysis            base{loader, stdx::none};
+    base.ctx->testing = true;
+    base.run(UNWRAP(mod::find_stdlib()), stdx::none);
+    // Freezing lays out every frame, analyzing the bodies nothing had, which indexes their names
+    base.layer->freeze();
+
+    base.modules->each_module([](const std::filesystem::path& path, const mod::module_t& m) {
+        const auto names{m.index.occurrences()};
+        const auto out_of_order{std::ranges::adjacent_find(
+            names, [](const auto& a, const auto& b) { return !(a.span.start < b.span.start); })};
+        INFO(path.generic_string());
+        CHECK(out_of_order == names.end());
+    });
+}
+
 TEST_CASE("A test build's tests over a frozen std layer match a flat analysis") {
     mod::overlay_loader loader;
     REQUIRE(loader.add(program_dir() / "tested.gh", R"(
