@@ -191,4 +191,107 @@ TEST_CASE("An error in a compile-time frame's body is reported where the body fa
                           sema::error::COMPILE_ERROR_REACHED));
 }
 
+TEST_CASE("A generator is a `builtin.Iterator` at compile time too") {
+    CHECK(helpers::compile_and_run(R"(
+        const count_to = gen fn(n: i32): i32 {
+            let mut i: i32 = 1;
+            while (i <= n) {
+                yield i;
+                i += 1;
+            }
+        };
+        const total = fn(it: &mut impl builtin.Iterator(Item = i32)): i32 {
+            let mut sum: i32 = 0;
+            while (it.next()) |v| { sum += v; }
+            return sum;
+        };
+        const sum_to = fn(n: i32): i32 {
+            let mut g = count_to(n);
+            return total(&mut g);
+        };
+        const SUM: i32 = sum_to(6);
+        pub const main = fn(): i32 { return SUM; };
+    )") == 21);
+}
+
+TEST_CASE("A generator held in a struct is driven in place at compile time") {
+    CHECK(helpers::compile_and_run(R"(
+        const ones = gen fn(n: i32): i32 {
+            let mut i: i32 = 0;
+            while (i < n) {
+                yield 1;
+                i += 1;
+            }
+        };
+        const Holder = struct { g: @TypeOf(ones(0)), extra: i32 };
+        const held = fn(): i32 {
+            let mut h = Holder{ .g = ones(4), .extra = 40 };
+            let mut sum: i32 = 0;
+            while (h.g.next()) |v| { sum += v; }
+            return sum + h.extra;
+        };
+        const HELD: i32 = held();
+        pub const main = fn(): i32 { return HELD; };
+    )") == 44);
+}
+
+TEST_CASE("A `gen fn` method and a pack generator run at compile time") {
+    CHECK(helpers::compile_and_run(R"(
+        const Range = struct {
+            lo: i32,
+            hi: i32,
+            pub const each = gen fn(&self, step: i32): i32 {
+                let mut i = self.lo;
+                while (i < self.hi) {
+                    yield i;
+                    i += step;
+                }
+            };
+        };
+        const each_of = gen fn(xs: i32...): i32 {
+            unroll for (xs) |x| { yield x; }
+        };
+        const both = fn(): i32 {
+            let r = Range{ .lo = 1, .hi = 10 };
+            let mut g = r.each(3);
+            let mut sum: i32 = 0;
+            while (g.next()) |v| { sum += v; }
+            let mut p = each_of(4, 5, 6);
+            let mut digits: i32 = 0;
+            while (p.next()) |v| { digits = digits * 10 + v; }
+            return sum * 1000 + digits;
+        };
+        const BOTH: i32 = both();
+        pub const main = fn(): i32 { return @rem(BOTH, 256); };
+    )") == (12 * 1'000 + 456) % 256);
+}
+
+TEST_CASE("A table a generator fills at compile time is a runtime constant") {
+    CHECK(helpers::compile_and_run(R"(
+        const squares = gen fn(n: usize): u32 {
+            let mut i: u32 = 0;
+            while (i < n) {
+                yield i * i;
+                i += 1;
+            }
+        };
+        const table = fn(comptime n: usize): [n]u32 {
+            let mut out: [n]u32 = @splat(0);
+            let mut g = squares(n);
+            let mut i: usize = 0;
+            while (g.next()) |v| {
+                out[i] = v;
+                i += 1;
+            }
+            return out;
+        };
+        const SQUARES: [6]u32 = table(6);
+        pub const main = fn(): i32 {
+            let mut sum: u32 = 0;
+            for (SQUARES) |s| { sum += s; }
+            return @intCast(i32, sum);
+        };
+    )") == 55);
+}
+
 } // namespace ghoti::tests
