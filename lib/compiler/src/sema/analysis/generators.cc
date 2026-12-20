@@ -585,6 +585,73 @@ auto analyzer::await_fixes(sema::type&       from,
     return fixes;
 }
 
+auto analyzer::is_stream(sema::type& t, const source& src) -> result<bool> {
+    auto& stream{*TRY(comp_.prelude_type("Stream", u_, src))};
+    return dyn_meets(t, stream) || TRY(comp_.implements(t, stream));
+}
+
+auto analyzer::analyze_await_iterables(inst_id inst) -> result<operand> {
+    auto        rec{record(inst)};
+    const auto& src{src_of(inst)};
+    const auto  refs{rec.refs_field()};
+    auto&       ctx{comp_.ctx()};
+    bool        streams{false};
+    bool        failed{false};
+    for (const auto r : refs) {
+        const auto written{as_inst(r)};
+        const auto at{written ? src_of(*written) : src};
+        auto&      given{type_of(TRY(resolve_value(r, at)))};
+        if (given.is_poison()) { return stdx::err{stop::POISON}; }
+        auto& walked{given.get_kind() == sema::type_kind::REFERENCE ? *sema::pointee_of(given)
+                                                                    : given};
+        if (TRY(is_stream(walked, at))) {
+            streams = true;
+            continue;
+        }
+        if (walked.get_kind() == sema::type_kind::ARRAY ||
+            walked.get_kind() == sema::type_kind::SLICE) {
+            continue;
+        }
+
+        // An iterator's items come one call at a time, which a plain loop takes
+        auto&      iterator{*TRY(comp_.prelude_type("Iterator", u_, at))};
+        const bool iterates{TRY(comp_.implements(walked, iterator))};
+        DISCARD(comp_.report(
+            u_,
+            at,
+            sema::error::TYPE_MISMATCH,
+            fmt::format("A `for` with `.await` walks streams, arrays, slices and ranges, not a "
+                        "'{}'{}",
+                        ctx.type_display_name(walked),
+                        iterates ? "; an iterator's items come from `while (it.next()) |x|`"
+                                 : "")));
+        failed = true;
+    }
+    if (failed) { return stdx::err{stop::POISON}; }
+    if (!streams) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            "A `for` with `.await` waits on a `builtin.Stream`, and nothing it "
+                            "walks is one; drop `.await` for a plain `for`");
+    }
+    return void_value();
+}
+
+auto analyzer::for_await_fixes(const source& src) -> std::vector<diagnostic_fix> {
+    std::vector<diagnostic_fix> fixes;
+    const auto                  node{src.as_opt<ast::node_id>()};
+    if (!node || !generating_ || !generating_->context) { return fixes; }
+    const auto loop{u_.source->ast.get_as_opt<ast::for_loop_expr>(*node)};
+    if (!loop) { return fixes; }
+    const auto start{u_.source->ast.location_of(ast::node_id{loop->block})};
+    fixes.emplace_back<diagnostic_fix>({
+        .title = "Add `.await` to take each item as it comes",
+        .edits = {fix_edit{.span = source_span{start, start}, .replacement = ".await "}},
+    });
+    return fixes;
+}
+
 auto analyzer::future_output_of(const sema::types::dyn_t& dyn, const source& src)
     -> stdx::option<sema::type&> {
     const auto future{comp_.prelude_type("Future", u_, src)};

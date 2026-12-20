@@ -155,4 +155,20 @@ TEST_CASE("a future written where its output is wanted offers the missing `.awai
     CHECK(read<i64>(edit["range"]["start"]["character"]) == static_cast<i64>(made.size() - 1));
 }
 
+TEST_CASE("a plain `for` over a stream offers the missing `.await`") {
+    constexpr std::string_view loop{"    for (items(3)) |v| { total += v; }"};
+    const auto                 actions =
+        actions_for(std::string{"const items = async gen fn(n: i32): i32 { yield n; };\n"
+                                "pub const use = async fn(): i32 {\n"
+                                "    let mut total: i32 = 0;\n"} +
+                    std::string{loop} +
+                    "\n    return total;\n};\n"
+                    "pub const main = fn(): void { _ = use(); };\n");
+    INFO(actions.dump());
+    const auto edit = edit_of(titled(actions, "Add `.await` to take each item as it comes"));
+    CHECK(edit["newText"] == ".await ");
+    CHECK(read<i64>(edit["range"]["start"]["line"]) == 3);
+    CHECK(read<i64>(edit["range"]["start"]["character"]) == static_cast<i64>(loop.find('{')));
+}
+
 } // namespace ghoti::tests

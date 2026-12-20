@@ -118,11 +118,12 @@ struct shown_layout {
     u64 align;
 };
 
-// What a call of an `async fn` or `gen fn` gives, as hover shows it
+// What a call of an `async fn`, `gen fn` or `async gen fn` gives, as hover shows it
 struct shown_future {
     std::string output;
     u64         size;
     bool        is_async;
+    bool        is_stream{false};
 };
 
 // What analysis found out about the names in one module

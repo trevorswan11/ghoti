@@ -48,8 +48,18 @@ using enum field_kind;
 
 // Bit names, indexed by bit position
 constexpr auto INT_FLAGS{std::to_array<std::string_view>({"signed", "size", "char", "big"})};
-constexpr auto PTR_FLAGS{std::to_array<std::string_view>(
-    {"mut", "volatile", "poly", "sentinel", "place", "len_absent", "", "", "proven"})};
+constexpr auto PTR_FLAGS{std::to_array<std::string_view>({"mut",
+                                                          "volatile",
+                                                          "poly",
+                                                          "sentinel",
+                                                          "place",
+                                                          "len_absent",
+                                                          "",
+                                                          "",
+                                                          "proven",
+                                                          "reborrow",
+                                                          "lenient",
+                                                          "prelude"})};
 constexpr auto FN_FLAGS{std::to_array<std::string_view>({"variadic",
                                                          "extern",
                                                          "dyn_fn",
@@ -112,6 +122,7 @@ constexpr std::array RETURN_BOUND_ITEMS{field{BODY, "bound"}};
 constexpr std::array GEN_YIELD{field{REF, "operand"}, field{BODY, "cancel"}};
 constexpr std::array AWAIT_FUTURE{
     field{REF, "operand"}, field{U32, "flags", {}, AWAIT_FLAGS}, field{BODY, "cancel"}};
+constexpr std::array AWAIT_ITERABLES{field{REFS, "iterables"}};
 
 constexpr std::array INT_LIT{
     field{WORDS, "limbs"}, field{U32, "width"}, field{U32, "flags", {}, INT_FLAGS}};
@@ -334,6 +345,7 @@ auto schema_of(tag t) noexcept -> gsl::span<const field> {
     case tag::bound_type:         return DYN_TYPE;
     case tag::gen_yield:          return GEN_YIELD;
     case tag::await_future:       return AWAIT_FUTURE;
+    case tag::await_iterables:    return AWAIT_ITERABLES;
     case tag::struct_decl:        return STRUCT_DECL;
     case tag::union_decl:         return UNION_DECL;
     case tag::enum_decl:          return ENUM_DECL;

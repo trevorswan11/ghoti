@@ -378,9 +378,10 @@ auto compilation::finish_indexes() -> void {
             const auto& gen{*pending.generator};
             if (gen.failed || !layout_settled(*gen.type)) { continue; }
             pending.owner->index.set_future(pending.name,
-                                            {.output   = ctx_.type_display_name(*gen.yields),
-                                             .size     = gir::size_of(*gen.type, layout),
-                                             .is_async = gen.kind == frame_kind::ASYNC});
+                                            {.output    = ctx_.type_display_name(*gen.yields),
+                                             .size      = gir::size_of(*gen.type, layout),
+                                             .is_async  = gen.kind == frame_kind::ASYNC,
+                                             .is_stream = gen.kind == frame_kind::STREAM});
         }
     }
 

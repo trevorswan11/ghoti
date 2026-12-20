@@ -383,6 +383,53 @@ TEST_CASE("`?` in a generator needs a fallible item to rebuild the residual as")
                           sema::error::UNWRAP_RETURN_TYPE_MISMATCH));
 }
 
+TEST_CASE("`for (...) |x| .await` reports what it can't walk where it's written") {
+    const auto first_error{[](std::string_view source) {
+        auto found{helpers::analysis_diagnostics(with_runtime(source))};
+        REQUIRE_FALSE(found.errors.empty());
+        return (*found.errors.begin()).snapshot();
+    }};
+
+    SECTION("an iterator, which a plain loop walks") {
+        const auto error{first_error(R"(
+            const counted = gen fn(): i32 { yield 1; };
+            const added = async fn(): i32 {
+                for (squares(2), counted()) |a, b| .await { _ = a + b; }
+                return 0;
+            };
+            pub const main = fn(): i32 { return run(added()); };
+        )")};
+        CHECK(error.error_name == "TYPE_MISMATCH");
+        CHECK(error.message.contains("not a 'Generator("));
+        CHECK(error.message.contains("`while (it.next()) |x|`"));
+    }
+
+    SECTION("nothing to wait on") {
+        const auto error{first_error(R"(
+            const added = async fn(): i32 {
+                let items = [_]i32{ 1, 2 };
+                for (items, 0..) |a, i| .await { _ = a + @intCast(i32, i); }
+                return 0;
+            };
+            pub const main = fn(): i32 { return run(added()); };
+        )")};
+        CHECK(error.message.contains("drop `.await` for a plain `for`"));
+    }
+
+    SECTION("a stream in a plain `for`") {
+        const auto error{first_error(R"(
+            const added = async fn(): i32 {
+                for (squares(2)) |v| { _ = v; }
+                return 0;
+            };
+            pub const main = fn(): i32 { return run(added()); };
+        )")};
+        CHECK(error.message.contains("with `.await` after the captures"));
+        REQUIRE(error.fixes.size() == 1);
+        CHECK(error.fixes.front().edits.front().replacement == ".await ");
+    }
+}
+
 TEST_CASE("`for (s) |x| .await` belongs in an async body") {
     CHECK(helpers::raised(with_runtime(R"(
         pub const main = fn(): i32 {

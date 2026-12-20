@@ -570,6 +570,12 @@ auto completion_items(const mod::module_t&            module,
     case completion_place::MEMBER:
     case completion_place::IMPLICIT:
     case completion_place::FIELD_NAME:
+        // A `for` loop's captures are followed only by `.await`, which walks a stream
+        if (context.after_for_captures) {
+            out.push_back(ranked({{"label", "await"}, {"kind", completion_kind::KEYWORD}},
+                                 completion_rank::KEYWORD));
+            return out;
+        }
         // Only what the `.` can name is offered, so nothing is when that isn't known
         if (auto variants = pattern_completions(module, target); !variants.is_null()) {
             return variants;
@@ -587,6 +593,13 @@ auto completion_items(const mod::module_t&            module,
         out.push_back(
             ranked({{"label", std::string{keyword.name}}, {"kind", completion_kind::KEYWORD}},
                    completion_rank::KEYWORD));
+    }
+    // `async` and `gen` are words only before `fn`, so they're offered with it
+    if (keyword_fits(syntax::token_type_t::FUNCTION, place)) {
+        for (const auto kinded : {"async fn", "gen fn", "async gen fn"}) {
+            out.push_back(ranked({{"label", kinded}, {"kind", completion_kind::KEYWORD}},
+                                 completion_rank::KEYWORD));
+        }
     }
     // A sized integer is a name, not a keyword, and these are the widths written most
     if (place != name_place::TOP) {

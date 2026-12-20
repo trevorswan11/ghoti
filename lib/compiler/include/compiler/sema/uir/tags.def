@@ -60,6 +60,7 @@ UIR_TAG(bound_type, PL)
 UIR_TAG(cancel_residual, NONE)    // what an `async fn`'s errdefer captures when cancelled: `.none`
 UIR_TAG(some_residual, UN)        // what it captures on a failure: `.some(residual)`
 UIR_TAG(await_future, PL)         // `x.await` in an `async fn`, with the defers cancelling it runs
+UIR_TAG(await_iterables, PL)      // a `for` with `.await`'s iterables besides its ranges, checked
 UIR_TAG(gen_yield, PL)            // `yield` in a `gen fn`, with the defers dropping it runs
 UIR_TAG(struct_decl, PL)
 UIR_TAG(union_decl, PL)

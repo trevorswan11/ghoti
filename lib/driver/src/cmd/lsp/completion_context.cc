@@ -264,6 +264,22 @@ auto read_pattern_field(gsl::span<const syntax::token_t> before, completion_cont
     return true;
 }
 
+// Whether the tokens before a `.` end `for (...) |...|`, which only `.await` follows
+[[nodiscard]] auto follows_for_captures(const std::vector<syntax::token_t>& before) -> bool {
+    using enum syntax::token_type_t;
+    if (before.size() < 6 || before[before.size() - 2].type != BW_OR) { return false; }
+    // Back past the captures to the `|` opening them, then the `)` closing the iterables
+    usize at{before.size() - 3};
+    while (at > 0 && before[at].type != BW_OR) { --at; }
+    if (at == 0 || before[at - 1].type != RPAREN) { return false; }
+    usize depth{0};
+    for (usize i{at - 1};; --i) {
+        if (before[i].type == RPAREN) { ++depth; }
+        if (before[i].type == LPAREN && --depth == 0) { return i > 0 && before[i - 1].type == FOR; }
+        if (i == 0) { return false; }
+    }
+}
+
 } // namespace
 
 auto completion_context_at(std::string_view source, source_location target) -> completion_context {
@@ -322,7 +338,8 @@ auto completion_context_at(std::string_view source, source_location target) -> c
         return context;
     }
 
-    context.place = completion_place::IMPLICIT;
+    context.place              = completion_place::IMPLICIT;
+    context.after_for_captures = follows_for_captures(before);
     read_initializer(before, context);
     return context;
 }
