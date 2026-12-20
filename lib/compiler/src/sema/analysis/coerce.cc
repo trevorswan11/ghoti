@@ -838,7 +838,9 @@ auto analyzer::array_to_slice(const operand& op,
 }
 
 auto analyzer::is_known_text(const operand& op) const -> bool {
-    const auto known{comptime_value(op)};
+    // A module-level string `const` is text too, though runtime code reads its global
+    const auto global{op.as_opt<global_const>()};
+    const auto known{global ? stdx::option<ip::index>{global->value} : comptime_value(op)};
     if (!known || comp_.constants().is_type(*known)) { return false; }
     return comp_.constants().value_at(*known).data.is<std::string>();
 }

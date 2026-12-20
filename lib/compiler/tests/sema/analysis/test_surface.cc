@@ -252,7 +252,7 @@ TEST_CASE("A `const` and its alias in another module are both qualified") {
 TEST_CASE("A known byte array used as a slice at runtime reads one string constant") {
     const auto outcome{built_source(R"(
         const take = fn(comptime text: []u8, i: usize): u8 { return text[i]; };
-        pub const f = fn(i: usize): u8 { return take(("ab" ++ "cd")[..], i); };
+        pub const f = fn(i: usize): u8 { return take("ab" ++ "cd", i); };
     )")};
     CHECK(outcome.built);
 }

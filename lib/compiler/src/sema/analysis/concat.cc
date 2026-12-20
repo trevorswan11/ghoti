@@ -123,7 +123,13 @@ auto analyzer::analyze_concat(inst_id inst) -> result<operand> {
     elements.insert(elements.end(), rhs_items->begin(), rhs_items->end());
     auto& type{ctx.get_array(
         sema::types::mut::CONSTANT, rhs_shape->null_terminated, elements.size(), lhs_shape->elem)};
-    return operand{pool.intern(ip::aggregate_value{std::move(elements)}, type)};
+
+    ip::aggregate_value joined{std::move(elements)};
+    // Joined bytes are a string, so they coerce to a slice as a literal does
+    if (auto text{known_bytes(joined, lhs_shape->elem)}) {
+        return operand{pool.intern(std::move(*text), type)};
+    }
+    return operand{pool.intern(std::move(joined), type)};
 }
 
 } // namespace ghoti::sema::analysis

@@ -285,7 +285,7 @@ const opens_report = fn(comptime summary: []u8, args...): bool {
 /// Prints one indented line of a failed check's details.
 const detail = fn(comptime fmt: []u8, args...): void {
     @cfg (std.os.HAS_BACKEND) {
-        report_line(("    " ++ fmt)[..], args...);
+        report_line("    " ++ fmt, args...);
     }
 };
 
@@ -294,10 +294,10 @@ const show = fn(comptime label: []u8, value: auto): void {
     const T = @TypeOf(value);
     @cfg (std.os.HAS_BACKEND) {
         if comptime (std.fmt.supports_debug(T)) {
-            report_line(("    " ++ label ++ " {:?}")[..], value);
+            report_line("    " ++ label ++ " {:?}", value);
         } else {
             report_line(
-                ("    " ++ label ++ " a '{}', which has no std.fmt.Debug impl to print it")[..],
+                "    " ++ label ++ " a '{}', which has no std.fmt.Debug impl to print it",
                 @typeName(T),
             );
         }
@@ -337,7 +337,7 @@ const show_around = fn(comptime label: []u8, value: auto, at: usize): void {
     let start = if (at > SHOWN / 2) @min(at - SHOWN / 2, value.len - SHOWN) else 0;
     @cfg (std.os.HAS_BACKEND) {
         report_line(
-            ("    " ++ label ++ " {:?} (elements {}..{} of {})")[..],
+            "    " ++ label ++ " {:?} (elements {}..{} of {})",
             value[start..start + SHOWN],
             start,
             start + SHOWN,
@@ -556,14 +556,14 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         let loc = current.loc;
         if (current.name.len > 0) {
             std.io.eprintln(
-                (tag ++ " {} ({}:{}:{})")[..],
+                tag ++ " {} ({}:{}:{})",
                 current.name,
                 loc.file,
                 loc.line,
                 loc.column,
             )!;
         } else {
-            std.io.eprintln((tag ++ " {}:{}:{}")[..], loc.file, loc.line, loc.column)!;
+            std.io.eprintln(tag ++ " {}:{}:{}", loc.file, loc.line, loc.column)!;
         }
     };
 
@@ -687,8 +687,8 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         );
         expect_contains(
             printed,
-            ("they first differ at index 2\n    lengths:  expected 3, actual 2\n" ++
-                "    expected: \"abc\"\n    actual:   \"ab\"\n")[..],
+            "they first differ at index 2\n    lengths:  expected 3, actual 2\n" ++
+                "    expected: \"abc\"\n    actual:   \"ab\"\n",
         )?;
     }
 
@@ -725,8 +725,8 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         );
         expect_contains(
             printed,
-            ("    both are a 'Unprintable', which has no std.fmt.Debug impl\n" ++
-                "    they first differ in .b\n    expected: \"y\"\n    actual:   \"x\"\n")[..],
+            "    both are a 'Unprintable', which has no std.fmt.Debug impl\n" ++
+                "    they first differ in .b\n    expected: \"y\"\n    actual:   \"x\"\n",
         )?;
     }
 
@@ -801,7 +801,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
             check_reported = false;
             begin_failure();
         }
-        report_line(("  " ++ summary)[..], args...);
+        report_line("  " ++ summary, args...);
     };
 
     /// Ends a failed check's report with where it was made, and fails the running test.
