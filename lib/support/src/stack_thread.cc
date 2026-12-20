@@ -1,11 +1,15 @@
 #include "support/stack_thread.hh"
 
+#include <algorithm>
 #include <functional>
 #include <stop_token>
+#include <string>
+#include <string_view>
 #include <utility>
 
 #include <stdx/assert.hh>
 #include <stdx/types.hh>
+#include <stdx/utility.hh>
 
 #include "ghoti/config.h"
 
@@ -70,5 +74,19 @@ stack_thread::~stack_thread() {
 }
 
 auto stack_thread::run() -> void { body_(stop_.get_token()); }
+
+auto stack_thread::name_current(std::string_view name) -> void {
+#if GHOTI_WINDOWS
+    const std::wstring wide(name.begin(), name.end());
+    DISCARD(SetThreadDescription(GetCurrentThread(), wide.c_str()));
+#elif GHOTI_APPLE
+    const std::string owned{name};
+    DISCARD(pthread_setname_np(owned.c_str()));
+#else
+    // Linux takes 15 bytes and the terminator
+    const std::string owned{name.substr(0, std::min(name.size(), 15UZ))};
+    DISCARD(pthread_setname_np(pthread_self(), owned.c_str()));
+#endif
+}
 
 } // namespace ghoti

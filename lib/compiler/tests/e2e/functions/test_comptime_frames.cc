@@ -1,8 +1,14 @@
+#include <algorithm>
+#include <random>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 #include <fmt/format.h>
+#include <stdx/types.hh>
 
 #include "compiler/sema/error.hh"
 #include "helpers/codegen.hh"
@@ -339,5 +345,271 @@ TEST_CASE("`@fieldParentPtr` of a compile-time field address names its struct") 
         pub const main = fn(): i32 { return PARENT; };
     )") == 42);
 }
+
+TEST_CASE("`^mut self` in a `&mut self` method is the address the reference holds") {
+    CHECK(helpers::compile_and_run(with_executor(R"(
+        const S = struct {
+            n: i32,
+            pub const bump = fn(&mut self): i32 {
+                let p = ^mut self;
+                p.n += 1;
+                return self.n;
+            };
+        };
+        const plain = fn(): i32 {
+            let mut s: S = .{ .n = 1 };
+            return s.bump();
+        };
+        const in_frame = async fn(): i32 {
+            let mut s: S = .{ .n = 5 };
+            Once{}.await;
+            return s.bump();
+        };
+        const A: i32 = plain();
+        const B: i32 = run(in_frame());
+        pub const main = fn(): i32 {
+            let same = A == plain() and B == run(in_frame());
+            return if (same) A + B * 10 else 0;
+        };
+    )")) == 62);
+}
+
+TEST_CASE("`.await` through a `&mut dyn Future` runs at compile time") {
+    CHECK(helpers::compile_and_run(with_executor(R"(
+        const leaf = async fn(x: i32): i32 {
+            Once{}.await;
+            return x * 2;
+        };
+        const outer = async fn(): i32 {
+            let mut inner = leaf(20);
+            let erased: &mut dyn builtin.Future(Output = i32) = &mut inner;
+            return 2 + erased.await;
+        };
+        const AT_COMPILE_TIME: i32 = run(outer());
+        pub const main = fn(): i32 {
+            return if (run(outer()) == AT_COMPILE_TIME) AT_COMPILE_TIME else 0;
+        };
+    )")) == 42);
+}
+
+TEST_CASE("Only live frames count toward `@setEvalFrameLimit`") {
+    constexpr std::string_view TWO{R"(
+        const two = gen fn(x: u32): u32 { yield x; yield x + 1; };
+    )"};
+
+    SECTION("finished frames stop counting") {
+        CHECK(helpers::compile_and_run(fmt::format(R"(
+            {}
+            const many = fn(): u32 {{
+                @setEvalFrameLimit(2);
+                let mut total: u32 = 0;
+                for (0..20) |i| {{
+                    let mut g = two(@intCast(u32, i));
+                    while (g.next()) |v| {{ total += v; }}
+                }}
+                return total;
+            }};
+            const T: u32 = many();
+            pub const main = fn(): i32 {{ return @intCast(i32, T / 10); }};
+        )",
+                                                   TWO)) == 40);
+    }
+
+    SECTION("live frames past the limit are an error that names it") {
+        auto       found{helpers::analysis_diagnostics(fmt::format(R"(
+            {}
+            const held = fn(): u32 {{
+                @setEvalFrameLimit(2);
+                let mut a = two(1);
+                let mut b = two(10);
+                let mut c = two(100);
+                return a.next().unwrap() + b.next().unwrap() + c.next().unwrap();
+            }};
+            pub const T: u32 = held();
+        )",
+                                                                   TWO))};
+        const auto at{std::ranges::find_if(found.errors, [](const sema::diagnostic& d) {
+            return d.get_error() == sema::error::COMPTIME_EVALUATION_FAILED;
+        })};
+        REQUIRE(at != found.errors.end());
+        CHECK(at->snapshot().message.contains("@setEvalFrameLimit"));
+    }
+
+    SECTION("raising it lets them all live") {
+        CHECK(helpers::compile_and_run(fmt::format(R"(
+            {}
+            const held = fn(): u32 {{
+                @setEvalFrameLimit(3);
+                let mut a = two(1);
+                let mut b = two(10);
+                let mut c = two(100);
+                return a.next().unwrap() + b.next().unwrap() + c.next().unwrap();
+            }};
+            const T: u32 = held();
+            pub const main = fn(): i32 {{ return @intCast(i32, T); }};
+        )",
+                                                   TWO)) == 111);
+    }
+}
+
+TEST_CASE("A limit a frame's body sets holds across its suspensions only") {
+    CHECK(helpers::compile_and_run(R"(
+        const spin = gen fn(): u32 {
+            @setEvalUnrollLimit(1000);
+            let mut i: u32 = 0;
+            while (i < 600) { i += 1; }
+            yield i;
+            while (i < 1200) { i += 1; }
+            yield i;
+        };
+        const both = fn(): u32 {
+            let mut g = spin();
+            let first = g.next().unwrap();
+            let second = g.next().unwrap();
+            return (second - first) / 10;
+        };
+        const T: u32 = both();
+        pub const main = fn(): i32 { return @intCast(i32, T); };
+    )") == 60);
+}
+
+namespace {
+
+// A random program whose generator runs at compile time and at runtime, returning 0 when they agree
+class parity_program {
+  public:
+    explicit parity_program(u64 seed) : rng_{seed}, is_async_{seed % 2 == 1} {}
+
+    [[nodiscard]] auto source() -> std::string {
+        std::vector<std::string> visible{"seed"};
+        auto                     body{block(visible, 0)};
+        const auto               keyword{is_async_ ? "async gen fn" : "gen fn"};
+        const auto               argument{rng_() % 1'000};
+        if (!is_async_) {
+            return fmt::format(R"(
+                const make = {}(seed: u32): u32 {{
+                    {}
+                }};
+                const fold = fn(seed: u32): u32 {{
+                    let mut items = make(seed);
+                    let mut hash: u32 = 7;
+                    while (items.next()) |v| {{ hash = hash *% 31 +% v; }}
+                    return hash;
+                }};
+                const AT_COMPILE_TIME: u32 = fold({});
+                pub const main = fn(): i32 {{ return if (fold({}) == AT_COMPILE_TIME) 0 else 1; }};
+            )",
+                               keyword,
+                               body,
+                               argument,
+                               argument);
+        }
+        return with_executor(fmt::format(R"(
+            const Next = fn(comptime S: type): type {{ return struct {{ stream: &mut S }}; }};
+            impl(S: type) builtin.Future for Next(S) {{
+                const Output = builtin.Option(u32);
+                pub const poll = fn(&mut self, cx: &mut builtin.Context): builtin.Poll(builtin.Option(u32)) {{
+                    return self.stream.poll_next(cx);
+                }};
+                pub const poll_cancel = fn(&mut self, cx: &mut builtin.Context): builtin.Poll(builtin.Option(builtin.Option(u32))) {{
+                    return if (self.stream.poll_cancel(cx).is_ready()) .ready(.none) else .pending;
+                }};
+            }}
+            const make = {}(seed: u32): u32 {{
+                {}
+            }};
+            const fold_async = async fn(seed: u32): u32 {{
+                let mut items = make(seed);
+                let mut hash: u32 = 7;
+                while (Next(@TypeOf(items)){{ .stream = &mut items }}.await) |v| {{ hash = hash *% 31 +% v; }}
+                return hash;
+            }};
+            const fold = fn(seed: u32): u32 {{ return run(fold_async(seed)); }};
+            const AT_COMPILE_TIME: u32 = fold({});
+            pub const main = fn(): i32 {{ return if (fold({}) == AT_COMPILE_TIME) 0 else 1; }};
+        )",
+                                         keyword,
+                                         body,
+                                         argument,
+                                         argument));
+    }
+
+  private:
+    std::mt19937_64 rng_;
+    bool            is_async_;
+    usize           names_{0};
+
+    [[nodiscard]] auto pick(usize n) -> usize { return static_cast<usize>(rng_() % n); }
+
+    [[nodiscard]] auto expr(const std::vector<std::string>& visible, usize depth) -> std::string {
+        switch (depth > 2 ? pick(2) : pick(5)) {
+        case 0: return visible[pick(visible.size())];
+        case 1: return fmt::format("{}", rng_() % 100);
+        case 2:
+            return fmt::format("({} +% {})", expr(visible, depth + 1), expr(visible, depth + 1));
+        case 3:
+            return fmt::format("({} *% {})", expr(visible, depth + 1), expr(visible, depth + 1));
+        default:
+            return fmt::format("({} ^ {})", expr(visible, depth + 1), expr(visible, depth + 1));
+        }
+    }
+
+    [[nodiscard]] auto block(std::vector<std::string> visible, usize depth) -> std::string {
+        std::string              out;
+        std::vector<std::string> declared;
+        const auto               statements{1 + pick(4)};
+        for (usize i{0}; i < statements; ++i) {
+            switch (depth > 1 ? pick(3) : pick(6)) {
+            case 0: {
+                auto name{fmt::format("val{}", names_++)};
+                out +=
+                    fmt::format("let mut {}: u32 = 0; {} +%= {};\n", name, name, expr(visible, 0));
+                visible.emplace_back(name);
+                declared.emplace_back(std::move(name));
+                break;
+            }
+            case 1: out += fmt::format("yield {};\n", expr(visible, 0)); break;
+            case 2:
+                if (is_async_) {
+                    out += "Once{}.await;\n";
+                } else {
+                    out += fmt::format("yield {};\n", expr(visible, 0));
+                }
+                break;
+            case 3: {
+                auto index{fmt::format("idx{}", names_++)};
+                auto inner{visible};
+                inner.emplace_back(fmt::format("@intCast(u32, {})", index));
+                out += fmt::format(
+                    "for (0..{}) |{}| {{\n{}}}\n", pick(4), index, block(inner, depth + 1));
+                break;
+            }
+            default:
+                out += fmt::format("if ({} % 2 == 0) {{\n{}}} else {{\n{}}}\n",
+                                   expr(visible, 0),
+                                   block(visible, depth + 1),
+                                   block(visible, depth + 1));
+                break;
+            }
+        }
+        for (const auto& name : declared) { out += fmt::format("yield {};\n", name); }
+        return out;
+    }
+};
+
+auto check_parity(u64 seed) -> void {
+    parity_program program{seed};
+    const auto     source{program.source()};
+    INFO(source);
+    CHECK(helpers::compile_and_run(source) == 0);
+}
+
+} // namespace
+
+TEST_CASE("A random generator gives the same items at compile time as at runtime") {
+    check_parity(GENERATE(range(0UZ, 6UZ)));
+}
+
+TEST_CASE("Generator parity fuzz", "[.fuzz-parity]") { check_parity(GENERATE(range(6UZ, 206UZ))); }
 
 } // namespace ghoti::tests

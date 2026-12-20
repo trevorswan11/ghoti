@@ -933,6 +933,13 @@
                     ]
                 },
                 {
+                    "name": "@setEvalFrameLimit",
+                    "signature": "@setEvalFrameLimit(limit: usize): void",
+                    "doc": [
+                        "Caps how many generators and futures made at compile time may be live at once, for the rest of the enclosing block. A frame stops counting once it finishes. The default is 1024."
+                    ]
+                },
+                {
                     "name": "@setRuntimeSafety",
                     "signature": "@setRuntimeSafety(comptime enabled: bool): void",
                     "doc": [

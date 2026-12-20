@@ -112,6 +112,7 @@ namespace {
     case builtin_t::TARGET_PTR_BITS:
     case builtin_t::SET_EVAL_RECURSION_LIMIT:
     case builtin_t::SET_EVAL_UNROLL_LIMIT:
+    case builtin_t::SET_EVAL_FRAME_LIMIT:
     case builtin_t::RETURN_ADDRESS:
     case builtin_t::COMPTIME_ALLOC:
     case builtin_t::COMPTIME_FREE:
@@ -157,30 +158,32 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
     }
 
     switch (which) {
-    case builtin_t::COMPILE_ERROR:            return builtin_compile_error(args, src);
-    case builtin_t::COMPILE_LOG:              return builtin_compile_log(args, src);
-    case builtin_t::SET_EVAL_RECURSION_LIMIT: return builtin_limit(args, src, true);
-    case builtin_t::SET_EVAL_UNROLL_LIMIT:    return builtin_limit(args, src, false);
-    case builtin_t::SIZE_OF:                  return builtin_layout(args, src, true);
-    case builtin_t::BIT_SIZE_OF:              return builtin_bit_size(args, src);
-    case builtin_t::TYPE_NAME:                return builtin_type_name(args, src);
-    case builtin_t::EMBED:                    return builtin_embed(args, src);
-    case builtin_t::DYN_CAST:                 return builtin_dyn_cast(inst, args, src);
-    case builtin_t::TAG_NAME:                 return builtin_tag_name(args, src);
-    case builtin_t::FIELD:                    return builtin_field(args, src);
+    case builtin_t::COMPILE_ERROR: return builtin_compile_error(args, src);
+    case builtin_t::COMPILE_LOG:   return builtin_compile_log(args, src);
+    case builtin_t::SET_EVAL_RECURSION_LIMIT:
+        return builtin_limit(args, src, eval_limit::RECURSION);
+    case builtin_t::SET_EVAL_UNROLL_LIMIT: return builtin_limit(args, src, eval_limit::UNROLL);
+    case builtin_t::SET_EVAL_FRAME_LIMIT:  return builtin_limit(args, src, eval_limit::FRAMES);
+    case builtin_t::SIZE_OF:               return builtin_layout(args, src, true);
+    case builtin_t::BIT_SIZE_OF:           return builtin_bit_size(args, src);
+    case builtin_t::TYPE_NAME:             return builtin_type_name(args, src);
+    case builtin_t::EMBED:                 return builtin_embed(args, src);
+    case builtin_t::DYN_CAST:              return builtin_dyn_cast(inst, args, src);
+    case builtin_t::TAG_NAME:              return builtin_tag_name(args, src);
+    case builtin_t::FIELD:                 return builtin_field(args, src);
     case builtin_t::HAS_FIELD:
     case builtin_t::FIELD_TYPE:
     case builtin_t::FIELD_DEFAULT:
     case builtin_t::OFFSET_OF:
-    case builtin_t::BIT_OFFSET_OF:            return builtin_field_query(which, args, src);
-    case builtin_t::FIELD_PARENT_PTR:         return builtin_field_parent_ptr(args, src);
-    case builtin_t::TYPE_INFO:                return builtin_type_info(args, src);
-    case builtin_t::ALIGN_OF:                 return builtin_layout(args, src, false);
-    case builtin_t::LLVM_INTRINSIC:           return builtin_llvm_intrinsic(args, src);
-    case builtin_t::RETURN_ADDRESS:           return builtin_return_address(args, src);
-    case builtin_t::COMPTIME_ALLOC:           return builtin_comptime_alloc(args, src);
-    case builtin_t::COMPTIME_FREE:            return builtin_comptime_free(args, src);
-    case builtin_t::COMPTIME_SEED:            {
+    case builtin_t::BIT_OFFSET_OF:         return builtin_field_query(which, args, src);
+    case builtin_t::FIELD_PARENT_PTR:      return builtin_field_parent_ptr(args, src);
+    case builtin_t::TYPE_INFO:             return builtin_type_info(args, src);
+    case builtin_t::ALIGN_OF:              return builtin_layout(args, src, false);
+    case builtin_t::LLVM_INTRINSIC:        return builtin_llvm_intrinsic(args, src);
+    case builtin_t::RETURN_ADDRESS:        return builtin_return_address(args, src);
+    case builtin_t::COMPTIME_ALLOC:        return builtin_comptime_alloc(args, src);
+    case builtin_t::COMPTIME_FREE:         return builtin_comptime_free(args, src);
+    case builtin_t::COMPTIME_SEED:         {
         TRY(expect_arity(args, 0, src));
         return operand{
             comp_.constants().intern(comp_.ctx().comptime_seed, comp_.ctx().get_int(64, false))};
@@ -583,16 +586,17 @@ auto analyzer::builtin_message(std::string_view name, gsl::span<const ref> args,
     return std::move(*text);
 }
 
-auto analyzer::builtin_limit(gsl::span<const ref> args, const source& src, bool recursion)
+auto analyzer::builtin_limit(gsl::span<const ref> args, const source& src, eval_limit which)
     -> result<operand> {
     // A limit scopes over the rest of a block, so a bare declaration has nowhere to hold it
     if (!fn_ && block_depth_ == 0) {
-        return comp_.report(
-            u_,
-            src,
-            sema::error::TYPE_MISMATCH,
-            fmt::format("{} can only be used within a block or function scope",
-                        recursion ? "@setEvalRecursionLimit" : "@setEvalUnrollLimit"));
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            fmt::format("{} can only be used within a block or function scope",
+                                        which == eval_limit::RECURSION ? "@setEvalRecursionLimit"
+                                        : which == eval_limit::UNROLL  ? "@setEvalUnrollLimit"
+                                                                       : "@setEvalFrameLimit"));
     }
 
     // A limit that isn't a known positive integer leaves the current one
@@ -605,10 +609,12 @@ auto analyzer::builtin_limit(gsl::span<const ref> args, const source& src, bool 
             // Each compile-time call nests on the compiler's own stack, which holds about this many
             auto&      limits{comp_.limits()};
             const auto wanted{static_cast<usize>(*small)};
-            if (recursion) {
+            switch (which) {
+            case eval_limit::RECURSION:
                 limits.recursion = std::min(wanted, MAX_EVAL_RECURSION);
-            } else {
-                limits.unroll = wanted;
+                break;
+            case eval_limit::UNROLL: limits.unroll = wanted; break;
+            case eval_limit::FRAMES: limits.frames = wanted; break;
             }
         }
     }

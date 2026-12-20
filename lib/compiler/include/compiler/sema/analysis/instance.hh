@@ -322,6 +322,13 @@ struct generic_binding {
 // How many compile-time frames one analysis may make by default
 inline constexpr usize DEFAULT_FRAME_LIMIT{1'024};
 
+// Which quota a `@setEval*Limit` sets
+enum class eval_limit : u8 {
+    RECURSION,
+    UNROLL,
+    FRAMES,
+};
+
 // The quotas every compile-time loop and call is bounded by
 struct eval_limits {
     usize recursion;

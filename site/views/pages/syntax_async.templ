@@ -82,6 +82,7 @@ const launch = async fn(ev: &mut Loop): u32 {
 		<li>A <code>{ "Loop.init_virtual(std.heap.comptime_allocator)" }</code> loop works too, so timers and spawned tasks run at compile time on its virtual clock</li>
 		<li>Compile time has no I/O, so a call that reaches it, like a real loop's poller or a socket, is an error. It's reported at the program's own call that led there, not inside <code>std</code> and not at the <code>.await</code></li>
 		<li><code>{ "if comptime { ... }" }</code> picks a path { "for" } compile time, as <code>std</code> does where runtime code checks addresses</li>
+		<li>At most 1024 generators and futures may be live at compile time at once. One stops counting when it finishes, and <code>{ "@setEvalFrameLimit(n)" }</code> raises the cap { "for" } the rest of its block</li>
 	</ul>
 	<h2>Combinators</h2>
 	<ul>
