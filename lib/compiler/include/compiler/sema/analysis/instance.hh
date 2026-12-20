@@ -319,10 +319,10 @@ struct generic_binding {
     stdx::option<ast::type_modifier::modifier> self_modifier{};
 };
 
-// The quotas every compile-time loop and call is bounded by
 // How many compile-time frames one analysis may make by default
 inline constexpr usize DEFAULT_FRAME_LIMIT{1'024};
 
+// The quotas every compile-time loop and call is bounded by
 struct eval_limits {
     usize recursion;
     usize unroll;
