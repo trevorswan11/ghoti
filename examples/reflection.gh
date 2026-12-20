@@ -1,4 +1,5 @@
 import std;
+@[testing] const testing = std.testing;
 
 const Point = @Struct(
     &.{
@@ -20,5 +21,5 @@ impl Point {
 
 test "Type creation" {
     let p: Point = .{ .x = 2, .y = 9 };
-    @expect(p.sum() == 12);
+    testing.expect_equal(p.sum(), 12)?;
 }

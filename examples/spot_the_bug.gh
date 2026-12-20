@@ -1,4 +1,5 @@
 import std;
+@[testing] const testing = std.testing;
 
 test "meta programming" {
     let data: Data = .{
@@ -7,7 +8,7 @@ test "meta programming" {
         .count_balance = -1,
         .bike_flag = true,
     };
-    @expect(data.count_stuff() == 111.34000015258789);
+    testing.expect_equal(data.count_stuff(), 111.34000015258789)?;
 }
 
 const Data = struct {
