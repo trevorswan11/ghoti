@@ -44,7 +44,7 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
 /// It is a logic error for a key to be modified in such a way that the key's
 /// hash, as determined by the `Hashable` trait, or its equality, as determined by
 /// the `Equatable` trait, changes while it is in the map.
-pub const HashMap = fn(
+@[move_only] pub const HashMap = fn(
     comptime K: type,
     comptime V: type,
     comptime H: type = std.hash.Rapidhash,
@@ -479,6 +479,11 @@ pub const HashMap = fn(
 };
 
 @[testing, derive(Equatable, Hashable)] const Point = struct { x: i32, y: i32 };
+
+impl(K: type, V: type, H: type) std.Clone for HashMap(K, V, H) where K: Hashable, H: Hasher {
+    const Context = Allocator;
+    const Error = AllocError;
+}
 
 test HashMap "insert, get and remove" {
     let mut map: HashMap(u32, u32) = .new();

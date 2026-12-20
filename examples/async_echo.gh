@@ -12,7 +12,7 @@ const net = std.net;
 
 /// Sends back each line `conn` sends, until it stops sending
 const echo_lines = async fn(conn: net.TcpStream): Result(void, Error) {
-    let mut stream = conn;
+    let mut stream = move conn;
     defer stream.close();
     let mut space: [256]u8 = undefined;
     let mut reader: std.async.io.BufferedReader(net.TcpStream) = .init(&mut stream, space[..]);
@@ -30,7 +30,7 @@ const serve = async fn(ev: &mut Loop, listener: &mut net.TcpListener): Result(vo
     defer connections.cancel().await;
     loop {
         let conn = listener.accept().await?;
-        connections.spawn(echo_lines(conn))!;
+        connections.spawn(echo_lines(move conn))!;
     }
 };
 
@@ -58,7 +58,7 @@ const run_both = async fn(ev: &mut Loop): Result(usize, Error) {
     let server = ev.spawn(serve(ev, &mut listener))!;
     // A client that hangs gives up after five seconds
     let lines = std.async.timeout(ev, .secs(5), talk(ev, addr)).await;
-    _ = server.cancel().await;
+    _ = move server.cancel().await;
     return lines.ok_or(Error.timed_out).flatten();
 };
 

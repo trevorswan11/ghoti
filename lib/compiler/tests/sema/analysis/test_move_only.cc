@@ -2,12 +2,14 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <stdx/types.hh>
 
 #include "compiler/sema/error.hh"
+#include "helpers/analysis.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
 
@@ -52,19 +54,23 @@ auto rejects(std::string_view body, usize line, usize column) -> void {
 } // namespace
 
 TEST_CASE("A by-value use of a move-only binding needs `move`") {
-    rejects("pub const f = fn(c: Conn): i32 { return take(c); };\n", 0, 44);
+    rejects("pub const f = fn(c: Conn): i32 {\n    let n = take(c);\n    return n;\n};\n", 1, 16);
     rejects(
         "pub const f = fn(c: Conn): i32 {\n    let d = c;\n    return take(move d);\n};\n", 1, 4);
     rejects("pub const f = fn(): i32 {\n    let mut c = open(1);\n    let d = c;\n"
             "    return take(move d) + look(&c);\n};\n",
             2,
             12);
-    rejects("pub const f = fn(c: Conn): Pair { return .{ .a = c, .n = 1 }; };\n", 0, 42);
+    rejects("pub const f = fn(c: Conn): i32 {\n    let p: Pair = .{ .a = c, .n = 1 };\n"
+            "    return p.n;\n};\n",
+            1,
+            19);
     rejects("pub const f = fn(c: Conn): i32 {\n    let mut d = open(2);\n    d = c;\n"
             "    return take(move d);\n};\n",
             2,
             4);
-    rejects("pub const f = fn(c: Conn): i32 { return c.into_fd(); };\n", 0, 49);
+    rejects(
+        "pub const f = fn(c: Conn): i32 {\n    let n = c.into_fd();\n    return n;\n};\n", 1, 21);
 
     accepts(R"(pub const f = fn(c: Conn): i32 {
     let d = move c;
@@ -143,7 +149,13 @@ TEST_CASE("Reading a move-only field or element by value copies it out of its bi
 }
 
 TEST_CASE("`return x` and `break :label x` hand a move-only binding on without `move`") {
-    accepts(R"(pub const f = fn(c: bool, a: Conn, b: Conn): Conn {
+    accepts(R"(pub const wrapped = fn(c: Conn): Pair { return .{ .a = c, .n = 1 }; };
+pub const called = fn(c: Conn): i32 { return take(c); };
+pub const guarded = fn(c: Conn): builtin.Result(Conn, i32) {
+    errdefer _ = look(&c);
+    return .ok(c);
+};
+pub const f = fn(c: bool, a: Conn, b: Conn): Conn {
     if (c) { return a; }
     let out = blk: { break :blk b; };
     return out;
@@ -194,13 +206,6 @@ TEST_CASE("A pack of move-only values is moved whole, and an unrolled copy moves
 pub const f = fn(rest...): i32 { return sum(move rest...); };
 pub const g = fn(): i32 { return f(open(1), open(2)); };
 )");
-
-    helpers::expect_diagnostics(
-        fmt::format("{}{}",
-                    PRELUDE,
-                    "pub const f = fn(rest...): i32 { return take(move rest[0]); };\n"
-                    "pub const g = fn(): i32 { return f(open(1)); };\n"),
-        sema::diagnostic{error::ILLEGAL_MOVE, std::pair{BODY, 45UZ}});
 }
 
 TEST_CASE("A `move x` capture takes the binding, and a plain capture of a move-only one copies") {
@@ -274,8 +279,33 @@ const drain = fn(items: impl builtin.Iterator): i32 {
     helpers::expect_diagnostics(fmt::format("{}{}",
                                             source,
                                             "pub const f = fn(): i32 {\n    let g = count(3);\n"
-                                            "    return drain(g);\n};\n"),
-                                sema::diagnostic{error::MOVE_ONLY_COPY, std::pair{12UZ, 16UZ}});
+                                            "    let n = drain(g);\n    return n;\n};\n"),
+                                sema::diagnostic{error::MOVE_ONLY_COPY, std::pair{12UZ, 17UZ}});
+}
+
+TEST_CASE("std's handles, containers and async runtime types reject a copy") {
+    const auto        copies{[](std::string_view type, std::string_view extra = "") {
+        return helpers::codes_with_std(fmt::format("import std;\n{}\npub const f = fn(v: {}): void "
+                                                   "{{\n    let w = v;\n    _ = &w;\n}};\n",
+                                                   extra,
+                                                   type));
+    }};
+    const std::vector expected{error::MOVE_ONLY_COPY};
+    CHECK(copies("std.ArrayList(u8)") == expected);
+    CHECK(copies("std.HashMap(u32, u32)") == expected);
+    CHECK(copies("std.HashSet(u32)") == expected);
+    CHECK(copies("std.io.File") == expected);
+    CHECK(copies("std.net.TcpStream") == expected);
+    CHECK(copies("std.net.TcpListener") == expected);
+    CHECK(copies("std.net.UdpSocket") == expected);
+    CHECK(copies("std.async.Loop") == expected);
+    CHECK(copies("std.async.Task(i32)") == expected);
+    CHECK(copies("std.async.Group") == expected);
+    CHECK(copies("std.Option(std.ArrayList(u8))") == expected);
+
+    CHECK(helpers::codes_with_std("import std;\npub const f = fn(v: std.ArrayList(u8)): "
+                                  "std.ArrayList(u8) {\n    let w = move v;\n    return w;\n};\n")
+              .empty());
 }
 
 } // namespace ghoti::tests

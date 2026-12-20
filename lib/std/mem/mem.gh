@@ -780,6 +780,48 @@ const optimize = core.mem.optimize;
 
 pub const do_not_optimize_away = optimize.do_not_optimize_away;
 
+/// Puts `value` in `place` and returns what was there, so `place` is never left without a value.
+/// This is how a field or an element is taken, since `move` takes only a whole binding.
+pub const replace = builtin.mem_replace;
+/// Exchanges the values of `a` and `b`.
+pub const swap = builtin.mem_swap;
+/// Reads the value out of `place` without putting one back. The caller must treat `place` as
+/// holding nothing until it is written again, as a container does with a slot it gives up.
+pub const read = builtin.mem_read;
+
+test replace {
+    const Pair = struct { a: i32, b: i32 };
+    let mut pair: Pair = .{ .a = 1, .b = 2 };
+    std.testing.expect_equal(replace(&mut pair.a, 5), 1)?;
+    std.testing.expect_equal(pair.a, 5)?;
+
+    let mut items: [3]i32 = .{ 1, 2, 3 };
+    std.testing.expect_equal(replace(&mut items[1], 9), 2)?;
+    std.testing.expect_equal(items[1], 9)?;
+}
+
+test swap {
+    let mut a: i32 = 1;
+    let mut b: i32 = 2;
+    swap(&mut a, &mut b);
+    std.testing.expect_equal(a, 2)?;
+    std.testing.expect_equal(b, 1)?;
+}
+
+test replace "takes a move-only field and leaves another in its place" {
+    @[move_only] const Handle = struct { id: i32 };
+    const Owner = struct { handle: Handle };
+    let mut owner: Owner = .{ .handle = .{ .id = 1 } };
+    let taken = replace(&mut owner.handle, .{ .id = 2 });
+    std.testing.expect_equal(taken.id, 1)?;
+    std.testing.expect_equal(owner.handle.id, 2)?;
+
+    let mut other: Owner = .{ .handle = .{ .id = 3 } };
+    swap(&mut owner.handle, &mut other.handle);
+    std.testing.expect_equal(owner.handle.id, 3)?;
+    std.testing.expect_equal(other.handle.id, 2)?;
+}
+
 import "token_iterator.gh" as token_iterator;
 
 pub const DelimiterType = enum { sequence, any, scalar };

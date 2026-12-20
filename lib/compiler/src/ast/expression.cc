@@ -1075,6 +1075,18 @@ namespace {
            token.slice == "move" && parser.get_peek_token().type == syntax::token_type_t::IDENT;
 }
 
+// Whether a field or an element of the name just read follows, not a method call or `.await`
+[[nodiscard]] auto takes_part(syntax::parser& parser) -> bool {
+    using tt = syntax::token_type_t;
+    if (parser.peek_token_is(tt::LBRACKET)) { return true; }
+    if (!parser.peek_token_is(tt::DOT)) { return false; }
+    const syntax::parser::transaction tx{parser};
+    parser.advance();
+    if (parser.peek_token_is(tt::AWAIT)) { return false; }
+    parser.advance();
+    return !parser.peek_token_is(tt::LPAREN);
+}
+
 // The kind of `async fn`, `gen fn` or `async gen fn` starting at the current token
 [[nodiscard]] auto kind_at(syntax::parser& parser) -> stdx::option<function_kind> {
     if (async_gen_at(parser)) { return function_kind::ASYNC_GEN; }
@@ -2781,7 +2793,17 @@ auto move_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, synta
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
     parser.advance();
-    const auto operand{TRY(parser.parse_expression(syntax::bind_precedence::PREFIX))};
+
+    // `move` binds tighter than what follows the name, so `move x?` unwraps the moved value
+    const auto operand{TRY(identifier_expr::parse(parser))};
+    parser.note_identifier_reference(parser.get_ast().get_as<identifier_expr>(operand).name,
+                                     operand);
+    if (takes_part(parser)) {
+        return make_syntax_err("`move` takes a whole local or parameter; take a field or an "
+                               "element with `std.mem.replace`, which leaves a value in its place",
+                               syntax::error::ILLEGAL_MOVE_OPERAND,
+                               start_token);
+    }
     return parser.add_expr<move_expr>(start_token, operand);
 }
 

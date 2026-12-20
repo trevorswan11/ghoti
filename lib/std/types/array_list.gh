@@ -9,7 +9,7 @@ const AllocError = mem.AllocError;
 
 /// A contiguous, growable list of items in memory.
 // TODO(tcs): Support void?
-pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
+@[move_only] pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
     return struct {
         /// Backing storage for the list's elements. Intended to be accessed directly.
         pub items: []mut T = &.{},
@@ -64,6 +64,15 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
             });
         };
 
+        /// Returns a copy of the list in a new allocation with the same capacity.
+        ///
+        /// Items are copied bytewise, so anything they own is shared with the original.
+        pub const clone = fn(&self, allocator: Allocator): Result(Self) {
+            let mut copy = Self.with_capacity(allocator, self.capacity)?;
+            copy.extend_from_slice_assume_capacity(self.items);
+            return .ok(copy);
+        };
+
         /// Creates a list that takes ownership of `slice`.
         /// Call `deinit` or `into_owned_slice` to release the allocation.
         pub const from_owned_slice = fn(slice: []mut T): Self {
@@ -93,7 +102,7 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
         /// Invalidates element pointers if reallocation is needed.
         pub const push = fn(&mut self, allocator: Allocator, item: T): Result(void) {
             self.reserve(allocator, 1)?;
-            self.push_assume_capacity(item);
+            self.push_assume_capacity(move item);
             return .ok;
         };
 
@@ -101,7 +110,7 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
         pub const push_assume_capacity = fn(&mut self, item: T): void {
             @assert(self.items.len < self.capacity);
             self.items.len += 1;
-            self.items[self.items.len - 1] = item;
+            self.items[self.items.len - 1] = move item;
         };
 
         /// Inserts `item` at `index`, shifting subsequent elements right.
@@ -116,7 +125,7 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
         ): Result(void) {
             @assert(index <= self.items.len);
             self.reserve(allocator, 1)?;
-            self.insert_assume_capacity(index, item);
+            self.insert_assume_capacity(index, move item);
             return .ok;
         };
 
@@ -130,7 +139,7 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
             let old_len = self.items.len++;
             @assert(old_len < self.capacity);
             @memmove(self.items[index + 1..], self.items[index..old_len]);
-            self.items[index] = item;
+            self.items[index] = move item;
         };
 
         /// Appends all elements from `items` to the end of the list.
@@ -158,7 +167,7 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
         /// Invalidates pointers to the removed element.
         pub const pop = fn(&mut self): std.Option(T) {
             if (self.items.len == 0) return .none;
-            let item = self.items[self.items.len - 1];
+            let item = std.mem.read(&self.items[self.items.len - 1]);
             self.items.len -= 1;
             return .some(item);
         };
@@ -169,7 +178,7 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
         /// - Invalidates pointers at and past `index`.
         pub const remove = fn(&mut self, index: usize): T {
             @assert(index < self.items.len);
-            let item = self.items[index];
+            let item = std.mem.read(&self.items[index]);
             @memmove(self.items[index..self.items.len - 1], self.items[index + 1..]);
             self.items.len--;
             return item;
@@ -181,8 +190,8 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
         /// - Invalidates pointers to the removed element and the former last element.
         pub const swap_remove = fn(&mut self, index: usize): T {
             @assert(index < self.items.len);
-            let item = self.items[index];
-            self.items[index] = self.items[self.items.len - 1];
+            let item = std.mem.read(&self.items[index]);
+            self.items[index] = std.mem.read(&self.items[self.items.len - 1]);
             self.items.len -= 1;
             return item;
         };
@@ -308,6 +317,11 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
         };
     };
 };
+
+impl(T: type) std.Clone for ArrayList(T) where (@sizeOf(T) > 0) {
+    const Context = Allocator;
+    const Error = AllocError;
+}
 
 test ArrayList "empty initialization" {
     let a1: ArrayList(u8) = .new();
@@ -568,4 +582,40 @@ test ArrayList "allocation failure leaves the list intact" {
     testing.expect_equal(a.push(allocator, 'c'), .err(AllocError.out_of_memory))?;
     testing.expect(mem.eql(u8, a.items, "ab"))?;
     testing.expect_equal(a.capacity, 2)?;
+}
+
+test ArrayList "is cloned on purpose, and never copied" {
+    let allocator = std.testing.allocator;
+    let mut a: ArrayList(u8) = .new();
+    defer a.deinit(allocator);
+    a.extend_from_slice(allocator, "abc")?;
+
+    let mut b = a.clone(allocator)?;
+    defer b.deinit(allocator);
+    b.push(allocator, 'd')?;
+    testing.expect(mem.eql(u8, a.items, "abc"))?;
+    testing.expect(mem.eql(u8, b.items, "abcd"))?;
+    testing.expect(@implements(ArrayList(u8), std.Clone))?;
+
+    let mut c = move b;
+    c.push(allocator, 'e')?;
+    b = move c;
+    testing.expect_equal(b.items.len, 5)?;
+}
+
+test ArrayList "holds move-only items, handing each on once" {
+    @[move_only] const Handle = struct { id: u32 };
+    let allocator = std.testing.allocator;
+    let mut handles: ArrayList(Handle) = .new();
+    defer handles.deinit(allocator);
+
+    let first: Handle = .{ .id = 1 };
+    handles.push(allocator, move first)?;
+    handles.push(allocator, .{ .id = 2 })?;
+    handles.push(allocator, .{ .id = 3 })?;
+    testing.expect_equal(handles.swap_remove(0).id, 1)?;
+    testing.expect_equal(handles.remove(0).id, 3)?;
+    let last = handles.pop().unwrap();
+    testing.expect_equal(last.id, 2)?;
+    testing.expect_equal(handles.items.len, 0)?;
 }

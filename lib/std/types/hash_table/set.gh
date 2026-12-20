@@ -34,7 +34,7 @@ const HashTable = table_.HashTable;
 /// It is a logic error for an item to be modified in such a way that the
 /// item's hash, as determined by the `Hashable` trait, or its equality, as
 /// determined by the `Equatable` trait, changes while it is in the set.
-pub const HashSet = fn(
+@[move_only] pub const HashSet = fn(
     comptime K: type,
     comptime H: type = std.hash.Rapidhash,
 ): type where K: Hashable, H: Hasher {
@@ -544,6 +544,11 @@ pub const HashSet = fn(
     testing.expect_equal(seen, expected.len)?;
     return .ok;
 };
+
+impl(K: type, H: type) std.Clone for HashSet(K, H) where K: Hashable, H: Hasher {
+    const Context = Allocator;
+    const Error = AllocError;
+}
 
 test HashSet "empty sets allocate nothing and hold nothing" {
     let mut set: Set = .new();
