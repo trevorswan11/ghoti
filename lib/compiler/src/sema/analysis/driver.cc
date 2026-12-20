@@ -283,6 +283,8 @@ auto compilation::run(bool keep) -> outcome {
     check_bounded_generics();
     report_unused();
     finish_indexes();
+    // A frame still suspended once analysis ends can't be resumed by anything
+    tear_down_frames();
     if (cancelled()) {
         return outcome{.gir = stdx::none, .diagnostics = sema::diagnostics{}, .cancelled = true};
     }

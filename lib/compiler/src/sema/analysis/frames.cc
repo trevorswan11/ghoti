@@ -1,0 +1,154 @@
+#include <utility>
+#include <vector>
+
+#include <fmt/format.h>
+#include <stdx/memory.hh>
+
+#include "compiler/ip/pool.hh"
+#include "compiler/sema/analysis/analyzer.hh"
+#include "compiler/sema/analysis/compilation.hh"
+#include "compiler/sema/analysis/continuation.hh"
+#include "support/stack_thread.hh"
+
+namespace ghoti::sema::analysis {
+
+compilation::~compilation() {
+    tear_down_frames();
+    // Each thread is joined as its continuation goes
+    continuations_.clear();
+}
+
+auto compilation::tear_down_frames() -> void {
+    for (auto& frame : continuations_) {
+        if (frame->at != continuation::state::SUSPENDED) { continue; }
+        frame->request = resume_request{.tear_down = true};
+        frame->at      = continuation::state::RUNNING;
+        running_frame_ = static_cast<u32>(&frame - continuations_.data());
+        frame->to_frame.release();
+        frame->to_resumer.acquire();
+    }
+    // Each ends finished, so a value still holding its id resumes it to nothing
+    running_frame_ = stdx::none;
+}
+
+auto compilation::make_frame(instance&              fn,
+                             std::vector<ip::index> args,
+                             const unit&            caller,
+                             const source&          src) -> result<u32> {
+    if (continuations_.size() >= limits_.frames) {
+        return report(caller,
+                      src,
+                      sema::error::COMPTIME_EVALUATION_FAILED,
+                      fmt::format("More than {} generators and futures were made at compile time",
+                                  limits_.frames));
+    }
+    const auto id{static_cast<u32>(continuations_.size())};
+    continuations_.emplace_back(stdx::box<continuation>::make(fn, *fn.generator));
+    auto& made{*continuations_.back()};
+    made.args               = std::move(args);
+    made.runtime_depth_base = runtime_depth_base_;
+    return id;
+}
+
+auto compilation::resume_frame(u32            id,
+                               resume_request request,
+                               const unit&    caller,
+                               const source&  src) -> result<operand> {
+    auto& frame{*continuations_[id]};
+    switch (frame.at) {
+    case continuation::state::RUNNING:
+        return report(caller,
+                      src,
+                      sema::error::COMPTIME_EVALUATION_FAILED,
+                      "A generator or future resumed itself while it was running");
+    case continuation::state::FINISHED: {
+        analyzer at{*this, caller};
+        return at.ended_frame(*frame.gen, src);
+    }
+    case continuation::state::FRESH:
+        // One cancelled before its first resume stops at once
+        if (request.cancelling) {
+            frame.at = continuation::state::FINISHED;
+            analyzer at{*this, caller};
+            return at.ended_frame(*frame.gen, src);
+        }
+        break;
+    case continuation::state::SUSPENDED: break;
+    }
+
+    // The frame's open calls go back on the stack above the resumer's while it runs
+    const auto base{calls_.size()};
+    calls_.insert(calls_.end(), frame.calls.begin(), frame.calls.end());
+    frame.calls.clear();
+    const auto outer_frame{std::exchange(running_frame_, id)};
+    const auto outer_depth{std::exchange(runtime_depth_base_, frame.runtime_depth_base)};
+    frame.request = request;
+
+    if (frame.at == continuation::state::FRESH) {
+        frame.at     = continuation::state::RUNNING;
+        frame.thread = stdx::box<stack_thread>::make([this, &frame](const std::stop_token&) {
+            {
+                analyzer body{*this, *frame.fn->owner, *frame.fn};
+                body.enter_frame(*frame.gen, frame.request.context);
+                const auto& at{frame.fn->owner->uir->src_of(frame.fn->func)};
+                auto        output{body.eval_call(frame.args)};
+                frame.handed = body.finished_frame(*frame.gen, std::move(output), at);
+            }
+            end_frame_allocs();
+            frame.at = continuation::state::FINISHED;
+            frame.to_resumer.release();
+        });
+    } else {
+        frame.at = continuation::state::RUNNING;
+        frame.to_frame.release();
+    }
+    frame.to_resumer.acquire();
+
+    frame.calls.assign(calls_.begin() + static_cast<isize>(base), calls_.end());
+    calls_.erase(calls_.begin() + static_cast<isize>(base), calls_.end());
+    running_frame_      = outer_frame;
+    runtime_depth_base_ = outer_depth;
+    return frame.handed;
+}
+
+auto compilation::suspend_frame(operand value) -> resume_request {
+    auto& frame{*continuations_[*running_frame_]};
+    frame.handed = value;
+    frame.at     = continuation::state::SUSPENDED;
+    frame.to_resumer.release();
+    frame.to_frame.acquire();
+    return frame.request;
+}
+
+auto compilation::end_frame_allocs() -> void {
+    for (auto& alloc : allocs_) {
+        if (alloc.owner != running_frame_ || alloc.lasting || alloc.serial == ENDED_ALLOC) {
+            continue;
+        }
+        alloc = comptime_alloc{.type                = stdx::none,
+                               .contents            = {},
+                               .frame               = 0,
+                               .runtime_depth       = 0,
+                               .keeps_comptime_type = false,
+                               .serial              = ENDED_ALLOC};
+    }
+}
+
+auto compilation::holds_comptime_frame(ip::index value) -> bool {
+    const auto& pool{constants()};
+    if (pool.is_type(value)) { return false; }
+    const auto& data{pool.value_at(value).data};
+    if (data.is<ip::frame_value>()) { return true; }
+    if (const auto agg{data.as_opt<ip::aggregate_value>()}) {
+        return std::ranges::any_of(agg->elements, [&](const stdx::option<ip::index>& e) {
+            return e && holds_comptime_frame(*e);
+        });
+    }
+    if (const auto un{data.as_opt<ip::union_value>()}) {
+        return std::ranges::any_of(un->payload,
+                                   [&](ip::index e) { return holds_comptime_frame(e); });
+    }
+    return false;
+}
+
+} // namespace ghoti::sema::analysis

@@ -31,6 +31,7 @@
 #include "compiler/module/module.hh"
 #include "compiler/module/text_shift.hh"
 #include "compiler/sema/analysis/comptime.hh"
+#include "compiler/sema/analysis/continuation.hh"
 #include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/operand.hh"
@@ -109,7 +110,8 @@ class compilation {
                 const program&         prog,
                 const analyze_options& opts,
                 const compilation&     parent);
-    ~compilation() = default;
+    // Ends the compile-time frames still suspended before what they use goes
+    ~compilation();
     MAKE_PINNED(compilation);
 
     // `keep` leaves the GIR here for an analysis layered over this one, so the outcome has none
@@ -304,6 +306,24 @@ class compilation {
         -> result<gsl::not_null<instance*>>;
     // Whether a compile-time call is running
     [[nodiscard]] auto in_comptime_call() const noexcept -> bool { return !calls_.empty(); }
+
+    // Compile-time frames (frames.cc)
+    // A compile-time frame of the `gen fn` or `async fn` instance `fn` called with `args`
+    [[nodiscard]] auto
+    make_frame(instance& fn, std::vector<ip::index> args, const unit& caller, const source& src)
+        -> result<u32>;
+    // Runs frame `id` to its next suspension, giving what it handed back
+    [[nodiscard]] auto
+    resume_frame(u32 id, resume_request request, const unit& caller, const source& src)
+        -> result<operand>;
+    // Suspends the frame running now, handing back `value`, and gives what resumes it
+    [[nodiscard]] auto suspend_frame(operand value) -> resume_request;
+    // The frame whose body runs now, none for the analysis's own evaluation
+    [[nodiscard]] auto running_frame() const noexcept -> stdx::option<u32> {
+        return running_frame_;
+    }
+    // Whether `value` holds a compile-time frame, which never reaches runtime
+    [[nodiscard]] auto holds_comptime_frame(ip::index value) -> bool;
     // Starts reading the return type of the instance `key` names, which may call the generic again
     [[nodiscard]] auto enter_return_type(const instance_key& key, const unit& u, const source& src)
         -> result<void>;
@@ -1209,6 +1229,13 @@ class compilation {
     // Per declaration being resolved, whether it is a value's initializer rather than a block
     std::vector<bool>           initializers_;
     std::vector<comptime_frame> calls_;
+    // Ends what the frame running now allocated, once its body has ended
+    auto end_frame_allocs() -> void;
+    // Ends every compile-time frame still suspended, once nothing can resume it
+    auto tear_down_frames() -> void;
+    // Every compile-time frame made, by id, and the one whose body runs now
+    std::vector<stdx::box<continuation>> continuations_;
+    stdx::option<u32>                    running_frame_;
     // The generic instances whose return types are being read, innermost last
     std::vector<instance_key> return_types_;
     // How many of `calls_` began outside the declaration being resolved

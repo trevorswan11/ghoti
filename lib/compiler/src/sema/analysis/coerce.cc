@@ -1441,6 +1441,14 @@ auto analyzer::as_runtime(const operand& op, const source& src) -> result<gir::v
             return runtime_dyn(copy, type_of(typed), src);
         }
 
+        if (comp_.holds_comptime_frame(*index)) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::COMPTIME_FRAME_ESCAPES,
+                                "A generator or future made at compile time can't reach runtime "
+                                "code; finish it there and keep what it gave instead");
+        }
+
         if (data.is<ip::memory_value>()) {
             return comp_.report(u_,
                                 src,

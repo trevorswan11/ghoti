@@ -437,6 +437,10 @@ pub const Generator = fn(comptime Frame: type, comptime T: type): type {
         @cfg (safety) {
             // A started body may hold addresses into its frame, so the generator can't move
             const check_place = fn(&mut self): void {
+                // At compile time the frame is a handle, which moving leaves whole
+                if comptime {
+                    return;
+                }
                 let here = @intFromPtr(^self.frame);
                 if (self.started_at == 0) {
                     self.started_at = here;
@@ -544,6 +548,10 @@ pub const AsyncFrame = fn(comptime Frame: type, comptime T: type): type {
 
             // A started body may hold addresses into its frame, so the future can't move
             const check_place = fn(&mut self): void {
+                // At compile time the frame is a handle, which moving leaves whole
+                if comptime {
+                    return;
+                }
                 let here = @intFromPtr(^self.frame);
                 if (self.started_at == 0) {
                     self.started_at = here;
