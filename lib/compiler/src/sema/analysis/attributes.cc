@@ -302,13 +302,13 @@ auto analyzer::fold_attributes(gsl::span<const inst_id> body, const attribute_si
                 if (mode != ast::inline_mode::DEFAULT) { resolved.inlining = mode; }
             }
             break;
-        case attribute_kind::NAKED:       resolved.naked = attribute_bool(item); break;
-        case attribute_kind::ALIGN:       resolved.alignment = attribute_alignment(item); break;
-        case attribute_kind::DEPRECATED:  check_deprecation_message(item); break;
-        case attribute_kind::VISIBILITY:  resolved.visibility = attribute_visibility(item); break;
-        case attribute_kind::TESTING:     resolved.testing = true; break;
+        case attribute_kind::NAKED:        resolved.naked = attribute_bool(item); break;
+        case attribute_kind::ALIGN:        resolved.alignment = attribute_alignment(item); break;
+        case attribute_kind::DEPRECATED:   check_deprecation_message(item); break;
+        case attribute_kind::VISIBILITY:   resolved.visibility = attribute_visibility(item); break;
+        case attribute_kind::TESTING:      resolved.testing = true; break;
         case attribute_kind::TRACK_CALLER: resolved.track_caller = true; break;
-        case attribute_kind::NO_BUILTINS: resolved.no_builtins = attribute_bool(item); break;
+        case attribute_kind::NO_BUILTINS:  resolved.no_builtins = attribute_bool(item); break;
         case attribute_kind::TARGET_FEATURES:
             resolved.target_features = attribute_features(item);
             break;
