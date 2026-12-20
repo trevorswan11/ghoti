@@ -4,12 +4,10 @@
 #include <cctype>
 #include <concepts>
 #include <filesystem>
-#include <functional>
 #include <iostream>
 #include <ostream>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -24,15 +22,11 @@
 #include <stdx/utility.hh>
 #include <stdx/variant.hh>
 
-#include "compiler/ast/handle.hh"
-#include "compiler/ast/id.hh"
-#include "compiler/ast/kind.hh"
 #include "compiler/module/memory_loader.hh"
 #include "compiler/module/module.hh"
 #include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
-#include "compiler/syntax/error.hh"
 #include "helpers/analysis.hh"
 #include "helpers/common.hh"
 

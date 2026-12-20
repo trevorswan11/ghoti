@@ -17,10 +17,10 @@ test {
 pub const Test = builtin.Test;
 
 /// What a failed check gives once it has reported why. A test or `@[testing]` helper
-/// propagates it with `?`, which stops the test.
+/// propagates it with `?` which stops the test.
 pub const Failure = enum { failed };
 
-/// The outcome of a check: `.ok`, or `.err(.failed)` once the failure is reported.
+/// The outcome of a check
 pub const Check = std.Result(void, Failure);
 
 /// Checks that `ok` holds.
@@ -123,8 +123,7 @@ test expect_approx_eq_abs {
     expect_approx_eq_abs(@as(f64, 0.1 + 0.2), 0.3, 1e-9)?;
 }
 
-/// Checks that the float `actual` is within `tolerance` of `expected`, relative to the larger
-/// of the two.
+/// Checks that the float `actual` is within `tolerance` of `expected`, relative to the larger of the two.
 @[track_caller, testing] pub const expect_approx_eq_rel = fn(
     actual: auto,
     expected: @TypeOf(actual),
@@ -223,17 +222,17 @@ test expect_contains {
 
 /// Fails the test with `message`, for a path it should never take.
 ///
-///     else => return std.testing.fail("the parser accepted a bad header"),
+///     _ => return std.testing.fail("the parser accepted a bad header"),
 @[track_caller, testing] pub const fail = fn(message: []u8): Check {
     _ = opens_report("failed: {}", message);
     return .err(failed());
 };
 
-/// The type a check takes an expected value of `T` in: a slice read-only, so a literal fits
-/// where `actual` is mutable.
+/// The type a check takes an expected value of `T` in
 const Expected = fn(comptime T: type): type {
     const info = @typeInfo(T);
     if comptime (info == .slice) {
+        // readonly so that a literal is acceptable
         return []info.slice.child;
     }
     return T;
@@ -244,8 +243,7 @@ const Held = fn(comptime T: type, comptime index: usize): type {
     return @typeInfo(T).union.fields[index].type;
 };
 
-/// Where the slices or arrays `a` and `b` first differ, the shorter one's length when one is a
-/// prefix of the other
+/// Where the slices or arrays `a` and `b` first differ
 const first_difference = fn(a: auto, b: Expected(@TypeOf(a))): usize {
     let shared = @min(a.len, b.len);
     for (0uz..shared) |i| {
@@ -254,8 +252,9 @@ const first_difference = fn(a: auto, b: Expected(@TypeOf(a))): usize {
     return shared;
 };
 
-/// Starts the report of a failed check with its summary line. Gives `false`, printing nothing,
-/// at compile time, where the test's `?` reports the failure, and where there is no OS to print to.
+/// Starts the report of a failed check with its summary line. Gives `false`, printing nothing, when:
+/// - Running at compile time
+/// - Where there is no OS to print to
 const opens_report = fn(comptime summary: []u8, args...): bool {
     if comptime {
         return false;
@@ -269,8 +268,7 @@ const opens_report = fn(comptime summary: []u8, args...): bool {
     }
 };
 
-/// Ends the report of a failed check with where it was called, failing its test, and gives the
-/// failure it returns.
+/// Ends the report of a failed check with where it was called, failing its test
 @[track_caller, testing] const failed = fn(): Failure {
     if comptime {
         return .failed;

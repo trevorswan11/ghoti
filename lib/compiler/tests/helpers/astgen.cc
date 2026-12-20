@@ -1,6 +1,5 @@
 #include "helpers/astgen.hh"
 
-#include <algorithm>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -18,12 +17,10 @@
 #include "compiler/module/memory_loader.hh"
 #include "compiler/module/module.hh"
 #include "compiler/sema/astgen/astgen.hh"
-#include "compiler/sema/cfg_evaluator.hh"
 #include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/uir/dumper.hh"
 #include "compiler/syntax/error.hh"
-#include "helpers/analysis.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
 #include "support/test.hh"

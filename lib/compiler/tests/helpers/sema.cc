@@ -18,17 +18,14 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/ast/expression.hh"
-#include "compiler/ast/handle.hh"
-#include "compiler/ast/id.hh"
-#include "compiler/ast/primitive.hh"
-#include "compiler/ast/statement.hh"
+#include "compiler/codegen/target.hh"
 #include "compiler/gir/module.hh" // IWYU pragma: keep
 #include "compiler/module/memory_loader.hh"
 #include "compiler/module/module.hh"
 #include "compiler/sema/error.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/syntax/error.hh"
+#include "fmt/base.h"
+#include "helpers/analysis.hh"
 #include "helpers/common.hh"
 
 namespace ghoti::tests::helpers {

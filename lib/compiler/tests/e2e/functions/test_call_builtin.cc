@@ -1,4 +1,4 @@
-#include <string>
+#include <algorithm>
 #include <string_view>
 #include <vector>
 
@@ -11,6 +11,7 @@
 #include <llvm/IR/Module.h>
 #include <llvm/Support/Casting.h>
 
+#include "compiler/sema/error.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 #include "support/test.hh"
