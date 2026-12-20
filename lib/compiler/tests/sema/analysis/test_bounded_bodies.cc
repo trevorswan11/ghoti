@@ -184,6 +184,22 @@ TEST_CASE("an auto parameter's type and an impl parameter's are bounded too (#81
     CHECK(lines == std::vector<usize>{3, 5});
 }
 
+TEST_CASE("an impl Fn bound may name what an earlier parameter's bound gives") {
+    const auto lines{exceeded_lines(R"(
+        const Shape = interface { Unit: type; pub const area = fn(&self): i32; };
+        const UnitOf = fn(comptime S: type): type where S: Shape { return S.Unit; };
+        const by_impl = fn(s: impl Shape, f: impl Fn(x: UnitOf(@TypeOf(s))): auto): i32 {
+            return s.area();
+        };
+        const by_where = fn(comptime S: type, s: S, f: impl Fn(x: UnitOf(S)): auto): i32
+        where S: Shape {
+            return s.area();
+        };
+    )")};
+    // `UnitOf` sees each bound, whether `impl` or `where` gives it
+    CHECK(lines.empty());
+}
+
 TEST_CASE("a where item on a type built from a bounded one is a fact the check uses") {
     const auto lines{exceeded_lines(R"(
         const Shape = interface { pub const area = fn(&self): i32; };

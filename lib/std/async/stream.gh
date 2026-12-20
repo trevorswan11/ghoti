@@ -12,23 +12,24 @@ const Allocator = std.mem.Allocator;
 const AllocError = std.mem.AllocError;
 const ArrayList = std.ArrayList;
 
-/// Yields `f(x)` for each item `x` of `stream`, which it owns and ends when it's cancelled
+/// Yields `f(x)` for each item `x` of `stream`, which it owns and ends when it's cancelled.
+/// Each item is moved into `f`.
 pub const map = async gen fn(
     stream: impl builtin.Stream,
-    f: auto,
+    f: impl Fn(x: Item(@TypeOf(stream))): auto,
 ): std.meta.return_type(@TypeOf(f)) {
     for (stream) |x| .await {
         yield f(x);
     }
 };
 
-/// Yields the items of `stream` that `keep` accepts
+/// Yields the items of `stream` that `keep` accepts, which only looks at each one
 pub const filter = async gen fn(
     stream: impl builtin.Stream,
-    keep: auto,
+    keep: impl Fn(x: &Item(@TypeOf(stream))): bool,
 ): Item(@TypeOf(stream)) {
     for (stream) |x| .await {
-        if (keep(x)) yield x;
+        if (keep(&x)) yield x;
     }
 };
 
@@ -192,7 +193,7 @@ test Next "a `for` over several streams cancels each it made wherever the loop i
     return x * 2;
 };
 
-@[testing] const is_odd = fn(x: u32): bool {
+@[testing] const is_odd = fn(x: &u32): bool {
     return x % 2 == 1;
 };
 
