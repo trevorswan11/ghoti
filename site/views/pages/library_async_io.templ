@@ -31,7 +31,7 @@ templ LibraryAsyncIoPage() {
 	<h2>Networking and Pipes</h2>
 	<ul>
 		<li><code>{ "std.net.Address" }</code> is an IPv4 or IPv6 address and port: <code>{ "Address.localhost(8080)" }</code>, <code>{ "Address.any(0)" }</code></li>
-		<li><code>{ "TcpListener.bind(ev, addr)" }</code> listens, and <code>{ "listener.accept().await" }</code> gives the next <code>TcpStream</code>. <code>{ "TcpStream.connect(ev, addr).await" }</code> connects</li>
+		<li><code>{ "TcpListener.bind(ev, addr)" }</code> listens, and <code>{ "listener.accept().await" }</code> gives the next <code>TcpStream</code>. <code>{ "listener.incoming()" }</code> is a stream of them, { "for" } <code>{ "for (listener.incoming()) |conn| .await" }</code>, ending with the first error. <code>{ "TcpStream.connect(ev, addr).await" }</code> connects</li>
 		<li><code>{ "UdpSocket.bind(ev, addr)" }</code> sends and receives datagrams with <code>{ "send_to" }</code> and <code>{ "recv_from" }</code></li>
 		<li><code>{ "std.async.pipe(ev)" }</code> gives a pipe's two ends, each a <code>PipeEnd</code></li>
 		<li>Errors are <code>{ "std.io.Error" }</code>s, the same on every system: <code>{ ".connection_refused" }</code>, <code>{ ".address_in_use" }</code>, <code>{ ".broken_pipe" }</code> and so on. Writing to a closed peer gives <code>{ ".broken_pipe" }</code> rather than ending the process</li>
@@ -42,6 +42,7 @@ templ LibraryAsyncIoPage() {
 		<li><code>{ "std.async.io.Reader" }</code> is the interface for things read a little at a time: <code>{ "read(&mut self, buf)" }</code> waits until something arrives and gives <code>{ ".some(n)" }</code>, or <code>{ ".none" }</code> at the end of the input. <code>{ "read_all" }</code> reads until the buffer is full or the input ends</li>
 		<li><code>{ "std.async.io.Writer" }</code> is its partner: <code>{ "write(&mut self, buf)" }</code> takes some of <code>buf</code>, and <code>{ "write_all" }</code> takes all of it</li>
 		<li><code>TcpStream</code> and <code>PipeEnd</code> implement both. A type of your own implements <code>read</code> or <code>write</code> and gets the rest</li>
+		<li><code>{ "std.async.io.FixedBufferStream" }</code> implements both over a byte slice in memory, so a reader's code runs in tests and at compile time. <code>{ "std.async.io.blocking(&mut r)" }</code> borrows a sync <code>{ "std.io" }</code> reader or writer as an async one, whose reads and writes never wait</li>
 		<li><code>{ "BufferedReader(R)" }</code> borrows a reader and a buffer you give it, <code>{ ".init(&mut stream, space[..])" }</code>, so the stream stays yours to write to and close. It reads a buffer at a time, so many small reads cost one, and adds <code>{ "read_until" }</code> and <code>{ "read_line" }</code>, which give <code>{ ".none" }</code> at the end of the input, or a <code>Delimited</code>: the bytes read, and whether they end at the delimiter. <code>{ "lines(out)" }</code> is an <code>{ "async gen fn" }</code> giving each line in turn, { "for" } a <code>{ "for (reader.lines(out)) |got| .await" }</code> loop; a failed read is its last item</li>
 		<li><code>{ "BufferedWriter(W)" }</code> borrows a writer and a buffer the same way, and gathers small writes until it's full or flushed. It must be flushed before it's dropped</li>
 		<li>Both take only a type that implements <code>Reader</code> or <code>Writer</code></li>

@@ -94,6 +94,97 @@ test Writer "write_all writes everything, however little each write takes" {
     testing.expect(std.async.block_on(write_everything())?)?;
 }
 
+/// An in-memory stream over a byte slice: reads give its bytes, writes fill it, and neither waits
+pub const FixedBufferStream = struct {
+    pub buf: []mut u8,
+    pub pos: usize = 0,
+};
+
+impl Reader for FixedBufferStream {
+    pub const read = async fn(&mut self, out: []mut u8): Result(Option(usize), Error) {
+        if (self.pos == self.buf.len and out.len != 0) return .ok(.none);
+        let n = @min(out.len, self.buf.len - self.pos);
+        @memcpy(out[..n], self.buf[self.pos..self.pos + n]);
+        self.pos += n;
+        return .ok(.some(n));
+    };
+}
+
+impl Writer for FixedBufferStream {
+    pub const write = async fn(&mut self, bytes: []u8): Result(usize, Error) {
+        let room = self.buf.len - self.pos;
+        if (room == 0 and bytes.len > 0) return .err(.no_space);
+        let n = @min(bytes.len, room);
+        @memcpy(self.buf[self.pos..self.pos + n], bytes[..n]);
+        self.pos += n;
+        return .ok(n);
+    };
+}
+
+@[testing] const in_memory = async fn(): Result(bool, Error) {
+    let mut space: [16]u8 = undefined;
+    let mut stream: FixedBufferStream = .{ .buf = space[..] };
+    stream.write_all("one\ntwo\n").await?;
+    let mut source: FixedBufferStream = .{ .buf = space[..stream.pos] };
+    let mut buffer: [4]u8 = undefined;
+    let mut reader = BufferedReader(FixedBufferStream).init(&mut source, buffer[..]);
+    let mut line: [8]u8 = undefined;
+    let mut count: usize = 0;
+    for (reader.lines(line[..])) |read| .await {
+        count += read?.bytes.len;
+    }
+    return .ok(count == 8);
+};
+
+@[testing] const IN_MEMORY: bool = std.async.block_on(in_memory()).unwrap();
+
+test FixedBufferStream "writes, then reads its lines back, at runtime and at compile time" {
+    testing.expect(std.async.block_on(in_memory())?)?;
+    testing.expect(IN_MEMORY)?;
+}
+
+/// A sync `std.io` reader or writer used as an async one, whose reads and writes never wait
+pub const Blocking = fn(comptime T: type): type {
+    return struct {
+        inner: &mut T,
+    };
+};
+
+/// Borrows the sync reader or writer `inner` as an async one
+pub const blocking = fn(inner: &mut auto): Blocking(@typeInfo(@TypeOf(inner)).reference.child) {
+    return .{ .inner = inner };
+};
+
+impl(T: type) Reader for Blocking(T) where T: std.io.Reader(Error = Error) {
+    pub const read = async fn(&mut self, out: []mut u8): Result(Option(usize), Error) {
+        let n = self.inner.read(out)?;
+        if (n == 0 and out.len != 0) return .ok(.none);
+        return .ok(.some(n));
+    };
+}
+
+impl(T: type) Writer for Blocking(T) where T: std.io.Writer(Error = Error) {
+    pub const write = async fn(&mut self, bytes: []u8): Result(usize, Error) {
+        return self.inner.write(bytes);
+    };
+}
+
+@[testing] const through_sync = async fn(): Result(bool, Error) {
+    let mut space: [16]u8 = undefined;
+    let mut sync: std.io.FixedBufferStream = .{ .buf = space[..] };
+    let mut writer = blocking(&mut sync);
+    writer.write_all("ab\ncd").await?;
+    let mut source: std.io.FixedBufferStream = .{ .buf = space[..sync.pos] };
+    let mut reader = blocking(&mut source);
+    let mut got: [16]u8 = undefined;
+    let n = reader.read_all(got[..]).await?;
+    return .ok(std.mem.eql(u8, got[..n], "ab\ncd"));
+};
+
+test Blocking "reads and writes a sync stream as an async one" {
+    testing.expect(std.async.block_on(through_sync())?)?;
+}
+
 /// Result of `read_until`: bytes up to the delimiter, or fewer if `out` filled or EOF was reached
 pub const Delimited = struct {
     /// Bytes read, including the delimiter when found

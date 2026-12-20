@@ -20,15 +20,15 @@ pub const join = combinators.join;
 pub const Race = combinators.Race;
 pub const race = combinators.race;
 
-import "stream.gh" as streams;
+pub import "stream.gh" as stream;
 
 pub const Stream = builtin.Stream;
 pub const AsyncGenerator = builtin.AsyncGenerator;
-pub const Item = streams.Item;
-pub const Next = streams.Next;
-pub const next = streams.next;
-pub const CancelStream = streams.CancelStream;
-pub const cancel_stream = streams.cancel_stream;
+pub const Item = stream.Item;
+pub const Next = stream.Next;
+pub const next = stream.next;
+pub const CancelStream = stream.CancelStream;
+pub const cancel_stream = stream.cancel_stream;
 
 import "loop.gh" as event_loop;
 
