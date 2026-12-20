@@ -381,6 +381,45 @@ auto generator::identifier_node(ast::node_id id, use u) -> place_result {
     return identifier(id, location_of(id), ident.name, u);
 }
 
+auto generator::move_expr(ast::node_id id, const ast::move_expr& node) -> ref {
+    const auto at{location_of(id)};
+    const auto named{ast_.get_as_opt<ast::identifier_expr>(node.rhs)};
+    if (!named) {
+        report(at,
+               sema::error::ILLEGAL_MOVE,
+               "`move` takes a whole local or parameter; take a field or an element with "
+               "`std.mem.replace`, which leaves a value in its place");
+        DISCARD(expr(node.rhs));
+        return add(tag::poison, {}, id);
+    }
+
+    const auto found{lookup(named->name)};
+    const auto hit{found.as_opt<lookup_hit>()};
+    const bool is_local{
+        hit && (hit->found.kind == binding_kind::VALUE || hit->found.kind == binding_kind::PLACE)};
+    const auto binding{is_local ? as_inst(hit->found.value) : stdx::none};
+    const bool movable{binding && hit->crossed.empty() &&
+                       (out_.tag_of(*binding) == tag::alloc_mut ||
+                        out_.tag_of(*binding) == tag::let_value ||
+                        out_.tag_of(*binding) == tag::param || out_.tag_of(*binding) == tag::bind)};
+    if (!movable) {
+        const bool captured{is_local && !hit->crossed.empty()};
+        report(at,
+               sema::error::ILLEGAL_MOVE,
+               "`move` takes a local or a parameter of the function it is in, and '{}' {}",
+               named->name,
+               captured ? "belongs to an enclosing function; capture it with `move` instead"
+                        : "isn't one");
+        DISCARD(expr(node.rhs));
+        return add(tag::poison, {}, id);
+    }
+
+    note_name(source{ast::node_id{node.rhs}}, hit->found);
+    note_closure_use(hit->found, at);
+    if (out_.tag_of(*binding) == tag::param) { ++param_reads_; }
+    return add_un(tag::move, hit->found.value, 0, id);
+}
+
 auto generator::expr(ast::expr_handle h) -> ref {
     const ast::node_id id{h};
     using ast::node_kind;
@@ -414,6 +453,7 @@ auto generator::expr(ast::expr_handle h) -> ref {
         }
         return add(tag::poison, {}, id);
     case node_kind::AWAIT_EXPRESSION: return await_expr(id, ast_.get_as<ast::await_expr>(id));
+    case node_kind::MOVE_EXPRESSION:  return move_expr(id, ast_.get_as<ast::move_expr>(id));
     case node_kind::IMPLICIT_ACCESS_EXPRESSION:
         return add_str(
             tag::implicit_access, name_of(ast_.get_as<ast::implicit_access_expr>(id).member), id);

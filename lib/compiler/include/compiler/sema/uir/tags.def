@@ -89,6 +89,7 @@ UIR_TAG(let_value, PL)            // an immutable `let`, comptime-known on deman
 UIR_TAG(const_local, PL)          // a local comptime `const`
 UIR_TAG(store, BIN)               // lhs: a place
 UIR_TAG(load, UN)
+UIR_TAG(move, UN)                 // `move x`: the binding's value, which leaves it undefined
 UIR_TAG(ref_of, PL)               // `&x` / `&mut x`
 UIR_TAG(address_of, PL)           // `^x` / `^mut x`
 UIR_TAG(deref, UN)

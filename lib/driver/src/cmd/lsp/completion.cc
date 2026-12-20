@@ -601,6 +601,11 @@ auto completion_items(const mod::module_t&            module,
                                  completion_rank::KEYWORD));
         }
     }
+    // `move` is a word only before the name it takes the value of
+    if (keyword_fits(syntax::token_type_t::COMPTIME, place)) {
+        out.push_back(ranked({{"label", "move"}, {"kind", completion_kind::KEYWORD}},
+                             completion_rank::KEYWORD));
+    }
     // A sized integer is a name, not a keyword, and these are the widths written most
     if (place != name_place::TOP) {
         for (const auto width : COMMON_INTEGERS) {

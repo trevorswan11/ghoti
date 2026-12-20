@@ -346,6 +346,20 @@ TEST_CASE("hover answers on a name written as a type") {
     CHECK(hover_text(source, {2, 30}) == parameter);
 }
 
+TEST_CASE("hover describes `move` where it takes a binding, and not where it is a name") {
+    constexpr std::string_view source{"const take = fn(v: i32): void { _ = v; };\n"
+                                      "pub const f = fn(x: i32): i32 {\n"
+                                      "    take(move x);\n"
+                                      "    let move = 1;\n"
+                                      "    return move;\n"
+                                      "};\n"};
+
+    const auto keyword{hover_text(source, {2, 10})};
+    INFO(keyword);
+    CHECK(keyword.contains("leaves `x` undefined"));
+    CHECK_FALSE(hover_text(source, {4, 12}).contains("leaves `x` undefined"));
+}
+
 TEST_CASE("hover answers on the names analysis gives no type, keywords and operators") {
     constexpr std::string_view source{
         "import std;\n"

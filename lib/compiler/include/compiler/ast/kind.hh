@@ -53,6 +53,7 @@ enum class node_kind : u8 {
     TYPE_EXPRESSION,
     WHILE_LOOP_EXPRESSION,
     AWAIT_EXPRESSION,
+    MOVE_EXPRESSION,
 
     BLOCK_STATEMENT,
     BREAK_STATEMENT,
@@ -117,7 +118,8 @@ enum class node_kind : u8 {
     X(interface_expr)       \
     X(type_expr)            \
     X(while_loop_expr)      \
-    X(await_expr)
+    X(await_expr)           \
+    X(move_expr)
 
 #define FOREACH_AST_STMT(X) \
     X(block_stmt)           \
@@ -243,6 +245,7 @@ NODE_KIND_OF_TRAIT(interface_expr, INTERFACE_EXPRESSION)
 NODE_KIND_OF_TRAIT(type_expr, TYPE_EXPRESSION)
 NODE_KIND_OF_TRAIT(while_loop_expr, WHILE_LOOP_EXPRESSION)
 NODE_KIND_OF_TRAIT(await_expr, AWAIT_EXPRESSION)
+NODE_KIND_OF_TRAIT(move_expr, MOVE_EXPRESSION)
 
 NODE_KIND_OF_TRAIT(block_stmt, BLOCK_STATEMENT)
 NODE_KIND_OF_TRAIT(break_stmt, BREAK_STATEMENT)

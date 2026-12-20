@@ -197,6 +197,16 @@ auto keyword_card(const mod::module_t& entry, source_location target) -> stdx::o
         if (token->type == token_type_t::INT_TYPE && !slice.empty()) {
             return syntax::keyword_doc_of(slice.front() == 'i' ? "iN" : "uN");
         }
+        // `move` is the operator only where it starts a `move x`, and a name elsewhere
+        if (token->type == token_type_t::IDENT && slice == "move") {
+            const auto& tree{entry.ast};
+            const auto  starts_here{
+                [&](ast::node_id id) { return tree.location_of(id) == span_of(*token).start; }};
+            if (std::ranges::any_of(tree.nodes_of<ast::move_expr>(), starts_here)) {
+                return syntax::keyword_doc_of(slice);
+            }
+            return stdx::none;
+        }
         // `with` is the operator only between a value and its `.{ ... }`, and a name elsewhere
         if (token->type == token_type_t::IDENT && slice == "with") {
             const auto& tree{entry.ast};

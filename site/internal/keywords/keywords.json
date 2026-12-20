@@ -454,6 +454,13 @@
                     ]
                 },
                 {
+                    "name": "move",
+                    "keyword": false,
+                    "doc": [
+                        "Written right before a local or a parameter: `move x` is the value of `x`, and leaves `x` undefined until it is assigned again. Using `x` in between is an error. Elsewhere `move` is an ordinary name."
+                    ]
+                },
+                {
                     "name": "with",
                     "keyword": false,
                     "doc": [

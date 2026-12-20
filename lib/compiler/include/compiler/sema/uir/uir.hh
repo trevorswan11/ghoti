@@ -400,6 +400,13 @@ struct import_info {
     stdx::option<std::filesystem::path> path{};
 };
 
+// The instructions one exit's copy of a `defer` lowered to: `[first, end)`
+struct defer_copy {
+    inst_id      first;
+    inst_id      end;
+    ast::node_id stmt;
+};
+
 class module_t {
   public:
     module_t();
@@ -462,6 +469,11 @@ class module_t {
     [[nodiscard]] auto field_arms_of(inst_id owner) const -> gsl::span<const stdx::option<u32>>;
     auto               set_field_arms(inst_id owner, std::vector<stdx::option<u32>> arms) -> void;
 
+    // The `defer` or `errdefer` statement whose copy at an exit holds `inst`, innermost first
+    [[nodiscard]] auto defer_holding(inst_id inst) const -> stdx::option<ast::node_id>;
+    // Records that the instructions from `first` up to the next one added are a copy of `stmt`
+    auto add_defer_copy(inst_id first, ast::node_id stmt) -> void;
+
     // Diagnostic for a mutable-`self` call writing a variable copied earlier by a closure
     [[nodiscard]] auto receiver_writes_of(inst_id call) const -> gsl::span<const sema::diagnostic>;
     auto               add_receiver_write(inst_id call, sema::diagnostic d) -> void;
@@ -481,6 +493,7 @@ class module_t {
     ankerl::unordered_dense::map<inst_id, namespace_info>                 namespaces_;
     ankerl::unordered_dense::map<inst_id, std::vector<stdx::option<u32>>> field_arms_;
     ankerl::unordered_dense::map<inst_id, std::vector<sema::diagnostic>>  receiver_writes_;
+    std::vector<defer_copy>                                               defer_copies_;
 };
 
 // Reads an `extra` record field by field, in schema order

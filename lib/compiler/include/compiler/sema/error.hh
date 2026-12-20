@@ -184,6 +184,8 @@ enum class error : u8 {
     COMPTIME_POINTER_OUT_OF_BOUNDS,
     COMPTIME_MISALIGNED_VALUE,
     READ_OF_UNDEFINED,
+    ILLEGAL_MOVE,
+    MOVE_UNDER_DEFER,
 };
 
 using diagnostic  = diagnostic<error>;

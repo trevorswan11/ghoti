@@ -1,5 +1,6 @@
 #include "compiler/sema/uir/uir.hh"
 
+#include <algorithm>
 #include <array>
 #include <string>
 #include <string_view>
@@ -492,6 +493,19 @@ auto module_t::receiver_writes_of(inst_id call) const -> gsl::span<const sema::d
         return it->second;
     }
     return {};
+}
+
+auto module_t::defer_holding(inst_id inst) const -> stdx::option<ast::node_id> {
+    // An inner copy is recorded before the copy around it ends
+    const auto holds{[&](const defer_copy& copy) { return copy.first <= inst && inst < copy.end; }};
+    const auto found{std::ranges::find_if(defer_copies_, holds)};
+    if (found == defer_copies_.end()) { return stdx::none; }
+    return found->stmt;
+}
+
+auto module_t::add_defer_copy(inst_id first, ast::node_id stmt) -> void {
+    const inst_id end{instruction_count()};
+    if (first != end) { defer_copies_.emplace_back<defer_copy>({first, end, stmt}); }
 }
 
 auto module_t::add_receiver_write(inst_id call, sema::diagnostic d) -> void {

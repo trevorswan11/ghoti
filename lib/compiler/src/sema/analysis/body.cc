@@ -590,6 +590,7 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     case tag::const_local:        return analyze_const_local(inst);
     case tag::store:              return analyze_store(inst);
     case tag::load:               return analyze_load(inst);
+    case tag::move:               return analyze_move(inst);
     case tag::discard:            return analyze_discard(inst);
     case tag::unused:             return analyze_unused(inst);
 

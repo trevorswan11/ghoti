@@ -43,6 +43,9 @@ TEST_CASE("completion_items lists keywords and top-level declarations") {
     // `async` and `gen` come with the `fn` they're written before
     CHECK(lsp::has_field(items, "label", "async gen fn"));
 
+    // `move` is offered where the name it takes can follow
+    CHECK(lsp::has_field(items, "label", "move"));
+
     // A builtin carries its signature and documentation from the builtin table
     CHECK(lsp::has_field(items, "detail", "@as(comptime T: type, expression: auto): T"));
     CHECK(lsp::has_field(items, "detail", "@cfgValue(predicate): bool"));
