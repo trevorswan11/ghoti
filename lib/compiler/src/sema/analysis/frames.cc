@@ -35,13 +35,15 @@ auto compilation::make_frame(instance&              fn,
                              std::vector<ip::index> args,
                              const unit&            caller,
                              const source&          src) -> result<u32> {
-    if (continuations_.size() >= limits_.frames) {
+    if (live_frames_ >= limits_.frames) {
         return report(caller,
                       src,
                       sema::error::COMPTIME_EVALUATION_FAILED,
-                      fmt::format("More than {} generators and futures were made at compile time",
+                      fmt::format("More than {} generators and futures are live at compile time; "
+                                  "finish some first, or raise it with `@setEvalFrameLimit`",
                                   limits_.frames));
     }
+    ++live_frames_;
     const auto id{static_cast<u32>(continuations_.size())};
     continuations_.emplace_back(stdx::box<continuation>::make(fn, *fn.generator));
     auto& made{*continuations_.back()};
@@ -69,6 +71,8 @@ auto compilation::resume_frame(u32            id,
         // One cancelled before its first resume stops at once
         if (request.cancelling) {
             frame.at = continuation::state::FINISHED;
+            frame.args.clear();
+            --live_frames_;
             analyzer at{*this, caller};
             return at.ended_frame(*frame.gen, src);
         }
@@ -83,13 +87,21 @@ auto compilation::resume_frame(u32            id,
     const auto outer_frame{std::exchange(running_frame_, id)};
     const auto outer_depth{std::exchange(runtime_depth_base_, frame.runtime_depth_base)};
     frame.request = request;
+    // A body runs under its own limits, starting from its first resumer's
+    const auto limits{limits_};
+    if (frame.at != continuation::state::FRESH) { limits_ = frame.limits; }
     // An `async fn`'s body returns its output while it runs, as its runtime analysis has it
     auto* const returns{frame.fn->return_type.get()};
     if (frame.gen->kind == frame_kind::ASYNC) { frame.fn->return_type = frame.gen->yields; }
 
     if (frame.at == continuation::state::FRESH) {
         frame.at     = continuation::state::RUNNING;
-        frame.thread = stdx::box<stack_thread>::make([this, &frame](const std::stop_token&) {
+        frame.thread = stdx::box<stack_thread>::make([this, &frame, id](const std::stop_token&) {
+#ifdef GHOTI_DEBUG
+            stack_thread::name_current(fmt::format("ghoti-comptime-frame-{}", id));
+#else
+            DISCARD(id);
+#endif
             {
                 analyzer body{*this, *frame.fn->owner, *frame.fn};
                 body.enter_frame(*frame.gen, frame.request.context);
@@ -107,6 +119,14 @@ auto compilation::resume_frame(u32            id,
     }
     frame.to_resumer.acquire();
     frame.fn->return_type = returns;
+    frame.limits          = limits_;
+    limits_               = limits;
+    // A finished frame's thread is done, so it's joined and the frame stops counting
+    if (frame.at == continuation::state::FINISHED) {
+        frame.thread = stdx::box<stack_thread>{};
+        frame.args.clear();
+        --live_frames_;
+    }
 
     frame.calls.assign(calls_.begin() + static_cast<isize>(base), calls_.end());
     calls_.erase(calls_.begin() + static_cast<isize>(base), calls_.end());

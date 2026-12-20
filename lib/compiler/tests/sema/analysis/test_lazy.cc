@@ -261,6 +261,40 @@ TEST_CASE("A cancel flag set during a long compile-time evaluation stops it") {
     CHECK(run->out->diagnostics.empty());
 }
 
+TEST_CASE(
+    "A cancel flag set while a compile-time generator runs ends it and the frames it parked") {
+    mod::memory_loader loader;
+    loader.add("main.gh", R"(
+        const parked = gen fn(): u64 { yield 1; yield 2; };
+        const slow = gen fn(): u64 {
+            @setEvalUnrollLimit(4000000001);
+            let mut i: u64 = 0;
+            while (i < 4000000000) {
+                i += 1;
+                if (i % 1000000 == 0) { yield i; }
+            }
+        };
+        const spin = fn(): u64 {
+            @setEvalUnrollLimit(4000000001);
+            let mut p = parked();
+            _ = p.next();
+            let mut g = slow();
+            let mut total: u64 = 0;
+            while (g.next()) |v| { total +%= v; }
+            return total;
+        };
+        pub const spun = spin();
+    )");
+    std::atomic<bool> cancel{false};
+    std::jthread      editor{[&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds{50});
+        cancel.store(true);
+    }};
+    const auto        run{helpers::analyze_files(loader, "main.gh", {.cancel = cancel})};
+    CHECK(run->out->cancelled);
+    CHECK(run->out->diagnostics.empty());
+}
+
 TEST_CASE("A set cancel flag stops the analysis") {
     mod::memory_loader loader;
     loader.add("main.gh", "pub const f = fn(): i32 { return 1; };");

@@ -54,6 +54,8 @@ struct continuation {
     std::vector<comptime_frame> calls{};
     // The runtime branches around where it was made, which its allocations are measured from
     u32 runtime_depth_base{0};
+    // The `@setEval*Limit`s its body has set, kept while it's suspended
+    eval_limits limits{};
 
     std::binary_semaphore   to_frame{0};
     std::binary_semaphore   to_resumer{0};

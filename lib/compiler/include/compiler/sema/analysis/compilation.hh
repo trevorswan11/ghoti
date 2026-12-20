@@ -1249,6 +1249,8 @@ class compilation {
     // Every compile-time frame made, by id, and the one whose body runs now
     std::vector<stdx::box<continuation>> continuations_;
     stdx::option<u32>                    running_frame_;
+    // How many of them haven't finished, which `@setEvalFrameLimit` caps
+    usize live_frames_{0};
     // The generic instances whose return types are being read, innermost last
     std::vector<instance_key> return_types_;
     // How many of `calls_` began outside the declaration being resolved

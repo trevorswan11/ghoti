@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <stop_token>
+#include <string_view>
 
 #include <stdx/memory.hh>
 #include <stdx/types.hh>
@@ -24,6 +25,9 @@ class stack_thread {
 
     // Runs the body on the new thread, which the platform's thread entry calls
     auto run() -> void;
+
+    // Names the calling thread for debuggers, cut to what the platform allows
+    static auto name_current(std::string_view name) -> void;
 
   private:
     std::function<void(const std::stop_token&)> body_;

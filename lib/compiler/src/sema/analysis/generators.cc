@@ -743,11 +743,22 @@ auto analyzer::comptime_await(ref                      operand_ref,
                                  .runtime_depth       = absolute_runtime_depth(),
                                  .keeps_comptime_type = false});
     }
-    auto&      future_type{type_of(load_comptime(*place))};
+    // A variable holding a reference awaits what it refers to
+    const auto stored{load_comptime(*place)};
+    auto&      stored_type{type_of(stored)};
+    const bool refers{stored_type.get_kind() == sema::type_kind::REFERENCE &&
+                      !stored_type.is_constant()};
+    auto&      future_type{refers ? *sema::pointee_of(stored_type) : stored_type};
     auto&      self_type{ctx.get_reference(sema::types::mut::MUTABLE, future_type)};
-    const auto self{operand{memory_address(*place, self_type)}};
-    const auto applied{TRY(prelude_impl(future_type, "Future", src))};
-    if (!applied) {
+    const auto self{refers ? stored : operand{memory_address(*place, self_type)}};
+
+    const auto dyn{future_type.get_data().as_opt<sema::types::dyn_t>()};
+    const auto applied{dyn ? stdx::option<impl_instance&>{}
+                           : TRY(prelude_impl(future_type, "Future", src))};
+    const auto found_output{dyn       ? future_output_of(*dyn, src)
+                            : applied ? TRY(associated_type(*applied, "Output", src))
+                                      : stdx::none};
+    if (!found_output) {
         return comp_.report(
             u_,
             src,
@@ -756,10 +767,21 @@ auto analyzer::comptime_await(ref                      operand_ref,
                         "time",
                         ctx.type_display_name(future_type)));
     }
-    auto&       output{*TRY(associated_type(*applied, "Output", src))};
+    auto&       output{*found_output};
     const auto  poll{[&](std::string_view method) -> result<ip::index> {
         const auto cx{frame_context_ ? operand{*frame_context_} : void_value()};
-        return require_comptime(TRY(call_impl_method(*applied, method, {self, cx}, src)), src);
+        if (!dyn) {
+            return require_comptime(TRY(call_impl_method(*applied, method, {self, cx}, src)), src);
+        }
+        // A `dyn` is polled through its vtable, by the prelude's helper for it
+        const auto helper{
+            TRY(comp_.prelude_decl(method == "poll" ? "poll_dyn" : "poll_cancel_dyn", u_, src))};
+        std::vector<call_arg> args;
+        args.emplace_back(call_arg{.value = operand{interned_type(output)}});
+        args.emplace_back(call_arg{.value = self});
+        args.emplace_back(call_arg{.value = cx});
+        return require_comptime(
+            TRY(call_generic(*helper.as<generic_ref>().fn, std::move(args), src, src)), src);
     }};
     auto&       pool{comp_.constants()};
     auto&       resumed{*generating_->resumed};

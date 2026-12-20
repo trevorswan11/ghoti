@@ -731,6 +731,26 @@ test Group "cancelling stops the tasks still running, and runs their cleanups" {
     testing.expect_equal(ev.now().nanos, Duration.millis(10).nanos)?;
 }
 
+/// Runs `group_wait` then `group_cancel` on a virtual loop at compile time, returning the log
+@[testing] const groups_at_compile_time = fn(): Log {
+    if comptime {
+        let mut ev = Loop.init_virtual(std.heap.comptime_allocator);
+        defer ev.deinit();
+        let mut log: Log = .{};
+        log.add(@intCast(u32, ev.run(group_wait(&mut ev, &mut log)).unwrap().unwrap()));
+        ev.run(group_cancel(&mut ev, &mut log)).unwrap().unwrap();
+        return log;
+    } else {
+        return .{};
+    }
+};
+
+@[testing] const GROUPS: Log = groups_at_compile_time();
+
+test Group "waits and cancels at compile time too" {
+    testing.expect(GROUPS.is(&.{ 1, 2, 20, 1, 101, 102 }))?;
+}
+
 /// Future returned by `Group.wait` and `Group.cancel`
 pub const GroupWait = struct {
     group: &mut Group,
@@ -878,6 +898,24 @@ test timeout "gives the output in time, and cancels the future after" {
     testing.expect_equal(ev.run(in_time(&mut ev, &mut log))?, 11)?;
     testing.expect(log.is(&.{ 1, 102 }))?;
     testing.expect_equal(ev.now().nanos, Duration.millis(15).nanos)?;
+}
+
+/// Runs `in_time` on a virtual loop at compile time
+@[testing] const timed_at_compile_time = fn(): u32 {
+    if comptime {
+        let mut ev = Loop.init_virtual(std.heap.comptime_allocator);
+        defer ev.deinit();
+        let mut log: Log = .{};
+        return ev.run(in_time(&mut ev, &mut log)).unwrap();
+    } else {
+        return 0;
+    }
+};
+
+@[testing] const TIMED: u32 = timed_at_compile_time();
+
+test timeout "runs at compile time too" {
+    testing.expect_equal(TIMED, 11)?;
 }
 
 @cfg (std.os.HAS_BACKEND) {

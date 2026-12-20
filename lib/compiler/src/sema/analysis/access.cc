@@ -1333,6 +1333,25 @@ auto analyzer::reference_to(ref operand_ref, u32 bits, bool is_pointer, const so
         return slice_literal{init->inst};
     }
 
+    // `^r` of a compile-time reference is the address it already holds, as at runtime
+    if (auto& ref_type{type_of(target)};
+        is_pointer && is_comptime() && ref_type.get_kind() == sema::type_kind::REFERENCE) {
+        const auto memory{target.as_opt<comptime_place>()};
+        const auto held{memory ? comptime_value(load_comptime(*memory)) : comptime_value(target)};
+        if (held) {
+            if (is_mut && ref_type.get_key().get_mut() != sema::types::mut::MUTABLE) {
+                return comp_.report(u_,
+                                    src,
+                                    sema::error::ASSIGNMENT_TO_CONST,
+                                    std::string{messages::MUTABLE_ADDRESS_OF_IMMUTABLE});
+            }
+            auto& pointee{ref_type.get_data().as<sema::types::reference>().underlying};
+            auto& pool{comp_.constants()};
+            return operand{pool.intern(ip::value_data{pool.value_at(*held).data},
+                                       ctx.get_pointer(mut, pointee))};
+        }
+    }
+
     // An address of compile-time memory names it, so writes through it reach the memory
     if (const auto memory{target.as_opt<comptime_place>()}; memory && is_comptime()) {
         auto& pointee{type_of(target)};

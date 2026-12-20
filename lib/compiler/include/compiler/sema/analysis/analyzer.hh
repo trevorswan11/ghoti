@@ -2247,7 +2247,7 @@ class analyzer {
     [[nodiscard]] auto export_target(ref arg, const source& src) -> result<stdx::option<instance&>>;
     // The text a known string constant holds
     [[nodiscard]] auto known_text(ip::index value) -> stdx::option<std::string>;
-    [[nodiscard]] auto builtin_limit(gsl::span<const ref> args, const source& src, bool recursion)
+    [[nodiscard]] auto builtin_limit(gsl::span<const ref> args, const source& src, eval_limit which)
         -> result<operand>;
     // Reports a builtin call given other than `wanted` arguments
     [[nodiscard]] auto expect_arity(gsl::span<const ref> args, usize wanted, const source& src)
