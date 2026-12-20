@@ -881,7 +881,7 @@ pub const VacantEntry = fn(comptime T: type): type {
         /// Inserts `value` into the slot, and returns its entry. This can't fail, since the
         /// room was reserved when the entry was made.
         pub const insert = fn(self, value: T): OccupiedEntry(T) {
-            let buck = self.table.raw.insert_tagged_at_index(self.tag, self.index, value);
+            let buck = self.table.raw.insert_tagged_at_index(self.tag, self.index, move value);
             return .{ .bucket = buck, .table = self.table };
         };
     };

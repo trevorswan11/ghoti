@@ -111,6 +111,7 @@ analyzer::~analyzer() { comp_.release_allocs(alloc_base_); }
 auto analyzer::eval_comptime(gsl::span<const inst_id> body) -> result<operand> {
     const auto scope{comptime_scope()};
     const auto out{TRY(analyze_body(body))};
+    if (!gir_fn_) { check_definedness(body, true); }
     // Nothing encloses the body here to return from or break out of
     if (jump_) {
         jump_.reset();

@@ -102,7 +102,7 @@ test suggest_lanes "fills a register" {
 
 /// Returns a vector whose lanes count from `0` (e.g. `iota(@Vector(4, u8))` is `.{ 0, 1, 2, 3 }`).
 pub const iota = fn(comptime V: type): V {
-    let mut v: V = undefined;
+    let mut v: V = @splat(undefined);
     for (0..lanes_of(V)) |i| {
         v[i] = match comptime (@typeInfo(Lane(V))) {
             .float => @floatFromInt(i),

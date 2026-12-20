@@ -244,7 +244,7 @@ TEST_CASE("Comptime memory holds union fields and vector lanes") {
             return w.xs[2] + @as(i32, @intFromFloat(w.u.f * 2.0));
         };
         const iota = fn(comptime V: type): V {
-            let mut v: V = undefined;
+            let mut v: V = @splat(undefined);
             for (0..@typeInfo(V).vector.len) |i| { v[i] = @intCast(i); }
             return v;
         };

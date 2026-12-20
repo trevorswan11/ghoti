@@ -170,6 +170,7 @@ auto generator::local_decl(ast::node_id id, const ast::decl_stmt& decl) -> void 
         std::vector<inst_id> value;
         {
             const body_guard guard{*this, value};
+            pending_fn_move_only_ = marks_move_only(decl);
             yields(lower_function(value_node, *initializes_fn, decl), value_node);
         }
         fill_pl(inst,
@@ -186,7 +187,8 @@ auto generator::local_decl(ast::node_id id, const ast::decl_stmt& decl) -> void 
             const auto       initializer{*decl.value};
             ref              result{};
             if (const auto fn{ast_.get_as_opt<ast::function_expr>(initializer)}) {
-                result = lower_function(initializer, *fn, decl);
+                pending_fn_move_only_ = marks_move_only(decl);
+                result                = lower_function(initializer, *fn, decl);
             } else {
                 if (initializer.any<ast::struct_expr,
                                     ast::union_expr,
@@ -194,8 +196,13 @@ auto generator::local_decl(ast::node_id id, const ast::decl_stmt& decl) -> void 
                                     ast::interface_expr>()) {
                     pending_type_name_ = name;
                 }
+                // A type declared in a body takes its attributes as a module's does
+                pending_pinned_    = pins_struct(decl);
+                pending_move_only_ = marks_move_only(decl);
                 result             = expr(initializer);
                 pending_type_name_ = {};
+                pending_pinned_    = false;
+                pending_move_only_ = false;
             }
             yields(result, initializer);
         }

@@ -29,6 +29,7 @@ templ SyntaxMovesPage() {
 		</li>
 		<li>Writing a field or an element reads nothing and defines nothing. To build a value in pieces, start from a literal that says which parts are undefined</li>
 		<li>Module-level variables and <code>comptime let mut</code> are not tracked. Compile-time memory reports a read of an undefined element when it happens</li>
+		<li>Code that only runs at compile time is checked the same way, a module-level block and a function that returns a type included</li>
 		<li>A safe build fills an undefined local with <code>0xaa</code> bytes, so a stale read through a pointer stands out</li>
 	</ul>
 	<pre>
@@ -86,7 +87,8 @@ std.mem.swap(&mut a, &mut b);` }
 			<ul>
 				<li>Passing it, binding it, assigning it, putting it in a literal, capturing it, and calling a by-value <code>self</code> method on it</li>
 				<li>A temporary needs no <code>move</code>: it is built where it is used, so it is never copied</li>
-				<li>A reference, a copyable field and a <code>&amp;self</code> method copy nothing</li>
+				<li>Reading <code>*p</code> by value, and a <code>for</code> that takes the items of an array by value</li>
+				<li>A reference, a copyable field, a <code>&amp;self</code> method, a comparison with <code>==</code> and an argument borrowed for a <code>&amp;T</code> parameter copy nothing</li>
 			</ul>
 		</li>
 		<li>A struct, union, array or tuple that holds a move-only value is move-only too, and the error says where it holds it</li>

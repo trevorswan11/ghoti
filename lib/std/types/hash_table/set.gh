@@ -341,9 +341,9 @@ const HashTable = table_.HashTable;
             allocator: Allocator,
             value: K,
         ): Result(&K, AllocError) {
-            return .ok(match (self.entry(allocator, value)?) {
+            return .ok(match (self.entry(allocator, move value)?) {
                 .occupied(|occupied|) => occupied.get(),
-                .vacant(|vacant|) => vacant.insert().get(),
+                .vacant(|vacant|) => move vacant.insert().get(),
             });
         };
 
@@ -376,11 +376,13 @@ const HashTable = table_.HashTable;
             self.settle_seed();
             let seed = self.hash_seed();
 
+            // The closure compares through a reference, so `value` is still whole to hand on below
+            let wanted = &value;
             let found = self.table.entry(
                 allocator,
                 self.hash(value),
                 fn(stored: &K): bool {
-                    return stored == value;
+                    return stored == wanted;
                 },
                 fn(stored: &K): u64 {
                     return hash_value(seed, stored);
@@ -388,7 +390,7 @@ const HashTable = table_.HashTable;
             )?;
             return .ok(match (found) {
                 .occupied(|inner|) => .{ .occupied = .{ .inner = inner } },
-                .vacant(|inner|) => .{ .vacant = .{ .inner = inner, .value = value } },
+                .vacant(|inner|) => .{ .vacant = .{ .inner = inner, .value = move value } },
             });
         };
 
@@ -422,10 +424,10 @@ const HashTable = table_.HashTable;
             allocator: Allocator,
             value: K,
         ): Result(bool, AllocError) {
-            return .ok(match (self.entry(allocator, value)?) {
+            return .ok(match (self.entry(allocator, move value)?) {
                 .occupied => false,
                 .vacant(|vacant|) => {
-                    _ = vacant.insert();
+                    _ = move vacant.insert();
                     return .ok(true);
                 },
             });
@@ -437,18 +439,21 @@ const HashTable = table_.HashTable;
             allocator: Allocator,
             value: K,
         ): Result(Option(K), AllocError) {
-            return .ok(match (self.entry(allocator, value)?) {
-                .occupied(|occupied|) => {
-                    let slot = occupied.inner.into_mut();
-                    let old = *slot;
-                    slot = value;
-                    return .ok(.some(old));
-                },
+            // An equal value is swapped where it is stored, so `value` is handed on exactly once
+            let wanted = &value;
+            let eq = fn(stored: &K): bool {
+                return stored == wanted;
+            };
+            if (self.table.find_entry(self.hash(value), eq)) |found| {
+                return .ok(.some(std.mem.replace(move found.into_mut(), move value)));
+            }
+            match (self.entry(allocator, move value)?) {
+                .occupied => {},
                 .vacant(|vacant|) => {
-                    _ = vacant.insert();
-                    return .ok(.none);
+                    _ = move vacant.insert();
                 },
-            });
+            }
+            return .ok(.none);
         };
 
         /// Removes the value equivalent to `q`, returning `true` if there was one.
@@ -1135,3 +1140,28 @@ pub const Union = fn(comptime K: type, comptime H: type): type {
         };
     };
 };
+
+@[testing, move_only, derive(std.cmp.Equatable, std.hash.Hashable)] const Ticket = struct { id: u32 };
+
+test HashSet "holds move-only items, handing each on once" {
+    let allocator = testing.allocator;
+    let mut set: HashSet(Ticket) = .new();
+    defer set.deinit(allocator);
+
+    let first: Ticket = .{ .id = 1 };
+    testing.expect(set.insert(allocator, move first)?)?;
+    testing.expect(set.insert(allocator, .{ .id = 2 })?)?;
+    testing.expect(!set.insert(allocator, .{ .id = 2 })?)?;
+    testing.expect(set.contains(&Ticket{ .id = 1 }))?;
+
+    testing.expect(set.replace(allocator, .{ .id = 2 })?.is_some())?;
+    testing.expect_equal(set.get_or_insert(allocator, .{ .id = 3 })?.id, 3)?;
+    let taken = set.take(&Ticket{ .id = 1 }).unwrap();
+    testing.expect_equal(taken.id, 1)?;
+    testing.expect(set.remove(&Ticket{ .id = 2 }))?;
+
+    let mut total: u32 = 0;
+    let mut drain = set.drain();
+    while (drain.next()) |token| { total += token.id; }
+    testing.expect_equal(total, 3)?;
+}

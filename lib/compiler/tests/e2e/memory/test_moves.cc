@@ -100,4 +100,23 @@ TEST_CASE("Move-only values are handed on by `move`, by a temporary and by `retu
     )") == 6 - 1 + 4 + 5 + 6);
 }
 
+TEST_CASE("Two module-level types that use one blanket impl get methods of their own") {
+    CHECK(helpers::compile_and_run(R"(
+        const Twice = interface { pub const twice = fn(&self): i32; };
+        const Value = interface { pub const value = fn(&self): i32; };
+        impl(T: type) Twice for T where T: Value {
+            pub const twice = fn(&self): i32 { return self.value() * 2; };
+        }
+        const A = struct { n: i32 };
+        const B = struct { n: i32 };
+        impl Value for A { pub const value = fn(&self): i32 { return self.n; }; }
+        impl Value for B { pub const value = fn(&self): i32 { return self.n + 100; }; }
+        pub const main = fn(): i32 {
+            let a: A = .{ .n = 1 };
+            let b: B = .{ .n = 2 };
+            return a.twice() + b.twice();
+        };
+    )") == 2 + 204);
+}
+
 } // namespace ghoti::tests

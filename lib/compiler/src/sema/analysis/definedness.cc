@@ -23,6 +23,7 @@
 #include "compiler/sema/fixes.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/syntax/builtins.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -99,6 +100,27 @@ using flow_state = stdx::option<bindings>;
     }
 }
 
+// Instructions whose value is made of their operands' values, as a call's is of its arguments.
+// What a `match` or an `if` tests is not part of the value its arms yield
+[[nodiscard]] constexpr auto builds_value(tag t) noexcept -> bool {
+    switch (t) {
+    case tag::match:
+    case tag::block:
+    case tag::block_comptime:
+    case tag::condbr:
+    case tag::condbr_comptime:
+    case tag::unwrap_branch:
+    case tag::eval_branch:
+    case tag::loop:
+    case tag::for_iter:
+    case tag::bool_and:
+    case tag::bool_or:
+    case tag::closure:
+    case tag::deferred:        return false;
+    default:                   return true;
+    }
+}
+
 // Declarations nested in a body, which run as bodies of their own or not at all
 [[nodiscard]] constexpr auto is_nested_declaration(tag t) noexcept -> bool {
     switch (t) {
@@ -147,8 +169,10 @@ auto each_field(gsl::span<const field> schema,
 // Walks a function's analyzed body in order, tracking which locals hold a value
 class definedness {
   public:
-    explicit definedness(analyzer& a) noexcept
-        : a_{a}, mod_{a.mod()}, marked_{a.comp_.ctx().move_only_types} {}
+    // `evaluated` says the body ran at compile time, where Sema followed one path of it
+    definedness(analyzer& a, bool evaluated) noexcept
+        : a_{a}, mod_{a.mod()}, marked_{a.comp_.ctx().move_only_types}, evaluated_{evaluated},
+          comptime_depth_{evaluated ? 1U : 0U} {}
 
     auto run(gsl::span<const inst_id> body) -> void {
         collect(body);
@@ -187,12 +211,13 @@ class definedness {
         return known && known_is<ip::undefined_value>(a_.comp_.constants(), *known);
     }
 
-    [[nodiscard]] auto known_condition(ref cond) const -> stdx::option<bool> {
+    // A value an evaluated body computed holds for the path it took, unless `forced` to be known
+    [[nodiscard]] auto known_condition(ref cond, bool forced = false) const -> stdx::option<bool> {
         if (cond == to_ref(well_known::bool_true)) { return true; }
         if (cond == to_ref(well_known::bool_false)) { return false; }
         const auto inst{as_inst(cond)};
         const auto held{inst ? a_.values_.find(*inst) : a_.values_.end()};
-        if (held == a_.values_.end()) { return stdx::none; }
+        if (held == a_.values_.end() || (evaluated_ && !forced)) { return stdx::none; }
         const auto known{a_.comptime_value(held->second)};
         if (!known) { return stdx::none; }
         if (const auto value{known_as<bool>(a_.comp_.constants(), *known)}) { return *value; }
@@ -214,6 +239,13 @@ class definedness {
         if (const auto slot{held->second.as_opt<place>()}) { return *slot->pointee; }
         if (const auto slot{held->second.as_opt<slot_value>()}) { return *slot->type; }
         if (const auto value{held->second.as_opt<gir::value>()}) { return value->type; }
+        if (const auto memory{held->second.as_opt<comptime_place>()};
+            memory && memory->path.empty()) {
+            return a_.comp_.alloc_at(*memory).type;
+        }
+        const auto  known{held->second.as_opt<ip::index>()};
+        const auto& pool{a_.comp_.constants()};
+        if (known && !pool.is_type(*known)) { return pool.value_at(*known).type; }
         return stdx::none;
     }
 
@@ -263,7 +295,8 @@ class definedness {
 
             // A move-only binding may be handed on by a `return` or a `break`, which moves it
             const auto operand{t == tag::load ? mod_.data_of(inst).un.operand : ref{}};
-            const bool reads_part{t == tag::load || t == tag::field_val || t == tag::elem_val};
+            const bool reads_part{t == tag::load || t == tag::field_val || t == tag::elem_val ||
+                                  t == tag::deref};
             if (reads_part && move_only(inst_ref(inst)) && tracks_alloc(operand)) {
                 track(*as_inst(operand));
             }
@@ -280,6 +313,8 @@ class definedness {
     auto note_returned(ref value) -> void {
         const auto inst{as_inst(value)};
         if (!inst || names_value(value) || !returned_.insert(*inst).second) { return; }
+        // What a `match` or an `if` tests isn't part of what its arms yield
+        if (!builds_value(mod_.tag_of(*inst))) { return; }
         each_operand(*inst, [&](ref part) { note_returned(part); }, [](auto) {});
     }
 
@@ -296,6 +331,7 @@ class definedness {
         for (usize i{0}; i < body.size() && state; ++i) {
             const auto inst{body[i]};
             const auto t{mod_.tag_of(inst)};
+            rest_ = body.subspan(i + 1);
             if (t == tag::str) { continue; }
             if (t == tag::yield) {
                 check_uses(inst, *state);
@@ -303,10 +339,10 @@ class definedness {
             }
 
             // Sema stops at what nothing reaches, such as code after a call that never returns
-            if (!a_.values_.contains(inst)) { return stdx::none; }
+            if (!evaluated_ && !a_.values_.contains(inst)) { return stdx::none; }
             state =
                 step(inst, std::move(*state), t == tag::load ? use_of(body, i) : load_use::READ);
-            if (a_.path_ends_.contains(inst)) { return stdx::none; }
+            if (a_.path_ends_.contains(inst) || never_returns(inst)) { return stdx::none; }
         }
         if (state) { settle_part(stdx::none, *state); }
         pending_part_.reset();
@@ -357,6 +393,29 @@ class definedness {
         return load_use::READ;
     }
 
+    // A builtin that ends the path it is on, which an evaluated body leaves no other trace of
+    [[nodiscard]] auto never_returns(inst_id inst) const -> bool {
+        if (!evaluated_ || mod_.tag_of(inst) != tag::builtin) { return false; }
+        const auto which{static_cast<syntax::builtin_t>(a_.record(inst).u32_field())};
+        return which == syntax::builtin_t::PANIC || which == syntax::builtin_t::TRAP ||
+               which == syntax::builtin_t::COMPILE_ERROR || which == syntax::builtin_t::FAIL;
+    }
+
+    // Whether the value `made` is only lent: compared with `==`, or borrowed for a `&T` parameter
+    [[nodiscard]] auto only_lent(ref made) const -> bool {
+        for (const auto next : rest_.first(std::min<usize>(rest_.size(), 4))) {
+            const auto  t{mod_.tag_of(next)};
+            const auto& d{mod_.data_of(next)};
+            const bool  compares{t >= tag::cmp_eq && t <= tag::cmp_ge};
+            if (compares && (d.bin.lhs == made || d.bin.rhs == made)) { return true; }
+            const bool calls{t == tag::call || t == tag::field_call};
+            if (calls && a_.borrowed_args_.contains(analyzer::borrowed_key(next, made))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // Whether `inst` is the `return` or `break` that carries `value` out
     [[nodiscard]] auto leaves_with(inst_id inst, ref value) const -> bool {
         const auto  t{mod_.tag_of(inst)};
@@ -392,7 +451,7 @@ class definedness {
             const bool reads{use == load_use::READ || use == load_use::LEAVE};
             if (binding && reads) { read(*binding, inst, state); }
             if (binding && use == load_use::WRITE) { fill(*binding, state); }
-            if (!reads || !move_only(inst_ref(inst))) { return state; }
+            if (!reads || !move_only(inst_ref(inst)) || only_lent(inst_ref(inst))) { return state; }
 
             // Leaving with a whole binding hands it on, and any other read would copy it
             if (binding && (use == load_use::LEAVE || returned_.contains(inst))) {
@@ -454,7 +513,7 @@ class definedness {
         case tag::condbr:
         case tag::condbr_comptime: {
             auto       rec{a_.record(inst)};
-            const auto known{known_condition(*rec.ref_field())};
+            const auto known{known_condition(*rec.ref_field(), t == tag::condbr_comptime)};
             const auto then_body{rec.body_field()};
             const auto else_body{rec.body_field()};
             auto       out{known == false ? flow_state{} : walk(then_body, state)};
@@ -515,16 +574,30 @@ class definedness {
     // A by-value use of a move-only binding that isn't a `move` hands it on or copies it
     auto check_copies(inst_id inst, bindings& state) -> void {
         const auto t{mod_.tag_of(inst)};
-        if (t == tag::field_val || t == tag::elem_val) { return check_part_copy(inst); }
-        if (t == tag::move || uses_place_only(t)) { return; }
+        if (t >= tag::cmp_eq && t <= tag::cmp_ge) { return; }
+        if (t == tag::field_val || t == tag::elem_val) {
+            if (!only_lent(inst_ref(inst))) { check_part_copy(inst); }
+            return;
+        }
+        // `*p` read by value copies what `p` points at, which stays where it is
+        const bool reads_through{t == tag::deref &&
+                                 (mod_.data_of(inst).un.aux & flags::DEREF_PLACE) == 0};
+        if (reads_through && move_only(inst_ref(inst)) && !only_lent(inst_ref(inst))) {
+            return copy(inst, ref{}, inst_ref(inst));
+        }
+        if (t == tag::move || (uses_place_only(t) && t != tag::for_iter)) { return; }
         if (t == tag::closure) { return check_capture_copies(inst); }
+        if (t == tag::for_iter) { return check_iterated_copies(inst); }
         const auto assigned{t == tag::store ? mod_.data_of(inst).bin.lhs : ref{}};
         const auto receiver{t == tag::field_call ? *a_.record(inst).ref_field() : ref{}};
         each_operand(
             inst,
             [&](ref r) {
                 if (!names_value(r) || r == assigned || !move_only(r)) { return; }
+                // A hidden binding a destructuring made is taken apart once, piece by piece
+                if (is_hidden(a_.record(*as_inst(r)).str_field())) { return; }
                 if (r == receiver && !takes_by_value(inst)) { return; }
+                if (a_.borrowed_args_.contains(analyzer::borrowed_key(inst, r))) { return; }
                 if (leaves_with(inst, r) || returned_.contains(inst)) {
                     state[*tracked(r)] = {.is = status::UNDEFINED, .cause = inst, .moved = true};
                     return;
@@ -568,6 +641,25 @@ class definedness {
             return;
         }
         copy(part, ref{}, inst_ref(part));
+    }
+
+    // A `for` that takes its items by value copies each one out of the binding it walks
+    auto check_iterated_copies(inst_id inst) -> void {
+        using enum ast::type_modifier::modifier;
+        auto rec{a_.record(inst)};
+        rec.skip_str().skip_u32();
+        const auto iterables{rec.refs_field()};
+        for (const auto bound : rec.body_field()) {
+            if (mod_.tag_of(bound) != tag::bind) { break; }
+            auto how{a_.record(bound)};
+            how.skip_str();
+            const auto slot{how.u32_field()};
+            const auto by{static_cast<ast::type_modifier::modifier>(how.u32_field())};
+            const bool borrows{by == REF || by == MUT_REF || by == PTR || by == MUT_PTR};
+            if (borrows || slot >= iterables.size()) { continue; }
+            const auto walked{iterables[slot]};
+            if (names_value(walked) && move_only(walked)) { copy(inst, walked, walked); }
+        }
     }
 
     // A closure copies what it captures by value, and only borrows the rest
@@ -863,6 +955,7 @@ class definedness {
     const module_t& mod_;
     // The types declared `@[move_only]`, none of which means no copy needs checking
     const sema::move_only_set& marked_;
+    bool                       evaluated_;
     // Each tracked `let mut` or `let`, and its index in a path's bindings
     ankerl::unordered_dense::map<inst_id, usize> tracked_;
     std::vector<inst_id>                         order_;
@@ -874,13 +967,15 @@ class definedness {
     // Whether each type met so far can be copied, and whether any of them can't
     ankerl::unordered_dense::map<const sema::type*, bool> copyable_;
     bool                                                  copies_matter_{false};
+    // What follows the instruction being stepped in its body
+    gsl::span<const inst_id> rest_;
     // A by-value read of a move-only part and the binding it reads, until its use is seen
     stdx::option<std::pair<inst_id, ref>>        pending_part_;
-    u32                                          comptime_depth_{0};
+    u32                                          comptime_depth_;
 };
 
-auto analyzer::check_definedness(gsl::span<const inst_id> body) -> void {
-    definedness{*this}.run(body);
+auto analyzer::check_definedness(gsl::span<const inst_id> body, bool evaluated) -> void {
+    definedness{*this, evaluated}.run(body);
 }
 
 } // namespace ghoti::sema::analysis

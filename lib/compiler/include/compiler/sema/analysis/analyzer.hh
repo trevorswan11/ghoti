@@ -642,8 +642,15 @@ class analyzer {
                                        u32 depth = 0) -> result<gsl::not_null<sema::type*>>;
     // Reports the stale captures lowering found for the call being analyzed, if it writes
     auto report_receiver_writes(const receiver_arg& self) -> void;
+    // Records that the call being analyzed borrows `arg` for a `&T` parameter, copying nothing
+    auto note_borrowed_argument(ref arg) -> void {
+        if (calling_) { borrowed_args_.insert(borrowed_key(*calling_, arg)); }
+    }
+    [[nodiscard]] static auto borrowed_key(inst_id call, ref arg) noexcept -> u64 {
+        return (u64{std::to_underlying(call)} << 32U) | std::to_underlying(arg);
+    }
     // Reports by-value reads of locals that hold no value on some path to the read
-    auto check_definedness(gsl::span<const inst_id> body) -> void;
+    auto check_definedness(gsl::span<const inst_id> body, bool evaluated = false) -> void;
     // A `mut?` call's result, its `mut?` views resolved to `mut`'s
     [[nodiscard]] auto resolve_poly_result(const operand&                         called,
                                            sema::types::mut::mutability_modifiers mut,
@@ -2876,6 +2883,8 @@ class analyzer {
     bool moving_{false};
     // Instructions a runtime path ends at, such as a call that never returns
     ankerl::unordered_dense::set<inst_id> path_ends_;
+    // Each call paired with an argument it borrows rather than copies
+    ankerl::unordered_dense::set<u64> borrowed_args_;
     // How each method call takes the object it is called on
     ankerl::unordered_dense::map<inst_id, ast::type_modifier::modifier> receiver_uses_;
     // The `dyn` calls whose interface method is `@[discardable]`

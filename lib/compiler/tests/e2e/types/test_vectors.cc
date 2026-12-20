@@ -615,7 +615,7 @@ TEST_CASE("A generic instantiated with two vector types keeps one instance per t
 TEST_CASE("Compile-time code writes the lanes of an undefined vector") {
     CHECK(helpers::compile_and_run(R"(
         const iota = fn(comptime V: type): V {
-            let mut v: V = undefined;
+            let mut v: V = @splat(undefined);
             for (0..@typeInfo(V).vector.len) |i| { v[i] = @intCast(i); }
             return v;
         };

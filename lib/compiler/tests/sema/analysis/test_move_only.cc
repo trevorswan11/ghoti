@@ -308,4 +308,50 @@ TEST_CASE("std's handles, containers and async runtime types reject a copy") {
               .empty());
 }
 
+TEST_CASE("A by-value `for` over a move-only array copies it, whatever kind of binding it is") {
+    rejects("pub const f = fn(cs: [2]Conn): i32 {\n    let mut t: i32 = 0;\n"
+            "    for (cs) |c| { t += take(move c); }\n    return t;\n};\n",
+            2,
+            4);
+    accepts(R"(pub const f = fn(cs: [2]Conn): i32 {
+    let mut t: i32 = 0;
+    for (cs) |&c| { t += look(c); }
+    for (move cs) |c| { t += take(move c); }
+    return t;
+};
+)");
+}
+
+TEST_CASE("`*p` read by value copies a move-only value, and a comparison or a borrow doesn't") {
+    rejects(
+        "pub const f = fn(p: ^mut Conn): i32 {\n    let c = *p;\n    return take(move c);\n};\n",
+        1,
+        12);
+    rejects("pub const f = fn(p: &mut Conn): Conn { return *p; };\n", 0, 46);
+    accepts(R"(const same = fn(a: &Pair, b: &Pair): bool { return a.n == b.n; };
+pub const f = fn(p: ^mut Conn, c: Conn, d: Conn): i32 {
+    *p = move c;
+    let pair: Pair = .{ .a = move d, .n = 1 };
+    return look(pair.a) + @intFromBool(i32, same(pair, pair));
+};
+)");
+}
+
+TEST_CASE("`@[move_only]` and `@[pinned]` apply to a type declared in a function body") {
+    const auto codes{helpers::analysis_diagnostics(R"(
+pub const f = fn(): i32 {
+    @[move_only] const Local = struct { id: i32 };
+    @[move_only] const Boxed = fn(comptime T: type): type { return struct { v: T }; };
+    let a: Local = .{ .id = 1 };
+    let b = a;
+    let c: Boxed(i32) = .{ .v = 2 };
+    let d = c;
+    return b.id + d.v;
+};
+)")};
+    REQUIRE(codes.errors.size() == 2);
+    CHECK(codes.errors[0].get_error() == error::MOVE_ONLY_COPY);
+    CHECK(codes.errors[1].get_error() == error::MOVE_ONLY_COPY);
+}
+
 } // namespace ghoti::tests

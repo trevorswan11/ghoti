@@ -55,6 +55,9 @@ constexpr std::array PROBES{
     probe{"CancelStream", "(Items)"},
     probe{"next", "", "@TypeOf({})"},
     probe{"cancel_stream", "", "@TypeOf({})"},
+    probe{"mem_replace", "", "@TypeOf({})"},
+    probe{"mem_swap", "", "@TypeOf({})"},
+    probe{"mem_read", "", "@TypeOf({})"},
 };
 
 // Declarations the probes use, written before `main`

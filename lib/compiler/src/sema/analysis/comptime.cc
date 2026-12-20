@@ -448,6 +448,8 @@ auto analyzer::eval_call(gsl::span<const ip::index> args) -> result<operand> {
     if (comp_.tracks_caller(*fn_) && arg < args.size()) { caller_location_.emplace(args[arg]); }
 
     DISCARD(TRY(analyze_body(body)));
+    // A call that ran at compile time followed one path, and the checks cover the rest
+    check_definedness(body, true);
     if (jump_ && jump_->what == jump::kind::RETURN) { return *jump_->value; }
     // A frame's body ends by running out, which its frame turns into what it hands back
     if (fn_->return_type->get_kind() == sema::type_kind::VOID_ || frame_body_) {
