@@ -1433,7 +1433,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - **Breaking:** an array no longer converts to a slice on its own: `arr[..]` slices it, and `&arr` still converts to a `[]T`
     - `f(buf)` for a `[]u8` parameter is `f(buf[..])`, and `.{ .buf = backing }` is `.{ .buf = backing[..] }`
     - A typed array literal handed to a slice is a slice literal: `sum([_]i32{ 1, 2 })` is `sum(&.{ 1, 2 })`
-    - A string literal, and any other text known at compile time, still converts to `[]u8` and `[:0]u8` as it is. Text built with `++` is an array like any other, so it is sliced: `(tag ++ " done")[..]`
+    - A string literal, and any other text known at compile time, still converts to `[]u8` and `[:0]u8` as it is. That includes text built with `++` and a module-level string `const`: `report(tag ++ " done")` and `report(NAME)` need no `[..]`
 - **Breaking:** a `match` arm captures only in its pattern; the `=> |v|` capture after the arrow is gone (#1239)
     - `.some => |v|` is `.some(|v|) =>`, and `.a, .b => |v|` is `.a(|v|), .b(|v|) =>`
     - A capture of the whole value is a bound pattern: `_ => |v|` is `|v| =>`, `1..8 => |n|` is `1..8 |n| =>`, and a union variant's is `.v(_) |u|`, or `.v |u|` for a void variant

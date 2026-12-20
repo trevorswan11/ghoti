@@ -304,7 +304,7 @@ TEST_CASE("a comptime slice parameter accepts a concatenation of comptime string
             return text.len * 10 + tail.len + @as(usize, text[text.len - 1] - '0');
         };
         const labeled = fn(comptime prefix: []u8): usize {
-            return measure((prefix ++ ":7")[..]);
+            return measure(prefix ++ ":7");
         };
         pub const main = fn(): i32 {
             return @intCast(i32, labeled("ab"));

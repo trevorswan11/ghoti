@@ -260,7 +260,7 @@ TEST_CASE("Math builtins fold known operands and call the builtin otherwise") {
 
 TEST_CASE("`++` joins compile-time strings and `@panic` calls the handler") {
     const auto outcome{built_source(R"(
-        const greet = fn(comptime who: []u8): []u8 { return ("hello " ++ who ++ "!")[..]; };
+        const greet = fn(comptime who: []u8): []u8 { return "hello " ++ who ++ "!"; };
         const nums = [2]i32{ 1, 2 } ++ [1]i32{ 3 };
         pub const name = fn(): []u8 { return greet("there"); };
         pub const third = fn(): i32 { return nums[2]; };
