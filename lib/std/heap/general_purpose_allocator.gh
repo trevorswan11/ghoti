@@ -4,6 +4,7 @@
 //! - https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/std/heap/debug_allocator.zig
 //! - https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/std/heap/SmpAllocator.zig
 import std;
+@[testing] const testing = std.testing;
 
 const mem = std.mem;
 const Allocator = mem.Allocator;
@@ -892,29 +893,29 @@ impl(comptime config: Config) mem.AllocatorVTable for GeneralPurposeAllocator(co
 
 test GeneralPurposeAllocator "allocator test suite, debug" {
     let mut gpa: GeneralPurposeAllocator(.{ .safety = true }) = .{};
-    std.heap.test_allocator(gpa.allocator());
-    std.heap.test_allocator_errors(gpa.allocator());
-    @expect(!gpa.deinit());
+    std.heap.test_allocator(gpa.allocator())?;
+    std.heap.test_allocator_errors(gpa.allocator())?;
+    testing.expect(!gpa.deinit())?;
 }
 
 test GeneralPurposeAllocator "allocator test suite, fast" {
     let mut gpa: GeneralPurposeAllocator(.{ .safety = false }) = .{};
-    std.heap.test_allocator(gpa.allocator());
-    std.heap.test_allocator_errors(gpa.allocator());
-    @expect(!gpa.deinit());
+    std.heap.test_allocator(gpa.allocator())?;
+    std.heap.test_allocator_errors(gpa.allocator())?;
+    testing.expect(!gpa.deinit())?;
 }
 
 test GeneralPurposeAllocator "size classes" {
     const G = GeneralPurposeAllocator(.{});
-    @expect(G.CLASS_COUNT == 13uz);
-    @expect(G.size_class(1uz, .@"1") == .some(0uz));
-    @expect(G.size_class(8uz, .@"1") == .some(0uz));
-    @expect(G.size_class(9uz, .@"1") == .some(1uz));
-    @expect(G.size_class(1uz, .@"16") == .some(1uz));
-    @expect(G.size_class(32768uz, .@"1") == .some(12uz));
-    @expect(G.size_class(32769uz, .@"1") == .none);
-    @expect(G.size_class(1uz, Alignment.from_byte_units(65536uz)) == .none);
-    @expect(G.size_class(math.max_int(usize), .@"1") == .none);
+    testing.expect_equal(G.CLASS_COUNT, 13uz)?;
+    testing.expect_equal(G.size_class(1uz, .@"1"), .some(0uz))?;
+    testing.expect_equal(G.size_class(8uz, .@"1"), .some(0uz))?;
+    testing.expect_equal(G.size_class(9uz, .@"1"), .some(1uz))?;
+    testing.expect_equal(G.size_class(1uz, .@"16"), .some(1uz))?;
+    testing.expect_equal(G.size_class(32768uz, .@"1"), .some(12uz))?;
+    testing.expect_equal(G.size_class(32769uz, .@"1"), .none)?;
+    testing.expect_equal(G.size_class(1uz, Alignment.from_byte_units(65536uz)), .none)?;
+    testing.expect_equal(G.size_class(math.max_int(usize), .@"1"), .none)?;
 }
 
 test GeneralPurposeAllocator "fast layout reuses freed slots" {
@@ -923,29 +924,30 @@ test GeneralPurposeAllocator "fast layout reuses freed slots" {
     let a = gpa.allocator();
     let x = a.create(u64)?;
     let y = a.create(u64)?;
-    @expect(x != y);
+    testing.expect_not_equal(x, y)?;
     a.destroy(x);
     let z = a.create(u64)?;
-    @expect(z == x, "the freed slot is handed out next");
+    testing.expect(z == x, "the freed slot is handed out next")?;
     a.destroy(y);
     a.destroy(z);
 }
 
 test GeneralPurposeAllocator "debug layout never reuses a freed slot" {
     let mut gpa: GeneralPurposeAllocator(.{ .safety = true, .poison_on_free = true }) = .{};
-    defer @expect(!gpa.deinit());
+    // A failed check in a `defer` still fails the test, with nothing to propagate to
+    defer _ = testing.expect(!gpa.deinit(), "nothing leaked");
     let a = gpa.allocator();
     let keep = a.create(u64)?;
     let x = a.create(u64)?;
     a.destroy(x);
     let y = a.create(u64)?;
-    @expect(y != x);
-    @expect(*@ptrCast(^mut u64, x) == 0xAAAAAAAAAAAAAAAAu64, "freed memory is poisoned");
+    testing.expect_not_equal(y, x)?;
+    testing.expect(*@ptrCast(^mut u64, x) == 0xAAAAAAAAAAAAAAAAu64, "freed memory is poisoned")?;
     a.destroy(y);
     a.destroy(keep);
 }
 
-@[testing] const every_class_and_alignment = fn(a: Allocator, slab_len: usize): void {
+@[testing] const every_class_and_alignment = fn(a: Allocator, slab_len: usize): testing.Check {
     let mut log2 = 0uz;
     while ((1uz << log2) <= 2uz * slab_len) {
         let alignment = Alignment.from_byte_units(1uz << log2);
@@ -953,32 +955,33 @@ test GeneralPurposeAllocator "debug layout never reuses a freed slot" {
         for (lens) |len| {
             let first = raw_alloc(a, len, alignment);
             let second = raw_alloc(a, len, alignment);
-            @expect(alignment.check(@intFromPtr(first.ptr)), "aligned");
-            @expect(alignment.check(@intFromPtr(second.ptr)), "aligned");
-            @expect(first.ptr != second.ptr);
+            testing.expect(alignment.check(@intFromPtr(first.ptr)), "aligned")?;
+            testing.expect(alignment.check(@intFromPtr(second.ptr)), "aligned")?;
+            testing.expect_not_equal(first.ptr, second.ptr)?;
             @memset(first, 0x11u8);
             @memset(second, 0x22u8);
-            @expect(first[0] == 0x11u8 and first[len - 1uz] == 0x11u8, "no overlap");
-            @expect(second[0] == 0x22u8 and second[len - 1uz] == 0x22u8, "no overlap");
+            testing.expect(first[0] == 0x11u8 and first[len - 1uz] == 0x11u8, "no overlap")?;
+            testing.expect(second[0] == 0x22u8 and second[len - 1uz] == 0x22u8, "no overlap")?;
             a.raw_free(first, alignment, 0uz);
             a.raw_free(second, alignment, 0uz);
         }
         log2 += 1uz;
     }
+    return .ok;
 };
 
 test GeneralPurposeAllocator "every class and alignment" {
     let mut debug: GeneralPurposeAllocator(.{ .safety = true }) = .{};
-    every_class_and_alignment(debug.allocator(), 65536uz);
-    @expect(!debug.deinit());
+    every_class_and_alignment(debug.allocator(), 65536uz)?;
+    testing.expect(!debug.deinit())?;
 
     let mut fast: GeneralPurposeAllocator(.{ .safety = false }) = .{};
-    every_class_and_alignment(fast.allocator(), 65536uz);
-    @expect(!fast.deinit());
+    every_class_and_alignment(fast.allocator(), 65536uz)?;
+    testing.expect(!fast.deinit())?;
 
     let mut tiny: GeneralPurposeAllocator(.{ .safety = true, .slab_len = 4096uz }) = .{};
-    every_class_and_alignment(tiny.allocator(), 4096uz);
-    @expect(!tiny.deinit());
+    every_class_and_alignment(tiny.allocator(), 4096uz)?;
+    testing.expect(!tiny.deinit())?;
 }
 
 test GeneralPurposeAllocator "fills a slab of every class" {
@@ -994,16 +997,16 @@ test GeneralPurposeAllocator "fills a slab of every class" {
             @memset(ptrs[i], @intCast(u8, i % 251uz));
         }
         for (0uz..n) |i| {
-            @expect(
+            testing.expect(
                 ptrs[i][0] == @intCast(u8, i % 251uz) and
                     ptrs[i][size - 1uz] == @intCast(u8, i % 251uz),
-            );
+            )?;
         }
         for (0uz..n) |i| {
             a.raw_free(ptrs[i], .@"1", 0uz);
         }
     }
-    @expect(!gpa.deinit());
+    testing.expect(!gpa.deinit())?;
 }
 
 /// Safety-error counters used by tests to verify violations without panicking.
@@ -1048,16 +1051,16 @@ test GeneralPurposeAllocator "double free" {
     let keep = a.create(u32)?;
     let p = a.create(u32)?;
     a.destroy(p);
-    @expect(safety_errors == 0uz);
+    testing.expect_equal(safety_errors, 0uz)?;
     a.destroy(p);
-    @expect(safety_errors == 1uz);
-    @expect(last_report.kind == .double_free);
-    @expect(last_report.addr == @intFromPtr(p));
-    @expect(last_report.alloc_ret_addr != 0uz, "allocation site captured");
-    @expect(last_report.free_ret_addr != 0uz, "first free captured");
-    @expect(last_report.ret_addr != 0uz);
+    testing.expect_equal(safety_errors, 1uz)?;
+    testing.expect_equal(last_report.kind, .double_free)?;
+    testing.expect_equal(last_report.addr, @intFromPtr(p))?;
+    testing.expect(last_report.alloc_ret_addr != 0uz, "allocation site captured")?;
+    testing.expect(last_report.free_ret_addr != 0uz, "first free captured")?;
+    testing.expect_not_equal(last_report.ret_addr, 0uz)?;
     a.destroy(keep);
-    @expect(!gpa.deinit());
+    testing.expect(!gpa.deinit())?;
 }
 
 test GeneralPurposeAllocator "invalid free" {
@@ -1068,29 +1071,29 @@ test GeneralPurposeAllocator "invalid free" {
     // Never allocated by this allocator
     let mut local: u64 = 0u64;
     a.destroy(^mut local);
-    @expect(safety_errors == 1uz and last_report.kind == .invalid_free);
+    testing.expect(safety_errors == 1uz and last_report.kind == .invalid_free)?;
 
     // Inside an owned slab, but not a slot boundary
     let buf = a.alloc(u8, 16uz)?;
     a.free(@sliceFromPtr(@ptrFromInt(^mut u8, @intFromPtr(buf.ptr) + 1uz), 16uz));
-    @expect(safety_errors == 2uz and last_report.kind == .invalid_free);
+    testing.expect(safety_errors == 2uz and last_report.kind == .invalid_free)?;
 
     // A slot past the cursor was never handed out
     a.free(@sliceFromPtr(@ptrFromInt(^mut u8, @intFromPtr(buf.ptr) + 64uz), 16uz));
-    @expect(safety_errors == 3uz and last_report.kind == .invalid_free);
+    testing.expect(safety_errors == 3uz and last_report.kind == .invalid_free)?;
 
     // Large: not in the list
     let big = a.alloc(u8, 100000uz)?;
     a.free(@sliceFromPtr(@ptrFromInt(^mut u8, @intFromPtr(big.ptr) + 4096uz), 100000uz));
-    @expect(safety_errors == 4uz and last_report.kind == .invalid_free);
+    testing.expect(safety_errors == 4uz and last_report.kind == .invalid_free)?;
 
     // Large double free: the memory has already been released to `backing`.
     a.free(big);
     a.free(big);
-    @expect(safety_errors == 5uz and last_report.kind == .invalid_free);
+    testing.expect(safety_errors == 5uz and last_report.kind == .invalid_free)?;
 
     a.free(buf);
-    @expect(!gpa.deinit());
+    testing.expect(!gpa.deinit())?;
 }
 
 test GeneralPurposeAllocator "wrong size or alignment" {
@@ -1101,31 +1104,31 @@ test GeneralPurposeAllocator "wrong size or alignment" {
     // Same class, different length
     let buf = raw_alloc(a, 10uz, .@"1");
     a.raw_free(buf[..9uz], .@"1", 0uz);
-    @expect(safety_errors == 1uz and last_report.kind == .wrong_size);
-    @expect(last_report.expected_len == 10uz);
+    testing.expect(safety_errors == 1uz and last_report.kind == .wrong_size)?;
+    testing.expect_equal(last_report.expected_len, 10uz)?;
 
     // Same class, different alignment
     a.raw_free(buf, .@"2", 0uz);
-    @expect(safety_errors == 2uz and last_report.kind == .wrong_size);
+    testing.expect(safety_errors == 2uz and last_report.kind == .wrong_size)?;
 
     // Different class
     a.raw_free(@sliceFromPtr(buf.ptr, 100uz), .@"1", 0uz);
-    @expect(safety_errors == 3uz and last_report.kind == .wrong_size);
+    testing.expect(safety_errors == 3uz and last_report.kind == .wrong_size)?;
 
     // Verify the allocation remains valid after the failed frees and can still be freed.
     a.raw_free(buf, .@"1", 0uz);
-    @expect(safety_errors == 3uz);
+    testing.expect_equal(safety_errors, 3uz)?;
 
     // Large
     let big = raw_alloc(a, 100000uz, .@"1");
     a.raw_free(big[..99999uz], .@"1", 0uz);
-    @expect(safety_errors == 4uz and last_report.kind == .wrong_size);
-    @expect(last_report.expected_len == 100000uz);
-    @expect(!a.raw_resize(big, .@"8", 120000uz, 0uz));
-    @expect(safety_errors == 5uz and last_report.kind == .wrong_size);
+    testing.expect(safety_errors == 4uz and last_report.kind == .wrong_size)?;
+    testing.expect_equal(last_report.expected_len, 100000uz)?;
+    testing.expect(!a.raw_resize(big, .@"8", 120000uz, 0uz))?;
+    testing.expect(safety_errors == 5uz and last_report.kind == .wrong_size)?;
     a.raw_free(big, .@"1", 0uz);
 
-    @expect(!gpa.deinit());
+    testing.expect(!gpa.deinit())?;
 }
 
 test GeneralPurposeAllocator "resize of freed memory" {
@@ -1135,35 +1138,35 @@ test GeneralPurposeAllocator "resize of freed memory" {
     let keep = a.alloc(u8, 16uz)?;
     let buf = a.alloc(u8, 16uz)?;
     a.free(buf);
-    @expect(!a.resize(buf, 12uz));
-    @expect(safety_errors == 1uz and last_report.kind == .use_after_free);
-    @expect(a.remap(buf, 12uz) == .none);
-    @expect(safety_errors == 2uz);
+    testing.expect(!a.resize(buf, 12uz))?;
+    testing.expect(safety_errors == 1uz and last_report.kind == .use_after_free)?;
+    testing.expect_equal(a.remap(buf, 12uz), .none)?;
+    testing.expect_equal(safety_errors, 2uz)?;
     a.free(keep);
-    @expect(!gpa.deinit());
+    testing.expect(!gpa.deinit())?;
 }
 
 test GeneralPurposeAllocator "resize within and across classes" {
     let mut gpa: GeneralPurposeAllocator(.{ .safety = true }) = .{};
     let a = gpa.allocator();
     let buf = a.alloc(u8, 20uz)?;
-    @expect(a.resize(buf, 32uz), "same class grows in place");
+    testing.expect(a.resize(buf, 32uz), "same class grows in place")?;
     let grown = buf.ptr[0..32uz];
-    @expect(a.resize(grown, 17uz), "same class shrinks in place");
+    testing.expect(a.resize(grown, 17uz), "same class shrinks in place")?;
     let shrunk = buf.ptr[0..17uz];
-    @expect(!a.resize(shrunk, 33uz), "a new class moves");
-    @expect(!a.resize(shrunk, 16uz), "a new class moves");
+    testing.expect(!a.resize(shrunk, 33uz), "a new class moves")?;
+    testing.expect(!a.resize(shrunk, 16uz), "a new class moves")?;
     // The tracked length updated on each resize, so freeing `shrunk` matches.
     a.free(shrunk);
 
     let big = a.alloc(u8, 40000uz)?;
-    @expect(!a.resize(big, 100uz), "large never shrinks into a slab");
-    @expect(a.resize(big, 40001uz), "large grows within its pages");
+    testing.expect(!a.resize(big, 100uz), "large never shrinks into a slab")?;
+    testing.expect(a.resize(big, 40001uz), "large grows within its pages")?;
     let big2 = big.ptr[0..40001uz];
     let again = a.realloc(big2, 8uz)?;
-    @expect(again.len == 8uz);
+    testing.expect_equal(again.len, 8uz)?;
     a.free(again);
-    @expect(!gpa.deinit());
+    testing.expect(!gpa.deinit())?;
 }
 
 test GeneralPurposeAllocator "empty slabs go back to backing" {
@@ -1179,14 +1182,14 @@ test GeneralPurposeAllocator "empty slabs go back to backing" {
     for (0uz..100uz) |i| {
         ptrs[i] = a.create([64uz]u8)?;
     }
-    @expect(counting.allocations >= 2uz);
+    testing.expect(counting.allocations >= 2uz)?;
     for (0uz..100uz) |i| {
         a.destroy(ptrs[i]);
     }
     // Only the active slab remains because it still has unused slots.
-    @expect(counting.allocations - counting.deallocations <= 1uz);
-    @expect(!gpa.deinit());
-    @expect(counting.allocations == counting.deallocations);
+    testing.expect(counting.allocations - counting.deallocations <= 1uz)?;
+    testing.expect(!gpa.deinit())?;
+    testing.expect_equal(counting.allocations, counting.deallocations)?;
 }
 
 test GeneralPurposeAllocator "leak reporting" {
@@ -1197,18 +1200,18 @@ test GeneralPurposeAllocator "leak reporting" {
     let big = a.alloc(u8, 70000uz)?;
     let freed = a.alloc(u8, 24uz)?;
     a.free(freed);
-    @expect(gpa.deinit(), "deinit reports the leak");
-    @expect(leaks == 2uz);
-    @expect(leaked_bytes == 24uz + 70000uz);
-    @expect(last_leak.ret_addr != 0uz);
+    testing.expect(gpa.deinit(), "deinit reports the leak")?;
+    testing.expect_equal(leaks, 2uz)?;
+    testing.expect_equal(leaked_bytes, 24uz + 70000uz)?;
+    testing.expect_not_equal(last_leak.ret_addr, 0uz)?;
     _ = small;
     _ = big;
 
     // `deinit` leaves the allocator empty and reusable.
     let again = a.alloc(u8, 24uz)?;
     a.free(again);
-    @expect(!gpa.deinit());
-    @expect(leaks == 2uz);
+    testing.expect(!gpa.deinit())?;
+    testing.expect_equal(leaks, 2uz)?;
 }
 
 test GeneralPurposeAllocator "memory limit" {
@@ -1216,17 +1219,17 @@ test GeneralPurposeAllocator "memory limit" {
     gpa.requested_memory_limit = 1000uz;
     let a = gpa.allocator();
     let x = a.alloc(u8, 600uz)?;
-    @expect(gpa.total_requested_bytes == 600uz);
-    @expect(a.alloc(u8, 401uz) == .err, "over the limit");
+    testing.expect_equal(gpa.total_requested_bytes, 600uz)?;
+    testing.expect(a.alloc(u8, 401uz) == .err, "over the limit")?;
     let y = a.alloc(u8, 400uz)?;
-    @expect(gpa.total_requested_bytes == 1000uz);
-    @expect(!a.resize(y, 401uz), "a resize over the limit fails");
-    @expect(a.resize(y, 300uz));
-    @expect(gpa.total_requested_bytes == 900uz);
+    testing.expect_equal(gpa.total_requested_bytes, 1000uz)?;
+    testing.expect(!a.resize(y, 401uz), "a resize over the limit fails")?;
+    testing.expect(a.resize(y, 300uz))?;
+    testing.expect_equal(gpa.total_requested_bytes, 900uz)?;
     a.free(y.ptr[0..300uz]);
     a.free(x);
-    @expect(gpa.total_requested_bytes == 0uz);
-    @expect(!gpa.deinit());
+    testing.expect_equal(gpa.total_requested_bytes, 0uz)?;
+    testing.expect(!gpa.deinit())?;
 }
 
 /// Test backing allocator that relocates every growing `remap`, exercising large-header re-linking.
@@ -1293,21 +1296,23 @@ test GeneralPurposeAllocator "remap re-links a moved large allocation" {
             .some(|m|) => m,
             .none => @fail("remap should move"),
         };
-        @expect(moved.ptr != old.ptr);
-        @expect(moved[0] == @intCast(u8, i + 1uz) and moved[49999uz] == @intCast(u8, i + 1uz));
+        testing.expect_not_equal(moved.ptr, old.ptr)?;
+        testing.expect(
+            moved[0] == @intCast(u8, i + 1uz) and moved[49999uz] == @intCast(u8, i + 1uz),
+        )?;
         bufs[i] = moved;
     }
-    @expect(moving.moves == 3uz);
+    testing.expect_equal(moving.moves, 3uz)?;
 
     // Confirm every header remains reachable in the list when validated on free.
     for (0uz..3uz) |i| {
         a.free(bufs[i]);
     }
-    @expect(safety_errors == 0uz);
-    @expect(!gpa.deinit());
+    testing.expect_equal(safety_errors, 0uz)?;
+    testing.expect(!gpa.deinit())?;
 }
 
-@[testing] const stress = fn(a: Allocator, seed: u64): void {
+@[testing] const stress = fn(a: Allocator, seed: u64): testing.Check {
     let mut rng: std.random.Xorshift64 = .new(seed);
     let mut live: [64uz][]mut u8 = undefined;
     let mut aligns: [64uz]Alignment = undefined;
@@ -1324,12 +1329,12 @@ test GeneralPurposeAllocator "remap re-links a moved large allocation" {
             let alignment = Alignment.from_byte_units(1uz << rng.below(usize, 13uz));
             live[i] = raw_alloc(a, len, alignment);
             aligns[i] = alignment;
-            @expect(alignment.check(@intFromPtr(live[i].ptr)));
+            testing.expect(alignment.check(@intFromPtr(live[i].ptr)))?;
             @memset(live[i], tag);
             continue;
         }
         let buf = live[i];
-        @expect(buf[0] == tag and buf[buf.len - 1uz] == tag, "contents intact");
+        testing.expect(buf[0] == tag and buf[buf.len - 1uz] == tag, "contents intact")?;
         match (rng.below(usize, 3uz)) {
             0 => {
                 a.raw_free(buf, aligns[i], 0uz);
@@ -1357,6 +1362,7 @@ test GeneralPurposeAllocator "remap re-links a moved large allocation" {
     for (0uz..64uz) |i| {
         if (live[i].len != 0uz) a.raw_free(live[i], aligns[i], 0uz);
     }
+    return .ok;
 };
 
 test GeneralPurposeAllocator "random stress" {
@@ -1364,18 +1370,18 @@ test GeneralPurposeAllocator "random stress" {
         .safety = true,
         .capture_return_address = true,
     }) = .{};
-    stress(debug.allocator(), 0x9E3779B97F4A7C15u64);
-    @expect(!debug.deinit());
+    stress(debug.allocator(), 0x9E3779B97F4A7C15u64)?;
+    testing.expect(!debug.deinit())?;
 
     let mut fast: GeneralPurposeAllocator(.{ .safety = false }) = .{};
-    stress(fast.allocator(), 0x2545F4914F6CDD1Du64);
-    @expect(!fast.deinit());
+    stress(fast.allocator(), 0x2545F4914F6CDD1Du64)?;
+    testing.expect(!fast.deinit())?;
 
     let mut moving: MovingAllocator = .{};
     let mut moved: GeneralPurposeAllocator(.{ .safety = true, .slab_len = 4096uz }) =
         .new(.{ .vtable = ^mut moving });
-    stress(moved.allocator(), 0xD1B54A32D192ED03u64);
-    @expect(!moved.deinit());
+    stress(moved.allocator(), 0xD1B54A32D192ED03u64)?;
+    testing.expect(!moved.deinit())?;
 }
 
 /// Fails every allocation once `remaining` reaches zero
@@ -1421,7 +1427,7 @@ test GeneralPurposeAllocator "random stress" {
     };
 }
 
-@[testing] const oom_at_every_backing_call = fn(comptime safety: bool): void {
+@[testing] const oom_at_every_backing_call = fn(comptime safety: bool): testing.Check {
     let mut index = 0uz;
     loop {
         let mut failing: FailingAllocator(.{}) = .new(std.heap.page_allocator);
@@ -1438,17 +1444,21 @@ test GeneralPurposeAllocator "random stress" {
         if (small) |s| a.free(s);
         if (big) |b| a.free(b);
         if (other) |o| a.free(o);
-        @expect(!gpa.deinit());
-        @expect(failing.allocations == failing.deallocations, "nothing leaked from backing");
+        testing.expect(!gpa.deinit())?;
+        testing.expect(
+            failing.allocations == failing.deallocations,
+            "nothing leaked from backing",
+        )?;
         if (completed) break;
         index += 1uz;
     }
-    @expect(index == 3uz, "three backing calls: two slabs and one large block");
+    testing.expect(index == 3uz, "three backing calls: two slabs and one large block")?;
+    return .ok;
 };
 
 test GeneralPurposeAllocator "out of memory at every backing call" {
-    oom_at_every_backing_call(true);
-    oom_at_every_backing_call(false);
+    oom_at_every_backing_call(true)?;
+    oom_at_every_backing_call(false)?;
 }
 
 @[testing] const FailingAllocator = std.testing.FailingAllocator;

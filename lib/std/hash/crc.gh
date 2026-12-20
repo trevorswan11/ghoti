@@ -5,6 +5,7 @@
 //! - https://en.wikipedia.org/wiki/Cyclic_redundancy_check
 //! - https://reveng.sourceforge.io/crc-catalogue/all.htm
 import std;
+@[testing] const testing = std.testing;
 
 @[testing] import "verify.gh" as verify;
 
@@ -97,13 +98,16 @@ pub const Crc32 = Crc(
 );
 
 test Crc32 {
-    @expect(verify.hash_of(Crc32, "123456789") == 0xcbf43926u32);
-    @expect(verify.hash_of(Crc32, "123456789", 1) != verify.hash_of(Crc32, "123456789"));
+    testing.expect_equal(verify.hash_of(Crc32, "123456789"), 0xcbf43926u32)?;
+    testing.expect_not_equal(
+        verify.hash_of(Crc32, "123456789", 1),
+        verify.hash_of(Crc32, "123456789"),
+    )?;
     let mut c: Crc32 = .new(0);
     c.write("1234");
     c.write("56789");
-    @expect(c.finish() == 0xcbf43926u32);
-    verify.iterative_api(Crc32);
+    testing.expect_equal(c.finish(), 0xcbf43926u32)?;
+    verify.iterative_api(Crc32)?;
 }
 
 pub const Crc64 = Crc(
@@ -117,11 +121,14 @@ pub const Crc64 = Crc(
 );
 
 test Crc64 {
-    @expect(verify.hash_of(Crc64, "123456789") == 0x6c40df5f0b497347u64);
-    @expect(verify.hash_of(Crc64, "123456789", 1) != verify.hash_of(Crc64, "123456789"));
+    testing.expect_equal(verify.hash_of(Crc64, "123456789"), 0x6c40df5f0b497347u64)?;
+    testing.expect_not_equal(
+        verify.hash_of(Crc64, "123456789", 1),
+        verify.hash_of(Crc64, "123456789"),
+    )?;
     let mut c: Crc64 = .new(0);
     c.write("1234");
     c.write("56789");
-    @expect(c.finish() == 0x6c40df5f0b497347u64);
-    verify.iterative_api(Crc64);
+    testing.expect_equal(c.finish(), 0x6c40df5f0b497347u64)?;
+    verify.iterative_api(Crc64)?;
 }

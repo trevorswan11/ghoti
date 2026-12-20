@@ -47,7 +47,7 @@ test expect "passes on true" {
 ///     std.testing.expect_equal(list.len, 3)?;
 ///     std.testing.expect_equal(parse(u8, "256"), .err(.overflow))?;
 @[track_caller, testing]
-pub const expect_equal = fn(actual: auto, expected: @TypeOf(actual)): Check {
+pub const expect_equal = fn(actual: auto, expected: Expected(@TypeOf(actual))): Check {
     if (actual == expected) return .ok;
     const info = @typeInfo(@TypeOf(actual));
     if comptime (info == .slice or info == .array) {
@@ -94,7 +94,7 @@ test expect_equal "runs at compile time" {
 
 /// Checks that `actual != unexpected`.
 @[track_caller, testing]
-pub const expect_not_equal = fn(actual: auto, unexpected: @TypeOf(actual)): Check {
+pub const expect_not_equal = fn(actual: auto, unexpected: Expected(@TypeOf(actual))): Check {
     if (actual != unexpected) return .ok;
     if (opens_report("expect_not_equal failed: both are equal")) show("value:   ", actual);
     return .err(failed());
@@ -229,6 +229,16 @@ test expect_contains {
     return .err(failed());
 };
 
+/// The type a check takes an expected value of `T` in: a slice read-only, so a literal fits
+/// where `actual` is mutable.
+const Expected = fn(comptime T: type): type {
+    const info = @typeInfo(T);
+    if comptime (info == .slice) {
+        return []info.slice.child;
+    }
+    return T;
+};
+
 /// What the `Option` or `Result` type `T` holds in its field `index`
 const Held = fn(comptime T: type, comptime index: usize): type {
     return @typeInfo(T).union.fields[index].type;
@@ -236,7 +246,7 @@ const Held = fn(comptime T: type, comptime index: usize): type {
 
 /// Where the slices or arrays `a` and `b` first differ, the shorter one's length when one is a
 /// prefix of the other
-const first_difference = fn(a: auto, b: @TypeOf(a)): usize {
+const first_difference = fn(a: auto, b: Expected(@TypeOf(a))): usize {
     let shared = @min(a.len, b.len);
     for (0uz..shared) |i| {
         if (a[i] != b[i]) return i;
@@ -298,7 +308,7 @@ const show = fn(comptime label: []u8, value: auto): void {
 
 /// Prints the first `pub` field the unequal structs `actual` and `expected` differ in, for a
 /// struct `{:?}` can't print.
-const show_field_difference = fn(actual: auto, expected: @TypeOf(actual)): void {
+const show_field_difference = fn(actual: auto, expected: Expected(@TypeOf(actual))): void {
     const info = @typeInfo(@TypeOf(actual));
     if comptime (info != .struct) return;
     unroll for (info.struct.fields) |field| {
@@ -518,19 +528,19 @@ extern const __ghoti_test_take_skipped: fn(): bool;
     };
 
     test "testing allocator passes the allocator suite" {
-        std.heap.test_allocator(allocator);
-        std.heap.test_allocator_errors(allocator);
+        std.heap.test_allocator(allocator)?;
+        std.heap.test_allocator_errors(allocator)?;
     }
 
     test "testing allocator is fully checked in every mode" {
-        @expect(ALLOCATOR_CONFIG.safety and ALLOCATOR_CONFIG.poison_on_free);
-        @expect(ALLOCATOR_CONFIG.capture_return_address);
+        expect(ALLOCATOR_CONFIG.safety and ALLOCATOR_CONFIG.poison_on_free)?;
+        expect(ALLOCATOR_CONFIG.capture_return_address)?;
         let p = allocator.create(u64)?;
         allocator.destroy(p);
         // Freed slots are poisoned rather than immediately reused.
-        @expect(*p == 0xAAAAAAAAAAAAAAAAu64);
+        expect_equal(*p, 0xAAAAAAAAAAAAAAAAu64)?;
         let q = allocator.create(u64)?;
-        @expect(q != p);
+        expect_not_equal(q, p)?;
         allocator.destroy(q);
     }
 
@@ -538,7 +548,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         let p = allocator.create(u32)?;
         allocator.destroy(p);
         allocator.destroy(p);
-        @expect(misuses == 1);
+        expect_equal(misuses, 1)?;
         // Clear the count because this test intentionally triggered the misuse.
         misuses = 0;
     }

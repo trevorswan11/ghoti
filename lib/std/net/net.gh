@@ -1,5 +1,6 @@
 //! Async TCP and UDP sockets driven by `std.async.Loop`
 import std;
+@[testing] const testing = std.testing;
 
 const Loop = std.async.Loop;
 const Error = std.io.Error;
@@ -534,14 +535,14 @@ pub const Address = union(enum) {
         }
     };
 
-    /// Error set for the echo test, including task allocation failures
-    @[testing] const EchoError = Error || std.mem.AllocError;
+    /// Error set for the echo test, including task allocation failures and failed checks
+    @[testing] const EchoError = Error || std.mem.AllocError || testing.Failure;
 
     @[testing] const echo_client = async fn(ev: &mut Loop): Result(bool, EchoError) {
         let mut listener = TcpListener.bind(ev, Address.localhost(0))?;
         defer listener.close();
         let addr = listener.local_address()?;
-        @expect(addr.port() != 0);
+        testing.expect_not_equal(addr.port(), 0)?;
         let server = ev.spawn(echo_one(&mut listener))?;
 
         let mut client = TcpStream.connect(ev, addr).await?;
@@ -557,7 +558,7 @@ pub const Address = union(enum) {
     test TcpStream "echoes over loopback" {
         let mut ev = Loop.init(std.testing.allocator)?;
         defer ev.deinit();
-        @expect(ev.run(echo_client(&mut ev))??);
+        testing.expect(ev.run(echo_client(&mut ev))??)?;
     }
 
     @[testing] const refused = async fn(ev: &mut Loop): Result(void, Error) {
@@ -572,11 +573,12 @@ pub const Address = union(enum) {
     test TcpStream "a connection nothing listens for is refused" {
         let mut ev = Loop.init(std.testing.allocator)?;
         defer ev.deinit();
-        @expect(ev.run(refused(&mut ev))? == .err(.connection_refused));
+        testing.expect_equal(ev.run(refused(&mut ev))?, .err(.connection_refused))?;
     }
 
     /// Verifies that a timed-out read leaves `buf` intact and a later read receives late data
-    @[testing] const cancelled_read = async fn(ev: &mut Loop): Result(bool, Error) {
+    @[testing]
+    const cancelled_read = async fn(ev: &mut Loop): Result(bool, Error || testing.Failure) {
         let mut listener = TcpListener.bind(ev, Address.localhost(0))?;
         defer listener.close();
         let addr = listener.local_address()?;
@@ -588,11 +590,11 @@ pub const Address = union(enum) {
         let mut buf: [8]u8 = @splat(0xaa);
         let timed_out =
             std.async.timeout(ev, std.time.Duration.millis(20), client.read(buf[..])).await;
-        @expect(timed_out.is_none());
+        testing.expect(timed_out.is_none())?;
         server.write_all("late").await?;
         std.async.sleep(ev, std.time.Duration.millis(5)).await;
         // The cancelled read left the buffer alone
-        @expect(buf[0] == 0xaa);
+        testing.expect_equal(buf[0], 0xaa)?;
         let .some(|n|) = client.read(buf[..]).await? else return .ok(false);
         return .ok(n == 4 and std.mem.eql(u8, buf[..4], "late"));
     };
@@ -600,7 +602,7 @@ pub const Address = union(enum) {
     test TcpStream "a read cancelled by a timeout leaves its buffer, and a later read gets the data" {
         let mut ev = Loop.init(std.testing.allocator)?;
         defer ev.deinit();
-        @expect(ev.run(cancelled_read(&mut ev))??);
+        testing.expect(ev.run(cancelled_read(&mut ev))??)?;
     }
 
     @[testing] const udp_round = async fn(ev: &mut Loop): Result(bool, Error) {
@@ -622,6 +624,6 @@ pub const Address = union(enum) {
     test UdpSocket "sends a datagram over loopback" {
         let mut ev = Loop.init(std.testing.allocator)?;
         defer ev.deinit();
-        @expect(ev.run(udp_round(&mut ev))??);
+        testing.expect(ev.run(udp_round(&mut ev))??)?;
     }
 }

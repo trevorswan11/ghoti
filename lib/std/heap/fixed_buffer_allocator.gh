@@ -3,6 +3,7 @@
 //! Based on MIT licensed implementations:
 //! - https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/std/heap/FixedBufferAllocator.zig
 import std;
+@[testing] const testing = std.testing;
 
 const mem = std.mem;
 const Allocator = mem.Allocator;
@@ -135,13 +136,13 @@ impl mem.AllocatorVTable for FixedBufferAllocator {
 test FixedBufferAllocator "allocator test framework happy paths" {
     let mut buf: [65536uz]u8 = undefined;
     let mut fba: FixedBufferAllocator = .new(buf[..]);
-    std.heap.test_allocator(fba.allocator());
+    std.heap.test_allocator(fba.allocator())?;
 }
 
 test FixedBufferAllocator "allocator test framework sad paths" {
     let mut buf: [65536uz]u8 = undefined;
     let mut fba: FixedBufferAllocator = .new(buf[..]);
-    std.heap.test_allocator_errors(fba.allocator());
+    std.heap.test_allocator_errors(fba.allocator())?;
 }
 
 test FixedBufferAllocator "every alignment fits inside the buffer" {
@@ -156,14 +157,14 @@ test FixedBufferAllocator "every alignment fits inside the buffer" {
                     @fail("aligned allocation should fit");
                 },
             };
-            @expect(alignment.check(@intFromPtr(p)), "result is aligned");
-            @expect(fba.owns_slice(@sliceFromPtr(p, len)), "result is inside the buffer");
+            testing.expect(alignment.check(@intFromPtr(p)), "result is aligned")?;
+            testing.expect(fba.owns_slice(@sliceFromPtr(p, len)), "result is inside the buffer")?;
         }
     }
 
     // An alignment the buffer can never satisfy fails instead of overrunning.
     let huge = Alignment.from_byte_units(1uz << 40);
-    @expect(fba.allocator().raw_alloc(1uz, huge, 0uz) == .none);
+    testing.expect_equal(fba.allocator().raw_alloc(1uz, huge, 0uz), .none)?;
 }
 
 test FixedBufferAllocator "unaligned buffers are aligned by address" {
@@ -174,9 +175,12 @@ test FixedBufferAllocator "unaligned buffers are aligned by address" {
     let mut fba = FixedBufferAllocator.new(bytes[1uz..]);
     let a = fba.allocator();
     let p = a.create(u64)?;
-    @expect(Alignment.of(u64).check(@intFromPtr(p)));
-    @expect(@intFromPtr(p) == @intFromPtr(bytes.ptr) + 8uz, "skips to the next aligned address");
-    @expect(fba.end_index == 15uz);
+    testing.expect(Alignment.of(u64).check(@intFromPtr(p)))?;
+    testing.expect(
+        @intFromPtr(p) == @intFromPtr(bytes.ptr) + 8uz,
+        "skips to the next aligned address",
+    )?;
+    testing.expect_equal(fba.end_index, 15uz)?;
 }
 
 test FixedBufferAllocator "running out fails cleanly" {
@@ -187,9 +191,9 @@ test FixedBufferAllocator "running out fails cleanly" {
 
     let x = a.create(u64)?;
     *x = 0xEEEEEEEEEEEEEEEEu64;
-    @expect(a.create(u64) == .err);
-    @expect(a.alloc(u8, 1uz) == .err);
-    @expect(fba.end_index == 8uz);
+    testing.expect(a.create(u64) == .err)?;
+    testing.expect(a.alloc(u8, 1uz) == .err)?;
+    testing.expect_equal(fba.end_index, 8uz)?;
 }
 
 test FixedBufferAllocator "reset reuses the buffer" {
@@ -203,8 +207,8 @@ test FixedBufferAllocator "reset reuses the buffer" {
     fba.reset();
     let y = a.create(u64)?;
     *y = 0xFFFFFFFFFFFFFFFFu64;
-    @expect(x == y, "the same memory is handed out again");
-    @expect(*x == 0xFFFFFFFFFFFFFFFFu64);
+    testing.expect(x == y, "the same memory is handed out again")?;
+    testing.expect_equal(*x, 0xFFFFFFFFFFFFFFFFu64)?;
 }
 
 test FixedBufferAllocator "realloc grows the last allocation in place" {
@@ -214,10 +218,10 @@ test FixedBufferAllocator "realloc grows the last allocation in place" {
 
     let first = a.alloc(u8, 2uz)?;
     let grown = a.realloc(first, 5uz)?;
-    @expect(grown.ptr == first.ptr and grown.len == 5uz);
+    testing.expect(grown.ptr == first.ptr and grown.len == 5uz)?;
     match (a.realloc(grown, 6uz)) {
-        .ok => @expect(false, "the buffer only holds 5 bytes"),
-        .err(|e|) => @expect(e == .out_of_memory),
+        .ok => testing.fail("the buffer only holds 5 bytes")?,
+        .err(|e|) => testing.expect_equal(e, .out_of_memory)?,
     }
 }
 
@@ -231,8 +235,8 @@ test FixedBufferAllocator "realloc moves an earlier allocation" {
     first[1] = 2u16;
     let second = a.alloc(u16, 2uz)?;
     let moved = a.realloc(first, 4uz)?;
-    @expect(moved.ptr != first.ptr and moved.ptr != second.ptr);
-    @expect(moved[0] == 1u16 and moved[1] == 2u16, "contents are copied");
+    testing.expect(moved.ptr != first.ptr and moved.ptr != second.ptr)?;
+    testing.expect(moved[0] == 1u16 and moved[1] == 2u16, "contents are copied")?;
 }
 
 test FixedBufferAllocator "only the last allocation is reclaimed" {
@@ -242,32 +246,32 @@ test FixedBufferAllocator "only the last allocation is reclaimed" {
 
     let first = a.alloc(u8, 4uz)?;
     let second = a.alloc(u8, 4uz)?;
-    @expect(fba.is_last_allocation(second) and !fba.is_last_allocation(first));
+    testing.expect(fba.is_last_allocation(second) and !fba.is_last_allocation(first))?;
 
     a.free(first);
-    @expect(fba.end_index == 8uz, "freeing an earlier allocation is a no-op");
-    @expect(a.resize(first, 2uz), "earlier allocations can still shrink in place");
-    @expect(!a.resize(first, 5uz), "but not grow");
-    @expect(fba.end_index == 8uz);
+    testing.expect(fba.end_index == 8uz, "freeing an earlier allocation is a no-op")?;
+    testing.expect(a.resize(first, 2uz), "earlier allocations can still shrink in place")?;
+    testing.expect(!a.resize(first, 5uz), "but not grow")?;
+    testing.expect_equal(fba.end_index, 8uz)?;
 
-    @expect(a.resize(second, 2uz));
-    @expect(fba.end_index == 6uz, "shrinking the last allocation returns its tail");
+    testing.expect(a.resize(second, 2uz))?;
+    testing.expect(fba.end_index == 6uz, "shrinking the last allocation returns its tail")?;
     a.free(second[..2uz]);
-    @expect(fba.end_index == 4uz, "freeing the last allocation reclaims it");
+    testing.expect(fba.end_index == 4uz, "freeing the last allocation reclaims it")?;
 }
 
 test FixedBufferAllocator "ownership checks" {
     let mut storage = [8uz]u8{ 0, 0, 0, 0, 0, 0, 0, 0 };
     let mut other = [8uz]u8{ 0, 0, 0, 0, 0, 0, 0, 0 };
     let fba = FixedBufferAllocator.new(storage[..4uz]);
-    @expect(fba.owns_ptr(^mut storage[0uz]));
-    @expect(fba.owns_ptr(^mut storage[3uz]));
-    @expect(!fba.owns_ptr(^mut storage[4uz]), "one past the end is not owned");
-    @expect(!fba.owns_ptr(^mut other[0uz]));
-    @expect(fba.owns_slice(storage[..4uz]));
-    @expect(fba.owns_slice(storage[4uz..4uz]), "an empty slice at the end is inside");
-    @expect(!fba.owns_slice(storage[2uz..6uz]), "overhangs the end");
-    @expect(!fba.owns_slice(other[..1uz]));
+    testing.expect(fba.owns_ptr(^mut storage[0uz]))?;
+    testing.expect(fba.owns_ptr(^mut storage[3uz]))?;
+    testing.expect(!fba.owns_ptr(^mut storage[4uz]), "one past the end is not owned")?;
+    testing.expect(!fba.owns_ptr(^mut other[0uz]))?;
+    testing.expect(fba.owns_slice(storage[..4uz]))?;
+    testing.expect(fba.owns_slice(storage[4uz..4uz]), "an empty slice at the end is inside")?;
+    testing.expect(!fba.owns_slice(storage[2uz..6uz]), "overhangs the end")?;
+    testing.expect(!fba.owns_slice(other[..1uz]))?;
 }
 
 test FixedBufferAllocator "as a backing allocator" {
@@ -280,9 +284,9 @@ test FixedBufferAllocator "as a backing allocator" {
 
     let x = a.alloc(u32, 4uz)?;
     let y = a.alloc(u32, 4uz)?;
-    @expect(a.alloc(u32, 1uz) == .err, "the wrapper fails the third allocation");
+    testing.expect(a.alloc(u32, 1uz) == .err, "the wrapper fails the third allocation")?;
     a.free(y);
     a.free(x);
-    @expect(fba.end_index == 0uz, "frees in LIFO order reclaim everything");
-    @expect(failing.allocated_bytes == failing.freed_bytes);
+    testing.expect(fba.end_index == 0uz, "frees in LIFO order reclaim everything")?;
+    testing.expect_equal(failing.allocated_bytes, failing.freed_bytes)?;
 }

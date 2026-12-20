@@ -2,6 +2,7 @@
 @cfg (arch == .x86_64 or arch == .x86);
 
 import std;
+@[testing] const testing = std.testing;
 
 const u8x16 = @Vector(16, u8);
 const i8x16 = @Vector(16, i8);
@@ -61,11 +62,11 @@ test "movemask gathers the top bits" {
         v[0] = 0x80;
         v[3] = 0xff;
         v[15] = 0x81;
-        @expect(mm_movemask_epi8(v) == (1 | 1 << 3 | 1 << 15));
-        @expect(mm_movemask_pd(.{ -1.0, 2.0 }) == 1);
+        testing.expect_equal(mm_movemask_epi8(v), (1 | 1 << 3 | 1 << 15))?;
+        testing.expect_equal(mm_movemask_pd(.{ -1.0, 2.0 }), 1)?;
     }
     @cfg (cpu.has(.sse)) {
-        @expect(mm_movemask_ps(.{ 1.0, -1.0, -0.0, 3.0 }) == 0b0110);
+        testing.expect_equal(mm_movemask_ps(.{ 1.0, -1.0, -0.0, 3.0 }), 0b0110)?;
     }
 }
 
@@ -93,8 +94,8 @@ test "shuffle_epi8 looks bytes up in a table" {
         idx[0] = 2;
         idx[1] = 15;
         let looked = mm_shuffle_epi8(table, idx);
-        @expect(looked[0] == 'c' and looked[1] == 'p' and looked[2] == 0);
+        testing.expect(looked[0] == 'c' and looked[1] == 'p' and looked[2] == 0)?;
         let pairs = mm_maddubs_epi16(@splat(2), @splat(-3));
-        @expect(pairs[0] == -12);
+        testing.expect_equal(pairs[0], -12)?;
     }
 }

@@ -6,6 +6,7 @@
 //! - https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/std/heap/ArenaAllocator.zig
 //! - https://github.com/trevorswan11/stdx/blob/v3.3.1/include/stdx/arena.hh
 import std;
+@[testing] const testing = std.testing;
 
 const mem = std.mem;
 const Allocator = mem.Allocator;
@@ -268,20 +269,20 @@ impl mem.AllocatorVTable for ArenaAllocator {
 
 test ArenaAllocator "allocator test framework happy paths" {
     let mut arena: ArenaAllocator = .new(std.testing.allocator);
-    std.heap.test_allocator(arena.allocator());
+    std.heap.test_allocator(arena.allocator())?;
     arena.deinit();
 }
 
 test ArenaAllocator "allocator test framework sad paths" {
     let mut arena: ArenaAllocator = .new(std.testing.allocator);
-    std.heap.test_allocator_errors(arena.allocator());
+    std.heap.test_allocator_errors(arena.allocator())?;
     arena.deinit();
 }
 
 test ArenaAllocator "over the page allocator" {
     let mut arena: ArenaAllocator = .new(std.heap.page_allocator);
-    std.heap.test_allocator(arena.allocator());
-    std.heap.test_allocator_errors(arena.allocator());
+    std.heap.test_allocator(arena.allocator())?;
+    std.heap.test_allocator_errors(arena.allocator())?;
     arena.deinit();
 }
 
@@ -297,11 +298,11 @@ test ArenaAllocator "individual frees are no-ops, deinit releases everything" {
         }
         total += buf.len;
     }
-    @expect(arena.query_capacity() >= total * 8uz);
-    @expect(node_at(arena.blocks).next != 0uz, "outgrew the first block");
+    testing.expect(arena.query_capacity() >= total * 8uz)?;
+    testing.expect(node_at(arena.blocks).next != 0uz, "outgrew the first block")?;
 
     arena.deinit();
-    @expect(arena.blocks == 0uz and arena.query_capacity() == 0uz);
+    testing.expect(arena.blocks == 0uz and arena.query_capacity() == 0uz)?;
 }
 
 test ArenaAllocator "every alignment" {
@@ -316,14 +317,14 @@ test ArenaAllocator "every alignment" {
                     @fail("aligned allocation should succeed");
                 },
             };
-            @expect(alignment.check(@intFromPtr(p)), "result is aligned");
+            testing.expect(alignment.check(@intFromPtr(p)), "result is aligned")?;
             *p = 0xAAu8;
         }
     }
 
     // An alignment no block can satisfy fails instead of overflowing.
     let huge = Alignment.from_byte_units(1uz << 62);
-    @expect(a.raw_alloc(1uz, huge, 0uz) == .none);
+    testing.expect_equal(a.raw_alloc(1uz, huge, 0uz), .none)?;
     arena.deinit();
 }
 
@@ -337,19 +338,19 @@ test ArenaAllocator "only the last allocation is resized or reclaimed" {
     let end = node.end_index;
 
     a.free(first);
-    @expect(node.end_index == end, "freeing an earlier allocation is a no-op");
-    @expect(a.resize(first, 2uz), "earlier allocations can still shrink in place");
-    @expect(!a.resize(first, 5uz), "but not grow");
+    testing.expect(node.end_index == end, "freeing an earlier allocation is a no-op")?;
+    testing.expect(a.resize(first, 2uz), "earlier allocations can still shrink in place")?;
+    testing.expect(!a.resize(first, 5uz), "but not grow")?;
 
-    @expect(a.resize(second, 8uz), "the last allocation grows in place");
-    @expect(node.end_index == end + 4uz);
-    @expect(a.resize(@sliceFromPtr(second.ptr, 8uz), 2uz));
-    @expect(node.end_index == end - 2uz, "shrinking returns the tail");
+    testing.expect(a.resize(second, 8uz), "the last allocation grows in place")?;
+    testing.expect_equal(node.end_index, end + 4uz)?;
+    testing.expect(a.resize(@sliceFromPtr(second.ptr, 8uz), 2uz))?;
+    testing.expect(node.end_index == end - 2uz, "shrinking returns the tail")?;
     a.free(second[..2uz]);
-    @expect(node.end_index == end - 4uz, "freeing the last allocation reclaims it");
+    testing.expect(node.end_index == end - 4uz, "freeing the last allocation reclaims it")?;
 
     let third = a.alloc(u8, 4uz)?;
-    @expect(third.ptr == second.ptr, "the reclaimed bytes are handed out again");
+    testing.expect(third.ptr == second.ptr, "the reclaimed bytes are handed out again")?;
     arena.deinit();
 }
 
@@ -362,13 +363,13 @@ test ArenaAllocator "realloc of the last allocation stays in place" {
         v = @intCast(u32, i);
     }
     let grown = a.realloc(buf, 8uz)?;
-    @expect(grown.ptr == buf.ptr);
-    @expect(grown[3] == 3u32);
+    testing.expect_equal(grown.ptr, buf.ptr)?;
+    testing.expect_equal(grown[3], 3u32)?;
 
     // Growing past the current block allocates a new block and copies contents.
     let huge = a.realloc(grown, 100000uz)?;
-    @expect(huge.ptr != grown.ptr);
-    @expect(huge[0] == 0u32 and huge[3] == 3u32);
+    testing.expect_not_equal(huge.ptr, grown.ptr)?;
+    testing.expect(huge[0] == 0u32 and huge[3] == 3u32)?;
     arena.deinit();
 }
 
@@ -384,8 +385,8 @@ test ArenaAllocator "an allocation from an older block is never the last one" {
     // Free everything in the new block so its cursor sits at its start.
     node_at(arena.blocks).end_index = 0uz;
     a.free(old);
-    @expect(node_at(arena.blocks).end_index == 0uz, "no underflow");
-    @expect(!a.resize(old, 2uz));
+    testing.expect(node_at(arena.blocks).end_index == 0uz, "no underflow")?;
+    testing.expect(!a.resize(old, 2uz))?;
     arena.deinit();
 }
 
@@ -395,8 +396,8 @@ test ArenaAllocator "reset free_all" {
     for (0uz..50uz) |_| {
         _ = a.alloc(u8, 500uz)?;
     }
-    @expect(arena.reset(.free_all));
-    @expect(arena.query_capacity() == 0uz);
+    testing.expect(arena.reset(.free_all))?;
+    testing.expect_equal(arena.query_capacity(), 0uz)?;
 
     // Still usable afterwards.
     let x = a.create(u64)?;
@@ -422,7 +423,7 @@ test ArenaAllocator "reset with preheating" {
                     @fail("allocation failed");
                 },
             };
-            @expect(alignment.check(@intFromPtr(p)));
+            testing.expect(alignment.check(@intFromPtr(p)))?;
             allocated += size;
         }
     }
@@ -438,17 +439,17 @@ test ArenaAllocator "reset retain_capacity stops calling backing" {
         _ = a.alloc(u8, 100uz)?;
     }
     let capacity = arena.query_capacity();
-    @expect(arena.reset(.retain_capacity));
-    @expect(arena.query_capacity() == capacity, "one block holding everything");
-    @expect(node_at(arena.blocks).next == 0uz);
+    testing.expect(arena.reset(.retain_capacity))?;
+    testing.expect(arena.query_capacity() == capacity, "one block holding everything")?;
+    testing.expect_equal(node_at(arena.blocks).next, 0uz)?;
 
     let calls = failing.allocations;
     for (0uz..100uz) |_| {
         _ = a.alloc(u8, 100uz)?;
     }
-    @expect(failing.allocations == calls, "the second pass fits in the retained block");
+    testing.expect(failing.allocations == calls, "the second pass fits in the retained block")?;
     arena.deinit();
-    @expect(failing.allocated_bytes == failing.freed_bytes);
+    testing.expect_equal(failing.allocated_bytes, failing.freed_bytes)?;
 }
 
 test ArenaAllocator "reset while retaining a buffer" {
@@ -457,23 +458,23 @@ test ArenaAllocator "reset while retaining a buffer" {
 
     // Create two blocks
     _ = a.alloc(u8, 1uz)?;
-    @expect(arena.blocks != 0uz);
+    testing.expect_not_equal(arena.blocks, 0uz)?;
     while (node_at(arena.blocks).next == 0uz) {
         _ = a.alloc(u8, 1000uz)?;
     }
 
     // This retains the first allocated block
-    @expect(arena.reset(.{ .retain_with_limit = 2uz }));
-    @expect(node_at(arena.blocks).next == 0uz);
-    @expect(arena.query_capacity() == 2uz);
+    testing.expect(arena.reset(.{ .retain_with_limit = 2uz }))?;
+    testing.expect_equal(node_at(arena.blocks).next, 0uz)?;
+    testing.expect_equal(arena.query_capacity(), 2uz)?;
 
-    @expect(arena.reset(.{ .retain_with_limit = 0uz }));
-    @expect(arena.query_capacity() == 0uz);
+    testing.expect(arena.reset(.{ .retain_with_limit = 0uz }))?;
+    testing.expect_equal(arena.query_capacity(), 0uz)?;
     arena.deinit();
 }
 
 /// Runs allocations while failing every backing allocation from `index` onward.
-@[testing] const oom_at_backing_call = fn(comptime index: usize): void {
+@[testing] const oom_at_backing_call = fn(comptime index: usize): testing.Check {
     let mut failing: FailingAllocator(.{ .fail_index = .some(index) }) =
         .new(std.heap.page_allocator);
     let mut arena: ArenaAllocator = .new(failing.allocator());
@@ -486,19 +487,20 @@ test ArenaAllocator "reset while retaining a buffer" {
                 buf[buf.len - 1uz] = 2u8;
             },
             .err(|e|) => {
-                @expect(e == .out_of_memory);
+                testing.expect_equal(e, .out_of_memory)?;
                 failures += 1uz;
             },
         }
     }
-    @expect(failures > 0uz, "the induced failure surfaced");
-    @expect(failing.has_induced_failure);
+    testing.expect(failures > 0uz, "the induced failure surfaced")?;
+    testing.expect(failing.has_induced_failure)?;
     arena.deinit();
-    @expect(failing.allocated_bytes == failing.freed_bytes, "nothing leaked from backing");
+    testing.expect(failing.allocated_bytes == failing.freed_bytes, "nothing leaked from backing")?;
+    return .ok;
 };
 
 test ArenaAllocator "out of memory at a backing call" {
-    oom_at_backing_call(0uz);
-    oom_at_backing_call(1uz);
-    oom_at_backing_call(3uz);
+    oom_at_backing_call(0uz)?;
+    oom_at_backing_call(1uz)?;
+    oom_at_backing_call(3uz)?;
 }

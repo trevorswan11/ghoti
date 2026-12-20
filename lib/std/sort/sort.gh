@@ -10,6 +10,7 @@
 //! Based on: https://codeberg.org/ziglang/zig/src/tag/0.16.0/lib/std/sort.zig
 //! Zig is licensed under the MIT license
 import std;
+@[testing] const testing = std.testing;
 
 import "pdq.gh" as pdq_;
 import "stable.gh" as stable_;
@@ -137,26 +138,26 @@ pub const is_sorted = fn(
 };
 
 test is_sorted {
-    @expect(is_sorted(i32, &.{}, asc(i32)));
-    @expect(is_sorted(i32, &.{ 10 }, asc(i32)));
-    @expect(is_sorted(i32, &.{ 1, 2, 3, 4, 5 }, asc(i32)));
-    @expect(is_sorted(i32, &.{ -10, 1, 1, 1, 10 }, asc(i32)));
+    testing.expect(is_sorted(i32, &.{}, asc(i32)))?;
+    testing.expect(is_sorted(i32, &.{ 10 }, asc(i32)))?;
+    testing.expect(is_sorted(i32, &.{ 1, 2, 3, 4, 5 }, asc(i32)))?;
+    testing.expect(is_sorted(i32, &.{ -10, 1, 1, 1, 10 }, asc(i32)))?;
 
-    @expect(is_sorted(i32, &.{}, desc(i32)));
-    @expect(is_sorted(i32, &.{ -20 }, desc(i32)));
-    @expect(is_sorted(i32, &.{ 3, 2, 1, 0, -1 }, desc(i32)));
-    @expect(is_sorted(i32, &.{ 10, -10 }, desc(i32)));
+    testing.expect(is_sorted(i32, &.{}, desc(i32)))?;
+    testing.expect(is_sorted(i32, &.{ -20 }, desc(i32)))?;
+    testing.expect(is_sorted(i32, &.{ 3, 2, 1, 0, -1 }, desc(i32)))?;
+    testing.expect(is_sorted(i32, &.{ 10, -10 }, desc(i32)))?;
 
-    @expect(is_sorted(i32, &.{ 1, 1, 1, 1, 1 }, asc(i32)));
-    @expect(is_sorted(i32, &.{ 1, 1, 1, 1, 1 }, desc(i32)));
+    testing.expect(is_sorted(i32, &.{ 1, 1, 1, 1, 1 }, asc(i32)))?;
+    testing.expect(is_sorted(i32, &.{ 1, 1, 1, 1, 1 }, desc(i32)))?;
 
-    @expect(!is_sorted(i32, &.{ 5, 4, 3, 2, 1 }, asc(i32)));
-    @expect(!is_sorted(i32, &.{ 1, 2, 3, 4, 5 }, desc(i32)));
+    testing.expect(!is_sorted(i32, &.{ 5, 4, 3, 2, 1 }, asc(i32)))?;
+    testing.expect(!is_sorted(i32, &.{ 1, 2, 3, 4, 5 }, desc(i32)))?;
 
-    @expect(is_sorted(u8, "abcd", asc(u8)));
-    @expect(is_sorted(u8, "zyxw", desc(u8)));
-    @expect(!is_sorted(u8, "abcd", desc(u8)));
-    @expect(!is_sorted(u8, "zyxw", asc(u8)));
+    testing.expect(is_sorted(u8, "abcd", asc(u8)))?;
+    testing.expect(is_sorted(u8, "zyxw", desc(u8)))?;
+    testing.expect(!is_sorted(u8, "abcd", desc(u8)))?;
+    testing.expect(!is_sorted(u8, "zyxw", asc(u8)))?;
 }
 
 /// Default ascending comparator using `<`.
@@ -196,33 +197,34 @@ pub const desc = fn(
 };
 
 /// Sorts a copy of `input` ascending and descending with every algorithm against `expected`.
-@[testing] const check = fn(input: []i32, expected: []i32): void {
+@[testing] const check = fn(input: []i32, expected: []i32): testing.Check {
     for (algorithms) |algorithm| {
         let mut buf: [16]i32 = undefined;
         let items = buf[..input.len];
 
         @memcpy(items, input);
         run(i32, algorithm, items, asc(i32));
-        @expect(items == expected);
+        testing.expect_equal(items, expected)?;
 
         @memcpy(items, input);
         run(i32, algorithm, items, desc(i32));
         for (items, 0..) |item, i| {
-            @expect(item == expected[expected.len - 1 - i]);
+            testing.expect_equal(item, expected[expected.len - 1 - i])?;
         }
     }
+    return .ok;
 };
 
 test "sort small inputs" {
-    check(&.{}, &.{});
-    check(&.{ 1 }, &.{ 1 });
-    check(&.{ 2, 1 }, &.{ 1, 2 });
-    check(&.{ 1, 2, 3 }, &.{ 1, 2, 3 });
-    check(&.{ 3, 2, 1 }, &.{ 1, 2, 3 });
-    check(&.{ 5, 4, 3, 2, 1, 0, -1, -2 }, &.{ -2, -1, 0, 1, 2, 3, 4, 5 });
-    check(&.{ 4, 1, 4, 1, 4, 1, 4 }, &.{ 1, 1, 1, 4, 4, 4, 4 });
-    check(&.{ 7, 7, 7, 7, 7 }, &.{ 7, 7, 7, 7, 7 });
-    check(&.{ 2, -5, 9, 0, 9, -5, 3 }, &.{ -5, -5, 0, 2, 3, 9, 9 });
+    check(&.{}, &.{})?;
+    check(&.{ 1 }, &.{ 1 })?;
+    check(&.{ 2, 1 }, &.{ 1, 2 })?;
+    check(&.{ 1, 2, 3 }, &.{ 1, 2, 3 })?;
+    check(&.{ 3, 2, 1 }, &.{ 1, 2, 3 })?;
+    check(&.{ 5, 4, 3, 2, 1, 0, -1, -2 }, &.{ -2, -1, 0, 1, 2, 3, 4, 5 })?;
+    check(&.{ 4, 1, 4, 1, 4, 1, 4 }, &.{ 1, 1, 1, 4, 4, 4, 4 })?;
+    check(&.{ 7, 7, 7, 7, 7 }, &.{ 7, 7, 7, 7, 7 })?;
+    check(&.{ 2, -5, 9, 0, 9, -5, 3 }, &.{ -5, -5, 0, 2, 3, 9, 9 })?;
 }
 
 /// Fills `items` with pseudorandom values in `[0, modulus)`.
@@ -266,12 +268,12 @@ test "sort large inputs" {
 
         @memcpy(expected, input);
         insertion(i32, expected[..], asc(i32));
-        @expect(is_sorted(i32, expected[..], asc(i32)));
+        testing.expect(is_sorted(i32, expected[..], asc(i32)))?;
 
         for (algorithms) |algorithm| {
             @memcpy(items, input);
             run(i32, algorithm, items[..], asc(i32));
-            @expect(items == expected);
+            testing.expect_equal(items, expected)?;
         }
     }
 }
@@ -317,16 +319,16 @@ test "sort a struct by a field" {
         let mut items: [5]Person = people;
 
         run(Person, algorithm, items[..], by_age);
-        @expect(is_sorted(Person, items[..], by_age));
-        @expect(items[0].name == "dave");
-        @expect(items[4].name == "al");
+        testing.expect(is_sorted(Person, items[..], by_age))?;
+        testing.expect_equal(items[0].name, "dave")?;
+        testing.expect_equal(items[4].name, "al")?;
 
         run(Person, algorithm, items[..], by_name);
-        @expect(items[0].name == "al");
-        @expect(items[1].name == "alice");
-        @expect(items[2].name == "bob");
-        @expect(items[3].name == "carol");
-        @expect(items[4].name == "dave");
+        testing.expect_equal(items[0].name, "al")?;
+        testing.expect_equal(items[1].name, "alice")?;
+        testing.expect_equal(items[2].name, "bob")?;
+        testing.expect_equal(items[3].name, "carol")?;
+        testing.expect_equal(items[4].name, "dave")?;
     }
 }
 
@@ -339,8 +341,8 @@ test "sorts default to ascending order" {
             .pdq => pdq(i32, items[..]),
             .stable => stable(i32, items[..]),
         }
-        @expect(items == [_]i32{ -8, -3, 0, 2, 5 });
-        @expect(is_sorted(i32, items[..]));
+        testing.expect_equal(items, [_]i32{ -8, -3, 0, 2, 5 })?;
+        testing.expect(is_sorted(i32, items[..]))?;
     }
 }
 
@@ -353,8 +355,8 @@ test "a comparable type sorts with no comparator" {
         .{ .major = 1, .minor = 2 },
     };
     pdq(Version, versions[..]);
-    @expect(versions[0] == .{ .major = 1, .minor = 2 });
-    @expect(versions[2] == .{ .major = 2, .minor = 0 });
+    testing.expect_equal(versions[0], .{ .major = 1, .minor = 2 })?;
+    testing.expect_equal(versions[2], .{ .major = 2, .minor = 0 })?;
 }
 
 test "sort with a capturing closure" {
@@ -365,7 +367,7 @@ test "sort with a capturing closure" {
     };
 
     pdq(i32, items[..], closer);
-    @expect(items == [_]i32{ 0, 2, -3, 5, -8 });
+    testing.expect_equal(items, [_]i32{ 0, 2, -3, 5, -8 })?;
 }
 
 test "sorts stay in bounds with an inconsistent comparator" {
@@ -397,11 +399,11 @@ test "sort optionals with empty ones last" {
     for (algorithms) |algorithm| {
         let mut items = [_]std.Option(u32){ .none, .some(3), .some(1), .none, .some(2) };
         run(std.Option(u32), algorithm, items[..], none_last);
-        @expect(items[0]? == 1);
-        @expect(items[1]? == 2);
-        @expect(items[2]? == 3);
-        @expect(items[3] == .none);
-        @expect(items[4] == .none);
+        testing.expect_equal(items[0]?, 1)?;
+        testing.expect_equal(items[1]?, 2)?;
+        testing.expect_equal(items[2]?, 3)?;
+        testing.expect_equal(items[3], .none)?;
+        testing.expect_equal(items[4], .none)?;
     }
 }
 
@@ -429,13 +431,13 @@ test "stable sorts keep equal items in order" {
     let mut items: [7]IdAndValue = input;
     stable(IdAndValue, items[..], IdAndValue.less_than);
     for (items, 0..) |item, i| {
-        @expect(item.id == expected_ids[i]);
+        testing.expect_equal(item.id, expected_ids[i])?;
     }
 
     items = input;
     insertion(IdAndValue, items[..], IdAndValue.less_than);
     for (items, 0..) |item, i| {
-        @expect(item.id == expected_ids[i]);
+        testing.expect_equal(item.id, expected_ids[i])?;
     }
 }
 
@@ -452,7 +454,7 @@ test "stable sort keeps equal items in order across merges" {
     for (1..n) |i| {
         let prev = items[i - 1];
         let cur = items[i];
-        @expect(prev.value < cur.value or (prev.value == cur.value and prev.id < cur.id));
+        testing.expect(prev.value < cur.value or (prev.value == cur.value and prev.id < cur.id))?;
     }
 }
 
@@ -484,8 +486,8 @@ test "context sorts move parallel arrays within a range" {
 
     // The first and last items are outside the range
     pdq_context(1, 5, ctx);
-    @expect(keys == [_]u8{ 9, 1, 2, 3, 4, 0 });
-    @expect(values == "zabcdy");
+    testing.expect_equal(keys, [_]u8{ 9, 1, 2, 3, 4, 0 })?;
+    testing.expect_equal(values, "zabcdy")?;
 
     for (0..3) |which| {
         keys = .{ 5, 3, 4, 1, 2, 0 };
@@ -495,6 +497,6 @@ test "context sorts move parallel arrays within a range" {
             1 => heap_context(0, 5, ctx),
             _ => stable_context(0, 5, ctx),
         }
-        @expect(values == "abcdez");
+        testing.expect_equal(values, "abcdez")?;
     }
 }

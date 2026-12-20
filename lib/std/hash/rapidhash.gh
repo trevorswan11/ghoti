@@ -4,6 +4,7 @@
 //!
 //! Ported from MIT licensed implementation: https://github.com/Nicoshev/rapidhash
 import std;
+@[testing] const testing = std.testing;
 
 @[testing] import "verify.gh" as verify;
 
@@ -193,21 +194,22 @@ test Rapidhash "hashing folds at compile time" {
     const general = Rapidhash.hash(3, "message digest");
     const micro = RapidhashMicro.hash(5, vector_inputs[5]);
     const nano = RapidhashNano.hash(6, vector_inputs[6]);
-    @expect(general == 0x105de616d78f6e20u64);
-    @expect(micro == 0xf908463572f43a44u64);
-    @expect(nano == 0xdcb83341c01eea20u64);
+    testing.expect_equal(general, 0x105de616d78f6e20u64)?;
+    testing.expect_equal(micro, 0xf908463572f43a44u64)?;
+    testing.expect_equal(nano, 0xdcb83341c01eea20u64)?;
     const key = key_hash(Rapidhash, 7);
     let seven: u64 = 7;
-    @expect(key == key_hash(Rapidhash, seven));
+    testing.expect_equal(key, key_hash(Rapidhash, seven))?;
 }
 
 /// Verifies that the `i`th vector input hashed with seed `i` matches `expected[i]`.
-@[testing] const check_vectors = fn(comptime T: type, expected: [7]u64): void {
+@[testing] const check_vectors = fn(comptime T: type, expected: [7]u64): testing.Check {
     for (vector_inputs, 0..) |input, i| {
         let seed = @intCast(u64, i);
-        @expect(verify.hash_bytes(T, seed, input) == expected[i]);
-        @expect(T.hash(seed, input) == expected[i]);
+        testing.expect_equal(verify.hash_bytes(T, seed, input), expected[i])?;
+        testing.expect_equal(T.hash(seed, input), expected[i])?;
     }
+    return .ok;
 };
 
 test Rapidhash {
@@ -222,9 +224,9 @@ test Rapidhash {
             0xf908463572f43a44,
             0xf76d2df4a5fe5fc6,
         },
-    );
-    @expect(verify.smhasher(Rapidhash) == 0x1fdc65eeu32);
-    verify.int_distribution(Rapidhash);
+    )?;
+    testing.expect_equal(verify.smhasher(Rapidhash), 0x1fdc65eeu32)?;
+    verify.int_distribution(Rapidhash)?;
 }
 
 /// Designed for HPC and server workloads where cache misses are costly.
@@ -243,9 +245,9 @@ test RapidhashMicro {
             0xf908463572f43a44,
             0xf76d2df4a5fe5fc6,
         },
-    );
-    @expect(verify.smhasher(RapidhashMicro) == 0x6f183d61u32);
-    verify.int_distribution(RapidhashMicro);
+    )?;
+    testing.expect_equal(verify.smhasher(RapidhashMicro), 0x6f183d61u32)?;
+    verify.int_distribution(RapidhashMicro)?;
 }
 
 /// Designed for mobile and embedded workloads where small code size is a priority.
@@ -264,7 +266,7 @@ test RapidhashNano {
             0x815f97ed496622f5,
             0xdcb83341c01eea20,
         },
-    );
-    @expect(verify.smhasher(RapidhashNano) == 0x2c200dc7u32);
-    verify.int_distribution(RapidhashNano);
+    )?;
+    testing.expect_equal(verify.smhasher(RapidhashNano), 0x2c200dc7u32)?;
+    verify.int_distribution(RapidhashNano)?;
 }

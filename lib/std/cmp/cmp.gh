@@ -1,16 +1,22 @@
 //! Value comparison traits and ordering types.
+
+@[testing] import std;
+@[testing] const testing = std.testing;
 pub const Order = builtin.Order;
 
 test Order "then chains keys and reverse flips" {
-    @expect(Order.eq.then(.lt) == .lt);
-    @expect(Order.gt.then(.lt) == .gt);
-    @expect(Order.lt.reverse() == .gt);
-    @expect(Order.eq.reverse() == .eq);
-    @expect(Order.eq.then_with(fn(): Order {
-        return .gt;
-    }) == .gt);
-    @expect(Order.lt.is_lt() and Order.lt.is_le() and !Order.lt.is_ge());
-    @expect(Order.eq.is_le() and Order.eq.is_ge() and !Order.eq.is_gt());
+    testing.expect_equal(Order.eq.then(.lt), .lt)?;
+    testing.expect_equal(Order.gt.then(.lt), .gt)?;
+    testing.expect_equal(Order.lt.reverse(), .gt)?;
+    testing.expect_equal(Order.eq.reverse(), .eq)?;
+    testing.expect_equal(
+        Order.eq.then_with(fn(): Order {
+            return .gt;
+        }),
+        .gt,
+    )?;
+    testing.expect(Order.lt.is_lt() and Order.lt.is_le() and !Order.lt.is_ge())?;
+    testing.expect(Order.eq.is_le() and Order.eq.is_ge() and !Order.eq.is_gt())?;
 }
 
 pub const PartialEquatable = builtin.PartialEquatable;
@@ -45,43 +51,44 @@ pub const Comparable = builtin.Comparable;
 test Comparable "operators, max, min and clamp go through the impls" {
     const v1 = Version{ .major = 1, .minor = 4 };
     const v2 = Version{ .major = 2, .minor = 0 };
-    @expect(v1 < v2 and v2 >= v1 and v1 != v2 and v1 == .{ .major = 1, .minor = 4 });
-    @expect(v1.max(v2) == v2 and v1.min(v2) == v1);
-    @expect((Version{ .major = 3, .minor = 0 }).clamp(v1, v2) == v2);
-    @expect(@implements(Version, Comparable) and @implements(Version, PartialEquatable));
-    @expect(@implements(i32, Comparable) and !@implements(f64, Comparable));
+    testing.expect(v1 < v2 and v2 >= v1 and v1 != v2 and v1 == .{ .major = 1, .minor = 4 })?;
+    testing.expect(v1.max(v2) == v2 and v1.min(v2) == v1)?;
+    testing.expect_equal((Version{ .major = 3, .minor = 0 }).clamp(v1, v2), v2)?;
+    testing.expect(@implements(Version, Comparable) and @implements(Version, PartialEquatable))?;
+    testing.expect(@implements(i32, Comparable) and !@implements(f64, Comparable))?;
 }
 
 test Comparable "a tuple compares element by element, by its first elements that differ" {
     let a = .{ 1, true, "ab" };
     let b: struct { i32, bool, [2:0]u8 } = .{ 1, true, "ab" };
 
-    @expect(a == b and a == .{ 1, true, "ab" } and a != .{ 1, false, "ab" });
-    @expect(.{ 1, 9 } < .{ 2, 0 } and .{ 2, 0 } > .{ 1, 9 } and .{ 1, 1 } <= .{ 1, 1 });
-    @expect(.{ 1, 2 }.cmp(.{ 1, 3 }) == .lt and .{ 4, 0 }.max(.{ 3, 9 }) == .{ 4, 0 });
-    @expect(.{ .{ 1, 2 }, 3 } < .{ .{ 1, 3 }, 0 } and .{} == .{});
+    testing.expect(a == b and a == .{ 1, true, "ab" } and a != .{ 1, false, "ab" })?;
+    testing.expect(.{ 1, 9 } < .{ 2, 0 } and .{ 2, 0 } > .{ 1, 9 } and .{ 1, 1 } <= .{ 1, 1 })?;
+    testing.expect(.{ 1, 2 }.cmp(.{ 1, 3 }) == .lt and .{ 4, 0 }.max(.{ 3, 9 }) == .{ 4, 0 })?;
+    testing.expect(.{ .{ 1, 2 }, 3 } < .{ .{ 1, 3 }, 0 } and .{} == .{})?;
 
     // Float elements still support ordering, but only partially.
-    @expect(.{ 1.5, 2 } < .{ 1.5, 3 } and .{ 1.5, 2 }.partial_cmp(.{ 1.5, 2 }) == .some(.eq));
+    testing.expect(.{ 1.5, 2 } < .{ 1.5, 3 } and
+        .{ 1.5, 2 }.partial_cmp(.{ 1.5, 2 }) == .some(.eq))?;
     const Pair = struct { i32, i32 };
 
     const Mixed = struct { f64, i32 };
 
-    @expect(@implements(Pair, Comparable) and @implements(Pair, Equatable));
-    @expect(@implements(Mixed, PartialComparable) and !@implements(Mixed, Comparable));
-    @expect(!@implements(struct { i32, struct { x: i32 } }, PartialEquatable));
-    @expect(@implements(extern struct { i32, u8 }, Comparable) and
-        @implements(@Tuple(&.{}), Comparable));
+    testing.expect(@implements(Pair, Comparable) and @implements(Pair, Equatable))?;
+    testing.expect(@implements(Mixed, PartialComparable) and !@implements(Mixed, Comparable))?;
+    testing.expect(!@implements(struct { i32, struct { x: i32 } }, PartialEquatable))?;
+    testing.expect(@implements(extern struct { i32, u8 }, Comparable) and
+        @implements(@Tuple(&.{}), Comparable))?;
 }
 
 test Comparable "an anonymous struct compares field by field, in the order it lists them" {
     let a = .{ .major = 1, .minor = 4 };
-    @expect(a == .{ .major = 1, .minor = 4 } and a != .{ .major = 1, .minor = 5 });
-    @expect(a < .{ .major = 2, .minor = 0 } and a.cmp(.{ .major = 1, .minor = 3 }) == .gt);
-    @expect(.{ .key = .{ 1, 2 }, .on = true } == .{ .key = .{ 1, 2 }, .on = true });
-    @expect(@implements(@TypeOf(a), Comparable));
-    @expect(!@implements(@TypeOf(.{ .x = 1.5 }), Equatable));
-    @expect(!@implements(@TypeOf(.{ .f = fn(): void {} }), PartialEquatable));
+    testing.expect(a == .{ .major = 1, .minor = 4 } and a != .{ .major = 1, .minor = 5 })?;
+    testing.expect(a < .{ .major = 2, .minor = 0 } and a.cmp(.{ .major = 1, .minor = 3 }) == .gt)?;
+    testing.expect_equal(.{ .key = .{ 1, 2 }, .on = true }, .{ .key = .{ 1, 2 }, .on = true })?;
+    testing.expect(@implements(@TypeOf(a), Comparable))?;
+    testing.expect(!@implements(@TypeOf(.{ .x = 1.5 }), Equatable))?;
+    testing.expect(!@implements(@TypeOf(.{ .f = fn(): void {} }), PartialEquatable))?;
 }
 
 pub const Skip = builtin.Skip;
@@ -91,8 +98,8 @@ pub const Skip = builtin.Skip;
 test Skip "a skipped field is left out of derived comparisons" {
     const a = Entry{ .key = 1, .hits = 5 };
     const b = Entry{ .key = 1, .hits = 9 };
-    @expect(a == b and !(a < b));
-    @expect(a < Entry{ .key = 2, .hits = 0 });
+    testing.expect(a == b and !(a < b))?;
+    testing.expect(a < Entry{ .key = 2, .hits = 0 })?;
 }
 
 import "equivalent.gh" as equivalent;

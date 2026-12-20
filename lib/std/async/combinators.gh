@@ -1,5 +1,6 @@
 //! Basic futures and combinators for waiting on multiple futures
 import std;
+@[testing] const testing = std.testing;
 
 const Future = builtin.Future;
 const Poll = builtin.Poll;
@@ -82,7 +83,7 @@ pub const ready = fn(value: auto): Ready(@TypeOf(value)) {
 };
 
 test ready "is ready at its first poll, and gives its value even when cancelled" {
-    @expect(std.async.block_on(ready(5i32)) == 5);
+    testing.expect_equal(std.async.block_on(ready(5i32)), 5)?;
     std.testing.cancel_at_each(fn(c: &mut std.testing.Cleanups): Ready(i32) {
         _ = c;
         return ready(1i32);
@@ -200,13 +201,13 @@ pub const join = fn(futures...): Join(@TypeOf(futures)) {
 
 test join "gives every output in order" {
     let out = std.async.block_on(join(after(2, 1), after(0, 2), ready(true)));
-    @expect(out.0 == 1 and out.1 == 2 and out.2);
+    testing.expect(out.0 == 1 and out.1 == 2 and out.2)?;
 }
 
 @[testing] const JOINED = std.async.block_on(join(after(2, 1), after(0, 2), ready(true)));
 
 test join "runs at compile time too" {
-    @expect(JOINED.0 == 1 and JOINED.1 == 2 and JOINED.2);
+    testing.expect(JOINED.0 == 1 and JOINED.1 == 2 and JOINED.2)?;
 }
 
 @[testing] const guarded = async fn(c: &mut std.testing.Cleanups): i32 {
@@ -293,15 +294,15 @@ pub const race = fn(futures...): Race(@TypeOf(futures)) {
 @[testing] const RACED = std.async.block_on(race(after(1, 1), after(3, 2)));
 
 test race "runs at compile time too" {
-    @expect(RACED.0 == .some(1) and RACED.1 == .none);
+    testing.expect(RACED.0 == .some(1) and RACED.1 == .none)?;
 }
 
 test race "gives the first output and cancels the rest" {
     let out = std.async.block_on(race(after(3, 1), after(1, 2)));
-    @expect(out.0.is_none() and out.1 == .some(2));
+    testing.expect(out.0.is_none() and out.1 == .some(2))?;
 }
 
 test race "keeps an output that finished while it was cancelled" {
     let out = std.async.block_on(race(ready(1i32), ready(2i32)));
-    @expect(out.0 == .some(1) and out.1 == .some(2));
+    testing.expect(out.0 == .some(1) and out.1 == .some(2))?;
 }

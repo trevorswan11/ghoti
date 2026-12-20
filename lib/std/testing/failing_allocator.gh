@@ -4,6 +4,7 @@
 //! Based on MIT licensed implementations:
 //! - https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/std/testing/FailingAllocator.zig
 import std;
+@[testing] const testing = std.testing;
 
 const mem = std.mem;
 const Allocator = mem.Allocator;
@@ -125,11 +126,11 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
     test FailingAllocator "passes the allocator suite when never failing" {
         let mut state: FailingAllocator(.{}) = .new(std.heap.page_allocator);
         let a = state.allocator();
-        std.heap.test_allocator(a);
-        std.heap.test_allocator_errors(a);
-        @expect(!state.has_induced_failure);
-        @expect(state.allocations == state.deallocations);
-        @expect(state.allocated_bytes == state.freed_bytes);
+        std.heap.test_allocator(a)?;
+        std.heap.test_allocator_errors(a)?;
+        testing.expect(!state.has_induced_failure)?;
+        testing.expect_equal(state.allocations, state.deallocations)?;
+        testing.expect_equal(state.allocated_bytes, state.freed_bytes)?;
     }
 
     test FailingAllocator "fails on the configured allocation" {
@@ -143,14 +144,14 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
         defer a.destroy(second);
 
         match (a.create(i32)) {
-            .ok => @expect(false, "third create should fail"),
-            .err(|e|) => @expect(e == .out_of_memory),
+            .ok => testing.fail("third create should fail")?,
+            .err(|e|) => testing.expect_equal(e, .out_of_memory)?,
         }
-        @expect(state.has_induced_failure);
-        @expect(state.induced_failure_ret_addr != 0uz);
-        @expect(state.allocations == 2uz);
+        testing.expect(state.has_induced_failure)?;
+        testing.expect_not_equal(state.induced_failure_ret_addr, 0uz)?;
+        testing.expect_equal(state.allocations, 2uz)?;
         // Every later allocation keeps failing.
-        @expect(a.alloc(u8, 1uz) == .err);
+        testing.expect(a.alloc(u8, 1uz) == .err)?;
     }
 
     test FailingAllocator "fails on the configured resize" {
@@ -167,12 +168,12 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
             },
         };
         defer a.free(resized);
-        @expect(resized.len == 6uz);
+        testing.expect_equal(resized.len, 6uz)?;
 
         // Remap and resize fail from here on.
-        @expect(a.remap(resized, 4uz) == .none);
-        @expect(!a.resize(resized, 4uz));
-        @expect(state.resize_index == 1uz);
+        testing.expect_equal(a.remap(resized, 4uz), .none)?;
+        testing.expect(!a.resize(resized, 4uz))?;
+        testing.expect_equal(state.resize_index, 1uz)?;
     }
 
     test FailingAllocator "realloc failure preserves the original allocation" {
@@ -190,11 +191,11 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
 
         // Both remap and fallback alloc fail: realloc must return OOM without modifying `orig`.
         match (a.realloc(orig, 64uz)) {
-            .ok => @expect(false, "realloc should fail"),
-            .err(|e|) => @expect(e == .out_of_memory),
+            .ok => testing.fail("realloc should fail")?,
+            .err(|e|) => testing.expect_equal(e, .out_of_memory)?,
         }
         for (orig, 0..) |v, i| {
-            @expect(v == @intCast(u32, i + 7uz));
+            testing.expect_equal(v, @intCast(u32, i + 7uz))?;
         }
     }
 
@@ -203,10 +204,10 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
         let a = state.allocator();
 
         let buf = a.alloc(u64, 4uz)?;
-        @expect(state.allocated_bytes == 32uz);
-        @expect(state.allocations == 1uz);
+        testing.expect_equal(state.allocated_bytes, 32uz)?;
+        testing.expect_equal(state.allocations, 1uz)?;
         a.free(buf);
-        @expect(state.freed_bytes == 32uz);
-        @expect(state.deallocations == 1uz);
+        testing.expect_equal(state.freed_bytes, 32uz)?;
+        testing.expect_equal(state.deallocations, 1uz)?;
     }
 }

@@ -1,5 +1,6 @@
 //! Utilities for interacting with processes, including the current process.
 import std;
+@[testing] const testing = std.testing;
 
 /// Converts a value returned from `main` into a process exit code.
 /// Implemented by every sized integer; see `builtin.ExitCode`.
@@ -10,12 +11,12 @@ test {
     let b: u8 = 250;
     let c: i64 = 0x1_0000_0003;
     let d: u32 = 0xFFFF_FFFF;
-    @expect(a.to_exit_code() == 7);
-    @expect(b.to_exit_code() == 250);
-    @expect(c.to_exit_code() == 3);
-    @expect(d.to_exit_code() == -1);
-    @expect(@implements(i16, ExitCode));
-    @expect(!@implements(bool, ExitCode));
+    testing.expect_equal(a.to_exit_code(), 7)?;
+    testing.expect_equal(b.to_exit_code(), 250)?;
+    testing.expect_equal(c.to_exit_code(), 3)?;
+    testing.expect_equal(d.to_exit_code(), -1)?;
+    testing.expect(@implements(i16, ExitCode))?;
+    testing.expect(!@implements(bool, ExitCode))?;
 }
 
 /// Error returned when `env_var` cannot retrieve a variable
@@ -58,17 +59,17 @@ const is_valid_name = fn(name: []u8): bool {
     test env_var "a variable the test's environment has" {
         let alloc = std.testing.allocator;
         let path = env_var(alloc, "PATH");
-        @expect(path == .ok, "PATH is set wherever tests run");
+        testing.expect(path == .ok, "PATH is set wherever tests run")?;
         let .ok(|value|) = path else @fail();
         defer alloc.free(value);
-        @expect(value.len > 0uz);
+        testing.expect(value.len > 0uz)?;
     }
 
     test env_var "a variable nothing sets" {
         let missing = env_var(std.testing.allocator, "GHOTI_STD_TEST_SURELY_UNSET_VARIABLE");
-        @expect(missing == .err);
+        testing.expect(missing == .err)?;
         let .err(|why|) = missing else @fail();
-        @expect(why == .not_present);
+        testing.expect_equal(why, .not_present)?;
     }
 
     test env_var "a name no variable has" {
@@ -76,7 +77,7 @@ const is_valid_name = fn(name: []u8): bool {
         for (names) |name| {
             let got = env_var(std.testing.allocator, name);
             let .err(|why|) = got else @fail();
-            @expect(why == .invalid_name);
+            testing.expect_equal(why, .invalid_name)?;
         }
     }
 }

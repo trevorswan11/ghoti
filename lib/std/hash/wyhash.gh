@@ -3,6 +3,7 @@
 //!
 //! Ported from unlicensed implementation: https://github.com/wangyi-fudan/wyhash
 import std;
+@[testing] const testing = std.testing;
 
 @[testing] import "verify.gh" as verify;
 
@@ -137,34 +138,40 @@ impl std.hash.Hasher for Wyhash {
     };
 }
 
-@[testing] const hash_seeded = fn(seed: u64, bytes: []u8): u64 {
+@[testing] const hash_seeded = fn(seed: u64, bytes: []u8): std.Result(u64, testing.Failure) {
     let streamed = verify.hash_bytes(Wyhash, seed, bytes);
-    @expect(streamed == Wyhash.hash(seed, bytes));
-    return streamed;
+    testing.expect_equal(streamed, Wyhash.hash(seed, bytes))?;
+    return .ok(streamed);
 };
 
 test Wyhash "matches the reference test vectors" {
-    @expect(hash_seeded(0, "") == 0x93228a4de0eec5a2u64);
-    @expect(hash_seeded(1, "a") == 0xc5bac3db178713c4u64);
-    @expect(hash_seeded(2, "abc") == 0xa97f2f7b1d9b3314u64);
-    @expect(hash_seeded(3, "message digest") == 0x786d1f1df3801df4u64);
-    @expect(hash_seeded(4, "abcdefghijklmnopqrstuvwxyz") == 0xdca5a8138ad37c87u64);
-    @expect(hash_seeded(
-        5,
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
-    ) == 0xb9e734f117cfaf70u64);
-    @expect(hash_seeded(
-        6,
-        "12345678901234567890123456789012345678901234567890123456789012345678901234567890",
-    ) == 0x6cc5eab49a92d617u64);
+    testing.expect_equal(hash_seeded(0, "")?, 0x93228a4de0eec5a2u64)?;
+    testing.expect_equal(hash_seeded(1, "a")?, 0xc5bac3db178713c4u64)?;
+    testing.expect_equal(hash_seeded(2, "abc")?, 0xa97f2f7b1d9b3314u64)?;
+    testing.expect_equal(hash_seeded(3, "message digest")?, 0x786d1f1df3801df4u64)?;
+    testing.expect_equal(hash_seeded(4, "abcdefghijklmnopqrstuvwxyz")?, 0xdca5a8138ad37c87u64)?;
+    testing.expect_equal(
+        hash_seeded(
+            5,
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
+        ),
+        0xb9e734f117cfaf70u64,
+    )?;
+    testing.expect_equal(
+        hash_seeded(
+            6,
+            "12345678901234567890123456789012345678901234567890123456789012345678901234567890",
+        ),
+        0x6cc5eab49a92d617u64,
+    )?;
 }
 
 test Wyhash "matches the reference smhasher verification code" {
-    @expect(verify.smhasher(Wyhash) == 0x9dae7dd3u32);
+    testing.expect_equal(verify.smhasher(Wyhash), 0x9dae7dd3u32)?;
 }
 
 test Wyhash "integer keys spread over a table's bits" {
-    verify.int_distribution(Wyhash);
+    verify.int_distribution(Wyhash)?;
 }
 
 @[testing] const key_hash = fn(key: u64): u64 {
@@ -175,10 +182,10 @@ test Wyhash "integer keys spread over a table's bits" {
 
 test Wyhash "hashing folds at compile time" {
     const folded = Wyhash.hash(3, "message digest");
-    @expect(folded == 0x786d1f1df3801df4u64);
+    testing.expect_equal(folded, 0x786d1f1df3801df4u64)?;
     const key = key_hash(7);
     let seven: u64 = 7;
-    @expect(key == key_hash(seven));
+    testing.expect_equal(key, key_hash(seven))?;
 }
 
 /// The wyrand PRNG, which passes BigCrush and PractRand.
@@ -197,7 +204,7 @@ pub const Wyrand = struct {
 
 test Wyrand {
     let mut rng: Wyrand = .new(42);
-    @expect(rng.next() == 0xca71d87c76983989u64);
-    @expect(rng.next() == 0x7e5ba61552085fc6u64);
-    @expect(rng.next() == 0xcdf101e3bab88b9fu64);
+    testing.expect_equal(rng.next(), 0xca71d87c76983989u64)?;
+    testing.expect_equal(rng.next(), 0x7e5ba61552085fc6u64)?;
+    testing.expect_equal(rng.next(), 0xcdf101e3bab88b9fu64)?;
 }

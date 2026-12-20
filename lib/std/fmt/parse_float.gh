@@ -37,152 +37,161 @@ pub const parse_float = fn(
 };
 
 /// Asserts that `s` parses to the exact bit pattern of `expected`, including the sign of zero.
-@[testing] const expect_bits = fn(comptime T: type, s: []u8, expected: T): void {
+@[testing] const expect_bits = fn(comptime T: type, s: []u8, expected: T): testing.Check {
     const Bits = @Int(.unsigned, @bitSizeOf(T));
     let actual = @bitCast(Bits, parse_float_literal(T, s).unwrap());
     let want = @bitCast(Bits, expected);
     if (actual != want) {
         _ = std.io.eprintln("'{}' parsed to {:x} instead of {:x}", s, actual, want);
-        @expect(false);
+        testing.expect(false)?;
     }
+    return .ok;
 };
 
-@[testing] const expect_approx = fn(comptime T: type, s: []u8, expected: T): void {
-    @expect(math.approx_eq_abs(T, parse_float_literal(T, s).unwrap(), expected, 1e-7));
+@[testing] const expect_approx = fn(comptime T: type, s: []u8, expected: T): testing.Check {
+    testing.expect(math.approx_eq_abs(T, parse_float_literal(T, s).unwrap(), expected, 1e-7))?;
+    return .ok;
 };
 
-@[testing] const expect_invalid = fn(comptime T: type, s: []u8): void {
-    @expect(parse_float_literal(T, s) == .err(ParseFloatError.invalid));
+@[testing] const expect_invalid = fn(comptime T: type, s: []u8): testing.Check {
+    testing.expect_equal(parse_float_literal(T, s), .err(ParseFloatError.invalid))?;
+    return .ok;
 };
 
-@[testing] const check_common = fn(comptime T: type): void {
-    @expect(parse_float(T, "") == .err(ParseFloatError.empty));
-    expect_invalid(T, "   1");
-    expect_invalid(T, "1abc");
-    expect_invalid(T, "+");
-    expect_invalid(T, "-");
-    expect_invalid(T, "+-1");
+@[testing] const check_common = fn(comptime T: type): testing.Check {
+    testing.expect_equal(parse_float(T, ""), .err(ParseFloatError.empty))?;
+    expect_invalid(T, "   1")?;
+    expect_invalid(T, "1abc")?;
+    expect_invalid(T, "+")?;
+    expect_invalid(T, "-")?;
+    expect_invalid(T, "+-1")?;
 
-    expect_bits(T, "0", 0.0);
-    expect_bits(T, "+0", 0.0);
-    expect_bits(T, "-0", -@as(T, 0.0));
-    expect_bits(T, "0e0", 0);
-    expect_bits(T, "2e3", 2000.0);
-    expect_bits(T, "1e0", 1.0);
-    expect_bits(T, "-2e3", -2000.0);
-    expect_bits(T, "-1e0", -1.0);
-    expect_bits(T, "1.234e3", 1234);
-    expect_approx(T, "3.141", 3.141);
-    expect_approx(T, "-3.141", -3.141);
+    expect_bits(T, "0", 0.0)?;
+    expect_bits(T, "+0", 0.0)?;
+    expect_bits(T, "-0", -@as(T, 0.0))?;
+    expect_bits(T, "0e0", 0)?;
+    expect_bits(T, "2e3", 2000.0)?;
+    expect_bits(T, "1e0", 1.0)?;
+    expect_bits(T, "-2e3", -2000.0)?;
+    expect_bits(T, "-1e0", -1.0)?;
+    expect_bits(T, "1.234e3", 1234)?;
+    expect_approx(T, "3.141", 3.141)?;
+    expect_approx(T, "-3.141", -3.141)?;
 
-    expect_bits(T, "1e-5000", 0);
-    expect_bits(T, "-1e-5000", -@as(T, 0.0));
-    expect_bits(T, "1e+5000", math.inf(T));
-    expect_bits(T, "-1e+5000", -math.inf(T));
-    expect_bits(T, "0.4e0066999999999999999999999999999999999999999999999999999", math.inf(T));
+    expect_bits(T, "1e-5000", 0)?;
+    expect_bits(T, "-1e-5000", -@as(T, 0.0))?;
+    expect_bits(T, "1e+5000", math.inf(T))?;
+    expect_bits(T, "-1e+5000", -math.inf(T))?;
+    expect_bits(T, "0.4e0066999999999999999999999999999999999999999999999999999", math.inf(T))?;
 
-    expect_approx(T, "1e-2", 0.01);
-    expect_approx(T, "1234e-2", 12.34);
-    expect_approx(T, "1.", 1);
-    expect_approx(T, "0.", 0);
-    expect_approx(T, ".1", 0.1);
-    expect_approx(T, ".0", 0);
-    expect_approx(T, ".1e-1", 0.01);
-    expect_invalid(T, ".");
-    expect_invalid(T, ".e1");
-    expect_invalid(T, "0.e");
-    expect_invalid(T, "1e");
-    expect_invalid(T, "1e+");
+    expect_approx(T, "1e-2", 0.01)?;
+    expect_approx(T, "1234e-2", 12.34)?;
+    expect_approx(T, "1.", 1)?;
+    expect_approx(T, "0.", 0)?;
+    expect_approx(T, ".1", 0.1)?;
+    expect_approx(T, ".0", 0)?;
+    expect_approx(T, ".1e-1", 0.01)?;
+    expect_invalid(T, ".")?;
+    expect_invalid(T, ".e1")?;
+    expect_invalid(T, "0.e")?;
+    expect_invalid(T, "1e")?;
+    expect_invalid(T, "1e+")?;
 
-    expect_approx(T, "123142.1", 123142.1);
-    expect_approx(T, "-123142.1124", -123142.1124);
-    expect_approx(T, "0.7062146892655368", 0.7062146892655368);
-    expect_approx(T, "2.71828182845904523536", 2.718281828459045);
+    expect_approx(T, "123142.1", 123142.1)?;
+    expect_approx(T, "-123142.1124", -123142.1124)?;
+    expect_approx(T, "0.7062146892655368", 0.7062146892655368)?;
+    expect_approx(T, "2.71828182845904523536", 2.718281828459045)?;
 
-    @expect(math.is_nan(parse_float(T, "nAn").unwrap()));
-    @expect(parse_float(T, "inF").unwrap() == math.inf(T));
-    @expect(parse_float(T, "+Infinity").unwrap() == math.inf(T));
-    @expect(parse_float(T, "-INF").unwrap() == -math.inf(T));
-    @expect(parse_float(T, "infx") == .err(ParseFloatError.invalid));
-    @expect(parse_float(T, "infinit") == .err(ParseFloatError.invalid));
+    testing.expect(math.is_nan(parse_float(T, "nAn").unwrap()))?;
+    testing.expect_equal(parse_float(T, "inF").unwrap(), math.inf(T))?;
+    testing.expect_equal(parse_float(T, "+Infinity").unwrap(), math.inf(T))?;
+    testing.expect_equal(parse_float(T, "-INF").unwrap(), -math.inf(T))?;
+    testing.expect_equal(parse_float(T, "infx"), .err(ParseFloatError.invalid))?;
+    testing.expect_equal(parse_float(T, "infinit"), .err(ParseFloatError.invalid))?;
+    return .ok;
 };
 
 test parse_float "every float type" {
-    check_common(f16);
-    check_common(f32);
-    check_common(f64);
-    check_common(f80);
-    check_common(f128);
+    check_common(f16)?;
+    check_common(f32)?;
+    check_common(f64)?;
+    check_common(f80)?;
+    check_common(f128)?;
 }
 
 test parse_float "rejects literal syntax" {
-    @expect(parse_float(f64, "1_000") == .err(ParseFloatError.invalid));
-    @expect(parse_float(f64, "0x1p0") == .err(ParseFloatError.invalid));
-    @expect(parse_float(f64, " 1") == .err(ParseFloatError.invalid));
-    @expect(parse_float(f64, "1 ") == .err(ParseFloatError.invalid));
+    testing.expect_equal(parse_float(f64, "1_000"), .err(ParseFloatError.invalid))?;
+    testing.expect_equal(parse_float(f64, "0x1p0"), .err(ParseFloatError.invalid))?;
+    testing.expect_equal(parse_float(f64, " 1"), .err(ParseFloatError.invalid))?;
+    testing.expect_equal(parse_float(f64, "1 "), .err(ParseFloatError.invalid))?;
 }
 
 test parse_float "largest normals" {
-    expect_bits(f16, "65504", math.float_max(f16));
-    expect_bits(f32, "3.4028234664E38", math.float_max(f32));
-    expect_bits(f64, "1.7976931348623157E308", math.float_max(f64));
-    expect_bits(f80, "1.189731495357231765E4932", math.float_max(f80));
-    expect_bits(f128, "1.1897314953572317650857593266280070162E4932", math.float_max(f128));
+    expect_bits(f16, "65504", math.float_max(f16))?;
+    expect_bits(f32, "3.4028234664E38", math.float_max(f32))?;
+    expect_bits(f64, "1.7976931348623157E308", math.float_max(f64))?;
+    expect_bits(f80, "1.189731495357231765E4932", math.float_max(f80))?;
+    expect_bits(f128, "1.1897314953572317650857593266280070162E4932", math.float_max(f128))?;
 }
 
 test parse_float "smallest subnormals" {
-    expect_bits(f16, "5.960464477539063e-8", math.float_true_min(f16));
-    expect_bits(f32, "1e-45", math.float_true_min(f32));
-    expect_bits(f64, "5e-324", math.float_true_min(f64));
+    expect_bits(f16, "5.960464477539063e-8", math.float_true_min(f16))?;
+    expect_bits(f32, "1e-45", math.float_true_min(f32))?;
+    expect_bits(f64, "5e-324", math.float_true_min(f64))?;
     // Values below half the smallest subnormal round to zero; values above round to it.
-    expect_bits(f64, "2.4703282292062327e-324", 0);
-    expect_bits(f64, "2.4703282292062328e-324", math.float_true_min(f64));
+    expect_bits(f64, "2.4703282292062327e-324", 0)?;
+    expect_bits(f64, "2.4703282292062328e-324", math.float_true_min(f64))?;
 }
 
 test parse_float "halfway values round to even" {
     // 2^24 + 1 is halfway between two f32s and rounds down to the even 2^24
-    expect_bits(f32, "16777217", 16777216);
-    expect_bits(f32, "16777217.000000000000000000000000000000001", 16777218);
-    expect_bits(f32, "16777219", 16777220);
+    expect_bits(f32, "16777217", 16777216)?;
+    expect_bits(f32, "16777217.000000000000000000000000000000001", 16777218)?;
+    expect_bits(f32, "16777219", 16777220)?;
     // 2^53 + 1 likewise for f64
-    expect_bits(f64, "9007199254740993", 9007199254740992);
+    expect_bits(f64, "9007199254740993", 9007199254740992)?;
     expect_bits(
         f64,
         "9007199254740993.0000000000000000000000000000000000000000000000001",
         9007199254740994,
-    );
-    expect_bits(f64, "9007199254740995", 9007199254740996);
-    expect_bits(f128, "9007199254740993.0", 9007199254740993.0);
+    )?;
+    expect_bits(f64, "9007199254740995", 9007199254740996)?;
+    expect_bits(f128, "9007199254740993.0", 9007199254740993.0)?;
 }
 
 test parse_float "needs the slow path" {
     // Classic hard cases where Eisel-Lemire is inconclusive and falls back to the slow path.
-    expect_bits(f64, "2.2250738585072011e-308", 2.2250738585072011e-308);
-    expect_bits(f64, "2.2250738585072012e-308", 2.2250738585072012e-308);
+    expect_bits(f64, "2.2250738585072011e-308", 2.2250738585072011e-308)?;
+    expect_bits(f64, "2.2250738585072012e-308", 2.2250738585072012e-308)?;
     // Exactly 1 + 2^-53 (midpoint between 1.0 and the next f64) and values just below/above it.
-    expect_bits(f64, "1.00000000000000011102230246251565404236316680908203125", 1.0);
-    expect_bits(f64, "1.00000000000000011102230246251565404236316680908203124", 1.0);
-    expect_bits(f64, "1.00000000000000011102230246251565404236316680908203126", 1.0000000000000002);
+    expect_bits(f64, "1.00000000000000011102230246251565404236316680908203125", 1.0)?;
+    expect_bits(f64, "1.00000000000000011102230246251565404236316680908203124", 1.0)?;
+    expect_bits(
+        f64,
+        "1.00000000000000011102230246251565404236316680908203126",
+        1.0000000000000002,
+    )?;
     // Either side of half the smallest subnormal
     expect_bits(
         f64,
         "2.4703282292062327208828439643411068618252990130716238221279284125033775363e-324",
         0,
-    );
+    )?;
     expect_bits(
         f64,
         "2.4703282292062327208828439643411068618252990130716238221279284125033775364e-324",
         math.float_true_min(f64),
-    );
+    )?;
 }
 
 /// Formats `value` in shortest round-trip scientific notation and asserts it parses back unchanged.
-@[testing] const round_trip = fn(comptime T: type, value: T): void {
+@[testing] const round_trip = fn(comptime T: type, value: T): testing.Check {
     const Bits = @Int(.unsigned, @bitSizeOf(T));
     let mut buf: [64]u8 = undefined;
     let text = std.fmt.buf_print(buf[..], "{:e}", value).unwrap();
     let parsed = parse_float(T, text).unwrap();
-    @expect(@bitCast(Bits, parsed) == @bitCast(Bits, value));
+    testing.expect_equal(@bitCast(Bits, parsed), @bitCast(Bits, value))?;
+    return .ok;
 };
 
 test parse_float "round trips through formatting" {
@@ -196,41 +205,45 @@ test parse_float "round trips through formatting" {
         z ^= z >> 31;
 
         let d = @bitCast(f64, z);
-        if (math.is_finite(d)) round_trip(f64, d);
+        if (math.is_finite(d)) round_trip(f64, d)?;
         let f = @bitCast(f32, @truncate(u32, z));
-        if (math.is_finite(f)) round_trip(f32, f);
+        if (math.is_finite(f)) round_trip(f32, f)?;
         let h = @bitCast(f16, @truncate(u16, z));
-        if (math.is_finite(h)) round_trip(f16, h);
+        if (math.is_finite(h)) round_trip(f16, h)?;
     }
 }
 
 test parse_float "f80 and f128 match their literals" {
-    expect_bits(f80, "0.1", 0.1);
-    expect_bits(f128, "0.1", 0.1);
+    expect_bits(f80, "0.1", 0.1)?;
+    expect_bits(f128, "0.1", 0.1)?;
     expect_bits(
         f80,
         "3.14159265358979323846264338327950288",
         3.14159265358979323846264338327950288,
-    );
+    )?;
     expect_bits(
         f128,
         "3.14159265358979323846264338327950288",
         3.14159265358979323846264338327950288,
-    );
-    expect_bits(f80, "1.2345678901234567890123456789e-4000", 1.2345678901234567890123456789e-4000);
-    expect_bits(f128, "1.2345678901234567890123456789e-4000", 1.2345678901234567890123456789e-4000);
+    )?;
+    expect_bits(f80, "1.2345678901234567890123456789e-4000", 1.2345678901234567890123456789e-4000)?;
+    expect_bits(
+        f128,
+        "1.2345678901234567890123456789e-4000",
+        1.2345678901234567890123456789e-4000,
+    )?;
     expect_bits(
         f128,
         "6.4751751194380251109244389582276465524996e-4966",
         math.float_true_min(f128),
-    );
-    expect_bits(f80, "3.64519953188247460252840593361941982e-4951", math.float_true_min(f80));
+    )?;
+    expect_bits(f80, "3.64519953188247460252840593361941982e-4951", math.float_true_min(f80))?;
     // Verify the slow path skips `_` digit separators as well.
     expect_bits(
         f128,
         "1_000.000_000_000_000_000_000_000_000_000_000_000_000_000_1",
         1000.0000000000000000000000000000000000000000001,
-    );
+    )?;
 }
 
 test parse_float "round trips wide floats through formatting" {
@@ -246,10 +259,10 @@ test parse_float "round trips wide floats through formatting" {
         let wide = (@as(u128, state) << 64) | lo;
 
         let q = @bitCast(f128, wide);
-        if (math.is_finite(q)) round_trip(f128, q);
+        if (math.is_finite(q)) round_trip(f128, q)?;
         // Normal f80 values require the explicit integer bit to be set for a canonical encoding.
         let x = @bitCast(f80, @truncate(u80, wide) | (1 << 63));
-        if (math.is_finite(x) and (wide >> 64) & 0x7fff != 0) round_trip(f80, x);
+        if (math.is_finite(x) and (wide >> 64) & 0x7fff != 0) round_trip(f80, x)?;
     }
 }
 
@@ -265,68 +278,73 @@ pub const parse_float_literal = fn(
 };
 
 test parse_float_literal "underscores sit between digits" {
-    expect_approx(f64, "0_1_2_3_4_5_6.7_8_9_0_0_0e0_0_1_0", 123456.789000e10);
-    expect_bits(f64, "1_000.5", 1000.5);
-    expect_invalid(f64, "0123456.789000e_0010");
-    expect_invalid(f64, "_0123456.789000e0010");
-    expect_invalid(f64, "0__123456.789000e0010");
-    expect_invalid(f64, "0123456_.789000e0010");
-    expect_invalid(f64, "0123456._789000e0010");
-    expect_invalid(f64, "0123456.789000e0010_");
-    expect_invalid(f64, "0x_1p0");
-    expect_invalid(f64, "0x1_p0");
+    expect_approx(f64, "0_1_2_3_4_5_6.7_8_9_0_0_0e0_0_1_0", 123456.789000e10)?;
+    expect_bits(f64, "1_000.5", 1000.5)?;
+    expect_invalid(f64, "0123456.789000e_0010")?;
+    expect_invalid(f64, "_0123456.789000e0010")?;
+    expect_invalid(f64, "0__123456.789000e0010")?;
+    expect_invalid(f64, "0123456_.789000e0010")?;
+    expect_invalid(f64, "0123456._789000e0010")?;
+    expect_invalid(f64, "0123456.789000e0010_")?;
+    expect_invalid(f64, "0x_1p0")?;
+    expect_invalid(f64, "0x1_p0")?;
 }
 
 test parse_float_literal "hex specials and zeros" {
-    @expect(math.is_positive_inf(parse_float_literal(f32, "0x9999p9999").unwrap()));
-    @expect(math.is_negative_inf(parse_float_literal(f32, "-0x9999p9999").unwrap()));
-    expect_bits(f32, "0x0", 0.0);
-    expect_bits(f32, "-0x0", -0.0f32);
-    expect_bits(f32, "0x0p42", 0.0);
-    expect_bits(f32, "0x0.00000p666", 0.0);
-    expect_invalid(f32, "0x");
-    expect_invalid(f32, "0x.p1");
-    expect_invalid(f32, "0x1p");
+    testing.expect(math.is_positive_inf(parse_float_literal(f32, "0x9999p9999").unwrap()))?;
+    testing.expect(math.is_negative_inf(parse_float_literal(f32, "-0x9999p9999").unwrap()))?;
+    expect_bits(f32, "0x0", 0.0)?;
+    expect_bits(f32, "-0x0", -0.0f32)?;
+    expect_bits(f32, "0x0p42", 0.0)?;
+    expect_bits(f32, "0x0.00000p666", 0.0)?;
+    expect_invalid(f32, "0x")?;
+    expect_invalid(f32, "0x.p1")?;
+    expect_invalid(f32, "0x1p")?;
 }
 
-@[testing] const check_hex = fn(comptime T: type, max: []u8): void {
-    expect_bits(T, "0x1p0", 1.0);
-    expect_bits(T, "-0x1p-1", -0.5);
-    expect_bits(T, "0x10p+10", 16384.0);
-    expect_bits(T, "0x10p-10", 0.015625);
-    expect_bits(T, "0X1.8P3", 12.0);
-    expect_bits(T, max, math.float_max(T));
+@[testing] const check_hex = fn(comptime T: type, max: []u8): testing.Check {
+    expect_bits(T, "0x1p0", 1.0)?;
+    expect_bits(T, "-0x1p-1", -0.5)?;
+    expect_bits(T, "0x10p+10", 16384.0)?;
+    expect_bits(T, "0x10p-10", 0.015625)?;
+    expect_bits(T, "0X1.8P3", 12.0)?;
+    expect_bits(T, max, math.float_max(T))?;
+    return .ok;
 };
 
 test parse_float_literal "hex floats" {
-    check_hex(f16, "0x1.ffcp+15");
-    check_hex(f32, "0x1.fffffeP+127");
-    check_hex(f64, "0x1.fffffffffffffp+1023");
-    check_hex(f80, "0xf.fffffffffffffff7p+16380");
-    check_hex(f128, "0xf.fffffffffffffffffffffffffff8p+16380");
+    check_hex(f16, "0x1.ffcp+15")?;
+    check_hex(f32, "0x1.fffffeP+127")?;
+    check_hex(f64, "0x1.fffffffffffffp+1023")?;
+    check_hex(f80, "0xf.fffffffffffffff7p+16380")?;
+    check_hex(f128, "0xf.fffffffffffffffffffffffffff8p+16380")?;
 
-    expect_bits(f16, "0x1p-14", math.float_min(f16));
-    expect_bits(f16, "0x1p-24", math.float_true_min(f16));
-    expect_bits(f32, "0x1p-126", math.float_min(f32));
-    expect_bits(f32, "0x1P-149", math.float_true_min(f32));
-    expect_bits(f64, "0x1p-1022", math.float_min(f64));
-    expect_bits(f64, "0x1p-1074", math.float_true_min(f64));
-    expect_bits(f80, "0x1p-16382", math.float_min(f80));
-    expect_bits(f80, "0x1p-16445", math.float_true_min(f80));
-    expect_bits(f128, "0x1p-16382", math.float_min(f128));
-    expect_bits(f128, "0x1p-16494", math.float_true_min(f128));
-    expect_bits(f128, "0x1.edcb34a235253948765432134674fp-1", 0x1.edcb34a235253948765432134674fp-1);
-    expect_bits(f32, "0x0.ffffffp128", 0x0.ffffffp128);
-    expect_bits(f32, "0x0.1234570p-125", 0x0.1234570p-125);
+    expect_bits(f16, "0x1p-14", math.float_min(f16))?;
+    expect_bits(f16, "0x1p-24", math.float_true_min(f16))?;
+    expect_bits(f32, "0x1p-126", math.float_min(f32))?;
+    expect_bits(f32, "0x1P-149", math.float_true_min(f32))?;
+    expect_bits(f64, "0x1p-1022", math.float_min(f64))?;
+    expect_bits(f64, "0x1p-1074", math.float_true_min(f64))?;
+    expect_bits(f80, "0x1p-16382", math.float_min(f80))?;
+    expect_bits(f80, "0x1p-16445", math.float_true_min(f80))?;
+    expect_bits(f128, "0x1p-16382", math.float_min(f128))?;
+    expect_bits(f128, "0x1p-16494", math.float_true_min(f128))?;
+    expect_bits(
+        f128,
+        "0x1.edcb34a235253948765432134674fp-1",
+        0x1.edcb34a235253948765432134674fp-1,
+    )?;
+    expect_bits(f32, "0x0.ffffffp128", 0x0.ffffffp128)?;
+    expect_bits(f32, "0x0.1234570p-125", 0x0.1234570p-125)?;
 }
 
 test parse_float_literal "hex with more digits than the mantissa" {
     let a = parse_float_literal(f32, "0xffffffffffffffff.0p0").unwrap();
     let b = @floatCast(f32, parse_float_literal(f128, "0xffffffffffffffff.0p0").unwrap());
-    @expect(a == b);
+    testing.expect_equal(a, b)?;
     // Trailing digits beyond the mantissa width still break halfway ties.
-    expect_bits(f64, "0x1.00000000000008p0", 1.0);
-    expect_bits(f64, "0x1.000000000000080000000000000000001p0", 1.0000000000000002);
+    expect_bits(f64, "0x1.00000000000008p0", 1.0)?;
+    expect_bits(f64, "0x1.000000000000080000000000000000001p0", 1.0000000000000002)?;
 }
 
 const parse_in = fn(comptime T: type, s: []u8, comptime literal: bool): Result(T, ParseFloatError) {

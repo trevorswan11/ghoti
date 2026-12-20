@@ -1,5 +1,6 @@
 //! Async `Reader` and `Writer` interfaces and buffered wrappers
 import std;
+@[testing] const testing = std.testing;
 
 const Error = std.io.Error;
 const Option = std.Option;
@@ -47,7 +48,7 @@ pub const Reader = interface {
 };
 
 test Reader "read_all reads until the end, however small each read is" {
-    @expect(std.async.block_on(read_everything())?);
+    testing.expect(std.async.block_on(read_everything())?)?;
 }
 
 /// Asynchronous byte sink
@@ -90,7 +91,7 @@ pub const Writer = interface {
 };
 
 test Writer "write_all writes everything, however little each write takes" {
-    @expect(std.async.block_on(write_everything())?);
+    testing.expect(std.async.block_on(write_everything())?)?;
 }
 
 /// Result of `read_until`: bytes up to the delimiter, or fewer if `out` filled or EOF was reached
@@ -209,7 +210,7 @@ impl(R: type) Reader for BufferedReader(R) where R: Reader {
 };
 
 test BufferedReader "reads line by line across its inner reads" {
-    @expect(std.async.block_on(lines())?);
+    testing.expect(std.async.block_on(lines())?)?;
 }
 
 @[testing] const each_line = async fn(): Result(bool, Error) {
@@ -227,7 +228,7 @@ test BufferedReader "reads line by line across its inner reads" {
 };
 
 test BufferedReader "lines gives each line to a `for` loop over it" {
-    @expect(std.async.block_on(each_line())?);
+    testing.expect(std.async.block_on(each_line())?)?;
 }
 
 @[testing] const first_line = async fn(): Result(bool, Error) {
@@ -245,7 +246,7 @@ test BufferedReader "lines gives each line to a `for` loop over it" {
 };
 
 test BufferedReader "a `for` loop leaving lines early leaves the rest to read" {
-    @expect(std.async.block_on(first_line())?);
+    testing.expect(std.async.block_on(first_line())?)?;
 }
 
 @[testing] const fewer_reads = async fn(): Result(bool, Error) {
@@ -261,7 +262,7 @@ test BufferedReader "a `for` loop leaving lines early leaves the rest to read" {
 };
 
 test BufferedReader "many small reads cost one read of its inner reader" {
-    @expect(std.async.block_on(fewer_reads())?);
+    testing.expect(std.async.block_on(fewer_reads())?)?;
 }
 
 @[testing] const cut_short = async fn(): Result(bool, Error) {
@@ -276,7 +277,7 @@ test BufferedReader "many small reads cost one read of its inner reader" {
 };
 
 test BufferedReader "a line longer than its output comes back in parts" {
-    @expect(std.async.block_on(cut_short())?);
+    testing.expect(std.async.block_on(cut_short())?)?;
 }
 
 /// Wraps a `Writer` with an internal buffer to coalesce small writes.
@@ -339,5 +340,5 @@ impl(W: type) Writer for BufferedWriter(W) where W: Writer {
 };
 
 test BufferedWriter "gathers small writes until its buffer fills or it flushes" {
-    @expect(std.async.block_on(gathered())?);
+    testing.expect(std.async.block_on(gathered())?)?;
 }

@@ -1,4 +1,5 @@
 import std;
+@[testing] const testing = std.testing;
 
 pub const AllocError = enum : u8 {
     out_of_memory = 1,
@@ -454,7 +455,7 @@ pub const Allocator = struct {
         @[inline(.never), testing] pub const exercise = fn(
             &mut self,
             comptime variant: usize,
-        ): std.Result(Sites, AllocError) {
+        ): std.Result(Sites, testing.Failure || AllocError) {
             let a = self.allocator();
             let mut sites: Sites = undefined;
 
@@ -465,7 +466,7 @@ pub const Allocator = struct {
 
             let buf = a.alloc(u32, 16uz + variant)?;
             sites.alloc = self.last_alloc;
-            @expect(a.resize(buf, 8uz));
+            testing.expect(a.resize(buf, 8uz))?;
             sites.resize = self.last_resize;
             let shrunk = match (a.remap(buf[..8uz], 4uz)) {
                 .some(|s|) => s,
@@ -551,38 +552,41 @@ pub const Allocator = struct {
         let x = rec.exercise(0uz)?;
         let y = rec.exercise(1uz)?;
 
-        @expect(x.create != 0uz and x.create != y.create, "create");
-        @expect(x.destroy != 0uz and x.destroy != y.destroy, "destroy");
-        @expect(x.alloc != 0uz and x.alloc != y.alloc, "alloc");
-        @expect(x.resize != 0uz and x.resize != y.resize, "resize");
-        @expect(x.remap != 0uz and x.remap != y.remap, "remap");
-        @expect(x.realloc_remap != 0uz and x.realloc_remap != y.realloc_remap, "realloc remap");
-        @expect(x.free != 0uz and x.free != y.free, "free");
-        @expect(x.dupe != 0uz and x.dupe != y.dupe, "dupe");
-        @expect(x.dupeZ != 0uz and x.dupeZ != y.dupeZ, "dupeZ");
-        @expect(x.alloc_layout != 0uz and x.alloc_layout != y.alloc_layout, "alloc_layout");
-        @expect(x.free_layout != 0uz and x.free_layout != y.free_layout, "free_layout");
+        testing.expect(x.create != 0uz and x.create != y.create, "create")?;
+        testing.expect(x.destroy != 0uz and x.destroy != y.destroy, "destroy")?;
+        testing.expect(x.alloc != 0uz and x.alloc != y.alloc, "alloc")?;
+        testing.expect(x.resize != 0uz and x.resize != y.resize, "resize")?;
+        testing.expect(x.remap != 0uz and x.remap != y.remap, "remap")?;
+        testing.expect(
+            x.realloc_remap != 0uz and x.realloc_remap != y.realloc_remap,
+            "realloc remap",
+        )?;
+        testing.expect(x.free != 0uz and x.free != y.free, "free")?;
+        testing.expect(x.dupe != 0uz and x.dupe != y.dupe, "dupe")?;
+        testing.expect(x.dupeZ != 0uz and x.dupeZ != y.dupeZ, "dupeZ")?;
+        testing.expect(x.alloc_layout != 0uz and x.alloc_layout != y.alloc_layout, "alloc_layout")?;
+        testing.expect(x.free_layout != 0uz and x.free_layout != y.free_layout, "free_layout")?;
 
         // realloc's remap, fallback alloc, and free all come from one call site.
-        @expect(x.realloc_alloc == x.realloc_remap, "realloc alloc");
-        @expect(x.realloc_free == x.realloc_remap, "realloc free");
+        testing.expect(x.realloc_alloc == x.realloc_remap, "realloc alloc")?;
+        testing.expect(x.realloc_free == x.realloc_remap, "realloc free")?;
     }
 
     test Allocator "free of a sentinel slice releases the terminator" {
         let mut state: FailingAllocator(.{}) = .new(std.heap.page_allocator);
         let a = state.allocator();
         let z = a.dupeZ(u8, "abc")?;
-        @expect(state.allocated_bytes == 4uz);
+        testing.expect_equal(state.allocated_bytes, 4uz)?;
         a.free(z);
-        @expect(state.freed_bytes == 4uz);
+        testing.expect_equal(state.freed_bytes, 4uz)?;
 
         let empty = a.dupeZ(u8, "")?;
-        @expect(empty.len == 0uz);
+        testing.expect_equal(empty.len, 0uz)?;
         a.free(empty);
-        @expect(
+        testing.expect(
             state.allocated_bytes == state.freed_bytes,
             "empty dupeZ still owns its terminator",
-        );
+        )?;
     }
 
     test Allocator "alloc_layout honours the layout's alignment" {
@@ -592,14 +596,14 @@ pub const Allocator = struct {
         for ([_]usize{ 1, 8, 16, 64, 4096 }) |align| {
             let layout: Layout = .from_size_align(100, align);
             let mem = a.alloc_layout(layout)?;
-            @expect(mem.len == 100uz);
-            @expect(layout.align.check(@intFromPtr(mem.ptr)));
+            testing.expect_equal(mem.len, 100uz)?;
+            testing.expect(layout.align.check(@intFromPtr(mem.ptr)))?;
             @memset(mem, 0xab);
             a.free_layout(mem, layout);
         }
 
-        @expect(state.allocations == 5uz and state.deallocations == 5uz);
-        @expect(state.allocated_bytes == 500uz and state.freed_bytes == 500uz);
+        testing.expect(state.allocations == 5uz and state.deallocations == 5uz)?;
+        testing.expect(state.allocated_bytes == 500uz and state.freed_bytes == 500uz)?;
     }
 
     test Allocator "alloc_layout of zero bytes never reaches the implementation" {
@@ -609,15 +613,15 @@ pub const Allocator = struct {
 
         let layout: Layout = .from_size_align(0, 64);
         let mem = a.alloc_layout(layout)?;
-        @expect(mem.len == 0uz);
-        @expect(@intFromPtr(mem.ptr) != 0uz);
-        @expect(layout.align.check(@intFromPtr(mem.ptr)));
+        testing.expect_equal(mem.len, 0uz)?;
+        testing.expect_not_equal(@intFromPtr(mem.ptr), 0uz)?;
+        testing.expect(layout.align.check(@intFromPtr(mem.ptr)))?;
         a.free_layout(mem, layout);
-        @expect(!state.has_induced_failure);
+        testing.expect(!state.has_induced_failure)?;
 
         // Non-zero requests still reach the vtable and fail.
-        @expect(a.alloc_layout(.from_size_align(1, 1)) == .err);
-        @expect(state.has_induced_failure);
+        testing.expect(a.alloc_layout(.from_size_align(1, 1)) == .err)?;
+        testing.expect(state.has_induced_failure)?;
     }
 
     test Allocator "zero-byte requests never reach the implementation" {
@@ -629,13 +633,13 @@ pub const Allocator = struct {
         const Empty = struct {};
 
         let none = a.alloc(u64, 0uz)?;
-        @expect(none.len == 0uz);
-        @expect(Alignment.of(u64).check(@intFromPtr(none.ptr)));
-        @expect(@intFromPtr(none.ptr) != 0uz);
+        testing.expect_equal(none.len, 0uz)?;
+        testing.expect(Alignment.of(u64).check(@intFromPtr(none.ptr)))?;
+        testing.expect_not_equal(@intFromPtr(none.ptr), 0uz)?;
         a.free(none);
 
         let zsts = a.alloc(Empty, 5uz)?;
-        @expect(zsts.len == 5uz);
+        testing.expect_equal(zsts.len, 5uz)?;
         a.free(zsts);
 
         let e = a.create(Empty)?;
@@ -643,17 +647,17 @@ pub const Allocator = struct {
 
         let empty: []u8 = "";
         let d = a.dupe(u8, empty)?;
-        @expect(d.len == 0uz);
+        testing.expect_equal(d.len, 0uz)?;
         a.free(d);
 
         let r = a.realloc(d, 0uz)?;
-        @expect(r.len == 0uz);
+        testing.expect_equal(r.len, 0uz)?;
 
-        @expect(!state.has_induced_failure, "nothing reached the implementation");
-        @expect(state.allocations == 0uz and state.deallocations == 0uz);
+        testing.expect(!state.has_induced_failure, "nothing reached the implementation")?;
+        testing.expect(state.allocations == 0uz and state.deallocations == 0uz)?;
 
         // Non-zero requests still reach the vtable and fail.
-        @expect(a.alloc(u8, 1uz) == .err);
-        @expect(state.has_induced_failure);
+        testing.expect(a.alloc(u8, 1uz) == .err)?;
+        testing.expect(state.has_induced_failure)?;
     }
 }

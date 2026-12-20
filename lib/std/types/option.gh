@@ -1,12 +1,13 @@
 import std;
+@[testing] const testing = std.testing;
 
 pub const Option = builtin.Option;
 
 test Option "unwrap_or returns the default when disengaged" {
     let mut o: Option(i32) = .some(1);
-    @expect(o.unwrap_or(20) == 1);
+    testing.expect_equal(o.unwrap_or(20), 1)?;
     o = .none;
-    @expect(o.unwrap_or(42) == 42);
+    testing.expect_equal(o.unwrap_or(42), 42)?;
 }
 
 test Option "map transforms the some variant" {
@@ -14,7 +15,7 @@ test Option "map transforms the some variant" {
     let mapped = a.map(fn(val: i32): i64 {
         return @as(i64, val) * 2;
     });
-    @expect(mapped == .some(42i64));
+    testing.expect_equal(mapped, .some(42i64))?;
 }
 
 test Option "map keeps none as none" {
@@ -22,7 +23,7 @@ test Option "map keeps none as none" {
     let mapped = a.map(fn(_: i32): []u8 {
         return "unreachable";
     });
-    @expect(mapped == .none);
+    testing.expect_equal(mapped, .none)?;
 }
 
 test Option "map changes the payload type" {
@@ -30,7 +31,7 @@ test Option "map changes the payload type" {
     let mapped = a.map(fn(_: i32): []u8 {
         return "Hello, World!";
     });
-    @expect(mapped == .some("Hello, World!"));
+    testing.expect_equal(mapped, .some("Hello, World!"))?;
 }
 
 test Option "map takes a capturing closure" {
@@ -39,7 +40,7 @@ test Option "map takes a capturing closure" {
     let mapped = a.map(fn(val: i32): i64 {
         return @as(i64, val) + offset;
     });
-    @expect(mapped == .some(42i64));
+    testing.expect_equal(mapped, .some(42i64))?;
 }
 
 test Option "map chains" {
@@ -49,7 +50,7 @@ test Option "map chains" {
     }).map(fn(val: u32): bool {
         return val == 4u32;
     });
-    @expect(mapped.unwrap_or(false));
+    testing.expect(mapped.unwrap_or(false))?;
 }
 
 test Option "`?` unwraps inside a capturing generic closure" {
@@ -66,69 +67,75 @@ test Option "`?` unwraps inside a capturing generic closure" {
         return .some(v * 2);
     };
 
-    @expect(doubled(@as(i64, 1)).unwrap_or(0) == 12);
-    @expect(doubled(@as(i8, -1)).unwrap_or(7) == 7);
+    testing.expect_equal(doubled(@as(i64, 1)).unwrap_or(0), 12)?;
+    testing.expect_equal(doubled(@as(i8, -1)).unwrap_or(7), 7)?;
 }
 
 test Option "== against a value and another option" {
     let mut o: Option(i32) = .some(1);
-    @expect(o == .some(1));
-    @expect(o != .some(2));
+    testing.expect_equal(o, .some(1))?;
+    testing.expect_not_equal(o, .some(2))?;
     o = .none;
-    @expect(o != .some(1) and o == .none and o == .none);
+    testing.expect(o != .some(1) and o == .none and o == .none)?;
 
     let a: Option(bool) = .some(true);
     let b: Option(bool) = .none;
-    @expect(a != b and b != a and b == b);
+    testing.expect(a != b and b != a and b == b)?;
 
     let n: Option(u8) = .some(255);
-    @expect(n == .some(255));
+    testing.expect_equal(n, .some(255))?;
     let f: Option(f32) = .some(0.1);
-    @expect(f == .some(0.1));
+    testing.expect_equal(f, .some(0.1))?;
 }
 
 test Option "an empty option orders first" {
     let none: Option(i32) = .none;
     let small: Option(i32) = .some(-5);
     let big: Option(i32) = .some(9);
-    @expect(none < small and small < big and big > none);
-    @expect(none <= none and none >= none and !(none < none));
-    @expect(small.max(big) == big and none.min(small) == none);
+    testing.expect(none < small and small < big and big > none)?;
+    testing.expect(none <= none and none >= none and !(none < none))?;
+    testing.expect(small.max(big) == big and none.min(small) == none)?;
 
     let zero: f64 = 0.0;
     let nan: Option(f64) = .some(zero / zero);
-    @expect(nan != nan and !(nan < nan));
-    @expect(@as(Option(f64), .none) < nan);
+    testing.expect(nan != nan and !(nan < nan))?;
+    testing.expect(@as(Option(f64), .none) < nan)?;
 }
 
 test Option "is_some, is_none and their predicate forms" {
     let some: Option(i32) = .some(4);
     let none: Option(i32) = .none;
-    @expect(some.is_some() and !some.is_none());
-    @expect(none.is_none() and !none.is_some());
+    testing.expect(some.is_some() and !some.is_none())?;
+    testing.expect(none.is_none() and !none.is_some())?;
 
     const even = fn(v: &i32): bool {
         return *v % 2 == 0;
     };
 
-    @expect(some.is_some_and(even));
-    @expect(!none.is_some_and(even));
-    @expect(none.is_none_or(even));
-    @expect(!@as(Option(i32), .some(3)).is_none_or(even));
+    testing.expect(some.is_some_and(even))?;
+    testing.expect(!none.is_some_and(even))?;
+    testing.expect(none.is_none_or(even))?;
+    testing.expect(!@as(Option(i32), .some(3)).is_none_or(even))?;
 }
 
 test Option "unwrap, expect and unwrap_or_else on a value" {
     let o: Option(i32) = .some(5);
-    @expect(o.unwrap() == 5);
-    @expect(o.expect("has a value") == 5);
+    testing.expect_equal(o.unwrap(), 5)?;
+    testing.expect_equal(o.expect("has a value"), 5)?;
 
     let none: Option(i32) = .none;
-    @expect(none.unwrap_or_else(fn(): i32 {
-        return 9;
-    }) == 9);
-    @expect(o.unwrap_or_else(fn(): i32 {
-        return 9;
-    }) == 5);
+    testing.expect_equal(
+        none.unwrap_or_else(fn(): i32 {
+            return 9;
+        }),
+        9,
+    )?;
+    testing.expect_equal(
+        o.unwrap_or_else(fn(): i32 {
+            return 9;
+        }),
+        5,
+    )?;
 }
 
 test Option "map_or and map_or_else" {
@@ -138,20 +145,26 @@ test Option "map_or and map_or_else" {
         return @as(i64, v) * 2;
     };
 
-    @expect(o.map_or(0i64, double) == 40);
-    @expect(none.map_or(7i64, double) == 7);
-    @expect(none.map_or_else(
-        fn(): i64 {
-            return 8;
-        },
-        double,
-    ) == 8);
-    @expect(o.map_or_else(
-        fn(): i64 {
-            return 8;
-        },
-        double,
-    ) == 40);
+    testing.expect_equal(o.map_or(0i64, double), 40)?;
+    testing.expect_equal(none.map_or(7i64, double), 7)?;
+    testing.expect_equal(
+        none.map_or_else(
+            fn(): i64 {
+                return 8;
+            },
+            double,
+        ),
+        8,
+    )?;
+    testing.expect_equal(
+        o.map_or_else(
+            fn(): i64 {
+                return 8;
+            },
+            double,
+        ),
+        40,
+    )?;
 }
 
 test Option "inspect sees the value and returns the option" {
@@ -160,8 +173,8 @@ test Option "inspect sees the value and returns the option" {
     let back = o.inspect(fn(v: &i32): void |&mut seen| {
         seen = *v;
     });
-    @expect(seen == 3);
-    @expect(back.unwrap() == 3);
+    testing.expect_equal(seen, 3)?;
+    testing.expect_equal(back.unwrap(), 3)?;
 }
 
 test Option "and_then, or_else and filter" {
@@ -172,33 +185,42 @@ test Option "and_then, or_else and filter" {
 
     let eight: Option(i32) = .some(8);
     let none: Option(i32) = .none;
-    @expect(eight.and_then(half).and_then(half).unwrap() == 2);
-    @expect(@as(Option(i32), .some(3)).and_then(half).is_none());
-    @expect(none.and_then(half).is_none());
+    testing.expect_equal(eight.and_then(half).and_then(half).unwrap(), 2)?;
+    testing.expect(@as(Option(i32), .some(3)).and_then(half).is_none())?;
+    testing.expect(none.and_then(half).is_none())?;
 
-    @expect(none.or_else(fn(): Option(i32) {
-        return .some(1);
-    }).unwrap() == 1);
-    @expect(eight.or_else(fn(): Option(i32) {
-        return .some(1);
-    }).unwrap() == 8);
+    testing.expect_equal(
+        none.or_else(fn(): Option(i32) {
+            return .some(1);
+        }).unwrap(),
+        1,
+    )?;
+    testing.expect_equal(
+        eight.or_else(fn(): Option(i32) {
+            return .some(1);
+        }).unwrap(),
+        8,
+    )?;
 
     const big = fn(v: &i32): bool {
         return *v > 5;
     };
 
-    @expect(eight.filter(big).unwrap() == 8);
-    @expect(@as(Option(i32), .some(2)).filter(big).is_none());
+    testing.expect_equal(eight.filter(big).unwrap(), 8)?;
+    testing.expect(@as(Option(i32), .some(2)).filter(big).is_none())?;
 }
 
 test Option "ok_or and ok_or_else build a Result" {
     let o: Option(i32) = .some(1);
     let none: Option(i32) = .none;
-    @expect(o.ok_or(false).unwrap() == 1);
-    @expect(none.ok_or(false).unwrap_err() == false);
-    @expect(none.ok_or_else(fn(): u8 {
-        return 7;
-    }).unwrap_err() == 7);
+    testing.expect_equal(o.ok_or(false).unwrap(), 1)?;
+    testing.expect_equal(none.ok_or(false).unwrap_err(), false)?;
+    testing.expect_equal(
+        none.ok_or_else(fn(): u8 {
+            return 7;
+        }).unwrap_err(),
+        7,
+    )?;
 }
 
 test Option "as_ref, get_or_insert and flatten" {
@@ -206,27 +228,30 @@ test Option "as_ref, get_or_insert and flatten" {
     if (o.as_ref()) |v| {
         v = 2;
     }
-    @expect(o.unwrap() == 2);
+    testing.expect_equal(o.unwrap(), 2)?;
 
     // Through an immutable option or a `&` to one, `as_ref` returns a read-only reference.
     let frozen = o;
     let read: Option(&i32) = frozen.as_ref();
-    @expect(*read.unwrap() == 2);
+    testing.expect_equal(*read.unwrap(), 2)?;
     let by_ref: &Option(i32) = &o;
     let through: Option(&i32) = by_ref.as_ref();
-    @expect(*through.unwrap() == 2);
+    testing.expect_equal(*through.unwrap(), 2)?;
 
     let mut empty: Option(i32) = .none;
     *empty.get_or_insert(10) += 1;
-    @expect(empty.unwrap() == 11);
-    @expect(*empty.get_or_insert(99) == 11);
+    testing.expect_equal(empty.unwrap(), 11)?;
+    testing.expect_equal(*empty.get_or_insert(99), 11)?;
     let mut lazy: Option(i32) = .none;
-    @expect(*lazy.get_or_insert_with(fn(): i32 {
-        return 4;
-    }) == 4);
+    testing.expect_equal(
+        *lazy.get_or_insert_with(fn(): i32 {
+            return 4;
+        }),
+        4,
+    )?;
 
     let nested: Option(Option(i32)) = .some(.some(6));
-    @expect(nested.flatten().unwrap() == 6);
+    testing.expect_equal(nested.flatten().unwrap(), 6)?;
     let outer_none: Option(Option(i32)) = .none;
-    @expect(outer_none.flatten().is_none());
+    testing.expect(outer_none.flatten().is_none())?;
 }

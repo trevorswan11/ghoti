@@ -3,6 +3,7 @@
 //! Based on MIT licensed implementations:
 //! - https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/std/heap.zig
 import std;
+@[testing] const testing = std.testing;
 
 const mem = std.mem;
 const Alignment = mem.Alignment;
@@ -167,11 +168,11 @@ impl std.mem.AllocatorVTable for CAllocator {
 }
 
 test CAllocator "allocator test framework happy paths" {
-    std.heap.test_allocator(std.heap.c_allocator);
+    std.heap.test_allocator(std.heap.c_allocator)?;
 }
 
 test CAllocator "allocator test framework sad paths" {
-    std.heap.test_allocator_errors(std.heap.c_allocator);
+    std.heap.test_allocator_errors(std.heap.c_allocator)?;
 }
 
 /// Allocates via the raw interface so tests can specify alignment at runtime.
@@ -188,12 +189,12 @@ test CAllocator "every alignment up to 64 KiB" {
         let alignment = Alignment.from_byte_units(1uz << log2);
         for (sizes) |len| {
             let p = raw_alloc(len, alignment);
-            @expect(alignment.check(@intFromPtr(p)), "result is aligned");
+            testing.expect(alignment.check(@intFromPtr(p)), "result is aligned")?;
             let bytes = @sliceFromPtr(p, len);
             bytes[0] = 0xA5u8;
             bytes[len - 1uz] = 0x5Au8;
-            @expect(bytes[len - 1uz] == 0x5Au8);
-            @expect(len == 1uz or bytes[0] == 0xA5u8);
+            testing.expect_equal(bytes[len - 1uz], 0x5Au8)?;
+            testing.expect(len == 1uz or bytes[0] == 0xA5u8)?;
             std.heap.c_allocator.raw_free(bytes, alignment, 0uz);
         }
     }
@@ -203,12 +204,12 @@ test CAllocator "growing in place stays within the usable size" {
     let a = std.heap.c_allocator;
     let buf = a.alloc(u8, 1uz)?;
     let usable = usable_len(buf.ptr, .@"1");
-    @expect(usable >= 1uz);
-    @expect(a.resize(buf, usable), "grow into the block's slack");
+    testing.expect(usable >= 1uz)?;
+    testing.expect(a.resize(buf, usable), "grow into the block's slack")?;
     let whole = @sliceFromPtr(buf.ptr, usable);
     whole[usable - 1uz] = 0x7Fu8;
-    @expect(!a.resize(whole, usable + (1uz << 20)), "no growth past the block");
-    @expect(a.resize(whole, 1uz), "shrink always works");
+    testing.expect(!a.resize(whole, usable + (1uz << 20)), "no growth past the block")?;
+    testing.expect(a.resize(whole, 1uz), "shrink always works")?;
     a.free(buf);
 }
 
@@ -222,9 +223,9 @@ test CAllocator "remap moves and keeps contents" {
         .some(|g|) => g,
         .none => @panic("remap of a malloc block failed"),
     };
-    @expect(grown.len == 1uz << 16);
+    testing.expect(grown.len == 1uz << 16)?;
     for (0..4uz) |i| {
-        @expect(grown[i] == @intCast(u32, i) + 1u32, "contents survive the move");
+        testing.expect(grown[i] == @intCast(u32, i) + 1u32, "contents survive the move")?;
     }
     a.free(grown);
 }
@@ -236,8 +237,8 @@ test CAllocator "over-aligned blocks keep their alignment across remap" {
     bytes[0] = 0x42u8;
     match (std.heap.c_allocator.raw_remap(bytes, alignment, 1uz << 16, 0uz)) {
         .some(|q|) => {
-            @expect(alignment.check(@intFromPtr(q)), "still aligned after remap");
-            @expect(q[0] == 0x42u8, "contents survive the remap");
+            testing.expect(alignment.check(@intFromPtr(q)), "still aligned after remap")?;
+            testing.expect(q[0] == 0x42u8, "contents survive the remap")?;
             std.heap.c_allocator.raw_free(@sliceFromPtr(q, 1uz << 16), alignment, 0uz);
         },
         .none => std.heap.c_allocator.raw_free(bytes, alignment, 0uz),
@@ -246,8 +247,14 @@ test CAllocator "over-aligned blocks keep their alignment across remap" {
 
 test CAllocator "oversized requests fail cleanly" {
     let top = std.math.max_int(usize);
-    @expect(std.heap.c_allocator.raw_alloc(top - 1uz, .@"1", 0uz) == .none, "length overflow");
-    @expect(std.heap.c_allocator.raw_alloc(top - 1uz, .@"64", 0uz) == .none, "aligned overflow");
+    testing.expect(
+        std.heap.c_allocator.raw_alloc(top - 1uz, .@"1", 0uz) == .none,
+        "length overflow",
+    )?;
+    testing.expect(
+        std.heap.c_allocator.raw_alloc(top - 1uz, .@"64", 0uz) == .none,
+        "aligned overflow",
+    )?;
 }
 
 test CAllocator "backs an arena" {
@@ -257,6 +264,6 @@ test CAllocator "backs an arena" {
     for (0uz..64uz) |i| {
         let buf = a.alloc(u64, i + 1uz)?;
         buf[i] = @intCast(u64, i);
-        @expect(buf[i] == @intCast(u64, i));
+        testing.expect_equal(buf[i], @intCast(u64, i))?;
     }
 }

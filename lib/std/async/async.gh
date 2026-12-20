@@ -1,5 +1,6 @@
 //! Futures and running them on the current thread
 import std;
+@[testing] const testing = std.testing;
 
 pub const Future = builtin.Future;
 pub const Poll = builtin.Poll;
@@ -102,7 +103,7 @@ pub const block_on = fn(future: auto): auto {
 };
 
 test block_on "runs a future that is ready at once" {
-    @expect(block_on(answer()) == 42);
+    testing.expect_equal(block_on(answer()), 42)?;
 }
 
 /// Doubles `x` after waiting once
@@ -114,5 +115,5 @@ test block_on "runs a future that is ready at once" {
 @[testing] const COMPUTED: i32 = block_on(doubled(21));
 
 test block_on "runs futures at compile time too" {
-    @expect(COMPUTED == 42);
+    testing.expect_equal(COMPUTED, 42)?;
 }
