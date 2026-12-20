@@ -2139,3 +2139,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A default parameter of `@src()` is the call's own place, as are the defaults of a tracked function
     - A tracked function can only be called: passing it as a `fn` value or through a `dyn` is a `TRACKED_FUNCTION_VALUE` error
 - A test's `?` that fails at compile time names the residual it found
+- `std.testing` checks: `expect`, `expect_equal`, `expect_not_equal`, `expect_approx_eq_abs`, `expect_approx_eq_rel`, `expect_some`, `expect_none`, `expect_ok`, `expect_err`, `expect_contains` and `fail`. Each gives a `std.testing.Check` that a test or `@[testing]` helper propagates with `?`, and reports a failure at the caller's line
+    - `expect_equal(actual, expected)` prints both values, where slices and arrays first differ and their lengths, and for a struct with no `Debug` impl the first `pub` field that differs
+    - `expect_some`, `expect_ok` and `expect_err` give what they unwrap: `let first = std.testing.expect_some(list.first())?;`
+    - A check at compile time fails the build at the test's `?`
+- `std.fmt.supports_debug(T)` says whether `{:?}` can print a `T`
