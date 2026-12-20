@@ -147,6 +147,18 @@ pub const DebugStruct = formatter_.DebugStruct;
 pub const DebugList = formatter_.DebugList;
 pub const DebugTuple = formatter_.DebugTuple;
 
+/// Whether `{:?}` can print a value of type `T`: a builtin type, or one with a `Debug` impl.
+pub const supports_debug = fn(comptime T: type): bool {
+    return formatter_.supports(T, .debug);
+};
+
+test supports_debug {
+    const Plain = struct { x: i32 };
+
+    comptime @expect(supports_debug(i32) and supports_debug([]u8) and supports_debug(Point));
+    comptime @expect(!supports_debug(Plain) and !supports_debug([]Plain));
+}
+
 test {
     import "formatter.gh";
 }
