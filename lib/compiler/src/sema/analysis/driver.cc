@@ -282,9 +282,9 @@ auto compilation::run(bool keep) -> outcome {
     drain_queue();
     check_bounded_generics();
     report_unused();
-    finish_indexes();
     // A frame still suspended once analysis ends can't be resumed by anything
     tear_down_frames();
+    finish_indexes();
     if (cancelled()) {
         return outcome{.gir = stdx::none, .diagnostics = sema::diagnostics{}, .cancelled = true};
     }
@@ -365,6 +365,26 @@ auto compilation::interface_method_name(const mod::module_t& m, ast::node_id sig
 
 auto compilation::finish_indexes() -> void {
     if (!opts_.index) { return; }
+    // Measuring a frame may analyze its body, which indexes names and may measure more
+    const auto layout{codegen::type_layout::resolve(ctx_.target_opts.triple_str)};
+    while (!pending_layouts_.empty() || !pending_futures_.empty()) {
+        for (const auto& pending : std::exchange(pending_layouts_, {})) {
+            if (!layout_settled(*pending.type)) { continue; }
+            pending.owner->index.set_layout(pending.name,
+                                            {.size  = gir::size_of(*pending.type, layout),
+                                             .align = gir::align_of(*pending.type, layout)});
+        }
+        for (const auto& pending : std::exchange(pending_futures_, {})) {
+            const auto& gen{*pending.generator};
+            if (gen.failed || !layout_settled(*gen.type)) { continue; }
+            pending.owner->index.set_future(pending.name,
+                                            {.output   = ctx_.type_display_name(*gen.yields),
+                                             .size     = gir::size_of(*gen.type, layout),
+                                             .is_async = gen.kind == frame_kind::ASYNC});
+        }
+    }
+
+    // Put in order last, once nothing analyzed here adds a name
     for (usize i{inherited_units_}; i < units_.size(); ++i) {
         auto& m{*units_[i]->source};
         // Nothing else indexes the names the `builtin` module was lowered with
@@ -374,25 +394,6 @@ auto compilation::finish_indexes() -> void {
         }
         m.index.finish(m);
     }
-
-    const auto layout{codegen::type_layout::resolve(ctx_.target_opts.triple_str)};
-    for (const auto& pending : pending_layouts_) {
-        if (!layout_settled(*pending.type)) { continue; }
-        pending.owner->index.set_layout(pending.name,
-                                        {.size  = gir::size_of(*pending.type, layout),
-                                         .align = gir::align_of(*pending.type, layout)});
-    }
-    pending_layouts_.clear();
-
-    for (const auto& pending : pending_futures_) {
-        const auto& gen{*pending.generator};
-        if (gen.failed || !layout_settled(*gen.type)) { continue; }
-        pending.owner->index.set_future(pending.name,
-                                        {.output   = ctx_.type_display_name(*gen.yields),
-                                         .size     = gir::size_of(*gen.type, layout),
-                                         .is_async = gen.kind == frame_kind::ASYNC});
-    }
-    pending_futures_.clear();
 }
 
 auto compilation::layout_settled(const sema::type& type) -> bool {
@@ -616,15 +617,14 @@ auto compilation::freeze() -> void {
     }
     DISCARD(declared_names());
     drain_queue();
+    // A layer can't analyze a body made here, so a frame still unsplit settles now
+    settle_frames();
     finish_indexes();
     DISCARD(diagnostics_.split_off(0));
     DISCARD(warnings_.split_off(0));
     DISCARD(logs_.split_off(0));
     queue_.clear();
     runtime_site_.reset();
-
-    // A layer can't analyze a body made here, so a frame still unsplit settles now
-    for (const auto& [frame, gen] : generators_) { DISCARD(sema::frame_layout(*frame)); }
 
     for (const auto fn : instances_) { fn->sealed = true; }
     for (const auto n : nominals_) { n->sealed = true; }
@@ -633,6 +633,17 @@ auto compilation::freeze() -> void {
         if (matched) { matched->sealed = true; }
     }
     frozen_ = true;
+}
+
+auto compilation::settle_frames() -> void {
+    // Settling a frame analyzes its body, which may make more generators
+    for (usize settled{0}; settled != generators_.size();) {
+        settled = generators_.size();
+        std::vector<gsl::not_null<const sema::type*>> frames;
+        frames.reserve(settled);
+        for (const auto& [frame, gen] : generators_) { frames.emplace_back(frame); }
+        for (const auto frame : frames) { DISCARD(sema::frame_layout(*frame)); }
+    }
 }
 
 auto compilation::sealed_digest() const -> u64 {

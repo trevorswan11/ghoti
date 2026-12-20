@@ -1123,6 +1123,8 @@ class compilation {
                                       const source& src) -> result<gsl::not_null<generator_info*>>;
     // Lets a generator's frame be measured before its body is otherwise analyzed
     auto settle_on_demand(instance& fn) -> void;
+    // Lays out every generator's frame, analyzing the bodies nothing else did
+    auto settle_frames() -> void;
     // Splits a `gen fn`'s body into its resume function, and makes `constructor` fill its frame
     [[nodiscard]] auto analyze_generator(instance& fn, gir::function& constructor) -> result<void>;
     // A declaration whose whole value is `@compileError(...)`, which fires where it is used
