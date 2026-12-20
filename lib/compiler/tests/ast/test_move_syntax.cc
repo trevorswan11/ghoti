@@ -32,4 +32,9 @@ TEST_CASE("the formatter keeps `move x` as it is written") {
                          "z;\n    spawn(handle(move conn), move rest);\n};");
 }
 
+TEST_CASE("a capture clause lists `move x`, which `move` as a name doesn't") {
+    helpers::round_trips("const f = fn(x: i32): i32 {\n    let g = fn(): i32 |move x, &y, move| {\n"
+                         "        return x;\n    };\n    return g();\n};");
+}
+
 } // namespace ghoti::tests

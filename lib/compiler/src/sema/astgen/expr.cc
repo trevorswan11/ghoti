@@ -290,6 +290,7 @@ auto generator::identifier(source src, source_location at, std::string_view name
                     const auto entry{boundary->listed.find(name)};
                     return entry != boundary->listed.end() &&
                            (entry->second.how == ast::closure_capture::mode::COPY ||
+                            entry->second.how == ast::closure_capture::mode::MOVE ||
                             entry->second.how == ast::closure_capture::mode::SHARED);
                 })};
                 if (listed != hit->crossed.end() || (b.is_capture_copy && hit->crossed.empty())) {

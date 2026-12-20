@@ -163,6 +163,7 @@ auto generator::capture_slot_of(scope& boundary, std::string_view name, capture_
         slot.shared        = slot.shared || how.shared;
         slot.owned         = slot.owned || how.owned;
         slot.explicit_copy = slot.explicit_copy || how.explicit_copy;
+        slot.moved         = slot.moved || how.moved;
         if (how.by_ref && !how.receiver) { slot.receiver_only = false; }
     }};
     if (const auto found{boundary.capture_index.find(name)};
@@ -199,6 +200,11 @@ auto generator::capture_ref(const lookup_hit& hit, use u, source src) -> ref {
             switch (listed->second.how) {
             case ast::closure_capture::mode::COPY:
                 mode.explicit_copy = true;
+                demand             = need::NONE;
+                break;
+            case ast::closure_capture::mode::MOVE:
+                mode.explicit_copy = true;
+                mode.moved         = true;
                 demand             = need::NONE;
                 break;
             case ast::closure_capture::mode::OWNED:
@@ -306,11 +312,13 @@ auto generator::outer_captures(const scope& boundary, source src) -> std::vector
             const auto wanted{borrows ? use::PLACE : use::VALUE};
             if (!hit->crossed.empty()) { return capture_ref(*hit, wanted, src); }
             const auto& b{hit->found};
-            const bool  load{b.kind == binding_kind::PLACE && !borrows};
+            // A `move x` capture takes the binding's value, which leaves it undefined out here
+            if (slot.moved && !borrows) { return add_un(tag::move, b.value, 0, src); }
+            const bool load{b.kind == binding_kind::PLACE && !borrows};
             return load ? add_un(tag::load, b.value, 0, src) : b.value;
         }};
 
-        if (slot.reads_value) {
+        if (slot.reads_value || slot.moved) {
             refs.emplace_back(value());
             continue;
         }

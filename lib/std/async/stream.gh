@@ -18,7 +18,7 @@ pub const map = async gen fn(
     stream: impl builtin.Stream,
     f: impl Fn(x: Item(@TypeOf(stream))): auto,
 ): std.meta.return_type(@TypeOf(f)) {
-    for (stream) |x| .await {
+    for (move stream) |x| .await {
         yield f(x);
     }
 };
@@ -28,21 +28,21 @@ pub const filter = async gen fn(
     stream: impl builtin.Stream,
     keep: impl Fn(x: &Item(@TypeOf(stream))): bool,
 ): Item(@TypeOf(stream)) {
-    for (stream) |x| .await {
+    for (move stream) |x| .await {
         if (keep(&x)) yield x;
     }
 };
 
 /// Yields the first `n` items of `stream`, then ends it without asking for another
 pub const take = async gen fn(stream: impl builtin.Stream, n: usize): Item(@TypeOf(stream)) {
-    for (0..n, stream) |_, x| .await {
+    for (0..n, move stream) |_, x| .await {
         yield x;
     }
 };
 
 /// Yields each item of the iterator `it`, as a stream that never waits
 pub const from_iter = async gen fn(it: impl builtin.Iterator): @TypeOf(it).Item {
-    let mut items = it;
+    let mut items = move it;
     while (items.next()) |x| {
         yield x;
     }
@@ -55,7 +55,7 @@ pub const collect = async fn(
 ): std.Result(ArrayList(Item(@TypeOf(stream))), AllocError) {
     let mut list: ArrayList(Item(@TypeOf(stream))) = .new();
     errdefer list.deinit(alloc);
-    for (stream) |x| .await {
+    for (move stream) |x| .await {
         list.push(alloc, x)?;
     }
     return .ok(list);

@@ -1360,13 +1360,21 @@ struct capture_clause {
         case syntax::token_type_t::MUT:     how = closure_capture::mode::OWNED; break;
         case syntax::token_type_t::BW_AND:  how = closure_capture::mode::SHARED; break;
         case syntax::token_type_t::AND_MUT: how = closure_capture::mode::SHARED_MUT; break;
-        default:                            break;
+        default:
+            if (move_at(parser)) { how = closure_capture::mode::MOVE; }
+            break;
         }
         if (how != closure_capture::mode::COPY) { parser.advance(); }
         closure_capture entry{.how = how, .name = TRY(identifier_expr::parse(parser))};
 
         // An init capture copies a value it computes, which has no place to share
         if (parser.peek_token_is(syntax::token_type_t::ASSIGN)) {
+            if (entry.how == closure_capture::mode::MOVE) {
+                return make_syntax_err("A capture given a value already owns it, so it needs no "
+                                       "`move`; write `name = value`",
+                                       syntax::error::ILLEGAL_CLOSURE_CAPTURE,
+                                       parser.get_peek_token());
+            }
             if (entry.how == closure_capture::mode::SHARED ||
                 entry.how == closure_capture::mode::SHARED_MUT) {
                 return make_syntax_err("A capture given a value copies it, so it can't be `&` or "

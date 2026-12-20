@@ -20,7 +20,7 @@ constexpr std::string_view RUNTIME{R"(
         *woken = true;
     };
     const run = fn(future: auto): auto {
-        let mut running = future;
+        let mut running = move future;
         let mut woken = false;
         let mut cx: builtin.Context = .{
             .waker = .{ .ctx = @ptrCast(^mut opaque, ^mut woken), .wake_fn = set_woken },

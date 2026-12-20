@@ -75,6 +75,7 @@ struct capture_mode {
     bool shared{false};        // `&x`, the original read-only
     bool owned{false};         // `mut x`, a copy the body changes across calls
     bool explicit_copy{false}; // `x` listed, kept a copy whatever its type
+    bool moved{false};         // `move x`, the value itself, taken from the binding
     bool receiver{false};      // by reference only for a method call, which Sema may make a copy
 };
 
@@ -89,6 +90,7 @@ struct capture_slot {
     bool shared{false};
     bool owned{false};
     bool explicit_copy{false};
+    bool moved{false};
     // Borrowed only as a method's receiver, never written otherwise
     bool receiver_only{true};
     // A capture clause's `n = e`, whose value the enclosing function computes
