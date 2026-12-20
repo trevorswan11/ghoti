@@ -320,8 +320,7 @@ auto generator::yield_stmt(ast::node_id id, const ast::yield_stmt& node) -> void
         return;
     }
 
-    // Dropping the generator here runs the defers pending at this `yield`, and an async one's
-    // errdefers with `.none`, as cancelling at an `.await` does
+    // Dropping it here runs the pending defers, and an async one's errdefers with `.none`
     std::vector<inst_id> cancel;
     {
         const body_guard guard{*this, cancel};

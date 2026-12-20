@@ -1519,8 +1519,7 @@ auto generator::lower_node(ast::node_id id, const ast::for_loop_expr& node) -> r
     return inst_ref(inst);
 }
 
-// Each pass awaits the next item of every iterable in written order, through a cursor per iterable
-// the loop keeps, and the cursors end on every way out, cancelling the streams the loop made
+// Each pass awaits every iterable's next item through its cursor, which ends on every way out
 auto generator::for_await(ast::node_id id, const ast::for_loop_expr& node) -> ref {
     std::vector<ref> cursors;
     for (const auto iterable : node.iterables) {
