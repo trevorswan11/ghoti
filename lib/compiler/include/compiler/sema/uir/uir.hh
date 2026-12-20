@@ -269,12 +269,14 @@ enum : u32 {
     AGG_PACKED = 1U << 1,
     AGG_OPAQUE = 1U << 2, // struct_decl only: an `opaque { ... }`, which has members and no fields
     AGG_PINNED = 1U << 3, // struct_decl only: `@[pinned]`, never copied out of a place
+    AGG_MOVE_ONLY = 1U << 4, // `@[move_only]`, never copied implicitly
 
     // tuple_type, beside `AGG_EXTERN`: its last element spreads a pack, `struct { Ts... }`
     TUPLE_SPREAD = 1U << 1,
 
     // enum_decl
     NON_EXHAUSTIVE = 1U << 0,
+    ENUM_MOVE_ONLY = 1U << 1, // `@[move_only]`
 
     // param
     PARAM_COMPTIME         = 1U << 0,

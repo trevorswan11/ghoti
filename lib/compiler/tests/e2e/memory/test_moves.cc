@@ -62,4 +62,42 @@ TEST_CASE("A safe build fills a moved-from or undefined local with 0xaa") {
     )") == 3);
 }
 
+TEST_CASE("Move-only values are handed on by `move`, by a temporary and by `return`") {
+    CHECK(helpers::compile_and_run(R"(
+        @[move_only] const Conn = struct {
+            fd: i32,
+
+            pub const close = fn(&mut self): void { self.fd = -1; };
+            pub const peek = fn(&self): i32 { return self.fd; };
+        };
+        const Pair = struct { a: Conn, n: i32 };
+        @[move_only] const Box = fn(comptime T: type): type {
+            return struct {
+                v: T,
+
+                pub const get = fn(&self): T { return self.v; };
+            };
+        };
+        const open = fn(fd: i32): Conn { return .{ .fd = fd }; };
+        const take = fn(c: Conn): i32 { return c.fd; };
+        const pass = fn(c: Conn): Conn { return c; };
+        const first = fn(c: bool, a: Conn, b: Conn): Conn {
+            if (c) { return a; }
+            let out = blk: { break :blk b; };
+            return out;
+        };
+        pub const main = fn(): i32 {
+            let a = open(1);
+            let mut b = open(2);
+            let total = take(move a) + take(open(3)) + b.peek();
+            b.close();
+            let c = pass(move b);
+            let p: Pair = .{ .a = move c, .n = 4 };
+            let boxed: Box(i32) = .{ .v = 5 };
+            let d = first(true, open(6), open(7));
+            return total + p.a.peek() + p.n + boxed.get() + take(move d);
+        };
+    )") == 6 - 1 + 4 + 5 + 6);
+}
+
 } // namespace ghoti::tests

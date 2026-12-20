@@ -2411,7 +2411,8 @@ auto analyzer::reject_pinned_copy(const sema::type& type, const source& src) -> 
                         src,
                         sema::error::PINNED_COPY,
                         fmt::format("Copying '{}' out of where it is would move the generator it "
-                                    "holds; use it in place, through `&mut`",
+                                    "holds; use it in place, through `&mut`, or hand it over "
+                                    "with `move`",
                                     comp_.ctx().type_display_name(type)));
 }
 

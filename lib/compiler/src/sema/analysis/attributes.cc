@@ -314,7 +314,8 @@ auto analyzer::fold_attributes(gsl::span<const inst_id> body, const attribute_si
             break;
         // AstGen expands a derive into impls and marks a pinned struct, so they never reach here
         case attribute_kind::DERIVE:
-        case attribute_kind::PINNED: break;
+        case attribute_kind::PINNED:
+        case attribute_kind::MOVE_ONLY: break;
         case attribute_kind::MARK:
             resolved.markers.emplace_back(TRY(resolve_type(item.args.front(), item.src)));
             break;

@@ -374,7 +374,11 @@ auto generator::await_value(ast::node_id id, place_result future) -> ref {
 }
 
 auto generator::return_stmt(ast::node_id id, const ast::return_stmt& node) -> void {
+    // A `@[move_only]` function that returns a type marks the aggregate it returns
+    pending_move_only_ = move_only_returns_ && node.expression &&
+                         node.expression->any<ast::struct_expr, ast::union_expr, ast::enum_expr>();
     const auto value{node.expression ? expr(*node.expression) : to_ref(well_known::void_value)};
+    pending_move_only_ = false;
     if (!in_function()) {
         report(location_of(id),
                sema::error::ILLEGAL_CONTROL_FLOW,

@@ -186,6 +186,7 @@ enum class error : u8 {
     READ_OF_UNDEFINED,
     ILLEGAL_MOVE,
     MOVE_UNDER_DEFER,
+    MOVE_ONLY_COPY,
 };
 
 using diagnostic  = diagnostic<error>;

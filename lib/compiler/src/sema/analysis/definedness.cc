@@ -12,12 +12,14 @@
 #include <stdx/utility.hh>
 
 #include "compiler/ast/id.hh"
+#include "compiler/gir/instruction.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/error.hh"
+#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
 
 namespace ghoti::sema::analysis {
@@ -32,8 +34,10 @@ enum class status : u8 {
 
 struct binding_state {
     status is{status::DEFINED};
-    // The store that last left the binding undefined
+    // The store or move that last left the binding undefined
     stdx::option<inst_id> cause{};
+    // Whether its value was handed on, so even a borrow of it is a use of nothing
+    bool moved{false};
 
     [[nodiscard]] auto operator==(const binding_state&) const noexcept -> bool = default;
 };
@@ -42,6 +46,7 @@ struct binding_state {
 enum class load_use : u8 {
     READ,
     NONE,  // `_ = x`, or a `for` that borrows its elements
+    LEAVE, // `return x` or `break :label x`, after which the binding is out of reach
     WRITE, // a `for` that captures its elements by `&mut`, or a memory builtin's destination
 };
 
@@ -61,9 +66,11 @@ using flow_state = stdx::option<bindings>;
         auto&       mine{(*a)[i]};
         const auto& theirs{(*b)[i]};
         if (mine == theirs) { continue; }
-        const auto cause{mine.is == status::DEFINED ? theirs.cause : mine.cause};
-        const bool undefined{mine.is == status::UNDEFINED && theirs.is == status::UNDEFINED};
-        mine = {.is = undefined ? status::UNDEFINED : status::MAYBE, .cause = cause};
+        const auto& why{mine.is == status::DEFINED ? theirs : mine};
+        const bool  undefined{mine.is == status::UNDEFINED && theirs.is == status::UNDEFINED};
+        mine = {.is    = undefined ? status::UNDEFINED : status::MAYBE,
+                .cause = why.cause,
+                .moved = why.moved};
     }
     return a;
 }
@@ -138,11 +145,12 @@ auto each_field(gsl::span<const field> schema,
 // Walks a function's analyzed body in order, tracking which locals hold a value
 class definedness {
   public:
-    explicit definedness(analyzer& a) noexcept : a_{a}, mod_{a.mod()} {}
+    explicit definedness(analyzer& a) noexcept
+        : a_{a}, mod_{a.mod()}, marked_{a.comp_.ctx().move_only_types} {}
 
     auto run(gsl::span<const inst_id> body) -> void {
         collect(body);
-        if (tracked_.empty()) { return; }
+        if (tracked_.empty() && marked_.empty()) { return; }
         DISCARD(walk(body, bindings(tracked_.size())));
     }
 
@@ -196,6 +204,31 @@ class definedness {
         return stdx::none;
     }
 
+    // The type of the value an instruction made, or of what a binding holds
+    [[nodiscard]] auto type_held(ref r) const -> stdx::option<const sema::type&> {
+        const auto inst{as_inst(r)};
+        const auto held{inst ? a_.values_.find(*inst) : a_.values_.end()};
+        if (held == a_.values_.end()) { return stdx::none; }
+        if (const auto slot{held->second.as_opt<place>()}) { return *slot->pointee; }
+        if (const auto slot{held->second.as_opt<slot_value>()}) { return *slot->type; }
+        if (const auto value{held->second.as_opt<gir::value>()}) { return value->type; }
+        return stdx::none;
+    }
+
+    [[nodiscard]] auto move_only(ref r) const -> bool {
+        if (marked_.empty()) { return false; }
+        const auto type{type_held(r)};
+        return type && sema::is_move_only(marked_, *type);
+    }
+
+    // An immutable binding, which every use names directly
+    [[nodiscard]] auto names_value(ref r) const -> bool {
+        const auto inst{as_inst(r)};
+        if (!inst) { return false; }
+        const auto t{mod_.tag_of(*inst)};
+        return t == tag::let_value || t == tag::param || t == tag::bind;
+    }
+
     [[nodiscard]] auto declared_undefined(inst_id let) const -> bool {
         auto rec{a_.record(let)};
         rec.skip_str().skip_ref();
@@ -222,14 +255,25 @@ class definedness {
                 continue;
             }
 
-            if (t == tag::let_value) {
-                if (declared_undefined(inst)) { track(inst); }
-                continue;
-            }
+            if (t == tag::let_value && declared_undefined(inst)) { track(inst); }
 
+            // A move-only binding may be handed on by a `return` or a `break`, which moves it
+            const auto operand{t == tag::load ? mod_.data_of(inst).un.operand : ref{}};
+            if (t == tag::load && tracks_alloc(operand) && move_only(inst_ref(inst))) {
+                track(*as_inst(operand));
+            }
             each_operand(
-                inst, [](ref) {}, [&](gsl::span<const inst_id> nested) { collect(nested); });
+                inst,
+                [&](ref r) {
+                    if (names_value(r) && move_only(r)) { track(*as_inst(r)); }
+                },
+                [&](gsl::span<const inst_id> nested) { collect(nested); });
         }
+    }
+
+    [[nodiscard]] auto tracks_alloc(ref r) const -> bool {
+        const auto inst{as_inst(r)};
+        return inst && mod_.tag_of(*inst) == tag::alloc_mut;
     }
 
     auto track(inst_id binding) -> void {
@@ -252,6 +296,8 @@ class definedness {
                 step(inst, std::move(*state), t == tag::load ? use_of(body, i) : load_use::READ);
             if (a_.path_ends_.contains(inst)) { return stdx::none; }
         }
+        if (state) { settle_part(stdx::none, *state); }
+        pending_part_.reset();
         return state;
     }
 
@@ -263,6 +309,7 @@ class definedness {
             mod_.data_of(rest.front()).un.operand == loaded) {
             return load_use::NONE;
         }
+        if (!rest.empty() && leaves_with(rest.front(), loaded)) { return load_use::LEAVE; }
 
         // A memory builtin such as `@memset` fills the buffer it is given first
         if (!rest.empty() && mod_.tag_of(rest.front()) == tag::mem_view &&
@@ -298,6 +345,14 @@ class definedness {
         return load_use::READ;
     }
 
+    // Whether `inst` is the `return` or `break` that carries `value` out
+    [[nodiscard]] auto leaves_with(inst_id inst, ref value) const -> bool {
+        const auto  t{mod_.tag_of(inst)};
+        const auto& d{mod_.data_of(inst)};
+        if (t == tag::ret_value || t == tag::ret) { return d.un.operand == value; }
+        return t == tag::break_to && d.bin.rhs == value;
+    }
+
     [[nodiscard]] auto step(inst_id inst, bindings state, load_use use) -> flow_state {
         const auto  t{mod_.tag_of(inst)};
         const auto& d{mod_.data_of(inst)};
@@ -318,14 +373,23 @@ class definedness {
             }
             return state;
         case tag::move:
-            state[*tracked(d.un.operand)] = {.is = status::UNDEFINED, .cause = inst};
+            state[*tracked(d.un.operand)] = {.is = status::UNDEFINED, .cause = inst, .moved = true};
             return state;
-        case tag::load:
-            if (const auto binding{tracked(d.un.operand)}) {
-                if (use == load_use::READ) { read(*binding, inst, state); }
-                if (use == load_use::WRITE) { fill(*binding, state); }
+        case tag::load: {
+            const auto binding{tracked(d.un.operand)};
+            const bool reads{use == load_use::READ || use == load_use::LEAVE};
+            if (binding && reads) { read(*binding, inst, state); }
+            if (binding && use == load_use::WRITE) { fill(*binding, state); }
+            if (!reads || !move_only(inst_ref(inst))) { return state; }
+
+            // Leaving with a whole binding hands it on, and any other read would copy it
+            if (binding && use == load_use::LEAVE) {
+                state[*binding] = {.is = status::UNDEFINED, .cause = inst, .moved = true};
+            } else {
+                copy(inst, d.un.operand, inst_ref(inst));
             }
             return state;
+        }
         case tag::store:
             if (const auto binding{tracked(d.bin.lhs)}) {
                 state[*binding] = is_undefined(d.bin.rhs)
@@ -415,6 +479,7 @@ class definedness {
 
     // Reports the operands that name a moved binding, or read an immutable one that holds nothing
     auto check_uses(inst_id inst, bindings& state) -> void {
+        settle_part(inst, state);
         const auto t{mod_.tag_of(inst)};
         const auto assigned{t == tag::store ? tracked(mod_.data_of(inst).bin.lhs) : stdx::none};
         each_operand(
@@ -424,7 +489,7 @@ class definedness {
                 if (!binding || binding == assigned || state[*binding].is == status::DEFINED) {
                     return;
                 }
-                if (moved(state[*binding])) { return use_after_move(*binding, inst, state); }
+                if (state[*binding].moved) { return use_after_move(*binding, inst, state); }
 
                 // A `let mut` is read through a load, and what else names it only borrows it
                 const bool by_value{mod_.tag_of(*as_inst(r)) != tag::alloc_mut &&
@@ -432,10 +497,104 @@ class definedness {
                 if (by_value) { read(*binding, inst, state); }
             },
             [](auto) {});
+        if (!marked_.empty()) { check_copies(inst, state); }
     }
 
-    [[nodiscard]] auto moved(const binding_state& held) const -> bool {
-        return held.cause && mod_.tag_of(*held.cause) == tag::move;
+    // A by-value use of a move-only binding that isn't a `move` hands it on or copies it
+    auto check_copies(inst_id inst, bindings& state) -> void {
+        const auto t{mod_.tag_of(inst)};
+        if (t == tag::field_val || t == tag::elem_val) { return check_part_copy(inst); }
+        if (t == tag::move || uses_place_only(t)) { return; }
+        const auto assigned{t == tag::store ? mod_.data_of(inst).bin.lhs : ref{}};
+        const auto receiver{t == tag::field_call ? *a_.record(inst).ref_field() : ref{}};
+        each_operand(
+            inst,
+            [&](ref r) {
+                if (!names_value(r) || r == assigned || !move_only(r)) { return; }
+                if (r == receiver && !takes_by_value(inst)) { return; }
+                if (leaves_with(inst, r)) {
+                    state[*tracked(r)] = {.is = status::UNDEFINED, .cause = inst, .moved = true};
+                    return;
+                }
+                copy(inst, r, r);
+            },
+            [](auto) {});
+    }
+
+    // A field or an element read by value out of a binding, which copies it where it stays
+    auto check_part_copy(inst_id inst) -> void {
+        if (!move_only(inst_ref(inst))) { return; }
+        const auto object_of{[&](inst_id part) {
+            return mod_.tag_of(part) == tag::elem_val ? mod_.data_of(part).bin.lhs
+                                                      : *a_.record(part).ref_field();
+        }};
+
+        // The innermost read of a chain is the one reported
+        auto from{object_of(inst)};
+        if (const auto inner{as_inst(from)}; inner && reported_.contains(*inner)) { return; }
+        while (const auto part{as_inst(from)}) {
+            const auto t{mod_.tag_of(*part)};
+            if (t != tag::field_val && t != tag::elem_val && t != tag::field_ptr) { break; }
+            from = object_of(*part);
+        }
+        if (names_value(from) || tracks_alloc(from)) { pending_part_.emplace(inst, from); }
+    }
+
+    // Leaving with a part of a binding hands the whole binding on, and any other use copies it
+    auto settle_part(stdx::option<inst_id> next, bindings& state) -> void {
+        if (!pending_part_) { return; }
+        const auto [part, root]{*std::exchange(pending_part_, stdx::none)};
+        const auto binding{tracked(root)};
+        if (next && binding && leaves_with(*next, inst_ref(part))) {
+            state[*binding] = {.is = status::UNDEFINED, .cause = *next, .moved = true};
+            return;
+        }
+        copy(part, ref{}, inst_ref(part));
+    }
+
+    [[nodiscard]] auto takes_by_value(inst_id call) const -> bool {
+        const auto how{a_.receiver_uses_.find(call)};
+        return how != a_.receiver_uses_.end() && how->second == ast::type_modifier::modifier::VALUE;
+    }
+
+    // Reports a copy of the move-only value `value`, read from `from`, at `at`
+    auto copy(inst_id at, ref from, ref value) -> void {
+        if (!reported_.insert(at).second) { return; }
+        auto&       ctx{a_.comp_.ctx()};
+        const auto& type{*type_held(value)};
+        const auto  shown{ctx.type_display_name(type)};
+        const auto  path{sema::move_only_path(marked_, type)};
+        const auto  root{sema::move_only_root(marked_, type)};
+        const auto  why{path.empty() || !root ? std::string{}
+                                              : fmt::format(", since it holds a '{}' in `{}`",
+                                                            ctx.type_display_name(*root),
+                                                            path)};
+
+        const auto source_inst{as_inst(from)};
+        const bool whole{source_inst && (names_value(from) || tracks_alloc(from))};
+        const auto message{
+            whole ? fmt::format("'{0}' is copied here, but '{1}' is move-only{2}; hand it over "
+                                "with `move {0}`, or pass a reference to it",
+                                a_.record(*source_inst).str_field(),
+                                shown,
+                                why)
+                  : fmt::format("This copies a '{}' out of where it is, but it is move-only{}; "
+                                "take it with `std.mem.replace`, or use it through a reference",
+                                shown,
+                                why)};
+
+        // A copy inside a generic is the mistake of whoever made the instance with this type
+        const auto made{a_.fn_ ? a_.fn_->made_at : stdx::none};
+        if (made && made->u.get() != &a_.u_) {
+            DISCARD(a_.comp_.report(
+                *made->u,
+                made->src,
+                sema::error::MOVE_ONLY_COPY,
+                message,
+                a_.comp_.located_note(a_.u_, mod_.src_of(at), "the copy is made here")));
+            return;
+        }
+        DISCARD(a_.comp_.report(a_.u_, mod_.src_of(at), sema::error::MOVE_ONLY_COPY, message));
     }
 
     [[nodiscard]] auto name_of(usize binding) const -> std::string_view {
@@ -480,7 +639,7 @@ class definedness {
     auto read(usize binding, inst_id at, bindings& state) -> void {
         const auto held{state[binding]};
         if (held.is == status::DEFINED) { return; }
-        if (moved(held)) { return use_after_move(binding, at, state); }
+        if (held.moved) { return use_after_move(binding, at, state); }
         state[binding] = {};
         if (!reported_.insert(at).second) { return; }
 
@@ -626,12 +785,16 @@ class definedness {
   private:
     analyzer&       a_;
     const module_t& mod_;
+    // The types declared `@[move_only]`, none of which means no copy needs checking
+    const sema::move_only_set& marked_;
     // Each tracked `let mut` or `let`, and its index in a path's bindings
     ankerl::unordered_dense::map<inst_id, usize> tracked_;
     std::vector<inst_id>                         order_;
     pending                                      breaks_;
     pending                                      repeats_;
     ankerl::unordered_dense::set<inst_id>        reported_;
+    // A by-value read of a move-only part and the binding it reads, until its use is seen
+    stdx::option<std::pair<inst_id, ref>>        pending_part_;
     u32                                          comptime_depth_{0};
 };
 

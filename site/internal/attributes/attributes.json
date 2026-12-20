@@ -161,6 +161,19 @@
             ]
         },
         {
+            "name": "move_only",
+            "signature": "move_only",
+            "min_args": 0,
+            "max_args": 0,
+            "targets": [
+                "decl",
+                "fn_decl"
+            ],
+            "doc": [
+                "Makes a struct, union or enum one whose values are never copied implicitly: a by-value use of one needs `move`, unless the value is a temporary. On a function that returns a type, it marks the aggregate the function returns. A type that holds a move-only value is move-only too."
+            ]
+        },
+        {
             "name": "mark",
             "signature": "mark(type)",
             "min_args": 1,

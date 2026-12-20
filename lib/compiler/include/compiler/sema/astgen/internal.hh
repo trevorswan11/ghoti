@@ -473,6 +473,8 @@ class generator {
     // What an errdefer captures: the residual, or in an `async fn` an `Option` of it
     [[nodiscard]] auto captured_residual(ref residual, ast::node_id at) -> ref;
     [[nodiscard]] auto await_expr(ast::node_id id, const ast::await_expr& node) -> ref;
+    // Whether a declaration is `@[move_only]`, reporting one the attribute can't apply to
+    [[nodiscard]] auto marks_move_only(const ast::decl_stmt& decl) -> bool;
     // `move x`, whose operand must name a local or a parameter of the function it is in
     [[nodiscard]] auto move_expr(ast::node_id id, const ast::move_expr& node) -> ref;
     [[nodiscard]] auto awaits_in_async(ast::node_id id) -> bool;
@@ -639,6 +641,9 @@ class generator {
     ankerl::unordered_dense::set<std::pair<usize, usize>> reported_listings_;
     std::string_view pending_type_name_;           // the declaration an aggregate value initializes
     bool             pending_pinned_{false};       // the struct it initializes is `@[pinned]`
+    bool pending_move_only_{false};    // the aggregate being lowered next is `@[move_only]`
+    bool pending_fn_move_only_{false}; // the function being lowered next is `@[move_only]`
+    bool move_only_returns_{false};    // the function being lowered marks what it returns
     stdx::option<std::string_view> pending_label_; // a label waiting for the loop it names
     // The locals whose initializers are being lowered, named before they are bound
     std::vector<std::pair<std::string_view, source_location>> initializing_;
