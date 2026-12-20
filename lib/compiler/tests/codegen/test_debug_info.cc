@@ -284,7 +284,7 @@ TEST_CASE("A local built where the caller's result goes is still found by name")
         const Big = struct { a: [32]u64, b: u64 };
         const State = struct { grid: [64]u8, x: u8 };
         export("nrvo") const nrvo = fn(x: u64): Big {
-            let mut kept: Big = undefined;
+            let mut kept: Big = .{ .a = undefined, .b = 0 };
             kept.b = x;
             return kept;
         };

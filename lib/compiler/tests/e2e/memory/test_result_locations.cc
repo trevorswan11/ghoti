@@ -10,7 +10,7 @@ TEST_CASE("results written in place give the values they would by copy") {
         const Pair = struct { l: Big, r: Big };
 
         const build = fn(x: u64): Big {
-            let mut r: Big = undefined;
+            let mut r: Big = .{ .a = undefined, .b = 0 };
             r.b = x;
             r.a[63] = x * 2;
             return r;

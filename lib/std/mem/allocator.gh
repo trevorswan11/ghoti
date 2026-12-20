@@ -457,7 +457,8 @@ pub const Allocator = struct {
             comptime variant: usize,
         ): std.Result(Sites, testing.Failure || AllocError) {
             let a = self.allocator();
-            let mut sites: Sites = undefined;
+            let mut seen: Sites = undefined;
+            let sites = &mut seen;
 
             let p = a.create(u64)?;
             sites.create = self.last_alloc;
@@ -497,7 +498,7 @@ pub const Allocator = struct {
             sites.alloc_layout = self.last_alloc;
             a.free_layout(l, layout);
             sites.free_layout = self.last_free;
-            return .ok(sites);
+            return .ok(seen);
         };
     };
 

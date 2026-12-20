@@ -162,9 +162,10 @@ pub const Join = fn(comptime Fs: type): type {
         /// Returns all outputs if every future produced a value, otherwise `.none`
         const unwrapped = fn(&self): Option(Outputs(Fs, false)) {
             let mut out: Outputs(Fs, false) = undefined;
+            let slots = &mut out;
             unroll for (0..count(Fs)) |i| {
                 match (self.outputs[i]) {
-                    .some(|v|) => out[i] = v,
+                    .some(|v|) => slots[i] = v,
                     .none => return .none,
                 }
             }
@@ -182,11 +183,11 @@ impl(Fs: type) Future for Join(Fs) {
 pub const join = fn(futures...): Join(@TypeOf(futures)) {
     const Fs = @TypeOf(futures);
     let mut outputs: Outputs(Fs, true) = undefined;
-    let mut finished: [count(Fs)]bool = undefined;
+    let slots = &mut outputs;
     unroll for (0..count(Fs)) |i| {
-        outputs[i] = .none;
-        finished[i] = false;
+        slots[i] = .none;
     }
+    let finished: [count(Fs)]bool = @splat(false);
     return .{ .futures = futures, .outputs = outputs, .finished = finished };
 };
 
@@ -283,11 +284,11 @@ impl(Fs: type) Future for Race(Fs) {
 pub const race = fn(futures...): Race(@TypeOf(futures)) {
     const Fs = @TypeOf(futures);
     let mut outputs: Outputs(Fs, true) = undefined;
-    let mut finished: [count(Fs)]bool = undefined;
+    let slots = &mut outputs;
     unroll for (0..count(Fs)) |i| {
-        outputs[i] = .none;
-        finished[i] = false;
+        slots[i] = .none;
     }
+    let finished: [count(Fs)]bool = @splat(false);
     return .{ .futures = futures, .outputs = outputs, .finished = finished, .decided = false };
 };
 

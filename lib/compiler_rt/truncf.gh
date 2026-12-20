@@ -401,7 +401,7 @@ const __trunctfxf2 = fn(a: f128) callconv(.c): compiler_rt.f80 {
     let sign: u16 = if (a_rep & src_sign_mask != 0) 0x8000 else 0;
     let integer_bit = 1 << 63;
 
-    let mut res: math.f80 = undefined;
+    let mut res: math.f80 = .{ .fraction = 0, .exp = 0 };
 
     if (a_abs > src_inf) {
         // a is NaN.

@@ -9,7 +9,7 @@ namespace ghoti::tests {
 TEST_CASE("a function filling an `undefined` array in a runtime loop folds at compile time") {
     CHECK(helpers::compile_and_run(R"(
         const build = fn(comptime n: usize): [n]i32 {
-            let mut out: [n]i32 = undefined;
+            let mut out: [n]i32 = @splat(undefined);
             let mut i: usize = 0;
             while (i < n) { out[i] = @intCast(i32, i) * 3; i += 1; }
             return out;
@@ -26,7 +26,7 @@ TEST_CASE("an `undefined` struct is filled field by field at compile time") {
     CHECK(helpers::compile_and_run(R"(
         const P = struct { a: i32, b: i32 };
         const make = fn(): P {
-            let mut out: P = undefined;
+            let mut out: P = .{ .a = undefined, .b = undefined };
             out.a = 1;
             out.b = 2;
             return out;
@@ -40,7 +40,7 @@ TEST_CASE("nested `undefined` aggregates take their full shape") {
     CHECK(helpers::compile_and_run(R"(
         const Cell = struct { v: i32, row: [2]i32 };
         const make = fn(): [2]Cell {
-            let mut grid: [2]Cell = undefined;
+            let mut grid: [2]Cell = @splat(undefined);
             let mut i: usize = 0;
             while (i < 2) {
                 grid[i].v = @intCast(i32, i);
@@ -58,7 +58,7 @@ TEST_CASE("nested `undefined` aggregates take their full shape") {
 TEST_CASE("elements never written stay undefined after a compile-time fill") {
     CHECK(helpers::compile_and_run(R"(
         const half = fn(): [4]i32 {
-            let mut out: [4]i32 = undefined;
+            let mut out: [4]i32 = @splat(undefined);
             out[0] = 7;
             return out;
         };

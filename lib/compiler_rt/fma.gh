@@ -197,7 +197,7 @@ const dd = struct {
 };
 
 const dd_add = fn(a: f64, b: f64): dd {
-    let mut ret: dd = undefined;
+    let mut ret: dd = .{ .hi = 0.0, .lo = 0.0 };
     ret.hi = a + b;
     let s = ret.hi - a;
     ret.lo = (a - (ret.hi - s)) + (b - s);
@@ -205,7 +205,7 @@ const dd_add = fn(a: f64, b: f64): dd {
 };
 
 const dd_mul = fn(a: f64, b: f64): dd {
-    let mut ret: dd = undefined;
+    let mut ret: dd = .{ .hi = 0.0, .lo = 0.0 };
     const split: f64 = 0x1.0p27 + 1.0;
 
     let mut p = a * split;
@@ -266,7 +266,7 @@ const dd128 = struct {
 /// that both a and b are finite, but make no assumptions about their relative
 /// magnitudes.
 const dd_add128 = fn(a: f128, b: f128): dd128 {
-    let mut ret: dd128 = undefined;
+    let mut ret: dd128 = .{ .hi = 0.0, .lo = 0.0 };
     ret.hi = a + b;
     let s = ret.hi - a;
     ret.lo = (a - (ret.hi - s)) + (b - s);
@@ -325,7 +325,7 @@ const add_and_denorm128 = fn(a: f128, b: f128, scale: i32): f128 {
 /// that both a and b are normalized, so no underflow or overflow will occur.
 /// The current rounding mode must be round-to-nearest.
 const dd_mul128 = fn(a: f128, b: f128): dd128 {
-    let mut ret: dd128 = undefined;
+    let mut ret: dd128 = .{ .hi = 0.0, .lo = 0.0 };
     const split: f128 = 0x1.0p57 + 1.0;
 
     let mut p = a * split;

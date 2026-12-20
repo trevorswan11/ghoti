@@ -419,7 +419,7 @@ test f128_float_cast_f80 {
     const src_qnan = 1 << (src_sig_bits - 1);
     const src_nan_code = src_qnan - 1;
 
-    let mut dst: math.f80 = undefined;
+    let mut dst: math.f80 = .{ .fraction = 0, .exp = 0 };
 
     let a: SrcRep = @bitCast(f);
     // Break a into a sign and representation of the absolute value

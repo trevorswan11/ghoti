@@ -51,7 +51,7 @@ TEST_CASE("a static member fn returning its own struct type (with an array field
             len: usize,
 
             const init = fn(): @This() {
-                let mut l: @This() = undefined;
+                let mut l: @This() = .{ .buf = undefined, .len = 0 };
                 l.len = 7uz;
                 return l;
             };

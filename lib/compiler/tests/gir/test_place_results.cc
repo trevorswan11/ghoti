@@ -16,7 +16,7 @@ constexpr std::string_view PROGRAM{R"(
     const Pair = struct { l: Big, r: Big };
 
     const build = fn(x: u64): Big {
-        let mut r: Big = undefined;
+        let mut r: Big = .{ .a = undefined, .b = 0 };
         r.b = x;
         return r;
     };

@@ -246,12 +246,12 @@ TEST_CASE("a variable of type noreturn is rejected") {
 TEST_CASE("large aggregates pass and return by value through direct and indirect calls") {
     CHECK(helpers::compile_and_run(R"(
         const Big = struct { data: [100000]u8 };
-        const make = fn(v: u8): Big { let mut b: Big = undefined; b.data[7] = v; return b; };
+        const make = fn(v: u8): Big { let mut b: Big = .{ .data = undefined }; b.data[7] = v; return b; };
         const read = fn(b: Big): u8 { return b.data[7]; };
         const via = fn(f: fn(b: Big): u8, b: Big): u8 { return f(b); };
         pub const main = fn(): i32 {
             let b = make(9);
-            let mut arr: [100000]u8 = undefined;
+            let mut arr: [100000]u8 = @splat(undefined);
             arr[3] = 4;
             let copy = arr;
             return @as(i32, read(b)) + @as(i32, via(read, b)) + @as(i32, copy[3]);

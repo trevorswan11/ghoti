@@ -142,7 +142,7 @@ TEST_CASE("a large by-value parameter is the callee's own copy, even when it bor
     CHECK(helpers::compile_and_run(R"(
         const H = struct { xs: [40]i64, tag: i64 };
         const make = fn(t: i64): H {
-            let mut h: H = undefined;
+            let mut h: H = .{ .xs = undefined, .tag = 0 };
             for (0uz..40) |i| { h.xs[i] = @intCast(i64, i); }
             h.tag = t;
             return h;

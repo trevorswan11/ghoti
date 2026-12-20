@@ -183,6 +183,7 @@ enum class error : u8 {
     COMPTIME_BLOCK_ALIGNMENT,
     COMPTIME_POINTER_OUT_OF_BOUNDS,
     COMPTIME_MISALIGNED_VALUE,
+    READ_OF_UNDEFINED,
 };
 
 using diagnostic  = diagnostic<error>;

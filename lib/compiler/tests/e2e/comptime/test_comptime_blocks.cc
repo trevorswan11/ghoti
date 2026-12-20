@@ -105,7 +105,7 @@ TEST_CASE("labeled comptime block yields an array built by a loop") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): u32 {
             const sq = comptime blk: {
-                let mut acc: [4]u32 = undefined;
+                let mut acc: [4]u32 = @splat(undefined);
                 for (0..4) |i| { acc[i] = @as(u32, @intCast(u32, i * i)); }
                 break :blk acc;
             };
