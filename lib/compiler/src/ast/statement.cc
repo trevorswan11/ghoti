@@ -22,11 +22,13 @@
 #include "compiler/ast/kind.hh"
 #include "compiler/ast/primitive.hh"
 #include "compiler/ast/type.hh"
+#include "compiler/syntax/builtins.hh"
 #include "compiler/syntax/error.hh"
 #include "compiler/syntax/parser.hh"
 #include "compiler/syntax/precedence.hh"
 #include "compiler/syntax/token.hh"
 #include "compiler/syntax/token_type.hh"
+#include "support/diagnostic.hh"
 
 namespace ghoti::ast {
 
@@ -465,14 +467,15 @@ auto decl_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, synta
         }};
         const auto testing{listed(attribute_kind::TESTING)};
 
-        // A tracked function's wrappers pass its caller along, and a default of `@src()` is the
-        // call's own place
-        const auto  is_src{[&](const function_expr::parameter& p) {
+        // A default of `@src()` is the call's own place
+        const auto is_src{[&](const function_expr::parameter& p) {
             const auto call{p.default_value ? ast.get_as_opt<call_expr>(*p.default_value)
                                             : stdx::none};
             return call && call->function.is<identifier_expr>() &&
                    call->function.get_builtin() == syntax::builtin_t::SRC;
         }};
+
+        // A tracked function's wrappers pass its caller along
         const auto& params{ast.get_as<function_expr>(**decl_value).parameters};
         const bool  tracked{listed(attribute_kind::TRACK_CALLER).has_value() ||
                             std::ranges::any_of(params, is_src)};

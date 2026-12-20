@@ -17,6 +17,7 @@
 #include <stdx/utility.hh>
 
 #include "compiler/ast/attributes.hh"
+#include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/codegen/target.hh"
@@ -36,6 +37,7 @@
 #include "compiler/sema/std_names.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "support/diagnostic.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -397,7 +399,7 @@ auto analyzer::builtin_src(const source& src) -> result<operand> {
 
 auto analyzer::tracked_location() const -> stdx::option<gir::value> {
     if (!caller_location_) { return stdx::none; }
-    return caller_location_->as_opt<gir::value>().transform([](const gir::value& v) { return v; });
+    return caller_location_->as_opt<gir::value>().materialize();
 }
 
 auto analyzer::call_start(const source& src) const -> source {
@@ -576,7 +578,7 @@ auto compilation::reject_tracked_value(const instance& fn, const unit& u, const 
                   src,
                   sema::error::TRACKED_FUNCTION_VALUE,
                   fmt::format("'{}' is '@[track_caller]', so it can only be called, not used as a "
-                              "value: a value has no caller to report",
+                              "value as a value has no caller to report",
                               fn.source_name.empty() ? fn.symbol : fn.source_name));
 }
 
