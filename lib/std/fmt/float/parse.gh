@@ -1,4 +1,4 @@
-//! Splits float text into its significant digits and exponent, the first step of `parse_float`
+//! Parses float text into significant digits and an exponent as the first step of `parse_float`.
 //! References: https://codeberg.org/ziglang/zig/src/tag/0.17.1/lib/std/fmt/parse_float/parse.zig
 //!             https://github.com/rust-lang/rust/blob/1.88.0/library/core/src/num/dec2flt/parse.rs
 //! Rust is licensed under the MIT license, Zig is licensed under the MIT license
@@ -7,13 +7,13 @@ import std;
 const Option = std.Option;
 const char_to_digit = std.fmt.char_to_digit;
 
-/// The unsigned integer the significant digits of float type `T` are gathered in
+/// Unsigned integer type used to accumulate the significant digits of float type `T`.
 pub const Mantissa = fn(comptime T: type): type {
     if comptime (@bitSizeOf(T) > 64) return u128;
     return u64;
 };
 
-/// A float as `f * 2^e`, with `e` biased so it shifts straight into the exponent bits
+/// Floating-point value `f * 2^e` with `e` already biased for packing into exponent bits.
 pub const BiasedFp = fn(comptime M: type): type {
     return struct {
         pub f: M,
@@ -25,7 +25,7 @@ pub const BiasedFp = fn(comptime M: type): type {
             return .{ .f = 0, .e = 0 };
         };
 
-        /// Infinity in float type `F`, whose explicit integer bit is set for `f80`
+        /// Returns infinity for float type `F` (with the explicit integer bit set for `f80`).
         pub const inf = fn(comptime F: type): Self {
             const e = (1 << std.math.float_exponent_bits(F)) - 1;
             const f = if comptime (@bitSizeOf(F) == 80) 1 << 63 else 0;
@@ -41,15 +41,15 @@ pub const BiasedFp = fn(comptime M: type): type {
     };
 };
 
-/// A parsed float, `mantissa * 10^exponent` or for a hex float `mantissa * 2^exponent`
+/// Parsed float value: `mantissa * 10^exponent` for decimal, or `mantissa * 2^exponent` for hex.
 pub const Number = fn(comptime T: type): type {
     return struct {
         pub exponent: i64,
         pub mantissa: Mantissa(T),
         pub negative: bool,
-        /// There were more digits than `mantissa` holds, so the ones past it were dropped
+        /// True if excess digits were truncated because they did not fit in `mantissa`.
         pub many_digits: bool,
-        /// A hex float such as `0x1.8p3`
+        /// True if the input used hexadecimal float syntax (e.g., `0x1.8p3`).
         pub hex: bool,
     };
 };
@@ -69,7 +69,7 @@ pub const FastPath = fn(comptime T: type): type {
     };
 };
 
-/// Picks the value for `T` from one per float width
+/// Selects the constant corresponding to the bit width of float type `T`.
 const by_width = fn(
     comptime T: type,
     comptime w16: comptime_int,
@@ -88,19 +88,19 @@ const by_width = fn(
     };
 };
 
-/// A cursor over float text that steps over '_' separators.
-/// `parse_float` rejects '_' up front, so only `parse_float_literal` input ever has them
+/// Cursor over float text that skips `_` digit separators.
+/// `parse_float` rejects `_` up front, so separators only appear in `parse_float_literal` input.
 pub const Stream = struct {
     pub s: []u8,
     pub offset: usize = 0,
-    /// The separators stepped over so far
+    /// Number of `_` separators skipped so far.
     underscores: usize = 0,
 
     pub const new = fn(s: []u8): Stream {
         return .{ .s = s };
     };
 
-    /// The offset not counting separators, which differences of make digit counts
+    /// Current offset excluding `_` separators, used to compute digit counts by subtraction.
     pub const digits_read = fn(self): usize {
         return self.offset - self.underscores;
     };
@@ -122,7 +122,7 @@ pub const Stream = struct {
         return self.has_len(1) and self.s[self.offset] == c;
     };
 
-    /// Whether the next byte is the lowercase letter `lower` in either case
+    /// Returns whether the next byte matches ASCII letter `lower`, case-insensitively.
     pub const first_is_lower = fn(self, lower: u8): bool {
         return self.has_len(1) and (self.s[self.offset] | 0x20) == lower;
     };
@@ -135,12 +135,12 @@ pub const Stream = struct {
         self.offset += n;
     };
 
-    /// The next 8 bytes as a little-endian word. Asserts they are there
+    /// Reads the next 8 bytes as a little-endian `u64`. Caller must ensure `has_len(8)`.
     pub const read_u64 = fn(self): u64 {
         return std.mem.read_int(u64, self.s[self.offset..], .little);
     };
 
-    /// Reads the next digit in `base`, stepping over separators
+    /// Reads and consumes the next digit in `base`, skipping `_` separators.
     pub const scan_digit = fn(&mut self, comptime base: u8): Option(u8) {
         while (self.has_len(1)) {
             let c = self.s[self.offset];
@@ -156,7 +156,7 @@ pub const Stream = struct {
         return .none;
     };
 
-    /// Steps over '0's and separators
+    /// Advances past `'0'` digits and `_` separators.
     pub const skip_zeros = fn(&mut self): void {
         while (self.has_len(1)) {
             let c = self.s[self.offset];
@@ -174,7 +174,7 @@ pub const is_digit = fn(c: u8, base: u8): bool {
     return char_to_digit(c, base) != .none;
 };
 
-/// Whether all 8 bytes of `v` are decimal digits, in whichever order they were loaded
+/// Returns whether all 8 bytes of `v` are ASCII decimal digits (endianness-independent).
 pub const is_eight_digits = fn(v: u64): bool {
     let a = v +% 0x4646_4646_4646_4646;
     let b = v -% 0x3030_3030_3030_3030;
@@ -195,8 +195,8 @@ const parse_eight_digits = fn(v: u64): u64 {
     return @truncate(u32, (v1 +% v2) >> 32);
 };
 
-/// The most digits in `base` that the mantissa `M` always holds, and the smallest value with
-/// that many digits
+/// Defines `COUNT` (max digits in `base` guaranteed to fit in `M`) and `MIN` (smallest integer
+/// with `COUNT` digits).
 const MantissaDigits = fn(comptime M: type, comptime base: u8): type {
     if comptime (base == 16) {
         return struct {
@@ -216,8 +216,8 @@ const MantissaDigits = fn(comptime M: type, comptime base: u8): type {
     }
 };
 
-/// Folds every digit up to the first non-digit onto `start`, wrapping on overflow.
-/// The caller sees the overflow from the digit count
+/// Accumulates digits into `start` until a non-digit, wrapping on overflow.
+/// Callers detect overflow by checking the total digit count.
 const parse_digits = fn(comptime M: type, stream: &mut Stream, start: M, comptime base: u8): M {
     let mut x = start;
     if comptime (base == 10) {
@@ -234,7 +234,7 @@ const parse_digits = fn(comptime M: type, stream: &mut Stream, start: M, comptim
     return x;
 };
 
-/// Folds digits onto `start` until it has as many as `M` always holds
+/// Accumulates digits into `start` until it reaches `MantissaDigits(M, base).MIN`.
 const parse_digits_to_fill = fn(
     comptime M: type,
     stream: &mut Stream,
@@ -263,8 +263,8 @@ const parse_exponent = fn(stream: &mut Stream): Option(i64) {
     return .some(if (negative) -exponent else exponent);
 };
 
-/// Parses `s`, with its sign already taken off, as a decimal float. A hex float is accepted
-/// too when `hex` is set. All of `s` must be the number
+/// Parses unsigned text `s` as a decimal float (or a hex float if `hex` is true).
+/// Requires the entire slice `s` to be consumed.
 pub const parse_number = fn(
     comptime T: type,
     s: []u8,
@@ -340,7 +340,7 @@ const parse_number_in = fn(
     }
     if (n_digits <= 0) return .some(number);
 
-    // Too many digits wrapped the mantissa, so parse again keeping only the leading ones
+    // Digit count exceeded `Digits.COUNT` (wrapping `mantissa`); re-parse keeping leading digits.
     stream.reset();
     let mut truncated = parse_digits_to_fill(M, &mut stream, 0, base);
     let mut truncated_exponent: i64 = 0;
@@ -364,7 +364,7 @@ const parse_number_in = fn(
     });
 };
 
-/// Every '_' must sit between two digits of `base`
+/// Returns whether every `_` in `s` lies directly between two digits of `base`.
 const valid_underscores = fn(s: []u8, base: u8): bool {
     for (s, 0..) |c, i| {
         if (c != '_') continue;
@@ -374,7 +374,7 @@ const valid_underscores = fn(s: []u8, base: u8): bool {
     return true;
 };
 
-/// Parses `inf`, `infinity` or `nan` in any case, with its sign already taken off
+/// Parses unsigned `inf`, `infinity`, or `nan` (case-insensitive).
 pub const parse_special = fn(comptime T: type, s: []u8, negative: bool): Option(T) {
     let value = if (eql_lower(s, "inf") or eql_lower(s, "infinity")) std.math.inf(T)
         else if (eql_lower(s, "nan")) std.math.nan(T)
@@ -382,7 +382,7 @@ pub const parse_special = fn(comptime T: type, s: []u8, negative: bool): Option(
     return .some(if (negative) -value else value);
 };
 
-/// Whether `s` is the lowercase `word` in any case
+/// Returns whether `s` matches lowercase ASCII string `word`, case-insensitively.
 const eql_lower = fn(s: []u8, word: []u8): bool {
     if (s.len != word.len) return false;
     for (s, word) |c, w| {

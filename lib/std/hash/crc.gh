@@ -1,4 +1,4 @@
-//! Cyclic redundancy check for 32 and 64 bits
+//! 32-bit and 64-bit cyclic redundancy checks (CRC).
 //!
 //! Based on:
 //! - https://codeberg.org/ziglang/zig/src/branch/master/lib/std/hash/crc.zig
@@ -8,7 +8,7 @@ import std;
 
 @[testing] import "verify.gh" as verify;
 
-/// The backing algorithm parameters for `crc`
+/// Parameters defining a CRC algorithm.
 const Algorithm = fn(comptime W: type): type {
     return struct {
         polynomial: W,
@@ -18,7 +18,7 @@ const Algorithm = fn(comptime W: type): type {
     };
 };
 
-/// A generic implementation of the cyclic redundancy alogrithm
+/// Generic table-driven CRC implementation.
 const Crc = fn(comptime W: type, comptime algorithm: Algorithm(W)): type {
     return struct {
         state: W,
@@ -59,7 +59,7 @@ const Crc = fn(comptime W: type, comptime algorithm: Algorithm(W)): type {
 };
 
 impl(W: type, algorithm: Algorithm(W)) std.hash.Hasher for Crc(W, algorithm) {
-    /// The seed is folded into the initial register, so a seed of 0 gives the reference CRC
+    /// XORs `seed` into the initial register, so a seed of 0 produces the reference CRC.
     pub const new = fn(seed: u64): @This() {
         const initial = @This().reflect(algorithm.initial);
         return .{ .state = initial ^ @truncate(W, seed) };

@@ -1,4 +1,4 @@
-//! The macOS kqueue poller, waking whoever waits for a descriptor to become readable or writable
+//! macOS `kqueue` poller that wakes tasks waiting for descriptor readiness
 @cfg (os == .macos);
 
 import std;
@@ -10,11 +10,10 @@ const Allocator = std.mem.Allocator;
 const Handle = darwin.Handle;
 const Error = std.io.Error;
 
-/// What a waiter waits for a descriptor to allow
+/// Readiness event a task waits for on a descriptor
 pub const Interest = enum { read, write };
 
-/// Who waits on one descriptor. kqueue watches reading and writing apart, so each has its own
-/// one-shot filter
+/// Waiters registered for a descriptor; `kqueue` uses separate one-shot filters for read and write
 const Waiters = struct {
     reader: Option(Waker) = .none,
     writer: Option(Waker) = .none,
@@ -25,23 +24,23 @@ const filter_of = fn(interest: Interest): i16 {
 };
 
 pub const Poller = struct {
-    /// The kqueue, which a loop with a virtual clock has none of
+    /// The `kqueue` handle, or `.none` on a loop with a virtual clock
     kq: Option(Handle),
     /// Indexed by descriptor since descriptors are small and reused
     table: std.ArrayList(Waiters) = .new(),
-    /// How many wakers wait on descriptors, so the loop knows waiting for I/O can help
+    /// Number of wakers currently waiting on descriptors
     pub waiting: usize = 0,
 
     pub const init = fn(): std.Result(Poller, Error) {
         return .ok(.{ .kq = .some(darwin.kqueue().map_err(Error.from_os)?) });
     };
 
-    /// A poller with nothing to poll, for a loop whose clock is virtual
+    /// Returns an inactive poller for a loop with a virtual clock
     pub const none = fn(): Poller {
         return .{ .kq = .none };
     };
 
-    /// The kqueue, which only a loop that can wait for I/O has
+    /// Returns the `kqueue` handle; panics on a loop with a virtual clock
     const instance = fn(&self): Handle {
         return self.kq.expect("a loop with a virtual clock can't wait for I/O");
     };
@@ -53,7 +52,8 @@ pub const Poller = struct {
         }
     };
 
-    /// Wakes `waker` once `fd` allows `interest`. Panics if something already waits for it
+    /// Registers `waker` to be woken when `fd` is ready for `interest`.
+    /// Panics if another waiter is already registered for that interest on `fd`.
     pub const arm = fn(
         &mut self,
         alloc: Allocator,
@@ -85,7 +85,7 @@ pub const Poller = struct {
         return .ok;
     };
 
-    /// Whether a waiter armed for `interest` on `fd` is still waiting, updating its waker if so
+    /// Returns `true` if a waiter for `interest` on `fd` is still armed, updating its waker
     pub const still_waiting = fn(&mut self, fd: Handle, interest: Interest, waker: Waker): bool {
         let slot = &mut self.table.items[@intCast(usize, fd)];
         let held = if (interest == .read) &mut slot.reader else &mut slot.writer;
@@ -101,7 +101,7 @@ pub const Poller = struct {
         if (held.is_none()) return;
         held = .none;
         self.waiting -= 1;
-        // The filter may have fired just now, and then it's gone already
+        // Ignore errors because the one-shot filter may have already fired and been removed
         let change: [1]darwin.Kevent = .{
             .{
                 .ident = @intCast(usize, fd),
@@ -113,8 +113,8 @@ pub const Poller = struct {
         _ = darwin.kevent(self.instance(), change[..], no_reports[..], 0);
     };
 
-    /// Forgets `fd` before it closes. Closing a descriptor removes its filters, so this only
-    /// checks that nothing waits on it
+    /// Removes `fd` before closing. Closing removes its `kqueue` filters automatically, so this
+    /// only panics if any waiter is still registered on `fd`.
     pub const forget = fn(&mut self, fd: Handle): void {
         let at = @intCast(usize, fd);
         if (at >= self.table.items.len) return;
@@ -124,8 +124,7 @@ pub const Poller = struct {
         }
     };
 
-    /// Waits up to `timeout_ms`, or with no limit for `.none`, and wakes the waiter of each filter
-    /// that fired
+    /// Waits up to `timeout_ms` (or indefinitely if `.none`) and wakes waiters for fired filters
     pub const wait = fn(&mut self, timeout_ms: Option(u32)): std.Result(void, Error) {
         let mut events: [64]darwin.Kevent = undefined;
         let no_changes: [0]darwin.Kevent = .{};

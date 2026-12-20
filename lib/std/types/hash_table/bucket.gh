@@ -13,9 +13,7 @@ const math = std.math;
 
 const Group = control.Group;
 
-/// Computes `std.mem.offset_from`.
-///
-/// Asserts that `to` >= `from`
+/// Computes `std.mem.offset_from(to, from)` as a `usize`, asserting `to >= from`.
 @[inline(.always)] pub const offset_from = fn(to: ^auto, from: @TypeOf(to)): usize {
     let diff = mem.offset_from(to, from);
     @assert(diff >= 0);
@@ -25,7 +23,7 @@ const Group = control.Group;
 /// Returns the number of buckets needed to hold the given number of items,
 /// taking the maximum load factor into account.
 ///
-/// Returns `None` if an overflow occurs.
+/// Returns `.none` if an overflow occurs.
 ///
 /// This ensures that `buckets * table_layout.size >= table_layout.ctrl_align`.
 pub const capacity_to_buckets = fn(cap: usize, table_layout: TableLayout): Option(usize) {
@@ -103,7 +101,7 @@ test capacity_to_buckets {
     @expect(capacity_to_buckets(1 << 20, words)? == 1 << 21);
 }
 
-/// `buckets * size >= ctrl_align`, so tiny elements don't pad out to the group width
+/// Verifies that `buckets * @sizeOf(T) >= ctrl_align` and `buckets` is a power of two.
 @[testing] const check_minimum_buckets = fn(comptime T: type): void {
     const layout = TableLayout.new(T);
     let buckets = capacity_to_buckets(1, layout).unwrap();
@@ -206,8 +204,9 @@ pub const TableLayout = struct {
         @expect(wide.ctrl_align == @max(@alignOf(Wide), Group.WIDTH));
     }
 
-    /// Calculcates the layout for the constructed type's TableLayout.
-    /// Asserts that `buckets` is a power of two
+    /// Calculates the allocation layout and control-byte offset for `buckets` buckets.
+    /// Returns `.none` on overflow or if the layout exceeds `isize` max.
+    /// Asserts that `buckets` is a power of two.
     @[inline(.always)] pub const calculate_layout_for = fn(
         self,
         buckets: usize,
@@ -404,12 +403,12 @@ pub const Bucket = fn(comptime T: type): type {
             return if comptime (ZST) @ptrFromInt(@alignOf(T)) else self.ptr - 1;
         };
 
-        /// Reads the `value` from `self`
+        /// Reads the element stored in `self`.
         @[inline(.always)] pub const read = fn(self): T {
             return *self.as_ptr();
         };
 
-        /// Overwrites a memory location with the given `value`
+        /// Overwrites the element stored in `self` with `val`.
         @[inline(.always)] pub const write = fn(self, val: T): void {
             *self.as_ptr() = val;
         };

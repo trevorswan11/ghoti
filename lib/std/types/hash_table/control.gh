@@ -84,12 +84,12 @@ import std;
 };
 
 /// Extension interface for slices of tags.
-/// Takes `self` by value since the slice already points at the tags it writes,
+/// Takes `self` by value since the slice already points at the tags it writes.
 pub const TagSliceExt = interface {
-    /// Fills the control with the given tag.
+    /// Fills the slice with `tag`.
     pub const fill_tag = fn(self, tag: Tag): void;
 
-    /// Clears out the control.
+    /// Fills the slice with `Tag.EMPTY`.
     @[inline(.always)] pub const fill_empty = fn(self): void {
         self.fill_tag(.EMPTY);
     };
@@ -116,7 +116,7 @@ impl TagSliceExt for []mut Tag {
     };
 }
 
-/// `w` with its bytes in little-endian order, so the lowest address is the lowest byte
+/// Returns `w` with its bytes in little-endian order so the lowest address is the lowest byte.
 @[inline(.always)] const to_le = fn(w: auto): @TypeOf(w) {
     return if comptime (@cfgValue(endian == .little)) w else @byteSwap(w);
 };
@@ -128,9 +128,9 @@ impl TagSliceExt for []mut Tag {
 /// addresses for group match results.
 /// - With `stride` 1 each element is one bit.
 /// - With `stride` 8 each element is a byte, and an element is set if any of its bits
-///   are set. Counts and indicies are thus divided by 8.
-/// - `mask` holds every bit an element can use
-/// - `iter_mask` keeps one bit per element for iteration
+///   are set. Counts and indices are thus divided by 8.
+/// - `mask` holds every bit an element can use.
+/// - `iter_mask` keeps one bit per element for iteration.
 pub const BitMask = fn(
     comptime Word: type,
     comptime stride: comptime_int,
@@ -171,12 +171,12 @@ pub const BitMask = fn(
             return @as(usize, @clz(self.word)) / stride;
         };
 
-        /// The mask with every element flipped.
+        /// Returns a mask with every element inverted.
         @[inline(.always)] pub const invert = fn(self): Self {
             return new(self.word ^ mask);
         };
 
-        /// An iterator over the indices of the set elements, lowest first.
+        /// Returns an iterator over the indices of set elements, from lowest to highest.
         @[inline(.always)] pub const iter = fn(self): BitMaskIter(Self) {
             // A BitMask only requires each element (group of bits) to be non-zero.
             // However for iteration we need each element to only contain 1 bit.
@@ -223,7 +223,7 @@ pub const BitMaskIter = fn(comptime Mask: type): type {
     return struct {
         mask: Mask,
 
-        /// The next set index, clearing it from the mask.
+        /// Returns the next set index and clears it from the mask.
         @[inline(.always)] pub const next = fn(&mut self): std.Option(usize) {
             let bit = self.mask.lowest_set_bit()?;
             self.mask = self.mask.remove_lowest_bit();
@@ -232,7 +232,7 @@ pub const BitMaskIter = fn(comptime Mask: type): type {
     };
 };
 
-/// A group of control tags scanned in parallel, 16 at a time with SSE2 vectorization
+/// A group of control tags scanned in parallel, 16 at a time with SSE2 vectorization.
 pub const Sse2Group = struct {
     bytes: V,
 
@@ -253,7 +253,7 @@ pub const Sse2Group = struct {
         return .new(std.simd.bitmask(m));
     };
 
-    /// Loads a group from `ptr`, which needs no alignment.
+    /// Loads a group from `ptr` without alignment requirements.
     @[inline(.always)] pub const load = fn(ptr: ^Tag): Self {
         return .{
             .bytes = @maskedLoad(
@@ -264,37 +264,37 @@ pub const Sse2Group = struct {
         };
     };
 
-    /// Loads a group from `ptr`, which is aligned to `WIDTH`.
+    /// Loads a group from a `WIDTH`-aligned `ptr`.
     @[inline(.always)] pub const load_aligned = fn(ptr: ^align(WIDTH) Tag): Self {
         return .{ .bytes = *@ptrCast(^align(WIDTH) @Vector(WIDTH, u8), ptr) };
     };
 
-    /// Stores the group to `ptr`, which is aligned to `WIDTH`.
+    /// Stores the group to a `WIDTH`-aligned `ptr`.
     @[inline(.always)] pub const store_aligned = fn(self, ptr: ^align(WIDTH) mut Tag): void {
         *@ptrCast(^align(WIDTH) mut @Vector(WIDTH, u8), ptr) = self.bytes;
     };
 
-    /// The tags equal to `tag`.
+    /// Returns a mask matching elements equal to `tag`.
     @[inline(.always)] pub const match_tag = fn(self, tag: Tag): Mask {
         return bits(self.bytes == splat(@backingInt(tag)));
     };
 
-    /// The `empty` tags.
+    /// Returns a mask matching `Tag.EMPTY` elements.
     @[inline(.always)] pub const match_empty = fn(self): Mask {
         return self.match_tag(.EMPTY);
     };
 
-    /// The `empty` and `deleted` tags: those with the top bit set.
+    /// Returns a mask matching `Tag.EMPTY` and `Tag.DELETED` elements (top bit set).
     @[inline(.always)] pub const match_empty_or_deleted = fn(self): Mask {
         return bits(@bitCast(I, self.bytes) < @splat(I, 0));
     };
 
-    /// The full tags.
+    /// Returns a mask matching full elements.
     @[inline(.always)] pub const match_full = fn(self): Mask {
         return self.match_empty_or_deleted().invert();
     };
 
-    /// Maps `empty` and `deleted` to `empty`, and full to `deleted`.
+    /// Maps `Tag.EMPTY` and `Tag.DELETED` to `Tag.EMPTY`, and full tags to `Tag.DELETED`.
     @[inline(.always)] pub const convert_special_to_empty_and_full_to_deleted = fn(self): Self {
         // Special tags become 0xff, full tags 0x00; setting the top bit gives 0xff or 0x80.
         let special = @select(@bitCast(I, self.bytes) < @splat(I, 0), splat(0xff), splat(0));
@@ -302,7 +302,7 @@ pub const Sse2Group = struct {
     };
 };
 
-/// The set indices of `m` as bits of a `usize`, through the iterator
+/// Collects the set indices yielded by `m.iter()` into a `usize` bitmask.
 @[testing] const collect = fn(comptime G: type, m: G.Mask): usize {
     let mut out: usize = 0;
     let mut it = m.iter();
@@ -353,8 +353,8 @@ pub const Sse2Group = struct {
     @expect(!back.match_full().any_bit_set());
 };
 
-/// 16-byte control groups mixing `empty` (0xff), `deleted` (0x80) and full tags.
-/// Also contains 0x5a the probe tag and 0x5b its SWAR false-positive neighbour
+/// 16-byte control groups mixing `Tag.EMPTY` (`0xff`), `Tag.DELETED` (`0x80`), and full tags.
+/// Includes the probe tag `0x5a` and its SWAR false-positive neighbor `0x5b`.
 @[testing] const group_patterns = [_][]u8{
     "\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff",
     "\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80",
@@ -371,7 +371,7 @@ test Sse2Group {
     }
 }
 
-/// A group of control tags scanned in parallel, 8 at a time with NEON vectorization
+/// A group of control tags scanned in parallel, 8 at a time with NEON vectorization.
 pub const NeonGroup = struct {
     bytes: V,
 
@@ -393,7 +393,7 @@ pub const NeonGroup = struct {
         return .new(to_le(@bitCast(u64, lanes)));
     };
 
-    /// Loads a group from `ptr`, which needs no alignment.
+    /// Loads a group from `ptr` without alignment requirements.
     @[inline(.always)] pub const load = fn(ptr: ^Tag): Self {
         return .{
             .bytes = @maskedLoad(
@@ -404,37 +404,37 @@ pub const NeonGroup = struct {
         };
     };
 
-    /// Loads a group from `ptr`, which is aligned to `WIDTH`.
+    /// Loads a group from a `WIDTH`-aligned `ptr`.
     @[inline(.always)] pub const load_aligned = fn(ptr: ^align(WIDTH) Tag): Self {
         return .{ .bytes = *@ptrCast(^align(WIDTH) @Vector(WIDTH, u8), ptr) };
     };
 
-    /// Stores the group to `ptr`, which is aligned to `WIDTH`.
+    /// Stores the group to a `WIDTH`-aligned `ptr`.
     @[inline(.always)] pub const store_aligned = fn(self, ptr: ^align(WIDTH) mut Tag): void {
         *@ptrCast(^align(WIDTH) mut @Vector(WIDTH, u8), ptr) = self.bytes;
     };
 
-    /// The tags equal to `tag`.
+    /// Returns a mask matching elements equal to `tag`.
     @[inline(.always)] pub const match_tag = fn(self, tag: Tag): Mask {
         return bits(self.bytes == splat(@backingInt(tag)));
     };
 
-    /// The `empty` tags.
+    /// Returns a mask matching `Tag.EMPTY` elements.
     @[inline(.always)] pub const match_empty = fn(self): Mask {
         return self.match_tag(.EMPTY);
     };
 
-    /// The `empty` and `deleted` tags: those with the top bit set.
+    /// Returns a mask matching `Tag.EMPTY` and `Tag.DELETED` elements (top bit set).
     @[inline(.always)] pub const match_empty_or_deleted = fn(self): Mask {
         return bits(@bitCast(I, self.bytes) < @splat(I, 0));
     };
 
-    /// The full tags.
+    /// Returns a mask matching full elements.
     @[inline(.always)] pub const match_full = fn(self): Mask {
         return bits(@bitCast(I, self.bytes) >= @splat(I, 0));
     };
 
-    /// Maps `empty` and `deleted` to `empty`, and full to `deleted`.
+    /// Maps `Tag.EMPTY` and `Tag.DELETED` to `Tag.EMPTY`, and full tags to `Tag.DELETED`.
     @[inline(.always)] pub const convert_special_to_empty_and_full_to_deleted = fn(self): Self {
         let special = @select(@bitCast(I, self.bytes) < @splat(I, 0), splat(0xff), splat(0));
         return .{ .bytes = special | splat(@backingInt(Tag.DELETED)) };
@@ -447,7 +447,7 @@ test NeonGroup {
     }
 }
 
-/// A group of control tags scanned in parallel as one `usize`
+/// A group of control tags scanned in parallel as one `usize`.
 ///
 /// Utilizes SWAR (SIMD within a register). See https://en.wikipedia.org/wiki/SWAR
 pub const GenericGroup = struct {
@@ -457,17 +457,17 @@ pub const GenericGroup = struct {
 
     /// Number of tags in the group.
     pub const WIDTH = @sizeOf(usize);
-    /// The top bit of every tag
+    /// Mask with the top bit set in every byte.
     const HIGH_BITS = repeat(0x80);
     /// The match result type.
     pub const Mask = BitMask(usize, 8, HIGH_BITS, std.math.max_int(usize));
 
-    /// `b` in every byte of a word
+    /// Returns a `usize` with `b` replicated in every byte.
     @[inline(.always)] const repeat = fn(b: u8): usize {
         return std.math.max_int(usize) / 0xff * @as(usize, b);
     };
 
-    /// Loads a group from `ptr`, which needs no alignment.
+    /// Loads a group from `ptr` without alignment requirements.
     @[inline(.always)] pub const load = fn(ptr: ^Tag): Self {
         let bytes = @maskedLoad(
             @ptrCast(^u8, ptr),
@@ -477,17 +477,17 @@ pub const GenericGroup = struct {
         return .{ .word = @bitCast(usize, bytes) };
     };
 
-    /// Loads a group from `ptr`, which is aligned to `WIDTH`.
+    /// Loads a group from a `WIDTH`-aligned `ptr`.
     @[inline(.always)] pub const load_aligned = fn(ptr: ^align(WIDTH) Tag): Self {
         return .{ .word = *@ptrCast(^align(WIDTH) usize, ptr) };
     };
 
-    /// Stores the group to `ptr`, which is aligned to `WIDTH`.
+    /// Stores the group to a `WIDTH`-aligned `ptr`.
     @[inline(.always)] pub const store_aligned = fn(self, ptr: ^align(WIDTH) mut Tag): void {
         *@ptrCast(^align(WIDTH) mut usize, ptr) = self.word;
     };
 
-    /// The tags that *may* equal `tag`.
+    /// Returns a mask matching elements that *may* equal `tag`.
     ///
     /// This function may return a false positive in certain cases where
     /// the tag in the group differs from the searched value only in its
@@ -503,22 +503,22 @@ pub const GenericGroup = struct {
         return .new(to_le((cmp -% repeat(0x01)) & ~cmp & HIGH_BITS));
     };
 
-    /// The `empty` tags.
+    /// Returns a mask matching `Tag.EMPTY` elements.
     @[inline(.always)] pub const match_empty = fn(self): Mask {
         return .new(to_le(self.word & (self.word << 1) & HIGH_BITS));
     };
 
-    /// The `empty` and `deleted` tags: those with the top bit set.
+    /// Returns a mask matching `Tag.EMPTY` and `Tag.DELETED` elements (top bit set).
     @[inline(.always)] pub const match_empty_or_deleted = fn(self): Mask {
         return .new(to_le(self.word & HIGH_BITS));
     };
 
-    /// The full tags.
+    /// Returns a mask matching full elements.
     @[inline(.always)] pub const match_full = fn(self): Mask {
         return self.match_empty_or_deleted().invert();
     };
 
-    /// Maps `empty` and `deleted` to `empty`, and full to `deleted`.
+    /// Maps `Tag.EMPTY` and `Tag.DELETED` to `Tag.EMPTY`, and full tags to `Tag.DELETED`.
     @[inline(.always)] pub const convert_special_to_empty_and_full_to_deleted = fn(self): Self {
         // full is 0x80 in each full byte: ~0x80 + 1 = 0x80, ~0x00 + 0 = 0xff, never carrying.
         let full = ~self.word & HIGH_BITS;
@@ -532,7 +532,7 @@ test GenericGroup {
     }
 }
 
-// The group backend for the compiled-for target.
+// Group backend selected for the compilation target.
 @cfg ((arch == .x86_64 or arch == .x86) and cpu.has(.sse2)) {
     pub const Group = Sse2Group;
 } else @cfg (arch == .aarch64 and endian == .little) {

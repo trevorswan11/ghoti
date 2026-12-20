@@ -1,4 +1,4 @@
-//! Raw Darwin (MacOS) primitives, backed by `libSystem`
+//! Raw Darwin (macOS) primitives, backed by `libSystem`
 @cfg (os == .macos);
 
 import std;
@@ -15,7 +15,7 @@ pub const O_RDWR: i32 = 0x0002; /// open for reading and writing
 pub const O_ACCMODE: i32 = 0x0003; /// mask for above modes
 pub const O_NONBLOCK: i32 = 0x0004; /// no delay
 pub const O_APPEND: i32 = 0x0008; /// set append mode
-pub const O_CREAT: i32 = 0x0200; /// create if nonexistant
+pub const O_CREAT: i32 = 0x0200; /// create if nonexistent
 pub const O_TRUNC: i32 = 0x0400; /// truncate to zero length
 pub const O_EXCL: i32 = 0x0800; /// error if already exists
 pub const O_CLOEXEC: i32 = 0x1000000; /// implicitly set FD_CLOEXEC
@@ -44,8 +44,8 @@ const S_IFDIR: mode_t = 0o040000u16; /// directory
 /// lstat64(), and stat64() functions, and for struct stat when
 /// __DARWIN_64_BIT_INO_T is set.
 ///
-/// This is simillar to stat except for 64bit inode number
-/// number instead of 32bit ino_t and the addition of create(birth) time.
+/// This is similar to `stat` except for a 64-bit inode number
+/// instead of 32-bit `ino_t` and the addition of creation (birth) time.
 pub const Stat = extern struct {
     pub st_dev: dev_t, /// [XSI] ID of device containing file
     pub st_mode: mode_t, /// [XSI] Mode of file
@@ -61,7 +61,7 @@ pub const Stat = extern struct {
     pub st_ctime: time_t, /// [XSI] Time of last status change
     pub st_ctimensec: i64, /// nsec of last status change
     pub st_birthtime: time_t, /// File creation time (birth)
-    pub st_birthtimensec: i64, /// nsec of File creation time
+    pub st_birthtimensec: i64, /// nsec of file creation time
     pub st_size: off_t, /// [XSI] file size, in bytes
     pub st_blocks: blkcnt_t, /// [XSI] blocks allocated for file
     pub st_blksize: blksize_t, /// [XSI] optimal blocksize for I/O
@@ -100,7 +100,7 @@ extern("System", "sysconf") const sys_sysconf: fn(name: i32): isize;
 extern("System", "arc4random_buf") const sys_arc4random_buf: fn(buf: ^mut u8, len: usize): void;
 extern("System", "_NSGetEnviron") const sys_ns_get_environ: fn(): ^^^u8;
 
-/// The process's environment: `NAME=value` entries, ending at a null one
+/// Returns the process environment as a null-terminated array of `NAME=value` strings
 pub const environ = fn(): ^^u8 {
     return *sys_ns_get_environ();
 };
@@ -114,9 +114,9 @@ pub const MAP_PRIVATE: i32 = 0x0002; /// changes are private (copy-on-write)
 pub const MAP_ANON: i32 = 0x1000; /// allocate from anonymous virtual memory
 const MAP_FAILED: ^mut opaque = @ptrFromInt(^mut opaque, @bitCast(usize, -1z)); // ((void *)-1)
 
-/// A time as `nanosleep(2)` takes it
+/// Duration/timestamp layout used by `nanosleep(2)`
 const timespec = extern struct { tv_sec: i64, tv_nsec: i64 };
-// <time.h>: counts from boot and stops while asleep, as `mach_absolute_time` does
+// <time.h>: counts since boot and pauses during sleep, matching `mach_absolute_time`
 const CLOCK_UPTIME_RAW: u32 = 8;
 extern("System", "clock_gettime_nsec_np") const sys_clock_ns: fn(clock: u32): u64;
 extern("System", "nanosleep") const sys_nanosleep: fn(wait: ^timespec, left: ^mut timespec): i32;
@@ -162,7 +162,7 @@ pub const read = fn(h: Handle, buf: []mut u8): R(usize) {
     return if (r < 0) .err(last_errno()) else .ok(@intCast(usize, r));
 };
 
-/// Open the file at the provided path with the desired flag and mode
+/// Open the file at the provided path with the desired flags and mode
 pub const open = fn(path: [:0]u8, flags: i32, mode: mode_t): R(Handle) {
     let fd = sys_open(path.ptr, flags, @as(i32, mode));
     return if (fd < 0) .err(last_errno()) else .ok(fd);
@@ -234,7 +234,7 @@ pub const monotonic_ns = fn(): u64 {
     return sys_clock_ns(CLOCK_UPTIME_RAW);
 };
 
-/// Blocks the thread until the monotonic clock reads `deadline_ns`
+/// Blocks the current thread until the monotonic clock reaches `deadline_ns`
 pub const sleep_until_ns = fn(deadline_ns: u64): void {
     const NS_PER_S: u64 = 1000000000;
     loop {
@@ -254,12 +254,12 @@ pub const sleep_until_ns = fn(deadline_ns: u64): void {
 pub const AF_INET: u16 = 2; /// IPv4
 pub const AF_INET6: u16 = 30; /// IPv6
 pub const SOCK_STREAM: u32 = 1; /// a connected byte stream (TCP)
-pub const SOCK_DGRAM: u32 = 2; /// separate datagrams ()) UDP
+pub const SOCK_DGRAM: u32 = 2; /// datagrams (UDP)
 pub const SOL_SOCKET: u32 = 0xffff;
 pub const SO_REUSEADDR: u32 = 0x4; /// rebind a port still in `TIME_WAIT`
-pub const SO_ERROR: u32 = 0x1007; /// the error a non-blocking `connect` finished with
-const SO_NOSIGPIPE: u32 = 0x1022; /// a write to a closed peer fails with `EPIPE` instead of a signal
-pub const SHUT_WR: u32 = 1; /// no more sending, so the peer reads end of file
+pub const SO_ERROR: u32 = 0x1007; /// completion error of a non-blocking `connect`
+const SO_NOSIGPIPE: u32 = 0x1022; /// report writes to a closed peer as `EPIPE` instead of `SIGPIPE`
+pub const SHUT_WR: u32 = 1; /// shut down the write half so the peer reads EOF
 
 // <fcntl.h>
 const F_SETFD: i32 = 2;
@@ -269,14 +269,14 @@ const FD_CLOEXEC: i32 = 1;
 
 // <sys/event.h>
 pub const EVFILT_READ: i16 = -1; /// readable, or a connection to accept
-pub const EVFILT_WRITE: i16 = -2; /// writable, or a connect that finished
+pub const EVFILT_WRITE: i16 = -2; /// writable, or a completed `connect`
 pub const EV_ADD: u16 = 0x1;
 pub const EV_DELETE: u16 = 0x2;
 pub const EV_ONESHOT: u16 = 0x10; /// reports once, then removes itself
 pub const EV_ERROR: u16 = 0x4000; /// the change failed, with the error in `data`
 pub const EV_EOF: u16 = 0x8000; /// the peer hung up
 
-/// One change or report of `kevent(2)`
+/// A single changelist entry or event returned by `kevent(2)`
 pub const Kevent = extern struct {
     pub ident: usize,
     pub filter: i16,
@@ -340,13 +340,12 @@ extern("System", "kevent") const sys_kevent: fn(
     timeout: ^timespec,
 ): i32;
 
-/// The error the last failed call left
+/// Returns the errno value from the last failed call
 const last_errno = fn(): Errno {
     return @fromBackingInt(*sys_errno_loc());
 };
 
-/// Makes `fd` non-blocking and closed across `exec`, as Linux's `SOCK_NONBLOCK | SOCK_CLOEXEC`
-/// make a new descriptor
+/// Marks `fd` non-blocking and close-on-exec, matching Linux's `SOCK_NONBLOCK | SOCK_CLOEXEC`
 const nonblocking = fn(fd: Handle): R(void) {
     let flags = sys_fcntl(fd, F_GETFL);
     if (flags < 0 or sys_fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0 or
@@ -356,8 +355,8 @@ const nonblocking = fn(fd: Handle): R(void) {
     return .ok;
 };
 
-/// The new socket `fd`, non-blocking, closed across `exec`, and reporting a closed peer with
-/// `EPIPE` rather than a signal. `fd` is closed when this fails
+/// Configures `fd` as non-blocking, close-on-exec, and `SO_NOSIGPIPE` (returns `EPIPE` on a
+/// closed peer). Closes `fd` on failure.
 const quiet_socket = fn(fd: Handle): R(Handle) {
     errdefer _ = sys_close(fd);
     let one: u32 = 1;
@@ -373,7 +372,7 @@ const quiet_socket = fn(fd: Handle): R(Handle) {
     return .ok(fd);
 };
 
-/// A new socket, non-blocking and closed across `exec`
+/// Creates a non-blocking, close-on-exec socket
 pub const socket = fn(family: u16, kind: u32): R(Handle) {
     let fd = sys_socket(@as(i32, family), @intCast(i32, kind), 0);
     if (fd < 0) return .err(last_errno());
@@ -388,15 +387,15 @@ pub const listen = fn(h: Handle, backlog: u32): R(void) {
     return if (sys_listen(h, @intCast(i32, backlog)) < 0) .err(last_errno()) else .ok;
 };
 
-/// A connection waiting on `h`, non-blocking and closed across `exec`.
-/// Its address written to `addr` and `len`
+/// Accepts a pending connection on `h` as a non-blocking, close-on-exec socket.
+/// Writes the peer address to `addr` and its length to `len`.
 pub const accept = fn(h: Handle, addr: ^mut opaque, len: ^mut u32): R(Handle) {
     let fd = sys_accept(h, addr, len);
     if (fd < 0) return .err(last_errno());
     return quiet_socket(fd);
 };
 
-/// Starts connecting `h`, which on a non-blocking socket fails with `EINPROGRESS` until it can finish
+/// Starts connecting `h`. On a non-blocking socket, returns `EINPROGRESS` while in flight.
 pub const connect = fn(h: Handle, addr: ^opaque, len: u32): R(void) {
     return if (sys_connect(h, addr, len) < 0) .err(last_errno()) else .ok;
 };
@@ -424,7 +423,7 @@ pub const getsockopt = fn(h: Handle, level: u32, name: u32): R(u32) {
     return if (r < 0) .err(last_errno()) else .ok(value);
 };
 
-/// Sends some of `buf` on a connected socket, a closed peer giving `EPIPE`
+/// Sends up to `buf.len` bytes on a connected socket; returns `EPIPE` if the peer closed.
 pub const send = fn(h: Handle, buf: []u8): R(usize) {
     let r = sys_send(h, buf.ptr, buf.len, 0);
     return if (r < 0) .err(last_errno()) else .ok(@intCast(usize, r));
@@ -444,7 +443,7 @@ pub const shutdown = fn(h: Handle, how: u32): R(void) {
     return if (sys_shutdown(h, @intCast(i32, how)) < 0) .err(last_errno()) else .ok;
 };
 
-/// A pipe's read and write ends, both non-blocking and closed across `exec`
+/// Creates a non-blocking, close-on-exec pipe, returning `[read_fd, write_fd]`
 pub const pipe = fn(): R([2]Handle) {
     let mut ends: [2]Handle = .{ -1, -1 };
     if (sys_pipe(^mut ends) < 0) return .err(last_errno());
@@ -465,8 +464,8 @@ pub const kqueue = fn(): R(Handle) {
     return .ok(kq);
 };
 
-/// Applies `changes`, then waits up to `timeout_ms`, or with no limit for `.none`, for reports
-/// into `events`. An interrupted wait reports none
+/// Applies `changes` and waits for events into `events` (up to `timeout_ms`, or indefinitely
+/// for `.none`). Returns `0` if interrupted by a signal.
 pub const kevent = fn(
     kq: Handle,
     changes: []Kevent,
@@ -491,7 +490,7 @@ pub const kevent = fn(
     return .ok(@intCast(usize, r));
 };
 
-/// Fill `buf` from the kernel's random source with `arc4random_buf(3)`, which can't fail
+/// Fills `buf` using `arc4random_buf(3)` (infallible)
 pub const random_bytes = fn(buf: []mut u8): R(void) {
     if (buf.len > 0uz) sys_arc4random_buf(buf.ptr, buf.len);
     return .ok;

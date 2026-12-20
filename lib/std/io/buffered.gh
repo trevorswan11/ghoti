@@ -1,18 +1,18 @@
-//! A writer that collects small writes into one buffer before passing them on
+//! A writer that buffers small writes before forwarding them to an inner writer.
 import std;
 
 const Result = std.Result;
 const Error = std.io.Error;
 
-/// Collects writes for `Inner`, a `Writer`, in `buf`, writing them on `flush` or when `buf` is
-/// full. Call `flush` before the writer leaves its scope
+/// Buffers writes to `Inner` (a `Writer`) in `buf`, flushing when `buf` fills or `flush` is
+/// called. Call `flush` before the writer goes out of scope to avoid losing buffered data.
 pub const BufferedWriter = fn(comptime Inner: type): type {
     return struct {
         pub inner: &mut Inner,
         pub buf: []mut u8,
         pub len: usize = 0,
 
-        /// Writes whatever is buffered to the inner writer
+        /// Writes all buffered bytes to the inner writer.
         pub const flush = fn(&mut self): Result(void, Error) {
             if (self.len == 0) return .ok;
             let pending = self.len;
@@ -53,13 +53,13 @@ test BufferedWriter "holds writes until flushed or full" {
     @expect(sink.pos == 0);
     @expect(w.write_all("defgh") == .ok);
     @expect(sink.pos == 0);
-    // A ninth byte doesn't fit, so the first eight go out
+    // The ninth byte overflows the buffer, flushing the first eight.
     @expect(w.write_all("i") == .ok);
     @expect(sink.pos == 8);
     @expect(buffered.flush() == .ok);
     @expect("abcdefghi" == backing[..sink.pos]);
 
-    // Longer than the whole buffer: written through, in order
+    // Writes larger than the buffer bypass it after flushing pending bytes.
     @expect(w.write_all("xy") == .ok);
     @expect(w.write_all("0123456789") == .ok);
     @expect("abcdefghixy0123456789" == backing[..sink.pos]);

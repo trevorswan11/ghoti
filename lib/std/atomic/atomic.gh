@@ -1,3 +1,3 @@
-//! The orderings and operations the atomic builtins take.
+//! Memory orderings and operations for atomic builtins.
 pub const MemoryOrder = builtin.MemoryOrder;
 pub const AtomicRmwOp = builtin.AtomicRmwOp;

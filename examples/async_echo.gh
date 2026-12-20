@@ -17,10 +17,10 @@ const echo_lines = async fn(conn: net.TcpStream): Result(void, Error) {
     let mut space: [256]u8 = undefined;
     let mut reader: std.async.io.BufferedReader(net.TcpStream) = .init(&mut stream, space[..]);
     let mut line: [256]u8 = undefined;
-    loop {
-        let .some(|got|) = reader.read_line(line[..]).await? else return .ok;
-        stream.write_all(got.bytes).await?;
+    for (reader.lines(line[..])) |got| .await {
+        stream.write_all(got?.bytes).await?;
     }
+    return .ok;
 };
 
 /// Accepts connections until it's cancelled, echoing each in a task of its own

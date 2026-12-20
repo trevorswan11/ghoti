@@ -1,7 +1,7 @@
-//! What a `std.fmt.Display` or `std.fmt.Debug` impl writes through.
+//! Formatting context passed to `std.fmt.Display` and `std.fmt.Debug` implementations.
 //!
-//! Behaves as formatter context containing the writer, the placeholder's spec,
-//! and the builders that lay out a struct or a list the way the derived impls do.
+//! Holds the output writer, the active placeholder's `Spec`, and helper builders for formatting
+//! structs, lists, and tuples consistently with derived `Debug` implementations.
 import std;
 
 const fmt = std.fmt;
@@ -12,36 +12,37 @@ const Result = std.Result;
 const Spec = fmt.Spec;
 const Error = fmt.Error;
 
-/// The writer a value is formatted into and the spec of the placeholder it fills
+/// Holds the destination writer and format spec for a single formatted value.
 pub const Formatter = struct {
     pub spec: Spec,
     w: &mut dyn Writer,
-    /// How deep the `{:#?}` builders have nested, each level one indent further in
+    /// Current nesting depth for `{:#?}` builders; each level adds 4 spaces of indentation.
     depth: usize = 0,
 
     pub const new = fn(w: &mut dyn Writer, spec: Spec): Formatter {
         return .{ .spec = spec, .w = w };
     };
 
-    /// Writes `bytes` as they are
+    /// Writes `bytes` directly to the underlying writer.
     pub const write_all = fn(&mut self, bytes: []u8): Result(void, Error) {
         self.w.write_all(bytes)?;
         return .ok;
     };
 
-    /// Writes one byte as it is
+    /// Writes a single byte directly to the underlying writer.
     pub const write_byte = fn(&mut self, b: u8): Result(void, Error) {
         self.w.write_byte(b)?;
         return .ok;
     };
 
-    /// Formats `fmt_str` into the same writer, each placeholder with its own spec
+    /// Formats `fmt_str` into the underlying writer; each placeholder uses its own spec.
     pub const print = fn(&mut self, comptime fmt_str: []u8, args...): Result(void, Error) {
         let mut sink: DynSink = .{ .w = self.w };
         return fmt.format(&mut sink, fmt_str, args...);
     };
 
-    /// Formats `v` through `Debug` under `{:?}` and `Display` otherwise
+    /// Formats `v` with `Debug` under `{:?}` or `Display` otherwise.
+    /// Falls back to the single implemented interface if `T` supports only one.
     pub const value = fn(&mut self, v: auto): Result(void, Error) {
         const T = @TypeOf(v);
         const as_debug = supports(T, .debug);
@@ -54,7 +55,7 @@ pub const Formatter = struct {
         return write_value(self, v, .debug);
     };
 
-    /// Formats `v` with `spec` in place of this formatter's own, as `value` does
+    /// Formats `v` like `value`, temporarily replacing `self.spec` with `spec`.
     pub const value_with = fn(&mut self, v: auto, spec: Spec): Result(void, Error) {
         let saved = self.spec;
         self.spec = spec;
@@ -63,18 +64,18 @@ pub const Formatter = struct {
         return written;
     };
 
-    /// Formats `v` through `Debug`, with this formatter's spec
+    /// Formats `v` using `Debug` and this formatter's spec.
     pub const debug = fn(&mut self, v: auto): Result(void, Error) {
         return write_value(self, v, .debug);
     };
 
-    /// Formats `v` through `Display`, with this formatter's spec
+    /// Formats `v` using `Display` and this formatter's spec.
     pub const display = fn(&mut self, v: auto): Result(void, Error) {
         return write_value(self, v, .display);
     };
 
-    /// Writes `text` honoring the spec's fill, alignment, width, and precision, which caps how
-    /// many bytes are written
+    /// Writes `text` using the spec's fill, alignment, width, and precision.
+    /// Precision limits the maximum number of bytes written from `text`.
     pub const pad = fn(&mut self, text: []u8): Result(void, Error) {
         let len = match (self.spec.precision) {
             .some(|max|) => @min(max, text.len),
@@ -83,8 +84,8 @@ pub const Formatter = struct {
         return fmt.pad(self.w, self.spec, text[..len], .left);
     };
 
-    /// Pads what `body(v, inner)` writes to the spec's width, measuring it in a first pass.
-    /// `inner` has no width, so `body` can format fields with the rest of the spec
+    /// Pads the output of `body(v, inner)` to `self.spec.width` via a measuring pass first.
+    /// `inner` clears `width` while keeping the rest of the spec for nested formatting.
     pub const padded = fn(&mut self, v: auto, body: auto): Result(void, Error) {
         let mut inner = self.spec;
         inner.width = .none;
@@ -111,27 +112,27 @@ pub const Formatter = struct {
         return .ok;
     };
 
-    /// The writer, for code that wants the `dyn Writer` itself
+    /// Returns the underlying `dyn Writer`.
     pub const writer = fn(&mut self): &mut dyn Writer {
         return self.w;
     };
 
-    /// A builder that writes `.{ .a = 1, .b = 2 }`, or one field per line under `{:#?}`
+    /// Returns a builder for structs as `.{ .a = 1, .b = 2 }`, or multi-line under `{:#?}`.
     pub const debug_struct = fn(&mut self): DebugStruct {
         return .{ .f = self };
     };
 
-    /// A builder that writes `[a, b, c]`, or one element per line under `{:#?}`
+    /// Returns a builder for lists as `[a, b, c]`, or multi-line under `{:#?}`.
     pub const debug_list = fn(&mut self): DebugList {
         return .{ .f = self };
     };
 
-    /// A builder that writes `.{ a, b, c }`, or one element per line under `{:#?}`
+    /// Returns a builder for tuples as `.{ a, b, c }`, or multi-line under `{:#?}`.
     pub const debug_tuple = fn(&mut self): DebugTuple {
         return .{ .f = self };
     };
 
-    /// Ends a `{:#?}` builder's line and indents the next to the current depth
+    /// Writes a newline and indentation for the current `{:#?}` nesting depth.
     const new_line = fn(&mut self): Result(void, Error) {
         self.w.write_byte('\n')?;
         fmt.write_fill_n(self.w, ' ', self.depth * 4)?;
@@ -139,7 +140,7 @@ pub const Formatter = struct {
     };
 };
 
-/// A `dyn Writer` as an `impl Writer` which `std.fmt.format` takes
+/// Adapts a `&mut dyn Writer` to `impl Writer` for use with `std.fmt.format`.
 const DynSink = struct {
     w: &mut dyn Writer,
 };
@@ -151,14 +152,14 @@ impl Writer for DynSink {
     };
 }
 
-/// Writes a struct's fields, each formatted with the spec of the formatter it came from.
-/// A failed write is kept and returned by `finish`, so calls chain
+/// Builder that formats struct fields using the parent formatter's spec.
+/// Records the first write error and returns it from `finish` so `field` calls can be chained.
 pub const DebugStruct = struct {
     f: &mut Formatter,
     fields: usize = 0,
     failed: std.Option(Error) = .none,
 
-    /// Writes `.name = v`
+    /// Appends a `.name = v` field.
     @[discardable] pub const field = fn(&mut self, name: []u8, v: auto): &mut DebugStruct {
         if (self.failed == .none) {
             if (self.write_field(name, v).err_value()) |e| self.failed = .some(e);
@@ -167,7 +168,7 @@ pub const DebugStruct = struct {
         return self;
     };
 
-    /// Closes the struct, returning the first write that failed
+    /// Finishes the struct output, returning the first recorded error if any write failed.
     pub const finish = fn(&mut self): Result(void, Error) {
         match (self.failed) {
             .some(|e|) => return .err(e),
@@ -202,8 +203,8 @@ pub const DebugStruct = struct {
     };
 };
 
-/// Writes a list's elements, each formatted with the spec of the formatter it came from.
-/// A failed write is kept and returned by `finish`, so calls chain
+/// Builder that formats list elements using the parent formatter's spec.
+/// Records the first write error and returns it from `finish` so `entry` calls can be chained.
 pub const DebugList = struct {
     f: &mut Formatter,
     entries: usize = 0,
@@ -218,7 +219,7 @@ pub const DebugList = struct {
         return self;
     };
 
-    /// Closes the list, returning the first write that failed
+    /// Finishes the list output, returning the first recorded error if any write failed.
     pub const finish = fn(&mut self): Result(void, Error) {
         match (self.failed) {
             .some(|e|) => return .err(e),
@@ -247,8 +248,8 @@ pub const DebugList = struct {
     };
 };
 
-/// Writes a tuple's elements, each formatted with the spec of the formatter it came from.
-/// A failed write is kept and returned by `finish`, so calls chain
+/// Builder that formats tuple elements using the parent formatter's spec.
+/// Records the first write error and returns it from `finish` so `entry` calls can be chained.
 pub const DebugTuple = struct {
     f: &mut Formatter,
     entries: usize = 0,
@@ -263,7 +264,7 @@ pub const DebugTuple = struct {
         return self;
     };
 
-    /// Closes the tuple, returning the first write that failed
+    /// Finishes the tuple output, returning the first recorded error if any write failed.
     pub const finish = fn(&mut self): Result(void, Error) {
         match (self.failed) {
             .some(|e|) => return .err(e),
@@ -295,10 +296,10 @@ pub const DebugTuple = struct {
     };
 };
 
-/// Which of the two interfaces a value is formatted through
+/// Selects whether to format a value with `Display` or `Debug`.
 const Mode = enum { display, debug };
 
-/// Whether `T` can be formatted through `mode`'s interface
+/// Returns whether `T` supports formatting in `mode`.
 const supports = fn(comptime T: type, comptime mode: Mode): bool {
     return match comptime (@typeInfo(T)) {
         .array(|info|) => supports(info.child, mode),
@@ -317,7 +318,7 @@ const write_value = fn(f: &mut Formatter, value: auto, comptime mode: Mode): Res
     let spec = f.spec;
     return match comptime (@typeInfo(T)) {
         .int => int.format(f.w, value, spec),
-        // Through the narrowest integer type that holds it
+        // Format using the narrowest integer type that can hold the value.
         .comptime_int => int.format(
             f.w,
             @as(std.math.IntFittingRange(@min(value, 0), @max(value, 1)), value),
@@ -326,7 +327,7 @@ const write_value = fn(f: &mut Formatter, value: auto, comptime mode: Mode): Res
         .float, .comptime_float => float.format(f.w, value, spec),
         .bool => format_str(f, if (value) "true" else "false"),
         .void => format_str(f, "void"),
-        // An enum's own impl wins, and its tag's name stands in without one
+        // Prefer an explicit interface impl on the enum; otherwise format its tag name.
         .enum => if comptime (mode == .debug and @implements(T, fmt.Debug)) debug_of(&value, f)
             else if comptime (mode == .display and @implements(T, fmt.Display))
                 display_of(&value, f)
@@ -336,7 +337,7 @@ const write_value = fn(f: &mut Formatter, value: auto, comptime mode: Mode): Res
         .slice(|info|) => if comptime (info.child == u8) format_text(f, value, mode)
             else format_list(f, value, mode),
         .vector(|info|) => format_vector(f, value, info.len, mode),
-        // `{:p}` is where the reference points, anything else what it points at
+        // `{:p}` formats the referenced address; all other specs format the pointee value.
         .reference => if (spec.kind == .some(.p)) format_address(f, @intFromPtr(^*value))
             else write_value(f, *value, mode),
         .pointer => format_address(f, @intFromPtr(value)),
@@ -349,21 +350,21 @@ const write_value = fn(f: &mut Formatter, value: auto, comptime mode: Mode): Res
     };
 };
 
-/// A struct or union's `Debug` impl, which the bound asks it to have
+/// Calls `Debug.format` for a struct or union value.
 const debug_of = fn(value: &impl fmt.Debug, f: &mut Formatter): Result(void, Error) {
     return fmt.Debug.format(value, f);
 };
 
-/// A struct or union's `Display` impl, which the bound asks it to have
+/// Calls `Display.format` for a struct or union value.
 const display_of = fn(value: &impl fmt.Display, f: &mut Formatter): Result(void, Error) {
     return fmt.Display.format(value, f);
 };
 
-/// Formats a string. `{:?}` quotes it and escapes what isn't printable
+/// Formats a byte slice as text. `{:?}` wraps it in quotes and escapes non-printable bytes.
 const format_text = fn(f: &mut Formatter, text: []u8, comptime mode: Mode): Result(void, Error) {
     let spec = f.spec;
     if comptime (mode == .display) return format_str(f, text);
-    // Leaving out kind for text is implicitly `s`
+    // Omitting the format kind defaults to `s` for text.
     match (spec.kind.unwrap_or(.s)) {
         .s => {},
         _ => return .err(.bad_spec),
@@ -396,7 +397,7 @@ const format_text = fn(f: &mut Formatter, text: []u8, comptime mode: Mode): Resu
     return .ok;
 };
 
-/// How many bytes `write_escaped` writes for `c`
+/// Returns the number of bytes `write_escaped` emits for `c`.
 const escaped_len = fn(c: u8): usize {
     return match (c) {
         '\n', '\r', '\t', '\\', '"' => 2,
@@ -405,7 +406,7 @@ const escaped_len = fn(c: u8): usize {
     };
 };
 
-/// Writes `c` as it reads inside a quoted string: a backslash escape, `\xNN`, or itself
+/// Writes `c` escaped for a quoted string: a backslash escape, `\xNN`, or the raw byte.
 const write_escaped = fn(f: &mut Formatter, c: u8): Result(void, Error) {
     match (c) {
         '\n' => f.write_all("\\n")?,
@@ -423,7 +424,7 @@ const write_escaped = fn(f: &mut Formatter, c: u8): Result(void, Error) {
     return .ok;
 };
 
-/// Formats text, where a precision caps how many bytes are written
+/// Formats text with an optional precision byte limit.
 const format_str = fn(f: &mut Formatter, text: []u8): Result(void, Error) {
     match (f.spec.kind.unwrap_or(.s)) {
         .s => {},
@@ -444,7 +445,7 @@ const format_address = fn(f: &mut Formatter, address: usize): Result(void, Error
     return int.format(f.w, address, hex_spec);
 };
 
-/// Formats each element with the formatter's spec, written as `[a, b, c]`
+/// Formats a sequence as `[a, b, c]`, applying the formatter's spec to each element.
 const format_list = fn(f: &mut Formatter, items: auto, comptime mode: Mode): Result(void, Error) {
     if comptime (mode == .debug) {
         let mut list = f.debug_list();
@@ -464,7 +465,7 @@ const format_list = fn(f: &mut Formatter, items: auto, comptime mode: Mode): Res
     return f.write_byte(']');
 };
 
-/// Formats each lane as `format_list` does an element, written as `[a, b, c]`
+/// Formats a vector's lanes as `[a, b, c]` via `format_list`.
 const format_vector = fn(
     f: &mut Formatter,
     lanes: auto,

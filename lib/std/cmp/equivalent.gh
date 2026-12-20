@@ -6,7 +6,7 @@ import std;
 
 const Equatable = std.cmp.Equatable;
 
-/// Key equivalence trait.
+/// Key equivalence interface for customizing hash table lookups.
 ///
 /// This trait allows hash table lookup to be customized. It has one blanket
 /// implementation that uses the regular solution with `Borrow` and `Eq`, just
@@ -27,21 +27,21 @@ const is_mut_slice = fn(comptime T: type): bool {
     return info == .slice and info.slice.is_mut;
 };
 
-// Every key looks itself up
+// Every non-mutable-slice equatable key matches itself.
 impl(K: type) Equivalent(K) for K where K: Equatable, (!is_mut_slice(K)) {
     pub const equivalent = fn(&self, key: &K): bool {
         return self == key;
     };
 }
 
-// An immutable slice looks up a mutable one with the same contents
+// Immutable slices match mutable slices with equal contents.
 impl(T: type) Equivalent([]mut T) for []T where T: Equatable {
     pub const equivalent = fn(&self, key: &[]mut T): bool {
         return std.mem.eql(T, self, key);
     };
 }
 
-// A mutable slice looks up an immutable one with the same contents
+// Mutable slices match immutable slices with equal contents.
 impl(T: type) Equivalent([]T) for []mut T where T: Equatable {
     pub const equivalent = fn(&self, key: &[]T): bool {
         return std.mem.eql(T, self, key);

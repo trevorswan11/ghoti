@@ -1,4 +1,4 @@
-//! Futures, and running one on this thread
+//! Futures and running them on the current thread
 import std;
 
 pub const Future = builtin.Future;
@@ -43,10 +43,8 @@ pub const timeout = event_loop.timeout;
 pub const Interest = event_loop.Interest;
 pub const ReadyFor = event_loop.ReadyFor;
 
-/// Reading, writing, and closing non-blocking descriptors on a loop, and pipes
 pub import "fd.gh" as fd;
 
-/// Readers and writers and buffered ones over them
 pub import "io.gh" as io;
 
 @cfg (std.os.HAS_BACKEND and os == .windows) {
@@ -67,20 +65,20 @@ test {
     import "io.gh";
 }
 
-/// Records that the future polled last asked to be polled again
+/// Records that the most recently polled future requested another poll
 const set_woken = fn(ctx: ^mut opaque) callconv(.c): void {
     let woken = @ptrCast(^mut bool, ctx);
     *woken = true;
 };
 
-/// Moves `future` out of its place, which it must not have been polled in, leaving one that's
-/// finished. A future may hold addresses into itself once polled, so it's used in place otherwise
+/// Moves `future` out of its location and leaves a finished future in its place.
+/// `future` must not have been polled yet, since a polled future may hold self-references.
 pub const take = fn(future: &mut auto): std.meta.Child(@TypeOf(future)) {
     return future.take();
 };
 
-/// Polls `future` on this thread until it's ready with no event loop.
-/// A future that is pending and never woke its waker could never finish and thus panics
+/// Polls `future` on this thread until it completes, without an event loop.
+/// Panics if `future` returns `.pending` without waking its waker.
 pub const block_on = fn(future: auto): auto {
     let mut running = future;
     let mut woken = false;

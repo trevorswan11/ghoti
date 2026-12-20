@@ -15,11 +15,11 @@ pub const ComptimeAllocator = comptime_alloc.ComptimeAllocator;
 
 comptime let mut comptime_alloc_impl: ComptimeAllocator = .{};
 
-/// An allocator that runs only at compile time, supporting dynamic memory allocation in comptime scopes.
+/// An allocator that runs only at compile time, supporting dynamic memory allocation in comptime
+/// scopes.
 ///
-/// Any allocated memory that is used in a value to be consumed is frozen and promoted to static memoty.
-/// Failing to use allocated memory is never an error, with the 'leak' being reclaimed by the compiler
-/// automatically.
+/// Allocated memory referenced by a value retained past comptime is frozen and promoted to static
+/// memory. Unreferenced allocations are not errors; the compiler reclaims them automatically.
 pub const comptime_allocator: std.mem.Allocator = .{
     .vtable = ^mut comptime_alloc_impl,
 };

@@ -1,3 +1,3 @@
-//! The protocol a generator and anything stepped through one item at a time share
+//! Shared iteration protocol for generators and other step-by-step sequences.
 pub const Iterator = builtin.Iterator;
 pub const Generator = builtin.Generator;

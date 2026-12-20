@@ -7,16 +7,15 @@ import std;
 const Result = std.Result;
 const char_to_digit = std.fmt.int.char_to_digit;
 
-/// Why a string isn't an integer of the requested type.
+/// Error returned when parsing an integer fails.
 pub const ParseIntError = enum {
-    /// The input was empty
+    /// Input string is empty.
     empty,
-    /// A byte that isn't a digit in the base, a sign with no digits after it,
-    /// or a '-' for an unsigned type
+    /// Invalid digit for the base, a sign without following digits, or `-` for an unsigned type.
     invalid_digit,
-    /// The value is larger than the type's maximum
+    /// Value exceeds the type's maximum.
     pos_overflow,
-    /// The value is smaller than the type's minimum
+    /// Value is below the type's minimum.
     neg_overflow,
 };
 
@@ -33,14 +32,15 @@ test ParseIntError "joins other errors and passes through ?" {
     @expect(port("80a") == .err(ConfigError.invalid_digit));
 }
 
-/// Parses `s` as an integer of type `T` written in `base`, which must be in [2, 36].
+/// Parses `s` as an integer of type `T` in `base` (must be in `[2, 36]`).
 ///
-/// The input is an optional sign followed by one or more digits. Digits past 9 are letters in
-/// either case. Nothing else is accepted in the input:
-/// - no whitespace, `0x` style prefix, '_' separators
-/// - '+' is accepted for every type
-/// - '-' is acepted only for signed types (i.e. `"-0"` is not a valid unsigned integer)
-/// See `parse_int_literal` for ghoti-flavored literal syntax
+/// Accepted input is an optional sign followed by one or more digits (letters in either case
+/// for digits >= 10):
+/// - Whitespace, radix prefixes like `0x`, and `_` separators are rejected.
+/// - `+` is accepted for both signed and unsigned types.
+/// - `-` is accepted only for signed types (so `"-0"` is invalid for unsigned types).
+///
+/// See `parse_int_literal` for literal syntax.
 pub const parse_int = fn(comptime T: type, s: []u8, base: u8 = 10): Result(T, ParseIntError) {
     @assert(base >= 2 and base <= 36, "parse_int base must be in [2, 36]");
     if (s.len == 0) return .err(.empty);
@@ -172,11 +172,11 @@ test parse_int "at compile time" {
     @expect(bad == .err(ParseIntError.pos_overflow));
 }
 
-/// Parses `s` as an integer of type `T` written the way a native integer literal is:
-/// - An optional sign
-/// - An optional `0x`, `0o`, or `0b` prefix in either case (decimal without one)
-/// - Digits with single '_' separators between them
-/// - Type suffixes such as `u8` are not accepted
+/// Parses `s` as an integer of type `T` using native integer literal syntax:
+/// - An optional sign (`+` always; `-` only for signed types).
+/// - An optional `0x`, `0o`, or `0b` prefix (case-insensitive); defaults to decimal.
+/// - Digits with optional single `_` separators between digits.
+/// - Type suffixes such as `u8` are rejected.
 pub const parse_int_literal = fn(comptime T: type, s: []u8): Result(T, ParseIntError) {
     if (s.len == 0) return .err(.empty);
 
@@ -248,7 +248,8 @@ const Sign = struct {
     digits: []u8,
 };
 
-/// Strips a leading '+', or a '-' when `T` is signed. An unsigned '-' stays as a bad digit
+/// Strips a leading `+`, or `-` for signed `T`.
+/// Leaves `-` unconsumed for unsigned `T` so it fails validation.
 const split_sign = fn(comptime T: type, s: []u8): Sign {
     const signed = @typeInfo(T).int.signedness == .signed;
     if (s[0] == '+') return .{ .negative = false, .digits = s[1..] };
@@ -258,8 +259,8 @@ const split_sign = fn(comptime T: type, s: []u8): Sign {
     return .{ .negative = false, .digits = s };
 };
 
-/// Folds `digits` into a `T`. `digits` is not empty and has no sign.
-/// A negative number is built by subtracting so the type's minimum still parses
+/// Accumulates unsigned `digits` (must be non-empty) into a `T`.
+/// Subtracts digits for negative values so the type's minimum parses without overflow.
 const accumulate = fn(
     comptime T: type,
     digits: []u8,
@@ -268,7 +269,7 @@ const accumulate = fn(
     comptime underscores: bool,
 ): Result(T, ParseIntError) {
     const info = @typeInfo(T).int;
-    // At least 8 bits so that `base` itself fits, as in `u1` or `i3`. The result is narrowed last
+    // Widen narrow types to at least 8 bits so `base` fits; narrow back to `T` at the end.
     const Acc = @Int(info.signedness, @max(info.bits, 8u16));
     const signed = info.signedness == .signed;
     const magnitude_bits: usize = @bitSizeOf(Acc) - @as(usize, @intFromBool(signed));
@@ -282,8 +283,7 @@ const accumulate = fn(
     let mut acc: Acc = 0;
     let mut last_was_underscore = false;
 
-    // Each digit adds at most `bits_per_digit` bits, so a short enough input can't overflow and
-    // skips the checks. Most inputs take this path
+    // Skip per-digit overflow checks when the maximum possible bit width fits in the accumulator.
     let bits_per_digit = 8 - @as(usize, @clz(base - 1));
     let checked = digits.len * bits_per_digit > magnitude_bits;
 

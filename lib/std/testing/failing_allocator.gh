@@ -1,5 +1,5 @@
-//! Allocator that fails after N allocations, useful for making sure out of
-//! memory conditions are handled correctly by code that allocates.
+//! Allocator wrapper that fails after a configured number of allocations or resizes,
+//! useful for testing out-of-memory handling.
 //!
 //! Based on MIT licensed implementations:
 //! - https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/std/testing/FailingAllocator.zig
@@ -10,12 +10,10 @@ const Allocator = mem.Allocator;
 const Alignment = mem.Alignment;
 
 pub const Config = struct {
-    /// The number of successful allocations you can expect from this
-    /// allocator. The next allocation will fail.
+    /// Number of allocations that succeed before subsequent allocations fail.
     pub fail_index: std.Option(usize) = .none,
 
-    /// Number of successful resizes to expect from this allocator. The
-    /// next resize (or remap) will fail.
+    /// Number of resizes or remaps that succeed before subsequent ones fail.
     pub resize_fail_index: std.Option(usize) = .none,
 };
 
@@ -44,7 +42,7 @@ pub const FailingAllocator = fn(comptime _config: Config): type {
             };
         };
 
-        /// The `Allocator` view of this instance. `self` must outlive it.
+        /// Returns an `Allocator` handle backed by `self`. `self` must outlive the handle.
         pub const allocator = fn(&mut self): Allocator {
             return .{ .vtable = self };
         };
@@ -190,8 +188,7 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
             orig[i] = @intCast(u32, i + 7uz);
         }
 
-        // remap refused, fallback alloc refused: realloc must report OOM and
-        // leave the old allocation untouched.
+        // Both remap and fallback alloc fail: realloc must return OOM without modifying `orig`.
         match (a.realloc(orig, 64uz)) {
             .ok => @expect(false, "realloc should fail"),
             .err(|e|) => @expect(e == .out_of_memory),

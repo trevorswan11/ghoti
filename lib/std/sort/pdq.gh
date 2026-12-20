@@ -27,7 +27,7 @@ const Range = struct {
     partitioned: bool = true,
 };
 
-/// `pdq` over the index range `[a, b)` of `context`
+/// Sorts the index range `[a, b)` of `context` using pattern-defeating quicksort.
 pub const pdq_context = fn(a: usize, b: usize, context: impl sort.SortContext): void {
     // Ranges up to this length are insertion sorted
     const max_insertion = 24uz;
@@ -37,8 +37,8 @@ pub const pdq_context = fn(a: usize, b: usize, context: impl sort.SortContext): 
     let max_limit =
         (1uz << @intCast(std.math.Log2Int(usize), @bitSizeOf(usize) - 1 - @clz(b - a))) + 1;
 
-    // The larger side is pushed and the smaller one looped on. Each push at least halves the range
-    // still being worked on, so the stack depth is at most log2(n)
+    // Push the larger partition and loop on the smaller one; each iteration at least halves the
+    // working range, bounding stack depth to log2(n).
     let mut stack: [@bitSizeOf(usize)]Range = undefined;
     let mut range: Range = .{ .a = a, .b = b, .limit = max_limit };
     let mut top: usize = 0;
@@ -68,7 +68,7 @@ pub const pdq_context = fn(a: usize, b: usize, context: impl sort.SortContext): 
             let mut pivot = choice.pivot;
             let mut hint = choice.hint;
 
-            // Every pivot comparison swapped, so the range is likely descending. Reverse it
+            // Every pivot comparison swapped, so the range is likely descending; reverse it.
             if (hint == .decreasing) {
                 reverse_range(range.a, range.b, context);
                 pivot = (range.b - 1) - (pivot - range.a);
@@ -80,8 +80,8 @@ pub const pdq_context = fn(a: usize, b: usize, context: impl sort.SortContext): 
                 if (partial_insertion_sort(range.a, range.b, context)) break;
             }
 
-            // A pivot no greater than the item before the range is the range's minimum. Split off
-            // the items equal to it, which is the common case with many duplicates
+            // A pivot <= the element before the range is the range's minimum. Group elements equal
+            // to it at the front (common when there are many duplicates).
             if (range.a > a and !context.less_than(range.a - 1, pivot)) {
                 range.a = partition_equal(range.a, range.b, pivot, context);
                 continue;
@@ -125,7 +125,7 @@ const Partition = struct {
     already_partitioned: bool,
 };
 
-/// Partitions `[a, b)` into the items less than the pivot, then the pivot, then the rest
+/// Partitions `[a, b)` around `pivot` into `< pivot`, `pivot`, and `>= pivot`.
 const partition = fn(a: usize, b: usize, pivot: usize, context: impl sort.SortContext): Partition {
     // Park the pivot at the front
     context.swap(a, pivot);
@@ -160,8 +160,8 @@ const partition = fn(a: usize, b: usize, pivot: usize, context: impl sort.SortCo
     return .{ .mid = j, .already_partitioned = false };
 };
 
-/// Partitions `[a, b)` into the items equal to the pivot, then the items greater than it, and
-/// returns where the greater items start. No item in the range may be less than the pivot
+/// Partitions `[a, b)` into elements equal to `pivot` followed by elements greater than it,
+/// returning the start of the greater range. No element in `[a, b)` may be less than `pivot`.
 const partition_equal = fn(
     a: usize,
     b: usize,
@@ -190,7 +190,7 @@ const partition_equal = fn(
     return i;
 };
 
-/// Shifts a few out-of-order items into place. O(n), and returns whether `[a, b)` ended up sorted
+/// Shifts a few out-of-order elements into place in O(n). Returns whether `[a, b)` is now sorted.
 const partial_insertion_sort = fn(a: usize, b: usize, context: impl sort.SortContext): bool {
     @branchHint(.cold);
 
@@ -232,7 +232,7 @@ const partial_insertion_sort = fn(a: usize, b: usize, context: impl sort.SortCon
     return false;
 };
 
-/// Swaps a few items around the middle with pseudorandom ones
+/// Swaps a few elements near the middle with pseudorandom positions to break adversarial patterns.
 const break_patterns = fn(a: usize, b: usize, context: impl sort.SortContext): void {
     @branchHint(.cold);
 
@@ -257,7 +257,7 @@ const PivotChoice = struct {
     hint: Hint,
 };
 
-/// Picks a pivot in `[a, b)` from the medians of a few samples, and guesses how sorted the range is
+/// Selects a pivot in `[a, b)` from sample medians and estimates whether the range is sorted.
 const choose_pivot = fn(a: usize, b: usize, context: impl sort.SortContext): PivotChoice {
     // Long ranges take the median of three medians (Tukey's ninther)
     const shortest_ninther = 50uz;
@@ -285,7 +285,7 @@ const choose_pivot = fn(a: usize, b: usize, context: impl sort.SortContext): Piv
     return .{ .pivot = j, .hint = hint };
 };
 
-/// Sorts the items at `a`, `b`, and `c`, and returns how many swaps that took
+/// Sorts elements at `a`, `b`, and `c` in place and returns the number of swaps performed.
 const sort3 = fn(a: usize, b: usize, c: usize, context: impl sort.SortContext): usize {
     let mut swaps: usize = 0;
     if (context.less_than(b, a)) {

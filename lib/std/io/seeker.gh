@@ -9,6 +9,6 @@ pub const Whence = enum {
 pub const Seeker = interface {
     Error: type = std.io.Error;
 
-    /// Seeks to `offset` by `whence`
+    /// Moves the stream position to `offset` relative to `whence`, returning the new offset.
     pub const seek = fn(&mut self, offset: i64, whence: Whence): std.Result(i64, Error);
 };

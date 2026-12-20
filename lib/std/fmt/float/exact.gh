@@ -1,5 +1,5 @@
-//! The conversions that need no rounding analysis: decimals the float arithmetic computes
-//! exactly, and hex floats, whose digits are already binary
+//! Float conversions that do not require big-decimal rounding: exact decimal fast paths and
+//! hexadecimal floats (whose digits are already binary).
 //! References: https://codeberg.org/ziglang/zig/src/tag/0.17.1/lib/std/fmt/parse_float/convert_fast.zig
 //!             https://codeberg.org/ziglang/zig/src/tag/0.17.1/lib/std/fmt/parse_float/convert_hex.zig
 //!             https://github.com/rust-lang/rust/blob/1.88.0/library/core/src/num/dec2flt/decimal.rs
@@ -14,9 +14,10 @@ const Number = parse.Number;
 const Mantissa = parse.Mantissa;
 const FastPath = parse.FastPath;
 
-/// Converts `n` with one float multiply or divide when its mantissa and power of ten are both
-/// exact in `T`, so IEEE-754 rounds the result correctly.
-/// A disguised fast path first moves powers of ten from a large exponent into the mantissa
+/// Converts `n` using a single float multiply or divide when both its mantissa and power of ten
+/// are exact in `T`, guaranteeing correct IEEE-754 rounding.
+/// For slightly larger exponents, first shifts powers of ten into the mantissa
+/// (the disguised fast path).
 pub const convert_fast = fn(comptime T: type, n: Number(T)): Option(T) {
     const L = FastPath(T);
     if (n.many_digits or n.mantissa > L.MAX_MANTISSA) return .none;
@@ -85,7 +86,7 @@ pub const convert_hex = fn(comptime T: type, n: Number(T)): T {
     let zero: T = 0;
     if (n.mantissa == 0) return if (n.negative) -zero else zero;
 
-    // The mantissa now reads as a fixed point number with `fractional_bits` bits after the point
+    // Treat `mantissa` as fixed-point with `fractional_bits` fractional bits.
     let mut mantissa: M = n.mantissa;
     let mut exponent = n.exponent + fractional_bits;
 
@@ -101,7 +102,7 @@ pub const convert_hex = fn(comptime T: type, n: Number(T)): T {
         exponent += 1;
     }
 
-    // Too small for a normal, so denormalize in hope of a subnormal
+    // Shift down for subnormal range if the exponent is below the minimum normal exponent.
     while (mantissa > 1 and exponent < min_exp - 2) {
         mantissa = (mantissa >> 1) | (mantissa & 1);
         exponent += 1;
@@ -123,7 +124,7 @@ pub const convert_hex = fn(comptime T: type, n: Number(T)): T {
     if (mantissa >> fractional_bits == 0) exponent = exp_bias;
     if (exponent > max_exp) return if (n.negative) -std.math.inf(T) else std.math.inf(T);
 
-    // `f80`'s explicit integer bit is inside `mantissa_bits`, so it is kept here
+    // `f80` includes its explicit integer bit within `mantissa_bits`, so preserve it.
     let mut bits = mantissa & ((1 << mantissa_bits) - 1);
     bits |= @intCast(M, (exponent - exp_bias) & ((1 << exp_bits) - 1)) << mantissa_bits;
     if (n.negative) bits |= 1 << (mantissa_bits + exp_bits);

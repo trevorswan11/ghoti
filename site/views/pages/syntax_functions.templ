@@ -348,6 +348,8 @@ let total = apply(scale, 4) + scale(@as(u8, 1)) + as_fn(5) + make_adder(10)(@as(
 		<li><code>{ "deinit()" }</code> runs the <code>defer</code>s pending at the <code>yield</code> it stopped at, for a generator dropped before it finished. It does nothing to one that finished or never started</li>
 		<li>A generator may hold addresses into itself, so it's used where it is, through <code>{ "&mut" }</code>: copying one out of a variable or field is an error. A safe build also panics when a started generator has been moved by other means</li>
 		<li>It can't fail: <code>?</code> and <code>errdefer</code> aren't allowed in its body, and one that can fail yields a <code>Result</code>. <code>yield</code> belongs directly in its body, never in a <code>defer</code></li>
+		<li>Generators run at compile time too, giving the same items as at runtime, so a <code>const</code> table can be filled from one. A generator made at compile time can't reach runtime: storing one in a runtime value is an error</li>
+		<li>An <code>{ "async gen fn" }</code> both yields and awaits, giving a stream. See <a href="/doc/syntax/async">Async</a></li>
 		<li><code>async</code> and <code>gen</code> are keywords only right before <code>fn</code>, and stay usable as names elsewhere</li>
 	</ul>
 	<pre>
@@ -420,5 +422,6 @@ while (g.next()) |v| { sum += v; }   // 0 + 2 + 4 + 6 + 8` }
 		</li>
 		<li>A local function can be declared <code>const</code> only if it captures no runtime values; a capturing closure is declared with <code>let</code></li>
 		<li>Closures and generic local functions also run at compile time, in a <code>comptime</code> block or a function folded at compile time; a write to a captured binding is kept, as it is at runtime</li>
+		<li>Generators, futures and streams run at compile time as well, each suspended body kept by the evaluator between resumes. A call that reaches what only runtime code can do, like opening a socket, is an error at that call, not at an <code>.await</code> around it</li>
 	</ul>
 }

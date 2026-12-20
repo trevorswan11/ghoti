@@ -59,19 +59,19 @@ pub const Family = enum { unix, windows, wasm, other, _ };
 
 pub const Endian = enum { little, big };
 
-// `VaList` is C's `va_list` storage on the target, and `CVaList` what C passes for one
+// `VaList` is the target's C `va_list` storage; `CVaList` is the type C passes as a parameter.
 @cfg (arch == .x86_64 and os != .windows and os != .uefi) {
-    /// The storage behind C's `va_list`, which `@cVaStart` fills and `@cVaArg` reads
+    /// Backing storage for C's `va_list`, initialized by `@cVaStart` and read by `@cVaArg`.
     pub const VaList = extern struct {
         gp_offset: u32,
         fp_offset: u32,
         overflow_arg_area: ^mut opaque,
         reg_save_area: ^mut opaque,
     };
-    /// What C passes for a `va_list` parameter: a pointer, as C's `va_list` is an array of one
+    /// Type C passes for a `va_list` parameter (a pointer, since `va_list` is a 1-element array).
     pub const CVaList = ^mut VaList;
 } else @cfg (arch == .aarch64 and os != .windows and os != .uefi and os != .macos and os != .ios) {
-    /// The storage behind C's `va_list`, which `@cVaStart` fills and `@cVaArg` reads
+    /// Backing storage for C's `va_list`, initialized by `@cVaStart` and read by `@cVaArg`.
     pub const VaList = extern struct {
         stack: ^mut opaque,
         gr_top: ^mut opaque,
@@ -79,19 +79,19 @@ pub const Endian = enum { little, big };
         gr_offs: i32,
         vr_offs: i32,
     };
-    /// What C passes for a `va_list` parameter, as `c_va_list` names it
+    /// Type C passes for a `va_list` parameter (exposed as `c_va_list`).
     pub const CVaList = VaList;
 } else {
-    /// The storage behind C's `va_list`, which `@cVaStart` fills and `@cVaArg` reads
+    /// Backing storage for C's `va_list`, initialized by `@cVaStart` and read by `@cVaArg`.
     pub const VaList = extern struct { next: ^mut opaque };
-    /// What C passes for a `va_list` parameter, as `c_va_list` names it
+    /// Type C passes for a `va_list` parameter (exposed as `c_va_list`).
     pub const CVaList = VaList;
 }
 
-/// How an atomic operation orders against others, as `@atomicLoad` and the rest take it
+/// Memory ordering constraint for atomic operations such as `@atomicLoad` and `@atomicRmw`.
 pub const MemoryOrder = enum { relaxed, acquire, release, acq_rel, seq_cst };
 
-/// The read-modify-write `@atomicRmw` performs
+/// Operation performed by `@atomicRmw`.
 pub const AtomicRmwOp = enum {
     xchg,
     add,
@@ -106,15 +106,15 @@ pub const AtomicRmwOp = enum {
     umin,
 };
 
-/// Where code is
+/// A location in source code.
 pub const SourceLocation = struct {
     pub file: []u8,
     pub line: u32,
     pub column: u32,
-    pub function: Option([:0]u8) = .none, /// The function it's in formatted as `module.Type.name`
+    pub function: Option([:0]u8) = .none, /// Enclosing function name (`module.Type.name`).
 };
 
-/// A test the test runner runs
+/// Metadata and entry point for a test executed by the test runner.
 pub const Test = struct {
     pub name: []u8,
     pub loc: SourceLocation,
@@ -146,8 +146,8 @@ pub const Rewrappable = interface {
     pub const from_residual = fn(r: From): @This();
 };
 
-/// A type a success value of `Output` wraps into wherever the type is expected.
-/// Never the error side, and one level only
+/// Interface for types that automatically wrap a success value of `Output`.
+/// Applies only to the success side and only one level deep.
 pub const Wrappable = interface {
     Output: type;
 
@@ -160,17 +160,17 @@ pub const Option = fn(comptime T: type): type {
         some: T,
         none: void,
 
-        /// Whether it holds a value
+        /// Returns `true` if the option is `.some`.
         pub const is_some = fn(&self): bool {
             return self == .some;
         };
 
-        /// Whether it holds nothing
+        /// Returns `true` if the option is `.none`.
         pub const is_none = fn(&self): bool {
             return self == .none;
         };
 
-        /// Whether it holds a value that `pred` accepts
+        /// Returns `true` if the option is `.some` and `pred` returns `true` for its value.
         pub const is_some_and = fn(&self, pred: impl Fn(val: &T): bool): bool {
             return match (self) {
                 .some(|&s|) => pred(s),
@@ -178,7 +178,7 @@ pub const Option = fn(comptime T: type): type {
             };
         };
 
-        /// Whether it holds nothing, or a value that `pred` accepts
+        /// Returns `true` if the option is `.none`, or if `pred` returns `true` for its value.
         pub const is_none_or = fn(&self, pred: impl Fn(val: &T): bool): bool {
             return match (self) {
                 .some(|&s|) => pred(s),
@@ -186,7 +186,7 @@ pub const Option = fn(comptime T: type): type {
             };
         };
 
-        /// The value. Panics when it holds nothing.
+        /// Returns the contained `.some` value, panicking if the option is `.none`.
         pub const unwrap = fn(&self): T {
             return match (self) {
                 .some(|s|) => s,
@@ -194,7 +194,7 @@ pub const Option = fn(comptime T: type): type {
             };
         };
 
-        /// The value. Panics with `msg` when it holds nothing.
+        /// Returns the contained `.some` value, panicking with `msg` if the option is `.none`.
         pub const expect = fn(&self, msg: []u8): T {
             return match (self) {
                 .some(|s|) => s,
@@ -202,7 +202,7 @@ pub const Option = fn(comptime T: type): type {
             };
         };
 
-        /// Returns the contained `some` value or a provided default.
+        /// Returns the contained `.some` value or a provided default.
         pub const unwrap_or = fn(&self, default: &T): T {
             return match (self) {
                 .some(|s|) => s,
@@ -210,7 +210,7 @@ pub const Option = fn(comptime T: type): type {
             };
         };
 
-        /// The value, or what `func` computes when it holds nothing
+        /// Returns the contained `.some` value, or computes a fallback using `func` if `.none`.
         pub const unwrap_or_else = fn(&self, func: impl Fn(): T): T {
             return match (self) {
                 .some(|s|) => s,
@@ -218,15 +218,15 @@ pub const Option = fn(comptime T: type): type {
             };
         };
 
-        /// Applies `func` to the contained `some` value, keeping `none` as `none`
+        /// Applies `func` to the contained `.some` value, keeping `.none` as `.none`.
         pub const map = fn(&self, func: impl Fn(val: T): auto): Option(return_type(@TypeOf(func))) {
             return match (self) {
-                .some(|s|) => .{ .some = func(s) },
-                .none => .{ .none = {} },
+                .some(|s|) => .some(func(s)),
+                .none => .none,
             };
         };
 
-        /// `func` applied to the value, or `default` when it holds nothing
+        /// Applies `func` to the contained `.some` value, or returns `default` if `.none`.
         pub const map_or = fn(
             &self,
             default: auto,
@@ -238,7 +238,7 @@ pub const Option = fn(comptime T: type): type {
             };
         };
 
-        /// `func` applied to the value, or what `default` computes when it holds nothing
+        /// Applies `func` to the contained `.some` value, or calls `default` if `.none`.
         pub const map_or_else = fn(
             &self,
             default: impl Fn(): auto,
@@ -250,7 +250,7 @@ pub const Option = fn(comptime T: type): type {
             };
         };
 
-        /// Calls `func` with the value, if any, and returns the option unchanged
+        /// Calls `func` with a reference to the value if `.some`, then returns `self` unchanged.
         pub const inspect = fn(&self, func: impl Fn(val: &T): void): @This() {
             match (self) {
                 .some(|&s|) => func(s),
@@ -259,7 +259,7 @@ pub const Option = fn(comptime T: type): type {
             return *self;
         };
 
-        /// What `func` returns for the value, an option itself, or none when it holds nothing
+        /// Returns `.none` if `self` is `.none`; otherwise calls `func` and returns its result.
         pub const and_then = fn(&self, func: impl Fn(val: T): auto): return_type(@TypeOf(func)) {
             return match (self) {
                 .some(|s|) => func(s),
@@ -267,7 +267,7 @@ pub const Option = fn(comptime T: type): type {
             };
         };
 
-        /// The option itself when it holds a value, else the option `func` computes
+        /// Returns `self` if `.some`; otherwise calls `func` and returns the resulting option.
         pub const or_else = fn(&self, func: impl Fn(): @This()): @This() {
             return match (self) {
                 .some => *self,
@@ -275,7 +275,7 @@ pub const Option = fn(comptime T: type): type {
             };
         };
 
-        /// The value if `pred` accepts it, else none
+        /// Returns `self` if `.some` and `pred` returns `true` for its value; otherwise `.none`.
         pub const filter = fn(&self, pred: impl Fn(val: &T): bool): @This() {
             return match (self) {
                 .some(|&s|) => if (pred(s)) *self else .none,
@@ -283,48 +283,48 @@ pub const Option = fn(comptime T: type): type {
             };
         };
 
-        /// A result holding the value, or the error `err` when it holds nothing
+        /// Converts to `Result`, mapping `.some(v)` to `.ok(v)` and `.none` to `.err(err)`.
         pub const ok_or = fn(&self, err: auto): Result(T, @TypeOf(err)) {
             return match (self) {
-                .some(|s|) => .{ .ok = s },
-                .none => .{ .err = err },
+                .some(|s|) => .ok(s),
+                .none => .err(err),
             };
         };
 
-        /// A result holding the value, or the error `func` computes when it holds nothing
-        pub const ok_or_else = fn(&self, func: impl Fn(): auto): Result(
-            T,
-            return_type(@TypeOf(func))
-        ) {
+        /// Converts to `Result`, mapping `.some(v)` to `.ok(v)` and `.none` to `.err(func())`.
+        pub const ok_or_else = fn(
+            &self,
+            func: impl Fn(): auto,
+        ): Result(T, return_type(@TypeOf(func))) {
             return match (self) {
-                .some(|s|) => .{ .ok = s },
-                .none => .{ .err = func() },
+                .some(|s|) => .ok(s),
+                .none => .err(func()),
             };
         };
 
-        /// An option referring to the value in place
+        /// Returns an `Option` holding a reference to the contained value without copying it.
         pub const as_ref = fn(&mut? self): Option(&mut? T) {
             return match (self) {
-                .some(|&mut? s|) => .{ .some = s },
+                .some(|&mut? s|) => .some(s),
                 .none => .none,
             };
         };
 
-        /// The option as it was, leaving none in its place
+        /// Takes the value out of `self`, leaving `.none` in its place.
         pub const take = fn(&mut self): @This() {
             let taken = *self;
             *self = .none;
             return taken;
         };
 
-        /// The option as it was, leaving `val` in its place
+        /// Replaces the contained value with `val` and returns the previous option.
         pub const replace = fn(&mut self, val: T): @This() {
             let old = *self;
             *self = .some(val);
             return old;
         };
 
-        /// The value, after putting `val` there if it held nothing
+        /// Inserts `val` if `self` is `.none`, then returns a mutable reference to the value.
         pub const get_or_insert = fn(&mut self, val: T): &mut T {
             if (*self == .none) *self = .some(val);
             return match (self) {
@@ -333,7 +333,7 @@ pub const Option = fn(comptime T: type): type {
             };
         };
 
-        /// The value, after putting what `func` computes there if it held nothing
+        /// Inserts `func()` if `self` is `.none`, then returns a mutable reference to the value.
         pub const get_or_insert_with = fn(&mut self, func: impl Fn(): T): &mut T {
             if (*self == .none) *self = .some(func());
             return match (self) {
@@ -342,7 +342,7 @@ pub const Option = fn(comptime T: type): type {
             };
         };
 
-        /// An `Option(Option(U))` as an `Option(U)`
+        /// Flattens one level of nesting, converting `Option(Option(U))` to `Option(U)`.
         pub const flatten = fn(&self): T {
             return match (self) {
                 .some(|inner|) => inner,
@@ -363,12 +363,12 @@ impl(T: type) Unwrappable for Option(T) {
     };
 }
 
-// Two options are equal when both are empty or both hold equal values
+// Two options are equal when both are empty or both hold equal values.
 impl(T: type) PartialEquatable for Option(T) where T: PartialEquatable {}
 
 impl(T: type) Equatable for Option(T) where T: Equatable {}
 
-// An empty option orders before any value
+// `.none` compares less than any `.some` value.
 impl(T: type) PartialComparable for Option(T) where T: PartialComparable {
     pub const partial_cmp = fn(&self, other: &@This()): Option(Order) {
         return match (.{ self, other }) {
@@ -394,32 +394,33 @@ impl(T: type) Comparable for Option(T) where T: Comparable {
 impl(T: type) Rewrappable for Option(T) {
     const From = void;
     pub const from_residual = fn(_: void): @This() {
-        return .{ .none = {} };
+        return .none;
     };
 }
 
 impl(T: type) Wrappable for Option(T) {
     const Output = T;
     pub const from_output = fn(v: T): @This() {
-        return .{ .some = v };
+        return .some(v);
     };
 }
 
-/// Values handed out one at a time, until `next` gives `.none`
+/// Produces a sequence of values one at a time until `next` returns `.none`.
 pub const Iterator = interface {
     Item: type;
 
-    /// The next value, or `.none` once there are no more
+    /// Returns the next value in the sequence, or `.none` when exhausted.
     pub const next = fn(&mut self): Option(Item);
 };
 
-/// What calling a `gen fn` gives backed by its body's `Frame`
+/// Wraps a `gen fn` body's `Frame`, resuming it to yield each value.
 pub const Generator = fn(comptime Frame: type, comptime T: type): type {
     return struct {
         frame: Frame,
         @cfg (safety) { started_at: usize }
 
-        /// Runs the body to its next `yield` and gives that value, or `.none` once it has finished
+        /// Resumes the generator until its next `yield` and returns that value, or `.none`
+        /// once finished.
         pub const next = fn(&mut self): Option(T) {
             @cfg (safety) {
                 self.check_place();
@@ -427,7 +428,8 @@ pub const Generator = fn(comptime Frame: type, comptime T: type): type {
             return @resume(^mut self.frame, false);
         };
 
-        /// Runs the pending `defer`s of a generator stopped at a `yield`, which then gives `.none`
+        /// Runs pending `defer`s for a generator suspended at a `yield`.
+        /// Subsequent `next` calls return `.none`.
         pub const deinit = fn(&mut self): void {
             @cfg (safety) {
                 self.check_place();
@@ -435,12 +437,10 @@ pub const Generator = fn(comptime Frame: type, comptime T: type): type {
             _ = @resume(^mut self.frame, true);
         };
         @cfg (safety) {
-            // A started body may hold addresses into its frame, so the generator can't move
+            // A started body may hold addresses into its frame, so the generator must not move.
             const check_place = fn(&mut self): void {
-                // At compile time the frame is a handle, which moving leaves whole
-                if comptime {
-                    return;
-                }
+                // At compile time the frame is an opaque handle, so moving the wrapper is safe.
+                if comptime return;
                 let here = @intFromPtr(^self.frame);
                 if (self.started_at == 0) {
                     self.started_at = here;
@@ -456,56 +456,56 @@ impl(F: type, T: type) Iterator for Generator(F, T) {
     const Item = T;
 }
 
-/// A future's answer to `poll`. Contains its output once `ready`, otherwise `pending`
+/// Result of polling a future or stream: `.ready` with a value, or `.pending` while waiting.
 pub const Poll = fn(comptime T: type): type {
     return union(enum) {
         ready: T,
         pending: void,
 
-        /// Whether it holds the output
+        /// Returns `true` if the poll result is `.ready`.
         pub const is_ready = fn(&self): bool {
             return self == .ready;
         };
     };
 };
 
-/// What a pending future calls once polling it again can help
+/// Handle used by a pending future or stream to notify the executor that it can make progress.
 pub const Waker = struct {
     pub ctx: ^mut opaque,
     pub wake_fn: extern fn(ctx: ^mut opaque): void,
 
-    /// Asks for the future holding this waker to be polled again
+    /// Schedules the associated task to be polled again.
     pub const wake = fn(&self): void {
         let wake_fn = self.wake_fn;
         wake_fn(self.ctx);
     };
 };
 
-/// What `poll` is given: the waker a pending future keeps
+/// Execution context passed to `poll`, carrying the task's `Waker`.
 pub const Context = struct {
     pub waker: Waker,
 };
 
-/// A value computed over several polls, as an `async fn`'s call is
+/// An asynchronous computation driven to completion via `poll`.
 pub const Future = interface {
     Output: type;
 
-    /// Runs until it finishes or has to wait, and then wakes `cx.waker` once polling can help
+    /// Polls the future until it completes or must wait, arranging to wake `cx.waker` when ready.
     pub const poll = fn(&mut self, cx: &mut Context): Poll(Output);
 
-    /// Asks the future to stop, which may take several polls
-    /// - `.some` when it finished anyway
-    /// - `.none` when it stopped
+    /// Requests cancellation of the future, which may take multiple polls.
+    /// - `.ready(.some(value))` if the future completed before stopping.
+    /// - `.ready(.none)` if the future stopped cleanly.
     pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(Output));
 };
 
-/// What calling an `async fn` gives: its body's `Frame`, run a poll at a time
+/// Wraps an `async fn` body's `Frame`, driving it with each poll.
 pub const AsyncFrame = fn(comptime Frame: type, comptime T: type): type {
     return struct {
         frame: Frame,
         @cfg (safety) { started_at: usize }
 
-        /// Runs the body until it finishes or awaits something that isn't ready
+        /// Polls the body until it completes or suspends on a pending `.await`.
         pub const poll = fn(&mut self, cx: &mut Context): Poll(T) {
             @cfg (safety) {
                 self.check_place();
@@ -519,8 +519,8 @@ pub const AsyncFrame = fn(comptime Frame: type, comptime T: type): type {
             };
         };
 
-        /// Runs the pending `defer`s and `errdefer`s of the `.await` it waits at after asking
-        /// that future to stop. One cancelled before its first poll stops immediately
+        /// Cancels the awaited inner future and runs pending `defer` and `errdefer` blocks.
+        /// Cancelling before the first poll completes immediately.
         pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(T)) {
             @cfg (safety) {
                 self.check_place();
@@ -528,7 +528,7 @@ pub const AsyncFrame = fn(comptime Frame: type, comptime T: type): type {
             return @resume(^mut self.frame, true, cx);
         };
 
-        /// Moves a future that hasn't been polled out of its place, leaving one that's finished
+        /// Moves an unpolled future out of `self`, leaving a finished placeholder behind.
         pub const take = fn(&mut self): @This() {
             @cfg (safety) {
                 if (self.started_at != 0) {
@@ -536,7 +536,7 @@ pub const AsyncFrame = fn(comptime Frame: type, comptime T: type): type {
                 }
             }
             let moved = *self;
-            // At compile time the copy holds the frame itself, so the place keeps none
+            // At compile time the copy owns the frame handle directly, so clear `self.frame`.
             if comptime {
                 self.frame = undefined;
                 return moved;
@@ -548,15 +548,13 @@ pub const AsyncFrame = fn(comptime Frame: type, comptime T: type): type {
             return moved;
         };
         @cfg (safety) {
-            // What `started_at` holds once `take` moved the future away, which no frame is at
+            // Sentinel stored in `started_at` after `take` moves the future (not a valid address).
             const TAKEN: usize = 1;
 
-            // A started body may hold addresses into its frame, so the future can't move
+            // A started body may hold addresses into its frame, so the future must not move.
             const check_place = fn(&mut self): void {
-                // At compile time the frame is a handle, which moving leaves whole
-                if comptime {
-                    return;
-                }
+                // At compile time the frame is an opaque handle, so moving the wrapper is safe.
+                if comptime return;
                 let here = @intFromPtr(^self.frame);
                 if (self.started_at == 0) {
                     self.started_at = here;
@@ -570,24 +568,24 @@ pub const AsyncFrame = fn(comptime Frame: type, comptime T: type): type {
     };
 };
 
-/// Gives items a poll at a time, waiting between them, as an `async gen fn` does
+/// Asynchronous sequence of items produced across polls, as returned by an `async gen fn`.
 pub const Stream = interface {
     Item: type;
 
-    /// Runs until the next item is ready, or the stream ends with `.none`, or it has to wait
+    /// Polls until the next item is ready, the stream ends (`.none`), or it needs to wait.
     pub const poll_next = fn(&mut self, cx: &mut Context): Poll(Option(Item));
 
-    /// Stops the stream and runs its pending `defer`s, which may take several polls
+    /// Stops the stream and runs its pending `defer`s, which may take multiple polls.
     pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(void);
 };
 
-/// What calling an `async gen fn` gives: its body's `Frame`, run to each item a poll at a time
+/// Wraps an `async gen fn` body's `Frame`, polling it to yield each item.
 pub const AsyncGenerator = fn(comptime Frame: type, comptime T: type): type {
     return struct {
         frame: Frame,
         @cfg (safety) { started_at: usize }
 
-        /// Runs the body to its next `yield`, or `.none` once it finishes
+        /// Polls the body until its next `yield`, or returns `.none` once it finishes.
         pub const poll_next = fn(&mut self, cx: &mut Context): Poll(Option(T)) {
             @cfg (safety) {
                 self.check_place();
@@ -595,7 +593,7 @@ pub const AsyncGenerator = fn(comptime Frame: type, comptime T: type): type {
             return @resume(^mut self.frame, false, cx);
         };
 
-        /// Stops where the body waits and runs its pending `defer`s, which may await
+        /// Cancels the stream at its suspension point and runs pending `defer`s (which may await).
         pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(void) {
             @cfg (safety) {
                 self.check_place();
@@ -603,12 +601,10 @@ pub const AsyncGenerator = fn(comptime Frame: type, comptime T: type): type {
             return if (@resume(^mut self.frame, true, cx).is_ready()) .ready else .pending;
         };
         @cfg (safety) {
-            // A started body may hold addresses into its frame, so the stream can't move
+            // A started body may hold addresses into its frame, so the stream must not move.
             const check_place = fn(&mut self): void {
-                // At compile time the frame is a handle, which moving leaves whole
-                if comptime {
-                    return;
-                }
+                // At compile time the frame is an opaque handle, so moving the wrapper is safe.
+                if comptime return;
                 let here = @intFromPtr(^self.frame);
                 if (self.started_at == 0) {
                     self.started_at = here;
@@ -624,13 +620,14 @@ impl(F: type, T: type) Stream for AsyncGenerator(F, T) {
     const Item = T;
 }
 
-/// The items of a stream of type `S`
+/// Extracts the yielded item type of stream type `S`.
 pub const Item = fn(comptime S: type): type {
     const ready = @typeInfo(return_type(@TypeOf(S.poll_next))).union.fields[0].type;
     return @typeInfo(ready).union.fields[0].type;
 };
 
-/// A future of a stream's next item, `.none` once it ends. Cancelling it cancels the stream
+/// Future resolving to a stream's next item, or `.none` when it ends.
+/// Cancelling this future cancels the underlying stream.
 pub const Next = fn(comptime S: type): type where S: Stream {
     return struct {
         stream: &mut S,
@@ -644,18 +641,19 @@ impl(S: type) Future for Next(S) where S: Stream {
         return self.stream.poll_next(cx);
     };
 
-    /// A stream stopped partway through an item can't go on, so the whole stream stops
+    /// Cancelling mid-item prevents resuming the stream, so cancel the entire stream.
     pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(Option(Item(S)))) {
         return if (self.stream.poll_cancel(cx).is_ready()) .ready(.none) else .pending;
     };
 }
 
-/// The next item of `stream`, or `.none` once it ends, which `for (s) |x| .await` takes each pass
+/// Returns a future for the next item of `stream` (or `.none` when ended),
+/// used by `for (s) |x| .await`.
 pub const next = fn(stream: &mut auto): Next(@typeInfo(@TypeOf(stream)).reference.child) {
     return .{ .stream = stream };
 };
 
-/// A future that stops a stream, running its pending `defer`s
+/// Future that cancels a stream and runs its pending `defer`s.
 pub const CancelStream = fn(comptime S: type): type where S: Stream {
     return struct {
         stream: &mut S,
@@ -669,20 +667,21 @@ impl(S: type) Future for CancelStream(S) where S: Stream {
         return self.stream.poll_cancel(cx);
     };
 
-    /// Stopping is already what it does, so it goes on until the stream has stopped
+    /// Continues polling cancellation until the stream finishes stopping.
     pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(void)) {
         return if (self.stream.poll_cancel(cx).is_ready()) .ready(.some) else .pending;
     };
 }
 
-/// Stops `stream` and runs its pending `defer`s, as a `for (s) |x| .await` that made it does
+/// Returns a future that cancels `stream` and runs its pending `defer`s.
+/// Called when leaving a `for (s) |x| .await` loop.
 pub const cancel_stream = fn(
     stream: &mut auto,
 ): CancelStream(@typeInfo(@TypeOf(stream)).reference.child) {
     return .{ .stream = stream };
 };
 
-/// Polls a future behind a `dyn`, as `.await` on one does
+/// Polls a type-erased `dyn Future` (used by the compiler when lowering `.await`).
 // NOLINTNEXTLINE(unused) used by sema
 const poll_dyn = fn(
     comptime T: type,
@@ -692,7 +691,7 @@ const poll_dyn = fn(
     return future.poll(cx);
 };
 
-/// Cancels a future behind a `dyn`, as `.await` on one does
+/// Cancels a type-erased `dyn Future` (used by the compiler when lowering `.await`).
 // NOLINTNEXTLINE(unused) used by sema
 const poll_cancel_dyn = fn(
     comptime T: type,
@@ -712,17 +711,17 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
         ok: T,
         err: E,
 
-        /// Whether it holds a success value
+        /// Returns `true` if the result is `.ok`.
         pub const is_ok = fn(&self): bool {
             return self == .ok;
         };
 
-        /// Whether it holds an error
+        /// Returns `true` if the result is `.err`.
         pub const is_err = fn(&self): bool {
             return self == .err;
         };
 
-        /// Whether it holds a success value that `pred` accepts
+        /// Returns `true` if the result is `.ok` and `pred` returns `true` for its value.
         pub const is_ok_and = fn(&self, pred: impl Fn(val: &T): bool): bool {
             return match (self) {
                 .ok(|&v|) => pred(v),
@@ -730,7 +729,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
             };
         };
 
-        /// Whether it holds an error that `pred` accepts
+        /// Returns `true` if the result is `.err` and `pred` returns `true` for its error.
         pub const is_err_and = fn(&self, pred: impl Fn(err: &E): bool): bool {
             return match (self) {
                 .ok => false,
@@ -738,23 +737,23 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
             };
         };
 
-        /// The success value as an option, none for an error
+        /// Converts to `Option`, returning `.some(v)` for `.ok(v)` and `.none` for `.err`.
         pub const ok_value = fn(&self): Option(T) {
             return match (self) {
-                .ok(|v|) => .{ .some = v },
+                .ok(|v|) => .some(v),
                 .err => .none,
             };
         };
 
-        /// The error as an option, none for a success value
+        /// Converts to `Option`, returning `.some(e)` for `.err(e)` and `.none` for `.ok`.
         pub const err_value = fn(&self): Option(E) {
             return match (self) {
                 .ok => .none,
-                .err(|e|) => .{ .some = e },
+                .err(|e|) => .some(e),
             };
         };
 
-        /// The success value. Panics on an error.
+        /// Returns the contained `.ok` value, panicking if the result is `.err`.
         pub const unwrap = fn(&self): T {
             return match (self) {
                 .ok(|v|) => v,
@@ -762,7 +761,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
             };
         };
 
-        /// The success value. Panics with `msg` on an error.
+        /// Returns the contained `.ok` value, panicking with `msg` if the result is `.err`.
         pub const expect = fn(&self, msg: []u8): T {
             return match (self) {
                 .ok(|v|) => v,
@@ -770,7 +769,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
             };
         };
 
-        /// The error. Panics on a success value.
+        /// Returns the contained `.err` value, panicking if the result is `.ok`.
         pub const unwrap_err = fn(&self): E {
             return match (self) {
                 .ok => @panic("called `unwrap_err` on a successful Result"),
@@ -778,7 +777,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
             };
         };
 
-        /// The error. Panics with `msg` on a success value.
+        /// Returns the contained `.err` value, panicking with `msg` if the result is `.ok`.
         pub const expect_err = fn(&self, msg: []u8): E {
             return match (self) {
                 .ok => @panic(msg),
@@ -786,7 +785,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
             };
         };
 
-        /// The success value, or `default` on an error
+        /// Returns the contained `.ok` value, or `default` if the result is `.err`.
         pub const unwrap_or = fn(&self, default: &T): T {
             return match (self) {
                 .ok(|v|) => v,
@@ -794,7 +793,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
             };
         };
 
-        /// The success value, or what `func` computes from the error
+        /// Returns the contained `.ok` value, or calls `func` with the error on `.err`.
         pub const unwrap_or_else = fn(&self, func: impl Fn(err: E): T): T {
             return match (self) {
                 .ok(|v|) => v,
@@ -802,7 +801,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
             };
         };
 
-        /// `func` applied to the success value, or `default` on an error
+        /// Applies `func` to the contained `.ok` value, or returns `default` if `.err`.
         pub const map_or = fn(
             &self,
             default: auto,
@@ -814,7 +813,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
             };
         };
 
-        /// `func` applied to the success value, or what `default` computes from the error
+        /// Applies `func` to the `.ok` value, or calls `default` with the error on `.err`.
         pub const map_or_else = fn(
             &self,
             default: impl Fn(err: E): auto,
@@ -826,7 +825,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
             };
         };
 
-        /// Calls `func` with the success value, if any, and returns the result unchanged
+        /// Calls `func` with a reference to the value if `.ok`, then returns `self` unchanged.
         pub const inspect = fn(&self, func: impl Fn(val: &T): void): @This() {
             match (self) {
                 .ok(|&v|) => func(v),
@@ -835,7 +834,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
             return *self;
         };
 
-        /// Calls `func` with the error, if any, and returns the result unchanged
+        /// Calls `func` with a reference to the error if `.err`, then returns `self` unchanged.
         pub const inspect_err = fn(&self, func: impl Fn(err: &E): void): @This() {
             match (self) {
                 .ok => {},
@@ -844,55 +843,55 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
             return *self;
         };
 
-        /// What `func` returns for the success value, a result itself, or the error
+        /// Calls `func` with the contained `.ok` value and returns its result, propagating `.err`.
         pub const and_then = fn(&self, func: impl Fn(val: T): auto): return_type(@TypeOf(func)) {
             return match (self) {
                 .ok(|v|) => func(v),
-                .err(|e|) => .{ .err = e },
+                .err(|e|) => .err(e),
             };
         };
 
-        /// The success value, or the result `func` computes from the error
+        /// Returns `.ok` unchanged, or calls `func` with the error and returns its result.
         pub const or_else = fn(&self, func: impl Fn(err: E): auto): return_type(@TypeOf(func)) {
             return match (self) {
-                .ok(|v|) => .{ .ok = v },
+                .ok(|v|) => .ok(v),
                 .err(|e|) => func(e),
             };
         };
 
-        /// A result referring to the success value or error in place
+        /// Returns a `Result` holding a reference to the contained value or error without copying.
         pub const as_ref = fn(&mut? self): Result(&mut? T, &mut? E) {
             return match (self) {
-                .ok(|&mut? v|) => .{ .ok = v },
-                .err(|&mut? e|) => .{ .err = e },
+                .ok(|&mut? v|) => .ok(v),
+                .err(|&mut? e|) => .err(e),
             };
         };
 
-        /// A `Result(Result(U, E), E)` as a `Result(U, E)`
+        /// Flattens one level of nesting, converting `Result(Result(U, E), E)` to `Result(U, E)`.
         pub const flatten = fn(&self): T {
             return match (self) {
                 .ok(|inner|) => inner,
-                .err(|e|) => .{ .err = e },
+                .err(|e|) => .err(e),
             };
         };
 
-        pub const map = fn(&self, func: impl Fn(val: T): auto): Result(
-            return_type(@TypeOf(func)),
-            E
-        ) {
+        pub const map = fn(
+            &self,
+            func: impl Fn(val: T): auto,
+        ): Result(return_type(@TypeOf(func)), E) {
             return match (self) {
-                .ok(|happy|) => .{ .ok = func(happy) },
-                .err(|sad|) => .{ .err = sad },
+                .ok(|happy|) => .ok(func(happy)),
+                .err(|sad|) => .err(sad),
             };
         };
 
-        pub const map_err = fn(&self, func: impl Fn(err: E): auto): Result(
-            T,
-            return_type(@TypeOf(func))
-        ) {
+        pub const map_err = fn(
+            &self,
+            func: impl Fn(err: E): auto,
+        ): Result(T, return_type(@TypeOf(func))) {
             return match (self) {
-                .ok(|happy|) => .{ .ok = happy },
-                .err(|sad|) => .{ .err = func(sad) },
+                .ok(|happy|) => .ok(happy),
+                .err(|sad|) => .err(func(sad)),
             };
         };
     };
@@ -909,7 +908,7 @@ impl(T: type, E: type) Unwrappable for Result(T, E) {
     };
 }
 
-// Two results are equal when both succeeded with equal values or both failed with equal errors
+// Two results are equal when both are `.ok` with equal values or both are `.err` with equal errors.
 impl(
     T: type,
     E: type
@@ -920,18 +919,18 @@ impl(T: type, E: type) Equatable for Result(T, E) where T: Equatable, E: Equatab
 impl(T: type, E: type) Rewrappable for Result(T, E) {
     const From = E;
     pub const from_residual = fn(r: E): @This() {
-        return .{ .err = r };
+        return .err(r);
     };
 }
 
 impl(T: type, E: type) Wrappable for Result(T, E) {
     const Output = T;
     pub const from_output = fn(v: T): @This() {
-        return .{ .ok = v };
+        return .ok(v);
     };
 }
 
-/// How one value orders against another. `std.cmp.Order` and `std.math.Order` are this type.
+/// Result of comparing two values. `std.cmp.Order` and `std.math.Order` alias this type.
 pub const Order = enum {
     /// Greater than (`>`)
     gt,
@@ -942,7 +941,7 @@ pub const Order = enum {
     /// Equal (`==`)
     eq,
 
-    /// `.lt` becomes `.gt` and `.gt` becomes `.lt`
+    /// Swaps `.lt` and `.gt`, leaving `.eq` unchanged.
     pub const reverse = fn(self): Order {
         return match (self) {
             .gt => .lt,
@@ -951,12 +950,12 @@ pub const Order = enum {
         };
     };
 
-    /// `self`, unless it's `.eq`, then `other`: orders by one key, then the next
+    /// Returns `self` if it is not `.eq`, otherwise `other` (chains comparisons by tie-breaker).
     pub const then = fn(self, other: Order): Order {
         return if (self == .eq) other else self;
     };
 
-    /// `then`, with the next order computed only when `self` is `.eq`
+    /// Like `then`, but evaluates `other` lazily only when `self` is `.eq`.
     pub const then_with = fn(self, other: impl Fn(): Order): Order {
         return if (self == .eq) other() else self;
     };
@@ -979,12 +978,12 @@ pub const Order = enum {
 };
 
 /// `==` and `!=`, which must be symmetric and transitive.
-/// Floats implement this, where NaN is equal to nothing.
+/// Floats implement this because `NaN` is not equal to itself.
 pub const PartialEquatable = interface {
-    /// Whether the two are equal.
-    /// - Fields marked with `std.cmp.Skip` are skipped
-    /// - Structs are compared in field declration order
-    /// - Union must be tagged and are compared by their tag, then their payload
+    /// Returns `true` if `self` and `other` are equal.
+    /// - Fields marked with `std.cmp.Skip` are skipped.
+    /// - Structs are compared in field declaration order.
+    /// - Unions must be tagged and are compared by tag, then payload.
     pub const eq = fn(&self, other: &@This()): bool {
         const T = @This();
         const info = @typeInfo(T);
@@ -1014,16 +1013,17 @@ pub const PartialEquatable = interface {
     };
 };
 
-/// `a == a` for every `a`, so the type is safe in a hash or a sort.
+/// Total equality (`a == a` for every `a`), required for hashing and sorting.
 pub const Equatable = interface : PartialEquatable {};
 
-/// `<`, `<=`, `>` and `>=`, with `.none` for values that can't be ordered.
-/// It must agree with `eq`.
+/// `<`, `<=`, `>`, and `>=`, returning `.none` for unordered values.
+/// Must be consistent with `eq`.
 pub const PartialComparable = interface : PartialEquatable {
-    /// How the two order if they do. A totally ordered type answers through `cmp`
-    /// - Fields marked with `std.cmp.Skip` are skipped
-    /// - Structs are compared in field declration order
-    /// - Union must be tagged and are compared by their tag, then their payload
+    /// Compares `self` and `other`, returning `.none` if they are unordered.
+    /// Types that implement `Comparable` delegate to `cmp`.
+    /// - Fields marked with `std.cmp.Skip` are skipped.
+    /// - Structs are compared in field declaration order.
+    /// - Unions must be tagged and are compared by tag, then payload.
     pub const partial_cmp = fn(&self, other: &@This()): Option(Order) {
         const T = @This();
         if comptime (@implements(T, Comparable)) return .some(self.cmp(other));
@@ -1061,12 +1061,12 @@ pub const PartialComparable = interface : PartialEquatable {
     };
 };
 
-/// A total order, agreeing with `eq`
+/// Total ordering, consistent with `eq`.
 pub const Comparable = interface : PartialComparable + Equatable {
-    /// How the two order
-    /// - Fields marked with `std.cmp.Skip` are skipped
-    /// - Structs are compared in field declration order
-    /// - Union must be tagged and are compared by their tag, then their payload
+    /// Compares `self` and `other`.
+    /// - Fields marked with `std.cmp.Skip` are skipped.
+    /// - Structs are compared in field declaration order.
+    /// - Unions must be tagged and are compared by tag, then payload.
     pub const cmp = fn(&self, other: &@This()): Order {
         const T = @This();
         const info = @typeInfo(T);
@@ -1097,17 +1097,17 @@ pub const Comparable = interface : PartialComparable + Equatable {
         } else @compileError(@typeName(T) ++ " can't take the default `cmp`; write it");
     };
 
-    /// The larger of the two, `self` when they're equal
+    /// Returns the larger of `self` and `other`, favoring `self` when equal.
     pub const max = fn(&self, other: &@This()): @This() {
         return if (self.cmp(other) == .lt) *other else *self;
     };
 
-    /// The smaller of the two, `self` when they're equal
+    /// Returns the smaller of `self` and `other`, favoring `self` when equal.
     pub const min = fn(&self, other: &@This()): @This() {
         return if (self.cmp(other) == .gt) *other else *self;
     };
 
-    /// `self` brought into `low..=high`
+    /// Clamps `self` to the inclusive range `low..=high`.
     pub const clamp = fn(&self, low: &@This(), high: &@This()): @This() {
         if (self.cmp(low) == .lt) return *low;
         if (self.cmp(high) == .gt) return *high;
@@ -1115,7 +1115,7 @@ pub const Comparable = interface : PartialComparable + Equatable {
     };
 };
 
-// A tuple compares element by element in order, and orders by its first elements that differ
+// Tuples compare element by element in declaration order.
 impl(Ts: type...) PartialEquatable for struct { Ts... } where Ts...: PartialEquatable {}
 
 impl(Ts: type...) Equatable for struct { Ts... } where Ts...: Equatable {}
@@ -1132,7 +1132,7 @@ impl(Ts: type...) PartialComparable for extern struct { Ts... } where Ts...: Par
 
 impl(Ts: type...) Comparable for extern struct { Ts... } where Ts...: Comparable {}
 
-// An anonymous struct, the type of an untyped `.{ .a = x }`, compares field by field in order
+// Anonymous structs (the type of an untyped `.{ .a = x }`) compare field by field in order.
 impl(T: type) PartialEquatable for T where (anonymous_with(T, PartialEquatable)) {}
 
 impl(T: type) Equatable for T where (anonymous_with(T, Equatable)) {}
@@ -1141,10 +1141,9 @@ impl(T: type) PartialComparable for T where (anonymous_with(T, PartialComparable
 
 impl(T: type) Comparable for T where (anonymous_with(T, Comparable)) {}
 
-/// Whether `T` is an anonymous struct, the type of an untyped `.{ .a = x }`, whose every field
-/// implements `I`
+/// Returns `true` if `T` is an anonymous struct (from `.{ .a = x }`) whose fields implement `I`.
 pub const anonymous_with = fn(comptime T: type, comptime I: type): bool {
-    // Its name is the cheap test, as `@typeInfo` resolves the fields of every type it is asked for
+    // Check the name prefix first to avoid resolving fields via `@typeInfo` for other types.
     const name = @typeName(T);
     if comptime (name.len < 2 or name[0] != '.' or name[1] != '{') return false;
     unroll for (@typeInfo(T).struct.fields) |field| {
@@ -1153,10 +1152,10 @@ pub const anonymous_with = fn(comptime T: type, comptime I: type): bool {
     return true;
 };
 
-/// Marks a field for the derived comparisons to leave out
+/// Field marker that excludes a field from derived equality and ordering comparisons.
 pub const Skip = struct {};
 
-/// Whether a `StructFieldInfo` or `UnionFieldInfo` carries the marker `M`
+/// Returns `true` if a `StructFieldInfo` or `UnionFieldInfo` carries the marker `M`.
 pub const has_marker = fn(comptime field: auto, comptime M: type): bool {
     unroll for (field.markers) |marker| {
         if comptime (marker == M) return true;
@@ -1164,7 +1163,7 @@ pub const has_marker = fn(comptime field: auto, comptime M: type): bool {
     return false;
 };
 
-/// Reports a field the default `method` can't compare, naming it
+/// Emits a compile error naming a field that does not implement the required comparison interface.
 const require_field = fn(
     comptime T: type,
     comptime name: []u8,
@@ -1178,7 +1177,7 @@ const require_field = fn(
     }
 };
 
-/// Reports an untagged union, whose active field the default `method` can't tell
+/// Emits a compile error if `T` is an untagged union, which cannot use derived comparisons.
 pub const require_tagged = fn(comptime T: type, comptime method: []u8): void {
     if comptime (!@typeInfo(T).union.tagged) {
         @compileError(@typeName(T) ++ " is an untagged union, so `" ++ method ++
@@ -1186,7 +1185,7 @@ pub const require_tagged = fn(comptime T: type, comptime method: []u8): void {
     }
 };
 
-/// The position of the variant named `tag` in the union `T`'s declaration
+/// Returns the declaration index of variant `tag` in union `T`.
 pub const tag_index = fn(comptime T: type, tag: []u8): usize {
     unroll for (@typeInfo(T).union.fields, 0..) |field, i| {
         if (tag == field.name) return i;
@@ -1194,7 +1193,7 @@ pub const tag_index = fn(comptime T: type, tag: []u8): usize {
     unreachable;
 };
 
-/// How two totally ordered values order, by their operators
+/// Compares two totally ordered values using `<`.
 const field_order = fn(a: &auto, b: &auto): Order {
     if comptime (@TypeOf(*a) == void) return .eq;
     if (*a < *b) return .lt;
@@ -1202,7 +1201,7 @@ const field_order = fn(a: &auto, b: &auto): Order {
     return .eq;
 };
 
-/// How two values order by their operators, none when they're neither ordered nor equal
+/// Compares two values using `<` and `==`, returning `.none` if they are unordered.
 const field_partial_order = fn(a: &auto, b: &auto): Option(Order) {
     if comptime (@TypeOf(*a) == void) return .some(.eq);
     if (*a < *b) return .some(.lt);
@@ -1211,7 +1210,7 @@ const field_partial_order = fn(a: &auto, b: &auto): Option(Order) {
     return .none;
 };
 
-// The operators the compiler lowers to `__ghoti_compare` for a type that isn't a primitive
+// Comparison operator tags lowered by the compiler to `__ghoti_compare` for non-primitive types.
 const CMP_EQ = 0;
 const CMP_NE = 1;
 const CMP_LT = 2;
@@ -1219,8 +1218,8 @@ const CMP_LE = 3;
 const CMP_GT = 4;
 const CMP_GE = 5;
 
-/// `a op b` for a type implementing the comparison interfaces, or for slices and arrays,
-/// compared element by element without copying unnecessarily
+/// Evaluates `a op b` for types implementing comparison interfaces, or element-wise for slices
+/// and arrays without copying.
 const __ghoti_compare = fn(comptime op: u8, a: &auto, b: &auto): bool {
     const info = @typeInfo(@TypeOf(*a));
     if comptime (info == .slice or info == .array) {
@@ -1237,7 +1236,7 @@ const __ghoti_compare = fn(comptime op: u8, a: &auto, b: &auto): bool {
     return order_holds(op, a.partial_cmp(b));
 };
 
-/// Whether two slices hold equal elements
+/// Returns `true` if `xs` and `ys` have the same length and equal elements.
 const elements_equal = fn(xs: auto, ys: auto): bool {
     if (xs.len != ys.len) return false;
     for (xs, ys) |x, y| {
@@ -1246,7 +1245,7 @@ const elements_equal = fn(xs: auto, ys: auto): bool {
     return true;
 };
 
-/// How two slices order lexicographically: by the first elements that differ, a prefix first
+/// Compares two slices lexicographically, ordering a prefix before a longer slice.
 const elements_order = fn(xs: auto, ys: auto): Option(Order) {
     let n = if (xs.len < ys.len) xs.len else ys.len;
     for (0..n) |i| {
@@ -1259,7 +1258,7 @@ const elements_order = fn(xs: auto, ys: auto): Option(Order) {
     return .some(.eq);
 };
 
-/// Whether the ordering operator `op` holds for `order`. Nothing holds for an unordered pair.
+/// Returns `true` if ordering operator `op` is satisfied by `order` (always `false` for `.none`).
 const order_holds = fn(comptime op: u8, order: Option(Order)): bool {
     let o = match (order) {
         .some(|v|) => v,
@@ -1275,7 +1274,7 @@ const order_holds = fn(comptime op: u8, order: Option(Order)): bool {
     };
 };
 
-/// Whether a type T is callable
+/// Returns `true` if type `T` is a function, or a pointer/reference to one.
 pub const callable = fn(comptime T: type): bool {
     return match comptime (@typeInfo(T)) {
         .function => true,
@@ -1285,7 +1284,7 @@ pub const callable = fn(comptime T: type): bool {
     };
 };
 
-/// The return type of a callable type, directly or through a `^` / `&`
+/// Extracts the return type of callable type `T` (unwrapping pointers and references).
 pub const return_type = fn(comptime T: type): type where (callable(T)) {
     const info = @typeInfo(T);
     if comptime (info == .pointer) return return_type(info.pointer.child);
@@ -1294,8 +1293,9 @@ pub const return_type = fn(comptime T: type): type where (callable(T)) {
     return info.function.return_type;
 };
 
-/// What a value means as the process's exit code, so `main` can return it: any type implementing
-/// this, or a `Result(S, E)` whose `E` implements it and whose `S` is `void` or implements it.
+/// Converts a value into a process exit code so `main` can return it.
+/// Supported directly for types implementing `ExitCode`, or for `Result(S, E)` where `E`
+/// implements `ExitCode` and `S` is `void` or implements `ExitCode`.
 pub const ExitCode = interface { pub const to_exit_code = fn(&self): i32; };
 
 impl ExitCode for i8 {
@@ -1358,20 +1358,20 @@ impl ExitCode for usize {
     };
 }
 
-/// What an `AnyError` knows about the error enum its value came from.
+/// Metadata describing the error enum an `AnyError` originated from.
 pub const ErrorInfo = struct {
-    /// The enum's name from `@typeName`
+    /// The enum's name as returned by `@typeName`.
     pub type_name: []u8,
-    /// The tables of the enums a `||` merge was built from, empty for any other enum
+    /// Metadata for the component enums of a `||` merge; empty for non-merged enums.
     pub sources: []^ErrorInfo,
     tag_name: fn(value: u64): Option([]u8),
 
-    /// The name of the variant whose tag is `value`, empty for an unnamed value
+    /// Returns the variant name matching `value`, or `.none` for an unnamed value.
     pub const name_of = fn(&self, value: u64): Option([]u8) {
         return self.tag_name(value);
     };
 
-    /// Whether `part` is the enum `whole` names or one that merge was built from, at any depth
+    /// Returns `true` if `part` equals `whole` or appears anywhere in its merge tree.
     pub const contains = fn(whole: ^ErrorInfo, part: ^ErrorInfo): bool {
         if (whole == part) return true;
         for (whole.sources) |source| {
@@ -1381,13 +1381,13 @@ pub const ErrorInfo = struct {
     };
 };
 
-/// `value` of the error enum `E` as the 64 bits an `AnyError` holds
+/// Encodes an error enum tag value into the 64-bit representation stored by `AnyError`.
 const error_bits = fn(value: comptime_int): u64 {
     if comptime (value < 0) return @bitCast(@as(i64, value));
     return @as(value);
 };
 
-/// The `ErrorInfo` table of the error enum `E`
+/// Generates the static `ErrorInfo` table for error enum `E`.
 const ErrorTable = fn(comptime E: type): type {
     return struct {
         const info = @typeInfo(E).enum;
@@ -1417,13 +1417,14 @@ const ErrorTable = fn(comptime E: type): type {
     };
 };
 
-/// Any error enum's value, with the enum it came from. Every error enum converts to it
-/// implicitly, so `?` passes any error up through a function returning `Result(T, AnyError)`.
+/// Type-erased error value paired with metadata for its originating error enum.
+/// Every error enum converts to `AnyError` implicitly, allowing `?` propagation in functions
+/// returning `Result(T, AnyError)`.
 @[derive(PartialEquatable, Equatable)] pub const AnyError = struct {
-    info: ^ErrorInfo, // A pointer to static memory
-    value: u64, /// The enum tag's bits
+    info: ^ErrorInfo, // Points to static `ErrorTable(E).table` storage.
+    value: u64, /// Raw 64-bit representation of the enum tag.
 
-    /// `e` as an `AnyError`, which the compiler does for every implicit conversion
+    /// Wraps an error enum value `e` as an `AnyError` (used for implicit conversions).
     pub const from = fn(comptime E: type, e: E): AnyError {
         const tag = @typeInfo(E).enum.tag_type;
         if comptime (@bitSizeOf(tag) > 64) {
@@ -1439,12 +1440,12 @@ const ErrorTable = fn(comptime E: type): type {
         return .{ .info = ^ErrorTable(E).table, .value = bits };
     };
 
-    /// The name of the enum the error came from
+    /// Returns the name of the originating error enum.
     pub const type_name = fn(self): []u8 {
         return self.info.type_name;
     };
 
-    /// The name of the error's variant, `_` for an unnamed value of a non-exhaustive enum
+    /// Returns the error variant's name, or `"_"` for an unnamed value in a non-exhaustive enum.
     pub const name = fn(self): []u8 {
         return match (self.info.name_of(self.value)) {
             .some(|tag|) => tag,
@@ -1452,8 +1453,9 @@ const ErrorTable = fn(comptime E: type): type {
         };
     };
 
-    /// The error as a value of `E`, when it came from `E`, from an enum `E` was merged from, or
-    /// from a merge `E` is part of, and `E` has its variant
+    /// Attempts to convert the error back to enum `E`.
+    /// Succeeds when `E` matches the error's enum, is part of its merge tree (or vice versa),
+    /// and contains the matching variant (or is the exact type for unnamed values).
     pub const downcast = fn(self, comptime E: type): Option(E) {
         let target = ^ErrorTable(E).table;
         if (!ErrorInfo.contains(self.info, target) and !ErrorInfo.contains(target, self.info)) {
@@ -1471,7 +1473,7 @@ const ErrorTable = fn(comptime E: type): type {
         return .none;
     };
 
-    /// Whether the error is one `downcast(E)` gives back
+    /// Returns `true` if `self.downcast(E)` succeeds.
     pub const is = fn(self, comptime E: type): bool {
         return self.downcast(E).is_some();
     };
@@ -1483,7 +1485,7 @@ impl ExitCode for AnyError {
     };
 }
 
-/// The conversion of an error enum's value to `AnyError` that the compiler inserts
+/// Compiler hook that implicitly converts an error enum value to `AnyError`.
 const __ghoti_any_error = fn(comptime E: type, e: E): AnyError {
     return .from(E, e);
 };
@@ -1519,9 +1521,9 @@ pub weak const require_handler = fn(_: []u8, _: SourceLocation): void {};
 
 pub weak const skip_handler = fn(_: []u8, _: SourceLocation): void {};
 
-/// Exact set of calling conventions ghoti supports.
+/// Calling conventions supported by ghoti.
 pub const CallConv = enum {
-    @"auto", /// ghoti's own, which promises nothing and is the default for a function C never calls
+    @"auto", /// Default unspecified convention for internal functions not called from C.
     c,
     sysv,
     win64,
@@ -1531,50 +1533,49 @@ pub const CallConv = enum {
     winapi,
 };
 
-/// How likely a branch is to run, for `@branchHint`
+/// Branch likelihood hint passed to `@branchHint`.
 pub const BranchHint = enum { none, likely, unlikely, cold, unpredictable };
 
-/// The build mode `--mode` selected
+/// Optimization mode selected via `--mode`.
 pub const OptimizeMode = enum { debug, release_safe, release_fast, release_small };
 
-/// How an `@[inline(...)]` function is inlined
+/// Inlining policy specified by `@[inline(...)]`.
 pub const Inline = enum {
     always,
     never,
     hint,
-    default, /// Leaves the choice to the optimizer
+    default, /// Leaves the decision to the optimizer.
 };
 
-/// Who outside the linked image can see a symbol, for `@[visibility(...)]`
+/// Symbol visibility outside the linked image, specified by `@[visibility(...)]`.
 pub const Visibility = enum {
     default,
     hidden,
-    protected, /// Exists only in ELF
+    protected, /// Supported only on ELF targets.
 };
 
 /// Whether another definition of an `@export`ed symbol may replace it at link time.
 pub const Linkage = enum { strong, @"weak" };
 
-/// How `@call(modifier, f, args...)` makes its call
+/// Call-site modifier passed to `@call(modifier, f, args...)`.
 pub const CallModifier = enum {
-    /// An ordinary call, as `f(args...)`
+    /// Standard call, equivalent to `f(args...)`.
     @"auto",
-    /// Never a tail call, so the return address names this call site
+    /// Disables tail-call optimization so the return address identifies this call site.
     never_tail,
-    /// Never inlined
+    /// Prevents inlining at this call site.
     never_inline,
-    /// Always a tail call. Requires:
-    /// - The call to be returned directly
-    /// - `f`'s signature to match the caller's
-    /// Otherwise a compiler error is raised
+    /// Requires a tail call (compile error otherwise).
+    /// - The call result must be returned directly.
+    /// - `f`'s signature must match the caller's.
     always_tail,
-    /// Always inlined at this call site. Otherwise a compiler error is raised
+    /// Requires inlining at this call site (compile error otherwise).
     always_inline,
-    /// Evaluated at compile time
+    /// Evaluates the call at compile time.
     compile_time,
 };
 
-/// How `@export(f, options)` defines `f` under another symbol name.
+/// Options for `@export(f, options)`, controlling the exported symbol's name and linkage.
 pub const ExportOptions = struct {
     pub name: [:0]u8,
     pub linkage: Linkage = .strong,
@@ -1583,37 +1584,38 @@ pub const ExportOptions = struct {
 
 pub const Signedness = enum : u1 { signed, unsigned };
 
-/// `@Int(signedness, bits)`'s shape
+/// Type descriptor for `@Int(signedness, bits)`.
 pub const IntInfo = struct {
     pub signedness: Signedness,
     pub bits: u16,
 };
 
-/// `@Float(bits)`'s shape
+/// Type descriptor for `@Float(bits)`.
 pub const FloatInfo = struct {
     pub bits: u16,
 };
 
-/// `@Pointer(child, is_mut, is_volatile, alignment)`'s and `@Reference(...)`'s shape
+/// Type descriptor for `@Pointer(child, is_mut, is_volatile, alignment)` and `@Reference(...)`.
 pub const PointerInfo = struct {
     pub child: type,
     pub is_mut: bool = false,
     pub is_volatile: bool = false,
-    /// The pointer's `align(n)`, empty for references or when it keeps the pointee's natural alignment.
+    /// Explicit `align(n)`, or `.none` for references and naturally aligned pointers.
     pub alignment: Option(usize) = .none,
 };
 
-/// `@Slice(child, sentinel, is_mut, is_volatile, alignment)`'s shape
+/// Type descriptor for `@Slice(child, sentinel, is_mut, is_volatile, alignment)`.
 pub const SliceInfo = struct {
     pub child: type,
     pub sentinel: bool = false,
     pub is_mut: bool = false,
     pub is_volatile: bool = false,
-    /// The slice's `align(n)`, empty when it keeps the element's natural alignment.
+    /// Explicit `align(n)`, or `.none` for naturally aligned slices.
     pub alignment: Option(usize) = .none,
 };
 
-/// `@Array(len, child, sentinel, is_volatile)`'s shape; an array is as mutable as the path to it
+/// Type descriptor for `@Array(len, child, sentinel, is_volatile)`.
+/// Mutability is inherited from the containing place.
 pub const ArrayInfo = struct {
     pub len: usize,
     pub child: type,
@@ -1621,24 +1623,24 @@ pub const ArrayInfo = struct {
     pub is_volatile: bool = false,
 };
 
-/// How `@reduce(op, v)` folds a vector's lanes into one value
+/// Reduction operation performed by `@reduce(op, v)` across a vector's lanes.
 pub const ReduceOp = enum {
-    add, /// This operation over float guarantees no order
-    mul, /// This operation over float guarantees no order
+    add, /// Evaluation order is unspecified for floats.
+    mul, /// Evaluation order is unspecified for floats.
     @"and",
     @"or",
     xor,
-    min, /// Skips NaN lanes
-    max, /// Skips NaN lanes
+    min, /// Ignores `NaN` lanes.
+    max, /// Ignores `NaN` lanes.
 };
 
-/// `@Vector(len, child)`'s shape
+/// Type descriptor for `@Vector(len, child)`.
 pub const VectorInfo = struct {
     pub len: usize,
     pub child: type,
 };
 
-/// The values a field's `@[excludes(first..=last)]` names, which the field never holds
+/// Inclusive value range excluded from a field by `@[excludes(first..=last)]`.
 pub const ExcludedRange = struct {
     pub first: comptime_int,
     pub last: comptime_int,
@@ -1647,48 +1649,48 @@ pub const ExcludedRange = struct {
 pub const StructFieldInfo = struct {
     pub name: []u8,
     pub @"type": type,
-    /// A pointer to the field's default value, cast through `^opaque`, empty when it has none.
+    /// Type-erased pointer to the field's default value, or `.none` if it has no default.
     pub default_value: Option(^opaque) = .none,
-    /// The field's `@[align(n)]`, empty when it keeps its type's natural alignment.
+    /// Explicit `@[align(n)]`, or `.none` for the field type's natural alignment.
     pub alignment: Option(usize) = .none,
-    /// Whether the field is `pub`, readable from other modules like a hand-written `pub` field.
+    /// Whether the field is `pub` and accessible from other modules.
     pub is_pub: bool = false,
-    /// The field's `@[mark(M)]` types, in written order.
+    /// Marker types attached via `@[mark(M)]`, in declaration order.
     pub markers: []type = &.{},
-    /// The field's `@[excludes(...)]`, empty when it may hold every value of its type.
+    /// Value range forbidden by `@[excludes(...)]`, or `.none` if all values are valid.
     pub excludes: Option(ExcludedRange) = .none,
-    /// Whether the field is `@[flatten]`, its own fields reachable from the struct.
+    /// Whether the field is marked `@[flatten]`, exposing its fields directly on the struct.
     pub is_flattened: bool = false,
 };
 
-/// `@Struct(fields, is_extern, is_packed, backing_bits)`'s shape
+/// Type descriptor for `@Struct(fields, is_extern, is_packed, backing_bits)`.
 pub const StructInfo = struct {
     pub fields: []StructFieldInfo,
     pub is_extern: bool = false,
     pub is_packed: bool = false,
-    /// A packed struct's backing integer width in bits, empty when it isn't packed.
+    /// Backing integer bit width for packed structs, or `.none` otherwise.
     pub backing_bits: Option(u32) = .none,
-    /// Whether it's a tuple, `struct { T0, T1 }`, whose fields are named `"0"`, `"1"`, ...
+    /// Whether this is a tuple (`struct { T0, T1 }`), with fields named `"0"`, `"1"`, etc.
     pub is_tuple: bool = false,
-    /// Whether it's structural, with no declaration: a tuple, or the type of an untyped
-    /// `.{ .a = x }`, whose fields are all public
+    /// Whether this is an anonymous structural type (tuple or untyped `.{ .a = x }`).
+    /// All fields of an anonymous struct are public.
     pub is_anonymous: bool = false,
 };
 
 pub const UnionFieldInfo = struct {
     pub name: []u8,
     pub @"type": type,
-    /// The variant's `@[mark(M)]` types, in written order.
+    /// Marker types attached via `@[mark(M)]`, in declaration order.
     pub markers: []type = &.{},
-    /// Whether the field is `@[flatten]`, its own fields reachable from the union.
+    /// Whether the field is marked `@[flatten]`, exposing its fields directly on the union.
     pub is_flattened: bool = false,
 };
 
-/// `@Union(fields, tagged, tag_type, is_extern, is_packed)`'s shape
+/// Type descriptor for `@Union(fields, tagged, tag_type, is_extern, is_packed)`.
 pub const UnionInfo = struct {
     pub fields: []UnionFieldInfo,
     pub tagged: bool,
-    /// The enum a `union(MyEnum)` is tagged by. Empty for anonymous tags and untagged unions
+    /// Tag enum for `union(MyEnum)`, or `.none` for anonymous-tag and untagged unions.
     pub tag_type: Option(type) = .none,
     pub is_extern: bool = false,
     pub is_packed: bool = false,
@@ -1699,42 +1701,42 @@ pub const EnumFieldInfo = struct {
     pub value: comptime_int,
 };
 
-/// `@Enum(tag_type, fields, exhaustive)`'s shape
+/// Type descriptor for `@Enum(tag_type, fields, exhaustive)`.
 pub const EnumInfo = struct {
     pub tag_type: type,
     pub fields: []EnumFieldInfo,
     pub exhaustive: bool = true,
-    /// The enums a `||` merge was built from, its left side first, empty for any other enum.
-    /// `@Enum` ignores it.
+    /// Component enums of a `||` merge (left operand first), or empty for non-merged enums.
+    /// Ignored by `@Enum`.
     pub merged_from: []type = &.{},
 };
 
-/// `@Fn(params, return_type, ...)`'s shape
+/// Type descriptor for `@Fn(params, return_type, ...)`.
 pub const FnInfo = struct {
     pub params: []type,
     pub return_type: type,
     pub variadic: bool = false,
     pub has_self: bool = false,
     pub @"callconv": CallConv = .auto,
-    /// `true` for a `{ctx, code}` callable
+    /// `true` if the callable uses a fat `{ctx, code}` representation.
     pub erased: bool = true,
-    /// The function's `@[inline(...)]`, or default
+    /// Inlining mode from `@[inline(...)]`.
     pub inline_mode: Inline = .default,
-    /// The function is marked `@[naked]`
+    /// Whether the function is marked `@[naked]`.
     pub naked: bool = false,
-    /// The function has `@[no_builtins]`
+    /// Whether the function is marked `@[no_builtins]`.
     pub no_builtins: bool = false,
-    /// The function's result can be discarded
+    /// Whether the return value may be silently discarded.
     pub discardable: bool = false,
-    /// Opened by `@branchHint(.cold)`.
+    /// Whether the function body starts with `@branchHint(.cold)`.
     pub cold: bool = false,
-    /// The function's `@[align(n)]`, empty for the target's default.
+    /// Explicit `@[align(n)]`, or `.none` for the target's default alignment.
     pub alignment: Option(usize) = .none,
-    /// The function's `@[visibility(...)]`.
+    /// Symbol visibility from `@[visibility(...)]`.
     pub visibility: Visibility = .default,
 };
 
-/// The compiler's type information as returned by `@typeInfo(T)`
+/// Compiler type reflection metadata returned by `@typeInfo(T)`.
 pub const TypeInfo = union(enum) {
     int: IntInfo,
     float: FloatInfo,

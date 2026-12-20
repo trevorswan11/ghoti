@@ -1,7 +1,7 @@
-//! A writer that strictly counts the number of bytes writen
+//! A writer that counts the number of bytes written without storing them.
 import std;
 
-/// Discards all data given, keeping track of only the amount received
+/// Discards all written bytes and records only the total byte count.
 pub const CountingWriter = struct {
     pub count: usize = 0,
 };

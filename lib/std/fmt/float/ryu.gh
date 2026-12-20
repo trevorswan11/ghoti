@@ -1,4 +1,4 @@
-//! Ryu's binary to shortest decimal conversion, the part of float formatting that finds the digits
+//! Ryu binary-to-decimal conversion: finds the shortest decimal digits that round-trip a float.
 //! Paper: https://dl.acm.org/doi/pdf/10.1145/3360595
 //! Ported from: https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/std/fmt/float.zig
 //! Zig is licensed under the MIT license
@@ -9,10 +9,10 @@ import "backend.gh" as backend;
 const Backend = backend.Backend;
 const pow5_bits = backend.pow5_bits;
 
-/// The exponent of a nan or inf, whose `mantissa` is nonzero exactly for nan
+/// Sentinel exponent for NaN and Inf; `mantissa` is nonzero if and only if the value is NaN.
 pub const SPECIAL_EXPONENT: i32 = 0x7fffffff;
 
-/// A float decomposed into `mantissa * 10^exponent`, with nan and inf flagged by `SPECIAL_EXPONENT`
+/// Float decomposed into `mantissa * 10^exponent`; NaN and Inf use `SPECIAL_EXPONENT`.
 pub const FloatDecimal = fn(comptime T: type): type where (T == u64 or T == u128) {
     return struct {
         pub mantissa: T,
@@ -21,7 +21,7 @@ pub const FloatDecimal = fn(comptime T: type): type where (T == u64 or T == u128
     };
 };
 
-/// The integer width Ryu works in for float type `T`, which is its backend's
+/// Unsigned integer type used by Ryu's backend for float type `T`.
 pub const DecimalInt = fn(comptime T: type): type {
     return Backend(T).T;
 };
@@ -44,8 +44,8 @@ pub const to_decimal = fn(
     );
 };
 
-/// Converts the raw bits of a binary float to its shortest round-trip decimal form,
-/// doing the wide arithmetic in the backend `B`'s integer type
+/// Converts raw binary float bits to their shortest round-trip decimal form using backend `B`'s
+/// integer width for wide arithmetic.
 pub const binary_to_decimal = fn(
     comptime B: type,
     bits: B.T,

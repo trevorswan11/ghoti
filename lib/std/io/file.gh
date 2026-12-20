@@ -1,4 +1,4 @@
-//! The core File abtraction over raw OS primitives
+//! Core `File` abstraction over OS file handles.
 import std;
 
 const Result = std.Result;
@@ -16,9 +16,9 @@ pub const OpenFlags = struct {
 pub const File = struct {
     pub handle: os.Handle,
 
-    /// Opens a file at the provided `path` with the options in `flags`
+    /// Opens a file at `path` with the options specified in `flags`.
     pub const open = fn(path: [:0]u8, flags: OpenFlags): Result(File, io.Error) {
-        // These cases cause some UB on both windows and POSIX
+        // Reject flag combinations with undefined or inconsistent behavior on Windows and POSIX.
         if (flags.exclusive and !flags.create) {
             return .err(.invalid_input);
         } else if (flags.truncate and flags.access == .read) {
@@ -40,7 +40,7 @@ pub const File = struct {
                 else if (flags.truncate) os.TRUNCATE_EXISTING
                 else os.OPEN_EXISTING;
 
-            // Permissive share mode to mirror posix
+            // Use permissive sharing flags to match POSIX semantics.
             let share: u32 = os.FILE_SHARE_READ | os.FILE_SHARE_WRITE | os.FILE_SHARE_DELETE;
             return match (os.open(path, access, share, disp, os.FILE_ATTRIBUTE_NORMAL)) {
                 .ok(|h|) => .ok(.{ .handle = h }),
@@ -58,14 +58,14 @@ pub const File = struct {
             if (flags.exclusive) oflags |= os.O_EXCL;
             let mode: os.mode_t = if (flags.create) 0o666u16 else 0u16;
             return match (os.open(path, oflags, mode)) {
-                // umask applies
+                // Process umask applies to the mode.
                 .ok(|h|) => .ok(.{ .handle = h }),
                 .err(|e|) => .err(.from_os(e)),
             };
         }
     };
 
-    /// Closes the file, propagating an ignorable error on failure
+    /// Closes the file handle and returns any OS error encountered.
     @[discardable] pub const close = fn(&self): Result(void, io.Error) {
         return match (os.close(self.handle)) {
             .ok => .ok,

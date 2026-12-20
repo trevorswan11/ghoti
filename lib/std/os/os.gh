@@ -1,7 +1,7 @@
 //! Raw OS primitives for the target platform with a defined backend implementation
 import std;
 
-/// Whether std has an OS backend for the target; the OS-dependent parts of std are gated on it
+/// Whether `std` has an OS backend for the target. OS-dependent APIs are gated on this flag.
 pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
     (os == .linux and (arch == .x86_64 or arch == .aarch64)));
 
@@ -73,7 +73,7 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
         @expect(after >= start + 2000000);
         @expect(monotonic_ns() >= after);
     }
-    /// Blocks the thread until `monotonic_ns` reads at least `deadline_ns`
+    /// Blocks the current thread until `monotonic_ns()` reaches at least `deadline_ns`
     pub const sleep_until_ns = backend.sleep_until_ns;
 
     pub const SEEK_SET = backend.SEEK_SET;
@@ -167,14 +167,14 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
 }
 
 @cfg (HAS_BACKEND) {
-    /// The thread-local storage the entry sets up: initial values, zeroed storage, an aligned block
+    /// Test fixtures for entry-point TLS setup: initialized, zeroed, and over-aligned variables
     @[testing] threadlocal let mut tls_counter: u64 = 41;
     @[testing] threadlocal let mut tls_zeroed: [4]u32 = @splat(0);
     @[testing, align(64)] threadlocal let mut tls_aligned: u8 = 9;
 
     @[testing] const TLS_ALIGN_GUARANTEE: usize = @cfgValue(
-        // dyld mallocs each thread's TLV block and ignores `__thread_data` alignment,
-        // so Darwin only guarantees malloc's 16
+        // dyld allocates each thread's TLV block with malloc and ignores `__thread_data` alignment,
+        // so Darwin only guarantees 16-byte alignment.
         os == .macos => 16,
         _ => 64,
     );

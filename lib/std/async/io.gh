@@ -1,16 +1,16 @@
-//! Readers and writers whose calls wait, and buffered ones over them
+//! Async `Reader` and `Writer` interfaces and buffered wrappers
 import std;
 
 const Error = std.io.Error;
 const Option = std.Option;
 const Result = std.Result;
 
-/// A byte source whose reads wait for data to arrive
+/// Asynchronous byte source
 pub const Reader = interface {
-    /// Reads into `buf`, waiting until something arrives, and gives how much, or `.none` at the end
+    /// Reads bytes into `buf`, waiting until data arrives; returns the count, or `.none` at EOF
     pub const read = async fn(&mut self, buf: []mut u8): Result(Option(usize), Error);
 
-    /// Reads until `buf` is full or the input ends, and gives how much it read
+    /// Reads until `buf` is full or EOF is reached, returning the total bytes read
     pub const read_all = async fn(&mut self, buf: []mut u8): Result(usize, Error) {
         let mut got: usize = 0;
         while (got < buf.len) {
@@ -21,7 +21,7 @@ pub const Reader = interface {
     };
 };
 
-/// Something read a buffer at a time, whose reads usually wait for data to arrive
+/// Test `Reader` that yields bytes in chunks of at most `step` bytes
 @[testing] const Chunks = struct {
     data: []u8,
     step: usize,
@@ -50,9 +50,9 @@ test Reader "read_all reads until the end, however small each read is" {
     @expect(std.async.block_on(read_everything())?);
 }
 
-/// A byte sink whose writes wait until they can be taken
+/// Asynchronous byte sink
 pub const Writer = interface {
-    /// Writes some of `buf`, waiting until any can be taken, and gives how much
+    /// Writes part of `buf`, waiting until writable, and returns the byte count written
     pub const write = async fn(&mut self, buf: []u8): Result(usize, Error);
 
     /// Writes all of `buf`
@@ -65,7 +65,7 @@ pub const Writer = interface {
     };
 };
 
-/// Keeps what's written, taking at most `step` bytes a write
+/// Test `Writer` that accepts at most `step` bytes per write into an internal buffer
 @[testing] const Sink = struct {
     got: [64]u8 = undefined,
     len: usize = 0,
@@ -93,15 +93,15 @@ test Writer "write_all writes everything, however little each write takes" {
     @expect(std.async.block_on(write_everything())?);
 }
 
-/// What `read_until` read: up to its delimiter, or less when `out` filled or the input ended
+/// Result of `read_until`: bytes up to the delimiter, or fewer if `out` filled or EOF was reached
 pub const Delimited = struct {
-    /// What was read, the delimiter included when it was found
+    /// Bytes read, including the delimiter when found
     pub bytes: []u8,
     /// Whether `bytes` ends at the delimiter
     pub complete: bool,
 };
 
-/// A `Reader` that reads `inner` a buffer at a time, so many small reads cost one of `inner`'s
+/// Wraps a `Reader` with an internal buffer to coalesce many small reads
 pub const BufferedReader = fn(comptime R: type): type where R: Reader {
     return struct {
         inner: &mut R,
@@ -111,18 +111,18 @@ pub const BufferedReader = fn(comptime R: type): type where R: Reader {
 
         const Self = @This();
 
-        /// Reads `inner` through `buf`, which needs room for at least one byte
+        /// Creates a buffered reader over `inner` using `buf`. Panics if `buf` is empty.
         pub const init = fn(inner: &mut R, buf: []mut u8): Self {
             if (buf.len == 0) @panic("a BufferedReader needs room to buffer");
             return .{ .inner = inner, .buf = buf };
         };
 
-        /// What's buffered and not yet read
+        /// Returns the buffered bytes that have not yet been read
         pub const buffered = fn(&self): []u8 {
             return self.buf[self.start..self.end];
         };
 
-        /// Refills an empty buffer, and tells whether anything is buffered
+        /// Refills the buffer if empty; returns `true` if buffered bytes are available
         const fill = async fn(&mut self): Result(bool, Error) {
             if (self.start < self.end) return .ok(true);
             let .some(|n|) = self.inner.read(self.buf).await? else return .ok(false);
@@ -131,7 +131,7 @@ pub const BufferedReader = fn(comptime R: type): type where R: Reader {
             return .ok(true);
         };
 
-        /// Reads through the next `delimiter` into `out`, or gives `.none` at the end of the input
+        /// Reads up to and including the next `delimiter` into `out`; returns `.none` at EOF
         pub const read_until = async fn(
             &mut self,
             delimiter: u8,
@@ -152,14 +152,15 @@ pub const BufferedReader = fn(comptime R: type): type where R: Reader {
             return .ok(.some(.{ .bytes = out[..len], .complete = false }));
         };
 
-        /// Reads a line with its `\n`, or gives `.none` at the end of the input. A `\r` before
-        /// the `\n` is left for the caller
+        /// Reads a line including its trailing `\n`, or returns `.none` at EOF.
+        /// A preceding `\r` is left in the returned bytes.
         pub const read_line = async fn(&mut self, out: []mut u8): Result(Option(Delimited), Error) {
             return self.read_until('\n', out).await;
         };
 
-        /// Each line as `read_line` gives it, read into `out` in turn, so a line is gone once
-        /// the next one is read. A failed read is the last item
+        /// Yields each line produced by `read_line`, reusing `out` as the buffer.
+        /// - Reading the next line overwrites the previous one.
+        /// - A read error is returned as the final item.
         pub const lines = async gen fn(&mut self, out: []mut u8): Result(Delimited, Error) {
             loop {
                 match (self.read_line(out).await) {
@@ -180,7 +181,7 @@ pub const BufferedReader = fn(comptime R: type): type where R: Reader {
 impl(R: type) Reader for BufferedReader(R) where R: Reader {
     pub const read = async fn(&mut self, buf: []mut u8): Result(Option(usize), Error) {
         if (self.start == self.end) {
-            // A read as large as the buffer skips it rather than copying through it
+            // Bypass the internal buffer when `buf` is at least as large
             if (buf.len >= self.buf.len) return self.inner.read(buf).await;
             if (!self.fill().await?) return .ok(.none);
         }
@@ -196,7 +197,7 @@ impl(R: type) Reader for BufferedReader(R) where R: Reader {
     let mut space: [8]u8 = undefined;
     let mut reader = BufferedReader(Chunks).init(&mut src, space[..]);
     let mut line: [16]u8 = undefined;
-    // Each line is read into `line`, so it's checked before the next one replaces it
+    // Each call reuses `line`, so inspect each line before reading the next
     let .some(|a|) = reader.read_line(line[..]).await? else return .ok(false);
     let first = a.complete and std.mem.eql(u8, a.bytes, "first\n");
     let .some(|b|) = reader.read_line(line[..]).await? else return .ok(false);
@@ -214,7 +215,7 @@ test BufferedReader "reads line by line across its inner reads" {
 @[testing] const each_line = async fn(): Result(bool, Error) {
     let mut src: Chunks = .{ .data = "one\ntwo\nthree", .step = 3 };
     let mut space: [4]u8 = undefined;
-    let mut reader = BufferedReader(Chunks).init(&mut src, space[..]);
+    let mut reader: BufferedReader(Chunks) = .init(&mut src, space[..]);
     let mut line: [8]u8 = undefined;
     let mut count: usize = 0;
     let mut lengths: usize = 0;
@@ -238,7 +239,7 @@ test BufferedReader "lines gives each line to a `for` loop over it" {
         if (!std.mem.eql(u8, read?.bytes, "one\n")) return .ok(false);
         break;
     }
-    // Leaving early stops the lines, and what they didn't read stays in the reader
+    // Breaking early leaves unread bytes in the buffered reader
     let .some(|rest|) = reader.read_line(line[..]).await? else return .ok(false);
     return .ok(std.mem.eql(u8, rest.bytes, "two\n"));
 };
@@ -278,8 +279,8 @@ test BufferedReader "a line longer than its output comes back in parts" {
     @expect(std.async.block_on(cut_short())?);
 }
 
-/// A `Writer` that gathers writes in a buffer before writing them to `inner`. `flush` writes
-/// what it holds, and must be called before it's dropped
+/// Wraps a `Writer` with an internal buffer to coalesce small writes.
+/// Call `flush` before dropping to write any remaining buffered bytes.
 pub const BufferedWriter = fn(comptime W: type): type where W: Writer {
     return struct {
         inner: &mut W,
@@ -288,18 +289,18 @@ pub const BufferedWriter = fn(comptime W: type): type where W: Writer {
 
         const Self = @This();
 
-        /// Writes to `inner` through `buf`, which needs room for at least one byte
+        /// Creates a buffered writer over `inner` using `buf`. Panics if `buf` is empty.
         pub const init = fn(inner: &mut W, buf: []mut u8): Self {
             if (buf.len == 0) @panic("a BufferedWriter needs room to buffer");
             return .{ .inner = inner, .buf = buf };
         };
 
-        /// What's gathered and not yet written
+        /// Returns the buffered bytes that have not yet been flushed
         pub const buffered = fn(&self): []u8 {
             return self.buf[..self.len];
         };
 
-        /// Writes everything gathered to `inner`
+        /// Writes all buffered bytes to `inner`
         pub const flush = async fn(&mut self): Result(void, Error) {
             let held = self.len;
             self.len = 0;
@@ -309,10 +310,10 @@ pub const BufferedWriter = fn(comptime W: type): type where W: Writer {
 };
 
 impl(W: type) Writer for BufferedWriter(W) where W: Writer {
-    /// Takes all of `buf`, writing to `inner` only once the buffer is full
+    /// Buffers `buf`, flushing to `inner` when the buffer does not have enough space
     pub const write = async fn(&mut self, buf: []u8): Result(usize, Error) {
         if (buf.len > self.buf.len - self.len) self.flush().await?;
-        // A write as large as the buffer goes straight through
+        // Bypass the internal buffer when `buf` is at least as large
         if (buf.len >= self.buf.len) {
             self.inner.write_all(buf).await?;
             return .ok(buf.len);

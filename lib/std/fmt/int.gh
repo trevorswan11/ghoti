@@ -32,8 +32,8 @@ test digit_to_char {
     @expect(digit_to_char(35, .lower) == 'z');
 }
 
-/// The value of `c` as a digit in `base`, which must be in [2, 36].
-/// Digits past 9 are letters in either case. The inverse of `digit_to_char`
+/// Parses `c` as a digit in `base` (must be in `[2, 36]`).
+/// Accepts both uppercase and lowercase letters for digits >= 10. Inverse of `digit_to_char`.
 pub const char_to_digit = fn(c: u8, base: u8): std.Option(u8) {
     @assert(base >= 2 and base <= 36, "char_to_digit base must be in [2, 36]");
     let value: u8 = match (c) {
@@ -60,8 +60,8 @@ test char_to_digit {
     @expect(char_to_digit(' ', 10) == .none);
 }
 
-/// Formats an integer in an explicit radix and case.
-/// Only the padding, sign, and alt fields of `spec` are used, `spec.kind` is ignored
+/// Formats an integer in an explicit radix and letter case.
+/// Uses only the padding, sign, and `alt` fields of `spec`; `spec.kind` is ignored.
 pub const format_radix = fn(
     w: &mut dyn std.io.Writer,
     value: auto,
@@ -72,11 +72,11 @@ pub const format_radix = fn(
     @assert(base >= 2, "Base must be at least 2");
     const value_info = @typeInfo(@TypeOf(value)).int;
 
-    // The type must have the same size as `base` or be wider in order for the division to work
+    // Widen narrow integers to at least 8 bits so `base` fits for division.
     const min_int_bits = @max(value_info.bits, 8u16);
     const MinInt = @Int(.unsigned, min_int_bits);
 
-    // The worst case in terms of space needed is base 2, plus 1 for the sign and 2 for the alt prefix
+    // Worst-case buffer size: base-2 digits plus 1 byte for sign and 2 bytes for the radix prefix.
     let mut buf: [1 + 2 + @max(value_info.bits, 1u16)]u8 = undefined;
 
     let mut is_negative = false;
@@ -87,7 +87,7 @@ pub const format_radix = fn(
             is_negative = value < 0;
             break :blk if (is_negative) 0 -% bits else bits;
         } else {
-            // `usize` is its own type, distinct from the `u64` that `@Int` builds
+            // Cast explicitly because `usize` is distinct from `@Int(.unsigned, bits)`.
             break :blk @intCast(MinInt, value);
         }
     };
@@ -142,7 +142,7 @@ pub const format_radix = fn(
     return std.fmt.pad_number(w, spec, buf[index..], digits_start - index);
 };
 
-/// Formats `value` in `base` with `format_radix` and expects `expected`
+/// Calls `format_radix` into a scratch buffer and asserts the output equals `expected`.
 @[testing] const check_radix = fn(value: auto, base: u8, case: std.fmt.Case, expected: []u8): void {
     let mut backing: [32]u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
@@ -150,7 +150,7 @@ pub const format_radix = fn(
     @expect(expected == backing[..stream.pos]);
 };
 
-/// Formats `value` with `format` and expects `expected`
+/// Calls `format` into a scratch buffer and asserts the output equals `expected`.
 @[testing] const check_fmt = fn(value: auto, spec: std.fmt.Spec, expected: []u8): void {
     let mut backing: [64]u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
@@ -187,7 +187,7 @@ test format_radix "other bases" {
     check_radix(-255i64, 16, .lower, "-ff");
 }
 
-/// Formats an integer according to `spec.kind`, defaulting to base 10
+/// Formats an integer according to `spec.kind`, defaulting to decimal (`.d`).
 pub const format = fn(
     w: &mut dyn std.io.Writer,
     value: auto,
@@ -258,7 +258,7 @@ test format "kinds and alt prefixes" {
     check_fmt(5i32, .{ .precision = .some(3) }, "5");
 }
 
-/// Formats `value` with `format` and expects it to fail with `expected`
+/// Calls `format` into a scratch buffer and asserts it fails with `expected`.
 @[testing]
 const check_fmt_err = fn(value: auto, spec: std.fmt.Spec, expected: std.fmt.Error): void {
     let mut backing: [64]u8 = undefined;

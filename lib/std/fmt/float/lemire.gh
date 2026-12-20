@@ -1,5 +1,5 @@
-//! The Eisel-Lemire algorithm, which rounds nearly every decimal to `f16`, `f32` or `f64` from a
-//! 128-bit approximation of its power of five
+//! Eisel-Lemire fast-path algorithm for converting decimals to `f16`, `f32`, or `f64` using a
+//! 128-bit power-of-five approximation.
 //! Paper: https://arxiv.org/abs/2101.11408 ("Number Parsing at a Gigabyte per Second", sections 5-6)
 //! References: https://codeberg.org/ziglang/zig/src/tag/0.17.1/lib/std/fmt/parse_float/convert_eisel_lemire.zig
 //!             https://github.com/rust-lang/rust/blob/1.88.0/library/core/src/num/dec2flt/lemire.rs
@@ -37,8 +37,8 @@ const Limits = fn(comptime T: type): type {
     };
 };
 
-/// Rounds `w * 10^q` to `T`, or returns `none` when it is too close to halfway between two
-/// floats to tell from 128 bits. Exactly halfway values round to even
+/// Rounds `w * 10^q` to `T` (ties to even), or returns `.none` if a 128-bit approximation is
+/// insufficient to decide rounding.
 pub const convert = fn(comptime T: type, q: i64, w: u64): Option(Fp) {
     const L = Limits(T);
     const explicit_bits = std.math.float_fractional_bits(T);
@@ -127,8 +127,8 @@ const full_mul = fn(a: u64, b: u64): Product {
     return .{ .lo = @truncate(u64, x), .hi = @truncate(u64, x >> 64) };
 };
 
-/// Approximates `w * 5^q` in 128 bits, the high word holding the most significant bits.
-/// Only the top `precision` bits of the high word need to be right
+/// Approximates `w * 5^q` as a 128-bit product (`hi` holds the most significant 64 bits).
+/// Guarantees accuracy for the top `precision` bits of `hi`.
 const product_approx = fn(q: i64, w: u64, comptime precision: comptime_int): Product {
     @assert(q >= tables.SMALLEST_POWER_OF_FIVE and q <= tables.LARGEST_POWER_OF_FIVE);
     const mask: u64 = 0xffff_ffff_ffff_ffff >> precision;

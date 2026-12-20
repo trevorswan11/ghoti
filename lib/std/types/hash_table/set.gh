@@ -22,7 +22,7 @@ const HashTable = table_.HashTable;
 ///
 /// As with the `HashMap` type, a `HashSet` requires that the elements
 /// implement the `Equatable` and `Hashable` traits. This can frequently be achieved by
-/// using `#[derive(Equatable, Hashable)]`. If you implement these yourself,
+/// using `@[derive(Equatable, Hashable)]`. If you implement these yourself,
 /// it is important that the following property holds:
 ///
 /// ```text
@@ -45,12 +45,12 @@ pub const HashSet = fn(
 
         const Self = @This();
 
-        /// An empty set, which allocates nothing
+        /// Creates an empty set without allocating.
         pub const new = fn(): Self {
             return .{ .table = .new(), .seed = .none };
         };
 
-        /// An empty set that hashes with `seed` instead of a random one.
+        /// Creates an empty set that hashes with `seed` instead of a random seed.
         pub const with_seed = fn(seed: NonZero(u64)): Self {
             return .{ .table = .new(), .seed = .some(seed) };
         };
@@ -73,10 +73,9 @@ pub const HashSet = fn(
             self.table.deinit(allocator);
         };
 
-        /// A read-only view of the set, which a `const` can hold to keep a table built at
-        /// compile time and search it at runtime.
-        ///
-        /// The set must not change while it's in use.
+        /// A read-only view of a set that can be stored in a `const`.
+        /// Useful for building a set at compile time and querying it at runtime.
+        /// The set must not be modified while the view is in use.
         pub const Frozen = struct {
             table: table_.FrozenTable(K),
             seed: u64,
@@ -123,12 +122,12 @@ pub const HashSet = fn(
             };
         };
 
-        /// A read-only view of the set which a `const` can hold.
+        /// Returns a read-only view of the set that can be stored in a `const`.
         pub const frozen = fn(&self): Frozen {
             return .{ .table = self.table.frozen(), .seed = self.hash_seed() };
         };
 
-        /// The hash of a value.
+        /// Returns the hash of `value` using the set's seed.
         pub const hash = fn(&self, value: &auto): u64 where
             std.meta.Child(@TypeOf(value)): Hashable {
             let mut h = H.new(self.hash_seed());
@@ -140,7 +139,7 @@ pub const HashSet = fn(
             return if (self.seed) |seed| seed.get() else 0;
         };
 
-        /// Settles the seed before the first value goes in.
+        /// Initializes the hash seed if it has not been set yet.
         const settle_seed = fn(&mut self): void {
             if (self.seed.is_some()) return;
             if comptime {
@@ -154,7 +153,7 @@ pub const HashSet = fn(
             }
         };
 
-        /// The stored value equivalent to `q`.
+        /// Returns a reference to the stored value equivalent to `q`.
         const find = fn(
             &self,
             q: &auto,
@@ -169,7 +168,7 @@ pub const HashSet = fn(
             return self.table.find(self.hash(q), eq);
         };
 
-        /// Whether a value equal to `value` is stored, for lookups of the set's own values.
+        /// Checks whether a value equal to `value` is stored in the set.
         const has_value = fn(&self, value: &K): bool {
             if (self.table.is_empty()) return false;
             let eq = fn(stored: &K): bool {
@@ -301,8 +300,8 @@ pub const HashSet = fn(
             return .{ .inner = other.table.iter(), .other = self };
         };
 
-        /// Returns an iterator over the values in `self` or `other`, each once, walking the
-        /// larger set whole.
+        /// Returns an iterator over the values in `self` or `other` without duplicates,
+        /// iterating over the larger set first.
         ///
         /// Neither set may change while the iterator is in use.
         pub const @"union" = fn(&self, other: &Self): Union(K, H) {
@@ -335,7 +334,8 @@ pub const HashSet = fn(
         /// Inserts `value` if an equal one isn't there yet, and returns a reference to the
         /// stored value.
         ///
-        /// When one was, `value` isn't stored, so the caller frees anything it owns.
+        /// If an equal value already exists, `value` is not stored;
+        /// the caller must free anything it owns.
         pub const get_or_insert = fn(
             &mut self,
             allocator: Allocator,
@@ -347,9 +347,9 @@ pub const HashSet = fn(
             });
         };
 
-        /// Returns a reference to the stored value equivalent to `q`, first inserting what
-        /// `make` returns if there is none. `make` isn't called otherwise, and must return a
-        /// value equal to `q`.
+        /// Returns a reference to the stored value equivalent to `q`, inserting `make()` if
+        /// missing. `make` is not called when a matching value exists, and must return a value
+        /// equivalent to `q`.
         pub const get_or_insert_with = fn(
             &mut self,
             allocator: Allocator,
@@ -364,7 +364,7 @@ pub const HashSet = fn(
             return .ok(self.insert_new(allocator, value)?);
         };
 
-        /// Returns the entry for `value` to look at or change in place.
+        /// Returns the entry for `value` for in-place inspection or modification.
         ///
         /// This reserves room for one more value up front, so inserting into a vacant entry
         /// can't fail.
@@ -415,8 +415,8 @@ pub const HashSet = fn(
 
         /// Inserts `value`, returning `true` if no equal value was there.
         ///
-        /// When one was, the stored value is kept and `value` isn't stored, so the caller frees
-        /// anything it owns. `replace` swaps the stored one out instead.
+        /// If an equal value already exists, it is kept and `value` is not stored;
+        /// the caller must free anything `value` owns. Use `replace` to swap it instead.
         pub const insert = fn(
             &mut self,
             allocator: Allocator,
@@ -514,7 +514,7 @@ pub const HashSet = fn(
             return .ok(inserted.into_mut());
         };
 
-        /// The hash of a stored value under `seed`.
+        /// Returns the hash of `value` using `seed`.
         const hash_value = fn(seed: u64, value: &K): u64 {
             let mut h = H.new(seed);
             value.hash(&mut h);
@@ -525,7 +525,7 @@ pub const HashSet = fn(
 
 @[testing] const Set = HashSet(i32);
 
-/// A set of `items`.
+/// Creates a set containing `items`.
 @[testing] const of = fn(items: []i32): Result(Set, AllocError) {
     let mut set: Set = .new();
     for (items) |item| {
@@ -1024,12 +1024,12 @@ pub const Iter = fn(comptime K: type): type {
     return struct {
         inner: table_.Iter(K, &K),
 
-        /// The next value.
+        /// Returns the next value.
         pub const next = fn(&mut self): Option(&K) {
             return self.inner.next();
         };
 
-        /// The number of values left to yield.
+        /// Returns the number of values left to yield.
         @[inline(.always)] pub const len = fn(&self): usize {
             return self.inner.len();
         };
@@ -1046,7 +1046,7 @@ pub const Drain = fn(comptime K: type): type {
             return self.inner.next();
         };
 
-        /// The number of values left to yield.
+        /// Returns the number of values left to yield.
         @[inline(.always)] pub const len = fn(&self): usize {
             return self.inner.len();
         };
@@ -1075,7 +1075,7 @@ pub const Difference = fn(comptime K: type, comptime H: type): type {
         inner: table_.Iter(K, &K),
         other: &HashSet(K, H),
 
-        /// The next value missing from the other set.
+        /// Returns the next value not present in the other set.
         pub const next = fn(&mut self): Option(&K) {
             while (self.inner.next()) |value| {
                 if (!self.other.has_value(value)) return .some(value);
@@ -1092,7 +1092,7 @@ pub const SymmetricDifference = fn(comptime K: type, comptime H: type): type {
         first: Difference(K, H),
         second: Difference(K, H),
 
-        /// The next value in only one of the sets.
+        /// Returns the next value present in exactly one of the sets.
         pub const next = fn(&mut self): Option(&K) {
             if (self.first.next()) |value| return .some(value);
             return self.second.next();
@@ -1106,7 +1106,7 @@ pub const Intersection = fn(comptime K: type, comptime H: type): type {
         inner: table_.Iter(K, &K),
         other: &HashSet(K, H),
 
-        /// The next value in both sets.
+        /// Returns the next value present in both sets.
         pub const next = fn(&mut self): Option(&K) {
             while (self.inner.next()) |value| {
                 if (self.other.has_value(value)) return .some(value);
@@ -1122,7 +1122,7 @@ pub const Union = fn(comptime K: type, comptime H: type): type {
         first: Iter(K),
         second: Difference(K, H),
 
-        /// The next value in either set.
+        /// Returns the next value present in either set.
         pub const next = fn(&mut self): Option(&K) {
             if (self.first.next()) |value| return .some(value);
             return self.second.next();

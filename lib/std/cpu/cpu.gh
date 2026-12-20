@@ -1,7 +1,7 @@
-//! The features of the CPU a program runs on, found at runtime.
+//! Runtime CPU feature detection.
 //!
-//! `builtin.cpu` is the CPU code is compiled for; `detect` asks the machine itself, so a
-//! `@[target_features(...)]` function can be called only where it is safe to.
+//! `builtin.cpu` describes the CPU the code was compiled for, whereas `detect` queries
+//! the running machine so `@[target_features(...)]` functions are only called when supported.
 import std;
 
 pub const Cpu = builtin.Cpu;
@@ -9,7 +9,7 @@ pub const CpuFeature = builtin.CpuFeature;
 pub const CpuFeatureSet = builtin.CpuFeatureSet;
 pub const target = builtin.cpu;
 
-/// A well-informed estimate of the cache line size for the CPU the compiled for
+/// Estimated cache line size in bytes for the target CPU.
 pub const CACHE_LINE_SIZE = @cfgValue(
     // x86_64: Starting from Intel's Sandy Bridge, the spatial prefetcher pulls in pairs of 64-byte cache lines at a time.
     // - https://www.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-optimization-manual.pdf
@@ -46,11 +46,12 @@ pub const CACHE_LINE_SIZE = @cfgValue(
     _ => 64,
 );
 
-/// The CPU features of the machine running this code: the compiled-for features of
-/// `builtin.cpu`, plus every one the hardware and OS report on top of them.
+/// Returns the CPU features supported by the running machine.
 ///
-/// Only x86, and AArch64 on Linux, macOS, and Windows, report extra features; elsewhere this is
-/// `builtin.cpu.features`.
+/// Starts from the compile-time features in `builtin.cpu.features` and adds any
+/// additional features reported by the hardware and OS. Runtime detection is
+/// implemented for x86 and for AArch64 on Linux, macOS, and Windows; on other
+/// targets, this returns `builtin.cpu.features`.
 pub const detect = fn(): builtin.CpuFeatureSet {
     let mut set = builtin.cpu.features;
     @cfg (arch == .x86_64 or arch == .x86) {
@@ -76,7 +77,7 @@ test detect "finds every feature the code was compiled for" {
     }
 }
 
-/// Whether bit `n` of `word` is set
+/// Returns whether bit `n` of `word` is set.
 const bit = fn(word: u64, n: u6): bool {
     return ((word >> @as(u64, n)) & 1) != 0;
 };
@@ -103,7 +104,7 @@ const bit = fn(word: u64, n: u6): bool {
             return .{ .eax = a, .ebx = b, .ecx = c, .edx = d };
         };
 
-        /// The register state the OS saves on a context switch (XCR0)
+        /// Returns the extended register state mask the OS saves on context switch (XCR0).
         const xgetbv = fn(): u64 {
             let mut lo: u32 = 0;
             let mut hi: u32 = 0;
@@ -134,8 +135,8 @@ const bit = fn(word: u64, n: u6): bool {
             }
 
             let l1 = cpuid(1, 0);
-            // AVX state is usable only when the OS saves the YMM registers; AVX-512 also needs
-            // the opmask and ZMM state, and AMX the tile state
+            // AVX requires OS support for saving YMM registers.
+            // AVX-512 also requires opmask and ZMM state; AMX requires tile state.
             let xcr0: u64 = if (bit(@as(u64, l1.ecx), 27)) xgetbv() else 0;
             let avx_state = (xcr0 & 0x6) == 0x6;
             let avx512_state = avx_state and (xcr0 & 0xE0) == 0xE0;
@@ -275,7 +276,7 @@ const bit = fn(word: u64, n: u6): bool {
         const AT_HWCAP: u64 = 16;
         const AT_HWCAP2: u64 = 26;
 
-        /// A little-endian `u64` at byte `at` of `bytes`
+        /// Reads a little-endian `u64` from `bytes` starting at byte offset `at`.
         const read_word = fn(bytes: []u8, at: usize): u64 {
             let mut out: u64 = 0;
             for (0..8) |i| {
@@ -295,7 +296,7 @@ const bit = fn(word: u64, n: u6): bool {
             }
         };
 
-        /// The kernel's `AT_HWCAP` and `AT_HWCAP2`, from the auxiliary vector
+        /// Reads `AT_HWCAP` and `AT_HWCAP2` from the Linux auxiliary vector.
         const hwcaps = fn(): [2]u64 {
             let mut caps: [2]u64 = .{ 0, 0 };
             let .ok(|handle|) = std.os.open("/proc/self/auxv", std.os.O_RDONLY, 0) else return caps;
@@ -378,7 +379,7 @@ const bit = fn(word: u64, n: u6): bool {
     ): i32;
 
     const aarch64_macos = struct {
-        /// Whether the `hw.optional` sysctl `name` reads as a nonzero integer
+        /// Returns whether the `hw.optional` sysctl `name` is nonzero.
         const has = fn(name: [:0]u8): bool {
             let mut value: u32 = 0;
             let mut len: usize = 4;

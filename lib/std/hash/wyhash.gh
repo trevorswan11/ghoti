@@ -1,12 +1,12 @@
-//! wyhash and wyrand are the ideal 64-bit hash function and PRNG respectively.
-//! - Both of them are not 64 bit collision resistant, but is about 62 bits
+//! wyhash (64-bit hash function) and wyrand (PRNG).
+//! - Neither provides full 64-bit collision resistance (~62 bits effective).
 //!
 //! Ported from unlicensed implementation: https://github.com/wangyi-fudan/wyhash
 import std;
 
 @[testing] import "verify.gh" as verify;
 
-/// The default secret parameters
+/// Default secret constants.
 const secret = [_]u64{
     0x2d358dccaa6c78a5,
     0x8bb84b93962eacc9,
@@ -14,13 +14,13 @@ const secret = [_]u64{
     0x4d5a2da51de1aa47,
 };
 
-/// 64*64 -> 128 bit multiply, returning the low and high halves
+/// Multiplies two `u64` values into a 128-bit product, returning `{ low, high }`.
 @[inline(.always)] const mum = fn(a: u64, b: u64): [2]u64 {
     let r = @as(u128, a) *% b;
     return .{ @truncate(r), @truncate(r >> 64) };
 };
 
-/// Multiply and xor mix function, aka MUM
+/// Multiply-and-XOR mix function (MUM).
 @[inline(.always)] const mix = fn(a: u64, b: u64): u64 {
     let r = mum(a, b);
     return r[0] ^ r[1];
@@ -34,17 +34,17 @@ const secret = [_]u64{
     return std.mem.read_int(u32, bytes, .little);
 };
 
-/// wyhash final version 4.3, as a `Hasher` built for hash maps.
+/// wyhash final version 4.3 implemented as a `Hasher` for hash maps.
 ///
-/// Each `write` is hashed whole and folded into the state, and integers are folded in directly, so
-/// hashing a key costs a few multiplies with no buffering. Only a single `write` to a fresh hasher
-/// matches the reference wyhash, and splitting bytes across writes changes the hash.
+/// Each `write` hashes its entire slice and mixes the result directly into `state` without
+/// buffering, and integer writes mix values directly. Only a single `write` to a fresh hasher
+/// matches the reference wyhash output; splitting bytes across multiple writes changes the hash.
 pub const Wyhash = struct {
     state: u64,
 
     const Self = @This();
 
-    /// The reference wyhash of `bytes`
+    /// Computes the reference wyhash of `bytes`.
     pub const hash = fn(seed: u64, bytes: []u8): u64 {
         return hash_mixed(premix(seed), bytes);
     };
@@ -53,7 +53,7 @@ pub const Wyhash = struct {
         return seed ^ mix(seed ^ secret[0], secret[1]);
     };
 
-    /// The reference wyhash of `bytes` from an already mixed seed
+    /// Computes the reference wyhash of `bytes` starting from an already premixed seed.
     const hash_mixed = fn(premixed: u64, bytes: []u8): u64 {
         let len = bytes.len;
         let mut seed = premixed;
@@ -88,7 +88,7 @@ pub const Wyhash = struct {
                 i -= 16;
                 p += 16;
             }
-            // With `i` under 16 this reaches back into bytes that were already mixed
+            // When `i < 16`, this intentionally re-reads bytes that were already mixed.
             a = read8(bytes[p + i - 16..]);
             b = read8(bytes[p + i - 8..]);
         }
@@ -181,7 +181,7 @@ test Wyhash "hashing folds at compile time" {
     @expect(key == key_hash(seven));
 }
 
-/// The wyrand PRNG, which passes BigCrush and PractRand
+/// The wyrand PRNG, which passes BigCrush and PractRand.
 pub const Wyrand = struct {
     pub state: u64,
 

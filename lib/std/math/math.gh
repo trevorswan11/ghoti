@@ -131,7 +131,7 @@ pub const is_positive_zero = iszero.is_positive_zero;
 
 pub const is_negative_zero = iszero.is_negative_zero;
 
-/// Asserts that `int` is strictly positive
+/// Returns whether `int` is a power of two. Asserts that `int > 0`.
 pub const is_power_of_two = fn(int: auto): bool {
     @assert(int > 0);
     return (int & (int - 1)) == 0;
@@ -149,7 +149,7 @@ test is_power_of_two {
     @expect(is_power_of_two(256u128));
 }
 
-/// Cast an integer to a different integer type only if it fits.
+/// Casts `x` to integer type `T`, returning `.none` if it does not fit.
 pub const int_cast = fn(comptime T: type, x: auto): std.Option(T) {
     comptime {
         @assert(@typeInfo(T) == .int);
@@ -242,7 +242,7 @@ const limits_ = core.math.limits;
 pub const max_int = limits_.max_int;
 pub const min_int = limits_.min_int;
 
-/// Returns the maximum of at least two values which are implicitly convertible
+/// Returns the maximum of two or more values with a common type.
 pub const max = fn(a: auto, b: auto, c...): auto {
     let mut largest = @max(a, b);
     unroll for (c) |arg| {
@@ -263,7 +263,7 @@ test max {
     }
 }
 
-/// Returns the minimum of at least two values which are implicitly convertible
+/// Returns the minimum of two or more values with a common type.
 pub const min = fn(a: auto, b: auto, c...): auto {
     let mut smallest = @min(a, b);
     unroll for (c) |arg| {
@@ -286,7 +286,7 @@ test min {
 
 pub const Order = builtin.Order;
 
-/// Given two numbers, this function returns the order they are with respect to each other.
+/// Compares two values and returns their `Order`. Values must not be unordered (e.g., NaN).
 pub const order = fn(a: auto, b: auto): Order where @TypeOf(a, b): std.cmp.PartialComparable {
     if (a == b) return .eq;
     if (a < b) return .lt;
@@ -300,10 +300,11 @@ test order {
     @expect(order(-1, 0) == .lt);
 }
 
-/// The IEEE 754 total order of two floats, which orders every value, NaNs included: -NaN, then
-/// -inf, the negatives, -0, +0, the positives, +inf, then +NaN. Rust's `f64::total_cmp`.
+/// Compares two floats using IEEE 754 total ordering (matches Rust's `f64::total_cmp`).
+///
+/// Order: `-NaN < -inf < negatives < -0.0 < +0.0 < positives < +inf < +NaN`.
 pub const total_cmp = fn(a: auto, b: auto): Order {
-    // Two untyped literals compare as `f64`, as they'd be stored
+    // Default untyped float literals to `f64`.
     const Peer = @TypeOf(a, b);
     const F = if comptime (Peer == comptime_float) f64 else Peer;
     let key_a = total_key(@as(F, a));
@@ -328,8 +329,8 @@ test total_cmp "orders every float, NaNs included" {
     @expect(total_cmp(@as(f32, 2.5), 2.5) == .eq);
 }
 
-/// A less-than for sorting floats by their total order, as
-/// `std.sort.pdq(f64, items, std.math.total_order(f64))`
+/// Returns a less-than comparator for sorting floats by IEEE 754 total order,
+/// e.g. `std.sort.pdq(f64, items, std.math.total_order(f64))`.
 pub const total_order = fn(comptime T: type): fn(lhs: &T, rhs: &T): bool {
     return fn(lhs: &T, rhs: &T): bool {
         return total_cmp(*lhs, *rhs) == .lt;
@@ -346,8 +347,8 @@ test total_order "sorts floats with NaNs" {
     @expect(items[4] != items[4]);
 }
 
-/// A float's bits as a signed integer that orders as `total_cmp` does: a negative float's bits,
-/// besides the sign, count down, so they're flipped
+/// Maps a float's bits to a signed integer whose order matches `total_cmp`.
+/// Negative floats invert all non-sign bits so their values order consistently.
 const total_key = fn(x: auto): @Int(.signed, @typeInfo(@TypeOf(x)).float.bits) {
     const bits = @typeInfo(@TypeOf(x)).float.bits;
     const S = @Int(.signed, bits);
@@ -357,8 +358,7 @@ const total_key = fn(x: auto): @Int(.signed, @typeInfo(@TypeOf(x)).float.bits) {
     return key ^ flip;
 };
 
-/// A comparison operator, for code that picks the comparison at runtime or
-/// passes it around as a value. See `compare`.
+/// Runtime comparison operator value. See `compare`.
 pub const CompareOperator = enum {
     /// Less than (`<`)
     lt,
@@ -378,8 +378,8 @@ pub const CompareOperator = enum {
     /// Not equal (`!=`)
     neq,
 
-    /// The operator that gives the same result with the operands swapped:
-    /// `compare(a, op, b) == compare(b, op.reverse(), a)`
+    /// Returns the equivalent operator for swapped operands:
+    /// `compare(a, op, b) == compare(b, op.reverse(), a)`.
     pub const reverse = fn(self): CompareOperator {
         return match (self) {
             .lt => .gt,
@@ -404,7 +404,7 @@ test CompareOperator.reverse {
     }
 }
 
-/// Applies `op` to `a` and `b`: `compare(a, .lt, b)` is `a < b`
+/// Applies `op` to `a` and `b` (e.g., `compare(a, .lt, b)` evaluates `a < b`).
 pub const compare = fn(a: auto, op: CompareOperator, b: auto): bool {
     return match (op) {
         .lt => a < b,
@@ -427,7 +427,7 @@ test compare {
     @expect(!compare(7, .neq, 7));
 }
 
-/// Whether a `V` compares against a `T` payload by value
+/// Returns whether type `V` can be compared numerically against type `T` by value.
 pub const compares_numerically = fn(comptime T: type, comptime V: type): bool {
     return (is_integer(V) and (@typeInfo(T) == .int or @typeInfo(T) == .float)) or
         (is_float(V) and @typeInfo(T) == .float);
@@ -441,9 +441,10 @@ const is_float = fn(comptime V: type): bool {
     return @typeInfo(V) == .float or @typeInfo(V) == .comptime_float;
 };
 
-/// Compares `payload` with `val` by value
+/// Compares `payload` with `val` by value.
 ///
-/// An integer equals only if it fits `payload`'s type, and a float is rounded first
+/// For integer `payload`, `val` must fit in `payload`'s type to be equal.
+/// For float `payload`, `val` is converted (and possibly rounded) to `payload`'s type first.
 pub const numeric_eq = fn(payload: auto, val: auto): bool {
     const P = @TypeOf(payload);
     if comptime (@typeInfo(P) == .float) {
@@ -456,7 +457,7 @@ pub const numeric_eq = fn(payload: auto, val: auto): bool {
     };
 };
 
-/// Returns the smallest integer type that can hold both from and to.
+/// Returns the smallest integer type that can represent all values in `[from, to]`.
 pub const IntFittingRange = fn(
     comptime from: comptime_int,
     comptime to: comptime_int,
@@ -579,7 +580,7 @@ test ceil_power_of_two_promote {
 
 /// Returns the next power of two (if the value is not already a power of two).
 /// Only unsigned integers can be used. Zero is not an allowed input.
-/// If the value doesn't fit, returns an error.
+/// Returns `.none` if the result does not fit in `T`.
 pub const ceil_power_of_two = fn(
     comptime T: type,
     value: T,

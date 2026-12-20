@@ -123,7 +123,7 @@ pub const require_tagged = builtin.require_tagged;
 pub const anonymous_with = builtin.anonymous_with;
 pub const tag_index = builtin.tag_index;
 
-/// The first of a field info's markers that the type constructor `Ctor` made
+/// Returns the first marker on `field` instantiated from the type constructor `Ctor`.
 pub const marker = fn(comptime field: auto, comptime Ctor: auto): std.Option(type) {
     unroll for (field.markers) |m| {
         if comptime (@instanceOf(m, Ctor)) return .some(m);
@@ -156,9 +156,9 @@ test marker "finds the first marker a type constructor made" {
     @expect(marker(fields[1], Timing).is_none());
 }
 
-/// The element type of a slice, array or vector type
+/// Returns the element type of a slice, array, or vector type.
 ///
-/// Prefer this to `@TypeOf(s[0])`, which reads an element when it runs at compile time.
+/// Prefer this over `@TypeOf(s[0])`, which reads an element at compile time.
 pub const Elem = fn(
     comptime T: type,
 ): type where (@typeInfo(T) == .slice or @typeInfo(T) == .array or @typeInfo(T) == .vector) {
@@ -179,9 +179,9 @@ test Elem "of slices and arrays" {
     @expect(Elem(@Vector(4, f32)) == f32);
 }
 
-/// The type a pointer or reference type points at.
+/// Returns the pointee type of a pointer or reference type.
 ///
-/// Prefer this to `@TypeOf(*p)`, which reads through `p` when it runs at compile time.
+/// Prefer this over `@TypeOf(*p)`, which dereferences `p` at compile time.
 pub const Child = fn(
     comptime T: type,
 ): type where (@typeInfo(T) == .pointer or @typeInfo(T) == .reference) {

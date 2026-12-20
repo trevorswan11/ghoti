@@ -36,7 +36,7 @@
                     "name": "async",
                     "keyword": false,
                     "doc": [
-                        "Written right before `fn`: the function's call runs none of its body and returns a future, which `.await` or an event loop polls. Elsewhere `async` is an ordinary name."
+                        "Written right before `fn`: the function's call runs none of its body and returns a future, which `.await` or an event loop polls. `async gen fn` returns a stream that both yields and awaits. Elsewhere `async` is an ordinary name."
                     ]
                 },
                 {
@@ -328,7 +328,7 @@
                 {
                     "name": "await",
                     "doc": [
-                        "Postfix `x.await` waits inside an `async fn` until the future `x` finishes, and gives its output."
+                        "Postfix `x.await` waits inside an `async fn` until the future `x` finishes, and gives its output. After a `for` loop's captures, as in `for (s) |x| .await`, it takes each item of the stream `s` as it comes."
                     ]
                 },
                 {

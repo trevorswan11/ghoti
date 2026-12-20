@@ -1,4 +1,4 @@
-//! Safe conversion wrapper from target-specific Errno
+//! Portable I/O error enum converted from target-specific OS error codes.
 import std;
 
 pub const Error = enum : i32 {

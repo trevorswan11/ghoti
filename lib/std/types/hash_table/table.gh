@@ -55,7 +55,7 @@ pub const HashTable = fn(comptime T: type): type {
 
         const Self = @This();
 
-        /// An empty table, which allocates nothing
+        /// Creates an empty table without allocating.
         pub const new = fn(): Self {
             return .{ .raw = .new() };
         };
@@ -67,7 +67,7 @@ pub const HashTable = fn(comptime T: type): type {
 
         /// Frees the table, leaving it empty.
         ///
-        /// The caller frees anything the elements own first.
+        /// The caller must free anything the elements own first.
         pub const deinit = fn(&mut self, allocator: Allocator): void {
             self.raw.deinit(allocator);
         };
@@ -181,7 +181,7 @@ pub const HashTable = fn(comptime T: type): type {
 
         /// Removes every element, keeping the allocation.
         ///
-        /// The caller frees anything the elements own first.
+        /// The caller must free anything the elements own first.
         pub const clear = fn(&mut self): void {
             self.raw.clear();
         };
@@ -250,9 +250,8 @@ pub const HashTable = fn(comptime T: type): type {
             return self.raw.allocation_size();
         };
 
-        /// A read-only view of the table, which a `const` can hold.
-        ///
-        /// The view doesn't own the memory, and the table must not change while it's in use.
+        /// Returns a read-only view of the table that can be stored in a `const`.
+        /// The view does not own the memory, and the table must not be modified while it is in use.
         pub const frozen = fn(&self): FrozenTable(T) {
             return self.raw.frozen();
         };
@@ -277,7 +276,7 @@ pub const HashTable = fn(comptime T: type): type {
         ///
         /// In other words, remove all elements `e` such that `f(&e)` returns `false`.
         ///
-        /// The caller frees anything the removed elements own from within `f`.
+        /// The caller must free anything owned by removed elements from within `f`.
         pub const retain = fn(&mut self, f: impl Fn(item: &mut T): bool): void {
             let mut it = self.raw.iter();
             while (it.next()) |buck| {
@@ -308,7 +307,7 @@ pub const HashTable = fn(comptime T: type): type {
             return self.raw.extract_if();
         };
 
-        /// Checks the table's structure and that each element sits under `hasher`'s hash of it.
+        /// Verifies the table's invariants and checks that each element's tag matches `hasher`.
         @[testing] pub const verify = fn(&self, hasher: impl Fn(item: &T): u64): void {
             self.raw.verify(hasher);
         };
@@ -354,7 +353,7 @@ pub const HashTable = fn(comptime T: type): type {
     return table.find_bucket_index(hash_of(key), eq).is_some();
 };
 
-/// The value stored under `key`.
+/// Returns the value stored for `key`, if present.
 @[testing] const value_of = fn(table: &HashTable(KeyValue), key: u64): Option(u32) {
     let eq = fn(item: &KeyValue): bool {
         return item.0 == key;
@@ -364,7 +363,7 @@ pub const HashTable = fn(comptime T: type): type {
     return .some(kv.1);
 };
 
-/// The entry for `key`, reserving room for it.
+/// Returns the entry for `key`, reserving space if needed.
 @[testing] const entry_of = fn(
     table: &mut HashTable(KeyValue),
     key: u64,
@@ -376,7 +375,7 @@ pub const HashTable = fn(comptime T: type): type {
     return table.entry(testing.allocator, hash_of(key), eq, hash_kv);
 };
 
-/// The occupied entry for `key`.
+/// Returns the occupied entry for `key`, if present.
 @[testing] const occupied_of = fn(
     table: &mut HashTable(KeyValue),
     key: u64,
@@ -415,7 +414,7 @@ test HashTable "insert_unique and find" {
     @expect(value_of(table, 1).unwrap() == 10);
     @expect(value_of(table, 3).is_none());
 
-    // Through a mutable table, `find` gives a mutable reference.
+    // Through a mutable table, `find` returns a mutable reference.
     let two = fn(kv: &KeyValue): bool {
         return kv.0 == 2;
     };
@@ -836,7 +835,7 @@ pub const OccupiedEntry = fn(comptime T: type): type {
         bucket: Bucket(T),
         table: ^mut HashTable(T),
 
-        /// Returns a reference to the element, mutable when the entry is.
+        /// Returns a reference to the element (mutable if the entry is mutable).
         pub const get = fn(&mut? self): &mut? T {
             return &mut? *self.bucket.as_ptr();
         };
@@ -893,13 +892,13 @@ pub const Iter = fn(comptime T: type, comptime Ref: type): type {
     return struct {
         inner: RawIter(T),
 
-        /// The next element.
+        /// Returns the next element.
         pub const next = fn(&mut self): Option(Ref) {
             let buck = self.inner.next()?;
             return .some(buck.as_ref());
         };
 
-        /// The number of elements left to yield.
+        /// Returns the number of elements left to yield.
         @[inline(.always)] pub const len = fn(&self): usize {
             return self.inner.len();
         };
@@ -923,7 +922,7 @@ pub const Drain = fn(comptime T: type): type {
             return .some(item);
         };
 
-        /// The number of elements left to yield.
+        /// Returns the number of elements left to yield.
         @[inline(.always)] pub const len = fn(&self): usize {
             return self.inner.len();
         };

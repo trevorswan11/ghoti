@@ -1,4 +1,4 @@
-//! A general purpose heap allocator
+//! A general-purpose heap allocator.
 //!
 //! Based on MIT licensed implementations:
 //! - https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/std/heap/debug_allocator.zig
@@ -10,14 +10,14 @@ const Allocator = mem.Allocator;
 const Alignment = mem.Alignment;
 const math = std.math;
 
-/// A misuse the debug allocator caught.
+/// Safety violation detected by the debug allocator.
 pub const SafetyError = enum : u8 {
     /// The allocation was already freed.
     double_free,
-    /// The pointer was never handed out by this allocator, or its memory has
-    /// already gone back to `backing`.
+    /// The pointer was not returned by this allocator, or its memory has already
+    /// been released to `backing`.
     invalid_free,
-    /// The length or alignment differs from the allocation's.
+    /// The provided length or alignment does not match the original allocation.
     wrong_size,
     /// `resize` or `remap` of memory that was already freed.
     use_after_free,
@@ -32,30 +32,31 @@ pub const SafetyError = enum : u8 {
     };
 };
 
-/// What `Config.on_safety_error` receives.
+/// Context passed to `Config.on_safety_error`.
 pub const SafetyReport = struct {
     pub kind: SafetyError,
-    /// The address the faulting call passed.
+    /// Address passed to the faulting call.
     pub addr: usize,
-    /// The length the faulting call passed.
+    /// Length passed to the faulting call.
     pub len: usize,
     /// The faulting call's return address.
     pub ret_addr: usize,
-    /// Where the allocation was made, when `capture_return_address` is on and
-    /// the allocation is known. Otherwise 0.
+    /// Return address of the allocation site when `capture_return_address` is
+    /// enabled and the allocation is tracked; otherwise 0.
     pub alloc_ret_addr: usize = 0uz,
-    /// Where the allocation was first freed (double frees only, with
-    /// `capture_return_address`). Otherwise 0.
+    /// Return address of the first free (populated only for double frees when
+    /// `capture_return_address` is enabled); otherwise 0.
     pub free_ret_addr: usize = 0uz,
-    /// The length the allocation was made with, when known. Otherwise 0.
+    /// Original allocation length when known; otherwise 0.
     pub expected_len: usize = 0uz,
 };
 
-/// A live allocation found by `deinit`.
+/// Unfreed allocation reported by `deinit`.
 pub const Leak = struct {
     pub addr: usize,
     pub len: usize,
-    /// Where it was allocated, with `capture_return_address`. Otherwise 0.
+    /// Return address of the allocation site when `capture_return_address` is enabled;
+    /// otherwise 0.
     pub ret_addr: usize,
 };
 
@@ -65,7 +66,7 @@ pub const default_safety_handler = fn(report: SafetyReport): void {
     @panic("safety check failed");
 };
 
-/// Prints the report to stderr, for handlers that don't panic.
+/// Prints `report` to stderr without panicking.
 pub const print_safety_report = fn(report: SafetyReport): void {
     _ = std.io.eprintln(
         "error(gpa): {}: {} bytes at 0x{:x}, called from 0x{:x}",
@@ -100,25 +101,24 @@ pub const default_leak_handler = fn(leak: Leak): void {
 
 const DEFAULT_SAFETY = @cfgValue(optimize == .debug or optimize == .release_safe);
 
-/// Defaults to safe behavior in debug and release safe modes
+/// Configuration options; defaults to safe mode in debug and release-safe builds.
 pub const Config = struct {
-    /// Double/invalid-free detection, wrong-size detection, leak reporting in
-    /// `deinit`, and no reuse of freed small slots
+    /// Enables double-free, invalid-free, and wrong-size detection, leak
+    /// reporting in `deinit`, and prevents reuse of freed small slots.
     pub safety: bool = DEFAULT_SAFETY,
-    /// Fill freed small slots with 0xAA (safety only)
+    /// Fills freed small slots with `0xAA` (requires `safety`).
     pub poison_on_free: bool = DEFAULT_SAFETY,
-    /// Record the return address of each live allocation and of each free
-    /// (safety only)
+    /// Records the return address of each allocation and free (requires `safety`).
     pub capture_return_address: bool = false,
-    /// Track `total_requested_bytes` and fail allocations that would take it
-    /// past `requested_memory_limit`.
+    /// Tracks `total_requested_bytes` and fails allocations that would exceed
+    /// `requested_memory_limit`.
     pub enable_memory_limit: bool = false,
-    /// Slab size; a power of two of at least 64 bytes. Requests whose size
-    /// class is larger than `slab_len / 2` bypass the slabs.
+    /// Slab size in bytes (must be a power of two >= 64). Requests whose size
+    /// or alignment exceeds `slab_len / 2` bypass slabs and use large allocations.
     pub slab_len: usize = 65536uz,
-    /// Called on a detected misuse. The faulting operation is then ignored.
+    /// Invoked when a safety violation is detected. The faulting operation is then ignored.
     pub on_safety_error: fn(report: SafetyReport): void = default_safety_handler,
-    /// Called by `deinit` once per leaked allocation (safety only).
+    /// Invoked by `deinit` once for each leaked allocation (requires `safety`).
     pub on_leak: fn(leak: Leak): void = default_leak_handler,
 };
 
@@ -133,15 +133,15 @@ const log2_floor = fn(n: usize): usize {
 const ClassState = fn(comptime safety: bool): type {
     return if comptime (safety)
         struct {
-            /// Every slab of this class: doubly linked with 0 ending the list.
+            /// Doubly linked list of all slabs in this class, terminated by 0.
             slabs: usize = 0uz,
-            /// The slab new slots are carved from (debug), or 0.
+            /// Active slab for new slot allocations, or 0 if none.
             current: usize = 0uz,
-            /// Slots per slab for this class (debug), computed on first use.
+            /// Number of slots per slab for this class, computed lazily on first use.
             slot_count: usize = 0uz,
         }
         else struct {
-            /// Every slab of this class: singly linked with 0 ending the list.
+            /// Singly linked list of all slabs in this class, terminated by 0.
             slabs: usize = 0uz,
             free_list: usize = 0uz,
             bump: usize = 0uz,
@@ -149,24 +149,26 @@ const ClassState = fn(comptime safety: bool): type {
         };
 };
 
-/// The fast layout's slab header.
+/// Slab header for fast (non-safety) mode.
 const FastSlab = struct {
     next: usize,
 };
 
-/// The debug layout's slab header, followed by the used bitset, then
-/// (with `capture_return_address`) the alloc and free return addresses, then
-/// the requested lengths (`u32`) and alignments (`u8`) of every slot.
+/// Slab header for safety mode.
+///
+/// Followed in memory by the used bitset, optional allocation and free return
+/// address arrays (when `capture_return_address` is enabled), requested
+/// lengths (`u32`), and alignments (`u8`) for each slot.
 const DebugSlab = struct {
     prev: usize,
     next: usize,
     class: usize,
     slot_count: usize,
-    /// Live slots.
+    /// Number of currently live slots in this slab.
     used: usize,
-    /// Slots handed out so far; freed slots below it are never reused.
+    /// Number of slots allocated so far; freed slots below this index are not reused.
     cursor: usize,
-    /// Offset of slot 0 from the slab base.
+    /// Byte offset of slot 0 from the start of the slab.
     first_slot: usize,
 };
 
@@ -174,17 +176,17 @@ const DebugSlab = struct {
 const LargeHeader = struct {
     prev: usize,
     next: usize,
-    /// What `backing` returned.
+    /// Base address returned by `backing`.
     base: usize,
-    /// Bytes requested from `backing`.
+    /// Total byte length requested from `backing`.
     total_len: usize,
-    /// Bytes the user requested.
+    /// User-requested byte length.
     len: usize,
     alignment: Alignment,
     alloc_ret_addr: usize,
 };
 
-/// Offsets into a debug slab relative to its base.
+/// Byte offsets within a debug slab, relative to the slab base address.
 const DebugLayout = struct {
     bits: usize,
     alloc_rets: usize,
@@ -194,36 +196,34 @@ const DebugLayout = struct {
     first_slot: usize,
 };
 
-/// A general purpose memory allocator
+/// A general-purpose memory allocator.
 ///
-/// `GeneralPurposeAllocator(.{})` is a debug allocator:
-/// - Detects double frees
-/// - Detects frees of memory it never handed out
-/// - Detects frees with the wrong size or alignment
-/// - Poisons freed memory, never reuses a freed small slot
-/// - Reports leaks from `deinit`
+/// With `safety = true` (default in debug and release-safe builds):
+/// - Detects double frees, invalid frees, and wrong size or alignment
+/// - Poisons freed small slots and never reuses them
+/// - Reports leaked allocations from `deinit`
 ///
-/// `GeneralPurposeAllocator(.{ .safety = false })`:
-/// - Compiles debug checks out and becomes a fast allocator
-/// - Utilizes a bump pointer and an intrusive free list per size class with freed
-///   slots reused immediately.
-/// - This is the default in release fast and small builds
+/// With `safety = false` (default in release-fast and release-small builds):
+/// - Compiles out safety checks for lower overhead
+/// - Uses a bump pointer and intrusive free list per size class, immediately
+///   reusing freed slots
 ///
 /// Requests round up to a power-of-two size class of at least 8 bytes. Classes
-/// up to `slab_len / 2` are carved out of `slab_len`-aligned slabs taken from
-/// `backing`; larger requests go to `backing` directly, behind an in-band
-/// header. A request's class depends only on its length and alignment, so
-/// `free` finds the right path without a lookup.
+/// up to `slab_len / 2` are served from `slab_len`-aligned slabs allocated from
+/// `backing`; larger requests are forwarded to `backing` with an in-band header.
+/// Because a request's class depends only on its length and alignment, `free`
+/// selects the correct path without a lookup.
 ///
 /// Not thread safe.
 pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
     return struct {
-        /// Where slabs and large allocations come from.
+        /// Backing allocator used for slabs and large allocations.
         pub backing: Allocator = std.heap.page_allocator,
-        /// Sum of the lengths of live allocations (`enable_memory_limit`).
+        /// Total length in bytes of all live allocations (tracked when `enable_memory_limit` is
+        /// true).
         pub total_requested_bytes: usize = 0uz,
-        /// Allocations that would push `total_requested_bytes` past this fail
-        /// (`enable_memory_limit`).
+        /// Maximum allowed value for `total_requested_bytes` when `enable_memory_limit` is true.
+        /// Allocations that would exceed this limit fail.
         pub requested_memory_limit: usize = math.max_int(usize),
         small: [CLASS_COUNT]ClassState(config.safety) = @splat(.{}),
         large_head: usize = 0uz,
@@ -240,13 +240,13 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             return .{ .backing = backing };
         };
 
-        /// The `Allocator` view of this instance. `self` must outlive it.
+        /// Returns an `Allocator` interface backed by this instance. `self` must outlive it.
         pub const allocator = fn(&mut self): Allocator {
             return .{ .vtable = self };
         };
 
-        /// Releases everything back to `backing`. Returns true if anything
-        /// leaked, calling the leak handler in safety mode.
+        /// Releases all slabs and large allocations back to `backing`.
+        /// Returns true if any allocations were leaked, invoking `on_leak` for each in safety mode.
         pub const deinit = fn(&mut self): bool {
             let mut leaked = false;
             for (0uz..CLASS_COUNT) |class| {
@@ -286,7 +286,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             return leaked;
         };
 
-        /// The small class for a request, or `none` for the large path.
+        /// Returns the small size class index for a request, or `none` if it uses the large path.
         pub const size_class = fn(len: usize, alignment: Alignment): std.Option(usize) {
             let size = math.max(len, alignment.to_byte_units(), 8uz);
             if (size > config.slab_len / 2uz) return .none;
@@ -316,7 +316,8 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             }
         };
 
-        /// Whether a resize from `old_len` to `new_len` fits the limit
+        /// Returns true if resizing from `old_len` to `new_len` stays within
+        /// `requested_memory_limit`.
         const limit_allows_resize = fn(&self, old_len: usize, new_len: usize): bool {
             if (new_len <= old_len) return true;
             return self.limit_allows(new_len - old_len);
@@ -354,7 +355,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             );
         };
 
-        /// Where everything in a debug slab of `slots` slots of class `class` lives
+        /// Computes byte offsets for all metadata and slots in a debug slab.
         const debug_layout = fn(class: usize, slots: usize): DebugLayout {
             let bits: usize = @sizeOf(DebugSlab);
             let words = (slots + WORD_BITS - 1uz) / WORD_BITS;
@@ -375,10 +376,10 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             };
         };
 
-        /// The most slots of class `class` that fit a debug slab with their metadata
+        /// Returns the maximum number of slots of `class` and metadata that fit in one debug slab.
         const debug_slot_count = fn(class: usize): usize {
             let size = class_size(class);
-            // Per-slot bytes, in eighths so the used bit counts
+            // Per-slot cost in eighths of a byte so the 1-bit used flag is accounted for.
             let meta_eighths = 8uz * (size + @sizeOf(u32) + 1uz) + 1uz +
                 (if comptime (CAPTURE) 16uz * @sizeOf(usize) else 0uz);
             let room = config.slab_len - @sizeOf(DebugSlab);
@@ -435,7 +436,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             if (st.current != 0uz and debug_slab(st.current).cursor == st.slot_count) {
                 let full = st.current;
                 st.current = 0uz;
-                // Every slot was freed while it was still current
+                // Release the slab if all its slots were freed while it was still active.
                 if (debug_slab(full).used == 0uz) self.unlink_and_release(class, full);
             }
             if (st.current == 0uz) {
@@ -493,9 +494,9 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             return false;
         };
 
-        /// Finds the live slot `memory` names in class `class`, or reports why
-        /// it can't and returns `none`. Its value is the slot index and the slab
-        /// is `memory.ptr` masked to `slab_len`.
+        /// Validates `memory` as a live slot in `class` and returns its slot index.
+        /// On failure, invokes `config.on_safety_error` and returns `none`.
+        /// The owning slab address is `memory.ptr` aligned down to `slab_len`.
         const debug_locate = fn(
             &mut self,
             class: usize,
@@ -513,7 +514,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
                 .ret_addr = ret_addr,
             };
             if (!self.owns_slab(class, slab)) {
-                // Slots of another class mean the length or alignment changed
+                // Belonging to a different class indicates the wrong size or alignment was passed.
                 for (0uz..CLASS_COUNT) |other| {
                     if (other != class and self.owns_slab(other, slab)) {
                         report.kind = .wrong_size;
@@ -581,13 +582,13 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             }
             self.track_free(memory.len);
             h.used -= 1uz;
-            // Keep a current slab that still has fresh slots to hand out
+            // Keep the active slab if it still has unused slots available.
             if (h.used == 0uz and (self.small[class].current != slab or h.cursor == h.slot_count)) {
                 self.unlink_and_release(class, slab);
             }
         };
 
-        /// Records a successful in-place resize of a debug slot
+        /// Updates the recorded length after a successful in-place resize of a debug slot.
         const debug_set_len = fn(class: usize, addr: usize, idx: usize, new_len: usize): void {
             let slab = addr & ~(config.slab_len - 1uz);
             let layout = debug_layout(class, debug_slab(slab).slot_count);
@@ -595,7 +596,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
                 @intCast(u32, new_len);
         };
 
-        /// Reports every live slot of a debug slab. Returns true if there were any.
+        /// Reports all live slots in a debug slab via `on_leak`. Returns true if any were found.
         const report_slab_leaks = fn(&self, slab: usize): bool {
             let h = debug_slab(slab);
             let layout = debug_layout(h.class, h.slot_count);
@@ -627,7 +628,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
                 else LARGE_ALIGNMENT;
         };
 
-        /// Bytes from the backing base to the user pointer
+        /// Byte offset from the backing allocation base to the user pointer.
         const large_pad = fn(alignment: Alignment): usize {
             return backing_alignment(alignment).forward(@sizeOf(LargeHeader));
         };
@@ -666,8 +667,8 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             return user;
         };
 
-        /// The header for `memory`, checked against the large list in safety
-        /// mode. `none` after reporting a misuse.
+        /// Returns the `LargeHeader` for `memory`. In safety mode, validates it
+        /// against the active large list and returns `none` after reporting any error.
         const large_locate = fn(
             &mut self,
             memory: []mut u8,
@@ -727,8 +728,8 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             );
         };
 
-        /// Shared by `resize` and `remap` on the large path. Returns the new
-        /// user address, or 0 if the request was refused.
+        /// Handles both `resize` and `remap` for large allocations.
+        /// Returns the new user address, or 0 if the request could not be satisfied.
         const large_resize = fn(
             &mut self,
             memory: []mut u8,
@@ -738,7 +739,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             may_move: bool,
         ): usize {
             let .some(|h|) = self.large_locate(memory, alignment, ret_addr) else return 0;
-            // Shrinking into small territory would change the path `free` takes
+            // Prevent shrinking into a small size class, which would mismatch `free`'s lookup path.
             if (size_class(new_len, alignment) != .none) return 0uz;
             if (!self.limit_allows_resize(memory.len, new_len)) return 0uz;
             let pad = large_pad(alignment);
@@ -772,7 +773,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             moved.base = new_base;
             moved.total_len = new_total;
             moved.len = new_len;
-            // The neighbors still point at the old header address
+            // Re-link neighbors because they still point to the pre-move header address.
             if (moved.prev != 0uz) {
                 large_header(moved.prev).next = node;
             } else {
@@ -783,7 +784,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             return new_base + pad;
         };
 
-        /// Whether `memory` can be resized to `new_len` without moving
+        /// Attempts to resize a small allocation in place; returns true on success.
         const small_resize = fn(
             &mut self,
             class: usize,
@@ -986,7 +987,7 @@ test GeneralPurposeAllocator "fills a slab of every class" {
     let mut ptrs: [1100uz][]mut u8 = undefined;
     for (0uz..@TypeOf(gpa).CLASS_COUNT) |class| {
         let size = 8uz << class;
-        // More slots than one slab holds for the 8-byte class
+        // Exceeds one slab's capacity for the 8-byte class.
         let n = @min(1100uz, 3uz * 4096uz / size);
         for (0uz..n) |i| {
             ptrs[i] = raw_alloc(a, size, .@"1");
@@ -1005,7 +1006,7 @@ test GeneralPurposeAllocator "fills a slab of every class" {
     @expect(!gpa.deinit());
 }
 
-/// Records safety errors so tests can provoke them without panicking
+/// Safety-error counters used by tests to verify violations without panicking.
 @[testing] let mut safety_errors: usize = 0uz;
 
 @[testing] let mut leaks: usize = 0uz;
@@ -1083,7 +1084,7 @@ test GeneralPurposeAllocator "invalid free" {
     a.free(@sliceFromPtr(@ptrFromInt(^mut u8, @intFromPtr(big.ptr) + 4096uz), 100000uz));
     @expect(safety_errors == 4uz and last_report.kind == .invalid_free);
 
-    // Large double free: the memory went back to `backing`
+    // Large double free: the memory has already been released to `backing`.
     a.free(big);
     a.free(big);
     @expect(safety_errors == 5uz and last_report.kind == .invalid_free);
@@ -1111,7 +1112,7 @@ test GeneralPurposeAllocator "wrong size or alignment" {
     a.raw_free(@sliceFromPtr(buf.ptr, 100uz), .@"1", 0uz);
     @expect(safety_errors == 3uz and last_report.kind == .wrong_size);
 
-    // The allocation survived all three and still frees cleanly
+    // Verify the allocation remains valid after the failed frees and can still be freed.
     a.raw_free(buf, .@"1", 0uz);
     @expect(safety_errors == 3uz);
 
@@ -1152,7 +1153,7 @@ test GeneralPurposeAllocator "resize within and across classes" {
     let shrunk = buf.ptr[0..17uz];
     @expect(!a.resize(shrunk, 33uz), "a new class moves");
     @expect(!a.resize(shrunk, 16uz), "a new class moves");
-    // The recorded length followed the resizes, so this free is not wrong_size
+    // The tracked length updated on each resize, so freeing `shrunk` matches.
     a.free(shrunk);
 
     let big = a.alloc(u8, 40000uz)?;
@@ -1182,7 +1183,7 @@ test GeneralPurposeAllocator "empty slabs go back to backing" {
     for (0uz..100uz) |i| {
         a.destroy(ptrs[i]);
     }
-    // Only the current slab, which still has fresh slots, stays
+    // Only the active slab remains because it still has unused slots.
     @expect(counting.allocations - counting.deallocations <= 1uz);
     @expect(!gpa.deinit());
     @expect(counting.allocations == counting.deallocations);
@@ -1203,7 +1204,7 @@ test GeneralPurposeAllocator "leak reporting" {
     _ = small;
     _ = big;
 
-    // deinit left it empty and usable
+    // `deinit` leaves the allocator empty and reusable.
     let again = a.alloc(u8, 24uz)?;
     a.free(again);
     @expect(!gpa.deinit());
@@ -1228,7 +1229,7 @@ test GeneralPurposeAllocator "memory limit" {
     @expect(!gpa.deinit());
 }
 
-/// Moves every growing remap, so the GPA has to re-link a moved large header
+/// Test backing allocator that relocates every growing `remap`, exercising large-header re-linking.
 @[testing] const MovingAllocator = struct {
     pub moves: usize = 0uz,
 };
@@ -1298,7 +1299,7 @@ test GeneralPurposeAllocator "remap re-links a moved large allocation" {
     }
     @expect(moving.moves == 3uz);
 
-    // Every header is still reachable: frees validate against the list
+    // Confirm every header remains reachable in the list when validated on free.
     for (0uz..3uz) |i| {
         a.free(bufs[i]);
     }
@@ -1424,7 +1425,7 @@ test GeneralPurposeAllocator "random stress" {
     let mut index = 0uz;
     loop {
         let mut failing: FailingAllocator(.{}) = .new(std.heap.page_allocator);
-        // A runtime fail index: count successes and stop the test at `index`
+        // Runtime failure index: allow `index` successful backing allocations, then fail.
         let mut limited: LimitedAllocator = .{ .inner = failing.allocator(), .remaining = index };
         let mut gpa: GeneralPurposeAllocator(.{ .safety = safety }) =
             .new(.{ .vtable = ^mut limited });
@@ -1452,7 +1453,7 @@ test GeneralPurposeAllocator "out of memory at every backing call" {
 
 @[testing] const FailingAllocator = std.testing.FailingAllocator;
 
-/// Allocates through the raw interface so tests choose the alignment at runtime
+/// Allocates via the raw interface so tests can specify alignment at runtime.
 const raw_alloc = fn(a: Allocator, len: usize, alignment: Alignment): []mut u8 {
     return match (a.raw_alloc(len, alignment, 0uz)) {
         .some(|p|) => @sliceFromPtr(p, len),

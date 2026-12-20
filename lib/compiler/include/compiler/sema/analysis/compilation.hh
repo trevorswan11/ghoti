@@ -1160,6 +1160,12 @@ class compilation {
         -> result<std::vector<gsl::not_null<impl_instance*>>>;
     // Whether a group's impls or its interface could give a member `name`
     [[nodiscard]] auto group_names(const impl_group& group, std::string_view name) -> bool;
+    // Ends what the frame running now allocated, once its body has ended
+    auto end_frame_allocs() -> void;
+    // Whether `u` is std's or the prelude's, rather than the program's own
+    [[nodiscard]] auto is_library_unit(const unit& u) const -> bool;
+    // Ends every compile-time frame still suspended, once nothing can resume it
+    auto tear_down_frames() -> void;
 
   private:
     ghoti::arena                            arena_;
@@ -1231,12 +1237,6 @@ class compilation {
     // Per declaration being resolved, whether it is a value's initializer rather than a block
     std::vector<bool>           initializers_;
     std::vector<comptime_frame> calls_;
-    // Ends what the frame running now allocated, once its body has ended
-    auto end_frame_allocs() -> void;
-    // Whether `u` is std's or the prelude's, rather than the program's own
-    [[nodiscard]] auto is_library_unit(const unit& u) const -> bool;
-    // Ends every compile-time frame still suspended, once nothing can resume it
-    auto tear_down_frames() -> void;
     // Every compile-time frame made, by id, and the one whose body runs now
     std::vector<stdx::box<continuation>> continuations_;
     stdx::option<u32>                    running_frame_;
@@ -1247,7 +1247,8 @@ class compilation {
     ankerl::unordered_dense::map<memo_key, memo_entry, memo_key_hash> memo_;
     eval_limits                                                       limits_;
     // Each module's `NOLINT` comments, read the first time one of its warnings is reported
-    ankerl::unordered_dense::map<const mod::module_t*, sema::suppressions> suppressions_;
+    ankerl::unordered_dense::map<gsl::not_null<const mod::module_t*>, sema::suppressions>
+         suppressions_;
     bool step_limit_reported_{false};
     // The bytes `@comptimeAlloc` blocks not yet freed hold
     u64                                                heap_bytes_{0};

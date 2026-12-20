@@ -55,7 +55,7 @@ pub const Options = struct {
     pub precision: Option(usize) = .none,
 };
 
-/// The concrete float type a value of type `T` renders as
+/// Maps float type `T` to the concrete runtime float type used for rendering.
 const Runtime = fn(comptime T: type): type {
     return match comptime (T) {
         // comptime_float is an f128 internally so this keeps its full precision
@@ -64,10 +64,10 @@ const Runtime = fn(comptime T: type): type {
     };
 };
 
-/// Renders a float into `buf` and returns the written slice of it.
-/// Full precision output is the shortest string that reads back as the same value.
-/// Scientific mode fits any value in `MIN_BUFFER_SIZE` bytes, while full precision decimal
-/// output needs `buffer_size(.decimal, T)` bytes. Fails with `.overflow` if `buf` is too small
+/// Renders a float into `buf` and returns the written prefix.
+/// Full-precision output is the shortest string that parses back to the exact same value.
+/// Scientific mode fits in `MIN_BUFFER_SIZE` bytes; full-precision decimal mode requires
+/// `buffer_size(.decimal, T)` bytes. Fails with `.overflow` if `buf` is too small.
 pub const render = fn(buf: []mut u8, value: auto, options: Options): Result([]u8, Error) {
     const T = Runtime(@TypeOf(value));
     const Wide = DecimalInt(T);
@@ -79,14 +79,15 @@ pub const render = fn(buf: []mut u8, value: auto, options: Options): Result([]u8
     };
 };
 
-/// Renders `value` at full precision in scientific mode and expects `expected`
+/// Renders `value` at full precision in scientific mode, asserts it equals `expected`,
+/// and verifies round-trip parsing.
 @[testing] const check = fn(comptime T: type, value: T, expected: []u8): void {
     const Bits = @Int(.unsigned, @bitSizeOf(T));
     let mut buf: [6000]u8 = undefined;
     let s = render(buf[..], value, .{}).unwrap();
     @expect(expected == s);
 
-    // What is rendered parses back to the same float
+    // Verify the rendered string parses back to the original value.
     let parsed = std.fmt.parse_float(T, s).unwrap();
     if (std.math.is_nan(value)) {
         @expect(std.math.is_nan(parsed));
@@ -95,7 +96,7 @@ pub const render = fn(buf: []mut u8, value: auto, options: Options): Result([]u8
     }
 };
 
-/// Renders `value` with `options` and expects `expected`
+/// Renders `value` with `options` and asserts the output equals `expected`.
 @[testing] const check_render = fn(value: auto, options: Options, expected: []u8): void {
     let mut buf: [6000]u8 = undefined;
     match (render(buf[..], value, options)) {
@@ -294,8 +295,8 @@ test render "fails on a small decimal buffer" {
 }
 
 /// Formats a float according to `spec.kind`, defaulting to decimal.
-/// `.e` is scientific and `.d`, `.f`, and `.?` are decimal. Precision, sign, and padding are honored.
-/// Fails with `.overflow` if a large precision does not fit the internal buffer
+/// `.e` selects scientific mode; `.d` and `.f` (and default/`{:?}`) select decimal mode.
+/// Honors precision, sign, and padding. Fails with `.overflow` if the internal buffer is too small.
 pub const format = fn(
     w: &mut dyn std.io.Writer,
     value: auto,
@@ -336,7 +337,7 @@ pub const format = fn(
     return std.fmt.pad_number(w, spec, signed_body, sign_len);
 };
 
-/// Formats `value` with `format` and expects `expected`
+/// Calls `format` into a scratch buffer and asserts the output equals `expected`.
 @[testing] const check_fmt = fn(value: auto, spec: std.fmt.Spec, expected: []u8): void {
     let mut backing: [128]u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
@@ -381,7 +382,7 @@ test format "nan and inf ignore zero padding" {
     check_fmt(-std.math.inf(f64), .{ .width = .some(6) }, "  -inf");
 }
 
-/// Formats `value` with `format` and expects it to fail with `expected`
+/// Calls `format` into a scratch buffer and asserts it fails with `expected`.
 @[testing] const check_fmt_err = fn(value: auto, spec: std.fmt.Spec, expected: Error): void {
     let mut backing: [128]u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
@@ -413,8 +414,8 @@ const copy_special_str = fn(buf: []mut u8, f: auto): []u8 {
     return buf[..3 + offset];
 };
 
-/// Writes the low `count` digits of `value` right-aligned in `buf[..count]`.
-/// Returns what is left of `value` once those digits are consumed
+/// Writes the lowest `count` decimal digits of `value` right-aligned in `buf[..count]`.
+/// Returns the remaining higher digits after consuming those `count` digits.
 const write_decimal = fn(buf: []mut u8, value: auto, count: usize): @TypeOf(value) {
     let mut remaining = value;
     let mut i: usize = 0;
@@ -494,9 +495,9 @@ const round = fn(
     return .{ .mantissa = output, .exponent = exp, .sign = f.sign };
 };
 
-/// Writes `f` to `buf` in scientific form like "1.2345e-6".
-/// Never fails without a precision. With one, it writes up to `8 + precision` bytes and
-/// fails with `.overflow` if those do not fit
+/// Writes `f` to `buf` in scientific notation (e.g., `"1.2345e-6"`).
+/// Never fails when `precision` is `.none`. With a precision, requires at least `8 + prec`
+/// bytes in `buf` and returns `.overflow` otherwise.
 pub const format_scientific = fn(
     comptime T: type,
     buf: []mut u8,
@@ -564,9 +565,9 @@ pub const format_scientific = fn(
     return .ok(buf[..index]);
 };
 
-/// Writes `f` to `buf` in decimal form like "0.0000012345".
-/// Fails with `.overflow` if the digits do not fit, even without a precision.
-/// With a precision, exactly that many digits follow the point
+/// Writes `f` to `buf` in decimal notation (e.g., `"0.0000012345"`).
+/// Fails with `.overflow` if `buf` is too small. When `precision` is set, outputs exactly that
+/// many digits after the decimal point.
 pub const format_decimal = fn(
     comptime T: type,
     buf: []mut u8,

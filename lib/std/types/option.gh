@@ -208,7 +208,7 @@ test Option "as_ref, get_or_insert and flatten" {
     }
     @expect(o.unwrap() == 2);
 
-    // Through an immutable option or a `&` to one, `as_ref` gives a read-only reference
+    // Through an immutable option or a `&` to one, `as_ref` returns a read-only reference.
     let frozen = o;
     let read: Option(&i32) = frozen.as_ref();
     @expect(*read.unwrap() == 2);

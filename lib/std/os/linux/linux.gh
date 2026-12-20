@@ -8,10 +8,10 @@
 import std;
 pub import "errno.gh" as errno;
 
-/// Where `std/start.gh` found the environment
+/// Environment pointer captured by `std/start.gh`
 extern let __ghoti_environ: ^^u8;
 
-/// The process's environment: `NAME=value` entries, ending at a null one
+/// Returns the process environment as a null-terminated array of `NAME=value` strings
 pub const environ = fn(): ^^u8 {
     return __ghoti_environ;
 };
@@ -58,9 +58,9 @@ const MS_ASYNC: usize = 0x1uz; /// schedule writeback without waiting; only the 
 
 // <linux/time.h>
 const CLOCK_MONOTONIC: usize = 1uz; /// counts from boot, never jumps, and stops while suspended
-const TIMER_ABSTIME: usize = 1uz; /// `clock_nanosleep` waits until a time rather than for a span
+const TIMER_ABSTIME: usize = 1uz; /// wait until an absolute timestamp, not a relative duration
 
-/// A time as `clock_gettime(2)` reads it
+/// Timestamp layout used by `clock_gettime(2)` and `clock_nanosleep(2)`
 const timespec = extern struct { tv_sec: i64, tv_nsec: i64 };
 
 const NS_PER_S: u64 = 1000000000;
@@ -539,7 +539,7 @@ pub const monotonic_ns = fn(): u64 {
     return @intCast(u64, now.tv_sec) * NS_PER_S + @intCast(u64, now.tv_nsec);
 };
 
-/// Blocks the thread until the monotonic clock reads `deadline_ns`
+/// Blocks the current thread until the monotonic clock reaches `deadline_ns`
 pub const sleep_until_ns = fn(deadline_ns: u64): void {
     let until: timespec = .{
         .tv_sec = @intCast(i64, deadline_ns / NS_PER_S),
@@ -548,7 +548,7 @@ pub const sleep_until_ns = fn(deadline_ns: u64): void {
     loop {
         let ret =
             syscall4(NR_CLOCK_NANOSLEEP, CLOCK_MONOTONIC, TIMER_ABSTIME, @intFromPtr(^until), 0);
-        // Only an interruption sleeps again since the deadline is absolute
+        // Because the deadline is absolute, only `EINTR` needs a retry.
         if (!failed(ret) or to_errno(ret) != .EINTR) return;
     }
 };
@@ -556,16 +556,16 @@ pub const sleep_until_ns = fn(deadline_ns: u64): void {
 // <bits/socket.h>, <netinet/in.h>
 pub const AF_INET: u16 = 2; /// IPv4
 pub const AF_INET6: u16 = 10; /// IPv6
-pub const SOCK_STREAM: u32 = 1; /// a connected byte stream, as TCP
-pub const SOCK_DGRAM: u32 = 2; /// separate datagrams, as UDP
-pub const SOCK_NONBLOCK: u32 = 0o4000; /// calls that would block fail with `EAGAIN` instead
-pub const SOCK_CLOEXEC: u32 = 0o2000000; /// closed across `exec`
+pub const SOCK_STREAM: u32 = 1; /// connected byte stream (TCP)
+pub const SOCK_DGRAM: u32 = 2; /// datagrams (UDP)
+pub const SOCK_NONBLOCK: u32 = 0o4000; /// non-blocking; returns `EAGAIN` instead of blocking
+pub const SOCK_CLOEXEC: u32 = 0o2000000; /// close-on-exec
 pub const SOL_SOCKET: u32 = 1;
 pub const SO_REUSEADDR: u32 = 2; /// rebind a port still in `TIME_WAIT`
-pub const SO_ERROR: u32 = 4; /// the error a non-blocking `connect` finished with
+pub const SO_ERROR: u32 = 4; /// completion error of a non-blocking `connect`
 pub const IPPROTO_IPV6: u32 = 41;
-pub const IPV6_V6ONLY: u32 = 26; /// an IPv6 socket that takes no IPv4-mapped traffic
-pub const SHUT_WR: u32 = 1; /// no more sending, so the peer reads end of file
+pub const IPV6_V6ONLY: u32 = 26; /// restrict IPv6 socket to IPv6 traffic only (no IPv4-mapped)
+pub const SHUT_WR: u32 = 1; /// shut down the write half so the peer reads EOF
 
 // <sys/epoll.h>
 pub const EPOLL_CLOEXEC: u32 = 0o2000000;
@@ -573,16 +573,16 @@ pub const EPOLL_CTL_ADD: u32 = 1;
 pub const EPOLL_CTL_DEL: u32 = 2;
 pub const EPOLL_CTL_MOD: u32 = 3;
 pub const EPOLLIN: u32 = 0x001; /// readable, or a connection to accept
-pub const EPOLLOUT: u32 = 0x004; /// writable, or a connect that finished
-pub const EPOLLERR: u32 = 0x008; /// failed, which wakes every waiter
-pub const EPOLLHUP: u32 = 0x010; /// hung up, which wakes every waiter
-pub const EPOLLRDHUP: u32 = 0x2000; /// the peer stopped sending
-pub const EPOLLONESHOT: u32 = 0x40000000; /// reports once, until the next `EPOLL_CTL_MOD`
+pub const EPOLLOUT: u32 = 0x004; /// writable, or a completed `connect`
+pub const EPOLLERR: u32 = 0x008; /// error condition (wakes all waiters)
+pub const EPOLLHUP: u32 = 0x010; /// hangup (wakes all waiters)
+pub const EPOLLRDHUP: u32 = 0x2000; /// peer shut down its write half
+pub const EPOLLONESHOT: u32 = 0x40000000; /// report once until re-armed with `EPOLL_CTL_MOD`
 
-/// What one ready descriptor reports, with `data` given back as `epoll_ctl` set it
+/// An `epoll` event entry, carrying the `data` value set via `epoll_ctl`
 pub const EpollEvent = extern struct {
     pub events: u32,
-    // x86_64 packs into 12 bytes, so `data` is two halves there
+    // x86_64 packs `struct epoll_event` into 12 bytes, so `data` is split across two `u32` fields.
     @cfg (arch == .x86_64) { data_lo: u32, data_hi: u32 } else { pad: u32 = 0, data_word: u64 }
 
     pub const make = fn(events: u32, word: u64): EpollEvent {
@@ -606,7 +606,7 @@ pub const EpollEvent = extern struct {
     };
 };
 
-/// A new socket, non-blocking and closed across `exec`
+/// Creates a non-blocking, close-on-exec socket
 pub const socket = fn(family: u16, kind: u32): R(Handle) {
     let ret = syscall3(NR_SOCKET, family, kind | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     return if (failed(ret)) .err(to_errno(ret)) else .ok(@intCast(Handle, ret));
@@ -622,8 +622,8 @@ pub const listen = fn(h: Handle, backlog: u32): R(void) {
     return if (failed(ret)) .err(to_errno(ret)) else .ok;
 };
 
-/// A connection waiting on `h`, non-blocking and closed across `exec`.
-/// Its address is written to `addr` and `len`
+/// Accepts a pending connection on `h` as a non-blocking, close-on-exec socket.
+/// Writes the peer address to `addr` and its length to `len`.
 pub const accept = fn(h: Handle, addr: ^mut opaque, len: ^mut u32): R(Handle) {
     let ret = syscall4(
         NR_ACCEPT4,
@@ -635,7 +635,7 @@ pub const accept = fn(h: Handle, addr: ^mut opaque, len: ^mut u32): R(Handle) {
     return if (failed(ret)) .err(to_errno(ret)) else .ok(@intCast(Handle, ret));
 };
 
-/// Starts connecting `h`, which on a non-blocking socket fails with `EINPROGRESS` until it can finish
+/// Starts connecting `h`. On a non-blocking socket, returns `EINPROGRESS` while in flight.
 pub const connect = fn(h: Handle, addr: ^opaque, len: u32): R(void) {
     let ret = syscall3(NR_CONNECT, @intCast(usize, h), @intFromPtr(addr), len);
     return if (failed(ret)) .err(to_errno(ret)) else .ok;
@@ -672,7 +672,7 @@ pub const getsockopt = fn(h: Handle, level: u32, name: u32): R(u32) {
     return if (failed(ret)) .err(to_errno(ret)) else .ok(value);
 };
 
-/// Sends some of `buf` on a connected socket, a closed peer giving `EPIPE` instead of a signal
+/// Sends up to `buf.len` bytes on a connected socket; returns `EPIPE` instead of `SIGPIPE`.
 pub const send = fn(h: Handle, buf: []u8): R(usize) {
     const MSG_NOSIGNAL: usize = 0x4000;
     let ret =
@@ -711,7 +711,7 @@ pub const shutdown = fn(h: Handle, how: u32): R(void) {
     return if (failed(ret)) .err(to_errno(ret)) else .ok;
 };
 
-/// A pipe's read and write ends, both non-blocking and closed across `exec`
+/// Creates a non-blocking, close-on-exec pipe, returning `[read_fd, write_fd]`
 pub const pipe = fn(): R([2]Handle) {
     let mut ends: [2]Handle = .{ -1, -1 };
     let ret = syscall2(NR_PIPE2, @intFromPtr(^mut ends), SOCK_NONBLOCK | SOCK_CLOEXEC);
@@ -723,7 +723,7 @@ pub const epoll_create = fn(): R(Handle) {
     return if (failed(ret)) .err(to_errno(ret)) else .ok(@intCast(Handle, ret));
 };
 
-/// Adds, changes or removes what `epoll` watches `h` for, reporting `data` back
+/// Adds, modifies, or removes `h` in `epoll` with event mask `events` and user value `data`
 pub const epoll_ctl = fn(epoll: Handle, op: u32, h: Handle, events: u32, data: u64): R(void) {
     let mut event = EpollEvent.make(events, data);
     let ret = syscall4(
@@ -736,8 +736,8 @@ pub const epoll_ctl = fn(epoll: Handle, op: u32, h: Handle, events: u32, data: u
     return if (failed(ret)) .err(to_errno(ret)) else .ok;
 };
 
-/// Waits up to `timeout_ms`, or with no limit for `.none`, for watched descriptors, filling
-/// `events`. An interrupted wait reports none
+/// Waits for watched descriptors into `events` (up to `timeout_ms`, or indefinitely for
+/// `.none`). Returns `0` if interrupted by a signal.
 pub const epoll_wait = fn(
     epoll: Handle,
     events: []mut EpollEvent,

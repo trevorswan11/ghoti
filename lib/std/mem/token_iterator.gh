@@ -1,4 +1,4 @@
-//! An iterator that skips both empty sequences and empty delimiter sequences.
+//! A token iterator that skips empty tokens and consecutive delimiters.
 //!
 //! Based on: https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/std/mem.zig
 import std;
@@ -45,7 +45,7 @@ pub const TokenIterator = fn(comptime T: type, comptime delimiter_type: Delimite
             return .some(self.buffer[start..end]);
         };
 
-        /// Returns a slice of the remaining bytes. Does not affect iterator state.
+        /// Returns a slice of the remaining elements. Does not affect iterator state.
         pub const rest = fn(&self): []T {
             // move to beginning of token
             let mut idx: usize = self.index;

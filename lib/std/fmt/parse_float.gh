@@ -1,4 +1,4 @@
-//! Parsing floats from text, correctly rounded to the nearest float with ties to even
+//! Parses floating-point numbers from text, rounded to nearest with ties to even.
 //! References: https://github.com/rust-lang/rust/blob/1.88.0/library/core/src/num/dec2flt/mod.rs
 //!             https://codeberg.org/ziglang/zig/src/tag/0.17.1/lib/std/fmt/parse_float.zig
 //! Rust is licensed under the MIT license, Zig is licensed under the MIT license
@@ -11,25 +11,24 @@ import "float/decimal.gh" as decimal;
 
 const Result = std.Result;
 
-/// Why a string isn't a float
+/// Error returned when parsing a float fails.
 pub const ParseFloatError = enum {
-    /// The input was empty
+    /// Input string is empty.
     empty,
-    /// The input isn't a float in the accepted syntax
+    /// Input does not match accepted float syntax.
     invalid,
 };
 
-/// Parses `s` as the nearest float of type `T`, rounding halfway values to even.
+/// Parses `s` as the nearest float of type `T`, rounding ties to even.
 ///
-/// The input is an optional sign followed by either
-/// - digits with an optional '.' anywhere among them, then an optional exponent: an 'e' or 'E',
-///   an optional sign and digits. At least one digit comes before the exponent, so `1.`, `.5`
-///   and `1e5` parse but `.` and `e5` don't
-/// - `inf`, `infinity` or `nan` in any case
+/// Accepted input is an optional sign followed by either:
+/// - Decimal digits with an optional `.` and an optional exponent (`e`/`E`, optional sign,
+///   digits). At least one digit is required before the exponent (e.g., `1.`, `.5`, and `1e5`
+///   are valid; `.` and `e5` are not).
+/// - `inf`, `infinity`, or `nan` (case-insensitive).
 ///
-/// Values too large for `T` are infinity and values too small are zero, both with their sign.
-/// Nothing else is accepted, in particular no whitespace, '_' separators or hex floats.
-/// See `parse_float_literal` for ghoti-flavored literal syntax
+/// Overflow yields signed infinity and underflow yields signed zero. Whitespace, `_`
+/// separators, and hex floats are rejected. See `parse_float_literal` for literal syntax.
 pub const parse_float = fn(
     comptime T: type,
     s: []u8,
@@ -37,7 +36,7 @@ pub const parse_float = fn(
     return parse_in(T, s, false);
 };
 
-/// Asserts that `s` parses to exactly `expected`, sign of zero included
+/// Asserts that `s` parses to the exact bit pattern of `expected`, including the sign of zero.
 @[testing] const expect_bits = fn(comptime T: type, s: []u8, expected: T): void {
     const Bits = @Int(.unsigned, @bitSizeOf(T));
     let actual = @bitCast(Bits, parse_float_literal(T, s).unwrap());
@@ -135,7 +134,7 @@ test parse_float "smallest subnormals" {
     expect_bits(f16, "5.960464477539063e-8", math.float_true_min(f16));
     expect_bits(f32, "1e-45", math.float_true_min(f32));
     expect_bits(f64, "5e-324", math.float_true_min(f64));
-    // Below half the smallest subnormal rounds to zero, above it to the subnormal
+    // Values below half the smallest subnormal round to zero; values above round to it.
     expect_bits(f64, "2.4703282292062327e-324", 0);
     expect_bits(f64, "2.4703282292062328e-324", math.float_true_min(f64));
 }
@@ -157,10 +156,10 @@ test parse_float "halfway values round to even" {
 }
 
 test parse_float "needs the slow path" {
-    // Eisel-Lemire can't decide these, the classic hard cases from the literature
+    // Classic hard cases where Eisel-Lemire is inconclusive and falls back to the slow path.
     expect_bits(f64, "2.2250738585072011e-308", 2.2250738585072011e-308);
     expect_bits(f64, "2.2250738585072012e-308", 2.2250738585072012e-308);
-    // 1 + 2^-53 exactly, halfway between 1 and the next f64, and either side of it
+    // Exactly 1 + 2^-53 (midpoint between 1.0 and the next f64) and values just below/above it.
     expect_bits(f64, "1.00000000000000011102230246251565404236316680908203125", 1.0);
     expect_bits(f64, "1.00000000000000011102230246251565404236316680908203124", 1.0);
     expect_bits(f64, "1.00000000000000011102230246251565404236316680908203126", 1.0000000000000002);
@@ -177,7 +176,7 @@ test parse_float "needs the slow path" {
     );
 }
 
-/// Formats `value` with the shortest round trip digits and parses it back
+/// Formats `value` in shortest round-trip scientific notation and asserts it parses back unchanged.
 @[testing] const round_trip = fn(comptime T: type, value: T): void {
     const Bits = @Int(.unsigned, @bitSizeOf(T));
     let mut buf: [64]u8 = undefined;
@@ -189,7 +188,7 @@ test parse_float "needs the slow path" {
 test parse_float "round trips through formatting" {
     let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
     for (0..2000) |_| {
-        // splitmix64 over every bit pattern, skipping nan and inf
+        // Generate pseudo-random bit patterns with splitmix64, skipping NaN and Inf.
         state +%= 0x9e37_79b9_7f4a_7c15;
         let mut z = state;
         z = (z ^ (z >> 30)) *% 0xbf58_476d_1ce4_e5b9;
@@ -226,7 +225,7 @@ test parse_float "f80 and f128 match their literals" {
         math.float_true_min(f128),
     );
     expect_bits(f80, "3.64519953188247460252840593361941982e-4951", math.float_true_min(f80));
-    // The slow path steps over separators too
+    // Verify the slow path skips `_` digit separators as well.
     expect_bits(
         f128,
         "1_000.000_000_000_000_000_000_000_000_000_000_000_000_000_1",
@@ -248,16 +247,16 @@ test parse_float "round trips wide floats through formatting" {
 
         let q = @bitCast(f128, wide);
         if (math.is_finite(q)) round_trip(f128, q);
-        // A normal f80 has its explicit integer bit set, anything else isn't canonical
+        // Normal f80 values require the explicit integer bit to be set for a canonical encoding.
         let x = @bitCast(f80, @truncate(u80, wide) | (1 << 63));
         if (math.is_finite(x) and (wide >> 64) & 0x7fff != 0) round_trip(f80, x);
     }
 }
 
-/// Parses `s` as `parse_float` does, also accepting what a native float literal can be written as:
-/// - Single '_' separators between digits
-/// - A hex float, `0x` or `0X` then hex digits with an optional '.' and an optional binary
-///   exponent: a 'p' or 'P', an optional sign and decimal digits, as in `0x1.8p3` for 12
+/// Parses `s` like `parse_float`, additionally accepting native float literal syntax:
+/// - Single `_` separators between digits.
+/// - Hex floats: `0x`/`0X` followed by hex digits, an optional `.`, and an optional binary
+///   exponent (`p`/`P`, optional sign, decimal digits), e.g., `0x1.8p3` (12.0).
 pub const parse_float_literal = fn(
     comptime T: type,
     s: []u8,
@@ -325,7 +324,7 @@ test parse_float_literal "hex with more digits than the mantissa" {
     let a = parse_float_literal(f32, "0xffffffffffffffff.0p0").unwrap();
     let b = @floatCast(f32, parse_float_literal(f128, "0xffffffffffffffff.0p0").unwrap());
     @expect(a == b);
-    // The dropped digits still decide a tie
+    // Trailing digits beyond the mantissa width still break halfway ties.
     expect_bits(f64, "0x1.00000000000008p0", 1.0);
     expect_bits(f64, "0x1.000000000000080000000000000000001p0", 1.0000000000000002);
 }
@@ -353,7 +352,7 @@ const parse_in = fn(comptime T: type, s: []u8, comptime literal: bool): Result(T
     if (exact.convert_fast(T, n)) |v| return .ok(v);
 
     if comptime (@bitSizeOf(T) <= 64) {
-        // Dropped digits can't change the rounding when `mantissa + 1` rounds the same way
+        // When digits were truncated, accept the result only if `mantissa + 1` rounds identically.
         if (lemire.convert(T, n.exponent, n.mantissa)) |fp| {
             if (!n.many_digits) return .ok(fp.to_float(T, negative));
             if (lemire.convert(T, n.exponent, n.mantissa + 1)) |fp_up| {

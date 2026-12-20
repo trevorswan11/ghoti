@@ -1,9 +1,9 @@
-//! Extensions for builtin types
+//! Extension interfaces for built-in types.
 import std;
 
 const math = std.math;
 
-/// Returns a specialized interface that implements checked arithmatic for an int
+/// Returns an interface providing checked arithmetic methods for integer type `T`.
 pub const IntExt = fn(comptime T: type): type {
     return interface {
         /// `a + b`, or `none` on overflow for a fixed-size integer.

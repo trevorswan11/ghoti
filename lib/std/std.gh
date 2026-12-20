@@ -89,7 +89,7 @@ test {
         @trap();
     };
 
-    /// Prints `function (file:line:column): msg`, or just the place outside a function
+    /// Prints `function (file:line:column): msg`, or `file:line:column: msg` outside a function.
     const report_failure = fn(msg: []u8, loc: SourceLocation): void {
         if (loc.function) |function| {
             _ = io.eprintln("{} ({}:{}:{}): {}", function, loc.file, loc.line, loc.column, msg);
