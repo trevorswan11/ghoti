@@ -420,8 +420,22 @@ auto analyzer::call_through_field(ref                  object_ref,
                                   gsl::span<const u32> pack_mask,
                                   const source&        src) -> result<operand> {
     // A known aggregate's field holds a known function, which is called directly
-    if (const auto known{comptime_value(TRY(resolve(object_ref, src)))}) {
+    if (const auto known{comptime_value(TRY(resolve(object_ref, src)))};
+        known && !known_is<ip::memory_value>(comp_.constants(), *known)) {
         const auto field{TRY(comptime_field(*known, name, src))};
+        return call_expanding(field, args, pack_mask, src, src);
+    }
+
+    // One in compile-time memory, or reached through a pointer to it, holds its function there
+    if (is_comptime()) {
+        const auto held{TRY([&] -> result<operand> {
+            if (const auto memory{TRY(memory_receiver(object_ref, src))}) {
+                return comptime_field_place(*memory, name, src);
+            }
+            return field_value(object_ref, name, src, false);
+        }())};
+        const auto field{held.is<comptime_place>() ? load_comptime(held.as<comptime_place>())
+                                                   : held};
         return call_expanding(field, args, pack_mask, src, src);
     }
 

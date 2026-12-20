@@ -83,6 +83,9 @@ auto compilation::resume_frame(u32            id,
     const auto outer_frame{std::exchange(running_frame_, id)};
     const auto outer_depth{std::exchange(runtime_depth_base_, frame.runtime_depth_base)};
     frame.request = request;
+    // An `async fn`'s body returns its output while it runs, as its runtime analysis has it
+    auto* const returns{frame.fn->return_type.get()};
+    if (frame.gen->context) { frame.fn->return_type = frame.gen->yields; }
 
     if (frame.at == continuation::state::FRESH) {
         frame.at     = continuation::state::RUNNING;
@@ -103,6 +106,7 @@ auto compilation::resume_frame(u32            id,
         frame.to_frame.release();
     }
     frame.to_resumer.acquire();
+    frame.fn->return_type = returns;
 
     frame.calls.assign(calls_.begin() + static_cast<isize>(base), calls_.end());
     calls_.erase(calls_.begin() + static_cast<isize>(base), calls_.end());

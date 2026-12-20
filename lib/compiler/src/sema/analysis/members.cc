@@ -290,6 +290,18 @@ auto analyzer::receiver(modifier how, sema::type& self_type, ref object_ref, con
 
         const auto object{TRY(resolve_value(object_ref, src))};
         const auto known{comptime_value(object)};
+        // A by-value parameter is a writable copy, moved into compile-time memory to write through
+        const auto param{as_inst(object_ref)};
+        if (!reads_only && known && is_comptime() && param && mod().tag_of(*param) == tag::param) {
+            const auto copy{comp_.new_alloc({.type                = type_of(object),
+                                             .contents            = {.whole = *known, .parts = {}},
+                                             .frame               = frame_,
+                                             .runtime_depth       = absolute_runtime_depth(),
+                                             .keeps_comptime_type = false})};
+            values_.insert_or_assign(*param, operand{copy});
+            return receiver_arg{.value = memory_address(copy, self_type),
+                                .mut   = sema::types::mut::MUTABLE};
+        }
         if (!reads_only && known) {
             return comp_.report(u_,
                                 src,
