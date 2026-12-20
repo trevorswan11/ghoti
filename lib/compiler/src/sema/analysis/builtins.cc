@@ -2141,7 +2141,7 @@ auto analyzer::builtin_implements(gsl::span<const ref> args, const source& src) 
         return operand{comp_.constants().intern(false, bool_type)};
     }
 
-    const bool found{TRY(comp_.implements(target, iface))};
+    const bool found{dyn_meets(target, iface) || TRY(comp_.implements(target, iface))};
     return operand{comp_.constants().intern(found, bool_type)};
 }
 

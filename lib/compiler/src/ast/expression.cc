@@ -948,9 +948,9 @@ auto for_loop_expr::parse(syntax::parser& parser, bool is_unrolled)
         parser.advance();
         TRY(parser.expect_peek(syntax::token_type_t::AWAIT));
         is_await = true;
-        if (is_unrolled || iterables.size() != 1) {
-            return make_syntax_err("A `for` loop over a stream with `.await` takes one stream, and "
-                                   "can't be unrolled",
+        if (is_unrolled) {
+            return make_syntax_err("A `for` loop with `.await` waits between passes, so it can't "
+                                   "be unrolled",
                                    syntax::error::FOR_ITERABLE_CAPTURE_MISMATCH,
                                    start_token);
         }

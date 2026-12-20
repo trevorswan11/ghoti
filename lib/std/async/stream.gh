@@ -77,3 +77,61 @@ test cancel_stream "stops a stream at any poll, running its pending `defer`s" {
 test Next "a `for` loop over a stream it made cancels it wherever the loop is cancelled" {
     std.testing.cancel_at_each(each_of);
 }
+
+/// Yields `100` through `100 + n - 1` without waiting
+@[testing] const quick = async gen fn(n: u32): u32 {
+    let mut i: u32 = 0;
+    while (i < n) {
+        yield 100 + i;
+        i += 1;
+    }
+};
+
+/// Races the next items of a slow and a quick stream, then reads the rest of the slow one
+@[testing] const raced = async fn(): u32 {
+    let mut slow = counting(3);
+    let mut fast = quick(1);
+    _ = std.async.race(next(&mut slow), next(&mut fast)).await;
+    let mut rest: u32 = 0;
+    while (next(&mut slow).await) |v| {
+        rest += v;
+    }
+    return rest;
+};
+
+@[testing] const RACED: u32 = std.async.block_on(raced());
+
+test Next "losing a race leaves its stream to continue where it was" {
+    testing.expect_equal(std.async.block_on(raced()), 0 + 1 + 2)?;
+    testing.expect_equal(RACED, 0 + 1 + 2)?;
+}
+
+/// Sums a stream walked through a `dyn builtin.Stream`
+@[testing] const erased_total = async fn(): u32 {
+    let mut items = counting(4);
+    let erased: &mut dyn builtin.Stream(Item = u32) = &mut items;
+    let mut total: u32 = 0;
+    for (erased) |v| .await {
+        total += v;
+    }
+    return total;
+};
+
+@[testing] const ERASED: u32 = std.async.block_on(erased_total());
+
+test Item "a `dyn Stream` is walked like the stream it erases" {
+    testing.expect_equal(std.async.block_on(erased_total()), 6)?;
+    testing.expect_equal(ERASED, 6)?;
+}
+
+@[testing] const zipped = async fn(c: &mut std.testing.Cleanups): u32 {
+    let mut total: u32 = 0;
+    for (guarded(c), counting(5), 0..) |a, b, i| .await {
+        total += a * 10 + b + @intCast(u32, i);
+    }
+    return total;
+};
+
+test Next "a `for` over several streams cancels each it made wherever the loop is cancelled" {
+    std.testing.cancel_at_each(zipped);
+}

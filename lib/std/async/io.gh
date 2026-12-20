@@ -163,17 +163,8 @@ pub const BufferedReader = fn(comptime R: type): type where R: Reader {
         /// - Reading the next line overwrites the previous one.
         /// - A read error is returned as the final item.
         pub const lines = async gen fn(&mut self, out: []mut u8): Result(Delimited, Error) {
-            loop {
-                match (self.read_line(out).await) {
-                    .ok(|read|) => {
-                        let .some(|line|) = read else return;
-                        yield .ok(line);
-                    },
-                    .err(|e|) => {
-                        yield .err(e);
-                        return;
-                    },
-                }
+            while (self.read_line(out).await?) |line| {
+                yield .ok(line);
             }
         };
     };

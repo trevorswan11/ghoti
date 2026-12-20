@@ -613,6 +613,7 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     case tag::unwrap_branch:      return analyze_unwrap_branch(inst);
     case tag::residual:           return analyze_residual(inst);
     case tag::ret_residual:       return analyze_ret_residual(inst);
+    case tag::residual_item:      return analyze_residual_item(inst);
     case tag::call:               return analyze_call(inst);
     case tag::field_call:         return analyze_field_call(inst);
 

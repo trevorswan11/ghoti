@@ -222,9 +222,13 @@ TEST_CASE("what a `gen fn` may not do is reported where it's written") {
     CHECK(helpers::raised(R"(
         const parse = fn(): builtin.Option(i32) { return .{ .some = 1 }; };
         const g = gen fn(): i32 { yield parse()?; };
+        pub const main = fn(): void { let mut it = g(); _ = it.next(); };
     )",
-                          sema::error::ILLEGAL_CONTROL_FLOW));
-    CHECK(helpers::raised("const g = gen fn(): i32 { errdefer {} yield 1; };",
+                          sema::error::UNWRAP_RETURN_TYPE_MISMATCH));
+    CHECK(helpers::raised(R"(
+        const g = gen fn(): i32 { errdefer {} yield 1; };
+        pub const main = fn(): void { let mut it = g(); _ = it.next(); };
+    )",
                           sema::error::ERRDEFER_IN_INFALLIBLE_FN));
     CHECK(helpers::raised("const g = gen fn(): i32 { defer { yield 2; } yield 1; };",
                           sema::error::DEFER_BODY_JUMP));

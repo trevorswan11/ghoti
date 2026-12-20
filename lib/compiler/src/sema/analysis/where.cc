@@ -21,6 +21,24 @@
 
 namespace ghoti::sema::analysis {
 
+auto dyn_meets(sema::type& subject, sema::type& iface) -> bool {
+    const auto dyn{subject.get_data().as_opt<sema::types::dyn_t>()};
+    if (!dyn || &dyn->interface != &sema::bound_interface(iface)) { return false; }
+    const auto bound{iface.get_data().as_opt<sema::types::bound_t>()};
+    if (!bound) { return true; }
+    const auto& names{dyn->interface.get_data().as<sema::types::interface_t>().assoc_type_names};
+    for (usize i{0}; i < bound->names.size(); ++i) {
+        const auto at{std::ranges::find(names, bound->names[i])};
+        if (at == names.end()) { return false; }
+        const auto index{static_cast<usize>(at - names.begin())};
+        if (index >= dyn->assoc_bindings.size() ||
+            !sema::is_same_unqualified(*dyn->assoc_bindings[index], *bound->types[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
 auto analyzer::failed_where_item(gsl::span<const where_check> items)
     -> result<stdx::option<where_failure>> {
     auto& ctx{comp_.ctx()};
@@ -83,6 +101,7 @@ auto analyzer::unmet_bound(usize index, sema::type& subject, sema::type& iface, 
     auto&      ctx{comp_.ctx()};
     const auto i{index};
     if (TRY(comp_.implements(subject, iface))) { return stdx::option<where_failure>{}; }
+    if (dyn_meets(subject, iface)) { return stdx::option<where_failure>{}; }
 
     // Of everything the bound requires, what the subject has and what it lacks
     std::vector<gsl::not_null<sema::type*>> required{&iface};

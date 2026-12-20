@@ -1235,6 +1235,8 @@ TEST_CASE("formatter round trip: async generators") {
 TEST_CASE("formatter round trip: a for loop over a stream") {
     round_trips(
         "const f = async fn(): void {\n    for (items()) |x| .await {\n        use(x);\n    }\n};");
+    round_trips("const f = async fn(): void {\n    for (a, b, 0..) |x, y, i| .await {\n        "
+                "use(x, y, i);\n    }\n};");
 }
 
 TEST_CASE("formatter round trip: @cfg groups inside aggregate bodies") {

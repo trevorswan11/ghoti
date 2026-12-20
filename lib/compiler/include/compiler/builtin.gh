@@ -620,14 +620,13 @@ impl(F: type, T: type) Stream for AsyncGenerator(F, T) {
     const Item = T;
 }
 
-/// Extracts the yielded item type of stream type `S`.
-pub const Item = fn(comptime S: type): type {
-    const ready = @typeInfo(return_type(@TypeOf(S.poll_next))).union.fields[0].type;
-    return @typeInfo(ready).union.fields[0].type;
+/// The item type of stream type `S`, a `dyn Stream` included.
+pub const Item = fn(comptime S: type): type where S: Stream {
+    return S.Item;
 };
 
 /// Future resolving to a stream's next item, or `.none` when it ends.
-/// Cancelling this future cancels the underlying stream.
+/// Cancelling it only stops the wait: the stream stays paused, and its next poll continues it.
 pub const Next = fn(comptime S: type): type where S: Stream {
     return struct {
         stream: &mut S,
@@ -641,9 +640,11 @@ impl(S: type) Future for Next(S) where S: Stream {
         return self.stream.poll_next(cx);
     };
 
-    /// Cancelling mid-item prevents resuming the stream, so cancel the entire stream.
+    /// Stops waiting, leaving the stream where it is for a later `next` or `cancel_stream`.
     pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(Option(Item(S)))) {
-        return if (self.stream.poll_cancel(cx).is_ready()) .ready(.none) else .pending;
+        _ = self;
+        _ = cx;
+        return .ready(.none);
     };
 }
 
@@ -679,6 +680,285 @@ pub const cancel_stream = fn(
     stream: &mut auto,
 ): CancelStream(@typeInfo(@TypeOf(stream)).reference.child) {
     return .{ .stream = stream };
+};
+
+/// What a `for (...) |x| .await` takes items of a stream it borrows from, leaving the stream be.
+const StreamCursor = fn(comptime S: type): type where S: Stream {
+    return struct {
+        stream: &mut S,
+
+        const Item = S.Item;
+
+        const poll_item = fn(&mut self, cx: &mut Context): Poll(Option(S.Item)) {
+            return self.stream.poll_next(cx);
+        };
+
+        const poll_end = fn(&mut self, cx: &mut Context): Poll(void) {
+            _ = self;
+            _ = cx;
+            return .ready;
+        };
+    };
+};
+
+/// What a `for (...) |x| .await` keeps a stream it made in, cancelling it on the way out.
+const OwnedStreamCursor = fn(comptime S: type): type where S: Stream {
+    return struct {
+        stream: S,
+
+        const Item = S.Item;
+
+        const poll_item = fn(&mut self, cx: &mut Context): Poll(Option(S.Item)) {
+            return self.stream.poll_next(cx);
+        };
+
+        const poll_end = fn(&mut self, cx: &mut Context): Poll(void) {
+            return self.stream.poll_cancel(cx);
+        };
+    };
+};
+
+/// What a `for (...) |x| .await` takes the elements of a slice from, one per pass.
+const ElementCursor = fn(comptime T: type): type {
+    return struct {
+        items: []T,
+        at: usize = 0,
+
+        const Item = T;
+
+        const poll_item = fn(&mut self, cx: &mut Context): Poll(Option(T)) {
+            _ = cx;
+            if (self.at == self.items.len) return .ready(.none);
+            let item = self.items[self.at];
+            self.at += 1;
+            return .ready(.some(item));
+        };
+
+        const poll_end = fn(&mut self, cx: &mut Context): Poll(void) {
+            _ = self;
+            _ = cx;
+            return .ready;
+        };
+    };
+};
+
+/// What a `for (...) |x| .await` keeps an array value in, taking its elements one per pass.
+const ArrayCursor = fn(comptime T: type, comptime n: usize): type {
+    return struct {
+        items: [n]T,
+        at: usize = 0,
+
+        const Item = T;
+
+        const poll_item = fn(&mut self, cx: &mut Context): Poll(Option(T)) {
+            _ = cx;
+            if (self.at == n) return .ready(.none);
+            let item = self.items[self.at];
+            self.at += 1;
+            return .ready(.some(item));
+        };
+
+        const poll_end = fn(&mut self, cx: &mut Context): Poll(void) {
+            _ = self;
+            _ = cx;
+            return .ready;
+        };
+    };
+};
+
+/// What a `for (...) |x| .await` counts a range with, which never ends when it's open.
+const RangeCursor = struct {
+    at: usize,
+    end: usize,
+    open: bool,
+
+    const Item = usize;
+
+    const poll_item = fn(&mut self, cx: &mut Context): Poll(Option(usize)) {
+        _ = cx;
+        if (!self.open and self.at >= self.end) return .ready(.none);
+        let item = self.at;
+        self.at += 1;
+        return .ready(.some(item));
+    };
+
+    const poll_end = fn(&mut self, cx: &mut Context): Poll(void) {
+        _ = self;
+        _ = cx;
+        return .ready;
+    };
+};
+
+/// The cursor a `for (...) |x| .await` keeps for an iterable it's given as `Given`: a reference
+/// to the place it walks, or a value it walks itself.
+const ForCursor = fn(comptime Given: type): type {
+    if (@typeInfo(Given) == .reference) {
+        const info = @typeInfo(Given).reference;
+        const T = info.child;
+        if (@implements(T, Stream)) {
+            if (!info.is_mut) {
+                @compileError(
+                    "a stream in a `for` with `.await` is resumed, so it must be mutable; declare it `let mut`",
+                );
+            }
+            return StreamCursor(T);
+        }
+        if (@typeInfo(T) == .array) return ElementCursor(@typeInfo(T).array.child);
+        if (@typeInfo(T) == .slice) return ElementCursor(@typeInfo(T).slice.child);
+        @compileError(
+            "a `for` with `.await` walks streams, arrays, slices and ranges, not a '" ++
+                @typeName(T) ++ "'",
+        );
+    }
+    if (@implements(Given, Stream)) return OwnedStreamCursor(Given);
+    if (@typeInfo(Given) == .array) {
+        return ArrayCursor(@typeInfo(Given).array.child, @typeInfo(Given).array.len);
+    }
+    if (@typeInfo(Given) == .slice) return ElementCursor(@typeInfo(Given).slice.child);
+    @compileError(
+        "a `for` with `.await` walks streams, arrays, slices and ranges, not a '" ++
+            @typeName(Given) ++ "'",
+    );
+};
+
+/// The cursor over one iterable of a `for (...) |x| .await`.
+// NOLINTNEXTLINE(unused) used by sema
+const for_cursor = fn(given: auto): ForCursor(@TypeOf(given)) {
+    const Given = @TypeOf(given);
+    if comptime (@typeInfo(Given) == .reference) {
+        if comptime (@implements(@typeInfo(Given).reference.child, Stream)) {
+            return .{ .stream = given };
+        } else if comptime (@typeInfo(@typeInfo(Given).reference.child) == .array) {
+            return .{ .items = given[..] };
+        } else {
+            return .{ .items = *given };
+        }
+    } else if comptime (@implements(Given, Stream)) {
+        return .{ .stream = given };
+    } else {
+        return .{ .items = given };
+    }
+};
+
+/// The cursor over `start..end` in a `for (...) |x| .await`.
+// NOLINTNEXTLINE(unused) used by sema
+const range_cursor = fn(start: usize, end: usize): RangeCursor {
+    return .{ .at = start, .end = end, .open = false };
+};
+
+/// The cursor over `start..` in a `for (...) |x| .await`.
+// NOLINTNEXTLINE(unused) used by sema
+const open_range_cursor = fn(start: usize): RangeCursor {
+    return .{ .at = start, .end = 0, .open = true };
+};
+
+/// The cursors of a `for (...) |x| .await`, one per iterable, as a tuple.
+// NOLINTNEXTLINE(unused) used by sema
+const for_cursors = fn(cursors...): @TypeOf(cursors) {
+    return cursors;
+};
+
+/// The tuple of the items each cursor in `Cs` gives, each in an `Option` when `optional`.
+const ForItems = fn(comptime Cs: type, comptime optional: bool): type {
+    const fields = @typeInfo(Cs).struct.fields;
+    comptime let mut types: [fields.len]type = undefined;
+    unroll for (0..fields.len) |i| {
+        if (optional) {
+            types[i] = Option(fields[i].type.Item);
+        } else {
+            types[i] = fields[i].type.Item;
+        }
+    }
+    return @Tuple(&types);
+};
+
+/// Future of one pass of a `for (...) |x| .await`: each cursor's next item, taken in written order.
+/// An iterable that ends stops the loop before any later one is asked.
+const ForNext = fn(comptime Cs: type): type {
+    return struct {
+        cursors: &mut Cs,
+        got: ForItems(Cs, true),
+
+        pub const poll = fn(&mut self, cx: &mut Context): Poll(Option(ForItems(Cs, false))) {
+            unroll for (0..@typeInfo(Cs).struct.fields.len) |i| {
+                if (self.got[i].is_none()) {
+                    match (self.cursors[i].poll_item(cx)) {
+                        .ready(|item|) => {
+                            let .some(|value|) = item else return .ready(.none);
+                            self.got[i] = .some(value);
+                        },
+                        .pending => return .pending,
+                    }
+                }
+            }
+            let mut items: ForItems(Cs, false) = undefined;
+            unroll for (0..@typeInfo(Cs).struct.fields.len) |i| {
+                items[i] = self.got[i].unwrap();
+            }
+            return .ready(.some(items));
+        };
+
+        /// Stops waiting; the items already taken this pass are dropped.
+        pub const poll_cancel = fn(
+            &mut self,
+            cx: &mut Context,
+        ): Poll(Option(Option(ForItems(Cs, false)))) {
+            _ = self;
+            _ = cx;
+            return .ready(.none);
+        };
+    };
+};
+
+impl(Cs: type) Future for ForNext(Cs) {
+    const Output = Option(ForItems(Cs, false));
+}
+
+/// The next pass of a `for (...) |x| .await` over `cursors`.
+// NOLINTNEXTLINE(unused) used by sema
+const for_next = fn(cursors: &mut auto): ForNext(@typeInfo(@TypeOf(cursors)).reference.child) {
+    const Cs = @typeInfo(@TypeOf(cursors)).reference.child;
+    let mut got: ForItems(Cs, true) = undefined;
+    unroll for (0..@typeInfo(Cs).struct.fields.len) |i| {
+        got[i] = .none;
+    }
+    return .{ .cursors = cursors, .got = got };
+};
+
+/// Future that ends a `for (...) |x| .await`'s cursors, cancelling the streams it made.
+const ForEnd = fn(comptime Cs: type): type {
+    return struct {
+        cursors: &mut Cs,
+        ended: [@typeInfo(Cs).struct.fields.len]bool,
+
+        pub const poll = fn(&mut self, cx: &mut Context): Poll(void) {
+            let mut all = true;
+            unroll for (0..@typeInfo(Cs).struct.fields.len) |i| {
+                if (!self.ended[i]) {
+                    if (self.cursors[i].poll_end(cx).is_ready()) {
+                        self.ended[i] = true;
+                    } else {
+                        all = false;
+                    }
+                }
+            }
+            return if (all) .ready else .pending;
+        };
+
+        pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(void)) {
+            return if (self.poll(cx).is_ready()) .ready(.some) else .pending;
+        };
+    };
+};
+
+impl(Cs: type) Future for ForEnd(Cs) {
+    const Output = void;
+}
+
+/// Ends a `for (...) |x| .await`'s `cursors` on its way out.
+// NOLINTNEXTLINE(unused) used by sema
+const for_end = fn(cursors: &mut auto): ForEnd(@typeInfo(@TypeOf(cursors)).reference.child) {
+    return .{ .cursors = cursors, .ended = @splat(false) };
 };
 
 /// Polls a type-erased `dyn Future` (used by the compiler when lowering `.await`).

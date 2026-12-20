@@ -1071,6 +1071,18 @@ auto analyzer::member_of(sema::type& owner, std::string_view name, const source&
         }
     }
 
+    // `dyn I(A = T).A` is the type it binds, as `S.A` is for an `S` implementing `I`
+    if (const auto dyn{owner.get_data().as_opt<sema::types::dyn_t>()}) {
+        const auto& names{
+            dyn->interface.get_data().as<sema::types::interface_t>().assoc_type_names};
+        if (const auto at{std::ranges::find(names, name)};
+            at != names.end() &&
+            static_cast<usize>(at - names.begin()) < dyn->assoc_bindings.size()) {
+            return operand{
+                interned_type(*dyn->assoc_bindings[static_cast<usize>(at - names.begin())])};
+        }
+    }
+
     // A builtin type has only the members impls add to it
     const auto n{comp_.nominal_of(owner)};
 
