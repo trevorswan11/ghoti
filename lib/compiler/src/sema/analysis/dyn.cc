@@ -497,7 +497,9 @@ auto analyzer::analyze_dyn_type(inst_id inst) -> result<operand> {
 }
 
 auto analyzer::comptime_dyn_object(const operand& op) -> stdx::option<ip::index> {
-    const auto known{comptime_value(op)};
+    // One read from compile-time memory, as a field of a struct there, is what the memory holds
+    const auto memory{op.as_opt<comptime_place>()};
+    const auto known{memory ? comptime_value(load_comptime(*memory)) : comptime_value(op)};
     if (!known || comp_.constants().is_type(*known)) { return stdx::none; }
     const auto dyn{known_as<ip::dyn_value>(comp_.constants(), *known)};
     return dyn ? dyn->object : stdx::none;

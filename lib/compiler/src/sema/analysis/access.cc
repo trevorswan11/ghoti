@@ -452,7 +452,10 @@ auto analyzer::analyze_field_val(inst_id inst) -> result<operand> {
     auto       rec{record(inst)};
     const auto object_ref{*rec.ref_field()};
     const auto name{rec.str_field()};
-    const bool proven{(rec.u32_field() & flags::PROVEN) != 0};
+    const auto bits{rec.u32_field()};
+    const bool proven{(bits & flags::PROVEN) != 0};
+    // A loop's lowering calls `builtin`'s own helpers, which no program names
+    if ((bits & flags::PRELUDE) != 0) { return comp_.prelude_decl(name, u_, src_of(inst)); }
     const auto value{TRY([&] {
         const auto origin{break_origin_scope(object_ref, src_of(inst))};
         return field_value(object_ref, name, src_of(inst), !proven);
@@ -1263,11 +1266,23 @@ auto analyzer::local_constant_address(ref           operand_ref,
         type)};
 }
 
+auto analyzer::writable_place(ref operand_ref, const operand& target, const source& src)
+    -> result<bool> {
+    auto& type{type_of(target)};
+    // A reference held is passed on, as writable as it already is
+    if (type.get_kind() == sema::type_kind::REFERENCE) { return !type.is_constant(); }
+    if (target.is<comptime_place>()) { return true; }
+    if (comptime_value(target) || is_comptime()) { return false; }
+    return TRY(address_of(operand_ref, src)).is_mutable;
+}
+
 auto analyzer::reference_to(ref operand_ref, u32 bits, bool is_pointer, const source& src)
     -> result<operand> {
     // `&mut?` takes the mutability of what it refers to, so it never requires a mutable place
-    const bool is_mut{(bits & flags::MUT) != 0 && (bits & flags::POLY) == 0};
     const auto target{TRY(resolve(operand_ref, src))};
+    const bool is_mut{
+        (bits & flags::MUT) != 0 && (bits & flags::POLY) == 0 &&
+        ((bits & flags::LENIENT) == 0 || TRY(writable_place(operand_ref, target, src)))};
     auto&      ctx{comp_.ctx()};
     const auto mut{(bits & flags::POLY) != 0 ? sema::types::mut::POLY
                    : is_mut                  ? sema::types::mut::MUTABLE
@@ -1296,6 +1311,10 @@ auto analyzer::reference_to(ref operand_ref, u32 bits, bool is_pointer, const so
 
     // A reference already aliases its referent, at compile time as at runtime
     if (!is_pointer && type_of(target).get_kind() == sema::type_kind::REFERENCE) {
+        // `for (s) |x| .await` over a borrowed stream passes the borrow on
+        if ((bits & flags::REBORROW) != 0 && (!is_mut || !type_of(target).is_constant())) {
+            return resolve_value(operand_ref, src);
+        }
         return comp_.report(u_,
                             src,
                             sema::error::ILLEGAL_REFERENCE_TO_REFERENCE,

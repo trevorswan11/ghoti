@@ -137,4 +137,7 @@ struct associated_item {
 [[nodiscard]] auto associated_items(const module_t& m, inst_id iface, bool types)
     -> std::vector<associated_item>;
 
+// Whether `subject` is a `dyn` of the bound's interface, its named associated types as written
+[[nodiscard]] auto dyn_meets(sema::type& subject, sema::type& iface) -> bool;
+
 } // namespace ghoti::sema::analysis

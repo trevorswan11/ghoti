@@ -137,7 +137,7 @@ struct defer_entry {
     ast::node_id      stmt;
     bool              is_errdefer{false};
     u64               visible_seq{0}; // bindings declared after the defer stay out of its copies
-    stdx::option<ref> stream{}; // a stream `for (s) |x| .await` made, cancelled on the way out
+    stdx::option<ref> cursors{};      // a `for (...) |x| .await`'s cursors, ended on the way out
 };
 
 // Where a `break` or `continue` can land
@@ -476,7 +476,9 @@ class generator {
     [[nodiscard]] auto awaits_in_async(ast::node_id id) -> bool;
     [[nodiscard]] auto await_value(ast::node_id id, place_result future) -> ref;
     [[nodiscard]] auto for_await(ast::node_id id, const ast::for_loop_expr& node) -> ref;
-    [[nodiscard]] auto stream_call(ast::node_id id, std::string_view helper, place_result stream)
+    auto               bind_items(const ast::for_loop_expr& node, ast::node_id id) -> void;
+    [[nodiscard]] auto borrow_slot(ref slot, ast::node_id id) -> ref;
+    [[nodiscard]] auto prelude_call(ast::node_id id, std::string_view helper, std::vector<ref> args)
         -> ref;
     [[nodiscard]] auto find_target(ast::node_id                                id,
                                    const stdx::option<ast::identifier_handle>& label,

@@ -203,6 +203,186 @@ TEST_CASE("`for (s) |x| .await` over a stream it didn't make leaves the rest to 
     )")) == 71 + 40 + 100);
 }
 
+TEST_CASE("`for (s) |x| .await` takes a borrowed `&mut` stream and leaves the rest to its owner") {
+    CHECK(helpers::compile_and_run(with_runtime(R"(
+        const first_two = async fn(items: &mut auto): i32 {
+            let mut acc: i32 = 0;
+            for (items) |v| .await {
+                acc += v;
+                if (v == 2) break;
+            }
+            return acc;
+        };
+        const added = async fn(seen: &mut Seen): i32 {
+            let mut items = watched(seen, 4);
+            let head = first_two(&mut items).await;
+            let mut tail: i32 = 0;
+            for (items) |v| .await { tail += v; }
+            return head + tail * 10;
+        };
+        pub const main = fn(): i32 {
+            let mut seen: Seen = .{};
+            return run(added(&mut seen)) + seen.cleanups * 100;
+        };
+    )")) == 3 + 70 + 100);
+}
+
+TEST_CASE("`for (s) |x| .await` takes a stream through a `dyn builtin.Stream`") {
+    CHECK(helpers::compile_and_run(with_runtime(R"(
+        const added = async fn(): i32 {
+            let mut items = squares(3);
+            let erased: &mut dyn builtin.Stream(Item = i32) = &mut items;
+            let mut acc: i32 = 0;
+            for (erased) |v| .await { acc += v; }
+            return acc;
+        };
+        const AT_COMPTIME: i32 = run(added());
+        pub const main = fn(): i32 { return if (run(added()) == AT_COMPTIME) AT_COMPTIME else 0; };
+    )")) == 14);
+}
+
+TEST_CASE("`for (...) |x| .await` walks streams, arrays and ranges in lockstep to the shortest") {
+    CHECK(helpers::compile_and_run(with_runtime(R"(
+        const added = async fn(seen: &mut Seen): i32 {
+            let weights = [_]i32{ 1, 2, 3, 4, 5 };
+            let mut acc: i32 = 0;
+            for (watched(seen, 3), squares(9), weights, 0..) |a, b, w, i| .await {
+                acc += (a + b) * w + @intCast(i32, i);
+            }
+            return acc;
+        };
+        pub const main = fn(): i32 {
+            let mut seen: Seen = .{};
+            return run(added(&mut seen)) + seen.cleanups * 100;
+        };
+    )")) == (1 + 1) * 1 + 0 + (2 + 4) * 2 + 1 + (3 + 9) * 3 + 2 + 100);
+}
+
+TEST_CASE("`for (...) |x| .await` asks no later iterable once an earlier one ends") {
+    CHECK(helpers::compile_and_run(with_runtime(R"(
+        const added = async fn(seen: &mut Seen): i32 {
+            let mut acc: i32 = 0;
+            for (0..2, watched(seen, 5)) |i, v| .await { acc += @intCast(i32, i) * v; }
+            return acc;
+        };
+        pub const main = fn(): i32 {
+            let mut seen: Seen = .{};
+            return run(added(&mut seen)) + seen.items * 10 + seen.cleanups * 100;
+        };
+    )")) == 2 + 20 + 100);
+}
+
+TEST_CASE("A `for (...) |x| .await` capture is a copy of its item") {
+    CHECK(helpers::raised(with_runtime(R"(
+        const added = async fn(): i32 {
+            for (squares(2)) |&v| .await { _ = v; }
+            return 0;
+        };
+        pub const main = fn(): i32 { return run(added()); };
+    )"),
+                          sema::error::ILLEGAL_UNWRAP_CAPTURE));
+    CHECK(helpers::compile_and_run(with_runtime(R"(
+        const added = async fn(): i32 {
+            let mut acc: i32 = 0;
+            for (squares(3), 1..) |mut v, i| .await {
+                v += @intCast(i32, i);
+                acc += v;
+            }
+            return acc;
+        };
+        pub const main = fn(): i32 { return run(added()); };
+    )")) == 14 + 6);
+}
+
+namespace {
+
+// A generator whose items are a `Result`, failing at the third through `?`
+constexpr std::string_view FALLIBLE{R"(
+    const Fail = enum { bad };
+    const Res = builtin.Result(i32, Fail);
+    const check = fn(x: i32): Res { return if (x == 3) .err(.bad) else .ok(x * 10); };
+    const Log = struct { errs: i32 = 0, cleaned: i32 = 0 };
+    const checked = KIND(log: &mut Log): Res {
+        defer log.cleaned += 1;
+        errdefer |e| { CAUGHT }
+        let mut i: i32 = 1;
+        while (i < 6) {
+            AWAIT
+            yield .ok(check(i)?);
+            i += 1;
+        }
+    };
+)"};
+
+[[nodiscard]] auto fallible(bool is_async) -> std::string {
+    auto       text{std::string{FALLIBLE}};
+    const auto put{[&](std::string_view key, std::string_view value) {
+        text.replace(text.find(key), key.size(), value);
+    }};
+    put("KIND", is_async ? "async gen fn" : "gen fn");
+    put("CAUGHT", is_async ? "if (e) |_| { log.errs += 1; }" : "_ = e; log.errs += 1;");
+    put("AWAIT", is_async ? "Once{}.await;" : "");
+    return text;
+}
+
+} // namespace
+
+TEST_CASE("`?` in a `gen fn` yields the residual last, then runs its errdefers and defers") {
+    CHECK(helpers::compile_and_run(with_runtime(fmt::format(R"(
+        {}
+        const tally = fn(): i32 {{
+            let mut log: Log = .{{}};
+            let mut items = checked(&mut log);
+            let mut acc: i32 = 0;
+            while (items.next()) |r| {{
+                match (r) {{
+                    .ok(|v|) => acc += v,
+                    .err => acc += 1,
+                }}
+            }}
+            return acc + log.errs * 2 + log.cleaned * 4;
+        }};
+        const AT_COMPTIME: i32 = tally();
+        pub const main = fn(): i32 {{ return if (tally() == AT_COMPTIME) AT_COMPTIME else 0; }};
+    )",
+                                                            fallible(false)))) ==
+          10 + 20 + 1 + 2 + 4);
+}
+
+TEST_CASE("`?` in an `async gen fn` ends the stream the same way") {
+    CHECK(helpers::compile_and_run(with_runtime(fmt::format(R"(
+        {}
+        const tally = async fn(): i32 {{
+            let mut log: Log = .{{}};
+            let mut acc: i32 = 0;
+            for (checked(&mut log)) |r| .await {{
+                match (r) {{
+                    .ok(|v|) => acc += v,
+                    .err => acc += 1,
+                }}
+            }}
+            return acc + log.errs * 2 + log.cleaned * 4;
+        }};
+        const AT_COMPTIME: i32 = run(tally());
+        pub const main = fn(): i32 {{
+            return if (run(tally()) == AT_COMPTIME) AT_COMPTIME else 0;
+        }};
+    )",
+                                                            fallible(true)))) ==
+          10 + 20 + 1 + 2 + 4);
+}
+
+TEST_CASE("`?` in a generator needs a fallible item to rebuild the residual as") {
+    CHECK(helpers::raised(R"(
+        const check = fn(x: i32): builtin.Option(i32) { return if (x == 3) .none else .some(x); };
+        const items = gen fn(): i32 {
+            yield check(1)?;
+        };
+        pub const main = fn(): i32 { let mut g = items(); return g.next().unwrap(); };
+    )",
+                          sema::error::UNWRAP_RETURN_TYPE_MISMATCH));
+}
+
 TEST_CASE("`for (s) |x| .await` belongs in an async body") {
     CHECK(helpers::raised(with_runtime(R"(
         pub const main = fn(): i32 {

@@ -1519,9 +1519,31 @@ auto generator::lower_node(ast::node_id id, const ast::for_loop_expr& node) -> r
     return inst_ref(inst);
 }
 
-// Each pass awaits `builtin.next(&mut s)`, and a stream the loop made is cancelled on every way out
+// Each pass awaits every iterable's next item through its cursor, which ends on every way out
 auto generator::for_await(ast::node_id id, const ast::for_loop_expr& node) -> ref {
-    auto stream{place(node.iterables.front(), use::MUTATE)};
+    std::vector<ref> cursors;
+    for (const auto iterable : node.iterables) {
+        if (const auto bounds{ast_.get_as_opt<ast::range_expr>(iterable)}) {
+            data zero{};
+            zero.int_value = 0;
+            const auto start{bounds->lhs ? expr(*bounds->lhs) : add(tag::int_value, zero, id)};
+            cursors.emplace_back(bounds->rhs
+                                     ? prelude_call(id, "range_cursor", {start, expr(*bounds->rhs)})
+                                     : prelude_call(id, "open_range_cursor", {start}));
+            continue;
+        }
+        // A place is walked where it is, and any other value is moved into the loop's cursor
+        const auto given{place(iterable, use::MUTATE)};
+        const auto argument{given.is_place
+                                ? add_pl(tag::ref_of,
+                                         writer()
+                                             .ref_field(given.value)
+                                             .u32_field(flags::MUT | flags::PLACE |
+                                                        flags::REBORROW | flags::LENIENT),
+                                         id)
+                                : given.value};
+        cursors.emplace_back(prelude_call(id, "for_cursor", {argument}));
+    }
     if (!awaits_in_async(id)) { return add(tag::poison, {}, id); }
 
     const auto           outer{reserve(id)};
@@ -1529,32 +1551,30 @@ auto generator::for_await(ast::node_id id, const ast::for_loop_expr& node) -> re
     {
         const body_guard guard{*this, instructions};
         const auto       height{functions_.back().defers.size()};
-        if (!stream.is_place) {
-            const auto slot{add_pl(tag::alloc_mut,
-                                   writer()
-                                       .str_field({})
-                                       .ref_field(stdx::option<ref>{})
-                                       .body_field(std::vector<inst_id>{}),
-                                   id)};
-            DISCARD(add_bin(tag::store, slot, stream.value, id));
-            stream = {.value = slot, .is_place = true};
-            functions_.back().defers.emplace_back<defer_entry>(
-                {.stmt = id, .visible_seq = seq_, .stream = slot});
-        }
+        const auto       slot{add_pl(tag::alloc_mut,
+                                     writer()
+                                         .str_field({})
+                                         .ref_field(stdx::option<ref>{})
+                                         .body_field(std::vector<inst_id>{}),
+                                     id)};
+        DISCARD(add_bin(tag::store, slot, prelude_call(id, "for_cursors", cursors), id));
+        functions_.back().defers.emplace_back<defer_entry>(
+            {.stmt = id, .visible_seq = seq_, .cursors = slot});
 
         const auto           inst{begin_loop(id, true)};
         const auto           label{loop_label()};
         std::vector<inst_id> cond;
         {
             const body_guard in_cond{*this, cond};
-            yields(await_value(id, {stream_call(id, "next", stream), false}), id);
+            yields(await_value(id, {prelude_call(id, "for_next", {borrow_slot(slot, id)}), false}),
+                   id);
         }
         std::vector<inst_id> body;
         {
             const scope_guard scoped{*this, scope_kind::BLOCK};
             {
                 const body_guard in_body{*this, body};
-                bind_capture(node.captures.front(), 0, id);
+                bind_items(node, id);
             }
             auto statements{block_in_current_scope(node.block)};
             body.insert(body.end(), statements.begin(), statements.end());
@@ -1580,22 +1600,57 @@ auto generator::for_await(ast::node_id id, const ast::for_loop_expr& node) -> re
     return inst_ref(outer);
 }
 
-auto generator::stream_call(ast::node_id id, std::string_view helper, place_result stream) -> ref {
-    const auto function{add_pl(
-        tag::field_val,
-        writer().ref_field(to_ref(well_known::builtin_module)).str_field(helper).u32_field(0),
-        id)};
-    const auto borrowed{add_pl(tag::ref_of,
-                               writer()
-                                   .ref_field(stream.value)
-                                   .u32_field(flags::MUT | (stream.is_place ? flags::PLACE : 0U)),
-                               id)};
+// Each capture of a `for (...) |x| .await` is a copy of its iterable's item in the pass's tuple
+auto generator::bind_items(const ast::for_loop_expr& node, ast::node_id id) -> void {
+    const auto items{
+        add_pl(tag::bind, writer().str_field(std::string_view{}).u32_field(0).u32_field(0), id)};
+    for (u32 slot{0}; slot < node.captures.size(); ++slot) {
+        const auto& capture{node.captures[slot]};
+        const auto  name{ast_.get_as_opt<ast::identifier_expr>(capture.payload)};
+        if (!name) { continue; }
+        if (capture.modifier.get_raw() != ast::type_modifier::modifier::VALUE) {
+            report(location_of(ast::node_id{capture.payload}),
+                   sema::error::ILLEGAL_UNWRAP_CAPTURE,
+                   "A `for` with `.await` captures a copy of each item; write `|x|` or `|mut x|`");
+            continue;
+        }
+        data index{};
+        index.int_value = slot;
+        const auto at{add(tag::int_value, index, ast::node_id{capture.payload})};
+        const auto item{add_bin(tag::elem_val, items, at, ast::node_id{capture.payload})};
+        if (capture.is_mut) {
+            mutable_copy(name->name, item, ast::node_id{capture.payload}, false);
+            continue;
+        }
+        note_declared(ast::node_id{capture.payload});
+        DISCARD(
+            declare(name->name,
+                    location_of(*capture.payload),
+                    {.kind = binding_kind::VALUE, .value = item, .name_node = *capture.payload}));
+    }
+}
+
+// `&mut` of a slot the loop keeps, as a call's argument
+auto generator::borrow_slot(ref slot, ast::node_id id) -> ref {
+    return add_pl(tag::ref_of, writer().ref_field(slot).u32_field(flags::MUT | flags::PLACE), id);
+}
+
+// A call of `builtin.<helper>(args...)`
+auto generator::prelude_call(ast::node_id id, std::string_view helper, std::vector<ref> args)
+    -> ref {
+    const auto             function{add_pl(tag::field_val,
+                                           writer()
+                                               .ref_field(to_ref(well_known::builtin_module))
+                                               .str_field(helper)
+                                               .u32_field(flags::PRELUDE),
+                                           id)};
+    const std::vector<u32> spreads((args.size() + 31) / 32, 0);
     return add_pl(tag::call,
                   writer()
                       .ref_field(function)
                       .ref_field(stdx::option<ref>{})
-                      .refs_field(std::vector<ref>{borrowed})
-                      .words_field(std::vector<u32>{0}),
+                      .refs_field(args)
+                      .words_field(spreads),
                   id);
 }
 
@@ -1626,12 +1681,6 @@ auto generator::lower_node(ast::node_id id, const ast::unwrap_expr& node) -> ref
                           .body_field({}),
                       id);
     }
-    if (in_function() && functions_.back().generator) {
-        report(location_of(id),
-               sema::error::ILLEGAL_CONTROL_FLOW,
-               "A `gen fn` can't fail, so `?` has nowhere to send the residual; yield a `Result`");
-        return operand;
-    }
     if (in_function() && functions_.back().in_defer) {
         report(location_of(id),
                sema::error::DEFER_BODY_JUMP,
@@ -1644,8 +1693,21 @@ auto generator::lower_node(ast::node_id id, const ast::unwrap_expr& node) -> ref
     {
         const body_guard guard{*this, failure};
         const auto       residual{add(tag::residual, {}, id)};
-        emit_defers(0, residual);
-        DISCARD(add_un(tag::ret_residual, residual, 0, id));
+        if (functions_.back().generator) {
+            // A generator yields the residual as its last item, then ends as a failure
+            std::vector<inst_id> cancel;
+            {
+                const body_guard in_cancel{*this, cancel};
+                emit_defers(0, residual);
+            }
+            const auto item{add_un(tag::residual_item, residual, 0, id)};
+            DISCARD(add_pl(tag::gen_yield, writer().ref_field(item).body_field(cancel), id));
+            emit_defers(0, residual);
+            DISCARD(add_un(tag::ret, to_ref(well_known::void_value), 0, id));
+        } else {
+            emit_defers(0, residual);
+            DISCARD(add_un(tag::ret_residual, residual, 0, id));
+        }
     }
     return add_pl(tag::unwrap,
                   writer()

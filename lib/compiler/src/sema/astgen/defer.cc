@@ -26,12 +26,6 @@ auto generator::push_defer(ast::node_id id, bool is_errdefer) -> void {
                is_errdefer ? "errdefer" : "defer");
         return;
     }
-    if (is_errdefer && state.generator) {
-        report(location_of(id),
-               sema::error::ERRDEFER_IN_INFALLIBLE_FN,
-               "A `gen fn` can't fail, so it has no `errdefer`; use `defer`");
-        return;
-    }
     state.has_errdefer = state.has_errdefer || is_errdefer;
     if (is_errdefer) {
         const auto& errdefer{ast_.get_as<ast::errdefer_stmt>(id)};
@@ -79,9 +73,10 @@ auto generator::emit_defer(const defer_entry& entry, stdx::option<ref> residual)
         functions_.back().in_defer     = was_in_defer;
     })};
 
-    if (entry.stream) {
-        const auto cancel{stream_call(entry.stmt, "cancel_stream", {*entry.stream, true})};
-        DISCARD(await_value(entry.stmt, {cancel, false}));
+    if (entry.cursors) {
+        const auto end{
+            prelude_call(entry.stmt, "for_end", {borrow_slot(*entry.cursors, entry.stmt)})};
+        DISCARD(await_value(entry.stmt, {end, false}));
         return;
     }
     if (!entry.is_errdefer) {
@@ -149,7 +144,8 @@ auto generator::emit_return(ast::node_id id, ref value) -> void {
     if (!functions_.back().defers.empty() && as_well_known(value) != well_known::void_value) {
         value = add_un(tag::ret_value, value, 0, id);
     }
-    if (!has_errdefers(0)) {
+    // A generator fails only through `?`, so ending it never runs its errdefers
+    if (!has_errdefers(0) || functions_.back().generator) {
         emit_defers(0, stdx::none);
         DISCARD(add_un(tag::ret, value, 0, id));
         return;

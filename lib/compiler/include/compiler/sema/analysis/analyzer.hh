@@ -936,6 +936,9 @@ class analyzer {
     // `&x`, `&mut x`, `^x` or `^mut x` of the value `operand_ref` names
     [[nodiscard]] auto reference_to(ref operand_ref, u32 bits, bool is_pointer, const source& src)
         -> result<operand>;
+    // Whether `&mut` of what `operand_ref` names may write through, for a lenient `ref_of`
+    [[nodiscard]] auto writable_place(ref operand_ref, const operand& target, const source& src)
+        -> result<bool>;
     // The implicit `&arg` of an argument passed for a read-only `&T`
     [[nodiscard]] auto
     borrow_argument(const sema::type& param, ref arg, const use_site& site, const source& src)
@@ -1327,6 +1330,7 @@ class analyzer {
         -> operand;
     [[nodiscard]] auto analyze_residual(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_ret_residual(inst_id inst) -> result<operand>;
+    [[nodiscard]] auto analyze_residual_item(inst_id inst) -> result<operand>;
     // A `return` with errdefers pending asks its value's `branch` whether it fails
     [[nodiscard]] auto analyze_ret_failure(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_failure_is_set(inst_id inst) -> result<operand>;

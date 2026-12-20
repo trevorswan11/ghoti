@@ -320,11 +320,12 @@ auto generator::yield_stmt(ast::node_id id, const ast::yield_stmt& node) -> void
         return;
     }
 
-    // Dropping the generator here runs the defers pending at this `yield`
+    // Dropping it here runs the pending defers, and an async one's errdefers with `.none`
     std::vector<inst_id> cancel;
     {
         const body_guard guard{*this, cancel};
-        emit_defers(0, stdx::none);
+        const bool       cancels{functions_.back().async_fn && has_errdefers(0)};
+        emit_defers(0, cancels ? stdx::option<ref>{add(tag::cancel_residual, {}, id)} : stdx::none);
     }
     DISCARD(add_pl(tag::gen_yield, writer().ref_field(value).body_field(cancel), id));
 }

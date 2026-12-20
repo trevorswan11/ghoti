@@ -171,8 +171,11 @@ auto analyzer::propagation_for(const operand& op, const unwrap_shape& shape, con
                             "be written explicitly rather than inferred with 'auto'");
     }
 
-    auto&      operand_type{type_of(op)};
-    auto&      ret{unref(*fn_->return_type)};
+    auto& operand_type{type_of(op)};
+    // A generator's `?` rebuilds the residual as an item, which it yields last
+    const bool yields_items{generating_ && generating_->kind != frame_kind::ASYNC};
+    auto&      ret{yields_items ? *generating_->yields : unref(*fn_->return_type)};
+    auto&      named{yields_items ? ret : *fn_->return_type};
     const auto rewrap{TRY(prelude_impl(ret, "Rewrappable", src))};
 
     // A `test` block has no result to rebuild, so a residual there fails the test, like Zig's `try`
@@ -196,7 +199,7 @@ auto analyzer::propagation_for(const operand& op, const unwrap_shape& shape, con
                         "implement '{}'",
                         ctx.type_display_name(operand_type),
                         ctx.type_display_name(*shape.residual),
-                        ctx.type_display_name(*fn_->return_type),
+                        ctx.type_display_name(named),
                         sema::builtin_display_name(*u_.source, "Rewrappable")));
     }
 
@@ -232,11 +235,11 @@ auto analyzer::propagation_for(const operand& op, const unwrap_shape& shape, con
                         "rebuildable from '{}'{}; implement '{} for {}' with From = '{}'",
                         ctx.type_display_name(operand_type),
                         ctx.type_display_name(residual),
-                        ctx.type_display_name(*fn_->return_type),
+                        ctx.type_display_name(named),
                         ctx.type_display_name(residual),
                         reason,
                         sema::builtin_display_name(*u_.source, "Rewrappable"),
-                        ctx.type_display_name(*fn_->return_type),
+                        ctx.type_display_name(named),
                         ctx.type_display_name(residual)));
     }
 
@@ -698,6 +701,13 @@ auto analyzer::analyze_ret_residual(inst_id inst) -> result<operand> {
     }
 
     return void_value();
+}
+
+auto analyzer::analyze_residual_item(inst_id inst) -> result<operand> {
+    const auto& src{src_of(inst)};
+    ASSERT(!propagations_.empty() && generating_, "AstGen yields a residual only in a generator");
+    if (!propagations_.back().rewrapped) { return stdx::err{stop::POISON}; }
+    return coerce_to(*propagations_.back().rewrapped, *generating_->yields, src, {});
 }
 
 } // namespace ghoti::sema::analysis

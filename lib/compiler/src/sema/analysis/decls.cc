@@ -740,8 +740,10 @@ auto compilation::declare_function(const unit&           u,
             return report(u,
                           src,
                           sema::error::ERRDEFER_IN_INFALLIBLE_FN,
-                          fmt::format("errdefer can only be used in a function returning a "
-                                      "fallible type, but '{}' does not implement 'builtin.{}'",
+                          fmt::format("errdefer can only be used in a {} a fallible type, but "
+                                      "'{}' does not implement 'builtin.{}'",
+                                      (fn_flags & flags::GENERATOR) != 0 ? "generator yielding"
+                                                                         : "function returning",
                                       ctx_.type_display_name(written_return),
                                       *missing));
         }
