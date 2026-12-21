@@ -4,8 +4,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
-#include <stdx/arena.hh>
+#include <stdx/utility.hh>
 
+#include "compiler/arena.hh"
 #include "compiler/ast/ast.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/syntax/parser.hh"

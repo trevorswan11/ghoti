@@ -18,6 +18,7 @@
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/segment.hh"
+#include "compiler/sema/alignment.hh"
 #include "compiler/sema/context.hh"
 #include "compiler/sema/type.hh"
 

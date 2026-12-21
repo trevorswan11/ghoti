@@ -1,7 +1,6 @@
 #include "tuples.hh"
 
 #include <string>
-#include <utility>
 #include <vector>
 
 #include <fmt/format.h>
@@ -11,19 +10,19 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
-#include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/type/aggregates.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "init.hh"
 #include "support/int128.hh"
+#include "types.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -130,8 +129,8 @@ auto tuples::tuple_slice(const sema::types::struct_t& tuple,
         types.emplace_back(&tuple.type_at(i));
     }
 
-    auto& picked{*TRY(a_.tuple_type(types, tuple.is_c_abi, src))};
-    return a_.build_fields(picked, values, src);
+    auto& picked{*TRY(type_checks{a_}.tuple_type(types, tuple.is_c_abi, src))};
+    return initializers{a_}.build_fields(picked, values, src);
 }
 
 } // namespace ghoti::sema::analysis

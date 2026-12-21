@@ -3,6 +3,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <ankerl/unordered_dense.h>
 #include <gsl/pointers>
@@ -13,6 +14,8 @@
 #include <llvm/IR/BasicBlock.h>
 #include <llvm/IR/ConstantRange.h>
 #include <llvm/IR/Constants.h>
+#include <llvm/IR/DebugInfoMetadata.h>
+#include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/GlobalVariable.h>
 #include <llvm/IR/IRBuilder.h>
@@ -35,8 +38,10 @@
 #include "compiler/gir/layout.hh"
 #include "compiler/gir/module.hh"
 #include "compiler/ip/index.hh"
+#include "compiler/ip/pool.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/type/names.hh"
+#include "compiler/sema/valid_range.hh"
 #include "compiler/syntax/builtins.hh"
 #include "support/float_math.hh"
 #include "support/int128.hh"

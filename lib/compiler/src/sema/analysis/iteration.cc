@@ -16,6 +16,7 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "calls.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/gir/instruction.hh"
@@ -29,10 +30,13 @@
 #include "compiler/sema/type.hh"
 #include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
-#include "support/big_int.hh"
-#include "support/int128.hh"
-
+#include "generators.hh"
+#include "heap_bytes.hh"
+#include "index.hh"
 #include "match.hh"
+#include "support/big_int.hh"
+#include "support/diagnostic.hh"
+#include "support/int128.hh"
 #include "tuples.hh"
 
 namespace ghoti::sema::analysis {
@@ -198,7 +202,7 @@ auto iteration::range_value(inst_id inst, stdx::option<sema::type&> elem, const 
 auto iteration::analyze_bind(inst_id inst) -> result<operand> {
     // What a construct binds is set before its body runs
     if (const auto found{a_.values_.find(inst)}; found != a_.values_.end()) {
-        if (a_.comp_.indexing(a_.u_)) { a_.note_type(inst, found->second); }
+        if (a_.comp_.indexing(a_.u_)) { lsp_index{a_}.note_type(inst, found->second); }
         a_.name_variable(found->second, a_.record(inst).str_field(), a_.src_of(inst));
         return found->second;
     }
@@ -795,7 +799,7 @@ auto iteration::run_for(inst_id                  inst,
                 .start = stdx::none, .descending = false, .elem = &alias, .elements = {}};
             for (u64 i{0}; i < view->len; ++i) {
                 values.elements.emplace_back<operand>(
-                    {a_.memory_address(a_.view_element(*view, i), alias)});
+                    {a_.memory_address(heap_bytes{a_}.view_element(*view, i), alias)});
             }
 
             TRY(bound_by(values.elements.size()));
@@ -839,7 +843,8 @@ auto iteration::run_for(inst_id                  inst,
             source_values values{
                 .start = stdx::none, .descending = false, .elem = view->elem.get(), .elements = {}};
             for (u64 i{0}; i < view->len; ++i) {
-                values.elements.emplace_back(a_.load_comptime(a_.view_element(*view, i)));
+                values.elements.emplace_back(
+                    a_.load_comptime(heap_bytes{a_}.view_element(*view, i)));
             }
 
             TRY(bound_by(values.elements.size()));
@@ -1076,7 +1081,7 @@ auto iteration::analyze_for(inst_id inst) -> result<operand> {
         }
 
         // An element or field is iterated where it's stored, so a reference capture writes it
-        const auto stored{TRY(a_.read_place(iterable_ref, src, true))};
+        const auto stored{TRY(calls{a_}.read_place(iterable_ref, src, true))};
         auto       container{stored ? *stored : TRY(a_.address_of(iterable_ref, src))};
         auto&      container_type{a_.binding_view(iterable_ref, *container.pointee)};
         container.address = gir::value{container.address.data, container_type};
@@ -1117,7 +1122,7 @@ auto iteration::analyze_for(inst_id inst) -> result<operand> {
             auto&      walked{container_type.get_kind() == sema::type_kind::REFERENCE
                                   ? *sema::pointee_of(container_type)
                                   : container_type};
-            const bool stream{TRY(a_.is_stream(walked, src))};
+            const bool stream{TRY(generators{a_}.is_stream(walked, src))};
             return a_.comp_.report(
                 a_.u_,
                 src,
@@ -1129,7 +1134,7 @@ auto iteration::analyze_for(inst_id inst) -> result<operand> {
                                      "`.await` after the captures"
                                    : ""),
                 stdx::none,
-                stream ? a_.for_await_fixes(src) : std::vector<diagnostic_fix>{});
+                stream ? generators{a_}.for_await_fixes(src) : std::vector<diagnostic_fix>{});
         }
 
         // An array's elements are as writable as its place, a slice's as the slice says

@@ -15,6 +15,11 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "arith.hh"
+#include "asm.hh"
+#include "attributes.hh"
+#include "callables.hh"
+#include "calls.hh"
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
@@ -38,15 +43,20 @@
 #include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
-
-#include "asm.hh"
 #include "concat.hh"
+#include "dyn.hh"
+#include "entry.hh"
+#include "generators.hh"
 #include "impls.hh"
+#include "index.hh"
+#include "init.hh"
 #include "iteration.hh"
 #include "match.hh"
 #include "math.hh"
 #include "modules.hh"
 #include "synthesized.hh"
+#include "types.hh"
+#include "unwrap.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -271,7 +281,7 @@ auto analyzer::analyze_function() -> result<void> {
         const bool  discarded{(param_flags & flags::PARAM_DISCARDED) != 0 || name == "_"};
         const auto& added{gir_fn_->add_param(discarded ? std::string{} : std::string{name}, type)};
         const gir::value value{added.id, type};
-        if (comp_.indexing(u_)) { note_type(param, operand{value}); }
+        if (comp_.indexing(u_)) { lsp_index{*this}.note_type(param, operand{value}); }
         if (binding && binding->value) { continue; }
 
         // A slice parameter is passed in a slot of its own, and a written one is spilled to one
@@ -289,19 +299,19 @@ auto analyzer::analyze_function() -> result<void> {
     }
 
     // A tracked function takes where it was called after its own parameters
-    if (comp_.tracks_caller(*fn_)) {
+    if (comp::entry{comp_}.tracks_caller(*fn_)) {
         auto&       location{*TRY(comp_.prelude_type("SourceLocation", u_, src_of(fn_->func)))};
         const auto& added{gir_fn_->add_param("caller", location)};
         caller_location_.emplace(gir::value{added.id, location});
     }
 
-    if (env_self) { bind_environment(*fn_->env, *env_self); }
+    if (env_self) { callables{*this}.bind_environment(*fn_->env, *env_self); }
 
     // Attribute args read comptime params above; sealed fns keep theirs, so folding stays local
     stdx::option<sema::resolved_attributes> folded_here;
     if (!fn_->attributes) {
         const auto& d{mod().decl_at(fn_->decl)};
-        auto        folded{TRY(fold_attributes(
+        auto        folded{TRY(attributes{*this}.fold_attributes(
             attrs,
             {.target       = ast::attribute_target::FN,
              .returns_void = fn_->return_type->get_kind() == sema::type_kind::VOID_,
@@ -329,7 +339,7 @@ auto analyzer::analyze_function() -> result<void> {
     // An inferred return type with no `return` to fix it is `void`, unless the body failed first
     if (collected_returns_) { return {}; }
     if (generating_ && generating_->kind != frame_kind::ASYNC) {
-        finish_generator();
+        generators{*this}.finish_generator();
         if (!out) { return stdx::err{out.error()}; }
         return {};
     }
@@ -346,7 +356,7 @@ auto analyzer::analyze_function() -> result<void> {
     } else if (ret.get_kind() == sema::type_kind::VOID_) {
         // An `async fn` returning nothing is ready once its body ends
         if (generating_) {
-            TRY(finish_async(void_value(), src_of(fn_->func)));
+            TRY(generators{*this}.finish_async(void_value(), src_of(fn_->func)));
         } else {
             builder_.emit_return();
         }
@@ -474,9 +484,9 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
             return flow{.yielded = TRY(resolve(d.un.operand, src_of(inst)))};
         }
 
-        if (!is_comptime()) { start_bool_ops(inst); }
+        if (!is_comptime()) { arith{*this}.start_bool_ops(inst); }
         if (const auto call{dyn_receivers_.find(inst)}; call != dyn_receivers_.end()) {
-            prepare_dyn_call(call->second);
+            dyn_objects{*this}.prepare_dyn_call(call->second);
         }
 
         // A block statement among others is a scope of its own, which no hint may lead
@@ -510,7 +520,7 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
 
             // An operator reads its left side as soon as the call returns, before its right side
             const auto pointee{sema::pointee_of(*made->type)};
-            const auto user{reading_binary(body, inst)};
+            const auto user{arith{*this}.reading_binary(body, inst)};
             if (user && !pointee->get_data().is<sema::types::union_t>()) {
                 const auto read{TRY(read_through_reference(*made, src_of(inst)))};
                 early_reads_.insert_or_assign(*user, std::pair{*made, read});
@@ -518,7 +528,9 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
         }
 
         // A memory builtin's buffer view sits on its argument, which was typed as itself
-        if (comp_.indexing(u_) && mod().tag_of(inst) != tag::mem_view) { note_type(inst, *value); }
+        if (comp_.indexing(u_) && mod().tag_of(inst) != tag::mem_view) {
+            lsp_index{*this}.note_type(inst, *value);
+        }
         values_.insert_or_assign(inst, std::move(*value));
         if (jump_) { return flow{}; }
         if (!is_comptime() && terminated()) {
@@ -561,18 +573,18 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     const auto t{mod().tag_of(inst)};
     set_location(src_of(inst));
     // A `return` with errdefers pending asks whether its value fails
-    if (t == tag::ret_failure) { return analyze_ret_failure(inst); }
-    if (t == tag::failure_is_set) { return analyze_failure_is_set(inst); }
-    if (t == tag::failure_residual) { return analyze_failure_residual(inst); }
+    if (t == tag::ret_failure) { return unwrap{*this}.analyze_ret_failure(inst); }
+    if (t == tag::failure_is_set) { return unwrap{*this}.analyze_failure_is_set(inst); }
+    if (t == tag::failure_residual) { return unwrap{*this}.analyze_failure_residual(inst); }
 
     switch (t) {
-    case tag::int_value:          return analyze_int_value(inst);
-    case tag::int_lit:            return analyze_int_lit(inst);
-    case tag::float_lit:          return analyze_float_lit(inst);
-    case tag::int_type:           return analyze_int_type(inst);
-    case tag::func:               return analyze_func(inst);
-    case tag::capture:            return analyze_capture(inst);
-    case tag::closure:            return analyze_closure(inst);
+    case tag::int_value:        return type_checks{*this}.analyze_int_value(inst);
+    case tag::int_lit:          return type_checks{*this}.analyze_int_lit(inst);
+    case tag::float_lit:        return type_checks{*this}.analyze_float_lit(inst);
+    case tag::int_type:         return type_checks{*this}.analyze_int_type(inst);
+    case tag::func:             return type_checks{*this}.analyze_func(inst);
+    case tag::capture:          return analyze_capture(inst);
+    case tag::closure:          return analyze_closure(inst);
 
     case tag::add:
     case tag::sub:
@@ -597,65 +609,66 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     case tag::cmp_lt:
     case tag::cmp_le:
     case tag::cmp_gt:
-    case tag::cmp_ge:             return analyze_binary(inst, t);
-    case tag::bool_and:           return analyze_bool_op(inst, true);
-    case tag::bool_or:            return analyze_bool_op(inst, false);
+    case tag::cmp_ge:           return arith{*this}.analyze_binary(inst, t);
+    case tag::bool_and:         return arith{*this}.analyze_bool_op(inst, true);
+    case tag::bool_or:          return arith{*this}.analyze_bool_op(inst, false);
     case tag::neg:
     case tag::neg_wrap:
     case tag::pos:
     case tag::bool_not:
-    case tag::bit_not:            return analyze_unary(inst, t);
-    case tag::int_only:           return analyze_int_only(inst);
+    case tag::bit_not:          return arith{*this}.analyze_unary(inst, t);
+    case tag::int_only:         return arith{*this}.analyze_int_only(inst);
 
-    case tag::decl_val:           return analyze_decl_val(inst, false);
-    case tag::decl_ref:           return analyze_decl_val(inst, true);
-    case tag::import:             return modules{*this}.analyze_import(inst);
-    case tag::alloc_mut:          return analyze_alloc_mut(inst, false);
-    case tag::alloc_comptime:     return analyze_alloc_mut(inst, true);
-    case tag::let_value:          return analyze_let_value(inst);
-    case tag::const_local:        return analyze_const_local(inst);
-    case tag::store:              return analyze_store(inst);
-    case tag::load:               return analyze_load(inst);
-    case tag::move:               return analyze_move(inst);
-    case tag::discard:            return analyze_discard(inst);
-    case tag::unused:             return analyze_unused(inst);
+    case tag::decl_val:         return analyze_decl_val(inst, false);
+    case tag::decl_ref:         return analyze_decl_val(inst, true);
+    case tag::import:           return modules{*this}.analyze_import(inst);
+    case tag::alloc_mut:        return analyze_alloc_mut(inst, false);
+    case tag::alloc_comptime:   return analyze_alloc_mut(inst, true);
+    case tag::let_value:        return analyze_let_value(inst);
+    case tag::const_local:      return analyze_const_local(inst);
+    case tag::store:            return analyze_store(inst);
+    case tag::load:             return analyze_load(inst);
+    case tag::move:             return analyze_move(inst);
+    case tag::discard:          return analyze_discard(inst);
+    case tag::unused:           return entry{*this}.analyze_unused(inst);
 
-    case tag::block:              return analyze_block(inst);
-    case tag::block_comptime:     return analyze_block_comptime(inst);
-    case tag::condbr_comptime:    return analyze_condbr_comptime(inst);
-    case tag::eval_branch:        return analyze_eval_branch(inst);
-    case tag::unreachable:        return analyze_unreachable(inst);
+    case tag::block:            return analyze_block(inst);
+    case tag::block_comptime:   return analyze_block_comptime(inst);
+    case tag::condbr_comptime:  return analyze_condbr_comptime(inst);
+    case tag::eval_branch:      return analyze_eval_branch(inst);
+    case tag::unreachable:      return analyze_unreachable(inst);
     // The parser reported what it could not read
-    case tag::poison:             comp_.note_unreadable(); return stdx::err{stop::POISON};
-    case tag::builtin:            return analyze_builtin(inst);
-    case tag::type_of:            return analyze_type_of(inst);
+    case tag::poison:           comp_.note_unreadable(); return stdx::err{stop::POISON};
+    case tag::builtin:          return analyze_builtin(inst);
+    case tag::type_of:          return analyze_type_of(inst);
     // The builtin that takes it runs its body where it needs the value
-    case tag::deferred:           return void_value();
-    case tag::loop:               return analyze_loop(inst);
-    case tag::condbr:             return analyze_condbr(inst);
-    case tag::break_to:           return analyze_break(inst);
-    case tag::repeat:             return analyze_repeat(inst);
-    case tag::ret:                return analyze_ret(inst);
-    case tag::ret_value:          return analyze_ret_value(inst);
-    case tag::mem_view:           return math{*this}.analyze_mem_view(inst);
-    case tag::concat:             return concat{*this}.analyze_concat(inst);
-    case tag::unwrap:             return analyze_unwrap(inst);
-    case tag::merge_enums:        return synthesized{*this}.analyze_merge_enums(inst);
-    case tag::unwrap_branch:      return analyze_unwrap_branch(inst);
-    case tag::residual:           return analyze_residual(inst);
-    case tag::ret_residual:       return analyze_ret_residual(inst);
-    case tag::residual_item:      return analyze_residual_item(inst);
-    case tag::call:               return analyze_call(inst);
-    case tag::field_call:         return analyze_field_call(inst);
+    case tag::deferred:         return void_value();
+    case tag::loop:             return analyze_loop(inst);
+    case tag::condbr:           return analyze_condbr(inst);
+    case tag::break_to:         return analyze_break(inst);
+    case tag::repeat:           return analyze_repeat(inst);
+    case tag::ret:              return analyze_ret(inst);
+    case tag::ret_value:        return analyze_ret_value(inst);
+    case tag::mem_view:         return math{*this}.analyze_mem_view(inst);
+    case tag::concat:           return concat{*this}.analyze_concat(inst);
+    case tag::unwrap:           return unwrap{*this}.analyze_unwrap(inst);
+    case tag::merge_enums:      return synthesized{*this}.analyze_merge_enums(inst);
+    case tag::unwrap_branch:    return unwrap{*this}.analyze_unwrap_branch(inst);
+    case tag::residual:         return unwrap{*this}.analyze_residual(inst);
+    case tag::ret_residual:     return unwrap{*this}.analyze_ret_residual(inst);
+    case tag::residual_item:    return unwrap{*this}.analyze_residual_item(inst);
+    case tag::call:             return calls{*this}.analyze_call(inst);
+    case tag::field_call:       return calls{*this}.analyze_field_call(inst);
 
     case tag::ptr_type:
     case tag::ref_type:
-    case tag::slice_type:         return analyze_elem_type(inst, t);
-    case tag::ptr_type_aligned:   return analyze_elem_type(inst, tag::ptr_type);
-    case tag::slice_type_aligned: return analyze_elem_type(inst, tag::slice_type);
-    case tag::array_type:         return analyze_array_type(inst);
-    case tag::fn_type:            return analyze_fn_type(inst);
-    case tag::tuple_type:         return analyze_tuple_type(inst);
+    case tag::slice_type:       return type_checks{*this}.analyze_elem_type(inst, t);
+    case tag::ptr_type_aligned: return type_checks{*this}.analyze_elem_type(inst, tag::ptr_type);
+    case tag::slice_type_aligned:
+        return type_checks{*this}.analyze_elem_type(inst, tag::slice_type);
+    case tag::array_type: return type_checks{*this}.analyze_array_type(inst);
+    case tag::fn_type:    return type_checks{*this}.analyze_fn_type(inst);
+    case tag::tuple_type: return type_checks{*this}.analyze_tuple_type(inst);
     case tag::struct_decl:
         return analyze_nominal_decl(inst,
                                     (record(inst).u32_field() & flags::AGG_OPAQUE) != 0
@@ -664,13 +677,13 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     case tag::union_decl:      return analyze_nominal_decl(inst, sema::type_kind::UNION);
     case tag::enum_decl:       return analyze_nominal_decl(inst, sema::type_kind::ENUM);
     case tag::interface_decl:  return impls{*this}.analyze_interface_decl(inst);
-    case tag::dyn_type:        return analyze_dyn_type(inst);
-    case tag::bound_type:      return analyze_bound_type(inst);
-    case tag::gen_yield:       return analyze_gen_yield(inst);
-    case tag::await_future:    return analyze_await_future(inst);
-    case tag::await_iterables: return analyze_await_iterables(inst);
-    case tag::some_residual:   return analyze_some_residual(inst);
-    case tag::cancel_residual: return analyze_cancel_residual(inst);
+    case tag::dyn_type:        return dyn_objects{*this}.analyze_dyn_type(inst);
+    case tag::bound_type:      return dyn_objects{*this}.analyze_bound_type(inst);
+    case tag::gen_yield:       return generators{*this}.analyze_gen_yield(inst);
+    case tag::await_future:    return generators{*this}.analyze_await_future(inst);
+    case tag::await_iterables: return generators{*this}.analyze_await_iterables(inst);
+    case tag::some_residual:   return generators{*this}.analyze_some_residual(inst);
+    case tag::cancel_residual: return generators{*this}.analyze_cancel_residual(inst);
 
     case tag::implicit_access: return enum_literal{inst};
     case tag::undeclared:      {
@@ -679,7 +692,8 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
         // A signature is read before its function's instance exists, so the impl is the analyzer's
         const auto impl{fn_ && fn_->impl ? fn_->impl : impl_};
         if (impl) {
-            if (const auto item{TRY(comp_.default_associated(*impl, name, src_of(inst)))}) {
+            if (const auto item{
+                    TRY(comp::impls{comp_}.default_associated(*impl, name, src_of(inst)))}) {
                 return *item;
             }
             if (const auto own{TRY(impl_target_member(*impl, name, src_of(inst)))}) { return *own; }
@@ -694,10 +708,10 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
                             help.note,
                             std::move(help.fixes));
     }
-    case tag::init_struct: return analyze_init_struct(inst);
-    case tag::with_init:   return analyze_with_init(inst);
-    case tag::init_array:  return analyze_init_array(inst);
-    case tag::array_lit:   return analyze_array_lit(inst);
+    case tag::init_struct: return initializers{*this}.analyze_init_struct(inst);
+    case tag::with_init:   return initializers{*this}.analyze_with_init(inst);
+    case tag::init_array:  return initializers{*this}.analyze_init_array(inst);
+    case tag::array_lit:   return initializers{*this}.analyze_array_lit(inst);
     case tag::field_val:   return analyze_field_val(inst);
     case tag::field_ptr:   return analyze_field_ptr(inst);
     case tag::elem_val:    return analyze_elem_val(inst);
@@ -771,7 +785,7 @@ auto analyzer::resolve(ref r, const source& src) -> result<operand> {
 
     // A `@[testing]` function may only be named to be called
     if (!testing_refs_.empty() && resolving_callee_ != inst && aliased_ != inst) {
-        TRY(check_testing_ref(inst, false));
+        TRY(attributes{*this}.check_testing_ref(inst, false));
     }
 
     // A signature's runtime parameter is a placeholder whose type alone `@TypeOf` may ask
@@ -822,7 +836,7 @@ auto analyzer::well_known_operand(well_known w) -> operand {
     case well_known::nullptr_value:
         return pool.intern(ip::nullptr_value{}, builtin(sema::type_kind::NULLPTR));
     case well_known::builtin_module:
-        if (const auto prelude{comp_.prelude_module()}) { return *prelude; }
+        if (const auto prelude{comp::modules{comp_}.prelude_module()}) { return *prelude; }
         break;
     default: break;
     }

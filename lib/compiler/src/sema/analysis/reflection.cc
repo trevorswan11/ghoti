@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <fmt/format.h>
+#include <gsl/pointers>
 #include <gsl/span>
 #include <stdx/assert.hh>
 #include <stdx/option.hh>
@@ -15,6 +16,7 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "attributes.hh"
 #include "compiler/ast/attributes.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
@@ -30,6 +32,8 @@
 #include "compiler/sema/type/aggregates.hh"
 #include "compiler/sema/type/numbers.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/sema/valid_range.hh"
+#include "init.hh"
 #include "support/big_int.hh"
 #include "support/int128.hh"
 
@@ -408,10 +412,10 @@ auto reflection::union_info(sema::type& type, const source& src) -> result<ip::i
 auto reflection::field_default_value(sema::type& type, usize index, const source& src)
     -> result<stdx::option<ip::index>> {
     // A default that can't be folded reports none
-    const auto defaults{TRY(a_.field_defaults(type))};
+    const auto defaults{TRY(initializers{a_}.field_defaults(type))};
     if (index >= defaults.size() || !defaults[index].present()) { return stdx::none; }
     const auto scope{a_.comptime_scope()};
-    const auto value{a_.field_default(type, index, defaults[index], src)};
+    const auto value{initializers{a_}.field_default(type, index, defaults[index], src)};
     if (!value) { return stdx::none; }
 
     return a_.comptime_value(*value);
@@ -449,11 +453,11 @@ auto reflection::generic_attributes(generic_fn& g, const source& src)
                              .scope         = g.scope,
                              .impl          = g.impl});
     const auto& d{m.decl_at(g.decl)};
-    auto        folded{TRY(sig.fold_attributes(attrs,
-                                               {.target      = ast::attribute_target::FN,
-                                                .declared_by = declares_literal(m, d, g.func)
-                                                                   ? stdx::option<const decl&>{d}
-                                                                   : stdx::none}))};
+    auto        folded{TRY(attributes{sig}.fold_attributes(
+        attrs,
+        {.target = ast::attribute_target::FN,
+         .declared_by =
+             declares_literal(m, d, g.func) ? stdx::option<const decl&>{d} : stdx::none}))};
 
     // A body that starts with `@branchHint(.cold)` makes its function cold
     folded.cold = sig.branch_hint_of(body) == ast::branch_hint::COLD;
@@ -482,7 +486,7 @@ auto reflection::builtin_type_info(gsl::span<const ref> args, const source& src)
             sig.enter(
                 member_context{.captures = f.captures, .self_type = f.self_type, .scope = f.scope});
             const auto& d{m.decl_at(f.decl)};
-            auto        folded{TRY(sig.fold_attributes(
+            auto        folded{TRY(attributes{sig}.fold_attributes(
                 attrs,
                 {.target       = ast::attribute_target::FN,
                  .returns_void = f.return_type->get_kind() == sema::type_kind::VOID_,

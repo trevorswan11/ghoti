@@ -3,7 +3,6 @@
 #include <string>
 #include <string_view>
 
-#include <stdx/result.hh>
 #include <stdx/types.hh>
 
 #include "driver/cmd/lsp/json.hh"

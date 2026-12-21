@@ -5,23 +5,29 @@
 #include <utility>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
 #include <fmt/format.h>
+#include <llvm/BinaryFormat/ELF.h>
+#include <llvm/BinaryFormat/MachO.h>
+#include <llvm/BinaryFormat/Wasm.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
+#include <llvm/Object/Binary.h>
 #include <llvm/Object/COFF.h>
 #include <llvm/Object/ELFObjectFile.h>
 #include <llvm/Object/MachO.h>
 #include <llvm/Object/Wasm.h>
+#include <llvm/Support/Casting.h>
 #include <llvm/Target/TargetMachine.h>
 #include <llvm/TargetParser/Triple.h>
 #include <stdx/enum.hh>
 #include <stdx/harness/hooks.hh>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
-#include <stdx/result.hh>
+#include <stdx/types.hh>
 
 #include "compiler/codegen/foreign_input.hh"
 #include "compiler/codegen/linker.hh"

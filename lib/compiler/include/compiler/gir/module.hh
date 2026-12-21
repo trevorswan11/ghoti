@@ -8,8 +8,6 @@
 
 #include <gsl/pointers>
 #include <gsl/span>
-#include <stdx/arena.hh>
-#include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
@@ -21,6 +19,7 @@
 #include "compiler/gir/instruction.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/module/module.hh"
+#include "compiler/sema/alignment.hh"
 #include "compiler/sema/type.hh"
 
 namespace ghoti::gir {

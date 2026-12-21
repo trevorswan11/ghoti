@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <stdx/string.hh>
+#include <stdx/types.hh>
 
 #include "compiler/codegen/opt_level.hh"
 #include "compiler/codegen/target.hh"

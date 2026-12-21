@@ -4,7 +4,6 @@
 #include <vector>
 
 #include <CLI/CLI.hpp>
-#include <CLI/Formatter.hpp>
 
 namespace ghoti::clap {
 

@@ -10,12 +10,13 @@
 #include <vector>
 
 #include <fmt/format.h>
-#include <stdx/assert.hh>
 #include <stdx/memory.hh>
+#include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
 
 #include "compiler/module/error.hh"
+#include "compiler/module/source_loader.hh"
 #include "support/path_utils.hh"
 
 namespace ghoti::mod {

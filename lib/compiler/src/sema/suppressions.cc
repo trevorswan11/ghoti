@@ -1,18 +1,20 @@
 #include "compiler/sema/suppressions.hh"
 
 #include <algorithm>
+#include <iterator>
 #include <limits>
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
-#include <stdx/string.hh>
 #include <stdx/types.hh>
 
 #include "compiler/sema/error.hh"
+#include "compiler/sema/warnings.hh"
 #include "compiler/syntax/lexer.hh"
 #include "compiler/syntax/token_type.hh"
 

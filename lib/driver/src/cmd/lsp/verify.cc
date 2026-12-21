@@ -10,8 +10,11 @@
 #include <vector>
 
 #include <fmt/format.h>
+#include <stdx/option.hh>
 #include <stdx/profiler.hh>
+#include <stdx/types.hh>
 
+#include "compiler/sema/type.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/position_index.hh"

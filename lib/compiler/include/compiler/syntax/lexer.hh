@@ -5,7 +5,6 @@
 
 #include <stdx/option.hh>
 #include <stdx/types.hh>
-#include <stdx/utility.hh>
 
 #include "compiler/syntax/token.hh"
 #include "compiler/syntax/token_type.hh"

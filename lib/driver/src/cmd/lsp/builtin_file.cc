@@ -8,7 +8,6 @@
 
 #include <fmt/format.h>
 #include <stdx/option.hh>
-#include <stdx/types.hh>
 
 #include "support/env.hh"
 #include "support/path_utils.hh"

@@ -7,6 +7,7 @@
 #include "compiler/codegen/target.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/valid_range.hh"
+#include "support/int128.hh"
 
 namespace ghoti::gir {
 

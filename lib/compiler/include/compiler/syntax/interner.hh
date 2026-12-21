@@ -6,9 +6,7 @@
 #include <ankerl/unordered_dense.h>
 #include <stdx/arena.hh>
 #include <stdx/assert.hh>
-#include <stdx/fixed/string.hh>
 #include <stdx/option.hh>
-#include <stdx/types.hh>
 
 #include "compiler/arena.hh"
 

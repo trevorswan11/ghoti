@@ -10,7 +10,6 @@
 #include <vector>
 
 #include <fmt/base.h>
-#include <fmt/format.h>
 #include <fmt/ostream.h>
 #include <gsl/pointers>
 #include <gsl/span>
@@ -30,11 +29,16 @@
 #include "compiler/module/stdlib.hh"
 #include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/cfg_evaluator.hh"
+#include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/sema.hh"
 #include "compiler/sema/unused.hh"
+#include "compiler/sema/warnings.hh"
+#include "driver/cmd/build/options.hh"
 #include "driver/cmd/c_headers.hh"
+#include "driver/cmd/lsp/analysis_config.hh"
 #include "driver/cmd/lsp/carried.hh"
+#include "support/diagnostic.hh"
 #include "support/env.hh"
 
 namespace ghoti::lsp {

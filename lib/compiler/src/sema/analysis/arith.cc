@@ -1,3 +1,5 @@
+#include "arith.hh"
+
 #include <algorithm>
 #include <array>
 #include <compare>
@@ -7,18 +9,24 @@
 #include <vector>
 
 #include <fmt/format.h>
+#include <gsl/pointers>
+#include <gsl/span>
 #include <gsl/util>
 #include <stdx/assert.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
+#include "addresses.hh"
+#include "bounded_bodies.hh"
+#include "comparison.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/layout.hh"
 #include "compiler/gir/semantics.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
+#include "compiler/sema/alignment.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/messages.hh"
@@ -31,12 +39,13 @@
 #include "compiler/sema/type/numbers.hh"
 #include "compiler/sema/type/vectors.hh"
 #include "compiler/sema/uir/uir.hh"
-#include "gsl/span"
+#include "entry.hh"
+#include "heap_bytes.hh"
+#include "index.hh"
 #include "support/big_int.hh"
 #include "support/float128.hh"
 #include "support/int128.hh"
-
-#include "comparison.hh"
+#include "vectors.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -144,7 +153,7 @@ constexpr u64 MAX_COMPTIME_INT_BITS{u64{1} << 24};
 
 } // namespace
 
-auto analyzer::folds_exactly(const sema::type& t) const -> bool {
+auto arith::folds_exactly(const sema::type& t) const -> bool {
     return t.get_kind() != sema::type_kind::INT || sema::int_width(t) <= 128;
 }
 
@@ -154,17 +163,17 @@ auto analyzer::domain_of(const sema::type& t) const -> semantics::int_domain {
     return {.bits = bits, .is_signed = sema::is_signed_integer(t)};
 }
 
-auto analyzer::checks_overflow(semantics::int_op op, const sema::type& t) const -> bool {
-    return runtime_safety() && sema::is_integer(t.get_kind()) &&
+auto arith::checks_overflow(semantics::int_op op, const sema::type& t) const -> bool {
+    return a_.runtime_safety() && sema::is_integer(t.get_kind()) &&
            semantics::any(
                semantics::runtime_checks(op, {.bits = 1, .is_signed = sema::is_signed_integer(t)}));
 }
 
-auto analyzer::reading_binary(gsl::span<const inst_id> body, inst_id call) const
+auto arith::reading_binary(gsl::span<const inst_id> body, inst_id call) const
     -> stdx::option<inst_id> {
     const auto from{std::ranges::find(body, call)};
     for (auto at{from}; at != body.end(); ++at) {
-        switch (mod().tag_of(*at)) {
+        switch (a_.mod().tag_of(*at)) {
         case tag::add:
         case tag::sub:
         case tag::mul:
@@ -185,7 +194,7 @@ auto analyzer::reading_binary(gsl::span<const inst_id> body, inst_id call) const
         case tag::cmp_le:
         case tag::cmp_gt:
         case tag::cmp_ge:
-            if (mod().data_of(*at).bin.lhs == inst_ref(call)) { return *at; }
+            if (a_.mod().data_of(*at).bin.lhs == inst_ref(call)) { return *at; }
             break;
         default: break;
         }
@@ -194,10 +203,10 @@ auto analyzer::reading_binary(gsl::span<const inst_id> body, inst_id call) const
     return stdx::none;
 }
 
-auto analyzer::ranged_arithmetic(const binary_info& info,
-                                 const operand&     lhs,
-                                 const operand&     rhs,
-                                 const source&      src) -> result<stdx::option<operand>> {
+auto arith::ranged_arithmetic(const binary_info& info,
+                              const operand&     lhs,
+                              const operand&     rhs,
+                              const source&      src) -> result<stdx::option<operand>> {
     const auto kind{info.kind};
     if (info.wrapping || info.saturating ||
         (kind != instruction_kind::ADD && kind != instruction_kind::SUB &&
@@ -215,9 +224,9 @@ auto analyzer::ranged_arithmetic(const binary_info& info,
     if (lhs_slot.has_value() == rhs_slot.has_value()) { return stdx::none; }
     const auto& slot{lhs_slot ? *lhs_slot : *rhs_slot};
     const auto& other{lhs_slot ? rhs : lhs};
-    if (type_of(other).get_kind() != sema::type_kind::COMPTIME_INT) { return stdx::none; }
-    const auto known{comptime_value(other)};
-    const auto constant_value{known ? int_of(comp_.constants(), *known) : stdx::none};
+    if (a_.type_of(other).get_kind() != sema::type_kind::COMPTIME_INT) { return stdx::none; }
+    const auto known{a_.comptime_value(other)};
+    const auto constant_value{known ? int_of(a_.comp_.constants(), *known) : stdx::none};
     if (!constant_value) { return stdx::none; }
 
     const auto& c{*constant_value};
@@ -236,159 +245,161 @@ auto analyzer::ranged_arithmetic(const binary_info& info,
 
     // Computed in the counter's type
     const auto holds{[&](const value_range& r, const sema::type& t) {
-        return sema::comptime_int_fits(r.lo, t, comp_.ptr_bits()) &&
-               sema::comptime_int_fits(r.hi, t, comp_.ptr_bits());
+        return sema::comptime_int_fits(r.lo, t, a_.comp_.ptr_bits()) &&
+               sema::comptime_int_fits(r.hi, t, a_.comp_.ptr_bits());
     }};
     auto&      counter{*slot.type};
-    auto&      signed_size{builtin(sema::type_kind::ISIZE)};
+    auto&      signed_size{a_.builtin(sema::type_kind::ISIZE)};
     auto*      work{&counter};
     if (!holds(out, counter)) {
         if (!holds(out, signed_size) || !holds(range, signed_size)) { return stdx::none; }
         work = &signed_size;
     }
 
-    TRY(require_runtime(src));
-    auto value{load(place{.address = slot.address, .pointee = slot.type, .is_mutable = false})};
+    TRY(a_.require_runtime(src));
+    auto value{a_.load(place{.address = slot.address, .pointee = slot.type, .is_mutable = false})};
     if (work != &counter) {
-        value = gir::value{builder_.emit_cast(instruction_kind::INT_CAST, value, *work), *work};
+        value = gir::value{a_.builder_.emit_cast(instruction_kind::INT_CAST, value, *work), *work};
     }
-    const auto by{constant(intern_int(comp_.constants(), c, *work), *work)};
+    const auto by{a_.constant(intern_int(a_.comp_.constants(), c, *work), *work)};
     const auto result{
-        builder_.emit_binary(kind, lhs_slot ? value : by, lhs_slot ? by : value, *work)};
-    const auto spilled{builder_.emit_alloca(*work)};
-    builder_.emit_store(spilled, gir::value{result, *work}).is_initializer = true;
+        a_.builder_.emit_binary(kind, lhs_slot ? value : by, lhs_slot ? by : value, *work)};
+    const auto spilled{a_.builder_.emit_alloca(*work)};
+    a_.builder_.emit_store(spilled, gir::value{result, *work}).is_initializer = true;
     return operand{slot_value{.address    = gir::value{spilled, *work},
                               .type       = work,
                               .is_mutable = false,
                               .range      = std::move(out)}};
 }
 
-auto analyzer::read_reference(const operand& op, const source& src) -> result<operand> {
-    if (type_of(op).get_kind() != sema::type_kind::REFERENCE) { return op; }
-    if (const auto referent{TRY(comptime_referent(op, src))}) { return operand{*referent}; }
-    if (is_comptime()) { return op; }
-    return read_through_reference(TRY(as_runtime(op, src)), src);
+auto arith::read_reference(const operand& op, const source& src) -> result<operand> {
+    if (a_.type_of(op).get_kind() != sema::type_kind::REFERENCE) { return op; }
+    if (const auto referent{TRY(a_.comptime_referent(op, src))}) { return operand{*referent}; }
+    if (a_.is_comptime()) { return op; }
+    return a_.read_through_reference(TRY(a_.as_runtime(op, src)), src);
 }
 
-auto analyzer::analyze_binary(inst_id inst, tag t) -> result<operand> {
-    const auto& d{mod().data_of(inst)};
-    const auto& src{src_of(inst)};
-    auto        lhs{TRY(resolve_value(d.bin.lhs, src))};
+auto arith::analyze_binary(inst_id inst, tag t) -> result<operand> {
+    const auto& d{a_.mod().data_of(inst)};
+    const auto& src{a_.src_of(inst)};
+    auto        lhs{TRY(a_.resolve_value(d.bin.lhs, src))};
 
     // A compound assignment stores through the reference its left side was read through. A
     // union's tag is compared through the reference
     const auto reads_through{[&](const operand& op) {
-        auto& type{type_of(op)};
-        return type.get_kind() == sema::type_kind::REFERENCE && !is_comptime() &&
+        auto& type{a_.type_of(op)};
+        return type.get_kind() == sema::type_kind::REFERENCE && !a_.is_comptime() &&
                !sema::pointee_of(type)->get_data().is<sema::types::union_t>();
     }};
-    const auto early{early_reads_.find(inst)};
-    const bool read_early{early != early_reads_.end()};
+    const auto early{a_.early_reads_.find(inst)};
+    const bool read_early{early != a_.early_reads_.end()};
     if (read_early) {
-        reference_reads_.insert_or_assign(inst, early->second.first);
+        a_.reference_reads_.insert_or_assign(inst, early->second.first);
         lhs = early->second.second;
-        early_reads_.erase(early);
+        a_.early_reads_.erase(early);
     } else if (reads_through(lhs)) {
-        const auto address{TRY(as_runtime(lhs, src))};
-        reference_reads_.insert_or_assign(inst, address);
-        lhs = TRY(read_through_reference(address, src));
+        const auto address{TRY(a_.as_runtime(lhs, src))};
+        a_.reference_reads_.insert_or_assign(inst, address);
+        lhs = TRY(a_.read_through_reference(address, src));
     }
 
-    auto rhs{TRY(resolve_value(d.bin.rhs, src))};
-    if (reference_reads_.contains(inst) && !read_early) {
+    auto rhs{TRY(a_.resolve_value(d.bin.rhs, src))};
+    if (a_.reference_reads_.contains(inst) && !read_early) {
         const auto made{as_inst(d.bin.lhs).and_then([&](inst_id i) {
-            const auto found{reference_segments_.find(i)};
-            return found == reference_segments_.end()
+            const auto found{a_.reference_segments_.find(i)};
+            return found == a_.reference_segments_.end()
                        ? stdx::option<gir::segment_id>{}
                        : stdx::option<gir::segment_id>{found->second};
         })};
-        ASSERT(!made || *made == builder_.get_segment()->get_id(),
+        ASSERT(!made || *made == a_.builder_.get_segment()->get_id(),
                "AstGen reads a reference early when the right side branches");
     }
-    if (reads_through(rhs)) { rhs = TRY(read_through_reference(rhs, src)); }
+    if (reads_through(rhs)) { rhs = TRY(a_.read_through_reference(rhs, src)); }
 
     // A compile-time reference is read for what it refers to
     for (auto* side : {&lhs, &rhs}) {
-        if (type_of(*side).get_kind() != sema::type_kind::REFERENCE ||
-            (!TRY(memory_place(*side, src)) && !is_comptime())) {
+        if (a_.type_of(*side).get_kind() != sema::type_kind::REFERENCE ||
+            (!TRY(a_.memory_place(*side, src)) && !a_.is_comptime())) {
             continue;
         }
 
-        if (const auto referent{TRY(comptime_referent(*side, src))}) { *side = operand{*referent}; }
+        if (const auto referent{TRY(a_.comptime_referent(*side, src))}) {
+            *side = operand{*referent};
+        }
     }
 
     // An enum literal names a variant of the other side's enum
-    if (lhs.is<enum_literal>() && type_of(rhs).get_kind() == sema::type_kind::ENUM) {
-        lhs = TRY(coerce_to(lhs, type_of(rhs), src, {.what = use_site::kind::STORE}));
-    } else if (rhs.is<enum_literal>() && type_of(lhs).get_kind() == sema::type_kind::ENUM) {
-        rhs = TRY(coerce_to(rhs, type_of(lhs), src, {.what = use_site::kind::STORE}));
+    if (lhs.is<enum_literal>() && a_.type_of(rhs).get_kind() == sema::type_kind::ENUM) {
+        lhs = TRY(a_.coerce_to(lhs, a_.type_of(rhs), src, {.what = use_site::kind::STORE}));
+    } else if (rhs.is<enum_literal>() && a_.type_of(lhs).get_kind() == sema::type_kind::ENUM) {
+        rhs = TRY(a_.coerce_to(rhs, a_.type_of(lhs), src, {.what = use_site::kind::STORE}));
     }
 
     // Branches yielding untyped literals take the other side's type
     for (auto [side, other] : {std::pair{&lhs, &rhs}, std::pair{&rhs, &lhs}}) {
-        if (!side->is<merge_ref>() || !awaits_type(*side) || awaits_type(*other) ||
+        if (!side->is<merge_ref>() || !a_.awaits_type(*side) || a_.awaits_type(*other) ||
             other->is<merge_ref>()) {
             continue;
         }
 
-        auto&      other_type{type_of(*other)};
+        auto&      other_type{a_.type_of(*other)};
         const auto referent{other_type.get_kind() == sema::type_kind::REFERENCE
                                 ? sema::pointee_of(other_type)
                                 : stdx::none};
         auto&      target{referent ? *referent : other_type};
-        if (sema::is_comptime_numeric(target.get_kind()) || !untyped_takes(*side, target)) {
+        if (sema::is_comptime_numeric(target.get_kind()) || !a_.untyped_takes(*side, target)) {
             continue;
         }
 
-        *side = TRY(coerce_to(*side, target, src, {.what = use_site::kind::STORE}));
+        *side = TRY(a_.coerce_to(*side, target, src, {.what = use_site::kind::STORE}));
         break;
     }
 
     // A type only takes part in an operator alongside another type
     {
-        auto&      pool{comp_.constants()};
+        auto&      pool{a_.comp_.constants()};
         const auto is_type{[&](const operand& op) {
-            const auto known{comptime_value(op)};
+            const auto known{a_.comptime_value(op)};
             return known && pool.is_type(*known);
         }};
         const bool lhs_type{is_type(lhs)};
         if (lhs_type != is_type(rhs)) {
-            const auto& named{pool.type_at(*comptime_value(lhs_type ? lhs : rhs))};
-            return comp_.report(
-                u_,
-                src,
-                sema::error::TYPE_USED_AS_VALUE,
-                fmt::format("'{}' is a type, not a value", comp_.ctx().type_display_name(named)));
+            const auto& named{pool.type_at(*a_.comptime_value(lhs_type ? lhs : rhs))};
+            return a_.comp_.report(a_.u_,
+                                   src,
+                                   sema::error::TYPE_USED_AS_VALUE,
+                                   fmt::format("'{}' is a type, not a value",
+                                               a_.comp_.ctx().type_display_name(named)));
         }
     }
 
     const auto info{binary_info_of(t)};
     if (const auto known{compare_out_of_range(info, lhs, rhs)}) {
-        return operand{comp_.constants().intern(*known, builtin(sema::type_kind::BOOL))};
+        return operand{a_.comp_.constants().intern(*known, a_.builtin(sema::type_kind::BOOL))};
     }
 
     if (info.cls == op_class::EQUALITY) {
         // Types are interned, so two are equal when they are the same type
-        const auto lhs_known{comptime_value(lhs)};
-        const auto rhs_known{comptime_value(rhs)};
-        auto&      pool{comp_.constants()};
+        const auto lhs_known{a_.comptime_value(lhs)};
+        const auto rhs_known{a_.comptime_value(rhs)};
+        auto&      pool{a_.comp_.constants()};
         if (lhs_known && rhs_known && pool.is_type(*lhs_known) && pool.is_type(*rhs_known)) {
             const bool same{&pool.type_at(*lhs_known) == &pool.type_at(*rhs_known)};
             return operand{
-                pool.intern(t == tag::cmp_eq ? same : !same, builtin(sema::type_kind::BOOL))};
+                pool.intern(t == tag::cmp_eq ? same : !same, a_.builtin(sema::type_kind::BOOL))};
         }
 
         // A `.name` that isn't one of the type's fields names a declaration
         for (auto [side, other] : {std::pair{&lhs, &rhs}, std::pair{&rhs, &lhs}}) {
             const auto literal{side->as_opt<enum_literal>()};
             if (!literal) { continue; }
-            auto&      type{type_of(*other)};
+            auto&      type{a_.type_of(*other)};
             const auto st{type.get_data().as_opt<sema::types::struct_t>()};
             const auto un{type.get_data().as_opt<sema::types::union_t>()};
             if (!st && !un) { continue; }
             const auto names{st ? st->field_names : un->field_names};
-            if (!std::ranges::contains(names, literal_name(*literal))) {
-                *side = TRY(coerce_to(*side, type, src, {.what = use_site::kind::STORE}));
+            if (!std::ranges::contains(names, a_.literal_name(*literal))) {
+                *side = TRY(a_.coerce_to(*side, type, src, {.what = use_site::kind::STORE}));
             }
         }
         if (const auto compared{TRY(compare_tag(info, lhs, rhs, src))}) { return *compared; }
@@ -398,86 +409,88 @@ auto analyzer::analyze_binary(inst_id inst, tag t) -> result<operand> {
     // A range capture takes the other side's integer type when that holds every value it takes
     const auto narrows_to{[&](const operand& capture, const operand& other) {
         const auto slot{capture.as_opt<slot_value>()};
-        auto&      target{type_of(other)};
+        auto&      target{a_.type_of(other)};
         return slot && slot->range && sema::is_integer(target.get_kind()) &&
                !sema::is_same_unqualified(*slot->type, target) &&
-               sema::comptime_int_fits(slot->range->lo, target, comp_.ptr_bits()) &&
-               sema::comptime_int_fits(slot->range->hi, target, comp_.ptr_bits());
+               sema::comptime_int_fits(slot->range->lo, target, a_.comp_.ptr_bits()) &&
+               sema::comptime_int_fits(slot->range->hi, target, a_.comp_.ptr_bits());
     }};
     // A one-argument cast takes the type of the side it meets
     const auto cast_meets{[&](const operand& cast, const operand& other) {
         return info.cls != op_class::SHIFT && cast.is<cast_ref>() && !other.is<cast_ref>() &&
-               !is_untyped_literal(other) && !sema::is_comptime_numeric(type_of(other).get_kind());
+               !a_.is_untyped_literal(other) &&
+               !sema::is_comptime_numeric(a_.type_of(other).get_kind());
     }};
     // An inferred cast as a shift amount takes the shifted value's type
     if (info.cls == op_class::SHIFT && rhs.is<cast_ref>() && !lhs.is<cast_ref>() &&
-        !is_untyped_literal(lhs) && !sema::is_comptime_numeric(type_of(lhs).get_kind())) {
-        rhs = TRY(coerce_to(rhs, type_of(lhs), src, {.what = use_site::kind::STORE}));
+        !a_.is_untyped_literal(lhs) && !sema::is_comptime_numeric(a_.type_of(lhs).get_kind())) {
+        rhs = TRY(a_.coerce_to(rhs, a_.type_of(lhs), src, {.what = use_site::kind::STORE}));
     }
 
     // An untyped array literal takes a vector's type, or waits for the vector it is used as
     const auto array_literal{[&](const operand& op) {
         const auto init{op.as_opt<anon_init>()};
-        return init && mod().tag_of(init->inst) == tag::init_array;
+        return init && a_.mod().tag_of(init->inst) == tag::init_array;
     }};
     for (auto [side, other] : {std::pair{&lhs, &rhs}, std::pair{&rhs, &lhs}}) {
         if (!array_literal(*side) || array_literal(*other)) { continue; }
-        if (vector_read(type_of(*other))) {
-            *side = TRY(coerce_to(*side, type_of(*other), src, {.what = use_site::kind::STORE}));
-        } else if (sema::is_numeric(type_of(*other).get_kind()) || other->is<cast_ref>()) {
+        if (vectors{a_}.vector_read(a_.type_of(*other))) {
+            *side =
+                TRY(a_.coerce_to(*side, a_.type_of(*other), src, {.what = use_site::kind::STORE}));
+        } else if (sema::is_numeric(a_.type_of(*other).get_kind()) || other->is<cast_ref>()) {
             return cast_ref{inst};
         }
     }
 
     if (cast_meets(lhs, rhs)) {
-        lhs = TRY(coerce_to(lhs, type_of(rhs), src, {.what = use_site::kind::STORE}));
+        lhs = TRY(a_.coerce_to(lhs, a_.type_of(rhs), src, {.what = use_site::kind::STORE}));
     } else if (cast_meets(rhs, lhs)) {
-        rhs = TRY(coerce_to(rhs, type_of(lhs), src, {.what = use_site::kind::STORE}));
+        rhs = TRY(a_.coerce_to(rhs, a_.type_of(lhs), src, {.what = use_site::kind::STORE}));
     } else if (info.cls != op_class::SHIFT && (lhs.is<cast_ref>() || rhs.is<cast_ref>())) {
         // Arithmetic of an inferred cast and an untyped value waits for the type it is used as
         if (info.cls == op_class::EQUALITY || info.cls == op_class::ORDERING) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::TYPE_MISMATCH,
-                                "An inferred cast compared with an untyped value has no type to "
-                                "take; write the type");
+            return a_.comp_.report(a_.u_,
+                                   src,
+                                   sema::error::TYPE_MISMATCH,
+                                   "An inferred cast compared with an untyped value has no type to "
+                                   "take; write the type");
         }
 
         return cast_ref{inst};
     }
 
     if (narrows_to(lhs, rhs)) {
-        lhs = TRY(coerce_to(lhs, type_of(rhs), src, {.what = use_site::kind::STORE}));
+        lhs = TRY(a_.coerce_to(lhs, a_.type_of(rhs), src, {.what = use_site::kind::STORE}));
     } else if (narrows_to(rhs, lhs)) {
-        rhs = TRY(coerce_to(rhs, type_of(lhs), src, {.what = use_site::kind::STORE}));
+        rhs = TRY(a_.coerce_to(rhs, a_.type_of(lhs), src, {.what = use_site::kind::STORE}));
     }
 
     // See issue #504 for motivation
     if (const auto ranged{TRY(ranged_arithmetic(info, lhs, rhs, src))}) { return *ranged; }
 
-    auto& lhs_type{type_of(lhs)};
-    auto& rhs_type{type_of(rhs)};
+    auto& lhs_type{a_.type_of(lhs)};
+    auto& rhs_type{a_.type_of(rhs)};
     if (lhs_type.is_poison() || rhs_type.is_poison()) { return stdx::err{stop::POISON}; }
 
     // A vector side applies the operator lane by lane
-    if (vector_read(lhs_type) || vector_read(rhs_type)) {
-        return vector_binary(info, lhs, rhs, src);
+    if (vectors{a_}.vector_read(lhs_type) || vectors{a_}.vector_read(rhs_type)) {
+        return vectors{a_}.vector_binary(info, lhs, rhs, src);
     }
 
     // Two uncoerced `.name`s are equal when their names are
     const auto lhs_literal{lhs.as_opt<enum_literal>()};
     const auto rhs_literal{rhs.as_opt<enum_literal>()};
     if (info.cls == op_class::EQUALITY && lhs_literal && rhs_literal) {
-        const bool same{literal_name(*lhs_literal) == literal_name(*rhs_literal)};
-        return operand{comp_.constants().intern(info.kind == instruction_kind::EQ ? same : !same,
-                                                builtin(sema::type_kind::BOOL))};
+        const bool same{a_.literal_name(*lhs_literal) == a_.literal_name(*rhs_literal)};
+        return operand{a_.comp_.constants().intern(info.kind == instruction_kind::EQ ? same : !same,
+                                                   a_.builtin(sema::type_kind::BOOL))};
     }
 
     // `void` has a single value, so two of them are always equal
     if (info.cls == op_class::EQUALITY && lhs_type.get_kind() == sema::type_kind::VOID_ &&
         rhs_type.get_kind() == sema::type_kind::VOID_) {
-        return operand{comp_.constants().intern(info.kind == instruction_kind::EQ,
-                                                builtin(sema::type_kind::BOOL))};
+        return operand{a_.comp_.constants().intern(info.kind == instruction_kind::EQ,
+                                                   a_.builtin(sema::type_kind::BOOL))};
     }
 
     // `ptr + n`, `n + ptr` and `ptr - n` step by whole pointees, the pointer written first
@@ -489,65 +502,69 @@ auto analyzer::analyze_binary(inst_id inst, tag t) -> result<operand> {
         const auto& ptr{lhs_ptr ? lhs : rhs};
         const auto& count{lhs_ptr ? rhs : lhs};
         // A step is one pointee, which an opaque pointee has no size for
-        auto& stepped{type_of(ptr)};
+        auto& stepped{a_.type_of(ptr)};
         if (const auto pointee{sema::pointee_of(stepped)};
             pointee && pointee->get_kind() == sema::type_kind::OPAQUE) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::OPERATOR_TYPE_MISMATCH,
-                                fmt::format("Pointer arithmetic requires a pointee of known size; "
-                                            "'{}' has none",
-                                            comp_.ctx().type_display_name(stepped)));
+            return a_.comp_.report(
+                a_.u_,
+                src,
+                sema::error::OPERATOR_TYPE_MISMATCH,
+                fmt::format("Pointer arithmetic requires a pointee of known size; "
+                            "'{}' has none",
+                            a_.comp_.ctx().type_display_name(stepped)));
         }
 
-        if (is_int_like(type_of(count))) {
+        if (is_int_like(a_.type_of(count))) {
             // A pointer into compile-time memory moves there, by a known count
-            const auto known{comptime_value(ptr)};
-            const auto steps{comptime_value(count).and_then(
-                [&](ip::index n) { return int_of(comp_.constants(), n); })};
-            if (known && steps && !comp_.constants().is_type(*known)) {
+            const auto known{a_.comptime_value(ptr)};
+            const auto steps{a_.comptime_value(count).and_then(
+                [&](ip::index n) { return int_of(a_.comp_.constants(), n); })};
+            if (known && steps && !a_.comp_.constants().is_type(*known)) {
                 const auto signed_by{info.kind == instruction_kind::SUB ? -*steps : *steps};
-                if (const auto moved{TRY(step_memory(*known, signed_by, src))}) {
+                if (const auto moved{TRY(heap_bytes{a_}.step_memory(*known, signed_by, src))}) {
                     return operand{*moved};
                 }
-                if (const auto moved{TRY(step_address(*known, signed_by, src))}) {
+                if (const auto moved{TRY(addresses{a_}.step_address(*known, signed_by, src))}) {
                     return operand{*moved};
                 }
             }
 
-            TRY(require_runtime(src));
-            const auto at{TRY(as_runtime(ptr, src))};
-            const auto typed{sema::is_comptime_numeric(type_of(count).get_kind())
-                                 ? TRY(coerce_to(count,
-                                                 builtin(sema::type_kind::USIZE),
-                                                 src,
-                                                 {.what = use_site::kind::STORE}))
+            TRY(a_.require_runtime(src));
+            const auto at{TRY(a_.as_runtime(ptr, src))};
+            const auto typed{sema::is_comptime_numeric(a_.type_of(count).get_kind())
+                                 ? TRY(a_.coerce_to(count,
+                                                    a_.builtin(sema::type_kind::USIZE),
+                                                    src,
+                                                    {.what = use_site::kind::STORE}))
                                  : count};
             auto&      stepped_type{*TRY(stepped_pointer(*at.type, typed, src))};
-            const auto by{TRY(as_runtime(typed, src))};
-            return gir::value{builder_.emit_binary(info.kind, at, by, stepped_type), stepped_type};
+            const auto by{TRY(a_.as_runtime(typed, src))};
+            return gir::value{a_.builder_.emit_binary(info.kind, at, by, stepped_type),
+                              stepped_type};
         }
     }
 
     // Wrapping and saturating arithmetic only exists for integers
     if ((info.wrapping || info.saturating) && (!is_int_like(lhs_type) || !is_int_like(rhs_type))) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::OPERATOR_TYPE_MISMATCH,
-                            fmt::format("operator '{}' expects two integer operands; found '{}' "
-                                        "and '{}'",
-                                        operator_spelling(t),
-                                        comp_.ctx().type_display_name(lhs_type),
-                                        comp_.ctx().type_display_name(rhs_type)));
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::OPERATOR_TYPE_MISMATCH,
+                               fmt::format("operator '{}' expects two integer operands; found '{}' "
+                                           "and '{}'",
+                                           operator_spelling(t),
+                                           a_.comp_.ctx().type_display_name(lhs_type),
+                                           a_.comp_.ctx().type_display_name(rhs_type)));
     }
 
     // Two known strings concatenate with `+` and compare by their bytes
     if (const auto folded{string_binary(info, lhs, rhs)}) { return operand{*folded}; }
-    if (const auto standing{TRY(stand_in_binary(t, lhs, rhs, src))}) { return *standing; }
+    if (const auto standing{TRY(bounded_bodies{a_}.stand_in_binary(t, lhs, rhs, src))}) {
+        return *standing;
+    }
 
     // Other types compare through `builtin`'s comparison interfaces, elements included
     if (info.cls == op_class::EQUALITY || info.cls == op_class::ORDERING) {
-        if (const auto compared{TRY(comparisons{*this}.compare_through_interfaces(
+        if (const auto compared{TRY(comparisons{a_}.compare_through_interfaces(
                 t, lhs, rhs, d.bin.lhs, d.bin.rhs, src))}) {
             return *compared;
         }
@@ -559,11 +576,11 @@ auto analyzer::analyze_binary(inst_id inst, tag t) -> result<operand> {
                type.get_kind() == sema::type_kind::ENUM;
     }};
     if (!plain(lhs_type) || !plain(rhs_type) || !applies(info.cls, lhs_type, rhs_type)) {
-        return comp_.report(
-            u_,
+        return a_.comp_.report(
+            a_.u_,
             src,
             sema::error::OPERATOR_TYPE_MISMATCH,
-            messages::operator_mismatch(comp_.ctx(), operator_spelling(t), lhs_type, rhs_type));
+            messages::operator_mismatch(a_.comp_.ctx(), operator_spelling(t), lhs_type, rhs_type));
     }
 
     if (info.cls == op_class::SHIFT) { return analyze_shift(inst, info, lhs, rhs); }
@@ -571,50 +588,50 @@ auto analyzer::analyze_binary(inst_id inst, tag t) -> result<operand> {
     if (const auto merged{TRY(fold_into_merge(info, lhs, rhs, src))}) { return *merged; }
 
     const std::array operands{lhs, rhs};
-    auto&            peer{*TRY(peer_type(operands, src))};
+    auto&            peer{*TRY(a_.peer_type(operands, src))};
 
     // Untyped operands only stay untyped when both are known
-    const bool both_known{comptime_value(lhs) && comptime_value(rhs)};
+    const bool both_known{a_.comptime_value(lhs) && a_.comptime_value(rhs)};
     auto&      work{both_known || !sema::is_comptime_numeric(peer.get_kind())
                         ? peer
-                        : comp_.ctx().default_concrete(peer)};
+                        : a_.comp_.ctx().default_concrete(peer)};
     const auto l{
-        TRY(coerce_to(lhs, work, src, {.what = use_site::kind::STORE, .from = d.bin.lhs}))};
+        TRY(a_.coerce_to(lhs, work, src, {.what = use_site::kind::STORE, .from = d.bin.lhs}))};
     const auto r{
-        TRY(coerce_to(rhs, work, src, {.what = use_site::kind::STORE, .from = d.bin.rhs}))};
+        TRY(a_.coerce_to(rhs, work, src, {.what = use_site::kind::STORE, .from = d.bin.rhs}))};
 
     if (const auto folded{TRY(fold_binary(info, work, l, r, src))}) { return *folded; }
-    TRY(require_runtime(src));
+    TRY(a_.require_runtime(src));
     const bool is_comparison{info.cls == op_class::EQUALITY || info.cls == op_class::ORDERING};
-    const auto lv{TRY(as_runtime(l, src))};
-    const auto rv{TRY(as_runtime(r, src))};
+    const auto lv{TRY(a_.as_runtime(l, src))};
+    const auto rv{TRY(a_.as_runtime(r, src))};
     if (is_comparison) {
-        auto& result_type{builtin(sema::type_kind::BOOL)};
-        return gir::value{builder_.emit_binary(info.kind, lv, rv, result_type), result_type};
+        auto& result_type{a_.builtin(sema::type_kind::BOOL)};
+        return gir::value{a_.builder_.emit_binary(info.kind, lv, rv, result_type), result_type};
     }
 
-    auto&      result_type{type_of(operand{lv})};
+    auto&      result_type{a_.type_of(operand{lv})};
     const auto op{semantics::int_op_of(info.kind, info.wrapping, info.saturating)};
     const bool checked{op && checks_overflow(*op, result_type)};
     return gir::value{
-        builder_.emit_binary(info.kind, lv, rv, result_type, checked, info.saturating),
+        a_.builder_.emit_binary(info.kind, lv, rv, result_type, checked, info.saturating),
         result_type};
 }
 
-auto analyzer::compare_out_of_range(const binary_info& info, const operand& lhs, const operand& rhs)
+auto arith::compare_out_of_range(const binary_info& info, const operand& lhs, const operand& rhs)
     -> stdx::option<bool> {
     if (info.cls != op_class::EQUALITY && info.cls != op_class::ORDERING) { return stdx::none; }
 
     const auto outside{[&](const operand& typed, const operand& untyped) -> stdx::option<bool> {
-        auto&      type{type_of(typed)};
-        const auto known{comptime_value(untyped)};
+        auto&      type{a_.type_of(typed)};
+        const auto known{a_.comptime_value(untyped)};
         if (!sema::is_integer(type.get_kind()) || !known ||
-            !sema::is_comptime_numeric(type_of(untyped).get_kind())) {
+            !sema::is_comptime_numeric(a_.type_of(untyped).get_kind())) {
             return stdx::none;
         }
 
-        const auto exact{int_of(comp_.constants(), *known)};
-        if (!exact || sema::comptime_int_fits(*exact, type, comp_.ptr_bits())) {
+        const auto exact{int_of(a_.comp_.constants(), *known)};
+        if (!exact || sema::comptime_int_fits(*exact, type, a_.comp_.ptr_bits())) {
             return stdx::none;
         }
         return *exact > big_int{i128{0}};
@@ -642,23 +659,23 @@ auto analyzer::compare_out_of_range(const binary_info& info, const operand& lhs,
     return stdx::none;
 }
 
-auto analyzer::string_binary(const binary_info& info, const operand& lhs, const operand& rhs)
+auto arith::string_binary(const binary_info& info, const operand& lhs, const operand& rhs)
     -> stdx::option<ip::index> {
-    auto&      ctx{comp_.ctx()};
+    auto&      ctx{a_.comp_.ctx()};
     auto&      byte{ctx.get_int(8, false)};
     const auto text_of{[&](const operand& op) -> stdx::option<std::string> {
-        const auto arr{type_of(op).get_data().as_opt<sema::types::array>()};
-        const auto known{comptime_value(op)};
+        const auto arr{a_.type_of(op).get_data().as_opt<sema::types::array>()};
+        const auto known{a_.comptime_value(op)};
         if (!arr || !known || !sema::is_same_unqualified(arr->underlying, byte)) {
             return stdx::none;
         }
-        return known_text(*known);
+        return entry{a_}.known_text(*known);
     }};
     const auto l{text_of(lhs)};
     const auto r{l ? text_of(rhs) : stdx::none};
     if (!r) { return stdx::none; }
 
-    auto& pool{comp_.constants()};
+    auto& pool{a_.comp_.constants()};
     if (info.kind == instruction_kind::ADD && !info.wrapping && !info.saturating) {
         auto  joined{*l + *r};
         auto& type{ctx.get_array(sema::types::mut::CONSTANT, true, joined.size(), byte)};
@@ -677,73 +694,74 @@ auto analyzer::string_binary(const binary_info& info, const operand& lhs, const 
     default:                   return stdx::none;
     }
 
-    return pool.intern(*result, builtin(sema::type_kind::BOOL));
+    return pool.intern(*result, a_.builtin(sema::type_kind::BOOL));
 }
 
-auto analyzer::binary_as(inst_id inst, sema::type& target, const source& src) -> result<operand> {
+auto arith::binary_as(inst_id inst, sema::type& target, const source& src) -> result<operand> {
     // Both sides take the target, then the operator applies to them where they were analyzed
-    const auto& d{mod().data_of(inst)};
+    const auto& d{a_.mod().data_of(inst)};
     // A shift's amount keeps its own type
-    const bool shift{binary_info_of(mod().tag_of(inst)).cls == op_class::SHIFT};
+    const bool shift{binary_info_of(a_.mod().tag_of(inst)).cls == op_class::SHIFT};
     std::vector<std::pair<inst_id, operand>> saved;
     const auto                               restore{gsl::finally([&] {
-        for (auto& [i, value] : saved) { values_.insert_or_assign(i, std::move(value)); }
+        for (auto& [i, value] : saved) { a_.values_.insert_or_assign(i, std::move(value)); }
     })};
     for (const auto side : {d.bin.lhs, d.bin.rhs}) {
         if (shift && side == d.bin.rhs) { continue; }
         const auto side_inst{as_inst(side)};
         if (!side_inst) { continue; }
-        const auto found{values_.find(*side_inst)};
-        if (found == values_.end()) { continue; }
+        const auto found{a_.values_.find(*side_inst)};
+        if (found == a_.values_.end()) { continue; }
         // A number meeting a vector is broadcast by the operator itself
         if (sema::is_vector(target) && !found->second.is<cast_ref>() &&
-            !found->second.is<anon_init>() && sema::is_numeric(type_of(found->second).get_kind())) {
+            !found->second.is<anon_init>() &&
+            sema::is_numeric(a_.type_of(found->second).get_kind())) {
             continue;
         }
 
         const auto typed{
-            TRY(coerce_to(found->second, target, src, {.what = use_site::kind::STORE}))};
+            TRY(a_.coerce_to(found->second, target, src, {.what = use_site::kind::STORE}))};
         saved.emplace_back(*side_inst, found->second);
-        values_.insert_or_assign(*side_inst, typed);
+        a_.values_.insert_or_assign(*side_inst, typed);
     }
 
-    return analyze_binary(inst, mod().tag_of(inst));
+    return analyze_binary(inst, a_.mod().tag_of(inst));
 }
 
-auto analyzer::widened_arithmetic(ref r, sema::type& target, const source& src)
+auto arith::widened_arithmetic(ref r, sema::type& target, const source& src)
     -> result<stdx::option<gir::value>> {
     const auto inst{as_inst(r)};
-    if (!inst || !is_widenable_operator(mod().tag_of(*inst)) || is_comptime()) {
+    if (!inst || !is_widenable_operator(a_.mod().tag_of(*inst)) || a_.is_comptime()) {
         return stdx::none;
     }
 
-    const auto& d{mod().data_of(*inst)};
-    const auto  lhs{TRY(resolve(d.bin.lhs, src))};
-    const auto  rhs{TRY(resolve(d.bin.rhs, src))};
+    const auto& d{a_.mod().data_of(*inst)};
+    const auto  lhs{TRY(a_.resolve(d.bin.lhs, src))};
+    const auto  rhs{TRY(a_.resolve(d.bin.rhs, src))};
     const auto  untyped{[&](const operand& op) {
-        return comptime_value(op) && sema::is_comptime_numeric(type_of(op).get_kind());
+        return a_.comptime_value(op) && sema::is_comptime_numeric(a_.type_of(op).get_kind());
     }};
     if (untyped(lhs) == untyped(rhs)) { return stdx::none; }
 
     // A builtin's untyped result, like `@sizeOf`'s, meets the typed side at its type
     const auto untyped_inst{as_inst(untyped(lhs) ? d.bin.lhs : d.bin.rhs)};
-    if (untyped_inst && mod().tag_of(*untyped_inst) == tag::builtin) { return stdx::none; }
+    if (untyped_inst && a_.mod().tag_of(*untyped_inst) == tag::builtin) { return stdx::none; }
 
     const auto widened{[&](const operand& op) -> result<gir::value> {
         if (untyped(op)) {
-            return as_runtime(TRY(coerce_to(op, target, src, {.what = use_site::kind::STORE})),
-                              src);
+            return a_.as_runtime(
+                TRY(a_.coerce_to(op, target, src, {.what = use_site::kind::STORE})), src);
         }
 
-        const auto value{TRY(as_runtime(op, src))};
+        const auto value{TRY(a_.as_runtime(op, src))};
         ASSERT(value.type && sema::is_integer(value.type->get_kind()) &&
                    sema::is_implicit_widenable(*value.type, target),
                "only an integer operand widens to the shared integer type");
 
-        return gir::value{builder_.emit_cast(gir::instruction_kind::WIDEN_CAST, value, target),
+        return gir::value{a_.builder_.emit_cast(gir::instruction_kind::WIDEN_CAST, value, target),
                           target};
     }};
-    auto&      typed_type{untyped(lhs) ? type_of(rhs) : type_of(lhs)};
+    auto&      typed_type{untyped(lhs) ? a_.type_of(rhs) : a_.type_of(lhs)};
     if (!sema::is_integer(typed_type.get_kind()) || sema::is_same_unqualified(typed_type, target) ||
         !sema::is_implicit_widenable(typed_type, target)) {
         return stdx::none;
@@ -751,17 +769,17 @@ auto analyzer::widened_arithmetic(ref r, sema::type& target, const source& src)
 
     const auto lv{TRY(widened(lhs))};
     const auto rv{TRY(widened(rhs))};
-    const auto info{binary_info_of(mod().tag_of(*inst))};
+    const auto info{binary_info_of(a_.mod().tag_of(*inst))};
     const auto op{semantics::int_op_of(info.kind, info.wrapping, info.saturating)};
     const bool checked{op && checks_overflow(*op, target)};
     return stdx::option<gir::value>{gir::value{
-        builder_.emit_binary(info.kind, lv, rv, target, checked, info.saturating), target}};
+        a_.builder_.emit_binary(info.kind, lv, rv, target, checked, info.saturating), target}};
 }
 
-auto analyzer::fold_into_merge(const binary_info& info,
-                               const operand&     lhs,
-                               const operand&     rhs,
-                               const source&      src) -> result<stdx::option<operand>> {
+auto arith::fold_into_merge(const binary_info& info,
+                            const operand&     lhs,
+                            const operand&     rhs,
+                            const source&      src) -> result<stdx::option<operand>> {
     // An untyped merge meeting a known untyped value stays untyped
     if (info.cls == op_class::EQUALITY || info.cls == op_class::ORDERING ||
         info.cls == op_class::SHIFT) {
@@ -771,87 +789,89 @@ auto analyzer::fold_into_merge(const binary_info& info,
     const bool  merge_left{lhs.is<merge_ref>()};
     const auto  m{merge_left ? lhs.as_opt<merge_ref>() : rhs.as_opt<merge_ref>()};
     const auto& other{merge_left ? rhs : lhs};
-    if (!m || other.is<merge_ref>() || !comptime_value(other) ||
-        !sema::is_comptime_numeric(type_of(other).get_kind())) {
+    if (!m || other.is<merge_ref>() || !a_.comptime_value(other) ||
+        !sema::is_comptime_numeric(a_.type_of(other).get_kind())) {
         return stdx::none;
     }
 
-    auto pending{merges_[m->index]};
-    if (!merge_is_numeric(*m)) { return stdx::none; }
-    TRY(require_runtime(src));
+    auto pending{a_.merges_[m->index]};
+    if (!a_.merge_is_numeric(*m)) { return stdx::none; }
+    TRY(a_.require_runtime(src));
     pending.materialized.reset();
     pending.ops.emplace_back<merge_op>({.info = info, .other = other, .merge_left = merge_left});
-    merges_.emplace_back(std::move(pending));
-    return stdx::option<operand>{merge_ref{static_cast<u32>(merges_.size() - 1)}};
+    a_.merges_.emplace_back(std::move(pending));
+    return stdx::option<operand>{merge_ref{static_cast<u32>(a_.merges_.size() - 1)}};
 }
 
-auto analyzer::compare_tag(const binary_info& info,
-                           const operand&     lhs,
-                           const operand&     rhs,
-                           const source&      src) -> result<stdx::option<operand>> {
+auto arith::compare_tag(const binary_info& info,
+                        const operand&     lhs,
+                        const operand&     rhs,
+                        const source&      src) -> result<stdx::option<operand>> {
     // A tagged union compares its active field against an enum literal
     const bool literal_right{rhs.is<enum_literal>()};
     if (!literal_right && !lhs.is<enum_literal>()) { return stdx::none; }
     const auto& tagged{literal_right ? lhs : rhs};
     const auto  literal{(literal_right ? rhs : lhs).as<enum_literal>()};
-    auto&       tagged_type{type_of(tagged)};
+    auto&       tagged_type{a_.type_of(tagged)};
     const auto  referent{sema::pointee_of(tagged_type)};
     auto&       union_type{
         referent && tagged_type.get_kind() == sema::type_kind::REFERENCE ? *referent : tagged_type};
     if (union_type.get_kind() != sema::type_kind::UNION) { return stdx::none; }
-    TRY(comp_.require_fields(u_, src, union_type));
+    TRY(a_.comp_.require_fields(a_.u_, src, union_type));
     const auto ut{union_type.get_data().as_opt<sema::types::union_t>()};
     if (!ut || ut->is_untagged) { return stdx::none; }
-    const auto name{literal_name(literal)};
-    const auto index{TRY(field_index(union_type, name, src))};
-    if (comp_.indexing(u_)) { note_field(src_of(literal.inst), union_type, index); }
-    auto& bool_type{builtin(sema::type_kind::BOOL)};
-    auto& pool{comp_.constants()};
+    const auto name{a_.literal_name(literal)};
+    const auto index{TRY(a_.field_index(union_type, name, src))};
+    if (a_.comp_.indexing(a_.u_)) {
+        lsp_index{a_}.note_field(a_.src_of(literal.inst), union_type, index);
+    }
+    auto& bool_type{a_.builtin(sema::type_kind::BOOL)};
+    auto& pool{a_.comp_.constants()};
 
-    if (const auto known{comptime_value(tagged)}) {
+    if (const auto known{a_.comptime_value(tagged)}) {
         const auto un{known_as<ip::union_value>(pool, *known)};
         if (!un) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::COMPTIME_EVALUATION_FAILED,
-                                "comparing an undefined union's tag at compile time");
+            return a_.comp_.report(a_.u_,
+                                   src,
+                                   sema::error::COMPTIME_EVALUATION_FAILED,
+                                   "comparing an undefined union's tag at compile time");
         }
         const bool equal{un->active_field == name};
         return operand{pool.intern(info.kind == instruction_kind::EQ ? equal : !equal, bool_type)};
     }
 
-    TRY(require_runtime(src));
+    TRY(a_.require_runtime(src));
 
     // A reference already is the union's address
     gir::value base;
     if (&union_type == &tagged_type) {
-        base = TRY(operand_address(tagged, src)).address;
+        base = TRY(a_.operand_address(tagged, src)).address;
     } else {
-        base = gir::value{TRY(as_runtime(tagged, src)).data, union_type};
+        base = gir::value{TRY(a_.as_runtime(tagged, src)).data, union_type};
     }
 
-    const auto equal{is_active_variant(base, index)};
+    const auto equal{a_.is_active_variant(base, index)};
     if (info.kind == instruction_kind::EQ) { return operand{equal}; }
     return operand{
-        gir::value{builder_.emit_unary(instruction_kind::NOT, equal, bool_type), bool_type}};
+        gir::value{a_.builder_.emit_unary(instruction_kind::NOT, equal, bool_type), bool_type}};
 }
 
-auto analyzer::compare_pointers(const binary_info& info,
-                                const operand&     lhs,
-                                const operand&     rhs,
-                                const source&      src) -> result<stdx::option<operand>> {
+auto arith::compare_pointers(const binary_info& info,
+                             const operand&     lhs,
+                             const operand&     rhs,
+                             const source&      src) -> result<stdx::option<operand>> {
     const auto pointer_like{[&](const operand& op) {
-        const auto kind{type_of(op).get_kind()};
+        const auto kind{a_.type_of(op).get_kind()};
         return kind == sema::type_kind::POINTER || kind == sema::type_kind::NULLPTR;
     }};
     if (!pointer_like(lhs) || !pointer_like(rhs)) { return stdx::none; }
 
     // Known pointers are equal when they are the same address or both null
-    const auto known_l{comptime_value(lhs)};
-    const auto known_r{comptime_value(rhs)};
-    if (is_comptime() && !gir_fn_ && known_l && known_r &&
+    const auto known_l{a_.comptime_value(lhs)};
+    const auto known_r{a_.comptime_value(rhs)};
+    if (a_.is_comptime() && !a_.gir_fn_ && known_l && known_r &&
         (info.kind == instruction_kind::EQ || info.kind == instruction_kind::NE)) {
-        auto&       pool{comp_.constants()};
+        auto&       pool{a_.comp_.constants()};
         const auto& ld{pool.value_at(*known_l).data};
         const auto& rd{pool.value_at(*known_r).data};
         const bool  l_null{ld.is<ip::nullptr_value>()};
@@ -862,34 +882,34 @@ auto analyzer::compare_pointers(const binary_info& info,
         if (l_null || r_null || addresses) {
             const bool equal{l_null || r_null ? l_null == r_null : ld == rd};
             return operand{pool.intern(equal == (info.kind == instruction_kind::EQ),
-                                       builtin(sema::type_kind::BOOL))};
+                                       a_.builtin(sema::type_kind::BOOL))};
         }
 
         // Different kinds of address never name the same object
         return operand{
-            pool.intern(info.kind == instruction_kind::NE, builtin(sema::type_kind::BOOL))};
+            pool.intern(info.kind == instruction_kind::NE, a_.builtin(sema::type_kind::BOOL))};
     }
 
     // A runtime body folding a condition compares them at runtime instead
-    if (is_comptime()) { return comp_.needs_runtime(u_, src); }
-    auto&      bool_type{builtin(sema::type_kind::BOOL)};
-    const auto l{TRY(as_runtime(lhs, src))};
-    const auto r{TRY(as_runtime(rhs, src))};
-    return operand{gir::value{builder_.emit_binary(info.kind, l, r, bool_type), bool_type}};
+    if (a_.is_comptime()) { return a_.comp_.needs_runtime(a_.u_, src); }
+    auto&      bool_type{a_.builtin(sema::type_kind::BOOL)};
+    const auto l{TRY(a_.as_runtime(lhs, src))};
+    const auto r{TRY(a_.as_runtime(rhs, src))};
+    return operand{gir::value{a_.builder_.emit_binary(info.kind, l, r, bool_type), bool_type}};
 }
 
-auto analyzer::fold_binary(const binary_info& info,
-                           sema::type&        peer,
-                           const operand&     lhs,
-                           const operand&     rhs,
-                           const source&      src) -> result<stdx::option<operand>> {
-    const auto li{comptime_value(lhs)};
-    const auto ri{comptime_value(rhs)};
+auto arith::fold_binary(const binary_info& info,
+                        sema::type&        peer,
+                        const operand&     lhs,
+                        const operand&     rhs,
+                        const source&      src) -> result<stdx::option<operand>> {
+    const auto li{a_.comptime_value(lhs)};
+    const auto ri{a_.comptime_value(rhs)};
     if (!li || !ri) { return stdx::none; }
-    auto&       pool{comp_.constants()};
+    auto&       pool{a_.comp_.constants()};
     const auto& lv{pool.value_at(*li)};
     const auto& rv{pool.value_at(*ri)};
-    auto&       bool_type{builtin(sema::type_kind::BOOL)};
+    auto&       bool_type{a_.builtin(sema::type_kind::BOOL)};
     const bool  is_comparison{info.cls == op_class::EQUALITY || info.cls == op_class::ORDERING};
 
     if (const auto lb{lv.data.as_opt<bool>()}) {
@@ -939,11 +959,11 @@ auto analyzer::fold_binary(const binary_info& info,
             const auto fault{info.kind == instruction_kind::DIV
                                  ? semantics::int_fault::DIVISION_BY_ZERO
                                  : semantics::int_fault::MODULO_BY_ZERO};
-            return comp_.report(
-                u_,
+            return a_.comp_.report(
+                a_.u_,
                 src,
                 sema::error::COMPTIME_EVALUATION_FAILED,
-                semantics::describe(fault, {}, comp_.ctx().type_display_name(peer)));
+                semantics::describe(fault, {}, a_.comp_.ctx().type_display_name(peer)));
         }
 
         return operand{intern_int(pool, *value, peer)};
@@ -952,9 +972,9 @@ auto analyzer::fold_binary(const binary_info& info,
     // Typed overflow/overshift errors, other faults defer to runtime if available
     const auto op{semantics::int_op_of(info.kind, info.wrapping, info.saturating)};
     if (!op) { return stdx::none; }
-    const auto domain{domain_of(peer)};
+    const auto domain{a_.domain_of(peer)};
     const auto reported{[&](semantics::int_fault fault) {
-        return is_comptime() || fault == semantics::int_fault::OVERFLOW_ ||
+        return a_.is_comptime() || fault == semantics::int_fault::OVERFLOW_ ||
                fault == semantics::int_fault::NEGATIVE_SHIFT ||
                fault == semantics::int_fault::SHIFT_TOO_WIDE;
     }};
@@ -962,11 +982,11 @@ auto analyzer::fold_binary(const binary_info& info,
         const auto folded{semantics::fold_wide_int(*op, domain, *l, *r)};
         if (folded) { return operand{intern_int(pool, *folded, peer)}; }
         if (!reported(folded.error())) { return stdx::none; }
-        return comp_.report(
-            u_,
+        return a_.comp_.report(
+            a_.u_,
             src,
             sema::error::COMPTIME_EVALUATION_FAILED,
-            semantics::describe(folded.error(), domain, comp_.ctx().type_display_name(peer)));
+            semantics::describe(folded.error(), domain, a_.comp_.ctx().type_display_name(peer)));
     }
 
     const auto bits{[&](const big_int& v) {
@@ -975,11 +995,11 @@ auto analyzer::fold_binary(const binary_info& info,
     }};
     const auto folded{semantics::fold_int(*op, domain, bits(*l), bits(*r))};
     if (!folded && reported(folded.error())) {
-        return comp_.report(
-            u_,
+        return a_.comp_.report(
+            a_.u_,
             src,
             sema::error::COMPTIME_EVALUATION_FAILED,
-            semantics::describe(folded.error(), domain, comp_.ctx().type_display_name(peer)));
+            semantics::describe(folded.error(), domain, a_.comp_.ctx().type_display_name(peer)));
     }
 
     if (!folded) { return stdx::none; }
@@ -988,9 +1008,9 @@ auto analyzer::fold_binary(const binary_info& info,
     return operand{intern_int(pool, value, peer)};
 }
 
-auto analyzer::fold_float(const binary_info& info, sema::type& peer, f128 lhs, f128 rhs)
+auto arith::fold_float(const binary_info& info, sema::type& peer, f128 lhs, f128 rhs)
     -> stdx::option<operand> {
-    auto& pool{comp_.constants()};
+    auto& pool{a_.comp_.constants()};
     if (info.cls == op_class::EQUALITY || info.cls == op_class::ORDERING) {
         const auto order{lhs <=> rhs};
         const bool truth{[&] {
@@ -1007,7 +1027,7 @@ auto analyzer::fold_float(const binary_info& info, sema::type& peer, f128 lhs, f
                        order == std::partial_ordering::equivalent;
             }
         }()};
-        return operand{pool.intern(truth, builtin(sema::type_kind::BOOL))};
+        return operand{pool.intern(truth, a_.builtin(sema::type_kind::BOOL))};
     }
 
     const auto op{[&] -> stdx::option<semantics::float_op> {
@@ -1026,54 +1046,57 @@ auto analyzer::fold_float(const binary_info& info, sema::type& peer, f128 lhs, f
     return operand{gir::value::constant(pool, value, peer).constant_index()};
 }
 
-auto analyzer::analyze_shift(inst_id            inst,
-                             const binary_info& info,
-                             const operand&     lhs,
-                             const operand&     rhs) -> result<operand> {
+auto arith::analyze_shift(inst_id            inst,
+                          const binary_info& info,
+                          const operand&     lhs,
+                          const operand&     rhs) -> result<operand> {
     const auto  kind{info.kind};
-    const auto& src{src_of(inst)};
-    auto&       shifted{type_of(lhs)};
-    if (comptime_value(lhs) && comptime_value(rhs)) { return fold_shift(info, lhs, rhs, src); }
+    const auto& src{a_.src_of(inst)};
+    auto&       shifted{a_.type_of(lhs)};
+    if (a_.comptime_value(lhs) && a_.comptime_value(rhs)) {
+        return fold_shift(info, lhs, rhs, src);
+    }
 
     // An untyped value shifted by a runtime amount takes the type it is used as
-    if (shifted.get_kind() == sema::type_kind::COMPTIME_INT && comptime_value(lhs)) {
+    if (shifted.get_kind() == sema::type_kind::COMPTIME_INT && a_.comptime_value(lhs)) {
         return cast_ref{inst};
     }
 
     if (!sema::is_integer(shifted.get_kind())) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::TYPE_MISMATCH,
-                            fmt::format("Only an integer can be shifted; found '{}'",
-                                        comp_.ctx().type_display_name(shifted)));
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::TYPE_MISMATCH,
+                               fmt::format("Only an integer can be shifted; found '{}'",
+                                           a_.comp_.ctx().type_display_name(shifted)));
     }
 
-    TRY(require_runtime(src));
-    const auto lv{TRY(as_runtime(lhs, src))};
+    TRY(a_.require_runtime(src));
+    const auto lv{TRY(a_.as_runtime(lhs, src))};
     gir::value amount{};
-    if (const auto index{comptime_value(rhs)}) {
+    if (const auto index{a_.comptime_value(rhs)}) {
         // An untyped amount takes the shifted type, clamped to its width
-        const auto exact{int_of(comp_.constants(), *index)};
-        const auto domain{domain_of(shifted)};
+        const auto exact{int_of(a_.comp_.constants(), *index)};
+        const auto domain{a_.domain_of(shifted)};
         const auto small{exact ? exact->to_i128() : stdx::none};
         if (!small) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::COMPTIME_EVALUATION_FAILED,
-                                fmt::format("Shift amount is not less than the {}-bit width of the "
-                                            "shifted value",
-                                            domain.bits));
+            return a_.comp_.report(
+                a_.u_,
+                src,
+                sema::error::COMPTIME_EVALUATION_FAILED,
+                fmt::format("Shift amount is not less than the {}-bit width of the "
+                            "shifted value",
+                            domain.bits));
         }
         if (!info.wrapping && !info.saturating) {
             if (const auto probe{
                     semantics::fold_int_shift(semantics::int_op::SHL, domain, 0, *small)};
                 !probe) {
-                return comp_.report(u_,
-                                    src,
-                                    sema::error::COMPTIME_EVALUATION_FAILED,
-                                    semantics::describe(probe.error(),
-                                                        domain,
-                                                        comp_.ctx().type_display_name(shifted)));
+                return a_.comp_.report(
+                    a_.u_,
+                    src,
+                    sema::error::COMPTIME_EVALUATION_FAILED,
+                    semantics::describe(
+                        probe.error(), domain, a_.comp_.ctx().type_display_name(shifted)));
             }
         }
 
@@ -1082,55 +1105,57 @@ auto analyzer::analyze_shift(inst_id            inst,
         const bool in_range{*small >= 0 &&
                             (value_bits >= 127 || *small <= (i128{1} << value_bits) - 1)};
         const big_int clamped{in_range ? *small : i128{domain.bits}};
-        amount = constant(intern_int(comp_.constants(), clamped, shifted), shifted);
+        amount = a_.constant(intern_int(a_.comp_.constants(), clamped, shifted), shifted);
     } else if (const auto widened{
-                   TRY(widened_arithmetic(mod().data_of(inst).bin.rhs, shifted, src))}) {
+                   TRY(widened_arithmetic(a_.mod().data_of(inst).bin.rhs, shifted, src))}) {
         amount = *widened;
     } else {
-        amount = TRY(as_runtime(rhs, src));
+        amount = TRY(a_.as_runtime(rhs, src));
     }
 
     const auto op{semantics::int_op_of(kind, info.wrapping, info.saturating)};
     const bool checked{op && checks_overflow(*op, shifted)};
-    return gir::value{builder_.emit_binary(kind, lv, amount, shifted, checked, info.saturating),
+    return gir::value{a_.builder_.emit_binary(kind, lv, amount, shifted, checked, info.saturating),
                       shifted};
 }
 
-auto analyzer::fold_shift(const binary_info& info,
-                          const operand&     lhs,
-                          const operand&     rhs,
-                          const source&      src) -> result<operand> {
-    auto&      pool{comp_.constants()};
-    auto&      shifted{type_of(lhs)};
-    const auto value{int_of(pool, *comptime_value(lhs))};
-    const auto amount{int_of(pool, *comptime_value(rhs))};
+auto arith::fold_shift(const binary_info& info,
+                       const operand&     lhs,
+                       const operand&     rhs,
+                       const source&      src) -> result<operand> {
+    auto&      pool{a_.comp_.constants()};
+    auto&      shifted{a_.type_of(lhs)};
+    const auto value{int_of(pool, *a_.comptime_value(lhs))};
+    const auto amount{int_of(pool, *a_.comptime_value(rhs))};
     if (!value || !amount) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::COMPTIME_EVALUATION_FAILED,
-                            "shifting an undefined value at compile time");
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::COMPTIME_EVALUATION_FAILED,
+                               "shifting an undefined value at compile time");
     }
     // An amount past i128 shifts out every bit just like one past the width
     constexpr auto I128_MAX{static_cast<i128>(~u128{0} >> 1)};
     const auto     small_amount{
         amount->to_i128().value_or(amount->is_negative() ? -I128_MAX - 1 : I128_MAX)};
     const auto fault{[&](semantics::int_fault f, semantics::int_domain domain) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::COMPTIME_EVALUATION_FAILED,
-                            semantics::describe(f, domain, comp_.ctx().type_display_name(shifted)));
+        return a_.comp_.report(
+            a_.u_,
+            src,
+            sema::error::COMPTIME_EVALUATION_FAILED,
+            semantics::describe(f, domain, a_.comp_.ctx().type_display_name(shifted)));
     }};
 
     // An untyped value shifts exactly, growing as far as the comptime_int limit
     if (shifted.get_kind() == sema::type_kind::COMPTIME_INT) {
         if (small_amount < 0) { return fault(semantics::int_fault::NEGATIVE_SHIFT, {}); }
         if (small_amount >= static_cast<i128>(MAX_COMPTIME_INT_BITS)) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::COMPTIME_EVALUATION_FAILED,
-                                fmt::format("Compile-time integer result exceeds the {}-bit limit "
-                                            "of comptime_int",
-                                            MAX_COMPTIME_INT_BITS));
+            return a_.comp_.report(
+                a_.u_,
+                src,
+                sema::error::COMPTIME_EVALUATION_FAILED,
+                fmt::format("Compile-time integer result exceeds the {}-bit limit "
+                            "of comptime_int",
+                            MAX_COMPTIME_INT_BITS));
         }
 
         const auto bits{static_cast<u64>(small_amount)};
@@ -1141,15 +1166,15 @@ auto analyzer::fold_shift(const binary_info& info,
     }
 
     if (!sema::is_integer(shifted.get_kind())) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::TYPE_MISMATCH,
-                            fmt::format("Only an integer can be shifted; found '{}'",
-                                        comp_.ctx().type_display_name(shifted)));
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::TYPE_MISMATCH,
+                               fmt::format("Only an integer can be shifted; found '{}'",
+                                           a_.comp_.ctx().type_display_name(shifted)));
     }
 
     const auto op{*semantics::int_op_of(info.kind, info.wrapping, info.saturating)};
-    const auto domain{domain_of(shifted)};
+    const auto domain{a_.domain_of(shifted)};
     if (!folds_exactly(shifted)) {
         const auto folded{semantics::fold_wide_shift(op, domain, *value, small_amount)};
         if (!folded) { return fault(folded.error(), domain); }
@@ -1165,9 +1190,9 @@ auto analyzer::fold_shift(const binary_info& info,
     return operand{intern_int(pool, out, shifted)};
 }
 
-auto analyzer::fold_unary(tag t, const operand& value, sema::type& type) -> stdx::option<operand> {
-    auto&      pool{comp_.constants()};
-    const auto index{comptime_value(value)};
+auto arith::fold_unary(tag t, const operand& value, sema::type& type) -> stdx::option<operand> {
+    auto&      pool{a_.comp_.constants()};
+    const auto index{a_.comptime_value(value)};
     if (!index) { return stdx::none; }
     const auto& v{pool.value_at(*index)};
     if (t == tag::bool_not) {
@@ -1190,11 +1215,11 @@ auto analyzer::fold_unary(tag t, const operand& value, sema::type& type) -> stdx
     }
 
     // `-128i8`'s literal is past `i8`, so it negates exactly before it must fit
-    if (negate && !sema::comptime_int_fits(*exact, type, comp_.ptr_bits())) {
+    if (negate && !sema::comptime_int_fits(*exact, type, a_.comp_.ptr_bits())) {
         return operand{intern_int(pool, -*exact, type)};
     }
 
-    const auto domain{domain_of(type)};
+    const auto domain{a_.domain_of(type)};
     const auto op{!negate              ? semantics::int_unary_op::NOT
                   : t == tag::neg_wrap ? semantics::int_unary_op::WRAP_NEG
                                        : semantics::int_unary_op::NEG};
@@ -1213,48 +1238,48 @@ auto analyzer::fold_unary(tag t, const operand& value, sema::type& type) -> stdx
     return operand{intern_int(pool, out, type)};
 }
 
-auto analyzer::analyze_int_only(inst_id inst) -> result<operand> {
-    const auto& src{src_of(inst)};
-    const auto  value{TRY(resolve_value(mod().data_of(inst).un.operand, src))};
-    auto&       type{type_of(value)};
+auto arith::analyze_int_only(inst_id inst) -> result<operand> {
+    const auto& src{a_.src_of(inst)};
+    const auto  value{TRY(a_.resolve_value(a_.mod().data_of(inst).un.operand, src))};
+    auto&       type{a_.type_of(value)};
     if (type.is_poison()) { return stdx::err{stop::POISON}; }
     if (!sema::is_integer(type.get_kind()) && type.get_kind() != sema::type_kind::COMPTIME_INT) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::OPERATOR_TYPE_MISMATCH,
-                            fmt::format("`++` and `--` work on integers only; found '{}'",
-                                        comp_.ctx().type_display_name(type)));
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::OPERATOR_TYPE_MISMATCH,
+                               fmt::format("`++` and `--` work on integers only; found '{}'",
+                                           a_.comp_.ctx().type_display_name(type)));
     }
     return value;
 }
 
-auto analyzer::analyze_unary(inst_id inst, tag t) -> result<operand> {
-    const auto& d{mod().data_of(inst)};
-    const auto  operand_value{TRY(resolve_value(d.un.operand, src_of(inst)))};
+auto arith::analyze_unary(inst_id inst, tag t) -> result<operand> {
+    const auto& d{a_.mod().data_of(inst)};
+    const auto  operand_value{TRY(a_.resolve_value(d.un.operand, a_.src_of(inst)))};
 
     // An inferred cast's operand waits for the type the result is used as
     if (operand_value.is<cast_ref>() && t != tag::bool_not) { return cast_ref{inst}; }
     return unary_of(inst, t, operand_value);
 }
 
-auto analyzer::unary_as(inst_id inst, sema::type& target, const source& src) -> result<operand> {
-    const auto& d{mod().data_of(inst)};
-    const auto  operand_value{TRY(resolve_value(d.un.operand, src))};
+auto arith::unary_as(inst_id inst, sema::type& target, const source& src) -> result<operand> {
+    const auto& d{a_.mod().data_of(inst)};
+    const auto  operand_value{TRY(a_.resolve_value(d.un.operand, src))};
     const auto  cast{operand_value.as_opt<cast_ref>()};
-    if (!cast) { return unary_of(inst, mod().tag_of(inst), operand_value); }
-    return unary_of(inst, mod().tag_of(inst), TRY(cast_target_inferred(*cast, target)));
+    if (!cast) { return unary_of(inst, a_.mod().tag_of(inst), operand_value); }
+    return unary_of(inst, a_.mod().tag_of(inst), TRY(a_.cast_target_inferred(*cast, target)));
 }
 
-auto analyzer::unary_of(inst_id inst, tag t, const operand& operand_value) -> result<operand> {
-    const auto& src{src_of(inst)};
-    auto&       type{type_of(operand_value)};
+auto arith::unary_of(inst_id inst, tag t, const operand& operand_value) -> result<operand> {
+    const auto& src{a_.src_of(inst)};
+    auto&       type{a_.type_of(operand_value)};
     if (type.is_poison()) { return stdx::err{stop::POISON}; }
-    auto& pool{comp_.constants()};
-    if (vector_read(type)) { return vector_unary(t, operand_value, src); }
+    auto& pool{a_.comp_.constants()};
+    if (vectors{a_}.vector_read(type)) { return vectors{a_}.vector_unary(t, operand_value, src); }
 
     // A lane read from a known vector folds, since the vector's value is still known once built
     if (operand_value.is<gir::value>()) {
-        if (const auto built{built_value(operand_value)}) {
+        if (const auto built{a_.built_value(operand_value)}) {
             if (const auto folded{fold_unary(t, operand{*built}, type)}) { return *folded; }
         }
     }
@@ -1265,92 +1290,94 @@ auto analyzer::unary_of(inst_id inst, tag t, const operand& operand_value) -> re
         return operand_value;
     case tag::bool_not: {
         // `!p` of a pointer tests it against null, at runtime even when the pointer is known
-        if (const auto known{comptime_value(operand_value)};
-            type.get_kind() == sema::type_kind::POINTER && known && is_comptime()) {
+        if (const auto known{a_.comptime_value(operand_value)};
+            type.get_kind() == sema::type_kind::POINTER && known && a_.is_comptime()) {
             const bool null{known_is<ip::nullptr_value>(pool, *known)};
-            return operand{pool.intern(null, builtin(sema::type_kind::BOOL))};
+            return operand{pool.intern(null, a_.builtin(sema::type_kind::BOOL))};
         }
 
         if (type.get_kind() == sema::type_kind::POINTER) {
-            TRY(require_runtime(src));
-            auto&      bool_type{builtin(sema::type_kind::BOOL)};
-            const auto v{TRY(as_runtime(operand_value, src))};
-            const auto null{constant(pool.intern(ip::nullptr_value{}, type), type)};
-            return gir::value{builder_.emit_binary(instruction_kind::EQ, v, null, bool_type),
+            TRY(a_.require_runtime(src));
+            auto&      bool_type{a_.builtin(sema::type_kind::BOOL)};
+            const auto v{TRY(a_.as_runtime(operand_value, src))};
+            const auto null{a_.constant(pool.intern(ip::nullptr_value{}, type), type)};
+            return gir::value{a_.builder_.emit_binary(instruction_kind::EQ, v, null, bool_type),
                               bool_type};
         }
 
         if (!is_bool(type)) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::OPERATOR_TYPE_MISMATCH,
-                                fmt::format("operator '!' expects a 'bool' operand; found '{}'",
-                                            comp_.ctx().type_display_name(type)));
+            return a_.comp_.report(a_.u_,
+                                   src,
+                                   sema::error::OPERATOR_TYPE_MISMATCH,
+                                   fmt::format("operator '!' expects a 'bool' operand; found '{}'",
+                                               a_.comp_.ctx().type_display_name(type)));
         }
         if (const auto folded{fold_unary(t, operand_value, type)}) { return *folded; }
 
-        TRY(require_runtime(src));
-        const auto v{TRY(as_runtime(operand_value, src))};
-        return gir::value{builder_.emit_unary(instruction_kind::NOT, v, type), type};
+        TRY(a_.require_runtime(src));
+        const auto v{TRY(a_.as_runtime(operand_value, src))};
+        return gir::value{a_.builder_.emit_unary(instruction_kind::NOT, v, type), type};
     }
     case tag::neg:
     case tag::neg_wrap:
     case tag::bit_not:  {
         const bool negate{t != tag::bit_not};
         if (t == tag::neg_wrap && sema::is_numeric(type.get_kind()) && !is_int_like(type)) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::OPERATOR_TYPE_MISMATCH,
-                                fmt::format("operator '-%' expects an integer operand; found '{}'",
-                                            comp_.ctx().type_display_name(type)));
+            return a_.comp_.report(
+                a_.u_,
+                src,
+                sema::error::OPERATOR_TYPE_MISMATCH,
+                fmt::format("operator '-%' expects an integer operand; found '{}'",
+                            a_.comp_.ctx().type_display_name(type)));
         }
         if (!(negate ? sema::is_numeric(type.get_kind()) : is_int_like(type))) { break; }
-        if (const auto index{comptime_value(operand_value)}) {
+        if (const auto index{a_.comptime_value(operand_value)}) {
             const auto& v{pool.value_at(*index)};
             if (!v.data.is<f128>() && !int_of(v)) { break; }
             if (const auto folded{fold_unary(t, operand_value, type)}) { return *folded; }
 
             // A known value that can't be negated in its type overflows on every run
             if (t == tag::neg && sema::is_signed_integer(type)) {
-                return comp_.report(u_,
-                                    src,
-                                    sema::error::COMPTIME_EVALUATION_FAILED,
-                                    semantics::describe(semantics::int_fault::OVERFLOW_,
-                                                        domain_of(type),
-                                                        comp_.ctx().type_display_name(type)));
+                return a_.comp_.report(a_.u_,
+                                       src,
+                                       sema::error::COMPTIME_EVALUATION_FAILED,
+                                       semantics::describe(semantics::int_fault::OVERFLOW_,
+                                                           a_.domain_of(type),
+                                                           a_.comp_.ctx().type_display_name(type)));
             }
         }
 
-        TRY(require_runtime(src));
-        const auto v{TRY(as_runtime(operand_value, src))};
-        auto&      result_type{type_of(operand{v})};
+        TRY(a_.require_runtime(src));
+        const auto v{TRY(a_.as_runtime(operand_value, src))};
+        auto&      result_type{a_.type_of(operand{v})};
         if (!negate) {
-            return gir::value{builder_.emit_unary(instruction_kind::BITNOT, v, result_type),
+            return gir::value{a_.builder_.emit_unary(instruction_kind::BITNOT, v, result_type),
                               result_type};
         }
 
         if (sema::is_integer(result_type.get_kind()) && !sema::is_signed_integer(result_type)) {
             if (t != tag::neg_wrap) {
-                return comp_.report(
-                    u_,
+                return a_.comp_.report(
+                    a_.u_,
                     src,
                     sema::error::OPERATOR_TYPE_MISMATCH,
                     fmt::format("operator '-' can't negate the unsigned '{}'; use '-%' to wrap",
-                                comp_.ctx().type_display_name(result_type)));
+                                a_.comp_.ctx().type_display_name(result_type)));
             }
 
             // `NEG` is signed-only, so an unsigned `-%x` is the wrapping `0 -% x` it means
-            const auto zero{constant(intern_int(pool, big_int{i128{0}}, result_type), result_type)};
-            return gir::value{builder_.emit_binary(instruction_kind::SUB, zero, v, result_type),
+            const auto zero{
+                a_.constant(intern_int(pool, big_int{i128{0}}, result_type), result_type)};
+            return gir::value{a_.builder_.emit_binary(instruction_kind::SUB, zero, v, result_type),
                               result_type};
         }
 
-        const bool checked{t == tag::neg && runtime_safety() &&
+        const bool checked{t == tag::neg && a_.runtime_safety() &&
                            sema::is_integer(result_type.get_kind()) &&
                            semantics::any(semantics::runtime_checks(
                                semantics::int_unary_op::NEG,
                                {.bits = 1, .is_signed = sema::is_signed_integer(result_type)}))};
-        return gir::value{builder_.emit_unary(instruction_kind::NEG, v, result_type, checked),
+        return gir::value{a_.builder_.emit_unary(instruction_kind::NEG, v, result_type, checked),
                           result_type};
     }
     default: break;
@@ -1365,170 +1392,173 @@ auto analyzer::unary_of(inst_id inst, tag t, const operand& operand_value) -> re
         default:            return "!";
         }
     }()};
-    return comp_.report(u_,
-                        src,
-                        sema::error::OPERATOR_TYPE_MISMATCH,
-                        fmt::format("operator '{}' cannot be applied to type '{}'",
-                                    spelling,
-                                    comp_.ctx().type_display_name(type)));
+    return a_.comp_.report(a_.u_,
+                           src,
+                           sema::error::OPERATOR_TYPE_MISMATCH,
+                           fmt::format("operator '{}' cannot be applied to type '{}'",
+                                       spelling,
+                                       a_.comp_.ctx().type_display_name(type)));
 }
 
-auto analyzer::bool_slot(inst_id inst, bool is_and) -> gir::value {
-    auto& bool_type{builtin(sema::type_kind::BOOL)};
-    auto& pool{comp_.constants()};
+auto arith::bool_slot(inst_id inst, bool is_and) -> gir::value {
+    auto& bool_type{a_.builtin(sema::type_kind::BOOL)};
+    auto& pool{a_.comp_.constants()};
 
     // Made before the left side was analyzed, when it lowered to any instruction
-    if (const auto made{bool_slots_.find(inst)}; made != bool_slots_.end()) {
+    if (const auto made{a_.bool_slots_.find(inst)}; made != a_.bool_slots_.end()) {
         const auto slot{made->second};
-        bool_slots_.erase(made);
+        a_.bool_slots_.erase(made);
         return slot;
     }
 
-    const auto slot{builder_.emit_alloca(bool_type)};
-    builder_.emit_store(slot, constant(pool.intern(!is_and, bool_type), bool_type));
+    const auto slot{a_.builder_.emit_alloca(bool_type)};
+    a_.builder_.emit_store(slot, a_.constant(pool.intern(!is_and, bool_type), bool_type));
     return gir::value{slot, bool_type};
 }
 
-auto analyzer::start_bool_ops(inst_id inst) -> void {
+auto arith::start_bool_ops(inst_id inst) -> void {
     // The default is stored before the left side runs, the outermost `and` / `or` first
-    for (const auto op : comp_.bool_ops_starting_at(u_, inst)) {
-        if (!bool_slots_.contains(op)) {
-            bool_slots_.insert_or_assign(op, bool_slot(op, mod().tag_of(op) == tag::bool_and));
+    for (const auto op : a_.comp_.bool_ops_starting_at(a_.u_, inst)) {
+        if (!a_.bool_slots_.contains(op)) {
+            a_.bool_slots_.insert_or_assign(op,
+                                            bool_slot(op, a_.mod().tag_of(op) == tag::bool_and));
         }
     }
 }
 
-auto analyzer::analyze_bool_op(inst_id inst, bool is_and) -> result<operand> {
-    auto        rec{record(inst)};
-    const auto& src{src_of(inst)};
+auto arith::analyze_bool_op(inst_id inst, bool is_and) -> result<operand> {
+    auto        rec{a_.record(inst)};
+    const auto& src{a_.src_of(inst)};
     const auto  lhs_ref{*rec.ref_field()};
     const auto  rhs_body{rec.body_field()};
     // A reference side is read for the `bool` it refers to, as other operators read one
-    const auto given{TRY(resolve_value(lhs_ref, src))};
+    const auto given{TRY(a_.resolve_value(lhs_ref, src))};
     const auto lhs{TRY(read_reference(given, src))};
-    auto&      bool_type{builtin(sema::type_kind::BOOL)};
+    auto&      bool_type{a_.builtin(sema::type_kind::BOOL)};
 
     // Both sides of a vector `and` / `or` run, combining lane by lane
-    if (const auto vec{vector_read(type_of(lhs))};
+    if (const auto vec{vectors{a_}.vector_read(a_.type_of(lhs))};
         vec && is_bool(sema::vector_of(*vec)->underlying)) {
-        bool_slots_.erase(inst);
-        const auto out{TRY(analyze_body(rhs_body))};
+        a_.bool_slots_.erase(inst);
+        const auto out{TRY(a_.analyze_body(rhs_body))};
         if (!out.yielded) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::ILLEGAL_CONTROL_FLOW,
-                                "A vector `and` or `or` runs both sides, so its right side can't "
-                                "return or break");
+            return a_.comp_.report(
+                a_.u_,
+                src,
+                sema::error::ILLEGAL_CONTROL_FLOW,
+                "A vector `and` or `or` runs both sides, so its right side can't "
+                "return or break");
         }
         const binary_info info{.kind = is_and ? instruction_kind::AND : instruction_kind::OR,
                                .cls  = op_class::BITWISE};
-        return vector_binary(info, lhs, *out.yielded, src);
+        return vectors{a_}.vector_binary(info, lhs, *out.yielded, src);
     }
 
     // A pointer side holds when it isn't null
     const auto is_pointer{
-        [&](const operand& op) { return type_of(op).get_kind() == sema::type_kind::POINTER; }};
+        [&](const operand& op) { return a_.type_of(op).get_kind() == sema::type_kind::POINTER; }};
     const auto as_bool{[&](const operand& given) -> result<operand> {
         const auto op{TRY(read_reference(given, src))};
-        if (is_pointer(op) && !is_comptime()) { return operand{TRY(condition(op, src))}; }
-        return coerce_to(op, bool_type, src, {.what = use_site::kind::STORE});
+        if (is_pointer(op) && !a_.is_comptime()) { return operand{TRY(a_.condition(op, src))}; }
+        return a_.coerce_to(op, bool_type, src, {.what = use_site::kind::STORE});
     }};
-    if (!is_bool(type_of(lhs)) && (!is_pointer(lhs) || is_comptime())) {
-        auto& found{type_of(lhs)};
+    if (!is_bool(a_.type_of(lhs)) && (!is_pointer(lhs) || a_.is_comptime())) {
+        auto& found{a_.type_of(lhs)};
         if (found.is_poison()) { return stdx::err{stop::POISON}; }
         const auto name{is_and ? "and" : "or"};
-        return comp_.report(u_,
-                            src,
-                            sema::error::OPERATOR_TYPE_MISMATCH,
-                            vector_read(found)
-                                ? fmt::format("operator '{}' needs 'bool' lanes; found '{}'",
-                                              name,
-                                              comp_.ctx().type_display_name(found))
-                                : fmt::format("operator '{}' expects 'bool' operands; found '{}'",
-                                              name,
-                                              comp_.ctx().type_display_name(found)));
+        return a_.comp_.report(
+            a_.u_,
+            src,
+            sema::error::OPERATOR_TYPE_MISMATCH,
+            vectors{a_}.vector_read(found)
+                ? fmt::format("operator '{}' needs 'bool' lanes; found '{}'",
+                              name,
+                              a_.comp_.ctx().type_display_name(found))
+                : fmt::format("operator '{}' expects 'bool' operands; found '{}'",
+                              name,
+                              a_.comp_.ctx().type_display_name(found)));
     }
-    auto& pool{comp_.constants()};
+    auto& pool{a_.comp_.constants()};
 
     // A known left side decides alone, or leaves the right side as the result
-    if (const auto index{is_pointer(lhs) ? stdx::none : comptime_value(lhs)}) {
+    if (const auto index{is_pointer(lhs) ? stdx::none : a_.comptime_value(lhs)}) {
         const auto known{known_as<bool>(pool, *index)};
         if (!known) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::COMPTIME_EVALUATION_FAILED,
-                                fmt::format("operator '{}' can't branch on an undefined 'bool'",
-                                            is_and ? "and" : "or"));
+            return a_.comp_.report(a_.u_,
+                                   src,
+                                   sema::error::COMPTIME_EVALUATION_FAILED,
+                                   fmt::format("operator '{}' can't branch on an undefined 'bool'",
+                                               is_and ? "and" : "or"));
         }
         if (*known != is_and) { return lhs; }
-        const auto out{TRY(analyze_body(rhs_body))};
+        const auto out{TRY(a_.analyze_body(rhs_body))};
 
         // A right side that returns or traps leaves nothing after it to read the result
-        if (jump_ || terminated()) { return operand{pool.intern(!is_and, bool_type)}; }
+        if (a_.jump_ || a_.terminated()) { return operand{pool.intern(!is_and, bool_type)}; }
         ASSERT(out.yielded, "a right side that doesn't jump or trap yields its value");
         const auto rhs{TRY(as_bool(*out.yielded))};
-        if (is_comptime() || !gir_fn_ || comptime_value(rhs)) { return rhs; }
+        if (a_.is_comptime() || !a_.gir_fn_ || a_.comptime_value(rhs)) { return rhs; }
 
         // A runtime body keeps the result in its slot, where both paths meet at one load
         const auto slot{bool_slot(inst, is_and)};
-        builder_.emit_store(slot, TRY(as_runtime(rhs, src)));
-        return gir::value{builder_.emit_load(slot, bool_type), bool_type};
+        a_.builder_.emit_store(slot, TRY(a_.as_runtime(rhs, src)));
+        return gir::value{a_.builder_.emit_load(slot, bool_type), bool_type};
     }
 
-    TRY(require_runtime(src));
-    const auto cond{is_pointer(lhs) ? TRY(condition(lhs, src)) : TRY(as_runtime(lhs, src))};
+    TRY(a_.require_runtime(src));
+    const auto cond{is_pointer(lhs) ? TRY(a_.condition(lhs, src)) : TRY(a_.as_runtime(lhs, src))};
     const auto slot{bool_slot(inst, is_and)};
-    const auto rhs_seg{new_segment()};
-    const auto merge{new_segment()};
+    const auto rhs_seg{a_.new_segment()};
+    const auto merge{a_.new_segment()};
     if (is_and) {
-        builder_.emit_cond_goto(cond, rhs_seg, merge);
+        a_.builder_.emit_cond_goto(cond, rhs_seg, merge);
     } else {
-        builder_.emit_cond_goto(cond, merge, rhs_seg);
+        a_.builder_.emit_cond_goto(cond, merge, rhs_seg);
     }
 
-    switch_to(rhs_seg);
+    a_.switch_to(rhs_seg);
     const auto out{[&] {
-        const auto branch{runtime_branch()};
-        return analyze_body(rhs_body);
+        const auto branch{a_.runtime_branch()};
+        return a_.analyze_body(rhs_body);
     }()};
     if (!out) { return stdx::err{out.error()}; }
 
     // A right side that returns or traps leaves the short-circuit result as the only one
-    if (terminated()) {
-        switch_to(merge);
-        return gir::value{builder_.emit_load(slot, bool_type), bool_type};
+    if (a_.terminated()) {
+        a_.switch_to(merge);
+        return gir::value{a_.builder_.emit_load(slot, bool_type), bool_type};
     }
     ASSERT(out->yielded, "a right side whose segment goes on yields its value");
 
     const auto rhs{TRY(as_bool(*out->yielded))};
-    builder_.emit_store(slot, TRY(as_runtime(rhs, src)));
-    emit_goto(merge);
-    switch_to(merge);
-    return gir::value{builder_.emit_load(slot, bool_type), bool_type};
+    a_.builder_.emit_store(slot, TRY(a_.as_runtime(rhs, src)));
+    a_.emit_goto(merge);
+    a_.switch_to(merge);
+    return gir::value{a_.builder_.emit_load(slot, bool_type), bool_type};
 }
 
-auto analyzer::stepped_pointer(sema::type& ptr_type, const operand& count, const source& src)
+auto arith::stepped_pointer(sema::type& ptr_type, const operand& count, const source& src)
     -> result<gsl::not_null<sema::type*>> {
     const auto pointer{ptr_type.get_data().as_opt<sema::types::pointer>()};
     if (!pointer || !pointer->alignment) { return &ptr_type; }
 
     // Stepping `n` pointees keeps address & `n * @sizeOf(T)`'s alignment (or `@sizeOf(T)`)
     auto& pointee{pointer->underlying};
-    TRY(layout_ready(pointee, src));
-    const auto layout{codegen::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
+    TRY(a_.layout_ready(pointee, src));
+    const auto layout{codegen::type_layout::resolve(a_.comp_.ctx().target_opts.triple_str)};
     const u64  size{gir::size_of(pointee, layout)};
     const u64  natural{gir::align_of(pointee, layout)};
     u64        step{size};
-    if (const auto known{comptime_value(count)}) {
-        if (const auto n{int_of(comp_.constants(), *known)}) {
+    if (const auto known{a_.comptime_value(count)}) {
+        if (const auto n{int_of(a_.comp_.constants(), *known)}) {
             if (const auto by{n->to_u128()}) { step = static_cast<u64>(*by * size); }
         }
     }
     const u64  had{std::to_underlying(*pointer->alignment)};
     const u64  kept{step == 0 ? had : std::min(had, step & (~step + 1))};
     const auto mut{ptr_type.get_key().get_mut()};
-    if (kept == natural) { return &comp_.ctx().get_pointer(mut, pointee); }
-    return &comp_.ctx().get_pointer(mut, pointee, sema::alignment{kept});
+    if (kept == natural) { return &a_.comp_.ctx().get_pointer(mut, pointee); }
+    return &a_.comp_.ctx().get_pointer(mut, pointee, sema::alignment{kept});
 }
 
 } // namespace ghoti::sema::analysis

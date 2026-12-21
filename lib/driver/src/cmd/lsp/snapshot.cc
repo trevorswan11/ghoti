@@ -13,7 +13,6 @@
 #include <vector>
 
 #include <ankerl/unordered_dense.h>
-#include <fmt/format.h>
 #include <fmt/ostream.h>
 #include <gsl/pointers>
 #include <gsl/span>
@@ -27,6 +26,7 @@
 #include "compiler/module/module.hh"
 #include "compiler/module/overlay_loader.hh"
 #include "compiler/module/parse_cache.hh"
+#include "driver/cmd/lsp/analysis_config.hh"
 #include "driver/cmd/lsp/base_layer.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/json.hh"

@@ -6,7 +6,6 @@
 #include <vector>
 
 #include <stdx/memory.hh>
-#include <stdx/option.hh>
 #include <stdx/types.hh>
 
 #include "driver/cmd/lsp/analysis_config.hh"

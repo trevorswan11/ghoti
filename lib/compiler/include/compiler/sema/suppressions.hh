@@ -4,11 +4,9 @@
 #include <string_view>
 #include <vector>
 
-#include <stdx/option.hh>
 #include <stdx/types.hh>
 
 #include "compiler/sema/error.hh"
-#include "compiler/sema/warnings.hh"
 
 namespace ghoti::sema {
 

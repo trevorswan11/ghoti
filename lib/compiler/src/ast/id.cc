@@ -3,7 +3,6 @@
 #include <string_view>
 #include <utility>
 
-#include <stdx/enum.hh>
 #include <stdx/fixed/enum_map.hh>
 #include <stdx/result.hh>
 
@@ -12,6 +11,7 @@
 #include "compiler/syntax/parser.hh"
 #include "compiler/syntax/token.hh"
 #include "compiler/syntax/token_type.hh"
+#include "support/diagnostic.hh"
 
 namespace ghoti::ast {
 
