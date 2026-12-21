@@ -8,6 +8,8 @@ class comparisons {
   public:
     explicit comparisons(analyzer& a) noexcept : a_{a} {}
 
+    // `a op b` for a struct, union, slice or array, through `builtin`'s comparison interfaces.
+    // None when another path compares them, or reports why it can't
     [[nodiscard]] auto compare_through_interfaces(tag               t,
                                                   operand&          lhs,
                                                   operand&          rhs,
