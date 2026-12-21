@@ -523,6 +523,7 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
     const auto  agg_flags{rec.u32_field()};
     const bool  is_extern{(agg_flags & flags::AGG_EXTERN) != 0};
     const bool  is_packed{(agg_flags & flags::AGG_PACKED) != 0};
+    if ((agg_flags & flags::AGG_MOVE_ONLY) != 0) { comp_.ctx().move_only_types.insert(n.type); }
     const bool  bit_packed{is_packed && !is_extern};
     const auto  backing_body{rec.body_field()};
     DISCARD(skip_captures(rec));
@@ -768,6 +769,7 @@ auto analyzer::resolve_union(nominal& n) -> result<void> {
     const bool  is_extern{(agg_flags & flags::AGG_EXTERN) != 0};
     const bool  is_packed{(agg_flags & flags::AGG_PACKED) != 0};
     const bool  bit_packed{is_packed && !is_extern};
+    if ((agg_flags & flags::AGG_MOVE_ONLY) != 0) { comp_.ctx().move_only_types.insert(n.type); }
     DISCARD(skip_captures(rec));
 
     stdx::option<sema::type&> tag_enum;
@@ -933,6 +935,7 @@ auto analyzer::resolve_enum(nominal& n) -> result<void> {
     auto& ctx{comp_.ctx()};
     // Unbacked exhaustive enums take the smallest fitting int once read
     const bool non_exhaustive{(enum_flags & flags::NON_EXHAUSTIVE) != 0};
+    if ((enum_flags & flags::ENUM_MOVE_ONLY) != 0) { ctx.move_only_types.insert(n.type); }
     const bool inferred{underlying_body.empty() && !non_exhaustive};
     auto&      written{inferred ? builtin(sema::type_kind::COMPTIME_INT)
                        : underlying_body.empty()

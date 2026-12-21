@@ -2163,3 +2163,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - At compile time the moved-from memory reads as undefined
     - A safe build fills a moved-from local, and one declared or set `= undefined`, with `0xaa` bytes, so a stale read through a pointer stands out
     - `ghoti fmt`, the tree-sitter grammar and the Zed extension know `move x`, and the language server offers `move` and describes it on hover
+- `@[move_only]` marks a struct, union or enum whose values are never copied implicitly (#1413). A by-value use of one that isn't a temporary must be a `move`, or it is `MOVE_ONLY_COPY`: passing it, binding it, assigning it, putting it in a literal, capturing it, or calling a by-value `self` method on it
+    - On a function that returns a type, the attribute marks the aggregate it returns: `@[move_only] const Box = fn(comptime T: type): type { return struct { ... }; };`
+    - A struct, union, array or tuple that holds a move-only value is move-only too, and the error says where it holds it: "since it holds a 'Conn' in `.a`"
+    - Reading a move-only field or element by value out of a binding is a copy as well. A reference, a copyable field and a `&self` method copy nothing
+    - `return x` and `break :label x` hand `x` on with no `move`, and so does returning a field of a by-value binding. A pending `defer` that uses `x` is then `MOVE_UNDER_DEFER`
+    - A generic is checked at each instance, with a note at the call that made it
+    - `PINNED_COPY` now says a pinned value can be handed over with `move`

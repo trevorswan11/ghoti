@@ -85,6 +85,8 @@ struct context {
     codegen::target_options target_opts;
     std::string             user_main_name{"main"};
     bool                    runtime_safety{true};
+    // The types declared `@[move_only]`, whose values are never copied implicitly
+    move_only_set move_only_types{};
     // Building an executable, which `std/start.gh`'s entry code joins
     bool entry_point{false};
     // Building a test executable, which `@cfg(testing)` reports

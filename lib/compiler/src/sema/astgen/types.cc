@@ -225,6 +225,7 @@ auto generator::finish_aggregate(source src)
 auto generator::struct_decl(source src, const ast::struct_expr& node) -> ref {
     // Taken first, so a struct its fields name isn't pinned too
     const bool pinned{std::exchange(pending_pinned_, false)};
+    const bool move_only{std::exchange(pending_move_only_, false)};
     if (node.is_tuple()) {
         std::vector<ref> elements;
         for (const auto element : node.elements) { elements.emplace_back(type(element)); }
@@ -272,6 +273,7 @@ auto generator::struct_decl(source src, const ast::struct_expr& node) -> ref {
     if (node.is_packed) { bits |= flags::AGG_PACKED; }
     if (node.is_opaque) { bits |= flags::AGG_OPAQUE; }
     if (pinned) { bits |= flags::AGG_PINNED; }
+    if (move_only) { bits |= flags::AGG_MOVE_ONLY; }
     auto record{writer()};
     record.u32_field(bits).body_field(backing);
     write_captures(record, captures, outer);
@@ -290,6 +292,7 @@ auto generator::struct_decl(source src, const ast::struct_expr& node) -> ref {
 }
 
 auto generator::union_decl(source src, const ast::union_expr& node) -> ref {
+    const bool move_only{std::exchange(pending_move_only_, false)};
     // Tag type lowers in enclosing scope before union members, so referenced locals capture
     const auto           inst{begin_aggregate(src)};
     std::vector<inst_id> tag_type;
@@ -323,6 +326,7 @@ auto generator::union_decl(source src, const ast::union_expr& node) -> ref {
     u32 bits{0};
     if (node.is_extern) { bits |= flags::AGG_EXTERN; }
     if (node.is_packed) { bits |= flags::AGG_PACKED; }
+    if (move_only) { bits |= flags::AGG_MOVE_ONLY; }
     auto record{writer()};
     record.u32_field(bits)
         .u32_field(static_cast<u32>(node.tag))
@@ -340,6 +344,7 @@ auto generator::union_decl(source src, const ast::union_expr& node) -> ref {
 }
 
 auto generator::enum_decl(source src, const ast::enum_expr& node) -> ref {
+    const bool move_only{std::exchange(pending_move_only_, false)};
     // Like a union's tag, the backing type is lowered before the enum's own members exist
     const auto           inst{begin_aggregate(src)};
     std::vector<inst_id> underlying;
@@ -362,7 +367,10 @@ auto generator::enum_decl(source src, const ast::enum_expr& node) -> ref {
     const auto [captures, outer]{finish_aggregate(src)};
 
     auto record{writer()};
-    record.u32_field(node.non_exhaustive ? flags::NON_EXHAUSTIVE : 0U).body_field(underlying);
+    record
+        .u32_field((node.non_exhaustive ? flags::NON_EXHAUSTIVE : 0U) |
+                   (move_only ? flags::ENUM_MOVE_ONLY : 0U))
+        .body_field(underlying);
     write_captures(record, captures, outer);
     record.count(lowered_values.size());
     for (const auto& [name, body] : lowered_values) { record.str_field(name).body_field(body); }
@@ -681,6 +689,10 @@ auto generator::lower_function(ast::node_id                        id,
     const bool async_fn{fn.kind == ast::function_kind::ASYNC ||
                         fn.kind == ast::function_kind::ASYNC_GEN};
     const auto inits{lower_capture_clause(fn)};
+    // Only this function's own `return`s are marked, not those of the functions inside it
+    const bool outer_marks{
+        std::exchange(move_only_returns_, std::exchange(pending_fn_move_only_, false))};
+    const auto restore_marks{gsl::finally([&] { move_only_returns_ = outer_marks; })};
     auto&      boundary{push_scope(scope_kind::FUNCTION)};
     boundary.mutated   = mutated_within(id);
     boundary.receivers = receivers_within(id);

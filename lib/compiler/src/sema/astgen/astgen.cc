@@ -277,6 +277,23 @@ auto generator::pins_struct(const ast::decl_stmt& decl) -> bool {
     return false;
 }
 
+auto generator::marks_move_only(const ast::decl_stmt& decl) -> bool {
+    const auto marked{decl.attributes ? decl.attributes->find(ast::attribute_kind::MOVE_ONLY)
+                                      : stdx::none};
+    if (!marked) { return false; }
+    const bool is_tuple{decl.value && decl.value->is<ast::struct_expr>() &&
+                        ast_.get_as<ast::struct_expr>(*decl.value).is_tuple()};
+    if (decl.value && !is_tuple &&
+        decl.value->any<ast::struct_expr, ast::union_expr, ast::enum_expr, ast::function_expr>()) {
+        return true;
+    }
+    report(location_of(marked->name),
+           sema::error::ILLEGAL_ATTRIBUTE,
+           "Attribute 'move_only' applies to a struct, union or enum declaration, or to a "
+           "function that returns one");
+    return false;
+}
+
 auto generator::lower_decl_bodies(decl_id id, const ast::decl_stmt& decl) -> void {
     functions_.emplace_back();
     decl_path_.emplace_back(name_of(decl.name));
@@ -307,13 +324,16 @@ auto generator::lower_decl_bodies(decl_id id, const ast::decl_stmt& decl) -> voi
         const auto       value{*decl.value};
         ref              result{};
         if (initializes_fn) {
+            pending_fn_move_only_ = marks_move_only(decl);
             result = lower_function(value, ast_.get_as<ast::function_expr>(value), decl);
         } else {
             if (is_aggregate_value(value)) { pending_type_name_ = name_of(decl.name); }
             pending_pinned_    = pins_struct(decl);
+            pending_move_only_ = marks_move_only(decl);
             result             = expr(value);
             pending_type_name_ = {};
             pending_pinned_    = false;
+            pending_move_only_ = false;
         }
         yields(result, value);
     }

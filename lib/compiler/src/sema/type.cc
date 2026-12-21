@@ -891,6 +891,83 @@ auto is_pinned(const type& t) noexcept -> bool {
     return false;
 }
 
+namespace {
+
+// One step toward the move-only value `t` holds: its name in `t`, and the part's type
+struct held_part {
+    std::string step;
+    const type& part;
+};
+
+[[nodiscard]] auto move_only_part(const move_only_set& marked, const type& t)
+    -> stdx::option<held_part> {
+    if (const auto st{t.get_data().as_opt<types::struct_t>()}) {
+        for (usize i{0}; i < st->fields.size(); ++i) {
+            if (!st->fields[i] || !is_move_only(marked, *st->fields[i])) { continue; }
+            const auto name{i < st->field_names.size() ? std::string{st->field_names[i]}
+                                                       : fmt::format("{}", i)};
+            return held_part{fmt::format(".{}", name), *st->fields[i]};
+        }
+        return stdx::none;
+    }
+    if (const auto un{t.get_data().as_opt<types::union_t>()}) {
+        for (usize i{0}; i < un->fields.size(); ++i) {
+            if (!un->fields[i] || !is_move_only(marked, *un->fields[i])) { continue; }
+            const auto name{i < un->field_names.size() ? std::string{un->field_names[i]}
+                                                       : fmt::format("{}", i)};
+            return held_part{fmt::format(".{}", name), *un->fields[i]};
+        }
+        return stdx::none;
+    }
+    if (const auto arr{t.get_data().as_opt<types::array>()};
+        arr && is_move_only(marked, arr->underlying)) {
+        return held_part{"[..]", arr->underlying};
+    }
+    return stdx::none;
+}
+
+} // namespace
+
+auto is_move_only(const move_only_set& marked, const type& t) noexcept -> bool {
+    if (marked.empty()) { return false; }
+    if (marked.contains(&t)) { return true; }
+    if (const auto st{t.get_data().as_opt<types::struct_t>()}) {
+        return std::ranges::any_of(st->fields,
+                                   [&](const auto f) { return f && is_move_only(marked, *f); });
+    }
+    if (const auto un{t.get_data().as_opt<types::union_t>()}) {
+        return std::ranges::any_of(un->fields,
+                                   [&](const auto f) { return f && is_move_only(marked, *f); });
+    }
+    if (const auto arr{t.get_data().as_opt<types::array>()}) {
+        return is_move_only(marked, arr->underlying);
+    }
+    return false;
+}
+
+auto move_only_path(const move_only_set& marked, const type& t) -> std::string {
+    std::string                path;
+    gsl::not_null<const type*> at{&t};
+    while (!marked.contains(at)) {
+        const auto next{move_only_part(marked, *at)};
+        if (!next) { break; }
+        path += next->step;
+        at = &next->part;
+    }
+    return path;
+}
+
+auto move_only_root(const move_only_set& marked, const type& t) noexcept
+    -> stdx::option<const type&> {
+    gsl::not_null<const type*> at{&t};
+    while (!marked.contains(at)) {
+        const auto next{move_only_part(marked, *at)};
+        if (!next) { return stdx::none; }
+        at = &next->part;
+    }
+    return *at;
+}
+
 auto settle_frame(type& frame, type& layout) -> void {
     auto& storage{*frame.get_data().as<types::frame_t>().storage};
     ASSERT(!storage.layout, "a frame is laid out once");
