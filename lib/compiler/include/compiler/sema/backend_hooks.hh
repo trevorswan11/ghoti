@@ -10,7 +10,7 @@
 #include <stdx/types.hh>
 
 #include "compiler/ast/attributes.hh"
-#include "compiler/sema/type.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::sema {
 
@@ -26,10 +26,10 @@ class backend_hooks {
 
     // Why `@llvmIntrinsic` can't call `name` (`none` if it can), noting its immediate arguments
     [[nodiscard]] virtual auto
-    check_llvm_intrinsic(std::string_view                            name,
-                         const type&                                 return_type,
-                         gsl::span<const gsl::not_null<const type*>> arg_types,
-                         stdx::option<std::string_view>              triple,
+    check_llvm_intrinsic(std::string_view                                   name,
+                         const types::type&                                 return_type,
+                         gsl::span<const gsl::not_null<const types::type*>> arg_types,
+                         stdx::option<std::string_view>                     triple,
                          std::vector<usize>& immediate_args) const -> stdx::option<std::string> = 0;
 
     // Whether `constraint` is exactly one well-formed asm constraint of the given direction

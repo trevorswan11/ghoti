@@ -18,11 +18,11 @@
 
 #include "compiler/arena.hh"
 #include "compiler/ast/expression.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
-#include "compiler/sema/alignment.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/valid_range.hh"
+#include "compiler/types/alignment.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/type.hh"
+#include "compiler/types/valid_range.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::gir {
@@ -205,22 +205,22 @@ struct value {
     using data_t = stdx::variant<local_id, ip::index>;
 
     data_t                    data{local_id{}};
-    stdx::option<sema::type&> type{stdx::none};
+    stdx::option<types::type&> type{stdx::none};
 
     constexpr value() noexcept = default;
-    constexpr explicit value(data_t val, stdx::option<sema::type&> t = stdx::none)
+    constexpr explicit value(data_t val, stdx::option<types::type&> t = stdx::none)
         : data{val}, type{t} {}
 
     // `payload` interned as a constant of type `t`. A float is rounded into `t`'s format first
-    [[nodiscard]] static auto constant(ip::pool&                 pool,
-                                       ip::value_data            payload,
-                                       stdx::option<sema::type&> t = stdx::none) -> value;
+    [[nodiscard]] static auto constant(ip::pool&                  pool,
+                                       ip::value_data             payload,
+                                       stdx::option<types::type&> t = stdx::none) -> value;
     // The type `denoted` used as a value, or the `type` operand that names no type
-    [[nodiscard]] static auto type_constant(ip::pool&                 pool,
-                                            stdx::option<sema::type&> denoted,
-                                            stdx::option<sema::type&> t = stdx::none) -> value;
+    [[nodiscard]] static auto type_constant(ip::pool&                  pool,
+                                            stdx::option<types::type&> denoted,
+                                            stdx::option<types::type&> t = stdx::none) -> value;
     // This operand as a `t`: a local is just relabeled, a constant interned again as a `t`
-    [[nodiscard]] auto retyped(ip::pool& pool, stdx::option<sema::type&> t) const -> value;
+    [[nodiscard]] auto retyped(ip::pool& pool, stdx::option<types::type&> t) const -> value;
 
     // A constant's payload is read through the pool with `literal_opt`, never through these
     template <typename T> [[nodiscard]] constexpr auto is() const noexcept -> bool {
@@ -252,7 +252,7 @@ struct value {
         return literal_opt<T>(pool).has_value();
     }
     // The type a `type` constant names, none for anything else
-    [[nodiscard]] auto denoted_type_opt(const ip::pool& pool) const -> stdx::option<sema::type&> {
+    [[nodiscard]] auto denoted_type_opt(const ip::pool& pool) const -> stdx::option<types::type&> {
         if (!is_constant() || !pool.is_type(constant_index())) { return stdx::none; }
         return pool.type_at(constant_index());
     }
@@ -283,7 +283,7 @@ struct inline_asm {
 // An instruction owns nothing: what it refers to lives in its function's arena
 struct instruction {
     instruction_kind               kind{instruction_kind::UNREACHABLE};
-    stdx::option<sema::type&>      type{stdx::none};
+    stdx::option<types::type&>     type{stdx::none};
     stdx::option<local_id>         result{stdx::none};
     gsl::span<value>               operands{};
     stdx::option<segment_id>       target_segment{stdx::none};
@@ -301,17 +301,17 @@ struct instruction {
     bool                            is_checked{false};
     bool                            is_saturating{false}; // `+| -| *| <<|` clamp instead of wrap
     // A load's or store's alignment where it's less than its type's
-    stdx::option<sema::alignment> align{};
+    stdx::option<types::alignment> align{};
     bool                          explicit_volatile{false};
 
     stdx::option<u8> atomic_op{stdx::none};            // `@atomicRmw`'s op
     stdx::option<u8> atomic_order{stdx::none};         // `atomic_order` is the memory order
     stdx::option<u8> atomic_fail_order{stdx::none};    // `@cmpxchgWeak`/`Strong`'s failure order
-    stdx::option<sema::alignment> alignment{};         // an `@[align(n)]` stack slot
+    stdx::option<types::alignment> alignment{};        // an `@[align(n)]` stack slot
     stdx::option<u8>              lane_op{stdx::none}; // `REDUCE`'s `builtin.ReduceOp`
     stdx::option<u32>             variant{stdx::none}; // a tagged union's variant, by index
     // What a `LOAD` of an `@[excludes(...)]` field may read
-    stdx::option<const sema::valid_range&> valid{stdx::none};
+    stdx::option<const types::valid_range&> valid{stdx::none};
     stdx::option<ast::call_modifier>       call_modifier{stdx::none}; // `@call(modifier, ...)`
 
     // A `@branchHint`ed `COND_GOTO`: relative weights of its true and false targets
@@ -355,7 +355,7 @@ class operand_draft {
 // An instruction as a builder is handed it, owning what the emitted one keeps in the arena
 struct instruction_draft {
     instruction_kind              kind{instruction_kind::UNREACHABLE};
-    stdx::option<sema::type&>     type{stdx::none};
+    stdx::option<types::type&>     type{stdx::none};
     stdx::option<local_id>        result{stdx::none};
     operand_draft                 operands{};
     stdx::option<segment_id>      target_segment{stdx::none};
@@ -370,13 +370,13 @@ struct instruction_draft {
     bool                          is_initializer{false};
     bool                          is_checked{false};
     bool                          is_saturating{false};
-    stdx::option<sema::alignment> align{};
+    stdx::option<types::alignment> align{};
     bool                          explicit_volatile{false};
 
     stdx::option<u8>              atomic_op{stdx::none};
     stdx::option<u8>              atomic_order{stdx::none};
     stdx::option<u8>              atomic_fail_order{stdx::none};
-    stdx::option<sema::alignment> alignment{};
+    stdx::option<types::alignment> alignment{};
     stdx::option<u8>              lane_op{stdx::none};
     stdx::option<u32>             variant{stdx::none};
 

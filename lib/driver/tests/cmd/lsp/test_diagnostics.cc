@@ -17,7 +17,7 @@
 #include "compiler/module/module.hh"
 #include "compiler/module/overlay_loader.hh"
 #include "compiler/module/sema/error.hh"
-#include "compiler/sema/type.hh"
+#include "compiler/types/type.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/session.hh"
@@ -141,7 +141,7 @@ pub const x = dep.one;
         REQUIRE(named);
         const auto type{module->get_sema_type_opt(named->first)};
         REQUIRE(type);
-        dep = type->get_data().as<sema::types::module_t>().imported;
+        dep = type->get_data().as<types::module_t>().imported;
     }
     REQUIRE(dep);
 
@@ -177,10 +177,7 @@ pub const x = lib.one;
     for (const auto id : module->ast.nodes_of<ast::import_stmt>()) {
         const auto named{module->ast.get_as<ast::import_stmt>(id).get_name(module->ast)};
         REQUIRE(named);
-        dep = module->get_sema_type_opt(named->first)
-                  ->get_data()
-                  .as<sema::types::module_t>()
-                  .imported;
+        dep = module->get_sema_type_opt(named->first)->get_data().as<types::module_t>().imported;
     }
     REQUIRE(dep);
 

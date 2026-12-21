@@ -18,9 +18,9 @@
 #include <stdx/types.hh>
 
 #include "compiler/ast/id.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/aggregates.hh"
-#include "compiler/sema/type/numbers.hh"
+#include "compiler/types/aggregates.hh"
+#include "compiler/types/numbers.hh"
+#include "compiler/types/type.hh"
 #include "support/big_int.hh"
 #include "support/int128.hh"
 
@@ -30,8 +30,8 @@ namespace {
 
 constexpr usize MAX_DECISION_NODES{200'000};
 
-[[nodiscard]] auto make_node(node_kind kind, stdx::option<ast::node_id> source, type& value_type)
-    -> node_ptr {
+[[nodiscard]] auto
+make_node(node_kind kind, stdx::option<ast::node_id> source, types::type& value_type) -> node_ptr {
     auto out{stdx::make_nullable_box<node>(node{.source = source, .value_type = &value_type})};
     out->kind = kind;
     return out;
@@ -43,15 +43,15 @@ struct int_bounds {
     big_int hi;
 };
 
-[[nodiscard]] auto bounds_of(const type& t, u32 ptr_bits) -> stdx::option<int_bounds> {
+[[nodiscard]] auto bounds_of(const types::type& t, u32 ptr_bits) -> stdx::option<int_bounds> {
     u64  bits{0};
     bool is_signed{false};
     if (const auto info{as_integer(t)}) {
         bits      = info->bits;
         is_signed = info->is_signed;
-    } else if (t.get_kind() == type_kind::USIZE) {
+    } else if (t.get_kind() == types::type_kind::USIZE) {
         bits = ptr_bits;
-    } else if (t.get_kind() == type_kind::ISIZE) {
+    } else if (t.get_kind() == types::type_kind::ISIZE) {
         bits      = ptr_bits;
         is_signed = true;
     } else {
@@ -89,7 +89,7 @@ struct witness_step {
 
 class tree_builder {
   public:
-    tree_builder(gsl::span<const row_input> inputs, type& scrutinee, u32 ptr_bits)
+    tree_builder(gsl::span<const row_input> inputs, types::type& scrutinee, u32 ptr_bits)
         : ptr_bits_{ptr_bits} {
         tree_.occurrences.emplace_back<occurrence>({.value_type = &scrutinee});
         tree_.row_reached.assign(inputs.size(), false);
@@ -154,7 +154,7 @@ class tree_builder {
         r.cells.emplace_back(cell);
     }
 
-    [[nodiscard]] auto wildcard(type& t) -> gsl::not_null<const node*> {
+    [[nodiscard]] auto wildcard(types::type& t) -> gsl::not_null<const node*> {
         wildcards_.emplace_back(make_node(node_kind::WILDCARD, stdx::none, t));
         return wildcards_.back().get();
     }
@@ -220,7 +220,7 @@ class tree_builder {
         // A reference is matched through unwritten, a pointer only through a written `^`
         if (first_step == step_kind::DEREF) {
             const auto& inner{parts.front().second};
-            if (tree_.occurrences[occ].value_type->get_kind() != type_kind::POINTER) {
+            if (tree_.occurrences[occ].value_type->get_kind() != types::type_kind::POINTER) {
                 return inner;
             }
             return inner.contains("..") ? fmt::format("^({})", inner) : fmt::format("^{}", inner);
@@ -350,7 +350,8 @@ class tree_builder {
         std::vector<usize> part_occs;
         part_occs.reserve(parts.size());
         const auto is_slice{kind == node_kind::RECORD &&
-                            tree_.occurrences[parent].value_type->get_kind() == type_kind::SLICE};
+                            tree_.occurrences[parent].value_type->get_kind() ==
+                                types::type_kind::SLICE};
         for (const auto part : parts) {
             const auto is_bytes{is_slice && part->index == SLICE_BYTES_FIELD_INDEX};
             part_occs.emplace_back(
@@ -418,7 +419,7 @@ class tree_builder {
         decision out{.kind = decision_kind::SWITCH, .occ = occ};
         for (const auto variant : listed) {
             auto&      payload{union_data.type_at(variant)};
-            const bool has_payload{payload.get_kind() != type_kind::VOID_};
+            const bool has_payload{payload.get_kind() != types::type_kind::VOID_};
             const auto payload_occ{[&] -> stdx::opt_size {
                 if (!has_payload) { return stdx::none; }
                 const child part{
@@ -723,7 +724,7 @@ auto captures_of(const node& root) -> std::vector<capture_site> {
     return out;
 }
 
-auto compile(gsl::span<const row_input> rows, type& scrutinee_type, u32 target_ptr_bits)
+auto compile(gsl::span<const row_input> rows, types::type& scrutinee_type, u32 target_ptr_bits)
     -> decision_tree {
     PROFILE_FUNCTION();
     return tree_builder{rows, scrutinee_type, target_ptr_bits}.take();

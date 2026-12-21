@@ -8,9 +8,9 @@
 
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/context.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/conversions.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/conversions.hh"
+#include "compiler/types/type.hh"
 #include "support/big_int.hh"
 
 namespace ghoti::sema::analysis {
@@ -20,10 +20,11 @@ namespace messages {
 namespace {
 
 // " (reason)" when the conversion has a named reason, else nothing
-[[nodiscard]] auto
-reason_suffix(const sema::context& ctx, const sema::type& from, const sema::type& to, u32 ptr_bits)
-    -> std::string {
-    if (const auto reason{sema::cast_rejection_reason(from, to, ptr_bits, ctx.user_type_names)}) {
+[[nodiscard]] auto reason_suffix(const sema::context& ctx,
+                                 const types::type&   from,
+                                 const types::type&   to,
+                                 u32                  ptr_bits) -> std::string {
+    if (const auto reason{types::cast_rejection_reason(from, to, ptr_bits, ctx.user_type_names)}) {
         return fmt::format(" ({})", *reason);
     }
 
@@ -39,16 +40,16 @@ reason_suffix(const sema::context& ctx, const sema::type& from, const sema::type
 } // namespace
 
 auto store_mismatch(const sema::context& ctx,
-                    const sema::type&    from,
-                    const sema::type&    to,
+                    const types::type&   from,
+                    const types::type&   to,
                     u32                  ptr_bits) -> std::string {
     return ctx.store_mismatch_message(from, to, ptr_bits) +
            same_name_suffix(ctx.type_display_name(from), ctx.type_display_name(to));
 }
 
 auto return_mismatch(const sema::context& ctx,
-                     const sema::type&    from,
-                     const sema::type&    to,
+                     const types::type&   from,
+                     const types::type&   to,
                      u32                  ptr_bits) -> std::string {
     const auto from_name{ctx.type_display_name(from)};
     const auto to_name{ctx.type_display_name(to)};
@@ -62,8 +63,8 @@ auto return_mismatch(const sema::context& ctx,
 
 auto argument_mismatch(const sema::context& ctx,
                        usize                index,
-                       const sema::type&    from,
-                       const sema::type&    to,
+                       const types::type&   from,
+                       const types::type&   to,
                        std::string_view     callee,
                        u32                  ptr_bits) -> std::string {
     const auto from_name{ctx.type_display_name(from)};
@@ -80,26 +81,26 @@ auto argument_mismatch(const sema::context& ctx,
 
 auto operator_mismatch(const sema::context& ctx,
                        std::string_view     op,
-                       const sema::type&    lhs,
-                       const sema::type&    rhs) -> std::string {
+                       const types::type&   lhs,
+                       const types::type&   rhs) -> std::string {
     return fmt::format("Operator '{}' cannot be applied to types '{}' and '{}'",
                        op,
                        ctx.type_display_name(lhs),
                        ctx.type_display_name(rhs));
 }
 
-auto literal_out_of_range(const sema::context& ctx, const sema::type& to) -> std::string {
+auto literal_out_of_range(const sema::context& ctx, const types::type& to) -> std::string {
     return fmt::format("integer literal is out of range for type '{}'", ctx.type_display_name(to));
 }
 
-auto value_out_of_range(const sema::context& ctx, const big_int& value, const sema::type& to)
+auto value_out_of_range(const sema::context& ctx, const big_int& value, const types::type& to)
     -> std::string {
     return fmt::format("integer value {} is out of range for type '{}'",
                        value.to_string(),
                        ctx.type_display_name(to));
 }
 
-auto condition_not_bool(const sema::context& ctx, const sema::type& found) -> std::string {
+auto condition_not_bool(const sema::context& ctx, const types::type& found) -> std::string {
     return fmt::format("Conditional branch condition must be of type 'bool'; found '{}'",
                        ctx.type_display_name(found));
 }

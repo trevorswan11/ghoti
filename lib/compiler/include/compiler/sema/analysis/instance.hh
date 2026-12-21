@@ -12,11 +12,11 @@
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/gir/instruction.hh"
-#include "compiler/ip/index.hh"
 #include "compiler/module/sema/side_tables.hh"
 #include "compiler/sema/analysis/operand.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -50,7 +50,7 @@ struct param_binding {
 
 // A closure's environment, and the field each capture slot reads
 struct closure_env {
-    gsl::not_null<sema::type*>     type;
+    gsl::not_null<types::type*>    type;
     std::vector<stdx::option<u32>> fields;
     // A captured pack's slot and its length, its elements the fields from the slot's on
     std::vector<std::pair<u32, u32>> pack_slots{};
@@ -58,7 +58,7 @@ struct closure_env {
     std::string_view  self_name{"self"};
     stdx::option<u32> self_slot{};
     // A local generic's binding type, a function type holding this environment
-    stdx::option<sema::type&> value_type{};
+    stdx::option<types::type&> value_type{};
     // The number a generic value's type is spelled with in a monomorph's symbol
     u32 id{0};
 };
@@ -91,14 +91,14 @@ enum class frame_kind : u8 {
 
 // A `gen fn`, `async fn` or `async gen fn` instance's frame, and what its body yields or returns
 struct generator_info {
-    gsl::not_null<sema::type*> yields; // what a `gen fn` yields, or an `async fn`'s output
+    gsl::not_null<types::type*> yields; // what a `gen fn` yields, or an `async fn`'s output
     // What each resume gives: `Option(yields)`, or `Poll(Option(yields))` with a context
-    gsl::not_null<sema::type*> resumed;
-    gsl::not_null<sema::type*> frame;
+    gsl::not_null<types::type*> resumed;
+    gsl::not_null<types::type*> frame;
     // `builtin.Generator(frame, yields)` or `builtin.AsyncFrame(frame, yields)`, what a call gives
-    gsl::not_null<sema::type*> type;
+    gsl::not_null<types::type*> type;
     // An `async fn`'s `&mut builtin.Context`, which each poll passes its body
-    stdx::option<sema::type&> context{};
+    stdx::option<types::type&> context{};
     // The split body's function, which `@resume` calls
     std::string resume_symbol{};
     // Its body failed, which already reported why
@@ -112,10 +112,10 @@ struct instance {
     decl_id                    decl;
     inst_id                    func;
     std::string                symbol;
-    gsl::not_null<sema::type*> type;
+    gsl::not_null<types::type*> type;
     // The GIR parameters' types
-    std::vector<gsl::not_null<sema::type*>> params;
-    gsl::not_null<sema::type*>              return_type;
+    std::vector<gsl::not_null<types::type*>> params;
+    gsl::not_null<types::type*>              return_type;
     gir::linkage                            linkage{gir::linkage::INTERNAL};
     bool                                    weak{false};
     bool                                    queued{false};
@@ -131,7 +131,7 @@ struct instance {
     std::vector<ip::index> captures{};
     std::vector<u32>       pack_captures{};
     // The type a member function's `self` has, before its modifier
-    stdx::option<sema::type&> self_type{};
+    stdx::option<types::type&> self_type{};
     // The `self` parameter's modifier, for a method
     stdx::option<ast::type_modifier::modifier> self_modifier{};
     // The type whose namespace declares the function
@@ -205,11 +205,11 @@ struct generic_fn {
     bool                         weak{false};
     std::vector<ip::index>       captures{};
     std::vector<u32>             pack_captures{};
-    stdx::option<sema::type&>    self_type{};
+    stdx::option<types::type&>   self_type{};
     stdx::option<nominal&>       scope{};
     stdx::option<impl_instance&> impl{};
     // The ctor instance declaring it, which its instances' symbols end with
-    stdx::option<sema::type&> enclosing{};
+    stdx::option<types::type&> enclosing{};
     // A local generic's captures, which every instance takes first
     stdx::option<closure_env&> env{};
     // What its instances' symbols end with, for a local generic of a generic's instance
@@ -218,7 +218,7 @@ struct generic_fn {
     std::vector<stdx::option<operand>> comptime_env{};
     stdx::option<u32>                  env_frame{};
     // The type its value has, holding its environment when it captures, and its number there
-    stdx::option<sema::type&> value_type{};
+    stdx::option<types::type&> value_type{};
     u32                       value_id{0};
     // The attributes no parameter decides, once `@typeInfo` asks
     stdx::option<sema::resolved_attributes> attributes{};
@@ -229,7 +229,7 @@ struct generic_fn {
     // How far its instances have run into one another
     generic_growth growth{};
     // `I.f` used as a value: each call or signature takes the `f` of its receiver's impl of `I`
-    stdx::option<sema::type&> dispatch{};
+    stdx::option<types::type&> dispatch{};
     std::string_view          dispatch_name{};
     // A frozen analysis made it, so an analysis layered over that one must not write it
     bool sealed{false};
@@ -240,7 +240,7 @@ struct member_context {
     std::vector<ip::index> captures{};
     // The captures holding a pack, as an array of its values
     std::vector<u32>          pack_captures{};
-    stdx::option<sema::type&> self_type{};
+    stdx::option<types::type&> self_type{};
     // The prefix a ctor instance's members are named under: `Box__u8`
     std::string_view       symbol_prefix{};
     stdx::option<nominal&> scope{};
@@ -264,13 +264,13 @@ struct local_decl {
     inst_id                                             func;
     member_context                                      member;
     std::string_view                                    name{};
-    std::vector<sema::types::closure_capture>           env_captures{};
+    std::vector<types::closure_capture>                 env_captures{};
     std::vector<stdx::option<u32>>                      fields{};
     std::vector<std::pair<u32, u32>>                    pack_slots{};
     stdx::option<u32>                                   self_slot{};
     std::vector<std::pair<u32, std::vector<ip::index>>> known_packs{};
     // A capturing generic's type as written, for its environment
-    stdx::option<sema::type&> signature{};
+    stdx::option<types::type&> signature{};
 };
 
 // A function literal a runtime body declares, by its instruction, enclosing function and captures
@@ -311,10 +311,10 @@ struct impl_bound {
 struct generic_binding {
     instance_key                               key;
     std::vector<param_binding>                 bindings{};
-    std::vector<gsl::not_null<sema::type*>>    slots{};
+    std::vector<gsl::not_null<types::type*>>   slots{};
     std::vector<std::string>                   mangled_params{};
     std::vector<std::string>                   comptime_suffixes{};
-    stdx::option<sema::type&>                  return_type{};
+    stdx::option<types::type&>                 return_type{};
     bool                                       infers_return{false};
     stdx::option<ast::type_modifier::modifier> self_modifier{};
 };

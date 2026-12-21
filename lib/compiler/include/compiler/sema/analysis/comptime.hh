@@ -9,10 +9,10 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/ip/index.hh"
 #include "compiler/sema/analysis/operand.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/type.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::sema::analysis {
@@ -31,7 +31,7 @@ constexpr u64 ENDED_ALLOC{std::numeric_limits<u64>::max()};
 struct heap_cell {
     u64                        byte;
     u64                        size;
-    gsl::not_null<sema::type*> type;
+    gsl::not_null<types::type*> type;
     comptime_contents          contents;
 };
 
@@ -39,7 +39,7 @@ struct heap_cell {
 struct frozen_field {
     u64                        byte;
     u64                        size;
-    gsl::not_null<sema::type*> type;
+    gsl::not_null<types::type*> type;
     bool                       cell;
     // The frozen value, none while the block is being frozen or between values
     stdx::option<ip::index> value{};
@@ -64,7 +64,7 @@ struct heap_block {
 // Mutable compile-time state, which only stores change
 struct comptime_alloc {
     // None until an untyped allocation's first store gives it one
-    stdx::option<sema::type&> type;
+    stdx::option<types::type&> type;
     comptime_contents         contents;
     // The analysis that owns it, which alone may store to it
     u32 frame;

@@ -8,7 +8,7 @@
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/module.hh"
 #include "compiler/gir/segment.hh"
-#include "compiler/ip/pool.hh"
+#include "compiler/types/ip/pool.hh"
 
 namespace ghoti::gir {
 

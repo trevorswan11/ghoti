@@ -28,8 +28,6 @@
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/module.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/module/text_shift.hh"
@@ -42,8 +40,10 @@
 #include "compiler/sema/context.hh"
 #include "compiler/sema/sema.hh"
 #include "compiler/sema/suppressions.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/type.hh"
 #include "support/diagnostic.hh"
 #include "support/float128.hh"
 #include "support/float_math.hh"
@@ -117,9 +117,9 @@ class compilation {
         source_span                         span;
     };
 
-    using type_set_t = ankerl::unordered_dense::set<gsl::not_null<const sema::type*>>;
+    using type_set_t = ankerl::unordered_dense::set<gsl::not_null<const types::type*>>;
     using var_vec_t =
-        std::vector<std::pair<gsl::not_null<const sema::type*>, gsl::not_null<sema::type*>>>;
+        std::vector<std::pair<gsl::not_null<const types::type*>, gsl::not_null<types::type*>>>;
     // A unit with one of its declarations
     using placed_decl = std::pair<gsl::not_null<const unit*>, decl_id>;
 
@@ -197,7 +197,7 @@ class compilation {
                                                 std::vector<stdx::option<operand>> env,
                                                 u32 frame) -> result<operand>;
     // The body of the closure `type` is, if it is one
-    [[nodiscard]] auto closure_body(const sema::type& type) -> stdx::option<instance&>;
+    [[nodiscard]] auto closure_body(const types::type& type) -> stdx::option<instance&>;
     // A function's value at compile time, a copy of it with `captures` folded in
     [[nodiscard]] auto comptime_function(const instance&                fn,
                                          gsl::span<const named_capture> captures)
@@ -218,21 +218,22 @@ class compilation {
     // How a monomorph's symbol spells a compile-time argument
     [[nodiscard]] auto mangle_value(ip::index value) -> std::string;
     // The generic local function whose captures `type` holds
-    [[nodiscard]] auto closure_generic(const sema::type& type) -> stdx::option<generic_fn&>;
+    [[nodiscard]] auto closure_generic(const types::type& type) -> stdx::option<generic_fn&>;
     // The type a generic function's value has, a function type holding what it captures
-    [[nodiscard]] auto generic_value_type(generic_fn& g) -> result<gsl::not_null<sema::type*>>;
+    [[nodiscard]] auto generic_value_type(generic_fn& g) -> result<gsl::not_null<types::type*>>;
     // A generic that captures nothing as a compile-time value, which a closure may capture
     [[nodiscard]] auto generic_value(generic_fn& g) -> result<ip::index>;
     // The generic a compile-time value from `generic_value` names
     [[nodiscard]] auto known_generic(ip::index value) -> stdx::option<generic_fn&>;
     // A fresh function type of `signature` that `g`'s values have
-    [[nodiscard]] auto new_generic_value(generic_fn& g, sema::type& signature) -> sema::type&;
+    [[nodiscard]] auto new_generic_value(generic_fn& g, types::type& signature) -> types::type&;
     // `signature` taking an environment of `env_type` by `&mut` first
-    [[nodiscard]] auto with_environment(sema::type& signature, sema::type& env_type) -> sema::type&;
+    [[nodiscard]] auto with_environment(types::type& signature, types::type& env_type)
+        -> types::type&;
     // The type of `fn`'s GIR function, which takes the caller's location last when it is tracked
-    [[nodiscard]] auto gir_type(const instance& fn) -> result<gsl::not_null<sema::type*>>;
+    [[nodiscard]] auto gir_type(const instance& fn) -> result<gsl::not_null<types::type*>>;
     // `fn_type` called the C way when it names no convention of its own, as a C symbol is
-    [[nodiscard]] auto c_side(sema::type& fn_type) -> sema::type&;
+    [[nodiscard]] auto c_side(types::type& fn_type) -> types::type&;
 
     auto note_literal_digits(ip::index value, stdx::option<std::array<f128, 4>> narrowed) -> void {
         if (!narrowed) {
@@ -313,10 +314,10 @@ class compilation {
     }
 
     // Every impl whose target is `target`, applied to it
-    [[nodiscard]] auto impls_of(sema::type& target)
+    [[nodiscard]] auto impls_of(types::type& target)
         -> result<std::vector<gsl::not_null<impl_instance*>>>;
     // `target`'s impls of `iface` alone, which leaves its other interfaces' impls unsettled
-    [[nodiscard]] auto impls_of(sema::type& target, sema::type& iface)
+    [[nodiscard]] auto impls_of(types::type& target, types::type& iface)
         -> result<std::vector<gsl::not_null<impl_instance*>>>;
 
     // Whether `more` covers fewer types than `less`, so it's the impl a type both name takes
@@ -358,13 +359,13 @@ class compilation {
     [[nodiscard]] auto interface_method_name(const mod::module_t& m, ast::node_id signature)
         -> stdx::option<ast::node_id>;
     // Records what field `index` of `type` defaults to, which a displayed value leaves out
-    auto note_field_default(const sema::type& type, usize index, ip::index value) -> void {
+    auto note_field_default(const types::type& type, usize index, ip::index value) -> void {
         auto& known{field_defaults_[&type]};
         if (known.size() <= index) { known.resize(index + 1); }
         known[index] = value;
     }
     // Sizes the type declared at `name` once analysis ends, if its fields were resolved by then
-    auto note_layout(mod::module_t& m, ast::node_id name, const sema::type& type) -> void {
+    auto note_layout(mod::module_t& m, ast::node_id name, const types::type& type) -> void {
         pending_layouts_.emplace_back(&m, name, &type);
     }
     // Sizes what a call of the generator declared at `name` gives once analysis ends
@@ -444,7 +445,8 @@ class compilation {
 
     // The hidden read-only global holding a local `const`'s value, one for each value, so every
     // address into it names the same storage
-    [[nodiscard]] auto local_constant_global(ip::index value, sema::type& type) -> std::string_view;
+    [[nodiscard]] auto local_constant_global(ip::index value, types::type& type)
+        -> std::string_view;
     // A fresh name for a hidden global holding a literal's folded value
     [[nodiscard]] auto literal_global_name(std::string_view kind) -> std::string {
         return fmt::format(".{}.{}", kind, literal_globals_++);
@@ -544,29 +546,29 @@ class compilation {
     // reaches it
     [[nodiscard]] auto declare_nominal(const unit&            u,
                                        inst_id                inst,
-                                       sema::type_kind        kind,
+                                       types::type_kind       kind,
                                        std::vector<ip::index> identity = {}) -> nominal&;
-    [[nodiscard]] auto nominal_of(const sema::type& t) -> stdx::option<nominal&>;
+    [[nodiscard]] auto nominal_of(const types::type& t) -> stdx::option<nominal&>;
     // The variant an interned enum value names, none for any other value
     [[nodiscard]] auto variant_name(ip::index value) -> stdx::option<std::string_view>;
     // A nominal's number, unique across modules, for its mangled name
-    [[nodiscard]] static auto nominal_number(const sema::type& t) -> usize;
+    [[nodiscard]] static auto nominal_number(const types::type& t) -> usize;
     // A copy of `name` that lives as long as the context
     [[nodiscard]] auto lasting_name(std::string_view name) -> std::string_view;
     // A copy of a field's markers that lives as long as the context
-    [[nodiscard]] auto lasting_markers(gsl::span<const gsl::not_null<sema::type*>> markers)
-        -> gsl::span<const gsl::not_null<sema::type*>>;
+    [[nodiscard]] auto lasting_markers(gsl::span<const gsl::not_null<types::type*>> markers)
+        -> gsl::span<const gsl::not_null<types::type*>>;
     // The nominal `inst` declared outside any comptime call, if it was declared yet
     [[nodiscard]] auto existing_nominal(const unit& u, inst_id inst) -> stdx::option<nominal&>;
     // Names an anonymous nominal type for the declaration that declared it
-    auto name_nominal(sema::type& t, std::string_view name) -> void;
+    auto name_nominal(types::type& t, std::string_view name) -> void;
     // Resolves `t`'s fields the first time something needs them, detecting cycles
-    [[nodiscard]] auto require_fields(const unit& u, const source& use, sema::type& t)
+    [[nodiscard]] auto require_fields(const unit& u, const source& use, types::type& t)
         -> result<void>;
     // Whether some type's fields are being resolved, which a slice field's element waits out
     [[nodiscard]] auto resolving_fields() const noexcept -> bool { return fields_depth_ != 0; }
     // Whether `t` is a struct, union or enum no declaration has named
-    [[nodiscard]] auto is_anonymous(const sema::type& t) -> bool;
+    [[nodiscard]] auto is_anonymous(const types::type& t) -> bool;
 
     // A declaration of the compiler's `builtin` module, analyzed the first time `use` needs it
     [[nodiscard]] auto prelude_decl(std::string_view name, const unit& user, const source& use)
@@ -574,7 +576,7 @@ class compilation {
     [[nodiscard]] auto prelude_function(std::string_view name, const unit& user, const source& use)
         -> result<gsl::not_null<instance*>>;
     [[nodiscard]] auto prelude_type(std::string_view name, const unit& user, const source& use)
-        -> result<gsl::not_null<sema::type*>>;
+        -> result<gsl::not_null<types::type*>>;
 
     [[nodiscard]] auto speculate() -> speculation;
     // Whether a speculative attempt is in progress, which never builds a compile-time closure
@@ -664,7 +666,7 @@ class compilation {
     struct pending_fields {
         gsl::not_null<const unit*> u;
         source                     use;
-        gsl::not_null<sema::type*> type;
+        gsl::not_null<types::type*> type;
     };
 
     // A finished call's value, or none for one whose failure was already reported
@@ -677,20 +679,20 @@ class compilation {
     // compares
     struct impl_pattern {
         gsl::not_null<const impl_entry*> entry;
-        gsl::not_null<sema::type*>       target;
-        gsl::not_null<sema::type*>       iface;
+        gsl::not_null<types::type*>      target;
+        gsl::not_null<types::type*>      iface;
         type_set_t                       vars;
     };
 
     // What a sealed generic's value was given here: its type and the number it is spelled with
     struct generic_value_entry {
-        gsl::not_null<sema::type*> type;
+        gsl::not_null<types::type*> type;
         u32                        id;
     };
 
     struct derived_requirement_entry {
         gsl::not_null<const impl_entry*> base;
-        gsl::not_null<const sema::type*> required;
+        gsl::not_null<const types::type*> required;
         gsl::not_null<impl_entry*>       entry;
     };
 
@@ -708,13 +710,13 @@ class compilation {
     struct pending_layout {
         gsl::not_null<mod::module_t*>    owner;
         ast::node_id                     name;
-        gsl::not_null<const sema::type*> type;
+        gsl::not_null<const types::type*> type;
     };
 
     // One interface's impls for a type, settled when that interface or a member of it is asked for
     struct impl_group {
         // None for the inherent impls, which every lookup settles
-        stdx::option<sema::type&> interface;
+        stdx::option<types::type&> interface;
         // The impls whose targets take the type, in the order they were registered
         std::vector<gsl::not_null<impl_instance*>> matched{};
         // The derives whose interfaces require this one, which give it when nothing else does
@@ -734,9 +736,9 @@ class compilation {
     using impl_choice    = std::function<bool(const impl_group&)>;
     using impl_group_set = ankerl::unordered_dense::set<impl_group_key, impl_group_key_hash>;
     // The pairs of types still being unified, innermost last
-    using pair_stack =
-        std::vector<std::pair<gsl::not_null<const sema::type*>, gsl::not_null<const sema::type*>>>;
-    using generator_map_t = ankerl::unordered_dense::map<gsl::not_null<const sema::type*>,
+    using pair_stack = std::vector<
+        std::pair<gsl::not_null<const types::type*>, gsl::not_null<const types::type*>>>;
+    using generator_map_t = ankerl::unordered_dense::map<gsl::not_null<const types::type*>,
                                                          gsl::not_null<generator_info*>>;
     struct pending_future {
         gsl::not_null<mod::module_t*>        owner;
@@ -750,7 +752,7 @@ class compilation {
     // A copy of `fn` over the known `captures`, named for `named` and a value of `type`
     [[nodiscard]] auto comptime_copy(const instance&                fn,
                                      std::vector<ip::index>         captures,
-                                     sema::type&                    type,
+                                     types::type&                   type,
                                      gsl::span<const named_capture> named) -> result<ip::index>;
     // How `@typeName` names a type a ctor instance creates: `Box(u8)`
     [[nodiscard]] auto instance_display_name(const instance& call) -> std::string;
@@ -769,7 +771,7 @@ class compilation {
     // Reports the unused names of each module this analysis owns, a library's left out
     auto report_unused() -> void;
     // Whether every by-value part of `type` had its fields resolved, so it can be sized
-    [[nodiscard]] auto layout_settled(const sema::type& type) -> bool;
+    [[nodiscard]] auto layout_settled(const types::type& type) -> bool;
     auto               drain_queue() -> void;
     // A module-level declaration a lazy build analyzes whether or not anything uses it
     [[nodiscard]] auto is_lazy_root(const unit& u, const decl& d) const -> bool;
@@ -808,9 +810,9 @@ class compilation {
     std::vector<gsl::not_null<instance*>> instances_;
     generator_map_t                       generators_;
     std::vector<local_fn>                 local_fns_;
-    ankerl::unordered_dense::map<gsl::not_null<const sema::type*>, gsl::not_null<instance*>>
+    ankerl::unordered_dense::map<gsl::not_null<const types::type*>, gsl::not_null<instance*>>
         closure_bodies_;
-    ankerl::unordered_dense::map<gsl::not_null<const sema::type*>, gsl::not_null<generic_fn*>>
+    ankerl::unordered_dense::map<gsl::not_null<const types::type*>, gsl::not_null<generic_fn*>>
                    closure_generics_;
     function_names const_functions_;
     function_names plain_functions_;
@@ -835,13 +837,13 @@ class compilation {
     ankerl::unordered_dense::map<impl_key, stdx::option<impl_instance&>, impl_key_hash>
         impl_matches_;
     // A type's impls as last matched in full
-    ankerl::unordered_dense::map<gsl::not_null<const sema::type*>, gsl::not_null<matched_impls*>>
+    ankerl::unordered_dense::map<gsl::not_null<const types::type*>, gsl::not_null<matched_impls*>>
         matched_impls_;
     // Each interface's method and associated item names
     ankerl::unordered_dense::map<gsl::not_null<const nominal*>, std::vector<std::string_view>>
         interface_names_;
     // The targets of the impls being matched right now, whose lists are short of them until then
-    std::vector<gsl::not_null<const sema::type*>> matching_targets_;
+    std::vector<gsl::not_null<const types::type*>> matching_targets_;
     // How often an impl was passed over because its target was still resolving
     usize unresolved_impls_{0};
     // Impls whose parameters a target leaves to the interface asked for, by target
@@ -897,7 +899,7 @@ class compilation {
     std::vector<pending_layout> pending_layouts_;
     std::vector<pending_future> pending_futures_;
     // Per struct type, the folded default of each field analysis evaluated one for
-    ankerl::unordered_dense::map<gsl::not_null<const sema::type*>,
+    ankerl::unordered_dense::map<gsl::not_null<const types::type*>,
                                  std::vector<stdx::option<ip::index>>>
                                                          field_defaults_;
     u32                                                  literal_globals_{0};
@@ -905,7 +907,7 @@ class compilation {
     std::vector<gsl::not_null<nominal*>>                 nominals_;
     // How many nominals earlier analyses of the context declared, which this one's follow
     u64 nominal_base_{0};
-    ankerl::unordered_dense::map<merge_key, gsl::not_null<sema::type*>, merge_key_hash> merges_;
+    ankerl::unordered_dense::map<merge_key, gsl::not_null<types::type*>, merge_key_hash> merges_;
     ankerl::unordered_dense::map<nominal_key, u32, nominal_key_hash> nominal_ids_;
     // How many of one call's types a declaration made, by the call's symbol and the declaration
     ankerl::unordered_dense::map<std::string, u32> call_type_counts_;

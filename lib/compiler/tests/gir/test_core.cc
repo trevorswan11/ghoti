@@ -10,8 +10,8 @@
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/module.hh"
 #include "compiler/gir/segment.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type_pool.hh"
+#include "compiler/types/type.hh"
+#include "compiler/types/type_pool.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
 #include "support/float128.hh"
@@ -62,7 +62,7 @@ TEST_CASE("GIR value types and operations") {
     using namespace gir;
 
     ghoti::arena    arena;
-    sema::type_pool types{arena};
+    types::type_pool types{arena};
     auto&           pool{types.intern()};
 
     const auto  loc{local_id::make_temp(42)};
@@ -94,7 +94,7 @@ TEST_CASE("GIR value types and operations") {
     // Equal constants share a pool entry, so the operands compare equal
     CHECK(value::constant(pool, i64{123}) == v_i64);
 
-    auto&      i32_type{*types[{sema::type_kind::INT, sema::types::mut::CONSTANT, u16{32}, true}]};
+    auto&      i32_type{*types[{types::type_kind::INT, types::mut::CONSTANT, u16{32}, true}]};
     const auto as_type{value::type_constant(pool, i32_type)};
     CHECK(as_type.is_type_constant(pool));
     CHECK(&UNWRAP(as_type.denoted_type_opt(pool)) == &i32_type);
@@ -138,9 +138,9 @@ TEST_CASE("GIR function management and local ID allocation") {
     using namespace gir;
 
     ghoti::arena    arena;
-    sema::type_pool pool{arena};
-    auto& i32_type{*pool[{sema::type_kind::INT, sema::types::mut::CONSTANT, u16{32}, true}]};
-    auto& fn_type{*pool[{sema::type_kind::FUNCTION, sema::types::mut::CONSTANT}]};
+    types::type_pool pool{arena};
+    auto&            i32_type{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{32}, true}]};
+    auto&            fn_type{*pool[{types::type_kind::FUNCTION, types::mut::CONSTANT}]};
 
     function fn{arena, pool.intern(), "compute", fn_type};
     CHECK(fn.get_name() == "compute");
@@ -177,8 +177,8 @@ TEST_CASE("GIR module container and arena allocation") {
     gir::module_t gir_mod{ctx->root_mod, ctx->sema_ctx.arena, ctx->sema_ctx.pool.intern()};
 
     auto& i32_type{
-        *ctx->sema_ctx.pool[{sema::type_kind::INT, sema::types::mut::CONSTANT, u16{32}, true}]};
-    auto& fn_type{*ctx->sema_ctx.pool[{sema::type_kind::FUNCTION, sema::types::mut::CONSTANT}]};
+        *ctx->sema_ctx.pool[{types::type_kind::INT, types::mut::CONSTANT, u16{32}, true}]};
+    auto& fn_type{*ctx->sema_ctx.pool[{types::type_kind::FUNCTION, types::mut::CONSTANT}]};
 
     // Add global
     gir_mod.add_global(

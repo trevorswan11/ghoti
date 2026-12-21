@@ -9,17 +9,17 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/context.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/conversions.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/conversions.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -27,16 +27,16 @@ namespace {
 
 // An array's or slice's element type and whether it ends in a sentinel
 struct sequence_shape {
-    sema::type& elem;
+    types::type& elem;
     bool        null_terminated;
 };
 
-[[nodiscard]] auto sequence_of(sema::type& t) -> stdx::option<sequence_shape> {
-    if (const auto arr{t.get_data().as_opt<sema::types::array>()}) {
+[[nodiscard]] auto sequence_of(types::type& t) -> stdx::option<sequence_shape> {
+    if (const auto arr{t.get_data().as_opt<types::array>()}) {
         return sequence_shape{.elem = arr->underlying, .null_terminated = arr->null_terminated};
     }
 
-    if (const auto sl{t.get_data().as_opt<sema::types::slice>()}) {
+    if (const auto sl{t.get_data().as_opt<types::slice>()}) {
         return sequence_shape{.elem = sl->underlying, .null_terminated = sl->null_terminated};
     }
 
@@ -66,7 +66,7 @@ auto concat::analyze_concat(inst_id inst) -> result<operand> {
                         ctx.type_display_name(rhs_type)));
     }
 
-    if (!sema::is_same_unqualified(lhs_shape->elem, rhs_shape->elem)) {
+    if (!types::is_same_unqualified(lhs_shape->elem, rhs_shape->elem)) {
         return a_.comp_.report(
             a_.u_,
             src,
@@ -125,7 +125,7 @@ auto concat::analyze_concat(inst_id inst) -> result<operand> {
     std::vector<stdx::option<ip::index>> elements{*lhs_items};
     elements.insert(elements.end(), rhs_items->begin(), rhs_items->end());
     auto& type{ctx.get_array(
-        sema::types::mut::CONSTANT, rhs_shape->null_terminated, elements.size(), lhs_shape->elem)};
+        types::mut::CONSTANT, rhs_shape->null_terminated, elements.size(), lhs_shape->elem)};
 
     ip::aggregate_value joined{std::move(elements)};
     // Joined bytes are a string, so they coerce to a slice as a literal does

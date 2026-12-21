@@ -21,9 +21,9 @@
 #include "compiler/gir/split.hh"
 #include "compiler/gir/verifier.hh"
 #include "compiler/sema/context.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/aggregates.hh"
-#include "compiler/sema/type/ownership.hh"
+#include "compiler/types/aggregates.hh"
+#include "compiler/types/ownership.hh"
+#include "compiler/types/type.hh"
 #include "helpers/analysis.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"
@@ -41,11 +41,11 @@ using gir::value;
 struct split_fixture {
     explicit split_fixture(sema::context& context)
         : ctx{context}, i32{ctx.get_int(32, true)},
-          boolean{ctx.get_builtin_resolved_type(sema::type_kind::BOOL)},
-          address{ctx.get_pointer(sema::types::mut::MUTABLE, ctx.get_int(8, false))} {}
+          boolean{ctx.get_builtin_resolved_type(types::type_kind::BOOL)},
+          address{ctx.get_pointer(types::mut::MUTABLE, ctx.get_int(8, false))} {}
 
     // A body taking the frame, the cancelling flag, then `params`, and returning an `i32`
-    auto make_body(gir::module_t& mod, std::initializer_list<sema::type*> params)
+    auto make_body(gir::module_t& mod, std::initializer_list<types::type*> params)
         -> gir::function& {
         // A function type keeps its parameter list, so the list lives in the pool
         auto types{ctx.pool.get_many_unsafe(2 + params.size())};
@@ -80,9 +80,9 @@ struct split_fixture {
     [[nodiscard]] auto local(local_id id) -> value { return value{id, i32}; }
 
     sema::context& ctx;
-    sema::type&    i32;
-    sema::type&    boolean;
-    sema::type&    address;
+    types::type&   i32;
+    types::type&   boolean;
+    types::type&   address;
 };
 
 // `n` stored in a slot, `n + 1` kept in a temporary, then one suspend: resuming gives the sum
@@ -164,7 +164,7 @@ TEST_CASE("the split keeps only what lives across a suspend") {
     CHECK(frame.param_fields == std::vector<u32>{1});
 
     // The state, the parameter, the slot and `n + 1`, but not `n * 3`
-    const auto tuple{sema::tuple_of(frame.layout)};
+    const auto tuple{types::tuple_of(frame.layout)};
     REQUIRE(tuple);
     CHECK(tuple->fields.size() == 4);
     CHECK(tuple->is_c_abi);
@@ -201,7 +201,7 @@ TEST_CASE("a slot whose address escapes is kept even when no load follows a susp
     const auto   slot{b.emit_alloca(f.i32)};
     DISCARD(b.emit_cast(instruction_kind::INT_FROM_PTR,
                         value{slot, f.i32},
-                        ctx.get_builtin_resolved_type(sema::type_kind::USIZE)));
+                        ctx.get_builtin_resolved_type(types::type_kind::USIZE)));
     const auto unused{b.emit_alloca(f.i32)};
     DISCARD(b.emit_store(unused, f.number(4)));
     DISCARD(b.emit_suspend(f.number(-1), resumed.get_id(), resumed.get_id()));
@@ -209,7 +209,7 @@ TEST_CASE("a slot whose address escapes is kept even when no load follows a susp
     DISCARD(b.emit_return(f.number(0)));
 
     const auto frame{gir::split(body, f.make_out(split_mod), ctx)};
-    CHECK(UNWRAP(sema::tuple_of(frame.layout)).fields.size() == 2);
+    CHECK(UNWRAP(types::tuple_of(frame.layout)).fields.size() == 2);
     CHECK(gir::format_violations(gir::verify(split_mod)).empty());
 }
 
@@ -237,7 +237,7 @@ TEST_CASE("an address into a slot that outlives a suspend keeps the slot and the
 
     // The state, the slot, and the address as any pointer
     const auto frame{gir::split(body, f.make_out(split_mod), ctx)};
-    const auto tuple{UNWRAP(sema::tuple_of(frame.layout))};
+    const auto tuple{UNWRAP(types::tuple_of(frame.layout))};
     REQUIRE(tuple.fields.size() == 3);
     CHECK(tuple.fields[1].get() == &f.i32);
     CHECK(tuple.fields[2].get() == &f.address);
@@ -266,10 +266,10 @@ TEST_CASE("a frame measures as the layout its split settled on") {
     const auto frame{gir::split(body, f.make_out(split_mod), ctx)};
 
     auto& made{ctx.make_frame("count")};
-    CHECK_FALSE(sema::frame_layout(made));
+    CHECK_FALSE(types::frame_layout(made));
     CHECK(made.to_string() == "@Frame(count)");
     CHECK(&made != &ctx.make_frame("count"));
-    sema::settle_frame(made, frame.layout);
+    types::settle_frame(made, frame.layout);
 
     const auto layout{codegen::type_layout::resolve(ctx.target_opts.triple_str)};
     CHECK(gir::size_of(made, layout) == 16);
@@ -309,7 +309,7 @@ TEST_CASE("a split body runs to the end over several calls, and cancels at a sus
                   fn->set_linkage(gir::linkage::INTERNAL);
                   const auto frame{gir::split(body, *fn, ctx)};
                   CHECK(frame.resume_points == 1);
-                  CHECK(UNWRAP(sema::tuple_of(frame.layout)).fields.size() == 4);
+                  CHECK(UNWRAP(types::tuple_of(frame.layout)).fields.size() == 4);
               }
               CHECK(gir::format_violations(gir::verify(mod)).empty());
           }) == 161);
@@ -323,7 +323,7 @@ TEST_CASE("what two branches keep across their suspends shares one space") {
     gir::module_t bodies{root, ctx.arena, ctx.pool.intern()};
     gir::module_t split_mod{root, ctx.arena, ctx.pool.intern()};
     auto&         body{f.make_body(bodies, {&f.i32})};
-    auto&         bytes{ctx.get_array(sema::types::mut::MUTABLE, false, 5, ctx.get_int(8, false))};
+    auto&         bytes{ctx.get_array(types::mut::MUTABLE, false, 5, ctx.get_int(8, false))};
 
     // The left branch keeps a temporary, and the right a 5-byte slot
     auto&        start{body.add_segment()};
@@ -353,7 +353,7 @@ TEST_CASE("what two branches keep across their suspends shares one space") {
     DISCARD(b.emit_return(f.number(-2)));
 
     const auto layout{codegen::type_layout::resolve(ctx.target_opts.triple_str)};
-    const auto measure{[&](const sema::type& type) -> stdx::option<gir::measured> {
+    const auto measure{[&](const types::type& type) -> stdx::option<gir::measured> {
         return gir::measured{.size  = gir::size_of(type, layout),
                              .align = gir::align_of(type, layout)};
     }};
@@ -361,13 +361,13 @@ TEST_CASE("what two branches keep across their suspends shares one space") {
     // Unmeasured, each keeps a field of its own
     gir::module_t apart_mod{root, ctx.arena, ctx.pool.intern()};
     const auto    apart{gir::split(body, f.make_out(apart_mod), ctx)};
-    CHECK(UNWRAP(sema::tuple_of(apart.layout)).fields.size() == 4);
+    CHECK(UNWRAP(types::tuple_of(apart.layout)).fields.size() == 4);
 
     // Measured, they share a space laid out as the `i32` padded to 8 bytes
     const auto frame{gir::split(body, f.make_out(split_mod), ctx, {}, measure)};
-    const auto tuple{UNWRAP(sema::tuple_of(frame.layout))};
+    const auto tuple{UNWRAP(types::tuple_of(frame.layout))};
     REQUIRE(tuple.fields.size() == 3);
-    const auto space{UNWRAP(sema::tuple_of(*tuple.fields[2]))};
+    const auto space{UNWRAP(types::tuple_of(*tuple.fields[2]))};
     REQUIRE(space.fields.size() == 2);
     CHECK(space.fields[0].get() == &f.i32);
     CHECK(gir::size_of(*tuple.fields[2], layout) == 8);
@@ -386,12 +386,12 @@ TEST_CASE("what lives together across a suspend keeps a space each") {
     build_one_suspend(f, body);
 
     const auto layout{codegen::type_layout::resolve(ctx.target_opts.triple_str)};
-    const auto measure{[&](const sema::type& type) -> stdx::option<gir::measured> {
+    const auto measure{[&](const types::type& type) -> stdx::option<gir::measured> {
         return gir::measured{.size  = gir::size_of(type, layout),
                              .align = gir::align_of(type, layout)};
     }};
     const auto frame{gir::split(body, f.make_out(split_mod), ctx, {}, measure)};
-    CHECK(UNWRAP(sema::tuple_of(frame.layout)).fields.size() == 4);
+    CHECK(UNWRAP(types::tuple_of(frame.layout)).fields.size() == 4);
     CHECK(gir::format_violations(gir::verify(split_mod)).empty());
 }
 

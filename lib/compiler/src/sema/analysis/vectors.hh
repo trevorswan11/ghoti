@@ -9,13 +9,13 @@
 #include <stdx/types.hh>
 
 #include "compiler/gir/instruction.hh"
-#include "compiler/ip/index.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -24,20 +24,20 @@ class vectors {
     explicit vectors(analyzer& a) noexcept : a_{a} {}
 
     // The vector a value of `type` reads as, directly or through a reference
-    [[nodiscard]] auto vector_read(sema::type& type) -> stdx::option<sema::type&>;
+    [[nodiscard]] auto vector_read(types::type& type) -> stdx::option<types::type&>;
     // A known vector's lanes, none when it isn't known
     [[nodiscard]] auto lanes_of(const operand& op, u32 len) -> stdx::option<std::vector<ip::index>>;
     // `@splat` into an array, every element a copy of `scalar`
-    [[nodiscard]] auto splat_array(const operand& scalar, sema::type& array, const source& src)
+    [[nodiscard]] auto splat_array(const operand& scalar, types::type& array, const source& src)
         -> result<operand>;
     // Stores `fill` into every element of the array at `slot` with a runtime loop
-    auto fill_array(gir::local_id slot, sema::type& array, const gir::value& fill) -> void;
+    auto fill_array(gir::local_id slot, types::type& array, const gir::value& fill) -> void;
     // `scalar` in every lane of `vector`
-    [[nodiscard]] auto splat(const operand& scalar, sema::type& vector, const source& src)
+    [[nodiscard]] auto splat(const operand& scalar, types::type& vector, const source& src)
         -> result<operand>;
     // An operand of a lane operator, a scalar taking every lane
     [[nodiscard]] auto
-    vector_operand(const operand& op, sema::type& lane, u32 len, const source& src)
+    vector_operand(const operand& op, types::type& lane, u32 len, const source& src)
         -> result<operand>;
     // A lane operand at runtime, where a known scalar is splat rather than built lane by lane
     [[nodiscard]] auto runtime_lanes(const operand& given,
@@ -48,9 +48,10 @@ class vectors {
     // Records that a value built at runtime is known, for vector folds
     auto remember_built(const gir::value& built, ip::index known) -> void;
     // A conversion into or out of a vector, none when the types don't pair up
-    [[nodiscard]] auto
-    coerce_vector(const operand& op, const sema::type& from, sema::type& target, const source& src)
-        -> result<stdx::option<operand>>;
+    [[nodiscard]] auto coerce_vector(const operand&     op,
+                                     const types::type& from,
+                                     types::type&       target,
+                                     const source&      src) -> result<stdx::option<operand>>;
     // An operator applied lane by lane
     [[nodiscard]] auto vector_binary(const binary_info& info,
                                      const operand&     lhs,
@@ -79,7 +80,7 @@ class vectors {
   private:
     // `@maskedLoad` from compile-time memory, lane by lane
     [[nodiscard]] auto masked_load_comptime(gsl::span<const operand> given,
-                                            sema::type&              lane,
+                                            types::type&             lane,
                                             const source&            src) -> result<operand>;
     // A lane builtin's diagnostic, named for the builtin
     [[nodiscard]] auto lane_error(syntax::builtin_t which, std::string message, const source& src)

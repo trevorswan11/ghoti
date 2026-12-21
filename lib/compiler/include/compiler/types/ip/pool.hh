@@ -14,8 +14,8 @@
 #include <stdx/variant.hh>
 
 #include "compiler/arena.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/sema/type.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/type.hh"
 #include "support/big_int.hh"
 #include "support/float128.hh"
 #include "support/int128.hh"
@@ -127,8 +127,8 @@ using value_data = stdx::variant<i64,
                                  no_type_value>;
 
 struct value {
-    value_data                data;
-    stdx::option<sema::type&> type;
+    value_data                 data;
+    stdx::option<types::type&> type;
 };
 
 // One per compilation: every type and every interned value, each named by its `index`.
@@ -158,24 +158,24 @@ class pool {
     auto freeze() -> void;
 
     // The type `key` names, created unresolved the first time it is asked for
-    [[nodiscard]] auto type_for(const sema::types::key_t& key) -> gsl::not_null<sema::type*>;
+    [[nodiscard]] auto type_for(const types::key_t& key) -> gsl::not_null<types::type*>;
     // The type `key` names if this pool or a parent has created it
-    [[nodiscard]] auto find_type(const sema::types::key_t& key) const -> stdx::option<sema::type&>;
-    [[nodiscard]] auto type_at(index i) const noexcept -> sema::type&;
+    [[nodiscard]] auto find_type(const types::key_t& key) const -> stdx::option<types::type&>;
+    [[nodiscard]] auto type_at(index i) const noexcept -> types::type&;
     [[nodiscard]] auto is_type(index i) const noexcept -> bool;
 
     // The value `data` of `type`, interned once. A float is interned as the bits it was given
-    [[nodiscard]] auto intern(value_data data, stdx::option<sema::type&> type = stdx::none)
+    [[nodiscard]] auto intern(value_data data, stdx::option<types::type&> type = stdx::none)
         -> index;
     [[nodiscard]] auto value_at(index i) const noexcept -> const value&;
 
   private:
     struct entry {
-        stdx::option<sema::type&> type_entry; // set for a type, none for a value
-        u32                       value_slot{0};
+        stdx::option<types::type&> type_entry; // set for a type, none for a value
+        u32                        value_slot{0};
     };
 
-    using type_key_map_t  = ankerl::unordered_dense::map<sema::types::key_t, index>;
+    using type_key_map_t  = ankerl::unordered_dense::map<types::key_t, index>;
     using value_key_map_t = ankerl::unordered_dense::
         map<std::string, index, stdx::string_transparent_hash, stdx::string_transparent_eq>;
 

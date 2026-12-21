@@ -17,16 +17,16 @@
 #include "compiler/gir/const_value.hh"
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
-#include "compiler/ip/index.hh"
 #include "compiler/module/module.hh"
-#include "compiler/sema/alignment.hh"
-#include "compiler/sema/type.hh"
+#include "compiler/types/alignment.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::gir {
 
 struct global_decl {
     std::string         name;
-    sema::type&         type;
+    types::type&        type;
     stdx::option<value> init_value;
     // An aggregate or other folded initializer, which has no operand form
     stdx::option<ip::index>              const_init;
@@ -37,12 +37,12 @@ struct global_decl {
     bool                                 is_thread_local{false};
     bool                                 is_weak{false};
     stdx::option<ast::symbol_visibility> visibility{};
-    stdx::option<sema::alignment>        alignment{};
+    stdx::option<types::alignment>       alignment{};
 };
 
 struct type_decl {
     std::string name;
-    sema::type& type;
+    types::type& type;
 };
 
 // A symbol the module imports from an `extern("lib", ...)` library
@@ -82,15 +82,15 @@ class module_t {
                                    [&](const auto fn) { return fn->get_name() == name; });
     }
 
-    auto add_type(std::string name, sema::type& type) -> type_decl&;
+    auto add_type(std::string name, types::type& type) -> type_decl&;
     auto add_global(std::string         name,
-                    sema::type&         type,
+                    types::type&        type,
                     bool                is_const,
                     stdx::option<value> init     = stdx::none,
                     gir::linkage        linkage  = linkage::INTERNAL,
                     std::string         abi_name = "c") -> global_decl&;
     auto add_function(std::string  name,
-                      sema::type&  type,
+                      types::type& type,
                       bool         is_test     = false,
                       bool         is_comptime = false,
                       bool         is_variadic = false,

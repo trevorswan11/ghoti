@@ -10,11 +10,11 @@
 #include <stdx/utility.hh>
 
 #include "compiler/arena.hh"
-#include "compiler/sema/type.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::ip { class pool; } // namespace ghoti::ip
 
-namespace ghoti::sema {
+namespace ghoti::types {
 
 // All associated type lifetimes are tied to the pool, which interns them as `ip` entries
 //
@@ -114,4 +114,4 @@ class type_pool {
     stdx::box<ip::pool> intern_;
 };
 
-} // namespace ghoti::sema
+} // namespace ghoti::types

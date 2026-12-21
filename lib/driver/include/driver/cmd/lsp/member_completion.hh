@@ -4,8 +4,8 @@
 
 #include "compiler/module/module.hh"
 #include "compiler/sema/context.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/names.hh"
+#include "compiler/types/names.hh"
+#include "compiler/types/type.hh"
 #include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/relations.hh"
@@ -22,18 +22,18 @@ namespace ghoti::lsp {
 [[nodiscard]] auto
 receiver_member_completions(const mod::module_manager&                  manager,
                             const relation_index&                       relations,
-                            const sema::type_name_map&                  type_names,
+                            const types::type_name_map&                 type_names,
                             const mod::module_t&                        module,
                             const completion_context&                   context,
                             stdx::option<const sema::applied_impl_map&> applied = stdx::none)
     -> json;
 
 // After a `.` with no receiver: the variants and static members of the type expected there
-[[nodiscard]] auto implicit_member_completions(const mod::module_manager& manager,
-                                               const relation_index&      relations,
-                                               const sema::type_name_map& type_names,
-                                               const mod::module_t&       module,
-                                               const completion_context&  context) -> json;
+[[nodiscard]] auto implicit_member_completions(const mod::module_manager&  manager,
+                                               const relation_index&       relations,
+                                               const types::type_name_map& type_names,
+                                               const mod::module_t&        module,
+                                               const completion_context&   context) -> json;
 
 // Unlisted fields a struct pattern `.|` or `with .{ ... }` `.` can name, from the brace's type
 [[nodiscard]] auto struct_field_completions(const mod::module_t&      module,

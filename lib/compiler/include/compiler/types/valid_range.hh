@@ -7,7 +7,7 @@
 #include "support/big_int.hh"
 #include "support/int128.hh"
 
-namespace ghoti::sema {
+namespace ghoti::types {
 
 // The values a scalar `bits` wide may hold: `start..=end`, wrapping past the top when `start > end`
 struct valid_range {
@@ -41,4 +41,4 @@ struct valid_range {
 [[nodiscard]] auto covering_range(gsl::span<const big_int> values, u16 bits)
     -> stdx::option<valid_range>;
 
-} // namespace ghoti::sema
+} // namespace ghoti::types

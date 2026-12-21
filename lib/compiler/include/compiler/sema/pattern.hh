@@ -12,7 +12,7 @@
 
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
-#include "compiler/sema/type.hh"
+#include "compiler/types/type.hh"
 #include "support/big_int.hh"
 
 namespace ghoti::sema {
@@ -43,7 +43,7 @@ using node_ptr = stdx::nullable_box<node>;
 struct child {
     usize            index{0};
     std::string_view name{};
-    type&            value_type;
+    types::type&     value_type;
     bool             bit_packed{false};
     node_ptr         pattern{};
 };
@@ -51,7 +51,7 @@ struct child {
 // A name a pattern binds, and what it would bind before the capture's modifier applies
 struct capture_site {
     ast::capture_t capture;
-    type&          value_type;
+    types::type&   value_type;
     bool           place_is_const{false};
     bool           place_is_bit_packed{false};
     // Reached through a reference or pointer, whose memory is its own, whatever holds it
@@ -63,7 +63,7 @@ struct capture_site {
 struct node {
     node_kind                  kind{node_kind::WILDCARD};
     stdx::option<ast::node_id> source{};
-    gsl::not_null<type*>       value_type;
+    gsl::not_null<types::type*> value_type;
     usize                      index{0};
     std::string_view           name{};
     std::vector<child>         children{};
@@ -99,7 +99,7 @@ struct occurrence {
     step_kind            step{step_kind::ROOT};
     usize                index{0};
     std::string_view     name{};
-    gsl::not_null<type*> value_type;
+    gsl::not_null<types::type*> value_type;
     bool                 bit_packed{false};
 };
 
@@ -157,14 +157,14 @@ struct decision_tree {
 
 // One of the values a match on several values lists, named when the list names them
 struct subject {
-    gsl::not_null<type*> value_type;
+    gsl::not_null<types::type*> value_type;
     std::string_view     name{};
 };
 
 // Compiles first-match-wins rows into a tree. A row no path reaches can never match, and a `FAIL`
 // node a path reaches is a value no row covers.
 [[nodiscard]] auto compile(gsl::span<const row_input> rows,
-                           type&                      scrutinee_type,
+                           types::type&               scrutinee_type,
                            u32                        target_ptr_bits) -> decision_tree;
 
 // The same over several values, each row a `SUBJECTS` node or `_`

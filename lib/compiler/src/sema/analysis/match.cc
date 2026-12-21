@@ -24,8 +24,6 @@
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/gir/instruction.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/helpers.hh"
@@ -33,12 +31,14 @@
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/fixes.hh"
 #include "compiler/sema/pattern.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/aggregates.hh"
-#include "compiler/sema/type/conversions.hh"
-#include "compiler/sema/type/kinds.hh"
-#include "compiler/sema/type/numbers.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/aggregates.hh"
+#include "compiler/types/conversions.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/kinds.hh"
+#include "compiler/types/numbers.hh"
+#include "compiler/types/type.hh"
 #include "index.hh"
 #include "packed.hh"
 #include "support/big_int.hh"
@@ -77,7 +77,7 @@ auto mark_bit_packed(pattern::node& n) -> void {
     for (auto& sub : n.children) { mark_bit_packed(*sub.pattern); }
 }
 
-[[nodiscard]] auto make_node(pattern::node_kind kind, sema::type& type) -> pattern::node_ptr {
+[[nodiscard]] auto make_node(pattern::node_kind kind, types::type& type) -> pattern::node_ptr {
     auto out{stdx::make_nullable_box<pattern::node>(
         pattern::node{.source = stdx::none, .value_type = &type})};
     out->kind = kind;
@@ -87,7 +87,7 @@ auto mark_bit_packed(pattern::node& n) -> void {
 // Whether two alternatives bind the same names with the same types
 [[nodiscard]] auto same_names(const auto& lhs, const auto& rhs) -> bool {
     return std::ranges::equal(lhs, rhs, [](const auto& l, const auto& r) {
-        return l.first == r.first && sema::is_same_unqualified(*l.second, *r.second);
+        return l.first == r.first && types::is_same_unqualified(*l.second, *r.second);
     });
 }
 
@@ -134,9 +134,9 @@ struct arm_rows {
 }
 
 // The smallest and largest values of an integer type, for a range pattern with an open end
-[[nodiscard]] auto int_bounds(const sema::type& t, u32 ptr_bits) -> std::pair<big_int, big_int> {
-    const u32  bits{t.get_kind() == sema::type_kind::INT ? sema::int_width(t) : ptr_bits};
-    const bool is_signed{sema::is_signed_integer(t)};
+[[nodiscard]] auto int_bounds(const types::type& t, u32 ptr_bits) -> std::pair<big_int, big_int> {
+    const u32  bits{t.get_kind() == types::type_kind::INT ? types::int_width(t) : ptr_bits};
+    const bool is_signed{types::is_signed_integer(t)};
     return {big_int::min_of(bits, is_signed), big_int::max_of(bits, is_signed)};
 }
 
@@ -206,11 +206,11 @@ auto match::pattern_operand(gsl::span<const inst_id> body, const source& src) ->
     return value;
 }
 
-auto match::pattern_value(gsl::span<const inst_id> body, sema::type& type, const source& src)
+auto match::pattern_value(gsl::span<const inst_id> body, types::type& type, const source& src)
     -> result<ip::index> {
     const auto known{TRY(pattern_operand(body, src))};
-    if (type.get_kind() == sema::type_kind::ARRAY &&
-        a_.type_of(known).get_kind() == sema::type_kind::ARRAY) {
+    if (type.get_kind() == types::type_kind::ARRAY &&
+        a_.type_of(known).get_kind() == types::type_kind::ARRAY) {
         return a_.comp_.report(
             a_.u_,
             src,
@@ -231,7 +231,7 @@ auto match::pattern_capture(inst_id pat) const -> const ast::capture_t& {
     return tree.get_as<ast::capture_pattern_expr>(id).capture;
 }
 
-auto match::pattern_node(inst_id pat, sema::type& type, bool place_is_const, bool top_level)
+auto match::pattern_node(inst_id pat, types::type& type, bool place_is_const, bool top_level)
     -> result<pattern::node_ptr> {
     const auto& src{a_.src_of(pat)};
     auto&       pool{a_.comp_.constants()};
@@ -270,7 +270,7 @@ auto match::pattern_node(inst_id pat, sema::type& type, bool place_is_const, boo
     }};
 
     // A `&T` is looked through by everything but a capture of the reference itself
-    if (const auto referenced{type.get_data().as_opt<sema::types::reference>()};
+    if (const auto referenced{type.get_data().as_opt<types::reference>()};
         referenced && t != tag::pat_capture && t != tag::pat_wildcard) {
         if (t == tag::pat_bound) {
             const auto& d{a_.mod().data_of(pat)};
@@ -310,7 +310,7 @@ auto match::pattern_node(inst_id pat, sema::type& type, bool place_is_const, boo
         const auto  inner_pat{*as_inst(d.bin.lhs)};
 
         // `.ok |x|` reads like it binds the payload, but binds the whole union
-        if (const auto ut{type.get_data().as_opt<sema::types::union_t>()};
+        if (const auto ut{type.get_data().as_opt<types::union_t>()};
             ut && a_.mod().tag_of(inner_pat) == tag::pat_value) {
             auto       rec{a_.record(inner_pat)};
             const auto body{rec.body_field()};
@@ -319,7 +319,7 @@ auto match::pattern_node(inst_id pat, sema::type& type, bool place_is_const, boo
                 const auto at{std::ranges::find(ut->field_names, name)};
                 if (at != ut->field_names.end() &&
                     ut->type_at(static_cast<usize>(at - ut->field_names.begin())).get_kind() !=
-                        sema::type_kind::VOID_) {
+                        types::type_kind::VOID_) {
                     return a_.comp_.report(
                         a_.u_,
                         a_.src_of(inner_pat),
@@ -346,7 +346,7 @@ auto match::pattern_node(inst_id pat, sema::type& type, bool place_is_const, boo
         const auto body{rec.body_field()};
 
         // `.name` against a tagged union names one of its fields
-        if (const auto ut{type.get_data().as_opt<sema::types::union_t>()}) {
+        if (const auto ut{type.get_data().as_opt<types::union_t>()}) {
             ASSERT(!ut->is_untagged && !body.empty(),
                    "only a tagged union is matched, by a variant pattern with its name");
 
@@ -367,7 +367,7 @@ auto match::pattern_node(inst_id pat, sema::type& type, bool place_is_const, boo
                     body.first(static_cast<usize>(std::distance(body.begin(), at))))));
                 const auto object{a_.comptime_value(TRY(a_.resolve(object_ref, src)))};
                 if (object && pool.is_type(*object) &&
-                    sema::is_same_unqualified(pool.type_at(*object), type)) {
+                    types::is_same_unqualified(pool.type_at(*object), type)) {
                     name = field_name;
                 }
             }
@@ -384,7 +384,7 @@ auto match::pattern_node(inst_id pat, sema::type& type, bool place_is_const, boo
             auto       out{make_node(pattern::node_kind::VARIANT, type)};
             out->index = index;
             out->name  = ut->field_names[index];
-            if (payload.get_kind() != sema::type_kind::VOID_) {
+            if (payload.get_kind() != types::type_kind::VOID_) {
                 out->children.emplace_back(index,
                                            out->name,
                                            payload,
@@ -396,8 +396,8 @@ auto match::pattern_node(inst_id pat, sema::type& type, bool place_is_const, boo
         }
 
         // A string against bytes tests them one by one
-        const bool bytes{type.get_kind() == sema::type_kind::SLICE ||
-                         type.get_kind() == sema::type_kind::ARRAY};
+        const bool bytes{type.get_kind() == types::type_kind::SLICE ||
+                         type.get_kind() == types::type_kind::ARRAY};
         if (bytes && !body.empty() && a_.mod().tag_of(body.front()) == tag::str) {
             const auto text{TRY(pattern_operand(body, src))};
             if (const auto known{a_.comptime_value(text)}) {
@@ -406,7 +406,8 @@ auto match::pattern_node(inst_id pat, sema::type& type, bool place_is_const, boo
         }
 
         // A float arm matches when the subject `==` its literal, rounded first
-        if (sema::is_float(type.get_kind()) || type.get_kind() == sema::type_kind::COMPTIME_FLOAT) {
+        if (types::is_float(type.get_kind()) ||
+            type.get_kind() == types::type_kind::COMPTIME_FLOAT) {
             const auto known{TRY(known_pattern(body, type, src))};
             if (known && !a_.float_arms_.empty() && !a_.float_arms_.back().insert(*known).second) {
                 return a_.comp_.report(a_.u_,
@@ -419,7 +420,7 @@ auto match::pattern_node(inst_id pat, sema::type& type, bool place_is_const, boo
             return opaque_pattern(pat, type, top_level);
         }
 
-        if (type.get_data().is<sema::types::struct_t>() || bytes) {
+        if (type.get_data().is<types::struct_t>() || bytes) {
             return a_.comp_.report(
                 a_.u_,
                 src,
@@ -432,7 +433,7 @@ auto match::pattern_node(inst_id pat, sema::type& type, bool place_is_const, boo
         if (!known) { return opaque_pattern(pat, type, top_level); }
         if (pool.is_type(*known)) {
             // Only a type is matched against a type
-            if (type.get_kind() != sema::type_kind::TYPE) {
+            if (type.get_kind() != types::type_kind::TYPE) {
                 return a_.comp_.report(a_.u_,
                                        src,
                                        sema::error::ILLEGAL_MATCH_PATTERN,
@@ -443,7 +444,7 @@ auto match::pattern_node(inst_id pat, sema::type& type, bool place_is_const, boo
         }
         const auto  value{*known};
         const auto& data{pool.value_at(value).data};
-        if (type.get_kind() == sema::type_kind::BOOL) {
+        if (type.get_kind() == types::type_kind::BOOL) {
             auto out{make_node(pattern::node_kind::BOOL_VALUE, type)};
             out->boolean = *data.as_opt<bool>();
             return out;
@@ -451,7 +452,7 @@ auto match::pattern_node(inst_id pat, sema::type& type, bool place_is_const, boo
 
         const auto number{int_of(pool, value)};
         if (!number) { return opaque_pattern(pat, type, true); }
-        if (type.get_kind() == sema::type_kind::ENUM) {
+        if (type.get_kind() == types::type_kind::ENUM) {
             const auto n{a_.comp_.nominal_of(type)};
             ASSERT(n, "Sema declares every nominal type it reaches");
 
@@ -459,13 +460,13 @@ auto match::pattern_node(inst_id pat, sema::type& type, bool place_is_const, boo
             if (at == n->enum_values.end()) { return opaque_pattern(pat, type, true); }
             auto out{make_node(pattern::node_kind::ENUM_VALUE, type)};
             out->index = static_cast<usize>(at - n->enum_values.begin());
-            out->name  = type.get_data().as<sema::types::enum_t>().variant_names[out->index];
+            out->name  = type.get_data().as<types::enum_t>().variant_names[out->index];
             out->lo    = *number;
             out->hi    = *number;
             return out;
         }
 
-        if (!sema::is_integer(type.get_kind())) { return opaque_pattern(pat, type, true); }
+        if (!types::is_integer(type.get_kind())) { return opaque_pattern(pat, type, true); }
 
         auto out{make_node(pattern::node_kind::INT_RANGE, type)};
         out->lo = *number;
@@ -474,10 +475,10 @@ auto match::pattern_node(inst_id pat, sema::type& type, bool place_is_const, boo
     }
     case tag::pat_range: {
         // A float range is compared at runtime, like a float value
-        if (sema::is_float(type.get_kind())) { return opaque_pattern(pat, type, top_level); }
+        if (types::is_float(type.get_kind())) { return opaque_pattern(pat, type, top_level); }
 
         // An untyped number is compared to both ends, which it has no type to bound
-        if (type.get_kind() == sema::type_kind::COMPTIME_INT) {
+        if (type.get_kind() == types::type_kind::COMPTIME_INT) {
             auto range{a_.record(pat)};
             if (range.body_field().empty() || range.body_field().empty()) {
                 return a_.comp_.report(
@@ -488,7 +489,7 @@ auto match::pattern_node(inst_id pat, sema::type& type, bool place_is_const, boo
             }
             return opaque_pattern(pat, type, top_level);
         }
-        if (!sema::is_integer(type.get_kind())) {
+        if (!types::is_integer(type.get_kind())) {
             return a_.comp_.report(
                 a_.u_,
                 src,
@@ -549,7 +550,7 @@ auto match::pattern_node(inst_id pat, sema::type& type, bool place_is_const, boo
     }
     case tag::pat_deref: {
         // A pointer is opaque to every other pattern, so `^pat` is how one matches what it reaches
-        if (const auto ptr{type.get_data().as_opt<sema::types::pointer>()}) {
+        if (const auto ptr{type.get_data().as_opt<types::pointer>()}) {
             auto&      pointee{ptr->underlying};
             const auto inner{TRY(through(true, !type.is_constant()))};
             ++a_.deref_depth_;
@@ -583,7 +584,7 @@ auto match::pattern_node(inst_id pat, sema::type& type, bool place_is_const, boo
     UNREACHABLE("AstGen builds only the patterns analyzed above");
 }
 
-auto match::known_pattern(gsl::span<const inst_id> body, sema::type& type, const source& src)
+auto match::known_pattern(gsl::span<const inst_id> body, types::type& type, const source& src)
     -> result<stdx::option<ip::index>> {
     // A value only known at runtime leaves nothing of its attempt behind
     const auto before{a_.comp_.speculate()};
@@ -617,7 +618,7 @@ auto match::known_pattern(gsl::span<const inst_id> body, sema::type& type, const
 
         // `.name` names a variant the enum doesn't have
         if (const auto literal{known.as_opt<enum_literal>()};
-            literal && type.get_kind() == sema::type_kind::ENUM) {
+            literal && type.get_kind() == types::type_kind::ENUM) {
             return a_.comp_.report(a_.u_,
                                    src,
                                    sema::error::UNDECLARED_IDENTIFIER,
@@ -640,7 +641,7 @@ auto match::known_pattern(gsl::span<const inst_id> body, sema::type& type, const
     return stdx::option<ip::index>{TRY(a_.require_comptime(*typed, src))};
 }
 
-auto match::opaque_pattern(inst_id pat, sema::type& type, bool top_level)
+auto match::opaque_pattern(inst_id pat, types::type& type, bool top_level)
     -> result<pattern::node_ptr> {
     const auto& src{a_.src_of(pat)};
     if (!top_level) {
@@ -657,14 +658,14 @@ auto match::opaque_pattern(inst_id pat, sema::type& type, bool top_level)
     return out;
 }
 
-auto match::string_pattern(inst_id pat, ip::index text, sema::type& type)
+auto match::string_pattern(inst_id pat, ip::index text, types::type& type)
     -> result<pattern::node_ptr> {
     const auto& src{a_.src_of(pat)};
     const auto  bytes{a_.comp_.constants().value_at(text).data.as_opt<std::string>()};
-    auto&       byte{type.get_kind() == sema::type_kind::SLICE
-                         ? type.get_data().as<sema::types::slice>().underlying
-                         : type.get_data().as<sema::types::array>().underlying};
-    const auto  byte_info{sema::as_integer(byte)};
+    auto&       byte{type.get_kind() == types::type_kind::SLICE
+                         ? type.get_data().as<types::slice>().underlying
+                         : type.get_data().as<types::array>().underlying};
+    const auto  byte_info{types::as_integer(byte)};
     if (!bytes || !byte_info || byte_info->bits != 8 || byte_info->is_signed) {
         return a_.comp_.report(a_.u_,
                                src,
@@ -681,7 +682,7 @@ auto match::string_pattern(inst_id pat, ip::index text, sema::type& type)
         each->children.emplace_back(i, "", byte, false, std::move(element));
     }
 
-    if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
+    if (const auto arr{type.get_data().as_opt<types::array>()}) {
         if (arr->len != bytes->size()) {
             return a_.comp_.report(a_.u_,
                                    src,
@@ -694,7 +695,7 @@ auto match::string_pattern(inst_id pat, ip::index text, sema::type& type)
         return each;
     }
 
-    auto& usize_type{a_.builtin(sema::type_kind::USIZE)};
+    auto& usize_type{a_.builtin(types::type_kind::USIZE)};
     auto  len{make_node(pattern::node_kind::INT_RANGE, usize_type)};
     len->lo = big_int{u128{bytes->size()}};
     len->hi = len->lo;
@@ -713,7 +714,7 @@ auto match::string_pattern(inst_id pat, ip::index text, sema::type& type)
 
 auto match::opaque_test(const gir::value& subject, inst_id pat) -> result<gir::value> {
     const auto& src{a_.src_of(pat)};
-    auto&       bool_type{a_.builtin(sema::type_kind::BOOL)};
+    auto&       bool_type{a_.builtin(types::type_kind::BOOL)};
     auto&       subject_type{*subject.type};
     const auto  side{[&](gsl::span<const inst_id> body) -> result<gir::value> {
         const auto out{TRY(a_.analyze_body(body))};
@@ -804,7 +805,7 @@ auto match::known_opaque(const pattern::node& node, ip::index value, const sourc
     return true;
 }
 
-auto match::aggregate_pattern(inst_id pat, sema::type& type, bool place_is_const)
+auto match::aggregate_pattern(inst_id pat, types::type& type, bool place_is_const)
     -> result<pattern::node_ptr> {
     const auto& src{a_.src_of(pat)};
     auto        rec{a_.record(pat)};
@@ -812,7 +813,7 @@ auto match::aggregate_pattern(inst_id pat, sema::type& type, bool place_is_const
     // A qualified pattern names the type it matches, which is the matched value's
     if (const auto qualifier{rec.body_field()}; !qualifier.empty()) {
         auto& named_type{*TRY(a_.eval_type(qualifier, src))};
-        if (!sema::is_same_unqualified(named_type, type)) {
+        if (!types::is_same_unqualified(named_type, type)) {
             return a_.comp_.report(a_.u_,
                                    src,
                                    sema::error::ILLEGAL_MATCH_PATTERN,
@@ -845,7 +846,7 @@ auto match::aggregate_pattern(inst_id pat, sema::type& type, bool place_is_const
         return ast::node_id{*entry.member};
     }};
 
-    if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
+    if (const auto arr{type.get_data().as_opt<types::array>()}) {
         for (usize i{0}; i < entries.size(); ++i) {
             if (const auto member{shorthand_at(i)}) {
                 return mismatch(*member,
@@ -880,7 +881,7 @@ auto match::aggregate_pattern(inst_id pat, sema::type& type, bool place_is_const
     }
 
     // A tuple's pattern lists a pattern for each element, as an array's does
-    if (const auto tuple{sema::tuple_of(type)}) {
+    if (const auto tuple{types::tuple_of(type)}) {
         for (usize i{0}; i < entries.size(); ++i) {
             if (const auto member{shorthand_at(i)}) {
                 return mismatch(*member,
@@ -916,8 +917,8 @@ auto match::aggregate_pattern(inst_id pat, sema::type& type, bool place_is_const
         return out;
     }
 
-    const auto st{type.get_data().as_opt<sema::types::struct_t>()};
-    const auto slice{type.get_data().as_opt<sema::types::slice>()};
+    const auto st{type.get_data().as_opt<types::struct_t>()};
+    const auto slice{type.get_data().as_opt<types::slice>()};
     if (!st && !slice) {
         return mismatch(src,
                         sema::error::ILLEGAL_MATCH_PATTERN,
@@ -960,8 +961,8 @@ auto match::aggregate_pattern(inst_id pat, sema::type& type, bool place_is_const
 
             const bool is_len{name == "len"};
             auto&      field_type{
-                is_len ? a_.builtin(sema::type_kind::USIZE)
-                       : a_.comp_.ctx().get_pointer(sema::types::mut::CONSTANT, slice->underlying)};
+                is_len ? a_.builtin(types::type_kind::USIZE)
+                       : a_.comp_.ctx().get_pointer(types::mut::CONSTANT, slice->underlying)};
             auto sub{TRY(pattern_node(sub_pat, field_type, place_is_const, false))};
             out->children.emplace_back(is_len ? SLICE_LEN_FIELD : SLICE_PTR_FIELD,
                                        name,
@@ -1003,10 +1004,10 @@ auto match::aggregate_pattern(inst_id pat, sema::type& type, bool place_is_const
     return out;
 }
 
-auto match::variant_pattern(inst_id pat, sema::type& type, bool place_is_const)
+auto match::variant_pattern(inst_id pat, types::type& type, bool place_is_const)
     -> result<pattern::node_ptr> {
     const auto& src{a_.src_of(pat)};
-    const auto  ut{type.get_data().as_opt<sema::types::union_t>()};
+    const auto  ut{type.get_data().as_opt<types::union_t>()};
     if (!ut) {
         return a_.comp_.report(a_.u_,
                                src,
@@ -1083,23 +1084,23 @@ auto match::variant_pattern(inst_id pat, sema::type& type, bool place_is_const)
     return out;
 }
 
-auto match::check_match_subject(const sema::type& type, const source& src) -> result<void> {
+auto match::check_match_subject(const types::type& type, const source& src) -> result<void> {
     const auto kind{type.get_kind()};
 
-    if (const auto ut{type.get_data().as_opt<sema::types::union_t>()}; ut && ut->is_untagged) {
+    if (const auto ut{type.get_data().as_opt<types::union_t>()}; ut && ut->is_untagged) {
         return a_.comp_.report(a_.u_,
                                src,
                                sema::error::TYPE_MISMATCH,
                                "Cannot match on an untagged union; it has no runtime tag");
     }
 
-    if (kind == sema::type_kind::VOID_ || kind == sema::type_kind::UNDEFINED) {
+    if (kind == types::type_kind::VOID_ || kind == types::type_kind::UNDEFINED) {
         return a_.comp_.report(
             a_.u_, src, sema::error::TYPE_MISMATCH, "Empty types cannot be matched on");
     }
 
-    if (kind == sema::type_kind::OPAQUE || kind == sema::type_kind::NORETURN ||
-        kind == sema::type_kind::NULLPTR) {
+    if (kind == types::type_kind::OPAQUE || kind == types::type_kind::NORETURN ||
+        kind == types::type_kind::NULLPTR) {
         return a_.comp_.report(
             a_.u_,
             src,
@@ -1130,7 +1131,7 @@ auto match::match_subject_of(ref operand_ref, bool comptime_match, const source&
     if (a_.is_aggregate_literal(scrutinee)) { scrutinee = TRY(a_.concrete(scrutinee, src)); }
     auto& scrutinee_type{a_.type_of(scrutinee)};
     if (scrutinee_type.is_poison()) { return stdx::err{stop::POISON}; }
-    if (scrutinee_type.get_kind() == sema::type_kind::POINTER) {
+    if (scrutinee_type.get_kind() == types::type_kind::POINTER) {
         return a_.comp_.report(
             a_.u_,
             src,
@@ -1147,7 +1148,7 @@ auto match::match_subject_of(ref operand_ref, bool comptime_match, const source&
     }
 
     // A compile-time reference into compile-time memory is matched on what the memory holds
-    if (a_.type_of(scrutinee).get_kind() == sema::type_kind::REFERENCE &&
+    if (a_.type_of(scrutinee).get_kind() == types::type_kind::REFERENCE &&
         (comptime_match || a_.is_comptime())) {
         const auto at{TRY(a_.memory_place(scrutinee, src))};
         if (!at) { return a_.comp_.needs_runtime(a_.u_, src); }
@@ -1155,15 +1156,15 @@ auto match::match_subject_of(ref operand_ref, bool comptime_match, const source&
     }
 
     auto&      matched_type{a_.type_of(scrutinee)};
-    const bool through_ref{matched_type.get_kind() == sema::type_kind::REFERENCE};
+    const bool through_ref{matched_type.get_kind() == types::type_kind::REFERENCE};
     // A compile-time reference was already read through above, which a `&` pattern names too
     auto&      given_type{a_.type_of(given)};
-    const auto ref_type{through_ref ? stdx::option<sema::type&>{matched_type}
-                        : given_type.get_kind() == sema::type_kind::REFERENCE
-                            ? stdx::option<sema::type&>{given_type}
+    const auto ref_type{through_ref ? stdx::option<types::type&>{matched_type}
+                        : given_type.get_kind() == types::type_kind::REFERENCE
+                            ? stdx::option<types::type&>{given_type}
                             : stdx::none};
 
-    auto& type{through_ref ? *sema::pointee_of(matched_type) : matched_type};
+    auto& type{through_ref ? *types::pointee_of(matched_type) : matched_type};
     TRY(check_match_subject(type, src));
     return match_subject{
         .operand_ref = operand_ref,
@@ -1317,7 +1318,7 @@ auto match::analyze_match(inst_id inst) -> result<operand> {
     auto&       type{*subject.type};
 
     // No set of arms covers every float, NaN among them, so a float match needs a `_` arm
-    const bool on_float{sema::is_float(type.get_kind())};
+    const bool on_float{types::is_float(type.get_kind())};
     if (on_float && !catch_all) {
         return a_.comp_.report(a_.u_,
                                src,
@@ -1331,9 +1332,9 @@ auto match::analyze_match(inst_id inst) -> result<operand> {
     })};
 
     // A type or an untyped number is only matched at compile time, by each pattern's value
-    const bool by_value{type.get_kind() == sema::type_kind::TYPE ||
-                        type.get_kind() == sema::type_kind::ENUM_LITERAL ||
-                        sema::is_comptime_numeric(type.get_kind())};
+    const bool by_value{type.get_kind() == types::type_kind::TYPE ||
+                        type.get_kind() == types::type_kind::ENUM_LITERAL ||
+                        types::is_comptime_numeric(type.get_kind())};
     if (by_value && (comptime_match || a_.is_comptime() || a_.comptime_value(scrutinee) ||
                      scrutinee.is<enum_literal>())) {
         if (unrolled) {
@@ -1345,12 +1346,12 @@ auto match::analyze_match(inst_id inst) -> result<operand> {
                     "An `unroll` arm can't list the values of '{}'; give the subject a type",
                     a_.comp_.ctx().type_display_name(type)));
         }
-        if (type.get_kind() == sema::type_kind::TYPE) { TRY(check_type_match(catch_all, src)); }
+        if (type.get_kind() == types::type_kind::TYPE) { TRY(check_type_match(catch_all, src)); }
         return match_by_value(arms, catch_all, scrutinee, type, src);
     }
 
-    if (!sema::is_value_type(type.get_kind()) || type.get_kind() == sema::type_kind::TYPE ||
-        sema::is_comptime_numeric(type.get_kind())) {
+    if (!types::is_value_type(type.get_kind()) || type.get_kind() == types::type_kind::TYPE ||
+        types::is_comptime_numeric(type.get_kind())) {
         return a_.comp_.report(
             a_.u_,
             src,
@@ -1630,16 +1631,16 @@ auto match::analyze_subjects_match(inst_id                       inst,
     const bool  comptime_match{(match_flags & flags::MATCH_COMPTIME) != 0};
 
     // A type or an untyped value is only matched at compile time, so every value must be known
-    stdx::option<sema::type&> by_value;
+    stdx::option<types::type&> by_value;
     for (const auto& s : subjects) {
         auto&      type{*s.type};
         const auto kind{type.get_kind()};
-        if (kind == sema::type_kind::TYPE || kind == sema::type_kind::ENUM_LITERAL ||
-            sema::is_comptime_numeric(kind)) {
+        if (kind == types::type_kind::TYPE || kind == types::type_kind::ENUM_LITERAL ||
+            types::is_comptime_numeric(kind)) {
             if (!by_value) { by_value.emplace(type); }
             continue;
         }
-        if (!sema::is_value_type(kind)) {
+        if (!types::is_value_type(kind)) {
             return a_.comp_.report(a_.u_,
                                    s.src,
                                    sema::error::TYPE_MISMATCH,
@@ -1752,8 +1753,8 @@ auto match::fold_match(const std::vector<match_arm>&                arms,
     const auto index{a_.comptime_value(*folded)};
     if (!index) { return stdx::option<operand>{}; }
     const auto kind{a_.type_of(*folded).get_kind()};
-    if (kind != sema::type_kind::BOOL && !sema::is_integer(kind) && !sema::is_float(kind) &&
-        !sema::is_comptime_numeric(kind)) {
+    if (kind != types::type_kind::BOOL && !types::is_integer(kind) && !types::is_float(kind) &&
+        !types::is_comptime_numeric(kind)) {
         return stdx::option<operand>{};
     }
 
@@ -1763,7 +1764,7 @@ auto match::fold_match(const std::vector<match_arm>&                arms,
 auto match::unroll_arm(std::vector<match_arm>&                      arms,
                        std::vector<std::vector<pattern::node_ptr>>& patterns,
                        u32                                          arm,
-                       sema::type&                                  type,
+                       types::type&                                 type,
                        const source&                                src) -> result<void> {
     auto&       pool{a_.comp_.constants()};
     const auto& written{*patterns[arm].front()};
@@ -1787,7 +1788,7 @@ auto match::unroll_arm(std::vector<match_arm>&                      arms,
         return {};
     }};
 
-    const auto ut{type.get_data().as_opt<sema::types::union_t>()};
+    const auto ut{type.get_data().as_opt<types::union_t>()};
     if (ut && !ut->is_untagged) {
         TRY(a_.comp_.require_fields(a_.u_, src, type));
         for (usize i{0}; i < ut->field_names.size(); ++i) {
@@ -1808,8 +1809,8 @@ auto match::unroll_arm(std::vector<match_arm>&                      arms,
             variant->children.emplace_back(i, variant->name, payload, false, std::move(sub));
             copies.emplace_back(std::move(variant), stdx::none);
         }
-    } else if (type.get_kind() == sema::type_kind::ENUM) {
-        const auto& et{type.get_data().as<sema::types::enum_t>()};
+    } else if (type.get_kind() == types::type_kind::ENUM) {
+        const auto& et{type.get_data().as<types::enum_t>()};
         if (et.non_exhaustive) {
             return a_.comp_.report(
                 a_.u_,
@@ -1827,13 +1828,13 @@ auto match::unroll_arm(std::vector<match_arm>&                      arms,
             value->hi    = n->enum_values[i];
             TRY(constant(std::move(value), pool.intern(n->enum_values[i], type)));
         }
-    } else if (type.get_kind() == sema::type_kind::BOOL) {
+    } else if (type.get_kind() == types::type_kind::BOOL) {
         for (const bool b : {true, false}) {
             auto value{make_node(pattern::node_kind::BOOL_VALUE, type)};
             value->boolean = b;
             TRY(constant(std::move(value), pool.intern(b, type)));
         }
-    } else if (sema::is_integer(type.get_kind())) {
+    } else if (types::is_integer(type.get_kind())) {
         const auto [lo, hi]{int_bounds(type, a_.comp_.ptr_bits())};
         const auto limit{a_.comp_.limits().unroll};
         if (hi - lo >= big_int{static_cast<i128>(limit)}) {
@@ -1921,7 +1922,7 @@ auto match::check_type_match(stdx::option<u32> catch_all, const source& src) -> 
 auto match::match_by_value(const std::vector<match_arm>& arms,
                            stdx::option<u32>             catch_all,
                            const operand&                scrutinee,
-                           sema::type&                   type,
+                           types::type&                  type,
                            const source&                 src) -> result<operand> {
     const auto literal{scrutinee.as_opt<enum_literal>()};
     const auto value{literal ? a_.literal_value(*literal)
@@ -2016,7 +2017,7 @@ auto match::match_by_value(const std::vector<match_arm>& arms,
         const auto body{rec.body_field()};
 
         // A type's arms name types, which are compared as they are
-        if (type.get_kind() == sema::type_kind::TYPE) {
+        if (type.get_kind() == types::type_kind::TYPE) {
             const auto known{a_.comptime_value(TRY(pattern_operand(body, a_.src_of(pat))))};
             if (!known || !pool.is_type(*known)) {
                 return a_.comp_.report(
@@ -2137,7 +2138,7 @@ auto match::known_match(const pattern::node&                                 nod
 
         return {};
     }};
-    const auto child_at{[&](usize index, sema::type& type) -> stdx::option<comptime_alias> {
+    const auto child_at{[&](usize index, types::type& type) -> stdx::option<comptime_alias> {
         if (!at) { return stdx::none; }
         auto inner{*at};
         inner.place.path.emplace_back(comptime_step{static_cast<u32>(index), &type});
@@ -2180,7 +2181,7 @@ auto match::known_match(const pattern::node&                                 nod
             // A string's length, and its bytes one by one
             if (const auto text{data.as_opt<std::string>()}) {
                 const auto                           bytes{*text};
-                auto&                                usize_type{a_.builtin(sema::type_kind::USIZE)};
+                auto& usize_type{a_.builtin(types::type_kind::USIZE)};
                 auto&                                byte{a_.comp_.ctx().get_int(8, false)};
                 std::vector<stdx::option<ip::index>> out;
                 for (const auto& c : node.children) {
@@ -2204,7 +2205,7 @@ auto match::known_match(const pattern::node&                                 nod
             if (!agg) { return stdx::err{undefined_match(src).error()}; }
 
             // A known slice's elements, its length, and the address of its elements
-            if (node.value_type->get_kind() == sema::type_kind::SLICE) {
+            if (node.value_type->get_kind() == types::type_kind::SLICE) {
                 std::vector<stdx::option<ip::index>> out;
                 for (const auto& c : node.children) {
                     if (node.kind == pattern::node_kind::ARRAY) {
@@ -2212,7 +2213,7 @@ auto match::known_match(const pattern::node&                                 nod
                                                                         : stdx::none);
                     } else if (c.index == SLICE_LEN_FIELD) {
                         out.emplace_back(pool.intern(u64{agg->elements.size()},
-                                                     a_.builtin(sema::type_kind::USIZE)));
+                                                     a_.builtin(types::type_kind::USIZE)));
                     } else if (c.index == pattern::SLICE_BYTES_FIELD_INDEX) {
                         out.emplace_back(value);
                     } else {
@@ -2329,7 +2330,7 @@ auto match::run_match(const std::vector<match_arm>&                 arms,
                                        "A match guard yields a `bool`; it can't return or break");
             }
             const auto passed{TRY(a_.coerce_to(*out.yielded,
-                                               a_.builtin(sema::type_kind::BOOL),
+                                               a_.builtin(types::type_kind::BOOL),
                                                src,
                                                {.what = use_site::kind::STORE}))};
             const auto known{TRY(a_.require_comptime(passed, src))};
@@ -2352,7 +2353,7 @@ auto match::comptime_scrutinee(ref operand_ref, const operand& scrutinee, const 
     -> result<stdx::option<comptime_alias>> {
     // A reference is taken apart in the memory it refers to
     auto& type{a_.type_of(scrutinee)};
-    if (type.get_kind() == sema::type_kind::REFERENCE) {
+    if (type.get_kind() == types::type_kind::REFERENCE) {
         const auto memory{TRY(a_.memory_place(scrutinee, src))};
         if (!memory) { return stdx::none; }
         const bool is_poly{type.is_poly() || TRY(names_poly_param(operand_ref, src))};
@@ -2396,13 +2397,13 @@ auto match::names_poly_param(ref r, const source& src) -> result<bool> {
 
 auto match::scrutinee_address(ref            operand_ref,
                               const operand& scrutinee,
-                              sema::type&    type,
+                              types::type&   type,
                               bool           aggregate,
                               bool           aliased,
                               const source&  src) -> result<match_root> {
     // A reference is taken apart where it points
     auto& scrutinee_type{a_.type_of(scrutinee)};
-    if (scrutinee_type.get_kind() == sema::type_kind::REFERENCE) {
+    if (scrutinee_type.get_kind() == types::type_kind::REFERENCE) {
         const auto ref_value{TRY(a_.as_runtime(scrutinee, src))};
         return match_root{.address = gir::value{ref_value.data, type},
                           .access  = {.is_const       = scrutinee_type.is_constant(),
@@ -2453,7 +2454,7 @@ auto match::scrutinee_address(ref            operand_ref,
 }
 
 auto match::capture_type(const pattern::capture_site& site, capture_access root)
-    -> result<gsl::not_null<sema::type*>> {
+    -> result<gsl::not_null<types::type*>> {
     const auto modifier{site.capture.modifier};
     if (!modifier.is_ref() && !modifier.is_ptr()) { return &site.value_type; }
 
@@ -2469,10 +2470,10 @@ auto match::capture_type(const pattern::capture_site& site, capture_access root)
 }
 
 auto match::alias_type(ast::type_modifier modifier,
-                       sema::type&        value_type,
+                       types::type&       value_type,
                        capture_access     access,
                        std::string_view   what,
-                       const source&      src) -> result<gsl::not_null<sema::type*>> {
+                       const source&      src) -> result<gsl::not_null<types::type*>> {
     if (!modifier.is_ref() && !modifier.is_ptr()) { return &value_type; }
     if (!access.is_addressable) {
         return a_.comp_.report(a_.u_,
@@ -2506,7 +2507,7 @@ auto match::alias_type(ast::type_modifier modifier,
     }
 
     auto&      ctx{a_.comp_.ctx()};
-    const auto mut{*sema::types::mut::from_type_modifier(modifier)};
+    const auto mut{*types::mut::from_type_modifier(modifier)};
     return modifier.is_ref() ? &ctx.get_reference(mut, value_type)
                              : &ctx.get_pointer(mut, value_type);
 }
@@ -2540,7 +2541,7 @@ auto match::occurrence_address(const match_lowering& m, usize occ) -> result<gir
     case pattern::step_kind::SLICE_BYTES: {
         auto&      slice_type{*m.tree.occurrences[*at.parent].value_type};
         auto&      ptr_type{a_.comp_.ctx().get_pointer(
-            sema::types::mut::CONSTANT, slice_type.get_data().as<sema::types::slice>().underlying)};
+            types::mut::CONSTANT, slice_type.get_data().as<types::slice>().underlying)};
         const auto ptr_at{a_.builder_.emit_get_element_ptr(
             parent, {a_.usize_constant(SLICE_PTR_FIELD)}, ptr_type)};
         return gir::value{a_.builder_.emit_load(gir::value{ptr_at, ptr_type}, ptr_type), ptr_type};
@@ -2554,7 +2555,7 @@ auto match::occurrence_address(const match_lowering& m, usize occ) -> result<gir
 }
 
 auto match::emit_decision(const match_lowering& m, usize node) -> result<void> {
-    auto&       bool_type{a_.builtin(sema::type_kind::BOOL)};
+    auto&       bool_type{a_.builtin(types::type_kind::BOOL)};
     auto&       i32_type{a_.comp_.ctx().get_int(32, true)};
     auto&       pool{a_.comp_.constants()};
     const auto& d{m.tree.nodes[node]};
@@ -2704,13 +2705,13 @@ void match::bind_slots(const match_lowering& m, usize arm, bool read_only) {
 
         // A guard only reads, so an alias capture is a read-only view while it runs
         auto&      type{*slot->type};
-        const auto pointee{sema::pointee_of(type)};
+        const auto pointee{types::pointee_of(type)};
         if (!read_only || !slot->is_alias || !pointee || type.is_constant()) {
             return slot_operand(*slot);
         }
-        auto& view{type.get_kind() == sema::type_kind::REFERENCE
-                       ? ctx.get_reference(sema::types::mut::CONSTANT, *pointee)
-                       : ctx.get_pointer(sema::types::mut::CONSTANT, *pointee)};
+        auto& view{type.get_kind() == types::type_kind::REFERENCE
+                       ? ctx.get_reference(types::mut::CONSTANT, *pointee)
+                       : ctx.get_pointer(types::mut::CONSTANT, *pointee)};
         return operand{slot_value{.address = gir::value{slot->address.data, view}, .type = &view}};
     });
 }
@@ -2789,10 +2790,9 @@ auto match::emit_match(const std::vector<match_arm>&          arms,
     for (usize i{0}; i < subjects.size(); ++i) {
         const auto& s{subjects[i]};
         auto&       type{*s.type};
-        const bool  aggregate{type.get_data().is<sema::types::union_t>() ||
-                              type.get_data().is<sema::types::struct_t>() ||
-                              type.get_data().is<sema::types::array>() ||
-                              type.get_kind() == sema::type_kind::SLICE};
+        const bool  aggregate{
+            type.get_data().is<types::union_t>() || type.get_data().is<types::struct_t>() ||
+            type.get_data().is<types::array>() || type.get_kind() == types::type_kind::SLICE};
         roots.emplace_back(
             TRY(scrutinee_address(s.operand_ref, s.scrutinee, type, aggregate, aliased[i], src)));
     }
@@ -2825,7 +2825,7 @@ auto match::emit_match(const std::vector<match_arm>&          arms,
 
             auto&      cap_type{*TRY(capture_type(site, roots[at].access))};
             const bool is_alias{site.capture.modifier.is_ref() || site.capture.modifier.is_ptr()};
-            const bool is_void{cap_type.get_kind() == sema::type_kind::VOID_};
+            const bool is_void{cap_type.get_kind() == types::type_kind::VOID_};
             const bool unread{destructures && row.arm == 0};
             const auto slot{is_void || unread
                                 ? gir::value{}

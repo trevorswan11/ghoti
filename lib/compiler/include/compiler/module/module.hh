@@ -188,7 +188,7 @@ struct module_t {
     }
 
     template <ast::IndexableID ID>
-    constexpr auto set_sema_type(ID id, sema::type& type) noexcept -> void {
+    constexpr auto set_sema_type(ID id, types::type& type) noexcept -> void {
         if constexpr (ast::IndexableNodeID<ID>) {
             sema_side_tables.node_types[id].emplace(type);
         } else {
@@ -198,7 +198,7 @@ struct module_t {
 
     // Sets the sema type only if there wasn't one already, returns true if modified
     template <ast::IndexableID ID>
-    constexpr auto set_sema_type_if(ID id, sema::type& type) noexcept -> bool {
+    constexpr auto set_sema_type_if(ID id, types::type& type) noexcept -> bool {
         if (has_sema_type(id)) { return false; }
         set_sema_type(id, type);
         return true;

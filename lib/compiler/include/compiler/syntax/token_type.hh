@@ -231,7 +231,7 @@ namespace token_type {
 // `c_char`, `c_int`, `c_ulonglong`, ...: the C ABI's types, sized for the target
 [[nodiscard]] auto is_c_type_lexeme(std::string_view s) noexcept -> bool;
 
-// Indexed by `sema::c_int_type` (minus its `NONE`)
+// Indexed by `types::c_int_type` (minus its `NONE`)
 inline constexpr std::array<std::string_view, 9> C_TYPE_NAMES{"c_char",
                                                               "c_short",
                                                               "c_ushort",

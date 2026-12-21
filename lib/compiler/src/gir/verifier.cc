@@ -14,10 +14,10 @@
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/module.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/callables.hh"
-#include "compiler/sema/type/conversions.hh"
-#include "compiler/sema/type/names.hh"
+#include "compiler/types/callables.hh"
+#include "compiler/types/conversions.hh"
+#include "compiler/types/names.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::gir {
 
@@ -25,12 +25,12 @@ namespace {
 
 namespace gs = ghoti::sema;
 
-using gs::signature_of;
+using types::signature_of;
 
-[[nodiscard]] auto is_bool_like(const gs::type& t) -> bool {
-    if (t.get_kind() == gs::type_kind::BOOL) { return true; }
-    const auto vec{t.get_data().as_opt<gs::types::vector>()};
-    return vec && vec->underlying.get_kind() == gs::type_kind::BOOL;
+[[nodiscard]] auto is_bool_like(const types::type& t) -> bool {
+    if (t.get_kind() == types::type_kind::BOOL) { return true; }
+    const auto vec{t.get_data().as_opt<types::vector>()};
+    return vec && vec->underlying.get_kind() == types::type_kind::BOOL;
 }
 
 [[nodiscard]] auto is_comparison(instruction_kind kind) -> bool {
@@ -366,12 +366,12 @@ class function_verifier {
     auto check_types(usize s, usize i, const instruction& inst) -> void {
         if (inst.kind == instruction_kind::COND_GOTO && !inst.operands.empty()) {
             const auto& cond{inst.operands.front()};
-            if (cond.type && cond.type->get_kind() != gs::type_kind::BOOL) {
+            if (cond.type && cond.type->get_kind() != types::type_kind::BOOL) {
                 fail(s,
                      i,
                      inst,
                      fmt::format("branches on a '{}', not a 'bool'",
-                                 gs::type_kind_display_name(*cond.type)));
+                                 types::type_kind_display_name(*cond.type)));
             }
         }
 
@@ -380,7 +380,7 @@ class function_verifier {
                  i,
                  inst,
                  fmt::format("compares into a '{}', not a 'bool'",
-                             gs::type_kind_display_name(*inst.type)));
+                             types::type_kind_display_name(*inst.type)));
         }
 
         if (is_union_op(inst.kind)) { check_union_op(s, i, inst); }
@@ -396,23 +396,23 @@ class function_verifier {
     auto check_union_op(usize s, usize i, const instruction& inst) -> void {
         if (inst.operands.empty()) { return; }
         const auto& at{inst.operands.front().type};
-        const auto  un{at ? at->get_data().as_opt<gs::types::union_t>() : stdx::none};
+        const auto  un{at ? at->get_data().as_opt<types::union_t>() : stdx::none};
         if (!un || un->is_untagged || un->is_bit_packed()) {
             fail(s,
                  i,
                  inst,
                  fmt::format("reads '{}' as a tagged union",
-                             at ? gs::type_kind_display_name(*at) : "an untyped address"));
+                             at ? types::type_kind_display_name(*at) : "an untyped address"));
             return;
         }
 
         if (inst.kind == instruction_kind::UNION_TAG) {
-            if (inst.type && !gs::is_integer(inst.type->get_kind())) {
+            if (inst.type && !types::is_integer(inst.type->get_kind())) {
                 fail(s,
                      i,
                      inst,
                      fmt::format("reads a tag as a '{}', not an integer",
-                                 gs::type_kind_display_name(*inst.type)));
+                                 types::type_kind_display_name(*inst.type)));
             }
             return;
         }
@@ -432,14 +432,14 @@ class function_verifier {
         const auto sig{signature_of(fn_.get_type())};
         if (!sig) { return; }
         const auto& ret{sig->return_type};
-        const bool  returns_value{ret.get_kind() != gs::type_kind::VOID_ &&
-                                  ret.get_kind() != gs::type_kind::NORETURN};
+        const bool  returns_value{ret.get_kind() != types::type_kind::VOID_ &&
+                                  ret.get_kind() != types::type_kind::NORETURN};
         if (fn_.get_result_slot() && !returns_value) {
             fail(s, i, inst, "has a result slot but returns no value");
         } else if (fn_.get_result_slot() && !inst.operands.empty()) {
             fail(s, i, inst, "returns a value past its result slot");
         } else if (!returns_value && !inst.operands.empty() &&
-                   ret.get_kind() == gs::type_kind::VOID_) {
+                   ret.get_kind() == types::type_kind::VOID_) {
             fail(s, i, inst, "returns a value from a 'void' function");
         } else if (returns_value && inst.operands.empty() && !fn_.get_is_test() &&
                    !fn_.get_result_slot()) {
@@ -447,7 +447,7 @@ class function_verifier {
                  i,
                  inst,
                  fmt::format("returns nothing from a function returning '{}'",
-                             gs::type_kind_display_name(ret)));
+                             types::type_kind_display_name(ret)));
         }
     }
 
@@ -457,13 +457,14 @@ class function_verifier {
             if (!into->is_local()) {
                 fail(s, i, inst, "writes its result to a constant");
             } else if (!inst.type || !into->type ||
-                       !gs::is_same_unqualified(*into->type, *inst.type)) {
+                       !types::is_same_unqualified(*into->type, *inst.type)) {
                 fail(s,
                      i,
                      inst,
                      fmt::format("writes a '{}' into a slot of '{}'",
-                                 inst.type ? gs::type_kind_display_name(*inst.type) : "nothing",
-                                 into->type ? gs::type_kind_display_name(*into->type) : "no type"));
+                                 inst.type ? types::type_kind_display_name(*inst.type) : "nothing",
+                                 into->type ? types::type_kind_display_name(*into->type)
+                                            : "no type"));
             }
         }
         if (!inst.callee_name) { return; }

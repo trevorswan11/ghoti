@@ -1,16 +1,16 @@
-#include "compiler/sema/type/vectors.hh"
+#include "compiler/types/vectors.hh"
 
 #include <string>
 
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/callables.hh"
-#include "compiler/sema/type/kinds.hh"
-#include "compiler/sema/type/numbers.hh"
+#include "compiler/types/callables.hh"
+#include "compiler/types/kinds.hh"
+#include "compiler/types/numbers.hh"
+#include "compiler/types/type.hh"
 
-namespace ghoti::sema {
+namespace ghoti::types {
 
 auto vector_of(const type& t) noexcept -> stdx::option<const types::vector&> {
     return t.get_data().as_opt<types::vector>();
@@ -59,4 +59,4 @@ auto vector_lane_rejection(const type& lane) -> stdx::option<std::string> {
     }
 }
 
-} // namespace ghoti::sema
+} // namespace ghoti::types

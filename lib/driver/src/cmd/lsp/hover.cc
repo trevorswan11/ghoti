@@ -27,14 +27,14 @@
 #include "compiler/module/sema/side_tables.hh"
 #include "compiler/sema/declaration.hh"
 #include "compiler/sema/std_names.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/names.hh"
 #include "compiler/syntax/builtins.hh"
 #include "compiler/syntax/keyword_docs.hh"
 #include "compiler/syntax/keywords.hh"
 #include "compiler/syntax/lexer.hh"
 #include "compiler/syntax/token.hh"
 #include "compiler/syntax/token_type.hh"
+#include "compiler/types/names.hh"
+#include "compiler/types/type.hh"
 #include "driver/cmd/lsp/completion.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/json.hh"
@@ -83,7 +83,7 @@ auto render(const hover_card& card, const hover_context& context, const mod::mod
 auto doc_comment_for(const mod::module_t&                         entry,
                      const sema::index::occurrence&               name,
                      const stdx::option<sema::index::symbol_ref>& symbol,
-                     stdx::option<sema::type&> type) -> stdx::option<std::string> {
+                     stdx::option<types::type&> type) -> stdx::option<std::string> {
     const auto lookup{[&](const mod::module_t& mod, source_span span) -> stdx::option<std::string> {
         if (const auto doc{mod.ast.doc_for(span)}) { return std::string{*doc}; }
         return stdx::none;
@@ -94,7 +94,7 @@ auto doc_comment_for(const mod::module_t&                         entry,
     if (symbol && !declares) { return lookup(*symbol->owner, location_of(*symbol).span); }
     if (auto own{lookup(entry, name.span)}) { return own; }
     if (type) {
-        if (const auto mod_type{type->get_data().as_opt<sema::types::module_t>()}) {
+        if (const auto mod_type{type->get_data().as_opt<types::module_t>()}) {
             if (const auto md{mod_type->imported.ast.module_doc()}; !md.empty()) {
                 return std::string{md};
             }
@@ -120,7 +120,7 @@ auto alias_doc(const found_declaration& alias) -> stdx::option<std::string> {
         if (!use) { break; }
 
         const auto type{type_of(owner, *use)};
-        const auto module{type ? type->get_data().as_opt<sema::types::module_t>() : stdx::none};
+        const auto module{type ? type->get_data().as_opt<types::module_t>() : stdx::none};
         if (module && !module->imported.ast.module_doc().empty()) {
             module_doc = std::string{module->imported.ast.module_doc()};
         }
@@ -237,10 +237,10 @@ auto keyword_card(const mod::module_t& entry, source_location target) -> stdx::o
 }
 
 // A comparison of two structs or unions, which calls a method of `builtin`'s comparison interfaces
-auto operator_card(const mod::module_manager& manager,
-                   const sema::type_name_map& type_names,
-                   const mod::module_t&       module,
-                   source_location            target) -> stdx::option<hover_card> {
+auto operator_card(const mod::module_manager&  manager,
+                   const types::type_name_map& type_names,
+                   const mod::module_t&        module,
+                   source_location             target) -> stdx::option<hover_card> {
     const auto token{token_at(std::string_view{module.source}, target)};
     if (!token || !manager.has_builtin_module()) { return stdx::none; }
     using syntax::token_type_t;
@@ -253,8 +253,8 @@ auto operator_card(const mod::module_manager& manager,
     const auto node{expression_at(module, target)};
     const auto binary{node ? module.ast.get_as_opt<ast::binary_expr>(*node) : stdx::none};
     const auto operand{binary ? module.get_sema_type_opt(binary->lhs) : stdx::none};
-    const auto kind{operand ? operand->get_kind() : sema::type_kind::VOID_};
-    if (kind != sema::type_kind::STRUCT && kind != sema::type_kind::UNION) { return stdx::none; }
+    const auto kind{operand ? operand->get_kind() : types::type_kind::VOID_};
+    if (kind != types::type_kind::STRUCT && kind != types::type_kind::UNION) { return stdx::none; }
 
     const auto  interface_name{equality ? std::string_view{"PartialEquatable"}
                                         : std::string_view{"PartialComparable"}};
@@ -296,19 +296,17 @@ auto operator_card(const mod::module_manager& manager,
     return stdx::none;
 }
 
-auto render_hover_type(const sema::type&                                      type,
+auto render_hover_type(const types::type&                                     type,
                        const stdx::option<std::vector<sema::callable_param>>& names,
-                       const sema::type_name_map& type_names) -> std::string {
-    gsl::not_null<const sema::type*> target{&type};
+                       const types::type_name_map& type_names) -> std::string {
+    gsl::not_null<const types::type*> target{&type};
     std::string_view                 prefix;
-    if (const auto p{type.get_data().as_opt<sema::types::pointer>()}) {
+    if (const auto p{type.get_data().as_opt<types::pointer>()}) {
         prefix = "^";
         target = &p->underlying;
     }
-    if (const auto cl{target->get_data().as_opt<sema::types::closure_t>()}) {
-        target = &cl->signature;
-    }
-    const auto fn{target->get_data().as_opt<sema::types::function>()};
+    if (const auto cl{target->get_data().as_opt<types::closure_t>()}) { target = &cl->signature; }
+    const auto fn{target->get_data().as_opt<types::function>()};
     if (!fn || !names || names->size() != fn->params.size()) { return type.to_string(type_names); }
 
     std::vector<std::string> params;
@@ -326,8 +324,8 @@ auto render_hover_type(const sema::type&                                      ty
 }
 
 // A closure's captures as a capture clause would list them, `|n, mut k, &log, &mut calls|`
-auto capture_clause_of(const sema::type& type) -> stdx::option<std::string> {
-    const auto closure{type.get_data().as_opt<sema::types::closure_t>()};
+auto capture_clause_of(const types::type& type) -> stdx::option<std::string> {
+    const auto closure{type.get_data().as_opt<types::closure_t>()};
     if (!closure || closure->captures.empty()) { return stdx::none; }
     std::vector<std::string> entries;
     for (const auto& capture : closure->captures) {
@@ -335,9 +333,9 @@ auto capture_clause_of(const sema::type& type) -> stdx::option<std::string> {
         const auto name{stdx::string::substr(capture.name, 0, capture.name.find('#'))};
         const auto prefix{[&] {
             switch (capture.mode) {
-            case sema::types::capture_mode::OWNED:   return "mut ";
-            case sema::types::capture_mode::REF:     return "&";
-            case sema::types::capture_mode::MUT_REF: return "&mut ";
+            case types::capture_mode::OWNED:         return "mut ";
+            case types::capture_mode::REF:           return "&";
+            case types::capture_mode::MUT_REF:       return "&mut ";
             default:                                 return "";
             }
         }()};
@@ -774,9 +772,9 @@ auto implemented_by(const relation_index& relations, const sema::index::symbol_r
 }
 
 // A literal's type, which what it's given to decides: `1` is an `i64` where one is wanted
-auto literal_card(const sema::type_name_map& type_names,
-                  const mod::module_t&       module,
-                  source_location            target) -> stdx::option<hover_card> {
+auto literal_card(const types::type_name_map& type_names,
+                  const mod::module_t&        module,
+                  source_location             target) -> stdx::option<hover_card> {
     // `.{ ... }` is whatever type it initializes, its node starting at the `{`
     const bool at_dot{module.source_between(target, {target.line, target.column + 2}) == ".{"};
     const auto node{
@@ -801,7 +799,7 @@ auto literal_card(const sema::type_name_map& type_names,
 // What a name is typed as: a `@field` string names its field, typed as the field is
 auto name_type(const mod::module_t&               module,
                const sema::index::occurrence&     name,
-               const stdx::option<symbol_record>& record) -> stdx::option<sema::type&> {
+               const stdx::option<symbol_record>& record) -> stdx::option<types::type&> {
     const auto node{name.node()};
     if (node && module.ast.get_as_opt<ast::string_expr>(*node)) {
         return record ? record->type : stdx::none;
@@ -831,7 +829,7 @@ class name_card_builder {
     }
 
   private:
-    [[nodiscard]] auto type_names() const -> const sema::type_name_map& {
+    [[nodiscard]] auto type_names() const -> const types::type_name_map& {
         return context_.ctx->user_type_names;
     }
 
@@ -926,9 +924,7 @@ class name_card_builder {
         if (!type_) { return untyped_line(); }
 
         // A module is its own description
-        if (type_->get_data().is<sema::types::module_t>()) {
-            return type_->to_string(type_names());
-        }
+        if (type_->get_data().is<types::module_t>()) { return type_->to_string(type_names()); }
         auto shown{
             render_hover_type(*type_, declaration_.and_then(sema::callable_params), type_names())};
         // One instance typed the name, and its declaration says what every instance has
@@ -1086,7 +1082,7 @@ class name_card_builder {
             out.emplace_back(fmt::format(
                 "Moved at line {}, so it holds no value until it is assigned again", *moved + 1));
         }
-        const bool names_type{type_ && type_->get_kind() == sema::type_kind::TYPE};
+        const bool names_type{type_ && type_->get_kind() == types::type_kind::TYPE};
         if (context_.relations && names_type) {
             const auto interfaces{implemented_by(context_.relations(), *symbol_)};
             if (!interfaces.empty()) {
@@ -1130,7 +1126,7 @@ class name_card_builder {
     stdx::option<sema::declaration_ref>   declaration_;
     stdx::option<symbol_record>           record_;
     stdx::option<found_declaration>       found_;
-    stdx::option<sema::type&>             type_;
+    stdx::option<types::type&>            type_;
     std::string_view                      spelled_;
 };
 

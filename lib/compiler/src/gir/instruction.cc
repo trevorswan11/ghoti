@@ -14,9 +14,9 @@
 #include <stdx/types.hh>
 
 #include "compiler/arena.hh"
-#include "compiler/ip/pool.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/numbers.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/numbers.hh"
+#include "compiler/types/type.hh"
 #include "support/float128.hh"
 #include "support/string_utils.hh"
 
@@ -48,19 +48,20 @@ auto asm_template(std::string_view src) -> std::string {
     return out;
 }
 
-auto value::constant(ip::pool& pool, ip::value_data payload, stdx::option<sema::type&> t) -> value {
-    if (auto f{payload.as_opt<f128>()}; f && t) { *f = sema::fit_float(*f, *t); }
+auto value::constant(ip::pool& pool, ip::value_data payload, stdx::option<types::type&> t)
+    -> value {
+    if (auto f{payload.as_opt<f128>()}; f && t) { *f = types::fit_float(*f, *t); }
     return value{pool.intern(std::move(payload), t), t};
 }
 
-auto value::type_constant(ip::pool&                 pool,
-                          stdx::option<sema::type&> denoted,
-                          stdx::option<sema::type&> t) -> value {
+auto value::type_constant(ip::pool&                  pool,
+                          stdx::option<types::type&> denoted,
+                          stdx::option<types::type&> t) -> value {
     if (denoted) { return value{denoted->get_ip_index(), t}; }
     return value{pool.intern(ip::no_type_value{}, t), t};
 }
 
-auto value::retyped(ip::pool& pool, stdx::option<sema::type&> t) const -> value {
+auto value::retyped(ip::pool& pool, stdx::option<types::type&> t) const -> value {
     if (is_local() || pool.is_type(constant_index())) { return value{data, t}; }
     return constant(pool, pool.value_at(constant_index()).data, t);
 }

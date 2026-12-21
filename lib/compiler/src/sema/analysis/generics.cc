@@ -29,8 +29,6 @@
 #include "compiler/ast/id.hh"
 #include "compiler/gir/const_value.hh"
 #include "compiler/gir/instruction.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
@@ -39,15 +37,17 @@
 #include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/aggregates.hh"
-#include "compiler/sema/type/conversions.hh"
-#include "compiler/sema/type/kinds.hh"
-#include "compiler/sema/type/names.hh"
-#include "compiler/sema/type/numbers.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
 #include "compiler/syntax/token_type.hh"
+#include "compiler/types/aggregates.hh"
+#include "compiler/types/conversions.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/kinds.hh"
+#include "compiler/types/names.hh"
+#include "compiler/types/numbers.hh"
+#include "compiler/types/type.hh"
 #include "conformance.hh"
 #include "decls.hh"
 #include "generators.hh"
@@ -97,10 +97,10 @@ constexpr u64   CTOR_PATTERN_MARKER{0x63746f725f706174}; // a `Ctor(auto)` patte
 }
 
 // What a pointer, reference or slice holds, which an `auto` pattern matches against
-[[nodiscard]] auto element_of(const sema::type& t) -> stdx::option<sema::type&> {
-    if (const auto slice{t.get_data().as_opt<sema::types::slice>()}) { return slice->underlying; }
+[[nodiscard]] auto element_of(const types::type& t) -> stdx::option<types::type&> {
+    if (const auto slice{t.get_data().as_opt<types::slice>()}) { return slice->underlying; }
 
-    return sema::pointee_of(t);
+    return types::pointee_of(t);
 }
 
 // Whether a parameter's type is an `impl Fn(...)` bound, which binds the callable passed
@@ -117,31 +117,29 @@ constexpr u64   CTOR_PATTERN_MARKER{0x63746f725f706174}; // a `Ctor(auto)` patte
 }
 
 // Whether a type spells `auto` behind pointers, references, slices or arrays
-[[nodiscard]] auto holds_auto(const sema::type& t) -> bool {
-    if (t.get_kind() == sema::type_kind::AUTO) { return true; }
-    if (const auto arr{t.get_data().as_opt<sema::types::array>()}) {
-        return holds_auto(arr->underlying);
-    }
+[[nodiscard]] auto holds_auto(const types::type& t) -> bool {
+    if (t.get_kind() == types::type_kind::AUTO) { return true; }
+    if (const auto arr{t.get_data().as_opt<types::array>()}) { return holds_auto(arr->underlying); }
 
     const auto leaf{element_of(t)};
     return leaf && holds_auto(*leaf);
 }
 
 // The type an `auto` pattern takes from an argument's type, none when they don't fit
-[[nodiscard]] auto match_auto(compilation& comp, sema::type& declared, sema::type& given)
-    -> stdx::option<sema::type&> {
+[[nodiscard]] auto match_auto(compilation& comp, types::type& declared, types::type& given)
+    -> stdx::option<types::type&> {
     // `Ctor(auto, ...)` takes an instance of the ctor, whole
-    if (const auto pattern{declared.get_data().as_opt<sema::types::ctor_pattern>()}) {
+    if (const auto pattern{declared.get_data().as_opt<types::ctor_pattern>()}) {
         if (!comp::generics{comp}.fits_ctor_pattern(*pattern, given)) { return stdx::none; }
         return given;
     }
-    if (declared.get_kind() == sema::type_kind::AUTO) { return given; }
+    if (declared.get_kind() == types::type_kind::AUTO) { return given; }
     auto& ctx{comp.ctx()};
     if (!holds_auto(declared)) { return declared; }
 
     // `[n]auto` takes the argument's element type, its length still checked by the coercion
-    const auto given_array{given.get_data().as_opt<sema::types::array>()};
-    if (const auto arr{declared.get_data().as_opt<sema::types::array>()}) {
+    const auto given_array{given.get_data().as_opt<types::array>()};
+    if (const auto arr{declared.get_data().as_opt<types::array>()}) {
         if (!given_array) { return declared; }
         const auto elem{match_auto(comp, arr->underlying, given_array->underlying)};
         if (!elem) { return stdx::none; }
@@ -152,18 +150,18 @@ constexpr u64   CTOR_PATTERN_MARKER{0x63746f725f706174}; // a `Ctor(auto)` patte
     // `mut?` takes the argument's own mutability, any other modifier keeps the declared one
     const auto mut{declared.is_poly() ? given.get_key().get_mut() : declared.get_key().get_mut()};
     auto&      leaf{*element_of(declared)};
-    if (const auto slice{declared.get_data().as_opt<sema::types::slice>()}) {
+    if (const auto slice{declared.get_data().as_opt<types::slice>()}) {
         // A slice takes an array or a reference to one, as `[]T` does
-        const auto behind{sema::pointee_of(given)};
+        const auto behind{types::pointee_of(given)};
         const auto array{given_array ? given_array
-                         : behind    ? behind->get_data().as_opt<sema::types::array>()
+                         : behind    ? behind->get_data().as_opt<types::array>()
                                      : stdx::none};
         // A reference to a slice reads through to it, as it does for a `[]T` parameter
-        const auto through{given.get_kind() == sema::type_kind::REFERENCE ? behind : stdx::none};
+        const auto through{given.get_kind() == types::type_kind::REFERENCE ? behind : stdx::none};
         const bool reads_through{through && !given_array && !array &&
-                                 through->get_kind() == sema::type_kind::SLICE};
+                                 through->get_kind() == types::type_kind::SLICE};
         const auto given_slice{
-            (reads_through ? *through : given).get_data().as_opt<sema::types::slice>()};
+            (reads_through ? *through : given).get_data().as_opt<types::slice>()};
         auto* held{given_slice ? &given_slice->underlying : array ? &array->underlying : nullptr};
         if (!held) { return stdx::none; }
         const auto elem{match_auto(comp, leaf, *held)};
@@ -183,14 +181,14 @@ constexpr u64   CTOR_PATTERN_MARKER{0x63746f725f706174}; // a `Ctor(auto)` patte
     if (!given_leaf || given.get_kind() != declared.get_kind()) { return stdx::none; }
     const auto inner{match_auto(comp, leaf, *given_leaf)};
     if (!inner) { return stdx::none; }
-    if (const auto ptr{declared.get_data().as_opt<sema::types::pointer>()}) {
+    if (const auto ptr{declared.get_data().as_opt<types::pointer>()}) {
         return ctx.get_pointer(mut, *inner, ptr->alignment);
     }
     return ctx.get_reference(mut, *inner);
 }
 
 // A view's own qualifiers, which its key holds rather than its element's
-[[nodiscard]] auto mut_prefix(const sema::type& view) -> std::string_view {
+[[nodiscard]] auto mut_prefix(const types::type& view) -> std::string_view {
     if (view.is_poly()) { return "polymut_"; }
     if (view.is_volatile()) { return view.is_constant() ? "vol_" : "mut_vol_"; }
     return view.is_constant() ? "" : "mut_";
@@ -304,9 +302,9 @@ auto comp::generics::declare_generic(const unit&           u,
 
     // An `impl` block's generic member is named after the type it implements
     const bool in_impl{d.owner && u.uir->tag_of(*d.owner) == tag::impl_decl && member.self_type};
-    const auto enclosing{in_instance    ? stdx::option<sema::type&>{*member.scope->type}
-                         : in_impl      ? stdx::option<sema::type&>{*member.self_type}
-                         : member.scope ? stdx::option<sema::type&>{*member.scope->type}
+    const auto enclosing{in_instance    ? stdx::option<types::type&>{*member.scope->type}
+                         : in_impl      ? stdx::option<types::type&>{*member.self_type}
+                         : member.scope ? stdx::option<types::type&>{*member.scope->type}
                                         : stdx::none};
     // Interfaces bound together share one namespace, so two may not declare one associated item
     {
@@ -329,14 +327,14 @@ auto comp::generics::declare_generic(const unit&           u,
                 const auto index{value ? sig.comptime_value(*value) : stdx::none};
                 const auto n{
                     index && c_.constants().is_type(*index)
-                        ? c_.nominal_of(sema::bound_interface(c_.constants().type_at(*index)))
+                        ? c_.nominal_of(types::bound_interface(c_.constants().type_at(*index)))
                         : stdx::none};
                 // A bound names an interface, or a callable for `impl Fn(...)`
                 const auto kind{
                     index && c_.constants().is_type(*index)
-                        ? stdx::option<sema::type_kind>{c_.constants().type_at(*index).get_kind()}
+                        ? stdx::option<types::type_kind>{c_.constants().type_at(*index).get_kind()}
                         : stdx::none};
-                if (kind && !sema::is_bound_kind(*kind) && *kind != sema::type_kind::FUNCTION) {
+                if (kind && !types::is_bound_kind(*kind) && *kind != types::type_kind::FUNCTION) {
                     return c_.report(
                         u,
                         m.src_of(*named),
@@ -345,7 +343,7 @@ auto comp::generics::declare_generic(const unit&           u,
                                     "found `{}`",
                                     c_.ctx().type_display_name(c_.constants().type_at(*index))));
                 }
-                if (!n || !sema::is_bound_kind(*kind) || bound.interfaces.size() < 2) { continue; }
+                if (!n || !types::is_bound_kind(*kind) || bound.interfaces.size() < 2) { continue; }
                 for (const bool types : {true, false}) {
                     for (const auto& item : associated_items(*n->owner->uir, n->inst, types)) {
                         if (!std::ranges::contains(seen, item.name)) {
@@ -381,16 +379,16 @@ auto comp::generics::declare_generic(const unit&           u,
     return generic_ref{&fn};
 }
 
-auto comp::generics::mangle_type(const sema::type& t) -> std::string {
+auto comp::generics::mangle_type(const types::type& t) -> std::string {
     const auto& data{t.get_data()};
     switch (t.get_kind()) {
-    case sema::type_kind::STRUCT:
-    case sema::type_kind::UNION:
-    case sema::type_kind::ENUM:
-    case sema::type_kind::OPAQUE:
-    case sema::type_kind::INTERFACE: {
+    case types::type_kind::STRUCT:
+    case types::type_kind::UNION:
+    case types::type_kind::ENUM:
+    case types::type_kind::OPAQUE:
+    case types::type_kind::INTERFACE: {
         // A tuple is spelled by its elements, wherever it was written
-        if (const auto tuple{sema::tuple_of(t)}) {
+        if (const auto tuple{types::tuple_of(t)}) {
             std::string spelled{
                 fmt::format("tup{}{}", tuple->fields.size(), tuple->is_c_abi ? "x" : "")};
             for (const auto element : tuple->fields) {
@@ -400,7 +398,7 @@ auto comp::generics::mangle_type(const sema::type& t) -> std::string {
         }
 
         // An anonymous struct is spelled by its fields and their types
-        if (const auto anon{sema::anonymous_struct_of(t)}) {
+        if (const auto anon{types::anonymous_struct_of(t)}) {
             std::string spelled{fmt::format("anon{}", anon->fields.size())};
             for (usize i{0}; i < anon->fields.size(); ++i) {
                 spelled +=
@@ -409,7 +407,7 @@ auto comp::generics::mangle_type(const sema::type& t) -> std::string {
             return spelled;
         }
 
-        const auto kind_name{sema::type_kind_display_name(t)};
+        const auto kind_name{types::type_kind_display_name(t)};
         const auto n{c_.nominal_of(t)};
         if (!n) { return std::string{kind_name}; }
 
@@ -422,22 +420,21 @@ auto comp::generics::mangle_type(const sema::type& t) -> std::string {
         // Instruction ids repeat across modules, so a nominal is numbered by its declaration
         return fmt::format("{}{}", kind_name, c_.nominal_number(t));
     }
-    case sema::type_kind::CLOSURE: {
+    case types::type_kind::CLOSURE: {
         // A closure is spelled by which one it is and its signature
         const auto body{c_.closure_body(t)};
         const auto g{c_.closure_generic(t)};
         const auto id{body && body->env ? body->env->id : g && g->env ? g->env->id : 0};
-        return fmt::format(
-            "closure{}_{}", id, mangle_type(data.as<sema::types::closure_t>().signature));
+        return fmt::format("closure{}_{}", id, mangle_type(data.as<types::closure_t>().signature));
     }
-    case sema::type_kind::FUNCTION: {
+    case types::type_kind::FUNCTION: {
         // A capturing generic's value is spelled by which generic it is
         if (const auto g{c_.closure_generic(t)}; g && t.is_generic_value()) {
             return fmt::format("gfn{}", c_.value_id_of(*g));
         }
 
         // The convention is part of the type, so `extern fn` and a ghoti function differ
-        const auto& fn{data.as<sema::types::function>()};
+        const auto& fn{data.as<types::function>()};
         const auto  conv{fn.conv == ast::calling_convention::AUTO
                              ? std::string_view{}
                              : ast::calling_convention_name(fn.conv)};
@@ -449,58 +446,57 @@ auto comp::generics::mangle_type(const sema::type& t) -> std::string {
                       "_"),
             mangle_type(fn.return_type));
     }
-    case sema::type_kind::ARRAY: {
-        const auto& arr{data.as<sema::types::array>()};
+    case types::type_kind::ARRAY: {
+        const auto& arr{data.as<types::array>()};
         return fmt::format("array{}{}_{}{}",
                            arr.len,
                            arr.null_terminated ? "z" : "",
                            mut_prefix(t),
                            mangle_type(arr.underlying));
     }
-    case sema::type_kind::VECTOR: {
-        const auto& vec{data.as<sema::types::vector>()};
+    case types::type_kind::VECTOR: {
+        const auto& vec{data.as<types::vector>()};
         return fmt::format("vector{}_{}", vec.len, mangle_type(vec.underlying));
     }
-    case sema::type_kind::SLICE: {
-        const auto& sl{data.as<sema::types::slice>()};
+    case types::type_kind::SLICE: {
+        const auto& sl{data.as<types::slice>()};
         return fmt::format("slice{}{}_{}{}",
                            sl.null_terminated ? "z" : "",
                            sl.alignment ? fmt::format("a{}", *sl.alignment) : "",
                            mut_prefix(t),
                            mangle_type(sl.underlying));
     }
-    case sema::type_kind::POINTER: {
-        const auto& p{data.as<sema::types::pointer>()};
+    case types::type_kind::POINTER: {
+        const auto& p{data.as<types::pointer>()};
         return fmt::format("ptr_{}{}{}",
                            p.alignment ? fmt::format("a{}_", *p.alignment) : "",
                            mut_prefix(t),
                            mangle_type(p.underlying));
     }
-    case sema::type_kind::REFERENCE: {
-        const auto& r{data.as<sema::types::reference>()};
+    case types::type_kind::REFERENCE: {
+        const auto& r{data.as<types::reference>()};
         return fmt::format("ref_{}{}", mut_prefix(t), mangle_type(r.underlying));
     }
-    case sema::type_kind::STAND_IN:
-        return fmt::format("standin{}", data.as<sema::types::stand_in>().id);
-    case sema::type_kind::DYN: {
+    case types::type_kind::STAND_IN: return fmt::format("standin{}", data.as<types::stand_in>().id);
+    case types::type_kind::DYN:      {
         // A `dyn I` is spelled by its interface and the associated types it binds
-        const auto& dyn{data.as<sema::types::dyn_t>()};
+        const auto& dyn{data.as<types::dyn_t>()};
         std::string spelled{fmt::format("dyn_{}", mangle_type(dyn.interface))};
         for (const auto bound : dyn.assoc_bindings) {
             spelled += fmt::format("_{}", mangle_type(*bound));
         }
         return spelled;
     }
-    case sema::type_kind::FRAME: return fmt::format("frame{}", data.as<sema::types::frame_t>().id);
-    case sema::type_kind::BOUND: {
-        const auto& bound{data.as<sema::types::bound_t>()};
+    case types::type_kind::FRAME: return fmt::format("frame{}", data.as<types::frame_t>().id);
+    case types::type_kind::BOUND: {
+        const auto& bound{data.as<types::bound_t>()};
         std::string spelled{fmt::format("bound_{}", mangle_type(bound.interface))};
         for (usize i{0}; i < bound.names.size(); ++i) {
             spelled += fmt::format("_{}_{}", bound.names[i], mangle_type(*bound.types[i]));
         }
         return spelled;
     }
-    default: return std::string{sema::type_kind_display_name(t)};
+    default: return std::string{types::type_kind_display_name(t)};
     }
 }
 
@@ -605,7 +601,7 @@ auto comp::generics::instance_for(generic_fn& g, generic_binding binding)
         .weak        = g.weak,
         .queued      = false,
         .comptime_only =
-            ret.get_kind() == sema::type_kind::TYPE || sema::is_comptime_numeric(ret.get_kind()),
+            ret.get_kind() == types::type_kind::TYPE || types::is_comptime_numeric(ret.get_kind()),
         .bindings      = std::move(binding.bindings),
         .infers_return = binding.infers_return,
         // The scope names it where it's reported, so the source name is the bare one
@@ -644,7 +640,7 @@ auto comp::generics::instance_for(generic_fn& g, generic_binding binding)
     return &fn;
 }
 
-auto analyzer::fitted_int_type(ip::index value) -> sema::type& {
+auto analyzer::fitted_int_type(ip::index value) -> types::type& {
     const auto big{int_of(comp_.constants(), value)};
     auto&      ctx{comp_.ctx()};
     if (!big || big->fits(32, true)) { return ctx.get_int(32, true); }
@@ -658,7 +654,7 @@ auto analyzer::fitted_int_type(ip::index value) -> sema::type& {
     return ctx.get_int(32, true);
 }
 
-auto analyzer::inferred_type(const operand& arg) -> sema::type& {
+auto analyzer::inferred_type(const operand& arg) -> types::type& {
     // A generic function is a value of its own type
     if (const auto g{arg.as_opt<generic_ref>()}) {
         if (const auto value_type{comp_.generic_value_type(*g->fn)}) { return **value_type; }
@@ -671,17 +667,17 @@ auto analyzer::inferred_type(const operand& arg) -> sema::type& {
         const auto from{as_inst(rec.refs_field().front())};
         const auto found{from ? values_.find(*from) : values_.end()};
         if (which == syntax::builtin_t::INT_FROM_BOOL && found != values_.end() &&
-            type_of(found->second).get_kind() == sema::type_kind::BOOL) {
+            type_of(found->second).get_kind() == types::type_kind::BOOL) {
             return comp_.ctx().get_int(1, false);
         }
     }
 
     auto& type{type_of(arg)};
-    if (type.get_kind() == sema::type_kind::COMPTIME_INT) {
+    if (type.get_kind() == types::type_kind::COMPTIME_INT) {
         if (const auto value{comptime_value(arg)}) { return fitted_int_type(*value); }
     }
 
-    if (sema::is_comptime_numeric(type.get_kind())) { return comp_.ctx().default_concrete(type); }
+    if (types::is_comptime_numeric(type.get_kind())) { return comp_.ctx().default_concrete(type); }
     return type;
 }
 
@@ -763,7 +759,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
             ASSERT(i + 1 == params.size(), "the parser keeps a pack last");
             const bool                untyped{type_body.empty() ||
                                               written_type(m, type_body) == well_known::auto_type};
-            stdx::option<sema::type&> declared;
+            stdx::option<types::type&> declared;
             if (!untyped) { declared.emplace(*TRY(sig.signature_type(type_body, param_src))); }
 
             // A `comptime` pack binds each argument's value, like a run of `comptime x: auto`
@@ -801,7 +797,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                 break;
             }
 
-            std::vector<gsl::not_null<sema::type*>> element_types;
+            std::vector<gsl::not_null<types::type*>> element_types;
             for (usize j{i}; j < args.size(); ++j) {
                 // A `void` value is passed like any other
                 auto& type{declared ? *declared
@@ -813,15 +809,15 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                 // An `impl I...` bound holds for every argument, an untyped one in its default type
                 for (const auto& bound : bounds) {
                     if (!bounds_param(bound, i)) { continue; }
-                    auto& bounded{sema::is_comptime_numeric(type.get_kind())
+                    auto& bounded{types::is_comptime_numeric(type.get_kind())
                                       ? comp_.ctx().default_concrete(type)
                                       : type};
                     TRY(check_bound(sig, bound, bounded, g, param, args[j], src));
                 }
 
-                const bool passed{sema::is_value_type(type.get_kind()) ||
-                                  type.get_kind() == sema::type_kind::VOID_};
-                if (!passed || sema::is_comptime_numeric(type.get_kind())) {
+                const bool passed{types::is_value_type(type.get_kind()) ||
+                                  type.get_kind() == types::type_kind::VOID_};
+                if (!passed || types::is_comptime_numeric(type.get_kind())) {
                     return comp_.report(u_,
                                         src,
                                         sema::error::COMPILE_TIME_ONLY_VALUE,
@@ -850,7 +846,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         const auto&               arg{args[i].value};
         const bool                is_auto{written_type(m, type_body) == well_known::auto_type ||
                                           is_impl_fn(m, type_body)};
-        stdx::option<sema::type&> declared;
+        stdx::option<types::type&> declared;
         if (!is_auto) { declared.emplace(*TRY(sig.signature_type(type_body, param_src))); }
 
         // An `impl Fn(...)` parameter takes a callable of exactly that signature
@@ -871,20 +867,20 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         }
 
         // An untyped literal like `.empty` takes the instance a `Ctor(auto)` settles on
-        const auto pattern{declared ? declared->get_data().as_opt<sema::types::ctor_pattern>()
+        const auto pattern{declared ? declared->get_data().as_opt<types::ctor_pattern>()
                                     : stdx::none};
         if (pattern && awaits_type(arg)) {
             declared.emplace(*TRY(settled_instance(*pattern, arg, src)));
-        } else if (pattern && sema::only_at_comptime(type_of(arg))) {
+        } else if (pattern && types::only_at_comptime(type_of(arg))) {
             declared.emplace(*TRY(matched_type(*declared, arg, src)));
         }
-        const bool settled_comptime{pattern && sema::only_at_comptime(*declared)};
+        const bool settled_comptime{pattern && types::only_at_comptime(*declared)};
 
         // An untyped argument to `auto`, or a parameter whose type is untyped, binds its value
         const bool comptime_numeric_arg{
-            (is_auto && sema::is_comptime_numeric(type_of(arg).get_kind())) ||
-            (declared && sema::is_comptime_numeric(declared->get_kind()))};
-        const bool binds_type{declared && declared->get_kind() == sema::type_kind::TYPE};
+            (is_auto && types::is_comptime_numeric(type_of(arg).get_kind())) ||
+            (declared && types::is_comptime_numeric(declared->get_kind()))};
+        const bool binds_type{declared && declared->get_kind() == types::type_kind::TYPE};
         if ((param_flags & flags::PARAM_COMPTIME) != 0 || binds_type || comptime_numeric_arg ||
             settled_comptime) {
             const use_site use{
@@ -921,7 +917,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
 
             // An array argument keeps its array type in the symbol
             const bool array_arg{!comp_.constants().is_type(index) &&
-                                 type_of(arg).get_kind() == sema::type_kind::ARRAY};
+                                 type_of(arg).get_kind() == types::type_kind::ARRAY};
             // A compile-time function keeps its own thin type, and is spelled by what it is
             const auto function{comp_.const_function(index)};
             auto& spelled{array_arg ? type_of(arg) : function ? type_of(operand{index}) : type};
@@ -969,10 +965,10 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         }
 
         // A `void` or `undefined` value is passed like any other
-        const bool passed{sema::is_value_type(type.get_kind()) ||
-                          type.get_kind() == sema::type_kind::VOID_ ||
-                          type.get_kind() == sema::type_kind::UNDEFINED};
-        if (!passed || sema::is_comptime_numeric(type.get_kind())) {
+        const bool passed{types::is_value_type(type.get_kind()) ||
+                          type.get_kind() == types::type_kind::VOID_ ||
+                          type.get_kind() == types::type_kind::UNDEFINED};
+        if (!passed || types::is_comptime_numeric(type.get_kind())) {
             return comp_.report(u_,
                                 src,
                                 sema::error::COMPILE_TIME_ONLY_VALUE,
@@ -989,22 +985,22 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         // A function item or closure passed as an erased `fn` keeps its own type in the symbol
         const bool spelled_as_type{is_untyped_literal(arg) && sized_by_param(m, type_body, params)};
         const auto item{arg.as_opt<function_ref>()};
-        const bool erased_param{type.get_kind() == sema::type_kind::FUNCTION};
+        const bool erased_param{type.get_kind() == types::type_kind::FUNCTION};
         const auto closure{erased_param ? comp_.closure_body(type_of(arg)) : stdx::none};
         const auto arg_kind{type_of(arg).get_kind()};
         // An `auto` pattern is spelled by the type it takes
-        const bool  array_for_slice{type.get_kind() == sema::type_kind::SLICE &&
-                                    arg_kind == sema::type_kind::ARRAY &&
+        const bool  array_for_slice{type.get_kind() == types::type_kind::SLICE &&
+                                    arg_kind == types::type_kind::ARRAY &&
                                     !is_auto_pattern(m, type_body)};
-        const auto  pointee{sema::pointee_of(type_of(arg))};
-        const bool  function_ref_arg{erased_param && arg_kind == sema::type_kind::REFERENCE &&
-                                     pointee && pointee->get_kind() == sema::type_kind::FUNCTION};
+        const auto  pointee{types::pointee_of(type_of(arg))};
+        const bool  function_ref_arg{erased_param && arg_kind == types::type_kind::REFERENCE &&
+                                     pointee && pointee->get_kind() == types::type_kind::FUNCTION};
         std::string spelled{comp::generics{comp_}.mangle_type(item && erased_param ? *item->fn->type
                                                               : array_for_slice || function_ref_arg
                                                                   ? type_of(arg)
                                                                   : type)};
         if (closure) {
-            const auto& env{type_of(arg).get_data().as<sema::types::closure_t>()};
+            const auto& env{type_of(arg).get_data().as<types::closure_t>()};
             spelled = fmt::format(
                 "{}_{}", closure->symbol, comp::generics{comp_}.mangle_type(env.signature));
         }
@@ -1047,7 +1043,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
 
     if (written_type(m, ret) == well_known::auto_type) {
         binding.infers_return = true;
-        binding.return_type.emplace(builtin(sema::type_kind::AUTO));
+        binding.return_type.emplace(builtin(types::type_kind::AUTO));
         return binding;
     }
 
@@ -1055,7 +1051,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
     TRY(comp_.enter_return_type(binding.key, u_, src));
     const auto left{gsl::finally([&] { comp_.leave_return_type(); })};
     auto&      returned{*TRY(sig.signature_type(ret, m.src_of(g.func)))};
-    binding.infers_return = returned.get_data().is<sema::types::ctor_pattern>();
+    binding.infers_return = returned.get_data().is<types::ctor_pattern>();
     binding.return_type.emplace(returned);
     return binding;
 }
@@ -1106,12 +1102,12 @@ auto analyzer::inferred_comptime_reason(const unit& owner, inst_id func, inst_id
                            : "");
 }
 
-auto analyzer::comptime_argument(const call_arg&           arg,
-                                 stdx::option<sema::type&> declared,
-                                 const use_site&           use,
-                                 const source&             src,
-                                 std::string_view          name,
-                                 stdx::option<std::string> reason) -> result<ip::index> {
+auto analyzer::comptime_argument(const call_arg&            arg,
+                                 stdx::option<types::type&> declared,
+                                 const use_site&            use,
+                                 const source&              src,
+                                 std::string_view           name,
+                                 stdx::option<std::string>  reason) -> result<ip::index> {
     // An untyped parameter holds an enum literal by its name
     if (const auto literal{arg.value.as_opt<enum_literal>()}; literal && !declared) {
         return literal_value(*literal);
@@ -1128,8 +1124,8 @@ auto analyzer::comptime_argument(const call_arg&           arg,
     }
 
     // An untyped number is never read out of the address of one
-    if (declared && sema::is_comptime_numeric(declared->get_kind()) &&
-        sema::pointee_of(type_of(arg.value))) {
+    if (declared && types::is_comptime_numeric(declared->get_kind()) &&
+        types::pointee_of(type_of(arg.value))) {
         return comp_.report(u_,
                             src,
                             sema::error::TYPE_MISMATCH,
@@ -1200,32 +1196,32 @@ auto analyzer::written_arg(usize i) const -> usize {
 namespace {} // namespace
 
 auto analyzer::ctor_pattern(generic_fn& g, gsl::span<const call_arg> args)
-    -> result<stdx::option<sema::type&>> {
+    -> result<stdx::option<types::type&>> {
     std::vector<ip::index> values;
     bool                   patterned{false};
     for (const auto& arg : args) {
         const auto known{comptime_value(arg.value)};
-        if (!known) { return stdx::option<sema::type&>{}; }
+        if (!known) { return stdx::option<types::type&>{}; }
         values.emplace_back(*known);
         patterned = patterned || (comp_.constants().is_type(*known) &&
                                   holds_auto(comp_.constants().type_at(*known)));
     }
-    if (!patterned) { return stdx::option<sema::type&>{}; }
+    if (!patterned) { return stdx::option<types::type&>{}; }
 
     const auto& signature{TRY(comp_.generic_value_type(g))->get_data()};
-    const auto  fn{signature.as_opt<sema::types::function>()};
-    if (!fn || fn->return_type.get_kind() != sema::type_kind::TYPE) {
-        return stdx::option<sema::type&>{};
+    const auto  fn{signature.as_opt<types::function>()};
+    if (!fn || fn->return_type.get_kind() != types::type_kind::TYPE) {
+        return stdx::option<types::type&>{};
     }
 
     // A capturing ctor has no value of its own, so only arguments it's given settle its instance
     const auto ctor{g.env ? stdx::none : stdx::option<ip::index>{TRY(comp_.generic_value(g))}};
-    return stdx::option<sema::type&>{comp::generics{comp_}.make_ctor_pattern(g, values, ctor)};
+    return stdx::option<types::type&>{comp::generics{comp_}.make_ctor_pattern(g, values, ctor)};
 }
 
-auto analyzer::bound_type(sema::type& declared, const operand& value, const source& src)
-    -> result<gsl::not_null<sema::type*>> {
-    const auto pattern{declared.get_data().as_opt<sema::types::ctor_pattern>()};
+auto analyzer::bound_type(types::type& declared, const operand& value, const source& src)
+    -> result<gsl::not_null<types::type*>> {
+    const auto pattern{declared.get_data().as_opt<types::ctor_pattern>()};
     if (!pattern) { return &declared; }
     if (awaits_type(value)) { return settled_instance(*pattern, value, src); }
 
@@ -1242,9 +1238,9 @@ auto analyzer::bound_type(sema::type& declared, const operand& value, const sour
     return &given;
 }
 
-auto analyzer::settled_instance(const sema::types::ctor_pattern& pattern,
-                                stdx::option<const operand&>     literal,
-                                const source& src) -> result<gsl::not_null<sema::type*>> {
+auto analyzer::settled_instance(const types::ctor_pattern&   pattern,
+                                stdx::option<const operand&> literal,
+                                const source& src) -> result<gsl::not_null<types::type*>> {
     const auto g{pattern.ctor.and_then([&](ip::index v) { return comp_.known_generic(v); })};
     const auto unsettled{[&](usize j) {
         return comp_.report(u_,
@@ -1272,53 +1268,52 @@ auto analyzer::settled_instance(const sema::types::ctor_pattern& pattern,
         const auto want{pattern.args[j]};
         const auto [type_body, fallback]{param_bodies(j)};
         if (constants.is_type(want) &&
-            constants.type_at(want).get_kind() == sema::type_kind::AUTO &&
-            !constants.type_at(want).get_data().is<sema::types::ctor_pattern>() &&
-            fallback.empty() && written_type(m, type_body) == well_known::type_type) {
+            constants.type_at(want).get_kind() == types::type_kind::AUTO &&
+            !constants.type_at(want).get_data().is<types::ctor_pattern>() && fallback.empty() &&
+            written_type(m, type_body) == well_known::type_type) {
             open.emplace_back(j);
         }
     }
 
-    const auto build{
-        [&](gsl::span<const stdx::option<ip::index>> chosen) -> result<gsl::not_null<sema::type*>> {
-            analyzer              defaults{comp_, *g->owner};
-            std::vector<call_arg> args;
-            for (usize j{0}; j < pattern.params.size(); ++j) {
-                const inst_id param{pattern.params[j]};
-                const auto [type_body, fallback]{param_bodies(j)};
+    const auto build{[&](gsl::span<const stdx::option<ip::index>> chosen)
+                         -> result<gsl::not_null<types::type*>> {
+        analyzer              defaults{comp_, *g->owner};
+        std::vector<call_arg> args;
+        for (usize j{0}; j < pattern.params.size(); ++j) {
+            const inst_id param{pattern.params[j]};
+            const auto [type_body, fallback]{param_bodies(j)};
 
-                stdx::option<ip::index> value{chosen[j]};
-                if (!value && j < pattern.args.size()) {
-                    const auto want{pattern.args[j]};
-                    const auto spelled{constants.is_type(want)
-                                           ? stdx::option<sema::type&>{constants.type_at(want)}
-                                           : stdx::none};
-                    if (!spelled || !holds_auto(*spelled)) {
-                        value = want;
-                    } else if (const auto nested{
-                                   spelled->get_data().as_opt<sema::types::ctor_pattern>()}) {
-                        value = TRY(settled_instance(*nested, stdx::none, src))->get_ip_index();
-                    } else if (spelled->get_kind() != sema::type_kind::AUTO) {
-                        return unsettled(j);
-                    }
+            stdx::option<ip::index> value{chosen[j]};
+            if (!value && j < pattern.args.size()) {
+                const auto want{pattern.args[j]};
+                const auto spelled{constants.is_type(want)
+                                       ? stdx::option<types::type&>{constants.type_at(want)}
+                                       : stdx::none};
+                if (!spelled || !holds_auto(*spelled)) {
+                    value = want;
+                } else if (const auto nested{spelled->get_data().as_opt<types::ctor_pattern>()}) {
+                    value = TRY(settled_instance(*nested, stdx::none, src))->get_ip_index();
+                } else if (spelled->get_kind() != types::type_kind::AUTO) {
+                    return unsettled(j);
                 }
-                if (!value && !fallback.empty()) {
-                    value = defaults.comptime_value(TRY(defaults.eval_comptime(fallback)));
-                }
-                if (!value && written_type(m, type_body) == well_known::type_type) {
-                    value = builtin(sema::type_kind::COMPTIME_INT).get_ip_index();
-                }
-                if (!value) { return unsettled(j); }
-
-                defaults.bind(param, operand{*value});
-                args.emplace_back(call_arg{.value = operand{*value}});
             }
+            if (!value && !fallback.empty()) {
+                value = defaults.comptime_value(TRY(defaults.eval_comptime(fallback)));
+            }
+            if (!value && written_type(m, type_body) == well_known::type_type) {
+                value = builtin(types::type_kind::COMPTIME_INT).get_ip_index();
+            }
+            if (!value) { return unsettled(j); }
 
-            const auto made{TRY(call_generic(*g, std::move(args), src, src))};
-            const auto known{comptime_value(made)};
-            ASSERT(known && constants.is_type(*known), "a type constructor's instance is a type");
-            return &constants.type_at(*known);
-        }};
+            defaults.bind(param, operand{*value});
+            args.emplace_back(call_arg{.value = operand{*value}});
+        }
+
+        const auto made{TRY(call_generic(*g, std::move(args), src, src))};
+        const auto known{comptime_value(made)};
+        ASSERT(known && constants.is_type(*known), "a type constructor's instance is a type");
+        return &constants.type_at(*known);
+    }};
 
     std::vector<stdx::option<ip::index>> chosen(pattern.params.size());
     auto&                                base{*TRY(build(chosen))};
@@ -1331,13 +1326,13 @@ auto analyzer::settled_instance(const sema::types::ctor_pattern& pattern,
     rec.skip_ref();
     const auto args{rec.refs_field()};
     const auto name{mod().string(mod().data_of(*named).str)};
-    using param_types = std::vector<gsl::not_null<sema::type*>>;
-    const auto params_of_member{[&](sema::type& owner) -> stdx::option<param_types> {
+    using param_types = std::vector<gsl::not_null<types::type*>>;
+    const auto params_of_member{[&](types::type& owner) -> stdx::option<param_types> {
         const auto before{comp_.speculate()};
 
         // `.variant(payload)` builds a union's variant, whose payload is its one parameter
         const bool resolved{comp_.require_fields(u_, src, owner).has_value()};
-        if (const auto ut{owner.get_data().as_opt<sema::types::union_t>()}; ut && resolved) {
+        if (const auto ut{owner.get_data().as_opt<types::union_t>()}; ut && resolved) {
             const auto at{index_of(ut->field_names, name)};
             if (at && *at < ut->fields.size() && ut->fields[*at]) {
                 return param_types{&*ut->fields[*at]};
@@ -1345,8 +1340,7 @@ auto analyzer::settled_instance(const sema::types::ctor_pattern& pattern,
         }
 
         const auto member{member_of(owner, name, src)};
-        const auto fn{member ? type_of(*member).get_data().as_opt<sema::types::function>()
-                             : stdx::none};
+        const auto fn{member ? type_of(*member).get_data().as_opt<types::function>() : stdx::none};
         if (!fn) {
             comp_.abandon(before);
             return stdx::none;
@@ -1359,7 +1353,7 @@ auto analyzer::settled_instance(const sema::types::ctor_pattern& pattern,
     for (const auto j : open) {
         for (usize k{0}; k < args.size() && k < base_params->size(); ++k) {
             auto& given{type_of(TRY(resolve(args[k], src)))};
-            if (sema::is_comptime_numeric(given.get_kind()) || sema::only_at_comptime(given)) {
+            if (types::is_comptime_numeric(given.get_kind()) || types::only_at_comptime(given)) {
                 continue;
             }
 
@@ -1368,8 +1362,8 @@ auto analyzer::settled_instance(const sema::types::ctor_pattern& pattern,
             const auto tried{build(chosen)};
             const auto params{tried ? params_of_member(**tried) : stdx::none};
             const bool fills{params && k < params->size() &&
-                             !sema::is_same_unqualified(*(*base_params)[k], *(*params)[k]) &&
-                             sema::is_same_unqualified(*(*params)[k], given)};
+                             !types::is_same_unqualified(*(*base_params)[k], *(*params)[k]) &&
+                             types::is_same_unqualified(*(*params)[k], given)};
             if (fills) { break; }
             comp_.abandon(before);
             chosen[j] = stdx::none;
@@ -1456,8 +1450,8 @@ auto analyzer::call_generic(generic_fn&              g,
         }
         auto& type{*binding.return_type};
         if (binding.infers_return) { return stdx::err{stop::POISON}; }
-        if (type.get_kind() != sema::type_kind::TYPE &&
-            !sema::is_comptime_numeric(type.get_kind())) {
+        if (type.get_kind() != types::type_kind::TYPE &&
+            !types::is_comptime_numeric(type.get_kind())) {
             TRY(require_runtime(src));
             return bounded_bodies{*this}.opaque_value(type);
         }
@@ -1466,7 +1460,7 @@ auto analyzer::call_generic(generic_fn&              g,
     // An arm a known condition skips runs no call, so it makes no new instance, which a
     // recursion ending on a compile-time argument would otherwise keep making
     auto& returned{*binding.return_type};
-    if (untaken_ > 0 && returned.get_kind() != sema::type_kind::AUTO &&
+    if (untaken_ > 0 && returned.get_kind() != types::type_kind::AUTO &&
         !comp_.has_instance(binding.key)) {
         return operand{comp_.constants().intern(ip::undefined_value{}, returned)};
     }
@@ -1494,7 +1488,7 @@ auto analyzer::call_generic(generic_fn&              g,
         if (!bound.has_slot) { continue; }
         if (bound.value) {
             values.emplace_back(
-                comp_.constants().intern(ip::undefined_value{}, builtin(sema::type_kind::TYPE)));
+                comp_.constants().intern(ip::undefined_value{}, builtin(types::type_kind::TYPE)));
             continue;
         }
 
@@ -1525,7 +1519,7 @@ auto analyzer::call_following_poly(instance&            target,
                                    const source&        src,
                                    bool                 through_member) -> result<operand> {
     // A `mut?` parameter's result takes the mutability of the argument the call passed it
-    auto mut{sema::types::mut::POLY};
+    auto mut{types::mut::POLY};
     for (usize i{0}; i < target.params.size() && i < values.size(); ++i) {
         if (target.params[i]->is_poly()) { mut = type_of(values[i]).get_key().get_mut(); }
     }
@@ -1534,21 +1528,21 @@ auto analyzer::call_following_poly(instance&            target,
     return resolve_poly_result(result, mut, src);
 }
 
-auto analyzer::matched_type(sema::type& declared, const operand& arg, const source& src)
-    -> result<gsl::not_null<sema::type*>> {
-    const bool pattern{declared.get_data().is<sema::types::ctor_pattern>()};
-    if (declared.get_kind() == sema::type_kind::AUTO && !pattern) { return &inferred_type(arg); }
+auto analyzer::matched_type(types::type& declared, const operand& arg, const source& src)
+    -> result<gsl::not_null<types::type*>> {
+    const bool pattern{declared.get_data().is<types::ctor_pattern>()};
+    if (declared.get_kind() == types::type_kind::AUTO && !pattern) { return &inferred_type(arg); }
     if (!holds_auto(declared)) { return &declared; }
 
     // A read-only `&auto` given a value takes a reference to the value's type
     auto&      given{type_of(arg)};
-    const auto reference{declared.get_data().as_opt<sema::types::reference>()};
-    if (reference && declared.get_key().get_mut() == sema::types::mut::CONSTANT &&
-        given.get_kind() != sema::type_kind::REFERENCE &&
-        given.get_kind() != sema::type_kind::POINTER &&
-        !sema::is_comptime_numeric(given.get_kind())) {
+    const auto reference{declared.get_data().as_opt<types::reference>()};
+    if (reference && declared.get_key().get_mut() == types::mut::CONSTANT &&
+        given.get_kind() != types::type_kind::REFERENCE &&
+        given.get_kind() != types::type_kind::POINTER &&
+        !types::is_comptime_numeric(given.get_kind())) {
         if (const auto inner{match_auto(comp_, reference->underlying, given)}) {
-            return &comp_.ctx().get_reference(sema::types::mut::CONSTANT, *inner);
+            return &comp_.ctx().get_reference(types::mut::CONSTANT, *inner);
         }
     }
 
@@ -1556,10 +1550,10 @@ auto analyzer::matched_type(sema::type& declared, const operand& arg, const sour
     if (!matched) {
         // A pattern at the same depth of views says why the instance there doesn't fit
         std::string               why;
-        stdx::option<sema::type&> want{declared};
-        stdx::option<sema::type&> have{given};
+        stdx::option<types::type&> want{declared};
+        stdx::option<types::type&> have{given};
         while (want && have) {
-            if (const auto spelled{want->get_data().as_opt<sema::types::ctor_pattern>()}) {
+            if (const auto spelled{want->get_data().as_opt<types::ctor_pattern>()}) {
                 if (const auto reason{
                         comp::generics{comp_}.ctor_pattern_mismatch(*spelled, *have)}) {
                     why = fmt::format(" ({})", *reason);
@@ -1582,15 +1576,15 @@ auto analyzer::matched_type(sema::type& declared, const operand& arg, const sour
     return &*matched;
 }
 
-auto analyzer::pack_element_type(const operand& arg) -> sema::type& {
+auto analyzer::pack_element_type(const operand& arg) -> types::type& {
     auto& type{inferred_type(arg)};
-    if (type.get_kind() == sema::type_kind::COMPTIME_FLOAT) {
-        return builtin(sema::type_kind::F64);
+    if (type.get_kind() == types::type_kind::COMPTIME_FLOAT) {
+        return builtin(types::type_kind::F64);
     }
     const auto known{comptime_value(arg)};
     const auto exact{known && !comp_.constants().is_type(*known) ? int_of(comp_.constants(), *known)
                                                                  : stdx::none};
-    if (type.get_kind() != sema::type_kind::COMPTIME_INT || !exact) { return type; }
+    if (type.get_kind() != types::type_kind::COMPTIME_INT || !exact) { return type; }
 
     // An untyped integer takes the first of these that holds it
     auto& ctx{comp_.ctx()};
@@ -1600,15 +1594,15 @@ auto analyzer::pack_element_type(const operand& arg) -> sema::type& {
                                          std::pair{128U, true},
                                          std::pair{128U, false}}) {
         auto& candidate{ctx.get_int(static_cast<u16>(bits), is_signed)};
-        if (sema::comptime_int_fits(*exact, candidate, comp_.ptr_bits())) { return candidate; }
+        if (types::comptime_int_fits(*exact, candidate, comp_.ptr_bits())) { return candidate; }
     }
 
     return type;
 }
 
-auto analyzer::callable_mismatch(const sema::type& pattern, const operand& arg)
+auto analyzer::callable_mismatch(const types::type& pattern, const operand& arg)
     -> stdx::option<std::string> {
-    const auto want{pattern.get_data().as_opt<sema::types::function>()};
+    const auto want{pattern.get_data().as_opt<types::function>()};
     if (!want) { return stdx::none; }
 
     // A generic is settled by the call inside the body
@@ -1616,11 +1610,11 @@ auto analyzer::callable_mismatch(const sema::type& pattern, const operand& arg)
 
     // A function, closure, or erased `fn` value, directly or through `^` / `&`
     auto& given{type_of(arg)};
-    auto& callee{sema::pointee_of(given).value_or(given)};
+    auto& callee{types::pointee_of(given).value_or(given)};
     if (comp_.closure_generic(callee)) { return stdx::none; }
-    const auto closure{callee.get_data().as_opt<sema::types::closure_t>()};
-    const auto have{closure ? closure->signature.get_data().as_opt<sema::types::function>()
-                            : callee.get_data().as_opt<sema::types::function>()};
+    const auto closure{callee.get_data().as_opt<types::closure_t>()};
+    const auto have{closure ? closure->signature.get_data().as_opt<types::function>()
+                            : callee.get_data().as_opt<types::function>()};
     if (!have) { return std::string{"it is not callable"}; }
     if (have->is_variadic) { return std::string{"it takes C-style variadic arguments"}; }
 
@@ -1635,9 +1629,9 @@ auto analyzer::callable_mismatch(const sema::type& pattern, const operand& arg)
 
     auto& ctx{comp_.ctx()};
     // An `auto` slot on either side takes anything, a generic closure settled by its calls
-    const auto matches{[](const sema::type& w, const sema::type& h) {
-        return w.get_kind() == sema::type_kind::AUTO || h.get_kind() == sema::type_kind::AUTO ||
-               sema::is_same_unqualified(w, h);
+    const auto matches{[](const types::type& w, const types::type& h) {
+        return w.get_kind() == types::type_kind::AUTO || h.get_kind() == types::type_kind::AUTO ||
+               types::is_same_unqualified(w, h);
     }};
     for (usize i{0}; i < want->params.size(); ++i) {
         auto& have_t{*have->params[i + skip]};
@@ -1660,7 +1654,7 @@ auto analyzer::callable_mismatch(const sema::type& pattern, const operand& arg)
 
 auto analyzer::check_bound(analyzer&         sig,
                            const impl_bound& bound,
-                           sema::type&       type,
+                           types::type&      type,
                            const generic_fn& g,
                            inst_id           param,
                            const call_arg&   arg,
@@ -1677,7 +1671,7 @@ auto analyzer::check_bound(analyzer&         sig,
         auto&      pool{comp_.constants()};
         // An `impl Fn(...)` bound takes a callable of exactly that signature
         if (index && pool.is_type(*index) &&
-            pool.type_at(*index).get_kind() == sema::type_kind::FUNCTION) {
+            pool.type_at(*index).get_kind() == types::type_kind::FUNCTION) {
             const auto why{callable_mismatch(pool.type_at(*index), arg.value)};
             if (!why) { continue; }
             record_reader p{m, m.data_of(param).pl.extra};
@@ -1693,7 +1687,7 @@ auto analyzer::check_bound(analyzer&         sig,
         }
 
         if (!index || !pool.is_type(*index) ||
-            !sema::is_bound_kind(pool.type_at(*index).get_kind())) {
+            !types::is_bound_kind(pool.type_at(*index).get_kind())) {
             return comp_.report(*g.owner,
                                 m.src_of(param),
                                 sema::error::TYPE_MISMATCH,
@@ -1735,7 +1729,7 @@ auto analyzer::bind_comptime_pack(inst_id param, gsl::span<const ip::index> valu
                              ? stdx::none
                              : stdx::option<const ip::value&>{pool.value_at(value)}};
         const bool literal{known && known->data.is<ip::enum_value>() && known->type &&
-                           known->type->get_kind() == sema::type_kind::ENUM_LITERAL};
+                           known->type->get_kind() == types::type_kind::ENUM_LITERAL};
         elements.emplace_back(literal ? operand{enum_literal{.inst = param, .named = value}}
                                       : operand{value});
     }
@@ -1743,8 +1737,8 @@ auto analyzer::bind_comptime_pack(inst_id param, gsl::span<const ip::index> valu
     packs_.emplace_back(std::move(elements));
 }
 
-auto analyzer::bind_placeholder_pack(inst_id                                     param,
-                                     gsl::span<const gsl::not_null<sema::type*>> types) -> void {
+auto analyzer::bind_placeholder_pack(inst_id                                      param,
+                                     gsl::span<const gsl::not_null<types::type*>> types) -> void {
     std::vector<operand> elements;
     for (const auto type : types) { elements.emplace_back(gir::value{gir::local_id{}, *type}); }
     values_.insert_or_assign(param, pack_ref{static_cast<u32>(packs_.size())});
@@ -1759,12 +1753,12 @@ auto analyzer::bind_comptime_param(inst_id param, ip::index value) -> result<voi
     // Read the value before interning anything, which may move the pool's storage
     const auto known{pool.is_type(value) ? stdx::none
                                          : stdx::option<const ip::value&>{pool.value_at(value)}};
-    const auto has_kind{[&](sema::type_kind kind) {
+    const auto has_kind{[&](types::type_kind kind) {
         return known && known->type && known->type->get_kind() == kind;
     }};
-    const bool string{known && known->data.is<std::string>() && has_kind(sema::type_kind::SLICE)};
+    const bool string{known && known->data.is<std::string>() && has_kind(types::type_kind::SLICE)};
     const bool literal{known && known->data.is<ip::enum_value>() &&
-                       has_kind(sema::type_kind::ENUM_LITERAL)};
+                       has_kind(types::type_kind::ENUM_LITERAL)};
 
     // A runtime body builds a compile-time string argument once, on entry
     if (gir_fn_ && string) {
@@ -1778,7 +1772,7 @@ auto analyzer::bind_comptime_param(inst_id param, ip::index value) -> result<voi
 
     // One with no runtime form, like an `Option(comptime_int)`, is only ever its value
     if (!aggregate || holds_types(*pool.value_at(value).type) ||
-        sema::only_at_comptime(*pool.value_at(value).type)) {
+        types::only_at_comptime(*pool.value_at(value).type)) {
         bind(param, operand{value});
         return {};
     }
@@ -1809,15 +1803,15 @@ auto conv_of(const module_t& m, inst_id func) -> ast::calling_convention {
 
 auto comp::generics::make_ctor_pattern(const generic_fn&          g,
                                        gsl::span<const ip::index> args,
-                                       stdx::option<ip::index>    ctor) -> sema::type& {
-    sema::types::key_t key{sema::type_kind::AUTO,
-                           sema::types::mut::CONSTANT,
-                           CTOR_PATTERN_MARKER,
-                           g.owner->index,
-                           std::to_underlying(g.decl)};
+                                       stdx::option<ip::index>    ctor) -> types::type& {
+    types::key_t key{types::type_kind::AUTO,
+                     types::mut::CONSTANT,
+                     CTOR_PATTERN_MARKER,
+                     g.owner->index,
+                     std::to_underlying(g.decl)};
     for (const auto arg : args) { key.imprint(std::to_underlying(arg)); }
     auto& type{*c_.ctx_.pool[key]};
-    if (type.get_data().is<sema::types::ctor_pattern>()) { return type; }
+    if (type.get_data().is<types::ctor_pattern>()) { return type; }
 
     std::vector<std::string> shown;
     for (const auto arg : args) {
@@ -1839,7 +1833,7 @@ auto comp::generics::make_ctor_pattern(const generic_fn&          g,
     auto          param_ids{make_uninit_span<u32>(c_.ctx_.arena, params.size())};
     std::ranges::transform(
         params, param_ids.begin(), [](inst_id p) { return std::to_underlying(p); });
-    type.resolve<sema::types::ctor_pattern>(
+    type.resolve<types::ctor_pattern>(
         c_.lasting_name(fmt::format("{}({})", g.name, fmt::join(shown, ", "))),
         g.owner->index,
         std::to_underlying(g.decl),
@@ -1852,15 +1846,15 @@ auto comp::generics::make_ctor_pattern(const generic_fn&          g,
 auto comp::generics::same_argument(ip::index a, ip::index b) -> bool {
     if (a == b) { return true; }
     if (c_.constants().is_type(a) && c_.constants().is_type(b)) {
-        return sema::is_same_unqualified(c_.constants().type_at(a), c_.constants().type_at(b));
+        return types::is_same_unqualified(c_.constants().type_at(a), c_.constants().type_at(b));
     }
     const auto x{int_of(c_.constants(), a)};
     const auto y{int_of(c_.constants(), b)};
     return x && y && *x == *y;
 }
 
-auto comp::generics::ctor_pattern_mismatch(const sema::types::ctor_pattern& pattern,
-                                           sema::type& given) -> stdx::option<std::string> {
+auto comp::generics::ctor_pattern_mismatch(const types::ctor_pattern& pattern, types::type& given)
+    -> stdx::option<std::string> {
     const auto ctor_name{pattern.display.substr(0, pattern.display.find('('))};
     const auto n{c_.nominal_of(given)};
     const auto creator{n ? n->creator : stdx::none};
@@ -1884,8 +1878,8 @@ auto comp::generics::ctor_pattern_mismatch(const sema::types::ctor_pattern& patt
 
         // A bare `auto` takes any argument, a value as well as a type
         if (c_.constants().is_type(want) &&
-            c_.constants().type_at(want).get_kind() == sema::type_kind::AUTO &&
-            !c_.constants().type_at(want).get_data().is<sema::types::ctor_pattern>()) {
+            c_.constants().type_at(want).get_kind() == types::type_kind::AUTO &&
+            !c_.constants().type_at(want).get_data().is<types::ctor_pattern>()) {
             continue;
         }
 
@@ -1935,7 +1929,7 @@ auto comp::generics::ctor_pattern_mismatch(const sema::types::ctor_pattern& patt
     return stdx::none;
 }
 
-auto comp::generics::fits_ctor_pattern(const sema::types::ctor_pattern& pattern, sema::type& given)
+auto comp::generics::fits_ctor_pattern(const types::ctor_pattern& pattern, types::type& given)
     -> bool {
     return !ctor_pattern_mismatch(pattern, given);
 }

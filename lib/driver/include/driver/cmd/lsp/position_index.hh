@@ -8,7 +8,7 @@
 #include "compiler/ast/id.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/sema/index.hh"
-#include "compiler/sema/type.hh"
+#include "compiler/types/type.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {
@@ -30,7 +30,7 @@ namespace ghoti::lsp {
 
 // What analysis typed a name as
 [[nodiscard]] auto type_of(const mod::module_t& module, const sema::index::occurrence& name)
-    -> stdx::option<sema::type&>;
+    -> stdx::option<types::type&>;
 
 // A name as its module spells it
 [[nodiscard]] auto spelling_of(const mod::module_t& module, const sema::index::occurrence& name)

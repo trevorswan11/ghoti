@@ -21,95 +21,94 @@
 #include "compiler/codegen/soft_f80.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/layout.hh"
-#include "compiler/sema/alignment.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/aggregates.hh"
-#include "compiler/sema/type/callables.hh"
-#include "compiler/sema/type/kinds.hh"
-#include "compiler/sema/type/numbers.hh"
-#include "compiler/sema/type/ownership.hh"
+#include "compiler/types/aggregates.hh"
+#include "compiler/types/alignment.hh"
+#include "compiler/types/callables.hh"
+#include "compiler/types/kinds.hh"
+#include "compiler/types/numbers.hh"
+#include "compiler/types/ownership.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::codegen {
 
-auto type_translator::translate(const sema::type& type) -> llvm::Type* {
+auto type_translator::translate(const types::type& type) -> llvm::Type* {
     PROFILE_FUNCTION();
     switch (type.get_kind()) {
-    case sema::type_kind::INT: {
+    case types::type_kind::INT: {
         // `u0` holds only 0 and takes no space, which LLVM spells as an empty struct
-        const auto width{sema::int_width(type)};
+        const auto width{types::int_width(type)};
         if (width == 0) { return llvm::StructType::get(context_); }
         return llvm::IntegerType::get(context_, width);
     }
-    case sema::type_kind::ISIZE:
-    case sema::type_kind::USIZE: return get_usize_ty();
-    case sema::type_kind::BOOL:  return get_int1_ty();
-    case sema::type_kind::F16:   return llvm::Type::getHalfTy(context_);
-    case sema::type_kind::F32:   return get_float_ty();
-    case sema::type_kind::F64:   return get_double_ty();
-    case sema::type_kind::F80:   return llvm::Type::getX86_FP80Ty(context_);
-    case sema::type_kind::F128:  return llvm::Type::getFP128Ty(context_);
-    case sema::type_kind::COMPTIME_INT:
-        if (type.get_key().get_int_bits() == sema::CHAR_CONSTANT_BITS) {
-            return llvm::IntegerType::get(context_, sema::CHAR_CONSTANT_BITS);
+    case types::type_kind::ISIZE:
+    case types::type_kind::USIZE: return get_usize_ty();
+    case types::type_kind::BOOL:  return get_int1_ty();
+    case types::type_kind::F16:   return llvm::Type::getHalfTy(context_);
+    case types::type_kind::F32:   return get_float_ty();
+    case types::type_kind::F64:   return get_double_ty();
+    case types::type_kind::F80:   return llvm::Type::getX86_FP80Ty(context_);
+    case types::type_kind::F128:  return llvm::Type::getFP128Ty(context_);
+    case types::type_kind::COMPTIME_INT:
+        if (type.get_key().get_int_bits() == types::CHAR_CONSTANT_BITS) {
+            return llvm::IntegerType::get(context_, types::CHAR_CONSTANT_BITS);
         }
         return get_int32_ty();
-    case sema::type_kind::COMPTIME_FLOAT: return get_double_ty();
-    case sema::type_kind::VOID_:
-    case sema::type_kind::NORETURN:       return get_void_ty();
-    case sema::type_kind::POINTER:
-    case sema::type_kind::REFERENCE:      {
+    case types::type_kind::COMPTIME_FLOAT: return get_double_ty();
+    case types::type_kind::VOID_:
+    case types::type_kind::NORETURN:       return get_void_ty();
+    case types::type_kind::POINTER:
+    case types::type_kind::REFERENCE:      {
         // `&dyn I` / `^dyn I` is a fat pointer: `{ data: ptr, vtable: ptr }`.
-        const auto referent{sema::pointee_of(type)};
-        if (referent && referent->get_kind() == sema::type_kind::DYN) {
+        const auto referent{types::pointee_of(type)};
+        if (referent && referent->get_kind() == types::type_kind::DYN) {
             return translate_dyn_fat_ptr();
         }
-        if (sema::is_fat_callable(type)) { return translate_dyn_fat_ptr(); }
+        if (types::is_fat_callable(type)) { return translate_dyn_fat_ptr(); }
         return get_ptr_ty();
     }
-    case sema::type_kind::FUNCTION:
+    case types::type_kind::FUNCTION:
         // A generic function's value is the environment its monomorphs read captures from
         if (type.is_generic_value()) {
             if (const auto env{type.get_generic_env()}) { return translate(*env); }
             return llvm::StructType::get(context_);
         }
-        if (sema::is_erased_fn(type)) { return translate_dyn_fat_ptr(); }
+        if (types::is_erased_fn(type)) { return translate_dyn_fat_ptr(); }
         return get_ptr_ty();
-    case sema::type_kind::NULLPTR: return get_ptr_ty();
-    case sema::type_kind::SLICE:   return translate_slice(type.get_data().as<sema::types::slice>());
-    case sema::type_kind::ARRAY:   return translate_array(type.get_data().as<sema::types::array>());
-    case sema::type_kind::VECTOR:  {
-        const auto& vec{type.get_data().as<sema::types::vector>()};
+    case types::type_kind::NULLPTR: return get_ptr_ty();
+    case types::type_kind::SLICE:   return translate_slice(type.get_data().as<types::slice>());
+    case types::type_kind::ARRAY:   return translate_array(type.get_data().as<types::array>());
+    case types::type_kind::VECTOR:  {
+        const auto& vec{type.get_data().as<types::vector>()};
         return llvm::FixedVectorType::get(translate(vec.underlying), vec.len);
     }
-    case sema::type_kind::STRUCT:
-        return translate_struct(type.get_data().as<sema::types::struct_t>(), type);
-    case sema::type_kind::UNION:
-        return translate_union(type.get_data().as<sema::types::union_t>(), type);
-    case sema::type_kind::ENUM: return translate_enum(type.get_data().as<sema::types::enum_t>());
-    case sema::type_kind::CLOSURE:
-        return translate_closure(type.get_data().as<sema::types::closure_t>(), type);
-    case sema::type_kind::DYN:   return translate_dyn_fat_ptr();
-    case sema::type_kind::FRAME: {
-        const auto settled{sema::frame_layout(type)};
+    case types::type_kind::STRUCT:
+        return translate_struct(type.get_data().as<types::struct_t>(), type);
+    case types::type_kind::UNION:
+        return translate_union(type.get_data().as<types::union_t>(), type);
+    case types::type_kind::ENUM: return translate_enum(type.get_data().as<types::enum_t>());
+    case types::type_kind::CLOSURE:
+        return translate_closure(type.get_data().as<types::closure_t>(), type);
+    case types::type_kind::DYN:   return translate_dyn_fat_ptr();
+    case types::type_kind::FRAME: {
+        const auto settled{types::frame_layout(type)};
         ASSERT(settled, "a frame reaches codegen only once its body is split");
         return translate(*settled);
     }
-    case sema::type_kind::OPAQUE:
-    case sema::type_kind::INTERFACE:
-    case sema::type_kind::TYPE:
-    case sema::type_kind::MODULE:
-    case sema::type_kind::LABEL:
-    case sema::type_kind::AUTO:      return get_void_ty();
+    case types::type_kind::OPAQUE:
+    case types::type_kind::INTERFACE:
+    case types::type_kind::TYPE:
+    case types::type_kind::MODULE:
+    case types::type_kind::LABEL:
+    case types::type_kind::AUTO:      return get_void_ty();
     // An untyped `undefined` passed to an `auto` parameter carries nothing, like `void`
-    case sema::type_kind::UNDEFINED: return get_void_ty();
+    case types::type_kind::UNDEFINED: return get_void_ty();
     // These should never survive to codegen; treat reaching here as an internal-compiler error.
-    case sema::type_kind::POISON:    UNREACHABLE("POISON type reached codegen");
+    case types::type_kind::POISON:    UNREACHABLE("POISON type reached codegen");
     default:                         UNREACHABLE("Unhandled type kind in codegen::type_translator");
     }
 }
 
-auto type_translator::translate_function_type(const sema::types::function& fn)
-    -> llvm::FunctionType* {
+auto type_translator::translate_function_type(const types::function& fn) -> llvm::FunctionType* {
     PROFILE_FUNCTION();
     auto*                    ret_ty{translate(fn.return_type)};
     std::vector<llvm::Type*> param_types;
@@ -163,7 +162,7 @@ auto type_translator::get_ptr_ty() const noexcept -> llvm::PointerType* {
     return llvm::PointerType::get(context_, 0);
 }
 
-auto type_translator::translate_slice(const sema::types::slice&) -> llvm::Type* {
+auto type_translator::translate_slice(const types::slice&) -> llvm::Type* {
     PROFILE_FUNCTION();
     return translate_slice_type();
 }
@@ -173,29 +172,29 @@ auto type_translator::translate_dyn_fat_ptr() -> llvm::StructType* {
     return llvm::StructType::get(context_, {get_ptr_ty(), get_ptr_ty()});
 }
 
-auto type_translator::translate_array(const sema::types::array& a) -> llvm::Type* {
+auto type_translator::translate_array(const types::array& a) -> llvm::Type* {
     PROFILE_FUNCTION();
     // A sentinel-terminated array stores one extra element for the terminator
     return llvm::ArrayType::get(translate_slot(a.underlying), a.len + (a.null_terminated ? 1 : 0));
 }
 
-auto type_translator::translate_slot(const sema::type& slot) -> llvm::Type* {
+auto type_translator::translate_slot(const types::type& slot) -> llvm::Type* {
     // `translate` maps both to `void`, which isn't a sized LLVM type
     const auto kind{slot.get_kind()};
-    if (kind == sema::type_kind::TYPE || kind == sema::type_kind::VOID_) {
+    if (kind == types::type_kind::TYPE || kind == types::type_kind::VOID_) {
         return llvm::StructType::get(context_);
     }
     return translate(slot);
 }
 
-auto type_translator::translate_struct(const sema::types::struct_t& s, const sema::type& original)
+auto type_translator::translate_struct(const types::struct_t& s, const types::type& original)
     -> llvm::Type* {
     PROFILE_FUNCTION();
     if (const auto it{struct_cache_.find(&original)}; it != struct_cache_.end()) {
         return it->second;
     }
     auto mut_invariant_key{original.get_key()};
-    mut_invariant_key.set_mut(sema::types::mut::CONSTANT);
+    mut_invariant_key.set_mut(types::mut::CONSTANT);
     if (const auto it{struct_identity_cache_.find(mut_invariant_key)};
         it != struct_identity_cache_.end()) {
         struct_cache_[&original] = it->second;
@@ -205,7 +204,7 @@ auto type_translator::translate_struct(const sema::types::struct_t& s, const sem
     // A bit-packed `packed struct` is a bare backing integer, not an aggregate.
     if (s.is_bit_packed()) {
         const auto bits{
-            sema::packed_backing_bits(s, module_.getDataLayout().getPointerSizeInBits())};
+            types::packed_backing_bits(s, module_.getDataLayout().getPointerSizeInBits())};
         ASSERT(bits, "a bit-packed struct must have an eligible, in-range layout");
         auto* int_ty{llvm::IntegerType::get(context_, *bits)};
         struct_cache_[&original]                  = int_ty;
@@ -225,13 +224,13 @@ auto type_translator::translate_struct(const sema::types::struct_t& s, const sem
 }
 
 auto type_translator::set_struct_body(llvm::StructType*            struct_ty,
-                                      const sema::types::struct_t& s,
+                                      const types::struct_t&       s,
                                       gsl::span<llvm::Type* const> element_types) -> void {
     const auto       layout{type_layout::resolve(module_.getDataLayout())};
     std::vector<u64> wanted;
     wanted.reserve(element_types.size());
     for (usize i{0}; i < element_types.size(); ++i) {
-        wanted.emplace_back(s.is_packed ? sema::to_bytes_or_zero(s.explicit_field_alignment(i))
+        wanted.emplace_back(s.is_packed ? types::to_bytes_or_zero(s.explicit_field_alignment(i))
                                         : gir::struct_field_align(s, i, layout));
     }
     set_padded_body(struct_ty, element_types, wanted, s.is_packed);
@@ -289,18 +288,18 @@ auto type_translator::struct_field_index(llvm::Type* struct_ty, u32 field) const
     return it == padded_structs_.end() ? field : it->second.field_indices[field];
 }
 
-auto type_translator::explicit_alignment_of(const sema::type& type)
-    -> stdx::option<sema::alignment> {
-    if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
+auto type_translator::explicit_alignment_of(const types::type& type)
+    -> stdx::option<types::alignment> {
+    if (const auto arr{type.get_data().as_opt<types::array>()}) {
         return explicit_alignment_of(arr->underlying);
     }
-    if (type.get_kind() != sema::type_kind::STRUCT) { return stdx::none; }
+    if (type.get_kind() != types::type_kind::STRUCT) { return stdx::none; }
     const auto it{padded_structs_.find(translate(type))};
     if (it == padded_structs_.end()) { return stdx::none; }
-    return sema::make_alignment(it->second.alignment);
+    return types::make_alignment(it->second.alignment);
 }
 
-auto type_translator::translate_union(const sema::types::union_t& u, const sema::type& original)
+auto type_translator::translate_union(const types::union_t& u, const types::type& original)
     -> llvm::Type* {
     PROFILE_FUNCTION();
     if (const auto it{union_cache_.find(&original)}; it != union_cache_.end()) {
@@ -308,7 +307,7 @@ auto type_translator::translate_union(const sema::types::union_t& u, const sema:
     }
     // See the matching comment in `translate_struct`
     auto mut_invariant_key{original.get_key()};
-    mut_invariant_key.set_mut(sema::types::mut::CONSTANT);
+    mut_invariant_key.set_mut(types::mut::CONSTANT);
     if (!u.is_bit_packed()) {
         if (const auto it{union_identity_cache_.find(mut_invariant_key)};
             it != union_identity_cache_.end()) {
@@ -321,7 +320,7 @@ auto type_translator::translate_union(const sema::types::union_t& u, const sema:
 
     // A bit-packed `packed union` is a bare backing integer wide enough for its largest field.
     if (u.is_bit_packed()) {
-        const auto bits{sema::packed_union_backing_bits(u, dl.getPointerSizeInBits())};
+        const auto bits{types::packed_union_backing_bits(u, dl.getPointerSizeInBits())};
         ASSERT(bits, "a bit-packed union must have an eligible, in-range layout");
         auto* int_ty{llvm::IntegerType::get(context_, *bits)};
         union_cache_[&original] = int_ty;
@@ -357,7 +356,7 @@ auto type_translator::translate_union(const sema::types::union_t& u, const sema:
     u64         max_align{1};
     llvm::Type* most_aligned{nullptr};
     for (const auto field : u.fields) {
-        if (field->get_kind() == sema::type_kind::VOID_) { continue; }
+        if (field->get_kind() == types::type_kind::VOID_) { continue; }
         auto* field_ty{translate(*field)};
         if (field_ty && !field_ty->isVoidTy()) {
             max_size = std::max(max_size, dl.getTypeAllocSize(field_ty).getFixedValue());
@@ -407,11 +406,11 @@ auto type_translator::with_scalar_type(llvm::Type* ty, u64 offset, llvm::Type* s
     return scalar;
 }
 
-auto type_translator::union_layout_of(const sema::type& type) -> gir::union_layout {
+auto type_translator::union_layout_of(const types::type& type) -> gir::union_layout {
     if (const auto it{union_layouts_.find(&type)}; it != union_layouts_.end()) {
         return it->second;
     }
-    const auto layout{gir::union_layout_of(type.get_data().as<sema::types::union_t>(),
+    const auto layout{gir::union_layout_of(type.get_data().as<types::union_t>(),
                                            type_layout::resolve(module_.getDataLayout()))};
     union_layouts_.emplace(&type, layout);
     return layout;
@@ -441,8 +440,8 @@ auto type_translator::tagged_payload_type(u64                size,
 
 // Stores the member clang would (the most aligned, then the largest) plus tail padding, and
 // records every member so the C ABI pass can classify all of them
-auto type_translator::set_untagged_union_body(llvm::StructType*           union_ty,
-                                              const sema::types::union_t& u) -> void {
+auto type_translator::set_untagged_union_body(llvm::StructType* union_ty, const types::union_t& u)
+    -> void {
     const auto&              dl{module_.getDataLayout()};
     std::vector<llvm::Type*> members;
     llvm::Type*              storage{nullptr};
@@ -451,7 +450,7 @@ auto type_translator::set_untagged_union_body(llvm::StructType*           union_
     u64                      align{1};
     u64                      size{0};
     for (const auto field : u.fields) {
-        if (field->get_kind() == sema::type_kind::VOID_) { continue; }
+        if (field->get_kind() == types::type_kind::VOID_) { continue; }
         auto* field_ty{translate(*field)};
         if (!field_ty || field_ty->isVoidTy()) { continue; }
         const auto field_size{dl.getTypeAllocSize(field_ty).getFixedValue()};
@@ -480,12 +479,12 @@ auto type_translator::set_untagged_union_body(llvm::StructType*           union_
     union_members_.insert_or_assign(union_ty, std::move(members));
 }
 
-auto type_translator::translate_enum(const sema::types::enum_t& e) -> llvm::Type* {
+auto type_translator::translate_enum(const types::enum_t& e) -> llvm::Type* {
     PROFILE_FUNCTION();
     return translate(e.underlying);
 }
 
-auto type_translator::translate_closure(const sema::types::closure_t& c, const sema::type& original)
+auto type_translator::translate_closure(const types::closure_t& c, const types::type& original)
     -> llvm::Type* {
     PROFILE_FUNCTION();
     if (const auto it{closure_cache_.find(&original)}; it != closure_cache_.end()) {

@@ -15,7 +15,7 @@
 #include "compiler/codegen/intrinsics.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/sema/backend_hooks.hh"
-#include "compiler/sema/type.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::codegen {
 
@@ -24,11 +24,11 @@ namespace {
 class llvm_hooks final : public sema::backend_hooks {
   public:
     [[nodiscard]] auto
-    check_llvm_intrinsic(std::string_view                                  name,
-                         const sema::type&                                 return_type,
-                         gsl::span<const gsl::not_null<const sema::type*>> arg_types,
-                         stdx::option<std::string_view>                    triple,
-                         std::vector<usize>&                               immediate_args) const
+    check_llvm_intrinsic(std::string_view                                   name,
+                         const types::type&                                 return_type,
+                         gsl::span<const gsl::not_null<const types::type*>> arg_types,
+                         stdx::option<std::string_view>                     triple,
+                         std::vector<usize>&                                immediate_args) const
         -> stdx::option<std::string> override {
         return codegen::check_llvm_intrinsic(
             name, return_type, arg_types, resolve_target_triple(triple), immediate_args);

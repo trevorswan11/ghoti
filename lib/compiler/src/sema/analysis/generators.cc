@@ -28,8 +28,6 @@
 #include "compiler/gir/layout.hh"
 #include "compiler/gir/place.hh"
 #include "compiler/gir/split.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
@@ -38,11 +36,13 @@
 #include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/conversions.hh"
-#include "compiler/sema/type/kinds.hh"
-#include "compiler/sema/type/ownership.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/conversions.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/kinds.hh"
+#include "compiler/types/ownership.hh"
+#include "compiler/types/type.hh"
 #include "conformance.hh"
 #include "frames.hh"
 #include "init.hh"
@@ -62,49 +62,49 @@ namespace {
 }
 
 // Whether `type` holds `frame` by value, so a frame laid out with it would contain itself
-[[nodiscard]] auto holds_frame(const sema::type& type, const sema::type& frame) -> bool {
+[[nodiscard]] auto holds_frame(const types::type& type, const types::type& frame) -> bool {
     if (&type == &frame) { return true; }
-    if (const auto settled{type.get_data().as_opt<sema::types::frame_t>()}) {
+    if (const auto settled{type.get_data().as_opt<types::frame_t>()}) {
         const auto layout{settled->storage->layout};
         return layout && holds_frame(*layout, frame);
     }
-    if (const auto st{type.get_data().as_opt<sema::types::struct_t>()}) {
+    if (const auto st{type.get_data().as_opt<types::struct_t>()}) {
         for (usize i{0}; i < st->fields.size(); ++i) {
             if (holds_frame(st->type_at(i), frame)) { return true; }
         }
         return false;
     }
-    if (const auto un{type.get_data().as_opt<sema::types::union_t>()}) {
-        return std::ranges::any_of(un->fields, [&](const stdx::option<sema::type&>& field) {
+    if (const auto un{type.get_data().as_opt<types::union_t>()}) {
+        return std::ranges::any_of(un->fields, [&](const stdx::option<types::type&>& field) {
             return field && holds_frame(*field, frame);
         });
     }
-    if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
+    if (const auto arr{type.get_data().as_opt<types::array>()}) {
         return holds_frame(arr->underlying, frame);
     }
     return false;
 }
 
 // Whether every frame `type` holds can be laid out, settling each on demand
-[[nodiscard]] auto measurable(const sema::type&                                type,
-                              ankerl::unordered_dense::set<const sema::type*>& seen) -> bool {
+[[nodiscard]] auto measurable(const types::type&                                type,
+                              ankerl::unordered_dense::set<const types::type*>& seen) -> bool {
     if (!seen.insert(&type).second) { return true; }
-    if (type.get_kind() == sema::type_kind::FRAME) {
-        const auto layout{sema::frame_layout(type)};
+    if (type.get_kind() == types::type_kind::FRAME) {
+        const auto layout{types::frame_layout(type)};
         return layout && measurable(*layout, seen);
     }
-    if (const auto st{type.get_data().as_opt<sema::types::struct_t>()}) {
+    if (const auto st{type.get_data().as_opt<types::struct_t>()}) {
         for (usize i{0}; i < st->fields.size(); ++i) {
             if (!measurable(st->type_at(i), seen)) { return false; }
         }
         return true;
     }
-    if (const auto un{type.get_data().as_opt<sema::types::union_t>()}) {
-        return std::ranges::all_of(un->fields, [&](const stdx::option<sema::type&>& field) {
+    if (const auto un{type.get_data().as_opt<types::union_t>()}) {
+        return std::ranges::all_of(un->fields, [&](const stdx::option<types::type&>& field) {
             return !field || measurable(*field, seen);
         });
     }
-    if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
+    if (const auto arr{type.get_data().as_opt<types::array>()}) {
         return measurable(arr->underlying, seen);
     }
     return true;
@@ -112,7 +112,7 @@ namespace {
 
 // Makes the variant `name` of the union at `address` active, giving where its payload is
 auto activate(gir::builder& b, gir::value address, std::string_view name) -> gir::value {
-    const auto& ut{address.type->get_data().as<sema::types::union_t>()};
+    const auto& ut{address.type->get_data().as<types::union_t>()};
     const auto  index{static_cast<u32>(named_field(ut.field_names, name))};
     DISCARD(b.emit_set_union_tag(address, index));
     auto& payload{*ut.fields[index]};
@@ -130,9 +130,9 @@ auto activate(gir::builder& b, gir::value address, std::string_view name) -> gir
 
 } // namespace
 
-auto generators::prelude_instance(std::string_view                                  ctor_name,
-                                  std::initializer_list<gsl::not_null<sema::type*>> args,
-                                  const source& src) -> result<gsl::not_null<sema::type*>> {
+auto generators::prelude_instance(std::string_view                                   ctor_name,
+                                  std::initializer_list<gsl::not_null<types::type*>> args,
+                                  const source& src) -> result<gsl::not_null<types::type*>> {
     const auto ctor{TRY(a_.comp_.prelude_decl(ctor_name, a_.u_, src))};
     const auto generic{ctor.as_opt<generic_ref>()};
     ASSERT(generic, "the prelude's type constructor is a generic function");
@@ -152,13 +152,13 @@ auto generators::prelude_instance(std::string_view                              
 auto comp::generators::make_generator(analyzer&        sig,
                                       const unit&      u,
                                       std::string_view name,
-                                      sema::type&      yields,
+                                      types::type&     yields,
                                       frame_kind       frame_of,
                                       const source& src) -> result<gsl::not_null<generator_info*>> {
     const bool returns{frame_of == frame_kind::ASYNC};
     const bool polled{frame_of != frame_kind::GEN};
     const auto kind{yields.get_kind()};
-    if (kind == sema::type_kind::AUTO) {
+    if (kind == types::type_kind::AUTO) {
         return c_.report(u,
                          src,
                          sema::error::TYPE_MISMATCH,
@@ -166,10 +166,10 @@ auto comp::generators::make_generator(analyzer&        sig,
                                      keywords_of(frame_of),
                                      returns ? "returns" : "yields"));
     }
-    const bool nothing{kind == sema::type_kind::VOID_ && !returns};
-    if (nothing || kind == sema::type_kind::NORETURN ||
-        (!sema::is_value_type(kind) && kind != sema::type_kind::VOID_) ||
-        sema::is_comptime_numeric(kind) || sema::holds_type_values(yields)) {
+    const bool nothing{kind == types::type_kind::VOID_ && !returns};
+    if (nothing || kind == types::type_kind::NORETURN ||
+        (!types::is_value_type(kind) && kind != types::type_kind::VOID_) ||
+        types::is_comptime_numeric(kind) || types::holds_type_values(yields)) {
         return c_.report(u,
                          src,
                          sema::error::TYPE_MISMATCH,
@@ -187,10 +187,10 @@ auto comp::generators::make_generator(analyzer&        sig,
                              : frame_of == frame_kind::ASYNC ? "AsyncFrame"
                                                              : "AsyncGenerator"};
     auto& made{*TRY(analysis::generators{sig}.prelude_instance(made_by, {&frame, &yields}, src))};
-    stdx::option<sema::type&> context;
+    stdx::option<types::type&> context;
     if (polled) {
-        context = c_.ctx_.get_reference(sema::types::mut::MUTABLE,
-                                        *TRY(c_.prelude_type("Context", u, src)));
+        context =
+            c_.ctx_.get_reference(types::mut::MUTABLE, *TRY(c_.prelude_type("Context", u, src)));
     }
     auto& info{*c_.arena_.make<generator_info>(generator_info{
         .yields  = &yields,
@@ -199,14 +199,14 @@ auto comp::generators::make_generator(analyzer&        sig,
         .type    = &made,
         .context = context,
         .resume_symbol =
-            fmt::format("{}.resume.{}", name, frame.get_data().as<sema::types::frame_t>().id),
+            fmt::format("{}.resume.{}", name, frame.get_data().as<types::frame_t>().id),
         .kind = frame_of,
     })};
     c_.generators_.emplace(&frame, &info);
     return &info;
 }
 
-auto comp::generators::generator_of(const sema::type& frame) const
+auto comp::generators::generator_of(const types::type& frame) const
     -> stdx::option<generator_info&> {
     if (const auto found{c_.generators_.find(&frame)}; found != c_.generators_.end()) {
         return *found->second;
@@ -216,10 +216,10 @@ auto comp::generators::generator_of(const sema::type& frame) const
 
 auto comp::generators::settle_on_demand(instance& fn) -> void {
     auto& gen{*fn.generator};
-    gen.frame->get_data().as<sema::types::frame_t>().storage->on_demand = [&c = c_, &fn] {
+    gen.frame->get_data().as<types::frame_t>().storage->on_demand = [&c = c_, &fn] {
         auto& frame{*fn.generator->frame};
         if (!fn.analyzed) { DISCARD(c.analyze_body(fn)); }
-        if (sema::frame_layout(frame)) { return; }
+        if (types::frame_layout(frame)) { return; }
 
         // Measured while its own body is analyzed, or after that failed: it's empty, and wrong
         if (fn.analyzed && !fn.generator->failed) {
@@ -229,7 +229,7 @@ auto comp::generators::settle_on_demand(instance& fn) -> void {
                              fmt::format("'{}' needs its own size while its body is analyzed",
                                          fn.source_name.empty() ? fn.symbol : fn.source_name)));
         }
-        sema::settle_frame(frame, c.ctx_.get_tuple({}, true));
+        types::settle_frame(frame, c.ctx_.get_tuple({}, true));
     };
 }
 
@@ -237,20 +237,18 @@ auto comp::generators::analyze_generator(instance& fn, gir::function& constructo
     auto&       gen{*fn.generator};
     const auto& src{fn.owner->uir->src_of(fn.func)};
     // A closure's environment is an argument like any other, kept in the frame first
-    std::vector<gsl::not_null<sema::type*>> arguments;
-    if (fn.env) {
-        arguments.emplace_back(fn.type->get_data().as<sema::types::function>().params[0]);
-    }
+    std::vector<gsl::not_null<types::type*>> arguments;
+    if (fn.env) { arguments.emplace_back(fn.type->get_data().as<types::function>().params[0]); }
     arguments.insert(arguments.end(), fn.params.begin(), fn.params.end());
 
     // Each resume passes the frame, whether it's cancelling, and an `async fn`'s context
-    auto& address{c_.ctx_.get_pointer(sema::types::mut::MUTABLE, c_.ctx_.get_int(8, false))};
-    auto& boolean{c_.ctx_.get_builtin_resolved_type(sema::type_kind::BOOL)};
-    std::vector<gsl::not_null<sema::type*>> passed{&address, &boolean};
+    auto& address{c_.ctx_.get_pointer(types::mut::MUTABLE, c_.ctx_.get_int(8, false))};
+    auto& boolean{c_.ctx_.get_builtin_resolved_type(types::type_kind::BOOL)};
+    std::vector<gsl::not_null<types::type*>> passed{&address, &boolean};
     if (gen.context) { passed.emplace_back(&*gen.context); }
 
     // A function type keeps its parameter list, so the list lives in the pool
-    const auto signature{[&](gsl::span<const gsl::not_null<sema::type*>> extra) -> sema::type& {
+    const auto signature{[&](gsl::span<const gsl::not_null<types::type*>> extra) -> types::type& {
         auto params{c_.ctx_.pool.get_many_unsafe(passed.size() + extra.size())};
         std::ranges::copy(passed, params.begin());
         std::ranges::copy(extra, params.begin() + static_cast<idiff>(passed.size()));
@@ -282,8 +280,8 @@ auto comp::generators::analyze_generator(instance& fn, gir::function& constructo
     if (gen.context) { DISCARD(resume.add_param("cx", *gen.context)); }
     // What the frame keeps is measured to share space, but not a frame that would hold itself
     const auto layout{codegen::type_layout::resolve(c_.ctx_.target_opts.triple_str)};
-    const auto measure{[&](const sema::type& type) -> stdx::option<gir::measured> {
-        ankerl::unordered_dense::set<const sema::type*> seen;
+    const auto measure{[&](const types::type& type) -> stdx::option<gir::measured> {
+        ankerl::unordered_dense::set<const types::type*> seen;
         if (holds_frame(type, *gen.frame) || !measurable(type, seen)) { return stdx::none; }
         return gir::measured{.size  = gir::size_of(type, layout),
                              .align = gir::align_of(type, layout)};
@@ -308,10 +306,10 @@ auto comp::generators::analyze_generator(instance& fn, gir::function& constructo
                                            name));
     }
     // Measured while the body was analyzed, it already reported why and settled as empty
-    if (gen.frame->get_data().as<sema::types::frame_t>().storage->layout) {
+    if (gen.frame->get_data().as<types::frame_t>().storage->layout) {
         return stdx::err{stop::POISON};
     }
-    sema::settle_frame(*gen.frame, split.layout);
+    types::settle_frame(*gen.frame, split.layout);
 
     // Hover shows what a call of a declared, non-generic one gives
     const auto& declared{fn.owner->uir->decl_at(fn.decl)};
@@ -327,8 +325,8 @@ auto comp::generators::analyze_generator(instance& fn, gir::function& constructo
     auto&        made{*gen.type};
     const auto   slot{b.emit_alloca(made)};
     DISCARD(b.emit_store(slot, gir::value{c_.constants().intern(ip::zero_value{}, made), made}));
-    const auto& fields{made.get_data().as<sema::types::struct_t>()};
-    auto&       usize_type{c_.ctx_.get_builtin_resolved_type(sema::type_kind::USIZE)};
+    const auto& fields{made.get_data().as<types::struct_t>()};
+    auto&       usize_type{c_.ctx_.get_builtin_resolved_type(types::type_kind::USIZE)};
     const auto  frame_at{b.emit_get_element_ptr(
         gir::value{slot, made},
         {gir::value{
@@ -356,10 +354,10 @@ auto generators::finish_generator() -> void {
 
 auto generators::finish_async(const operand& output, const source& src) -> result<void> {
     auto&       resumed{*a_.generating_->resumed};
-    const auto& poll{resumed.get_data().as<sema::types::union_t>()};
+    const auto& poll{resumed.get_data().as<types::union_t>()};
     const auto  ready{named_field(poll.field_names, "ready")};
     auto&       option{*poll.fields[ready]};
-    const auto& opt{option.get_data().as<sema::types::union_t>()};
+    const auto& opt{option.get_data().as<types::union_t>()};
     const auto  some{
         TRY(initializers{a_}.union_of(option, named_field(opt.field_names, "some"), output, src))};
     const auto value{
@@ -373,9 +371,9 @@ auto generators::mark_finished() -> void {
     auto&       ctx{a_.comp_.ctx()};
     auto&       state_type{ctx.get_int(32, false)};
     const auto& frame{*a_.gir_fn_->get_params().front()};
-    const auto state{a_.builder_.emit_cast(gir::instruction_kind::PTR_CAST,
-                                           gir::value{frame.id, frame.type},
-                                           ctx.get_pointer(sema::types::mut::MUTABLE, state_type))};
+    const auto  state{a_.builder_.emit_cast(gir::instruction_kind::PTR_CAST,
+                                            gir::value{frame.id, frame.type},
+                                            ctx.get_pointer(types::mut::MUTABLE, state_type))};
     DISCARD(a_.builder_.emit_store(
         state,
         a_.constant(a_.comp_.constants().intern(u64{gir::FRAME_FINISHED}, state_type),
@@ -455,22 +453,22 @@ auto generators::analyze_await_future(inst_id inst) -> result<operand> {
         if (in_place) { return a_.settle(TRY(a_.address_of(operand_ref, src))); }
         const auto value{TRY(a_.resolve_value(operand_ref, src))};
         auto&      type{a_.type_of(value)};
-        if (type.get_kind() == sema::type_kind::REFERENCE && !type.is_constant()) {
+        if (type.get_kind() == types::type_kind::REFERENCE && !type.is_constant()) {
             return place{.address    = TRY(a_.as_runtime(value, src)),
-                         .pointee    = &*sema::pointee_of(type),
+                         .pointee    = &*types::pointee_of(type),
                          .is_mutable = true};
         }
         return a_.spill(TRY(a_.as_runtime(value, src)), *ctx.pool.value_type(type), false);
     }};
     auto       found{TRY(locate())};
     // A variable holding a reference awaits what it refers to
-    if (found.pointee->get_kind() == sema::type_kind::REFERENCE && !found.pointee->is_constant()) {
-        auto& referent{*sema::pointee_of(*found.pointee)};
+    if (found.pointee->get_kind() == types::type_kind::REFERENCE && !found.pointee->is_constant()) {
+        auto& referent{*types::pointee_of(*found.pointee)};
         found = place{.address = a_.load(found), .pointee = &referent, .is_mutable = true};
     }
     const auto future{found};
     auto&      future_type{*future.pointee};
-    const auto dyn{future_type.get_data().as_opt<sema::types::dyn_t>()};
+    const auto dyn{future_type.get_data().as_opt<types::dyn_t>()};
     const auto dyn_output{dyn ? future_output_of(*dyn, src) : stdx::none};
     const auto applied{dyn ? stdx::option<impl_instance&>{}
                            : TRY(unwrap{a_}.prelude_impl(future_type, "Future", src))};
@@ -490,8 +488,7 @@ auto generators::analyze_await_future(inst_id inst) -> result<operand> {
     const auto&      cx{*a_.gir_fn_->get_params()[2]};
     const auto&      cancelling{*a_.gir_fn_->get_params()[1]};
     const gir::value arrived{a_.builder_.emit_alloca(*output), *output};
-    const gir::value self{future.address.data,
-                          ctx.get_reference(sema::types::mut::MUTABLE, future_type)};
+    const gir::value self{future.address.data, ctx.get_reference(types::mut::MUTABLE, future_type)};
     // A `dyn` is polled through its vtable, by the prelude's helper for it
     const auto dispatch{[&](std::string_view method) -> result<operand> {
         if (!dyn) {
@@ -512,13 +509,13 @@ auto generators::analyze_await_future(inst_id inst) -> result<operand> {
     }};
     auto&      resumed{*a_.generating_->resumed};
     const auto pending{[&] -> result<gir::value> {
-        const auto& names{resumed.get_data().as<sema::types::union_t>().field_names};
+        const auto& names{resumed.get_data().as<types::union_t>().field_names};
         return a_.as_runtime(TRY(initializers{a_}.union_of(
                                  resumed, named_field(names, "pending"), a_.void_value(), src)),
                              src);
     }};
     const auto ready_of{[](const gir::value& slot) {
-        return named_field(slot.type->get_data().as<sema::types::union_t>().field_names, "ready");
+        return named_field(slot.type->get_data().as<types::union_t>().field_names, "ready");
     }};
 
     // Cancelling reaches each `.await` through its cancel loop, except one inside a `defer`
@@ -563,8 +560,8 @@ auto generators::analyze_await_future(inst_id inst) -> result<operand> {
         DISCARD(a_.builder_.emit_suspend(TRY(pending()), cancel, cancel));
 
         a_.switch_to(answered);
-        auto&       option{*stopped.type->get_data().as<sema::types::union_t>().fields[stop_ready]};
-        const auto& opt{option.get_data().as<sema::types::union_t>()};
+        auto&       option{*stopped.type->get_data().as<types::union_t>().fields[stop_ready]};
+        const auto& opt{option.get_data().as<types::union_t>()};
         const auto  some{named_field(opt.field_names, "some")};
         const auto  outcome{a_.union_payload(stopped, stop_ready, option)};
         const auto  anyway{a_.new_segment()};
@@ -590,10 +587,10 @@ auto generators::analyze_await_future(inst_id inst) -> result<operand> {
     return operand{a_.load(place{.address = arrived, .pointee = &*output, .is_mutable = false})};
 }
 
-auto generators::await_fixes(sema::type&       from,
-                             const sema::type& target,
-                             const use_site&   site,
-                             const source&     src) -> result<std::vector<diagnostic_fix>> {
+auto generators::await_fixes(types::type&       from,
+                             const types::type& target,
+                             const use_site&    site,
+                             const source&      src) -> result<std::vector<diagnostic_fix>> {
     std::vector<diagnostic_fix> fixes;
     if (!a_.generating_ || !a_.generating_->context) { return fixes; }
     const auto written{site.from.and_then([](ref r) { return as_inst(r); })};
@@ -604,7 +601,7 @@ auto generators::await_fixes(sema::type&       from,
         TRY(unwrap{a_}.prelude_impl(*a_.comp_.ctx().pool.value_type(from), "Future", src))};
     const auto output{applied ? TRY(unwrap{a_}.associated_type(*applied, "Output", src))
                               : stdx::none};
-    if (!output || !sema::is_same_unqualified(*output, target)) { return fixes; }
+    if (!output || !types::is_same_unqualified(*output, target)) { return fixes; }
     const auto end{a_.u_.source->ast.end_location_of(*node)};
     fixes.emplace_back<diagnostic_fix>({
         .title = "Add `.await` to wait for its output",
@@ -613,7 +610,7 @@ auto generators::await_fixes(sema::type&       from,
     return fixes;
 }
 
-auto generators::is_stream(sema::type& t, const source& src) -> result<bool> {
+auto generators::is_stream(types::type& t, const source& src) -> result<bool> {
     auto& stream{*TRY(a_.comp_.prelude_type("Stream", a_.u_, src))};
     return dyn_meets(t, stream) || TRY(comp::conformance{a_.comp_}.implements(t, stream));
 }
@@ -630,14 +627,14 @@ auto generators::analyze_await_iterables(inst_id inst) -> result<operand> {
         const auto at{written ? a_.src_of(*written) : src};
         auto&      given{a_.type_of(TRY(a_.resolve_value(r, at)))};
         if (given.is_poison()) { return stdx::err{stop::POISON}; }
-        auto& walked{given.get_kind() == sema::type_kind::REFERENCE ? *sema::pointee_of(given)
-                                                                    : given};
+        auto& walked{given.get_kind() == types::type_kind::REFERENCE ? *types::pointee_of(given)
+                                                                     : given};
         if (TRY(is_stream(walked, at))) {
             streams = true;
             continue;
         }
-        if (walked.get_kind() == sema::type_kind::ARRAY ||
-            walked.get_kind() == sema::type_kind::SLICE) {
+        if (walked.get_kind() == types::type_kind::ARRAY ||
+            walked.get_kind() == types::type_kind::SLICE) {
             continue;
         }
 
@@ -680,11 +677,11 @@ auto generators::for_await_fixes(const source& src) -> std::vector<diagnostic_fi
     return fixes;
 }
 
-auto generators::future_output_of(const sema::types::dyn_t& dyn, const source& src)
-    -> stdx::option<sema::type&> {
+auto generators::future_output_of(const types::dyn_t& dyn, const source& src)
+    -> stdx::option<types::type&> {
     const auto future{a_.comp_.prelude_type("Future", a_.u_, src)};
     if (!future || &dyn.interface != future->get()) { return stdx::none; }
-    const auto& names{dyn.interface.get_data().as<sema::types::interface_t>().assoc_type_names};
+    const auto& names{dyn.interface.get_data().as<types::interface_t>().assoc_type_names};
     return *dyn.assoc_bindings[named_field(names, "Output")];
 }
 
@@ -692,7 +689,7 @@ auto generators::analyze_some_residual(inst_id inst) -> result<operand> {
     const auto& src{a_.src_of(inst)};
     const auto  residual{TRY(a_.resolve_value(a_.mod().data_of(inst).un.operand, src))};
     auto& option{*TRY(a_.option_of(*a_.comp_.ctx().pool.value_type(a_.type_of(residual)), src))};
-    const auto& names{option.get_data().as<sema::types::union_t>().field_names};
+    const auto& names{option.get_data().as<types::union_t>().field_names};
     return initializers{a_}.union_of(option, named_field(names, "some"), residual, src);
 }
 
@@ -702,14 +699,14 @@ auto generators::analyze_cancel_residual(inst_id inst) -> result<operand> {
     const auto shape{TRY(unwrap{a_}.unwrap_shape_of(*a_.fn_->return_type, src))};
     if (!shape) { return stdx::err{stop::POISON}; }
     auto&       option{*TRY(a_.option_of(*shape->residual, src))};
-    const auto& names{option.get_data().as<sema::types::union_t>().field_names};
+    const auto& names{option.get_data().as<types::union_t>().field_names};
     return initializers{a_}.union_of(option, named_field(names, "none"), a_.void_value(), src);
 }
 
 auto generators::builtin_resume(gsl::span<const ref> args, const source& src) -> result<operand> {
     if (args.empty()) { TRY(a_.expect_arity(args, 2, src)); }
     const auto frame{TRY(a_.resolve_value(args[0], src))};
-    const auto pointee{sema::pointee_of(a_.type_of(frame))};
+    const auto pointee{types::pointee_of(a_.type_of(frame))};
     const auto gen{pointee ? comp::generators{a_.comp_}.generator_of(*pointee) : stdx::none};
     if (!gen) {
         return a_.comp_.report(a_.u_,
@@ -725,12 +722,12 @@ auto generators::builtin_resume(gsl::span<const ref> args, const source& src) ->
     TRY(a_.require_runtime(src));
 
     auto& ctx{a_.comp_.ctx()};
-    auto& address{ctx.get_pointer(sema::types::mut::MUTABLE, ctx.get_int(8, false))};
+    auto&                   address{ctx.get_pointer(types::mut::MUTABLE, ctx.get_int(8, false))};
     std::vector<gir::value> values{gir::value{a_.builder_.emit_cast(gir::instruction_kind::PTR_CAST,
                                                                     TRY(a_.as_runtime(frame, src)),
                                                                     address),
                                               address}};
-    std::vector<gsl::not_null<sema::type*>> wanted{&a_.builtin(sema::type_kind::BOOL)};
+    std::vector<gsl::not_null<types::type*>> wanted{&a_.builtin(types::type_kind::BOOL)};
     if (gen->context) { wanted.emplace_back(&*gen->context); }
     for (usize i{0}; i < wanted.size(); ++i) {
         const auto given{TRY(a_.resolve_value(args[i + 1], src))};
@@ -746,7 +743,7 @@ auto generators::builtin_resume(gsl::span<const ref> args, const source& src) ->
 auto generators::yielded_value(generator_info& gen, const operand& yielded, const source& src)
     -> result<operand> {
     auto&       resumed{*gen.resumed};
-    const auto& un{resumed.get_data().as<sema::types::union_t>()};
+    const auto& un{resumed.get_data().as<types::union_t>()};
     if (gen.kind == frame_kind::GEN) {
         return initializers{a_}.union_of(
             resumed, named_field(un.field_names, "some"), yielded, src);
@@ -756,7 +753,7 @@ auto generators::yielded_value(generator_info& gen, const operand& yielded, cons
     auto&      option{*un.fields[ready]};
     const auto some{TRY(initializers{a_}.union_of(
         option,
-        named_field(option.get_data().as<sema::types::union_t>().field_names, "some"),
+        named_field(option.get_data().as<types::union_t>().field_names, "some"),
         yielded,
         src))};
     return initializers{a_}.union_of(resumed, ready, some, src);
@@ -764,7 +761,7 @@ auto generators::yielded_value(generator_info& gen, const operand& yielded, cons
 
 auto generators::comptime_frame_value(generator_info& gen, u32 id) -> operand {
     auto&       pool{a_.comp_.constants()};
-    const auto& made{gen.type->get_data().as<sema::types::struct_t>()};
+    const auto& made{gen.type->get_data().as<types::struct_t>()};
     // Its frame is the continuation's handle, and the safety check's bookkeeping starts unset
     std::vector<stdx::option<ip::index>> fields;
     for (usize i{0}; i < made.fields.size(); ++i) {
@@ -773,7 +770,7 @@ auto generators::comptime_frame_value(generator_info& gen, u32 id) -> operand {
             fields.emplace_back(pool.intern(ip::frame_value{.continuation = id}, field));
             continue;
         }
-        fields.emplace_back(sema::is_integer(field.get_kind())
+        fields.emplace_back(types::is_integer(field.get_kind())
                                 ? pool.intern(u64{0}, field)
                                 : pool.intern(ip::undefined_value{}, field));
     }
@@ -795,7 +792,7 @@ auto generators::comptime_resume(const operand&       frame,
 
     resume_request request;
     const auto     cancelling{TRY(a_.coerce_to(
-        TRY(a_.resolve_value(args[1], src)), a_.builtin(sema::type_kind::BOOL), src, {}))};
+        TRY(a_.resolve_value(args[1], src)), a_.builtin(types::type_kind::BOOL), src, {}))};
     const auto     flag{
         known_as<bool>(a_.comp_.constants(), TRY(a_.require_comptime(cancelling, src)))};
     request.cancelling = flag && *flag;
@@ -847,13 +844,13 @@ auto generators::comptime_await(ref                      operand_ref,
     // A variable holding a reference awaits what it refers to
     const auto stored{a_.load_comptime(*place)};
     auto&      stored_type{a_.type_of(stored)};
-    const bool refers{stored_type.get_kind() == sema::type_kind::REFERENCE &&
+    const bool refers{stored_type.get_kind() == types::type_kind::REFERENCE &&
                       !stored_type.is_constant()};
-    auto&      future_type{refers ? *sema::pointee_of(stored_type) : stored_type};
-    auto&      self_type{ctx.get_reference(sema::types::mut::MUTABLE, future_type)};
+    auto&      future_type{refers ? *types::pointee_of(stored_type) : stored_type};
+    auto&      self_type{ctx.get_reference(types::mut::MUTABLE, future_type)};
     const auto self{refers ? stored : operand{a_.memory_address(*place, self_type)}};
 
-    const auto dyn{future_type.get_data().as_opt<sema::types::dyn_t>()};
+    const auto dyn{future_type.get_data().as_opt<types::dyn_t>()};
     const auto applied{dyn ? stdx::option<impl_instance&>{}
                            : TRY(unwrap{a_}.prelude_impl(future_type, "Future", src))};
     const auto found_output{dyn       ? future_output_of(*dyn, src)
@@ -887,7 +884,7 @@ auto generators::comptime_await(ref                      operand_ref,
     }};
     auto&       pool{a_.comp_.constants()};
     auto&       resumed{*a_.generating_->resumed};
-    const auto& poll_union{resumed.get_data().as<sema::types::union_t>()};
+    const auto& poll_union{resumed.get_data().as<types::union_t>()};
     const auto  pending{TRY(initializers{a_}.union_of(
         resumed, named_field(poll_union.field_names, "pending"), a_.void_value(), src))};
     const auto  ready_payload{[&](ip::index polled) -> stdx::option<ip::index> {
@@ -924,7 +921,7 @@ auto generators::comptime_await(ref                      operand_ref,
 
 auto generators::ended_frame(generator_info& gen, const source& src) -> result<operand> {
     auto&       resumed{*gen.resumed};
-    const auto& un{resumed.get_data().as<sema::types::union_t>()};
+    const auto& un{resumed.get_data().as<types::union_t>()};
     // A generator gives `.none`, and a future is ready with `.none`
     if (!gen.context) {
         return initializers{a_}.union_of(
@@ -934,7 +931,7 @@ auto generators::ended_frame(generator_info& gen, const source& src) -> result<o
     auto&      option{*un.fields[ready]};
     const auto none{TRY(initializers{a_}.union_of(
         option,
-        named_field(option.get_data().as<sema::types::union_t>().field_names, "none"),
+        named_field(option.get_data().as<types::union_t>().field_names, "none"),
         a_.void_value(),
         src))};
     return initializers{a_}.union_of(resumed, ready, none, src);
@@ -945,13 +942,13 @@ auto generators::finished_frame(generator_info& gen, result<operand> output, con
     if (!output) { return output; }
     if (gen.kind != frame_kind::ASYNC || a_.frame_cancelled_) { return ended_frame(gen, src); }
     auto&       resumed{*gen.resumed};
-    const auto& un{resumed.get_data().as<sema::types::union_t>()};
+    const auto& un{resumed.get_data().as<types::union_t>()};
     const auto  ready{named_field(un.field_names, "ready")};
     auto&       option{*un.fields[ready]};
     const auto  given{TRY(a_.coerce_to(*output, *gen.yields, src, {}))};
     const auto  some{TRY(initializers{a_}.union_of(
         option,
-        named_field(option.get_data().as<sema::types::union_t>().field_names, "some"),
+        named_field(option.get_data().as<types::union_t>().field_names, "some"),
         given,
         src))};
     return initializers{a_}.union_of(resumed, ready, some, src);

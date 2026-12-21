@@ -19,11 +19,11 @@
 #include "compiler/sema/analysis/messages.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/aggregates.hh"
-#include "compiler/sema/type/conversions.hh"
-#include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/aggregates.hh"
+#include "compiler/types/conversions.hh"
+#include "compiler/types/kinds.hh"
+#include "compiler/types/type.hh"
 #include "conformance.hh"
 #include "support/big_int.hh"
 #include "support/diagnostic.hh"
@@ -45,18 +45,18 @@ namespace {
     }
 }
 
-[[nodiscard]] auto through_reference(sema::type& t) -> sema::type& {
-    if (t.get_kind() != sema::type_kind::REFERENCE) { return t; }
-    const auto pointee{sema::pointee_of(t)};
+[[nodiscard]] auto through_reference(types::type& t) -> types::type& {
+    if (t.get_kind() != types::type_kind::REFERENCE) { return t; }
+    const auto pointee{types::pointee_of(t)};
     return pointee ? *pointee : t;
 }
 
-[[nodiscard]] auto element_of(const sema::type& t) -> stdx::option<sema::type&> {
-    if (const auto s{t.get_data().as_opt<sema::types::slice>()}) {
-        return stdx::option<sema::type&>{s->underlying};
+[[nodiscard]] auto element_of(const types::type& t) -> stdx::option<types::type&> {
+    if (const auto s{t.get_data().as_opt<types::slice>()}) {
+        return stdx::option<types::type&>{s->underlying};
     }
-    if (const auto a{t.get_data().as_opt<sema::types::array>()}) {
-        return stdx::option<sema::type&>{a->underlying};
+    if (const auto a{t.get_data().as_opt<types::array>()}) {
+        return stdx::option<types::type&>{a->underlying};
     }
     return stdx::none;
 }
@@ -74,8 +74,8 @@ auto comparisons::compare_through_interfaces(tag               t,
         const auto literal{literal_side.as_opt<enum_literal>()};
         if (!literal) { return false; }
         auto&      type{through_reference(a_.type_of(other))};
-        const auto st{type.get_data().as_opt<sema::types::struct_t>()};
-        const auto un{type.get_data().as_opt<sema::types::union_t>()};
+        const auto st{type.get_data().as_opt<types::struct_t>()};
+        const auto un{type.get_data().as_opt<types::union_t>()};
         if (!st && !un) { return true; }
         return std::ranges::contains(st ? st->field_names : un->field_names,
                                      a_.literal_name(*literal));
@@ -107,7 +107,7 @@ auto comparisons::compare_through_interfaces(tag               t,
     const operand lhs_given{lhs};
     const operand rhs_given{rhs};
     for (auto* side : {&lhs, &rhs}) {
-        if (a_.type_of(*side).get_kind() == sema::type_kind::REFERENCE) {
+        if (a_.type_of(*side).get_kind() == types::type_kind::REFERENCE) {
             *side = TRY(a_.read_through_reference(*side, src));
         }
     }
@@ -115,12 +115,12 @@ auto comparisons::compare_through_interfaces(tag               t,
     auto&      lhs_type{a_.type_of(lhs)};
     auto&      rhs_type{a_.type_of(rhs)};
     const auto kind{lhs_type.get_kind()};
-    const bool aggregate{kind == sema::type_kind::STRUCT || kind == sema::type_kind::UNION};
+    const bool aggregate{kind == types::type_kind::STRUCT || kind == types::type_kind::UNION};
     const auto lhs_elem{element_of(lhs_type)};
     const auto rhs_elem{element_of(rhs_type)};
     if (aggregate) {
-        if (!sema::is_same_unqualified(lhs_type, rhs_type)) { return stdx::option<operand>{}; }
-    } else if (!lhs_elem || !rhs_elem || !sema::is_same_unqualified(*lhs_elem, *rhs_elem)) {
+        if (!types::is_same_unqualified(lhs_type, rhs_type)) { return stdx::option<operand>{}; }
+    } else if (!lhs_elem || !rhs_elem || !types::is_same_unqualified(*lhs_elem, *rhs_elem)) {
         return stdx::option<operand>{};
     }
 
@@ -133,7 +133,7 @@ auto comparisons::compare_through_interfaces(tag               t,
         const auto  iface_name{equality ? "PartialEquatable" : "PartialComparable"};
 
         // A tuple or anonymous struct compares when its fields do, so report the first
-        if (const auto fields{sema::structural_of(lhs_type)}) {
+        if (const auto fields{types::structural_of(lhs_type)}) {
             for (usize i{0}; i < fields->fields.size(); ++i) {
                 auto& field{fields->type_at(i)};
                 if (TRY(comp::conformance{a_.comp_}.implements(field, iface))) { continue; }
@@ -178,15 +178,15 @@ auto comparisons::compare_through_interfaces(tag               t,
                             stdx::option<ref> written,
                             bool              converted) -> result<operand> {
         auto& type{a_.type_of(value)};
-        if (a_.type_of(given).get_kind() == sema::type_kind::REFERENCE) { return given; }
+        if (a_.type_of(given).get_kind() == types::type_kind::REFERENCE) { return given; }
         if (written && !converted) {
             const auto stored{TRY(a_.resolve(*written, src))};
             auto&      stored_type{a_.type_of(stored)};
-            if (stored_type.get_kind() == sema::type_kind::REFERENCE &&
-                sema::is_same_unqualified(*sema::pointee_of(stored_type), type)) {
+            if (stored_type.get_kind() == types::type_kind::REFERENCE &&
+                types::is_same_unqualified(*types::pointee_of(stored_type), type)) {
                 return stored;
             }
-            auto& ref_type{a_.comp_.ctx().get_reference(sema::types::mut::CONSTANT, type)};
+            auto& ref_type{a_.comp_.ctx().get_reference(types::mut::CONSTANT, type)};
             if (auto in_place{TRY(calls{a_}.borrow_argument(
                     ref_type, *written, {.what = use_site::kind::ARGUMENT}, src))}) {
                 return *in_place;

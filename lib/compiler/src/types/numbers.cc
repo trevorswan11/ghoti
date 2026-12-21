@@ -1,4 +1,4 @@
-#include "compiler/sema/type/numbers.hh"
+#include "compiler/types/numbers.hh"
 
 #include <string>
 #include <utility>
@@ -8,13 +8,13 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/sema/type.hh"
 #include "compiler/syntax/token_type.hh"
+#include "compiler/types/type.hh"
 #include "support/big_int.hh"
 #include "support/float128.hh"
 #include "support/int128.hh"
 
-namespace ghoti::sema {
+namespace ghoti::types {
 
 auto int_display_name(const types::integer& info) -> std::string {
     if (info.c_type != types::c_int_type::NONE) {
@@ -117,4 +117,4 @@ auto int_range_fits(const types::integer& from, const types::integer& to) noexce
     return to.is_signed ? to.bits > from.bits : to.bits >= from.bits;
 }
 
-} // namespace ghoti::sema
+} // namespace ghoti::types

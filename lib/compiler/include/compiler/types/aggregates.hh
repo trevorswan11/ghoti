@@ -8,10 +8,9 @@
 
 #include "compiler/arena.hh"
 #include "compiler/ast/expression.hh"
-#include "compiler/module/module.hh"
-#include "compiler/sema/type.hh"
+#include "compiler/types/type.hh"
 
-namespace ghoti::sema {
+namespace ghoti::types {
 
 // Bit width of `t` when used as a field of a bit-packed `packed struct`/`packed union`, or
 // none when `t` is not packed-eligible. `ptr_bits` sizes pointer-like fields.
@@ -41,18 +40,6 @@ struct field_lookup_result {
 [[nodiscard]] auto find_aggregate_field(type& denoted, std::string_view name) noexcept
     -> stdx::option<field_lookup_result>;
 
-// The declared name of each field or variant in `items`
-template <typename Item>
-[[nodiscard]] auto
-declared_names(ghoti::arena& arena, const mod::module_t& owner, gsl::span<const Item> items)
-    -> gsl::span<const std::string_view> {
-    auto names{arena.make_span<std::string_view>(items.size())};
-    for (usize i{0}; i < items.size(); ++i) {
-        names[i] = owner.ast.get_as<ast::identifier_expr>(items[i].name).name;
-    }
-    return names;
-}
-
 // `t` as a tuple, `struct { T0, T1 }`, when it is one
 [[nodiscard]] auto tuple_of(const type& t) noexcept -> stdx::option<const types::struct_t&>;
 [[nodiscard]] auto is_tuple(const type& t) noexcept -> bool;
@@ -62,4 +49,4 @@ declared_names(ghoti::arena& arena, const mod::module_t& owner, gsl::span<const 
 [[nodiscard]] auto anonymous_struct_of(const type& t) noexcept
     -> stdx::option<const types::struct_t&>;
 
-} // namespace ghoti::sema
+} // namespace ghoti::types

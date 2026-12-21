@@ -6,13 +6,13 @@
 #include <gsl/span>
 #include <stdx/option.hh>
 
-#include "compiler/ip/index.hh"
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -25,13 +25,13 @@ class generics {
     // `g(args...)` as a pattern, for a type constructor called with an `auto` among `args`
     [[nodiscard]] auto make_ctor_pattern(const generic_fn&          g,
                                          gsl::span<const ip::index> args,
-                                         stdx::option<ip::index>    ctor) -> sema::type&;
+                                         stdx::option<ip::index>    ctor) -> types::type&;
     // Why `given` isn't an instance of the ctor `pattern` names with arguments that fit it
-    [[nodiscard]] auto ctor_pattern_mismatch(const sema::types::ctor_pattern& pattern,
-                                             sema::type& given) -> stdx::option<std::string>;
+    [[nodiscard]] auto ctor_pattern_mismatch(const types::ctor_pattern& pattern, types::type& given)
+        -> stdx::option<std::string>;
     // Whether `given` is an instance of the ctor `pattern` names with arguments that fit it
-    [[nodiscard]] auto fits_ctor_pattern(const sema::types::ctor_pattern& pattern,
-                                         sema::type&                      given) -> bool;
+    [[nodiscard]] auto fits_ctor_pattern(const types::ctor_pattern& pattern, types::type& given)
+        -> bool;
     [[nodiscard]] auto is_generic(const unit& u, inst_id func) const -> bool;
     [[nodiscard]] auto
     declare_generic(const unit& u, decl_id decl, inst_id func, const member_context& member)
@@ -40,7 +40,7 @@ class generics {
     [[nodiscard]] auto instance_for(generic_fn& g, generic_binding binding)
         -> result<gsl::not_null<instance*>>;
     // A type as a monomorph's symbol spells it
-    [[nodiscard]] auto mangle_type(const sema::type& t) -> std::string;
+    [[nodiscard]] auto mangle_type(const types::type& t) -> std::string;
 
   private:
     // Whether two compile-time arguments of a type constructor make the same instance

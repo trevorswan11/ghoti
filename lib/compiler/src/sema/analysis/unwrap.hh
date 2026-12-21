@@ -13,8 +13,8 @@
 #include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -26,9 +26,9 @@ class unwrap {
     explicit unwrap(analyzer& a) noexcept : a_{a} {}
 
     // Whether a type implements `builtin.Rewrappable`, so a failure can be returned as one
-    [[nodiscard]] auto is_rewrappable(sema::type& type, const source& src) -> result<bool>;
+    [[nodiscard]] auto is_rewrappable(types::type& type, const source& src) -> result<bool>;
     // Whether a type implements `builtin.Unwrappable`, so a value of it can be tested for a failure
-    [[nodiscard]] auto is_unwrappable(sema::type& type, const source& src) -> result<bool>;
+    [[nodiscard]] auto is_unwrappable(types::type& type, const source& src) -> result<bool>;
     [[nodiscard]] auto analyze_unwrap(inst_id inst) -> result<operand>;
     // Unwraps `op`, the value of `inst`'s operand
     [[nodiscard]] auto unwrap_value(inst_id inst, const operand& op) -> result<operand>;
@@ -56,16 +56,16 @@ class unwrap {
     [[nodiscard]] auto analyze_failure_is_set(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_failure_residual(inst_id inst) -> result<operand>;
     // The impl of the `builtin` interface `name` for `target`, none when it has none
-    [[nodiscard]] auto prelude_impl(sema::type& target, std::string_view name, const source& src)
+    [[nodiscard]] auto prelude_impl(types::type& target, std::string_view name, const source& src)
         -> result<stdx::option<impl_instance&>>;
     [[nodiscard]] auto associated_type(impl_instance&   applied,
                                        std::string_view name,
-                                       const source&    src) -> result<stdx::option<sema::type&>>;
+                                       const source&    src) -> result<stdx::option<types::type&>>;
     [[nodiscard]] auto call_impl_method(impl_instance&       applied,
                                         std::string_view     name,
                                         std::vector<operand> args,
                                         const source&        src) -> result<operand>;
-    [[nodiscard]] auto unwrap_shape_of(sema::type& operand_type, const source& src)
+    [[nodiscard]] auto unwrap_shape_of(types::type& operand_type, const source& src)
         -> result<stdx::option<unwrap_shape>>;
     // Calls `branch` on the operand's address and tests the `Flow` it returns
     [[nodiscard]] auto
@@ -84,7 +84,7 @@ class unwrap {
     // A payload capture of a compile-time `Flow`, the payload or its address
     [[nodiscard]] auto known_capture(const ast::capture_t& capture,
                                      const flow_result&    flow,
-                                     sema::type&           cap_type) -> result<operand>;
+                                     types::type&          cap_type) -> result<operand>;
     // Reads the `continue` payload through the reference the `Flow` holds
     [[nodiscard]] auto flow_output(const flow_result& flow, const unwrap_shape& shape)
         -> gir::value;

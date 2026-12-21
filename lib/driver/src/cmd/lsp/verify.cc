@@ -14,7 +14,7 @@
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
 
-#include "compiler/sema/type.hh"
+#include "compiler/types/type.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/position_index.hh"
@@ -54,7 +54,7 @@ namespace {
 }
 
 // A type as hover shows it without the scope numbers that tell same-named symbols apart
-[[nodiscard]] auto shown_type(const sema::type& type, analysis_snapshot& snapshot) -> std::string {
+[[nodiscard]] auto shown_type(const types::type& type, analysis_snapshot& snapshot) -> std::string {
     const auto  text{type.to_string(snapshot.ctx().user_type_names)};
     std::string out;
     for (usize i{0}; i < text.size(); ++i) {

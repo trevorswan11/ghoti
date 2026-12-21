@@ -8,13 +8,13 @@
 #include <stdx/option.hh>
 
 #include "compiler/gir/instruction.hh"
-#include "compiler/ip/index.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/ip/index.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::sema::analysis {

@@ -14,8 +14,8 @@
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/segment.hh"
-#include "compiler/sema/alignment.hh"
-#include "compiler/sema/type.hh"
+#include "compiler/types/alignment.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::gir {
 
@@ -41,10 +41,10 @@ auto builder::mark_last_call(ast::call_modifier modifier) -> stdx::option<instru
     return stdx::none;
 }
 
-auto builder::emit_alloca(sema::type& type,
+auto builder::emit_alloca(types::type& type,
                           std::string_view,
-                          bool                          is_const,
-                          stdx::option<sema::alignment> alignment) -> local_id {
+                          bool                           is_const,
+                          stdx::option<types::alignment> alignment) -> local_id {
     PROFILE_FINE_FUNCTION();
     ASSERT(function_, "Cannot emit alloca without an active function");
     const auto slot{function_->next_local_id(local_kind::ALLOCA)};
@@ -59,7 +59,7 @@ auto builder::emit_alloca(sema::type& type,
     return slot;
 }
 
-auto builder::emit_alloca_in_entry(sema::type& type, bool is_const) -> local_id {
+auto builder::emit_alloca_in_entry(types::type& type, bool is_const) -> local_id {
     PROFILE_FINE_FUNCTION();
     ASSERT(function_, "Cannot emit alloca without an active function");
     auto       entry{function_->get_segment(segment_id{0})};
@@ -91,7 +91,7 @@ auto builder::emit_store_in_entry(local_id dest, value val, bool is_volatile) ->
         });
 }
 
-auto builder::emit_load(local_id src, sema::type& type) -> local_id {
+auto builder::emit_load(local_id src, types::type& type) -> local_id {
     PROFILE_FINE_FUNCTION();
     ASSERT(function_, "Cannot emit load without an active function");
     const auto dest{function_->next_local_id(local_kind::TEMPORARY)};
@@ -104,7 +104,7 @@ auto builder::emit_load(local_id src, sema::type& type) -> local_id {
     return dest;
 }
 
-auto builder::emit_load(value src, sema::type& type, stdx::option<sema::alignment> align)
+auto builder::emit_load(value src, types::type& type, stdx::option<types::alignment> align)
     -> local_id {
     PROFILE_FINE_FUNCTION();
     ASSERT(function_, "Cannot emit load without an active function");
@@ -154,7 +154,7 @@ auto builder::emit_store(value dest, value val) -> instruction& {
     });
 }
 
-auto builder::emit_get_element_ptr(value base, std::vector<value> indices, sema::type& result_type)
+auto builder::emit_get_element_ptr(value base, std::vector<value> indices, types::type& result_type)
     -> local_id {
     PROFILE_FINE_FUNCTION();
     ASSERT(function_, "Cannot emit GEP instruction without an active function");
@@ -172,7 +172,7 @@ auto builder::emit_get_element_ptr(value base, std::vector<value> indices, sema:
     return dest;
 }
 
-auto builder::emit_union_tag(value address, sema::type& tag_type) -> local_id {
+auto builder::emit_union_tag(value address, types::type& tag_type) -> local_id {
     PROFILE_FINE_FUNCTION();
     ASSERT(function_, "Cannot emit union_tag instruction without an active function");
     const auto dest{function_->next_local_id(local_kind::TEMPORARY)};
@@ -195,7 +195,7 @@ auto builder::emit_set_union_tag(value address, u32 variant) -> instruction& {
     });
 }
 
-auto builder::emit_union_payload_ptr(value address, u32 variant, sema::type& payload_type)
+auto builder::emit_union_payload_ptr(value address, u32 variant, types::type& payload_type)
     -> local_id {
     PROFILE_FINE_FUNCTION();
     ASSERT(function_, "Cannot emit union_payload_ptr instruction without an active function");
@@ -210,7 +210,7 @@ auto builder::emit_union_payload_ptr(value address, u32 variant, sema::type& pay
     return dest;
 }
 
-auto builder::emit_address_of(value target, sema::type& result_type) -> local_id {
+auto builder::emit_address_of(value target, types::type& result_type) -> local_id {
     PROFILE_FINE_FUNCTION();
     ASSERT(function_, "Cannot emit address_of instruction without an active function");
     const auto dest{function_->next_local_id(local_kind::TEMPORARY)};
@@ -223,7 +223,7 @@ auto builder::emit_address_of(value target, sema::type& result_type) -> local_id
     return dest;
 }
 
-auto builder::emit_deref(value ptr, sema::type& result_type) -> local_id {
+auto builder::emit_deref(value ptr, types::type& result_type) -> local_id {
     PROFILE_FINE_FUNCTION();
     ASSERT(function_, "Cannot emit deref instruction without an active function");
     const auto dest{function_->next_local_id(local_kind::TEMPORARY)};
@@ -236,7 +236,7 @@ auto builder::emit_deref(value ptr, sema::type& result_type) -> local_id {
     return dest;
 }
 
-auto builder::emit_global_addr(std::string name, sema::type& type, bool is_const) -> local_id {
+auto builder::emit_global_addr(std::string name, types::type& type, bool is_const) -> local_id {
     PROFILE_FINE_FUNCTION();
     ASSERT(function_, "Cannot emit global_addr instruction without an active function");
     const auto dest{function_->next_local_id(local_kind::TEMPORARY)};
@@ -253,7 +253,7 @@ auto builder::emit_global_addr(std::string name, sema::type& type, bool is_const
 
 auto builder::emit_make_callable(value                     ctx,
                                  stdx::option<std::string> code_fn,
-                                 sema::type&               erased_fn) -> local_id {
+                                 types::type&              erased_fn) -> local_id {
     PROFILE_FINE_FUNCTION();
     ASSERT(function_, "Cannot emit make_callable instruction without an active function");
     const auto dest{function_->next_local_id(local_kind::TEMPORARY)};
@@ -268,7 +268,7 @@ auto builder::emit_make_callable(value                     ctx,
 }
 
 auto builder::emit_binary(
-    instruction_kind kind, value lhs, value rhs, sema::type& type, bool checked, bool saturating)
+    instruction_kind kind, value lhs, value rhs, types::type& type, bool checked, bool saturating)
     -> local_id {
     PROFILE_FINE_FUNCTION();
     ASSERT(function_, "Cannot emit binary instruction without an active function");
@@ -284,7 +284,7 @@ auto builder::emit_binary(
     return dest;
 }
 
-auto builder::emit_unary(instruction_kind kind, value operand, sema::type& type, bool checked)
+auto builder::emit_unary(instruction_kind kind, value operand, types::type& type, bool checked)
     -> local_id {
     PROFILE_FINE_FUNCTION();
     ASSERT(function_, "Cannot emit unary instruction without an active function");
@@ -299,8 +299,10 @@ auto builder::emit_unary(instruction_kind kind, value operand, sema::type& type,
     return dest;
 }
 
-auto builder::emit_cast(instruction_kind kind, value operand, sema::type& target_type, bool checked)
-    -> local_id {
+auto builder::emit_cast(instruction_kind kind,
+                        value            operand,
+                        types::type&     target_type,
+                        bool             checked) -> local_id {
     PROFILE_FINE_FUNCTION();
     ASSERT(function_, "Cannot emit cast instruction without an active function");
     const auto dest{function_->next_local_id(local_kind::TEMPORARY)};
@@ -316,7 +318,7 @@ auto builder::emit_cast(instruction_kind kind, value operand, sema::type& target
 
 auto builder::emit_vector_op(instruction_kind   kind,
                              std::vector<value> operands,
-                             sema::type&        result_type,
+                             types::type&       result_type,
                              stdx::option<u8>   lane_op,
                              bool               checked) -> local_id {
     PROFILE_FINE_FUNCTION();
@@ -333,11 +335,11 @@ auto builder::emit_vector_op(instruction_kind   kind,
     return dest;
 }
 
-auto builder::emit_call(std::string_view callee, std::vector<value> args, sema::type& return_type)
+auto builder::emit_call(std::string_view callee, std::vector<value> args, types::type& return_type)
     -> stdx::option<local_id> {
     PROFILE_FINE_FUNCTION();
     ASSERT(function_, "Cannot emit call instruction without an active function");
-    if (return_type.get_kind() != sema::type_kind::VOID_) {
+    if (return_type.get_kind() != types::type_kind::VOID_) {
         const auto dest{function_->next_local_id(local_kind::TEMPORARY)};
         emit_instruction({
             .kind        = instruction_kind::CALL,
@@ -361,14 +363,14 @@ auto builder::emit_call(std::string_view callee, std::vector<value> args, sema::
 
 auto builder::emit_builtin_call(std::string_view   callee,
                                 std::vector<value> args,
-                                sema::type&        return_type,
+                                types::type&       return_type,
                                 stdx::option<u8>   atomic_op,
                                 stdx::option<u8>   atomic_order,
                                 stdx::option<u8>   atomic_fail_order,
                                 bool               checked) -> stdx::option<local_id> {
     PROFILE_FINE_FUNCTION();
     ASSERT(function_, "Cannot emit builtin call instruction without an active function");
-    if (return_type.get_kind() != sema::type_kind::VOID_) {
+    if (return_type.get_kind() != types::type_kind::VOID_) {
         const auto dest{function_->next_local_id(local_kind::TEMPORARY)};
         emit_instruction({
             .kind              = instruction_kind::BUILTIN_CALL,
@@ -397,12 +399,12 @@ auto builder::emit_builtin_call(std::string_view   callee,
     return stdx::none;
 }
 
-auto builder::emit_indirect_call(value callee, std::vector<value> args, sema::type& return_type)
+auto builder::emit_indirect_call(value callee, std::vector<value> args, types::type& return_type)
     -> stdx::option<local_id> {
     PROFILE_FINE_FUNCTION();
     ASSERT(function_, "Cannot emit indirect call instruction without an active function");
     args.insert(args.begin(), std::move(callee));
-    if (return_type.get_kind() != sema::type_kind::VOID_) {
+    if (return_type.get_kind() != types::type_kind::VOID_) {
         const auto dest{function_->next_local_id(local_kind::TEMPORARY)};
         emit_instruction({
             .kind        = instruction_kind::CALL,
@@ -424,7 +426,7 @@ auto builder::emit_indirect_call(value callee, std::vector<value> args, sema::ty
     return stdx::none;
 }
 
-auto builder::emit_inline_asm(inline_asm info, std::vector<value> inputs, sema::type& result_type)
+auto builder::emit_inline_asm(inline_asm info, std::vector<value> inputs, types::type& result_type)
     -> stdx::option<local_id> {
     PROFILE_FINE_FUNCTION();
     ASSERT(function_, "Cannot emit inline asm without an active function");

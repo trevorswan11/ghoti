@@ -14,9 +14,9 @@
 
 #include "compiler/ast/id.hh"
 #include "compiler/gir/instruction.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/numbers.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/numbers.hh"
+#include "compiler/types/type.hh"
 #include "support/big_int.hh"
 #include "support/float128.hh"
 #include "support/int128.hh"
@@ -127,7 +127,7 @@ class const_value {
                                  f128,
                                  bool,
                                  std::string,
-                                 stdx::option<sema::type&>,
+                                 stdx::option<types::type&>,
                                  const_array,
                                  const_struct,
                                  const_enum,
@@ -143,10 +143,10 @@ class const_value {
 
   public:
     constexpr const_value() noexcept = default;
-    constexpr explicit const_value(sema::type& t) noexcept
-        : data_{stdx::option<sema::type&>{t}}, type_{t} {}
+    constexpr explicit const_value(types::type& t) noexcept
+        : data_{stdx::option<types::type&>{t}}, type_{t} {}
     // A float payload is rounded into its type's format, so folding sees what runtime would
-    constexpr explicit const_value(data_t val, stdx::option<sema::type&> t = stdx::none)
+    constexpr explicit const_value(data_t val, stdx::option<types::type&> t = stdx::none)
         : data_{std::move(val)}, type_{t} {
         if !consteval { fit_float_payload(); }
     }
@@ -200,10 +200,10 @@ class const_value {
         return stdx::none;
     }
 
-    MAKE_GETTER(type, stdx::option<sema::type&>);
+    MAKE_GETTER(type, stdx::option<types::type&>);
     MAKE_DEDUCING_GETTER(data);
 
-    constexpr auto set_type(stdx::option<sema::type&> t) -> void {
+    constexpr auto set_type(stdx::option<types::type&> t) -> void {
         type_ = t;
         if !consteval { fit_float_payload(); }
     }
@@ -223,12 +223,12 @@ class const_value {
 
   private:
     auto fit_float_payload() -> void {
-        if (auto f{data_.as_opt<f128>()}; f && type_) { *f = sema::fit_float(*f, *type_); }
+        if (auto f{data_.as_opt<f128>()}; f && type_) { *f = types::fit_float(*f, *type_); }
     }
 
   private:
     data_t                    data_{poison_val{}};
-    stdx::option<sema::type&> type_;
+    stdx::option<types::type&> type_;
 };
 
 // A name a matched pattern binds, and its value

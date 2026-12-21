@@ -2,9 +2,9 @@
 
 #include <stdx/option.hh>
 
-#include "compiler/sema/type.hh"
+#include "compiler/types/type.hh"
 
-namespace ghoti::sema {
+namespace ghoti::types {
 
 // True when `t` still contains an unbound generic parameter rather than a fully concrete type.
 [[nodiscard]] auto is_generic_type(const type& t, bool unmodified = true) noexcept -> bool;
@@ -34,4 +34,4 @@ template <typename Type> [[nodiscard]] auto denoted_type(Type& t) noexcept -> Ty
     return t;
 }
 
-} // namespace ghoti::sema
+} // namespace ghoti::types

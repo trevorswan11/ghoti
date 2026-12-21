@@ -13,13 +13,13 @@
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/gir/instruction.hh"
-#include "compiler/ip/index.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/pattern.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -32,13 +32,13 @@ class match {
     [[nodiscard]] auto analyze_match(inst_id inst) -> result<operand>;
     // A capture's slot type, a `&v` or `^v` capture's checked against where it's reached
     [[nodiscard]] auto capture_type(const sema::pattern::capture_site& site, capture_access root)
-        -> result<gsl::not_null<sema::type*>>;
+        -> result<gsl::not_null<types::type*>>;
     // A capture's type under its modifier, `what` naming the value in its errors
     [[nodiscard]] auto alias_type(ast::type_modifier modifier,
-                                  sema::type&        value_type,
+                                  types::type&       value_type,
                                   capture_access     access,
                                   std::string_view   what,
-                                  const source&      src) -> result<gsl::not_null<sema::type*>>;
+                                  const source&      src) -> result<gsl::not_null<types::type*>>;
 
   private:
     using arm_signature  = analyzer::arm_signature;
@@ -52,7 +52,7 @@ class match {
 
   private:
     // Reports a subject no pattern can be matched against
-    [[nodiscard]] auto check_match_subject(const sema::type& type, const source& src)
+    [[nodiscard]] auto check_match_subject(const types::type& type, const source& src)
         -> result<void>;
     // Resolves a value to match and checks it can be matched
     [[nodiscard]] auto match_subject_of(ref operand_ref, bool comptime_match, const source& src)
@@ -88,28 +88,28 @@ class match {
     [[nodiscard]] auto unroll_arm(std::vector<match_arm>&                            arms,
                                   std::vector<std::vector<sema::pattern::node_ptr>>& patterns,
                                   u32                                                arm,
-                                  sema::type&                                        type,
+                                  types::type&                                       type,
                                   const source& src) -> result<void>;
     // A match on a type takes no guard or capture, and needs a catch-all arm
     [[nodiscard]] auto check_type_match(stdx::option<u32> catch_all, const source& src)
         -> result<void>;
     // A pattern's value, which must be known at compile time
     [[nodiscard]] auto pattern_value(gsl::span<const inst_id> body,
-                                     sema::type&              type,
+                                     types::type&             type,
                                      const source&            src) -> result<ip::index>;
     // A nested pattern, unlike a whole one, must be known at compile time
     [[nodiscard]] auto
-    pattern_node(inst_id pat, sema::type& type, bool place_is_const = false, bool top_level = true)
+    pattern_node(inst_id pat, types::type& type, bool place_is_const = false, bool top_level = true)
         -> result<sema::pattern::node_ptr>;
     // A pattern's value when it is known at compile time, none when it is only known at runtime
     [[nodiscard]] auto known_pattern(gsl::span<const inst_id> body,
-                                     sema::type&              type,
+                                     types::type&             type,
                                      const source& src) -> result<stdx::option<ip::index>>;
     // A pattern compared whole at runtime, tested in source order
-    [[nodiscard]] auto opaque_pattern(inst_id pat, sema::type& type, bool top_level)
+    [[nodiscard]] auto opaque_pattern(inst_id pat, types::type& type, bool top_level)
         -> result<sema::pattern::node_ptr>;
     // `"ab"` against bytes: a slice's length and bytes, or an array's bytes
-    [[nodiscard]] auto string_pattern(inst_id pat, ip::index text, sema::type& type)
+    [[nodiscard]] auto string_pattern(inst_id pat, ip::index text, types::type& type)
         -> result<sema::pattern::node_ptr>;
     // Whether the known `value` passes an opaque pattern, known at compile time too
     [[nodiscard]] auto known_opaque(const sema::pattern::node& node,
@@ -120,10 +120,10 @@ class match {
     // The `|x|` a `pat_capture` was written as
     [[nodiscard]] auto pattern_capture(inst_id pat) const -> const ast::capture_t&;
     // `.{ ... }` against an array, a struct or a slice
-    [[nodiscard]] auto aggregate_pattern(inst_id pat, sema::type& type, bool place_is_const)
+    [[nodiscard]] auto aggregate_pattern(inst_id pat, types::type& type, bool place_is_const)
         -> result<sema::pattern::node_ptr>;
     // `.name(p)` against a tagged union, the payload matched by `p`
-    [[nodiscard]] auto variant_pattern(inst_id pat, sema::type& type, bool place_is_const)
+    [[nodiscard]] auto variant_pattern(inst_id pat, types::type& type, bool place_is_const)
         -> result<sema::pattern::node_ptr>;
     // The error for a compile-time match that reaches an undefined value
     [[nodiscard]] auto undefined_match(const source& src) -> stdx::err<stop>;
@@ -145,7 +145,7 @@ class match {
     [[nodiscard]] auto match_by_value(const std::vector<match_arm>& arms,
                                       stdx::option<u32>             catch_all,
                                       const operand&                scrutinee,
-                                      sema::type&                   type,
+                                      types::type&                  type,
                                       const source&                 src) -> result<operand>;
     // A `match` at compile time, which analyzes only the arm it takes
     [[nodiscard]] auto run_match(const std::vector<match_arm>&                 arms,
@@ -168,7 +168,7 @@ class match {
                                   bool destructures) -> result<operand>;
     [[nodiscard]] auto scrutinee_address(ref            operand_ref,
                                          const operand& scrutinee,
-                                         sema::type&    type,
+                                         types::type&   type,
                                          bool           aggregate,
                                          bool           aliased,
                                          const source&  src) -> result<match_root>;

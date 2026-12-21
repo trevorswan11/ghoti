@@ -6,12 +6,12 @@
 
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/semantics.hh"
-#include "compiler/ip/index.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/type.hh"
 #include "support/float128.hh"
 
 namespace ghoti::sema::analysis {
@@ -21,7 +21,7 @@ class arith {
     explicit arith(analyzer& a) noexcept : a_{a} {}
 
     // A known operand's unary result, none when it doesn't fold
-    [[nodiscard]] auto fold_unary(tag t, const operand& value, sema::type& type)
+    [[nodiscard]] auto fold_unary(tag t, const operand& value, types::type& type)
         -> stdx::option<operand>;
     [[nodiscard]] auto analyze_binary(inst_id inst, tag t) -> result<operand>;
     // The binary operator later in `body` whose left side is `call`, read through its reference
@@ -31,29 +31,29 @@ class arith {
     // `++`/`--`'s value, which must be an integer
     [[nodiscard]] auto analyze_int_only(inst_id inst) -> result<operand>;
     // A unary operator of an inferred cast, once the type it is used as is known
-    [[nodiscard]] auto unary_as(inst_id inst, sema::type& target, const source& src)
+    [[nodiscard]] auto unary_as(inst_id inst, types::type& target, const source& src)
         -> result<operand>;
     [[nodiscard]] auto analyze_bool_op(inst_id inst, bool is_and) -> result<operand>;
     // `lhs op rhs` when both are known and the operation doesn't fault, else none
     // `r` computed again in the wider `target`, when it has an untyped side
-    [[nodiscard]] auto widened_arithmetic(ref r, sema::type& target, const source& src)
+    [[nodiscard]] auto widened_arithmetic(ref r, types::type& target, const source& src)
         -> result<stdx::option<gir::value>>;
     [[nodiscard]] auto fold_binary(const binary_info& info,
-                                   sema::type&        peer,
+                                   types::type&       peer,
                                    const operand&     lhs,
                                    const operand&     rhs,
                                    const source&      src) -> result<stdx::option<operand>>;
-    [[nodiscard]] auto fold_float(const binary_info& info, sema::type& peer, f128 lhs, f128 rhs)
+    [[nodiscard]] auto fold_float(const binary_info& info, types::type& peer, f128 lhs, f128 rhs)
         -> stdx::option<operand>;
     // Whether `gir::semantics` folds `t`'s values, which it does up to 128 bits
-    [[nodiscard]] auto folds_exactly(const sema::type& t) const -> bool;
+    [[nodiscard]] auto folds_exactly(const types::type& t) const -> bool;
     // Whether the runtime instruction for `op` on `t` checks for overflow
-    [[nodiscard]] auto checks_overflow(gir::semantics::int_op op, const sema::type& t) const
+    [[nodiscard]] auto checks_overflow(gir::semantics::int_op op, const types::type& t) const
         -> bool;
     // Makes the result slots of the `and` / `or` ops whose left side starts at `inst`
     auto start_bool_ops(inst_id inst) -> void;
     // A binary operator of an inferred cast and an untyped value, once its type is known
-    [[nodiscard]] auto binary_as(inst_id inst, sema::type& target, const source& src)
+    [[nodiscard]] auto binary_as(inst_id inst, types::type& target, const source& src)
         -> result<operand>;
 
   private:
@@ -100,9 +100,9 @@ class arith {
                                      const operand&     lhs,
                                      const operand&     rhs) -> stdx::option<ip::index>;
     // `p + n`'s type, keeping only the alignment the step leaves `p`'s address
-    [[nodiscard]] auto stepped_pointer(sema::type&    ptr_type,
+    [[nodiscard]] auto stepped_pointer(types::type&   ptr_type,
                                        const operand& count,
-                                       const source&  src) -> result<gsl::not_null<sema::type*>>;
+                                       const source&  src) -> result<gsl::not_null<types::type*>>;
 
   private:
     analyzer& a_;

@@ -13,11 +13,11 @@
 #include <stdx/types.hh>
 
 #include "compiler/gir/dumper.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/sema/sema.hh"
-#include "compiler/sema/type.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/type.hh"
 #include "helpers/analysis.hh"
 #include "support/big_int.hh"
 #include "support/int128.hh"
@@ -88,7 +88,7 @@ class analysis_run {
     }
 
     // The type a root declaration names
-    [[nodiscard]] auto type(std::string_view name) const -> sema::type& {
+    [[nodiscard]] auto type(std::string_view name) const -> types::type& {
         const auto index{root_index(name)};
         REQUIRE(pool().is_type(index));
         return pool().type_at(index);

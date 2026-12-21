@@ -1,6 +1,7 @@
 #pragma once
 
 #include <concepts>
+#include <filesystem>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -23,17 +24,22 @@
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/sema/alignment.hh"
-#include "compiler/sema/instance_id.hh"
-#include "compiler/sema/valid_range.hh"
+#include "compiler/types/alignment.hh"
+#include "compiler/types/instance_id.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/valid_range.hh"
 #include "support/int128.hh"
 
-namespace ghoti::ast { struct explicit_array_type; } // namespace ghoti::ast
-namespace ghoti::ip { class pool; }                  // namespace ghoti::ip
-namespace ghoti::mod { struct module_t; }            // namespace ghoti::mod
+namespace ghoti::ast {
 
-namespace ghoti::sema {
+class AST;
+struct explicit_array_type;
+
+} // namespace ghoti::ast
+namespace ghoti::ip { class pool; }       // namespace ghoti::ip
+namespace ghoti::mod { struct module_t; } // namespace ghoti::mod
+
+namespace ghoti::types {
 
 enum class type_kind : u8 {
     POISON,
@@ -185,8 +191,6 @@ using type_span = gsl::span<gsl::not_null<type*>>;
 // Names user types by their declarations, in `type/names.hh`
 class type_name_map;
 
-namespace types {
-
 struct unresolved {};
 struct poison {};
 
@@ -218,7 +222,7 @@ struct slice {
     type& underlying;
     bool  null_terminated;
     // `[]align(n) T`'s `n`
-    stdx::option<sema::alignment> alignment{};
+    stdx::option<types::alignment> alignment{};
 };
 
 struct array {
@@ -236,7 +240,7 @@ struct vector {
 struct pointer {
     type& underlying;
     // `^align(n) T`'s `n`
-    stdx::option<sema::alignment> alignment{};
+    stdx::option<types::alignment> alignment{};
 };
 
 struct reference {
@@ -470,7 +474,8 @@ struct closure_t {
 };
 
 struct module_t {
-    mod::module_t& imported;
+    mod::module_t&               imported;
+    const std::filesystem::path& path; // `imported`'s, so naming it needs no module
 };
 
 constexpr usize MAX_BUILTIN_PARAMS{7}; // `@cmpxchgWeak`/`@cmpxchgStrong` need the most, at 7
@@ -511,7 +516,7 @@ struct deferred_call {
 struct deferred_array {
     const ast::explicit_array_type& array;
     type&                           underlying;
-    mod::module_t&                  enclosing; // owns `array`'s dimension node
+    const ast::AST&                 ast; // owns `array`'s dimension node
 };
 
 enum class mutability_modifiers : u8 {
@@ -576,7 +581,7 @@ class key_t {
     bool                 int_signed_{false};
     stdx::hasher         markers_;
 
-    friend class sema::type;
+    friend class types::type;
 };
 
 namespace mut {
@@ -607,17 +612,15 @@ constexpr auto POLY{CONSTANT | mutability_modifiers::POLY};
 
 } // namespace mut
 
-} // namespace types
+} // namespace ghoti::types
 
-} // namespace ghoti::sema
-
-template <> struct ankerl::unordered_dense::hash<ghoti::sema::types::key_t> {
+template <> struct ankerl::unordered_dense::hash<ghoti::types::key_t> {
     using is_avalanching = void;
-    using key_t          = ghoti::sema::types::key_t;
+    using key_t          = ghoti::types::key_t;
     [[nodiscard]] auto operator()(const key_t& key) const noexcept { return key.hash(); }
 };
 
-namespace ghoti::sema {
+namespace ghoti::types {
 
 // A semantic type that is entirely owned by an arena of types
 class type {
@@ -783,10 +786,10 @@ class type {
 
 static_assert(stdx::TriviallyDestructible<type>);
 
-} // namespace ghoti::sema
+} // namespace ghoti::types
 
-template <> struct ankerl::unordered_dense::hash<ghoti::sema::type> {
+template <> struct ankerl::unordered_dense::hash<ghoti::types::type> {
     using is_avalanching = void;
-    using type_t         = ghoti::sema::type;
+    using type_t         = ghoti::types::type;
     [[nodiscard]] static auto operator()(const type_t& type) noexcept { return type.hash(); }
 };

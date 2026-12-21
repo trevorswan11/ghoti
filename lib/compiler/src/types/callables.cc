@@ -1,11 +1,11 @@
-#include "compiler/sema/type/callables.hh"
+#include "compiler/types/callables.hh"
 
 #include <gsl/pointers>
 #include <stdx/option.hh>
 
-#include "compiler/sema/type.hh"
+#include "compiler/types/type.hh"
 
-namespace ghoti::sema {
+namespace ghoti::types {
 
 auto signature_of(const type& fn_value_type) noexcept -> stdx::option<const types::function&> {
     gsl::not_null<const type*> target{&fn_value_type};
@@ -31,4 +31,4 @@ auto fat_callable_fn(const type& t) noexcept -> stdx::option<const types::functi
 
 auto is_fat_callable(const type& t) noexcept -> bool { return fat_callable_fn(t).has_value(); }
 
-} // namespace ghoti::sema
+} // namespace ghoti::types

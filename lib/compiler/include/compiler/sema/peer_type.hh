@@ -7,14 +7,14 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
-#include "compiler/sema/type.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::sema {
 
 struct context;
 
 struct peer_operand {
-    gsl::not_null<type*> type;
+    gsl::not_null<types::type*> type;
     // An array value only becomes a slice when it has an address to point at
     bool addressable{true};
     // Text known at compile time, the one array value that meets a slice as a slice
@@ -36,7 +36,7 @@ struct peer_error {
 //   - pointers, references, and slices give the least mutable, keeping `volatile`
 //   - arrays of different lengths, and refs to them, give a slice of their element
 [[nodiscard]] auto peer_type(context& ctx, gsl::span<const peer_operand> operands)
-    -> stdx::result<gsl::not_null<type*>, peer_error>;
+    -> stdx::result<gsl::not_null<types::type*>, peer_error>;
 
 // "no peer type for 'i32' and 'bool'", followed by the hint when there is one
 [[nodiscard]] auto peer_error_message(const context&                ctx,

@@ -5,9 +5,9 @@
 #include <ankerl/unordered_dense.h>
 #include <stdx/option.hh>
 
-#include "compiler/sema/type.hh"
+#include "compiler/types/type.hh"
 
-namespace ghoti::sema {
+namespace ghoti::types {
 
 // Whether `t` is a frame or holds one by value, which may then hold addresses into itself
 [[nodiscard]] auto is_pinned(const type& t) noexcept -> bool;
@@ -27,4 +27,4 @@ auto settle_frame(type& frame, type& layout) -> void;
 // What `frame` is laid out as, settling it first when it has a way to
 [[nodiscard]] auto frame_layout(const type& frame) -> stdx::option<type&>;
 
-} // namespace ghoti::sema
+} // namespace ghoti::types

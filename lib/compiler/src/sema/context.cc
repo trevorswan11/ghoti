@@ -29,29 +29,29 @@
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/const_value.hh"
 #include "compiler/module/module.hh"
-#include "compiler/sema/alignment.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/aggregates.hh"
-#include "compiler/sema/type/conversions.hh"
-#include "compiler/sema/type/names.hh"
-#include "compiler/sema/type/numbers.hh"
-#include "compiler/sema/type/vectors.hh"
-#include "compiler/sema/type_pool.hh"
 #include "compiler/syntax/keywords.hh"
 #include "compiler/syntax/token_type.hh"
+#include "compiler/types/aggregates.hh"
+#include "compiler/types/alignment.hh"
+#include "compiler/types/conversions.hh"
+#include "compiler/types/names.hh"
+#include "compiler/types/numbers.hh"
+#include "compiler/types/type.hh"
+#include "compiler/types/type_pool.hh"
+#include "compiler/types/vectors.hh"
 #include "support/string_utils.hh"
 
 namespace ghoti::sema {
 
-auto context::get_poison() -> type& {
-    auto& poison{*pool[{type_kind::POISON, types::mut::CONSTANT}]};
+auto context::get_poison() -> types::type& {
+    auto& poison{*pool[{types::type_kind::POISON, types::mut::CONSTANT}]};
     poison.resolve_if<types::poison>();
     return poison;
 }
 
 auto context::get_int(u16 bits, bool is_signed, types::mut::mutability_modifiers mutability)
-    -> type& {
-    auto& type{*pool[{type_kind::INT, mutability, bits, is_signed}]};
+    -> types::type& {
+    auto& type{*pool[{types::type_kind::INT, mutability, bits, is_signed}]};
     type.resolve_if<types::integer>(bits, is_signed);
     return type;
 }
@@ -60,32 +60,32 @@ auto context::get_int(u16 bits, bool is_signed, types::mut::mutability_modifiers
 constexpr u64 ALIGNMENT_MARKER{0x414c49474e00000};
 
 auto context::get_pointer(types::mut::mutability_modifiers mutability,
-                          type&                            underlying,
-                          stdx::option<alignment>          align) -> type& {
-    auto& type{
-        align
-            ? *pool[{
-                  type_kind::POINTER, mutability, underlying, ALIGNMENT_MARKER + to_bytes(*align)}]
-            : *pool[{type_kind::POINTER, mutability, underlying}]};
+                          types::type&                     underlying,
+                          stdx::option<types::alignment>   align) -> types::type& {
+    auto& type{align ? *pool[{types::type_kind::POINTER,
+                              mutability,
+                              underlying,
+                              ALIGNMENT_MARKER + to_bytes(*align)}]
+                     : *pool[{types::type_kind::POINTER, mutability, underlying}]};
     type.resolve_if<types::pointer>(underlying, align);
     return type;
 }
 
-auto context::get_reference(types::mut::mutability_modifiers mutability, type& underlying)
-    -> type& {
-    auto& type{*pool[{type_kind::REFERENCE, mutability, underlying}]};
+auto context::get_reference(types::mut::mutability_modifiers mutability, types::type& underlying)
+    -> types::type& {
+    auto& type{*pool[{types::type_kind::REFERENCE, mutability, underlying}]};
     type.resolve_if<types::reference>(underlying);
     return type;
 }
 
 constexpr u64 ERASED_FN_MARKER{0x455241534544}; // distinguishes `fn` from `extern fn` keys
 
-auto context::get_function(type_span               params,
-                           type&                   return_type,
+auto context::get_function(types::type_span        params,
+                           types::type&            return_type,
                            bool                    is_variadic,
                            ast::calling_convention conv,
-                           bool                    erased) -> type& {
-    types::key_t key{type_kind::FUNCTION, types::mut::CONSTANT};
+                           bool                    erased) -> types::type& {
+    types::key_t key{types::type_kind::FUNCTION, types::mut::CONSTANT};
     for (const auto p : params) { key.imprint(*p); }
     key.imprint(return_type);
     if (is_variadic) { key.imprint(is_variadic); }
@@ -97,15 +97,15 @@ auto context::get_function(type_span               params,
     return fn;
 }
 
-auto context::get_function_like(type_span               params,
-                                type&                   return_type,
+auto context::get_function_like(types::type_span        params,
+                                types::type&            return_type,
                                 bool                    has_self,
                                 bool                    is_variadic,
                                 ast::calling_convention conv,
-                                bool                    erased) -> type& {
+                                bool                    erased) -> types::type& {
     if (!has_self) { return get_function(params, return_type, is_variadic, conv, erased); }
 
-    types::key_t key{type_kind::FUNCTION, types::mut::CONSTANT};
+    types::key_t key{types::type_kind::FUNCTION, types::mut::CONSTANT};
     for (const auto p : params) { key.imprint(*p); }
     key.imprint(return_type);
     key.imprint(conv);
@@ -114,7 +114,7 @@ auto context::get_function_like(type_span               params,
     return fn;
 }
 
-auto context::with_erasure(type& fn, bool erased) -> type& {
+auto context::with_erasure(types::type& fn, bool erased) -> types::type& {
     const auto data{fn.get_data().as_opt<types::function>()};
     if (!data || data->erased == erased || data->has_self) { return fn; }
     // An erased callable's code is always ghoti's own, a trampoline when the function isn't
@@ -125,25 +125,25 @@ auto context::with_erasure(type& fn, bool erased) -> type& {
 auto context::get_array(types::mut::mutability_modifiers mutability,
                         bool                             null_terminated,
                         usize                            size,
-                        type&                            underlying) -> type& {
-    auto& type{*pool[{type_kind::ARRAY, mutability, null_terminated, size, underlying}]};
+                        types::type&                     underlying) -> types::type& {
+    auto& type{*pool[{types::type_kind::ARRAY, mutability, null_terminated, size, underlying}]};
     type.resolve_if<types::array>(underlying, size, null_terminated);
     return type;
 }
 
-auto context::get_vector(types::mut::mutability_modifiers mutability, u32 len, type& lane)
-    -> type& {
-    auto& type{*pool[{type_kind::VECTOR, mutability, len, lane}]};
+auto context::get_vector(types::mut::mutability_modifiers mutability, u32 len, types::type& lane)
+    -> types::type& {
+    auto& type{*pool[{types::type_kind::VECTOR, mutability, len, lane}]};
     type.resolve_if<types::vector>(lane, len);
     return type;
 }
 
-auto context::as_lane(type& t) -> type& {
-    if (t.get_kind() == type_kind::POINTER) { return t; }
+auto context::as_lane(types::type& t) -> types::type& {
+    if (t.get_kind() == types::type_kind::POINTER) { return t; }
     return *pool.with_const(t, true);
 }
 
-auto context::with_lane(const type& t, type& lane) -> type& {
+auto context::with_lane(const types::type& t, types::type& lane) -> types::type& {
     const auto vec{vector_of(t)};
     if (!vec) { return lane; }
     return get_vector(t.get_key().get_mut(), vec->len, lane);
@@ -151,14 +151,14 @@ auto context::with_lane(const type& t, type& lane) -> type& {
 
 auto context::get_slice(types::mut::mutability_modifiers mutability,
                         bool                             null_terminated,
-                        type&                            underlying,
-                        stdx::option<alignment>          align) -> type& {
-    auto& type{align ? *pool[{type_kind::SLICE,
+                        types::type&                     underlying,
+                        stdx::option<types::alignment>   align) -> types::type& {
+    auto& type{align ? *pool[{types::type_kind::SLICE,
                               mutability,
                               null_terminated,
                               underlying,
                               ALIGNMENT_MARKER + to_bytes(*align)}]
-                     : *pool[{type_kind::SLICE, mutability, null_terminated, underlying}]};
+                     : *pool[{types::type_kind::SLICE, mutability, null_terminated, underlying}]};
     type.resolve_if<types::slice>(underlying, null_terminated, align);
     return type;
 }
@@ -176,13 +176,13 @@ constexpr u64 ANONYMOUS_MARKER{0x414e4f4e53}; // and an anonymous struct's from 
 }
 
 // The structural struct of `elements`, a tuple when `names` is absent, resolved on first use
-[[nodiscard]] auto structural_struct(context&                                        ctx,
-                                     types::key_t                                    key,
-                                     gsl::span<const gsl::not_null<type*>>           elements,
-                                     stdx::option<gsl::span<const std::string_view>> names,
-                                     bool                                            is_extern,
-                                     gsl::span<const stdx::option<alignment>> alignments = {})
-    -> type& {
+[[nodiscard]] auto
+structural_struct(context&                                        ctx,
+                  types::key_t                                    key,
+                  gsl::span<const gsl::not_null<types::type*>>    elements,
+                  stdx::option<gsl::span<const std::string_view>> names,
+                  bool                                            is_extern,
+                  gsl::span<const stdx::option<types::alignment>> alignments = {}) -> types::type& {
     auto& made{*ctx.pool[key]};
     if (made.is_resolved()) { return made; }
 
@@ -190,7 +190,7 @@ constexpr u64 ANONYMOUS_MARKER{0x414e4f4e53}; // and an anonymous struct's from 
     auto       fields{ctx.pool.get_many_pending(count)};
     auto       field_names{make_uninit_span<std::string_view>(ctx.arena, count)};
     auto       publics{make_uninit_span<bool>(ctx.arena, count)};
-    auto       aligned{ctx.arena.make_span<stdx::option<alignment>>(count)};
+    auto       aligned{ctx.arena.make_span<stdx::option<types::alignment>>(count)};
     std::ranges::copy(alignments, aligned.begin());
     for (usize i{0}; i < count; ++i) {
         fields[i] = *elements[i];
@@ -209,9 +209,9 @@ constexpr u64 ANONYMOUS_MARKER{0x414e4f4e53}; // and an anonymous struct's from 
         aligned,
         gsl::span<const std::string_view>{field_names},
         gsl::span<const bool>{publics},
-        gsl::span<const gsl::span<const gsl::not_null<type*>>>{
-            ctx.arena.make_span<gsl::span<const gsl::not_null<type*>>>(count)},
-        stdx::option<type&>{},
+        gsl::span<const gsl::span<const gsl::not_null<types::type*>>>{
+            ctx.arena.make_span<gsl::span<const gsl::not_null<types::type*>>>(count)},
+        stdx::option<types::type&>{},
         stdx::option<ast::node_id>{},
         !names.has_value(),
         true);
@@ -220,12 +220,13 @@ constexpr u64 ANONYMOUS_MARKER{0x414e4f4e53}; // and an anonymous struct's from 
 
 } // namespace
 
-auto context::get_tuple(gsl::span<const gsl::not_null<type*>>    elements,
-                        bool                                     is_extern,
-                        gsl::span<const stdx::option<alignment>> alignments) -> type& {
+auto context::get_tuple(gsl::span<const gsl::not_null<types::type*>>    elements,
+                        bool                                            is_extern,
+                        gsl::span<const stdx::option<types::alignment>> alignments)
+    -> types::type& {
     ASSERT(alignments.empty() || alignments.size() == elements.size(),
            "a tuple's alignments name each element or none");
-    types::key_t key{type_kind::STRUCT, types::mut::CONSTANT, TUPLE_MARKER, is_extern};
+    types::key_t key{types::type_kind::STRUCT, types::mut::CONSTANT, TUPLE_MARKER, is_extern};
     for (usize i{0}; i < elements.size(); ++i) {
         key.imprint(*elements[i]);
         if (!alignments.empty() && alignments[i]) {
@@ -236,9 +237,10 @@ auto context::get_tuple(gsl::span<const gsl::not_null<type*>>    elements,
     return structural_struct(*this, key, elements, stdx::none, is_extern, alignments);
 }
 
-auto context::get_anonymous_struct(gsl::span<const std::string_view>     names,
-                                   gsl::span<const gsl::not_null<type*>> fields) -> type& {
-    types::key_t key{type_kind::STRUCT, types::mut::CONSTANT, ANONYMOUS_MARKER};
+auto context::get_anonymous_struct(gsl::span<const std::string_view>            names,
+                                   gsl::span<const gsl::not_null<types::type*>> fields)
+    -> types::type& {
+    types::key_t key{types::type_kind::STRUCT, types::mut::CONSTANT, ANONYMOUS_MARKER};
     for (usize i{0}; i < fields.size(); ++i) {
         key.imprint(stdx::hasher{names[i]}.finalize());
         key.imprint(*fields[i]);
@@ -246,15 +248,16 @@ auto context::get_anonymous_struct(gsl::span<const std::string_view>     names,
     return structural_struct(*this, key, fields, names, false);
 }
 
-auto context::get_module(mod::module_t& imported) -> type& {
-    auto& type{*pool[{
-        type_kind::MODULE, types::mut::CONSTANT, std::filesystem::hash_value(imported.path)}]};
-    type.resolve_if<types::module_t>(imported);
+auto context::get_module(mod::module_t& imported) -> types::type& {
+    auto& type{*pool[{types::type_kind::MODULE,
+                      types::mut::CONSTANT,
+                      std::filesystem::hash_value(imported.path)}]};
+    type.resolve_if<types::module_t>(imported, imported.path);
     return type;
 }
 
-auto context::get_dyn(type& interface, type_span assoc_bindings) -> type& {
-    types::key_t key{type_kind::DYN, types::mut::CONSTANT, &interface};
+auto context::get_dyn(types::type& interface, types::type_span assoc_bindings) -> types::type& {
+    types::key_t key{types::type_kind::DYN, types::mut::CONSTANT, &interface};
     for (usize i{0}; i < assoc_bindings.size(); ++i) {
         key.imprint(static_cast<u64>(i + 1));
         key.imprint(*assoc_bindings[i]);
@@ -264,10 +267,10 @@ auto context::get_dyn(type& interface, type_span assoc_bindings) -> type& {
     return type;
 }
 
-auto context::get_bound(type&                                 interface,
-                        gsl::span<const std::string_view>     names,
-                        gsl::span<const gsl::not_null<type*>> types) -> type& {
-    types::key_t key{type_kind::BOUND, types::mut::CONSTANT, &interface};
+auto context::get_bound(types::type&                                 interface,
+                        gsl::span<const std::string_view>            names,
+                        gsl::span<const gsl::not_null<types::type*>> types) -> types::type& {
+    types::key_t key{types::type_kind::BOUND, types::mut::CONSTANT, &interface};
     for (usize i{0}; i < names.size(); ++i) {
         key.imprint(stdx::hasher{names[i]}.finalize());
         key.imprint(*types[i]);
@@ -283,9 +286,9 @@ auto context::get_bound(type&                                 interface,
     return type;
 }
 
-auto context::make_frame(std::string_view name) -> type& {
+auto context::make_frame(std::string_view name) -> types::type& {
     const auto id{frames_made++};
-    auto&      type{*pool[{type_kind::FRAME, types::mut::CONSTANT, u64{id}}]};
+    auto&      type{*pool[{types::type_kind::FRAME, types::mut::CONSTANT, u64{id}}]};
     const auto kept_name{arena.make_span<char>(name.size())};
     std::ranges::copy(name, kept_name.begin());
     type.resolve<types::frame_t>(id,
@@ -296,32 +299,32 @@ auto context::make_frame(std::string_view name) -> type& {
 
 namespace {
 
-auto inject_types(type_pool& pool) -> void {
+auto inject_types(types::type_pool& pool) -> void {
     PROFILE_FUNCTION();
-    const auto inject_type = [&](type_kind kind) -> void {
+    const auto inject_type = [&](types::type_kind kind) -> void {
         auto& type{*pool[{kind, types::mut::CONSTANT}]};
         ASSERT(!type.is_resolved(), "Builtin types should only be resolved once");
         type.resolve<types::builtin_type>();
     };
 
-    for (const auto kind : {type_kind::ISIZE,
-                            type_kind::USIZE,
-                            type_kind::F16,
-                            type_kind::F32,
-                            type_kind::F64,
-                            type_kind::F80,
-                            type_kind::F128,
-                            type_kind::COMPTIME_INT,
-                            type_kind::COMPTIME_FLOAT,
-                            type_kind::ENUM_LITERAL,
-                            type_kind::BOOL,
-                            type_kind::VOID_,
-                            type_kind::TYPE,
-                            type_kind::AUTO,
-                            type_kind::OPAQUE,
-                            type_kind::UNDEFINED,
-                            type_kind::NULLPTR,
-                            type_kind::NORETURN}) {
+    for (const auto kind : {types::type_kind::ISIZE,
+                            types::type_kind::USIZE,
+                            types::type_kind::F16,
+                            types::type_kind::F32,
+                            types::type_kind::F64,
+                            types::type_kind::F80,
+                            types::type_kind::F128,
+                            types::type_kind::COMPTIME_INT,
+                            types::type_kind::COMPTIME_FLOAT,
+                            types::type_kind::ENUM_LITERAL,
+                            types::type_kind::BOOL,
+                            types::type_kind::VOID_,
+                            types::type_kind::TYPE,
+                            types::type_kind::AUTO,
+                            types::type_kind::OPAQUE,
+                            types::type_kind::UNDEFINED,
+                            types::type_kind::NULLPTR,
+                            types::type_kind::NORETURN}) {
         inject_type(kind);
     }
 }
@@ -349,7 +352,7 @@ auto inject_c_types(context& ctx, const codegen::target_facts& facts) -> void {
     };
     for (const auto& layout : layouts) {
         const auto name{syntax::token_type::C_TYPE_NAMES[std::to_underlying(layout.kind) - 1]};
-        auto&      type{*pool[{type_kind::INT,
+        auto&      type{*pool[{types::type_kind::INT,
                                types::mut::CONSTANT,
                                layout.bits,
                                layout.is_signed,
@@ -362,12 +365,12 @@ auto inject_c_types(context& ctx, const codegen::target_facts& facts) -> void {
 // `c_longdouble` is the target's `long double`: a float of that width, but its own type
 auto inject_c_longdouble(context& ctx, const codegen::target_facts& facts) -> void {
     auto&      pool{ctx.pool};
-    const auto kind{facts.c_longdouble_bits == 80    ? type_kind::F80
-                    : facts.c_longdouble_bits == 128 ? type_kind::F128
-                                                     : type_kind::F64};
-    auto&      type{*pool[{kind, types::mut::CONSTANT, C_LONGDOUBLE_INSTANCE}]};
+    const auto kind{facts.c_longdouble_bits == 80    ? types::type_kind::F80
+                    : facts.c_longdouble_bits == 128 ? types::type_kind::F128
+                                                     : types::type_kind::F64};
+    auto&      type{*pool[{kind, types::mut::CONSTANT, types::C_LONGDOUBLE_INSTANCE}]};
     type.resolve_if<types::builtin_type>();
-    type.set_instance_id(C_LONGDOUBLE_INSTANCE);
+    type.set_instance_id(types::C_LONGDOUBLE_INSTANCE);
     ctx.c_types.insert_or_assign(syntax::token_type::C_LONGDOUBLE_NAME, &type);
 }
 
@@ -495,7 +498,7 @@ context::context(mod::module_manager& modules,
       entry_point{parent.entry_point}, testing{parent.testing}, test_filters{parent.test_filters},
       features{parent.features}, declared_features{parent.declared_features},
       build_mode{parent.build_mode}, warnings{parent.warnings},
-      user_type_names{*arena.make<type_name_map>(parent.user_type_names)},
+      user_type_names{*arena.make<types::type_name_map>(parent.user_type_names)},
       applied_impls{parent.applied_impls}, eval_unroll_limit{parent.eval_unroll_limit},
       eval_step_limit{parent.eval_step_limit}, eval_heap_limit{parent.eval_heap_limit},
       comptime_seed{parent.comptime_seed}, c_types{parent.c_types},
@@ -515,31 +518,32 @@ auto context::inject_prelude() -> void {
     DISCARD(modules.get_or_create_builtin_module(builtin_module_source(target_opts)));
 }
 
-auto context::get_char_constant() -> type& {
-    auto& type{*pool[{type_kind::COMPTIME_INT, types::mut::CONSTANT, CHAR_CONSTANT_BITS, false}]};
+auto context::get_char_constant() -> types::type& {
+    auto& type{*pool[{
+        types::type_kind::COMPTIME_INT, types::mut::CONSTANT, types::CHAR_CONSTANT_BITS, false}]};
     if (!type.is_resolved()) { type.resolve<types::builtin_type>(); }
     return type;
 }
 
-auto context::default_concrete(type& t) -> type& {
+auto context::default_concrete(types::type& t) -> types::type& {
     switch (t.get_kind()) {
-    case type_kind::COMPTIME_INT:
-        if (t.get_key().get_int_bits() == CHAR_CONSTANT_BITS) {
-            return get_int(CHAR_CONSTANT_BITS, false);
+    case types::type_kind::COMPTIME_INT:
+        if (t.get_key().get_int_bits() == types::CHAR_CONSTANT_BITS) {
+            return get_int(types::CHAR_CONSTANT_BITS, false);
         }
         return get_int(32, true);
-    case type_kind::COMPTIME_FLOAT: return get_builtin_resolved_type(type_kind::F64);
+    case types::type_kind::COMPTIME_FLOAT: return get_builtin_resolved_type(types::type_kind::F64);
     default:                        return t;
     }
 }
 
-auto context::get_builtin_resolved_type(type_kind kind) -> type& {
+auto context::get_builtin_resolved_type(types::type_kind kind) -> types::type& {
     auto& type{*pool[{kind, types::mut::CONSTANT}]};
     ASSERT(type.is_resolved(), "Builtin type was not already resolved");
     return type;
 }
 
-auto context::backing_int_type(const type& t, u32 ptr_bits) -> stdx::option<type&> {
+auto context::backing_int_type(const types::type& t, u32 ptr_bits) -> stdx::option<types::type&> {
     const auto& data{t.get_data()};
     if (const auto en{data.as_opt<types::enum_t>()}) { return en->underlying; }
     if (const auto st{data.as_opt<types::struct_t>()}; st && st->is_bit_packed()) {
@@ -561,8 +565,9 @@ auto context::backing_int_type(const type& t, u32 ptr_bits) -> stdx::option<type
     return stdx::none;
 }
 
-auto context::store_mismatch_message(const type& from, const type& to, u32 ptr_bits) const
-    -> std::string {
+auto context::store_mismatch_message(const types::type& from,
+                                     const types::type& to,
+                                     u32                ptr_bits) const -> std::string {
     const auto from_name{type_display_name(from)};
     const auto to_name{type_display_name(to)};
     auto       message{fmt::format("Cannot assign '{}' to '{}'", from_name, to_name)};
@@ -574,9 +579,9 @@ auto context::store_mismatch_message(const type& from, const type& to, u32 ptr_b
     return message;
 }
 
-auto context::type_display_name(const type& t) const -> std::string {
-    gsl::not_null<const type*> denoted{&t};
-    if (denoted->get_kind() == type_kind::TYPE) {
+auto context::type_display_name(const types::type& t) const -> std::string {
+    gsl::not_null<const types::type*> denoted{&t};
+    if (denoted->get_kind() == types::type_kind::TYPE) {
         if (const auto meta{denoted->get_data().as_opt<types::meta_type>()}) {
             denoted = &meta->instance;
         }

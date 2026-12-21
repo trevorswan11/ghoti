@@ -10,8 +10,8 @@
 #include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -26,7 +26,7 @@ class members {
     // A method's `self` type for its modifier, none for a modifier Sema doesn't implement yet
     [[nodiscard]] auto self_param_type(const member_context&        member,
                                        ast::type_modifier::modifier how)
-        -> stdx::option<sema::type&>;
+        -> stdx::option<types::type&>;
     // A function's symbol, under its ctor instance's prefix when it has one
     [[nodiscard]] auto
     member_symbol(const unit& u, decl_id decl, inst_id func, const member_context& member)

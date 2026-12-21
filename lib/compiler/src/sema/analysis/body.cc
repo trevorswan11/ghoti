@@ -27,8 +27,6 @@
 #include "compiler/ast/statement.hh"
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/module/sema/side_tables.hh"
 #include "compiler/sema/analysis/analyzer.hh"
@@ -39,10 +37,12 @@
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/context.hh"
 #include "compiler/sema/fixes.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/kinds.hh"
+#include "compiler/types/type.hh"
 #include "concat.hh"
 #include "dyn.hh"
 #include "entry.hh"
@@ -63,14 +63,14 @@ namespace ghoti::sema::analysis {
 namespace {
 
 // The type a well-known type operand denotes, none for one Sema doesn't implement yet
-[[nodiscard]] auto well_known_type(sema::context& ctx, well_known w) -> stdx::option<sema::type&> {
-    const auto c_type{[&](std::string_view name) -> stdx::option<sema::type&> {
+[[nodiscard]] auto well_known_type(sema::context& ctx, well_known w) -> stdx::option<types::type&> {
+    const auto c_type{[&](std::string_view name) -> stdx::option<types::type&> {
         const auto found{ctx.c_types.find(name)};
         if (found == ctx.c_types.end()) { return stdx::none; }
         return *found->second;
     }};
 
-    const auto builtin{[&](sema::type_kind kind) -> stdx::option<sema::type&> {
+    const auto builtin{[&](types::type_kind kind) -> stdx::option<types::type&> {
         return ctx.get_builtin_resolved_type(kind);
     }};
 
@@ -95,22 +95,22 @@ namespace {
     case well_known::i64_type:            return ctx.get_int(64, true);
     case well_known::u128_type:           return ctx.get_int(128, false);
     case well_known::i128_type:           return ctx.get_int(128, true);
-    case well_known::usize_type:          return builtin(sema::type_kind::USIZE);
-    case well_known::isize_type:          return builtin(sema::type_kind::ISIZE);
-    case well_known::f16_type:            return builtin(sema::type_kind::F16);
-    case well_known::f32_type:            return builtin(sema::type_kind::F32);
-    case well_known::f64_type:            return builtin(sema::type_kind::F64);
-    case well_known::f80_type:            return builtin(sema::type_kind::F80);
-    case well_known::f128_type:           return builtin(sema::type_kind::F128);
-    case well_known::bool_type:           return builtin(sema::type_kind::BOOL);
-    case well_known::type_type:           return builtin(sema::type_kind::TYPE);
-    case well_known::void_type:           return builtin(sema::type_kind::VOID_);
-    case well_known::noreturn_type:       return builtin(sema::type_kind::NORETURN);
-    case well_known::comptime_int_type:   return builtin(sema::type_kind::COMPTIME_INT);
-    case well_known::comptime_float_type: return builtin(sema::type_kind::COMPTIME_FLOAT);
-    case well_known::opaque_type:         return builtin(sema::type_kind::OPAQUE);
-    case well_known::nullptr_type:        return builtin(sema::type_kind::NULLPTR);
-    case well_known::auto_type:           return builtin(sema::type_kind::AUTO);
+    case well_known::usize_type:          return builtin(types::type_kind::USIZE);
+    case well_known::isize_type:          return builtin(types::type_kind::ISIZE);
+    case well_known::f16_type:            return builtin(types::type_kind::F16);
+    case well_known::f32_type:            return builtin(types::type_kind::F32);
+    case well_known::f64_type:            return builtin(types::type_kind::F64);
+    case well_known::f80_type:            return builtin(types::type_kind::F80);
+    case well_known::f128_type:           return builtin(types::type_kind::F128);
+    case well_known::bool_type:           return builtin(types::type_kind::BOOL);
+    case well_known::type_type:           return builtin(types::type_kind::TYPE);
+    case well_known::void_type:           return builtin(types::type_kind::VOID_);
+    case well_known::noreturn_type:       return builtin(types::type_kind::NORETURN);
+    case well_known::comptime_int_type:   return builtin(types::type_kind::COMPTIME_INT);
+    case well_known::comptime_float_type: return builtin(types::type_kind::COMPTIME_FLOAT);
+    case well_known::opaque_type:         return builtin(types::type_kind::OPAQUE);
+    case well_known::nullptr_type:        return builtin(types::type_kind::NULLPTR);
+    case well_known::auto_type:           return builtin(types::type_kind::AUTO);
     default:                              return stdx::none;
     }
 }
@@ -149,7 +149,7 @@ auto analyzer::eval_comptime(gsl::span<const inst_id> body) -> result<operand> {
 }
 
 auto analyzer::eval_type(gsl::span<const inst_id> body, const source& src)
-    -> result<gsl::not_null<sema::type*>> {
+    -> result<gsl::not_null<types::type*>> {
     ASSERT(!body.empty(), "AstGen gives every written type a body");
     const bool outer{std::exchange(typing_, true)};
     const auto done{gsl::finally([&] { typing_ = outer; })};
@@ -158,7 +158,7 @@ auto analyzer::eval_type(gsl::span<const inst_id> body, const source& src)
 }
 
 auto analyzer::signature_type(gsl::span<const inst_id> body, const source& src)
-    -> result<gsl::not_null<sema::type*>> {
+    -> result<gsl::not_null<types::type*>> {
     auto type{eval_type(body, src)};
     if (type || type.error() != stop::RUNTIME) { return type; }
     return comp_.report_runtime_need(u_,
@@ -193,10 +193,10 @@ auto analyzer::check_naked_body() -> result<void> {
 namespace {
 
 // Whether `type` is a closure that holds a `mut x` capture, which its calls change
-[[nodiscard]] auto keeps_state(const sema::type& type) -> bool {
-    const auto closure{type.get_data().as_opt<sema::types::closure_t>()};
+[[nodiscard]] auto keeps_state(const types::type& type) -> bool {
+    const auto closure{type.get_data().as_opt<types::closure_t>()};
     return closure && std::ranges::any_of(closure->captures, [](const auto& capture) {
-               return capture.mode == sema::types::capture_mode::OWNED;
+               return capture.mode == types::capture_mode::OWNED;
            });
 }
 
@@ -217,8 +217,8 @@ auto analyzer::analyze_function() -> result<void> {
 
     // A type written in the signature alone, like an unread `struct { ... }` parameter, still
     // needs its fields for the function to be emitted
-    const auto settle{[&](this const auto& self, sema::type& type) -> result<void> {
-        if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
+    const auto settle{[&](this const auto& self, types::type& type) -> result<void> {
+        if (const auto arr{type.get_data().as_opt<types::array>()}) {
             return self(arr->underlying);
         }
         return comp_.require_fields(u_, src_of(fn_->func), type);
@@ -229,16 +229,16 @@ auto analyzer::analyze_function() -> result<void> {
     // A generator's body takes its frame and whether it's cancelling before anything else
     if (generating_) {
         auto& ctx{comp_.ctx()};
-        DISCARD(gir_fn_->add_param(
-            "frame", ctx.get_pointer(sema::types::mut::MUTABLE, ctx.get_int(8, false))));
-        DISCARD(gir_fn_->add_param("cancelling", builtin(sema::type_kind::BOOL)));
+        DISCARD(gir_fn_->add_param("frame",
+                                   ctx.get_pointer(types::mut::MUTABLE, ctx.get_int(8, false))));
+        DISCARD(gir_fn_->add_param("cancelling", builtin(types::type_kind::BOOL)));
         if (generating_->context) { DISCARD(gir_fn_->add_param("cx", *generating_->context)); }
     }
 
     // A closure's body takes its environment before its own parameters
     stdx::option<gir::value> env_self;
     if (fn_->env) {
-        auto&       self_type{*fn_->type->get_data().as<sema::types::function>().params[0]};
+        auto&       self_type{*fn_->type->get_data().as<types::function>().params[0]};
         const auto& added{gir_fn_->add_param(std::string{fn_->env->self_name}, self_type)};
         env_self.emplace(added.id, self_type);
     }
@@ -265,7 +265,7 @@ auto analyzer::analyze_function() -> result<void> {
                 auto&            type{*fn_->params[slot++]};
                 const auto&      added{gir_fn_->add_param(fmt::format("{}#{}", name, k), type)};
                 const gir::value value{added.id, type};
-                if (type.get_kind() == sema::type_kind::SLICE) {
+                if (type.get_kind() == types::type_kind::SLICE) {
                     elements.emplace_back(slot_value{.address = value, .type = &type});
                 } else {
                     elements.emplace_back(value);
@@ -285,7 +285,7 @@ auto analyzer::analyze_function() -> result<void> {
         if (binding && binding->value) { continue; }
 
         // A slice parameter is passed in a slot of its own, and a written one is spilled to one
-        if (type.get_kind() == sema::type_kind::SLICE) {
+        if (type.get_kind() == types::type_kind::SLICE) {
             values_.insert_or_assign(param, slot_value{.address = value, .type = &type});
         } else if ((param_flags & flags::PARAM_WRITTEN) != 0 || type.is_generic_value() ||
                    keeps_state(type)) {
@@ -314,7 +314,7 @@ auto analyzer::analyze_function() -> result<void> {
         auto        folded{TRY(attributes{*this}.fold_attributes(
             attrs,
             {.target       = ast::attribute_target::FN,
-             .returns_void = fn_->return_type->get_kind() == sema::type_kind::VOID_,
+             .returns_void = fn_->return_type->get_kind() == types::type_kind::VOID_,
              .declared_by  = declares_literal(mod(), d, fn_->func) ? stdx::option<const decl&>{d}
                                                                    : stdx::none}))};
 
@@ -343,9 +343,9 @@ auto analyzer::analyze_function() -> result<void> {
         if (!out) { return stdx::err{out.error()}; }
         return {};
     }
-    if (fn_->infers_return && fn_->return_type->get_kind() == sema::type_kind::AUTO) {
+    if (fn_->infers_return && fn_->return_type->get_kind() == types::type_kind::AUTO) {
         const bool failed{!out || comp_.report_count() != reported || !failed_.empty()};
-        fn_->return_type = failed ? &comp_.ctx().get_poison() : &builtin(sema::type_kind::VOID_);
+        fn_->return_type = failed ? &comp_.ctx().get_poison() : &builtin(types::type_kind::VOID_);
         if (failed) { return stdx::err{stop::POISON}; }
     }
 
@@ -353,7 +353,7 @@ auto analyzer::analyze_function() -> result<void> {
     // A naked body owns its own control flow, so falling off its end is unreachable
     if (attributes.naked) {
         builder_.emit_unreachable();
-    } else if (ret.get_kind() == sema::type_kind::VOID_) {
+    } else if (ret.get_kind() == types::type_kind::VOID_) {
         // An `async fn` returning nothing is ready once its body ends
         if (generating_) {
             TRY(generators{*this}.finish_async(void_value(), src_of(fn_->func)));
@@ -367,7 +367,7 @@ auto analyzer::analyze_function() -> result<void> {
         const bool falls_off{here < reachable.size() && reachable[here]};
         // A body that already failed reports why instead
         const bool failed{!out || comp_.report_count() != reported || !failed_.empty()};
-        if (!failed && falls_off && ret.get_kind() != sema::type_kind::NORETURN &&
+        if (!failed && falls_off && ret.get_kind() != types::type_kind::NORETURN &&
             !ret.is_generic_value() && !ret.is_poison()) {
             return comp_.report(u_,
                                 src_of(fn_->func),
@@ -395,7 +395,7 @@ auto analyzer::forget_untyped_target(inst_id failed) -> void {
     const auto held{values_.find(*target)};
     if (held == values_.end()) { return; }
     const auto slot{held->second.as_opt<place>()};
-    if (!slot || slot->address.type || slot->pointee->get_kind() != sema::type_kind::UNDEFINED) {
+    if (!slot || slot->address.type || slot->pointee->get_kind() != types::type_kind::UNDEFINED) {
         return;
     }
     values_.erase(held);
@@ -514,14 +514,14 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
         const bool is_call{mod().tag_of(inst) == tag::call ||
                            mod().tag_of(inst) == tag::field_call};
         if (const auto made{value->as_opt<gir::value>()};
-            is_call && made && made->type && made->type->get_kind() == sema::type_kind::REFERENCE &&
-            !is_comptime()) {
+            is_call && made && made->type &&
+            made->type->get_kind() == types::type_kind::REFERENCE && !is_comptime()) {
             reference_segments_.insert_or_assign(inst, builder_.get_segment()->get_id());
 
             // An operator reads its left side as soon as the call returns, before its right side
-            const auto pointee{sema::pointee_of(*made->type)};
+            const auto pointee{types::pointee_of(*made->type)};
             const auto user{arith{*this}.reading_binary(body, inst)};
-            if (user && !pointee->get_data().is<sema::types::union_t>()) {
+            if (user && !pointee->get_data().is<types::union_t>()) {
                 const auto read{TRY(read_through_reference(*made, src_of(inst)))};
                 early_reads_.insert_or_assign(*user, std::pair{*made, read});
             }
@@ -672,10 +672,10 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     case tag::struct_decl:
         return analyze_nominal_decl(inst,
                                     (record(inst).u32_field() & flags::AGG_OPAQUE) != 0
-                                        ? sema::type_kind::OPAQUE
-                                        : sema::type_kind::STRUCT);
-    case tag::union_decl:      return analyze_nominal_decl(inst, sema::type_kind::UNION);
-    case tag::enum_decl:       return analyze_nominal_decl(inst, sema::type_kind::ENUM);
+                                        ? types::type_kind::OPAQUE
+                                        : types::type_kind::STRUCT);
+    case tag::union_decl:      return analyze_nominal_decl(inst, types::type_kind::UNION);
+    case tag::enum_decl:       return analyze_nominal_decl(inst, types::type_kind::ENUM);
     case tag::interface_decl:  return impls{*this}.analyze_interface_decl(inst);
     case tag::dyn_type:        return dyn_objects{*this}.analyze_dyn_type(inst);
     case tag::bound_type:      return dyn_objects{*this}.analyze_bound_type(inst);
@@ -757,8 +757,7 @@ auto analyzer::resolve(ref r, const source& src) -> result<operand> {
         mod().tag_of(inst) == tag::str) {
         const auto text{mod().string(mod().data_of(inst).str)};
         auto&      ctx{comp_.ctx()};
-        auto&      type{
-            ctx.get_array(sema::types::mut::CONSTANT, true, text.size(), ctx.get_int(8, false))};
+        auto& type{ctx.get_array(types::mut::CONSTANT, true, text.size(), ctx.get_int(8, false))};
         return comp_.constants().intern(std::string{text}, type);
     }
 
@@ -817,7 +816,7 @@ auto analyzer::resolve_value(ref r, const source& src) -> result<operand> {
     return op;
 }
 
-auto analyzer::resolve_type(ref r, const source& src) -> result<gsl::not_null<sema::type*>> {
+auto analyzer::resolve_type(ref r, const source& src) -> result<gsl::not_null<types::type*>> {
     const auto op{TRY(resolve(r, src))};
     return denoted_type(op, src);
 }
@@ -827,14 +826,14 @@ auto analyzer::well_known_operand(well_known w) -> operand {
     auto& pool{comp_.constants()};
     if (const auto type{well_known_type(ctx, w)}) { return interned_type(*type); }
     switch (w) {
-    case well_known::bool_true:  return pool.intern(true, builtin(sema::type_kind::BOOL));
-    case well_known::bool_false: return pool.intern(false, builtin(sema::type_kind::BOOL));
+    case well_known::bool_true:  return pool.intern(true, builtin(types::type_kind::BOOL));
+    case well_known::bool_false: return pool.intern(false, builtin(types::type_kind::BOOL));
     case well_known::void_value:
-        return pool.intern(ip::void_value{}, builtin(sema::type_kind::VOID_));
+        return pool.intern(ip::void_value{}, builtin(types::type_kind::VOID_));
     case well_known::undefined:
-        return pool.intern(ip::undefined_value{}, builtin(sema::type_kind::UNDEFINED));
+        return pool.intern(ip::undefined_value{}, builtin(types::type_kind::UNDEFINED));
     case well_known::nullptr_value:
-        return pool.intern(ip::nullptr_value{}, builtin(sema::type_kind::NULLPTR));
+        return pool.intern(ip::nullptr_value{}, builtin(types::type_kind::NULLPTR));
     case well_known::builtin_module:
         if (const auto prelude{comp::modules{comp_}.prelude_module()}) { return *prelude; }
         break;
@@ -849,43 +848,43 @@ auto analyzer::comptime_value(const operand& op) const -> stdx::option<ip::index
     return stdx::none;
 }
 
-auto analyzer::type_of(const operand& op) -> sema::type& {
+auto analyzer::type_of(const operand& op) -> types::type& {
     auto& pool{comp_.constants()};
     return op.visit(
-        [&](ip::index i) -> sema::type& {
-            if (pool.is_type(i)) { return builtin(sema::type_kind::TYPE); }
-            return pool.value_at(i).type.value_or(builtin(sema::type_kind::VOID_));
+        [&](ip::index i) -> types::type& {
+            if (pool.is_type(i)) { return builtin(types::type_kind::TYPE); }
+            return pool.value_at(i).type.value_or(builtin(types::type_kind::VOID_));
         },
-        [](const gir::value& v) -> sema::type& { return *v.type; },
-        [](const function_ref& f) -> sema::type& { return *f.fn->type; },
-        [&](const generic_ref&) -> sema::type& { return builtin(sema::type_kind::AUTO); },
-        [](const place& p) -> sema::type& { return *p.pointee; },
-        [&](merge_ref m) -> sema::type& {
+        [](const gir::value& v) -> types::type& { return *v.type; },
+        [](const function_ref& f) -> types::type& { return *f.fn->type; },
+        [&](const generic_ref&) -> types::type& { return builtin(types::type_kind::AUTO); },
+        [](const place& p) -> types::type& { return *p.pointee; },
+        [&](merge_ref m) -> types::type& {
             // An inferred cast has no type yet, so an untyped number beside it names the merge's
             const auto& arrivals{merges_[m.index].arrivals};
             const auto  typed{std::ranges::find_if(
                 arrivals, [](const incoming& arrival) { return !arrival.value.is<cast_ref>(); })};
             return type_of((typed != arrivals.end() ? *typed : arrivals.front()).value);
         },
-        [](const global_ref& g) -> sema::type& { return *g.type; },
-        [&](const comptime_place& p) -> sema::type& {
+        [](const global_ref& g) -> types::type& { return *g.type; },
+        [&](const comptime_place& p) -> types::type& {
             if (!p.path.empty()) { return *p.path.back().type; }
-            return comp_.alloc_at(p).type.value_or(builtin(sema::type_kind::UNDEFINED));
+            return comp_.alloc_at(p).type.value_or(builtin(types::type_kind::UNDEFINED));
         },
-        [](const slot_value& s) -> sema::type& { return *s.type; },
-        [&](anon_init) -> sema::type& { return builtin(sema::type_kind::UNDEFINED); },
-        [&](enum_literal) -> sema::type& { return builtin(sema::type_kind::ENUM_LITERAL); },
-        [](const global_const& g) -> sema::type& { return *g.type; },
-        [&](const module_ref&) -> sema::type& { return builtin(sema::type_kind::VOID_); },
-        [&](cast_ref) -> sema::type& { return builtin(sema::type_kind::UNDEFINED); },
-        [&](pack_ref) -> sema::type& { return builtin(sema::type_kind::VOID_); },
-        [&](implicit_call) -> sema::type& { return builtin(sema::type_kind::UNDEFINED); },
-        [&](implicit_unwrap) -> sema::type& { return builtin(sema::type_kind::UNDEFINED); },
-        [&](slice_literal) -> sema::type& { return builtin(sema::type_kind::UNDEFINED); });
+        [](const slot_value& s) -> types::type& { return *s.type; },
+        [&](anon_init) -> types::type& { return builtin(types::type_kind::UNDEFINED); },
+        [&](enum_literal) -> types::type& { return builtin(types::type_kind::ENUM_LITERAL); },
+        [](const global_const& g) -> types::type& { return *g.type; },
+        [&](const module_ref&) -> types::type& { return builtin(types::type_kind::VOID_); },
+        [&](cast_ref) -> types::type& { return builtin(types::type_kind::UNDEFINED); },
+        [&](pack_ref) -> types::type& { return builtin(types::type_kind::VOID_); },
+        [&](implicit_call) -> types::type& { return builtin(types::type_kind::UNDEFINED); },
+        [&](implicit_unwrap) -> types::type& { return builtin(types::type_kind::UNDEFINED); },
+        [&](slice_literal) -> types::type& { return builtin(types::type_kind::UNDEFINED); });
 }
 
 auto analyzer::denoted_type(const operand& op, const source& src)
-    -> result<gsl::not_null<sema::type*>> {
+    -> result<gsl::not_null<types::type*>> {
     const auto index{comptime_value(op)};
     if (!index || !comp_.constants().is_type(*index)) {
         if (op.is<pack_ref>()) {
@@ -907,9 +906,9 @@ auto analyzer::denoted_type(const operand& op, const source& src)
     return &comp_.constants().type_at(*index);
 }
 
-auto analyzer::interned_type(sema::type& t) -> ip::index { return t.get_ip_index(); }
+auto analyzer::interned_type(types::type& t) -> ip::index { return t.get_ip_index(); }
 
-auto analyzer::collect_returns() -> std::vector<gsl::not_null<sema::type*>> {
+auto analyzer::collect_returns() -> std::vector<gsl::not_null<types::type*>> {
     collected_returns_.emplace();
     DISCARD(analyze_function());
     return *std::exchange(collected_returns_, stdx::none);

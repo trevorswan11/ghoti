@@ -64,20 +64,20 @@
 #include "compiler/gir/module.hh"
 #include "compiler/gir/segment.hh"
 #include "compiler/gir/semantics.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/sema/side_tables.hh"
-#include "compiler/sema/alignment.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/aggregates.hh"
-#include "compiler/sema/type/callables.hh"
-#include "compiler/sema/type/kinds.hh"
-#include "compiler/sema/type/names.hh"
-#include "compiler/sema/type/numbers.hh"
-#include "compiler/sema/type/vectors.hh"
-#include "compiler/sema/valid_range.hh"
 #include "compiler/syntax/builtins.hh"
+#include "compiler/types/aggregates.hh"
+#include "compiler/types/alignment.hh"
+#include "compiler/types/callables.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/kinds.hh"
+#include "compiler/types/names.hh"
+#include "compiler/types/numbers.hh"
+#include "compiler/types/type.hh"
+#include "compiler/types/valid_range.hh"
+#include "compiler/types/vectors.hh"
 #include "support/big_int.hh"
 #include "support/diagnostic.hh"
 #include "support/float128.hh"
@@ -127,7 +127,7 @@ auto apply_visibility(llvm::GlobalValue& value, stdx::option<ast::symbol_visibil
         const usize copy_len{std::min<usize>(sizeof(v), size)};
         std::memcpy(bytes.data(), &v, copy_len);
     } else if (const auto fv{payload.data.as_opt<f128>()}) {
-        const auto format{payload.type ? sema::float_format_of(*payload.type) : stdx::none};
+        const auto format{payload.type ? types::float_format_of(*payload.type) : stdx::none};
         const auto encoded{fv->encode(format.value_or(float_format::DOUBLE))};
         const auto width{format_info(format.value_or(float_format::DOUBLE)).storage_bits};
         const std::array<u64, 2> words{encoded.low, encoded.high};
@@ -211,7 +211,7 @@ auto apply_fn_attributes(llvm::Function& llvm_fn, const sema::resolved_attribute
                           fmt::format("{}", fmt::join(attributes.target_features, ",")));
     }
     if (attributes.alignment) {
-        llvm_fn.setAlignment(llvm::Align{sema::to_bytes(*attributes.alignment)});
+        llvm_fn.setAlignment(llvm::Align{types::to_bytes(*attributes.alignment)});
     }
     if (!attributes.inlining) { return; }
     switch (*attributes.inlining) {
@@ -223,32 +223,31 @@ auto apply_fn_attributes(llvm::Function& llvm_fn, const sema::resolved_attribute
 }
 
 // A `comptime_float` materializes as `f64`; a `comptime_int` as `i32`.
-[[nodiscard]] auto materialized_is_float(sema::type_kind k) noexcept -> bool {
-    return sema::is_float(k) || k == sema::type_kind::COMPTIME_FLOAT;
+[[nodiscard]] auto materialized_is_float(types::type_kind k) noexcept -> bool {
+    return types::is_float(k) || k == types::type_kind::COMPTIME_FLOAT;
 }
 
 // Neither `comptime_int` nor `comptime_float` has a concrete width/kind of its own
-[[nodiscard]] auto is_untyped_comptime(sema::type_kind k) noexcept -> bool {
-    return k == sema::type_kind::COMPTIME_INT || k == sema::type_kind::COMPTIME_FLOAT;
+[[nodiscard]] auto is_untyped_comptime(types::type_kind k) noexcept -> bool {
+    return k == types::type_kind::COMPTIME_INT || k == types::type_kind::COMPTIME_FLOAT;
 }
 
-[[nodiscard]] auto is_comptime_only_signature(const sema::types::function& fn_data) noexcept
-    -> bool {
-    return fn_data.return_type.get_kind() == sema::type_kind::TYPE;
+[[nodiscard]] auto is_comptime_only_signature(const types::function& fn_data) noexcept -> bool {
+    return fn_data.return_type.get_kind() == types::type_kind::TYPE;
 }
 
 // A function over compile-time-only values (`Option(type)`'s methods, say) has no runtime form
 [[nodiscard]] auto is_comptime_only(const gir::function& fn) -> bool {
-    const auto fn_data{sema::signature_of(fn.get_type())};
+    const auto fn_data{types::signature_of(fn.get_type())};
     return fn.get_linkage() != gir::linkage::EXTERN && fn_data &&
            is_comptime_only_signature(*fn_data);
 }
 
 // The concrete peer type two operands should lower against, or none if both are
 // `is_untyped_comptime`
-[[nodiscard]] auto concrete_peer_type(stdx::option<sema::type&> op0_ty,
-                                      stdx::option<sema::type&> op1_ty)
-    -> stdx::option<sema::type&> {
+[[nodiscard]] auto concrete_peer_type(stdx::option<types::type&> op0_ty,
+                                      stdx::option<types::type&> op1_ty)
+    -> stdx::option<types::type&> {
     if (op0_ty && !is_untyped_comptime(op0_ty->get_kind())) { return op0_ty; }
     if (op1_ty && !is_untyped_comptime(op1_ty->get_kind())) { return op1_ty; }
     return stdx::none;
@@ -258,15 +257,15 @@ auto apply_fn_attributes(llvm::Function& llvm_fn, const sema::resolved_attribute
                                  stdx::option<llvm::Value&> val) noexcept -> bool {
     // Any float (or `comptime_float`) operand or lane makes the operation floating point.
     for (const auto& op : inst.operands) {
-        if (op.type && materialized_is_float(sema::lane_type_of(*op.type).get_kind())) {
+        if (op.type && materialized_is_float(types::lane_type_of(*op.type).get_kind())) {
             return true;
         }
     }
     if (!inst.operands.empty() && inst.operands[0].type &&
-        sema::is_integer(sema::lane_type_of(*inst.operands[0].type).get_kind())) {
+        types::is_integer(types::lane_type_of(*inst.operands[0].type).get_kind())) {
         return false;
     }
-    if (inst.type) { return materialized_is_float(sema::lane_type_of(*inst.type).get_kind()); }
+    if (inst.type) { return materialized_is_float(types::lane_type_of(*inst.type).get_kind()); }
     return val && val->getType()->isFPOrFPVectorTy();
 }
 
@@ -285,11 +284,11 @@ auto apply_fn_attributes(llvm::Function& llvm_fn, const sema::resolved_attribute
 
 [[nodiscard]] auto is_signed_type(const ip::pool& constants, const gir::instruction& inst) -> bool {
     if (!inst.operands.empty() && inst.operands[0].type &&
-        inst.operands[0].type->get_kind() == sema::type_kind::COMPTIME_INT) {
+        inst.operands[0].type->get_kind() == types::type_kind::COMPTIME_INT) {
         // `comptime_int` alone carries no real signedness
         for (const auto& op : inst.operands | std::views::drop(1)) {
-            if (op.type && op.type->get_kind() != sema::type_kind::COMPTIME_INT) {
-                return sema::is_signed_integer(*op.type);
+            if (op.type && op.type->get_kind() != types::type_kind::COMPTIME_INT) {
+                return types::is_signed_integer(*op.type);
             }
         }
         return !std::ranges::all_of(inst.operands, [&constants](const auto& op) {
@@ -297,9 +296,9 @@ auto apply_fn_attributes(llvm::Function& llvm_fn, const sema::resolved_attribute
         });
     }
     if (!inst.operands.empty() && inst.operands[0].type) {
-        return sema::is_signed_integer(sema::lane_type_of(*inst.operands[0].type));
+        return types::is_signed_integer(types::lane_type_of(*inst.operands[0].type));
     }
-    if (inst.type) { return sema::is_signed_integer(sema::lane_type_of(*inst.type)); }
+    if (inst.type) { return types::is_signed_integer(types::lane_type_of(*inst.type)); }
     return false;
 }
 
@@ -421,8 +420,8 @@ llvm_lowering::llvm_lowering(llvm::LLVMContext& context, std::string_view module
     : context_{context}, llvm_module_{stdx::make_box<llvm::Module>(module_name, context_)},
       builder_{context_}, types_{context_, *llvm_module_} {}
 
-auto llvm_lowering::enable_debug_info(bool                                     optimized,
-                                      stdx::option<const sema::type_name_map&> names) -> void {
+auto llvm_lowering::enable_debug_info(bool                                      optimized,
+                                      stdx::option<const types::type_name_map&> names) -> void {
     debug_ = stdx::make_nullable_box<debug_info>(
         *llvm_module_, llvm_module_->getName(), optimized, types_, names);
 }
@@ -1109,14 +1108,14 @@ auto llvm_lowering::emit_saturating_arith(const gir::instruction& inst,
     }
 }
 
-auto llvm_lowering::const_callable(std::string_view          fn_symbol,
-                                   stdx::option<sema::type&> fn_type,
-                                   llvm::Type*               ty) -> llvm::Constant* {
+auto llvm_lowering::const_callable(std::string_view           fn_symbol,
+                                   stdx::option<types::type&> fn_type,
+                                   llvm::Type*                ty) -> llvm::Constant* {
     auto* st{llvm::dyn_cast<llvm::StructType>(ty)};
     if (!st || st->getNumElements() != 2 || !st->getElementType(1)->isPointerTy()) {
         return nullptr;
     }
-    const auto fn{fn_type ? fn_type->get_data().as_opt<sema::types::function>() : stdx::none};
+    const auto fn{fn_type ? fn_type->get_data().as_opt<types::function>() : stdx::none};
     if (!fn || fn->erased) { return nullptr; }
     auto* code_ptr{resolve_named_function(fn_symbol)};
     if (!code_ptr) { return nullptr; }
@@ -1167,10 +1166,11 @@ auto llvm_lowering::part_address(const ip::address_value& addr, llvm::Type* ty) 
 }
 
 auto llvm_lowering::anonymous_pointee(gsl::span<const ip::index> pointee,
-                                      const sema::type&          type,
+                                      const types::type&         type,
                                       llvm::Type*                ty) -> llvm::Constant* {
-    const auto slice{type.get_data().as_opt<sema::types::slice>()};
-    const auto elem{slice ? stdx::option<sema::type&>{slice->underlying} : sema::pointee_of(type)};
+    const auto slice{type.get_data().as_opt<types::slice>()};
+    const auto elem{slice ? stdx::option<types::type&>{slice->underlying}
+                          : types::pointee_of(type)};
     if (!elem) { return nullptr; }
 
     // The pointee is one value, or the elements a slice or `.ptr` reaches
@@ -1221,7 +1221,7 @@ auto llvm_lowering::const_to_llvm(ip::index at, llvm::Type* ty) -> llvm::Constan
         if (auto* st{llvm::dyn_cast<llvm::StructType>(ty)}) {
             if (st->getNumElements() == 2 && st->getElementType(0)->isPointerTy() &&
                 st->getElementType(1)->isIntegerTy()) {
-                const auto slice_data{sema_ty ? sema_ty->get_data().as_opt<sema::types::slice>()
+                const auto slice_data{sema_ty ? sema_ty->get_data().as_opt<types::slice>()
                                               : stdx::none};
                 const bool add_nul{slice_data && slice_data->null_terminated};
                 auto*      bytes{llvm::ConstantDataArray::getString(context_, *s, add_nul)};
@@ -1276,7 +1276,7 @@ auto llvm_lowering::const_to_llvm(ip::index at, llvm::Type* ty) -> llvm::Constan
     }
     if (data.is<ip::nullptr_value>()) { return llvm::Constant::getNullValue(ty); }
     if (const auto un{data.as_opt<ip::union_value>()}) {
-        const auto ud{sema_ty ? sema_ty->get_data().as_opt<sema::types::union_t>() : stdx::none};
+        const auto ud{sema_ty ? sema_ty->get_data().as_opt<types::union_t>() : stdx::none};
         if (!ud) { return llvm::Constant::getNullValue(ty); }
 
         u32 active_idx{0};
@@ -1357,15 +1357,14 @@ auto llvm_lowering::const_to_llvm(ip::index at, llvm::Type* ty) -> llvm::Constan
     }
     if (const auto agg{data.as_opt<ip::aggregate_value>()}) {
         // A compile-time slice's elements get storage of their own
-        if (sema_ty && sema_ty->get_kind() == sema::type_kind::SLICE &&
+        if (sema_ty && sema_ty->get_kind() == types::type_kind::SLICE &&
             std::ranges::all_of(agg->elements, [](const auto& e) { return e.has_value(); })) {
             std::vector<ip::index> pointee;
             for (const auto& e : agg->elements) { pointee.emplace_back(*e); }
             if (auto* c{anonymous_pointee(pointee, *sema_ty, ty)}) { return c; }
         }
         // A bit-packed struct is one integer, its fields' bits laid end to end from the lowest
-        const auto packed{sema_ty ? sema_ty->get_data().as_opt<sema::types::struct_t>()
-                                  : stdx::none};
+        const auto packed{sema_ty ? sema_ty->get_data().as_opt<types::struct_t>() : stdx::none};
         if (packed && packed->is_bit_packed() && ty->isIntegerTy()) {
             const auto& dl{llvm_module_->getDataLayout()};
             const auto  width{ty->getIntegerBitWidth()};
@@ -1374,7 +1373,7 @@ auto llvm_lowering::const_to_llvm(ip::index at, llvm::Type* ty) -> llvm::Constan
             u32         offset{0};
             for (usize i{0}; i < packed->fields.size(); ++i) {
                 const auto field_bits{static_cast<u32>(
-                    sema::packed_field_bits(*packed->fields[i], ptr_bits).value_or(0))};
+                    types::packed_field_bits(*packed->fields[i], ptr_bits).value_or(0))};
                 if (field_bits != 0 && i < agg->elements.size() && agg->elements[i]) {
                     auto* field_ty{llvm::IntegerType::get(context_, field_bits)};
                     auto* field{
@@ -1395,10 +1394,10 @@ auto llvm_lowering::const_to_llvm(ip::index at, llvm::Type* ty) -> llvm::Constan
         // A closure's environment lays out its captures like a struct's fields
         const auto field_count{[&] -> stdx::option<usize> {
             if (!sema_ty) { return stdx::none; }
-            if (const auto sd{sema_ty->get_data().as_opt<sema::types::struct_t>()}) {
+            if (const auto sd{sema_ty->get_data().as_opt<types::struct_t>()}) {
                 return sd->fields.size();
             }
-            if (const auto cl{sema_ty->get_data().as_opt<sema::types::closure_t>()}) {
+            if (const auto cl{sema_ty->get_data().as_opt<types::closure_t>()}) {
                 return cl->captures.size();
             }
             return stdx::none;
@@ -1486,9 +1485,9 @@ auto llvm_lowering::lower_global(const gir::global_decl& g) -> llvm::GlobalVaria
         gvar->setThreadLocalMode(is_executable_ ? llvm::GlobalValue::LocalExecTLSModel
                                                 : llvm::GlobalValue::GeneralDynamicTLSModel);
     }
-    if (const auto wanted{sema::stricter(g.alignment, types_.explicit_alignment_of(g.type))}) {
+    if (const auto wanted{types::stricter(g.alignment, types_.explicit_alignment_of(g.type))}) {
         const auto natural{llvm_module_->getDataLayout().getPrefTypeAlign(g_type)};
-        gvar->setAlignment(std::max(natural, llvm::Align{sema::to_bytes(*wanted)}));
+        gvar->setAlignment(std::max(natural, llvm::Align{types::to_bytes(*wanted)}));
     }
     apply_visibility(*gvar, g.visibility);
     globals_[g.name] = gvar;
@@ -1497,10 +1496,10 @@ auto llvm_lowering::lower_global(const gir::global_decl& g) -> llvm::GlobalVaria
     if (g.const_init) {
         init = const_to_llvm(*g.const_init, g_type);
     } else if (g.init_value && g.init_value->is_literal<std::string>(constants()) &&
-               g.type.get_kind() == sema::type_kind::SLICE) {
+               g.type.get_kind() == types::type_kind::SLICE) {
         // The folded value of a comptime str slice is a bare str, but the global's type is a slice
         const auto& bytes{*g.init_value->literal_opt<std::string>(constants())};
-        const auto  slice_data{g.type.get_data().as_opt<sema::types::slice>()};
+        const auto  slice_data{g.type.get_data().as_opt<types::slice>()};
         const bool  add_nul{slice_data && slice_data->null_terminated};
         auto*       data{llvm::ConstantDataArray::getString(context_, bytes, add_nul)};
         auto*       data_gv{new llvm::GlobalVariable{*llvm_module_,
@@ -1568,7 +1567,7 @@ auto llvm_lowering::declare_function(const gir::function& fn) -> llvm::Function*
     }
     ensure_reserved_symbols();
 
-    const auto fn_data{sema::signature_of(fn.get_type())};
+    const auto fn_data{types::signature_of(fn.get_type())};
     ASSERT(fn_data, "Function must have function sema type");
     auto* fn_ty{types_.translate_function_type(*fn_data)};
 
@@ -1649,7 +1648,7 @@ auto llvm_lowering::lower_function(const gir::function& fn) -> llvm::Function* {
     PROFILE_FUNCTION();
     auto* llvm_fn{declare_function(fn)};
     if (!llvm_fn) { return llvm_fn; }
-    const auto fn_data{sema::signature_of(fn.get_type())};
+    const auto fn_data{types::signature_of(fn.get_type())};
     if (fn.get_linkage() == gir::linkage::EXTERN || fn.get_segments().empty() ||
         (fn_data && is_comptime_only_signature(*fn_data))) {
         return llvm_fn;
@@ -1681,7 +1680,7 @@ auto llvm_lowering::lower_function(const gir::function& fn) -> llvm::Function* {
             continue;
         }
         auto* arg{llvm_fn->getArg(static_cast<u32>(arg_idx++))};
-        if (param->type.get_kind() == sema::type_kind::SLICE) {
+        if (param->type.get_kind() == types::type_kind::SLICE) {
             // Slices need to be addressable for runtime-indexed element access so spill the
             // incoming by-value slice to the stack.
             auto* slot{builder_.CreateAlloca(p_ty, nullptr, "param_slot")};
@@ -1742,15 +1741,15 @@ auto llvm_lowering::lower_function(const gir::function& fn) -> llvm::Function* {
         }
         describe_constants(seg->get_id(), instructions.size());
         if (!bb->hasTerminator()) {
-            gsl::not_null<const sema::type*> target_ret{&fn.get_type()};
-            if (const auto ref{target_ret->get_data().as_opt<sema::types::reference>()}) {
+            gsl::not_null<const types::type*> target_ret{&fn.get_type()};
+            if (const auto ref{target_ret->get_data().as_opt<types::reference>()}) {
                 target_ret = &ref->underlying;
             }
-            if (const auto ptr{target_ret->get_data().as_opt<sema::types::pointer>()}) {
+            if (const auto ptr{target_ret->get_data().as_opt<types::pointer>()}) {
                 target_ret = &ptr->underlying;
             }
-            const auto fn_ret_data{target_ret->get_data().as_opt<sema::types::function>()};
-            if (fn_ret_data && fn_ret_data->return_type.get_kind() == sema::type_kind::VOID_) {
+            const auto fn_ret_data{target_ret->get_data().as_opt<types::function>()};
+            if (fn_ret_data && fn_ret_data->return_type.get_kind() == types::type_kind::VOID_) {
                 builder_.CreateRetVoid();
             } else {
                 builder_.CreateUnreachable();
@@ -1796,8 +1795,8 @@ auto llvm_lowering::lower_function(const gir::function& fn) -> llvm::Function* {
     return llvm_fn;
 }
 
-auto llvm_lowering::lower_value(const gir::value&               val,
-                                stdx::option<const sema::type&> expected_type) -> llvm::Value* {
+auto llvm_lowering::lower_value(const gir::value&                val,
+                                stdx::option<const types::type&> expected_type) -> llvm::Value* {
     PROFILE_FUNCTION();
     return val.data.visit(
         [this](gir::local_id loc) -> llvm::Value* {
@@ -1810,43 +1809,43 @@ auto llvm_lowering::lower_value(const gir::value&               val,
         });
 }
 
-auto llvm_lowering::lower_string(const std::string&              str,
-                                 stdx::option<const sema::type&> value_type,
-                                 stdx::option<const sema::type&> expected_type) -> llvm::Value* {
+auto llvm_lowering::lower_string(const std::string&               str,
+                                 stdx::option<const types::type&> value_type,
+                                 stdx::option<const types::type&> expected_type) -> llvm::Value* {
     auto ty{expected_type};
     if (!ty && value_type) { ty = value_type; }
     // A fn-typed string value names a function rather than holding string data
-    if (value_type && value_type->get_kind() == sema::type_kind::FUNCTION) {
+    if (value_type && value_type->get_kind() == types::type_kind::FUNCTION) {
         ty = value_type;
-    } else if (const auto p{ty ? ty->get_data().as_opt<sema::types::pointer>() : stdx::none};
-               p && p->underlying.get_kind() == sema::type_kind::FUNCTION) {
+    } else if (const auto p{ty ? ty->get_data().as_opt<types::pointer>() : stdx::none};
+               p && p->underlying.get_kind() == types::type_kind::FUNCTION) {
         ty = p->underlying;
     }
-    if (ty && ty->get_kind() == sema::type_kind::FUNCTION) {
+    if (ty && ty->get_kind() == types::type_kind::FUNCTION) {
         if (auto* fn{resolve_named_function(str)}) { return fn; }
         // Not yet declared in this translation unit for the linker to resolve
-        const auto fn_data{ty->get_data().as_opt<sema::types::function>()};
+        const auto fn_data{ty->get_data().as_opt<types::function>()};
         ASSERT(fn_data, "FUNCTION-typed value must carry function type data");
         auto* fn_ty{types_.translate_function_type(*fn_data)};
         return llvm::Function::Create(
             fn_ty, llvm::Function::ExternalLinkage, str, llvm_module_.get());
     }
-    if (ty && ty->get_kind() == sema::type_kind::ARRAY) {
+    if (ty && ty->get_kind() == types::type_kind::ARRAY) {
         return llvm::ConstantDataArray::getString(context_, str, true);
     }
     // Give `CreateGlobalString` the module directly
     return builder_.CreateGlobalString(str, "str", 0, llvm_module_.get());
 }
 
-auto llvm_lowering::lower_constant(const gir::value&               val,
-                                   ip::index                       at,
-                                   stdx::option<const sema::type&> expected_type) -> llvm::Value* {
+auto llvm_lowering::lower_constant(const gir::value&                val,
+                                   ip::index                        at,
+                                   stdx::option<const types::type&> expected_type) -> llvm::Value* {
     // A type has no runtime form
     if (constants().is_type(at)) { return nullptr; }
     return constants().value_at(at).data.visit(
         [this, &val, expected_type](i64 i) -> llvm::Value* {
             auto* ty{expected_type ? types_.translate(*expected_type)
-                     : val.type    ? (val.type->get_kind() == sema::type_kind::COMPTIME_INT &&
+                     : val.type    ? (val.type->get_kind() == types::type_kind::COMPTIME_INT &&
                                               (i < std::numeric_limits<i32>::min() ||
                                                i > std::numeric_limits<i32>::max())
                                           ? types_.get_int64_ty()
@@ -1856,7 +1855,7 @@ auto llvm_lowering::lower_constant(const gir::value&               val,
         },
         [this, &val, expected_type](u64 u) -> llvm::Value* {
             auto* ty{expected_type ? types_.translate(*expected_type)
-                     : val.type    ? (val.type->get_kind() == sema::type_kind::COMPTIME_INT &&
+                     : val.type    ? (val.type->get_kind() == types::type_kind::COMPTIME_INT &&
                                               u > std::numeric_limits<u32>::max()
                                           ? types_.get_int64_ty()
                                           : types_.translate(*val.type))
@@ -1866,7 +1865,7 @@ auto llvm_lowering::lower_constant(const gir::value&               val,
         [this, &val, expected_type](i128 w) -> llvm::Value* {
             auto* ty{expected_type ? types_.translate(*expected_type)
                      : val.type
-                         ? (val.type->get_kind() == sema::type_kind::COMPTIME_INT &&
+                         ? (val.type->get_kind() == types::type_kind::COMPTIME_INT &&
                                     (w < static_cast<i128>(std::numeric_limits<i32>::min()) ||
                                      w > static_cast<i128>(std::numeric_limits<i32>::max()))
                                 ? (w < static_cast<i128>(std::numeric_limits<i64>::min()) ||
@@ -1879,7 +1878,7 @@ auto llvm_lowering::lower_constant(const gir::value&               val,
         },
         [this, &val, expected_type](u128 w) -> llvm::Value* {
             auto* ty{expected_type ? types_.translate(*expected_type)
-                     : val.type    ? (val.type->get_kind() == sema::type_kind::COMPTIME_INT &&
+                     : val.type    ? (val.type->get_kind() == types::type_kind::COMPTIME_INT &&
                                               w > std::numeric_limits<u32>::max()
                                           ? (w > std::numeric_limits<u64>::max()
                                                  ? llvm::Type::getInt128Ty(context_)
@@ -1912,8 +1911,8 @@ auto llvm_lowering::lower_constant(const gir::value&               val,
         [this, &val, expected_type](gir::undefined_val) -> llvm::Value* {
             // A bare `undefined` may still carry the placeholder UNDEFINED/POISON type; fall back
             // to the expected type.
-            const auto usable{[](stdx::option<const sema::type&> t) {
-                return t && !t->is_poison() && t->get_kind() != sema::type_kind::UNDEFINED;
+            const auto usable{[](stdx::option<const types::type&> t) {
+                return t && !t->is_poison() && t->get_kind() != types::type_kind::UNDEFINED;
             }};
             const auto ty{usable(val.type)        ? val.type
                           : usable(expected_type) ? expected_type
@@ -1923,7 +1922,7 @@ auto llvm_lowering::lower_constant(const gir::value&               val,
             return llvm::UndefValue::get(llty);
         },
         [this, &val, expected_type](gir::zero_val) -> llvm::Value* {
-            const auto ty{expected_type ? stdx::option<const sema::type&>{expected_type}
+            const auto ty{expected_type ? stdx::option<const types::type&>{expected_type}
                                         : val.type};
             auto*      llty{ty ? types_.translate(*ty) : types_.get_int64_ty()};
             if (llty->isVoidTy()) { return nullptr; }
@@ -2064,9 +2063,9 @@ auto llvm_lowering::emit_alloca(const gir::instruction& inst) -> llvm::Value* {
     auto&             entry{builder_.GetInsertBlock()->getParent()->getEntryBlock()};
     llvm::IRBuilder<> entry_builder{&entry, entry.getFirstInsertionPt()};
     auto*             slot{entry_builder.CreateAlloca(elem_ty, nullptr, "slot")};
-    const auto wanted{sema::stricter(inst.alignment, types_.explicit_alignment_of(*inst.type))};
-    if (wanted && sema::to_bytes(*wanted) > slot->getAlign().value()) {
-        slot->setAlignment(llvm::Align{sema::to_bytes(*wanted)});
+    const auto wanted{types::stricter(inst.alignment, types_.explicit_alignment_of(*inst.type))};
+    if (wanted && types::to_bytes(*wanted) > slot->getAlign().value()) {
+        slot->setAlignment(llvm::Align{types::to_bytes(*wanted)});
     }
     if (inst.result) { set_local(*inst.result, slot); }
     return slot;
@@ -2094,9 +2093,9 @@ auto llvm_lowering::emit_load(const gir::instruction& inst) -> llvm::Value* {
     }
 
     auto* loaded{builder_.CreateLoad(elem_ty, ptr, inst.is_volatile(), "loadtmp")};
-    if (inst.align) { loaded->setAlignment(llvm::Align{sema::to_bytes(*inst.align)}); }
+    if (inst.align) { loaded->setAlignment(llvm::Align{types::to_bytes(*inst.align)}); }
     // A reference is never null, and an enum or an excluding field holds only its own values
-    if (inst.type->get_kind() == sema::type_kind::REFERENCE && elem_ty->isPointerTy()) {
+    if (inst.type->get_kind() == types::type_kind::REFERENCE && elem_ty->isPointerTy()) {
         loaded->setMetadata(llvm::LLVMContext::MD_nonnull, llvm::MDNode::get(context_, {}));
     }
     if (const auto range{inst.valid ? constant_range(*inst.valid) : enum_range(*inst.type)};
@@ -2126,7 +2125,7 @@ auto llvm_lowering::emit_store(const gir::instruction& inst) -> void {
     // A by-value aggregate held at an address, as a spilled slice parameter, is stored by its bytes
     val = load_aggregate_arg(source, val);
     auto* stored{builder_.CreateStore(val, dest_ptr, inst.is_volatile())};
-    if (inst.align) { stored->setAlignment(llvm::Align{sema::to_bytes(*inst.align)}); }
+    if (inst.align) { stored->setAlignment(llvm::Align{types::to_bytes(*inst.align)}); }
 }
 
 auto llvm_lowering::emit_get_element_ptr(const gir::instruction& inst) -> llvm::Value* {
@@ -2151,8 +2150,8 @@ auto llvm_lowering::emit_get_element_ptr(const gir::instruction& inst) -> llvm::
             }
         }
         if (!extract_indices.empty() && inst.operands[0].type &&
-            (inst.operands[0].type->get_kind() == sema::type_kind::STRUCT ||
-             inst.operands[0].type->get_kind() == sema::type_kind::CLOSURE)) {
+            (inst.operands[0].type->get_kind() == types::type_kind::STRUCT ||
+             inst.operands[0].type->get_kind() == types::type_kind::CLOSURE)) {
             extract_indices.front() =
                 types_.struct_field_index(base_ptr->getType(), extract_indices.front());
         }
@@ -2167,9 +2166,9 @@ auto llvm_lowering::emit_get_element_ptr(const gir::instruction& inst) -> llvm::
     if (inst.operands[0].type) {
         const auto& base_type{*inst.operands[0].type};
         switch (base_type.get_kind()) {
-        case sema::type_kind::STRUCT:
-        case sema::type_kind::UNION:
-        case sema::type_kind::CLOSURE:
+        case types::type_kind::STRUCT:
+        case types::type_kind::UNION:
+        case types::type_kind::CLOSURE:
             source_elem_ty = types_.translate(base_type);
             indices.emplace_back(builder_.getInt32(0));
             for (const auto& operand : inst.operands | std::views::drop(1)) {
@@ -2178,7 +2177,7 @@ auto llvm_lowering::emit_get_element_ptr(const gir::instruction& inst) -> llvm::
                     idx = builder_.CreateIntCast(idx, types_.get_int32_ty(), false);
                 }
                 const bool is_field_index{indices.size() == 1 &&
-                                          base_type.get_kind() != sema::type_kind::UNION};
+                                          base_type.get_kind() != types::type_kind::UNION};
                 if (auto* ci{llvm::dyn_cast_or_null<llvm::ConstantInt>(idx)};
                     ci && is_field_index) {
                     const auto field{static_cast<u32>(ci->getZExtValue())};
@@ -2187,16 +2186,16 @@ auto llvm_lowering::emit_get_element_ptr(const gir::instruction& inst) -> llvm::
                 indices.emplace_back(idx);
             }
             break;
-        case sema::type_kind::ARRAY:
+        case types::type_kind::ARRAY:
             source_elem_ty = types_.translate(base_type);
             indices.emplace_back(builder_.getInt64(0));
             for (const auto& operand : inst.operands | std::views::drop(1)) {
                 indices.emplace_back(lower_value(operand));
             }
             break;
-        case sema::type_kind::SLICE:
-        case sema::type_kind::DYN:
-            source_elem_ty = base_type.get_kind() == sema::type_kind::DYN
+        case types::type_kind::SLICE:
+        case types::type_kind::DYN:
+            source_elem_ty = base_type.get_kind() == types::type_kind::DYN
                                  ? static_cast<llvm::Type*>(types_.translate_dyn_fat_ptr())
                                  : types_.translate_slice_type();
             indices.emplace_back(builder_.getInt32(0));
@@ -2208,8 +2207,8 @@ auto llvm_lowering::emit_get_element_ptr(const gir::instruction& inst) -> llvm::
                 indices.emplace_back(idx);
             }
             break;
-        case sema::type_kind::POINTER: {
-            if (const auto ptr_data{base_type.get_data().as_opt<sema::types::pointer>()}) {
+        case types::type_kind::POINTER: {
+            if (const auto ptr_data{base_type.get_data().as_opt<types::pointer>()}) {
                 source_elem_ty = types_.translate(ptr_data->underlying);
             } else {
                 source_elem_ty = types_.get_int8_ty();
@@ -2220,8 +2219,8 @@ auto llvm_lowering::emit_get_element_ptr(const gir::instruction& inst) -> llvm::
             }
             break;
         }
-        case sema::type_kind::REFERENCE: {
-            if (const auto ref_data{base_type.get_data().as_opt<sema::types::reference>()}) {
+        case types::type_kind::REFERENCE: {
+            if (const auto ref_data{base_type.get_data().as_opt<types::reference>()}) {
                 source_elem_ty = types_.translate(ref_data->underlying);
             } else {
                 source_elem_ty = types_.get_int8_ty();
@@ -2303,7 +2302,7 @@ auto llvm_lowering::niche_address(llvm::Value* address, const gir::niche& at) ->
 auto llvm_lowering::emit_niche_tag(const gir::instruction&  inst,
                                    const gir::niche_filled& filled,
                                    llvm::IntegerType*       tag_ty) -> llvm::Value* {
-    const auto& un{inst.operands[0].type->get_data().as<sema::types::union_t>()};
+    const auto& un{inst.operands[0].type->get_data().as<types::union_t>()};
     const auto  others{un.fields.size() - 1};
     auto*       data{llvm::ConstantInt::get(tag_ty, filled.data_variant)};
     if (others == 0) { return data; }
@@ -2491,14 +2490,14 @@ auto llvm_lowering::emit_global_addr(const gir::instruction& inst) -> llvm::Valu
 
 // `ptr + n` / `ptr - n` step by whole pointees, like C
 auto llvm_lowering::emit_pointer_offset(const gir::instruction& inst) -> llvm::Value* {
-    const auto& pointee{inst.operands[0].type->get_data().as<sema::types::pointer>().underlying};
+    const auto& pointee{inst.operands[0].type->get_data().as<types::pointer>().underlying};
     auto*       base{lower_value(inst.operands[0])};
     auto*       offset{lower_value(inst.operands[1])};
     ASSERT(base && offset, "Pointer arithmetic operands must lower to non-null LLVM values");
 
     auto*      index_ty{llvm_module_->getDataLayout().getIntPtrType(context_)};
-    const auto offset_int{inst.operands[1].type ? sema::as_integer(*inst.operands[1].type)
-                                                : stdx::option<sema::types::integer>{}};
+    const auto offset_int{inst.operands[1].type ? types::as_integer(*inst.operands[1].type)
+                                                : stdx::option<types::integer>{}};
     const bool is_signed_offset{!offset_int || offset_int->is_signed};
     offset = builder_.CreateIntCast(offset, index_ty, is_signed_offset, "ptr.offset");
     if (inst.kind == gir::instruction_kind::SUB) { offset = builder_.CreateNeg(offset); }
@@ -2508,12 +2507,12 @@ auto llvm_lowering::emit_pointer_offset(const gir::instruction& inst) -> llvm::V
 namespace {
 
 // Whether `t` is `u0`, whose every value is 0 and whose LLVM form holds no bits
-[[nodiscard]] auto is_zero_bit_int(stdx::option<const sema::type&> t) -> bool {
-    return t && t->get_kind() == sema::type_kind::INT && sema::int_width(*t) == 0;
+[[nodiscard]] auto is_zero_bit_int(stdx::option<const types::type&> t) -> bool {
+    return t && t->get_kind() == types::type_kind::INT && types::int_width(*t) == 0;
 }
 
 // A `u0` operand read as an integer: the constant 0
-[[nodiscard]] auto as_int_operand(llvm::Value* v, stdx::option<const sema::type&> t)
+[[nodiscard]] auto as_int_operand(llvm::Value* v, stdx::option<const types::type&> t)
     -> llvm::Value* {
     if (!is_zero_bit_int(t)) { return v; }
     return llvm::ConstantInt::get(llvm::Type::getInt1Ty(v->getContext()), 0);
@@ -2531,7 +2530,7 @@ auto llvm_lowering::emit_binary(const gir::instruction& inst) -> llvm::Value* {
     const auto op1_ty{inst.operands[1].type};
     const bool is_offset_op{inst.kind == gir::instruction_kind::ADD ||
                             inst.kind == gir::instruction_kind::SUB};
-    if (is_offset_op && op0_ty && op0_ty->get_kind() == sema::type_kind::POINTER) {
+    if (is_offset_op && op0_ty && op0_ty->get_kind() == types::type_kind::POINTER) {
         return emit_pointer_offset(inst);
     }
     const bool is_shift{inst.kind == gir::instruction_kind::SHL ||
@@ -2546,7 +2545,7 @@ auto llvm_lowering::emit_binary(const gir::instruction& inst) -> llvm::Value* {
 
     if (is_shift && !is_flt) {
         rhs = fit_shift_amount(
-            lhs, rhs, op1_ty && sema::is_signed_integer(sema::lane_type_of(*op1_ty)));
+            lhs, rhs, op1_ty && types::is_signed_integer(types::lane_type_of(*op1_ty)));
     } else if (!is_flt && lhs->getType() != rhs->getType()) {
         if (auto* lhs_int{llvm::dyn_cast<llvm::IntegerType>(lhs->getType())}) {
             if (auto* rhs_int{llvm::dyn_cast<llvm::IntegerType>(rhs->getType())}) {
@@ -2643,8 +2642,8 @@ auto llvm_lowering::emit_comparison(const gir::instruction& inst) -> llvm::Value
 
     // A `^fn(...)` is null exactly when its code half is
     const auto callable_code{[&](llvm::Value* v) -> llvm::Value* {
-        const bool fat{(op0_ty && sema::is_fat_callable(*op0_ty)) ||
-                       (op1_ty && sema::is_fat_callable(*op1_ty))};
+        const bool fat{(op0_ty && types::is_fat_callable(*op0_ty)) ||
+                       (op1_ty && types::is_fat_callable(*op1_ty))};
         if (!fat || !v->getType()->isStructTy()) { return v; }
         return builder_.CreateExtractValue(v, {1U}, "callable.code");
     }};
@@ -2728,8 +2727,8 @@ auto llvm_lowering::emit_cast(const gir::instruction& inst) -> llvm::Value* {
     auto* src_ty{val->getType()};
     switch (inst.kind) {
     case gir::instruction_kind::INT_CAST: {
-        const bool is_sgn{inst.operands[0].type &&
-                                  inst.operands[0].type->get_kind() == sema::type_kind::COMPTIME_INT
+        const bool is_sgn{inst.operands[0].type && inst.operands[0].type->get_kind() ==
+                                                       types::type_kind::COMPTIME_INT
                               ? !comptime_operand_is_nonnegative(constants(), inst.operands[0])
                               : is_signed_type(constants(), inst)};
         return builder_.CreateIntCast(val, target_ty, is_sgn);
@@ -2746,7 +2745,7 @@ auto llvm_lowering::emit_cast(const gir::instruction& inst) -> llvm::Value* {
                        : builder_.CreateUIToFP(val, target_ty, "uitofp");
         }
         if (src_is_flt && !dst_is_flt) {
-            const bool dst_is_sgn{sema::is_signed_integer(sema::lane_type_of(*inst.type))};
+            const bool dst_is_sgn{types::is_signed_integer(types::lane_type_of(*inst.type))};
             if (inst.is_checked) { emit_float_to_int_guard(inst, val, target_ty, dst_is_sgn); }
             return dst_is_sgn ? builder_.CreateFPToSI(val, target_ty, "fptosi")
                               : builder_.CreateFPToUI(val, target_ty, "fptoui");
@@ -2857,17 +2856,17 @@ auto llvm_lowering::emit_call(const gir::instruction& inst) -> llvm::Value* {
             args.reserve(inst.operands.size());
             auto* callee_fn_ty{callee_fn->getFunctionType()};
             for (const auto& op : inst.operands) {
-                if (op.type && sema::is_type_parameter_slot(*op.type)) { continue; }
+                if (op.type && types::is_type_parameter_slot(*op.type)) { continue; }
                 // An untyped `undefined` argument has no storage, like `void`
-                if (op.type && op.type->get_kind() == sema::type_kind::UNDEFINED) { continue; }
+                if (op.type && op.type->get_kind() == types::type_kind::UNDEFINED) { continue; }
                 auto* arg_val{lower_value(op)};
                 if (!arg_val || arg_val->getType()->isVoidTy()) { continue; }
-                if (op.type && op.type->get_kind() == sema::type_kind::ARRAY &&
+                if (op.type && op.type->get_kind() == types::type_kind::ARRAY &&
                     args.size() < callee_fn->getFunctionType()->getNumParams() &&
                     callee_fn->getFunctionType()
                         ->getParamType(static_cast<u32>(args.size()))
                         ->isStructTy()) {
-                    if (const auto arr_data{op.type->get_data().as_opt<sema::types::array>()}) {
+                    if (const auto arr_data{op.type->get_data().as_opt<types::array>()}) {
                         auto*        slice_ty{types_.translate_slice_type()};
                         llvm::Value* slice_val{llvm::UndefValue::get(slice_ty)};
                         llvm::Value* ptr_val{arg_val};
@@ -2893,8 +2892,8 @@ auto llvm_lowering::emit_call(const gir::instruction& inst) -> llvm::Value* {
                 }
                 args.emplace_back(arg_val);
             }
-            const bool is_void{!inst.type || inst.type->get_kind() == sema::type_kind::VOID_ ||
-                               inst.type->get_kind() == sema::type_kind::NORETURN};
+            const bool is_void{!inst.type || inst.type->get_kind() == types::type_kind::VOID_ ||
+                               inst.type->get_kind() == types::type_kind::NORETURN};
 
             auto* call_inst{builder_.CreateCall(callee_fn, args, is_void ? "" : "calltmp")};
             call_inst->setCallingConv(callee_fn->getCallingConv());
@@ -2919,7 +2918,7 @@ auto llvm_lowering::emit_call(const gir::instruction& inst) -> llvm::Value* {
     ASSERT(!inst.operands.empty(), "Indirect call requires callee operand");
     auto* callee_val{lower_value(inst.operands[0])};
     ASSERT(inst.operands[0].type, "Indirect callee must have function type");
-    const auto ind_fn_data{sema::signature_of(*inst.operands[0].type)};
+    const auto ind_fn_data{types::signature_of(*inst.operands[0].type)};
     ASSERT(ind_fn_data, "Indirect callee must have function type");
     // A folded `const f: fn(...) = g;` reaches here as `g` itself: call it directly
     const bool is_erased{ind_fn_data->erased && !llvm::isa<llvm::Function>(callee_val)};
@@ -2938,8 +2937,8 @@ auto llvm_lowering::emit_call(const gir::instruction& inst) -> llvm::Value* {
     }
     for (const auto& operand : inst.operands | std::views::drop(1)) {
         // Match the direct-callee branch above
-        if (operand.type && sema::is_type_parameter_slot(*operand.type)) { continue; }
-        if (operand.type && operand.type->get_kind() == sema::type_kind::UNDEFINED) { continue; }
+        if (operand.type && types::is_type_parameter_slot(*operand.type)) { continue; }
+        if (operand.type && operand.type->get_kind() == types::type_kind::UNDEFINED) { continue; }
         auto* arg_val{lower_value(operand)};
         if (!arg_val || arg_val->getType()->isVoidTy()) { continue; }
         arg_val = load_aggregate_arg(operand, arg_val);
@@ -2949,8 +2948,8 @@ auto llvm_lowering::emit_call(const gir::instruction& inst) -> llvm::Value* {
         args.emplace_back(arg_val);
     }
 
-    const bool is_void{!inst.type || inst.type->get_kind() == sema::type_kind::VOID_ ||
-                       inst.type->get_kind() == sema::type_kind::NORETURN};
+    const bool is_void{!inst.type || inst.type->get_kind() == types::type_kind::VOID_ ||
+                       inst.type->get_kind() == types::type_kind::NORETURN};
     auto*      call_inst{builder_.CreateCall(fn_ty, callee_val, args, is_void ? "" : "calltmp")};
     const u32  first_param{is_erased ? 1U : 0U};
     call_inst->setAttributes(with_reference_attributes(
@@ -2988,13 +2987,13 @@ auto llvm_lowering::emit_va_arg(llvm::Value* list, llvm::Type* ty) -> llvm::Valu
 }
 
 // C's default argument promotions: a variadic slot never carries a sub-`int` integer or a `float`
-auto llvm_lowering::promote_c_variadic_arg(llvm::Value* arg_val, stdx::option<sema::type&> type)
+auto llvm_lowering::promote_c_variadic_arg(llvm::Value* arg_val, stdx::option<types::type&> type)
     -> llvm::Value* {
     auto* arg_ty{arg_val->getType()};
     if (arg_ty->isIntegerTy() && arg_ty->getIntegerBitWidth() < 32) {
         bool is_signed{false};
         if (type) {
-            if (const auto int_info{sema::as_integer(*type)}) { is_signed = int_info->is_signed; }
+            if (const auto int_info{types::as_integer(*type)}) { is_signed = int_info->is_signed; }
         }
         return builder_.CreateIntCast(arg_val, builder_.getInt32Ty(), is_signed, "vararg.promote");
     }
@@ -3008,16 +3007,16 @@ auto llvm_lowering::load_aggregate_arg(const gir::value& op, llvm::Value* arg_va
     if (!op.type || !arg_val->getType()->isPointerTy()) { return arg_val; }
     const auto kind{op.type->get_kind()};
     const bool by_value_aggregate{
-        kind == sema::type_kind::STRUCT || kind == sema::type_kind::UNION ||
-        kind == sema::type_kind::SLICE || kind == sema::type_kind::CLOSURE ||
-        sema::is_fat_callable(*op.type)};
+        kind == types::type_kind::STRUCT || kind == types::type_kind::UNION ||
+        kind == types::type_kind::SLICE || kind == types::type_kind::CLOSURE ||
+        types::is_fat_callable(*op.type)};
     if (!by_value_aggregate) { return arg_val; }
     return builder_.CreateLoad(types_.translate(*op.type), arg_val, "struct_arg");
 }
 
-auto llvm_lowering::integer_extension(const sema::type& type)
+auto llvm_lowering::integer_extension(const types::type& type)
     -> stdx::option<llvm::Attribute::AttrKind> {
-    if (const auto en{type.get_data().as_opt<sema::types::enum_t>()}) {
+    if (const auto en{type.get_data().as_opt<types::enum_t>()}) {
         return integer_extension(en->underlying);
     }
     auto* llvm_ty{types_.translate(type)};
@@ -3029,13 +3028,13 @@ auto llvm_lowering::integer_extension(const sema::type& type)
         return llvm::Attribute::SExt;
     }
     if (rule == narrow_int_rule::NONE) { return stdx::none; }
-    if (type.get_kind() == sema::type_kind::BOOL) { return llvm::Attribute::ZExt; }
+    if (type.get_kind() == types::type_kind::BOOL) { return llvm::Attribute::ZExt; }
     if (rule == narrow_int_rule::BOOL_ONLY) { return stdx::none; }
-    return sema::is_signed_integer(type) ? llvm::Attribute::SExt : llvm::Attribute::ZExt;
+    return types::is_signed_integer(type) ? llvm::Attribute::SExt : llvm::Attribute::ZExt;
 }
 
-auto llvm_lowering::with_integer_extensions(llvm::AttributeList          attrs,
-                                            const sema::types::function& fn,
+auto llvm_lowering::with_integer_extensions(llvm::AttributeList    attrs,
+                                            const types::function& fn,
                                             u32 first_param) -> llvm::AttributeList {
     auto& context{llvm_module_->getContext()};
     if (const auto ext{integer_extension(fn.return_type)}) {
@@ -3052,7 +3051,7 @@ auto llvm_lowering::with_integer_extensions(llvm::AttributeList          attrs,
     return attrs;
 }
 
-auto llvm_lowering::constant_range(const sema::valid_range& valid)
+auto llvm_lowering::constant_range(const types::valid_range& valid)
     -> stdx::option<llvm::ConstantRange> {
     if (valid.spare() == 0) { return stdx::none; }
     const auto wide{[&](u128 value) {
@@ -3062,18 +3061,18 @@ auto llvm_lowering::constant_range(const sema::valid_range& valid)
     return llvm::ConstantRange{wide(valid.start), wide(valid.spare_at(0))};
 }
 
-auto llvm_lowering::enum_range(const sema::type& type) -> stdx::option<llvm::ConstantRange> {
-    const auto en{type.get_data().as_opt<sema::types::enum_t>()};
+auto llvm_lowering::enum_range(const types::type& type) -> stdx::option<llvm::ConstantRange> {
+    const auto en{type.get_data().as_opt<types::enum_t>()};
     return en && en->valid ? constant_range(*en->valid) : stdx::none;
 }
 
-auto llvm_lowering::with_reference_attributes(llvm::AttributeList          attrs,
-                                              const sema::types::function& fn,
+auto llvm_lowering::with_reference_attributes(llvm::AttributeList    attrs,
+                                              const types::function& fn,
                                               u32 first_param) -> llvm::AttributeList {
     auto&       context{llvm_module_->getContext()};
     const auto& layout{llvm_module_->getDataLayout()};
     // A reference is never null and its referent sits at its natural alignment
-    const auto attributes{[&](const sema::type& type) -> stdx::option<llvm::AttrBuilder> {
+    const auto attributes{[&](const types::type& type) -> stdx::option<llvm::AttrBuilder> {
         // An enum that C never hands over holds only its declared values
         if (const auto range{enum_range(type)};
             range && fn.conv == ast::calling_convention::AUTO &&
@@ -3083,7 +3082,7 @@ auto llvm_lowering::with_reference_attributes(llvm::AttributeList          attrs
             return builder;
         }
 
-        const auto reference{type.get_data().as_opt<sema::types::reference>()};
+        const auto reference{type.get_data().as_opt<types::reference>()};
         // A `&dyn I` is a fat value, not a pointer
         if (!reference || !types_.translate(type)->isPointerTy()) { return stdx::none; }
         llvm::AttrBuilder builder{context};
@@ -3109,15 +3108,14 @@ auto llvm_lowering::with_reference_attributes(llvm::AttributeList          attrs
     return attrs;
 }
 
-auto llvm_lowering::erased_code_type(const sema::types::function& fn) -> llvm::FunctionType* {
+auto llvm_lowering::erased_code_type(const types::function& fn) -> llvm::FunctionType* {
     auto*                    thin_ty{types_.translate_function_type(fn)};
     std::vector<llvm::Type*> params{types_.get_ptr_ty()};
     params.insert(params.end(), thin_ty->param_begin(), thin_ty->param_end());
     return llvm::FunctionType::get(thin_ty->getReturnType(), params, false);
 }
 
-auto llvm_lowering::get_or_create_fn_trampoline(const sema::types::function& fn)
-    -> llvm::Function* {
+auto llvm_lowering::get_or_create_fn_trampoline(const types::function& fn) -> llvm::Function* {
     auto* thin_ty{types_.translate_function_type(fn)};
     if (const auto it{fn_trampolines_.find(thin_ty)}; it != fn_trampolines_.end()) {
         return it->second;
@@ -3151,7 +3149,7 @@ auto llvm_lowering::get_or_create_fn_trampoline(const sema::types::function& fn)
 auto llvm_lowering::emit_make_callable(const gir::instruction& inst) -> llvm::Value* {
     PROFILE_FUNCTION();
     ASSERT(inst.type && !inst.operands.empty(), "make_callable requires a type and a context");
-    const auto fn{sema::fat_callable_fn(*inst.type)};
+    const auto fn{types::fat_callable_fn(*inst.type)};
     ASSERT(fn, "make_callable must produce an erased fn");
 
     auto*        fat_ty{types_.translate(*inst.type)};
@@ -3223,9 +3221,9 @@ auto llvm_lowering::emit_repack(llvm::Value* from, llvm::Type* to) -> llvm::Valu
 }
 
 auto llvm_lowering::emit_reduce(const gir::instruction& inst, llvm::Value* vec) -> llvm::Value* {
-    const auto& lane{sema::lane_type_of(*inst.operands[0].type)};
-    const bool  is_flt{sema::is_float(lane.get_kind())};
-    const bool  is_sgn{sema::is_signed_integer(lane)};
+    const auto& lane{types::lane_type_of(*inst.operands[0].type)};
+    const bool  is_flt{types::is_float(lane.get_kind())};
+    const bool  is_sgn{types::is_signed_integer(lane)};
     auto*       lane_ty{vec->getType()->getScalarType()};
     // A float sum or product folds its lanes in any order; `std.simd.reduce_ordered` keeps it
     const auto reassociated{[](llvm::Value* reduction) {
@@ -3258,11 +3256,11 @@ auto llvm_lowering::emit_vector_op(const gir::instruction& inst) -> llvm::Value*
     ASSERT(inst.type, "A vector instruction has a result type");
     auto*      result_ty{types_.translate(*inst.type)};
     const auto lane_operand{[&](usize idx) -> llvm::Value* {
-        return lower_value(inst.operands[idx], sema::lane_type_of(*inst.operands[0].type));
+        return lower_value(inst.operands[idx], types::lane_type_of(*inst.operands[0].type));
     }};
     switch (inst.kind) {
     case gir::instruction_kind::SPLAT: {
-        auto* scalar{lower_value(inst.operands[0], sema::lane_type_of(*inst.type))};
+        auto* scalar{lower_value(inst.operands[0], types::lane_type_of(*inst.type))};
         return builder_.CreateVectorSplat(
             llvm::cast<llvm::FixedVectorType>(result_ty)->getElementCount(), scalar, "splat");
     }
@@ -3329,7 +3327,7 @@ auto llvm_lowering::emit_byte_swap(llvm::Value* value) -> llvm::Value* {
                                 type);
 }
 
-auto llvm_lowering::fixup_bit_count_result(llvm::Value* res, stdx::option<sema::type&> target)
+auto llvm_lowering::fixup_bit_count_result(llvm::Value* res, stdx::option<types::type&> target)
     -> llvm::Value* {
     if (!target) { return res; }
     auto* target_ty{types_.translate(*target)};
@@ -3839,7 +3837,7 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
             VERIFY(inst.operands.size() >= 2, "Arity mismatch not verified during resolution");
             auto* field_ptr{lower_value(inst.operands[0])};
             if (!field_ptr || !inst.type) { return nullptr; }
-            const auto ptr_data{inst.type->get_data().as_opt<sema::types::pointer>()};
+            const auto ptr_data{inst.type->get_data().as_opt<types::pointer>()};
             if (!ptr_data) { return nullptr; }
             auto* struct_ty{types_.translate(ptr_data->underlying)};
             if (!struct_ty || !struct_ty->isStructTy()) { return nullptr; }
@@ -3866,7 +3864,7 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
             if (!a || !b) { return nullptr; }
             const bool is_max{*builtin_tok == syntax::builtin_t::MAX};
             const bool is_signed{inst.type &&
-                                 sema::is_signed_integer(sema::lane_type_of(*inst.type))};
+                                 types::is_signed_integer(types::lane_type_of(*inst.type))};
             if (a->getType()->isFPOrFPVectorTy()) {
                 // IEEE minimumNumber/maximumNumber, spelled out so every float type lowers on
                 // every target: a NaN loses, and equal zeros are ordered by sign (-0 < +0)
@@ -3898,7 +3896,7 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
             auto* b{lower_value(inst.operands[1])};
             if (!a || !b) { return nullptr; }
             const bool is_signed{inst.type &&
-                                 sema::is_signed_integer(sema::lane_type_of(*inst.type))};
+                                 types::is_signed_integer(types::lane_type_of(*inst.type))};
             if (inst.is_checked) { emit_division_guards(inst, a, b, is_signed); }
             const bool is_rem{*builtin_tok == syntax::builtin_t::REM};
             if (is_rem) {
@@ -3913,7 +3911,7 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
             auto* b{lower_value(inst.operands[1])};
             if (!a || !b) { return nullptr; }
             const bool is_signed{inst.type &&
-                                 sema::is_signed_integer(sema::lane_type_of(*inst.type))};
+                                 types::is_signed_integer(types::lane_type_of(*inst.type))};
             if (inst.is_checked) {
                 emit_division_guards(inst, a, b, is_signed);
                 auto* r{is_signed ? builder_.CreateSRem(a, b) : builder_.CreateURem(a, b)};
@@ -3932,7 +3930,7 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
             auto* b{lower_value(inst.operands[1])};
             if (!a || !b) { return nullptr; }
             const bool is_signed{inst.type &&
-                                 sema::is_signed_integer(sema::lane_type_of(*inst.type))};
+                                 types::is_signed_integer(types::lane_type_of(*inst.type))};
             if (inst.is_checked) { emit_division_guards(inst, a, b, is_signed); }
             const bool is_mod{*builtin_tok == syntax::builtin_t::MOD};
             if (!is_signed) {
@@ -3970,7 +3968,7 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
             if (!a || !b || !out_ptr) { return nullptr; }
             const bool is_signed{
                 inst.operands[0].type &&
-                sema::is_signed_integer(sema::lane_type_of(*inst.operands[0].type))};
+                types::is_signed_integer(types::lane_type_of(*inst.operands[0].type))};
 
             llvm::Value* result{nullptr};
             llvm::Value* overflow{nullptr};
@@ -3979,7 +3977,7 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
                 // unless the value already was 0
                 const bool count_signed{
                     inst.operands[1].type &&
-                    sema::is_signed_integer(sema::lane_type_of(*inst.operands[1].type))};
+                    types::is_signed_integer(types::lane_type_of(*inst.operands[1].type))};
                 b = fit_shift_amount(a, b, count_signed);
                 auto* zero{llvm::ConstantInt::get(a->getType(), 0)};
                 auto* in_range{builder_.CreateICmpULT(
@@ -4169,13 +4167,13 @@ auto llvm_lowering::emit_ret(const gir::instruction& inst) -> void {
     // A typed `ret` with nothing to return gives what the result slot holds
     if (const auto slot{lowering_fn_ ? lowering_fn_->get_result_slot() : stdx::none};
         slot && inst.operands.empty() && inst.type &&
-        inst.type->get_kind() != sema::type_kind::VOID_) {
+        inst.type->get_kind() != types::type_kind::VOID_) {
         auto* fn{builder_.GetInsertBlock()->getParent()};
         builder_.CreateRet(
             builder_.CreateLoad(fn->getReturnType(), *get_local_opt(*slot), "result"));
         return;
     }
-    if (inst.operands.empty() || (inst.type && inst.type->get_kind() == sema::type_kind::VOID_)) {
+    if (inst.operands.empty() || (inst.type && inst.type->get_kind() == types::type_kind::VOID_)) {
         builder_.CreateRetVoid();
         return;
     }

@@ -10,16 +10,16 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/aggregates.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/aggregates.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/type.hh"
 #include "init.hh"
 #include "support/int128.hh"
 #include "types.hh"
@@ -37,16 +37,16 @@ auto tuples::resolve_object(ref object_ref, const source& src) -> result<operand
     return object;
 }
 
-auto tuples::indexed_tuple(const operand& object) -> stdx::option<const sema::types::struct_t&> {
+auto tuples::indexed_tuple(const operand& object) -> stdx::option<const types::struct_t&> {
     if (object.is<module_ref>() || object.is<pack_ref>() || a_.is_untyped_literal(object)) {
         return stdx::none;
     }
     const auto& type{a_.type_of(object)};
-    const auto  referent{type.get_data().as_opt<sema::types::reference>()};
-    return sema::tuple_of(referent ? referent->underlying : type);
+    const auto  referent{type.get_data().as_opt<types::reference>()};
+    return types::tuple_of(referent ? referent->underlying : type);
 }
 
-auto tuples::tuple_index(const sema::types::struct_t& tuple, ref at_ref, const source& src)
+auto tuples::tuple_index(const types::struct_t& tuple, ref at_ref, const source& src)
     -> result<usize> {
     const auto value{[&]() -> result<operand> {
         const auto scope{a_.comptime_scope()};
@@ -81,10 +81,10 @@ auto tuples::tuple_index(const sema::types::struct_t& tuple, ref at_ref, const s
     return static_cast<usize>(*small);
 }
 
-auto tuples::tuple_slice(const sema::types::struct_t& tuple,
-                         ref                          object_ref,
-                         subscript_range              range,
-                         const source&                src) -> result<operand> {
+auto tuples::tuple_slice(const types::struct_t& tuple,
+                         ref                    object_ref,
+                         subscript_range        range,
+                         const source&          src) -> result<operand> {
     const auto len{static_cast<i128>(tuple.fields.size())};
     const auto bound{[&](stdx::option<ref> at, i128 fallback) -> result<i128> {
         if (!at) { return fallback; }
@@ -123,7 +123,7 @@ auto tuples::tuple_slice(const sema::types::struct_t& tuple,
     }
 
     std::vector<operand>                    values;
-    std::vector<gsl::not_null<sema::type*>> types;
+    std::vector<gsl::not_null<types::type*>> types;
     for (auto i{static_cast<usize>(lo)}; i < static_cast<usize>(hi); ++i) {
         values.emplace_back(TRY(a_.field_value(object_ref, tuple.field_names[i], src)));
         types.emplace_back(&tuple.type_at(i));

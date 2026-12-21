@@ -10,8 +10,8 @@
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -26,12 +26,12 @@ class where {
         -> result<stdx::option<where_failure>>;
     // The types a `where` item's subject names: one, or each of a pack's as `Ts...` does
     [[nodiscard]] auto where_subjects(gsl::span<const inst_id> subject, const source& at)
-        -> result<std::vector<gsl::not_null<sema::type*>>>;
+        -> result<std::vector<gsl::not_null<types::type*>>>;
 
   private:
     // The failure of `subject: iface`, as the `index` item of a `where` clause
     [[nodiscard]] auto
-    unmet_bound(usize index, sema::type& subject, sema::type& iface, const source& at)
+    unmet_bound(usize index, types::type& subject, types::type& iface, const source& at)
         -> result<stdx::option<where_failure>>;
 
   private:

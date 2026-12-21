@@ -16,10 +16,10 @@
 #include <stdx/types.hh>
 
 #include "compiler/gir/instruction.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/numbers.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/numbers.hh"
+#include "compiler/types/type.hh"
 #include "support/big_int.hh"
 #include "support/float128.hh"
 #include "support/int128.hh"
@@ -57,10 +57,9 @@ auto const_addr::operator==(const const_addr& other) const noexcept -> bool {
 namespace {
 
 // The struct type a value of `t` lays its fields out by
-[[nodiscard]] auto struct_of(stdx::option<sema::type&> t)
-    -> stdx::option<const sema::types::struct_t&> {
+[[nodiscard]] auto struct_of(stdx::option<types::type&> t) -> stdx::option<const types::struct_t&> {
     if (!t) { return stdx::none; }
-    return t->get_data().as_opt<sema::types::struct_t>();
+    return t->get_data().as_opt<types::struct_t>();
 }
 
 [[nodiscard]] auto intern_all(ip::pool& pool, const std::vector<const_value>& items)
@@ -88,7 +87,7 @@ namespace {
 auto const_value::intern(ip::pool& pool) const -> stdx::option<ip::index> {
     using result = stdx::option<ip::index>;
     return data_.visit(
-        [&](const stdx::option<sema::type&>& t) -> result {
+        [&](const stdx::option<types::type&>& t) -> result {
             if (t) { return t->get_ip_index(); }
             return pool.intern(ip::no_type_value{}, type_);
         },
@@ -181,7 +180,7 @@ auto const_value::from_interned(const ip::pool& pool, ip::index at) -> const_val
     if (pool.is_type(at)) { return const_value{pool.type_at(at)}; }
     const auto& v{pool.value_at(at)};
     return v.data.visit(
-        [&](const ip::no_type_value&) { return const_value{stdx::option<sema::type&>{}, v.type}; },
+        [&](const ip::no_type_value&) { return const_value{stdx::option<types::type&>{}, v.type}; },
         [&](const ip::aggregate_value& agg) {
             if (const auto layout{struct_of(v.type)}) {
                 const_struct st;
@@ -289,7 +288,7 @@ auto const_value::hash() const noexcept -> u64 {
                     h.combine(v.is_negative() ? 1U : 0U);
                     for (const auto limb : v.magnitude().limbs()) { h.combine(limb); }
                 },
-                [&](const stdx::option<sema::type&>& t) {
+                [&](const stdx::option<types::type&>& t) {
                     h.combine(t ? reinterpret_cast<u64>(t.get()) : 0U);
                 },
                 [&](const const_array& a) {
@@ -346,7 +345,7 @@ auto const_value::mangle() const -> std::string {
         [](u128 v) { return fmt::to_string(v); },
         [](const big_int& v) { return v.to_string(); },
         [this](f128 v) {
-            const auto format{type_ ? sema::float_format_of(*type_) : stdx::none};
+            const auto format{type_ ? types::float_format_of(*type_) : stdx::none};
             return v.to_string(format.value_or(float_format::QUAD));
         },
         [](bool v) -> std::string { return v ? "true" : "false"; },
@@ -363,7 +362,7 @@ auto const_value::mangle() const -> std::string {
             }
             return out;
         },
-        [](const stdx::option<sema::type&>& t) -> std::string {
+        [](const stdx::option<types::type&>& t) -> std::string {
             return t ? t->to_string() : "type";
         },
         [](const const_enum& e) { return fmt::format("{}.{}", e.name, e.value); },

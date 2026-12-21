@@ -25,12 +25,12 @@
 #include "compiler/gir/function.hh"
 #include "compiler/gir/layout.hh"
 #include "compiler/module/module.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/aggregates.hh"
-#include "compiler/sema/type/callables.hh"
-#include "compiler/sema/type/kinds.hh"
-#include "compiler/sema/type/names.hh"
-#include "compiler/sema/type/numbers.hh"
+#include "compiler/types/aggregates.hh"
+#include "compiler/types/callables.hh"
+#include "compiler/types/kinds.hh"
+#include "compiler/types/names.hh"
+#include "compiler/types/numbers.hh"
+#include "compiler/types/type.hh"
 #include "ghoti/config.h"
 #include "support/int128.hh"
 
@@ -49,11 +49,11 @@ namespace {
 
 } // namespace
 
-debug_info::debug_info(llvm::Module&                            mod,
-                       std::string_view                         root_file,
-                       bool                                     optimized,
-                       type_translator&                         types,
-                       stdx::option<const sema::type_name_map&> names)
+debug_info::debug_info(llvm::Module&                             mod,
+                       std::string_view                          root_file,
+                       bool                                      optimized,
+                       type_translator&                          types,
+                       stdx::option<const types::type_name_map&> names)
     : module_{mod}, builder_{mod}, types_{types}, names_{names}, optimized_{optimized} {
     const llvm::Triple triple{mod.getTargetTriple()};
     if (triple.isWindowsMSVCEnvironment()) {
@@ -90,7 +90,7 @@ auto debug_info::declaration_of(const mod::module_t& owner, stdx::option<ast::no
     return {.file = &file, .line = line};
 }
 
-auto debug_info::name_of(const sema::type& type) const -> std::string {
+auto debug_info::name_of(const types::type& type) const -> std::string {
     return type.to_string(names_);
 }
 
@@ -114,10 +114,10 @@ auto debug_info::define_function(llvm::Function& fn, const gir::function& from)
 
     auto*      type{unknown_type_};
     auto       written{llvm::DINode::FlagPrototyped};
-    const auto signature{sema::signature_of(from.get_type())};
+    const auto signature{types::signature_of(from.get_type())};
     if (signature) {
         type = subroutine_type_of(*signature);
-        if (signature->return_type.get_kind() == sema::type_kind::NORETURN) {
+        if (signature->return_type.get_kind() == types::type_kind::NORETURN) {
             written |= llvm::DINode::FlagNoReturn;
         }
     }
@@ -177,14 +177,14 @@ auto debug_info::describe_variable(llvm::DILocalScope&            scope,
 
 auto debug_info::finalize() -> void { builder_.finalize(); }
 
-auto debug_info::type_of(const sema::type& type) -> llvm::DIType* {
+auto debug_info::type_of(const types::type& type) -> llvm::DIType* {
     if (const auto found{made_.find(&type)}; found != made_.end()) { return found->second; }
     auto* made{make_type(type)};
     made_.insert_or_assign(&type, made);
     return made;
 }
 
-auto debug_info::subroutine_type_of(const sema::types::function& fn) -> llvm::DISubroutineType* {
+auto debug_info::subroutine_type_of(const types::function& fn) -> llvm::DISubroutineType* {
     std::vector<llvm::Metadata*> elements{type_of(fn.return_type)};
     for (const auto param : fn.params) {
         // A parameter with no runtime value isn't passed
@@ -247,15 +247,15 @@ auto debug_info::pair_of(std::string_view                           name,
     return builder_.replaceTemporary(llvm::TempMDNode{composite}, made);
 }
 
-auto debug_info::make_type(const sema::type& type) -> llvm::DIType* {
-    using enum sema::type_kind;
+auto debug_info::make_type(const types::type& type) -> llvm::DIType* {
+    using enum types::type_kind;
     const auto name{name_of(type)};
     switch (type.get_kind()) {
     case INT:
     case ISIZE:
     case USIZE: {
-        const auto encoding{sema::is_signed_integer(type) ? llvm::dwarf::DW_ATE_signed
-                                                          : llvm::dwarf::DW_ATE_unsigned};
+        const auto encoding{types::is_signed_integer(type) ? llvm::dwarf::DW_ATE_signed
+                                                           : llvm::dwarf::DW_ATE_unsigned};
         return builder_.createBasicType(as_ref(name), size_bits(types_.translate(type)), encoding);
     }
     case BOOL: return builder_.createBasicType("bool", 8, llvm::dwarf::DW_ATE_boolean);
@@ -276,18 +276,18 @@ auto debug_info::make_type(const sema::type& type) -> llvm::DIType* {
                            {"vtable", pointer_to(nullptr, "")},
                            translated);
         }
-        const auto pointee{sema::pointee_of(type)};
+        const auto pointee{types::pointee_of(type)};
         return pointer_to(pointee ? type_of(*pointee) : nullptr, name);
     }
     case FUNCTION: {
         auto* translated{types_.translate(type)};
-        if (translated->isStructTy() && sema::is_erased_fn(type)) {
+        if (translated->isStructTy() && types::is_erased_fn(type)) {
             return pair_of(name,
                            {"ctx", pointer_to(nullptr, "")},
                            {"code", pointer_to(nullptr, "")},
                            translated);
         }
-        const auto signature{sema::signature_of(type)};
+        const auto signature{types::signature_of(type)};
         if (!translated->isPointerTy() || !signature) {
             return builder_.createUnspecifiedType(as_ref(name));
         }
@@ -295,7 +295,7 @@ auto debug_info::make_type(const sema::type& type) -> llvm::DIType* {
     }
     case NULLPTR: return pointer_to(nullptr, name);
     case SLICE:   {
-        const auto& slice{type.get_data().as<sema::types::slice>()};
+        const auto& slice{type.get_data().as<types::slice>()};
         return pair_of(name,
                        {"ptr", pointer_to(type_of(slice.underlying), "")},
                        {"len",
@@ -305,7 +305,7 @@ auto debug_info::make_type(const sema::type& type) -> llvm::DIType* {
                        types_.translate(type));
     }
     case ARRAY: {
-        const auto& array{type.get_data().as<sema::types::array>()};
+        const auto& array{type.get_data().as<types::array>()};
         auto*       translated{types_.translate(type)};
         auto*       element{type_of(array.underlying)};
         if (element == nullptr) { element = builder_.createUnspecifiedType("void"); }
@@ -318,7 +318,7 @@ auto debug_info::make_type(const sema::type& type) -> llvm::DIType* {
                 builder_.getOrCreateSubrange(0, static_cast<i64>(count)))}));
     }
     case VECTOR: {
-        const auto& vector{type.get_data().as<sema::types::vector>()};
+        const auto& vector{type.get_data().as<types::vector>()};
         auto*       translated{types_.translate(type)};
         // Lanes are packed at their own width, so a `bool` or `u3` lane is 1 or 3 bits here
         auto* lane{llvm::cast<llvm::FixedVectorType>(translated)->getElementType()};
@@ -326,9 +326,9 @@ auto debug_info::make_type(const sema::type& type) -> llvm::DIType* {
         if (lane->isIntegerTy() && element != nullptr &&
             element->getSizeInBits() != lane->getIntegerBitWidth()) {
             const auto encoding{
-                vector.underlying.get_kind() == sema::type_kind::BOOL ? llvm::dwarf::DW_ATE_boolean
-                : sema::is_signed_integer(vector.underlying) ? llvm::dwarf::DW_ATE_signed
-                                                             : llvm::dwarf::DW_ATE_unsigned};
+                vector.underlying.get_kind() == types::type_kind::BOOL ? llvm::dwarf::DW_ATE_boolean
+                : types::is_signed_integer(vector.underlying) ? llvm::dwarf::DW_ATE_signed
+                                                              : llvm::dwarf::DW_ATE_unsigned};
             element = builder_.createBasicType(
                 as_ref(name_of(vector.underlying)), lane->getIntegerBitWidth(), encoding);
         }
@@ -338,10 +338,10 @@ auto debug_info::make_type(const sema::type& type) -> llvm::DIType* {
                                          builder_.getOrCreateArray({static_cast<llvm::Metadata*>(
                                              builder_.getOrCreateSubrange(0, vector.len))}));
     }
-    case STRUCT:  return struct_type_of(type, type.get_data().as<sema::types::struct_t>());
-    case UNION:   return union_type_of(type, type.get_data().as<sema::types::union_t>());
-    case ENUM:    return enum_type_of(type, type.get_data().as<sema::types::enum_t>());
-    case CLOSURE: return closure_type_of(type, type.get_data().as<sema::types::closure_t>());
+    case STRUCT:  return struct_type_of(type, type.get_data().as<types::struct_t>());
+    case UNION:   return union_type_of(type, type.get_data().as<types::union_t>());
+    case ENUM:    return enum_type_of(type, type.get_data().as<types::enum_t>());
+    case CLOSURE: return closure_type_of(type, type.get_data().as<types::closure_t>());
     case DYN:
         return pair_of(name,
                        {"data", pointer_to(nullptr, "")},
@@ -354,7 +354,7 @@ auto debug_info::make_type(const sema::type& type) -> llvm::DIType* {
     }
 }
 
-auto debug_info::struct_type_of(const sema::type& type, const sema::types::struct_t& s)
+auto debug_info::struct_type_of(const types::type& type, const types::struct_t& s)
     -> llvm::DIType* {
     const auto name{name_of(type)};
     auto*      translated{types_.translate(type)};
@@ -383,7 +383,7 @@ auto debug_info::struct_type_of(const sema::type& type, const sema::types::struc
         for (usize i{0}; i < s.fields.size(); ++i) {
             const auto field{s.fields[i]};
             if (!field) { continue; }
-            const auto bits{sema::packed_field_bits(*field, ptr_bits)};
+            const auto bits{types::packed_field_bits(*field, ptr_bits)};
             if (!bits || *bits == 0) { continue; }
             members.emplace_back(
                 builder_.createBitFieldMemberType(composite,
@@ -391,7 +391,7 @@ auto debug_info::struct_type_of(const sema::type& type, const sema::types::struc
                                                   at.file,
                                                   at.line,
                                                   *bits,
-                                                  sema::packed_field_offset(s, i, ptr_bits),
+                                                  types::packed_field_offset(s, i, ptr_bits),
                                                   0,
                                                   llvm::DINode::FlagZero,
                                                   type_of(*field)));
@@ -426,11 +426,11 @@ auto debug_info::struct_type_of(const sema::type& type, const sema::types::struc
     return builder_.replaceTemporary(llvm::TempMDNode{composite}, made);
 }
 
-auto debug_info::overlay_of(const sema::type&           type,
-                            const sema::types::union_t& u,
-                            std::string_view            name,
-                            u64                         size,
-                            u32                         align) -> llvm::DICompositeType* {
+auto debug_info::overlay_of(const types::type&    type,
+                            const types::union_t& u,
+                            std::string_view      name,
+                            u64                   size,
+                            u32                   align) -> llvm::DICompositeType* {
     const auto at{declaration_of(u.enclosing, u.node)};
     auto*      composite{builder_.createReplaceableCompositeType(
         llvm::dwarf::DW_TAG_union_type, as_ref(name), at.file, at.file, at.line, 0, size, align)};
@@ -447,7 +447,7 @@ auto debug_info::overlay_of(const sema::type&           type,
         const std::string field_name{i < u.field_names.size() ? std::string{u.field_names[i]}
                                                               : fmt::format("{}", i)};
         if (u.is_bit_packed()) {
-            const auto bits{sema::packed_field_bits(*field, ptr_bits)};
+            const auto bits{types::packed_field_bits(*field, ptr_bits)};
             if (!bits || *bits == 0) { continue; }
             members.emplace_back(builder_.createBitFieldMemberType(composite,
                                                                    field_name,
@@ -476,8 +476,7 @@ auto debug_info::overlay_of(const sema::type&           type,
     return builder_.replaceTemporary(llvm::TempMDNode{composite}, made);
 }
 
-auto debug_info::union_type_of(const sema::type& type, const sema::types::union_t& u)
-    -> llvm::DIType* {
+auto debug_info::union_type_of(const types::type& type, const types::union_t& u) -> llvm::DIType* {
     const auto name{name_of(type)};
     auto*      translated{types_.translate(type)};
     const auto size{size_bits(translated)};
@@ -538,13 +537,12 @@ auto debug_info::union_type_of(const sema::type& type, const sema::types::union_
     return builder_.replaceTemporary(llvm::TempMDNode{composite}, made);
 }
 
-auto debug_info::enum_type_of(const sema::type& type, const sema::types::enum_t& e)
-    -> llvm::DIType* {
+auto debug_info::enum_type_of(const types::type& type, const types::enum_t& e) -> llvm::DIType* {
     const auto name{name_of(type)};
     auto*      translated{types_.translate(type)};
     const auto at{declaration_of(e.enclosing, e.node)};
     const auto bits{static_cast<u32>(size_bits(translated))};
-    const bool is_signed{sema::is_signed_integer(e.underlying)};
+    const bool is_signed{types::is_signed_integer(e.underlying)};
 
     std::vector<llvm::Metadata*> variants;
     for (usize i{0}; i < e.variant_names.size(); ++i) {
@@ -564,7 +562,7 @@ auto debug_info::enum_type_of(const sema::type& type, const sema::types::enum_t&
                                           type_of(e.underlying));
 }
 
-auto debug_info::closure_type_of(const sema::type& type, const sema::types::closure_t& c)
+auto debug_info::closure_type_of(const types::type& type, const types::closure_t& c)
     -> llvm::DIType* {
     const auto name{name_of(type)};
     auto*      translated{llvm::cast<llvm::StructType>(types_.translate(type))};

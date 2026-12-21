@@ -24,9 +24,7 @@
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/layout.hh"
 #include "compiler/gir/semantics.hh"
-#include "compiler/ip/index.hh"
 #include "compiler/module/sema/error.hh"
-#include "compiler/sema/alignment.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/messages.hh"
@@ -34,12 +32,14 @@
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/context.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/aggregates.hh"
-#include "compiler/sema/type/kinds.hh"
-#include "compiler/sema/type/numbers.hh"
-#include "compiler/sema/type/vectors.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/aggregates.hh"
+#include "compiler/types/alignment.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/kinds.hh"
+#include "compiler/types/numbers.hh"
+#include "compiler/types/type.hh"
+#include "compiler/types/vectors.hh"
 #include "decls.hh"
 #include "support/big_int.hh"
 #include "support/float128.hh"
@@ -71,7 +71,7 @@ namespace {
 
 } // namespace
 
-auto intern_int(ip::pool& pool, const big_int& value, sema::type& type) -> ip::index {
+auto intern_int(ip::pool& pool, const big_int& value, types::type& type) -> ip::index {
     if (const auto small{value.to_i128()}) {
         if (*small >= static_cast<i128>(std::numeric_limits<i64>::min()) &&
             *small <= static_cast<i128>(std::numeric_limits<i64>::max())) {
@@ -113,10 +113,10 @@ auto wrap_int(const big_int& value, u64 bits, bool is_signed) -> big_int {
 
 auto type_checks::analyze_int_value(inst_id inst) -> result<operand> {
     const big_int value{static_cast<u128>(a_.mod().data_of(inst).int_value)};
-    return intern_int(a_.comp_.constants(), value, a_.builtin(sema::type_kind::COMPTIME_INT));
+    return intern_int(a_.comp_.constants(), value, a_.builtin(types::type_kind::COMPTIME_INT));
 }
 
-auto type_checks::negated_to_fit(inst_id inst, const big_int& value, const sema::type& type) const
+auto type_checks::negated_to_fit(inst_id inst, const big_int& value, const types::type& type) const
     -> bool {
     const inst_id next{std::to_underlying(inst) + 1};
     if (std::to_underlying(next) >= a_.mod().instruction_count() ||
@@ -125,7 +125,7 @@ auto type_checks::negated_to_fit(inst_id inst, const big_int& value, const sema:
     }
 
     return a_.mod().data_of(next).un.operand == inst_ref(inst) &&
-           sema::comptime_int_fits(-value, type, a_.comp_.ptr_bits());
+           types::comptime_int_fits(-value, type, a_.comp_.ptr_bits());
 }
 
 auto type_checks::analyze_int_lit(inst_id inst) -> result<operand> {
@@ -143,13 +143,13 @@ auto type_checks::analyze_int_lit(inst_id inst) -> result<operand> {
     // An unsuffixed character is an untyped integer that defaults to a code point's width
     if (!sized && !width) {
         auto& untyped{(bits & flags::INT_CHAR) != 0 ? ctx.get_char_constant()
-                                                    : a_.builtin(sema::type_kind::COMPTIME_INT)};
+                                                    : a_.builtin(types::type_kind::COMPTIME_INT)};
         return intern_int(a_.comp_.constants(), value, untyped);
     }
 
-    auto& type{sized ? a_.builtin(is_signed ? sema::type_kind::ISIZE : sema::type_kind::USIZE)
+    auto& type{sized ? a_.builtin(is_signed ? types::type_kind::ISIZE : types::type_kind::USIZE)
                      : ctx.get_int(static_cast<u16>(*width), is_signed)};
-    if (!sema::comptime_int_fits(value, type, a_.comp_.ptr_bits()) &&
+    if (!types::comptime_int_fits(value, type, a_.comp_.ptr_bits()) &&
         !negated_to_fit(inst, value, type)) {
         return a_.comp_.report(a_.u_,
                                src,
@@ -180,14 +180,14 @@ auto type_checks::analyze_float_lit(inst_id inst) -> result<operand> {
         }
     }
 
-    auto& type{[&] -> sema::type& {
-        if (!suffix) { return a_.builtin(sema::type_kind::COMPTIME_FLOAT); }
+    auto& type{[&] -> types::type& {
+        if (!suffix) { return a_.builtin(types::type_kind::COMPTIME_FLOAT); }
         switch (*suffix) {
-        case float_format::HALF:   return a_.builtin(sema::type_kind::F16);
-        case float_format::SINGLE: return a_.builtin(sema::type_kind::F32);
-        case float_format::DOUBLE: return a_.builtin(sema::type_kind::F64);
-        case float_format::X87:    return a_.builtin(sema::type_kind::F80);
-        case float_format::QUAD:   return a_.builtin(sema::type_kind::F128);
+        case float_format::HALF:   return a_.builtin(types::type_kind::F16);
+        case float_format::SINGLE: return a_.builtin(types::type_kind::F32);
+        case float_format::DOUBLE: return a_.builtin(types::type_kind::F64);
+        case float_format::X87:    return a_.builtin(types::type_kind::F80);
+        case float_format::QUAD:   return a_.builtin(types::type_kind::F128);
         }
         UNREACHABLE("Every float format names a type");
     }()};
@@ -210,13 +210,13 @@ auto type_checks::analyze_int_type(inst_id inst) -> result<operand> {
 namespace {
 
 // The mutability a container type's flags spell
-[[nodiscard]] auto container_mutability(u32 bits) noexcept -> sema::types::mutability_modifiers {
-    if ((bits & flags::POLY) != 0) { return sema::types::mut::POLY; }
-    auto mut{(bits & flags::MUT) != 0 ? sema::types::mut::MUTABLE : sema::types::mut::CONSTANT};
+[[nodiscard]] auto container_mutability(u32 bits) noexcept -> types::mutability_modifiers {
+    if ((bits & flags::POLY) != 0) { return types::mut::POLY; }
+    auto mut{(bits & flags::MUT) != 0 ? types::mut::MUTABLE : types::mut::CONSTANT};
 
     // `mut?` is the enclosing function's mutability, which each call supplies
-    if ((bits & flags::POLY) != 0) { mut = sema::types::mut::POLY; }
-    if ((bits & flags::VOLATILE) != 0) { mut = mut | sema::types::mut::VOLATILE; }
+    if ((bits & flags::POLY) != 0) { mut = types::mut::POLY; }
+    if ((bits & flags::VOLATILE) != 0) { mut = mut | types::mut::VOLATILE; }
     return mut;
 }
 
@@ -234,13 +234,13 @@ auto type_checks::analyze_elem_type(inst_id inst, tag t) -> result<operand> {
             return a_.comp_.report(
                 a_.u_, src, sema::error::ILLEGAL_VOLATILE_QUALIFIER, std::move(message));
         }};
-        if (sema::pointee_of(elem) || elem.get_kind() == sema::type_kind::SLICE) {
+        if (types::pointee_of(elem) || elem.get_kind() == types::type_kind::SLICE) {
             return illegal(fmt::format("`volatile` can't qualify '{}' itself; to make what it "
                                        "reaches volatile, put `volatile` after its `^`, `&`, or "
                                        "`[]` (`^volatile T`)",
                                        name));
         }
-        if (elem.get_kind() == sema::type_kind::ARRAY) {
+        if (elem.get_kind() == types::type_kind::ARRAY) {
             return illegal(fmt::format("`volatile` on an array qualifies its elements; write "
                                        "`[N]volatile T` instead of `volatile {}`",
                                        name));
@@ -258,10 +258,10 @@ auto type_checks::analyze_elem_type(inst_id inst, tag t) -> result<operand> {
     }
 
     // A `Ctor(auto)` element is checked where the whole type is used
-    const bool pattern{elem.get_data().is<sema::types::ctor_pattern>()};
+    const bool pattern{elem.get_data().is<types::ctor_pattern>()};
 
     // A slice's elements are stored by value, which a pointer or reference's pointee isn't
-    if ((t == tag::slice_type && !pattern) || elem.get_kind() == sema::type_kind::INTERFACE) {
+    if ((t == tag::slice_type && !pattern) || elem.get_kind() == types::type_kind::INTERFACE) {
         TRY(check_storable(elem, src));
     }
     if (t == tag::slice_type && writes_reference(*a_.record(inst).ref_field())) {
@@ -270,7 +270,7 @@ auto type_checks::analyze_elem_type(inst_id inst, tag t) -> result<operand> {
 
     auto&                         ctx{a_.comp_.ctx()};
     const auto                    mut{container_mutability(bits)};
-    stdx::option<sema::alignment> alignment;
+    stdx::option<types::alignment> alignment;
     if (a_.mod().tag_of(inst) == tag::ptr_type_aligned ||
         a_.mod().tag_of(inst) == tag::slice_type_aligned) {
         auto aligned{a_.record(inst)};
@@ -297,14 +297,14 @@ auto type_checks::analyze_elem_type(inst_id inst, tag t) -> result<operand> {
     }
 }
 
-auto type_checks::alignment_of(ref value_ref, const source& src) -> result<sema::alignment> {
+auto type_checks::alignment_of(ref value_ref, const source& src) -> result<types::alignment> {
     const auto value{TRY(a_.resolve_value(value_ref, src))};
     const auto known{a_.comptime_value(value)};
     return checked_alignment(known ? int_of(a_.comp_.constants(), *known) : stdx::none, src);
 }
 
 auto type_checks::checked_alignment(stdx::option<big_int> number, const source& src)
-    -> result<sema::alignment> {
+    -> result<types::alignment> {
     const auto small{number ? number->to_i128() : stdx::none};
     if (!small || *small <= 0 || *small > (i128{1} << 29) || (*small & (*small - 1)) != 0) {
         return a_.comp_.report(a_.u_,
@@ -312,7 +312,7 @@ auto type_checks::checked_alignment(stdx::option<big_int> number, const source& 
                                sema::error::TYPE_MISMATCH,
                                "An `align(n)` takes a power of two known at compile time");
     }
-    return sema::make_alignment(static_cast<u64>(*small));
+    return types::make_alignment(static_cast<u64>(*small));
 }
 
 auto type_checks::analyze_fn_type(inst_id inst) -> result<operand> {
@@ -337,8 +337,10 @@ auto type_checks::analyze_fn_type(inst_id inst) -> result<operand> {
     }
 
     // Neither end of a function type may be inferred or have no size
-    const auto check{[&](sema::type& type, const source& at, std::string_view end) -> result<void> {
-        if (type.get_kind() == sema::type_kind::AUTO && !is_pattern) {
+    const auto check{[&](types::type&     type,
+                         const source&    at,
+                         std::string_view end) -> result<void> {
+        if (type.get_kind() == types::type_kind::AUTO && !is_pattern) {
             return a_.comp_.report(a_.u_,
                                    at,
                                    sema::error::ILLEGAL_AUTO_USAGE,
@@ -373,7 +375,7 @@ auto type_checks::analyze_tuple_type(inst_id inst) -> result<operand> {
     const auto  bits{rec.u32_field()};
     const bool  spreads{(bits & flags::TUPLE_SPREAD) != 0};
 
-    std::vector<gsl::not_null<sema::type*>> elements;
+    std::vector<gsl::not_null<types::type*>> elements;
     for (usize i{0}; i < refs.size(); ++i) {
         const auto& at{as_inst(refs[i]) ? a_.src_of(*as_inst(refs[i])) : src};
         if (!spreads || i + 1 != refs.size()) {
@@ -397,13 +399,13 @@ auto type_checks::analyze_tuple_type(inst_id inst) -> result<operand> {
     return a_.interned_type(*TRY(tuple_type(elements, (bits & flags::AGG_EXTERN) != 0, src)));
 }
 
-auto type_checks::structural_field(sema::type&      type,
+auto type_checks::structural_field(types::type&     type,
                                    std::string_view label,
                                    bool             is_extern,
-                                   const source&    src) -> result<gsl::not_null<sema::type*>> {
+                                   const source&    src) -> result<gsl::not_null<types::type*>> {
     auto& field{*a_.comp_.ctx().pool.value_type(type)};
     if (field.is_poison()) { return stdx::err{stop::POISON}; }
-    if (field.get_kind() == sema::type_kind::AUTO) {
+    if (field.get_kind() == types::type_kind::AUTO) {
         return a_.comp_.report(a_.u_,
                                src,
                                sema::error::ILLEGAL_AUTO_USAGE,
@@ -416,10 +418,10 @@ auto type_checks::structural_field(sema::type&      type,
     return &field;
 }
 
-auto type_checks::tuple_type(gsl::span<const gsl::not_null<sema::type*>> elements,
-                             bool                                        is_extern,
-                             const source& src) -> result<gsl::not_null<sema::type*>> {
-    std::vector<gsl::not_null<sema::type*>> held;
+auto type_checks::tuple_type(gsl::span<const gsl::not_null<types::type*>> elements,
+                             bool                                         is_extern,
+                             const source& src) -> result<gsl::not_null<types::type*>> {
+    std::vector<gsl::not_null<types::type*>> held;
     for (usize i{0}; i < elements.size(); ++i) {
         held.emplace_back(TRY(
             structural_field(*elements[i], fmt::format("Tuple element {}", i), is_extern, src)));
@@ -427,10 +429,10 @@ auto type_checks::tuple_type(gsl::span<const gsl::not_null<sema::type*>> element
     return &a_.comp_.ctx().get_tuple(held, is_extern);
 }
 
-auto type_checks::anonymous_struct_type(gsl::span<const std::string_view>           names,
-                                        gsl::span<const gsl::not_null<sema::type*>> fields,
-                                        const source& src) -> result<gsl::not_null<sema::type*>> {
-    std::vector<gsl::not_null<sema::type*>> held;
+auto type_checks::anonymous_struct_type(gsl::span<const std::string_view>            names,
+                                        gsl::span<const gsl::not_null<types::type*>> fields,
+                                        const source& src) -> result<gsl::not_null<types::type*>> {
+    std::vector<gsl::not_null<types::type*>> held;
     for (usize i{0}; i < fields.size(); ++i) {
         held.emplace_back(
             TRY(structural_field(*fields[i], fmt::format("Field '{}'", names[i]), false, src)));
@@ -438,25 +440,21 @@ auto type_checks::anonymous_struct_type(gsl::span<const std::string_view>       
     return &a_.comp_.ctx().get_anonymous_struct(names, held);
 }
 
-auto type_checks::holds_resolving(const sema::type& type) -> bool {
-    const sema::type* held{&type};
-    while (const auto arr{held->get_data().as_opt<sema::types::array>()}) {
-        held = &arr->underlying;
-    }
-    if (const auto fields{sema::structural_of(*held)}) {
+auto type_checks::holds_resolving(const types::type& type) -> bool {
+    const types::type* held{&type};
+    while (const auto arr{held->get_data().as_opt<types::array>()}) { held = &arr->underlying; }
+    if (const auto fields{types::structural_of(*held)}) {
         return std::ranges::any_of(
-            fields->fields, [&](stdx::option<sema::type&> e) { return holds_resolving(*e); });
+            fields->fields, [&](stdx::option<types::type&> e) { return holds_resolving(*e); });
     }
     const auto n{a_.comp_.nominal_of(*held)};
     return n && n->state == nominal_state::FIELDS_RESOLVING;
 }
 
-auto type_checks::require_held_fields(sema::type& type, const source& src) -> result<void> {
-    sema::type* held{&type};
-    while (const auto arr{held->get_data().as_opt<sema::types::array>()}) {
-        held = &arr->underlying;
-    }
-    if (const auto fields{sema::structural_of(*held)}) {
+auto type_checks::require_held_fields(types::type& type, const source& src) -> result<void> {
+    types::type* held{&type};
+    while (const auto arr{held->get_data().as_opt<types::array>()}) { held = &arr->underlying; }
+    if (const auto fields{types::structural_of(*held)}) {
         for (const auto element : fields->fields) { TRY(require_held_fields(*element, src)); }
         return {};
     }
@@ -467,15 +465,13 @@ auto type_checks::require_held_fields(sema::type& type, const source& src) -> re
     return a_.comp_.require_fields(a_.u_, src, *held);
 }
 
-auto type_checks::resolve_anonymous_element(sema::type& elem, const source& src) -> result<void> {
+auto type_checks::resolve_anonymous_element(types::type& elem, const source& src) -> result<void> {
     // An element type written in the slice or array, as `[]struct { ... }`, has nothing else to
     // resolve it, though a field needs no layout of a slice's elements, which may still be
     // resolving, and resolves an array's elements itself
     if (a_.comp_.resolving_fields()) { return {}; }
-    sema::type* held{&elem};
-    while (const auto arr{held->get_data().as_opt<sema::types::array>()}) {
-        held = &arr->underlying;
-    }
+    types::type* held{&elem};
+    while (const auto arr{held->get_data().as_opt<types::array>()}) { held = &arr->underlying; }
     const auto n{a_.comp_.nominal_of(*held)};
     if (!n || n->state != nominal_state::DECLARED || !a_.comp_.is_anonymous(*held)) { return {}; }
     return a_.comp_.require_fields(a_.u_, src, *held);
@@ -496,7 +492,7 @@ auto type_checks::analyze_array_type(inst_id inst) -> result<operand> {
     }
     const auto len{TRY(array_length(*len_ref, src))};
     TRY(resolve_anonymous_element(elem, src));
-    if (!elem.get_data().is<sema::types::ctor_pattern>()) {
+    if (!elem.get_data().is<types::ctor_pattern>()) {
         TRY(check_storable(elem, src));
         TRY(check_inhabited(elem, src));
     }
@@ -505,9 +501,9 @@ auto type_checks::analyze_array_type(inst_id inst) -> result<operand> {
 
     // Past 2^48 bytes no target can address the array, and sizes start overflowing
     constexpr u128 MAX_ARRAY_BYTES{u128{1} << 48U};
-    const bool     scalar{sema::is_numeric(elem.get_kind()) ||
-                          elem.get_kind() == sema::type_kind::BOOL ||
-                          elem.get_kind() == sema::type_kind::POINTER};
+    const bool     scalar{types::is_numeric(elem.get_kind()) ||
+                          elem.get_kind() == types::type_kind::BOOL ||
+                          elem.get_kind() == types::type_kind::POINTER};
     const auto     elem_bytes{
         scalar ? gir::size_of(elem,
                               codegen::type_layout::resolve(a_.comp_.ctx().target_opts.triple_str))
@@ -534,7 +530,7 @@ auto type_checks::array_length(ref len_ref, const source& src) -> result<usize> 
     }
 
     const auto len{TRY(known)};
-    auto&      usize_type{a_.builtin(sema::type_kind::USIZE)};
+    auto&      usize_type{a_.builtin(types::type_kind::USIZE)};
     const auto coerced{TRY(a_.coerce_to(len, usize_type, src, {.what = use_site::kind::STORE}))};
     const auto value{int_of(a_.comp_.constants(), TRY(a_.require_comptime(coerced, src)))};
     const auto small{value ? value->to_u128() : stdx::none};
@@ -552,26 +548,27 @@ auto type_checks::array_length(ref len_ref, const source& src) -> result<usize> 
 namespace {
 
 // A vector in a C signature passes like `__m128` / `__m256` / `__m512`, which no other width has
-[[nodiscard]] auto nonabi_vector(const sema::type& t, u32 ptr_bits)
-    -> stdx::option<const sema::type&> {
-    const auto scan{[ptr_bits](const sema::type& inner) { return nonabi_vector(inner, ptr_bits); }};
+[[nodiscard]] auto nonabi_vector(const types::type& t, u32 ptr_bits)
+    -> stdx::option<const types::type&> {
+    const auto scan{
+        [ptr_bits](const types::type& inner) { return nonabi_vector(inner, ptr_bits); }};
     return t.get_data().visit(
-        [&t, ptr_bits](sema::types::vector vec) -> stdx::option<const sema::type&> {
-            const auto bits{sema::vector_bits(vec, ptr_bits)};
+        [&t, ptr_bits](types::vector vec) -> stdx::option<const types::type&> {
+            const auto bits{types::vector_bits(vec, ptr_bits)};
             if (bits == 128 || bits == 256 || bits == 512) { return stdx::none; }
             return t;
         },
-        [&scan](sema::types::pointer p) { return scan(p.underlying); },
-        [&scan](sema::types::reference r) { return scan(r.underlying); },
-        [&scan](sema::types::slice sl) { return scan(sl.underlying); },
-        [&scan](sema::types::array ar) { return scan(ar.underlying); },
-        [&scan](sema::types::function fn) -> stdx::option<const sema::type&> {
+        [&scan](types::pointer p) { return scan(p.underlying); },
+        [&scan](types::reference r) { return scan(r.underlying); },
+        [&scan](types::slice sl) { return scan(sl.underlying); },
+        [&scan](types::array ar) { return scan(ar.underlying); },
+        [&scan](types::function fn) -> stdx::option<const types::type&> {
             for (const auto param : fn.params) {
                 if (const auto found{scan(*param)}) { return found; }
             }
             return scan(fn.return_type);
         },
-        [](const auto&) -> stdx::option<const sema::type&> { return stdx::none; });
+        [](const auto&) -> stdx::option<const types::type&> { return stdx::none; });
 }
 
 // The numbers an `extern` boundary can carry
@@ -586,16 +583,16 @@ struct abi_holdings {
     bool reference{false};
 };
 
-auto scan_holdings(const sema::type& t, abi_holdings& found) -> void {
-    t.get_data().visit([&](const sema::types::dyn_t&) { found.dyn = true; },
-                       [&](const sema::types::reference& r) {
+auto scan_holdings(const types::type& t, abi_holdings& found) -> void {
+    t.get_data().visit([&](const types::dyn_t&) { found.dyn = true; },
+                       [&](const types::reference& r) {
                            found.reference = true;
                            scan_holdings(r.underlying, found);
                        },
-                       [&](const sema::types::pointer& p) { scan_holdings(p.underlying, found); },
-                       [&](const sema::types::slice& s) { scan_holdings(s.underlying, found); },
-                       [&](const sema::types::array& a) { scan_holdings(a.underlying, found); },
-                       [&](const sema::types::function& fn) {
+                       [&](const types::pointer& p) { scan_holdings(p.underlying, found); },
+                       [&](const types::slice& s) { scan_holdings(s.underlying, found); },
+                       [&](const types::array& a) { scan_holdings(a.underlying, found); },
+                       [&](const types::function& fn) {
                            if (fn.erased) { found.erased_fn = true; }
                            for (const auto param : fn.params) { scan_holdings(*param, found); }
                            scan_holdings(fn.return_type, found);
@@ -605,22 +602,22 @@ auto scan_holdings(const sema::type& t, abi_holdings& found) -> void {
 
 // A number C has no matching type for, here or inside what the type points at. Off x86, `f80`
 // is software, and C has no 80-bit type to match
-auto holds_nonabi_scalar(const sema::type& t, bool native_f80) -> bool {
-    if (const auto i{sema::as_integer(t)}; i && t.get_kind() == sema::type_kind::INT) {
+auto holds_nonabi_scalar(const types::type& t, bool native_f80) -> bool {
+    if (const auto i{types::as_integer(t)}; i && t.get_kind() == types::type_kind::INT) {
         if (i->bits != 8 && i->bits != 16 && i->bits != 32 && i->bits != 64) { return true; }
     }
-    if (t.get_kind() == sema::type_kind::F80 && !native_f80) { return true; }
-    if (t.get_kind() == sema::type_kind::F16 || t.get_kind() == sema::type_kind::F128) {
+    if (t.get_kind() == types::type_kind::F80 && !native_f80) { return true; }
+    if (t.get_kind() == types::type_kind::F16 || t.get_kind() == types::type_kind::F128) {
         return true;
     }
 
     const auto inner{
-        [native_f80](const sema::type& u) { return holds_nonabi_scalar(u, native_f80); }};
-    return t.get_data().visit([&](const sema::types::reference& r) { return inner(r.underlying); },
-                              [&](const sema::types::pointer& p) { return inner(p.underlying); },
-                              [&](const sema::types::slice& s) { return inner(s.underlying); },
-                              [&](const sema::types::array& a) { return inner(a.underlying); },
-                              [&](const sema::types::function& fn) {
+        [native_f80](const types::type& u) { return holds_nonabi_scalar(u, native_f80); }};
+    return t.get_data().visit([&](const types::reference& r) { return inner(r.underlying); },
+                              [&](const types::pointer& p) { return inner(p.underlying); },
+                              [&](const types::slice& s) { return inner(s.underlying); },
+                              [&](const types::array& a) { return inner(a.underlying); },
+                              [&](const types::function& fn) {
                                   return std::ranges::any_of(
                                              fn.params,
                                              [&](const auto param) { return inner(*param); }) ||
@@ -630,27 +627,27 @@ auto holds_nonabi_scalar(const sema::type& t, bool native_f80) -> bool {
 }
 
 // What C passes in a way only a modeled ABI lowers: an aggregate, view or erased callable
-auto passes_aggregate_by_value(const sema::type& t) -> bool {
-    if (sema::is_generic_type(t)) { return false; }
+auto passes_aggregate_by_value(const types::type& t) -> bool {
+    if (types::is_generic_type(t)) { return false; }
     return t.get_data().visit(
-        [](const sema::types::struct_t& s) { return !s.is_bit_packed() && !s.fields.empty(); },
-        [](const sema::types::union_t& u) { return !u.is_bit_packed() && !u.fields.empty(); },
-        [](const sema::types::array& arr) { return arr.len > 0 || arr.null_terminated; },
-        [](const sema::types::slice&) { return true; },
-        [](const sema::types::closure_t&) { return true; },
-        [](const sema::types::function& fn) { return fn.erased; },
+        [](const types::struct_t& s) { return !s.is_bit_packed() && !s.fields.empty(); },
+        [](const types::union_t& u) { return !u.is_bit_packed() && !u.fields.empty(); },
+        [](const types::array& arr) { return arr.len > 0 || arr.null_terminated; },
+        [](const types::slice&) { return true; },
+        [](const types::closure_t&) { return true; },
+        [](const types::function& fn) { return fn.erased; },
         [](const auto&) { return false; });
 }
 
 } // namespace
 
-auto unmodeled_c_abi(const sema::context& ctx, const sema::type& fn_type)
+auto unmodeled_c_abi(const sema::context& ctx, const types::type& fn_type)
     -> stdx::option<std::string> {
-    const auto fn{fn_type.get_data().as_opt<sema::types::function>()};
+    const auto fn{fn_type.get_data().as_opt<types::function>()};
     if (!fn || fn->conv == ast::calling_convention::AUTO) { return stdx::none; }
     if (ctx.backend->has_c_abi_model(fn->conv, ctx.target_opts.triple_str)) { return stdx::none; }
 
-    stdx::option<const sema::type&> offender;
+    stdx::option<const types::type&> offender;
     if (passes_aggregate_by_value(fn->return_type)) { offender = fn->return_type; }
     for (const auto param : fn->params) {
         if (!offender && passes_aggregate_by_value(*param)) { offender = *param; }
@@ -663,7 +660,7 @@ auto unmodeled_c_abi(const sema::context& ctx, const sema::type& fn_type)
                        codegen::resolve_target_triple(ctx.target_opts.triple_str).str());
 }
 
-auto type_checks::check_c_abi_model(const sema::type& fn_type, const source& src) -> result<void> {
+auto type_checks::check_c_abi_model(const types::type& fn_type, const source& src) -> result<void> {
     const auto problem{unmodeled_c_abi(a_.comp_.ctx(), fn_type)};
     if (!problem) { return {}; }
     return a_.comp_.report(a_.u_, src, sema::error::UNSUPPORTED_TARGET, *problem);
@@ -674,7 +671,7 @@ auto type_checks::native_f80() const -> bool {
     return arch == "x86_64" || arch == "x86";
 }
 
-auto type_checks::check_extern_scalars(const sema::type& type, const source& src) -> result<void> {
+auto type_checks::check_extern_scalars(const types::type& type, const source& src) -> result<void> {
     if (!holds_nonabi_scalar(type, native_f80())) { return {}; }
     return a_.comp_.report(a_.u_,
                            src,
@@ -684,10 +681,10 @@ auto type_checks::check_extern_scalars(const sema::type& type, const source& src
                                        EXTERN_SCALARS));
 }
 
-auto type_checks::check_extern_field(const sema::type& type,
-                                     std::string_view  kind,
-                                     std::string_view  name,
-                                     const source&     src) -> result<void> {
+auto type_checks::check_extern_field(const types::type& type,
+                                     std::string_view   kind,
+                                     std::string_view   name,
+                                     const source&      src) -> result<void> {
     abi_holdings found;
     scan_holdings(type, found);
     const auto refuse{[&](std::string message) -> result<void> {
@@ -726,9 +723,9 @@ auto type_checks::check_extern_field(const sema::type& type,
     return check_extern_type(type, src);
 }
 
-auto type_checks::reject_type_holding(const sema::type& type, const source& src) -> result<void> {
+auto type_checks::reject_type_holding(const types::type& type, const source& src) -> result<void> {
     // A `type` itself has its own message where it is bound
-    if (type.get_kind() == sema::type_kind::TYPE || !sema::holds_type_values(type)) { return {}; }
+    if (type.get_kind() == types::type_kind::TYPE || !types::holds_type_values(type)) { return {}; }
     return a_.comp_.report(
         a_.u_,
         src,
@@ -739,10 +736,10 @@ auto type_checks::reject_type_holding(const sema::type& type, const source& src)
                     a_.comp_.ctx().type_display_name(type)));
 }
 
-auto type_checks::reject_pattern(const sema::type& type, const source& src) -> result<void> {
+auto type_checks::reject_pattern(const types::type& type, const source& src) -> result<void> {
     // A `Ctor(auto)` pattern types what it's given, behind views or not
-    for (stdx::option<const sema::type&> at{type}; at;) {
-        if (const auto pattern{at->get_data().as_opt<sema::types::ctor_pattern>()}) {
+    for (stdx::option<const types::type&> at{type}; at;) {
+        if (const auto pattern{at->get_data().as_opt<types::ctor_pattern>()}) {
             return a_.comp_.report(
                 a_.u_,
                 src,
@@ -752,20 +749,20 @@ auto type_checks::reject_pattern(const sema::type& type, const source& src) -> r
                             "or a view's elements",
                             pattern->display));
         }
-        if (const auto arr{at->get_data().as_opt<sema::types::array>()}) {
+        if (const auto arr{at->get_data().as_opt<types::array>()}) {
             at = arr->underlying;
-        } else if (const auto s{at->get_data().as_opt<sema::types::slice>()}) {
+        } else if (const auto s{at->get_data().as_opt<types::slice>()}) {
             at = s->underlying;
         } else {
-            at = sema::pointee_of(*at);
+            at = types::pointee_of(*at);
         }
     }
     return {};
 }
 
-auto type_checks::check_storable(const sema::type& type, const source& src) -> result<void> {
+auto type_checks::check_storable(const types::type& type, const source& src) -> result<void> {
     auto& ctx{a_.comp_.ctx()};
-    if (type.get_kind() == sema::type_kind::INTERFACE) {
+    if (type.get_kind() == types::type_kind::INTERFACE) {
         const auto name{ctx.type_display_name(type)};
         return a_.comp_.report(
             a_.u_,
@@ -779,7 +776,7 @@ auto type_checks::check_storable(const sema::type& type, const source& src) -> r
                         name));
     }
 
-    if (type.get_kind() == sema::type_kind::DYN) {
+    if (type.get_kind() == types::type_kind::DYN) {
         const auto name{ctx.type_display_name(type)};
         return a_.comp_.report(
             a_.u_,
@@ -792,13 +789,13 @@ auto type_checks::check_storable(const sema::type& type, const source& src) -> r
     TRY(check_sized(type, "stored by value; use a pointer to it instead", src));
 
     // Only a parameter infers its elements' type from what it is given
-    const auto element{[](const sema::type& t) -> stdx::option<const sema::type&> {
-        if (const auto arr{t.get_data().as_opt<sema::types::array>()}) { return arr->underlying; }
-        if (const auto s{t.get_data().as_opt<sema::types::slice>()}) { return s->underlying; }
+    const auto element{[](const types::type& t) -> stdx::option<const types::type&> {
+        if (const auto arr{t.get_data().as_opt<types::array>()}) { return arr->underlying; }
+        if (const auto s{t.get_data().as_opt<types::slice>()}) { return s->underlying; }
         return stdx::none;
     }};
     for (auto elem{element(type)}; elem; elem = element(*elem)) {
-        if (elem->get_kind() == sema::type_kind::AUTO) {
+        if (elem->get_kind() == types::type_kind::AUTO) {
             return a_.comp_.report(
                 a_.u_,
                 src,
@@ -808,11 +805,9 @@ auto type_checks::check_storable(const sema::type& type, const source& src) -> r
     }
 
     // `undefined`'s own type has no runtime representation, also as an array's elements
-    const sema::type* leaf{&type};
-    while (const auto arr{leaf->get_data().as_opt<sema::types::array>()}) {
-        leaf = &arr->underlying;
-    }
-    if (leaf->get_kind() == sema::type_kind::UNDEFINED) {
+    const types::type* leaf{&type};
+    while (const auto arr{leaf->get_data().as_opt<types::array>()}) { leaf = &arr->underlying; }
+    if (leaf->get_kind() == types::type_kind::UNDEFINED) {
         return a_.comp_.report(a_.u_,
                                src,
                                sema::error::COMPILE_TIME_ONLY_VALUE,
@@ -823,12 +818,10 @@ auto type_checks::check_storable(const sema::type& type, const source& src) -> r
     return {};
 }
 
-auto type_checks::check_inhabited(const sema::type& type, const source& src) -> result<void> {
-    const sema::type* leaf{&type};
-    while (const auto arr{leaf->get_data().as_opt<sema::types::array>()}) {
-        leaf = &arr->underlying;
-    }
-    if (leaf->get_kind() != sema::type_kind::NORETURN) { return {}; }
+auto type_checks::check_inhabited(const types::type& type, const source& src) -> result<void> {
+    const types::type* leaf{&type};
+    while (const auto arr{leaf->get_data().as_opt<types::array>()}) { leaf = &arr->underlying; }
+    if (leaf->get_kind() != types::type_kind::NORETURN) { return {}; }
     return a_.comp_.report(a_.u_,
                            src,
                            sema::error::TYPE_MISMATCH,
@@ -840,8 +833,8 @@ auto type_checks::writes_reference(ref r) const -> bool {
     return inst && a_.mod().tag_of(*inst) == tag::ref_type;
 }
 
-auto type_checks::check_element(const sema::type& type, const source& src) -> result<void> {
-    if (type.get_kind() != sema::type_kind::REFERENCE) { return {}; }
+auto type_checks::check_element(const types::type& type, const source& src) -> result<void> {
+    if (type.get_kind() != types::type_kind::REFERENCE) { return {}; }
     return a_.comp_.report(
         a_.u_,
         src,
@@ -849,7 +842,7 @@ auto type_checks::check_element(const sema::type& type, const source& src) -> re
         "an array or slice element cannot be a reference; use a raw pointer (`^T`)");
 }
 
-auto type_checks::zero_is_value(const sema::type& type) -> bool {
+auto type_checks::zero_is_value(const types::type& type) -> bool {
     // A type still being resolved is taken on trust
     if (const auto n{a_.comp_.nominal_of(type)}; n && n->state != nominal_state::RESOLVED) {
         return true;
@@ -857,22 +850,22 @@ auto type_checks::zero_is_value(const sema::type& type) -> bool {
 
     const auto& data{type.get_data()};
     switch (type.get_kind()) {
-    case sema::type_kind::REFERENCE:
-    case sema::type_kind::SLICE:     return false;
-    case sema::type_kind::FUNCTION:  return type.is_generic_value();
-    case sema::type_kind::ARRAY:     {
-        const auto arr{data.as_opt<sema::types::array>()};
+    case types::type_kind::REFERENCE:
+    case types::type_kind::SLICE:     return false;
+    case types::type_kind::FUNCTION:  return type.is_generic_value();
+    case types::type_kind::ARRAY:     {
+        const auto arr{data.as_opt<types::array>()};
         return !arr || arr->len == 0 || zero_is_value(arr->underlying);
     }
-    case sema::type_kind::ENUM: {
-        const auto en{data.as_opt<sema::types::enum_t>()};
+    case types::type_kind::ENUM: {
+        const auto en{data.as_opt<types::enum_t>()};
         const auto n{a_.comp_.nominal_of(type)};
         if (!en || en->non_exhaustive || !n) { return true; }
         return std::ranges::any_of(n->enum_values,
                                    [](const big_int& value) { return value.is_zero(); });
     }
-    case sema::type_kind::STRUCT: {
-        const auto st{data.as_opt<sema::types::struct_t>()};
+    case types::type_kind::STRUCT: {
+        const auto st{data.as_opt<types::struct_t>()};
         if (!st) { return true; }
         for (usize i{0}; i < st->fields.size(); ++i) {
             if (!st->fields[i]) { continue; }
@@ -882,8 +875,8 @@ auto type_checks::zero_is_value(const sema::type& type) -> bool {
         }
         return true;
     }
-    case sema::type_kind::UNION: {
-        const auto un{data.as_opt<sema::types::union_t>()};
+    case types::type_kind::UNION: {
+        const auto un{data.as_opt<types::union_t>()};
         if (!un || un->is_untagged || un->is_bit_packed() || un->fields.empty()) { return true; }
         const auto layout{gir::union_layout_of(
             *un, codegen::type_layout::resolve(a_.comp_.ctx().target_opts.triple_str))};
@@ -898,9 +891,9 @@ auto type_checks::zero_is_value(const sema::type& type) -> bool {
     }
 }
 
-auto type_checks::check_sentinel_element(const sema::type& type, const source& src)
+auto type_checks::check_sentinel_element(const types::type& type, const source& src)
     -> result<void> {
-    if (type.get_data().is<sema::types::ctor_pattern>() || zero_is_value(type)) { return {}; }
+    if (type.get_data().is<types::ctor_pattern>() || zero_is_value(type)) { return {}; }
     return a_.comp_.report(
         a_.u_,
         src,
@@ -910,59 +903,59 @@ auto type_checks::check_sentinel_element(const sema::type& type, const source& s
                     a_.comp_.ctx().type_display_name(type)));
 }
 
-auto type_checks::check_sized(const sema::type& type, std::string_view use, const source& src)
+auto type_checks::check_sized(const types::type& type, std::string_view use, const source& src)
     -> result<void> {
-    if (type.get_kind() != sema::type_kind::OPAQUE) { return {}; }
+    if (type.get_kind() != types::type_kind::OPAQUE) { return {}; }
     return a_.comp_.report(a_.u_,
                            src,
                            sema::error::ILLEGAL_OPAQUE_TYPE,
                            fmt::format("An 'opaque' value has no size, so it can't be {}", use));
 }
 
-auto type_checks::check_passable(const sema::type& type, const source& src) -> result<void> {
+auto type_checks::check_passable(const types::type& type, const source& src) -> result<void> {
     return check_sized(type, "passed or returned; use a pointer to it instead", src);
 }
 
 namespace {
 
-auto holds_poly_in(const sema::type& type, bool payloads, std::vector<const sema::type*>& seen)
+auto holds_poly_in(const types::type& type, bool payloads, std::vector<const types::type*>& seen)
     -> bool {
     if (type.is_poly()) { return true; }
-    if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
+    if (const auto arr{type.get_data().as_opt<types::array>()}) {
         return holds_poly_in(arr->underlying, payloads, seen);
     }
-    if (const auto slice{type.get_data().as_opt<sema::types::slice>()}) {
+    if (const auto slice{type.get_data().as_opt<types::slice>()}) {
         return holds_poly_in(slice->underlying, payloads, seen);
     }
     const auto any_field{[&](const auto& fields) {
-        return std::ranges::any_of(fields, [&](stdx::option<sema::type&> e) {
+        return std::ranges::any_of(fields, [&](stdx::option<types::type&> e) {
             return e && holds_poly_in(*e, payloads, seen);
         });
     }};
-    if (const auto fields{sema::structural_of(type)}) { return any_field(fields->fields); }
-    if (const auto ut{type.get_data().as_opt<sema::types::union_t>()}; ut && payloads) {
+    if (const auto fields{types::structural_of(type)}) { return any_field(fields->fields); }
+    if (const auto ut{type.get_data().as_opt<types::union_t>()}; ut && payloads) {
         if (std::ranges::contains(seen, &type)) { return false; }
         seen.emplace_back(&type);
         return any_field(ut->fields);
     }
 
-    const auto inner{sema::pointee_of(type)};
+    const auto inner{types::pointee_of(type)};
     return inner && holds_poly_in(*inner, payloads, seen);
 }
 
 } // namespace
 
-auto holds_poly(const sema::type& type) -> bool {
-    std::vector<const sema::type*> seen;
+auto holds_poly(const types::type& type) -> bool {
+    std::vector<const types::type*> seen;
     return holds_poly_in(type, false, seen);
 }
 
-auto carries_poly(const sema::type& type) -> bool {
-    std::vector<const sema::type*> seen;
+auto carries_poly(const types::type& type) -> bool {
+    std::vector<const types::type*> seen;
     return holds_poly_in(type, true, seen);
 }
 
-auto type_checks::check_unpolymorphic(const sema::type& type, const source& src) -> result<void> {
+auto type_checks::check_unpolymorphic(const types::type& type, const source& src) -> result<void> {
     if (!holds_poly(type)) { return {}; }
     return a_.comp_.report(
         a_.u_,
@@ -972,19 +965,21 @@ auto type_checks::check_unpolymorphic(const sema::type& type, const source& src)
         "function's parameters, result, and locals can use it");
 }
 
-auto type_checks::check_extern_type(const sema::type& type, const source& src) -> result<void> {
+auto type_checks::check_extern_type(const types::type& type, const source& src) -> result<void> {
     // What only exists at compile time has nothing to hand the other side of the boundary
-    const auto comptime_only{[&] -> stdx::option<const sema::type&> {
-        const auto fn{type.get_data().as_opt<sema::types::function>()};
+    const auto comptime_only{[&] -> stdx::option<const types::type&> {
+        const auto fn{type.get_data().as_opt<types::function>()};
         if (!fn) {
-            return sema::only_at_comptime(type) ? stdx::option<const sema::type&>{type}
-                                                : stdx::none;
+            return types::only_at_comptime(type) ? stdx::option<const types::type&>{type}
+                                                 : stdx::none;
         }
         for (const auto param : fn->params) {
-            if (sema::only_at_comptime(*param)) { return stdx::option<const sema::type&>{*param}; }
+            if (types::only_at_comptime(*param)) {
+                return stdx::option<const types::type&>{*param};
+            }
         }
-        if (sema::only_at_comptime(fn->return_type)) {
-            return stdx::option<const sema::type&>{fn->return_type};
+        if (types::only_at_comptime(fn->return_type)) {
+            return stdx::option<const types::type&>{fn->return_type};
         }
         return stdx::none;
     }()};

@@ -11,8 +11,6 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
@@ -22,6 +20,8 @@
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
 #include "generators.hh"
 #include "support/stack_thread.hh"
 

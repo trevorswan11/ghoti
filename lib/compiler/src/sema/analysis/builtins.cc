@@ -25,10 +25,7 @@
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/layout.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/error.hh"
-#include "compiler/sema/alignment.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/instance.hh"
@@ -38,13 +35,16 @@
 #include "compiler/sema/context.hh"
 #include "compiler/sema/peer_type.hh"
 #include "compiler/sema/std_names.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/aggregates.hh"
-#include "compiler/sema/type/conversions.hh"
-#include "compiler/sema/type/numbers.hh"
-#include "compiler/sema/type/vectors.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
+#include "compiler/types/aggregates.hh"
+#include "compiler/types/alignment.hh"
+#include "compiler/types/conversions.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/numbers.hh"
+#include "compiler/types/type.hh"
+#include "compiler/types/vectors.hh"
 #include "conformance.hh"
 #include "dyn.hh"
 #include "entry.hh"
@@ -244,7 +244,7 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
     case builtin_t::RESUME:             return generators{*this}.builtin_resume(args, src);
     case builtin_t::SET_RUNTIME_SAFETY: return builtin_set_runtime_safety(args, src);
     case builtin_t::RUNTIME_SAFETY:
-        return operand{comp_.constants().intern(runtime_safety(), builtin(sema::type_kind::BOOL))};
+        return operand{comp_.constants().intern(runtime_safety(), builtin(types::type_kind::BOOL))};
     case builtin_t::ADD_WITH_OVERFLOW:
     case builtin_t::SUB_WITH_OVERFLOW:
     case builtin_t::MUL_WITH_OVERFLOW:
@@ -290,7 +290,7 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
     case builtin_t::SLICE:
     case builtin_t::ARRAY:             return builtin_shaped_type(which, args, src);
     case builtin_t::FN:                return builtin_fn_type(args, src);
-    case builtin_t::ENUM_LITERAL:      return interned_type(builtin(sema::type_kind::ENUM_LITERAL));
+    case builtin_t::ENUM_LITERAL:     return interned_type(builtin(types::type_kind::ENUM_LITERAL));
     case builtin_t::INT_CAST:
     case builtin_t::TRUNCATE:
     case builtin_t::BIT_CAST:
@@ -383,7 +383,7 @@ auto analyzer::unevaluated(gsl::span<const inst_id> body) -> result<operand> {
     // An operand that never finishes, like `unreachable` or a `return`, is a `noreturn`
     const auto never_yields{[&] -> operand {
         jump_.reset();
-        return operand{gir::value{gir::local_id{}, builtin(sema::type_kind::NORETURN)}};
+        return operand{gir::value{gir::local_id{}, builtin(types::type_kind::NORETURN)}};
     }};
     const auto outer_unevaluated{std::exchange(unevaluated_, true)};
     const auto restore_unevaluated{gsl::finally([&] { unevaluated_ = outer_unevaluated; })};
@@ -404,7 +404,7 @@ auto analyzer::unevaluated(gsl::span<const inst_id> body) -> result<operand> {
 
 auto analyzer::analyze_unemitted(gsl::span<const inst_id> body) -> result<flow> {
     gir::function scratch{
-        comp_.ctx().arena, comp_.constants(), std::string{}, builtin(sema::type_kind::VOID_)};
+        comp_.ctx().arena, comp_.constants(), std::string{}, builtin(types::type_kind::VOID_)};
     const auto outer_fn{gir_fn_};
     const auto outer_segment{builder_.get_segment()};
     const auto restore{gsl::finally([&] {
@@ -669,7 +669,7 @@ auto analyzer::builtin_layout(gsl::span<const ref> args, const source& src, bool
     const usize bytes{size ? gir::size_of(type, layout) : gir::align_of(type, layout)};
     return intern_int(comp_.constants(),
                       big_int{static_cast<u128>(bytes)},
-                      builtin(sema::type_kind::COMPTIME_INT));
+                      builtin(types::type_kind::COMPTIME_INT));
 }
 
 auto analyzer::builtin_bit_size(gsl::span<const ref> args, const source& src) -> result<operand> {
@@ -680,25 +680,23 @@ auto analyzer::builtin_bit_size(gsl::span<const ref> args, const source& src) ->
     const auto ptr_bits{static_cast<u32>(layout.ptr_bytes) * 8};
     const auto kind{type.get_kind()};
     const auto bits{[&] -> u64 {
-        if (kind == sema::type_kind::INT) { return sema::int_width(type); }
-        if (kind == sema::type_kind::ISIZE || kind == sema::type_kind::USIZE) { return ptr_bits; }
-        if (kind == sema::type_kind::BOOL) { return 1; }
-        if (sema::is_float(kind)) { return sema::float_bits(kind); }
-        if (const auto st{type.get_data().as_opt<sema::types::struct_t>()};
-            st && st->is_bit_packed()) {
-            if (const auto n{sema::packed_backing_bits(*st, ptr_bits)}) { return *n; }
+        if (kind == types::type_kind::INT) { return types::int_width(type); }
+        if (kind == types::type_kind::ISIZE || kind == types::type_kind::USIZE) { return ptr_bits; }
+        if (kind == types::type_kind::BOOL) { return 1; }
+        if (types::is_float(kind)) { return types::float_bits(kind); }
+        if (const auto st{type.get_data().as_opt<types::struct_t>()}; st && st->is_bit_packed()) {
+            if (const auto n{types::packed_backing_bits(*st, ptr_bits)}) { return *n; }
         }
 
-        if (const auto ut{type.get_data().as_opt<sema::types::union_t>()};
-            ut && ut->is_bit_packed()) {
-            if (const auto n{sema::packed_union_backing_bits(*ut, ptr_bits)}) { return *n; }
+        if (const auto ut{type.get_data().as_opt<types::union_t>()}; ut && ut->is_bit_packed()) {
+            if (const auto n{types::packed_union_backing_bits(*ut, ptr_bits)}) { return *n; }
         }
 
         return static_cast<u64>(gir::size_of(type, layout)) * 8;
     }()};
     return intern_int(comp_.constants(),
                       big_int{static_cast<u128>(bits)},
-                      builtin(sema::type_kind::COMPTIME_INT));
+                      builtin(types::type_kind::COMPTIME_INT));
 }
 
 auto analyzer::builtin_type_name(gsl::span<const ref> args, const source& src) -> result<operand> {
@@ -706,8 +704,7 @@ auto analyzer::builtin_type_name(gsl::span<const ref> args, const source& src) -
     auto&       type{*TRY(resolve_type(args.front(), src))};
     auto&       ctx{comp_.ctx()};
     std::string name{ctx.type_display_name(type)};
-    auto&       array{
-        ctx.get_array(sema::types::mut::CONSTANT, true, name.size(), ctx.get_int(8, false))};
+    auto& array{ctx.get_array(types::mut::CONSTANT, true, name.size(), ctx.get_int(8, false))};
     return comp_.constants().intern(std::move(name), array);
 }
 
@@ -736,8 +733,7 @@ auto analyzer::builtin_embed(gsl::span<const ref> args, const source& src) -> re
                             sema::error::COMPTIME_EVALUATION_FAILED,
                             fmt::format("failed to read embedded file '{}'", full.string()));
     }
-    auto& array{
-        ctx.get_array(sema::types::mut::CONSTANT, true, content->size(), ctx.get_int(8, false))};
+    auto& array{ctx.get_array(types::mut::CONSTANT, true, content->size(), ctx.get_int(8, false))};
     return comp_.constants().intern(std::string{*content}, array);
 }
 
@@ -745,14 +741,14 @@ auto analyzer::builtin_tag_name(gsl::span<const ref> args, const source& src) ->
     TRY(expect_arity(args, 1, src));
     const auto value{TRY(resolve_value(args.front(), src))};
     auto&      ctx{comp_.ctx()};
-    auto&      name_type{ctx.get_slice(sema::types::mut::CONSTANT, true, ctx.get_int(8, false))};
+    auto&      name_type{ctx.get_slice(types::mut::CONSTANT, true, ctx.get_int(8, false))};
     if (const auto literal{value.as_opt<enum_literal>()}) {
         return comp_.constants().intern(literal_name(*literal), name_type);
     }
 
     auto&      type{type_of(value)};
-    const auto tagged{type.get_data().as_opt<sema::types::union_t>()};
-    if (type.get_kind() != sema::type_kind::ENUM && (!tagged || tagged->is_untagged)) {
+    const auto tagged{type.get_data().as_opt<types::union_t>()};
+    if (type.get_kind() != types::type_kind::ENUM && (!tagged || tagged->is_untagged)) {
         if (type.is_poison()) { return stdx::err{stop::POISON}; }
         return comp_.report(
             u_,
@@ -781,12 +777,12 @@ auto analyzer::builtin_tag_name(gsl::span<const ref> args, const source& src) ->
 }
 
 auto analyzer::runtime_tag_name(const operand& value,
-                                sema::type&    type,
-                                sema::type&    name_type,
+                                types::type&   type,
+                                types::type&   name_type,
                                 const source&  src) -> result<operand> {
     TRY(require_runtime(src));
     TRY(comp_.require_fields(u_, src, type));
-    auto&      bool_type{builtin(sema::type_kind::BOOL)};
+    auto&      bool_type{builtin(types::type_kind::BOOL)};
     const auto merge{new_segment()};
     const auto slot{builder_.emit_alloca(name_type)};
 
@@ -800,14 +796,14 @@ auto analyzer::runtime_tag_name(const operand& value,
         emit_goto(merge);
         switch_to(next);
     }};
-    const auto equal{[&](const gir::value& lhs, ip::index rhs, sema::type& as) {
+    const auto equal{[&](const gir::value& lhs, ip::index rhs, types::type& as) {
         return gir::value{
             builder_.emit_binary(gir::instruction_kind::EQ, lhs, constant(rhs, as), bool_type),
             bool_type};
     }};
 
     auto& pool{comp_.constants()};
-    if (const auto en{type.get_data().as_opt<sema::types::enum_t>()}) {
+    if (const auto en{type.get_data().as_opt<types::enum_t>()}) {
         auto&            underlying{en->underlying};
         const gir::value runtime{TRY(as_runtime(value, src))};
         const gir::value raw{
@@ -826,7 +822,7 @@ auto analyzer::runtime_tag_name(const operand& value,
             builder_.emit_unreachable();
         }
     } else {
-        const auto& ut{type.get_data().as<sema::types::union_t>()};
+        const auto& ut{type.get_data().as<types::union_t>()};
         const auto  base{TRY(operand_address(value, src)).address};
         auto&       i32_type{comp_.ctx().get_int(32, true)};
         const auto  tag{active_variant(base)};
@@ -842,7 +838,7 @@ auto analyzer::runtime_tag_name(const operand& value,
     return gir::value{builder_.emit_load(gir::value{slot, name_type}, name_type), name_type};
 }
 
-auto analyzer::layout_ready(sema::type& type, const source& src) -> result<void> {
+auto analyzer::layout_ready(types::type& type, const source& src) -> result<void> {
     // A type whose fields are still resolving can't be sized, and asking is a cycle
     if (const auto n{comp_.nominal_of(type)}; n && n->state == nominal_state::FIELDS_RESOLVING) {
         return comp_.report(u_,
@@ -855,11 +851,11 @@ auto analyzer::layout_ready(sema::type& type, const source& src) -> result<void>
     TRY(type_checks{*this}.check_sized(type, "measured", src));
 
     // Every by-value part of an aggregate must be sized too
-    if (const auto st{type.get_data().as_opt<sema::types::struct_t>()}) {
+    if (const auto st{type.get_data().as_opt<types::struct_t>()}) {
         for (const auto field : st->fields) { TRY(layout_ready(*field, src)); }
-    } else if (const auto ut{type.get_data().as_opt<sema::types::union_t>()}) {
+    } else if (const auto ut{type.get_data().as_opt<types::union_t>()}) {
         for (const auto field : ut->fields) { TRY(layout_ready(*field, src)); }
-    } else if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
+    } else if (const auto arr{type.get_data().as_opt<types::array>()}) {
         TRY(layout_ready(arr->underlying, src));
     }
 
@@ -874,12 +870,12 @@ auto analyzer::builtin_as(inst_id inst, gsl::span<const ref> args, const source&
     return as_to(*TRY(resolve_type(args[0], src)), args[1], src);
 }
 
-auto analyzer::as_to(sema::type& target, ref value_ref, const source& src) -> result<operand> {
+auto analyzer::as_to(types::type& target, ref value_ref, const source& src) -> result<operand> {
     auto value{TRY(resolve_value(value_ref, src))};
     TRY(reject_runtime_to_comptime(value, target, src));
 
     // A vector takes its lanes from a list, an array or another vector
-    if (sema::is_vector(target)) {
+    if (types::is_vector(target)) {
         return coerce_to(value, target, src, {.what = use_site::kind::STORE});
     }
 
@@ -889,14 +885,14 @@ auto analyzer::as_to(sema::type& target, ref value_ref, const source& src) -> re
         const auto mismatch{[&](std::string_view message) {
             return comp_.report(u_, src, sema::error::TYPE_MISMATCH, std::string{message});
         }};
-        if (from.get_kind() == sema::type_kind::BOOL && sema::is_numeric(target.get_kind())) {
+        if (from.get_kind() == types::type_kind::BOOL && types::is_numeric(target.get_kind())) {
             return mismatch("`@as` cannot convert from `bool`; use `@intFromBool` instead");
         }
-        if (from.get_kind() == sema::type_kind::ENUM && is_int_like(target)) {
+        if (from.get_kind() == types::type_kind::ENUM && is_int_like(target)) {
             return mismatch(
                 "`@as` cannot convert an enum to an integer; use `@backingInt` instead");
         }
-        if (target.get_kind() == sema::type_kind::ENUM && is_int_like(from)) {
+        if (target.get_kind() == types::type_kind::ENUM && is_int_like(from)) {
             return mismatch(
                 "`@as` cannot convert an integer to an enum; use `@fromBackingInt` instead");
         }
@@ -909,7 +905,7 @@ auto analyzer::as_to(sema::type& target, ref value_ref, const source& src) -> re
 
     auto& from{type_of(value)};
     if (from.is_poison() || target.is_poison()) { return stdx::err{stop::POISON}; }
-    if (target.get_kind() == sema::type_kind::BOOL && sema::is_numeric(from.get_kind())) {
+    if (target.get_kind() == types::type_kind::BOOL && types::is_numeric(from.get_kind())) {
         return comp_.report(u_,
                             src,
                             sema::error::TYPE_MISMATCH,
@@ -917,14 +913,14 @@ auto analyzer::as_to(sema::type& target, ref value_ref, const source& src) -> re
     }
 
     // Outside numbers it converts only as a value is implicitly converted
-    if (!sema::is_numeric(from.get_kind()) || !sema::is_numeric(target.get_kind())) {
+    if (!types::is_numeric(from.get_kind()) || !types::is_numeric(target.get_kind())) {
         return coerce_to(value, target, src, {.what = use_site::kind::STORE});
     }
 
     // A negative untyped integer that the same-width signed type holds wraps into unsigned
     if (const auto index{comptime_value(value)};
-        index && from.get_kind() == sema::type_kind::COMPTIME_INT &&
-        sema::is_unsigned_integer(target) && domain_of(target).bits < 127) {
+        index && from.get_kind() == types::type_kind::COMPTIME_INT &&
+        types::is_unsigned_integer(target) && domain_of(target).bits < 127) {
         const auto exact{int_of(comp_.constants(), *index)};
         const auto small{exact ? exact->to_i128() : stdx::none};
         const i128 span{i128{1} << domain_of(target).bits};
@@ -935,17 +931,17 @@ auto analyzer::as_to(sema::type& target, ref value_ref, const source& src) -> re
 
     // A known typed number widens exactly into an untyped one
     if (const auto index{comptime_value(value)}; index &&
-                                                 sema::is_comptime_numeric(target.get_kind()) &&
-                                                 !sema::is_comptime_numeric(from.get_kind())) {
+                                                 types::is_comptime_numeric(target.get_kind()) &&
+                                                 !types::is_comptime_numeric(from.get_kind())) {
         auto&      pool{comp_.constants()};
         const auto data{pool.value_at(*index).data};
-        if (target.get_kind() == sema::type_kind::COMPTIME_FLOAT &&
-            sema::is_float(from.get_kind())) {
+        if (target.get_kind() == types::type_kind::COMPTIME_FLOAT &&
+            types::is_float(from.get_kind())) {
             if (const auto f{data.as_opt<f128>()}) { return operand{pool.intern(*f, target)}; }
         }
 
-        if (target.get_kind() == sema::type_kind::COMPTIME_INT &&
-            sema::is_integer(from.get_kind())) {
+        if (target.get_kind() == types::type_kind::COMPTIME_INT &&
+            types::is_integer(from.get_kind())) {
             if (const auto exact{int_of(pool, *index)}) {
                 return operand{intern_int(pool, *exact, target)};
             }
@@ -953,18 +949,18 @@ auto analyzer::as_to(sema::type& target, ref value_ref, const source& src) -> re
     }
 
     // A known operand converts as a value, which also checks it fits
-    if (sema::is_comptime_numeric(from.get_kind()) || is_comptime()) {
+    if (types::is_comptime_numeric(from.get_kind()) || is_comptime()) {
         return coerce_to(value, target, src, {.what = use_site::kind::STORE});
     }
 
     // A range counter converts to any integer that holds every value it takes
     if (const auto slot{value.as_opt<slot_value>()};
-        slot && slot->range && sema::is_integer(target.get_kind())) {
+        slot && slot->range && types::is_integer(target.get_kind())) {
         return coerce_to(value, target, src, {.what = use_site::kind::STORE});
     }
 
     // A known value may narrow when it fits, and is still cast where it is used
-    if (!sema::is_same_unqualified(from, target) && !sema::is_implicit_widenable(from, target)) {
+    if (!types::is_same_unqualified(from, target) && !types::is_implicit_widenable(from, target)) {
         if (!comptime_value(value)) {
             return comp_.report(u_, src, sema::error::TYPE_MISMATCH, narrowing_as(from, target));
         }
@@ -979,12 +975,12 @@ auto analyzer::as_to(sema::type& target, ref value_ref, const source& src) -> re
                       target};
 }
 
-auto analyzer::narrowing_as(const sema::type& from, const sema::type& target) -> std::string {
+auto analyzer::narrowing_as(const types::type& from, const types::type& target) -> std::string {
     auto&      ctx{comp_.ctx()};
     const auto from_name{ctx.type_display_name(from)};
     const auto target_name{ctx.type_display_name(target)};
-    const bool to_float{sema::is_float(target.get_kind())};
-    const bool from_float{sema::is_float(from.get_kind())};
+    const bool to_float{types::is_float(target.get_kind())};
+    const bool from_float{types::is_float(from.get_kind())};
     if (to_float && !from_float) {
         return fmt::format("`@as` cannot convert '{}' to '{}' exactly; use `@floatFromInt` instead",
                            from_name,
@@ -1015,11 +1011,11 @@ auto analyzer::builtin_this(const source& src) -> result<operand> {
     }
     const auto kind{[&] {
         switch (mod().tag_of(*owner)) {
-        case tag::union_decl: return sema::type_kind::UNION;
-        case tag::enum_decl:  return sema::type_kind::ENUM;
+        case tag::union_decl: return types::type_kind::UNION;
+        case tag::enum_decl:  return types::type_kind::ENUM;
         default:
-            return (record(*owner).u32_field() & flags::AGG_OPAQUE) != 0 ? sema::type_kind::OPAQUE
-                                                                         : sema::type_kind::STRUCT;
+            return (record(*owner).u32_field() & flags::AGG_OPAQUE) != 0 ? types::type_kind::OPAQUE
+                                                                         : types::type_kind::STRUCT;
         }
     }()};
     // An impl's members see its target through their impl, but an interface has no one type
@@ -1059,9 +1055,9 @@ auto analyzer::builtin_c_va(syntax::builtin_t which, gsl::span<const ref> args, 
     for (usize i{0}; i < lists; ++i) {
         const auto list{TRY(resolve_value(args[i], src))};
         auto&      list_type{type_of(list)};
-        const auto pointer{list_type.get_data().as_opt<sema::types::pointer>()};
+        const auto pointer{list_type.get_data().as_opt<types::pointer>()};
         if (!pointer || list_type.is_constant() ||
-            !sema::is_same_unqualified(pointer->underlying, storage)) {
+            !types::is_same_unqualified(pointer->underlying, storage)) {
             return comp_.report(u_,
                                 arg_src(src, i).value_or(src),
                                 sema::error::TYPE_MISMATCH,
@@ -1073,10 +1069,10 @@ auto analyzer::builtin_c_va(syntax::builtin_t which, gsl::span<const ref> args, 
     }
 
     auto& result_type{which == syntax::builtin_t::C_VA_ARG ? *TRY(resolve_type(args[1], src))
-                                                           : builtin(sema::type_kind::VOID_)};
+                                                           : builtin(types::type_kind::VOID_)};
     // A top-level statement is checked outside any function
     if (which == syntax::builtin_t::C_VA_START &&
-        (!fn_ || !fn_->type->get_data().as<sema::types::function>().is_variadic)) {
+        (!fn_ || !fn_->type->get_data().as<types::function>().is_variadic)) {
         return comp_.report(u_,
                             src,
                             sema::error::TYPE_MISMATCH,
@@ -1091,7 +1087,7 @@ auto analyzer::builtin_c_va(syntax::builtin_t which, gsl::span<const ref> args, 
 
 auto analyzer::builtin_trap(const source& src) -> result<operand> {
     TRY(require_runtime(src));
-    auto& noreturn_type{builtin(sema::type_kind::NORETURN)};
+    auto& noreturn_type{builtin(types::type_kind::NORETURN)};
     DISCARD(builder_.emit_builtin_call("@trap", {}, noreturn_type));
     builder_.emit_unreachable();
     return void_value();
@@ -1166,7 +1162,7 @@ auto analyzer::builtin_llvm_intrinsic(gsl::span<const ref> args, const source& s
 
     // LLVM has no zero-width values, so a type with no size can't cross into an intrinsic
     const auto layout{codegen::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
-    const auto require_sized{[&](sema::type& type, std::string_view role) -> result<void> {
+    const auto require_sized{[&](types::type& type, std::string_view role) -> result<void> {
         TRY(layout_ready(type, src));
         if (gir::size_of(type, layout) != 0) { return {}; }
         return comp_.report(u_,
@@ -1180,11 +1176,11 @@ auto analyzer::builtin_llvm_intrinsic(gsl::span<const ref> args, const source& s
 
     // The call carries the intrinsic's name, with the result type written second
     auto& result_type{*TRY(resolve_type(args[1], src))};
-    if (result_type.get_kind() != sema::type_kind::VOID_) {
+    if (result_type.get_kind() != types::type_kind::VOID_) {
         TRY(require_sized(result_type, "result"));
     }
     std::vector<gir::value>                       values;
-    std::vector<gsl::not_null<const sema::type*>> types;
+    std::vector<gsl::not_null<const types::type*>> types;
     std::vector<bool>                             known;
     for (const auto arg : args.subspan(2)) {
         const auto given{TRY(resolve_value(arg, src))};
@@ -1317,9 +1313,9 @@ auto analyzer::builtin_field_query(syntax::builtin_t    which,
 
         auto& type{pool.type_at(*owner_index)};
         if (comp_.nominal_of(type)) { TRY(comp_.require_fields(u_, src, type)); }
-        const bool has{sema::find_aggregate_field(type, *name).has_value() ||
+        const bool has{types::find_aggregate_field(type, *name).has_value() ||
                        TRY(promoted_hop(type, *name, src)).has_value()};
-        return operand{pool.intern(has, builtin(sema::type_kind::BOOL))};
+        return operand{pool.intern(has, builtin(types::type_kind::BOOL))};
     }
 
     auto&      asked{*TRY(resolve_type(args[0], src))};
@@ -1327,12 +1323,12 @@ auto analyzer::builtin_field_query(syntax::builtin_t    which,
     if (comp_.nominal_of(asked)) { TRY(comp_.require_fields(u_, src, asked)); }
     const auto layout{codegen::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
     // Where field `index` of a struct or union that isn't bit-packed starts, in bytes
-    const auto byte_offset{[&](sema::type& owner, usize index) -> usize {
-        if (const auto st{owner.get_data().as_opt<sema::types::struct_t>()}) {
+    const auto byte_offset{[&](types::type& owner, usize index) -> usize {
+        if (const auto st{owner.get_data().as_opt<types::struct_t>()}) {
             return gir::struct_field_offset(*st, index, layout);
         }
         // Every field of a union starts where its payload does, after any tag kept apart
-        const auto& un{owner.get_data().as<sema::types::union_t>()};
+        const auto& un{owner.get_data().as<types::union_t>()};
         if (un.is_untagged) { return 0; }
         const auto laid{gir::union_layout_of(un, layout)};
         const auto tag{laid.tag.as_opt<gir::separate_tag>()};
@@ -1340,7 +1336,7 @@ auto analyzer::builtin_field_query(syntax::builtin_t    which,
     }};
 
     // A name a `@[flatten]` field brings in is asked of the type that declares it
-    gsl::not_null<sema::type*> owner{&asked};
+    gsl::not_null<types::type*> owner{&asked};
     usize                      outer_bytes{0};
     while (name) {
         const auto hop{TRY(promoted_hop(*owner, *name, src))};
@@ -1349,7 +1345,7 @@ auto analyzer::builtin_field_query(syntax::builtin_t    which,
         owner = &packed{*this}.field_type_at(*owner, *hop);
     }
     auto&      type{*owner};
-    const auto field{name ? sema::find_aggregate_field(type, *name) : stdx::none};
+    const auto field{name ? types::find_aggregate_field(type, *name) : stdx::none};
     if (!field) {
         return comp_.report(u_,
                             name_at,
@@ -1366,9 +1362,9 @@ auto analyzer::builtin_field_query(syntax::builtin_t    which,
         const bool in_bits{which == builtin_t::BIT_OFFSET_OF};
         // A bit-packed field starts at a bit of its backing integer, which only bits can say
         const auto packed_at{[&] -> stdx::option<u64> {
-            const auto st{type.get_data().as_opt<sema::types::struct_t>()};
+            const auto st{type.get_data().as_opt<types::struct_t>()};
             if (!st || !st->is_bit_packed()) { return stdx::none; }
-            return sema::packed_field_offset(*st, field->index, ptr_bits);
+            return types::packed_field_offset(*st, field->index, ptr_bits);
         }()};
         if (packed_at && !in_bits) {
             return comp_.report(u_,
@@ -1384,11 +1380,11 @@ auto analyzer::builtin_field_query(syntax::builtin_t    which,
         // A bit-packed field reached through flattened ones starts that far into the last of them
         const u128 at{packed_at ? u128{outer_bytes} * 8 + *packed_at
                                 : u128{bytes()} * (in_bits ? 8 : 1)};
-        return intern_int(pool, big_int{at}, builtin(sema::type_kind::COMPTIME_INT));
+        return intern_int(pool, big_int{at}, builtin(types::type_kind::COMPTIME_INT));
     }
 
     // `@fieldDefault` is the field's own default, of the field's type
-    const auto defaults{type.get_data().is<sema::types::struct_t>()
+    const auto defaults{type.get_data().is<types::struct_t>()
                             ? TRY(initializers{*this}.field_defaults(type))
                             : std::vector<default_source>{}};
     if (field->index >= defaults.size() || !defaults[field->index].present()) {
@@ -1406,8 +1402,8 @@ auto analyzer::builtin_field_parent_ptr(gsl::span<const ref> args, const source&
     TRY(expect_arity(args, 3, src));
     auto&      ctx{comp_.ctx()};
     auto&      parent{*TRY(resolve_type(args[0], src))};
-    const auto display{[&](const sema::type& t) { return ctx.type_display_name(t); }};
-    if (!parent.get_data().is<sema::types::struct_t>()) {
+    const auto display{[&](const types::type& t) { return ctx.type_display_name(t); }};
+    if (!parent.get_data().is<types::struct_t>()) {
         return comp_.report(
             u_,
             arg_src(src, 0).value_or(src),
@@ -1425,7 +1421,7 @@ auto analyzer::builtin_field_parent_ptr(gsl::span<const ref> args, const source&
     }
 
     if (comp_.nominal_of(parent)) { TRY(comp_.require_fields(u_, src, parent)); }
-    const auto field{sema::find_aggregate_field(parent, *name)};
+    const auto field{types::find_aggregate_field(parent, *name)};
     if (!field) {
         return comp_.report(u_,
                             name_at,
@@ -1435,7 +1431,7 @@ auto analyzer::builtin_field_parent_ptr(gsl::span<const ref> args, const source&
 
     const auto ptr{TRY(resolve_value(args[2], src))};
     auto&      ptr_type{type_of(ptr)};
-    if (ptr_type.get_kind() != sema::type_kind::POINTER) {
+    if (ptr_type.get_kind() != types::type_kind::POINTER) {
         return comp_.report(u_,
                             arg_src(src, 2).value_or(src),
                             sema::error::TYPE_MISMATCH,
@@ -1444,7 +1440,7 @@ auto analyzer::builtin_field_parent_ptr(gsl::span<const ref> args, const source&
     }
 
     auto& result_type{ctx.get_pointer(
-        ptr_type.is_constant() ? sema::types::mut::CONSTANT : sema::types::mut::MUTABLE, parent)};
+        ptr_type.is_constant() ? types::mut::CONSTANT : types::mut::MUTABLE, parent)};
 
     // A compile-time address of the field names its parent by its path, one step shorter
     if (const auto known{comptime_value(ptr)}) {
@@ -1476,7 +1472,7 @@ auto analyzer::builtin_return_address(gsl::span<const ref> args, const source& s
                             sema::error::ILLEGAL_RETURN_ADDRESS_USAGE,
                             "@returnAddress() may only be used inside of a function");
     }
-    auto& usize_type{builtin(sema::type_kind::USIZE)};
+    auto& usize_type{builtin(types::type_kind::USIZE)};
     // A compile-time call has no code to return to, but a call only tried there has
     if (comp_.speculating()) { return comp_.needs_runtime(u_, src); }
     if (is_comptime()) {
@@ -1511,7 +1507,7 @@ auto analyzer::builtin_expect(gsl::span<const ref> args, const source& src, bool
     const auto cond{TRY(resolve_value(args.front(), src))};
     const auto checked{TRY(condition(cond, src))};
     auto&      pool{comp_.constants()};
-    auto&      text_type{ctx.get_slice(sema::types::mut::CONSTANT, false, ctx.get_int(8, false))};
+    auto&      text_type{ctx.get_slice(types::mut::CONSTANT, false, ctx.get_int(8, false))};
     gir::value message{constant(pool.intern(std::string{}, text_type), text_type)};
 
     // The failure branch calls a weak handler a test runner may replace
@@ -1523,7 +1519,7 @@ auto analyzer::builtin_expect(gsl::span<const ref> args, const source& src, bool
         const auto given{TRY(resolve_value(args[1], src))};
         message = TRY(as_runtime(given, src));
     }
-    auto&      result_type{builtin(require ? sema::type_kind::VOID_ : sema::type_kind::BOOL)};
+    auto&      result_type{builtin(require ? types::type_kind::VOID_ : types::type_kind::BOOL)};
     const auto result{builder_.emit_builtin_call(
         require ? "@require" : "@expect", check_operands(checked, message, src), result_type)};
     if (require || !result) { return void_value(); }
@@ -1535,7 +1531,7 @@ auto analyzer::check_operands(gir::value checked, gir::value message, const sour
     auto&      ctx{comp_.ctx()};
     auto&      pool{comp_.constants()};
     auto&      u32_type{ctx.get_int(32, false)};
-    auto&      text_type{ctx.get_slice(sema::types::mut::CONSTANT, false, ctx.get_int(8, false))};
+    auto&      text_type{ctx.get_slice(types::mut::CONSTANT, false, ctx.get_int(8, false))};
     const auto at{builtin_name_location(src)};
     std::vector<gir::value> call_args;
     call_args.emplace_back(checked);
@@ -1558,7 +1554,7 @@ auto analyzer::builtin_fail(gsl::span<const ref> args, const source& src) -> res
 
     auto&      ctx{comp_.ctx()};
     auto&      pool{comp_.constants()};
-    auto&      text_type{ctx.get_slice(sema::types::mut::CONSTANT, false, ctx.get_int(8, false))};
+    auto&      text_type{ctx.get_slice(types::mut::CONSTANT, false, ctx.get_int(8, false))};
     gir::value message{constant(pool.intern(std::string{}, text_type), text_type)};
     stdx::option<operand> given;
     if (!args.empty()) { given.emplace(TRY(resolve_value(args.front(), src))); }
@@ -1580,10 +1576,10 @@ auto analyzer::builtin_fail(gsl::span<const ref> args, const source& src) -> res
 
 auto analyzer::fail_test(gir::value message, const source& src) -> result<void> {
     DISCARD(TRY(comp_.prelude_function("require_handler", u_, src)));
-    auto&      bool_type{builtin(sema::type_kind::BOOL)};
+    auto&      bool_type{builtin(types::type_kind::BOOL)};
     const auto never{constant(comp_.constants().intern(false, bool_type), bool_type)};
     DISCARD(builder_.emit_builtin_call(
-        "@require", check_operands(never, message, src), builtin(sema::type_kind::VOID_)));
+        "@require", check_operands(never, message, src), builtin(types::type_kind::VOID_)));
     builder_.emit_unreachable();
     return {};
 }
@@ -1612,7 +1608,7 @@ auto analyzer::runtime_assert(gsl::span<const ref> args, const source& src, bool
 
     auto&      pool{comp_.constants()};
     auto&      u32_type{ctx.get_int(32, false)};
-    auto&      text_type{ctx.get_slice(sema::types::mut::CONSTANT, false, ctx.get_int(8, false))};
+    auto&      text_type{ctx.get_slice(types::mut::CONSTANT, false, ctx.get_int(8, false))};
     const auto at{builtin_name_location(src)};
     const auto message{
         text.value_or(verify ? std::string_view{"verification failed"} : "assertion failed")};
@@ -1623,7 +1619,7 @@ auto analyzer::runtime_assert(gsl::span<const ref> args, const source& src, bool
     call_args.emplace_back(constant(pool.intern(u64{at.column}, u32_type), u32_type));
     call_args.emplace_back(constant(pool.intern(std::string{message}, text_type), text_type));
     DISCARD(builder_.emit_builtin_call(
-        verify ? "@verify" : "@assert", std::move(call_args), builtin(sema::type_kind::VOID_)));
+        verify ? "@verify" : "@assert", std::move(call_args), builtin(types::type_kind::VOID_)));
     return void_value();
 }
 
@@ -1653,7 +1649,7 @@ auto analyzer::expect_with_message(gir::value checked, ref message, const source
             TRY(fail_test(*failed.message, src));
         } else {
             // The check is made again where it is known to fail, with the message computed here
-            auto&      bool_type{builtin(sema::type_kind::BOOL)};
+            auto&      bool_type{builtin(types::type_kind::BOOL)};
             const auto never{constant(comp_.constants().intern(false, bool_type), bool_type)};
             DISCARD(builder_.emit_builtin_call(
                 "@expect", check_operands(never, *failed.message, src), bool_type));
@@ -1696,7 +1692,7 @@ auto analyzer::message_operand(ref r, const source& src) -> result<stdx::option<
 auto analyzer::message_text(const operand& op, std::string_view builtin_name, const source& src)
     -> result<gir::value> {
     auto&      ctx{comp_.ctx()};
-    auto&      text_type{ctx.get_slice(sema::types::mut::CONSTANT, false, ctx.get_int(8, false))};
+    auto&      text_type{ctx.get_slice(types::mut::CONSTANT, false, ctx.get_int(8, false))};
     const auto text{TRY(coerce(op, text_type, src))};
     if (!text) {
         auto& found{type_of(op)};
@@ -1740,7 +1736,7 @@ auto analyzer::descriptor(gsl::span<const ref> args,
     // One `.{ ... }` or descriptor value is the whole descriptor, anything else its fields in order
     const bool whole{
         args.size() == 1 && first &&
-        (first->as_opt<anon_init>() || sema::is_same_unqualified(type_of(*first), info))};
+        (first->as_opt<anon_init>() || types::is_same_unqualified(type_of(*first), info))};
     if (!whole) { return positional_descriptor(args, first, builtin_name, info, src); }
 
     // An untyped `.{ ... }` descriptor is built at compile time, even in a runtime body
@@ -1764,10 +1760,10 @@ auto analyzer::descriptor(gsl::span<const ref> args,
 auto analyzer::positional_descriptor(gsl::span<const ref>  args,
                                      stdx::option<operand> first,
                                      std::string_view      builtin_name,
-                                     sema::type&           info,
+                                     types::type&          info,
                                      const source&         src) -> result<ip::index> {
     TRY(comp_.require_fields(u_, src, info));
-    const auto& st{info.get_data().as<sema::types::struct_t>()};
+    const auto& st{info.get_data().as<types::struct_t>()};
     const auto  defaults{TRY(initializers{*this}.field_defaults(info))};
     const auto  fields{st.field_names.size()};
 
@@ -1859,13 +1855,13 @@ auto analyzer::builtin_float_type(gsl::span<const ref> args, const source& src) 
     }
 
     const auto width{bits->to_u128().value_or(0)};
-    const auto kind{[&] -> stdx::option<sema::type_kind> {
+    const auto kind{[&] -> stdx::option<types::type_kind> {
         switch (static_cast<u64>(width)) {
-        case 16:  return sema::type_kind::F16;
-        case 32:  return sema::type_kind::F32;
-        case 64:  return sema::type_kind::F64;
-        case 80:  return sema::type_kind::F80;
-        case 128: return sema::type_kind::F128;
+        case 16:  return types::type_kind::F16;
+        case 32:  return types::type_kind::F32;
+        case 64:  return types::type_kind::F64;
+        case 80:  return types::type_kind::F80;
+        case 128: return types::type_kind::F128;
         default:  return stdx::none;
         }
     }()};
@@ -1911,11 +1907,11 @@ auto analyzer::builtin_shaped_type(syntax::builtin_t    which,
     auto& child{pool.type_at(*child_index)};
     // An array's mutability is its path's, so only a view's descriptor says `is_mut`
     const bool is_mut{which != builtin_t::ARRAY && TRY(flag("is_mut"))};
-    auto       mods{is_mut ? sema::types::mut::MUTABLE : sema::types::mut::CONSTANT};
-    if (TRY(flag("is_volatile"))) { mods |= sema::types::mut::VOLATILE; }
+    auto       mods{is_mut ? types::mut::MUTABLE : types::mut::CONSTANT};
+    if (TRY(flag("is_volatile"))) { mods |= types::mut::VOLATILE; }
 
     // An `alignment` that holds a value is an `align(n)`, which a reference can't take
-    const auto alignment{[&] -> result<stdx::option<sema::alignment>> {
+    const auto alignment{[&] -> result<stdx::option<types::alignment>> {
         const auto known{TRY(synthesized{*this}.known_field(desc, "alignment", src))};
         const auto held{known ? option_payload(pool, *known) : stdx::none};
         if (!held) { return stdx::none; }
@@ -1928,7 +1924,8 @@ auto analyzer::builtin_shaped_type(syntax::builtin_t    which,
                                             "alignment must be empty",
                                             name));
         }
-        return stdx::option<sema::alignment>{TRY(type_checks{*this}.checked_alignment(value, src))};
+        return stdx::option<types::alignment>{
+            TRY(type_checks{*this}.checked_alignment(value, src))};
     }};
     switch (which) {
     case builtin_t::POINTER: return interned_type(ctx.get_pointer(mods, child, TRY(alignment())));
@@ -2023,11 +2020,11 @@ auto analyzer::builtin_target(syntax::builtin_t which, const source& src) -> res
     const auto facts{codegen::target_facts::resolve(ctx.target_opts.triple_str)};
     if (which == syntax::builtin_t::TARGET_PTR_BITS) {
         return operand{intern_int(
-            pool, big_int{u128{facts.ptr_bits}}, builtin(sema::type_kind::COMPTIME_INT))};
+            pool, big_int{u128{facts.ptr_bits}}, builtin(types::type_kind::COMPTIME_INT))};
     }
 
     if (which == syntax::builtin_t::TARGET_TRIPLE) {
-        auto& text{ctx.get_slice(sema::types::mut::CONSTANT, true, ctx.get_int(8, false))};
+        auto& text{ctx.get_slice(types::mut::CONSTANT, true, ctx.get_int(8, false))};
         return operand{
             pool.intern(codegen::resolve_target_triple(ctx.target_opts.triple_str).str(), text)};
     }
@@ -2045,7 +2042,7 @@ auto analyzer::builtin_target(syntax::builtin_t which, const source& src) -> res
     }()};
 
     auto&       enum_type{*TRY(comp_.prelude_type(enum_name, u_, src))};
-    const auto& en{enum_type.get_data().as<sema::types::enum_t>()};
+    const auto& en{enum_type.get_data().as<types::enum_t>()};
     const bool  listed{std::ranges::contains(en.variant_names, member)};
     if (!listed) {
         return comp_.report(
@@ -2076,7 +2073,7 @@ auto analyzer::builtin_vector_type(gsl::span<const ref> args, const source& src)
     }};
 
     stdx::option<big_int>     len;
-    stdx::option<sema::type&> lane;
+    stdx::option<types::type&> lane;
     const auto                desc{TRY(descriptor(args, "@Vector", "VectorInfo", src))};
     const auto                len_index{TRY(synthesized{*this}.known_field(desc, "len", src))};
     const auto                child_index{TRY(synthesized{*this}.known_field(desc, "child", src))};
@@ -2086,19 +2083,19 @@ auto analyzer::builtin_vector_type(gsl::span<const ref> args, const source& src)
     lane.emplace(pool.type_at(*child_index));
 
     const auto count{len->to_i128()};
-    if (!count || *count < 1 || *count > i128{sema::MAX_VECTOR_LEN}) {
-        const auto shown{count ? std::clamp<i128>(*count, 0, i128{sema::MAX_VECTOR_LEN} + 1)
+    if (!count || *count < 1 || *count > i128{types::MAX_VECTOR_LEN}) {
+        const auto shown{count ? std::clamp<i128>(*count, 0, i128{types::MAX_VECTOR_LEN} + 1)
                                : i128{0}};
         return comp_.report(u_,
                             arg_src(0),
                             sema::error::TYPE_MISMATCH,
                             fmt::format("'@Vector' has {} lanes; it needs 1..{}",
                                         static_cast<i64>(shown),
-                                        sema::MAX_VECTOR_LEN));
+                                        types::MAX_VECTOR_LEN));
     }
 
     auto& lane_type{ctx.as_lane(*lane)};
-    if (const auto why{sema::vector_lane_rejection(lane_type)}) {
+    if (const auto why{types::vector_lane_rejection(lane_type)}) {
         return comp_.report(u_,
                             arg_src(args.size() == 1 ? 0 : 1),
                             sema::error::TYPE_MISMATCH,
@@ -2107,8 +2104,7 @@ auto analyzer::builtin_vector_type(gsl::span<const ref> args, const source& src)
                                         *why));
     }
 
-    return interned_type(
-        ctx.get_vector(sema::types::mut::CONSTANT, static_cast<u32>(*count), lane_type));
+    return interned_type(ctx.get_vector(types::mut::CONSTANT, static_cast<u32>(*count), lane_type));
 }
 
 auto analyzer::builtin_panic(gsl::span<const ref> args, const source& src) -> result<operand> {
@@ -2152,8 +2148,8 @@ auto analyzer::builtin_implements(gsl::span<const ref> args, const source& src) 
     auto&      target{known && comp_.constants().is_type(*known) ? comp_.constants().type_at(*known)
                                                                  : type_of(subject)};
     auto&      iface{*TRY(resolve_type(args[1], src))};
-    auto&      bool_type{builtin(sema::type_kind::BOOL)};
-    if (iface.get_kind() != sema::type_kind::INTERFACE) {
+    auto&      bool_type{builtin(types::type_kind::BOOL)};
+    if (iface.get_kind() != types::type_kind::INTERFACE) {
         return operand{comp_.constants().intern(false, bool_type)};
     }
 
@@ -2179,8 +2175,8 @@ auto analyzer::builtin_instance_of(gsl::span<const ref> args, const source& src)
     }
     const auto returns_type{[&](generic_fn& g) -> result<bool> {
         const auto& signature{TRY(comp_.generic_value_type(g))->get_data()};
-        const auto  fn{signature.as_opt<sema::types::function>()};
-        return fn && fn->return_type.get_kind() == sema::type_kind::TYPE;
+        const auto  fn{signature.as_opt<types::function>()};
+        return fn && fn->return_type.get_kind() == types::type_kind::TYPE;
     }};
     if (!ctor || !TRY(returns_type(*ctor))) {
         return comp_.report(u_,
@@ -2193,7 +2189,7 @@ auto analyzer::builtin_instance_of(gsl::span<const ref> args, const source& src)
     const auto n{comp_.nominal_of(target)};
     const bool made{n && n->creator && n->creator->owner.get() == ctor->owner.get() &&
                     n->creator->decl == ctor->decl};
-    return operand{comp_.constants().intern(made, builtin(sema::type_kind::BOOL))};
+    return operand{comp_.constants().intern(made, builtin(types::type_kind::BOOL))};
 }
 
 } // namespace ghoti::sema::analysis

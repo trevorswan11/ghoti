@@ -24,7 +24,6 @@
 #include "compiler/ast/id.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/instruction.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/module/sema/side_tables.hh"
 #include "compiler/sema/analysis/analyzer.hh"
@@ -35,11 +34,12 @@
 #include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/callables.hh"
-#include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
+#include "compiler/types/callables.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/kinds.hh"
+#include "compiler/types/type.hh"
 #include "conformance.hh"
 #include "dyn.hh"
 #include "frames.hh"
@@ -66,9 +66,9 @@ constexpr auto HANDLED_FLAGS{decl_flags::PUBLIC | decl_flags::CONSTANT | decl_fl
 constexpr std::string_view GLOBAL_CONSTANT{
     "global variable initializer must be a constant expression"};
 
-[[nodiscard]] auto is_comptime_only(const sema::type& return_type) noexcept -> bool {
-    return return_type.get_kind() == sema::type_kind::TYPE ||
-           sema::is_comptime_numeric(return_type.get_kind());
+[[nodiscard]] auto is_comptime_only(const types::type& return_type) noexcept -> bool {
+    return return_type.get_kind() == types::type_kind::TYPE ||
+           types::is_comptime_numeric(return_type.get_kind());
 }
 
 // Whether `func` writes a `return`, `unreachable` or `@compileError` anywhere in its body, whose
@@ -241,7 +241,7 @@ auto comp::decls::resolve_decl(
 
 auto comp::decls::declared_type(const unit&                   u,
                                 const stdx::option<body_ref>& body,
-                                const operand&                value) -> stdx::option<sema::type&> {
+                                const operand&                value) -> stdx::option<types::type&> {
     const auto index{value.as_opt<ip::index>()};
     if (!index || !c_.constants().is_type(*index)) { return stdx::none; }
     auto&      type{c_.constants().type_at(*index)};
@@ -256,10 +256,10 @@ auto comp::decls::declared_type(const unit&                   u,
     return type;
 }
 
-auto comp::decls::analyze_members(const unit& u, sema::type& owner) -> void {
+auto comp::decls::analyze_members(const unit& u, types::type& owner) -> void {
     const auto n{c_.nominal_of(owner)};
     if (!n || n->in_call || !n->symbol_prefix.empty()) { return; }
-    if (owner.get_kind() == sema::type_kind::INTERFACE) {
+    if (owner.get_kind() == types::type_kind::INTERFACE) {
         comp::conformance{c_}.check_interface(*n);
         return;
     }
@@ -532,10 +532,10 @@ auto comp::decls::declared_nominal(const unit& u, const decl& d) -> stdx::option
     }
 }
 
-auto holds_types(const sema::type& type) -> bool {
+auto holds_types(const types::type& type) -> bool {
     // A type reaches itself through a slice of its own kind, so each is looked at once
-    ankerl::unordered_dense::set<gsl::not_null<const sema::type*>> seen;
-    std::vector<gsl::not_null<const sema::type*>>                  pending{&type};
+    ankerl::unordered_dense::set<gsl::not_null<const types::type*>> seen;
+    std::vector<gsl::not_null<const types::type*>>                  pending{&type};
     const auto push_fields{[&](const auto& fields) {
         for (const auto field : fields) {
             if (field) { pending.emplace_back(field.get()); }
@@ -545,15 +545,15 @@ auto holds_types(const sema::type& type) -> bool {
         const auto& at{*pending.back()};
         pending.pop_back();
         if (!seen.insert(&at).second) { continue; }
-        if (at.get_kind() == sema::type_kind::TYPE) { return true; }
+        if (at.get_kind() == types::type_kind::TYPE) { return true; }
 
-        if (const auto arr{at.get_data().as_opt<sema::types::array>()}) {
+        if (const auto arr{at.get_data().as_opt<types::array>()}) {
             pending.emplace_back(&arr->underlying);
-        } else if (const auto s{at.get_data().as_opt<sema::types::slice>()}) {
+        } else if (const auto s{at.get_data().as_opt<types::slice>()}) {
             pending.emplace_back(&s->underlying);
-        } else if (const auto st{at.get_data().as_opt<sema::types::struct_t>()}) {
+        } else if (const auto st{at.get_data().as_opt<types::struct_t>()}) {
             push_fields(st->fields);
-        } else if (const auto ut{at.get_data().as_opt<sema::types::union_t>()}) {
+        } else if (const auto ut{at.get_data().as_opt<types::union_t>()}) {
             push_fields(ut->fields);
         }
     }
@@ -672,7 +672,7 @@ auto compilation::declare_function(const unit&           u,
 
     analyzer sig{*this, u};
     sig.enter(member);
-    std::vector<gsl::not_null<sema::type*>>    param_types;
+    std::vector<gsl::not_null<types::type*>>   param_types;
     stdx::option<ast::type_modifier::modifier> self_modifier;
     bool                                       takes_comptime{false};
     for (const auto param : params) {
@@ -706,12 +706,12 @@ auto compilation::declare_function(const unit&           u,
         TRY(type_checks{sig}.check_passable(type, param_src));
         TRY(type_checks{sig}.check_storable(type, param_src));
         // A ctor instance's method taking an untyped number runs only at compile time
-        const bool is_void{type.get_kind() == sema::type_kind::VOID_};
+        const bool is_void{type.get_kind() == types::type_kind::VOID_};
         const bool instance_member{!member.symbol_prefix.empty()};
-        if (instance_member && sema::only_at_comptime(type)) {
+        if (instance_member && types::only_at_comptime(type)) {
             takes_comptime = true;
-        } else if ((!sema::is_value_type(type.get_kind()) && !is_void) ||
-                   sema::is_comptime_numeric(type.get_kind())) {
+        } else if ((!types::is_value_type(type.get_kind()) && !is_void) ||
+                   types::is_comptime_numeric(type.get_kind())) {
             return report(u,
                           param_src,
                           sema::error::COMPILE_TIME_ONLY_VALUE,
@@ -736,7 +736,7 @@ auto compilation::declare_function(const unit&           u,
             sig, u, m.string(d.name), written_return, kind, src));
     }
     auto& return_type{gen ? *gen->type : written_return};
-    if (!return_type.get_data().is<sema::types::ctor_pattern>()) {
+    if (!return_type.get_data().is<types::ctor_pattern>()) {
         TRY(type_checks{sig}.check_passable(return_type, src));
         TRY(type_checks{sig}.check_storable(return_type, src));
     }
@@ -756,7 +756,7 @@ auto compilation::declare_function(const unit&           u,
     // An `errdefer` runs on a failure, which only a `Rewrappable` result can carry and only an
     // `Unwrappable` one can be tested for
     if ((fn_flags & flags::HAS_ERRDEFER) != 0 && !written_return.is_generic_value() &&
-        written_return.get_kind() != sema::type_kind::AUTO) {
+        written_return.get_kind() != types::type_kind::AUTO) {
         using opt_view = stdx::option<std::string_view>;
         const auto missing{
             !TRY(unwrap{sig}.is_rewrappable(written_return, src))   ? opt_view{"Rewrappable"}
@@ -789,8 +789,8 @@ auto compilation::declare_function(const unit&           u,
 
     const bool returns_comptime{is_comptime_only(return_type)};
     const bool comptime_only{returns_comptime || takes_comptime ||
-                             sema::holds_type_values(return_type)};
-    const bool infers_return{return_type.get_kind() == sema::type_kind::AUTO};
+                             types::holds_type_values(return_type)};
+    const bool infers_return{return_type.get_kind() == types::type_kind::AUTO};
 
     // A compile-time-only result never reaches the runtime check for a missing `return`
     if (returns_comptime && !writes_return(m, func)) {
@@ -800,11 +800,11 @@ auto compilation::declare_function(const unit&           u,
                       fmt::format("Function returning '{}' never returns a value",
                                   ctx_.type_display_name(return_type)));
     }
-    const bool no_value{return_type.get_kind() == sema::type_kind::VOID_ ||
-                        return_type.get_kind() == sema::type_kind::NORETURN};
+    const bool no_value{return_type.get_kind() == types::type_kind::VOID_ ||
+                        return_type.get_kind() == types::type_kind::NORETURN};
     if (!no_value && !comptime_only && !infers_return &&
-        (!sema::is_value_type(return_type.get_kind()) ||
-         sema::is_comptime_numeric(return_type.get_kind()))) {
+        (!types::is_value_type(return_type.get_kind()) ||
+         types::is_comptime_numeric(return_type.get_kind()))) {
         return report(u,
                       src,
                       sema::error::COMPILE_TIME_ONLY_VALUE,
@@ -825,7 +825,7 @@ auto compilation::declare_function(const unit&           u,
         attrs,
         {
             .target       = ast::attribute_target::FN,
-            .returns_void = return_type.get_kind() == sema::type_kind::VOID_,
+            .returns_void = return_type.get_kind() == types::type_kind::VOID_,
             .declared_by =
                 declares_literal(m, d, func) ? stdx::option<const uir::decl&>{d} : stdx::none,
         }))};
@@ -876,7 +876,7 @@ auto comp::decls::function_type_of(const unit& u, inst_id func, const member_con
     analyzer   sig{c_, u};
     sig.enter(member);
 
-    std::vector<gsl::not_null<sema::type*>> param_types;
+    std::vector<gsl::not_null<types::type*>> param_types;
     for (const auto param : params) {
         record_reader p{m, m.data_of(param).pl.extra};
         p.skip_str();
@@ -904,10 +904,11 @@ auto comp::decls::function_type_of(const unit& u, inst_id func, const member_con
             .get_ip_index()};
 }
 
-auto comp::decls::declare_extern(const unit& u, decl_id decl, sema::type& type) -> result<operand> {
+auto comp::decls::declare_extern(const unit& u, decl_id decl, types::type& type)
+    -> result<operand> {
     const auto&       m{*u.uir};
     const auto&       d{m.decl_at(decl)};
-    const auto&       sig{type.get_data().as<sema::types::function>()};
+    const auto&       sig{type.get_data().as<types::function>()};
     const std::string name{m.string(d.name)};
     const auto        target{d.extern_target.len != 0 ? std::string{m.string(d.extern_target)}
                                                       : std::string{"c"}};
@@ -916,7 +917,7 @@ auto comp::decls::declare_extern(const unit& u, decl_id decl, sema::type& type) 
     gir_fn.set_link_name(d.link_name.len != 0 ? std::string{m.string(d.link_name)} : name);
     gir_fn.set_calling_conv(sig.conv);
     gir_fn.set_weak(d.has(decl_flags::WEAK));
-    std::vector<gsl::not_null<sema::type*>> params;
+    std::vector<gsl::not_null<types::type*>> params;
     for (usize i{0}; i < sig.params.size(); ++i) {
         DISCARD(gir_fn.add_param(fmt::format("param.{}", i), *sig.params[i]));
         params.emplace_back(sig.params[i]);
@@ -943,7 +944,7 @@ auto comp::decls::declare_extern(const unit& u, decl_id decl, sema::type& type) 
 }
 
 auto decls::comptime_global(const decl& d, const source& src) -> result<operand> {
-    stdx::option<sema::type&> declared;
+    stdx::option<types::type&> declared;
     if (d.type_body) { declared.emplace(*TRY(a_.eval_type(a_.mod().body(d.type_body), src))); }
 
     const auto scope{a_.comptime_scope()};
@@ -953,7 +954,7 @@ auto decls::comptime_global(const decl& d, const source& src) -> result<operand>
     }
 
     // Writes need a type to hold, which a bare `undefined` doesn't give
-    if (!declared && a_.type_of(value).get_kind() == sema::type_kind::UNDEFINED) {
+    if (!declared && a_.type_of(value).get_kind() == types::type_kind::UNDEFINED) {
         return a_.comp_.report(a_.u_,
                                src,
                                sema::error::TYPE_MISMATCH,
@@ -1010,7 +1011,7 @@ auto decls::decl_value(decl_id decl) -> result<operand> {
         ASSERT(unhandled == decl_flags::NONE,
                "the parser allows one ABI modifier on a declaration");
 
-        if (type.get_kind() != sema::type_kind::FUNCTION) {
+        if (type.get_kind() != types::type_kind::FUNCTION) {
             const auto value{TRY(declare_extern_global(decl, type))};
             const auto attrs{TRY(attributes{a_}.decl_attributes(d, value))};
             const auto symbol{value.as<global_ref>().symbol};
@@ -1041,21 +1042,21 @@ auto decls::decl_value(decl_id decl) -> result<operand> {
     ASSERT(d.value_body, "the parser gives every declaration that isn't `extern` a value");
     if (comptime_mut) { return comptime_global(d, src); }
 
-    stdx::option<sema::type&> declared;
+    stdx::option<types::type&> declared;
     // An immutable `Ctor(auto)` binding takes the instance its value turns out to be
-    stdx::option<sema::type&> pattern;
+    stdx::option<types::type&> pattern;
     bool                      infers{false};
     if (d.type_body) {
         auto& type{*TRY(a_.eval_type(a_.mod().body(d.type_body), src))};
-        if (type.get_data().is<sema::types::ctor_pattern>() && !d.has(decl_flags::MUT)) {
+        if (type.get_data().is<types::ctor_pattern>() && !d.has(decl_flags::MUT)) {
             pattern.emplace(type);
         } else {
             // A `const` may name a compile-time-only type, which it folds into its readers
             TRY(type_checks{a_}.check_unpolymorphic(type, src));
-            if (type.get_kind() != sema::type_kind::UNDEFINED || !d.has(decl_flags::CONSTANT)) {
+            if (type.get_kind() != types::type_kind::UNDEFINED || !d.has(decl_flags::CONSTANT)) {
                 TRY(type_checks{a_}.check_storable(type, src));
             }
-            infers = type.get_kind() == sema::type_kind::AUTO;
+            infers = type.get_kind() == types::type_kind::AUTO;
             if (!infers) { declared.emplace(type); }
         }
     }
@@ -1077,7 +1078,7 @@ auto decls::decl_value(decl_id decl) -> result<operand> {
     if (pattern) { declared.emplace(*TRY(a_.bound_type(*pattern, *value, src))); }
 
     // `auto` takes its type from the value, which `undefined` doesn't have
-    if (infers && a_.type_of(*value).get_kind() == sema::type_kind::UNDEFINED) {
+    if (infers && a_.type_of(*value).get_kind() == types::type_kind::UNDEFINED) {
         return a_.comp_.report(a_.u_,
                                src,
                                sema::error::AUTO_WITHOUT_INITIALIZER,
@@ -1085,7 +1086,7 @@ auto decls::decl_value(decl_id decl) -> result<operand> {
     }
     if (const auto known{a_.comptime_value(*value)};
         known && a_.comp_.constants().is_type(*known) &&
-        a_.comp_.constants().type_at(*known).get_kind() == sema::type_kind::AUTO) {
+        a_.comp_.constants().type_at(*known).get_kind() == types::type_kind::AUTO) {
         return a_.comp_.report(
             a_.u_, src, sema::error::ILLEGAL_AUTO_USAGE, "Type aliases cannot be 'auto'");
     }
@@ -1136,7 +1137,7 @@ auto decls::decl_value(decl_id decl) -> result<operand> {
     }
 
     const bool needs_concrete{infers || (!d.type_body && d.has(decl_flags::MUT))};
-    if (needs_concrete && sema::is_comptime_numeric(a_.type_of(*value).get_kind())) {
+    if (needs_concrete && types::is_comptime_numeric(a_.type_of(*value).get_kind())) {
         declared.emplace(a_.comp_.ctx().default_concrete(a_.type_of(*value)));
     }
 
@@ -1163,8 +1164,8 @@ auto decls::declares_type(const decl& d) const -> bool {
     }
 }
 
-auto decls::callable_init_type(const ip::value& init, sema::type& type) -> sema::type& {
-    if (!sema::is_erased_fn(type) && !sema::is_fat_callable(type)) { return type; }
+auto decls::callable_init_type(const ip::value& init, types::type& type) -> types::type& {
+    if (!types::is_erased_fn(type) && !types::is_fat_callable(type)) { return type; }
     const auto address{init.data.as_opt<ip::address_value>()};
     const auto text{init.data.as_opt<std::string>()};
     const auto symbol{address ? stdx::option<std::string_view>{address->symbol}
@@ -1177,7 +1178,7 @@ auto decls::callable_init_type(const ip::value& init, sema::type& type) -> sema:
 
 auto decls::analyze_global(decl_id                          decl,
                            const operand&                   value,
-                           stdx::option<sema::type&>        declared,
+                           stdx::option<types::type&>       declared,
                            const sema::resolved_attributes& attrs,
                            const source&                    src) -> result<operand> {
     const auto& d{a_.mod().decl_at(decl)};
@@ -1235,7 +1236,7 @@ auto decls::analyze_global(decl_id                          decl,
                                    std::string{messages::MUTABLE_TYPE_BINDING});
         }
 
-        if (declared && declared->get_kind() != sema::type_kind::TYPE) {
+        if (declared && declared->get_kind() != types::type_kind::TYPE) {
             return a_.comp_.report(
                 a_.u_,
                 src,
@@ -1246,7 +1247,7 @@ auto decls::analyze_global(decl_id                          decl,
 
         // Only a module-level alias is listed and never one of `type` itself
         const bool module_level{std::ranges::contains(a_.mod().root_namespace().decls, decl)};
-        const bool of_type{pool.type_at(*constant_index).get_kind() == sema::type_kind::TYPE};
+        const bool of_type{pool.type_at(*constant_index).get_kind() == types::type_kind::TYPE};
         if (!declared && !declares_type(d) && module_level && !of_type &&
             !a_.comp_.is_prelude(a_.u_)) {
             a_.comp_.gir().add_type(std::string{a_.mod().string(d.name)},
@@ -1257,8 +1258,8 @@ auto decls::analyze_global(decl_id                          decl,
     }
 
     // An `undefined` that isn't given a storable type has nothing to store
-    const bool undefined_type{!declared || declared->get_kind() == sema::type_kind::UNDEFINED};
-    if (undefined_type && a_.type_of(value).get_kind() == sema::type_kind::UNDEFINED) {
+    const bool undefined_type{!declared || declared->get_kind() == types::type_kind::UNDEFINED};
+    if (undefined_type && a_.type_of(value).get_kind() == types::type_kind::UNDEFINED) {
         return value;
     }
     const auto coerced{
@@ -1298,8 +1299,8 @@ auto decls::analyze_global(decl_id                          decl,
     // An aggregate has no operand form, so the global holds it apart
     const bool is_aggregate{data.is<ip::aggregate_value>() || data.is<ip::union_value>()};
     if (is_aggregate && !is_mutable &&
-        (holds_types(type) || sema::only_at_comptime(type) ||
-         type.get_kind() == sema::type_kind::SLICE)) {
+        (holds_types(type) || types::only_at_comptime(type) ||
+         type.get_kind() == types::type_kind::SLICE)) {
         return stored;
     }
 
@@ -1312,7 +1313,7 @@ auto decls::analyze_global(decl_id                          decl,
         !init_body.empty() && a_.mod().tag_of(init_body.back()) == tag::yield &&
         as_well_known(a_.mod().data_of(init_body.back()).un.operand) == well_known::undefined};
     const bool is_undefined{data.is<ip::undefined_value>() && written_undefined};
-    const bool text_array{data.is<std::string>() && type.get_kind() == sema::type_kind::ARRAY};
+    const bool text_array{data.is<std::string>() && type.get_kind() == types::type_kind::ARRAY};
     auto&      init_type{callable_init_type(pool.value_at(index), type)};
     auto       symbol_name{TRY(a_.global_symbol(decl, src))};
     auto&      global{a_.comp_.gir().add_global(
@@ -1342,7 +1343,7 @@ auto decls::analyze_global(decl_id                          decl,
     return global_ref{symbol, &type};
 }
 
-auto decls::declare_extern_global(decl_id decl, sema::type& type) -> result<operand> {
+auto decls::declare_extern_global(decl_id decl, types::type& type) -> result<operand> {
     const auto&       d{a_.mod().decl_at(decl)};
     const std::string name{a_.mod().string(d.name)};
     const auto target{d.extern_target.len != 0 ? std::string{a_.mod().string(d.extern_target)}

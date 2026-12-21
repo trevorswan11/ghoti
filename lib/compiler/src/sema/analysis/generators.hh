@@ -15,8 +15,8 @@
 #include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/type.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::sema::analysis {
@@ -34,9 +34,9 @@ class generators {
     // What a compile-time frame that ended earlier hands back
     [[nodiscard]] auto ended_frame(generator_info& gen, const source& src) -> result<operand>;
     // The prelude's type constructor `ctor_name` applied to `args`, as `Poll(T)`
-    [[nodiscard]] auto prelude_instance(std::string_view                                  ctor_name,
-                                        std::initializer_list<gsl::not_null<sema::type*>> args,
-                                        const source& src) -> result<gsl::not_null<sema::type*>>;
+    [[nodiscard]] auto prelude_instance(std::string_view ctor_name,
+                                        std::initializer_list<gsl::not_null<types::type*>> args,
+                                        const source& src) -> result<gsl::not_null<types::type*>>;
     // `yield x` in a `gen fn`, which suspends until it's resumed or cancelled
     [[nodiscard]] auto analyze_gen_yield(inst_id inst) -> result<operand>;
     // A generator's body ends: it records that it finished and gives `.none`
@@ -46,11 +46,12 @@ class generators {
     // `x.await` in an `async fn`, which polls `x` and suspends while it's pending
     [[nodiscard]] auto analyze_await_future(inst_id inst) -> result<operand>;
     // The fix adding a missing `.await` to a future written where its output is wanted
-    [[nodiscard]] auto
-    await_fixes(sema::type& from, const sema::type& target, const use_site& site, const source& src)
-        -> result<std::vector<diagnostic_fix>>;
+    [[nodiscard]] auto await_fixes(types::type&       from,
+                                   const types::type& target,
+                                   const use_site&    site,
+                                   const source&      src) -> result<std::vector<diagnostic_fix>>;
     // Whether `t` is a `builtin.Stream`, a `dyn Stream` included
-    [[nodiscard]] auto is_stream(sema::type& t, const source& src) -> result<bool>;
+    [[nodiscard]] auto is_stream(types::type& t, const source& src) -> result<bool>;
     // A `for` with `.await`'s iterables: each one it can walk, and a stream among them
     [[nodiscard]] auto analyze_await_iterables(inst_id inst) -> result<operand>;
     // The fix writing `.await` after a plain `for`'s captures, which a stream needs
@@ -72,8 +73,8 @@ class generators {
     // Stores the finished state in the frame
     auto mark_finished() -> void;
     // A `dyn builtin.Future`'s output, none for a `dyn` of another interface
-    [[nodiscard]] auto future_output_of(const sema::types::dyn_t& dyn, const source& src)
-        -> stdx::option<sema::type&>;
+    [[nodiscard]] auto future_output_of(const types::dyn_t& dyn, const source& src)
+        -> stdx::option<types::type&>;
     // `@resume` of a frame made at compile time
     [[nodiscard]] auto comptime_resume(const operand&       frame,
                                        generator_info&      gen,
@@ -104,12 +105,13 @@ class generators {
     explicit generators(compilation& c) noexcept : c_{c} {}
 
     // The generator a frame belongs to
-    [[nodiscard]] auto generator_of(const sema::type& frame) const -> stdx::option<generator_info&>;
+    [[nodiscard]] auto generator_of(const types::type& frame) const
+        -> stdx::option<generator_info&>;
     // `Generator(frame, yields)` for a `gen fn` named `name`, whose frame `@resume` finds it by
     [[nodiscard]] auto make_generator(analyzer&        sig,
                                       const unit&      u,
                                       std::string_view name,
-                                      sema::type&      yields,
+                                      types::type&     yields,
                                       frame_kind       kind,
                                       const source& src) -> result<gsl::not_null<generator_info*>>;
     // Lets a generator's frame be measured before its body is otherwise analyzed

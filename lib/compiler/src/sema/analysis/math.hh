@@ -7,13 +7,13 @@
 #include <stdx/types.hh>
 
 #include "compiler/gir/instruction.hh"
-#include "compiler/ip/index.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/type.hh"
 #include "support/big_int.hh"
 #include "support/float128.hh"
 #include "support/float_math.hh"
@@ -61,7 +61,7 @@ class math {
     [[nodiscard]] auto fold_overflow(syntax::builtin_t which,
                                      const operand&    lhs,
                                      const operand&    rhs,
-                                     sema::type&       wrapped,
+                                     types::type&      wrapped,
                                      const source&     src) -> result<stdx::option<operand>>;
     // The scalar forms of the math builtins, on operands already analyzed
     [[nodiscard]] auto bit_count_of(syntax::builtin_t which, const operand& arg, const source& src)
@@ -77,32 +77,32 @@ class math {
     [[nodiscard]] auto untyped_division(syntax::builtin_t which,
                                         const big_int&    lhs,
                                         const big_int&    rhs,
-                                        sema::type&       type,
+                                        types::type&      type,
                                         const source&     src) -> result<operand>;
     [[nodiscard]] auto float_math_of(syntax::builtin_t which, const operand& arg, const source& src)
         -> result<operand>;
     // `function(x)` in `type`'s format: exact where IEEE rounds it, else compiler_rt's kernel run
     // at compile time, so the fold is what the call computes at runtime. `comptime_float` is f128
     [[nodiscard]] auto
-    fold_math(math_function function, f128 x, sema::type& type, const source& src) -> result<f128>;
-    [[nodiscard]] auto mul_add_of(sema::type&              type,
+    fold_math(math_function function, f128 x, types::type& type, const source& src) -> result<f128>;
+    [[nodiscard]] auto mul_add_of(types::type&             type,
                                   gsl::span<const operand> values,
                                   const source&            src) -> result<operand>;
     // One lane of a math builtin applied to a vector
     [[nodiscard]] auto math_lane(syntax::builtin_t        which,
                                  gsl::span<const operand> lanes,
-                                 sema::type&              lane,
+                                 types::type&             lane,
                                  const source&            src) -> result<operand>;
     // A math builtin applied lane by lane, `declared` naming `@mulAdd`'s type
-    [[nodiscard]] auto vector_math(syntax::builtin_t         which,
-                                   std::vector<operand>      values,
-                                   stdx::option<sema::type&> declared,
-                                   const source&             src) -> result<operand>;
+    [[nodiscard]] auto vector_math(syntax::builtin_t          which,
+                                   std::vector<operand>       values,
+                                   stdx::option<types::type&> declared,
+                                   const source&              src) -> result<operand>;
     // The one byte every byte of a known scalar is, which a `@memset` may fill with
-    [[nodiscard]] auto fill_byte(ip::index value, const sema::type& elem, const source& src)
+    [[nodiscard]] auto fill_byte(ip::index value, const types::type& elem, const source& src)
         -> result<stdx::option<u8>>;
     // Stores `value` into each element of a `@memset` destination
-    [[nodiscard]] auto fill_each(const mem_view& dest, sema::type& elem, const gir::value& value)
+    [[nodiscard]] auto fill_each(const mem_view& dest, types::type& elem, const gir::value& value)
         -> result<void>;
 
   private:

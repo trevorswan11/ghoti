@@ -10,8 +10,8 @@
 #include <stdx/types.hh>
 
 #include "compiler/module/sema/error.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/conversions.hh"
+#include "compiler/types/conversions.hh"
+#include "compiler/types/type.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 
@@ -21,7 +21,7 @@ namespace {
 
 struct named_type {
     std::string_view name;
-    sema::type&      type;
+    types::type&     type;
 };
 
 // `body` as the statements of a `main` that sees a few globals of different types
@@ -69,12 +69,12 @@ TEST_CASE("@TypeOf of two numbers is the type the lattice says both widen into")
         named_type{"u64", ctx.get_int_type(64, false)},
         named_type{"i128", ctx.get_int_type(128, true)},
         named_type{"u128", ctx.get_int_type(128, false)},
-        named_type{"isize", ctx.get_type(sema::type_kind::ISIZE)},
-        named_type{"usize", ctx.get_type(sema::type_kind::USIZE)},
-        named_type{"f16", ctx.get_type(sema::type_kind::F16)},
-        named_type{"f32", ctx.get_type(sema::type_kind::F32)},
-        named_type{"f64", ctx.get_type(sema::type_kind::F64)},
-        named_type{"f128", ctx.get_type(sema::type_kind::F128)},
+        named_type{"isize", ctx.get_type(types::type_kind::ISIZE)},
+        named_type{"usize", ctx.get_type(types::type_kind::USIZE)},
+        named_type{"f16", ctx.get_type(types::type_kind::F16)},
+        named_type{"f32", ctx.get_type(types::type_kind::F32)},
+        named_type{"f64", ctx.get_type(types::type_kind::F64)},
+        named_type{"f128", ctx.get_type(types::type_kind::F128)},
     };
 
     // By position: a generator outlives the run that made it, and with it that run's types
@@ -83,9 +83,9 @@ TEST_CASE("@TypeOf of two numbers is the type the lattice says both widen into")
 
     // No type is invented: the peer is whichever operand the other widens into
     std::string_view expected;
-    if (lhs.name == rhs.name || sema::is_implicit_widenable(rhs.type, lhs.type)) {
+    if (lhs.name == rhs.name || types::is_implicit_widenable(rhs.type, lhs.type)) {
         expected = lhs.name;
-    } else if (sema::is_implicit_widenable(lhs.type, rhs.type)) {
+    } else if (types::is_implicit_widenable(lhs.type, rhs.type)) {
         expected = rhs.name;
     }
 

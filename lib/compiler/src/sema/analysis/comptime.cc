@@ -20,8 +20,6 @@
 #include <stdx/utility.hh>
 
 #include "compiler/gir/instruction.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
@@ -29,9 +27,11 @@
 #include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/type.hh"
 #include "entry.hh"
 #include "frames.hh"
 #include "support/big_int.hh"
@@ -459,7 +459,7 @@ auto analyzer::eval_call(gsl::span<const ip::index> args) -> result<operand> {
     check_definedness(body, true);
     if (jump_ && jump_->what == jump::kind::RETURN) { return *jump_->value; }
     // A frame's body ends by running out, which its frame turns into what it hands back
-    if (fn_->return_type->get_kind() == sema::type_kind::VOID_ || frame_body_) {
+    if (fn_->return_type->get_kind() == types::type_kind::VOID_ || frame_body_) {
         return void_value();
     }
     return comp_.report(u_,
@@ -501,7 +501,7 @@ auto analyzer::at_comptime_boundary(result<operand> value, const source& src) ->
     // A `@skip` the evaluation ran skips the test here
     if (!value && value.error() == stop::SKIP) {
         auto& ctx{comp_.ctx()};
-        auto& text_type{ctx.get_slice(sema::types::mut::CONSTANT, false, ctx.get_int(8, false))};
+        auto&      text_type{ctx.get_slice(types::mut::CONSTANT, false, ctx.get_int(8, false))};
         const auto message{comp_.constants().intern(comp_.take_skip(), text_type)};
         if (!gir_fn_) {
             return comp_.report(u_,

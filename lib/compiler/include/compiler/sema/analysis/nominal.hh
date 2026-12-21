@@ -10,13 +10,13 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/ip/index.hh"
-#include "compiler/sema/alignment.hh"
 #include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/operand.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
-#include "compiler/sema/valid_range.hh"
+#include "compiler/types/alignment.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/type.hh"
+#include "compiler/types/valid_range.hh"
 #include "support/big_int.hh"
 
 namespace ghoti::sema::analysis {
@@ -35,7 +35,7 @@ struct impl_instance;
 struct nominal {
     gsl::not_null<const unit*> owner;
     inst_id                    inst;
-    gsl::not_null<sema::type*> type;
+    gsl::not_null<types::type*> type;
     std::string                name;
     nominal_state              state{nominal_state::DECLARED};
     // Created inside a comptime call, whose instance its members would need
@@ -69,14 +69,14 @@ struct nominal {
 // One field of a struct or union a builtin builds
 struct synthetic_field {
     std::string                   name;
-    gsl::not_null<sema::type*>    type;
-    stdx::option<sema::alignment> alignment{};
+    gsl::not_null<types::type*>    type;
+    stdx::option<types::alignment> alignment{};
     bool                          is_public{true};
     // The value a `@Struct` descriptor's `default_value` points at
     stdx::option<ip::index>                 default_value{};
-    std::vector<gsl::not_null<sema::type*>> markers{};
+    std::vector<gsl::not_null<types::type*>> markers{};
     // What a `@Struct` descriptor's `excludes` leaves the field to hold
-    stdx::option<sema::valid_range> valid{};
+    stdx::option<types::valid_range> valid{};
 };
 
 // How a `@Union` descriptor lays its union out
@@ -85,7 +85,7 @@ struct synthetic_union {
     bool is_extern;
     bool is_packed;
     // The enum a union tagged by its own enum takes its tag from
-    stdx::option<sema::type&> tag_enum;
+    stdx::option<types::type&> tag_enum;
 };
 
 // Where a struct field's default comes from: a body its declaration gives, or a known value
@@ -101,16 +101,16 @@ struct impl_entry {
     decl_id                    decl;
     inst_id                    inst;
     // An interface a derived impl's interface requires, which the derive implements beside it
-    stdx::option<sema::type&> derived_as{};
+    stdx::option<types::type&> derived_as{};
 };
 
 // An impl applied to one target type, with its parameters bound for that target
 struct impl_instance {
     gsl::not_null<const impl_entry*> entry;
-    gsl::not_null<sema::type*>       target;
+    gsl::not_null<types::type*>      target;
     // One per impl parameter
     std::vector<ip::index>    params;
-    stdx::option<sema::type&> interface;
+    stdx::option<types::type&> interface;
     // The prefix a parameterized impl's methods are named under
     std::string prefix;
     // Each member declaration's analysis for this target
@@ -129,9 +129,9 @@ struct stand_in_info {
     // The generic being checked, as messages name it
     std::string_view generic;
     // Its bounds, their requirements included
-    std::vector<gsl::not_null<sema::type*>> bounds{};
+    std::vector<gsl::not_null<types::type*>> bounds{};
     // The bounds the `where` clause wrote, as notes name them
-    std::vector<gsl::not_null<sema::type*>> written{};
+    std::vector<gsl::not_null<types::type*>> written{};
     // The first `where` item bounding it, which notes point at
     stdx::option<source> bound_at{};
     // An unbounded type parameter, whose uses the check can't judge
@@ -140,8 +140,8 @@ struct stand_in_info {
 
 // What a `where` item says of a type built from a stand-in, as `[]T: I`
 struct stand_in_fact {
-    gsl::not_null<sema::type*> subject;
-    gsl::not_null<sema::type*> iface;
+    gsl::not_null<types::type*> subject;
+    gsl::not_null<types::type*> iface;
 };
 
 // A call a bounded-body check follows into a default wrapper, whose uses it reports there
@@ -177,7 +177,7 @@ enum class comparison : u8 {
 
 // An interface `interface : A + B` requires its implementers to implement too
 struct interface_requirement {
-    gsl::not_null<sema::type*> type;
+    gsl::not_null<types::type*> type;
     // Where the interface names it
     source at;
 };
@@ -202,9 +202,9 @@ struct body_method {
 
 struct impl_key {
     gsl::not_null<const impl_entry*> entry;
-    gsl::not_null<const sema::type*> target;
+    gsl::not_null<const types::type*> target;
     // The interface asked for, when the impl has parameters only the interface fixes
-    const sema::type* interface{nullptr};
+    const types::type* interface{nullptr};
 
     [[nodiscard]] auto operator==(const impl_key&) const noexcept -> bool = default;
 };
@@ -216,8 +216,8 @@ struct impl_key_hash {
 
 // One interface's impls for one type, or the type's inherent impls with no interface
 struct impl_group_key {
-    gsl::not_null<const sema::type*> target;
-    stdx::option<const sema::type&>  interface{};
+    gsl::not_null<const types::type*> target;
+    stdx::option<const types::type&>  interface{};
 
     [[nodiscard]] auto operator==(const impl_group_key& other) const noexcept -> bool {
         return target == other.target && interface.raw() == other.interface.raw();
@@ -231,8 +231,8 @@ struct impl_group_key_hash {
 
 // The two enums an `A || B` merges, in order
 struct merge_key {
-    gsl::not_null<const sema::type*> lhs;
-    gsl::not_null<const sema::type*> rhs;
+    gsl::not_null<const types::type*> lhs;
+    gsl::not_null<const types::type*> rhs;
 
     [[nodiscard]] auto operator==(const merge_key&) const noexcept -> bool = default;
 };

@@ -19,8 +19,6 @@
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/gir/instruction.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/helpers.hh"
@@ -31,10 +29,12 @@
 #include "compiler/sema/context.hh"
 #include "compiler/sema/pattern.hh"
 #include "compiler/sema/std_names.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/conversions.hh"
-#include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/conversions.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/kinds.hh"
+#include "compiler/types/type.hh"
 #include "impls.hh"
 #include "match.hh"
 #include "synthesized.hh"
@@ -43,14 +43,14 @@ namespace ghoti::sema::analysis {
 
 namespace {
 
-[[nodiscard]] auto unref(sema::type& t) -> sema::type& {
-    if (t.get_kind() == sema::type_kind::REFERENCE) { return *sema::pointee_of(t); }
+[[nodiscard]] auto unref(types::type& t) -> types::type& {
+    if (t.get_kind() == types::type_kind::REFERENCE) { return *types::pointee_of(t); }
     return t;
 }
 
 } // namespace
 
-auto unwrap::prelude_impl(sema::type& target, std::string_view name, const source& src)
+auto unwrap::prelude_impl(types::type& target, std::string_view name, const source& src)
     -> result<stdx::option<impl_instance&>> {
     const auto iface{TRY(a_.comp_.prelude_type(name, a_.u_, src))};
     const auto found{TRY(a_.comp_.impls_of(target, *iface))};
@@ -59,12 +59,12 @@ auto unwrap::prelude_impl(sema::type& target, std::string_view name, const sourc
 }
 
 auto unwrap::associated_type(impl_instance& applied, std::string_view name, const source& src)
-    -> result<stdx::option<sema::type&>> {
+    -> result<stdx::option<types::type&>> {
     const auto member{TRY(comp::impls{a_.comp_}.impl_member(applied, name, src))};
-    if (!member) { return stdx::option<sema::type&>{}; }
+    if (!member) { return stdx::option<types::type&>{}; }
     const auto index{member->as_opt<ip::index>()};
-    if (!index || !a_.comp_.constants().is_type(*index)) { return stdx::option<sema::type&>{}; }
-    return stdx::option<sema::type&>{a_.comp_.constants().type_at(*index)};
+    if (!index || !a_.comp_.constants().is_type(*index)) { return stdx::option<types::type&>{}; }
+    return stdx::option<types::type&>{a_.comp_.constants().type_at(*index)};
 }
 
 auto unwrap::call_impl_method(impl_instance&       applied,
@@ -89,15 +89,15 @@ auto unwrap::call_impl_method(impl_instance&       applied,
     return stdx::err{stop::POISON};
 }
 
-auto unwrap::is_rewrappable(sema::type& type, const source& src) -> result<bool> {
+auto unwrap::is_rewrappable(types::type& type, const source& src) -> result<bool> {
     return TRY(prelude_impl(unref(type), "Rewrappable", src)).has_value();
 }
 
-auto unwrap::is_unwrappable(sema::type& type, const source& src) -> result<bool> {
+auto unwrap::is_unwrappable(types::type& type, const source& src) -> result<bool> {
     return TRY(unwrap_shape_of(type, src)).has_value();
 }
 
-auto unwrap::unwrap_shape_of(sema::type& operand_type, const source& src)
+auto unwrap::unwrap_shape_of(types::type& operand_type, const source& src)
     -> result<stdx::option<unwrap_shape>> {
     auto&      target{unref(operand_type)};
     const auto applied{TRY(prelude_impl(target, "Unwrappable", src))};
@@ -119,7 +119,7 @@ auto unwrap::emit_flow(ref                 operand_ref,
     auto& target{unref(operand_type)};
 
     // A value holding types, like `Option(type)`, only branches at compile time
-    if (a_.is_comptime() || holds_types(target) || sema::only_at_comptime(target)) {
+    if (a_.is_comptime() || holds_types(target) || types::only_at_comptime(target)) {
         return comptime_flow(operand_ref, op, shape, src);
     }
 
@@ -127,7 +127,7 @@ auto unwrap::emit_flow(ref                 operand_ref,
     gir::value address;
     bool       is_const{true};
     bool       is_poly{false};
-    if (operand_type.get_kind() == sema::type_kind::REFERENCE) {
+    if (operand_type.get_kind() == types::type_kind::REFERENCE) {
         address  = TRY(a_.as_runtime(op, src));
         is_const = operand_type.is_constant();
         is_poly  = operand_type.is_poly();
@@ -137,7 +137,7 @@ auto unwrap::emit_flow(ref                 operand_ref,
         is_const = !storage.is_mutable;
     }
 
-    auto&                self_ref{ctx.get_reference(sema::types::mut::POLY, target)};
+    auto&                self_ref{ctx.get_reference(types::mut::POLY, target)};
     std::vector<operand> args;
     args.emplace_back(gir::value{address.data, self_ref});
     const auto branched{TRY(call_impl_method(*shape.applied, "branch", std::move(args), src))};
@@ -154,7 +154,7 @@ auto unwrap::emit_flow(ref                 operand_ref,
 }
 
 auto unwrap::flow_output(const flow_result& flow, const unwrap_shape& shape) -> gir::value {
-    auto&      out_ref{a_.comp_.ctx().get_reference(sema::types::mut::POLY, *shape.output)};
+    auto&      out_ref{a_.comp_.ctx().get_reference(types::mut::POLY, *shape.output)};
     const auto out_address{
         a_.builder_.emit_load(a_.union_payload(flow.slot, FLOW_CONTINUE, out_ref), out_ref)};
     return gir::value{a_.builder_.emit_load(gir::value{out_address, out_ref}, *shape.output),
@@ -212,7 +212,7 @@ auto unwrap::propagation_for(const operand& op, const unwrap_shape& shape, const
     }
 
     // `from_residual`'s parameter names what it rebuilds from, else the impl's `From`
-    stdx::option<sema::type&> from;
+    stdx::option<types::type&> from;
     if (const auto member{TRY(comp::impls{a_.comp_}.impl_member(*rewrap, "from_residual", src))}) {
         if (const auto fn{member->as_opt<function_ref>()}; fn && !fn->fn->params.empty()) {
             from.emplace(*fn->fn->params.front());
@@ -224,12 +224,12 @@ auto unwrap::propagation_for(const operand& op, const unwrap_shape& shape, const
     if (!from) { return stdx::err{stop::POISON}; }
 
     auto&      residual{*shape.residual};
-    const bool to_any_error{residual.get_kind() == sema::type_kind::ENUM &&
+    const bool to_any_error{residual.get_kind() == types::type_kind::ENUM &&
                             synthesized{a_}.is_any_error(*from)};
-    if (!sema::is_same_unqualified(residual, *from) && !sema::is_assignable(residual, *from) &&
-        !sema::is_implicit_widenable(residual, *from) && !to_any_error) {
+    if (!types::is_same_unqualified(residual, *from) && !types::is_assignable(residual, *from) &&
+        !types::is_implicit_widenable(residual, *from) && !to_any_error) {
         std::string reason;
-        if (const auto why{sema::cast_rejection_reason(
+        if (const auto why{types::cast_rejection_reason(
                 residual, *from, a_.comp_.ptr_bits(), ctx.user_type_names)}) {
             reason = fmt::format(" ({})", *why);
         } else if (synthesized{a_}.is_any_error(*from)) {
@@ -285,7 +285,7 @@ auto unwrap::unwrap_value(inst_id inst, const operand& op) -> result<operand> {
     if (!shape) {
         // A two-field tagged union is likely meant to unwrap
         std::string note;
-        if (const auto un{unref(operand_type).get_data().as_opt<sema::types::union_t>()};
+        if (const auto un{unref(operand_type).get_data().as_opt<types::union_t>()};
             un && !un->is_untagged && un->fields.size() == 2) {
             note = fmt::format("; add 'impl {} for {}'",
                                sema::builtin_display_name(*a_.u_.source, "Unwrappable"),
@@ -309,7 +309,7 @@ auto unwrap::unwrap_value(inst_id inst, const operand& op) -> result<operand> {
 
     // At compile time the `continue` payload is a reference to the result, and `void` has one value
     if (flow.known && !flow.known->is_break) {
-        if (shape->output->get_kind() == sema::type_kind::VOID_) { return a_.void_value(); }
+        if (shape->output->get_kind() == types::type_kind::VOID_) { return a_.void_value(); }
         const auto referent{flow.known->payload
                                 ? TRY(a_.comptime_referent(operand{*flow.known->payload}, src))
                                 : stdx::none};
@@ -330,7 +330,7 @@ auto unwrap::unwrap_value(inst_id inst, const operand& op) -> result<operand> {
         return a_.comp_.report(a_.u_,
                                src,
                                sema::error::COMPTIME_EVALUATION_FAILED,
-                               shape->residual->get_kind() == sema::type_kind::VOID_
+                               shape->residual->get_kind() == types::type_kind::VOID_
                                    ? "'!' unwrapped an empty optional"
                                    : "'!' unwrapped an errored result");
     }
@@ -347,7 +347,7 @@ auto unwrap::unwrap_value(inst_id inst, const operand& op) -> result<operand> {
         a_.propagations_.pop_back();
         DISCARD(TRY(out));
     } else {
-        TRY(a_.emit_panic(shape->residual->get_kind() == sema::type_kind::VOID_
+        TRY(a_.emit_panic(shape->residual->get_kind() == types::type_kind::VOID_
                               ? "'!' unwrapped an empty optional"
                               : "'!' unwrapped an errored result",
                           src));
@@ -369,7 +369,7 @@ auto unwrap::comptime_flow(ref                 operand_ref,
     // A `let mut` is the memory `branch` sees, so a capture by reference writes into it
     stdx::option<comptime_place> place;
     bool                         is_const{true};
-    if (operand_type.get_kind() == sema::type_kind::REFERENCE) {
+    if (operand_type.get_kind() == types::type_kind::REFERENCE) {
         place    = TRY(a_.memory_place(op, src));
         is_const = operand_type.is_constant();
     } else if (auto inst{as_inst(operand_ref)}) {
@@ -397,7 +397,7 @@ auto unwrap::comptime_flow(ref                 operand_ref,
         });
     }
 
-    auto&                self_ref{ctx.get_reference(sema::types::mut::POLY, target)};
+    auto&                self_ref{ctx.get_reference(types::mut::POLY, target)};
     std::vector<operand> args;
     args.emplace_back(a_.memory_address(*place, self_ref));
     const auto branched{TRY(call_impl_method(*shape.applied, "branch", std::move(args), src))};
@@ -437,7 +437,7 @@ auto unwrap::payload_capture(const ast::capture_t& capture,
     if (flow.known) { return known_capture(capture, flow, cap_type); }
 
     // The `continue` payload is a reference to the output inside the operand
-    auto&      out_ref{a_.comp_.ctx().get_reference(sema::types::mut::POLY, output)};
+    auto&      out_ref{a_.comp_.ctx().get_reference(types::mut::POLY, output)};
     const auto out_address{
         a_.builder_.emit_load(a_.union_payload(flow.slot, FLOW_CONTINUE, out_ref), out_ref)};
     const gir::value slot{a_.builder_.emit_alloca(cap_type), cap_type};
@@ -453,7 +453,7 @@ auto unwrap::payload_capture(const ast::capture_t& capture,
 
 auto unwrap::known_capture(const ast::capture_t& capture,
                            const flow_result&    flow,
-                           sema::type&           cap_type) -> result<operand> {
+                           types::type&          cap_type) -> result<operand> {
     const source src{*capture.payload};
     const auto   payload{flow.known->payload ? operand{*flow.known->payload} : a_.void_value()};
     if (capture.modifier.is_value()) {
@@ -510,7 +510,7 @@ auto unwrap::capture_shape(const operand&                      op,
 
     if (!residual) { return *shape; }
     const source residual_src{*residual->payload};
-    if (shape->residual->get_kind() == sema::type_kind::VOID_) {
+    if (shape->residual->get_kind() == types::type_kind::VOID_) {
         return a_.comp_.report(a_.u_,
                                residual_src,
                                sema::error::ILLEGAL_UNWRAP_CAPTURE,
@@ -596,7 +596,7 @@ auto unwrap::analyze_residual(inst_id inst) -> result<operand> {
     operand residual{a_.void_value()};
     if (p.flow.known) {
         residual = residual_capture(p.flow, p.shape);
-    } else if (residual_type.get_kind() != sema::type_kind::VOID_) {
+    } else if (residual_type.get_kind() != types::type_kind::VOID_) {
         residual =
             gir::value{a_.builder_.emit_load(
                            a_.union_payload(p.flow.slot, FLOW_BREAK, residual_type), residual_type),
@@ -610,7 +610,7 @@ auto unwrap::analyze_residual(inst_id inst) -> result<operand> {
     operand kept{a_.void_value()};
     if (p.flow.known) {
         kept = converted;
-    } else if (from.get_kind() != sema::type_kind::VOID_) {
+    } else if (from.get_kind() != types::type_kind::VOID_) {
         const auto slot{a_.spill(TRY(a_.as_runtime(converted, src)), from, false)};
         kept = slot_value{.address = slot.address, .type = &from};
     }
@@ -637,8 +637,9 @@ auto unwrap::analyze_ret_failure(inst_id inst) -> result<operand> {
     const auto value{TRY(a_.resolve_value(operand_ref, src))};
 
     // A written return type was checked with its declaration, but an inferred one is known here
-    auto& returned{a_.fn_->return_type->get_kind() == sema::type_kind::AUTO ? a_.type_of(value)
-                                                                            : *a_.fn_->return_type};
+    auto&      returned{a_.fn_->return_type->get_kind() == types::type_kind::AUTO
+                            ? a_.type_of(value)
+                            : *a_.fn_->return_type};
     const auto shape{TRY(unwrap_shape_of(returned, src))};
     if (!shape) {
         return a_.comp_.report(
@@ -665,7 +666,7 @@ auto unwrap::analyze_failure_is_set(inst_id inst) -> result<operand> {
     const auto& failure{found->second};
     if (!failure || failure->flow.known) {
         const bool failed{failure && failure->flow.known->is_break};
-        return a_.comp_.constants().intern(failed, a_.builtin(sema::type_kind::BOOL));
+        return a_.comp_.constants().intern(failed, a_.builtin(types::type_kind::BOOL));
     }
 
     return operand{failure->flow.is_break};
@@ -678,7 +679,7 @@ auto unwrap::analyze_failure_residual(inst_id inst) -> result<operand> {
     ASSERT(found->second, "AstGen reads a residual only after a failure");
 
     const auto& failure{*found->second};
-    if (!failure.flow.known && failure.shape.residual->get_kind() == sema::type_kind::VOID_) {
+    if (!failure.flow.known && failure.shape.residual->get_kind() == types::type_kind::VOID_) {
         return a_.void_value();
     }
     return residual_capture(failure.flow, failure.shape);
@@ -696,7 +697,7 @@ auto unwrap::analyze_ret_residual(inst_id inst) -> result<operand> {
         }
 
         auto& ctx{a_.comp_.ctx()};
-        auto& text_type{ctx.get_slice(sema::types::mut::CONSTANT, false, ctx.get_int(8, false))};
+        auto& text_type{ctx.get_slice(types::mut::CONSTANT, false, ctx.get_int(8, false))};
         TRY(a_.fail_test(a_.constant(a_.comp_.constants().intern(*failure, text_type), text_type),
                          src));
         return a_.void_value();
@@ -712,7 +713,7 @@ auto unwrap::analyze_ret_residual(inst_id inst) -> result<operand> {
         return a_.void_value();
     }
 
-    if (ret.get_kind() == sema::type_kind::VOID_) {
+    if (ret.get_kind() == types::type_kind::VOID_) {
         a_.builder_.emit_return();
     } else {
         a_.builder_.emit_return(TRY(a_.as_runtime(rewrapped, src)));

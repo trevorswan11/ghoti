@@ -1,4 +1,4 @@
-#include "compiler/sema/type_pool.hh"
+#include "compiler/types/type_pool.hh"
 
 #include <algorithm>
 
@@ -9,10 +9,10 @@
 #include <stdx/types.hh>
 
 #include "compiler/arena.hh"
-#include "compiler/ip/pool.hh"
-#include "compiler/sema/type.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/type.hh"
 
-namespace ghoti::sema {
+namespace ghoti::types {
 
 type_pool::type_pool(ghoti::arena& arena)
     : arena_{arena}, intern_{stdx::make_box<ip::pool>(arena)} {}
@@ -67,4 +67,4 @@ auto type_pool::strip_modifiers(const type& old_type, types::mutability_modifier
     return new_type;
 }
 
-} // namespace ghoti::sema
+} // namespace ghoti::types

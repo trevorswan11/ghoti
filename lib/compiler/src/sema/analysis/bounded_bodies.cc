@@ -19,7 +19,6 @@
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/gir/module.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
@@ -29,9 +28,10 @@
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/fixes.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/kinds.hh"
+#include "compiler/types/type.hh"
 #include "conformance.hh"
 #include "decls.hh"
 #include "dyn.hh"
@@ -49,10 +49,10 @@ namespace {
 constexpr u64 STAND_IN_MARKER{0x73746e645f696e5f};
 
 // The stand-in a value's type is, or points or refers to
-[[nodiscard]] auto stand_in_behind(sema::type& t) -> stdx::option<sema::type&> {
-    if (t.get_kind() == sema::type_kind::STAND_IN) { return t; }
-    const auto pointee{sema::pointee_of(t)};
-    if (pointee && pointee->get_kind() == sema::type_kind::STAND_IN) { return *pointee; }
+[[nodiscard]] auto stand_in_behind(types::type& t) -> stdx::option<types::type&> {
+    if (t.get_kind() == types::type_kind::STAND_IN) { return t; }
+    const auto pointee{types::pointee_of(t)};
+    if (pointee && pointee->get_kind() == types::type_kind::STAND_IN) { return *pointee; }
     return stdx::none;
 }
 
@@ -73,35 +73,36 @@ constexpr u64 STAND_IN_MARKER{0x73746e645f696e5f};
 
 auto comp::bounded_bodies::make_stand_in(const unit&      owner,
                                          std::string_view name,
-                                         std::string_view generic) -> sema::type& {
-    const sema::types::key_t key{sema::type_kind::STAND_IN,
-                                 sema::types::mut::CONSTANT,
+                                         std::string_view generic) -> types::type& {
+    const types::key_t       key{types::type_kind::STAND_IN,
+                                 types::mut::CONSTANT,
                                  STAND_IN_MARKER,
                                  c_.ctx_.declared_types++};
     auto&                    type{*c_.ctx_.pool[key]};
     const auto               id{static_cast<u32>(c_.stand_ins_.size())};
-    type.resolve<sema::types::stand_in>(c_.lasting_name(name), id);
+    type.resolve<types::stand_in>(c_.lasting_name(name), id);
     c_.stand_ins_.emplace_back<stand_in_info>(
         {.owner = &owner, .generic = c_.lasting_name(generic)});
     return type;
 }
 
-auto comp::bounded_bodies::stand_in_of(const sema::type& t) -> stdx::option<stand_in_info&> {
-    const auto s{t.get_data().as_opt<sema::types::stand_in>()};
+auto comp::bounded_bodies::stand_in_of(const types::type& t) -> stdx::option<stand_in_info&> {
+    const auto s{t.get_data().as_opt<types::stand_in>()};
     if (!s || s->id >= c_.stand_ins_.size()) { return stdx::none; }
     return c_.stand_ins_[s->id];
 }
 
-auto comp::bounded_bodies::stand_in_within(sema::type& t, u32 depth) -> stdx::option<sema::type&> {
+auto comp::bounded_bodies::stand_in_within(types::type& t, u32 depth)
+    -> stdx::option<types::type&> {
     constexpr u32 DEPTH_LIMIT{8};
     if (depth > DEPTH_LIMIT) { return stdx::none; }
-    if (t.get_kind() == sema::type_kind::STAND_IN) { return t; }
+    if (t.get_kind() == types::type_kind::STAND_IN) { return t; }
     const auto& data{t.get_data()};
-    if (const auto pointee{sema::pointee_of(t)}) { return stand_in_within(*pointee, depth + 1); }
-    if (const auto s{data.as_opt<sema::types::slice>()}) {
+    if (const auto pointee{types::pointee_of(t)}) { return stand_in_within(*pointee, depth + 1); }
+    if (const auto s{data.as_opt<types::slice>()}) {
         return stand_in_within(s->underlying, depth + 1);
     }
-    if (const auto a{data.as_opt<sema::types::array>()}) {
+    if (const auto a{data.as_opt<types::array>()}) {
         return stand_in_within(a->underlying, depth + 1);
     }
 
@@ -116,8 +117,8 @@ auto comp::bounded_bodies::stand_in_within(sema::type& t, u32 depth) -> stdx::op
     return stdx::none;
 }
 
-auto comp::bounded_bodies::bound_stand_in(stand_in_info& info, sema::type& iface) -> void {
-    std::vector<gsl::not_null<sema::type*>> pending{&iface};
+auto comp::bounded_bodies::bound_stand_in(stand_in_info& info, types::type& iface) -> void {
+    std::vector<gsl::not_null<types::type*>> pending{&iface};
     while (!pending.empty()) {
         const auto next{pending.back()};
         pending.pop_back();
@@ -125,7 +126,7 @@ auto comp::bounded_bodies::bound_stand_in(stand_in_info& info, sema::type& iface
         info.bounds.emplace_back(next);
 
         // `I(Name = T)` is kept whole, so the same bound elsewhere matches, and brings `I`
-        if (const auto bound{next->get_data().as_opt<sema::types::bound_t>()}) {
+        if (const auto bound{next->get_data().as_opt<types::bound_t>()}) {
             pending.emplace_back(&bound->interface);
             continue;
         }
@@ -157,7 +158,7 @@ auto comp::bounded_bodies::check_bounded_generics() -> void {
     c_.bounded_impls_.clear();
 }
 
-auto comp::bounded_bodies::add_stand_in_fact(sema::type& subject, sema::type& iface) -> void {
+auto comp::bounded_bodies::add_stand_in_fact(types::type& subject, types::type& iface) -> void {
     stand_in_info implied{.owner = &c_.root_unit(), .generic = {}};
     bound_stand_in(implied, iface);
     for (const auto bound : implied.bounds) {
@@ -223,8 +224,8 @@ auto bounded_bodies::check_bounded_body(generic_fn& g) -> result<void> {
     analyzer sig{a_.comp_, *g.owner};
     sig.enter(member_context{.captures = g.captures, .pack_captures = g.pack_captures});
     std::vector<call_arg>                   args;
-    std::vector<gsl::not_null<sema::type*>> stand_ins;
-    std::vector<stdx::option<sema::type&>>  param_stand_ins(params.size());
+    std::vector<gsl::not_null<types::type*>> stand_ins;
+    std::vector<stdx::option<types::type&>>  param_stand_ins(params.size());
     for (usize i{0}; i < params.size(); ++i) {
         const auto    param{params[i]};
         record_reader p{m, m.data_of(param).pl.extra};
@@ -370,7 +371,7 @@ auto bounded_bodies::check_bounded_body(generic_fn& g) -> result<void> {
     return body.analyze_function();
 }
 
-auto bounded_bodies::exceeds_bounds(const sema::type&         stand_in,
+auto bounded_bodies::exceeds_bounds(const types::type&        stand_in,
                                     std::string               message,
                                     const source&             src,
                                     stdx::option<std::string> needed) -> stdx::err<stop> {
@@ -437,17 +438,17 @@ auto bounded_bodies::follow_default_wrapper(generic_fn&     g,
     return opaque_value(returned);
 }
 
-auto bounded_bodies::opaque_value(sema::type& type) -> operand {
-    if (type.get_kind() == sema::type_kind::VOID_) { return a_.void_value(); }
+auto bounded_bodies::opaque_value(types::type& type) -> operand {
+    if (type.get_kind() == types::type_kind::VOID_) { return a_.void_value(); }
     const gir::value slot{a_.builder_.emit_alloca(type), type};
     return operand{gir::value{a_.builder_.emit_load(slot, type), type}};
 }
 
-auto bounded_bodies::call_stand_in(const operand&            object,
-                                   std::string_view          name,
-                                   gsl::span<const ref>      args,
-                                   const source&             src,
-                                   stdx::option<sema::type&> through)
+auto bounded_bodies::call_stand_in(const operand&             object,
+                                   std::string_view           name,
+                                   gsl::span<const ref>       args,
+                                   const source&              src,
+                                   stdx::option<types::type&> through)
     -> result<stdx::option<operand>> {
     const auto behind{stand_in_behind(a_.type_of(object))};
     if (!behind) { return stdx::option<operand>{}; }
@@ -526,7 +527,7 @@ auto bounded_bodies::call_stand_in(const operand&            object,
     return stdx::option<operand>{opaque_value(ret_type)};
 }
 
-auto bounded_bodies::stand_in_field(sema::type& object, std::string_view name, const source& src)
+auto bounded_bodies::stand_in_field(types::type& object, std::string_view name, const source& src)
     -> result<void> {
     const auto behind{stand_in_behind(object)};
     if (!behind) { return {}; }
@@ -549,9 +550,9 @@ auto bounded_bodies::stand_in_binary(tag            t,
     auto&      lhs_type{a_.type_of(lhs)};
     auto&      rhs_type{a_.type_of(rhs)};
     const auto side{
-        lhs_type.get_kind() == sema::type_kind::STAND_IN   ? stdx::option<sema::type&>{lhs_type}
-        : rhs_type.get_kind() == sema::type_kind::STAND_IN ? stdx::option<sema::type&>{rhs_type}
-                                                           : stdx::none};
+        lhs_type.get_kind() == types::type_kind::STAND_IN   ? stdx::option<types::type&>{lhs_type}
+        : rhs_type.get_kind() == types::type_kind::STAND_IN ? stdx::option<types::type&>{rhs_type}
+                                                            : stdx::none};
     if (!side) { return stdx::option<operand>{}; }
     const auto info{comp::bounded_bodies{a_.comp_}.stand_in_of(*side)};
     if (!info) { return stdx::option<operand>{}; }
@@ -566,7 +567,7 @@ auto bounded_bodies::stand_in_binary(tag            t,
         auto&      iface{*TRY(a_.comp_.prelude_type(needed, a_.u_, src))};
         if (std::ranges::contains(info->bounds, gsl::not_null{&iface})) {
             TRY(a_.require_runtime(src));
-            return stdx::option<operand>{opaque_value(a_.builtin(sema::type_kind::BOOL))};
+            return stdx::option<operand>{opaque_value(a_.builtin(types::type_kind::BOOL))};
         }
         return exceeds_bounds(*side,
                               fmt::format("'{}' uses `{}` on '{}', which its bounds don't "

@@ -1,4 +1,4 @@
-#include "compiler/sema/valid_range.hh"
+#include "compiler/types/valid_range.hh"
 
 #include <algorithm>
 #include <vector>
@@ -10,7 +10,7 @@
 #include "support/big_int.hh"
 #include "support/int128.hh"
 
-namespace ghoti::sema {
+namespace ghoti::types {
 
 auto covering_range(gsl::span<const big_int> values, u16 bits) -> stdx::option<valid_range> {
     if (values.empty() || bits == 0 || bits > 128) { return stdx::none; }
@@ -40,4 +40,4 @@ auto covering_range(gsl::span<const big_int> values, u16 bits) -> stdx::option<v
     return valid_range{.start = held[first], .end = held[last], .bits = bits};
 }
 
-} // namespace ghoti::sema
+} // namespace ghoti::types

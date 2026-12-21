@@ -37,12 +37,12 @@
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/layout.hh"
 #include "compiler/gir/module.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/names.hh"
-#include "compiler/sema/valid_range.hh"
 #include "compiler/syntax/builtins.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/names.hh"
+#include "compiler/types/type.hh"
+#include "compiler/types/valid_range.hh"
 #include "support/float_math.hh"
 #include "support/int128.hh"
 
@@ -66,8 +66,8 @@ class llvm_lowering {
     [[nodiscard]] static auto to_ir_string(const llvm::Module& mod) -> std::string;
 
     // Gives each function lowered from here on debug info, its types named as `names` names them
-    auto enable_debug_info(bool                                     optimized,
-                           stdx::option<const sema::type_name_map&> names = stdx::none) -> void;
+    auto enable_debug_info(bool                                      optimized,
+                           stdx::option<const types::type_name_map&> names = stdx::none) -> void;
 
     [[nodiscard]] auto context(this auto&& self) noexcept -> auto& { return self.context_; }
     [[nodiscard]] auto module(this auto&& self) noexcept -> auto& { return *self.llvm_module_; }
@@ -90,19 +90,19 @@ class llvm_lowering {
         segment_blocks_.clear();
     }
 
-    auto lower_string(const std::string&              str,
-                      stdx::option<const sema::type&> value_type,
-                      stdx::option<const sema::type&> expected_type) -> llvm::Value*;
-    auto lower_constant(const gir::value&               val,
-                        ip::index                       at,
-                        stdx::option<const sema::type&> expected_type) -> llvm::Value*;
+    auto lower_string(const std::string&               str,
+                      stdx::option<const types::type&> value_type,
+                      stdx::option<const types::type&> expected_type) -> llvm::Value*;
+    auto lower_constant(const gir::value&                val,
+                        ip::index                        at,
+                        stdx::option<const types::type&> expected_type) -> llvm::Value*;
     // The pool the module being lowered keeps its constants in
     [[nodiscard]] auto constants() const -> const ip::pool& {
         ASSERT(constants_, "Lowering a constant needs the intern pool that holds it");
         return *constants_;
     }
-    auto lower_value(const gir::value&               val,
-                     stdx::option<const sema::type&> expected_type = stdx::none) -> llvm::Value*;
+    auto lower_value(const gir::value&                val,
+                     stdx::option<const types::type&> expected_type = stdx::none) -> llvm::Value*;
     auto lower_instruction(const gir::instruction& inst) -> void;
 
   private:
@@ -127,15 +127,15 @@ class llvm_lowering {
     auto part_address(const ip::address_value& addr, llvm::Type* ty) -> llvm::Constant*;
     // A known address with no symbol, its pointee kept in a private constant global
     auto               anonymous_pointee(gsl::span<const ip::index> pointee,
-                                         const sema::type&          type,
+                                         const types::type&         type,
                                          llvm::Type*                ty) -> llvm::Constant*;
     [[nodiscard]] auto int_constant_of(ip::index at) const -> stdx::option<i128>;
     [[nodiscard]] auto is_aggregate_constant(ip::index at) const -> bool;
     [[nodiscard]] auto union_payload_bytes(ip::index at, usize size) const -> std::string;
     // `{fn, trampoline}` when a thin function constant initializes an erased `fn(...)` slot
-    auto const_callable(std::string_view          fn_symbol,
-                        stdx::option<sema::type&> fn_type,
-                        llvm::Type*               ty) -> llvm::Constant*;
+    auto const_callable(std::string_view           fn_symbol,
+                        stdx::option<types::type&> fn_type,
+                        llvm::Type*                ty) -> llvm::Constant*;
 
     // Populates `reserved_symbols_` with every explicit `extern`/`export` link name in the module
     auto ensure_reserved_symbols() -> void;
@@ -199,30 +199,30 @@ class llvm_lowering {
         -> llvm::Value*;
 
     // `signext`/`zeroext` for a narrow integer the target's C ABI extends, if any
-    [[nodiscard]] auto integer_extension(const sema::type& type)
+    [[nodiscard]] auto integer_extension(const types::type& type)
         -> stdx::option<llvm::Attribute::AttrKind>;
     // `attrs` with the C ABI's extension on each narrow parameter (from `first_param`) and result
-    [[nodiscard]] auto with_integer_extensions(llvm::AttributeList          attrs,
-                                               const sema::types::function& fn,
+    [[nodiscard]] auto with_integer_extensions(llvm::AttributeList    attrs,
+                                               const types::function& fn,
                                                u32 first_param = 0) -> llvm::AttributeList;
     // A valid range as LLVM's, none when it leaves no value out
-    [[nodiscard]] auto constant_range(const sema::valid_range& valid)
+    [[nodiscard]] auto constant_range(const types::valid_range& valid)
         -> stdx::option<llvm::ConstantRange>;
     // The values an exhaustive enum's backing integer may hold
-    [[nodiscard]] auto enum_range(const sema::type& type) -> stdx::option<llvm::ConstantRange>;
+    [[nodiscard]] auto enum_range(const types::type& type) -> stdx::option<llvm::ConstantRange>;
     // `attrs` with `nonnull` and the referent's `align` on each `&T` / `&mut T` parameter/result
-    [[nodiscard]] auto with_reference_attributes(llvm::AttributeList          attrs,
-                                                 const sema::types::function& fn,
+    [[nodiscard]] auto with_reference_attributes(llvm::AttributeList    attrs,
+                                                 const types::function& fn,
                                                  u32 first_param = 0) -> llvm::AttributeList;
 
     // `code(ctx, args...)` for an erased `fn(...)`: the thin signature with a leading `ctx: ptr`
-    auto erased_code_type(const sema::types::function& fn) -> llvm::FunctionType*;
+    auto erased_code_type(const types::function& fn) -> llvm::FunctionType*;
     // One shared `(ctx, args...)` adapter per thin signature that calls `ctx` as the function
-    auto get_or_create_fn_trampoline(const sema::types::function& fn) -> llvm::Function*;
+    auto get_or_create_fn_trampoline(const types::function& fn) -> llvm::Function*;
     // Loads a by-address aggregate argument (struct, slice, closure, callable) into a value
     [[nodiscard]] auto emit_pointer_offset(const gir::instruction& inst) -> llvm::Value*;
     [[nodiscard]] auto emit_va_arg(llvm::Value* list, llvm::Type* ty) -> llvm::Value*;
-    [[nodiscard]] auto promote_c_variadic_arg(llvm::Value* arg_val, stdx::option<sema::type&> type)
+    [[nodiscard]] auto promote_c_variadic_arg(llvm::Value* arg_val, stdx::option<types::type&> type)
         -> llvm::Value*;
     auto load_aggregate_arg(const gir::value& op, llvm::Value* arg_val) -> llvm::Value*;
     auto emit_llvm_intrinsic_call(const gir::instruction& inst) -> llvm::Value*;
@@ -231,7 +231,8 @@ class llvm_lowering {
 
     // Widens or narrows a `@clz`/`@ctz`/`@popCount` intrinsic result to the builtin's sema return
     // type
-    auto fixup_bit_count_result(llvm::Value* res, stdx::option<sema::type&> target) -> llvm::Value*;
+    auto fixup_bit_count_result(llvm::Value* res, stdx::option<types::type&> target)
+        -> llvm::Value*;
     // `@byteSwap` of an integer or integer vector, widened a byte first when its byte count is odd
     auto emit_byte_swap(llvm::Value* value) -> llvm::Value*;
 

@@ -10,13 +10,13 @@
 #include <stdx/types.hh>
 
 #include "compiler/gir/instruction.hh"
-#include "compiler/ip/index.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -30,7 +30,7 @@ class callables {
     // A type body's denoted type
     // A local generic's type as written, whatever a call binds left `auto`
     [[nodiscard]] auto local_generic_signature(inst_id func, gsl::span<const ref> captured)
-        -> result<gsl::not_null<sema::type*>>;
+        -> result<gsl::not_null<types::type*>>;
     // The `let` or `const` whose initializer is `value`
     [[nodiscard]] auto binder_of(inst_id value) const -> stdx::option<inst_id>;
     // Whether a closure right after the function literal `func` wraps it
@@ -47,7 +47,7 @@ class callables {
     // Reads a closure body's captures from its environment parameter
     auto bind_environment(const closure_env& env, const gir::value& self) -> void;
     // Whether a binding declared `declared` may name the function `fn` itself
-    [[nodiscard]] auto names_function(const function_ref& fn, sema::type& declared) -> bool;
+    [[nodiscard]] auto names_function(const function_ref& fn, types::type& declared) -> bool;
     // A call of a closure's `.thunk`, its environment the first argument
     [[nodiscard]] auto call_thunk(instance& body, gsl::span<const ref> args, const source& src)
         -> result<operand>;
@@ -58,7 +58,7 @@ class callables {
                                     gsl::span<const ref> args,
                                     const source&        src) -> result<operand>;
     // A function or callable value as the erased `target`, none when it isn't one
-    [[nodiscard]] auto as_erased_callable(const operand& op, sema::type& target, const source& src)
+    [[nodiscard]] auto as_erased_callable(const operand& op, types::type& target, const source& src)
         -> result<stdx::option<operand>>;
 
   private:
@@ -82,11 +82,11 @@ class callables {
     [[nodiscard]] auto require_runtime_body(const instance& body, const source& src)
         -> result<void>;
     // A function as a compile-time value of the function type `target`, none when it isn't one
-    [[nodiscard]] auto comptime_callable(const operand& op, sema::type& target, const source& src)
+    [[nodiscard]] auto comptime_callable(const operand& op, types::type& target, const source& src)
         -> result<stdx::option<operand>>;
     // A generic's instance for the parameters of `signature`
     [[nodiscard]] auto
-    instance_for_signature(generic_fn& g, const sema::types::function& signature, const source& src)
+    instance_for_signature(generic_fn& g, const types::function& signature, const source& src)
         -> result<gsl::not_null<instance*>>;
 
   private:

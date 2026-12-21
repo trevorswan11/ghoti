@@ -12,8 +12,8 @@
 
 #include "compiler/arena.hh"
 #include "compiler/codegen/type_translator.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type_pool.hh"
+#include "compiler/types/type.hh"
+#include "compiler/types/type_pool.hh"
 #include "helpers/analysis_run.hh"
 
 namespace ghoti::tests {
@@ -24,19 +24,19 @@ TEST_CASE("Type translate primitive types") {
     codegen::type_translator translator{context, mod};
 
     ghoti::arena    arena;
-    sema::type_pool pool{arena};
+    types::type_pool pool{arena};
 
-    auto& i32_t{*pool[{sema::type_kind::INT, sema::types::mut::CONSTANT, u16{32}, true}]};
-    auto& i64_t{*pool[{sema::type_kind::INT, sema::types::mut::CONSTANT, u16{64}, true}]};
-    auto& isize_t{*pool[{sema::type_kind::ISIZE, sema::types::mut::CONSTANT}]};
-    auto& u8_t{*pool[{sema::type_kind::INT, sema::types::mut::CONSTANT, u16{8}, false}]};
-    auto& u32_t{*pool[{sema::type_kind::INT, sema::types::mut::CONSTANT, u16{32}, false}]};
-    auto& u64_t{*pool[{sema::type_kind::INT, sema::types::mut::CONSTANT, u16{64}, false}]};
-    auto& usize_t{*pool[{sema::type_kind::USIZE, sema::types::mut::CONSTANT}]};
-    auto& f32_t{*pool[{sema::type_kind::F32, sema::types::mut::CONSTANT}]};
-    auto& f64_t{*pool[{sema::type_kind::F64, sema::types::mut::CONSTANT}]};
-    auto& bool_t{*pool[{sema::type_kind::BOOL, sema::types::mut::CONSTANT}]};
-    auto& void_t{*pool[{sema::type_kind::VOID_, sema::types::mut::CONSTANT}]};
+    auto& i32_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{32}, true}]};
+    auto& i64_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{64}, true}]};
+    auto& isize_t{*pool[{types::type_kind::ISIZE, types::mut::CONSTANT}]};
+    auto& u8_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{8}, false}]};
+    auto& u32_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{32}, false}]};
+    auto& u64_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{64}, false}]};
+    auto& usize_t{*pool[{types::type_kind::USIZE, types::mut::CONSTANT}]};
+    auto& f32_t{*pool[{types::type_kind::F32, types::mut::CONSTANT}]};
+    auto& f64_t{*pool[{types::type_kind::F64, types::mut::CONSTANT}]};
+    auto& bool_t{*pool[{types::type_kind::BOOL, types::mut::CONSTANT}]};
+    auto& void_t{*pool[{types::type_kind::VOID_, types::mut::CONSTANT}]};
 
     CHECK(translator.translate(i32_t) == llvm::Type::getInt32Ty(context));
     CHECK(translator.translate(i64_t) == llvm::Type::getInt64Ty(context));
@@ -57,14 +57,14 @@ TEST_CASE("Type translate pointer and reference types") {
     codegen::type_translator translator{context, mod};
 
     ghoti::arena    arena;
-    sema::type_pool pool{arena};
+    types::type_pool pool{arena};
 
-    auto& i32_t{*pool[{sema::type_kind::INT, sema::types::mut::CONSTANT, u16{32}, true}]};
-    auto& ptr_t{*pool[{sema::type_kind::POINTER, sema::types::mut::CONSTANT, &i32_t}]};
-    ptr_t.resolve<sema::types::pointer>(i32_t);
+    auto& i32_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{32}, true}]};
+    auto& ptr_t{*pool[{types::type_kind::POINTER, types::mut::CONSTANT, &i32_t}]};
+    ptr_t.resolve<types::pointer>(i32_t);
 
-    auto& ref_t{*pool[{sema::type_kind::REFERENCE, sema::types::mut::CONSTANT, &i32_t}]};
-    ref_t.resolve<sema::types::reference>(i32_t);
+    auto& ref_t{*pool[{types::type_kind::REFERENCE, types::mut::CONSTANT, &i32_t}]};
+    ref_t.resolve<types::reference>(i32_t);
 
     auto* ptr_llvm{translator.translate(ptr_t)};
     CHECK(ptr_llvm->isPointerTy());
@@ -81,11 +81,11 @@ TEST_CASE("Type translate array and slice types") {
     codegen::type_translator translator{context, mod};
 
     ghoti::arena    arena;
-    sema::type_pool pool{arena};
+    types::type_pool pool{arena};
 
-    auto& i32_t{*pool[{sema::type_kind::INT, sema::types::mut::CONSTANT, u16{32}, true}]};
-    auto& arr_t{*pool[{sema::type_kind::ARRAY, sema::types::mut::CONSTANT, &i32_t, 5UZ}]};
-    arr_t.resolve<sema::types::array>(i32_t, 5UZ, false);
+    auto& i32_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{32}, true}]};
+    auto& arr_t{*pool[{types::type_kind::ARRAY, types::mut::CONSTANT, &i32_t, 5UZ}]};
+    arr_t.resolve<types::array>(i32_t, 5UZ, false);
 
     auto* arr_llvm = translator.translate(arr_t);
     REQUIRE(arr_llvm->isArrayTy());
@@ -93,8 +93,8 @@ TEST_CASE("Type translate array and slice types") {
     CHECK(arr_ty->getNumElements() == 5);
     CHECK(arr_ty->getElementType() == llvm::Type::getInt32Ty(context));
 
-    auto& slice_t{*pool[{sema::type_kind::SLICE, sema::types::mut::CONSTANT, &i32_t}]};
-    slice_t.resolve<sema::types::slice>(i32_t, false);
+    auto& slice_t{*pool[{types::type_kind::SLICE, types::mut::CONSTANT, &i32_t}]};
+    slice_t.resolve<types::slice>(i32_t, false);
 
     auto* slice_llvm = translator.translate(slice_t);
     REQUIRE(slice_llvm->isStructTy());
@@ -110,22 +110,22 @@ TEST_CASE("Type translate function types") {
     codegen::type_translator translator{context, mod};
 
     ghoti::arena    arena;
-    sema::type_pool pool{arena};
+    types::type_pool pool{arena};
 
-    auto& i32_t{*pool[{sema::type_kind::INT, sema::types::mut::CONSTANT, u16{32}, true}]};
-    auto& f64_t{*pool[{sema::type_kind::F64, sema::types::mut::CONSTANT}]};
-    auto& bool_t{*pool[{sema::type_kind::BOOL, sema::types::mut::CONSTANT}]};
+    auto& i32_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{32}, true}]};
+    auto& f64_t{*pool[{types::type_kind::F64, types::mut::CONSTANT}]};
+    auto& bool_t{*pool[{types::type_kind::BOOL, types::mut::CONSTANT}]};
 
     auto params{pool.get_many_unsafe(2)};
     params[0] = &i32_t;
     params[1] = &f64_t;
 
-    auto& fn_t{*pool[{sema::type_kind::FUNCTION, sema::types::mut::CONSTANT}]};
-    fn_t.resolve<sema::types::function>(params, bool_t, false, false);
+    auto& fn_t{*pool[{types::type_kind::FUNCTION, types::mut::CONSTANT}]};
+    fn_t.resolve<types::function>(params, bool_t, false, false);
     auto* fn_llvm{translator.translate(fn_t)};
     CHECK(fn_llvm->isPointerTy());
 
-    auto* fn_ty{translator.translate_function_type(fn_t.get_data().as<sema::types::function>())};
+    auto* fn_ty{translator.translate_function_type(fn_t.get_data().as<types::function>())};
     CHECK(fn_ty->getReturnType() == llvm::Type::getInt1Ty(context));
     REQUIRE(fn_ty->getNumParams() == 2);
     CHECK(fn_ty->getParamType(0) == llvm::Type::getInt32Ty(context));
@@ -270,10 +270,10 @@ TEST_CASE("usize/isize/slice-length follow the module's target data layout") {
     codegen::type_translator translator{context, mod};
 
     ghoti::arena    arena;
-    sema::type_pool pool{arena};
+    types::type_pool pool{arena};
 
-    auto& isize_t{*pool[{sema::type_kind::ISIZE, sema::types::mut::CONSTANT}]};
-    auto& usize_t{*pool[{sema::type_kind::USIZE, sema::types::mut::CONSTANT}]};
+    auto& isize_t{*pool[{types::type_kind::ISIZE, types::mut::CONSTANT}]};
+    auto& usize_t{*pool[{types::type_kind::USIZE, types::mut::CONSTANT}]};
 
     CHECK(translator.translate(isize_t) == llvm::Type::getInt32Ty(context));
     CHECK(translator.translate(usize_t) == llvm::Type::getInt32Ty(context));

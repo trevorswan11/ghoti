@@ -8,7 +8,6 @@
 
 #include "compiler/ast/attributes.hh"
 #include "compiler/gir/instruction.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/side_tables.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
@@ -16,8 +15,9 @@
 #include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -44,14 +44,14 @@ class decls {
     // A module-level `comptime let mut`, a compile-time allocation of its own
     [[nodiscard]] auto comptime_global(const decl& d, const source& src) -> result<operand>;
     // A global the linker provides, declared with its type alone
-    [[nodiscard]] auto declare_extern_global(decl_id decl, sema::type& type) -> result<operand>;
+    [[nodiscard]] auto declare_extern_global(decl_id decl, types::type& type) -> result<operand>;
     [[nodiscard]] auto analyze_global(decl_id                          decl,
                                       const operand&                   value,
-                                      stdx::option<sema::type&>        declared,
+                                      stdx::option<types::type&>       declared,
                                       const sema::resolved_attributes& attrs,
                                       const source&                    src) -> result<operand>;
     // The type a global's initializer is given: the function's own when a callable holds one
-    [[nodiscard]] auto callable_init_type(const ip::value& init, sema::type& type) -> sema::type&;
+    [[nodiscard]] auto callable_init_type(const ip::value& init, types::type& type) -> types::type&;
 
   private:
     analyzer& a_;
@@ -87,17 +87,17 @@ class decls {
     [[nodiscard]] static auto
     member_linkage(const unit& u, const decl& d, const member_context& member) -> gir::linkage;
     // An `extern` function's declaration, called by its link name
-    [[nodiscard]] auto declare_extern(const unit& u, decl_id decl, sema::type& type)
+    [[nodiscard]] auto declare_extern(const unit& u, decl_id decl, types::type& type)
         -> result<operand>;
     // The type a declaration's value body declares outright, if any
     [[nodiscard]] static auto declared_nominal(const unit& u, const decl& d)
         -> stdx::option<inst_id>;
     // Analyzes the member declarations of a type a module-level declaration declared
-    auto analyze_members(const unit& u, sema::type& owner) -> void;
+    auto analyze_members(const unit& u, types::type& owner) -> void;
     // The type a declaration's value body declares directly
     [[nodiscard]] auto declared_type(const unit&                   u,
                                      const stdx::option<body_ref>& body,
-                                     const operand& value) -> stdx::option<sema::type&>;
+                                     const operand& value) -> stdx::option<types::type&>;
     // Whether the target has the calling convention a function names
     [[nodiscard]] auto supports_callconv(ast::calling_convention conv) const -> bool;
 

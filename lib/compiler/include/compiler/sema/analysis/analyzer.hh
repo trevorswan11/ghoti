@@ -21,21 +21,21 @@
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/segment.hh"
 #include "compiler/gir/semantics.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/sema/side_tables.hh"
-#include "compiler/sema/alignment.hh"
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/pattern.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
-#include "compiler/sema/valid_range.hh"
 #include "compiler/syntax/builtins.hh"
+#include "compiler/types/alignment.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/type.hh"
+#include "compiler/types/valid_range.hh"
 #include "comptime.hh"
 #include "support/big_int.hh"
 #include "support/diagnostic.hh"
@@ -84,9 +84,9 @@ struct incoming {
 
 // An interface and the associated types a `dyn` or bound writes for it
 struct bound_interface {
-    using binding = std::pair<std::string_view, gsl::not_null<sema::type*>>;
+    using binding = std::pair<std::string_view, gsl::not_null<types::type*>>;
 
-    gsl::not_null<sema::type*> iface;
+    gsl::not_null<types::type*> iface;
     std::vector<binding>       bindings{};
 };
 
@@ -147,10 +147,10 @@ class analyzer {
     // Runs the function's body at compile time on arguments of its parameter types
     [[nodiscard]] auto eval_call(gsl::span<const ip::index> args) -> result<operand>;
     [[nodiscard]] auto eval_type(gsl::span<const inst_id> body, const source& src)
-        -> result<gsl::not_null<sema::type*>>;
+        -> result<gsl::not_null<types::type*>>;
     // A parameter or return type, which may ask a runtime parameter's type but not its value
     [[nodiscard]] auto signature_type(gsl::span<const inst_id> body, const source& src)
-        -> result<gsl::not_null<sema::type*>>;
+        -> result<gsl::not_null<types::type*>>;
     // A `@[naked]` body holds only inline assembly
     [[nodiscard]] auto check_naked_body() -> result<void>;
     // Analyzes the function's parameters and body into its GIR function
@@ -158,29 +158,29 @@ class analyzer {
     // Analyzes one instruction, as a body reaching it would
     [[nodiscard]] auto analyze_one(inst_id inst) -> result<operand> { return analyze_inst(inst); }
     // Reports a `@[flatten]` on a field whose type has no named fields to reach
-    [[nodiscard]] auto check_flattened_field(sema::type&      field,
+    [[nodiscard]] auto check_flattened_field(types::type&     field,
                                              std::string_view name,
                                              bool             in_bit_packed,
                                              const source&    src) -> result<void>;
     // Every name `type`'s `@[flatten]` fields make reachable from it
-    auto promoted_names(sema::type& type, std::vector<std::string_view>& out) -> void;
+    auto promoted_names(types::type& type, std::vector<std::string_view>& out) -> void;
     // Reports a name a `@[flatten]` field brings in that `type` already has
-    [[nodiscard]] auto check_promoted_names(sema::type& type, const source& src) -> result<void>;
+    [[nodiscard]] auto check_promoted_names(types::type& type, const source& src) -> result<void>;
     // The `@[flatten]` field through which `name` is reached, when `type` has no such field
-    [[nodiscard]] auto promoted_hop(sema::type& type, std::string_view name, const source& src)
+    [[nodiscard]] auto promoted_hop(types::type& type, std::string_view name, const source& src)
         -> result<stdx::option<usize>>;
     // Analyzes a body only to collect the types its `return`s give, for an inferred return type
-    [[nodiscard]] auto collect_returns() -> std::vector<gsl::not_null<sema::type*>>;
+    [[nodiscard]] auto collect_returns() -> std::vector<gsl::not_null<types::type*>>;
     // Binds a comptime parameter of a runtime body, giving an aggregate a slot runtime reads use
     [[nodiscard]] auto bind_comptime_param(inst_id param, ip::index value) -> result<void>;
     // Binds a `comptime` pack to its known values
     auto bind_comptime_pack(inst_id param, gsl::span<const ip::index> values) -> void;
     // Binds a runtime pack for a signature, whose elements' types are known but not their values
-    auto bind_placeholder_pack(inst_id param, gsl::span<const gsl::not_null<sema::type*>> types)
+    auto bind_placeholder_pack(inst_id param, gsl::span<const gsl::not_null<types::type*>> types)
         -> void;
     // The alignment a local's attributes give its slot
     [[nodiscard]] auto local_alignment(gsl::span<const inst_id> attrs)
-        -> result<stdx::option<sema::alignment>>;
+        -> result<stdx::option<types::alignment>>;
     // Resolves a nominal type's fields, or an enum's values
     [[nodiscard]] auto resolve_fields(nominal& n) -> result<void>;
     // The `@branchHint` a body starts with, looking into a leading block
@@ -190,9 +190,9 @@ class analyzer {
 
     // The comptime value of `op`, none when it is only known at runtime
     [[nodiscard]] auto comptime_value(const operand& op) const -> stdx::option<ip::index>;
-    [[nodiscard]] auto type_of(const operand& op) -> sema::type&;
+    [[nodiscard]] auto type_of(const operand& op) -> types::type&;
     [[nodiscard]] auto denoted_type(const operand& op, const source& src)
-        -> result<gsl::not_null<sema::type*>>;
+        -> result<gsl::not_null<types::type*>>;
     // Binds a parameter of the signature this analyzer evaluates
     auto bind(inst_id param, operand value) -> void;
     // Analyzes one instruction of a signature body that isn't a parameter
@@ -213,8 +213,8 @@ class analyzer {
         frame_context_ = context;
     }
     // `builtin.Option(held)`
-    [[nodiscard]] auto option_type(sema::type& held, const source& src)
-        -> result<gsl::not_null<sema::type*>> {
+    [[nodiscard]] auto option_type(types::type& held, const source& src)
+        -> result<gsl::not_null<types::type*>> {
         return option_of(held, src);
     }
 
@@ -229,7 +229,7 @@ class analyzer {
         // What the subject implements of what the item requires, when it has part of it
         stdx::option<std::string> close{};
         // The type that didn't implement the bound, for a `Type: Interface` item
-        stdx::option<sema::type&> subject{};
+        stdx::option<types::type&> subject{};
     };
 
     // A break or repeat destination, and what reaches its merge
@@ -282,7 +282,7 @@ class analyzer {
         bool                       inclusive;
         bool                       open_upper;
         gir::value                 counter;
-        gsl::not_null<sema::type*> elem;
+        gsl::not_null<types::type*> elem;
         gir::value                 end;
         stdx::option<gir::value>   descending;
         gir::value                 container;
@@ -293,7 +293,7 @@ class analyzer {
     // A method's `self` argument, and the mutability of the object it came from
     struct receiver_arg {
         operand                                value;
-        sema::types::mut::mutability_modifiers mut;
+        types::mut::mutability_modifiers       mut;
         // The method may write the variable the receiver is stored in, not just what it points at
         bool writes_variable{false};
     };
@@ -314,7 +314,7 @@ class analyzer {
     // A name a `match` arm binds, held in its own slot
     struct capture_slot {
         std::string_view           name;
-        gsl::not_null<sema::type*> type;
+        gsl::not_null<types::type*> type;
         gir::value                 address;
         bool                       is_void;
         // A `&v` or `^v` capture holds the address of what it names
@@ -338,7 +338,7 @@ class analyzer {
         operand given;
         // Read through a compile-time reference, unlike `given`
         operand                    scrutinee;
-        gsl::not_null<sema::type*> type;
+        gsl::not_null<types::type*> type;
         bool                       through_ref;
         // Whether a `&mut` pattern can reach it, when it is reached through a reference
         stdx::option<bool> ref_mutable;
@@ -347,7 +347,7 @@ class analyzer {
     };
 
     // Each alternative's binding names, sorted, with the types they bind
-    using arm_signature = std::vector<std::pair<std::string_view, gsl::not_null<sema::type*>>>;
+    using arm_signature = std::vector<std::pair<std::string_view, gsl::not_null<types::type*>>>;
 
     // Where a runtime `match` takes its scrutinee apart
     struct match_root {
@@ -370,8 +370,8 @@ class analyzer {
     // What a type's `builtin.Unwrappable` impl gives `?` and `!`
     struct unwrap_shape {
         gsl::not_null<impl_instance*> applied;
-        gsl::not_null<sema::type*>    output;
-        gsl::not_null<sema::type*>    residual;
+        gsl::not_null<types::type*>   output;
+        gsl::not_null<types::type*>   residual;
     };
 
     // A `Flow` known at compile time: whether it breaks, and the reference or residual it holds
@@ -402,7 +402,7 @@ class analyzer {
         flow_result                  flow;
         unwrap_shape                 shape;
         stdx::option<impl_instance&> rewrap;
-        gsl::not_null<sema::type*>   from;
+        gsl::not_null<types::type*>  from;
         stdx::option<operand>        rewrapped{};
         // In a `test` block, the residual fails the test with this message
         stdx::option<std::string> test_failure{};
@@ -469,7 +469,7 @@ class analyzer {
         // The destination's size in bytes, computed before the source is read
         stdx::option<gir::value> bytes;
         // The element type, which an untyped `.{...}` source takes
-        stdx::option<sema::type&> elem{};
+        stdx::option<types::type&> elem{};
     };
 
   private:
@@ -487,7 +487,8 @@ class analyzer {
     [[nodiscard]] auto analyze_inst(inst_id inst) -> result<operand>;
     [[nodiscard]] auto resolve(ref r, const source& src) -> result<operand>;
     [[nodiscard]] auto resolve_value(ref r, const source& src) -> result<operand>;
-    [[nodiscard]] auto resolve_type(ref r, const source& src) -> result<gsl::not_null<sema::type*>>;
+    [[nodiscard]] auto resolve_type(ref r, const source& src)
+        -> result<gsl::not_null<types::type*>>;
     [[nodiscard]] auto well_known_operand(well_known w) -> operand;
 
     [[nodiscard]] auto analyze_capture(inst_id inst) -> result<operand>;
@@ -507,11 +508,11 @@ class analyzer {
 
     // The `self` argument a method takes from its object
     [[nodiscard]] auto receiver(ast::type_modifier::modifier how,
-                                sema::type&                  self_type,
+                                types::type&                 self_type,
                                 ref                          object_ref,
                                 const source&                src) -> result<receiver_arg>;
     // The pointer to `receiver` a pointer to a pointer reads down to, none for any other object
-    [[nodiscard]] auto inner_pointer(ref object_ref, sema::type& receiver, const source& src)
+    [[nodiscard]] auto inner_pointer(ref object_ref, types::type& receiver, const source& src)
         -> result<stdx::option<operand>>;
     // The compile-time memory an object lies in, or that its compile-time address names
     [[nodiscard]] auto memory_receiver(ref object_ref, const source& src)
@@ -520,12 +521,12 @@ class analyzer {
     [[nodiscard]] auto self_modifier_of(const unit& u, inst_id func) const
         -> stdx::option<ast::type_modifier::modifier>;
     // The type whose methods an object's calls reach, through one pointer or reference
-    [[nodiscard]] auto receiver_type(const operand& object) -> stdx::option<sema::type&>;
+    [[nodiscard]] auto receiver_type(const operand& object) -> stdx::option<types::type&>;
     // A type's `mut?` views resolved to one call's mutability
-    [[nodiscard]] auto with_mutability(sema::type&                            type,
-                                       sema::types::mut::mutability_modifiers mut,
-                                       const source&                          src,
-                                       u32 depth = 0) -> result<gsl::not_null<sema::type*>>;
+    [[nodiscard]] auto with_mutability(types::type&                     type,
+                                       types::mut::mutability_modifiers mut,
+                                       const source&                    src,
+                                       u32 depth = 0) -> result<gsl::not_null<types::type*>>;
     // Reports the stale captures lowering found for the call being analyzed, if it writes
     auto report_receiver_writes(const receiver_arg& self) -> void;
     // Records that the call being analyzed borrows `arg` for a `&T` parameter, copying nothing
@@ -540,22 +541,22 @@ class analyzer {
     // Why an evaluation of `body` that needed runtime failed: a read of a local holding no value
     [[nodiscard]] auto explain_failed_eval(gsl::span<const inst_id> body, stop why) -> stop;
     // A `mut?` call's result, its `mut?` views resolved to `mut`'s
-    [[nodiscard]] auto resolve_poly_result(const operand&                         called,
-                                           sema::types::mut::mutability_modifiers mut,
-                                           const source& src) -> result<operand>;
+    [[nodiscard]] auto resolve_poly_result(const operand&                   called,
+                                           types::mut::mutability_modifiers mut,
+                                           const source&                    src) -> result<operand>;
     // The mutability of an object a method reaches through a pointer or reference
     [[nodiscard]] static auto place_mutability(const place& base, const place& object)
-        -> sema::types::mut::mutability_modifiers;
+        -> types::mut::mutability_modifiers;
     // `object.name(args)`, or only the `name` of `object`'s impl of `through` when given
-    [[nodiscard]] auto call_method(sema::type&               owner,
-                                   ref                       object_ref,
-                                   std::string_view          name,
-                                   gsl::span<const ref>      args,
-                                   gsl::span<const u32>      pack_mask,
-                                   const source&             src,
-                                   stdx::option<sema::type&> through = {}) -> result<operand>;
+    [[nodiscard]] auto call_method(types::type&               owner,
+                                   ref                        object_ref,
+                                   std::string_view           name,
+                                   gsl::span<const ref>       args,
+                                   gsl::span<const u32>       pack_mask,
+                                   const source&              src,
+                                   stdx::option<types::type&> through = {}) -> result<operand>;
     // `I.name(object, args)`, the `name` of `object`'s impl of the interface `I`
-    [[nodiscard]] auto call_through_interface(sema::type&          iface,
+    [[nodiscard]] auto call_through_interface(types::type&         iface,
                                               inst_id              inst,
                                               std::string_view     name,
                                               gsl::span<const ref> args,
@@ -565,38 +566,38 @@ class analyzer {
     [[nodiscard]] auto call_dispatched(generic_fn& g, std::vector<call_arg> args, const source& src)
         -> result<operand>;
     // Whether `owner` has `name` itself or from an impl the type alone picks
-    [[nodiscard]] auto has_direct_member(sema::type& owner, std::string_view name) -> result<bool>;
+    [[nodiscard]] auto has_direct_member(types::type& owner, std::string_view name) -> result<bool>;
     // `.tag(x)` as the variant `tag` of the tagged union `target`, none when `tag` isn't a field
-    [[nodiscard]] auto variant_call(sema::type&          target,
+    [[nodiscard]] auto variant_call(types::type&         target,
                                     std::string_view     name,
                                     gsl::span<const ref> args,
                                     const source&        call_src,
                                     const source&        name_src) -> result<stdx::option<operand>>;
     // The field call `inst` through the impl whose interface its expected type `wanted` fixes
-    [[nodiscard]] auto call_by_result(inst_id inst, sema::type& wanted, const source& src)
+    [[nodiscard]] auto call_by_result(inst_id inst, types::type& wanted, const source& src)
         -> result<operand>;
     // The `name` member of `owner`'s impl of `iface`
-    [[nodiscard]] auto interface_member_of(sema::type&      owner,
-                                           sema::type&      iface,
+    [[nodiscard]] auto interface_member_of(types::type&     owner,
+                                           types::type&     iface,
                                            std::string_view name,
                                            const source&    src) -> result<operand>;
     // The interface wrapper an impl inherits for a call of `name` leaving defaults off
-    [[nodiscard]] auto interface_wrapper(sema::type&               owner,
-                                         std::string_view          name,
-                                         usize                     written,
-                                         const source&             src,
-                                         stdx::option<sema::type&> through = {})
+    [[nodiscard]] auto interface_wrapper(types::type&               owner,
+                                         std::string_view           name,
+                                         usize                      written,
+                                         const source&              src,
+                                         stdx::option<types::type&> through = {})
         -> result<stdx::option<instance&>>;
 
-    [[nodiscard]] auto analyze_nominal_decl(inst_id inst, sema::type_kind kind) -> result<operand>;
+    [[nodiscard]] auto analyze_nominal_decl(inst_id inst, types::type_kind kind) -> result<operand>;
 
     // A known value, or the known value a runtime aggregate or vector was built from
     [[nodiscard]] auto built_value(const operand& op) const -> stdx::option<ip::index>;
 
     // `builtin.Option(held)`
-    [[nodiscard]] auto option_of(sema::type& held, const source& src)
-        -> result<gsl::not_null<sema::type*>>;
-    [[nodiscard]] auto captured_values(inst_id inst, sema::type_kind kind) -> result<captured>;
+    [[nodiscard]] auto option_of(types::type& held, const source& src)
+        -> result<gsl::not_null<types::type*>>;
+    [[nodiscard]] auto captured_values(inst_id inst, types::type_kind kind) -> result<captured>;
     // A compile-time pack's values as one array, which a type captures it as
     [[nodiscard]] auto pack_as_array(gsl::span<const operand> elements, const source& src)
         -> result<ip::index>;
@@ -605,7 +606,7 @@ class analyzer {
     [[nodiscard]] auto noting_written_ref(result<operand> made) -> result<operand>;
     // Whether `op` is a reference a written `&` took in this body
     [[nodiscard]] auto is_written_ref(const operand& op) const -> bool;
-    [[nodiscard]] auto reject_resolving_elements(const sema::type& type, const source& src)
+    [[nodiscard]] auto reject_resolving_elements(const types::type& type, const source& src)
         -> result<void>;
     [[nodiscard]] auto resolve_struct(nominal& n) -> result<void>;
     [[nodiscard]] auto resolve_union(nominal& n) -> result<void>;
@@ -614,15 +615,15 @@ class analyzer {
     [[nodiscard]] auto field_type_of(gsl::span<const inst_id>               body,
                                      stdx::option<gsl::span<const inst_id>> default_body,
                                      std::string_view                       name,
-                                     const source& src) -> result<gsl::not_null<sema::type*>>;
+                                     const source& src) -> result<gsl::not_null<types::type*>>;
     // The enum's variant `name` as a constant
     // The variant an enum constant names, none for any other constant
     [[nodiscard]] auto variant_name(ip::index value) -> stdx::option<std::string_view>;
-    [[nodiscard]] auto enum_constant(sema::type&      enum_type,
+    [[nodiscard]] auto enum_constant(types::type&     enum_type,
                                      std::string_view name,
                                      const source&    src) -> result<operand>;
     // `T.name`: an enum variant, or a member declaration
-    [[nodiscard]] auto member_of(sema::type& owner, std::string_view name, const source& src)
+    [[nodiscard]] auto member_of(types::type& owner, std::string_view name, const source& src)
         -> result<operand>;
     // A member the impl's target declares in its own body, which the impl's methods read bare
     [[nodiscard]] auto impl_target_member(impl_instance&   applied,
@@ -647,7 +648,7 @@ class analyzer {
         -> stdx::option<local_address>;
     // `^x` of a known value inside a `const` initializer, which a local binding's address breaks
     [[nodiscard]] auto
-    local_constant_address(ref operand_ref, ip::index known, sema::type& type, const source& src)
+    local_constant_address(ref operand_ref, ip::index known, types::type& type, const source& src)
         -> result<stdx::option<operand>>;
     // `&x`, `&mut x`, `^x` or `^mut x` of the value `operand_ref` names
     [[nodiscard]] auto reference_to(ref operand_ref, u32 bits, bool is_pointer, const source& src)
@@ -668,7 +669,7 @@ class analyzer {
         -> result<operand>;
     // The storage `r` names, spilling a value that has none into a slot
     [[nodiscard]] auto address_of(ref r, const source& src) -> result<place>;
-    [[nodiscard]] auto spill(const gir::value& v, sema::type& type, bool to_entry) -> place;
+    [[nodiscard]] auto spill(const gir::value& v, types::type& type, bool to_entry) -> place;
     [[nodiscard]] auto load(const place& p) -> gir::value;
     // A place with its address computed, a tagged union's payload included
     [[nodiscard]] auto settle(const place& p) -> place;
@@ -679,10 +680,10 @@ class analyzer {
     // A known aggregate's slot in a runtime body, built in its entry once for every read of it
     [[nodiscard]] auto entry_aggregate(const operand& op, const source& src)
         -> result<stdx::option<place>>;
-    [[nodiscard]] auto global_place(std::string_view symbol, sema::type& type, bool is_mutable)
+    [[nodiscard]] auto global_place(std::string_view symbol, types::type& type, bool is_mutable)
         -> place;
     // `type` as a binding named by `r` holds it, mutable unless the binding is immutable
-    [[nodiscard]] auto binding_view(ref r, sema::type& type) -> sema::type&;
+    [[nodiscard]] auto binding_view(ref r, types::type& type) -> types::type&;
     // What a pointer or reference place points at, else the place itself
     [[nodiscard]] auto through_pointer(const place& base, const source& src, bool checked = true)
         -> result<place>;
@@ -691,18 +692,18 @@ class analyzer {
     // What a pointer points at, read at compile time where it can be, as `*p` reads it
     [[nodiscard]] auto read_through_pointer(const operand& ptr, const source& src)
         -> result<operand>;
-    [[nodiscard]] auto field_index(sema::type& type, std::string_view name, const source& src)
+    [[nodiscard]] auto field_index(types::type& type, std::string_view name, const source& src)
         -> result<usize>;
     // Whether a struct's field only exists at compile time, like a `comptime_int` or a `type`
-    [[nodiscard]] static auto comptime_only_field(const sema::type& type, std::string_view name)
+    [[nodiscard]] static auto comptime_only_field(const types::type& type, std::string_view name)
         -> bool;
     [[nodiscard]] auto field_place(const place& object, std::string_view name, const source& src)
         -> result<place>;
 
     // A union's active field as the variant of its tag enum it names
     [[nodiscard]] auto union_tag_as_enum(const operand& op,
-                                         sema::type&    union_type,
-                                         sema::type&    enum_type,
+                                         types::type&   union_type,
+                                         types::type&   enum_type,
                                          const source&  src) -> result<operand>;
 
     [[nodiscard]] auto index_operand(ref index_ref, const source& src) -> result<gir::value>;
@@ -719,15 +720,15 @@ class analyzer {
     [[nodiscard]] auto comptime_field(ip::index object, std::string_view name, const source& src)
         -> result<operand>;
     // The name of field `index` of a struct or union
-    [[nodiscard]] static auto field_name_at(const sema::type& type, usize index)
+    [[nodiscard]] static auto field_name_at(const types::type& type, usize index)
         -> std::string_view;
     // Reports `name` read from a value of `type`, which has no such field
-    [[nodiscard]] auto no_field(sema::type& type, std::string_view name, const source& src)
+    [[nodiscard]] auto no_field(types::type& type, std::string_view name, const source& src)
         -> stdx::err<stop>;
     // Reports the address of an untyped `.{ ... }`
     [[nodiscard]] auto untyped_address(const source& src) -> stdx::err<stop>;
     // Reports `x.name()` where `owner`'s `name` takes no `self`
-    [[nodiscard]] auto not_a_method(sema::type& owner, std::string_view name, const source& src)
+    [[nodiscard]] auto not_a_method(types::type& owner, std::string_view name, const source& src)
         -> stdx::err<stop>;
     // The value of a pack at a compile-time index
     [[nodiscard]] auto pack_elem(pack_ref pack, ref at_ref, const source& src) -> result<operand>;
@@ -746,11 +747,11 @@ class analyzer {
     // Refuses a value the field's `@[excludes(...)]` names: an error when it folds, else a panic
     [[nodiscard]] auto check_excluded(const ranged_field& field,
                                       const operand&      value,
-                                      sema::type&         type,
+                                      types::type&        type,
                                       const source&       src) -> result<void>;
     // `value`, about to be stored in field `index` of the struct `type`, checked as above
     [[nodiscard]] auto
-    checked_field(sema::type& type, usize index, const operand& value, const source& src)
+    checked_field(types::type& type, usize index, const operand& value, const source& src)
         -> result<operand>;
     // The active variant's index of the tagged union at `address`, as an `i32`
     [[nodiscard]] auto active_variant(const gir::value& address) -> gir::value;
@@ -758,10 +759,11 @@ class analyzer {
     [[nodiscard]] auto is_active_variant(const gir::value& address, u64 variant) -> gir::value;
     // Where `variant`'s payload, a `payload_type`, lies in the tagged union at `address`
     [[nodiscard]] auto
-    union_payload(const gir::value& address, u64 variant, sema::type& payload_type) -> gir::value;
-    [[nodiscard]] auto string_slice(std::string_view text, sema::type& slice_type) -> gir::value;
+    union_payload(const gir::value& address, u64 variant, types::type& payload_type) -> gir::value;
+    [[nodiscard]] auto string_slice(std::string_view text, types::type& slice_type) -> gir::value;
     // A string constant viewed as a slice of `slice_type`, copied when the slice is mutable
-    [[nodiscard]] auto string_as_slice(std::string_view text, sema::type& slice_type) -> gir::value;
+    [[nodiscard]] auto string_as_slice(std::string_view text, types::type& slice_type)
+        -> gir::value;
     [[nodiscard]] auto emit_panic(std::string_view message, const source& src) -> result<void>;
     [[nodiscard]] auto emit_panic(gir::value message, source_location at, const source& src)
         -> result<void>;
@@ -778,64 +780,64 @@ class analyzer {
                                           std::string_view  name,
                                           const source&     src) -> result<void>;
 
-    [[nodiscard]] auto domain_of(const sema::type& t) const -> gir::semantics::int_domain;
+    [[nodiscard]] auto domain_of(const types::type& t) const -> gir::semantics::int_domain;
 
-    [[nodiscard]] auto coerce(const operand& op, sema::type& target, const source& src)
+    [[nodiscard]] auto coerce(const operand& op, types::type& target, const source& src)
         -> result<stdx::option<operand>>;
     // Reports a runtime number converted to a compile-time one, which only a known value becomes
     [[nodiscard]] auto reject_runtime_to_comptime(const operand& op,
-                                                  sema::type&    target,
+                                                  types::type&   target,
                                                   const source&  src) -> result<void>;
     // What a mismatch with a `target` that wraps success values adds: the type it wraps
-    [[nodiscard]] auto wrap_hint(const sema::type& from, sema::type& target, const source& src)
+    [[nodiscard]] auto wrap_hint(const types::type& from, types::type& target, const source& src)
         -> result<std::string>;
     // Whether every value meeting at `m` is a `target` or one `target`'s success wrapping takes
-    [[nodiscard]] auto merge_wraps(merge_ref m, sema::type& target, const source& src)
+    [[nodiscard]] auto merge_wraps(merge_ref m, types::type& target, const source& src)
         -> result<bool>;
     // `op` as a wrapping `target` (like returning `i32` as `Option(i32)`); none if not
     [[nodiscard]] auto
-    wrap_success(const operand& op, sema::type& target, const source& src, const use_site& site)
+    wrap_success(const operand& op, types::type& target, const source& src, const use_site& site)
         -> result<stdx::option<operand>>;
     // `coerce`, reporting a missing conversion in the words of `site`
     [[nodiscard]] auto
-    coerce_to(const operand& op, sema::type& target, const source& src, const use_site& site)
+    coerce_to(const operand& op, types::type& target, const source& src, const use_site& site)
         -> result<operand>;
     // `what` names a builtin the operands are given to, which the error then names
     [[nodiscard]] auto peer_type(gsl::span<const operand>       ops,
                                  const source&                  src,
                                  stdx::option<std::string_view> what = stdx::none)
-        -> result<gsl::not_null<sema::type*>>;
+        -> result<gsl::not_null<types::type*>>;
     // Whether `op` is text known at compile time, which converts to a slice as an array doesn't
     [[nodiscard]] auto is_known_text(const operand& op) const -> bool;
     // `op`, an array of type `from`, as the slice `target` of its elements, none when they disagree
     [[nodiscard]] auto
-    array_to_slice(const operand& op, sema::type& from, sema::type& target, const source& src)
+    array_to_slice(const operand& op, types::type& from, types::type& target, const source& src)
         -> result<stdx::option<operand>>;
     // Views `from` array at `address` as element slice; `[]mut` requires `writable` storage
     [[nodiscard]] auto
-    array_as_slice(const gir::value& address, sema::type& from, sema::type& target, bool writable)
+    array_as_slice(const gir::value& address, types::type& from, types::type& target, bool writable)
         -> result<stdx::option<operand>>;
     // The bytes a known `u8` aggregate holds, none when one isn't known
-    [[nodiscard]] auto known_bytes(const ip::aggregate_value& agg, sema::type& elem)
+    [[nodiscard]] auto known_bytes(const ip::aggregate_value& agg, types::type& elem)
         -> stdx::option<std::string>;
     // A known array as a compile-time slice of the same elements, none when the types disagree
-    [[nodiscard]] auto comptime_slice_of(ip::index array, sema::type& from, sema::type& target)
+    [[nodiscard]] auto comptime_slice_of(ip::index array, types::type& from, types::type& target)
         -> stdx::option<operand>;
     // The slice viewing all of the array at `address`
-    [[nodiscard]] auto slice_of_array(const gir::value& address, sema::type& from)
+    [[nodiscard]] auto slice_of_array(const gir::value& address, types::type& from)
         -> result<gir::value>;
     // A `slice_type` value of `len` elements from `ptr`
     [[nodiscard]] auto assemble_slice(const gir::value& ptr,
                                       const gir::value& len,
-                                      sema::type&       slice_type) -> gir::value;
+                                      types::type&      slice_type) -> gir::value;
     // The runtime address of a part of a global, or a slice of elements from there
-    [[nodiscard]] auto global_part(const ip::address_value& address, sema::type& type)
+    [[nodiscard]] auto global_part(const ip::address_value& address, types::type& type)
         -> gir::value;
     [[nodiscard]] auto as_runtime(const operand& op, const source& src) -> result<gir::value>;
     // The runtime address of a compile-time address that names no global
-    [[nodiscard]] auto stored_pointee(const ip::address_value& address, sema::type& type)
+    [[nodiscard]] auto stored_pointee(const ip::address_value& address, types::type& type)
         -> gir::value;
-    [[nodiscard]] auto materialize_merge(merge_ref m, sema::type& type, const source& src)
+    [[nodiscard]] auto materialize_merge(merge_ref m, types::type& type, const source& src)
         -> result<gir::value>;
     // A `.{...}` or `.name` that takes its type from where it is used
     // The variant an enum literal names
@@ -856,8 +858,8 @@ class analyzer {
         return is_untyped_literal(op);
     }
     // Whether an untyped value, or every arm of a merge of them, can take the type of `target`
-    [[nodiscard]] auto untyped_takes(const operand& op, const sema::type& target) const -> bool;
-    [[nodiscard]] auto slice_literal_as(slice_literal lit, sema::type& target, const source& src)
+    [[nodiscard]] auto untyped_takes(const operand& op, const types::type& target) const -> bool;
+    [[nodiscard]] auto slice_literal_as(slice_literal lit, types::type& target, const source& src)
         -> result<operand>;
     [[nodiscard]] auto concrete(const operand& op, const source& src) -> result<operand>;
 
@@ -873,16 +875,16 @@ class analyzer {
     [[nodiscard]] auto load_comptime(const comptime_place& p) -> operand;
     // Element `step` of compile-time memory's whole value, undefined where nothing set it
     [[nodiscard]] auto contents_element(stdx::option<ip::index> whole,
-                                        sema::type&             container,
+                                        types::type&            container,
                                         const comptime_step&    step) -> ip::index;
     // Stores `value` at `path` in compile-time memory, touching only what the path reaches
     [[nodiscard]] auto store_contents(comptime_contents&             node,
-                                      sema::type&                    type,
+                                      types::type&                   type,
                                       gsl::span<const comptime_step> path,
                                       ip::index                      value,
                                       const source&                  src) -> result<void>;
     // Compile-time memory's whole value, built from its stored parts and kept whole after
-    [[nodiscard]] auto materialize(comptime_contents& node, sema::type& type) -> ip::index;
+    [[nodiscard]] auto materialize(comptime_contents& node, types::type& type) -> ip::index;
     // The writable run of compile-time memory a range copy or `@memset` fills
     [[nodiscard]] auto comptime_range(const operand& dest, std::string_view what, const source& src)
         -> result<memory_view>;
@@ -896,19 +898,20 @@ class analyzer {
     // A runtime slot holding a copy of what comptime memory holds
     [[nodiscard]] auto comptime_copy(const comptime_place& p, const source& src) -> result<place>;
     // The compile-time address of a place in comptime memory as a value of `type`
-    [[nodiscard]] auto memory_address(const comptime_place& p, sema::type& type) -> ip::index;
+    [[nodiscard]] auto memory_address(const comptime_place& p, types::type& type) -> ip::index;
     // The place a compile-time address names
     [[nodiscard]] auto memory_place(const operand& op, const source& src)
         -> result<stdx::option<comptime_place>>;
     // The place an address names whatever type it was cast to, none once the memory has ended
     [[nodiscard]] auto named_place(const ip::memory_value& memory) -> stdx::option<comptime_place>;
     // A compile-time address cast to `target`, usable only where that is the memory's own type
-    [[nodiscard]] auto recast_memory(ip::memory_value memory, sema::type& target, const source& src)
-        -> result<ip::index>;
+    [[nodiscard]] auto recast_memory(ip::memory_value memory,
+                                     types::type&     target,
+                                     const source&    src) -> result<ip::index>;
     // An untyped heap block made an array of what `target` points at, by its first cast
     [[nodiscard]] auto type_heap_block(const ip::memory_value& memory,
                                        comptime_alloc&         block,
-                                       sema::type&             target,
+                                       types::type&            target,
                                        const source&           src) -> result<ip::index>;
     // Reports a use of a freed or untyped heap block
     [[nodiscard]] auto check_heap_use(const comptime_alloc& block, const source& src)
@@ -918,14 +921,14 @@ class analyzer {
     [[nodiscard]] auto freeze_value(ip::index value, frozen_values& done, const source& src)
         -> result<ip::index>;
     [[nodiscard]] auto frozen_address(const ip::memory_value& memory,
-                                      sema::type&             type,
+                                      types::type&            type,
                                       frozen_values&          done,
                                       const source&           src) -> result<ip::index>;
     // Reports a store compile-time code may not make to `p`'s memory
     [[nodiscard]] auto check_store(const comptime_place& p, const source& src) -> result<void>;
     // What a path reaches from compile-time contents holding a `type`
     [[nodiscard]] auto read_node(comptime_contents&             root,
-                                 sema::type&                    type,
+                                 types::type&                   type,
                                  gsl::span<const comptime_step> path) -> ip::index;
     // The read-only global a heap block becomes, made the first time it is frozen
     [[nodiscard]] auto frozen_block(u32 alloc, frozen_values& done, const source& src)
@@ -941,7 +944,8 @@ class analyzer {
     // A compile-time slice of a view's elements from `lo` up to `hi`
     [[nodiscard]] auto memory_slice(const memory_view& view, u64 lo, u64 hi) -> ip::index;
     // The `len` elements from where a compile-time pointer points
-    [[nodiscard]] auto slice_from(ip::index ptr, u64 len, sema::type& slice_type, const source& src)
+    [[nodiscard]] auto
+    slice_from(ip::index ptr, u64 len, types::type& slice_type, const source& src)
         -> result<ip::index>;
     // A compile-time slice with its length set to `len`
     [[nodiscard]] auto with_length(ip::index slice, ip::index len, const source& src)
@@ -963,7 +967,7 @@ class analyzer {
         -> result<stdx::option<comptime_place>>;
     // `current` with the element `path` leads to replaced by `value`
     [[nodiscard]] auto with_element(stdx::option<ip::index>        current,
-                                    sema::type&                    type,
+                                    types::type&                   type,
                                     gsl::span<const comptime_step> path,
                                     ip::index                      value,
                                     const source&                  src) -> result<ip::index>;
@@ -1009,7 +1013,7 @@ class analyzer {
     // The address `v` was loaded from when that load ends the segment, which drops the load.
     // `only_global` takes only a load of a global's address
     [[nodiscard]] auto
-    unload(gir::segment& seg, const gir::value& v, sema::type& type, bool only_global = false)
+    unload(gir::segment& seg, const gir::value& v, types::type& type, bool only_global = false)
         -> stdx::option<gir::value>;
     // Whether `address` is in a constant global, taken in the function being built
     [[nodiscard]] auto is_constant_global(const gir::value& address) -> bool;
@@ -1027,7 +1031,7 @@ class analyzer {
     [[nodiscard]] auto return_outside_function(const source& src) -> result<operand>;
     [[nodiscard]] auto analyze_ret(inst_id inst) -> result<operand>;
     // Checks the settled return type against an `impl` return's bounds, once per body
-    [[nodiscard]] auto check_return_bound(sema::type& ret, const source& src) -> result<void>;
+    [[nodiscard]] auto check_return_bound(types::type& ret, const source& src) -> result<void>;
     [[nodiscard]] auto analyze_ret_value(inst_id inst) -> result<operand>;
     // What a compile-time reference refers to, none for any other operand
     [[nodiscard]] auto comptime_referent(const operand& op, const source& src)
@@ -1123,14 +1127,14 @@ class analyzer {
     [[nodiscard]] auto written_arg(usize i) const -> usize;
     // The pattern `g(args...)` spells when `g` makes a type and an argument holds `auto`
     [[nodiscard]] auto ctor_pattern(generic_fn& g, gsl::span<const call_arg> args)
-        -> result<stdx::option<sema::type&>>;
+        -> result<stdx::option<types::type&>>;
     // The type a binding written as `Ctor(auto)` holds. Any other declared type is itself
-    [[nodiscard]] auto bound_type(sema::type& declared, const operand& value, const source& src)
-        -> result<gsl::not_null<sema::type*>>;
+    [[nodiscard]] auto bound_type(types::type& declared, const operand& value, const source& src)
+        -> result<gsl::not_null<types::type*>>;
     // The instance an untyped literal given to `pattern` takes, such as `.empty`
-    [[nodiscard]] auto settled_instance(const sema::types::ctor_pattern& pattern,
-                                        stdx::option<const operand&>     literal,
-                                        const source& src) -> result<gsl::not_null<sema::type*>>;
+    [[nodiscard]] auto settled_instance(const types::ctor_pattern&   pattern,
+                                        stdx::option<const operand&> literal,
+                                        const source& src) -> result<gsl::not_null<types::type*>>;
     // A local generic's call passes the address of the environment it was called through
     [[nodiscard]] auto call_generic(generic_fn&              g,
                                     std::vector<call_arg>    args,
@@ -1145,24 +1149,24 @@ class analyzer {
                                                 inst_id     func,
                                                 inst_id param) const -> stdx::option<std::string>;
     // Comptime arg value for `name`; reports runtime-only values at the argument site
-    [[nodiscard]] auto comptime_argument(const call_arg&           arg,
-                                         stdx::option<sema::type&> declared,
-                                         const use_site&           use,
-                                         const source&             src,
-                                         std::string_view          name,
-                                         stdx::option<std::string> reason = stdx::none)
+    [[nodiscard]] auto comptime_argument(const call_arg&            arg,
+                                         stdx::option<types::type&> declared,
+                                         const use_site&            use,
+                                         const source&              src,
+                                         std::string_view           name,
+                                         stdx::option<std::string>  reason = stdx::none)
         -> result<ip::index>;
     // The narrowest of `i32`, `i64`, `u64`, `i128` and `u128` holding a `comptime_int`
-    [[nodiscard]] auto fitted_int_type(ip::index value) -> sema::type&;
+    [[nodiscard]] auto fitted_int_type(ip::index value) -> types::type&;
     // The type an argument gives an `auto` parameter or return
-    [[nodiscard]] auto inferred_type(const operand& arg) -> sema::type&;
+    [[nodiscard]] auto inferred_type(const operand& arg) -> types::type&;
     // A parameter type with `auto` behind pointers or references filled from the argument's
-    [[nodiscard]] auto matched_type(sema::type& declared, const operand& arg, const source& src)
-        -> result<gsl::not_null<sema::type*>>;
+    [[nodiscard]] auto matched_type(types::type& declared, const operand& arg, const source& src)
+        -> result<gsl::not_null<types::type*>>;
     // Reports an argument whose type doesn't implement every interface its parameter's bound names
     [[nodiscard]] auto check_bound(analyzer&         sig,
                                    const impl_bound& bound,
-                                   sema::type&       type,
+                                   types::type&      type,
                                    const generic_fn& g,
                                    inst_id           param,
                                    const call_arg&   arg,
@@ -1170,12 +1174,12 @@ class analyzer {
 
     // The smallest int of 8 to 128 bits every one of an enum's `values` fits, signed if needed
     [[nodiscard]] auto smallest_backing(gsl::span<const big_int> values)
-        -> stdx::option<sema::type&>;
+        -> stdx::option<types::type&>;
     // What an `@[excludes(...)]` leaves a field of `type` to hold, once it fits the field
     [[nodiscard]] auto field_valid_range(const stdx::option<sema::excluded_values>& excludes,
-                                         sema::type&                                type,
+                                         types::type&                               type,
                                          bool                                       plain_layout,
-                                         const source& src) -> stdx::option<sema::valid_range>;
+                                         const source& src) -> stdx::option<types::valid_range>;
 
     [[nodiscard]] auto analyze_builtin(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_type_of(inst_id inst) -> result<operand>;
@@ -1225,7 +1229,7 @@ class analyzer {
     [[nodiscard]] auto positional_descriptor(gsl::span<const ref>  args,
                                              stdx::option<operand> first,
                                              std::string_view      builtin_name,
-                                             sema::type&           info,
+                                             types::type&          info,
                                              const source&         src) -> result<ip::index>;
     [[nodiscard]] auto builtin_int_type(gsl::span<const ref> args, const source& src)
         -> result<operand>;
@@ -1269,9 +1273,9 @@ class analyzer {
         -> result<operand>;
 
     // The type an argument a pack takes has, an untyped number taking a concrete one
-    [[nodiscard]] auto pack_element_type(const operand& arg) -> sema::type&;
+    [[nodiscard]] auto pack_element_type(const operand& arg) -> types::type&;
     // Why a callable argument doesn't match an `impl Fn(...)` pattern, none when it does
-    [[nodiscard]] auto callable_mismatch(const sema::type& pattern, const operand& arg)
+    [[nodiscard]] auto callable_mismatch(const types::type& pattern, const operand& arg)
         -> stdx::option<std::string>;
 
     // `@Vector(n, T)` or `@Vector(desc)`
@@ -1309,8 +1313,8 @@ class analyzer {
         -> result<operand>;
     // `@tagName` of a value known only at runtime, tested against each name in turn
     [[nodiscard]] auto runtime_tag_name(const operand& value,
-                                        sema::type&    type,
-                                        sema::type&    name_type,
+                                        types::type&   type,
+                                        types::type&   name_type,
                                         const source&  src) -> result<operand>;
     // The builtin's name in a call to it, where its checks are located
     [[nodiscard]] auto builtin_name_source(const source& src) -> source;
@@ -1358,30 +1362,30 @@ class analyzer {
     [[nodiscard]] auto builtin_as(inst_id inst, gsl::span<const ref> args, const source& src)
         -> result<operand>;
     // `@as(T, x)` with its target known
-    [[nodiscard]] auto as_to(sema::type& target, ref value_ref, const source& src)
+    [[nodiscard]] auto as_to(types::type& target, ref value_ref, const source& src)
         -> result<operand>;
     // Why `@as` can't narrow a runtime `from` to `target`, naming the builtin that can
-    [[nodiscard]] auto narrowing_as(const sema::type& from, const sema::type& target)
+    [[nodiscard]] auto narrowing_as(const types::type& from, const types::type& target)
         -> std::string;
     [[nodiscard]] auto builtin_cast(inst_id              inst,
                                     syntax::builtin_t    which,
                                     gsl::span<const ref> args) -> result<operand>;
     // A one-argument cast given its target, or the cast's own fallback when none is known
-    [[nodiscard]] auto cast_target_inferred(cast_ref cast, stdx::option<sema::type&> target)
+    [[nodiscard]] auto cast_target_inferred(cast_ref cast, stdx::option<types::type&> target)
         -> result<operand>;
     [[nodiscard]] auto
-    apply_cast(inst_id inst, syntax::builtin_t which, sema::type& target, ref operand_ref)
+    apply_cast(inst_id inst, syntax::builtin_t which, types::type& target, ref operand_ref)
         -> result<operand>;
     // Whether a runtime body folds the cast of a known operand instead of emitting it
-    [[nodiscard]] static auto folds_whole(syntax::builtin_t which,
-                                          const sema::type& from,
-                                          const sema::type& target) noexcept -> bool;
-    [[nodiscard]] auto        fold_cast(syntax::builtin_t which,
-                                        ip::index         index,
-                                        const sema::type& from,
-                                        sema::type&       target,
-                                        const source&     src,
-                                        const source&     operand_src) -> result<operand>;
+    [[nodiscard]] static auto folds_whole(syntax::builtin_t  which,
+                                          const types::type& from,
+                                          const types::type& target) noexcept -> bool;
+    [[nodiscard]] auto        fold_cast(syntax::builtin_t  which,
+                                        ip::index          index,
+                                        const types::type& from,
+                                        types::type&       target,
+                                        const source&      src,
+                                        const source&      operand_src) -> result<operand>;
     [[nodiscard]] auto        unary_cast(inst_id inst, syntax::builtin_t which, ref operand_ref)
         -> result<operand>;
     [[nodiscard]] auto slice_from_ptr(inst_id inst, ref ptr_ref, ref len_ref) -> result<operand>;
@@ -1390,36 +1394,36 @@ class analyzer {
     // A lane-by-lane conversion between vectors of as many lanes
     [[nodiscard]] auto vector_cast(syntax::builtin_t which,
                                    const operand&    value,
-                                   sema::type&       target,
+                                   types::type&      target,
                                    const source&     src,
                                    const source&     operand_src) -> result<operand>;
     [[nodiscard]] auto
-    cast_value(gir::instruction_kind kind, const gir::value& from, sema::type& target) -> operand;
-    [[nodiscard]] auto check_bit_cast(const sema::type& from,
-                                      const sema::type& target,
-                                      const source&     src) -> result<void>;
+    cast_value(gir::instruction_kind kind, const gir::value& from, types::type& target) -> operand;
+    [[nodiscard]] auto check_bit_cast(const types::type& from,
+                                      const types::type& target,
+                                      const source&      src) -> result<void>;
     // The bits `@bitCast` reinterprets in a `t`, none for a type with no fixed bit layout
-    [[nodiscard]] auto bit_width(const sema::type& t) const -> stdx::option<u64>;
+    [[nodiscard]] auto bit_width(const types::type& t) const -> stdx::option<u64>;
     // A known value's bits as one integer of its bit width, laid out as `@bitCast` reads it
-    [[nodiscard]] auto bits_of(ip::index value, const sema::type& type, const source& src)
+    [[nodiscard]] auto bits_of(ip::index value, const types::type& type, const source& src)
         -> result<big_int>;
     // Refuses bits that would leave a packed struct's field null or outside its enum
     [[nodiscard]] auto check_field_bits(const big_int&   bits,
-                                        sema::type&      type,
+                                        types::type&     type,
                                         std::string_view name,
                                         const source&    src) -> result<void>;
     // The safe-build checks that a packed struct at `whole` holds valid enums and references
     [[nodiscard]] auto packed_fields_guard(const place& whole, const source& src) -> result<void>;
     // Panics in a safe build unless an exhaustive enum's `value` is one of its variants
     [[nodiscard]] auto enum_value_guard(const gir::value& value, const source& src) -> result<void>;
-    [[nodiscard]] auto value_of_bits(const big_int& bits, sema::type& type, const source& src)
+    [[nodiscard]] auto value_of_bits(const big_int& bits, types::type& type, const source& src)
         -> result<ip::index>;
     // Where lane `i` of `len` lanes `width` bits wide lies, by the target's byte order
     [[nodiscard]] auto lane_offset(usize i, usize len, u64 width) const -> u64;
     // Panics unless the integer fits the target, where the cast could lose it
-    [[nodiscard]] auto int_cast_guard(const gir::value& value,
-                                      const sema::type& target,
-                                      const source&     src) -> result<void>;
+    [[nodiscard]] auto int_cast_guard(const gir::value&  value,
+                                      const types::type& target,
+                                      const source&      src) -> result<void>;
     // Panics unless an integer cast to an enum landed on one of its variants
     [[nodiscard]] auto
     enum_cast_guard(const operand& cast, const gir::value& from, ref operand_ref, const source& src)
@@ -1430,20 +1434,20 @@ class analyzer {
     [[nodiscard]] auto arg_src(const source& call_src, usize index) const -> stdx::option<source>;
     [[nodiscard]] auto builtin_this(const source& src) -> result<operand>;
     // Resolves what `@sizeOf(type)` needs, reporting a layout that depends on itself
-    [[nodiscard]] auto layout_ready(sema::type& type, const source& src) -> result<void>;
+    [[nodiscard]] auto layout_ready(types::type& type, const source& src) -> result<void>;
     // `op` as `target`, a pointer or slice like it at a smaller alignment, none otherwise
     [[nodiscard]] auto
-    lowered_alignment(const operand& op, sema::type& from, sema::type& target, const source& src)
+    lowered_alignment(const operand& op, types::type& from, types::type& target, const source& src)
         -> result<stdx::option<operand>>;
     // An `align(n)`'s `n`, or the pointee's own alignment without one
-    [[nodiscard]] auto effective_alignment(sema::type&                   pointee,
-                                           stdx::option<sema::alignment> alignment,
-                                           const source& src) -> result<sema::alignment>;
+    [[nodiscard]] auto effective_alignment(types::type&                   pointee,
+                                           stdx::option<types::alignment> alignment,
+                                           const source& src) -> result<types::alignment>;
     // Rejects a known address, or panics on a runtime one, not aligned for `target`'s pointee
     [[nodiscard]] auto align_cast_guard(stdx::option<gir::value> ptr,
                                         stdx::option<ip::index>  known,
-                                        const sema::type&        from,
-                                        const sema::type&        target,
+                                        const types::type&       from,
+                                        const types::type&       target,
                                         const source&            src) -> result<void>;
 
     // Comptime knownness
@@ -1462,7 +1466,7 @@ class analyzer {
         return !gir_fn_ || comptime_depth_ > 0;
     }
     [[nodiscard]] auto require_runtime(const source& src) -> result<void>;
-    [[nodiscard]] auto constant(ip::index value, sema::type& type) -> gir::value;
+    [[nodiscard]] auto constant(ip::index value, types::type& type) -> gir::value;
     [[nodiscard]] auto builder() -> gir::builder& { return builder_; }
     [[nodiscard]] auto terminated() const -> bool;
     auto               switch_to(gir::segment_id seg) -> void;
@@ -1475,13 +1479,13 @@ class analyzer {
     [[nodiscard]] auto record(inst_id inst) const -> record_reader {
         return record_reader{mod(), mod().data_of(inst).pl.extra};
     }
-    [[nodiscard]] auto interned_type(sema::type& t) -> ip::index;
-    [[nodiscard]] auto builtin(sema::type_kind kind) -> sema::type& {
+    [[nodiscard]] auto interned_type(types::type& t) -> ip::index;
+    [[nodiscard]] auto builtin(types::type_kind kind) -> types::type& {
         return comp_.ctx().get_builtin_resolved_type(kind);
     }
 
     // A generator may hold addresses into itself, so a whole one is never copied out of a place
-    [[nodiscard]] auto reject_pinned_copy(const sema::type& type, const source& src)
+    [[nodiscard]] auto reject_pinned_copy(const types::type& type, const source& src)
         -> result<void>;
 
   private:
@@ -1516,7 +1520,7 @@ class analyzer {
     // The runtime references a written `&` made in this body, by temporary
     ankerl::unordered_dense::set<usize> written_refs_;
     // The types an inferred return type meets, when collecting them
-    stdx::option<std::vector<gsl::not_null<sema::type*>>> collected_returns_;
+    stdx::option<std::vector<gsl::not_null<types::type*>>> collected_returns_;
     // The generator whose body this is, analyzed to suspend at each `yield`
     stdx::option<generator_info&> generating_{};
     // A compile-time frame's body, the `&mut Context` its last resume gave, and its cancelling
@@ -1620,7 +1624,7 @@ class analyzer {
     // What a module-level `const` yields, which may alias a `@[testing]` function
     stdx::option<inst_id>        aliased_;
     stdx::option<nominal&>       scope_;
-    stdx::option<sema::type&>    self_type_;
+    stdx::option<types::type&>   self_type_;
     stdx::option<impl_instance&> impl_;
     std::string                  symbol_prefix_;
     // The declared function's body waits for a use, as a parameterized impl's methods do

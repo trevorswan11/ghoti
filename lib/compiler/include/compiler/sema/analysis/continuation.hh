@@ -9,11 +9,11 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "compiler/ip/index.hh"
 #include "compiler/sema/analysis/comptime.hh"
 #include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
+#include "compiler/types/ip/index.hh"
 #include "support/stack_thread.hh"
 
 namespace ghoti::sema::analysis {

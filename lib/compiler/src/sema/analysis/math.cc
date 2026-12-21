@@ -23,20 +23,20 @@
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/layout.hh"
 #include "compiler/gir/semantics.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/context.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/conversions.hh"
-#include "compiler/sema/type/numbers.hh"
-#include "compiler/sema/type/vectors.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
+#include "compiler/types/conversions.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/numbers.hh"
+#include "compiler/types/type.hh"
+#include "compiler/types/vectors.hh"
 #include "init.hh"
 #include "support/big_int.hh"
 #include "support/float128.hh"
@@ -69,7 +69,7 @@ auto math::builtin_bit_count(syntax::builtin_t which, gsl::span<const ref> args,
     TRY(a_.expect_arity(args, 1, src));
     const auto given{TRY(a_.resolve_value(args.front(), src))};
     const auto arg{TRY(a_.read_through_reference(given, src))};
-    if (sema::is_vector(a_.type_of(arg))) { return vector_math(which, {arg}, stdx::none, src); }
+    if (types::is_vector(a_.type_of(arg))) { return vector_math(which, {arg}, stdx::none, src); }
     if (which == syntax::builtin_t::BYTE_SWAP || which == syntax::builtin_t::BIT_REVERSE) {
         return reverse_of(which, arg, src);
     }
@@ -86,7 +86,7 @@ auto math::reverse_of(syntax::builtin_t which, const operand& arg, const source&
     const auto op{bytes ? semantics::int_unary_op::BYTE_SWAP
                         : semantics::int_unary_op::BIT_REVERSE};
     // An untyped integer has no width to reverse within
-    if (kind == sema::type_kind::COMPTIME_INT) {
+    if (kind == types::type_kind::COMPTIME_INT) {
         return a_.comp_.report(
             a_.u_,
             src,
@@ -96,7 +96,7 @@ auto math::reverse_of(syntax::builtin_t which, const operand& arg, const source&
                         name));
     }
 
-    if (!sema::is_integer(kind)) {
+    if (!types::is_integer(kind)) {
         return a_.comp_.report(a_.u_,
                                src,
                                sema::error::TYPE_MISMATCH,
@@ -146,7 +146,7 @@ auto math::bit_count_of(syntax::builtin_t which, const operand& arg, const sourc
     auto&      ctx{a_.comp_.ctx()};
     const auto kind{type.get_kind()};
     // An untyped integer counts within an `i32`
-    if (kind == sema::type_kind::COMPTIME_INT) {
+    if (kind == types::type_kind::COMPTIME_INT) {
         auto&      i32_type{ctx.get_int(32, true)};
         const auto known{a_.comptime_value(arg)};
         const auto value{known ? int_of(a_.comp_.constants(), *known) : stdx::none};
@@ -162,7 +162,7 @@ auto math::bit_count_of(syntax::builtin_t which, const operand& arg, const sourc
             which, TRY(a_.coerce_to(arg, i32_type, src, {.what = use_site::kind::STORE})), src);
     }
 
-    if (!sema::is_integer(kind)) {
+    if (!types::is_integer(kind)) {
         return a_.comp_.report(a_.u_,
                                src,
                                sema::error::TYPE_MISMATCH,
@@ -205,7 +205,7 @@ auto math::builtin_abs(gsl::span<const ref> args, const source& src) -> result<o
     TRY(a_.expect_arity(args, 1, src));
     const auto given{TRY(a_.resolve_value(args.front(), src))};
     const auto arg{TRY(a_.read_through_reference(given, src))};
-    if (sema::is_vector(a_.type_of(arg))) {
+    if (types::is_vector(a_.type_of(arg))) {
         return vector_math(syntax::builtin_t::ABS, {arg}, stdx::none, src);
     }
 
@@ -215,7 +215,7 @@ auto math::builtin_abs(gsl::span<const ref> args, const source& src) -> result<o
 auto math::abs_of(const operand& arg, const source& src) -> result<operand> {
     auto& type{a_.type_of(arg)};
     auto& pool{a_.comp_.constants()};
-    if (!sema::is_numeric(type.get_kind())) {
+    if (!types::is_numeric(type.get_kind())) {
         return a_.comp_.report(a_.u_,
                                src,
                                sema::error::TYPE_MISMATCH,
@@ -224,7 +224,7 @@ auto math::abs_of(const operand& arg, const source& src) -> result<operand> {
     }
 
     // An unsigned value is its own magnitude, and `llvm.abs` would read it as signed
-    if (sema::is_unsigned_integer(type)) { return arg; }
+    if (types::is_unsigned_integer(type)) { return arg; }
 
     if (const auto known{a_.comptime_value(arg)}) {
         const auto& value{pool.value_at(*known)};
@@ -238,7 +238,7 @@ auto math::abs_of(const operand& arg, const source& src) -> result<operand> {
         }
         const auto i{int_of(value)};
         ASSERT(i, "`@abs` is checked to take a number");
-        if (sema::is_comptime_numeric(type.get_kind())) {
+        if (types::is_comptime_numeric(type.get_kind())) {
             return operand{intern_int(pool, i->abs(), type)};
         }
 
@@ -265,13 +265,13 @@ auto math::abs_of(const operand& arg, const source& src) -> result<operand> {
     }
 
     TRY(a_.require_runtime(src));
-    ASSERT(!sema::is_comptime_numeric(type.get_kind()), "an untyped number is always known");
+    ASSERT(!types::is_comptime_numeric(type.get_kind()), "an untyped number is always known");
 
     // `@abs(MIN)` panics like the negation it mirrors
-    const bool              checked{a_.runtime_safety() && sema::is_integer(type.get_kind()) &&
+    const bool              checked{a_.runtime_safety() && types::is_integer(type.get_kind()) &&
                                     semantics::any(semantics::runtime_checks(
                                         semantics::int_unary_op::ABS,
-                                        {.bits = 1, .is_signed = sema::is_signed_integer(type)}))};
+                                        {.bits = 1, .is_signed = types::is_signed_integer(type)}))};
     std::vector<gir::value> call_args;
     call_args.emplace_back(TRY(a_.as_runtime(arg, src)));
     const auto result{a_.builder_.emit_builtin_call(
@@ -287,7 +287,7 @@ auto math::builtin_binary_math(syntax::builtin_t    which,
     const auto rhs_given{TRY(a_.resolve_value(args[1], src))};
     const auto lhs{TRY(a_.read_through_reference(lhs_given, src))};
     const auto rhs{TRY(a_.read_through_reference(rhs_given, src))};
-    if (sema::is_vector(a_.type_of(lhs)) || sema::is_vector(a_.type_of(rhs))) {
+    if (types::is_vector(a_.type_of(lhs)) || types::is_vector(a_.type_of(rhs))) {
         return vector_math(which, {lhs, rhs}, stdx::none, src);
     }
 
@@ -305,10 +305,10 @@ auto math::binary_math_of(syntax::builtin_t which,
     const bool floats_ok{which == syntax::builtin_t::MIN || which == syntax::builtin_t::MAX};
     auto&      lhs_type{a_.type_of(lhs)};
     auto&      rhs_type{a_.type_of(rhs)};
-    const auto accepts{[&](const sema::type& t) {
-        return floats_ok ? sema::is_numeric(t.get_kind())
-                         : sema::is_integer(t.get_kind()) ||
-                               t.get_kind() == sema::type_kind::COMPTIME_INT;
+    const auto accepts{[&](const types::type& t) {
+        return floats_ok ? types::is_numeric(t.get_kind())
+                         : types::is_integer(t.get_kind()) ||
+                               t.get_kind() == types::type_kind::COMPTIME_INT;
     }};
     if (!accepts(lhs_type) || !accepts(rhs_type)) {
         return a_.comp_.report(a_.u_,
@@ -324,7 +324,7 @@ auto math::binary_math_of(syntax::builtin_t which,
     const std::array operands{lhs, rhs};
     auto&            peer{*TRY(a_.peer_type(operands, src, name))};
     const bool       both_known{a_.comptime_value(lhs) && a_.comptime_value(rhs)};
-    auto&            work{both_known || !sema::is_comptime_numeric(peer.get_kind())
+    auto&            work{both_known || !types::is_comptime_numeric(peer.get_kind())
                               ? peer
                               : ctx.default_concrete(peer)};
     const auto       l{TRY(a_.coerce_to(lhs, work, src, {.what = use_site::kind::STORE}))};
@@ -336,7 +336,7 @@ auto math::binary_math_of(syntax::builtin_t which,
         if (const auto lf{lv.data.as_opt<f128>()}) {
             const auto rf{rv.data.as_opt<f128>()};
             const auto op{semantics::float_op_of(which)};
-            const auto format{sema::float_format_of(work)};
+            const auto format{types::float_format_of(work)};
             ASSERT(rf && op, "both operands take the float type they work in");
             const f128 left{*lf};
             const f128 right{*rf};
@@ -352,7 +352,7 @@ auto math::binary_math_of(syntax::builtin_t which,
                    "known integer operands that aren't undefined are numbers");
             return operand{pool.intern(ip::undefined_value{}, work)};
         }
-        if (work.get_kind() == sema::type_kind::COMPTIME_INT) {
+        if (work.get_kind() == types::type_kind::COMPTIME_INT) {
             if (!floats_ok) { return untyped_division(which, *li, *ri, work, src); }
 
             const bool less{*li < *ri};
@@ -387,9 +387,9 @@ auto math::binary_math_of(syntax::builtin_t which,
 
     // Division by zero and `MIN / -1` panic like the operators they mirror
     const auto int_op{semantics::int_op_of(which)};
-    const bool checked{a_.runtime_safety() && sema::is_integer(work.get_kind()) && int_op &&
+    const bool checked{a_.runtime_safety() && types::is_integer(work.get_kind()) && int_op &&
                        semantics::any(semantics::runtime_checks(
-                           *int_op, {.bits = 1, .is_signed = sema::is_signed_integer(work)}))};
+                           *int_op, {.bits = 1, .is_signed = types::is_signed_integer(work)}))};
     std::vector<gir::value> call_args;
     call_args.emplace_back(TRY(a_.as_runtime(l, src)));
     call_args.emplace_back(TRY(a_.as_runtime(r, src)));
@@ -401,7 +401,7 @@ auto math::binary_math_of(syntax::builtin_t which,
 auto math::untyped_division(syntax::builtin_t which,
                             const big_int&    lhs,
                             const big_int&    rhs,
-                            sema::type&       type,
+                            types::type&      type,
                             const source&     src) -> result<operand> {
     const auto fail{[&](std::string_view why) {
         return a_.comp_.report(a_.u_,
@@ -442,7 +442,7 @@ auto math::builtin_float_math(syntax::builtin_t which, gsl::span<const ref> args
     TRY(a_.expect_arity(args, 1, src));
     const auto given{TRY(a_.resolve_value(args.front(), src))};
     const auto arg{TRY(a_.read_through_reference(given, src))};
-    if (sema::is_vector(a_.type_of(arg))) { return vector_math(which, {arg}, stdx::none, src); }
+    if (types::is_vector(a_.type_of(arg))) { return vector_math(which, {arg}, stdx::none, src); }
     return float_math_of(which, arg, src);
 }
 
@@ -453,7 +453,7 @@ auto math::float_math_of(syntax::builtin_t which, const operand& arg, const sour
 
     // An untyped operand computes in f128 and rounds like any untyped float later
     if (const auto known{a_.comptime_value(arg)};
-        known && sema::is_comptime_numeric(type.get_kind())) {
+        known && types::is_comptime_numeric(type.get_kind())) {
         const auto& value{a_.comp_.constants().value_at(*known)};
         const auto  exact{int_of(value)};
         const auto  number{value.data.as_opt<f128>()};
@@ -471,14 +471,14 @@ auto math::float_math_of(syntax::builtin_t which, const operand& arg, const sour
                                                                  float_format::QUAD)};
         const auto function{*semantics::math_function_of(which)};
         // A result past f128's range is an infinity
-        auto&      untyped{a_.builtin(sema::type_kind::COMPTIME_FLOAT)};
+        auto&      untyped{a_.builtin(types::type_kind::COMPTIME_FLOAT)};
         const auto folded{TRY(fold_math(function, input, untyped, src))};
         const auto result{a_.comp_.constants().intern(folded, untyped)};
         return operand{result};
     }
 
-    if (!sema::is_float(type.get_kind()) && !sema::is_integer(type.get_kind()) &&
-        type.get_kind() != sema::type_kind::VECTOR) {
+    if (!types::is_float(type.get_kind()) && !types::is_integer(type.get_kind()) &&
+        type.get_kind() != types::type_kind::VECTOR) {
         return a_.comp_.report(a_.u_,
                                src,
                                sema::error::TYPE_MISMATCH,
@@ -487,7 +487,7 @@ auto math::float_math_of(syntax::builtin_t which, const operand& arg, const sour
                                            a_.comp_.ctx().type_display_name(type)));
     }
 
-    if (sema::is_integer(type.get_kind())) {
+    if (types::is_integer(type.get_kind())) {
         return a_.comp_.report(
             a_.u_,
             src,
@@ -497,7 +497,7 @@ auto math::float_math_of(syntax::builtin_t which, const operand& arg, const sour
                         name,
                         a_.comp_.ctx().type_display_name(type)));
     }
-    if (!sema::is_float(type.get_kind())) {
+    if (!types::is_float(type.get_kind())) {
         return a_.comp_.report(a_.u_,
                                src,
                                sema::error::TYPE_MISMATCH,
@@ -510,7 +510,7 @@ auto math::float_math_of(syntax::builtin_t which, const operand& arg, const sour
     if (const auto known{a_.comptime_value(arg)}) {
         // A typed operand's result is rounded once, into its own format
         const auto input{known_as<f128>(a_.comp_.constants(), *known)};
-        const auto format{sema::float_format_of(type)};
+        const auto format{types::float_format_of(type)};
         if (!input) { return operand{a_.comp_.constants().intern(ip::undefined_value{}, type)}; }
         ASSERT(format, "a typed float has a format");
 
@@ -536,12 +536,12 @@ auto math::builtin_mul_add(gsl::span<const ref> args, const source& src) -> resu
         values.emplace_back(TRY(a_.read_through_reference(given, src)));
     }
 
-    stdx::option<sema::type&> type;
+    stdx::option<types::type&> type;
     if (names_type) {
         type.emplace(*TRY(a_.resolve_type(args[0], src)));
     } else {
         for (const auto& value : values) {
-            if (!sema::is_comptime_numeric(a_.type_of(value).get_kind())) {
+            if (!types::is_comptime_numeric(a_.type_of(value).get_kind())) {
                 type.emplace(a_.type_of(value));
                 break;
             }
@@ -555,8 +555,8 @@ auto math::builtin_mul_add(gsl::span<const ref> args, const source& src) -> resu
                                "'@mulAdd(T, a, b, c)'");
     }
 
-    if (sema::is_vector(*type) || std::ranges::any_of(values, [&](const operand& v) {
-            return sema::is_vector(a_.type_of(v));
+    if (types::is_vector(*type) || std::ranges::any_of(values, [&](const operand& v) {
+            return types::is_vector(a_.type_of(v));
         })) {
         return vector_math(syntax::builtin_t::MUL_ADD, std::move(values), *type, src);
     }
@@ -564,16 +564,16 @@ auto math::builtin_mul_add(gsl::span<const ref> args, const source& src) -> resu
     return mul_add_of(*type, values, src);
 }
 
-auto math::fold_math(math_function function, f128 x, sema::type& type, const source& src)
+auto math::fold_math(math_function function, f128 x, types::type& type, const source& src)
     -> result<f128> {
-    const auto format{sema::float_format_of(type).value_or(float_format::QUAD)};
+    const auto format{types::float_format_of(type).value_or(float_format::QUAD)};
     const bool exact{function == math_function::SQRT || function == math_function::FLOOR ||
                      function == math_function::CEIL || function == math_function::TRUNC};
     if (exact) { return evaluate_traced(function, x, format).value; }
 
     // The kernel takes the float it is named for, with `comptime_float` computing in f128
-    auto& operand_type{type.get_kind() == sema::type_kind::COMPTIME_FLOAT
-                           ? a_.builtin(sema::type_kind::F128)
+    auto& operand_type{type.get_kind() == types::type_kind::COMPTIME_FLOAT
+                           ? a_.builtin(types::type_kind::F128)
                            : type};
     constexpr std::array<std::string_view, 5> suffixes{"f16", "f32", "f64", "f80", "f128"};
     const auto                                name{
@@ -591,11 +591,11 @@ auto math::fold_math(math_function function, f128 x, sema::type& type, const sou
     return *value;
 }
 
-auto math::mul_add_of(sema::type& type, gsl::span<const operand> values, const source& src)
+auto math::mul_add_of(types::type& type, gsl::span<const operand> values, const source& src)
     -> result<operand> {
     auto& ctx{a_.comp_.ctx()};
     auto& pool{a_.comp_.constants()};
-    if (!sema::is_numeric(type.get_kind()) || sema::is_comptime_numeric(type.get_kind())) {
+    if (!types::is_numeric(type.get_kind()) || types::is_comptime_numeric(type.get_kind())) {
         return a_.comp_.report(
             a_.u_,
             src,
@@ -607,8 +607,8 @@ auto math::mul_add_of(sema::type& type, gsl::span<const operand> values, const s
     std::vector<operand> typed;
     for (const auto& value : values) {
         auto& from{a_.type_of(value)};
-        if (!a_.is_untyped_literal(value) && !sema::is_comptime_numeric(from.get_kind()) &&
-            !sema::is_assignable(from, type)) {
+        if (!a_.is_untyped_literal(value) && !types::is_comptime_numeric(from.get_kind()) &&
+            !types::is_assignable(from, type)) {
             return a_.comp_.report(a_.u_,
                                    src,
                                    sema::error::OPERATOR_TYPE_MISMATCH,
@@ -625,7 +625,7 @@ auto math::mul_add_of(sema::type& type, gsl::span<const operand> values, const s
     const auto b{a_.comptime_value(typed[1])};
     const auto c{a_.comptime_value(typed[2])};
     if (a && b && c) {
-        if (const auto format{sema::float_format_of(type)}) {
+        if (const auto format{types::float_format_of(type)}) {
             const auto fa{known_as<f128>(pool, *a)};
             const auto fb{known_as<f128>(pool, *b)};
             const auto fc{known_as<f128>(pool, *c)};
@@ -654,7 +654,7 @@ auto math::mul_add_of(sema::type& type, gsl::span<const operand> values, const s
 
 auto math::math_lane(syntax::builtin_t        which,
                      gsl::span<const operand> lanes,
-                     sema::type&              lane,
+                     types::type&             lane,
                      const source&            src) -> result<operand> {
     using syntax::builtin_t;
     switch (which) {
@@ -676,10 +676,10 @@ auto math::math_lane(syntax::builtin_t        which,
     }
 }
 
-auto math::vector_math(syntax::builtin_t         which,
-                       std::vector<operand>      values,
-                       stdx::option<sema::type&> declared,
-                       const source&             src) -> result<operand> {
+auto math::vector_math(syntax::builtin_t          which,
+                       std::vector<operand>       values,
+                       stdx::option<types::type&> declared,
+                       const source&              src) -> result<operand> {
     using syntax::builtin_t;
     auto&      ctx{a_.comp_.ctx()};
     auto&      pool{a_.comp_.constants()};
@@ -692,21 +692,21 @@ auto math::vector_math(syntax::builtin_t         which,
     }};
 
     // The vector every operand takes the lanes of, a scalar broadcasting to them
-    auto&      shape{[&]() -> sema::type& {
-        if (declared && sema::is_vector(*declared)) { return *declared; }
+    auto&      shape{[&]() -> types::type& {
+        if (declared && types::is_vector(*declared)) { return *declared; }
         for (const auto& v : values) {
-            if (sema::is_vector(a_.type_of(v))) { return a_.type_of(v); }
+            if (types::is_vector(a_.type_of(v))) { return a_.type_of(v); }
         }
 
         return *declared;
     }()};
-    const auto vec{*sema::vector_of(shape)};
+    const auto vec{*types::vector_of(shape)};
     auto&      lane{vec.underlying};
     for (auto& v : values) {
         auto& t{a_.type_of(v)};
-        if (sema::is_vector(t)) {
-            if (sema::vector_of(t)->len != vec.len ||
-                !sema::is_same_unqualified(sema::lane_type_of(t), lane)) {
+        if (types::is_vector(t)) {
+            if (types::vector_of(t)->len != vec.len ||
+                !types::is_same_unqualified(types::lane_type_of(t), lane)) {
                 return fail(fmt::format("expects a '{}'; found '{}'",
                                         ctx.type_display_name(shape),
                                         ctx.type_display_name(t)));
@@ -714,14 +714,14 @@ auto math::vector_math(syntax::builtin_t         which,
         }
     }
 
-    const bool is_int{sema::is_integer(lane.get_kind())};
-    const bool is_float{sema::is_float(lane.get_kind())};
+    const bool is_int{types::is_integer(lane.get_kind())};
+    const bool is_float{types::is_float(lane.get_kind())};
     const auto lanes_must_be{[&](bool fits, std::string_view what) -> result<void> {
         if (fits) { return {}; }
         return fail(
             fmt::format("expects {} lanes; found '{}'", what, ctx.type_display_name(shape)));
     }};
-    auto&      same_shape{ctx.get_vector(sema::types::mut::CONSTANT, vec.len, ctx.as_lane(lane))};
+    auto&      same_shape{ctx.get_vector(types::mut::CONSTANT, vec.len, ctx.as_lane(lane))};
     auto*      result_type{&same_shape};
     switch (which) {
     case builtin_t::CLZ:
@@ -730,7 +730,7 @@ auto math::vector_math(syntax::builtin_t         which,
         TRY(lanes_must_be(is_int, "integer"));
         const auto bits{std::bit_width(u64{a_.domain_of(lane).bits})};
         result_type = &ctx.get_vector(
-            sema::types::mut::CONSTANT, vec.len, ctx.get_int(static_cast<u16>(bits), false));
+            types::mut::CONSTANT, vec.len, ctx.get_int(static_cast<u16>(bits), false));
         break;
     }
     case builtin_t::BYTE_SWAP:
@@ -748,7 +748,7 @@ auto math::vector_math(syntax::builtin_t         which,
     case builtin_t::MOD:         TRY(lanes_must_be(is_int, "integer")); break;
     default:                     TRY(lanes_must_be(is_float, "float")); break;
     }
-    if (which == builtin_t::ABS && sema::is_unsigned_integer(lane)) { return values.front(); }
+    if (which == builtin_t::ABS && types::is_unsigned_integer(lane)) { return values.front(); }
 
     // Every operand is the vector itself, a scalar operand splat into its lanes
     std::vector<operand> widened;
@@ -802,7 +802,7 @@ auto math::vector_math(syntax::builtin_t         which,
 
     // Division by zero, `MIN / -1` and `@abs(MIN)` panic in any lane like the operators they mirror
     const auto int_op{semantics::int_op_of(which)};
-    const bool signed_lane{sema::is_signed_integer(lane)};
+    const bool signed_lane{types::is_signed_integer(lane)};
     const bool checked{a_.runtime_safety() && is_int &&
                        ((int_op && semantics::any(semantics::runtime_checks(
                                        *int_op, {.bits = 1, .is_signed = signed_lane}))) ||
@@ -819,7 +819,7 @@ auto math::builtin_overflow(syntax::builtin_t which, gsl::span<const ref> args, 
     const auto name{syntax::builtin_name(which)};
     TRY(a_.expect_arity(args, 2, src));
     auto&      ctx{a_.comp_.ctx()};
-    const auto display{[&](const sema::type& t) { return ctx.type_display_name(t); }};
+    const auto display{[&](const types::type& t) { return ctx.type_display_name(t); }};
     const auto lhs_given{TRY(a_.resolve_value(args[0], src))};
     const auto rhs_given{TRY(a_.resolve_value(args[1], src))};
     const auto lhs{TRY(a_.read_through_reference(lhs_given, src))};
@@ -829,33 +829,32 @@ auto math::builtin_overflow(syntax::builtin_t which, gsl::span<const ref> args, 
     const bool is_shift{which == syntax::builtin_t::SHL_WITH_OVERFLOW};
 
     // The wrapped result lands in a slot, read back beside the flag as `struct { T, bool }`
-    const auto paired{
-        [&](gir::value a, gir::value b, sema::type& wrapped, sema::type& flag) -> result<operand> {
-            const auto              slot{a_.builder_.emit_alloca(wrapped)};
-            std::vector<gir::value> call_args{a, b, gir::value{slot, wrapped}};
-            const auto overflowed{a_.builder_.emit_builtin_call(name, std::move(call_args), flag)};
-            const gir::value value{a_.builder_.emit_load(gir::value{slot, wrapped}, wrapped),
-                                   wrapped};
-            const std::array<gsl::not_null<sema::type*>, 2> elements{&wrapped, &flag};
-            const std::array values{operand{value}, operand{gir::value{*overflowed, flag}}};
-            return initializers{a_}.build_fields(
-                *TRY(type_checks{a_}.tuple_type(elements, false, src)), values, src);
-        }};
+    const auto paired{[&](gir::value a, gir::value b, types::type& wrapped, types::type& flag)
+                          -> result<operand> {
+        const auto              slot{a_.builder_.emit_alloca(wrapped)};
+        std::vector<gir::value> call_args{a, b, gir::value{slot, wrapped}};
+        const auto overflowed{a_.builder_.emit_builtin_call(name, std::move(call_args), flag)};
+        const gir::value value{a_.builder_.emit_load(gir::value{slot, wrapped}, wrapped), wrapped};
+        const std::array<gsl::not_null<types::type*>, 2> elements{&wrapped, &flag};
+        const std::array values{operand{value}, operand{gir::value{*overflowed, flag}}};
+        return initializers{a_}.build_fields(
+            *TRY(type_checks{a_}.tuple_type(elements, false, src)), values, src);
+    }};
 
     // A vector's lanes each overflow on their own, a scalar operand taking every lane
-    const auto vec{sema::vector_of(lhs_type) ? sema::vector_of(lhs_type)
-                                             : sema::vector_of(rhs_type)};
+    const auto vec{types::vector_of(lhs_type) ? types::vector_of(lhs_type)
+                                              : types::vector_of(rhs_type)};
     if (vec) {
         auto& lane{vec->underlying};
-        auto& shape{ctx.get_vector(sema::types::mut::CONSTANT, vec->len, ctx.as_lane(lane))};
-        if (!sema::is_integer(lane.get_kind())) {
+        auto& shape{ctx.get_vector(types::mut::CONSTANT, vec->len, ctx.as_lane(lane))};
+        if (!types::is_integer(lane.get_kind())) {
             return a_.comp_.report(
                 a_.u_,
                 src,
                 sema::error::TYPE_MISMATCH,
                 fmt::format("'{}': expects integer lanes; found '{}'",
                             name,
-                            display(sema::vector_of(lhs_type) ? lhs_type : rhs_type)));
+                            display(types::vector_of(lhs_type) ? lhs_type : rhs_type)));
         }
 
         TRY(a_.require_runtime(src));
@@ -864,11 +863,11 @@ auto math::builtin_overflow(syntax::builtin_t which, gsl::span<const ref> args, 
         const auto a_lanes{TRY(vectors{a_}.runtime_lanes(lhs, a, src))};
         const auto b_lanes{TRY(vectors{a_}.runtime_lanes(rhs, b, src))};
         return paired(
-            a_lanes, b_lanes, shape, ctx.with_lane(shape, a_.builtin(sema::type_kind::BOOL)));
+            a_lanes, b_lanes, shape, ctx.with_lane(shape, a_.builtin(types::type_kind::BOOL)));
     }
 
     // A shift's count is not a peer of the value shifted, the other operands meet at their peer
-    const auto int_like{[](const sema::type& t) { return is_int_like(t); }};
+    const auto int_like{[](const types::type& t) { return is_int_like(t); }};
     if (!int_like(lhs_type) || !int_like(rhs_type)) {
         return a_.comp_.report(a_.u_,
                                src,
@@ -881,7 +880,7 @@ auto math::builtin_overflow(syntax::builtin_t which, gsl::span<const ref> args, 
 
     const std::array operands{lhs, rhs};
     auto&            peer{is_shift ? lhs_type : *TRY(a_.peer_type(operands, src))};
-    if (peer.get_kind() == sema::type_kind::COMPTIME_INT) {
+    if (peer.get_kind() == types::type_kind::COMPTIME_INT) {
         return a_.comp_.report(a_.u_,
                                a_.arg_src(src, 0).value_or(src),
                                sema::error::TYPE_MISMATCH,
@@ -892,7 +891,7 @@ auto math::builtin_overflow(syntax::builtin_t which, gsl::span<const ref> args, 
 
     // Both operands become the result's type, except a typed shift count
     auto&      wrapped{*ctx.pool.value_type(peer)};
-    const bool untyped_count{rhs_type.get_kind() == sema::type_kind::COMPTIME_INT};
+    const bool untyped_count{rhs_type.get_kind() == types::type_kind::COMPTIME_INT};
     const auto a{TRY(a_.coerce_to(lhs, wrapped, src, {.what = use_site::kind::STORE}))};
     const auto b{!is_shift || untyped_count
                      ? TRY(a_.coerce_to(rhs, wrapped, src, {.what = use_site::kind::STORE}))
@@ -902,13 +901,13 @@ auto math::builtin_overflow(syntax::builtin_t which, gsl::span<const ref> args, 
     TRY(a_.require_runtime(src));
     const auto a_value{TRY(a_.as_runtime(a, src))};
     const auto b_value{TRY(a_.as_runtime(b, src))};
-    return paired(a_value, b_value, wrapped, a_.builtin(sema::type_kind::BOOL));
+    return paired(a_value, b_value, wrapped, a_.builtin(types::type_kind::BOOL));
 }
 
 auto math::fold_overflow(syntax::builtin_t which,
                          const operand&    lhs,
                          const operand&    rhs,
-                         sema::type&       wrapped,
+                         types::type&      wrapped,
                          const source&     src) -> result<stdx::option<operand>> {
     auto&      pool{a_.comp_.constants()};
     const auto a_known{a_.comptime_value(lhs)};
@@ -941,8 +940,8 @@ auto math::fold_overflow(syntax::builtin_t which,
 
     // The flag says whether the exact result didn't fit what wraps it
     const auto result{wrap_int(exact, domain.bits, domain.is_signed)};
-    auto&      flag{a_.builtin(sema::type_kind::BOOL)};
-    const std::array<gsl::not_null<sema::type*>, 2> elements{&wrapped, &flag};
+    auto&      flag{a_.builtin(types::type_kind::BOOL)};
+    const std::array<gsl::not_null<types::type*>, 2> elements{&wrapped, &flag};
     auto& pair{*TRY(type_checks{a_}.tuple_type(elements, false, src))};
     const std::vector<stdx::option<ip::index>> values{intern_int(pool, result, wrapped),
                                                       pool.intern(result != exact, flag)};
@@ -951,7 +950,7 @@ auto math::fold_overflow(syntax::builtin_t which,
 
 auto math::byte_count(const gir::value& count, usize elem_bytes) -> gir::value {
     if (elem_bytes == 1) { return count; }
-    auto& usize_type{a_.builtin(sema::type_kind::USIZE)};
+    auto& usize_type{a_.builtin(types::type_kind::USIZE)};
     return gir::value{a_.builder_.emit_binary(gir::instruction_kind::MUL,
                                               count,
                                               a_.usize_constant(static_cast<u64>(elem_bytes)),
@@ -975,8 +974,8 @@ auto math::buffer_view(ref arg_ref, const operand& given, u32 role, const source
     -> result<mem_view> {
     const bool is_dest{role != MEM_VIEW_SOURCE};
     auto&      ctx{a_.comp_.ctx()};
-    auto&      usize_type{a_.builtin(sema::type_kind::USIZE)};
-    auto&      byte_ptr{ctx.get_pointer(sema::types::mut::MUTABLE, ctx.get_int(8, false))};
+    auto&      usize_type{a_.builtin(types::type_kind::USIZE)};
+    auto&      byte_ptr{ctx.get_pointer(types::mut::MUTABLE, ctx.get_int(8, false))};
     const auto layout{codegen::type_layout::resolve(ctx.target_opts.triple_str)};
     auto&      type{a_.type_of(given)};
     const auto immutable{[&] {
@@ -998,7 +997,7 @@ auto math::buffer_view(ref arg_ref, const operand& given, u32 role, const source
                 "`let mut` array",
                 syntax::builtin_name(static_cast<syntax::builtin_t>(role - MEM_VIEW_BUILTIN))));
     }};
-    if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
+    if (const auto arr{type.get_data().as_opt<types::array>()}) {
         // An array is reached where it lives
         const auto base{TRY(a_.address_of(arg_ref, src))};
         if (is_dest && !base.is_mutable) { return immutable(); }
@@ -1017,7 +1016,7 @@ auto math::buffer_view(ref arg_ref, const operand& given, u32 role, const source
         };
     }
 
-    const auto slice{type.get_data().as_opt<sema::types::slice>()};
+    const auto slice{type.get_data().as_opt<types::slice>()};
     if (!slice) {
         return a_.comp_.report(a_.u_,
                                src,
@@ -1048,23 +1047,23 @@ auto math::buffer_view(ref arg_ref, const operand& given, u32 role, const source
     };
 }
 
-auto math::fill_byte(ip::index value, const sema::type& elem, const source& src)
+auto math::fill_byte(ip::index value, const types::type& elem, const source& src)
     -> result<stdx::option<u8>> {
     // Only a scalar's bytes are all its storage holds
     switch (elem.get_kind()) {
-    case sema::type_kind::BOOL: {
+    case types::type_kind::BOOL: {
         const auto known{a_.comp_.constants().value_at(value).data.as_opt<bool>()};
         if (!known) { return stdx::option<u8>{}; }
         return stdx::option<u8>{static_cast<u8>(*known ? 1 : 0)};
     }
-    case sema::type_kind::INT:
-    case sema::type_kind::ISIZE:
-    case sema::type_kind::USIZE:
-    case sema::type_kind::ENUM:
-    case sema::type_kind::F16:
-    case sema::type_kind::F32:
-    case sema::type_kind::F64:
-    case sema::type_kind::F128:  break;
+    case types::type_kind::INT:
+    case types::type_kind::ISIZE:
+    case types::type_kind::USIZE:
+    case types::type_kind::ENUM:
+    case types::type_kind::F16:
+    case types::type_kind::F32:
+    case types::type_kind::F64:
+    case types::type_kind::F128:  break;
     default:                     return stdx::option<u8>{};
     }
 
@@ -1080,13 +1079,13 @@ auto math::fill_byte(ip::index value, const sema::type& elem, const source& src)
     return stdx::option<u8>{first};
 }
 
-auto math::fill_each(const mem_view& dest, sema::type& elem, const gir::value& value)
+auto math::fill_each(const mem_view& dest, types::type& elem, const gir::value& value)
     -> result<void> {
     auto&            ctx{a_.comp_.ctx()};
     auto&            pool{a_.comp_.constants()};
-    auto&            usize_type{a_.builtin(sema::type_kind::USIZE)};
-    auto&            bool_type{a_.builtin(sema::type_kind::BOOL)};
-    auto&            elem_ptr{ctx.get_pointer(sema::types::mut::MUTABLE, elem)};
+    auto&            usize_type{a_.builtin(types::type_kind::USIZE)};
+    auto&            bool_type{a_.builtin(types::type_kind::BOOL)};
+    auto&            elem_ptr{ctx.get_pointer(types::mut::MUTABLE, elem)};
     const gir::value base{dest.data.data, elem_ptr};
     const auto       counter{a_.builder_.emit_alloca(usize_type)};
     a_.builder_.emit_store(counter, a_.usize_constant(0)).is_initializer = true;
@@ -1149,8 +1148,8 @@ auto math::builtin_mem(syntax::builtin_t which, gsl::span<const ref> args, const
     }
 
     auto&      ctx{a_.comp_.ctx()};
-    auto&      bool_type{a_.builtin(sema::type_kind::BOOL)};
-    auto&      void_type{a_.builtin(sema::type_kind::VOID_)};
+    auto&      bool_type{a_.builtin(types::type_kind::BOOL)};
+    auto&      void_type{a_.builtin(types::type_kind::VOID_)};
     const auto dest{view_of(args[0])};
     ASSERT(dest && dest->bytes, "a memory builtin's destination was viewed with its size");
     const auto bytes{*dest->bytes};
@@ -1164,7 +1163,7 @@ auto math::builtin_mem(syntax::builtin_t which, gsl::span<const ref> args, const
 
         // A byte, or a known value whose bytes are all one, fills as bytes
         stdx::option<gir::value> byte;
-        if (sema::is_same_unqualified(elem, byte_type)) {
+        if (types::is_same_unqualified(elem, byte_type)) {
             byte = TRY(a_.as_runtime(typed, src));
         } else if (const auto known{a_.comptime_value(typed)}) {
             if (const auto repeated{TRY(fill_byte(*known, elem, src))}) {
@@ -1185,7 +1184,7 @@ auto math::builtin_mem(syntax::builtin_t which, gsl::span<const ref> args, const
 
     const auto from{view_of(args[1])};
     ASSERT(from, "a memory builtin's source was viewed");
-    if (dest->elem && from->elem && !sema::is_same_unqualified(*dest->elem, *from->elem)) {
+    if (dest->elem && from->elem && !types::is_same_unqualified(*dest->elem, *from->elem)) {
         return a_.comp_.report(a_.u_,
                                src,
                                sema::error::TYPE_MISMATCH,

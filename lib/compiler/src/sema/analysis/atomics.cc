@@ -16,20 +16,20 @@
 
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/instruction.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/context.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/conversions.hh"
-#include "compiler/sema/type/kinds.hh"
-#include "compiler/sema/type/numbers.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
+#include "compiler/types/conversions.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/kinds.hh"
+#include "compiler/types/numbers.hh"
+#include "compiler/types/type.hh"
 #include "support/float128.hh"
 
 namespace ghoti::sema::analysis {
@@ -95,7 +95,7 @@ auto atomics::builtin_atomic(builtin_t which, gsl::span<const ref> args, const s
     -> result<operand> {
     const auto name{syntax::builtin_name(which)};
     auto&      ctx{a_.comp_.ctx()};
-    const auto display{[&](const sema::type& t) { return ctx.type_display_name(t); }};
+    const auto display{[&](const types::type& t) { return ctx.type_display_name(t); }};
     const auto fail{[&](const source& at, std::string message) -> stdx::err<stop> {
         return a_.comp_.report(a_.u_, at, sema::error::TYPE_MISMATCH, std::move(message));
     }};
@@ -120,7 +120,7 @@ auto atomics::builtin_atomic(builtin_t which, gsl::span<const ref> args, const s
     const bool omits_type{names_type && args.size() + 1 == arity && !TRY(first_is_type())};
     if (!omits_type) { TRY(a_.expect_arity(args, arity, src)); }
     const usize skip{omits_type ? 1UZ : 0UZ};
-    auto&       void_type{a_.builtin(sema::type_kind::VOID_)};
+    auto&       void_type{a_.builtin(types::type_kind::VOID_)};
     const auto  order_arg{[&](usize i, std::string_view what) {
         return atomic_enum_arg(which, args, i - skip, "MemoryOrder", what, src);
     }};
@@ -144,11 +144,11 @@ auto atomics::builtin_atomic(builtin_t which, gsl::span<const ref> args, const s
     const bool                has_type{names_type && !omits_type};
     const usize               ptr_i{has_type ? 1UZ : 0UZ};
     const auto                ptr_at{a_.arg_src(src, ptr_i).value_or(src)};
-    stdx::option<sema::type&> named;
+    stdx::option<types::type&> named;
     if (has_type) { named.emplace(*TRY(a_.resolve_type(args[0], src))); }
     const auto ptr{TRY(a_.resolve_value(args[ptr_i], src))};
     auto&      ptr_type{a_.type_of(ptr)};
-    const auto pointer{ptr_type.get_data().as_opt<sema::types::pointer>()};
+    const auto pointer{ptr_type.get_data().as_opt<types::pointer>()};
     if (!pointer) {
         return fail(ptr_at,
                     fmt::format("'{}' expects 'ptr' to be a pointer ('^T' / '^mut T'); found '{}'",
@@ -166,7 +166,7 @@ auto atomics::builtin_atomic(builtin_t which, gsl::span<const ref> args, const s
                                 display(ptr_type)));
     }
 
-    if (!sema::is_same_unqualified(pointer->underlying, t)) {
+    if (!types::is_same_unqualified(pointer->underlying, t)) {
         return fail(ptr_at,
                     fmt::format("'{}' expects 'ptr' to point to '{}'; found '{}'",
                                 name,
@@ -177,13 +177,13 @@ auto atomics::builtin_atomic(builtin_t which, gsl::span<const ref> args, const s
     // Only the widths the target can access atomically
     const auto width{[&]() -> stdx::option<u32> {
         switch (t.get_kind()) {
-        case sema::type_kind::INT:
-        case sema::type_kind::ISIZE:
-        case sema::type_kind::USIZE:   return a_.domain_of(t).bits;
-        case sema::type_kind::POINTER: return a_.comp_.ptr_bits();
-        case sema::type_kind::BOOL:    return 8U;
+        case types::type_kind::INT:
+        case types::type_kind::ISIZE:
+        case types::type_kind::USIZE:   return a_.domain_of(t).bits;
+        case types::type_kind::POINTER: return a_.comp_.ptr_bits();
+        case types::type_kind::BOOL:    return 8U;
         default:
-            if (const auto format{sema::float_format_of(t)}) {
+            if (const auto format{types::float_format_of(t)}) {
                 return format_info(*format).storage_bits;
             }
             return stdx::none;
@@ -216,9 +216,10 @@ auto atomics::builtin_atomic(builtin_t which, gsl::span<const ref> args, const s
         }
 
         const bool fits{
-            sema::is_same_unqualified(from, t) ||
-            (from.get_kind() == sema::type_kind::COMPTIME_INT && sema::is_integer(t.get_kind())) ||
-            (from.get_kind() == sema::type_kind::COMPTIME_FLOAT && sema::is_float(t.get_kind()))};
+            types::is_same_unqualified(from, t) ||
+            (from.get_kind() == types::type_kind::COMPTIME_INT &&
+             types::is_integer(t.get_kind())) ||
+            (from.get_kind() == types::type_kind::COMPTIME_FLOAT && types::is_float(t.get_kind()))};
         if (!fits) {
             return fail(at,
                         fmt::format("'{}' expects '{}' to be '{}'; found '{}'",
@@ -318,8 +319,8 @@ auto atomics::builtin_atomic(builtin_t which, gsl::span<const ref> args, const s
     const auto out_at{a_.arg_src(src, 6 - skip).value_or(src)};
     const auto out{TRY(a_.resolve_value(args[6 - skip], src))};
     auto&      out_type{a_.type_of(out)};
-    const auto out_pointee{sema::pointee_of(out_type)};
-    if (!out_pointee || out_type.is_constant() || !sema::is_same_unqualified(*out_pointee, t)) {
+    const auto out_pointee{types::pointee_of(out_type)};
+    if (!out_pointee || out_type.is_constant() || !types::is_same_unqualified(*out_pointee, t)) {
         return fail(out_at,
                     fmt::format("'{}' expects its 'out' argument to be a '&mut {}' result "
                                 "reference; found '{}'",
@@ -329,7 +330,7 @@ auto atomics::builtin_atomic(builtin_t which, gsl::span<const ref> args, const s
     }
 
     TRY(a_.require_runtime(src));
-    auto&      bool_type{a_.builtin(sema::type_kind::BOOL)};
+    auto&      bool_type{a_.builtin(types::type_kind::BOOL)};
     const auto address{TRY(a_.as_runtime(ptr, src))};
     const auto out_address{TRY(a_.as_runtime(out, src))};
     const auto swapped{a_.builder_.emit_builtin_call(name,

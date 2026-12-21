@@ -19,12 +19,12 @@
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/module.hh"
 #include "compiler/gir/segment.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/side_tables.hh"
-#include "compiler/sema/alignment.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/syntax/keywords.hh"
+#include "compiler/types/alignment.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::gir {
 
@@ -89,7 +89,7 @@ auto format_value(const ip::pool& constants, const value& val) -> std::string {
 
 // The symbol-level flags codegen reads, each led by a comma
 auto symbol_flags(stdx::option<ast::symbol_visibility> visibility,
-                  stdx::option<sema::alignment>        alignment) -> std::string {
+                  stdx::option<types::alignment>       alignment) -> std::string {
     std::string out;
     if (visibility) {
         out += fmt::format(", visibility({})", ast::symbol_visibility_name(*visibility));
@@ -303,7 +303,7 @@ auto dumper::dump(const function& fn) -> void {
         fmt::println(out_, "test \"{}\"", test_name);
     } else {
         std::string return_str;
-        if (const auto fn_type{fn.get_type().get_data().as_opt<sema::types::function>()}) {
+        if (const auto fn_type{fn.get_type().get_data().as_opt<types::function>()}) {
             return_str = fn_type->return_type.to_string();
         } else {
             return_str = fn.get_type().to_string();

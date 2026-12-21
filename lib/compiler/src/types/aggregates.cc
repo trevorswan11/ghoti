@@ -1,4 +1,4 @@
-#include "compiler/sema/type/aggregates.hh"
+#include "compiler/types/aggregates.hh"
 
 #include <algorithm>
 #include <string_view>
@@ -6,11 +6,11 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/kinds.hh"
-#include "compiler/sema/type/numbers.hh"
+#include "compiler/types/kinds.hh"
+#include "compiler/types/numbers.hh"
+#include "compiler/types/type.hh"
 
-namespace ghoti::sema {
+namespace ghoti::types {
 
 auto packed_field_bits(const type& t, u32 ptr_bits) noexcept -> stdx::option<u32> {
     switch (t.get_kind()) {
@@ -133,4 +133,4 @@ auto anonymous_struct_of(const type& t) noexcept -> stdx::option<const types::st
     return st;
 }
 
-} // namespace ghoti::sema
+} // namespace ghoti::types

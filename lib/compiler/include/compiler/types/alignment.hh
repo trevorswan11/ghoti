@@ -8,25 +8,26 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-namespace ghoti::sema {
+namespace ghoti::types {
 
 // A power-of-two number of bytes an address is a multiple of
 enum class alignment : u64 {};
 
-} // namespace ghoti::sema
+} // namespace ghoti::types
 
-template <> struct stdx::nullable<ghoti::sema::alignment> {
-    [[nodiscard]] static constexpr auto invalid() noexcept -> ghoti::sema::alignment {
-        return ghoti::sema::alignment{0};
+template <> struct stdx::nullable<ghoti::types::alignment> {
+    [[nodiscard]] static constexpr auto invalid() noexcept -> ghoti::types::alignment {
+        return ghoti::types::alignment{0};
     }
-    [[nodiscard]] static constexpr auto is_valid(const ghoti::sema::alignment& a) noexcept -> bool {
+    [[nodiscard]] static constexpr auto is_valid(const ghoti::types::alignment& a) noexcept
+        -> bool {
         return a != invalid();
     }
 };
 
-static_assert(sizeof(stdx::option<ghoti::sema::alignment>) == sizeof(ghoti::sema::alignment));
+static_assert(sizeof(stdx::option<ghoti::types::alignment>) == sizeof(ghoti::types::alignment));
 
-namespace ghoti::sema {
+namespace ghoti::types {
 
 [[nodiscard]] constexpr auto make_alignment(u64 bytes) noexcept -> alignment {
     ASSERT(std::has_single_bit(bytes), "An alignment is a power of two");
@@ -51,4 +52,4 @@ namespace ghoti::sema {
     return std::max(*a, *b);
 }
 
-} // namespace ghoti::sema
+} // namespace ghoti::types

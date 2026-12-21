@@ -18,9 +18,9 @@
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/segment.hh"
-#include "compiler/sema/alignment.hh"
 #include "compiler/sema/context.hh"
-#include "compiler/sema/type.hh"
+#include "compiler/types/alignment.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::gir {
 
@@ -347,9 +347,9 @@ class splitter {
              measure_fn      measure)
         : body_{body}, out_{out}, ctx_{ctx}, finished_{std::move(finished)},
           measure_{std::move(measure)}, plan_{body}, state_type_{ctx.get_int(32, false)},
-          address_type_{ctx.get_pointer(sema::types::mut::MUTABLE, ctx.get_int(8, false))},
-          usize_type_{ctx.get_builtin_resolved_type(sema::type_kind::USIZE)},
-          bool_type_{ctx.get_builtin_resolved_type(sema::type_kind::BOOL)} {}
+          address_type_{ctx.get_pointer(types::mut::MUTABLE, ctx.get_int(8, false))},
+          usize_type_{ctx.get_builtin_resolved_type(types::type_kind::USIZE)},
+          bool_type_{ctx.get_builtin_resolved_type(types::type_kind::BOOL)} {}
 
     auto run() -> split_frame {
         ASSERT(out_.get_params().size() >= CALL_PARAMS &&
@@ -380,20 +380,20 @@ class splitter {
     // A local the frame keeps, in the field of its space
     struct member {
         u32                        field;
-        gsl::not_null<sema::type*> type;
+        gsl::not_null<types::type*> type;
     };
 
     // Where a kept local is, read as its own type
     struct kept_place {
         local_id                   address;
-        gsl::not_null<sema::type*> type;
+        gsl::not_null<types::type*> type;
     };
 
     struct space_member {
         local_id                      id;
-        gsl::not_null<sema::type*>    type;
+        gsl::not_null<types::type*>    type;
         stdx::option<measured>        size;
-        stdx::option<sema::alignment> align;
+        stdx::option<types::alignment> align;
     };
 
     // Kept locals never live together, sized for the largest and aligned for the strictest
@@ -405,7 +405,7 @@ class splitter {
     };
 
   private:
-    [[nodiscard]] auto constant(u64 number, sema::type& type) -> value {
+    [[nodiscard]] auto constant(u64 number, types::type& type) -> value {
         return value::constant(ctx_.pool.intern(), number, type);
     }
 
@@ -415,19 +415,19 @@ class splitter {
     }
 
     // What a kept temporary is stored as: an address is any pointer
-    [[nodiscard]] auto stored_type(const instruction& def) -> sema::type& {
+    [[nodiscard]] auto stored_type(const instruction& def) -> types::type& {
         if (makes_address(def) || !def.type) { return address_type_; }
         return *def.type;
     }
 
-    auto add_field(sema::type& type, stdx::option<sema::alignment> align = stdx::none) -> u32 {
+    auto add_field(types::type& type, stdx::option<types::alignment> align = stdx::none) -> u32 {
         fields_.emplace_back(&type);
         field_aligns_.emplace_back(align);
         return static_cast<u32>(fields_.size() - 1);
     }
 
     // The state, each parameter, then the space of each slot and temporary
-    auto lay_out() -> sema::type& {
+    auto lay_out() -> types::type& {
         DISCARD(add_field(state_type_));
         const auto& params{body_.get_params()};
         for (usize i{out_.get_params().size()}; i < params.size(); ++i) {
@@ -445,7 +445,7 @@ class splitter {
     // Each kept local joins the space it grows least, if that's less than a space of its own
     auto share_spaces() -> std::vector<space> {
         std::vector<space> spaces;
-        const auto         place{[&](local_id id, sema::type& type) {
+        const auto         place{[&](local_id id, types::type& type) {
             const auto& def{plan_.get_definition(id)};
             // An aligned slot keeps a space of its own, so no member sits below its alignment
             const auto  size{measure_ && !def.alignment ? measure_(type) : stdx::none};
@@ -479,22 +479,22 @@ class splitter {
     }
 
     // A shared space is its most aligned member, padded with bytes to the largest
-    [[nodiscard]] auto space_type(const space& sp) -> sema::type& {
+    [[nodiscard]] auto space_type(const space& sp) -> types::type& {
         if (sp.members.size() == 1) { return *sp.members.front().type; }
         const auto head{std::ranges::max_element(sp.members, {}, [](const space_member& m) {
             return std::pair{m.size->align, m.size->size};
         })};
         const auto pad{sp.extent.size - head->size->size};
         if (pad == 0) { return *head->type; }
-        auto& bytes{ctx_.get_array(sema::types::mut::MUTABLE, false, pad, ctx_.get_int(8, false))};
-        const std::array<gsl::not_null<sema::type*>, 2> parts{head->type, &bytes};
+        auto& bytes{ctx_.get_array(types::mut::MUTABLE, false, pad, ctx_.get_int(8, false))};
+        const std::array<gsl::not_null<types::type*>, 2> parts{head->type, &bytes};
         return ctx_.get_tuple(parts, true);
     }
 
     // Each field's address, computed where every segment can read it
-    auto address_fields(sema::type& layout) -> void {
+    auto address_fields(types::type& layout) -> void {
         const auto& frame_param{*out_.get_params().front()};
-        auto&       frame_pointer{ctx_.get_pointer(sema::types::mut::MUTABLE, layout)};
+        auto&       frame_pointer{ctx_.get_pointer(types::mut::MUTABLE, layout)};
         const auto  frame{builder_.emit_cast(
             instruction_kind::PTR_CAST, value{frame_param.id, frame_param.type}, frame_pointer)};
         for (usize i{0}; i < fields_.size(); ++i) {
@@ -510,10 +510,9 @@ class splitter {
                 place_of_.emplace(id, kept_place{address, m.type});
                 continue;
             }
-            const auto cast{
-                builder_.emit_cast(instruction_kind::PTR_CAST,
-                                   value{address, field},
-                                   ctx_.get_pointer(sema::types::mut::MUTABLE, *m.type))};
+            const auto cast{builder_.emit_cast(instruction_kind::PTR_CAST,
+                                               value{address, field},
+                                               ctx_.get_pointer(types::mut::MUTABLE, *m.type))};
             place_of_.emplace(id, kept_place{cast, m.type});
         }
     }
@@ -579,7 +578,7 @@ class splitter {
         const auto kept{place_of_.find(id)};
         if (kept == place_of_.end()) { return id; }
         const auto& [address, type]{kept->second};
-        if (id.is_alloca() || (id.is_param() && type->get_kind() == sema::type_kind::SLICE)) {
+        if (id.is_alloca() || (id.is_param() && type->get_kind() == types::type_kind::SLICE)) {
             return address;
         }
         return builder_.emit_load(value{address, *type}, *type);
@@ -669,12 +668,12 @@ class splitter {
     measure_fn                                         measure_;
     frame_plan                                         plan_;
     builder                                            builder_;
-    sema::type&                                        state_type_;
-    sema::type&                                        address_type_;
-    sema::type&                                        usize_type_;
-    sema::type&                                        bool_type_;
-    std::vector<gsl::not_null<sema::type*>>            fields_;
-    std::vector<stdx::option<sema::alignment>>         field_aligns_;
+    types::type&                                       state_type_;
+    types::type&                                       address_type_;
+    types::type&                                       usize_type_;
+    types::type&                                       bool_type_;
+    std::vector<gsl::not_null<types::type*>>           fields_;
+    std::vector<stdx::option<types::alignment>>        field_aligns_;
     std::vector<u32>                                   param_fields_;
     ankerl::unordered_dense::map<local_id, member>     member_of_;
     ankerl::unordered_dense::map<local_id, kept_place> place_of_;

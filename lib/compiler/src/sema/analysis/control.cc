@@ -22,8 +22,6 @@
 #include "compiler/ast/id.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/segment.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
@@ -34,9 +32,11 @@
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/fixes.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/conversions.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/conversions.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/type.hh"
 #include "conformance.hh"
 #include "generators.hh"
 #include "support/diagnostic.hh"
@@ -63,16 +63,16 @@ struct loop_captures {
 } // namespace
 
 auto analyzer::void_value() -> operand {
-    return comp_.constants().intern(ip::void_value{}, builtin(sema::type_kind::VOID_));
+    return comp_.constants().intern(ip::void_value{}, builtin(types::type_kind::VOID_));
 }
 
 auto analyzer::condition(const operand& op, const source& src) -> result<gir::value> {
     auto& type{type_of(op)};
     if (type.is_poison()) { return stdx::err{stop::POISON}; }
     // A pointer holds when it isn't null
-    if (type.get_kind() == sema::type_kind::POINTER) {
-        auto&      bool_type{builtin(sema::type_kind::BOOL)};
-        auto&      null_type{builtin(sema::type_kind::NULLPTR)};
+    if (type.get_kind() == types::type_kind::POINTER) {
+        auto&      bool_type{builtin(types::type_kind::BOOL)};
+        auto&      null_type{builtin(types::type_kind::NULLPTR)};
         const auto ptr{TRY(as_runtime(op, src))};
         return gir::value{
             builder_.emit_binary(
@@ -83,7 +83,7 @@ auto analyzer::condition(const operand& op, const source& src) -> result<gir::va
             bool_type};
     }
 
-    if (type.get_kind() != sema::type_kind::BOOL) {
+    if (type.get_kind() != types::type_kind::BOOL) {
         // An `Unwrappable` condition is unwrapped, which a capture has to receive
         if (TRY(unwrap{*this}.unwrap_shape_of(type, src))) {
             return comp_.report(u_,
@@ -141,7 +141,7 @@ auto analyzer::merge_is_numeric(merge_ref m) -> bool {
         }
         if (arrival.value.is<cast_ref>()) { return true; }
         return !is_untyped_literal(arrival.value) && comptime_value(arrival.value) &&
-               sema::is_comptime_numeric(type_of(arrival.value).get_kind());
+               types::is_comptime_numeric(type_of(arrival.value).get_kind());
     });
 }
 
@@ -206,8 +206,8 @@ auto analyzer::finish_merge(const std::vector<incoming>& arrivals,
         auto& type{type_of(arrival.value)};
         if (type.is_poison()) { return stdx::err{stop::POISON}; }
         const bool number{comptime_value(arrival.value) &&
-                          sema::is_comptime_numeric(type.get_kind())};
-        all_void              = all_void && type.get_kind() == sema::type_kind::VOID_;
+                          types::is_comptime_numeric(type.get_kind())};
+        all_void              = all_void && type.get_kind() == types::type_kind::VOID_;
         all_untyped_constants = all_untyped_constants && number;
         all_untyped           = all_untyped && number;
         casts_and_numbers     = casts_and_numbers && number;
@@ -240,12 +240,12 @@ auto analyzer::finish_merge(const std::vector<incoming>& arrivals,
 
     // A runtime array arm meets a slice of it where it is stored
     const auto sliced{[&](const operand& v) {
-        return peer.get_kind() == sema::type_kind::SLICE &&
-               type_of(v).get_kind() == sema::type_kind::ARRAY && !comptime_value(v);
+        return peer.get_kind() == types::type_kind::SLICE &&
+               type_of(v).get_kind() == types::type_kind::ARRAY && !comptime_value(v);
     }};
 
-    auto& slot_type{sema::is_comptime_numeric(peer.get_kind()) ? comp_.ctx().default_concrete(peer)
-                                                               : peer};
+    auto& slot_type{types::is_comptime_numeric(peer.get_kind()) ? comp_.ctx().default_concrete(peer)
+                                                                : peer};
     const auto slot{builder_.emit_alloca_in_entry(slot_type)};
     for (const auto& arrival : arrivals) {
         builder_.set_segment(*gir_fn_->get_segment(arrival.seg));
@@ -296,7 +296,7 @@ auto analyzer::arm_address(const incoming& arm, const source& src) -> result<gir
     return spill(TRY(as_runtime(array, src)), type, false).address;
 }
 
-auto analyzer::unload(gir::segment& seg, const gir::value& v, sema::type& type, bool only_global)
+auto analyzer::unload(gir::segment& seg, const gir::value& v, types::type& type, bool only_global)
     -> stdx::option<gir::value> {
     auto&      insts{seg.get_instructions()};
     const auto skip{seg.has_terminator() ? usize{2} : usize{1}};
@@ -670,21 +670,21 @@ auto analyzer::closures_reached(ref written) -> std::vector<inst_id> {
 auto analyzer::reject_closure_escape(ref written, const operand& value, const source& src)
     -> result<void> {
     // A capturing generic's value is a function type, its environment the closure behind it
-    const auto closure_of{[&](const operand& op) -> stdx::option<const sema::types::closure_t&> {
+    const auto closure_of{[&](const operand& op) -> stdx::option<const types::closure_t&> {
         const auto generic{comp_.closure_generic(type_of(op))};
         auto&      env_type{generic && generic->env ? *generic->env->type : type_of(op)};
-        return env_type.get_data().as_opt<sema::types::closure_t>();
+        return env_type.get_data().as_opt<types::closure_t>();
     }};
     // A capture borrowed from this frame, and the capture clause entry that copies it instead
     struct borrow {
         std::string_view name;
         std::string      copy;
     };
-    const auto borrowed{[](const sema::types::closure_t& closure) {
+    const auto borrowed{[](const types::closure_t& closure) {
         std::vector<borrow> borrows;
         for (const auto& capture : closure.captures) {
-            const bool written{capture.mode == sema::types::capture_mode::MUT_REF};
-            if (!written && capture.mode != sema::types::capture_mode::REF) { continue; }
+            const bool written{capture.mode == types::capture_mode::MUT_REF};
+            if (!written && capture.mode != types::capture_mode::REF) { continue; }
             // A capturing generic is borrowed mutably only to be called, which a plain copy can be
             const bool keeps_writes{written && !capture.captured_type->is_generic_value()};
             borrows.emplace_back<borrow>({
@@ -764,7 +764,7 @@ auto analyzer::reject_closure_escape(ref written, const operand& value, const so
     // An erased callable borrows its closure's environment from this frame
     const auto closure{closure_of(value)};
     if (!closure || closure->captures.empty()) { return {}; }
-    const auto erased{fn_->return_type->get_data().as_opt<sema::types::function>()};
+    const auto erased{fn_->return_type->get_data().as_opt<types::function>()};
     if (erased && erased->erased) {
         return comp_.report(u_,
                             src,
@@ -783,8 +783,8 @@ auto analyzer::return_outside_function(const source& src) -> result<operand> {
         u_, src, sema::error::ILLEGAL_CONTROL_FLOW, "A return must be inside a function body");
 }
 
-auto analyzer::check_return_bound(sema::type& ret, const source& src) -> result<void> {
-    if (return_bound_checked_ || ret.is_poison() || ret.get_kind() == sema::type_kind::AUTO) {
+auto analyzer::check_return_bound(types::type& ret, const source& src) -> result<void> {
+    if (return_bound_checked_ || ret.is_poison() || ret.get_kind() == types::type_kind::AUTO) {
         return {};
     }
     return_bound_checked_ = true;
@@ -794,7 +794,7 @@ auto analyzer::check_return_bound(sema::type& ret, const source& src) -> result<
     for (const auto bound : func_return_bound(m, fn_->func)) {
         const auto& at{m.src_of(bound.back())};
         auto&       iface{*TRY(eval_type(bound, at))};
-        if (!sema::is_bound_kind(iface.get_kind())) {
+        if (!types::is_bound_kind(iface.get_kind())) {
             return comp_.report(u_,
                                 at,
                                 sema::error::TYPE_MISMATCH,
@@ -858,16 +858,16 @@ auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
 
     // An untyped `.{ ... }` returned with no type to take has the type its values make, as a pack
     // does. A `Ctor(auto)` return type settles the literal on an instance of its own
-    const bool inferred{fn_->return_type->get_kind() == sema::type_kind::AUTO &&
-                        !fn_->return_type->get_data().is<sema::types::ctor_pattern>()};
+    const bool inferred{fn_->return_type->get_kind() == types::type_kind::AUTO &&
+                        !fn_->return_type->get_data().is<types::ctor_pattern>()};
     if ((inferred && is_aggregate_literal(value)) || value.is<pack_ref>()) {
         value = TRY(concrete(value, src));
     }
 
     // Collecting the types an inferred return meets records each and leaves
-    if (collected_returns_ && fn_->return_type->get_kind() == sema::type_kind::AUTO) {
+    if (collected_returns_ && fn_->return_type->get_kind() == types::type_kind::AUTO) {
         auto& type{type_of(value)};
-        if (sema::is_numeric(type.get_kind()) || !is_untyped_literal(value)) {
+        if (types::is_numeric(type.get_kind()) || !is_untyped_literal(value)) {
             collected_returns_->emplace_back(&type);
         }
 
@@ -876,15 +876,15 @@ auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
     }
 
     // An inferred return type is the first returned value's
-    if (fn_->infers_return && fn_->return_type->get_kind() == sema::type_kind::AUTO) {
+    if (fn_->infers_return && fn_->return_type->get_kind() == types::type_kind::AUTO) {
         // A cast inferring its target has none to take from an inferred return
         if (const auto cast{value.as_opt<cast_ref>()}) {
             return cast_target_inferred(*cast, stdx::none);
         }
 
         // An untyped number returns as its default type, which later returns must fit
-        const auto pattern{fn_->return_type->get_data().as_opt<sema::types::ctor_pattern>()};
-        if (sema::is_comptime_numeric(type_of(value).get_kind())) {
+        const auto pattern{fn_->return_type->get_data().as_opt<types::ctor_pattern>()};
+        if (types::is_comptime_numeric(type_of(value).get_kind())) {
             fn_->return_type = &comp_.ctx().default_concrete(type_of(value));
         } else if (pattern && awaits_type(value)) {
             // `.empty` returned as an `Option(auto)` takes the instance the pattern settles on
@@ -904,9 +904,9 @@ auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
     TRY(check_return_bound(ret, src));
 
     // A `mut?` result takes its mutability from a `mut?` parameter, never a view of its own
-    const auto view{[](const sema::type& t) {
-        return t.get_kind() == sema::type_kind::REFERENCE ||
-               t.get_kind() == sema::type_kind::POINTER || t.get_kind() == sema::type_kind::SLICE;
+    const auto view{[](const types::type& t) {
+        return t.get_kind() == types::type_kind::REFERENCE ||
+               t.get_kind() == types::type_kind::POINTER || t.get_kind() == types::type_kind::SLICE;
     }};
     if (ret.is_poly() && view(ret) && view(type_of(value)) && !type_of(value).is_poly()) {
         return comp_.report(u_,
@@ -931,7 +931,7 @@ auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
         TRY(reject_escaping_memory(index, src));
         auto& type{type_of(returned)};
         auto  kept{returned};
-        if (&type != &ret && !pool.is_type(index) && sema::is_same_unqualified(type, ret)) {
+        if (&type != &ret && !pool.is_type(index) && types::is_same_unqualified(type, ret)) {
             kept = operand{pool.intern(ip::value_data{pool.value_at(index).data}, ret)};
         }
 
@@ -940,8 +940,8 @@ auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
     }
 
     // An address of a local or parameter dangles once the function returns
-    if ((ret.get_kind() == sema::type_kind::POINTER ||
-         ret.get_kind() == sema::type_kind::REFERENCE) &&
+    if ((ret.get_kind() == types::type_kind::POINTER ||
+         ret.get_kind() == types::type_kind::REFERENCE) &&
         addresses_frame(mod().data_of(inst).un.operand)) {
         return comp_.report(u_,
                             src,
@@ -950,7 +950,7 @@ auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
                             "frame");
     }
 
-    if (ret.get_kind() == sema::type_kind::VOID_) {
+    if (ret.get_kind() == types::type_kind::VOID_) {
         builder_.emit_return();
     } else {
         builder_.emit_return(TRY(as_runtime(returned, src)));
@@ -964,10 +964,10 @@ auto analyzer::analyze_ret_value(inst_id inst) -> result<operand> {
     if (!fn_) { return return_outside_function(src); }
     const auto value{TRY(resolve_value(mod().data_of(inst).un.operand, src))};
     auto&      ret{*fn_->return_type};
-    if (ret.get_kind() == sema::type_kind::AUTO) { return value; }
+    if (ret.get_kind() == types::type_kind::AUTO) { return value; }
 
     const auto returned{TRY(coerce_to(value, ret, src, {.what = use_site::kind::RETURN}))};
-    if (is_comptime() || ret.get_kind() == sema::type_kind::VOID_) { return returned; }
+    if (is_comptime() || ret.get_kind() == types::type_kind::VOID_) { return returned; }
     return operand{TRY(as_runtime(returned, src))};
 }
 
@@ -996,8 +996,8 @@ auto analyzer::addresses_frame(ref returned) -> bool {
         const auto found{values_.find(object)};
         if (found == values_.end()) { return false; }
         const auto kind{type_of(found->second).get_kind()};
-        return kind == sema::type_kind::POINTER || kind == sema::type_kind::REFERENCE ||
-               kind == sema::type_kind::SLICE;
+        return kind == types::type_kind::POINTER || kind == types::type_kind::REFERENCE ||
+               kind == types::type_kind::SLICE;
     }};
     const auto object_of{[&](inst_id i) -> stdx::option<inst_id> {
         const auto r{record(i).ref_field()};
@@ -1068,7 +1068,7 @@ auto analyzer::speculated_value(ref r, const source& src) -> stdx::option<ip::in
 auto analyzer::known_bool(const operand& op, const source& src) -> result<bool> {
     auto& type{type_of(op)};
     if (type.is_poison()) { return stdx::err{stop::POISON}; }
-    if (type.get_kind() != sema::type_kind::BOOL) {
+    if (type.get_kind() != types::type_kind::BOOL) {
         return comp_.report(
             u_, src, sema::error::TYPE_MISMATCH, messages::condition_not_bool(comp_.ctx(), type));
     }
@@ -1239,7 +1239,7 @@ auto analyzer::analyze_block_comptime(inst_id inst) -> result<operand> {
     if (jump_ && jump_->what == jump::kind::RETURN && gir_fn_) {
         const auto returned{std::move(*jump_->value)};
         jump_.reset();
-        if (fn_->return_type->get_kind() == sema::type_kind::VOID_) {
+        if (fn_->return_type->get_kind() == types::type_kind::VOID_) {
             builder_.emit_return();
         } else {
             builder_.emit_return(TRY(as_runtime(returned, src)));
@@ -1321,7 +1321,7 @@ auto analyzer::analyze_unreachable(inst_id inst) -> result<operand> {
         builder_.emit_unreachable();
     }
 
-    return comp_.constants().intern(ip::undefined_value{}, builtin(sema::type_kind::NORETURN));
+    return comp_.constants().intern(ip::undefined_value{}, builtin(types::type_kind::NORETURN));
 }
 
 } // namespace ghoti::sema::analysis

@@ -11,15 +11,15 @@
 #include <stdx/types.hh>
 
 #include "compiler/codegen/target.hh"
-#include "compiler/sema/alignment.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/aggregates.hh"
-#include "compiler/sema/type/callables.hh"
-#include "compiler/sema/type/kinds.hh"
-#include "compiler/sema/type/numbers.hh"
-#include "compiler/sema/type/ownership.hh"
-#include "compiler/sema/type/vectors.hh"
-#include "compiler/sema/valid_range.hh"
+#include "compiler/types/aggregates.hh"
+#include "compiler/types/alignment.hh"
+#include "compiler/types/callables.hh"
+#include "compiler/types/kinds.hh"
+#include "compiler/types/numbers.hh"
+#include "compiler/types/ownership.hh"
+#include "compiler/types/type.hh"
+#include "compiler/types/valid_range.hh"
+#include "compiler/types/vectors.hh"
 
 namespace ghoti::gir {
 
@@ -36,13 +36,13 @@ namespace {
     return std::max<usize>(int_abi_bytes(bits), 1);
 }
 
-[[nodiscard]] auto is_tagged(const sema::types::union_t& un) -> bool {
+[[nodiscard]] auto is_tagged(const types::union_t& un) -> bool {
     return !un.is_untagged && !un.is_bit_packed();
 }
 
 // The widest and the most aligned payload, ignoring the tag
-[[nodiscard]] auto payload_extent(const sema::types::union_t& un,
-                                  const codegen::type_layout& layout) -> std::pair<usize, usize> {
+[[nodiscard]] auto payload_extent(const types::union_t& un, const codegen::type_layout& layout)
+    -> std::pair<usize, usize> {
     usize max_size{0};
     usize max_align{1};
     for (const auto field : un.fields) {
@@ -57,7 +57,7 @@ namespace {
 }
 
 // `union(E)` keeps its tag in `E`'s backing integer, any other in the smallest unsigned integer
-[[nodiscard]] auto tag_bits_of(const sema::types::union_t& un, const codegen::type_layout& layout)
+[[nodiscard]] auto tag_bits_of(const types::union_t& un, const codegen::type_layout& layout)
     -> u16 {
     if (un.tag_enum) {
         return static_cast<u16>(std::max<usize>(size_of(*un.tag_enum, layout), 1) * 8);
@@ -71,19 +71,19 @@ namespace {
     return align > 0 ? (value + align - 1) / align * align : value;
 }
 
-[[nodiscard]] auto capture_field_align(const sema::types::closure_capture& capture,
-                                       const codegen::type_layout&         layout) -> usize {
+[[nodiscard]] auto capture_field_align(const types::closure_capture& capture,
+                                       const codegen::type_layout&   layout) -> usize {
     return align_of(*capture.storage_type, layout);
 }
 
-[[nodiscard]] auto capture_field_size(const sema::types::closure_capture& capture,
-                                      const codegen::type_layout&         layout) -> usize {
+[[nodiscard]] auto capture_field_size(const types::closure_capture& capture,
+                                      const codegen::type_layout&   layout) -> usize {
     return size_of(*capture.storage_type, layout);
 }
 
-[[nodiscard]] auto vector_bits(const sema::types::vector& vec, const codegen::type_layout& layout)
+[[nodiscard]] auto vector_bits(const types::vector& vec, const codegen::type_layout& layout)
     -> u64 {
-    return sema::vector_bits(vec, static_cast<u32>(layout.ptr_bytes) * 8);
+    return types::vector_bits(vec, static_cast<u32>(layout.ptr_bytes) * 8);
 }
 
 // Walks an aggregate's fields in order, keeping the niche with the most spare values
@@ -91,9 +91,9 @@ struct field_niches {
     explicit field_niches(const codegen::type_layout& target) : layout{target} {}
 
     // `valid` is what a field with `@[excludes(...)]` may hold
-    auto add(const sema::type&               field,
-             usize                           align,
-             stdx::option<sema::valid_range> valid = stdx::none) -> void {
+    auto add(const types::type&               field,
+             usize                            align,
+             stdx::option<types::valid_range> valid = stdx::none) -> void {
         offset = round_up(offset, align);
         const auto found{
             valid ? stdx::option<niche>{niche{.offset = 0, .valid = *valid, .is_pointer = false}}
@@ -113,18 +113,16 @@ struct field_niches {
 
 } // namespace
 
-auto struct_field_align(const sema::types::struct_t& st,
-                        usize                        idx,
-                        const codegen::type_layout&  layout) -> usize {
+auto struct_field_align(const types::struct_t& st, usize idx, const codegen::type_layout& layout)
+    -> usize {
     // An `extern packed` field sits wherever the last ends, as under C's `packed` attribute
     const auto natural{st.is_packed && st.is_c_abi ? usize{1} : align_of(*st.fields[idx], layout)};
     return std::max(natural,
-                    static_cast<usize>(sema::to_bytes_or_zero(st.explicit_field_alignment(idx))));
+                    static_cast<usize>(types::to_bytes_or_zero(st.explicit_field_alignment(idx))));
 }
 
-auto struct_field_offset(const sema::types::struct_t& st,
-                         usize                        idx,
-                         const codegen::type_layout&  layout) -> usize {
+auto struct_field_offset(const types::struct_t& st, usize idx, const codegen::type_layout& layout)
+    -> usize {
     usize offset{0};
     for (usize i{0}; i <= idx; ++i) {
         if (!st.fields[i]) { continue; }
@@ -135,40 +133,40 @@ auto struct_field_offset(const sema::types::struct_t& st,
     return offset;
 }
 
-auto niche_of(const sema::type& type, const codegen::type_layout& layout) -> stdx::option<niche> {
+auto niche_of(const types::type& type, const codegen::type_layout& layout) -> stdx::option<niche> {
     PROFILE_FUNCTION();
     const auto ptr_bits{static_cast<u16>(layout.ptr_bytes * 8)};
     // A pointer that is never null spares the one value 0
     const auto non_null{[&](usize offset) {
-        sema::valid_range valid{.start = 1, .end = 0, .bits = ptr_bits};
+        types::valid_range valid{.start = 1, .end = 0, .bits = ptr_bits};
         valid.end = valid.mask();
         return niche{.offset = offset, .valid = valid, .is_pointer = true};
     }};
     // An integer scalar at the start of the type
-    const auto ranged{[](sema::valid_range valid) -> stdx::option<niche> {
+    const auto ranged{[](types::valid_range valid) -> stdx::option<niche> {
         if (valid.spare() == 0) { return stdx::none; }
         return niche{.offset = 0, .valid = valid, .is_pointer = false};
     }};
     switch (type.get_kind()) {
-    case sema::type_kind::REFERENCE:
-    case sema::type_kind::SLICE:     return non_null(0);
-    case sema::type_kind::BOOL:      return ranged({.start = 0, .end = 1, .bits = 8});
-    case sema::type_kind::ENUM:      {
-        const auto en{type.get_data().as_opt<sema::types::enum_t>()};
+    case types::type_kind::REFERENCE:
+    case types::type_kind::SLICE:     return non_null(0);
+    case types::type_kind::BOOL:      return ranged({.start = 0, .end = 1, .bits = 8});
+    case types::type_kind::ENUM:      {
+        const auto en{type.get_data().as_opt<types::enum_t>()};
         return en && en->valid ? ranged(*en->valid) : stdx::none;
     }
-    case sema::type_kind::FUNCTION:
+    case types::type_kind::FUNCTION:
         // A generic function's value is its environment, and an erased one's code follows its
         // context
         if (type.is_generic_value()) { return stdx::none; }
-        return non_null(sema::is_erased_fn(type) ? layout.ptr_bytes : 0);
-    case sema::type_kind::ARRAY:
-        if (const auto arr{type.get_data().as_opt<sema::types::array>()}; arr && arr->len > 0) {
+        return non_null(types::is_erased_fn(type) ? layout.ptr_bytes : 0);
+    case types::type_kind::ARRAY:
+        if (const auto arr{type.get_data().as_opt<types::array>()}; arr && arr->len > 0) {
             return niche_of(arr->underlying, layout);
         }
         return stdx::none;
-    case sema::type_kind::STRUCT: {
-        const auto st{type.get_data().as_opt<sema::types::struct_t>()};
+    case types::type_kind::STRUCT: {
+        const auto st{type.get_data().as_opt<types::struct_t>()};
         if (!st || st->is_c_abi || st->is_packed) { return stdx::none; }
         field_niches found{layout};
         for (usize i{0}; i < st->fields.size(); ++i) {
@@ -177,8 +175,8 @@ auto niche_of(const sema::type& type, const codegen::type_layout& layout) -> std
         }
         return found.best;
     }
-    case sema::type_kind::CLOSURE: {
-        const auto cl{type.get_data().as_opt<sema::types::closure_t>()};
+    case types::type_kind::CLOSURE: {
+        const auto cl{type.get_data().as_opt<types::closure_t>()};
         if (!cl) { return stdx::none; }
         field_niches found{layout};
         for (const auto& capture : cl->captures) {
@@ -186,8 +184,8 @@ auto niche_of(const sema::type& type, const codegen::type_layout& layout) -> std
         }
         return found.best;
     }
-    case sema::type_kind::UNION: {
-        const auto un{type.get_data().as_opt<sema::types::union_t>()};
+    case types::type_kind::UNION: {
+        const auto un{type.get_data().as_opt<types::union_t>()};
         if (!un || !is_tagged(*un) || un->is_c_abi) { return stdx::none; }
         // A separate tag spares every value past its last variant
         const auto placed{union_layout_of(*un, layout)};
@@ -207,8 +205,7 @@ auto niche_of(const sema::type& type, const codegen::type_layout& layout) -> std
     }
 }
 
-auto union_layout_of(const sema::types::union_t& un, const codegen::type_layout& layout)
-    -> union_layout {
+auto union_layout_of(const types::union_t& un, const codegen::type_layout& layout) -> union_layout {
     PROFILE_FUNCTION();
     ASSERT(is_tagged(un), "Only a tagged union has a tag to place");
     // One variant with data whose niche has a value for each of the others needs no tag
@@ -257,48 +254,48 @@ auto union_layout_of(const sema::types::union_t& un, const codegen::type_layout&
 namespace {
 
 // What a frame is laid out as, which its split must have settled first
-[[nodiscard]] auto settled_frame(const sema::type& frame) -> const sema::type& {
-    const auto settled{sema::frame_layout(frame)};
+[[nodiscard]] auto settled_frame(const types::type& frame) -> const types::type& {
+    const auto settled{types::frame_layout(frame)};
     ASSERT(settled, "a frame is measured only once its body is split");
     return *settled;
 }
 
 } // namespace
 
-auto align_of(const sema::type& type, const codegen::type_layout& layout) -> usize {
+auto align_of(const types::type& type, const codegen::type_layout& layout) -> usize {
     PROFILE_FUNCTION();
     switch (type.get_kind()) {
-    case sema::type_kind::FRAME:          return align_of(settled_frame(type), layout);
-    case sema::type_kind::INT:            return int_abi_align(sema::int_width(type), layout);
-    case sema::type_kind::BOOL:           return 1;
-    case sema::type_kind::F16:            return 2;
-    case sema::type_kind::F32:            return 4;
-    case sema::type_kind::COMPTIME_INT:   return 4; // materializes as i32
-    case sema::type_kind::F64:
-    case sema::type_kind::COMPTIME_FLOAT: return layout.f64_align; // materializes as f64
-    case sema::type_kind::F80:            return layout.f80_align;
-    case sema::type_kind::F128:           return 16;
-    case sema::type_kind::ISIZE:
-    case sema::type_kind::USIZE:
-    case sema::type_kind::POINTER:
-    case sema::type_kind::REFERENCE:
-    case sema::type_kind::FUNCTION:
-    case sema::type_kind::SLICE:          return layout.ptr_bytes;
-    case sema::type_kind::ARRAY:
-        if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
+    case types::type_kind::FRAME:          return align_of(settled_frame(type), layout);
+    case types::type_kind::INT:            return int_abi_align(types::int_width(type), layout);
+    case types::type_kind::BOOL:           return 1;
+    case types::type_kind::F16:            return 2;
+    case types::type_kind::F32:            return 4;
+    case types::type_kind::COMPTIME_INT:   return 4; // materializes as i32
+    case types::type_kind::F64:
+    case types::type_kind::COMPTIME_FLOAT: return layout.f64_align; // materializes as f64
+    case types::type_kind::F80:            return layout.f80_align;
+    case types::type_kind::F128:           return 16;
+    case types::type_kind::ISIZE:
+    case types::type_kind::USIZE:
+    case types::type_kind::POINTER:
+    case types::type_kind::REFERENCE:
+    case types::type_kind::FUNCTION:
+    case types::type_kind::SLICE:          return layout.ptr_bytes;
+    case types::type_kind::ARRAY:
+        if (const auto arr{type.get_data().as_opt<types::array>()}) {
             return align_of(arr->underlying, layout);
         }
-        if (const auto def{type.get_data().as_opt<sema::types::deferred_array>()}) {
+        if (const auto def{type.get_data().as_opt<types::deferred_array>()}) {
             return align_of(def->underlying, layout);
         }
         UNREACHABLE("type_kind::ARRAY associated with improper type");
-    case sema::type_kind::VECTOR:
-        return layout.vector_align(vector_bits(type.get_data().as<sema::types::vector>(), layout));
-    case sema::type_kind::STRUCT:
-        if (const auto st{type.get_data().as_opt<sema::types::struct_t>()}) {
+    case types::type_kind::VECTOR:
+        return layout.vector_align(vector_bits(type.get_data().as<types::vector>(), layout));
+    case types::type_kind::STRUCT:
+        if (const auto st{type.get_data().as_opt<types::struct_t>()}) {
             if (st->is_bit_packed()) {
                 if (const auto bits{
-                        sema::packed_backing_bits(*st, static_cast<u32>(layout.ptr_bytes) * 8)}) {
+                        types::packed_backing_bits(*st, static_cast<u32>(layout.ptr_bytes) * 8)}) {
                     return int_abi_align(static_cast<u16>(*bits), layout);
                 }
             }
@@ -310,10 +307,10 @@ auto align_of(const sema::type& type, const codegen::type_layout& layout) -> usi
             return max_align;
         }
         UNREACHABLE("type_kind::STRUCT associated with improper type");
-    case sema::type_kind::UNION:
-        if (const auto un{type.get_data().as_opt<sema::types::union_t>()}) {
+    case types::type_kind::UNION:
+        if (const auto un{type.get_data().as_opt<types::union_t>()}) {
             if (un->is_bit_packed()) {
-                if (const auto bits{sema::packed_union_backing_bits(
+                if (const auto bits{types::packed_union_backing_bits(
                         *un, static_cast<u32>(layout.ptr_bytes) * 8)}) {
                     return int_abi_align(static_cast<u16>(*bits), layout);
                 }
@@ -322,13 +319,13 @@ auto align_of(const sema::type& type, const codegen::type_layout& layout) -> usi
                                   : payload_extent(*un, layout).second;
         }
         UNREACHABLE("type_kind::UNION associated with improper type");
-    case sema::type_kind::ENUM:
-        if (const auto en{type.get_data().as_opt<sema::types::enum_t>()}) {
+    case types::type_kind::ENUM:
+        if (const auto en{type.get_data().as_opt<types::enum_t>()}) {
             return align_of(en->underlying, layout);
         }
         UNREACHABLE("type_kind::ENUM associated with improper type");
-    case sema::type_kind::CLOSURE:
-        if (const auto cl{type.get_data().as_opt<sema::types::closure_t>()}) {
+    case types::type_kind::CLOSURE:
+        if (const auto cl{type.get_data().as_opt<types::closure_t>()}) {
             return std::ranges::fold_left(cl->captures |
                                               std::views::transform([&layout](const auto& c) {
                                                   return capture_field_align(c, layout);
@@ -341,35 +338,35 @@ auto align_of(const sema::type& type, const codegen::type_layout& layout) -> usi
     }
 }
 
-auto size_of(const sema::type& type, const codegen::type_layout& layout) -> usize {
+auto size_of(const types::type& type, const codegen::type_layout& layout) -> usize {
     PROFILE_FUNCTION();
     switch (type.get_kind()) {
-    case sema::type_kind::FRAME:          return size_of(settled_frame(type), layout);
-    case sema::type_kind::VOID_:          return 0;
-    case sema::type_kind::INT:            return int_abi_bytes(sema::int_width(type));
-    case sema::type_kind::BOOL:           return 1;
-    case sema::type_kind::F16:            return 2;
-    case sema::type_kind::F32:            return 4;
-    case sema::type_kind::COMPTIME_INT:   return 4; // materializes as i32
-    case sema::type_kind::F64:
-    case sema::type_kind::COMPTIME_FLOAT: return 8; // materializes as f64
-    case sema::type_kind::F80:            return layout.f80_size;
-    case sema::type_kind::F128:           return 16;
-    case sema::type_kind::POINTER:
-    case sema::type_kind::REFERENCE:      {
+    case types::type_kind::FRAME:          return size_of(settled_frame(type), layout);
+    case types::type_kind::VOID_:          return 0;
+    case types::type_kind::INT:            return int_abi_bytes(types::int_width(type));
+    case types::type_kind::BOOL:           return 1;
+    case types::type_kind::F16:            return 2;
+    case types::type_kind::F32:            return 4;
+    case types::type_kind::COMPTIME_INT:   return 4; // materializes as i32
+    case types::type_kind::F64:
+    case types::type_kind::COMPTIME_FLOAT: return 8; // materializes as f64
+    case types::type_kind::F80:            return layout.f80_size;
+    case types::type_kind::F128:           return 16;
+    case types::type_kind::POINTER:
+    case types::type_kind::REFERENCE:      {
         // `&dyn I` / `^dyn I` is a fat `{ data, vtable }` pair, matching its LLVM lowering
-        const auto referent{sema::pointee_of(type)};
-        const bool is_fat{(referent && referent->get_kind() == sema::type_kind::DYN) ||
-                          sema::is_fat_callable(type)};
+        const auto referent{types::pointee_of(type)};
+        const bool is_fat{(referent && referent->get_kind() == types::type_kind::DYN) ||
+                          types::is_fat_callable(type)};
         return is_fat ? 2 * layout.ptr_bytes : layout.ptr_bytes;
     }
-    case sema::type_kind::FUNCTION:
-        return sema::is_erased_fn(type) ? 2 * layout.ptr_bytes : layout.ptr_bytes;
-    case sema::type_kind::ISIZE:
-    case sema::type_kind::USIZE: return layout.ptr_bytes;
-    case sema::type_kind::SLICE: return 2 * layout.ptr_bytes;
-    case sema::type_kind::ARRAY:
-        if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
+    case types::type_kind::FUNCTION:
+        return types::is_erased_fn(type) ? 2 * layout.ptr_bytes : layout.ptr_bytes;
+    case types::type_kind::ISIZE:
+    case types::type_kind::USIZE: return layout.ptr_bytes;
+    case types::type_kind::SLICE: return 2 * layout.ptr_bytes;
+    case types::type_kind::ARRAY:
+        if (const auto arr{type.get_data().as_opt<types::array>()}) {
             const auto elem_size{size_of(arr->underlying, layout)};
             const auto elem_align{align_of(arr->underlying, layout)};
             const auto elem_stride{elem_align > 0
@@ -380,13 +377,13 @@ auto size_of(const sema::type& type, const codegen::type_layout& layout) -> usiz
             return count * (elem_stride == 0 ? elem_size : elem_stride);
         }
         UNREACHABLE("type_kind::ARRAY associated with improper type");
-    case sema::type_kind::VECTOR:
-        return layout.vector_size(vector_bits(type.get_data().as<sema::types::vector>(), layout));
-    case sema::type_kind::STRUCT:
-        if (const auto st{type.get_data().as_opt<sema::types::struct_t>()}) {
+    case types::type_kind::VECTOR:
+        return layout.vector_size(vector_bits(type.get_data().as<types::vector>(), layout));
+    case types::type_kind::STRUCT:
+        if (const auto st{type.get_data().as_opt<types::struct_t>()}) {
             if (st->is_bit_packed()) {
                 if (const auto bits{
-                        sema::packed_backing_bits(*st, static_cast<u32>(layout.ptr_bytes) * 8)}) {
+                        types::packed_backing_bits(*st, static_cast<u32>(layout.ptr_bytes) * 8)}) {
                     return int_abi_bytes(static_cast<u16>(*bits));
                 }
             }
@@ -407,10 +404,10 @@ auto size_of(const sema::type& type, const codegen::type_layout& layout) -> usiz
                                  : current_offset;
         }
         UNREACHABLE("type_kind::STRUCT associated with improper type");
-    case sema::type_kind::UNION:
-        if (const auto un{type.get_data().as_opt<sema::types::union_t>()}) {
+    case types::type_kind::UNION:
+        if (const auto un{type.get_data().as_opt<types::union_t>()}) {
             if (un->is_bit_packed()) {
-                if (const auto bits{sema::packed_union_backing_bits(
+                if (const auto bits{types::packed_union_backing_bits(
                         *un, static_cast<u32>(layout.ptr_bytes) * 8)}) {
                     return int_abi_bytes(static_cast<u16>(*bits));
                 }
@@ -420,13 +417,13 @@ auto size_of(const sema::type& type, const codegen::type_layout& layout) -> usiz
             return round_up(max_size, max_align);
         }
         UNREACHABLE("type_kind::UNION associated with improper type");
-    case sema::type_kind::ENUM:
-        if (const auto en{type.get_data().as_opt<sema::types::enum_t>()}) {
+    case types::type_kind::ENUM:
+        if (const auto en{type.get_data().as_opt<types::enum_t>()}) {
             return size_of(en->underlying, layout);
         }
         UNREACHABLE("type_kind::ENUM associated with improper type");
-    case sema::type_kind::CLOSURE:
-        if (const auto cl{type.get_data().as_opt<sema::types::closure_t>()}) {
+    case types::type_kind::CLOSURE:
+        if (const auto cl{type.get_data().as_opt<types::closure_t>()}) {
             usize current_offset{0};
             usize max_align{1};
             for (const auto& capture : cl->captures) {

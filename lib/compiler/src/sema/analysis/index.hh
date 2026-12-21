@@ -12,8 +12,8 @@
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/operand.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -32,29 +32,29 @@ class lsp_index {
     // What the constant `decl` declares evaluated to, when it's a value hover can show
     auto note_value(ast::node_id decl, const operand& value) -> void;
     // Types the `.name` at `at` as what its use expects, which is what completion offers there
-    auto note_expected(const source& at, sema::type& expected) -> void;
+    auto note_expected(const source& at, types::type& expected) -> void;
     // The same for each `.name` among a call's `args`, for a call that goes no further
-    auto note_expected_arguments(gsl::span<const gsl::not_null<sema::type*>> params,
-                                 gsl::span<const ref>                        args) -> void;
-    auto note_field(const source& src, sema::type& type, usize index) -> void;
+    auto note_expected_arguments(gsl::span<const gsl::not_null<types::type*>> params,
+                                 gsl::span<const ref>                         args) -> void;
+    auto note_field(const source& src, types::type& type, usize index) -> void;
     // The `.name` the initializer `init` gives the field `index` of `type` with
-    auto note_init_field(inst_id init, std::string_view name, sema::type& type, usize index)
+    auto note_init_field(inst_id init, std::string_view name, types::type& type, usize index)
         -> void;
     // A variant of `enum_type` named at `src`
-    auto note_variant(const source& src, sema::type& enum_type, std::string_view name) -> void;
+    auto note_variant(const source& src, types::type& enum_type, std::string_view name) -> void;
     // A field's or variant's declared name, found under the cursor with its type
-    auto note_declared_name(ast::node_id name, sema::type& type) -> void;
+    auto note_declared_name(ast::node_id name, types::type& type) -> void;
 
   private:
     [[nodiscard]] auto is_typed(const operand& value) -> bool;
     // The type of an expression that isn't a name, which its last instruction gives
     auto note_expression(ast::node_id node, const operand& value) -> void;
-    auto note_member(const source&             src,
-                     const mod::module_t&      owner,
-                     ast::node_id              name,
-                     stdx::option<sema::type&> type) -> void;
+    auto note_member(const source&              src,
+                     const mod::module_t&       owner,
+                     ast::node_id               name,
+                     stdx::option<types::type&> type) -> void;
     // Types a name, which the pass over a generic's declared bounds takes from an instance
-    auto index_type(ast::node_id name, sema::type& type) -> void;
+    auto index_type(ast::node_id name, types::type& type) -> void;
     // Whether this body is one of a generic function's or type constructor's instances
     [[nodiscard]] auto in_instance() const noexcept -> bool;
 

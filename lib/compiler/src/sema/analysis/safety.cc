@@ -10,14 +10,14 @@
 #include <stdx/utility.hh>
 
 #include "compiler/gir/instruction.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/type.hh"
 #include "reflection.hh"
 #include "support/diagnostic.hh"
 
@@ -26,13 +26,13 @@ namespace ghoti::sema::analysis {
 namespace { constexpr std::string_view SOURCE_LOCATION{"SourceLocation"}; } // namespace
 
 auto analyzer::usize_constant(u64 value) -> gir::value {
-    auto& usize_type{builtin(sema::type_kind::USIZE)};
+    auto& usize_type{builtin(types::type_kind::USIZE)};
     return constant(comp_.constants().intern(value, usize_type), usize_type);
 }
 
 auto analyzer::check_excluded(const ranged_field& field,
                               const operand&      value,
-                              sema::type&         type,
+                              types::type&        type,
                               const source&       src) -> result<void> {
     const auto domain{domain_of(type)};
     const auto [lo, hi]{reflection{*this}.excluded_of(field.valid, type)};
@@ -56,7 +56,7 @@ auto analyzer::check_excluded(const ranged_field& field,
     }
 
     if (!runtime_safety()) { return {}; }
-    auto&      bool_type{builtin(sema::type_kind::BOOL)};
+    auto&      bool_type{builtin(types::type_kind::BOOL)};
     const auto held{TRY(as_runtime(value, src))};
     const auto beyond{[&](gir::instruction_kind kind, const big_int& limit) {
         return gir::value{builder_.emit_binary(
@@ -77,9 +77,11 @@ auto analyzer::check_excluded(const ranged_field& field,
     return guard(ok, fmt::format("value excluded by field '{}'", field.name), src);
 }
 
-auto analyzer::checked_field(sema::type& type, usize index, const operand& value, const source& src)
-    -> result<operand> {
-    const auto st{type.get_data().as_opt<sema::types::struct_t>()};
+auto analyzer::checked_field(types::type&   type,
+                             usize          index,
+                             const operand& value,
+                             const source&  src) -> result<operand> {
+    const auto st{type.get_data().as_opt<types::struct_t>()};
     const auto valid{st ? st->valid_of(index) : stdx::none};
     if (!valid) { return value; }
     TRY(check_excluded(
@@ -94,7 +96,7 @@ auto analyzer::active_variant(const gir::value& address) -> gir::value {
 
 auto analyzer::is_active_variant(const gir::value& address, u64 variant) -> gir::value {
     auto&      i32_type{comp_.ctx().get_int(32, true)};
-    auto&      bool_type{builtin(sema::type_kind::BOOL)};
+    auto&      bool_type{builtin(types::type_kind::BOOL)};
     const auto wanted{
         constant(comp_.constants().intern(static_cast<i64>(variant), i32_type), i32_type)};
     return gir::value{
@@ -102,41 +104,41 @@ auto analyzer::is_active_variant(const gir::value& address, u64 variant) -> gir:
         bool_type};
 }
 
-auto analyzer::union_payload(const gir::value& address, u64 variant, sema::type& payload_type)
+auto analyzer::union_payload(const gir::value& address, u64 variant, types::type& payload_type)
     -> gir::value {
     return gir::value{
         builder_.emit_union_payload_ptr(address, static_cast<u32>(variant), payload_type),
         payload_type};
 }
 
-auto analyzer::string_slice(std::string_view text, sema::type& slice_type) -> gir::value {
+auto analyzer::string_slice(std::string_view text, types::type& slice_type) -> gir::value {
     // The text may live in the constant pool, which interning it below can move
     const std::string owned{text};
     auto&             ctx{comp_.ctx()};
-    const auto&       slice{slice_type.get_data().as<sema::types::slice>()};
+    const auto&       slice{slice_type.get_data().as<types::slice>()};
 
     // The field address is mutable whatever the slice's own mutability
-    auto& elem_ptr_type{ctx.get_pointer(sema::types::mut::MUTABLE, slice.underlying)};
+    auto& elem_ptr_type{ctx.get_pointer(types::mut::MUTABLE, slice.underlying)};
     return assemble_slice(constant(comp_.constants().intern(owned, elem_ptr_type), elem_ptr_type),
                           usize_constant(owned.size()),
                           slice_type);
 }
 
-auto analyzer::string_as_slice(std::string_view text, sema::type& slice_type) -> gir::value {
+auto analyzer::string_as_slice(std::string_view text, types::type& slice_type) -> gir::value {
     // A constant slice reads the string in place, a mutable one gets a buffer of its own
     if (slice_type.is_constant()) { return string_slice(text, slice_type); }
     const std::string owned{text};
     auto&             ctx{comp_.ctx()};
-    const auto&       slice{slice_type.get_data().as<sema::types::slice>()};
-    auto& arr_type{ctx.get_array(sema::types::mut::MUTABLE, true, owned.size(), slice.underlying)};
+    const auto&       slice{slice_type.get_data().as<types::slice>()};
+    auto&      arr_type{ctx.get_array(types::mut::MUTABLE, true, owned.size(), slice.underlying)};
     const auto slot{builder_.emit_alloca(arr_type)};
     builder_
         .emit_store(gir::value{slot, arr_type},
                     constant(comp_.constants().intern(owned, arr_type), arr_type))
         .is_initializer = true;
-    auto&      ptr_type{ctx.get_pointer(sema::types::mut::MUTABLE, slice.underlying)};
-    auto&      view_type{ctx.get_slice(sema::types::mut::MUTABLE, true, slice.underlying)};
-    auto&      usize_type{builtin(sema::type_kind::USIZE)};
+    auto&      ptr_type{ctx.get_pointer(types::mut::MUTABLE, slice.underlying)};
+    auto&      view_type{ctx.get_slice(types::mut::MUTABLE, true, slice.underlying)};
+    auto&      usize_type{builtin(types::type_kind::USIZE)};
     const auto view{builder_.emit_alloca(view_type)};
     const auto elem0{
         builder_.emit_get_element_ptr(gir::value{slot, arr_type}, {usize_constant(0)}, ptr_type)};
@@ -153,7 +155,7 @@ auto analyzer::string_as_slice(std::string_view text, sema::type& slice_type) ->
 
 auto analyzer::emit_panic(std::string_view message, const source& src) -> result<void> {
     auto& ctx{comp_.ctx()};
-    auto& message_type{ctx.get_slice(sema::types::mut::CONSTANT, true, ctx.get_int(8, false))};
+    auto& message_type{ctx.get_slice(types::mut::CONSTANT, true, ctx.get_int(8, false))};
     return emit_panic(
         string_slice(message, message_type), comp_.location_of(u_, src).one_based(), src);
 }
@@ -175,7 +177,7 @@ auto analyzer::call_handler(std::string_view name,
     auto& pool{comp_.constants()};
     auto& u32_type{ctx.get_int(32, false)};
 
-    auto& path_type{ctx.get_slice(sema::types::mut::CONSTANT, false, ctx.get_int(8, false))};
+    auto& path_type{ctx.get_slice(types::mut::CONSTANT, false, ctx.get_int(8, false))};
     std::vector<gir::value> location_args;
     location_args.emplace_back(
         constant(pool.intern(u_.source->path.string(), path_type), path_type));
@@ -202,12 +204,12 @@ auto analyzer::guard(gir::value ok, std::string_view message, const source& src)
 }
 
 auto analyzer::check_not_null(const gir::value& ptr, const source& src) -> result<void> {
-    if (!runtime_safety() || !ptr.type || ptr.type->get_kind() != sema::type_kind::POINTER) {
+    if (!runtime_safety() || !ptr.type || ptr.type->get_kind() != types::type_kind::POINTER) {
         return {};
     }
 
-    auto&      bool_type{builtin(sema::type_kind::BOOL)};
-    auto&      null_type{builtin(sema::type_kind::NULLPTR)};
+    auto&      bool_type{builtin(types::type_kind::BOOL)};
+    auto&      null_type{builtin(types::type_kind::NULLPTR)};
     const auto is_null{builder_.emit_binary(
         gir::instruction_kind::EQ,
         ptr,

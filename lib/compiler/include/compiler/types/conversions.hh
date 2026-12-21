@@ -5,9 +5,9 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/sema/type.hh"
+#include "compiler/types/type.hh"
 
-namespace ghoti::sema {
+namespace ghoti::types {
 
 [[nodiscard]] auto is_same_unqualified(const type& a, const type& b) noexcept -> bool;
 [[nodiscard]] auto is_assignable(const type& src, const type& dest) noexcept -> bool;
@@ -34,4 +34,4 @@ namespace ghoti::sema {
 // Whether `t` mentions `mut?` anywhere in its view or element types
 [[nodiscard]] auto contains_poly(const type& t) noexcept -> bool;
 
-} // namespace ghoti::sema
+} // namespace ghoti::types

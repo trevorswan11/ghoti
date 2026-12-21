@@ -11,8 +11,8 @@
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/segment.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type_pool.hh"
+#include "compiler/types/type.hh"
+#include "compiler/types/type_pool.hh"
 #include "helpers/common.hh"
 
 namespace ghoti::tests {
@@ -21,10 +21,10 @@ TEST_CASE("GIR dumper formatting") {
     using namespace gir;
 
     ghoti::arena    arena;
-    sema::type_pool pool{arena};
-    auto& i32_type{*pool[{sema::type_kind::INT, sema::types::mut::CONSTANT, u16{32}, true}]};
-    auto& bool_type{*pool[{sema::type_kind::BOOL, sema::types::mut::CONSTANT}]};
-    auto& fn_type{*pool[{sema::type_kind::FUNCTION, sema::types::mut::CONSTANT}]};
+    types::type_pool pool{arena};
+    auto&            i32_type{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{32}, true}]};
+    auto&            bool_type{*pool[{types::type_kind::BOOL, types::mut::CONSTANT}]};
+    auto&            fn_type{*pool[{types::type_kind::FUNCTION, types::mut::CONSTANT}]};
 
     SECTION("Dump linear function") {
         gir::function fn{arena, pool.intern(), "add", fn_type};

@@ -5,22 +5,22 @@
 #include <stdx/variant.hh>
 
 #include "compiler/codegen/target.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/valid_range.hh"
+#include "compiler/types/type.hh"
+#include "compiler/types/valid_range.hh"
 #include "support/int128.hh"
 
 namespace ghoti::gir {
 
-[[nodiscard]] auto align_of(const sema::type& type, const codegen::type_layout& layout) -> usize;
-[[nodiscard]] auto size_of(const sema::type& type, const codegen::type_layout& layout) -> usize;
-[[nodiscard]] auto struct_field_align(const sema::types::struct_t& st,
-                                      usize                        idx,
-                                      const codegen::type_layout&  layout) -> usize;
+[[nodiscard]] auto align_of(const types::type& type, const codegen::type_layout& layout) -> usize;
+[[nodiscard]] auto size_of(const types::type& type, const codegen::type_layout& layout) -> usize;
+[[nodiscard]] auto struct_field_align(const types::struct_t&      st,
+                                      usize                       idx,
+                                      const codegen::type_layout& layout) -> usize;
 
 // Where field `idx` of a struct that isn't bit-packed starts, in bytes
-[[nodiscard]] auto struct_field_offset(const sema::types::struct_t& st,
-                                       usize                        idx,
-                                       const codegen::type_layout&  layout) -> usize;
+[[nodiscard]] auto struct_field_offset(const types::struct_t&      st,
+                                       usize                       idx,
+                                       const codegen::type_layout& layout) -> usize;
 
 // A slice lowers to { ptr: T*, len: usize } everywhere it is constructed or indexed.
 constexpr u64 SLICE_PTR_FIELD_INDEX{0};
@@ -32,12 +32,12 @@ constexpr u64 ARRAY_PTR_FIELD_INDEX{0};
 // A scalar inside a type that has values to spare, which a tagged union can keep its tag in
 struct niche {
     usize             offset; // of the scalar from the start of the type
-    sema::valid_range valid;
+    types::valid_range valid;
     bool              is_pointer;
 };
 
 // The scalar of `type` with the most spare values, the first of several that tie
-[[nodiscard]] auto niche_of(const sema::type& type, const codegen::type_layout& layout)
+[[nodiscard]] auto niche_of(const types::type& type, const codegen::type_layout& layout)
     -> stdx::option<niche>;
 
 // A tag apart from the payload: an unsigned integer at offset 0 holding the variant's index
@@ -66,7 +66,7 @@ struct union_layout {
 };
 
 // The one place that decides a tagged union's layout
-[[nodiscard]] auto union_layout_of(const sema::types::union_t& un,
-                                   const codegen::type_layout& layout) -> union_layout;
+[[nodiscard]] auto union_layout_of(const types::union_t& un, const codegen::type_layout& layout)
+    -> union_layout;
 
 } // namespace ghoti::gir

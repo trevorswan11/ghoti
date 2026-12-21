@@ -5,14 +5,14 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/comptime.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/type.hh"
 #include "support/big_int.hh"
 
 namespace ghoti::sema::analysis {
@@ -25,13 +25,13 @@ class heap_bytes {
 
     // The place of a view's `i`th element
     [[nodiscard]] auto view_element(const memory_view& view, u64 i) const -> comptime_place;
-    [[nodiscard]] auto byte_size(const sema::type& type) const -> u64;
+    [[nodiscard]] auto byte_size(const types::type& type) const -> u64;
     // Whether a heap block is addressed by bytes, with a value at each offset written
     [[nodiscard]] auto is_byte_block(u32 alloc) -> bool;
     // An untyped heap block used as bytes, by pointer arithmetic or `@sliceFromPtr`
     auto as_byte_block(const ip::memory_value& memory) -> void;
     // The view a slice or element pointer into a byte-addressed block reaches
-    [[nodiscard]] auto byte_view(const ip::memory_value& memory, sema::type& held)
+    [[nodiscard]] auto byte_view(const ip::memory_value& memory, types::type& held)
         -> stdx::option<memory_view>;
     // `byte_view` of a held address, none for any other operand
     [[nodiscard]] auto byte_view_of(const operand& held) -> stdx::option<memory_view>;
@@ -53,17 +53,17 @@ class heap_bytes {
         -> result<std::string>;
     // An address into a frozen byte-addressed block, as a path through its global's fields
     [[nodiscard]] auto frozen_byte_address(const ip::memory_value& memory,
-                                           sema::type&             type,
+                                           types::type&            type,
                                            const std::string&      symbol,
                                            const source&           src) -> result<ip::index>;
 
   private:
     // A `type` read from a byte-addressed block's bytes, whatever values hold them
-    [[nodiscard]] auto gather_bytes(u32 alloc, u64 byte, sema::type& type, const source& src)
+    [[nodiscard]] auto gather_bytes(u32 alloc, u64 byte, types::type& type, const source& src)
         -> result<ip::index>;
     // Writes a cell, splitting the bits of any it partly covers into bytes
     [[nodiscard]] auto
-    put_cell(u32 alloc, u64 byte, sema::type& type, comptime_contents contents, const source& src)
+    put_cell(u32 alloc, u64 byte, types::type& type, comptime_contents contents, const source& src)
         -> result<void>;
 
   private:

@@ -21,10 +21,7 @@
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/layout.hh"
 #include "compiler/gir/semantics.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/error.hh"
-#include "compiler/sema/alignment.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/instance.hh"
@@ -32,13 +29,16 @@
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/peer_type.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/callables.hh"
-#include "compiler/sema/type/conversions.hh"
-#include "compiler/sema/type/kinds.hh"
-#include "compiler/sema/type/numbers.hh"
-#include "compiler/sema/type/vectors.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/alignment.hh"
+#include "compiler/types/callables.hh"
+#include "compiler/types/conversions.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/kinds.hh"
+#include "compiler/types/numbers.hh"
+#include "compiler/types/type.hh"
+#include "compiler/types/vectors.hh"
 #include "dyn.hh"
 #include "entry.hh"
 #include "frames.hh"
@@ -60,14 +60,14 @@ namespace ghoti::sema::analysis {
 
 namespace {
 
-[[nodiscard]] auto is_poison(const sema::type& t) noexcept -> bool { return t.is_poison(); }
+[[nodiscard]] auto is_poison(const types::type& t) noexcept -> bool { return t.is_poison(); }
 
 // Whether a view of `target` grants no write through it that `from` doesn't, at every level
-[[nodiscard]] auto writes_permitted(const sema::type& from, const sema::type& target) -> bool {
-    const auto inner{[](const sema::type& t) -> stdx::option<const sema::type&> {
-        if (const auto p{t.get_data().as_opt<sema::types::pointer>()}) { return p->underlying; }
-        if (const auto r{t.get_data().as_opt<sema::types::reference>()}) { return r->underlying; }
-        if (const auto s{t.get_data().as_opt<sema::types::slice>()}) { return s->underlying; }
+[[nodiscard]] auto writes_permitted(const types::type& from, const types::type& target) -> bool {
+    const auto inner{[](const types::type& t) -> stdx::option<const types::type&> {
+        if (const auto p{t.get_data().as_opt<types::pointer>()}) { return p->underlying; }
+        if (const auto r{t.get_data().as_opt<types::reference>()}) { return r->underlying; }
+        if (const auto s{t.get_data().as_opt<types::slice>()}) { return s->underlying; }
         return stdx::none;
     }};
     const auto from_inner{inner(from)};
@@ -102,28 +102,27 @@ auto option_payload(const ip::pool& pool, ip::index i) -> stdx::option<ip::index
     return un->payload.front();
 }
 
-auto decays_to(const sema::type& from, const sema::type& to) -> bool {
-    const auto from_array{from.get_data().as_opt<sema::types::array>()};
-    const auto to_array{to.get_data().as_opt<sema::types::array>()};
+auto decays_to(const types::type& from, const types::type& to) -> bool {
+    const auto from_array{from.get_data().as_opt<types::array>()};
+    const auto to_array{to.get_data().as_opt<types::array>()};
     if (!from_array || !to_array || from_array->len != to_array->len) { return false; }
-    const auto ref{from_array->underlying.get_data().as_opt<sema::types::reference>()};
-    const auto ptr{to_array->underlying.get_data().as_opt<sema::types::pointer>()};
+    const auto ref{from_array->underlying.get_data().as_opt<types::reference>()};
+    const auto ptr{to_array->underlying.get_data().as_opt<types::pointer>()};
     if (!ref || !ptr) { return false; }
 
     // A pointer may not grant a write its reference doesn't
     const bool permitted{!from_array->underlying.is_constant() ||
                          to_array->underlying.is_constant()};
-    return permitted && sema::is_same_unqualified(ref->underlying, ptr->underlying);
+    return permitted && types::is_same_unqualified(ref->underlying, ptr->underlying);
 }
 
-auto analyzer::untyped_takes(const operand& op, const sema::type& target) const -> bool {
-    using sema::type_kind;
+auto analyzer::untyped_takes(const operand& op, const types::type& target) const -> bool {
+    using types::type_kind;
     const auto kind{target.get_kind()};
     const auto through_function{[&] {
         // `.name` as a function is the member of the type it returns
-        const auto pointee{sema::pointee_of(target)};
-        const auto signature{
-            (pointee ? *pointee : target).get_data().as_opt<sema::types::function>()};
+        const auto pointee{types::pointee_of(target)};
+        const auto signature{(pointee ? *pointee : target).get_data().as_opt<types::function>()};
         if (!signature) { return false; }
         const auto returned{signature->return_type.get_kind()};
         return returned == type_kind::STRUCT || returned == type_kind::UNION ||
@@ -152,7 +151,7 @@ auto analyzer::untyped_takes(const operand& op, const sema::type& target) const 
     }
     if (const auto literal{op.as_opt<enum_literal>()}) {
         // A union's field makes a value only when it holds nothing
-        if (const auto ut{target.get_data().as_opt<sema::types::union_t>()}) {
+        if (const auto ut{target.get_data().as_opt<types::union_t>()}) {
             const auto at{std::ranges::find(ut->field_names, literal_name(*literal))};
             if (at == ut->field_names.end()) { return true; }
             const auto field{ut->type_at_opt(static_cast<usize>(at - ut->field_names.begin()))};
@@ -171,15 +170,15 @@ auto analyzer::untyped_takes(const operand& op, const sema::type& target) const 
     }
 
     // An untyped number takes a number's type
-    return sema::is_numeric(kind);
+    return types::is_numeric(kind);
 }
 
-auto analyzer::variant_call(sema::type&          target,
+auto analyzer::variant_call(types::type&         target,
                             std::string_view     name,
                             gsl::span<const ref> args,
                             const source&        call_src,
                             const source&        name_src) -> result<stdx::option<operand>> {
-    const auto& ut{target.get_data().as<sema::types::union_t>()};
+    const auto& ut{target.get_data().as<types::union_t>()};
     const auto  at{std::ranges::find(ut.field_names, name)};
     if (at == ut.field_names.end()) { return stdx::option<operand>{}; }
     const auto index{static_cast<usize>(at - ut.field_names.begin())};
@@ -204,7 +203,7 @@ auto analyzer::variant_call(sema::type&          target,
     }
 
     auto&      field{ut.type_at(index)};
-    const bool holds_nothing{field.get_kind() == sema::type_kind::VOID_};
+    const bool holds_nothing{field.get_kind() == types::type_kind::VOID_};
     if (args.size() > 1 || (args.empty() && !holds_nothing)) {
         return comp_.report(u_,
                             call_src,
@@ -232,7 +231,7 @@ auto analyzer::variant_call(sema::type&          target,
     return stdx::option<operand>{TRY(initializers{*this}.union_of(target, index, value, call_src))};
 }
 
-auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
+auto analyzer::coerce(const operand& op, types::type& target, const source& src)
     -> result<stdx::option<operand>> {
     // A pack named as a value is the tuple of its values, which converts like any tuple
     if (const auto pack{op.as_opt<pack_ref>()}) {
@@ -255,8 +254,8 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
     const auto unwrapped{op.as_opt<implicit_unwrap>()};
     if (call || unwrapped) {
         const auto kind{target.get_kind()};
-        if (kind != sema::type_kind::STRUCT && kind != sema::type_kind::UNION &&
-            kind != sema::type_kind::ENUM) {
+        if (kind != types::type_kind::STRUCT && kind != types::type_kind::UNION &&
+            kind != types::type_kind::ENUM) {
             return stdx::none;
         }
 
@@ -271,7 +270,7 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
         const auto& name_src{src_of(*literal)};
 
         // `.tag(x)` builds the variant `tag` of a tagged union, as `.{ .tag = x }` does
-        if (kind == sema::type_kind::UNION) {
+        if (kind == types::type_kind::UNION) {
             TRY(comp_.require_fields(u_, src, target));
             if (const auto made{TRY(variant_call(target, name, args, call_src, name_src))}) {
                 if (unwrapped) {
@@ -301,7 +300,7 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
         // `.name` of a struct or union is its member constant, unless it names a union's field
         const auto name{literal_name(*literal)};
         const auto kind{target.get_kind()};
-        if (kind == sema::type_kind::ENUM_LITERAL) { return op; }
+        if (kind == types::type_kind::ENUM_LITERAL) { return op; }
         // Resolved at `.name`, as `src` may be the receiving decl recorded as the member
         const auto& name_src{src_of(literal->inst)};
 
@@ -310,28 +309,28 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
         if (name.empty()) { return stdx::err{stop::POISON}; }
 
         // `.name` as a function is the member of the type it returns
-        const auto pointee{sema::pointee_of(target)};
-        const auto signature{
-            (pointee ? *pointee : target).get_data().as_opt<sema::types::function>()};
-        if (const auto returned{signature ? stdx::option<sema::type&>{signature->return_type}
+        const auto pointee{types::pointee_of(target)};
+        const auto signature{(pointee ? *pointee : target).get_data().as_opt<types::function>()};
+        if (const auto returned{signature ? stdx::option<types::type&>{signature->return_type}
                                           : stdx::none};
-            returned && (returned->get_kind() == sema::type_kind::STRUCT ||
-                         returned->get_kind() == sema::type_kind::UNION ||
-                         returned->get_kind() == sema::type_kind::ENUM)) {
+            returned && (returned->get_kind() == types::type_kind::STRUCT ||
+                         returned->get_kind() == types::type_kind::UNION ||
+                         returned->get_kind() == types::type_kind::ENUM)) {
             TRY(comp_.require_fields(u_, src, *returned));
             const auto member{TRY(member_of(*returned, name, name_src))};
             return operand{TRY(coerce_to(member, target, src, {.what = use_site::kind::STORE}))};
         }
 
-        if (kind == sema::type_kind::STRUCT || kind == sema::type_kind::UNION) {
+        if (kind == types::type_kind::STRUCT || kind == types::type_kind::UNION) {
             TRY(comp_.require_fields(u_, src, target));
         }
 
         const auto union_field{[&] {
-            const auto ut{target.get_data().as_opt<sema::types::union_t>()};
+            const auto ut{target.get_data().as_opt<types::union_t>()};
             return ut && std::ranges::contains(ut->field_names, name);
         }};
-        if ((kind == sema::type_kind::STRUCT || kind == sema::type_kind::UNION) && !union_field()) {
+        if ((kind == types::type_kind::STRUCT || kind == types::type_kind::UNION) &&
+            !union_field()) {
             auto member{TRY(member_of(target, name, name_src))};
 
             // Compile time reads a constant's value rather than its global
@@ -343,17 +342,17 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
         }
 
         // A union's `void` field holds nothing to give it
-        if (kind == sema::type_kind::UNION) {
-            const auto& ut{target.get_data().as<sema::types::union_t>()};
+        if (kind == types::type_kind::UNION) {
+            const auto& ut{target.get_data().as<types::union_t>()};
             const auto  at{std::ranges::find(ut.field_names, name)};
             const usize index{static_cast<usize>(at - ut.field_names.begin())};
-            if (ut.type_at(index).get_kind() != sema::type_kind::VOID_) { return stdx::none; }
+            if (ut.type_at(index).get_kind() != types::type_kind::VOID_) { return stdx::none; }
             if (comp_.indexing(u_)) { lsp_index{*this}.note_field(name_src, target, index); }
             return operand{TRY(initializers{*this}.union_of(target, index, void_value(), src))};
         }
 
         // A type with no members has nothing for `.name` to name
-        if (sema::is_numeric(kind) || kind == sema::type_kind::BOOL) {
+        if (types::is_numeric(kind) || kind == types::type_kind::BOOL) {
             return comp_.report(u_,
                                 src,
                                 sema::error::TYPE_MISMATCH,
@@ -362,15 +361,15 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
                                             comp_.ctx().type_display_name(target)));
         }
 
-        if (target.get_kind() != sema::type_kind::ENUM) { return stdx::none; }
+        if (target.get_kind() != types::type_kind::ENUM) { return stdx::none; }
         lsp_index{*this}.note_variant(name_src, target, name);
         return enum_constant(target, name, src);
     }
 
     // A cast's target is the type it is used as, unless that has no width of its own
     if (const auto cast{op.as_opt<cast_ref>()}) {
-        if (target.get_kind() == sema::type_kind::AUTO ||
-            sema::is_comptime_numeric(target.get_kind())) {
+        if (target.get_kind() == types::type_kind::AUTO ||
+            types::is_comptime_numeric(target.get_kind())) {
             return operand{TRY(cast_target_inferred(*cast, stdx::none))};
         }
 
@@ -379,7 +378,7 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
 
     if (const auto lit{op.as_opt<slice_literal>()}) {
         if (target.is_poison()) { return stdx::err{stop::POISON}; }
-        if (target.get_kind() != sema::type_kind::SLICE) {
+        if (target.get_kind() != types::type_kind::SLICE) {
             return comp_.report(u_,
                                 src,
                                 sema::error::TYPE_MISMATCH,
@@ -394,8 +393,8 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
 
         // A range value is the array its values fill, which a slice views
         if (mod().tag_of(init->inst) == tag::range) {
-            const auto arr{target.get_data().as_opt<sema::types::array>()};
-            const auto s{target.get_data().as_opt<sema::types::slice>()};
+            const auto arr{target.get_data().as_opt<types::array>()};
+            const auto s{target.get_data().as_opt<types::slice>()};
             if (!arr && !s) { return stdx::none; }
             auto&      elem{arr ? arr->underlying : s->underlying};
             const auto value{TRY(iteration{*this}.range_value(init->inst, elem, src))};
@@ -421,11 +420,11 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
             return coerce_to(value, target, src, {.what = use_site::kind::STORE});
         }
 
-        if (kind == sema::type_kind::VECTOR) {
+        if (kind == types::type_kind::VECTOR) {
             return vectors{*this}.coerce_vector(op, target, target, src);
         }
-        if (kind != sema::type_kind::STRUCT && kind != sema::type_kind::UNION &&
-            kind != sema::type_kind::ARRAY) {
+        if (kind != types::type_kind::STRUCT && kind != types::type_kind::UNION &&
+            kind != types::type_kind::ARRAY) {
             return stdx::none;
         }
 
@@ -438,14 +437,14 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
     auto& from{type_of(op)};
 
     // A compile-time reference used as a value is what it refers to
-    if (from.get_kind() == sema::type_kind::REFERENCE &&
-        target.get_kind() != sema::type_kind::REFERENCE &&
-        target.get_kind() != sema::type_kind::POINTER) {
+    if (from.get_kind() == types::type_kind::REFERENCE &&
+        target.get_kind() != types::type_kind::REFERENCE &&
+        target.get_kind() != types::type_kind::POINTER) {
         if (const auto referent{TRY(comptime_referent(op, src))}) {
             // A reference to an array views it as a slice, as at runtime
-            auto& referent_type{*sema::pointee_of(from)};
-            if (referent_type.get_kind() == sema::type_kind::ARRAY &&
-                target.get_kind() == sema::type_kind::SLICE) {
+            auto& referent_type{*types::pointee_of(from)};
+            if (referent_type.get_kind() == types::type_kind::ARRAY &&
+                target.get_kind() == types::type_kind::SLICE) {
                 return array_to_slice(operand{*referent}, referent_type, target, src);
             }
             return operand{
@@ -454,9 +453,9 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
     }
 
     // A known address of an untyped value points at that value in the target's pointee type
-    if (const auto from_pointee{sema::pointee_of(from)}, to_pointee{sema::pointee_of(target)};
+    if (const auto from_pointee{types::pointee_of(from)}, to_pointee{types::pointee_of(target)};
         from_pointee && to_pointee && from.get_kind() == target.get_kind() &&
-        sema::is_comptime_numeric(from_pointee->get_kind())) {
+        types::is_comptime_numeric(from_pointee->get_kind())) {
         if (const auto known{comptime_value(op)}) {
             auto&      pool{comp_.constants()};
             const auto address{known_as<ip::address_value>(pool, *known)};
@@ -471,14 +470,14 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
         }
     }
     if (is_poison(from) || is_poison(target)) { return stdx::err{stop::POISON}; }
-    if (sema::is_same_unqualified(from, target)) {
+    if (types::is_same_unqualified(from, target)) {
         if (!writes_permitted(from, target)) { return stdx::option<operand>{}; }
         // An array's elements may view memory that must stay read-only in the copy
-        if (from.get_kind() == sema::type_kind::ARRAY && !sema::is_assignable(from, target)) {
+        if (from.get_kind() == types::type_kind::ARRAY && !types::is_assignable(from, target)) {
             return stdx::option<operand>{};
         }
         // A pointer, reference or slice takes the target's qualifiers
-        const bool is_view{sema::pointee_of(from) || from.get_kind() == sema::type_kind::SLICE};
+        const bool is_view{types::pointee_of(from) || from.get_kind() == types::type_kind::SLICE};
         if (const auto value{op.as_opt<gir::value>()}; value && is_view) {
             return operand{gir::value{value->data, target}};
         }
@@ -492,12 +491,12 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
     if (auto fat{TRY(dyn_objects{*this}.coerce_to_dyn(op, target, src))}) {
         return std::move(*fat);
     }
-    if (from.get_kind() == sema::type_kind::ENUM && target.get_kind() == sema::type_kind::ENUM &&
-        sema::is_enum_widenable(from, target)) {
+    if (from.get_kind() == types::type_kind::ENUM && target.get_kind() == types::type_kind::ENUM &&
+        types::is_enum_widenable(from, target)) {
         return operand{TRY(synthesized{*this}.widen_enum(op, target, src))};
     }
     // Every error enum's value converts to `AnyError`, with the enum it came from
-    if (from.get_kind() == sema::type_kind::ENUM && synthesized{*this}.is_any_error(target)) {
+    if (from.get_kind() == types::type_kind::ENUM && synthesized{*this}.is_any_error(target)) {
         return TRY(synthesized{*this}.to_any_error(op, src));
     }
 
@@ -513,16 +512,16 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
     auto& ctx{comp_.ctx()};
 
     // A union tagged by an enum reads as the variant its active field names
-    if (const auto ut{from.get_data().as_opt<sema::types::union_t>()};
-        ut && ut->tag_enum && sema::is_same_unqualified(*ut->tag_enum, target)) {
+    if (const auto ut{from.get_data().as_opt<types::union_t>()};
+        ut && ut->tag_enum && types::is_same_unqualified(*ut->tag_enum, target)) {
         return operand{TRY(union_tag_as_enum(op, from, target, src))};
     }
 
     // A range capture converts to any integer that holds every value it takes
     if (const auto slot{op.as_opt<slot_value>()};
-        slot && slot->range && sema::is_integer(target.get_kind()) &&
-        sema::comptime_int_fits(slot->range->lo, target, comp_.ptr_bits()) &&
-        sema::comptime_int_fits(slot->range->hi, target, comp_.ptr_bits())) {
+        slot && slot->range && types::is_integer(target.get_kind()) &&
+        types::comptime_int_fits(slot->range->lo, target, comp_.ptr_bits()) &&
+        types::comptime_int_fits(slot->range->hi, target, comp_.ptr_bits())) {
         TRY(require_runtime(src));
         const auto value{
             load(place{.address = slot->address, .pointee = slot->type, .is_mutable = false})};
@@ -531,11 +530,11 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
     }
 
     // A sentinel array is its elements and then the sentinel, so `[N:0]T` is a `[N]T` with one more
-    if (const auto from_arr{from.get_data().as_opt<sema::types::array>()},
-        to_arr{target.get_data().as_opt<sema::types::array>()};
+    if (const auto from_arr{from.get_data().as_opt<types::array>()},
+        to_arr{target.get_data().as_opt<types::array>()};
         from_arr && to_arr && from_arr->null_terminated && !to_arr->null_terminated &&
         from_arr->len == to_arr->len &&
-        sema::is_same_unqualified(from_arr->underlying, to_arr->underlying)) {
+        types::is_same_unqualified(from_arr->underlying, to_arr->underlying)) {
         if (const auto known{comptime_value(op)}) {
             auto data{pool.value_at(*known).data};
             // A string's bytes become the plain array's elements
@@ -557,18 +556,18 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
     }
 
     // An array (non-comptime) is not an implicit slice: only `arr[..]` or `&arr` views one
-    if (from.get_kind() == sema::type_kind::ARRAY && target.get_kind() == sema::type_kind::SLICE &&
-        is_known_text(op)) {
+    if (from.get_kind() == types::type_kind::ARRAY &&
+        target.get_kind() == types::type_kind::SLICE && is_known_text(op)) {
         if (auto sliced{TRY(array_to_slice(op, from, target, src))}) { return std::move(*sliced); }
     }
 
     // A runtime sentinel slice is a slice of the same elements, laid out the same
-    if (const auto from_slice{from.get_data().as_opt<sema::types::slice>()};
+    if (const auto from_slice{from.get_data().as_opt<types::slice>()};
         from_slice && from_slice->null_terminated && !comptime_value(op) &&
-        target.get_kind() == sema::type_kind::SLICE) {
-        const auto& to_slice{target.get_data().as<sema::types::slice>()};
+        target.get_kind() == types::type_kind::SLICE) {
+        const auto& to_slice{target.get_data().as<types::slice>()};
         if (!to_slice.null_terminated &&
-            sema::is_same_unqualified(from_slice->underlying, to_slice.underlying) &&
+            types::is_same_unqualified(from_slice->underlying, to_slice.underlying) &&
             (target.is_constant() || !from.is_constant())) {
             // A sentinel slice is laid out like the plain one, so its value passes through as is
             TRY(require_runtime(src));
@@ -577,10 +576,10 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
     }
 
     // A reference to an array views it as a slice
-    if (from.get_kind() == sema::type_kind::REFERENCE &&
-        target.get_kind() == sema::type_kind::SLICE) {
-        auto& referent{from.get_data().as<sema::types::reference>().underlying};
-        if (referent.get_kind() == sema::type_kind::ARRAY &&
+    if (from.get_kind() == types::type_kind::REFERENCE &&
+        target.get_kind() == types::type_kind::SLICE) {
+        auto& referent{from.get_data().as<types::reference>().underlying};
+        if (referent.get_kind() == types::type_kind::ARRAY &&
             (target.is_constant() || !from.is_constant())) {
             TRY(require_runtime(src));
             return array_as_slice(TRY(as_runtime(op, src)), referent, target, !from.is_constant());
@@ -590,19 +589,19 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
     if (const auto index{comptime_value(op)}) {
         if (pool.is_type(*index)) { return stdx::none; }
         const auto& v{pool.value_at(*index)};
-        if (from.get_kind() == sema::type_kind::UNDEFINED) {
+        if (from.get_kind() == types::type_kind::UNDEFINED) {
             // Nothing builds the value, so a type constructor's instance resolves its fields here
             gsl::not_null leaf{&target};
-            while (const auto arr{leaf->get_data().as_opt<sema::types::array>()}) {
+            while (const auto arr{leaf->get_data().as_opt<types::array>()}) {
                 leaf = &arr->underlying;
             }
             TRY(comp_.require_fields(u_, src, *leaf));
             return operand{pool.intern(ip::undefined_value{}, target)};
         }
 
-        if (v.data.is<ip::nullptr_value>() && target.get_kind() == sema::type_kind::POINTER) {
+        if (v.data.is<ip::nullptr_value>() && target.get_kind() == types::type_kind::POINTER) {
             // A null `^fn` is both of its words zeroed
-            if (sema::is_fat_callable(target)) {
+            if (types::is_fat_callable(target)) {
                 return operand{pool.intern(ip::zero_value{}, target)};
             }
             return operand{pool.intern(ip::nullptr_value{}, target)};
@@ -610,20 +609,20 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
 
         // A known typed integer is exactly a `comptime_int`
         if (const auto value{int_of(v)}; value &&
-                                         target.get_kind() == sema::type_kind::COMPTIME_INT &&
-                                         sema::is_integer(from.get_kind())) {
+                                         target.get_kind() == types::type_kind::COMPTIME_INT &&
+                                         types::is_integer(from.get_kind())) {
             return operand{intern_int(pool, *value, target)};
         }
 
         // An enum's value is its backing integer, but only `@backingInt` reads it as one
-        const bool from_enum{from.get_kind() == sema::type_kind::ENUM};
+        const bool from_enum{from.get_kind() == types::type_kind::ENUM};
         if (const auto value{int_of(v)};
-            value && !from_enum && sema::is_integer(target.get_kind())) {
-            if (!sema::comptime_int_fits(*value, target, comp_.ptr_bits())) {
+            value && !from_enum && types::is_integer(target.get_kind())) {
+            if (!types::comptime_int_fits(*value, target, comp_.ptr_bits())) {
                 return comp_.report(u_,
                                     src,
                                     sema::error::LITERAL_OUT_OF_RANGE,
-                                    from.get_kind() == sema::type_kind::COMPTIME_INT
+                                    from.get_kind() == types::type_kind::COMPTIME_INT
                                         ? messages::literal_out_of_range(ctx, target)
                                         : messages::value_out_of_range(ctx, *value, target));
             }
@@ -632,12 +631,12 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
         }
 
         // A known integer converts to any float
-        const bool to_float{sema::is_float(target.get_kind()) ||
-                            target.get_kind() == sema::type_kind::COMPTIME_FLOAT};
+        const bool to_float{types::is_float(target.get_kind()) ||
+                            target.get_kind() == types::type_kind::COMPTIME_FLOAT};
         if (to_float && !from_enum && int_of(v)) {
-            const auto format{sema::float_format_of(target).value_or(float_format::QUAD)};
+            const auto format{types::float_format_of(target).value_or(float_format::QUAD)};
             const auto as_float{float_of_int(*int_of(v), format)};
-            if (as_float.is_infinite() && from.get_kind() == sema::type_kind::COMPTIME_INT) {
+            if (as_float.is_infinite() && from.get_kind() == types::type_kind::COMPTIME_INT) {
                 return comp_.report(u_,
                                     src,
                                     sema::error::LITERAL_OUT_OF_RANGE,
@@ -648,15 +647,15 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
         }
 
         if (const auto f{v.data.as_opt<f128>()};
-            f && sema::is_float(target.get_kind()) &&
-            (from.get_kind() == sema::type_kind::COMPTIME_FLOAT ||
-             sema::is_implicit_widenable(from, target))) {
+            f && types::is_float(target.get_kind()) &&
+            (from.get_kind() == types::type_kind::COMPTIME_FLOAT ||
+             types::is_implicit_widenable(from, target))) {
 
             const auto known{comptime_value(op)};
             // An untyped literal rounds straight from its digits
-            const auto format{sema::float_format_of(target)};
+            const auto format{types::float_format_of(target)};
             if (const auto digits{known && format &&
-                                          from.get_kind() == sema::type_kind::COMPTIME_FLOAT
+                                          from.get_kind() == types::type_kind::COMPTIME_FLOAT
                                       ? comp_.literal_digits_in(*known, *format)
                                       : stdx::none}) {
                 return operand{gir::value::constant(pool, *digits, target).constant_index()};
@@ -666,23 +665,23 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
         }
 
         // A known sentinel slice is the plain slice of the same elements
-        const auto from_slice{from.get_data().as_opt<sema::types::slice>()};
-        const auto to_slice{target.get_data().as_opt<sema::types::slice>()};
+        const auto from_slice{from.get_data().as_opt<types::slice>()};
+        const auto to_slice{target.get_data().as_opt<types::slice>()};
         const bool held{v.data.is<ip::address_value>() || v.data.is<ip::memory_value>() ||
                         v.data.is<ip::aggregate_value>()};
         if (held && from_slice && to_slice && from_slice->null_terminated &&
             !to_slice->null_terminated &&
-            sema::is_same_unqualified(from_slice->underlying, to_slice->underlying) &&
+            types::is_same_unqualified(from_slice->underlying, to_slice->underlying) &&
             (target.is_constant() || !from.is_constant())) {
             return operand{pool.intern(ip::value_data{v.data}, target)};
         }
 
         // A string's bytes view as a read-only slice, a sentinel one only from a sentinel string
         if (const auto text{v.data.as_opt<std::string>()};
-            text && target.get_kind() == sema::type_kind::SLICE && target.is_constant()) {
-            const auto& slice{target.get_data().as<sema::types::slice>()};
-            const auto  arr{from.get_data().as_opt<sema::types::array>()};
-            const auto  bytes{sema::as_integer(slice.underlying)};
+            text && target.get_kind() == types::type_kind::SLICE && target.is_constant()) {
+            const auto& slice{target.get_data().as<types::slice>()};
+            const auto  arr{from.get_data().as_opt<types::array>()};
+            const auto  bytes{types::as_integer(slice.underlying)};
             if (bytes && bytes->bits == 8 && !bytes->is_signed &&
                 (!slice.null_terminated || (arr && arr->null_terminated))) {
                 return operand{pool.intern(*text, target)};
@@ -690,12 +689,12 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
         }
 
         // A known sentinel string is the C string a `^u8` or `^c_char` points at
-        if (const auto arr{from.get_data().as_opt<sema::types::array>()};
+        if (const auto arr{from.get_data().as_opt<types::array>()};
             arr && arr->null_terminated && v.data.is<std::string>() && target.is_constant()) {
-            const auto pointer{target.get_data().as_opt<sema::types::pointer>()};
-            const auto byte{pointer ? sema::as_integer(pointer->underlying) : stdx::none};
+            const auto pointer{target.get_data().as_opt<types::pointer>()};
+            const auto byte{pointer ? types::as_integer(pointer->underlying) : stdx::none};
             if (byte && byte->bits == 8 &&
-                (!byte->is_signed || byte->c_type == sema::types::c_int_type::CHAR)) {
+                (!byte->is_signed || byte->c_type == types::c_int_type::CHAR)) {
                 const auto at{comptime_value(TRY(comptime_field(*index, "ptr", src)))};
                 ASSERT(at, "a known string's `.ptr` is a known address");
                 auto address{pool.value_at(*at).data.as<ip::address_value>()};
@@ -707,26 +706,26 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
     }
 
     // A captured slot's number is read before it widens
-    if (op.is<slot_value>() && sema::is_numeric(from.get_kind()) &&
-        sema::is_numeric(target.get_kind()) && sema::is_implicit_widenable(from, target)) {
+    if (op.is<slot_value>() && types::is_numeric(from.get_kind()) &&
+        types::is_numeric(target.get_kind()) && types::is_implicit_widenable(from, target)) {
         return coerce(operand{TRY(as_runtime(op, src))}, target, src);
     }
 
     if (const auto value{op.as_opt<gir::value>()}) {
         // An untyped number read at runtime, as through a global's `&22`, is held as an `i32` or
         // an `f64`, and converts from that, though a float can't become an integer unseen
-        const bool untyped_int{from.get_kind() == sema::type_kind::COMPTIME_INT};
-        if (sema::is_comptime_numeric(from.get_kind()) && sema::is_numeric(target.get_kind()) &&
-            !sema::is_comptime_numeric(target.get_kind()) &&
-            (untyped_int || sema::is_float(target.get_kind()))) {
+        const bool untyped_int{from.get_kind() == types::type_kind::COMPTIME_INT};
+        if (types::is_comptime_numeric(from.get_kind()) && types::is_numeric(target.get_kind()) &&
+            !types::is_comptime_numeric(target.get_kind()) &&
+            (untyped_int || types::is_float(target.get_kind()))) {
             TRY(require_runtime(src));
-            const auto kind{untyped_int && !sema::is_float(target.get_kind())
+            const auto kind{untyped_int && !types::is_float(target.get_kind())
                                 ? gir::instruction_kind::INT_CAST
                                 : gir::instruction_kind::WIDEN_CAST};
             return operand{gir::value{builder_.emit_cast(kind, *value, target), target}};
         }
-        if (sema::is_comptime_numeric(from.get_kind()) && sema::is_numeric(target.get_kind()) &&
-            !sema::is_comptime_numeric(target.get_kind())) {
+        if (types::is_comptime_numeric(from.get_kind()) && types::is_numeric(target.get_kind()) &&
+            !types::is_comptime_numeric(target.get_kind())) {
             return comp_.report(u_,
                                 src,
                                 sema::error::COMPTIME_EVALUATION_FAILED,
@@ -735,21 +734,21 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
                                             comp_.ctx().type_display_name(target)));
         }
 
-        if (sema::is_numeric(from.get_kind()) && sema::is_numeric(target.get_kind()) &&
-            sema::is_implicit_widenable(from, target)) {
+        if (types::is_numeric(from.get_kind()) && types::is_numeric(target.get_kind()) &&
+            types::is_implicit_widenable(from, target)) {
             TRY(require_runtime(src));
             return operand{gir::value{
                 builder_.emit_cast(gir::instruction_kind::WIDEN_CAST, *value, target), target}};
         }
 
         // A view that only loses mutability or its pointee is the same address, typed as asked
-        const auto is_view{[](const sema::type& t) {
+        const auto is_view{[](const types::type& t) {
             const auto kind{t.get_kind()};
-            return kind == sema::type_kind::POINTER || kind == sema::type_kind::REFERENCE ||
-                   kind == sema::type_kind::SLICE;
+            return kind == types::type_kind::POINTER || kind == types::type_kind::REFERENCE ||
+                   kind == types::type_kind::SLICE;
         }};
         if (is_view(from) && from.get_kind() == target.get_kind() &&
-            sema::is_assignable(from, target)) {
+            types::is_assignable(from, target)) {
             return operand{gir::value{value->data, target}};
         }
     }
@@ -758,20 +757,21 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
 }
 
 auto analyzer::lowered_alignment(const operand& op,
-                                 sema::type&    from,
-                                 sema::type&    target,
+                                 types::type&   from,
+                                 types::type&   target,
                                  const source&  src) -> result<stdx::option<operand>> {
     // The pointee and alignment of a pointer or slice, and the same view at its own alignment
     auto&      ctx{comp_.ctx()};
     const auto view{
-        [&](sema::type& t)
-            -> stdx::option<std::tuple<sema::type*, stdx::option<sema::alignment>, sema::type*>> {
+        [&](types::type& t)
+            -> stdx::option<
+                std::tuple<types::type*, stdx::option<types::alignment>, types::type*>> {
             const auto mut{t.get_key().get_mut()};
-            if (const auto p{t.get_data().as_opt<sema::types::pointer>()}) {
+            if (const auto p{t.get_data().as_opt<types::pointer>()}) {
                 return std::tuple{
                     &p->underlying, p->alignment, &ctx.get_pointer(mut, p->underlying)};
             }
-            if (const auto s{t.get_data().as_opt<sema::types::slice>()}) {
+            if (const auto s{t.get_data().as_opt<types::slice>()}) {
                 return std::tuple{&s->underlying,
                                   s->alignment,
                                   &ctx.get_slice(mut, s->null_terminated, s->underlying)};
@@ -783,7 +783,7 @@ auto analyzer::lowered_alignment(const operand& op,
     if (!have || !want || from.get_kind() != target.get_kind()) { return stdx::none; }
     const auto [have_pointee, have_align, have_plain]{*have};
     const auto [want_pointee, want_align, want_plain]{*want};
-    if (have_align == want_align || !sema::is_assignable(*have_plain, *want_plain)) {
+    if (have_align == want_align || !types::is_assignable(*have_plain, *want_plain)) {
         return stdx::none;
     }
 
@@ -800,19 +800,19 @@ auto analyzer::lowered_alignment(const operand& op,
     return stdx::option<operand>{operand{gir::value{runtime.data, target}}};
 }
 
-auto analyzer::effective_alignment(sema::type&                   pointee,
-                                   stdx::option<sema::alignment> alignment,
-                                   const source&                 src) -> result<sema::alignment> {
+auto analyzer::effective_alignment(types::type&                   pointee,
+                                   stdx::option<types::alignment> alignment,
+                                   const source&                  src) -> result<types::alignment> {
     // Without one it is the pointee's own, which only a sized pointee has
     if (alignment) { return *alignment; }
     TRY(layout_ready(pointee, src));
-    return sema::make_alignment(
+    return types::make_alignment(
         gir::align_of(pointee, codegen::type_layout::resolve(comp_.ctx().target_opts.triple_str)));
 }
 
 auto analyzer::array_to_slice(const operand& op,
-                              sema::type&    from,
-                              sema::type&    target,
+                              types::type&   from,
+                              types::type&   target,
                               const source&  src) -> result<stdx::option<operand>> {
     // A mutable slice would alias the array, which a compile-time slice value can't
     if (const auto known{comptime_value(op)}; known && is_comptime()) {
@@ -871,12 +871,12 @@ auto analyzer::is_known_text(const operand& op) const -> bool {
 }
 
 auto analyzer::array_as_slice(const gir::value& address,
-                              sema::type&       from,
-                              sema::type&       target,
+                              types::type&      from,
+                              types::type&      target,
                               bool              writable) -> result<stdx::option<operand>> {
-    const auto& arr{from.get_data().as<sema::types::array>()};
-    const auto& slice{target.get_data().as<sema::types::slice>()};
-    if (!sema::is_same_unqualified(arr.underlying, slice.underlying) ||
+    const auto& arr{from.get_data().as<types::array>()};
+    const auto& slice{target.get_data().as<types::slice>()};
+    if (!types::is_same_unqualified(arr.underlying, slice.underlying) ||
         (slice.null_terminated && !arr.null_terminated) || (!target.is_constant() && !writable)) {
         return stdx::none;
     }
@@ -886,9 +886,9 @@ auto analyzer::array_as_slice(const gir::value& address,
     return operand{gir::value{made.data, target}};
 }
 
-auto analyzer::known_bytes(const ip::aggregate_value& agg, sema::type& elem)
+auto analyzer::known_bytes(const ip::aggregate_value& agg, types::type& elem)
     -> stdx::option<std::string> {
-    if (!sema::is_same_unqualified(elem, comp_.ctx().get_int(8, false))) { return stdx::none; }
+    if (!types::is_same_unqualified(elem, comp_.ctx().get_int(8, false))) { return stdx::none; }
     std::string text;
     for (const auto element : agg.elements) {
         if (!element) { return stdx::none; }
@@ -902,11 +902,11 @@ auto analyzer::known_bytes(const ip::aggregate_value& agg, sema::type& elem)
     return text;
 }
 
-auto analyzer::comptime_slice_of(ip::index array, sema::type& from, sema::type& target)
+auto analyzer::comptime_slice_of(ip::index array, types::type& from, types::type& target)
     -> stdx::option<operand> {
-    const auto& arr{from.get_data().as<sema::types::array>()};
-    const auto& slice{target.get_data().as<sema::types::slice>()};
-    if (!sema::is_same_unqualified(arr.underlying, slice.underlying) ||
+    const auto& arr{from.get_data().as<types::array>()};
+    const auto& slice{target.get_data().as<types::slice>()};
+    if (!types::is_same_unqualified(arr.underlying, slice.underlying) ||
         (slice.null_terminated && !arr.null_terminated) ||
         (!target.is_constant() && from.is_constant())) {
         return stdx::none;
@@ -926,7 +926,7 @@ auto analyzer::comptime_slice_of(ip::index array, sema::type& from, sema::type& 
     return stdx::none;
 }
 
-auto analyzer::slice_literal_as(slice_literal lit, sema::type& target, const source& src)
+auto analyzer::slice_literal_as(slice_literal lit, types::type& target, const source& src)
     -> result<operand> {
     // `&.{}` lowers as an empty struct init, but lists no fields either
     auto       rec{record(lit.init)};
@@ -942,7 +942,7 @@ auto analyzer::slice_literal_as(slice_literal lit, sema::type& target, const sou
     }
 
     // The elements are constant, but an empty slice has none to write, unless a terminator backs it
-    const auto& slice{target.get_data().as<sema::types::slice>()};
+    const auto& slice{target.get_data().as<types::slice>()};
     if (!target.is_constant() && (!empty || slice.null_terminated)) {
         return comp_.report(u_,
                             src,
@@ -955,11 +955,11 @@ auto analyzer::slice_literal_as(slice_literal lit, sema::type& target, const sou
     const auto count{empty ? 0
                            : TRY(initializers{*this}.positional_operands(lit.init, src)).size()};
     auto&      elem{slice.underlying};
-    auto&      array{comp_.ctx().get_array(target.is_constant() ? sema::types::mut::CONSTANT
-                                                                : sema::types::mut::MUTABLE,
-                                           slice.null_terminated,
-                                           count,
-                                           elem)};
+    auto&      array{
+        comp_.ctx().get_array(target.is_constant() ? types::mut::CONSTANT : types::mut::MUTABLE,
+                              slice.null_terminated,
+                              count,
+                              elem)};
     if (empty) { return operand{comp_.constants().intern(ip::aggregate_value{}, target)}; }
 
     // At compile time the slice holds the elements themselves
@@ -997,20 +997,20 @@ auto analyzer::slice_literal_as(slice_literal lit, sema::type& target, const sou
     return operand{gir::value{decayed.data, target}};
 }
 
-auto analyzer::slice_of_array(const gir::value& address, sema::type& from) -> result<gir::value> {
-    const auto& arr{from.get_data().as<sema::types::array>()};
+auto analyzer::slice_of_array(const gir::value& address, types::type& from) -> result<gir::value> {
+    const auto& arr{from.get_data().as<types::array>()};
     auto&       ctx{comp_.ctx()};
-    const auto  mut{from.is_constant() ? sema::types::mut::CONSTANT : sema::types::mut::MUTABLE};
+    const auto  mut{from.is_constant() ? types::mut::CONSTANT : types::mut::MUTABLE};
     auto&       ptr_type{ctx.get_pointer(mut, arr.underlying)};
     auto&       slice_type{ctx.get_slice(mut, arr.null_terminated, arr.underlying)};
     const auto  elem0{builder_.emit_get_element_ptr(address, {usize_constant(0)}, ptr_type)};
     return assemble_slice(gir::value{elem0, ptr_type}, usize_constant(arr.len), slice_type);
 }
 
-auto analyzer::assemble_slice(const gir::value& ptr, const gir::value& len, sema::type& slice_type)
+auto analyzer::assemble_slice(const gir::value& ptr, const gir::value& len, types::type& slice_type)
     -> gir::value {
     auto&      ptr_type{*ptr.type};
-    auto&      usize_type{builtin(sema::type_kind::USIZE)};
+    auto&      usize_type{builtin(types::type_kind::USIZE)};
     const auto slot{builder_.emit_alloca(slice_type)};
     const auto ptr_field{builder_.emit_get_element_ptr(
         gir::value{slot, slice_type}, {usize_constant(SLICE_PTR_FIELD)}, ptr_type)};
@@ -1033,15 +1033,15 @@ auto analyzer::comptime_referent(const operand& op, const source& src)
     if (address->pointee.size() == 1) { return address->pointee.front(); }
 
     // An element's address knows the elements after it too, the first being what it points at
-    const auto pointee{sema::pointee_of(type_of(op))};
+    const auto pointee{types::pointee_of(type_of(op))};
     auto&      front{*comp_.constants().value_at(address->pointee.front()).type};
-    if (!pointee || !sema::is_same_unqualified(front, *pointee)) { return stdx::none; }
+    if (!pointee || !types::is_same_unqualified(front, *pointee)) { return stdx::none; }
     return address->pointee.front();
 }
 
 auto analyzer::read_through_reference(const operand& op, const source& src) -> result<operand> {
     auto& type{type_of(op)};
-    if (type.get_kind() != sema::type_kind::REFERENCE) { return op; }
+    if (type.get_kind() != types::type_kind::REFERENCE) { return op; }
 
     // A compile-time reference holds what it refers to, which runtime code reads where it lives
     const bool stored_address{!is_comptime() && !TRY(memory_place(op, src)) && comptime_value(op)};
@@ -1049,20 +1049,20 @@ auto analyzer::read_through_reference(const operand& op, const source& src) -> r
         return operand{*referent};
     }
     if (is_comptime()) { return op; }
-    auto& referent{*sema::pointee_of(type)};
+    auto& referent{*types::pointee_of(type)};
     TRY(type_checks{*this}.check_sized(referent, "read or written through a pointer", src));
     const auto address{TRY(as_runtime(op, src))};
     return operand{
         gir::value{builder_.emit_load(gir::value{address.data, referent}, referent), referent}};
 }
 
-auto analyzer::reject_runtime_to_comptime(const operand& op, sema::type& target, const source& src)
+auto analyzer::reject_runtime_to_comptime(const operand& op, types::type& target, const source& src)
     -> result<void> {
     // A compile-time number is only ever known, never read from a runtime value
     const auto value{op.as_opt<gir::value>()};
-    if (!value || !value->type || !sema::is_comptime_numeric(target.get_kind()) || is_comptime() ||
-        sema::is_comptime_numeric(value->type->get_kind()) ||
-        !sema::is_numeric(value->type->get_kind())) {
+    if (!value || !value->type || !types::is_comptime_numeric(target.get_kind()) || is_comptime() ||
+        types::is_comptime_numeric(value->type->get_kind()) ||
+        !types::is_numeric(value->type->get_kind())) {
         return {};
     }
 
@@ -1075,9 +1075,9 @@ auto analyzer::reject_runtime_to_comptime(const operand& op, sema::type& target,
                                     comp_.ctx().type_display_name(target)));
 }
 
-auto analyzer::wrap_hint(const sema::type& from, sema::type& target, const source& src)
+auto analyzer::wrap_hint(const types::type& from, types::type& target, const source& src)
     -> result<std::string> {
-    if (sema::is_generic_type(target) || !comp_.nominal_of(target)) { return std::string{}; }
+    if (types::is_generic_type(target) || !comp_.nominal_of(target)) { return std::string{}; }
     const auto applied{TRY(unwrap{*this}.prelude_impl(target, "Wrappable", src))};
     const auto output{applied ? TRY(unwrap{*this}.associated_type(*applied, "Output", src))
                               : stdx::none};
@@ -1089,8 +1089,8 @@ auto analyzer::wrap_hint(const sema::type& from, sema::type& target, const sourc
                        ctx.type_display_name(from));
 }
 
-auto analyzer::merge_wraps(merge_ref m, sema::type& target, const source& src) -> result<bool> {
-    if (sema::is_generic_type(target) || !comp_.nominal_of(target)) { return false; }
+auto analyzer::merge_wraps(merge_ref m, types::type& target, const source& src) -> result<bool> {
+    if (types::is_generic_type(target) || !comp_.nominal_of(target)) { return false; }
     const auto applied{TRY(unwrap{*this}.prelude_impl(target, "Wrappable", src))};
     const auto output{applied ? TRY(unwrap{*this}.associated_type(*applied, "Output", src))
                               : stdx::none};
@@ -1099,28 +1099,28 @@ auto analyzer::merge_wraps(merge_ref m, sema::type& target, const source& src) -
     // Each value meeting there either is a `target` already or is one its wrapping takes
     return std::ranges::all_of(merges_[m.index].arrivals, [&](const incoming& a) {
         auto& type{type_of(a.value)};
-        return untyped_takes(a.value, target) || sema::is_same_unqualified(type, target) ||
-               sema::is_same_unqualified(type, *output) ||
-               (sema::is_comptime_numeric(type.get_kind()) && untyped_takes(a.value, *output));
+        return untyped_takes(a.value, target) || types::is_same_unqualified(type, target) ||
+               types::is_same_unqualified(type, *output) ||
+               (types::is_comptime_numeric(type.get_kind()) && untyped_takes(a.value, *output));
     });
 }
 
 auto analyzer::wrap_success(const operand&  op,
-                            sema::type&     target,
+                            types::type&    target,
                             const source&   src,
                             const use_site& site) -> result<stdx::option<operand>> {
     // Only where the type is fixed, never between an operator's operands or into generic code
     const auto kind{target.get_kind()};
-    if (kind != sema::type_kind::UNION && kind != sema::type_kind::STRUCT &&
-        kind != sema::type_kind::ENUM) {
+    if (kind != types::type_kind::UNION && kind != types::type_kind::STRUCT &&
+        kind != types::type_kind::ENUM) {
         return stdx::option<operand>{};
     }
-    if (sema::is_generic_type(target) || !comp_.nominal_of(target)) {
+    if (types::is_generic_type(target) || !comp_.nominal_of(target)) {
         return stdx::option<operand>{};
     }
     auto& from{type_of(op)};
-    if (from.is_poison() || sema::is_generic_type(from) ||
-        sema::is_same_unqualified(from, target)) {
+    if (from.is_poison() || types::is_generic_type(from) ||
+        types::is_same_unqualified(from, target)) {
         return stdx::option<operand>{};
     }
     (void)site;
@@ -1129,14 +1129,14 @@ auto analyzer::wrap_success(const operand&  op,
     if (!applied) { return stdx::option<operand>{}; }
     const auto output{TRY(unwrap{*this}.associated_type(*applied, "Output", src))};
     if (!output) { return stdx::option<operand>{}; }
-    if (kind != sema::type_kind::ENUM) { TRY(comp_.require_fields(u_, src, target)); }
+    if (kind != types::type_kind::ENUM) { TRY(comp_.require_fields(u_, src, target)); }
 
     // A value of another variant's type, as a `Result`'s error, is never wrapped as a success
-    if (const auto ut{target.get_data().as_opt<sema::types::union_t>()}) {
+    if (const auto ut{target.get_data().as_opt<types::union_t>()}) {
         for (usize i{0}; i < ut->field_names.size(); ++i) {
             const auto field{ut->type_at_opt(i)};
-            if (field && !sema::is_same_unqualified(*field, *output) &&
-                sema::is_same_unqualified(*field, from)) {
+            if (field && !types::is_same_unqualified(*field, *output) &&
+                types::is_same_unqualified(*field, from)) {
                 return stdx::option<operand>{};
             }
         }
@@ -1150,7 +1150,7 @@ auto analyzer::wrap_success(const operand&  op,
 }
 
 auto analyzer::coerce_to(const operand&  op,
-                         sema::type&     target,
+                         types::type&    target,
                          const source&   src,
                          const use_site& site) -> result<operand> {
     TRY(reject_runtime_to_comptime(op, target, src));
@@ -1160,8 +1160,8 @@ auto analyzer::coerce_to(const operand&  op,
     // A runtime integer converted to another integer type folds when it is known at compile time
     if (const auto value{op.as_opt<gir::value>()};
         value && site.from && !is_comptime() && value->type &&
-        sema::is_integer(value->type->get_kind()) && sema::is_integer(target.get_kind()) &&
-        !sema::is_same_unqualified(*value->type, target)) {
+        types::is_integer(value->type->get_kind()) && types::is_integer(target.get_kind()) &&
+        !types::is_same_unqualified(*value->type, target)) {
         if (const auto known{speculated_value(*site.from, src)}) {
             if (auto coerced{TRY(coerce(operand{*known}, target, src))}) {
                 return std::move(*coerced);
@@ -1172,7 +1172,7 @@ auto analyzer::coerce_to(const operand&  op,
     // An expression with an untyped side computes in the wider integer type it is used as
     if (const auto value{op.as_opt<gir::value>()};
         value && site.from && site.computes_in_target && value->type &&
-        sema::is_integer(value->type->get_kind()) && sema::is_integer(target.get_kind())) {
+        types::is_integer(value->type->get_kind()) && types::is_integer(target.get_kind())) {
         if (const auto widened{TRY(arith{*this}.widened_arithmetic(*site.from, target, src))}) {
             return operand{*widened};
         }
@@ -1185,7 +1185,7 @@ auto analyzer::coerce_to(const operand&  op,
 
     // A type given where a value of a value type belongs
     if (const auto known{comptime_value(op)};
-        known && comp_.constants().is_type(*known) && sema::is_value_type(target.get_kind())) {
+        known && comp_.constants().is_type(*known) && types::is_value_type(target.get_kind())) {
         return comp_.report(u_,
                             src,
                             sema::error::TYPE_USED_AS_VALUE,
@@ -1194,8 +1194,8 @@ auto analyzer::coerce_to(const operand&  op,
     }
 
     // A reference to a closure is the environment an erased `fn` holds
-    if (const auto referent{sema::pointee_of(from)};
-        from.get_kind() == sema::type_kind::REFERENCE && !is_comptime() && referent &&
+    if (const auto referent{types::pointee_of(from)};
+        from.get_kind() == types::type_kind::REFERENCE && !is_comptime() && referent &&
         (comp_.closure_body(*referent) || comp_.closure_generic(*referent))) {
         if (const auto erased{TRY(callables{*this}.as_erased_callable(op, target, src))}) {
             return *erased;
@@ -1203,19 +1203,20 @@ auto analyzer::coerce_to(const operand&  op,
     }
 
     // A reference is read where a value is wanted
-    if (from.get_kind() == sema::type_kind::REFERENCE && !is_comptime() &&
-        target.get_kind() != sema::type_kind::REFERENCE &&
-        target.get_kind() != sema::type_kind::POINTER) {
+    if (from.get_kind() == types::type_kind::REFERENCE && !is_comptime() &&
+        target.get_kind() != types::type_kind::REFERENCE &&
+        target.get_kind() != types::type_kind::POINTER) {
         const auto read{TRY(read_through_reference(op, src))};
         return coerce_to(read, target, src, site);
     }
 
     // Functions as values arrive with erased callables and closures
-    const auto callable{[](const sema::type& t) {
-        const auto pointee{sema::pointee_of(t)};
-        return t.get_kind() == sema::type_kind::FUNCTION ||
-               t.get_kind() == sema::type_kind::CLOSURE || t.get_kind() == sema::type_kind::AUTO ||
-               (pointee && pointee->get_kind() == sema::type_kind::FUNCTION);
+    const auto callable{[](const types::type& t) {
+        const auto pointee{types::pointee_of(t)};
+        return t.get_kind() == types::type_kind::FUNCTION ||
+               t.get_kind() == types::type_kind::CLOSURE ||
+               t.get_kind() == types::type_kind::AUTO ||
+               (pointee && pointee->get_kind() == types::type_kind::FUNCTION);
     }};
 
     // A generic function's value holds nothing until it captures
@@ -1235,8 +1236,8 @@ auto analyzer::coerce_to(const operand&  op,
             return *erased;
         }
     }
-    if (from.get_kind() == sema::type_kind::VECTOR ||
-        target.get_kind() == sema::type_kind::VECTOR) {
+    if (from.get_kind() == types::type_kind::VECTOR ||
+        target.get_kind() == types::type_kind::VECTOR) {
         if (const auto converted{TRY(vectors{*this}.coerce_vector(op, from, target, src))}) {
             return *converted;
         }
@@ -1245,8 +1246,8 @@ auto analyzer::coerce_to(const operand&  op,
     // A named-field initializer only builds a struct or union
     if (const auto init{op.as_opt<anon_init>()};
         init && mod().tag_of(init->inst) == tag::init_struct &&
-        sema::is_value_type(target.get_kind()) && target.get_kind() != sema::type_kind::STRUCT &&
-        target.get_kind() != sema::type_kind::UNION) {
+        types::is_value_type(target.get_kind()) && target.get_kind() != types::type_kind::STRUCT &&
+        target.get_kind() != types::type_kind::UNION) {
         return comp_.report(u_,
                             src,
                             sema::error::TYPE_MISMATCH,
@@ -1256,8 +1257,8 @@ auto analyzer::coerce_to(const operand&  op,
     }
 
     // A reference written where a pointer belongs is usually a `&` meant as `^`
-    if (from.get_kind() == sema::type_kind::REFERENCE &&
-        target.get_kind() == sema::type_kind::POINTER) {
+    if (from.get_kind() == types::type_kind::REFERENCE &&
+        target.get_kind() == types::type_kind::POINTER) {
         const auto taken{site.from.and_then([](ref r) { return as_inst(r); })};
         const bool written{is_written_ref(op) || (taken && mod().tag_of(*taken) == tag::ref_of)};
         return comp_.report(u_,
@@ -1302,7 +1303,7 @@ auto analyzer::coerce_to(const operand&  op,
 auto analyzer::peer_type(gsl::span<const operand>       ops,
                          const source&                  src,
                          stdx::option<std::string_view> what)
-    -> result<gsl::not_null<sema::type*>> {
+    -> result<gsl::not_null<types::type*>> {
     std::vector<sema::peer_operand> peers;
     peers.reserve(ops.size());
     for (const auto& op : ops) {
@@ -1333,7 +1334,7 @@ auto analyzer::literal_name(const enum_literal& literal) const -> std::string {
 auto analyzer::literal_value(const enum_literal& literal) -> ip::index {
     if (literal.named) { return *literal.named; }
     return comp_.constants().intern(ip::enum_value{.name = literal_name(literal), .value = {}},
-                                    builtin(sema::type_kind::ENUM_LITERAL));
+                                    builtin(types::type_kind::ENUM_LITERAL));
 }
 
 auto analyzer::concrete(const operand& op, const source& src) -> result<operand> {
@@ -1374,7 +1375,7 @@ auto analyzer::concrete(const operand& op, const source& src) -> result<operand>
     }
 
     auto& t{type_of(op)};
-    if (comptime_value(op) && sema::is_comptime_numeric(t.get_kind())) {
+    if (comptime_value(op) && types::is_comptime_numeric(t.get_kind())) {
         auto& target{comp_.ctx().default_concrete(t)};
         if (auto coerced{TRY(coerce(op, target, src))}) { return std::move(*coerced); }
     }
@@ -1382,7 +1383,7 @@ auto analyzer::concrete(const operand& op, const source& src) -> result<operand>
     return op;
 }
 
-auto analyzer::global_part(const ip::address_value& address, sema::type& type) -> gir::value {
+auto analyzer::global_part(const ip::address_value& address, types::type& type) -> gir::value {
     const auto global{comp_.global_named(address.symbol)};
     ASSERT(global, "an address of a part of a global names the global");
 
@@ -1390,29 +1391,28 @@ auto analyzer::global_part(const ip::address_value& address, sema::type& type) -
     auto* at{&global->type};
     auto  part{builder_.emit_global_addr(address.symbol, *at, type.is_constant())};
     for (const auto step : address.path) {
-        auto& next{
-            at->get_kind() == sema::type_kind::STRUCT
-                ? at->get_data().as<sema::types::struct_t>().type_at(static_cast<usize>(step))
-                : at->get_data().as<sema::types::array>().underlying};
+        auto& next{at->get_kind() == types::type_kind::STRUCT
+                       ? at->get_data().as<types::struct_t>().type_at(static_cast<usize>(step))
+                       : at->get_data().as<types::array>().underlying};
         part = builder_.emit_get_element_ptr(gir::value{part, *at}, {usize_constant(step)}, next);
         at   = &next;
     }
 
-    const auto slice{type.get_data().as_opt<sema::types::slice>()};
+    const auto slice{type.get_data().as_opt<types::slice>()};
     if (!slice || !address.len) { return gir::value{part, type}; }
-    const auto mut{type.is_constant() ? sema::types::mut::CONSTANT : sema::types::mut::MUTABLE};
+    const auto mut{type.is_constant() ? types::mut::CONSTANT : types::mut::MUTABLE};
     auto&      ptr_type{comp_.ctx().get_pointer(mut, slice->underlying)};
     return assemble_slice(gir::value{part, ptr_type}, usize_constant(*address.len), type);
 }
 
-auto analyzer::stored_pointee(const ip::address_value& address, sema::type& type) -> gir::value {
-    const auto pointee_type{sema::pointee_of(type)};
+auto analyzer::stored_pointee(const ip::address_value& address, types::type& type) -> gir::value {
+    const auto pointee_type{types::pointee_of(type)};
     ASSERT(pointee_type && !address.pointee.empty(), "a known address reaches what it points at");
 
     // An address of several elements, like a known slice's `.ptr`, points into a hidden array
     if (address.pointee.size() > 1) {
         auto&                                array{comp_.ctx().get_array(
-            sema::types::mut::CONSTANT, false, address.pointee.size(), *pointee_type)};
+            types::mut::CONSTANT, false, address.pointee.size(), *pointee_type)};
         std::vector<stdx::option<ip::index>> elements{address.pointee.begin(),
                                                       address.pointee.end()};
         auto                                 name{comp_.literal_global_name("ref_lit")};
@@ -1424,7 +1424,7 @@ auto analyzer::stored_pointee(const ip::address_value& address, sema::type& type
 
     // A typed value is hoisted into a hidden read-only global
     const auto value{address.pointee.front()};
-    if (!sema::is_comptime_numeric(pointee_type->get_kind())) {
+    if (!types::is_comptime_numeric(pointee_type->get_kind())) {
         auto  name{comp_.literal_global_name("ref_lit")};
         auto& global{
             comp_.gir().add_global(name, *pointee_type, true, stdx::none, gir::linkage::INTERNAL)};
@@ -1450,7 +1450,7 @@ auto analyzer::as_runtime(const operand& op, const source& src) -> result<gir::v
         TRY(require_runtime(src));
 
         // A vector constant is built in place rather than loaded from its global
-        if (sema::is_vector(*global->type)) { return materialize(global->value, src); }
+        if (types::is_vector(*global->type)) { return materialize(global->value, src); }
         return load(global_place(global->symbol, *global->type, false));
     }
 
@@ -1529,7 +1529,7 @@ auto analyzer::as_runtime(const operand& op, const source& src) -> result<gir::v
         }
 
         if (const auto text{data.as_opt<std::string>()};
-            text && type_of(typed).get_kind() == sema::type_kind::SLICE) {
+            text && type_of(typed).get_kind() == types::type_kind::SLICE) {
             TRY(require_runtime(src));
             return string_as_slice(*text, type_of(typed));
         }
@@ -1576,12 +1576,12 @@ auto analyzer::as_runtime(const operand& op, const source& src) -> result<gir::v
                         "A module, a generic function or a type has no runtime value");
 }
 
-auto analyzer::materialize_merge(merge_ref m, sema::type& type, const source& src)
+auto analyzer::materialize_merge(merge_ref m, types::type& type, const source& src)
     -> result<gir::value> {
     auto&      pending{merges_[m.index]};
     const auto here{builder_.get_segment()};
     if (pending.materialized && pending.materialized->type &&
-        sema::is_same_unqualified(*pending.materialized->type, type) && here &&
+        types::is_same_unqualified(*pending.materialized->type, type) && here &&
         here->get_id() == pending.seg) {
         return *pending.materialized;
     }
@@ -1635,10 +1635,10 @@ auto analyzer::materialize_merge(merge_ref m, sema::type& type, const source& sr
 }
 
 auto analyzer::union_tag_as_enum(const operand& op,
-                                 sema::type&    union_type,
-                                 sema::type&    enum_type,
+                                 types::type&   union_type,
+                                 types::type&   enum_type,
                                  const source&  src) -> result<operand> {
-    const auto& ut{union_type.get_data().as<sema::types::union_t>()};
+    const auto& ut{union_type.get_data().as<types::union_t>()};
     auto&       pool{comp_.constants()};
     const auto  slot{op.as_opt<slot_value>()};
     if (const auto known{slot && slot->known ? slot->known : comptime_value(op)}) {
@@ -1655,7 +1655,7 @@ auto analyzer::union_tag_as_enum(const operand& op,
     TRY(require_runtime(src));
     const auto base{TRY(operand_address(op, src))};
     auto&      i32_type{comp_.ctx().get_int(32, true)};
-    auto&      bool_type{builtin(sema::type_kind::BOOL)};
+    auto&      bool_type{builtin(types::type_kind::BOOL)};
     const auto tag{active_variant(base.address)};
 
     // The fields need not list the variants in order, so each tag index maps to its variant

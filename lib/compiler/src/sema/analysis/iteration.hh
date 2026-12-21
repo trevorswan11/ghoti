@@ -9,12 +9,12 @@
 
 #include "compiler/ast/id.hh"
 #include "compiler/gir/instruction.hh"
-#include "compiler/ip/index.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -28,10 +28,10 @@ class iteration {
     [[nodiscard]] auto analyze_bind(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_slice(inst_id inst) -> result<operand>;
     // Reports slicing a type that holds no elements to slice
-    [[nodiscard]] auto unsliceable(sema::type& type, const source& src) -> result<operand>;
+    [[nodiscard]] auto unsliceable(types::type& type, const source& src) -> result<operand>;
     [[nodiscard]] auto analyze_for(inst_id inst) -> result<operand>;
     // A range used as a value: the array of the values it takes, of `elem` if given
-    [[nodiscard]] auto range_value(inst_id inst, stdx::option<sema::type&> elem, const source& src)
+    [[nodiscard]] auto range_value(inst_id inst, stdx::option<types::type&> elem, const source& src)
         -> result<operand>;
 
   private:
@@ -59,7 +59,7 @@ class iteration {
                                       const source&     src) -> result<operand>;
     [[nodiscard]] auto usize_bound(ref r, const source& src) -> result<gir::value>;
     // The type a `for` range counts in
-    [[nodiscard]] auto counter_type(const range_operands& r) -> sema::type&;
+    [[nodiscard]] auto counter_type(const range_operands& r) -> types::type&;
     // Reports a `for` range bound that isn't an integer
     [[nodiscard]] auto check_range_bounds(const range_operands& r, const source& src)
         -> result<void>;
@@ -70,9 +70,9 @@ class iteration {
     [[nodiscard]] auto for_capture_type(const source&      src,
                                         usize              at,
                                         ast::type_modifier modifier,
-                                        sema::type&        elem,
+                                        types::type&       elem,
                                         bool               is_const,
-                                        bool is_poly) -> result<gsl::not_null<sema::type*>>;
+                                        bool is_poly) -> result<gsl::not_null<types::type*>>;
     // A `for` at compile time, binding each iteration's values as constants
     [[nodiscard]] auto run_for(inst_id                  inst,
                                gsl::span<const ref>     iterables,

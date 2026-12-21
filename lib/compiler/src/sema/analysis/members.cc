@@ -20,8 +20,6 @@
 #include "calls.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/gir/instruction.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
@@ -31,11 +29,13 @@
 #include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/aggregates.hh"
-#include "compiler/sema/type/conversions.hh"
-#include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/aggregates.hh"
+#include "compiler/types/conversions.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/kinds.hh"
+#include "compiler/types/type.hh"
 #include "decls.hh"
 #include "dyn.hh"
 #include "impls.hh"
@@ -80,19 +80,19 @@ auto comp::members::member_symbol(const unit&           u,
 }
 
 auto comp::members::self_param_type(const member_context& member, modifier how)
-    -> stdx::option<sema::type&> {
+    -> stdx::option<types::type&> {
     if (!member.self_type) { return stdx::none; }
     auto& self{*member.self_type};
     switch (how) {
     case modifier::VALUE:    return self;
-    case modifier::REF:      return c_.ctx_.get_reference(sema::types::mut::CONSTANT, self);
-    case modifier::MUT_REF:  return c_.ctx_.get_reference(sema::types::mut::MUTABLE, self);
-    case modifier::PTR:      return c_.ctx_.get_pointer(sema::types::mut::CONSTANT, self);
-    case modifier::MUT_PTR:  return c_.ctx_.get_pointer(sema::types::mut::MUTABLE, self);
+    case modifier::REF:      return c_.ctx_.get_reference(types::mut::CONSTANT, self);
+    case modifier::MUT_REF:  return c_.ctx_.get_reference(types::mut::MUTABLE, self);
+    case modifier::PTR:      return c_.ctx_.get_pointer(types::mut::CONSTANT, self);
+    case modifier::MUT_PTR:  return c_.ctx_.get_pointer(types::mut::MUTABLE, self);
 
     // `mut?` is one function whose `self` takes the mutability each call passes
-    case modifier::POLY_REF: return c_.ctx_.get_reference(sema::types::mut::POLY, self);
-    case modifier::POLY_PTR: return c_.ctx_.get_pointer(sema::types::mut::POLY, self);
+    case modifier::POLY_REF: return c_.ctx_.get_reference(types::mut::POLY, self);
+    case modifier::POLY_PTR: return c_.ctx_.get_pointer(types::mut::POLY, self);
     default:                 return stdx::none;
     }
 }
@@ -240,7 +240,7 @@ auto analyzer::global_symbol(decl_id decl, const source& src) -> result<std::str
     return comp::decls{comp_}.symbol_for(u_, decl, src, false);
 }
 
-auto analyzer::receiver(modifier how, sema::type& self_type, ref object_ref, const source& src)
+auto analyzer::receiver(modifier how, types::type& self_type, ref object_ref, const source& src)
     -> result<receiver_arg> {
     if (calling_) { receiver_uses_.insert_or_assign(*calling_, how); }
     if (how == modifier::VALUE) {
@@ -262,18 +262,18 @@ auto analyzer::receiver(modifier how, sema::type& self_type, ref object_ref, con
         }())};
 
         // A pointer to the receiver is read through, as a field of it is
-        while (!sema::is_same_unqualified(type_of(value), self_type) &&
-               type_of(value).get_data().is<sema::types::pointer>()) {
+        while (!types::is_same_unqualified(type_of(value), self_type) &&
+               type_of(value).get_data().is<types::pointer>()) {
             value = TRY(read_through_pointer(value, src));
         }
-        return receiver_arg{.value = value, .mut = sema::types::mut::CONSTANT};
+        return receiver_arg{.value = value, .mut = types::mut::CONSTANT};
     }
 
     // A pointer to a pointer to the receiver is read through to the one that points at it
-    if (const auto inner{TRY(inner_pointer(object_ref, *sema::pointee_of(self_type), src))}) {
+    if (const auto inner{TRY(inner_pointer(object_ref, *types::pointee_of(self_type), src))}) {
         if (const auto memory{TRY(memory_target(*inner, src))}) {
             return receiver_arg{.value = memory_address(*memory, self_type),
-                                .mut   = sema::types::mut::MUTABLE};
+                                .mut   = types::mut::MUTABLE};
         }
         const auto known{comptime_value(*inner)};
         const auto address{known
@@ -294,12 +294,12 @@ auto analyzer::receiver(modifier how, sema::type& self_type, ref object_ref, con
     // Compile-time memory is passed by its compile-time address, which the method writes through
     if (const auto memory{TRY(memory_receiver(object_ref, src))}) {
         return receiver_arg{.value = memory_address(*memory, self_type),
-                            .mut   = sema::types::mut::MUTABLE};
+                            .mut   = types::mut::MUTABLE};
     }
 
     // A read-only method at compile time, or on a value holding types, takes a reference to it
-    auto& pointee{*sema::pointee_of(self_type)};
-    if (!gir_fn_ || is_comptime() || holds_types(pointee) || sema::only_at_comptime(pointee)) {
+    auto& pointee{*types::pointee_of(self_type)};
+    if (!gir_fn_ || is_comptime() || holds_types(pointee) || types::only_at_comptime(pointee)) {
         const bool pointer{how == modifier::PTR || how == modifier::POLY_PTR};
         const bool reads_only{how == modifier::REF || how == modifier::POLY_REF || pointer};
         // An object in runtime storage needs the call to run at runtime
@@ -318,7 +318,7 @@ auto analyzer::receiver(modifier how, sema::type& self_type, ref object_ref, con
                                              .keeps_comptime_type = false})};
             values_.insert_or_assign(*param, operand{copy});
             return receiver_arg{.value = memory_address(copy, self_type),
-                                .mut   = sema::types::mut::MUTABLE};
+                                .mut   = types::mut::MUTABLE};
         }
         if (!reads_only && known) {
             return comp_.report(u_,
@@ -328,15 +328,15 @@ auto analyzer::receiver(modifier how, sema::type& self_type, ref object_ref, con
         }
         if (!known) { return comp_.needs_runtime(u_, src); }
 
-        auto& ref_type{pointer ? comp_.ctx().get_pointer(sema::types::mut::CONSTANT, pointee)
-                               : comp_.ctx().get_reference(sema::types::mut::CONSTANT, pointee)};
+        auto& ref_type{pointer ? comp_.ctx().get_pointer(types::mut::CONSTANT, pointee)
+                               : comp_.ctx().get_reference(types::mut::CONSTANT, pointee)};
         // A method of the pointer type itself refers to the pointer, not to what it points at
-        const bool of_pointer{sema::pointee_of(type_of(object)) &&
-                              sema::is_same_unqualified(pointee, type_of(object))};
+        const bool of_pointer{types::pointee_of(type_of(object)) &&
+                              types::is_same_unqualified(pointee, type_of(object))};
         const auto held{of_pointer ? *known : TRY(comptime_referent(object, src)).value_or(*known)};
         return receiver_arg{.value = comp_.constants().intern(
                                 ip::address_value{.symbol = {}, .pointee = {held}}, ref_type),
-                            .mut = sema::types::mut::CONSTANT};
+                            .mut = types::mut::CONSTANT};
     }
     TRY(require_runtime(src));
 
@@ -349,9 +349,9 @@ auto analyzer::receiver(modifier how, sema::type& self_type, ref object_ref, con
     }()};
     // except to a method of the pointer type itself, as an impl for `^T` writes, which takes the
     // pointer's own address
-    const auto object_pointee{sema::pointee_of(type_of(object))};
-    const bool of_pointer{object_pointee &&
-                          sema::is_same_unqualified(*sema::pointee_of(self_type), type_of(object))};
+    const auto object_pointee{types::pointee_of(type_of(object))};
+    const bool of_pointer{object_pointee && types::is_same_unqualified(
+                                                *types::pointee_of(self_type), type_of(object))};
     if (direct && object_pointee && !of_pointer) {
         // The method takes a reference, which a null pointer can't become
         TRY(check_not_null(gir::value{direct->data, type_of(object)}, src));
@@ -397,25 +397,25 @@ auto analyzer::receiver(modifier how, sema::type& self_type, ref object_ref, con
                       how == modifier::POLY_REF || how == modifier::POLY_PTR};
     return receiver_arg{
         .value           = gir::value{builder_.emit_address_of(base.address, self_type), self_type},
-        .mut             = base.poly         ? sema::types::mut::POLY
-                           : base.is_mutable ? sema::types::mut::MUTABLE
-                                             : sema::types::mut::CONSTANT,
+        .mut             = base.poly         ? types::mut::POLY
+                           : base.is_mutable ? types::mut::MUTABLE
+                                             : types::mut::CONSTANT,
         .writes_variable = writes && base.is_mutable && !base.indirect,
     };
 }
 
-auto analyzer::inner_pointer(ref object_ref, sema::type& receiver, const source& src)
+auto analyzer::inner_pointer(ref object_ref, types::type& receiver, const source& src)
     -> result<stdx::option<operand>> {
     // Only a pointer to a pointer is read, a named one from where it lives
     const auto named{TRY(resolve(object_ref, src))};
-    const auto held{[&] -> stdx::option<sema::type&> {
+    const auto held{[&] -> stdx::option<types::type&> {
         if (const auto p{named.as_opt<place>()}) { return *p->pointee; }
         if (const auto m{named.as_opt<comptime_place>()}) { return type_of(load_comptime(*m)); }
         return type_of(named);
     }()};
-    const auto pointer{held ? held->get_data().as_opt<sema::types::pointer>() : stdx::none};
-    if (!pointer || !sema::pointee_of(pointer->underlying) ||
-        sema::is_same_unqualified(pointer->underlying, receiver)) {
+    const auto pointer{held ? held->get_data().as_opt<types::pointer>() : stdx::none};
+    if (!pointer || !types::pointee_of(pointer->underlying) ||
+        types::is_same_unqualified(pointer->underlying, receiver)) {
         return stdx::option<operand>{};
     }
     auto object{TRY([&] -> result<operand> {
@@ -428,9 +428,9 @@ auto analyzer::inner_pointer(ref object_ref, sema::type& receiver, const source&
     }())};
     bool peeled{false};
     while (true) {
-        const auto outer{type_of(object).get_data().as_opt<sema::types::pointer>()};
-        if (!outer || !sema::pointee_of(outer->underlying) ||
-            sema::is_same_unqualified(outer->underlying, receiver)) {
+        const auto outer{type_of(object).get_data().as_opt<types::pointer>()};
+        if (!outer || !types::pointee_of(outer->underlying) ||
+            types::is_same_unqualified(outer->underlying, receiver)) {
             break;
         }
         object = TRY(read_through_pointer(object, src));
@@ -459,36 +459,36 @@ auto analyzer::self_modifier_of(const unit& u, inst_id func) const -> stdx::opti
     return static_cast<modifier>(p.u32_field());
 }
 
-auto analyzer::receiver_type(const operand& object) -> stdx::option<sema::type&> {
+auto analyzer::receiver_type(const operand& object) -> stdx::option<types::type&> {
     auto& type{type_of(object)};
-    if (const auto pointee{sema::pointee_of(type)}) {
+    if (const auto pointee{types::pointee_of(type)}) {
         if (comp_.nominal_of(*pointee)) { return *pointee; }
     }
 
     if (comp_.nominal_of(type)) { return type; }
 
     // A builtin type's methods come from the impls for it, through a pointer to it too
-    const auto has_impls{[&](sema::type& t) {
+    const auto has_impls{[&](types::type& t) {
         const auto any{comp::impls{comp_}.has_impls(u_, t)};
         return any && *any;
     }};
     if (has_impls(type)) { return type; }
-    if (const auto pointee{sema::pointee_of(type)}; pointee && has_impls(*pointee)) {
+    if (const auto pointee{types::pointee_of(type)}; pointee && has_impls(*pointee)) {
         return *pointee;
     }
 
     // Through a pointer to a pointer too, as a field access reads through them
-    for (auto deeper{sema::pointee_of(type)}; deeper; deeper = sema::pointee_of(*deeper)) {
+    for (auto deeper{types::pointee_of(type)}; deeper; deeper = types::pointee_of(*deeper)) {
         if (comp_.nominal_of(*deeper) || has_impls(*deeper)) { return *deeper; }
     }
     return stdx::none;
 }
 
-auto analyzer::interface_wrapper(sema::type&               owner,
-                                 std::string_view          name,
-                                 usize                     written,
-                                 const source&             src,
-                                 stdx::option<sema::type&> through)
+auto analyzer::interface_wrapper(types::type&               owner,
+                                 std::string_view           name,
+                                 usize                      written,
+                                 const source&              src,
+                                 stdx::option<types::type&> through)
     -> result<stdx::option<instance&>> {
     // Only an interface with such a wrapper has its impls asked whether they hold
     for (const auto wrapped : TRY(comp::impls{comp_}.impl_interfaces(owner))) {
@@ -508,8 +508,8 @@ auto analyzer::interface_wrapper(sema::type&               owner,
     return stdx::option<instance&>{};
 }
 
-auto analyzer::interface_member_of(sema::type&      owner,
-                                   sema::type&      iface,
+auto analyzer::interface_member_of(types::type&     owner,
+                                   types::type&     iface,
                                    std::string_view name,
                                    const source&    src) -> result<operand> {
     if (const auto applied{TRY(comp::impls{comp_}.impl_for(owner, iface))}) {
@@ -526,7 +526,7 @@ auto analyzer::interface_member_of(sema::type&      owner,
                                     name));
 }
 
-auto analyzer::call_through_interface(sema::type&          iface,
+auto analyzer::call_through_interface(types::type&         iface,
                                       inst_id              inst,
                                       std::string_view     name,
                                       gsl::span<const ref> args,
@@ -580,7 +580,7 @@ auto analyzer::call_through_interface(sema::type&          iface,
     return call_method(*owner, args.front(), name, rest, rest_mask, src, iface);
 }
 
-auto analyzer::has_direct_member(sema::type& owner, std::string_view name) -> result<bool> {
+auto analyzer::has_direct_member(types::type& owner, std::string_view name) -> result<bool> {
     if (const auto n{comp_.nominal_of(owner)}) {
         const auto& m{*n->owner->uir};
         const auto  ns{m.namespace_of(n->inst)};
@@ -610,7 +610,7 @@ auto analyzer::has_direct_member(sema::type& owner, std::string_view name) -> re
     return false;
 }
 
-auto analyzer::call_by_result(inst_id inst, sema::type& wanted, const source& src)
+auto analyzer::call_by_result(inst_id inst, types::type& wanted, const source& src)
     -> result<operand> {
     auto       rec{record(inst)};
     const auto object_ref{*rec.ref_field()};
@@ -665,9 +665,9 @@ auto analyzer::call_dispatched(generic_fn& g, std::vector<call_arg> args, const 
 
     // A bounded check over a stand-in has no impl to choose yet
     auto&      given{type_of(args.front().value)};
-    const auto behind{sema::pointee_of(given)};
-    if (given.get_kind() == sema::type_kind::STAND_IN ||
-        (behind && behind->get_kind() == sema::type_kind::STAND_IN)) {
+    const auto behind{types::pointee_of(given)};
+    if (given.get_kind() == types::type_kind::STAND_IN ||
+        (behind && behind->get_kind() == types::type_kind::STAND_IN)) {
         return stdx::err{stop::POISON};
     }
 
@@ -705,13 +705,13 @@ auto analyzer::call_dispatched(generic_fn& g, std::vector<call_arg> args, const 
     return calls{*this}.call_with(method, std::move(values), src, false);
 }
 
-auto analyzer::call_method(sema::type&               owner,
-                           ref                       object_ref,
-                           std::string_view          name,
-                           gsl::span<const ref>      args,
-                           gsl::span<const u32>      pack_mask,
-                           const source&             src,
-                           stdx::option<sema::type&> through) -> result<operand> {
+auto analyzer::call_method(types::type&               owner,
+                           ref                        object_ref,
+                           std::string_view           name,
+                           gsl::span<const ref>       args,
+                           gsl::span<const u32>       pack_mask,
+                           const source&              src,
+                           stdx::option<types::type&> through) -> result<operand> {
     const auto member{through ? TRY(interface_member_of(owner, *through, name, src))
                               : TRY(member_of(owner, name, src))};
     // The interface's method is found at the call, as a member `member_of` reaches is
@@ -741,7 +741,7 @@ auto analyzer::call_method(sema::type&               owner,
         auto&      g{*generic->fn};
         const auto how{self_modifier_of(*g.owner, g.func)};
         const auto self{how ? comp::members{comp_}.self_param_type({.self_type = g.self_type}, *how)
-                            : stdx::option<sema::type&>{}};
+                            : stdx::option<types::type&>{}};
         if (!self) { return not_a_method(owner, name, src); }
 
         std::vector<call_arg> values;
@@ -840,9 +840,9 @@ auto analyzer::report_receiver_writes(const receiver_arg& self) -> void {
     for (const auto& d : mod().receiver_writes_of(*calling_)) { comp_.report_lowered(u_, d); }
 }
 
-auto analyzer::resolve_poly_result(const operand&                         called,
-                                   sema::types::mut::mutability_modifiers mut,
-                                   const source&                          src) -> result<operand> {
+auto analyzer::resolve_poly_result(const operand&                   called,
+                                   types::mut::mutability_modifiers mut,
+                                   const source&                    src) -> result<operand> {
     // A compile-time result is interned again as the resolved type
     if (const auto index{called.as_opt<ip::index>()}) {
         // Folding inside a poly mutability function stays poly
@@ -857,14 +857,14 @@ auto analyzer::resolve_poly_result(const operand&                         called
 
         // Each field's value is interned again as the resolved field's type too
         const auto retype{
-            [&](this const auto& self, ip::index at, sema::type& as) -> result<ip::index> {
+            [&](this const auto& self, ip::index at, types::type& as) -> result<ip::index> {
                 // Copied out, since interning may move the pool's values
                 auto       data{pool.value_at(at).data};
                 const auto had{pool.value_at(at).type};
                 if (had && &*had == &as) { return at; }
                 if (comp_.nominal_of(as)) { TRY(comp_.require_fields(u_, src, as)); }
                 if (auto agg{data.as_opt<ip::aggregate_value>()}) {
-                    if (const auto st{as.get_data().as_opt<sema::types::struct_t>()};
+                    if (const auto st{as.get_data().as_opt<types::struct_t>()};
                         st && st->fields.size() == agg->elements.size()) {
                         for (usize i{0}; i < agg->elements.size(); ++i) {
                             if (agg->elements[i] && st->fields[i]) {
@@ -873,7 +873,7 @@ auto analyzer::resolve_poly_result(const operand&                         called
                         }
                     }
                 } else if (auto un{data.as_opt<ip::union_value>()}) {
-                    const auto ut{as.get_data().as_opt<sema::types::union_t>()};
+                    const auto ut{as.get_data().as_opt<types::union_t>()};
                     const auto names{ut ? ut->field_names : gsl::span<const std::string_view>{}};
                     const auto at_name{std::ranges::find(names, un->active_field)};
                     if (at_name != names.end() && un->payload.size() == 1) {
@@ -893,7 +893,7 @@ auto analyzer::resolve_poly_result(const operand&                         called
     if (&to == &from) { return called; }
 
     // A pointer or slice keeps its bits, but another instance of a type is another LLVM type
-    const bool same_repr{sema::pointee_of(to) || to.get_kind() == sema::type_kind::SLICE};
+    const bool same_repr{types::pointee_of(to) || to.get_kind() == types::type_kind::SLICE};
     if (same_repr || !gir_fn_ || !value->data.is<gir::local_id>()) {
         return gir::value{value->data, to};
     }
@@ -904,49 +904,47 @@ auto analyzer::resolve_poly_result(const operand&                         called
 }
 
 auto analyzer::place_mutability(const place& base, const place& object)
-    -> sema::types::mut::mutability_modifiers {
+    -> types::mut::mutability_modifiers {
     // Reached through a `mut?` pointer or reference, the object keeps that mutability
-    if (object.pointee->is_poly() || base.poly) { return sema::types::mut::POLY; }
-    return base.is_mutable ? sema::types::mut::MUTABLE : sema::types::mut::CONSTANT;
+    if (object.pointee->is_poly() || base.poly) { return types::mut::POLY; }
+    return base.is_mutable ? types::mut::MUTABLE : types::mut::CONSTANT;
 }
 
-auto analyzer::with_mutability(sema::type&                            type,
-                               sema::types::mut::mutability_modifiers mut,
-                               const source&                          src,
-                               u32 depth) -> result<gsl::not_null<sema::type*>> {
+auto analyzer::with_mutability(types::type&                     type,
+                               types::mut::mutability_modifiers mut,
+                               const source&                    src,
+                               u32 depth) -> result<gsl::not_null<types::type*>> {
     // Called on a `mut?` object, the result stays `mut?`
     constexpr u32 DEPTH_LIMIT{8};
-    if ((mut & sema::types::mut::POLY) == sema::types::mut::POLY || depth > DEPTH_LIMIT) {
-        return &type;
-    }
+    if ((mut & types::mut::POLY) == types::mut::POLY || depth > DEPTH_LIMIT) { return &type; }
 
     auto&       ctx{comp_.ctx()};
     const auto& data{type.get_data()};
     const auto  own{type.is_poly() ? mut : type.get_key().get_mut()};
-    if (const auto pointee{sema::pointee_of(type)}) {
+    if (const auto pointee{types::pointee_of(type)}) {
         auto& inner{*TRY(with_mutability(*pointee, mut, src, depth + 1))};
         if (!type.is_poly() && &inner == pointee.get()) { return &type; }
-        if (const auto ptr{data.as_opt<sema::types::pointer>()}) {
+        if (const auto ptr{data.as_opt<types::pointer>()}) {
             return &ctx.get_pointer(own, inner, ptr->alignment);
         }
         return &ctx.get_reference(own, inner);
     }
 
-    if (const auto slice{data.as_opt<sema::types::slice>()}) {
+    if (const auto slice{data.as_opt<types::slice>()}) {
         auto& inner{*TRY(with_mutability(slice->underlying, mut, src, depth + 1))};
         if (!type.is_poly() && &inner == &slice->underlying) { return &type; }
         return &ctx.get_slice(own, slice->null_terminated, inner, slice->alignment);
     }
 
-    if (const auto array{data.as_opt<sema::types::array>()}) {
+    if (const auto array{data.as_opt<types::array>()}) {
         auto& inner{*TRY(with_mutability(array->underlying, mut, src, depth + 1))};
         if (&inner == &array->underlying) { return &type; }
         return &ctx.get_array(type.get_key().get_mut(), array->null_terminated, array->len, inner);
     }
 
     // A tuple or anonymous struct is the one with each element resolved the same way
-    if (const auto st{sema::structural_of(type)}) {
-        std::vector<gsl::not_null<sema::type*>> fields;
+    if (const auto st{types::structural_of(type)}) {
+        std::vector<gsl::not_null<types::type*>> fields;
         bool                                    changed{false};
         for (const auto field : st->fields) {
             auto& resolved{*TRY(with_mutability(*field, mut, src, depth + 1))};

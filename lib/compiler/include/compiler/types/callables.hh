@@ -2,9 +2,9 @@
 
 #include <stdx/option.hh>
 
-#include "compiler/sema/type.hh"
+#include "compiler/types/type.hh"
 
-namespace ghoti::sema {
+namespace ghoti::types {
 
 // A bare `fn(...)` value: the `{ctx, code}` pair rather than a thin code pointer
 [[nodiscard]] auto is_erased_fn(const type& t) noexcept -> bool;
@@ -18,4 +18,4 @@ namespace ghoti::sema {
 [[nodiscard]] auto signature_of(const type& fn_value_type) noexcept
     -> stdx::option<const types::function&>;
 
-} // namespace ghoti::sema
+} // namespace ghoti::types

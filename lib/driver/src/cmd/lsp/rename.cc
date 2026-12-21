@@ -25,11 +25,11 @@
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/sema/index.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/syntax/builtins.hh"
 #include "compiler/syntax/keywords.hh"
 #include "compiler/syntax/lexer.hh"
 #include "compiler/syntax/token_type.hh"
+#include "compiler/types/type.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/relations.hh"
@@ -63,7 +63,7 @@ enum class name_role : u8 {
 
 [[nodiscard]] auto is_type_valued(const mod::module_t& owner, ast::node_id name) -> bool {
     const auto type{owner.get_sema_type_opt(name)};
-    return type && type->get_kind() == sema::type_kind::TYPE;
+    return type && type->get_kind() == types::type_kind::TYPE;
 }
 
 template <typename Members>

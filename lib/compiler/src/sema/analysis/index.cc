@@ -21,9 +21,9 @@
 #include "compiler/module/sema/side_tables.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/operand.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
+#include "compiler/types/type.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::sema::analysis {
@@ -113,7 +113,7 @@ auto lsp_index::in_instance() const noexcept -> bool {
     return !a_.captures_.empty() || (a_.fn_ && (a_.fn_->from_generic || !a_.fn_->bindings.empty()));
 }
 
-auto lsp_index::index_type(ast::node_id name, sema::type& type) -> void {
+auto lsp_index::index_type(ast::node_id name, types::type& type) -> void {
     auto& m{*a_.u_.source};
     // A name another body typed differently reads as whichever came first
     const auto typed{m.get_sema_type_opt(name)};
@@ -128,17 +128,17 @@ auto lsp_index::index_type(ast::node_id name, sema::type& type) -> void {
     }
 }
 
-auto lsp_index::note_expected(const source& at, sema::type& expected) -> void {
+auto lsp_index::note_expected(const source& at, types::type& expected) -> void {
     const auto node{at.as_opt<ast::node_id>()};
     const auto kind{expected.get_kind()};
-    const bool named{kind == sema::type_kind::STRUCT || kind == sema::type_kind::UNION ||
-                     kind == sema::type_kind::ENUM};
+    const bool named{kind == types::type_kind::STRUCT || kind == types::type_kind::UNION ||
+                     kind == types::type_kind::ENUM};
     if (!node || !named || !a_.comp_.indexing(a_.u_)) { return; }
     a_.u_.source->set_sema_type(*node, expected);
 }
 
-auto lsp_index::note_expected_arguments(gsl::span<const gsl::not_null<sema::type*>> params,
-                                        gsl::span<const ref>                        args) -> void {
+auto lsp_index::note_expected_arguments(gsl::span<const gsl::not_null<types::type*>> params,
+                                        gsl::span<const ref>                         args) -> void {
     for (usize i{0}; i < args.size() && i < params.size(); ++i) {
         const auto inst{as_inst(args[i])};
         if (inst && a_.mod().tag_of(*inst) == tag::implicit_access) {
@@ -222,12 +222,12 @@ auto lsp_index::note_expression(ast::node_id node, const operand& value) -> void
     }
     auto&      type{a_.type_of(value)};
     const auto kind{type.get_kind()};
-    if (kind == sema::type_kind::UNDEFINED || kind == sema::type_kind::AUTO) { return; }
+    if (kind == types::type_kind::UNDEFINED || kind == types::type_kind::AUTO) { return; }
 
     if (!a_.index_pass_) { a_.index_pass_ = a_.comp_.next_index_pass(); }
     if (!m.index.claim(node.get_index(), *a_.index_pass_, a_.comp_.checking_bounds())) { return; }
     // An expression's last instruction is its result, unless that one yields nothing
-    if (kind == sema::type_kind::VOID_ && m.has_sema_type(node)) { return; }
+    if (kind == types::type_kind::VOID_ && m.has_sema_type(node)) { return; }
     m.set_sema_type(node, type);
 }
 
@@ -246,10 +246,10 @@ auto lsp_index::note_resolved_member(const source& src, const operand& member) -
     m.set_sema_type(*name, type);
 }
 
-auto lsp_index::note_member(const source&             src,
-                            const mod::module_t&      owner,
-                            ast::node_id              name,
-                            stdx::option<sema::type&> type) -> void {
+auto lsp_index::note_member(const source&              src,
+                            const mod::module_t&       owner,
+                            ast::node_id               name,
+                            stdx::option<types::type&> type) -> void {
     if (!a_.comp_.indexing(a_.u_)) { return; }
     auto& m{*a_.u_.source};
 
@@ -293,7 +293,7 @@ auto lsp_index::note_member_decl(const source& src, const unit& owner, decl_id d
     if (named) { note_member(src, *owner.source, ast::node_id{named->first}, stdx::none); }
 }
 
-auto lsp_index::note_init_field(inst_id init, std::string_view name, sema::type& type, usize index)
+auto lsp_index::note_init_field(inst_id init, std::string_view name, types::type& type, usize index)
     -> void {
     if (!a_.comp_.indexing(a_.u_)) { return; }
     const auto&                tree{a_.u_.source->ast};
@@ -312,7 +312,7 @@ auto lsp_index::note_init_field(inst_id init, std::string_view name, sema::type&
         if (tree.get_as<ast::identifier_expr>(access.member).name != name) { continue; }
         // `.|name|` shares its name with the binding it declares, so the field is at its `.`
         if (entry.shorthand) {
-            const auto st{type.get_data().as_opt<sema::types::struct_t>()};
+            const auto st{type.get_data().as_opt<types::struct_t>()};
             if (!st || index >= st->ast_fields.size()) { return; }
             const auto dot{tree.location_of(ast::node_id{*entry.member})};
             a_.u_.source->index.add({
@@ -328,10 +328,10 @@ auto lsp_index::note_init_field(inst_id init, std::string_view name, sema::type&
     }
 }
 
-auto lsp_index::note_variant(const source& src, sema::type& enum_type, std::string_view name)
+auto lsp_index::note_variant(const source& src, types::type& enum_type, std::string_view name)
     -> void {
     if (!a_.comp_.indexing(a_.u_)) { return; }
-    const auto en{enum_type.get_data().as_opt<sema::types::enum_t>()};
+    const auto en{enum_type.get_data().as_opt<types::enum_t>()};
     if (!en) { return; }
     const auto at{std::ranges::find(en->variant_names, name)};
     const auto index{static_cast<usize>(at - en->variant_names.begin())};
@@ -339,20 +339,20 @@ auto lsp_index::note_variant(const source& src, sema::type& enum_type, std::stri
     note_member(src, en->enclosing, ast::node_id{en->ast_enumerations[index].name}, enum_type);
 }
 
-auto lsp_index::note_declared_name(ast::node_id name, sema::type& type) -> void {
+auto lsp_index::note_declared_name(ast::node_id name, types::type& type) -> void {
     if (!a_.comp_.indexing(a_.u_)) { return; }
     auto& m{*a_.u_.source};
     m.index_declared(name);
     index_type(name, type);
 }
 
-auto lsp_index::note_field(const source& src, sema::type& type, usize index) -> void {
+auto lsp_index::note_field(const source& src, types::type& type, usize index) -> void {
     if (!a_.comp_.indexing(a_.u_)) { return; }
-    if (const auto st{type.get_data().as_opt<sema::types::struct_t>()};
+    if (const auto st{type.get_data().as_opt<types::struct_t>()};
         st && index < st->ast_fields.size()) {
         const auto& field{st->ast_fields[index]};
         note_member(src, st->enclosing, ast::node_id{field.name}, st->type_at(index));
-    } else if (const auto ut{type.get_data().as_opt<sema::types::union_t>()};
+    } else if (const auto ut{type.get_data().as_opt<types::union_t>()};
                ut && index < ut->ast_fields.size()) {
         const auto& field{ut->ast_fields[index]};
         note_member(src, ut->enclosing, ast::node_id{field.name}, ut->type_at(index));

@@ -34,17 +34,17 @@
 #include "compiler/gir/layout.hh"
 #include "compiler/gir/module.hh"
 #include "compiler/module/sema/error.hh"
-#include "compiler/sema/alignment.hh"
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/context.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/aggregates.hh"
-#include "compiler/sema/type/callables.hh"
-#include "compiler/sema/type/kinds.hh"
-#include "compiler/sema/type/numbers.hh"
-#include "compiler/sema/type/vectors.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/aggregates.hh"
+#include "compiler/types/alignment.hh"
+#include "compiler/types/callables.hh"
+#include "compiler/types/kinds.hh"
+#include "compiler/types/numbers.hh"
+#include "compiler/types/type.hh"
+#include "compiler/types/vectors.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -103,7 +103,7 @@ constexpr std::array RESERVED_WORDS{
 }
 
 // The qualifiers a pointer's or slice's own flags give what it holds
-[[nodiscard]] auto held_qualifiers(const sema::type& container) -> std::string {
+[[nodiscard]] auto held_qualifiers(const types::type& container) -> std::string {
     std::string quals;
     if (container.is_constant()) { quals += "const "; }
     if (container.is_volatile()) { quals += "volatile "; }
@@ -127,8 +127,8 @@ constexpr std::array RESERVED_WORDS{
     return out;
 }
 
-[[nodiscard]] auto c_integer_name(sema::types::c_int_type type) -> std::string_view {
-    using enum sema::types::c_int_type;
+[[nodiscard]] auto c_integer_name(types::c_int_type type) -> std::string_view {
+    using enum types::c_int_type;
     switch (type) {
     case CHAR:      return "char";
     case SHORT:     return "short";
@@ -188,12 +188,12 @@ c_header_writer::c_header_writer(compilation& comp)
     va_list_decays_ = facts.arch == "x86_64" && facts.os != "windows" && facts.os != "uefi";
 }
 
-auto c_header_writer::is_va_list(const sema::type& type) const -> bool {
+auto c_header_writer::is_va_list(const types::type& type) const -> bool {
     const auto declared{comp_.nominal_of(type)};
     return declared && comp_.is_prelude(*declared->owner) && declared->name == "VaList";
 }
 
-auto c_header_writer::shown(const sema::type& type) const -> std::string {
+auto c_header_writer::shown(const types::type& type) const -> std::string {
     return comp_.ctx().type_display_name(type);
 }
 
@@ -268,14 +268,14 @@ auto c_header_writer::doc_of(const unit& u, uir::decl_id decl) const -> std::str
     return doc ? as_doc(*doc, "") : std::string{};
 }
 
-auto c_header_writer::doc_of(const sema::type& type) -> std::string {
+auto c_header_writer::doc_of(const types::type& type) -> std::string {
     const auto declared{comp_.nominal_of(type)};
     if (!declared || declared->synthesized) { return {}; }
     const auto decl{declared->owner->uir->declaring_decl(declared->inst)};
     return decl ? doc_of(*declared->owner, *decl) : std::string{};
 }
 
-auto c_header_writer::field_doc(const sema::type& type, std::string_view field) const
+auto c_header_writer::field_doc(const types::type& type, std::string_view field) const
     -> std::string {
     const auto found{[&](const ast::AST& tree, const std::vector<ast::identifier_handle>& names) {
         for (const auto name : names) {
@@ -286,21 +286,21 @@ auto c_header_writer::field_doc(const sema::type& type, std::string_view field) 
         return std::string{};
     }};
     return type.get_data().visit(
-        [&](const sema::types::struct_t& s) {
+        [&](const types::struct_t& s) {
             const auto& tree{s.enclosing.ast};
             return found(tree, field_name_nodes<ast::struct_expr>(tree, s.ast_fields, s.node));
         },
-        [&](const sema::types::union_t& u) {
+        [&](const types::union_t& u) {
             const auto& tree{u.enclosing.ast};
             return found(tree, field_name_nodes<ast::union_expr>(tree, u.ast_fields, u.node));
         },
         [](const auto&) { return std::string{}; });
 }
 
-auto c_header_writer::name_of(const sema::type& type) -> spelled {
+auto c_header_writer::name_of(const types::type& type) -> spelled {
     if (const auto known{names_.find(&type)}; known != names_.end()) { return known->second; }
     const auto written{comp_.ctx().user_type_names.find(type)};
-    const auto st{type.get_data().as_opt<sema::types::struct_t>()};
+    const auto st{type.get_data().as_opt<types::struct_t>()};
     if (!written || (st && st->is_anonymous)) {
         return stdx::err{fmt::format("'{}' has no name to declare it under in C", shown(type))};
     }
@@ -372,12 +372,12 @@ auto c_header_writer::reset() -> void {
     conventions_.clear();
 }
 
-auto c_header_writer::forward(const sema::type& type) -> spelled {
-    const auto is_union{type.get_kind() == sema::type_kind::UNION};
+auto c_header_writer::forward(const types::type& type) -> spelled {
+    const auto is_union{type.get_kind() == types::type_kind::UNION};
     const auto bit_packed{type.get_data().visit(
-        [](const sema::types::struct_t& s) { return s.is_bit_packed(); },
-        [](const sema::types::union_t& u) { return u.is_bit_packed(); },
-        [&](const auto&) { return type.get_kind() != sema::type_kind::OPAQUE; })};
+        [](const types::struct_t& s) { return s.is_bit_packed(); },
+        [](const types::union_t& u) { return u.is_bit_packed(); },
+        [&](const auto&) { return type.get_kind() != types::type_kind::OPAQUE; })};
     // An integer under another name has nothing to leave opaque
     if (bit_packed) { return complete(type); }
 
@@ -385,32 +385,32 @@ auto c_header_writer::forward(const sema::type& type) -> spelled {
     if (forwarded_.emplace(&type).second) {
         const auto keyword{is_union ? "union" : "struct"};
         // Only an opaque is declared nowhere else, so its comment goes here
-        const auto doc{type.get_kind() == sema::type_kind::OPAQUE ? doc_of(type) : std::string{}};
+        const auto doc{type.get_kind() == types::type_kind::OPAQUE ? doc_of(type) : std::string{}};
         forwards_ += fmt::format("{0}typedef {1} {2} {2};\n", doc, keyword, name);
     }
     return name;
 }
 
-auto c_header_writer::complete(const sema::type& type) -> spelled {
+auto c_header_writer::complete(const types::type& type) -> spelled {
     auto name{TRY(name_of(type))};
     if (completed_.contains(&type)) { return name; }
     ASSERT(!completing_.contains(&type), "a type can't hold itself by value");
     completing_.emplace(&type);
     const auto done{gsl::finally([&] { completing_.erase(&type); })};
 
-    if (const auto en{type.get_data().as_opt<sema::types::enum_t>()}) {
+    if (const auto en{type.get_data().as_opt<types::enum_t>()}) {
         TRY(define_enum(type, *en, name));
         completed_.emplace(&type);
         return name;
     }
 
-    const auto backing{
-        type.get_data().visit([](const sema::types::struct_t& s) { return s.backing; },
-                              [](const sema::types::union_t& u) { return u.backing; },
-                              [](const auto&) -> stdx::option<sema::type&> { return stdx::none; })};
+    const auto backing{type.get_data().visit(
+        [](const types::struct_t& s) { return s.backing; },
+        [](const types::union_t& u) { return u.backing; },
+        [](const auto&) -> stdx::option<types::type&> { return stdx::none; })};
     const auto [c_abi, packed]{type.get_data().visit(
-        [](const sema::types::struct_t& s) { return std::pair{s.is_c_abi, s.is_packed}; },
-        [](const sema::types::union_t& u) { return std::pair{u.is_c_abi, u.is_packed}; },
+        [](const types::struct_t& s) { return std::pair{s.is_c_abi, s.is_packed}; },
+        [](const types::union_t& u) { return std::pair{u.is_c_abi, u.is_packed}; },
         [](const auto&) { return std::pair{false, false}; })};
 
     // A bit-packed aggregate is its backing integer to C
@@ -422,7 +422,7 @@ auto c_header_writer::complete(const sema::type& type) -> spelled {
         return name;
     }
 
-    const auto keyword{type.get_kind() == sema::type_kind::UNION ? "union" : "struct"};
+    const auto keyword{type.get_kind() == types::type_kind::UNION ? "union" : "struct"};
     if (!c_abi) {
         return stdx::err{fmt::format("'{0}' is laid out ghoti's way, not C's; declare it 'extern "
                                      "{1}', or pass a pointer to it",
@@ -435,9 +435,9 @@ auto c_header_writer::complete(const sema::type& type) -> spelled {
     return name;
 }
 
-auto c_header_writer::define_record(const sema::type& type, std::string_view name, bool packed)
+auto c_header_writer::define_record(const types::type& type, std::string_view name, bool packed)
     -> spelled {
-    const auto keyword{type.get_kind() == sema::type_kind::UNION ? "union" : "struct"};
+    const auto keyword{type.get_kind() == types::type_kind::UNION ? "union" : "struct"};
     const auto body{TRY(record_body(type, packed))};
     // This pragma gives no padding and an alignment of one under GCC, Clang and MSVC alike
     const auto record{fmt::format("{}{} {} {{\n{}}};\n", doc_of(type), keyword, name, body)};
@@ -446,28 +446,28 @@ auto c_header_writer::define_record(const sema::type& type, std::string_view nam
     return std::string{name};
 }
 
-auto c_header_writer::record_body(const sema::type& type, bool packed) -> spelled {
+auto c_header_writer::record_body(const types::type& type, bool packed) -> spelled {
     struct record_view {
-        gsl::span<const stdx::option<sema::type&>> fields;
+        gsl::span<const stdx::option<types::type&>> fields;
         gsl::span<const std::string_view>          names;
         std::vector<u64>                           alignments;
     };
     auto view{type.get_data().visit(
-        [](const sema::types::struct_t& s) {
+        [](const types::struct_t& s) {
             record_view v{s.fields, s.field_names, {}};
             for (usize i{0}; i < s.fields.size(); ++i) {
-                v.alignments.emplace_back(sema::to_bytes_or_zero(s.explicit_field_alignment(i)));
+                v.alignments.emplace_back(types::to_bytes_or_zero(s.explicit_field_alignment(i)));
             }
             return v;
         },
-        [](const sema::types::union_t& u) {
+        [](const types::union_t& u) {
             record_view v{u.fields, u.field_names, {}};
             v.alignments.assign(u.fields.size(), 0);
             return v;
         },
         [](const auto&) -> record_view { UNREACHABLE("only a struct or union has fields"); })};
 
-    const auto keyword{type.get_kind() == sema::type_kind::UNION ? "union" : "struct"};
+    const auto keyword{type.get_kind() == types::type_kind::UNION ? "union" : "struct"};
     if (view.fields.empty()) {
         return stdx::err{
             fmt::format("'{}' has no fields, and C has no empty {}", shown(type), keyword)};
@@ -490,10 +490,10 @@ auto c_header_writer::record_body(const sema::type& type, bool packed) -> spelle
         }
         // A flattened field is the C11 anonymous member it mirrors, where the two pack alike
         const auto [inner_c_abi, inner_packed]{view.fields[i]->get_data().visit(
-            [](const sema::types::struct_t& s) { return std::pair{s.is_c_abi, s.is_packed}; },
-            [](const sema::types::union_t& u) { return std::pair{u.is_c_abi, u.is_packed}; },
+            [](const types::struct_t& s) { return std::pair{s.is_c_abi, s.is_packed}; },
+            [](const types::union_t& u) { return std::pair{u.is_c_abi, u.is_packed}; },
             [](const auto&) { return std::pair{false, false}; })};
-        if (sema::is_flattened_field(type, i) && view.alignments[i] == 0 && inner_c_abi &&
+        if (types::is_flattened_field(type, i) && view.alignments[i] == 0 && inner_c_abi &&
             inner_packed == packed) {
             auto inner{record_body(*view.fields[i], packed)};
             if (!inner) {
@@ -506,7 +506,7 @@ auto c_header_writer::record_body(const sema::type& type, bool packed) -> spelle
                 const std::string_view line{part.begin(), part.end()};
                 if (!line.empty()) { indented += fmt::format("    {}\n", line); }
             }
-            const bool is_union{view.fields[i]->get_kind() == sema::type_kind::UNION};
+            const bool is_union{view.fields[i]->get_kind() == types::type_kind::UNION};
             body += field_doc(type, field_name);
             body += fmt::format("    {} {{\n{}    }};\n", is_union ? "union" : "struct", indented);
             continue;
@@ -530,9 +530,9 @@ auto c_header_writer::record_body(const sema::type& type, bool packed) -> spelle
     return body;
 }
 
-auto c_header_writer::define_enum(const sema::type&          type,
-                                  const sema::types::enum_t& en,
-                                  std::string_view           name) -> spelled {
+auto c_header_writer::define_enum(const types::type&   type,
+                                  const types::enum_t& en,
+                                  std::string_view     name) -> spelled {
     auto integer{base_name(en.underlying)};
     if (!integer) {
         return stdx::err{fmt::format("the integer behind '{}': {}; give the enum a C integer "
@@ -556,9 +556,9 @@ auto c_header_writer::define_enum(const sema::type&          type,
     return std::string{name};
 }
 
-auto c_header_writer::slice_struct(const sema::type& type) -> spelled {
+auto c_header_writer::slice_struct(const types::type& type) -> spelled {
     if (const auto known{names_.find(&type)}; known != names_.end()) { return known->second; }
-    const auto& slice{*type.get_data().as_opt<sema::types::slice>()};
+    const auto& slice{*type.get_data().as_opt<types::slice>()};
     const auto  held{held_qualifiers(type)};
     const auto  element{TRY(behind_pointer(slice.underlying, "*", held))};
     const auto  field{TRY(behind_pointer(slice.underlying, "*ptr", held))};
@@ -576,7 +576,7 @@ auto c_header_writer::slice_struct(const sema::type& type) -> spelled {
     return name;
 }
 
-auto c_header_writer::array_struct(const sema::type& type) -> spelled {
+auto c_header_writer::array_struct(const types::type& type) -> spelled {
     if (const auto known{names_.find(&type)}; known != names_.end()) { return known->second; }
     const auto items{TRY(declarator(type, "items", ""))};
     auto name{unique_name(fmt::format("Array_{}", as_identifier(TRY(declarator(type, "", "")))))};
@@ -589,18 +589,18 @@ auto c_header_writer::array_struct(const sema::type& type) -> spelled {
     return name;
 }
 
-auto c_header_writer::vector_type(const sema::type& type) -> spelled {
+auto c_header_writer::vector_type(const types::type& type) -> spelled {
     if (const auto known{names_.find(&type)}; known != names_.end()) { return known->second; }
-    const auto& vector{*type.get_data().as_opt<sema::types::vector>()};
+    const auto& vector{*type.get_data().as_opt<types::vector>()};
     const auto  lane_kind{vector.underlying.get_kind()};
-    if (lane_kind != sema::type_kind::INT && lane_kind != sema::type_kind::F32 &&
-        lane_kind != sema::type_kind::F64) {
+    if (lane_kind != types::type_kind::INT && lane_kind != types::type_kind::F32 &&
+        lane_kind != types::type_kind::F64) {
         return stdx::err{fmt::format("'{}' has lanes of '{}', which no C vector holds",
                                      shown(type),
                                      shown(vector.underlying))};
     }
     const auto lane{TRY(base_name(vector.underlying))};
-    const auto bits{sema::vector_bits(vector, static_cast<u32>(layout_.ptr_bytes) * 8)};
+    const auto bits{types::vector_bits(vector, static_cast<u32>(layout_.ptr_bytes) * 8)};
     if (bits != 128 && bits != 256 && bits != 512) {
         return stdx::err{fmt::format(
             "'{}' is {} bits wide, and C compilers agree only on how 128, 256 and 512-bit vectors "
@@ -620,9 +620,9 @@ auto c_header_writer::vector_type(const sema::type& type) -> spelled {
     return name;
 }
 
-auto c_header_writer::nullable_pointer(const sema::type& type) const
-    -> stdx::option<const sema::type&> {
-    const auto un{type.get_data().as_opt<sema::types::union_t>()};
+auto c_header_writer::nullable_pointer(const types::type& type) const
+    -> stdx::option<const types::type&> {
+    const auto un{type.get_data().as_opt<types::union_t>()};
     if (!un || un->is_untagged || un->is_c_abi || un->is_bit_packed()) { return stdx::none; }
     if (std::ranges::any_of(un->fields, [](const auto& field) { return !field.has_value(); })) {
         return stdx::none;
@@ -634,24 +634,24 @@ auto c_header_writer::nullable_pointer(const sema::type& type) const
     // Only a payload that is itself the pointer reads as one from C, null for the other variants
     const auto& payload{*un->fields[filled->data_variant]};
     switch (payload.get_kind()) {
-    case sema::type_kind::POINTER:
-    case sema::type_kind::REFERENCE: return payload;
-    case sema::type_kind::FUNCTION:
-        if (sema::is_erased_fn(payload)) { return stdx::none; }
+    case types::type_kind::POINTER:
+    case types::type_kind::REFERENCE: return payload;
+    case types::type_kind::FUNCTION:
+        if (types::is_erased_fn(payload)) { return stdx::none; }
         return payload;
     default: return stdx::none;
     }
 }
 
-auto c_header_writer::base_name(const sema::type& type) -> spelled {
+auto c_header_writer::base_name(const types::type& type) -> spelled {
     const auto none{
         [&](std::string_view why) { return stdx::err{fmt::format("'{}' {}", shown(type), why)}; }};
 
-    using enum sema::type_kind;
+    using enum types::type_kind;
     switch (type.get_kind()) {
     case INT: {
-        const auto integer{*sema::as_integer(type)};
-        if (integer.c_type != sema::types::c_int_type::NONE) {
+        const auto integer{*types::as_integer(type)};
+        if (integer.c_type != types::c_int_type::NONE) {
             return std::string{c_integer_name(integer.c_type)};
         }
         if (integer.bits != 8 && integer.bits != 16 && integer.bits != 32 && integer.bits != 64) {
@@ -663,12 +663,12 @@ auto c_header_writer::base_name(const sema::type& type) -> spelled {
     case USIZE: return std::string{"size_t"};
     case BOOL:  return std::string{"bool"};
     case F32:   return std::string{"float"};
-    case F64:   return std::string{sema::is_c_longdouble(type) ? "long double" : "double"};
+    case F64:   return std::string{types::is_c_longdouble(type) ? "long double" : "double"};
     case F80:
         if (c_longdouble_bits_ == 80) { return std::string{"long double"}; }
         return none("is a float C has no type for on this target");
     case F128:
-        if (sema::is_c_longdouble(type)) { return std::string{"long double"}; }
+        if (types::is_c_longdouble(type)) { return std::string{"long double"}; }
         return none("is a float C has no standard type for");
     case F16:      return none("is a float C has no standard type for");
     case VOID_:
@@ -704,15 +704,14 @@ auto c_header_writer::convention_macro(ast::calling_convention conv) -> spelled 
     return fmt::format("{}{} ", prefix_, convention_suffix(conv));
 }
 
-auto c_header_writer::by_value(const sema::type& type, std::string inner) -> spelled {
-    if (type.get_kind() != sema::type_kind::ARRAY) {
+auto c_header_writer::by_value(const types::type& type, std::string inner) -> spelled {
+    if (type.get_kind() != types::type_kind::ARRAY) {
         return declarator(type, std::move(inner), "");
     }
     return joined(TRY(array_struct(type)), inner);
 }
 
-auto c_header_writer::function_pointer(const sema::types::function& fn, std::string inner)
-    -> spelled {
+auto c_header_writer::function_pointer(const types::function& fn, std::string inner) -> spelled {
     const auto  convention{TRY(convention_macro(fn.conv))};
     std::string params;
     for (const auto param : fn.params) {
@@ -724,15 +723,15 @@ auto c_header_writer::function_pointer(const sema::types::function& fn, std::str
     return by_value(fn.return_type, fmt::format("({}*{})({})", convention, inner, params));
 }
 
-auto c_header_writer::behind_pointer(const sema::type& pointee,
-                                     std::string       pointed,
-                                     std::string       held) -> spelled {
-    using enum sema::type_kind;
+auto c_header_writer::behind_pointer(const types::type& pointee,
+                                     std::string        pointed,
+                                     std::string        held) -> spelled {
+    using enum types::type_kind;
     const auto kind{pointee.get_kind()};
     if ((kind == STRUCT || kind == UNION) && !nullable_pointer(pointee)) {
         const auto [c_abi, empty]{pointee.get_data().visit(
-            [](const sema::types::struct_t& s) { return std::pair{s.is_c_abi, s.fields.empty()}; },
-            [](const sema::types::union_t& u) { return std::pair{u.is_c_abi, u.fields.empty()}; },
+            [](const types::struct_t& s) { return std::pair{s.is_c_abi, s.fields.empty()}; },
+            [](const types::union_t& u) { return std::pair{u.is_c_abi, u.fields.empty()}; },
             [](const auto&) { return std::pair{false, true}; })};
 
         // Only a type C can lay out is declared in full, any other needs just its name here
@@ -745,27 +744,27 @@ auto c_header_writer::behind_pointer(const sema::type& pointee,
     return declarator(pointee, std::move(pointed), std::move(held));
 }
 
-auto c_header_writer::declarator(const sema::type& type, std::string inner, std::string quals)
+auto c_header_writer::declarator(const types::type& type, std::string inner, std::string quals)
     -> spelled {
     if (const auto pointer{nullable_pointer(type)}) {
         return declarator(*pointer, std::move(inner), std::move(quals));
     }
 
-    using enum sema::type_kind;
+    using enum types::type_kind;
     switch (type.get_kind()) {
     case POINTER:
     case REFERENCE: {
         // Where C's `va_list` is an array of one, a pointer to the storage is the `va_list` passed
-        if (va_list_decays_ && is_va_list(*sema::pointee_of(type))) {
+        if (va_list_decays_ && is_va_list(*types::pointee_of(type))) {
             uses_va_list_ = true;
             return joined(quals + "va_list", inner);
         }
         auto pointed{fmt::format("*{}{}", quals, inner)};
         while (!pointed.empty() && pointed.back() == ' ') { pointed.pop_back(); }
-        return behind_pointer(*sema::pointee_of(type), std::move(pointed), held_qualifiers(type));
+        return behind_pointer(*types::pointee_of(type), std::move(pointed), held_qualifiers(type));
     }
     case ARRAY: {
-        const auto& array{*type.get_data().as_opt<sema::types::array>()};
+        const auto& array{*type.get_data().as_opt<types::array>()};
         // A terminated array holds its terminator as one element more
         const auto count{array.len + (array.null_terminated ? 1 : 0)};
         if (count == 0) {
@@ -775,7 +774,7 @@ auto c_header_writer::declarator(const sema::type& type, std::string inner, std:
         return declarator(array.underlying, fmt::format("{}[{}]", inner, count), std::move(quals));
     }
     case FUNCTION: {
-        const auto& fn{*type.get_data().as_opt<sema::types::function>()};
+        const auto& fn{*type.get_data().as_opt<types::function>()};
         if (fn.erased) {
             return stdx::err{fmt::format("'{}' carries a context pointer beside its code; C "
                                          "calls an 'extern fn'",
@@ -800,7 +799,7 @@ auto c_header_writer::declarator(const sema::type& type, std::string inner, std:
 
 auto c_header_writer::declare_function(const exported& e) -> spelled {
     const auto& fn{*e.fn};
-    const auto& signature{*fn.get_type().get_data().as_opt<sema::types::function>()};
+    const auto& signature{*fn.get_type().get_data().as_opt<types::function>()};
     const auto  convention{TRY(convention_macro(signature.conv))};
 
     // The GIR's parameters carry the names, where they are the signature's own
@@ -830,7 +829,7 @@ auto c_header_writer::declare_function(const exported& e) -> spelled {
 
     // An attribute that C++ spells in brackets has to come before anything else
     std::string leading;
-    if (signature.return_type.get_kind() == sema::type_kind::NORETURN) {
+    if (signature.return_type.get_kind() == types::type_kind::NORETURN) {
         uses_noreturn_ = true;
         leading += fmt::format("{}_NORETURN ", prefix_);
     }

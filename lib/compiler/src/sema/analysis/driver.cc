@@ -35,7 +35,6 @@
 #include "compiler/gir/module.hh"
 #include "compiler/gir/place.hh"
 #include "compiler/gir/verifier.hh" // IWYU pragma: keep
-#include "compiler/ip/index.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/module/stdlib.hh"
 #include "compiler/sema/analysis/analyzer.hh"
@@ -52,13 +51,14 @@
 #include "compiler/sema/peer_type.hh"
 #include "compiler/sema/sema.hh"
 #include "compiler/sema/suppressions.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/kinds.hh"
-#include "compiler/sema/type/ownership.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/sema/unused.hh"
 #include "compiler/sema/warnings.hh"
 #include "compiler/syntax/builtins.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/kinds.hh"
+#include "compiler/types/ownership.hh"
+#include "compiler/types/type.hh"
 #include "decls.hh"
 #include "entry.hh"
 #include "frames.hh"
@@ -284,7 +284,7 @@ auto compilation::prelude_function(std::string_view name, const unit& user, cons
 }
 
 auto compilation::prelude_type(std::string_view name, const unit& user, const source& use)
-    -> result<gsl::not_null<sema::type*>> {
+    -> result<gsl::not_null<types::type*>> {
     const auto value{TRY(prelude_decl(name, user, use))};
     const auto index{value.as_opt<ip::index>()};
     ASSERT(index && constants().is_type(*index), "the `builtin` module's named types are types");
@@ -419,31 +419,31 @@ auto compilation::finish_indexes() -> void {
     }
 }
 
-auto compilation::layout_settled(const sema::type& type) -> bool {
+auto compilation::layout_settled(const types::type& type) -> bool {
     // The types a by-value part reaches, or none when one's fields aren't resolved yet
     const auto parts_of{
-        [&](const sema::type& t) -> stdx::option<std::vector<gsl::not_null<const sema::type*>>> {
+        [&](const types::type& t) -> stdx::option<std::vector<gsl::not_null<const types::type*>>> {
             const auto& data{t.get_data()};
-            if (const auto arr{data.as_opt<sema::types::array>()}) {
-                return std::vector<gsl::not_null<const sema::type*>>{&arr->underlying};
+            if (const auto arr{data.as_opt<types::array>()}) {
+                return std::vector<gsl::not_null<const types::type*>>{&arr->underlying};
             }
             const auto kind{t.get_kind()};
             // A frame is laid out once its body was split, which a failed body never is
-            if (kind == sema::type_kind::FRAME) {
-                const auto layout{sema::frame_layout(t)};
+            if (kind == types::type_kind::FRAME) {
+                const auto layout{types::frame_layout(t)};
                 if (!layout) { return stdx::none; }
-                return std::vector<gsl::not_null<const sema::type*>>{&*layout};
+                return std::vector<gsl::not_null<const types::type*>>{&*layout};
             }
-            const bool nominal{kind == sema::type_kind::STRUCT || kind == sema::type_kind::UNION ||
-                               kind == sema::type_kind::ENUM};
-            if (!nominal) { return std::vector<gsl::not_null<const sema::type*>>{}; }
+            const bool nominal{kind == types::type_kind::STRUCT ||
+                               kind == types::type_kind::UNION || kind == types::type_kind::ENUM};
+            if (!nominal) { return std::vector<gsl::not_null<const types::type*>>{}; }
             // A tuple a builtin made, as a frame's layout is, has no declaration to resolve
             const auto n{nominal_of(t)};
-            const auto tuple{data.as_opt<sema::types::struct_t>()};
+            const auto tuple{data.as_opt<types::struct_t>()};
             const bool anonymous{!n && tuple && tuple->is_tuple};
             if (!anonymous && (!n || n->state != nominal_state::RESOLVED)) { return stdx::none; }
 
-            std::vector<gsl::not_null<const sema::type*>> parts;
+            std::vector<gsl::not_null<const types::type*>> parts;
             const auto                                    add{[&](const auto& fields) {
                 for (const auto field : fields) {
                     if (!field) { return false; }
@@ -451,26 +451,26 @@ auto compilation::layout_settled(const sema::type& type) -> bool {
                 }
                 return true;
             }};
-            if (const auto st{data.as_opt<sema::types::struct_t>()}) {
+            if (const auto st{data.as_opt<types::struct_t>()}) {
                 if (!add(st->fields)) { return stdx::none; }
-            } else if (const auto ut{data.as_opt<sema::types::union_t>()}) {
+            } else if (const auto ut{data.as_opt<types::union_t>()}) {
                 if (!add(ut->fields)) { return stdx::none; }
-            } else if (!data.is<sema::types::enum_t>()) {
+            } else if (!data.is<types::enum_t>()) {
                 return stdx::none;
             }
             return parts;
         }};
 
     struct frame {
-        gsl::not_null<const sema::type*>              type;
-        std::vector<gsl::not_null<const sema::type*>> parts;
+        gsl::not_null<const types::type*>              type;
+        std::vector<gsl::not_null<const types::type*>> parts;
         usize                                         next{0};
     };
     std::vector<frame>                                             stack;
-    ankerl::unordered_dense::set<gsl::not_null<const sema::type*>> open;
-    ankerl::unordered_dense::set<gsl::not_null<const sema::type*>> settled;
+    ankerl::unordered_dense::set<gsl::not_null<const types::type*>> open;
+    ankerl::unordered_dense::set<gsl::not_null<const types::type*>> settled;
 
-    const auto enter{[&](const sema::type& t) {
+    const auto enter{[&](const types::type& t) {
         // Prevent a cycle by not rechecking a type
         if (settled.contains(&t)) { return true; }
 
@@ -669,10 +669,10 @@ auto compilation::settle_frames() -> void {
     // Settling a frame analyzes its body, which may make more generators
     for (usize settled{0}; settled != generators_.size();) {
         settled = generators_.size();
-        std::vector<gsl::not_null<const sema::type*>> frames;
+        std::vector<gsl::not_null<const types::type*>> frames;
         frames.reserve(settled);
         for (const auto& [frame, gen] : generators_) { frames.emplace_back(frame); }
-        for (const auto frame : frames) { DISCARD(sema::frame_layout(*frame)); }
+        for (const auto frame : frames) { DISCARD(types::frame_layout(*frame)); }
     }
 }
 
@@ -838,21 +838,21 @@ auto compilation::settle_comptime_only(instance& fn, const unit& u, const source
     const auto untyped_instance{[&](const nominal& n) {
         return n.creator && std::ranges::any_of(n.creator->bindings, [&](const param_binding& b) {
                    return b.value && constants().is_type(*b.value) &&
-                          sema::is_comptime_numeric(constants().type_at(*b.value).get_kind());
+                          types::is_comptime_numeric(constants().type_at(*b.value).get_kind());
                });
     }};
-    const auto holding{[&](sema::type& type) -> result<bool> {
+    const auto holding{[&](types::type& type) -> result<bool> {
         const auto n{nominal_of(type)};
         if (n && n->state == nominal_state::DECLARED) { TRY(require_fields(u, use, type)); }
-        return holds_types(type) || sema::is_comptime_numeric(type.get_kind()) ||
+        return holds_types(type) || types::is_comptime_numeric(type.get_kind()) ||
                (n && untyped_instance(*n));
     }};
     bool       only{TRY(holding(*fn.return_type))};
     for (usize i{0}; i < fn.params.size() && !only; ++i) {
         // A type parameter's value is already bound, and `&self` reads through to its type
         auto& param{*fn.params[i]};
-        if (!fn.bindings.empty() && param.get_kind() == sema::type_kind::TYPE) { continue; }
-        const auto pointee{sema::pointee_of(param)};
+        if (!fn.bindings.empty() && param.get_kind() == types::type_kind::TYPE) { continue; }
+        const auto pointee{types::pointee_of(param)};
         only = TRY(holding(pointee ? *pointee : param));
     }
     if (!fn.sealed) { fn.comptime_only = only; }
@@ -861,7 +861,7 @@ auto compilation::settle_comptime_only(instance& fn, const unit& u, const source
 
 auto compilation::infer_return(instance& fn, const unit& caller, const source& use)
     -> result<void> {
-    if (!fn.infers_return || fn.return_type->get_kind() != sema::type_kind::AUTO) { return {}; }
+    if (!fn.infers_return || fn.return_type->get_kind() != types::type_kind::AUTO) { return {}; }
     if (body_analyzed(fn)) {
         return report(caller,
                       use,
@@ -917,8 +917,8 @@ auto compilation::infer_peer_return(instance& fn) -> result<void> {
     gir::function scratch{ctx_.arena,
                           constants(),
                           std::string{},
-                          ctx_.get_builtin_resolved_type(sema::type_kind::VOID_)};
-    std::vector<gsl::not_null<sema::type*>> types;
+                          ctx_.get_builtin_resolved_type(types::type_kind::VOID_)};
+    std::vector<gsl::not_null<types::type*>> types;
     {
         const auto before{speculate()};
         analyzer   a{*this, *fn.owner, fn, scratch};
@@ -938,7 +938,7 @@ auto compilation::infer_peer_return(instance& fn) -> result<void> {
 auto compilation::analyze_body(instance& fn) -> result<void> {
     PROFILE_FUNCTION();
     // A parent settles the return type of every function it makes, so none is left to infer here
-    const bool infers{fn.infers_return && fn.return_type->get_kind() == sema::type_kind::AUTO};
+    const bool infers{fn.infers_return && fn.return_type->get_kind() == types::type_kind::AUTO};
     ASSERT(!fn.sealed || !infers, "a sealed function's return type is already inferred");
     if (fn.sealed) {
         if (infers) { return stdx::err{stop::POISON}; }
@@ -953,18 +953,18 @@ auto compilation::analyze_body(instance& fn) -> result<void> {
     const auto binds_untyped{std::ranges::any_of(fn.bindings, [&](const param_binding& b) {
         if (!b.value || constants().is_type(*b.value)) { return false; }
         const auto type{constants().value_at(*b.value).type};
-        return type && sema::is_comptime_numeric(type->get_kind());
+        return type && types::is_comptime_numeric(type->get_kind());
     })};
-    if (fn.infers_return && fn.return_type->get_kind() == sema::type_kind::AUTO &&
+    if (fn.infers_return && fn.return_type->get_kind() == types::type_kind::AUTO &&
         (binds_untyped || returns_untyped(*fn.owner->uir, fn.func))) {
         TRY(infer_peer_return(fn));
     }
 
-    const auto variadic{fn.type->get_data().as_opt<sema::types::function>().transform(
-        [](const sema::types::function& sig) { return sig.is_variadic; })};
+    const auto variadic{fn.type->get_data().as_opt<types::function>().transform(
+        [](const types::function& sig) { return sig.is_variadic; })};
     auto&      gir_fn{gir_.add_function(
         fn.symbol, *TRY(gir_type(fn)), false, false, variadic.value_or(false), fn.linkage)};
-    if (const auto sig{fn.type->get_data().as_opt<sema::types::function>()}) {
+    if (const auto sig{fn.type->get_data().as_opt<types::function>()}) {
         gir_fn.set_calling_conv(sig->conv);
     }
 
@@ -978,10 +978,10 @@ auto compilation::analyze_body(instance& fn) -> result<void> {
     const auto at{location_of(*fn.owner, fn.owner->uir->src_of(fn.func)).one_based()};
     gir_fn.set_location(static_cast<u32>(at.line), static_cast<u32>(at.column));
     if (fn.generator) { return comp::generators{*this}.analyze_generator(fn, gir_fn); }
-    const auto pattern{fn.return_type->get_data().as_opt<sema::types::ctor_pattern>()};
+    const auto pattern{fn.return_type->get_data().as_opt<types::ctor_pattern>()};
     analyzer   a{*this, *fn.owner, fn, gir_fn};
     const auto analyzed{a.analyze_function()};
-    if (pattern && analyzed && fn.return_type->get_kind() != sema::type_kind::AUTO) {
+    if (pattern && analyzed && fn.return_type->get_kind() != types::type_kind::AUTO) {
         if (const auto why{
                 comp::generics{*this}.ctor_pattern_mismatch(*pattern, *fn.return_type)}) {
             return report(*fn.owner,
@@ -997,7 +997,7 @@ auto compilation::analyze_body(instance& fn) -> result<void> {
     if (fn.infers_return && !fn.sealed) {
         auto span{ctx_.pool.get_many_unsafe(fn.params.size())};
         for (usize i{0}; i < fn.params.size(); ++i) { span[i] = fn.params[i]; }
-        const auto conv{fn.type->get_data().as<sema::types::function>().conv};
+        const auto conv{fn.type->get_data().as<types::function>().conv};
         fn.type = &ctx_.get_function(span, *fn.return_type, false, conv, false);
         if (fn.env) { fn.type = &with_environment(*fn.type, *fn.env->type); }
         gir_fn.set_type(*TRY(gir_type(fn)));
@@ -1154,7 +1154,7 @@ auto compilation::function_named(std::string_view symbol) -> stdx::option<instan
     return stdx::none;
 }
 
-auto compilation::local_constant_global(ip::index value, sema::type& type) -> std::string_view {
+auto compilation::local_constant_global(ip::index value, types::type& type) -> std::string_view {
     if (const auto held{local_constant_globals_.find(value)};
         held != local_constant_globals_.end()) {
         return held->second;

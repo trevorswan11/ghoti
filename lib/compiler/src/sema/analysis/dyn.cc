@@ -20,8 +20,6 @@
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/gir/instruction.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/sema/analysis/analyzer.hh"
@@ -31,9 +29,11 @@
 #include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/kinds.hh"
+#include "compiler/types/type.hh"
 #include "conformance.hh"
 #include "entry.hh"
 #include "impls.hh"
@@ -49,9 +49,9 @@ constexpr u64 DYN_DATA_FIELD{0};
 constexpr u64 DYN_VTABLE_FIELD{1};
 
 // The `dyn I` a pointer or reference points at, if it points at one
-[[nodiscard]] auto dyn_behind(const sema::type& t) -> stdx::option<sema::type&> {
-    const auto pointee{sema::pointee_of(t)};
-    if (!pointee || pointee->get_kind() != sema::type_kind::DYN) { return stdx::none; }
+[[nodiscard]] auto dyn_behind(const types::type& t) -> stdx::option<types::type&> {
+    const auto pointee{types::pointee_of(t)};
+    if (!pointee || pointee->get_kind() != types::type_kind::DYN) { return stdx::none; }
     return *pointee;
 }
 
@@ -244,7 +244,7 @@ auto comp::dyn::method_requirement_path(nominal& iface, std::string_view name)
     });
 }
 
-auto comp::dyn::interface_requirement_path(nominal& iface, const sema::type& wanted)
+auto comp::dyn::interface_requirement_path(nominal& iface, const types::type& wanted)
     -> stdx::option<std::vector<usize>> {
     return requirement_path(c_, iface, [&](nominal& n) { return n.type.get() == &wanted; });
 }
@@ -366,7 +366,7 @@ auto dyn_objects::assoc_bindings(inst_id inst, std::string_view what) -> result<
     }
 
     auto& ctx{a_.comp_.ctx()};
-    if (iface.get_kind() != sema::type_kind::INTERFACE) {
+    if (iface.get_kind() != types::type_kind::INTERFACE) {
         if (iface.is_poison()) { return stdx::err{stop::POISON}; }
         return a_.comp_.report(a_.u_,
                                src,
@@ -376,7 +376,7 @@ auto dyn_objects::assoc_bindings(inst_id inst, std::string_view what) -> result<
                                            ctx.type_display_name(iface)));
     }
 
-    const auto& names{iface.get_data().as<sema::types::interface_t>().assoc_type_names};
+    const auto& names{iface.get_data().as<types::interface_t>().assoc_type_names};
     for (const auto& [name, type] : bound.bindings) {
         if (!std::ranges::contains(names, name)) {
             return a_.comp_.report(a_.u_,
@@ -397,9 +397,9 @@ auto dyn_objects::analyze_bound_type(inst_id inst) -> result<operand> {
 
     // Kept in interface order under the interface's own names, so equal bounds intern alike
     std::vector<std::string_view>           names;
-    std::vector<gsl::not_null<sema::type*>> types;
+    std::vector<gsl::not_null<types::type*>> types;
     const auto                              latest_first{std::views::reverse(bound.bindings)};
-    for (const auto name : iface.get_data().as<sema::types::interface_t>().assoc_type_names) {
+    for (const auto name : iface.get_data().as<types::interface_t>().assoc_type_names) {
         const auto written{std::ranges::find(latest_first, name, &bound_interface::binding::first)};
         if (written == latest_first.end()) { continue; }
         names.emplace_back(name);
@@ -417,7 +417,7 @@ auto dyn_objects::analyze_dyn_type(inst_id inst) -> result<operand> {
     auto&      ctx{a_.comp_.ctx()};
     const auto n{a_.comp_.nominal_of(iface)};
     ASSERT(n, "Sema declares every nominal type it reaches");
-    const auto& names{iface.get_data().as<sema::types::interface_t>().assoc_type_names};
+    const auto& names{iface.get_data().as<types::interface_t>().assoc_type_names};
     const auto  iface_name{ctx.type_display_name(iface)};
 
     // A call through a `dyn` passes only a pointer, so no method may take `self` by value
@@ -462,7 +462,7 @@ auto dyn_objects::analyze_dyn_type(inst_id inst) -> result<operand> {
     }
 
     // Each associated type is bound as written, else to its default
-    const auto written{[&](std::string_view name) -> stdx::option<sema::type&> {
+    const auto written{[&](std::string_view name) -> stdx::option<types::type&> {
         for (const auto& [bound_name, type] : std::views::reverse(bound)) {
             if (bound_name == name) { return *type; }
         }
@@ -532,7 +532,7 @@ auto dyn_objects::comptime_dyn_table(const operand& op, u64 slot) -> stdx::optio
     return table->slots[slot_idx];
 }
 
-auto dyn_objects::runtime_dyn(const ip::dyn_value& dyn, sema::type& type, const source& src)
+auto dyn_objects::runtime_dyn(const ip::dyn_value& dyn, types::type& type, const source& src)
     -> result<gir::value> {
     if (dyn.object) {
         const auto built{TRY(coerce_to_dyn(operand{*dyn.object}, type, src))};
@@ -541,27 +541,27 @@ auto dyn_objects::runtime_dyn(const ip::dyn_value& dyn, sema::type& type, const 
 
     // A global's `dyn` reads the global where it lives
     auto&      ctx{a_.comp_.ctx()};
-    auto&      opaque_ptr{ctx.get_pointer(sema::types::mut::CONSTANT,
-                                          ctx.get_builtin_resolved_type(sema::type_kind::OPAQUE))};
+    auto&      opaque_ptr{ctx.get_pointer(types::mut::CONSTANT,
+                                          ctx.get_builtin_resolved_type(types::type_kind::OPAQUE))};
     const auto data{a_.builder_.emit_global_addr(dyn.data_symbol, opaque_ptr, true)};
     return fat_dyn(gir::value{data, opaque_ptr}, dyn.vtable_symbol, type);
 }
 
-auto dyn_objects::coerce_to_dyn(const operand& op, sema::type& target, const source& src)
+auto dyn_objects::coerce_to_dyn(const operand& op, types::type& target, const source& src)
     -> result<stdx::option<operand>> {
     const auto dyn{dyn_behind(target)};
     if (!dyn) { return stdx::option<operand>{}; }
     auto& from{a_.type_of(op)};
     // A builtin type an impl gives the interface becomes a `dyn` like a nominal one
-    const auto concrete{sema::pointee_of(from)};
+    const auto concrete{types::pointee_of(from)};
     if (!concrete) { return stdx::option<operand>{}; }
 
     // A `dyn` of an interface requiring the target's becomes one of the target's
-    if (concrete->get_kind() == sema::type_kind::DYN) {
-        auto&      wanted{dyn->get_data().as<sema::types::dyn_t>().interface};
+    if (concrete->get_kind() == types::type_kind::DYN) {
+        auto&      wanted{dyn->get_data().as<types::dyn_t>().interface};
         const auto from_iface{
-            a_.comp_.nominal_of(concrete->get_data().as<sema::types::dyn_t>().interface)};
-        if (&wanted == &concrete->get_data().as<sema::types::dyn_t>().interface || !from_iface ||
+            a_.comp_.nominal_of(concrete->get_data().as<types::dyn_t>().interface)};
+        if (&wanted == &concrete->get_data().as<types::dyn_t>().interface || !from_iface ||
             (!target.is_constant() && !target.is_poly() &&
              (from.is_constant() || from.is_poly()))) {
             return stdx::option<operand>{};
@@ -578,7 +578,7 @@ auto dyn_objects::coerce_to_dyn(const operand& op, sema::type& target, const sou
         return stdx::option<operand>{};
     }
 
-    auto&      iface{dyn->get_data().as<sema::types::dyn_t>().interface};
+    auto&      iface{dyn->get_data().as<types::dyn_t>().interface};
     const auto applied{TRY(comp::impls{a_.comp_}.impl_for(*concrete, iface))};
     // A pointer's type alone admits any aggregate, so the missing impl is reported here
     if (!applied) {
@@ -594,8 +594,8 @@ auto dyn_objects::coerce_to_dyn(const operand& op, sema::type& target, const sou
     }
 
     // Each associated type the `dyn` pins must be the one the impl binds
-    const auto& bound{dyn->get_data().as<sema::types::dyn_t>().assoc_bindings};
-    const auto& names{iface.get_data().as<sema::types::interface_t>().assoc_type_names};
+    const auto& bound{dyn->get_data().as<types::dyn_t>().assoc_bindings};
+    const auto& names{iface.get_data().as<types::interface_t>().assoc_type_names};
     if (!bound.empty()) {
         const auto iface_nominal{a_.comp_.nominal_of(iface)};
         ASSERT(iface_nominal, "Sema declares every nominal type it reaches");
@@ -644,13 +644,13 @@ auto dyn_objects::coerce_to_dyn(const operand& op, sema::type& target, const sou
     return stdx::option<operand>{operand{fat_dyn(TRY(a_.as_runtime(op, src)), vtable, target)}};
 }
 
-auto dyn_objects::fat_dyn(const gir::value& data, std::string_view vtable, sema::type& target)
+auto dyn_objects::fat_dyn(const gir::value& data, std::string_view vtable, types::type& target)
     -> gir::value {
     // `{ data, vtable }` is built in a slot typed by the bare `dyn`, then read out
     auto&      dyn{*dyn_behind(target)};
     auto&      ctx{a_.comp_.ctx()};
-    auto&      opaque_ptr{ctx.get_pointer(sema::types::mut::CONSTANT,
-                                          ctx.get_builtin_resolved_type(sema::type_kind::OPAQUE))};
+    auto&      opaque_ptr{ctx.get_pointer(types::mut::CONSTANT,
+                                          ctx.get_builtin_resolved_type(types::type_kind::OPAQUE))};
     const auto table{a_.builder_.emit_global_addr(std::string{vtable}, opaque_ptr, true)};
     const auto slot{a_.builder_.emit_alloca(dyn)};
     const auto data_at{a_.builder_.emit_get_element_ptr(
@@ -664,12 +664,12 @@ auto dyn_objects::fat_dyn(const gir::value& data, std::string_view vtable, sema:
     return gir::value{a_.builder_.emit_load(gir::value{slot, dyn}, target), target};
 }
 
-auto dyn_objects::fat_dyn_with(const gir::value& data, const gir::value& table, sema::type& target)
+auto dyn_objects::fat_dyn_with(const gir::value& data, const gir::value& table, types::type& target)
     -> gir::value {
     auto&      dyn{*dyn_behind(target)};
     auto&      ctx{a_.comp_.ctx()};
-    auto&      opaque_ptr{ctx.get_pointer(sema::types::mut::CONSTANT,
-                                          ctx.get_builtin_resolved_type(sema::type_kind::OPAQUE))};
+    auto&      opaque_ptr{ctx.get_pointer(types::mut::CONSTANT,
+                                          ctx.get_builtin_resolved_type(types::type_kind::OPAQUE))};
     const auto slot{a_.builder_.emit_alloca(dyn)};
     const auto data_at{a_.builder_.emit_get_element_ptr(
         gir::value{slot, dyn}, {a_.usize_constant(DYN_DATA_FIELD)}, opaque_ptr)};
@@ -682,19 +682,18 @@ auto dyn_objects::fat_dyn_with(const gir::value& data, const gir::value& table, 
     return gir::value{a_.builder_.emit_load(gir::value{slot, dyn}, target), target};
 }
 
-auto dyn_objects::super_dyn_type(sema::type&   object_type,
-                                 sema::type&   from,
-                                 sema::type&   iface,
-                                 const source& src) -> result<gsl::not_null<sema::type*>> {
+auto dyn_objects::super_dyn_type(types::type&  object_type,
+                                 types::type&  from,
+                                 types::type&  iface,
+                                 const source& src) -> result<gsl::not_null<types::type*>> {
     auto&      ctx{a_.comp_.ctx()};
     const auto n{a_.comp_.nominal_of(iface)};
     ASSERT(n, "Sema declares every nominal type it reaches");
 
     // Each associated type keeps the binding the `dyn` gave it by name, else takes its default
-    const auto& names{iface.get_data().as<sema::types::interface_t>().assoc_type_names};
-    const auto& from_dyn{from.get_data().as<sema::types::dyn_t>()};
-    const auto& from_names{
-        from_dyn.interface.get_data().as<sema::types::interface_t>().assoc_type_names};
+    const auto& names{iface.get_data().as<types::interface_t>().assoc_type_names};
+    const auto& from_dyn{from.get_data().as<types::dyn_t>()};
+    const auto& from_names{from_dyn.interface.get_data().as<types::interface_t>().assoc_type_names};
     auto bindings{ctx.pool.get_many_unsafe(names.size())};
     for (usize i{0}; i < names.size(); ++i) {
         const auto at{std::ranges::find(from_names, names[i])};
@@ -708,10 +707,10 @@ auto dyn_objects::super_dyn_type(sema::type&   object_type,
     }
 
     auto&      dyn{ctx.get_dyn(iface, bindings)};
-    const auto mut{object_type.is_constant() ? sema::types::mut::CONSTANT
-                   : object_type.is_poly()   ? sema::types::mut::POLY
-                                             : sema::types::mut::MUTABLE};
-    if (object_type.get_kind() == sema::type_kind::REFERENCE) {
+    const auto mut{object_type.is_constant() ? types::mut::CONSTANT
+                   : object_type.is_poly()   ? types::mut::POLY
+                                             : types::mut::MUTABLE};
+    if (object_type.get_kind() == types::type_kind::REFERENCE) {
         return &ctx.get_reference(mut, dyn);
     }
     return &ctx.get_pointer(mut, dyn);
@@ -723,7 +722,7 @@ auto dyn_objects::upcast_dyn(const operand& object, gsl::span<const usize> path,
     for (const auto step : path) {
         auto&      object_type{a_.type_of(current)};
         auto&      dyn{*dyn_behind(object_type)};
-        auto&      iface_type{dyn.get_data().as<sema::types::dyn_t>().interface};
+        auto&      iface_type{dyn.get_data().as<types::dyn_t>().interface};
         const auto iface{a_.comp_.nominal_of(iface_type)};
         ASSERT(iface, "Sema declares every nominal type it reaches");
         const auto required{comp::conformance{a_.comp_}.interface_requirements(*iface)};
@@ -770,10 +769,10 @@ auto dyn_objects::upcast_dyn(const operand& object, gsl::span<const usize> path,
     return current;
 }
 
-auto dyn_objects::dyn_interface(sema::type& t) -> stdx::option<sema::type&> {
+auto dyn_objects::dyn_interface(types::type& t) -> stdx::option<types::type&> {
     const auto dyn{dyn_behind(t)};
     if (!dyn) { return stdx::none; }
-    return dyn->get_data().as<sema::types::dyn_t>().interface;
+    return dyn->get_data().as<types::dyn_t>().interface;
 }
 
 auto dyn_objects::call_dyn(inst_id              call,
@@ -785,7 +784,7 @@ auto dyn_objects::call_dyn(inst_id              call,
     const auto dyn{dyn_behind(fat_type)};
     if (!dyn) { return stdx::option<operand>{}; }
 
-    auto&      iface_type{dyn->get_data().as<sema::types::dyn_t>().interface};
+    auto&      iface_type{dyn->get_data().as<types::dyn_t>().interface};
     const auto iface{a_.comp_.nominal_of(iface_type)};
     ASSERT(iface, "Sema declares every nominal type it reaches");
 
@@ -819,7 +818,7 @@ auto dyn_objects::call_dyn(inst_id              call,
     // A `dyn` built at compile time keeps its object, so the call goes straight to the impl
     if (const auto held{comptime_dyn_object(object)}) {
         auto&      pool{a_.comp_.constants()};
-        auto&      concrete{*sema::pointee_of(*pool.value_at(*held).type)};
+        auto&      concrete{*types::pointee_of(*pool.value_at(*held).type)};
         const auto applied{TRY(comp::impls{a_.comp_}.impl_for(concrete, iface_type))};
         ASSERT(applied, "a compile-time `dyn` was built from its impl");
         std::vector<operand> values;
@@ -882,8 +881,8 @@ auto dyn_objects::call_dyn(inst_id              call,
     analyzer sig{a_.comp_, owner};
     // An associated type the `dyn` binds is that binding, any other its default
     if (slot != methods.end() && slot->closure) {
-        const auto&   bound{dyn->get_data().as<sema::types::dyn_t>().assoc_bindings};
-        const auto&   names{iface_type.get_data().as<sema::types::interface_t>().assoc_type_names};
+        const auto&   bound{dyn->get_data().as<types::dyn_t>().assoc_bindings};
+        const auto&   names{iface_type.get_data().as<types::interface_t>().assoc_type_names};
         record_reader closure_rec{m, m.data_of(*slot->closure).pl.extra};
         std::vector<ip::index> captures;
         closure_rec.skip_ref();
@@ -923,7 +922,7 @@ auto dyn_objects::call_dyn(inst_id              call,
     }()};
     if (!loaded) { return stdx::err{loaded.error()}; }
     std::vector<gir::value>  values;
-    std::vector<sema::type*> param_types{&loaded->data.type.value()};
+    std::vector<types::type*> param_types{&loaded->data.type.value()};
     values.emplace_back(loaded->data);
     // A later type may ask a parameter's type but never its value, `self`'s included
     sig.bind(params[0], operand{gir::value{gir::local_id{}, *loaded->data.type}});
@@ -956,12 +955,12 @@ auto dyn_objects::call_dyn(inst_id              call,
 }
 
 auto dyn_objects::load_dyn_entry(const operand& object,
-                                 sema::type&    dyn,
+                                 types::type&   dyn,
                                  u64            index,
                                  const source&  src) -> result<dyn_entry> {
     auto&      ctx{a_.comp_.ctx()};
-    auto&      opaque_ptr{ctx.get_pointer(sema::types::mut::CONSTANT,
-                                          ctx.get_builtin_resolved_type(sema::type_kind::OPAQUE))};
+    auto&      opaque_ptr{ctx.get_pointer(types::mut::CONSTANT,
+                                          ctx.get_builtin_resolved_type(types::type_kind::OPAQUE))};
     const auto spilled{TRY(spill_dyn(object, dyn, src))};
     const auto data_at{
         a_.builder_.emit_get_element_ptr(spilled, {a_.usize_constant(DYN_DATA_FIELD)}, opaque_ptr)};
@@ -970,14 +969,14 @@ auto dyn_objects::load_dyn_entry(const operand& object,
     const auto data{a_.builder_.emit_load(gir::value{data_at, opaque_ptr}, opaque_ptr)};
     const auto table{a_.builder_.emit_load(gir::value{table_at, opaque_ptr}, opaque_ptr)};
     // The table is an array of code pointers
-    auto&      table_ptr{ctx.get_pointer(sema::types::mut::CONSTANT, opaque_ptr)};
+    auto&      table_ptr{ctx.get_pointer(types::mut::CONSTANT, opaque_ptr)};
     const auto entry_at{a_.builder_.emit_get_element_ptr(
         gir::value{table, table_ptr}, {a_.usize_constant(index)}, opaque_ptr)};
     const auto entry{a_.builder_.emit_load(gir::value{entry_at, opaque_ptr}, opaque_ptr)};
     return dyn_entry{.data = gir::value{data, opaque_ptr}, .entry = gir::value{entry, opaque_ptr}};
 }
 
-auto dyn_objects::spill_dyn(const operand& object, sema::type& dyn, const source& src)
+auto dyn_objects::spill_dyn(const operand& object, types::type& dyn, const source& src)
     -> result<gir::value> {
     // A field holding the `dyn` is read from where it lives
     const auto fat{TRY([&] -> result<gir::value> {
@@ -1002,7 +1001,7 @@ auto dyn_objects::builtin_dyn_cast(inst_id inst, gsl::span<const ref> args, cons
                        src);
 }
 
-auto dyn_objects::dyn_cast_to(sema::type&   target,
+auto dyn_objects::dyn_cast_to(types::type&  target,
                               bool          inferred,
                               const source& target_at,
                               ref           object_ref,
@@ -1023,19 +1022,19 @@ auto dyn_objects::dyn_cast_to(sema::type&   target,
 
     // An inferred cast finds its concrete type in the `Option(&T)` the context wants
     if (inferred) { TRY(a_.comp_.require_fields(a_.u_, target_at, target)); }
-    const auto wanted{[&] -> stdx::option<sema::type&> {
+    const auto wanted{[&] -> stdx::option<types::type&> {
         if (!inferred) { return stdx::none; }
-        const auto ut{target.get_data().as_opt<sema::types::union_t>()};
+        const auto ut{target.get_data().as_opt<types::union_t>()};
         if (!ut || ut->is_untagged) { return stdx::none; }
         const auto some{std::ranges::find(ut->field_names, "some")};
         if (some == ut->field_names.end()) { return stdx::none; }
         auto& held{ut->type_at(static_cast<usize>(some - ut->field_names.begin()))};
-        if (held.get_kind() != sema::type_kind::REFERENCE) { return stdx::none; }
+        if (held.get_kind() != types::type_kind::REFERENCE) { return stdx::none; }
         return held;
     }()};
-    auto       concrete{[&] -> stdx::option<sema::type&> {
+    auto       concrete{[&] -> stdx::option<types::type&> {
         if (!inferred) { return target; }
-        return wanted ? sema::pointee_of(*wanted) : stdx::none;
+        return wanted ? types::pointee_of(*wanted) : stdx::none;
     }()};
     if (!concrete) {
         return a_.comp_.report(a_.u_,
@@ -1047,8 +1046,8 @@ auto dyn_objects::dyn_cast_to(sema::type&   target,
     }
 
     // The object a `dyn` erased is a concrete type, never another `dyn`
-    auto& iface{dyn->get_data().as<sema::types::dyn_t>().interface};
-    if (concrete->get_kind() == sema::type_kind::DYN) {
+    auto& iface{dyn->get_data().as<types::dyn_t>().interface};
+    if (concrete->get_kind() == types::type_kind::DYN) {
         return a_.comp_.report(
             a_.u_,
             target_at,
@@ -1063,10 +1062,10 @@ auto dyn_objects::dyn_cast_to(sema::type&   target,
     const auto applied{TRY(comp::impls{a_.comp_}.impl_for(*concrete, iface))};
     if (!applied) {
         // `@dynCast(^T, w)` was the old form, which named the pointer and not the type
-        const auto pointee{sema::pointee_of(*concrete)};
-        const bool old_form{pointee && pointee->get_kind() != sema::type_kind::DYN &&
-                            (concrete->get_kind() == sema::type_kind::POINTER ||
-                             concrete->get_kind() == sema::type_kind::REFERENCE) &&
+        const auto pointee{types::pointee_of(*concrete)};
+        const bool old_form{pointee && pointee->get_kind() != types::type_kind::DYN &&
+                            (concrete->get_kind() == types::type_kind::POINTER ||
+                             concrete->get_kind() == types::type_kind::REFERENCE) &&
                             TRY(comp::impls{a_.comp_}.impl_for(*pointee, iface))};
         return a_.comp_.report(a_.u_,
                                target_at,
@@ -1083,13 +1082,13 @@ auto dyn_objects::dyn_cast_to(sema::type&   target,
     }
 
     // The reference keeps the source's mutability or gives up writing when the context only reads
-    const auto mutability{from.is_poly()       ? sema::types::mut::CONSTANT | sema::types::mut::POLY
-                          : from.is_constant() ? sema::types::mut::CONSTANT
-                                               : sema::types::mut::mutability_modifiers{}};
+    const auto  mutability{from.is_poly()       ? types::mut::CONSTANT | types::mut::POLY
+                           : from.is_constant() ? types::mut::CONSTANT
+                                                : types::mut::mutability_modifiers{}};
     const bool reads_only{wanted && wanted->is_constant() && !wanted->is_poly()};
-    auto& held{ctx.get_reference(reads_only ? sema::types::mut::CONSTANT : mutability, *concrete)};
+    auto&       held{ctx.get_reference(reads_only ? types::mut::CONSTANT : mutability, *concrete)};
     auto& option{*TRY(a_.option_of(held, src))};
-    const auto& ut{option.get_data().as<sema::types::union_t>()};
+    const auto& ut{option.get_data().as<types::union_t>()};
     const auto  variant{[&](std::string_view name) {
         return static_cast<usize>(std::ranges::find(ut.field_names, name) - ut.field_names.begin());
     }};
@@ -1118,9 +1117,9 @@ auto dyn_objects::dyn_cast_to(sema::type&   target,
 
     TRY(a_.require_runtime(src));
     // A `dyn` holds a `T` exactly when its vtable is the one `T`'s program-wide impl made
-    auto&      opaque_ptr{ctx.get_pointer(sema::types::mut::CONSTANT,
-                                          ctx.get_builtin_resolved_type(sema::type_kind::OPAQUE))};
-    auto&      bool_type{a_.builtin(sema::type_kind::BOOL)};
+    auto&      opaque_ptr{ctx.get_pointer(types::mut::CONSTANT,
+                                          ctx.get_builtin_resolved_type(types::type_kind::OPAQUE))};
+    auto&      bool_type{a_.builtin(types::type_kind::BOOL)};
     const auto vtable{TRY(comp::dyn{a_.comp_}.vtable_for(*applied))};
     const auto spilled{TRY(spill_dyn(object, *dyn, src))};
     const auto data_at{
@@ -1159,8 +1158,8 @@ auto dyn_objects::dyn_cast_to(sema::type&   target,
     return a_.coerce_to(result, target, src, {.what = use_site::kind::STORE});
 }
 
-auto analyzer::option_of(sema::type& held, const source& src)
-    -> result<gsl::not_null<sema::type*>> {
+auto analyzer::option_of(types::type& held, const source& src)
+    -> result<gsl::not_null<types::type*>> {
     const auto ctor{TRY(comp_.prelude_decl("Option", u_, src))};
     const auto generic{ctor.as_opt<generic_ref>()};
     ASSERT(generic, "`builtin.Option` is a generic function");
@@ -1189,7 +1188,7 @@ void dyn_objects::prepare_dyn_call(inst_id call) {
     const auto written{rec.refs_field().size()};
 
     // Only a call the vtable can make is prepared, so a bad one still reports at the call
-    const auto iface{a_.comp_.nominal_of(dyn->get_data().as<sema::types::dyn_t>().interface)};
+    const auto iface{a_.comp_.nominal_of(dyn->get_data().as<types::dyn_t>().interface)};
     if (!iface) { return; }
     const auto methods{comp::dyn{a_.comp_}.interface_methods(*iface)};
     const auto chosen{comp::dyn{a_.comp_}.defaulted_method(*iface, name, written)};

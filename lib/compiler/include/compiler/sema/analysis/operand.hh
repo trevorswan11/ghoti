@@ -13,14 +13,14 @@
 
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
-#include "compiler/ip/index.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/sema/side_tables.hh"
-#include "compiler/sema/alignment.hh"
 #include "compiler/sema/analysis/result.hh" // IWYU pragma: keep
-#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
-#include "compiler/sema/valid_range.hh"
+#include "compiler/types/alignment.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/type.hh"
+#include "compiler/types/valid_range.hh"
 #include "support/big_int.hh"
 #include "support/diagnostic.hh"
 
@@ -86,14 +86,14 @@ struct vector_lane_at {
 
 // A field with `@[excludes(...)]`, which every write is checked against
 struct ranged_field {
-    sema::valid_range valid;
+    types::valid_range valid;
     std::string_view  name;
 };
 
 // An addressable slot that loads read and stores write
 struct place {
     gir::value                 address;
-    gsl::not_null<sema::type*> pointee;
+    gsl::not_null<types::type*> pointee;
     bool                       is_mutable;
     stdx::option<union_field>  pending{};
     // A bit-packed field, read and written as bits of its aggregate
@@ -101,7 +101,7 @@ struct place {
     // A vector's lane, read and written through its whole vector
     stdx::option<vector_lane_at> lane{};
     // Reached through a `^align(n)` pointer or `[]align(n)` slice, read and written as `n`-aligned
-    stdx::option<sema::alignment> alignment{};
+    stdx::option<types::alignment> alignment{};
     // Reached through a `mut?` pointer or reference, so as mutable as whatever that one resolves to
     bool poly{false};
     // Reached through a pointer, reference or slice, so not stored in the variable it was named by
@@ -121,18 +121,18 @@ struct place {
 }
 
 // A typed or untyped integer
-[[nodiscard]] inline auto is_int_like(const sema::type& t) noexcept -> bool {
-    return sema::is_integer(t.get_kind()) || t.get_kind() == sema::type_kind::COMPTIME_INT;
+[[nodiscard]] inline auto is_int_like(const types::type& t) noexcept -> bool {
+    return types::is_integer(t.get_kind()) || t.get_kind() == types::type_kind::COMPTIME_INT;
 }
 
-[[nodiscard]] inline auto is_bool(const sema::type& t) noexcept -> bool {
-    return t.get_kind() == sema::type_kind::BOOL;
+[[nodiscard]] inline auto is_bool(const types::type& t) noexcept -> bool {
+    return t.get_kind() == types::type_kind::BOOL;
 }
 
 // A `packed struct` or `packed union` laid out as one backing integer, not a C one
-[[nodiscard]] inline auto is_bit_packed(const sema::type& t) -> bool {
-    if (const auto st{t.get_data().as_opt<sema::types::struct_t>()}) { return st->is_bit_packed(); }
-    if (const auto ut{t.get_data().as_opt<sema::types::union_t>()}) { return ut->is_bit_packed(); }
+[[nodiscard]] inline auto is_bit_packed(const types::type& t) -> bool {
+    if (const auto st{t.get_data().as_opt<types::struct_t>()}) { return st->is_bit_packed(); }
+    if (const auto ut{t.get_data().as_opt<types::union_t>()}) { return ut->is_bit_packed(); }
     return false;
 }
 
@@ -156,7 +156,7 @@ struct merge_ref {
 // A module-level `let mut`, which each use reaches through its GIR global's address
 struct global_ref {
     std::string_view           symbol;
-    gsl::not_null<sema::type*> type;
+    gsl::not_null<types::type*> type;
     // Field and element indices to the part of it a module initializer names, of type `type`
     std::vector<u64> path{};
 };
@@ -164,7 +164,7 @@ struct global_ref {
 // One step from a comptime value into one of its elements or fields
 struct comptime_step {
     u32                        index;
-    gsl::not_null<sema::type*> type;
+    gsl::not_null<types::type*> type;
 };
 
 // A comptime allocation's slot, a `comptime let mut` or a `let mut` in a comptime body, or an
@@ -181,7 +181,7 @@ struct memory_view {
     comptime_place             array;
     u64                        offset;
     u64                        len;
-    gsl::not_null<sema::type*> elem;
+    gsl::not_null<types::type*> elem;
     bool                       is_mutable;
     // The bytes between elements in a byte-addressed block, where `offset` counts bytes
     u64 stride{0};
@@ -190,7 +190,7 @@ struct memory_view {
 // An immutable runtime value kept in a slot, read by loading it and addressed where it lies
 struct slot_value {
     gir::value                 address;
-    gsl::not_null<sema::type*> type;
+    gsl::not_null<types::type*> type;
     // A parameter the body assigns to, whose slot stores may write
     bool is_mutable{false};
     // A `for` range capture with known bounds
@@ -231,7 +231,7 @@ struct implicit_unwrap {
 // A module-level aggregate `const`, which runtime code reads through its GIR global
 struct global_const {
     std::string_view           symbol;
-    gsl::not_null<sema::type*> type;
+    gsl::not_null<types::type*> type;
     ip::index                  value;
 };
 

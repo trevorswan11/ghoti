@@ -21,8 +21,6 @@
 #include "compiler/ast/id.hh"
 #include "compiler/gir/const_value.hh"
 #include "compiler/gir/instruction.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
@@ -31,10 +29,12 @@
 #include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/conversions.hh"
-#include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/conversions.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/kinds.hh"
+#include "compiler/types/type.hh"
 #include "entry.hh"
 #include "generics.hh"
 #include "gsl/pointers"
@@ -148,13 +148,10 @@ auto compilation::declare_local(const unit& u, const instance& enclosing, local_
     }
 
     // The environment is a type of its own, which the body takes by `&mut` first
-    const sema::types::key_t key{sema::type_kind::CLOSURE,
-                                 sema::types::mut::CONSTANT,
-                                 CLOSURE_MARKER,
-                                 ctx_.declared_types++};
+    const types::key_t key{
+        types::type_kind::CLOSURE, types::mut::CONSTANT, CLOSURE_MARKER, ctx_.declared_types++};
     auto&                    env_type{*ctx_.pool[key]};
-    auto                     captures{
-        make_uninit_span<sema::types::closure_capture>(ctx_.arena, decl.env_captures.size())};
+    auto captures{make_uninit_span<types::closure_capture>(ctx_.arena, decl.env_captures.size())};
     std::ranges::copy(decl.env_captures, captures.begin());
     auto& env{*arena_.make<closure_env>(closure_env{
         .type       = &env_type,
@@ -169,7 +166,7 @@ auto compilation::declare_local(const unit& u, const instance& enclosing, local_
     if (const auto g{declared.as_opt<generic_ref>()}) {
         ASSERT(decl.signature, "AstGen gives a local generic's binding its signature");
         auto& signature{*decl.signature};
-        env_type.resolve<sema::types::closure_t>(captures, signature, signature);
+        env_type.resolve<types::closure_t>(captures, signature, signature);
         auto& value_type{new_generic_value(*g->fn, signature)};
         value_type.set_generic_env(env_type);
         env.value_type.emplace(value_type);
@@ -181,7 +178,7 @@ auto compilation::declare_local(const unit& u, const instance& enclosing, local_
     auto& fn{*declared.as<function_ref>().fn};
     auto& signature{*fn.type};
     auto& impl{with_environment(signature, env_type)};
-    env_type.resolve<sema::types::closure_t>(captures, signature, impl);
+    env_type.resolve<types::closure_t>(captures, signature, impl);
     fn.type = &impl;
     fn.env.emplace(env);
     closure_bodies_.emplace(&env_type, &fn);
@@ -191,21 +188,21 @@ auto compilation::declare_local(const unit& u, const instance& enclosing, local_
         TRY(infer_return(fn, u, src));
         auto params{ctx_.pool.get_many_unsafe(fn.params.size())};
         for (usize i{0}; i < fn.params.size(); ++i) { params[i] = fn.params[i]; }
-        const auto conv{signature.get_data().as<sema::types::function>().conv};
+        const auto conv{signature.get_data().as<types::function>().conv};
         auto&      inferred{ctx_.get_function(params, *fn.return_type, false, conv, false)};
-        env_type.resolve<sema::types::closure_t>(captures, inferred, *fn.type);
+        env_type.resolve<types::closure_t>(captures, inferred, *fn.type);
     }
     return declared;
 }
 
-auto compilation::new_generic_value(generic_fn& g, sema::type& signature) -> sema::type& {
-    const auto& sig{signature.get_data().as<sema::types::function>()};
+auto compilation::new_generic_value(generic_fn& g, types::type& signature) -> types::type& {
+    const auto& sig{signature.get_data().as<types::function>()};
     const auto  id{local_count_++};
-    auto&       value_type{*ctx_.pool[sema::types::key_t{sema::type_kind::FUNCTION,
-                                                         sema::types::mut::CONSTANT,
-                                                         GENERIC_VALUE_MARKER,
-                                                         ctx_.declared_types++}]};
-    value_type.resolve<sema::types::function>(sig.params, sig.return_type, false, false, sig.conv);
+    auto&       value_type{*ctx_.pool[types::key_t{types::type_kind::FUNCTION,
+                                                   types::mut::CONSTANT,
+                                                   GENERIC_VALUE_MARKER,
+                                                   ctx_.declared_types++}]};
+    value_type.resolve<types::function>(sig.params, sig.return_type, false, false, sig.conv);
     value_type.mark_generic_value();
     if (g.sealed) {
         sealed_values_.insert_or_assign(&g, generic_value_entry{.type = &value_type, .id = id});
@@ -217,7 +214,7 @@ auto compilation::new_generic_value(generic_fn& g, sema::type& signature) -> sem
     return value_type;
 }
 
-auto compilation::generic_value_type(generic_fn& g) -> result<gsl::not_null<sema::type*>> {
+auto compilation::generic_value_type(generic_fn& g) -> result<gsl::not_null<types::type*>> {
     if (g.value_type) { return &*g.value_type; }
     if (const auto here{sealed_values_.find(&g)}; here != sealed_values_.end()) {
         return here->second.type;
@@ -242,16 +239,16 @@ auto compilation::known_generic(ip::index value) -> stdx::option<generic_fn&> {
     return g;
 }
 
-auto compilation::with_environment(sema::type& signature, sema::type& env_type) -> sema::type& {
-    const auto& sig{signature.get_data().as<sema::types::function>()};
+auto compilation::with_environment(types::type& signature, types::type& env_type) -> types::type& {
+    const auto& sig{signature.get_data().as<types::function>()};
     auto        params{ctx_.pool.get_many_unsafe(sig.params.size() + 1)};
-    params[0] = &ctx_.get_reference(sema::types::mut::MUTABLE, env_type);
+    params[0] = &ctx_.get_reference(types::mut::MUTABLE, env_type);
     for (usize i{0}; i < sig.params.size(); ++i) { params[i + 1] = sig.params[i]; }
     return ctx_.get_function(params, sig.return_type, false, sig.conv, false);
 }
 
-auto compilation::gir_type(const instance& fn) -> result<gsl::not_null<sema::type*>> {
-    const auto sig{fn.type->get_data().as_opt<sema::types::function>()};
+auto compilation::gir_type(const instance& fn) -> result<gsl::not_null<types::type*>> {
+    const auto sig{fn.type->get_data().as_opt<types::function>()};
     if (!sig || !comp::entry{*this}.tracks_caller(fn)) { return fn.type; }
     auto& location{*TRY(prelude_type("SourceLocation", *fn.owner, fn.owner->uir->src_of(fn.func)))};
     auto  params{ctx_.pool.get_many_unsafe(sig->params.size() + 1)};
@@ -260,8 +257,8 @@ auto compilation::gir_type(const instance& fn) -> result<gsl::not_null<sema::typ
     return &ctx_.get_function(params, sig->return_type, sig->is_variadic, sig->conv, sig->erased);
 }
 
-auto compilation::c_side(sema::type& fn_type) -> sema::type& {
-    const auto sig{fn_type.get_data().as_opt<sema::types::function>()};
+auto compilation::c_side(types::type& fn_type) -> types::type& {
+    const auto sig{fn_type.get_data().as_opt<types::function>()};
     if (!sig || sig->conv != ast::calling_convention::AUTO) { return fn_type; }
     return ctx_.get_function(
         sig->params, sig->return_type, sig->is_variadic, ast::calling_convention::C, sig->erased);
@@ -275,7 +272,7 @@ auto compilation::comptime_function(const instance& fn, gsl::span<const named_ca
 auto compilation::closure_function(const instance& body, ip::index env) -> result<ip::index> {
     ASSERT(body.env, "only a closure's body reads an environment");
     const auto& closure_env{*body.env};
-    const auto& closure{closure_env.type->get_data().as<sema::types::closure_t>()};
+    const auto& closure{closure_env.type->get_data().as<types::closure_t>()};
     const auto& held{constants().value_at(env).data.as<ip::aggregate_value>()};
 
     // Each stored capture is read back, through the reference a borrowed one holds
@@ -287,7 +284,7 @@ auto compilation::closure_function(const instance& body, ip::index env) -> resul
         const auto element{held.elements[*field]};
         ASSERT(element, "a compile-time environment sets every capture");
         auto value{*element};
-        if (closure.captures[*field].mode == sema::types::capture_mode::REF) {
+        if (closure.captures[*field].mode == types::capture_mode::REF) {
             const auto& address{constants().value_at(value).data.as<ip::address_value>()};
             value = address.pointee.front();
         }
@@ -301,7 +298,7 @@ auto compilation::closure_function(const instance& body, ip::index env) -> resul
 
 auto compilation::comptime_copy(const instance&                fn,
                                 std::vector<ip::index>         captures,
-                                sema::type&                    type,
+                                types::type&                   type,
                                 gsl::span<const named_capture> named) -> result<ip::index> {
     const auto&              u{*fn.owner};
     std::vector<std::string> parts;
@@ -342,8 +339,8 @@ auto compilation::named_function(const function_names& names, ip::index value)
     if (!text) { return stdx::none; }
 
     // A string that happens to spell a function's symbol is still a string
-    const auto kind{known.type.transform([](const sema::type& t) { return t.get_kind(); })};
-    if (kind != sema::type_kind::FUNCTION && kind != sema::type_kind::CLOSURE) {
+    const auto kind{known.type.transform([](const types::type& t) { return t.get_kind(); })};
+    if (kind != types::type_kind::FUNCTION && kind != types::type_kind::CLOSURE) {
         return stdx::none;
     }
     const auto found{names.find(*text)};
@@ -400,13 +397,13 @@ auto compilation::declare_comptime_closure(const unit&                        u,
     return declared;
 }
 
-auto compilation::closure_body(const sema::type& type) -> stdx::option<instance&> {
+auto compilation::closure_body(const types::type& type) -> stdx::option<instance&> {
     const auto found{closure_bodies_.find(&type)};
     if (found == closure_bodies_.end()) { return stdx::none; }
     return *found->second;
 }
 
-auto compilation::closure_generic(const sema::type& type) -> stdx::option<generic_fn&> {
+auto compilation::closure_generic(const types::type& type) -> stdx::option<generic_fn&> {
     const auto found{closure_generics_.find(&type)};
     if (found == closure_generics_.end()) { return stdx::none; }
     return *found->second;
@@ -462,14 +459,14 @@ auto callables::binding_name_of(inst_id value) const -> std::string_view {
 }
 
 auto callables::local_generic_signature(inst_id func, gsl::span<const ref> captured)
-    -> result<gsl::not_null<sema::type*>> {
+    -> result<gsl::not_null<types::type*>> {
     // A type the enclosing body knows is that type, one a call binds stays `auto`
     const auto& m{a_.mod()};
     auto        rec{a_.record(func)};
     const auto  params{params_of(m, rec.body_field())};
     const auto  ret{rec.body_field()};
-    auto&       auto_type{a_.builtin(sema::type_kind::AUTO)};
-    const auto  written{[&](gsl::span<const inst_id> body) -> result<gsl::not_null<sema::type*>> {
+    auto&       auto_type{a_.builtin(types::type_kind::AUTO)};
+    const auto  written{[&](gsl::span<const inst_id> body) -> result<gsl::not_null<types::type*>> {
         if (body.empty() || m.tag_of(body.back()) != tag::yield) { return &auto_type; }
         const auto  yielded{m.data_of(body.back()).un.operand};
         const auto& at{a_.src_of(body.back())};
@@ -478,7 +475,7 @@ auto callables::local_generic_signature(inst_id func, gsl::span<const ref> captu
         if (!named) { return a_.resolve_type(yielded, at); }
 
         // A type one of the literal's own parameters names is that parameter's `type`
-        if (std::ranges::contains(params, *named)) { return &a_.builtin(sema::type_kind::TYPE); }
+        if (std::ranges::contains(params, *named)) { return &a_.builtin(types::type_kind::TYPE); }
         if (m.tag_of(*named) != tag::capture) { return &auto_type; }
         const auto slot{m.data_of(*named).un.aux};
         if (slot >= captured.size()) { return &auto_type; }
@@ -617,7 +614,7 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
     auto&                                               ctx{a_.comp_.ctx()};
     std::vector<ip::index>                              known;
     std::vector<stdx::option<u32>>                      fields;
-    std::vector<sema::types::closure_capture>           captures;
+    std::vector<types::closure_capture>                 captures;
     std::vector<gir::value>                             stored;
     stdx::option<u32>                                   self_slot;
     std::vector<named_capture>                          named;
@@ -630,8 +627,8 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
     const auto                                          methods{receiver_methods(a_.mod(), inst)};
 
     // A receiver is borrowed only when a method called on it writes through `&mut self`
-    const auto writes_through{[&](sema::type& object, u32 slot) -> result<bool> {
-        auto& owner{sema::pointee_of(object) ? *sema::pointee_of(object) : object};
+    const auto writes_through{[&](types::type& object, u32 slot) -> result<bool> {
+        auto& owner{types::pointee_of(object) ? *types::pointee_of(object) : object};
         for (const auto& [at, method] : methods) {
             if (at != slot) { continue; }
             if (method.empty()) { return true; }
@@ -692,7 +689,7 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
                                                    name));
             }
             stdx::option<gir::value>  address;
-            stdx::option<sema::type&> held;
+            stdx::option<types::type&> held;
             if (const auto at{target.as_opt<place>()}; at && at->is_mutable && !at->pending) {
                 address.emplace(at->address);
                 held.emplace(*at->pointee);
@@ -710,17 +707,17 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
                     gir::value{a_.builder_.emit_load(gir::value{address->data, captured}, captured),
                                captured});
                 fields.emplace_back(static_cast<u32>(captures.size()));
-                captures.emplace_back(sema::types::closure_capture{
-                    name, &captured, &captured, sema::types::capture_mode::VALUE, true});
+                captures.emplace_back(types::closure_capture{
+                    name, &captured, &captured, types::capture_mode::VALUE, true});
                 known.emplace_back(placeholder);
                 continue;
             }
 
-            auto& storage{ctx.get_reference(sema::types::mut::MUTABLE, captured)};
+            auto& storage{ctx.get_reference(types::mut::MUTABLE, captured)};
             stored.emplace_back(gir::value{address->data, storage});
             fields.emplace_back(static_cast<u32>(captures.size()));
-            captures.emplace_back(sema::types::closure_capture{
-                name, &captured, &storage, sema::types::capture_mode::MUT_REF});
+            captures.emplace_back(
+                types::closure_capture{name, &captured, &storage, types::capture_mode::MUT_REF});
             known.emplace_back(placeholder);
             continue;
         }
@@ -746,7 +743,7 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
                                                    name));
             }
             stdx::option<gir::value>  address;
-            stdx::option<sema::type&> held;
+            stdx::option<types::type&> held;
             if (const auto at{target.as_opt<place>()}) {
                 address.emplace(at->address);
                 held.emplace(*at->pointee);
@@ -760,11 +757,11 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
                 address.emplace(a_.spill(TRY(a_.as_runtime(typed, src)), *held, false).address);
             }
             auto& captured{*held};
-            auto& storage{ctx.get_reference(sema::types::mut::CONSTANT, captured)};
+            auto& storage{ctx.get_reference(types::mut::CONSTANT, captured)};
             stored.emplace_back(gir::value{address->data, storage});
             fields.emplace_back(static_cast<u32>(captures.size()));
-            captures.emplace_back(sema::types::closure_capture{
-                name, &captured, &storage, sema::types::capture_mode::REF});
+            captures.emplace_back(
+                types::closure_capture{name, &captured, &storage, types::capture_mode::REF});
             known.emplace_back(placeholder);
             continue;
         }
@@ -806,11 +803,11 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
                 auto&      captured{a_.type_of(typed)};
                 stored.emplace_back(TRY(a_.as_runtime(typed, src)));
                 stored.back().type.emplace(captured);
-                captures.emplace_back(sema::types::closure_capture{
+                captures.emplace_back(types::closure_capture{
                     a_.comp_.lasting_name(fmt::format("{}#{}", name, k)),
                     &captured,
                     &captured,
-                    owned ? sema::types::capture_mode::OWNED : sema::types::capture_mode::VALUE});
+                    owned ? types::capture_mode::OWNED : types::capture_mode::VALUE});
             }
 
             known.emplace_back(placeholder);
@@ -830,7 +827,7 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
         const bool param{from && a_.mod().tag_of(*from) == tag::param};
         const bool stored_param{param && a_.is_comptime() && !a_.is_comptime_param(*from) &&
                                 index && !a_.comp_.constants().is_type(*index) &&
-                                !sema::is_comptime_numeric(a_.type_of(value).get_kind())};
+                                !types::is_comptime_numeric(a_.type_of(value).get_kind())};
         const bool is_const{from && (a_.mod().tag_of(*from) == tag::const_local ||
                                      (param && index && !stored_param))};
         // A capturing generic's binding holds its environment, which is captured like a value
@@ -857,15 +854,15 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
             if (!held || captured.is_generic_value()) { return a_.comp_.needs_runtime(a_.u_, src); }
             // A shared value is held as a reference to it, which is what runtime's closure holds
             if (copies_value) {
-                auto&      storage{ctx.get_reference(sema::types::mut::CONSTANT, captured)};
+                auto&      storage{ctx.get_reference(types::mut::CONSTANT, captured)};
                 const auto address{a_.comp_.constants().intern(
                     ip::address_value{.symbol = {}, .pointee = {*held}}, storage)};
                 named.emplace_back(named_capture{name, address});
                 folded.emplace_back(i, address);
                 env_values.emplace_back(address);
                 fields.emplace_back(static_cast<u32>(captures.size()));
-                captures.emplace_back(sema::types::closure_capture{
-                    name, &captured, &storage, sema::types::capture_mode::REF});
+                captures.emplace_back(
+                    types::closure_capture{name, &captured, &storage, types::capture_mode::REF});
                 known.emplace_back(placeholder);
                 continue;
             }
@@ -873,11 +870,11 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
             folded.emplace_back(i, *held);
             env_values.emplace_back(*held);
             fields.emplace_back(static_cast<u32>(captures.size()));
-            captures.emplace_back(sema::types::closure_capture{
-                name,
-                &captured,
-                &captured,
-                owned ? sema::types::capture_mode::OWNED : sema::types::capture_mode::VALUE});
+            captures.emplace_back(types::closure_capture{name,
+                                                         &captured,
+                                                         &captured,
+                                                         owned ? types::capture_mode::OWNED
+                                                               : types::capture_mode::VALUE});
             known.emplace_back(placeholder);
             continue;
         }
@@ -886,11 +883,11 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
         if (captured.is_generic_value() && !owned && !listed_copy) {
             const auto slot{typed.as_opt<slot_value>()};
             ASSERT(slot, "a capturing generic's binding is a slot holding its environment");
-            auto& storage{ctx.get_reference(sema::types::mut::MUTABLE, captured)};
+            auto& storage{ctx.get_reference(types::mut::MUTABLE, captured)};
             stored.emplace_back(gir::value{slot->address.data, storage});
             fields.emplace_back(static_cast<u32>(captures.size()));
-            captures.emplace_back(sema::types::closure_capture{
-                name, &captured, &storage, sema::types::capture_mode::MUT_REF});
+            captures.emplace_back(
+                types::closure_capture{name, &captured, &storage, types::capture_mode::MUT_REF});
             known.emplace_back(placeholder);
             continue;
         }
@@ -899,11 +896,11 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
         stored.emplace_back(TRY(a_.as_runtime(typed, src)));
         stored.back().type.emplace(captured);
         fields.emplace_back(static_cast<u32>(captures.size()));
-        captures.emplace_back(sema::types::closure_capture{
-            name,
-            &captured,
-            &captured,
-            owned ? sema::types::capture_mode::OWNED : sema::types::capture_mode::VALUE});
+        captures.emplace_back(types::closure_capture{name,
+                                                     &captured,
+                                                     &captured,
+                                                     owned ? types::capture_mode::OWNED
+                                                           : types::capture_mode::VALUE});
         known.emplace_back(placeholder);
     }
 
@@ -942,7 +939,7 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
     if (!declared) {
         auto member{a_.member_context_here()};
         member.captures = known;
-        stdx::option<sema::type&> signature;
+        stdx::option<types::type&> signature;
         if (comp::generics{a_.comp_}.is_generic(a_.u_, func)) {
             signature.emplace(*TRY(local_generic_signature(func, capture_refs)));
         }
@@ -973,7 +970,7 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
 }
 
 auto callables::capture_placeholder() -> ip::index {
-    return a_.comp_.constants().intern(ip::undefined_value{}, a_.builtin(sema::type_kind::VOID_));
+    return a_.comp_.constants().intern(ip::undefined_value{}, a_.builtin(types::type_kind::VOID_));
 }
 
 auto callables::build_environment(const closure_env& env, gsl::span<const gir::value> stored)
@@ -994,7 +991,7 @@ auto callables::build_environment(const closure_env& env, gsl::span<const gir::v
 
 auto callables::bind_environment(const closure_env& env, const gir::value& self) -> void {
     // Every capture is read once up front
-    const auto& closure{env.type->get_data().as<sema::types::closure_t>()};
+    const auto& closure{env.type->get_data().as<types::closure_t>()};
     a_.env_values_.assign(env.fields.size(), stdx::none);
     if (env.self_slot) {
         a_.env_values_[*env.self_slot] = slot_value{
@@ -1013,7 +1010,7 @@ auto callables::bind_environment(const closure_env& env, const gir::value& self)
             const auto       address{a_.builder_.emit_get_element_ptr(
                 gir::value{self.data, *env.type}, {a_.usize_constant(field)}, storage)};
             const gir::value at{address, storage};
-            if (closure.captures[field].mode == sema::types::capture_mode::OWNED) {
+            if (closure.captures[field].mode == types::capture_mode::OWNED) {
                 elements.emplace_back(
                     slot_value{.address = at, .type = &storage, .is_mutable = true});
             } else {
@@ -1038,7 +1035,7 @@ auto callables::bind_environment(const closure_env& env, const gir::value& self)
             gir::value{self.data, *env.type}, {a_.usize_constant(*field)}, storage)};
 
         // A closure owns these copies, so a write to one is still there on the next call
-        if (capture.mode == sema::types::capture_mode::OWNED) {
+        if (capture.mode == types::capture_mode::OWNED) {
             a_.env_values_[slot] = slot_value{
                 .address = gir::value{address, storage}, .type = &storage, .is_mutable = true};
             continue;
@@ -1052,7 +1049,7 @@ auto callables::bind_environment(const closure_env& env, const gir::value& self)
         }
 
         const auto loaded{a_.builder_.emit_load(gir::value{address, storage}, storage)};
-        if (capture.mode == sema::types::capture_mode::VALUE) {
+        if (capture.mode == types::capture_mode::VALUE) {
             a_.env_values_[slot] = gir::value{loaded, storage};
             continue;
         }
@@ -1062,7 +1059,7 @@ auto callables::bind_environment(const closure_env& env, const gir::value& self)
         if (captured.is_generic_value()) {
             a_.env_values_[slot] =
                 slot_value{.address = target, .type = &captured, .is_mutable = true};
-        } else if (capture.mode == sema::types::capture_mode::MUT_REF) {
+        } else if (capture.mode == types::capture_mode::MUT_REF) {
             a_.env_values_[slot] =
                 place{.address = target, .pointee = &captured, .is_mutable = true};
         } else {
@@ -1071,9 +1068,9 @@ auto callables::bind_environment(const closure_env& env, const gir::value& self)
     }
 }
 
-auto callables::names_function(const function_ref& fn, sema::type& declared) -> bool {
+auto callables::names_function(const function_ref& fn, types::type& declared) -> bool {
     auto& thin{*fn.fn->type};
-    return &declared == &thin || (declared.get_data().is<sema::types::function>() &&
+    return &declared == &thin || (declared.get_data().is<types::function>() &&
                                   &a_.comp_.ctx().with_erasure(thin, true) == &declared);
 }
 
@@ -1092,7 +1089,7 @@ auto callables::require_runtime_body(const instance& body, const source& src) ->
 auto callables::call_thunk(instance& body, gsl::span<const ref> args, const source& src)
     -> result<operand> {
     TRY(a_.require_runtime(src));
-    const auto& impl{body.type->get_data().as<sema::types::function>()};
+    const auto& impl{body.type->get_data().as<types::function>()};
     if (args.size() != impl.params.size()) {
         return a_.comp_.report(
             a_.u_,
@@ -1141,7 +1138,7 @@ auto callables::call_closure(const operand&       callee,
     }
 
     TRY(require_runtime_body(body, src));
-    const auto& impl{body.type->get_data().as<sema::types::function>()};
+    const auto& impl{body.type->get_data().as<types::function>()};
     auto        env{TRY(closure_address(callee, src))};
     env.type.emplace(*impl.params[0]);
     std::vector<gir::value> values{env};
@@ -1163,18 +1160,18 @@ auto callables::call_closure(const operand&       callee,
     return gir::value{*result, ret};
 }
 
-auto callables::comptime_callable(const operand& op, sema::type& target, const source& src)
+auto callables::comptime_callable(const operand& op, types::type& target, const source& src)
     -> result<stdx::option<operand>> {
     // A `^fn(...)` holds the function the same way, and is never null
-    const auto pointer{target.get_data().as_opt<sema::types::pointer>()};
+    const auto pointer{target.get_data().as_opt<types::pointer>()};
     auto&      signature{pointer ? pointer->underlying : target};
-    if (!signature.get_data().is<sema::types::function>()) { return stdx::none; }
+    if (!signature.get_data().is<types::function>()) { return stdx::none; }
     const auto index{a_.comptime_value(op)};
     if (index && a_.comp_.const_function(*index)) { return operand{*index}; }
 
     // A known closure is its body's copy over the environment
     if (const auto body{a_.comp_.closure_body(a_.type_of(op))}; index && body) {
-        const auto& closure{a_.type_of(op).get_data().as<sema::types::closure_t>()};
+        const auto& closure{a_.type_of(op).get_data().as<types::closure_t>()};
         if (&a_.comp_.ctx().with_erasure(closure.signature, true) != &signature &&
             &closure.signature != &signature) {
             return stdx::none;
@@ -1184,8 +1181,8 @@ auto callables::comptime_callable(const operand& op, sema::type& target, const s
 
     // A generic that captures nothing is its instance for the signature's parameters
     if (const auto generic{op.as_opt<generic_ref>()}; generic && !generic->fn->env) {
-        auto&              target_fn{*TRY(instance_for_signature(
-            *generic->fn, signature.get_data().as<sema::types::function>(), src))};
+        auto&              target_fn{*TRY(
+            instance_for_signature(*generic->fn, signature.get_data().as<types::function>(), src))};
         const function_ref instance{&target_fn};
         if (!names_function(instance, signature)) { return stdx::none; }
         return operand{a_.comp_.function_value(target_fn)};
@@ -1196,8 +1193,8 @@ auto callables::comptime_callable(const operand& op, sema::type& target, const s
     return operand{a_.comp_.function_value(*fn->fn)};
 }
 
-auto callables::instance_for_signature(generic_fn&                  g,
-                                       const sema::types::function& signature,
+auto callables::instance_for_signature(generic_fn&            g,
+                                       const types::function& signature,
                                        const source& src) -> result<gsl::not_null<instance*>> {
     // `I.f` for a signature is the `f` of the impl of `I` its first parameter names
     if (g.dispatch) {
@@ -1209,7 +1206,7 @@ auto callables::instance_for_signature(generic_fn&                  g,
                 fmt::format("`{}` takes its receiver as its first argument", g.name));
         }
         auto&      first{*signature.params.front()};
-        const auto pointee{sema::pointee_of(first)};
+        const auto pointee{types::pointee_of(first)};
         auto&      receiver{pointee ? *pointee : first};
         const auto member{TRY(a_.interface_member_of(receiver, *g.dispatch, g.dispatch_name, src))};
         if (const auto generic{member.as_opt<generic_ref>()}) {
@@ -1237,22 +1234,22 @@ auto callables::instance_for_signature(generic_fn&                  g,
     return &target_fn;
 }
 
-auto callables::as_erased_callable(const operand& op, sema::type& target, const source& src)
+auto callables::as_erased_callable(const operand& op, types::type& target, const source& src)
     -> result<stdx::option<operand>> {
     if (a_.is_comptime()) { return comptime_callable(op, target, src); }
 
     // A `^fn(...)` is the same two words, but nullable
-    const auto pointer{target.get_data().as_opt<sema::types::pointer>()};
+    const auto pointer{target.get_data().as_opt<types::pointer>()};
     auto&      signature{pointer ? pointer->underlying : target};
-    const auto erased{signature.get_data().as_opt<sema::types::function>()};
+    const auto erased{signature.get_data().as_opt<types::function>()};
     if (!erased || !erased->erased) { return stdx::none; }
 
     auto& ctx{a_.comp_.ctx()};
 
     // A generic's instance for the signature's parameters still has to give its result
-    const auto misfit{[&](const sema::type& got) -> result<stdx::option<operand>> {
-        const auto& have{got.get_data().as<sema::types::function>()};
-        const auto  why{sema::is_same_unqualified(have.return_type, erased->return_type)
+    const auto misfit{[&](const types::type& got) -> result<stdx::option<operand>> {
+        const auto& have{got.get_data().as<types::function>()};
+        const auto  why{types::is_same_unqualified(have.return_type, erased->return_type)
                             ? std::string{"its parameters differ"}
                             : fmt::format("it returns '{}', not '{}'",
                                           ctx.type_display_name(have.return_type),
@@ -1291,19 +1288,18 @@ auto callables::as_erased_callable(const operand& op, sema::type& target, const 
 
     // A closure is its environment's address, and its body is the code
     auto&      given{a_.type_of(op)};
-    const bool by_reference{given.get_kind() == sema::type_kind::REFERENCE};
-    auto&      from{by_reference ? *sema::pointee_of(given) : given};
-    auto&      opaque_ptr{
-        ctx.get_pointer(sema::types::mut::CONSTANT, a_.builtin(sema::type_kind::OPAQUE))};
+    const bool by_reference{given.get_kind() == types::type_kind::REFERENCE};
+    auto&      from{by_reference ? *types::pointee_of(given) : given};
+    auto& opaque_ptr{ctx.get_pointer(types::mut::CONSTANT, a_.builtin(types::type_kind::OPAQUE))};
     const auto environment{[&] -> result<gir::value> {
         if (by_reference) { return a_.as_runtime(op, src); }
         const auto address{TRY(closure_address(op, src))};
         return gir::value{a_.builder_.emit_address_of(address, opaque_ptr), opaque_ptr};
     }};
     if (const auto body{a_.comp_.closure_body(from)}) {
-        const auto& closure{from.get_data().as<sema::types::closure_t>()};
+        const auto& closure{from.get_data().as<types::closure_t>()};
         // Its body is called as the erased code itself, so it must be ghoti's own
-        const auto conv{closure.signature.get_data().as<sema::types::function>().conv};
+        const auto conv{closure.signature.get_data().as<types::function>().conv};
         if (conv != ast::calling_convention::AUTO ||
             &ctx.with_erasure(closure.signature, true) != &signature) {
             return stdx::none;
@@ -1318,7 +1314,7 @@ auto callables::as_erased_callable(const operand& op, sema::type& target, const 
     // A capturing generic is its instance for the signature, over its environment
     if (const auto g{a_.comp_.closure_generic(from)}; g && g->env) {
         auto&       target_fn{*TRY(instance_for_signature(*g, *erased, src))};
-        const auto& impl{target_fn.type->get_data().as<sema::types::function>()};
+        const auto& impl{target_fn.type->get_data().as<types::function>()};
         auto        params{ctx.pool.get_many_unsafe(impl.params.size() - 1)};
         for (usize i{1}; i < impl.params.size(); ++i) { params[i - 1] = impl.params[i]; }
         auto& visible{ctx.get_function(params, impl.return_type, false, impl.conv, false)};
@@ -1334,7 +1330,7 @@ auto callables::as_erased_callable(const operand& op, sema::type& target, const 
     }
 
     // A thin function value, such as an `extern fn`, is wrapped the same way
-    const auto thin{from.get_data().as_opt<sema::types::function>()};
+    const auto thin{from.get_data().as_opt<types::function>()};
     if (!thin || thin->erased || &ctx.with_erasure(from, true) != &signature) { return stdx::none; }
     const auto code{TRY(a_.as_runtime(op, src))};
     return operand{gir::value{a_.builder_.emit_make_callable(code, stdx::none, target), target}};

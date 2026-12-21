@@ -1,4 +1,4 @@
-#include "compiler/sema/type/names.hh"
+#include "compiler/types/names.hh"
 
 #include <ranges>
 #include <string>
@@ -16,17 +16,17 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
+#include "compiler/ast/ast.hh"
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/primitive.hh"
 #include "compiler/ast/type.hh"
-#include "compiler/module/module.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/numbers.hh"
 #include "compiler/syntax/token_type.hh"
+#include "compiler/types/numbers.hh"
+#include "compiler/types/type.hh"
 #include "support/string_utils.hh"
 
-namespace ghoti::sema {
+namespace ghoti::types {
 
 namespace {
 
@@ -144,11 +144,11 @@ auto type::to_string(stdx::option<const type_name_map&> names) const -> std::str
         [this, names](const types::deferred_array& arr) {
             std::string dim;
             if (arr.array.dimension) {
-                if (const auto lit{arr.enclosing.ast.get_as_opt<ast::int_literal_expr>(
-                        *arr.array.dimension)}) {
+                if (const auto lit{
+                        arr.ast.get_as_opt<ast::int_literal_expr>(*arr.array.dimension)}) {
                     dim = fmt::to_string(lit->value);
-                } else if (const auto id{arr.enclosing.ast.get_as_opt<ast::identifier_expr>(
-                               *arr.array.dimension)}) {
+                } else if (const auto id{
+                               arr.ast.get_as_opt<ast::identifier_expr>(*arr.array.dimension)}) {
                     dim = std::string{id->name};
                 } else {
                     dim = "_";
@@ -182,9 +182,7 @@ auto type::to_string(stdx::option<const type_name_map&> names) const -> std::str
         [names](types::closure_t c) {
             return fmt::format("closure {}", c.signature.to_string(names));
         },
-        [](types::module_t mod) {
-            return fmt::format("module {}", mod.imported.path.stem().string());
-        },
+        [](types::module_t mod) { return fmt::format("module {}", mod.path.stem().string()); },
         [names](types::enum_t e) {
             return fmt::format("enum : {}", e.underlying.to_string(names));
         },
@@ -242,4 +240,4 @@ auto type::to_string(stdx::option<const type_name_map&> names) const -> std::str
         });
 }
 
-} // namespace ghoti::sema
+} // namespace ghoti::types

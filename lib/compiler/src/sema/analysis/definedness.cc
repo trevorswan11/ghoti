@@ -19,7 +19,6 @@
 #include "compiler/ast/id.hh"
 #include "compiler/ast/kind.hh"
 #include "compiler/gir/instruction.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
@@ -27,10 +26,11 @@
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/fixes.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/ownership.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/ownership.hh"
+#include "compiler/types/type.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::sema::analysis {
@@ -371,7 +371,7 @@ class definedness {
     }
 
     // The type of the value an instruction made, or of what a binding holds
-    [[nodiscard]] auto type_held(ref r) const -> stdx::option<const sema::type&> {
+    [[nodiscard]] auto type_held(ref r) const -> stdx::option<const types::type&> {
         const auto inst{as_inst(r)};
         const auto held{inst ? a_.values_.find(*inst) : a_.values_.end()};
         if (held == a_.values_.end()) { return stdx::none; }
@@ -392,7 +392,7 @@ class definedness {
         const auto type{type_held(r)};
         if (!type) { return false; }
         const auto [known, fresh]{copyable_.try_emplace(type.get(), false)};
-        if (fresh) { known->second = !sema::is_move_only(marked_, *type); }
+        if (fresh) { known->second = !types::is_move_only(marked_, *type); }
         copies_matter_ = copies_matter_ || !known->second;
         return !known->second;
     }
@@ -879,8 +879,8 @@ class definedness {
         auto&       ctx{a_.comp_.ctx()};
         const auto& type{*type_held(value)};
         const auto  shown{ctx.type_display_name(type)};
-        const auto  path{sema::move_only_path(marked_, type)};
-        const auto  root{sema::move_only_root(marked_, type)};
+        const auto  path{types::move_only_path(marked_, type)};
+        const auto  root{types::move_only_root(marked_, type)};
         const auto  why{path.empty() || !root ? std::string{}
                                               : fmt::format(", since it holds a '{}' in `{}`",
                                                             ctx.type_display_name(*root),
@@ -1041,12 +1041,12 @@ class definedness {
     }
 
     // Whether the part at `at` is tracked by its parts rather than whole
-    [[nodiscard]] auto splits(usize binding, const sema::type& type, const field_path& at) const
+    [[nodiscard]] auto splits(usize binding, const types::type& type, const field_path& at) const
         -> bool {
-        if (const auto st{type.get_data().as_opt<sema::types::struct_t>()}) {
+        if (const auto st{type.get_data().as_opt<types::struct_t>()}) {
             return !st->fields.empty() && st->field_names.size() == st->fields.size();
         }
-        if (!type.get_data().is<sema::types::array>()) { return false; }
+        if (!type.get_data().is<types::array>()) { return false; }
         // Only an array every write reaches at a known index is tracked by its elements
         const auto noted{[&](const auto& arrays) {
             const auto found{arrays.find(binding)};
@@ -1057,16 +1057,16 @@ class definedness {
 
     // Lays out the part at `at` as the next of `out`, none when a field's type is unresolved
     [[nodiscard]] auto
-    lay_out(usize binding, const sema::type& type, field_path& at, layout& out) const
+    lay_out(usize binding, const types::type& type, field_path& at, layout& out) const
         -> stdx::option<usize> {
         const auto part{out.size()};
         out.emplace_back();
         if (!splits(binding, type, at)) {
-            out[part].whole_array = type.get_data().is<sema::types::array>();
+            out[part].whole_array = type.get_data().is<types::array>();
             return part;
         }
 
-        if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
+        if (const auto arr{type.get_data().as_opt<types::array>()}) {
             at.emplace_back<path_step>({.index = usize{0}});
             const auto element{lay_out(binding, arr->underlying, at, out)};
             at.pop_back();
@@ -1084,7 +1084,7 @@ class definedness {
             return part;
         }
 
-        const auto& st{type.get_data().as<sema::types::struct_t>()};
+        const auto& st{type.get_data().as<types::struct_t>()};
         usize       size{0};
         for (usize i{0}; i < st.fields.size(); ++i) {
             if (!st.fields[i]) { return stdx::none; }
@@ -1456,7 +1456,7 @@ class definedness {
         const auto lo{*bounds.ref_field()};
         const auto hi{*bounds.ref_field()};
         const auto arr{type_held(array)};
-        const auto shape{arr ? arr->get_data().as_opt<sema::types::array>() : stdx::none};
+        const auto shape{arr ? arr->get_data().as_opt<types::array>() : stdx::none};
         const bool inclusive{(bounds.u32_field() & flags::INCLUSIVE) != 0};
         if (inclusive || constant_index(lo) != usize{0} || !shape ||
             constant_index(hi) != shape->len) {
@@ -1517,7 +1517,7 @@ class definedness {
     analyzer&       a_;
     const module_t& mod_;
     // The types declared `@[move_only]`, none of which means no copy needs checking
-    const sema::move_only_set& marked_;
+    const types::move_only_set& marked_;
     bool                       evaluated_;
     // Each tracked `let mut` or `let`, and its index in a path's bindings
     ankerl::unordered_dense::map<inst_id, usize> tracked_;
@@ -1528,7 +1528,7 @@ class definedness {
     // The instructions that build a value some `return` hands on
     ankerl::unordered_dense::set<inst_id> returned_;
     // Whether each type met so far can be copied, and whether any of them can't
-    ankerl::unordered_dense::map<const sema::type*, bool> copyable_;
+    ankerl::unordered_dense::map<const types::type*, bool> copyable_;
     bool                                                  copies_matter_{false};
     // What follows the instruction being stepped in its body
     gsl::span<const inst_id> rest_;

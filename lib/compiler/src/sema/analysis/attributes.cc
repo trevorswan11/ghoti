@@ -20,18 +20,18 @@
 #include "compiler/ast/primitive.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/codegen/target.hh"
-#include "compiler/ip/index.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/module/sema/side_tables.hh"
-#include "compiler/sema/alignment.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/std_names.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/alignment.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/type.hh"
 #include "support/big_int.hh"
 
 namespace ghoti::sema::analysis {
@@ -58,7 +58,7 @@ auto attributes::attribute_arg_src(ref arg, const source& fallback) const -> con
     return fallback;
 }
 
-auto attributes::attribute_value(ref arg, stdx::option<sema::type&> expect, const source& src)
+auto attributes::attribute_value(ref arg, stdx::option<types::type&> expect, const source& src)
     -> stdx::option<ip::index> {
     auto value{a_.resolve_value(arg, src)};
     if (value && expect) {
@@ -72,7 +72,7 @@ auto attributes::attribute_value(ref arg, stdx::option<sema::type&> expect, cons
 auto attributes::attribute_bool(const attribute_item& item) -> bool {
     if (item.args.empty()) { return true; }
     const auto& src{attribute_arg_src(item.args.front(), item.src)};
-    const auto  index{attribute_value(item.args.front(), a_.builtin(sema::type_kind::BOOL), src)};
+    const auto  index{attribute_value(item.args.front(), a_.builtin(types::type_kind::BOOL), src)};
     const auto  folded{index ? known_as<bool>(a_.comp_.constants(), *index) : stdx::none};
     if (folded) { return *folded; }
     DISCARD(a_.comp_.report(a_.u_,
@@ -103,14 +103,14 @@ auto attributes::attribute_variant(const attribute_item& item, ref arg, std::str
     return stdx::none;
 }
 
-auto attributes::attribute_alignment(const attribute_item& item) -> stdx::option<sema::alignment> {
+auto attributes::attribute_alignment(const attribute_item& item) -> stdx::option<types::alignment> {
     const auto& src{attribute_arg_src(item.args.front(), item.src)};
     const auto  index{attribute_value(item.args.front(), stdx::none, src)};
     const auto  exact{index ? int_of(a_.comp_.constants(), *index) : stdx::none};
     const auto  small{exact ? exact->to_i128() : stdx::none};
     if (small && *small > 0 && (*small & (*small - 1)) == 0 &&
         *small <= std::numeric_limits<u32>::max()) {
-        return sema::make_alignment(static_cast<u64>(*small));
+        return types::make_alignment(static_cast<u64>(*small));
     }
 
     DISCARD(a_.comp_.report(a_.u_,
@@ -356,7 +356,7 @@ auto attributes::decl_attributes(const decl& d, const operand& value)
     const auto resolved{TRY(fold_attributes(
         body,
         {.target       = callable ? attribute_target::FN_DECL : attribute_target::DECL,
-         .returns_void = fn && fn->fn->return_type->get_kind() == sema::type_kind::VOID_,
+         .returns_void = fn && fn->fn->return_type->get_kind() == types::type_kind::VOID_,
          .declared_by  = d}))};
 
     // Without storage there is nothing to align
@@ -442,12 +442,12 @@ auto attributes::warn_deprecated_decl(const unit& owner, decl_id decl, const sou
     }
 }
 
-auto attributes::warn_deprecated_field(sema::type& type, usize index, const source& src) -> void {
-    if (const auto st{type.get_data().as_opt<sema::types::struct_t>()};
+auto attributes::warn_deprecated_field(types::type& type, usize index, const source& src) -> void {
+    if (const auto st{type.get_data().as_opt<types::struct_t>()};
         st && index < st->ast_fields.size()) {
         warn_deprecated(
             st->enclosing, st->ast_fields[index].attributes, st->field_names[index], src);
-    } else if (const auto ut{type.get_data().as_opt<sema::types::union_t>()};
+    } else if (const auto ut{type.get_data().as_opt<types::union_t>()};
                ut && index < ut->ast_fields.size()) {
         warn_deprecated(
             ut->enclosing, ut->ast_fields[index].attributes, ut->field_names[index], src);

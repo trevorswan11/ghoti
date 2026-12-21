@@ -13,24 +13,24 @@
 
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/module.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/conversions.hh"
-#include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/conversions.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/kinds.hh"
+#include "compiler/types/type.hh"
 #include "heap_bytes.hh"
 #include "support/big_int.hh"
 #include "support/int128.hh"
 
 namespace ghoti::sema::analysis {
 
-auto addresses::address_elements(const ip::address_value& address, const sema::type& want)
+auto addresses::address_elements(const ip::address_value& address, const types::type& want)
     -> std::vector<ip::index> {
     auto& pool{a_.comp_.constants()};
     if (address.pointee.size() != 1) { return address.pointee; }
@@ -38,8 +38,8 @@ auto addresses::address_elements(const ip::address_value& address, const sema::t
     // A whole array read as one of its elements is the elements, one after another
     const auto front{address.pointee.front()};
     auto&      held{*pool.value_at(front).type};
-    const auto arr{held.get_data().as_opt<sema::types::array>()};
-    if (!arr || sema::is_same_unqualified(held, want)) { return address.pointee; }
+    const auto arr{held.get_data().as_opt<types::array>()};
+    if (!arr || types::is_same_unqualified(held, want)) { return address.pointee; }
 
     std::vector<ip::index> elements;
     const auto             data{pool.value_at(front).data};
@@ -56,17 +56,17 @@ auto addresses::address_elements(const ip::address_value& address, const sema::t
     return elements;
 }
 
-auto addresses::recast_address(ip::address_value address, sema::type& target, const source& src)
+auto addresses::recast_address(ip::address_value address, types::type& target, const source& src)
     -> result<ip::address_value> {
     auto&      pool{a_.comp_.constants()};
-    const auto want{sema::pointee_of(target)};
-    if (!want || want->get_kind() == sema::type_kind::OPAQUE || address.pointee.empty()) {
+    const auto want{types::pointee_of(target)};
+    if (!want || want->get_kind() == types::type_kind::OPAQUE || address.pointee.empty()) {
         return address;
     }
 
     auto elements{address_elements(address, *want)};
     if (elements.empty()) { return address; }
-    if (sema::is_same_unqualified(*pool.value_at(elements.front()).type, *want)) {
+    if (types::is_same_unqualified(*pool.value_at(elements.front()).type, *want)) {
         address.pointee = std::move(elements);
         return address;
     }
@@ -94,12 +94,12 @@ auto addresses::recast_address(ip::address_value address, sema::type& target, co
     return address;
 }
 
-auto addresses::read_address(const ip::address_value& address, sema::type& want, const source& src)
+auto addresses::read_address(const ip::address_value& address, types::type& want, const source& src)
     -> result<stdx::option<ip::index>> {
     auto&      pool{a_.comp_.constants()};
     const auto elements{address_elements(address, want)};
     if (elements.empty()) { return stdx::none; }
-    if (sema::is_same_unqualified(*pool.value_at(elements.front()).type, want)) {
+    if (types::is_same_unqualified(*pool.value_at(elements.front()).type, want)) {
         return stdx::option<ip::index>{elements.front()};
     }
 
@@ -134,7 +134,7 @@ auto addresses::step_address(ip::index ptr, const big_int& by, const source& src
     auto&      pool{a_.comp_.constants()};
     const auto address{pool.is_type(ptr) ? stdx::none : known_as<ip::address_value>(pool, ptr)};
     auto&      type{a_.type_of(operand{ptr})};
-    const auto pointee{sema::pointee_of(type)};
+    const auto pointee{types::pointee_of(type)};
     if (!address || !pointee || address->len) { return stdx::none; }
     if (by.is_zero()) { return stdx::option<ip::index>{ptr}; }
     const auto size{heap_bytes{a_}.byte_size(*pointee)};
@@ -182,12 +182,12 @@ auto addresses::step_address(ip::index ptr, const big_int& by, const source& src
     // A global's part is found by its path, and moves through the array holding it
     const auto global{a_.comp_.global_named(address->symbol)};
     if (!global) { return stdx::none; }
-    std::vector<gsl::not_null<sema::type*>> types{&global->type};
+    std::vector<gsl::not_null<types::type*>> types{&global->type};
     for (const auto step : address->path) {
         auto& at{*types.back()};
-        if (const auto st{at.get_data().as_opt<sema::types::struct_t>()}) {
+        if (const auto st{at.get_data().as_opt<types::struct_t>()}) {
             types.emplace_back(&st->type_at(static_cast<usize>(step)));
-        } else if (const auto arr{at.get_data().as_opt<sema::types::array>()}) {
+        } else if (const auto arr{at.get_data().as_opt<types::array>()}) {
             types.emplace_back(&arr->underlying);
         } else {
             return stdx::none;
@@ -196,14 +196,14 @@ auto addresses::step_address(ip::index ptr, const big_int& by, const source& src
 
     // A pointer to a whole array of its pointee's size moves through the array's elements
     auto path{address->path};
-    if (const auto arr{types.back()->get_data().as_opt<sema::types::array>()};
+    if (const auto arr{types.back()->get_data().as_opt<types::array>()};
         arr && heap_bytes{a_}.byte_size(arr->underlying) == size &&
-        !sema::is_same_unqualified(*types.back(), *pointee)) {
+        !types::is_same_unqualified(*types.back(), *pointee)) {
         path.emplace_back(0);
         types.emplace_back(&arr->underlying);
     }
     if (path.empty() || types.size() < 2) { return stdx::none; }
-    const auto parent{types[types.size() - 2]->get_data().as_opt<sema::types::array>()};
+    const auto parent{types[types.size() - 2]->get_data().as_opt<types::array>()};
     if (!parent || heap_bytes{a_}.byte_size(parent->underlying) != size) { return stdx::none; }
 
     const auto to{big_int{u128{path.back()}} + by};
@@ -251,8 +251,9 @@ auto addresses::step_address(ip::index ptr, const big_int& by, const source& src
     return stdx::option<ip::index>{pool.intern(std::move(moved), type)};
 }
 
-auto addresses::global_element_address(ref operand_ref, sema::type& address_type, const source& src)
-    -> result<stdx::option<ip::index>> {
+auto addresses::global_element_address(ref           operand_ref,
+                                       types::type&  address_type,
+                                       const source& src) -> result<stdx::option<ip::index>> {
     auto&      pool{a_.comp_.constants()};
     const auto inst{as_inst(operand_ref)};
     const auto kind{inst ? stdx::option<tag>{a_.mod().tag_of(*inst)} : stdx::none};
@@ -276,7 +277,7 @@ auto addresses::global_element_address(ref operand_ref, sema::type& address_type
                         : stdx::none};
     if (!array || !index || pool.is_type(*array)) { return stdx::none; }
     auto&      array_type{*pool.value_at(*array).type};
-    const auto arr{array_type.get_data().as_opt<sema::types::array>()};
+    const auto arr{array_type.get_data().as_opt<types::array>()};
     if (!arr || *index >= arr->len) { return stdx::none; }
 
     const ip::address_value whole{.symbol = {}, .pointee = {*array}};

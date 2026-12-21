@@ -1,8 +1,8 @@
 #pragma once
 
 #include "compiler/module/module.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/names.hh"
+#include "compiler/types/names.hh"
+#include "compiler/types/type.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "support/diagnostic.hh"
 
@@ -23,9 +23,9 @@ struct inlay_hint_kinds {
 };
 
 // `InlayHint[]` for the part of `module` that `range` covers
-[[nodiscard]] auto inlay_hints(const mod::module_t&       module,
-                               const sema::type_name_map& type_names,
-                               source_span                range,
-                               inlay_hint_kinds           kinds) -> json;
+[[nodiscard]] auto inlay_hints(const mod::module_t&        module,
+                               const types::type_name_map& type_names,
+                               source_span                 range,
+                               inlay_hint_kinds            kinds) -> json;
 
 } // namespace ghoti::lsp

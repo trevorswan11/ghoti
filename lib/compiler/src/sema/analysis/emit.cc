@@ -1,10 +1,10 @@
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/segment.hh"
-#include "compiler/ip/index.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -13,7 +13,7 @@ auto analyzer::require_runtime(const source& src) -> result<void> {
     return {};
 }
 
-auto analyzer::constant(ip::index value, sema::type& type) -> gir::value {
+auto analyzer::constant(ip::index value, types::type& type) -> gir::value {
     return gir::value{value, type};
 }
 

@@ -1,4 +1,4 @@
-#include "compiler/sema/type/ownership.hh"
+#include "compiler/types/ownership.hh"
 
 #include <algorithm>
 #include <string>
@@ -10,9 +10,9 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/sema/type.hh"
+#include "compiler/types/type.hh"
 
-namespace ghoti::sema {
+namespace ghoti::types {
 
 auto is_pinned(const type& t) noexcept -> bool {
     if (t.get_kind() == type_kind::FRAME) { return true; }
@@ -125,4 +125,4 @@ auto frame_layout(const type& frame) -> stdx::option<type&> {
     return storage.layout;
 }
 
-} // namespace ghoti::sema
+} // namespace ghoti::types

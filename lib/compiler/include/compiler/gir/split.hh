@@ -9,7 +9,7 @@
 #include "compiler/gir/builder.hh"
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
-#include "compiler/sema/type.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::sema { struct context; } // namespace ghoti::sema
 
@@ -23,7 +23,7 @@ constexpr u32 FRAME_FINISHED{~u32{0}};
 // How `split` laid out a body's frame
 struct split_frame {
     // An `extern` tuple: the state, each parameter, then the spaces kept locals share
-    sema::type& layout;
+    types::type& layout;
     // The field each of the body's parameters that `out` doesn't take is kept in, in order
     std::vector<u32> param_fields;
     // States `1..=resume_points` resume after the suspend of that number, in segment order
@@ -40,7 +40,7 @@ struct measured {
 };
 
 // Measures a kept type, none for one that can't be yet, which then shares no space
-using measure_fn = std::function<stdx::option<measured>(const sema::type&)>;
+using measure_fn = std::function<stdx::option<measured>(const types::type&)>;
 
 // Writes `body(frame, cancelling, passed..., kept...)` as `out(frame, cancelling, passed...)`
 [[nodiscard]] auto split(const function&       body,

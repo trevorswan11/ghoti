@@ -18,30 +18,30 @@
 #include "arith.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/semantics.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/conversions.hh"
-#include "compiler/sema/type/kinds.hh"
-#include "compiler/sema/type/numbers.hh"
-#include "compiler/sema/type/vectors.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
+#include "compiler/types/conversions.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/kinds.hh"
+#include "compiler/types/numbers.hh"
+#include "compiler/types/type.hh"
+#include "compiler/types/vectors.hh"
 #include "heap_bytes.hh"
 #include "support/big_int.hh"
 
 namespace ghoti::sema::analysis {
 
-auto vectors::vector_read(sema::type& type) -> stdx::option<sema::type&> {
-    const auto pointee{type.get_kind() == sema::type_kind::REFERENCE ? sema::pointee_of(type)
-                                                                     : stdx::none};
+auto vectors::vector_read(types::type& type) -> stdx::option<types::type&> {
+    const auto pointee{type.get_kind() == types::type_kind::REFERENCE ? types::pointee_of(type)
+                                                                      : stdx::none};
     auto&      read{pointee ? *pointee : type};
-    return sema::is_vector(read) ? stdx::option<sema::type&>{read} : stdx::none;
+    return types::is_vector(read) ? stdx::option<types::type&>{read} : stdx::none;
 }
 
 auto vectors::lanes_of(const operand& op, u32 len) -> stdx::option<std::vector<ip::index>> {
@@ -58,9 +58,9 @@ auto vectors::lanes_of(const operand& op, u32 len) -> stdx::option<std::vector<i
     return lanes;
 }
 
-auto vectors::splat(const operand& scalar, sema::type& vector, const source& src)
+auto vectors::splat(const operand& scalar, types::type& vector, const source& src)
     -> result<operand> {
-    const auto& vec{*sema::vector_of(vector)};
+    const auto& vec{*types::vector_of(vector)};
     const auto  lane{
         TRY(a_.coerce_to(scalar, vec.underlying, src, {.what = use_site::kind::STORE}))};
     if (const auto known{a_.comptime_value(lane)}) {
@@ -74,9 +74,9 @@ auto vectors::splat(const operand& scalar, sema::type& vector, const source& src
         a_.builder_.emit_vector_op(gir::instruction_kind::SPLAT, {value}, vector), vector}};
 }
 
-auto vectors::splat_array(const operand& scalar, sema::type& array, const source& src)
+auto vectors::splat_array(const operand& scalar, types::type& array, const source& src)
     -> result<operand> {
-    const auto& arr{array.get_data().as<sema::types::array>()};
+    const auto& arr{array.get_data().as<types::array>()};
     auto&       elem{arr.underlying};
     const auto  value{TRY(a_.coerce_to(scalar, elem, src, {.what = use_site::kind::STORE}))};
     if (const auto known{a_.comptime_value(value)}) {
@@ -92,11 +92,11 @@ auto vectors::splat_array(const operand& scalar, sema::type& array, const source
     return operand{gir::value{a_.builder_.emit_load(slot, array), array}};
 }
 
-auto vectors::fill_array(gir::local_id slot, sema::type& array, const gir::value& fill) -> void {
-    const auto& arr{array.get_data().as<sema::types::array>()};
+auto vectors::fill_array(gir::local_id slot, types::type& array, const gir::value& fill) -> void {
+    const auto& arr{array.get_data().as<types::array>()};
     auto&       elem{arr.underlying};
-    auto&       usize_type{a_.builtin(sema::type_kind::USIZE)};
-    auto&       bool_type{a_.builtin(sema::type_kind::BOOL)};
+    auto&       usize_type{a_.builtin(types::type_kind::USIZE)};
+    auto&       bool_type{a_.builtin(types::type_kind::BOOL)};
     const auto  counter{a_.builder_.emit_alloca(usize_type)};
     a_.builder_.emit_store(counter, a_.usize_constant(0)).is_initializer = true;
 
@@ -127,9 +127,9 @@ auto vectors::fill_array(gir::local_id slot, sema::type& array, const gir::value
     a_.switch_to(exit);
 }
 
-auto vectors::vector_operand(const operand& op, sema::type& lane, u32 len, const source& src)
+auto vectors::vector_operand(const operand& op, types::type& lane, u32 len, const source& src)
     -> result<operand> {
-    auto&      shape{a_.comp_.ctx().get_vector(sema::types::mut::CONSTANT, len, lane)};
+    auto&      shape{a_.comp_.ctx().get_vector(types::mut::CONSTANT, len, lane)};
     const auto read{TRY(a_.read_through_reference(op, src))};
     if (vector_read(a_.type_of(read)) || read.is<anon_init>()) {
         return a_.coerce_to(read, shape, src, {.what = use_site::kind::STORE});
@@ -140,7 +140,7 @@ auto vectors::vector_operand(const operand& op, sema::type& lane, u32 len, const
     auto       broadcast{splat(read, shape, src)};
     // An integer literal that doesn't fit a lane says so in its own words
     if (!broadcast && broadcast.error() == stop::POISON && !a_.type_of(read).is_poison() &&
-        a_.type_of(read).get_kind() != sema::type_kind::COMPTIME_INT) {
+        a_.type_of(read).get_kind() != types::type_kind::COMPTIME_INT) {
         a_.comp_.abandon(attempt);
         return a_.comp_.report(a_.u_,
                                src,
@@ -162,7 +162,7 @@ auto vectors::runtime_lanes(const operand& given, const operand& widened, const 
 
     // A known scalar is splat at runtime
     const auto lane{TRY(a_.coerce_to(
-        read, sema::vector_of(shape)->underlying, src, {.what = use_site::kind::STORE}))};
+        read, types::vector_of(shape)->underlying, src, {.what = use_site::kind::STORE}))};
     const auto value{TRY(a_.as_runtime(lane, src))};
     return gir::value{a_.builder_.emit_vector_op(gir::instruction_kind::SPLAT, {value}, shape),
                       shape};
@@ -198,13 +198,13 @@ auto vectors::bind_known_vector(ip::index known, const source& src) -> result<op
     return operand{built};
 }
 
-auto vectors::coerce_vector(const operand&    op,
-                            const sema::type& from,
-                            sema::type&       target,
-                            const source&     src) -> result<stdx::option<operand>> {
+auto vectors::coerce_vector(const operand&     op,
+                            const types::type& from,
+                            types::type&       target,
+                            const source&      src) -> result<stdx::option<operand>> {
     auto&      pool{a_.comp_.constants()};
-    const auto to_vec{sema::vector_of(target)};
-    const auto from_vec{sema::vector_of(from)};
+    const auto to_vec{types::vector_of(target)};
+    const auto from_vec{types::vector_of(from)};
 
     // A list of lanes becomes the vector holding them
     if (const auto init{op.as_opt<anon_init>()}; init && to_vec) {
@@ -254,7 +254,7 @@ auto vectors::coerce_vector(const operand&    op,
     // Vectors of one shape differ only in their qualifiers
     if (to_vec && from_vec) {
         if (to_vec->len != from_vec->len ||
-            !sema::is_same_unqualified(to_vec->underlying, from_vec->underlying)) {
+            !types::is_same_unqualified(to_vec->underlying, from_vec->underlying)) {
             return stdx::option<operand>{};
         }
 
@@ -269,7 +269,7 @@ auto vectors::coerce_vector(const operand&    op,
     }
 
     // An array and a vector of the same lanes convert into each other by value
-    if (sema::is_array_vector_pair(from, target)) {
+    if (types::is_array_vector_pair(from, target)) {
         const auto slot{op.as_opt<slot_value>()};
         const auto known{slot && slot->known ? slot->known : a_.comptime_value(op)};
         if (known && (a_.is_comptime() || !a_.gir_fn_)) {
@@ -298,11 +298,11 @@ auto vectors::vector_binary(const binary_info& info,
     auto&      pool{a_.comp_.constants()};
     const auto lhs_shape{vector_read(a_.type_of(lhs))};
     const auto rhs_shape{vector_read(a_.type_of(rhs))};
-    const auto lhs_vec{lhs_shape ? sema::vector_of(*lhs_shape) : stdx::none};
-    const auto rhs_vec{rhs_shape ? sema::vector_of(*rhs_shape) : stdx::none};
+    const auto lhs_vec{lhs_shape ? types::vector_of(*lhs_shape) : stdx::none};
+    const auto rhs_vec{rhs_shape ? types::vector_of(*rhs_shape) : stdx::none};
     if (lhs_vec && rhs_vec &&
         (lhs_vec->len != rhs_vec->len ||
-         !sema::is_same_unqualified(lhs_vec->underlying, rhs_vec->underlying))) {
+         !types::is_same_unqualified(lhs_vec->underlying, rhs_vec->underlying))) {
         return a_.comp_.report(
             a_.u_,
             src,
@@ -324,15 +324,15 @@ auto vectors::vector_binary(const binary_info& info,
     }
     const auto r{TRY(vector_operand(rhs, lane, len, src))};
     const bool is_comparison{info.cls == op_class::EQUALITY || info.cls == op_class::ORDERING};
-    auto&      shape{ctx.get_vector(sema::types::mut::CONSTANT, len, lane)};
-    auto&      result_type{is_comparison ? ctx.with_lane(shape, a_.builtin(sema::type_kind::BOOL))
+    auto&      shape{ctx.get_vector(types::mut::CONSTANT, len, lane)};
+    auto&      result_type{is_comparison ? ctx.with_lane(shape, a_.builtin(types::type_kind::BOOL))
                                          : shape};
 
     // A known amount that is too wide for the lanes faults whatever is shifted
     const auto known_l{lanes_of(l, len)};
     const auto known_r{lanes_of(r, len)};
     if (info.cls == op_class::SHIFT && known_r && !info.wrapping && !info.saturating &&
-        sema::is_integer(lane.get_kind())) {
+        types::is_integer(lane.get_kind())) {
         const auto domain{a_.domain_of(lane)};
         for (const auto amount : *known_r) {
             const auto exact{int_of(pool, amount)};
@@ -384,13 +384,13 @@ auto vectors::vector_binary(const binary_info& info,
 auto vectors::vector_unary(tag t, const operand& value, const source& src) -> result<operand> {
     const auto read{TRY(a_.read_through_reference(value, src))};
     auto&      type{a_.type_of(read)};
-    const auto vec{*sema::vector_of(type)};
+    const auto vec{*types::vector_of(type)};
     auto&      lane{vec.underlying};
     const bool fits{[&] {
         switch (t) {
         case tag::pos:
         case tag::neg:
-        case tag::neg_wrap: return sema::is_numeric(lane.get_kind());
+        case tag::neg_wrap: return types::is_numeric(lane.get_kind());
         case tag::bit_not:  return is_int_like(lane);
         case tag::bool_not: return is_bool(lane);
         default:            return false;
@@ -446,7 +446,7 @@ auto vectors::vector_unary(tag t, const operand& value, const source& src) -> re
     }
 
     // `NEG` is signed-only, so an unsigned `-%v` is the wrapping `0 -% v` it means
-    if (sema::is_integer(lane.get_kind()) && !sema::is_signed_integer(lane)) {
+    if (types::is_integer(lane.get_kind()) && !types::is_signed_integer(lane)) {
         if (t != tag::neg_wrap) {
             return a_.comp_.report(
                 a_.u_,
@@ -463,7 +463,7 @@ auto vectors::vector_unary(tag t, const operand& value, const source& src) -> re
                           result_type};
     }
 
-    const bool checked{t == tag::neg && a_.runtime_safety() && sema::is_integer(lane.get_kind()) &&
+    const bool checked{t == tag::neg && a_.runtime_safety() && types::is_integer(lane.get_kind()) &&
                        gir::semantics::any(gir::semantics::runtime_checks(
                            gir::semantics::int_unary_op::NEG, {.bits = 1, .is_signed = true}))};
     return gir::value{a_.builder_.emit_unary(instruction_kind::NEG, v, result_type, checked),
@@ -474,9 +474,9 @@ auto vectors::vector_lane(const operand& vector, ref index_ref, const source& sr
     -> result<operand> {
     const auto  read{TRY(a_.read_through_reference(vector, src))};
     auto&       vec_type{a_.type_of(read)};
-    const auto& vec{*sema::vector_of(vec_type)};
+    const auto& vec{*types::vector_of(vec_type)};
     const auto  index{TRY(a_.resolve_value(index_ref, src))};
-    auto&       usize_type{a_.builtin(sema::type_kind::USIZE)};
+    auto&       usize_type{a_.builtin(types::type_kind::USIZE)};
     const auto  at{TRY(a_.coerce_to(index, usize_type, src, {.what = use_site::kind::STORE}))};
 
     // A known index past the lanes is an error wherever it is read
@@ -500,7 +500,7 @@ auto vectors::vector_lane(const operand& vector, ref index_ref, const source& sr
     const auto vec_value{TRY(a_.as_runtime(read, src))};
     const auto idx{TRY(a_.as_runtime(at, src))};
     if (a_.runtime_safety() && !known_at) {
-        auto&      bool_type{a_.builtin(sema::type_kind::BOOL)};
+        auto&      bool_type{a_.builtin(types::type_kind::BOOL)};
         const auto in_bounds{a_.builder_.emit_binary(
             gir::instruction_kind::LT, idx, a_.usize_constant(vec.len), bool_type)};
         TRY(a_.guard(gir::value{in_bounds, bool_type}, "index out of bounds", src));
@@ -534,7 +534,7 @@ auto vectors::builtin_reduce(gsl::span<const ref> args, const source& src) -> re
     const auto given{TRY(a_.resolve_value(args[1], src))};
     const auto vector{TRY(a_.read_through_reference(given, src))};
     auto&      vec_type{a_.type_of(vector)};
-    const auto vec{sema::vector_of(vec_type)};
+    const auto vec{types::vector_of(vec_type)};
     if (!vec) {
         return a_.comp_.report(a_.u_,
                                src,
@@ -544,13 +544,13 @@ auto vectors::builtin_reduce(gsl::span<const ref> args, const source& src) -> re
     }
 
     auto&      lane{vec->underlying};
-    const auto names{op_type.get_data().as<sema::types::enum_t>().variant_names};
+    const auto names{op_type.get_data().as<types::enum_t>().variant_names};
     const auto ordinal{static_cast<u8>(std::ranges::find(names, *op_name) - names.begin())};
 
     // A bitwise reduction takes integer or bool lanes, and the rest take numbers
     const bool bitwise_op{*op_name == "and" || *op_name == "or" || *op_name == "xor"};
-    const bool fits{bitwise_op ? (is_int_like(lane) || lane.get_kind() == sema::type_kind::BOOL)
-                               : sema::is_numeric(lane.get_kind())};
+    const bool fits{bitwise_op ? (is_int_like(lane) || lane.get_kind() == types::type_kind::BOOL)
+                               : types::is_numeric(lane.get_kind())};
     if (!fits) {
         return a_.comp_.report(a_.u_,
                                src,
@@ -581,7 +581,7 @@ auto vectors::builtin_reduce(gsl::span<const ref> args, const source& src) -> re
                                           *kind == gir::instruction_kind::XOR};
                 const binary_info info{.kind = *kind,
                                        .cls  = bitwise ? op_class::BITWISE : op_class::ARITHMETIC,
-                                       .wrapping = sema::is_integer(lane.get_kind())};
+                                       .wrapping = types::is_integer(lane.get_kind())};
                 const auto        value{
                     TRY(arith{a_}.fold_binary(info, lane, operand{folded}, operand{next}, src))};
                 const auto known{value ? a_.comptime_value(*value) : stdx::none};
@@ -629,17 +629,17 @@ auto vectors::builtin_shuffle(gsl::span<const ref> args, const source& src) -> r
 
     const auto a_given{TRY(a_.resolve_value(args[0], src))};
     const auto a{TRY(a_.read_through_reference(a_given, src))};
-    const auto a_vec{sema::vector_of(a_.type_of(a))};
+    const auto a_vec{types::vector_of(a_.type_of(a))};
     if (!a_vec) { return fail(0, fmt::format("expects a vector; found '{}'", display(a))); }
     auto& lane{a_vec->underlying};
 
     // `undefined` stands for a vector of the first operand's shape
     const auto b_given{TRY(a_.resolve_value(args[1], src))};
-    const bool b_undefined{a_.type_of(b_given).get_kind() == sema::type_kind::UNDEFINED};
+    const bool b_undefined{a_.type_of(b_given).get_kind() == types::type_kind::UNDEFINED};
     const auto b{b_undefined ? operand{pool.intern(ip::undefined_value{}, a_.type_of(a))}
                              : TRY(a_.read_through_reference(b_given, src))};
-    const auto b_vec{sema::vector_of(a_.type_of(b))};
-    if (!b_vec || !sema::is_same_unqualified(b_vec->underlying, lane)) {
+    const auto b_vec{types::vector_of(a_.type_of(b))};
+    if (!b_vec || !types::is_same_unqualified(b_vec->underlying, lane)) {
         return fail(1,
                     fmt::format("expects a vector of '{}' lanes; found '{}'",
                                 ctx.type_display_name(lane),
@@ -653,8 +653,7 @@ auto vectors::builtin_shuffle(gsl::span<const ref> args, const source& src) -> r
     if (init && a_.mod().tag_of(init->inst) == tag::init_array) {
         auto rec{a_.record(init->inst)};
         rec.skip_ref();
-        auto& array{
-            ctx.get_array(sema::types::mut::CONSTANT, false, rec.refs_field().size(), i32_type)};
+        auto& array{ctx.get_array(types::mut::CONSTANT, false, rec.refs_field().size(), i32_type)};
         mask = TRY(a_.coerce_to(mask, array, src, {.what = use_site::kind::STORE}));
     }
 
@@ -664,11 +663,11 @@ auto vectors::builtin_shuffle(gsl::span<const ref> args, const source& src) -> r
         return fail(2, "the mask must be a compile-time array of lane indices");
     }
 
-    if (agg->elements.size() > sema::MAX_VECTOR_LEN) {
+    if (agg->elements.size() > types::MAX_VECTOR_LEN) {
         return fail(2,
                     fmt::format("the mask selects {} lanes; a vector has at most {}",
                                 agg->elements.size(),
-                                sema::MAX_VECTOR_LEN));
+                                types::MAX_VECTOR_LEN));
     }
 
     // An entry picks a lane of `a`, or with `~i` lane `i` of `b`, and `undefined` leaves it open
@@ -700,8 +699,8 @@ auto vectors::builtin_shuffle(gsl::span<const ref> args, const source& src) -> r
         entries.emplace_back(entry);
     }
 
-    auto& result_type{ctx.get_vector(
-        sema::types::mut::CONSTANT, static_cast<u32>(entries.size()), ctx.as_lane(lane))};
+    auto& result_type{
+        ctx.get_vector(types::mut::CONSTANT, static_cast<u32>(entries.size()), ctx.as_lane(lane))};
 
     // Known lanes are picked at compile time
     const auto known_a{lanes_of(a, a_vec->len)};
@@ -745,11 +744,11 @@ auto vectors::builtin_shuffle(gsl::span<const ref> args, const source& src) -> r
 }
 
 auto vectors::masked_load_comptime(gsl::span<const operand> given,
-                                   sema::type&              lane,
+                                   types::type&             lane,
                                    const source&            src) -> result<operand> {
     auto&      pool{a_.comp_.constants()};
     auto&      ctx{a_.comp_.ctx()};
-    const auto mask_vec{sema::vector_of(a_.type_of(given[1]))};
+    const auto mask_vec{types::vector_of(a_.type_of(given[1]))};
     const auto mask{a_.comptime_value(given[1])};
     const auto view{TRY(a_.pointed_view(given[0], src))};
     const auto known_ptr{a_.comptime_value(given[0])};
@@ -762,8 +761,8 @@ auto vectors::masked_load_comptime(gsl::span<const operand> given,
         return a_.comp_.needs_runtime(a_.u_, src);
     }
 
-    auto& result_type{ctx.get_vector(sema::types::mut::CONSTANT, mask_vec->len, ctx.as_lane(lane))};
-    const auto kept{a_.type_of(given[2]).get_kind() == sema::type_kind::UNDEFINED
+    auto&      result_type{ctx.get_vector(types::mut::CONSTANT, mask_vec->len, ctx.as_lane(lane))};
+    const auto kept{a_.type_of(given[2]).get_kind() == types::type_kind::UNDEFINED
                         ? stdx::option<ip::index>{}
                         : a_.comptime_value(TRY(a_.coerce_to(
                               given[2], result_type, src, {.what = use_site::kind::STORE})))};
@@ -823,10 +822,10 @@ auto vectors::builtin_masked(syntax::builtin_t which, gsl::span<const ref> args,
     const bool  many{which == builtin_t::GATHER || which == builtin_t::SCATTER};
     const usize ptr_i{which == builtin_t::SCATTER ? 1UZ : 0UZ};
     auto&       ptr_type{a_.type_of(given[ptr_i])};
-    const auto  ptrs{many ? sema::vector_of(ptr_type) : stdx::none};
+    const auto  ptrs{many ? types::vector_of(ptr_type) : stdx::none};
     auto&       slot{ptrs ? ptrs->underlying : ptr_type};
-    const auto  lane{slot.get_kind() == sema::type_kind::POINTER ? sema::pointee_of(slot)
-                                                                 : stdx::none};
+    const auto  lane{slot.get_kind() == types::type_kind::POINTER ? types::pointee_of(slot)
+                                                                  : stdx::none};
     if (!lane || (many && !ptrs)) {
         return fail(ptr_i,
                     fmt::format("expects {}; found '{}'",
@@ -841,7 +840,7 @@ auto vectors::builtin_masked(syntax::builtin_t which, gsl::span<const ref> args,
     }
 
     // Memory holds a `bool` as a byte, which a one-bit `bool` lane doesn't match
-    if (lane->get_kind() == sema::type_kind::BOOL) {
+    if (lane->get_kind() == types::type_kind::BOOL) {
         return fail(ptr_i,
                     "a 'bool' lane has no memory form; load 'u8' lanes and compare them instead");
     }
@@ -852,12 +851,12 @@ auto vectors::builtin_masked(syntax::builtin_t which, gsl::span<const ref> args,
     }
     TRY(a_.require_runtime(src));
 
-    auto&      bool_type{a_.builtin(sema::type_kind::BOOL)};
+    auto&      bool_type{a_.builtin(types::type_kind::BOOL)};
     const auto mask_of{[&](usize i, u32 len) -> result<gir::value> {
-        auto&      shape{ctx.get_vector(sema::types::mut::CONSTANT, len, bool_type)};
-        const auto vec{sema::vector_of(a_.type_of(given[i]))};
+        auto&      shape{ctx.get_vector(types::mut::CONSTANT, len, bool_type)};
+        const auto vec{types::vector_of(a_.type_of(given[i]))};
         if (!given[i].is<anon_init>() &&
-            (!vec || vec->len != len || vec->underlying.get_kind() != sema::type_kind::BOOL)) {
+            (!vec || vec->len != len || vec->underlying.get_kind() != types::type_kind::BOOL)) {
             return fail(i,
                         fmt::format("the mask must be a '@Vector({}, bool)'; found '{}'",
                                     len,
@@ -870,7 +869,7 @@ auto vectors::builtin_masked(syntax::builtin_t which, gsl::span<const ref> args,
     const auto name{syntax::builtin_name(which)};
 
     if (is_load) {
-        const auto mask_vec{sema::vector_of(a_.type_of(given[1]))};
+        const auto mask_vec{types::vector_of(a_.type_of(given[1]))};
         const auto len{ptrs ? ptrs->len : mask_vec ? mask_vec->len : 0U};
         if (len == 0) {
             return fail(1,
@@ -878,17 +877,17 @@ auto vectors::builtin_masked(syntax::builtin_t which, gsl::span<const ref> args,
                                     display(given[1])));
         }
 
-        auto&      result_type{ctx.get_vector(sema::types::mut::CONSTANT, len, ctx.as_lane(*lane))};
+        auto&      result_type{ctx.get_vector(types::mut::CONSTANT, len, ctx.as_lane(*lane))};
         const auto mask{TRY(mask_of(1, len))};
 
         // The lanes kept where the mask is false, `undefined` keeping none
         const auto passthru{[&]() -> result<gir::value> {
-            if (a_.type_of(given[2]).get_kind() == sema::type_kind::UNDEFINED) {
+            if (a_.type_of(given[2]).get_kind() == types::type_kind::UNDEFINED) {
                 return a_.constant(pool.intern(ip::undefined_value{}, result_type), result_type);
             }
 
             const auto vec{vector_read(a_.type_of(given[2]))};
-            if (!given[2].is<anon_init>() && (!vec || !sema::is_assignable(*vec, result_type))) {
+            if (!given[2].is<anon_init>() && (!vec || !types::is_assignable(*vec, result_type))) {
                 return fail(2,
                             fmt::format("the lanes kept where the mask is false must be a '{}'; "
                                         "found '{}'",
@@ -908,8 +907,8 @@ auto vectors::builtin_masked(syntax::builtin_t which, gsl::span<const ref> args,
 
     // A store writes a vector of the pointed-to lanes
     const usize value_i{which == builtin_t::SCATTER ? 0UZ : 1UZ};
-    const auto  value_vec{sema::vector_of(a_.type_of(given[value_i]))};
-    if (!value_vec || !sema::is_same_unqualified(value_vec->underlying, *lane) ||
+    const auto  value_vec{types::vector_of(a_.type_of(given[value_i]))};
+    if (!value_vec || !types::is_same_unqualified(value_vec->underlying, *lane) ||
         (ptrs && ptrs->len != value_vec->len)) {
         return fail(value_i,
                     fmt::format("expects a vector of '{}' lanes{}; found '{}'",
@@ -922,7 +921,7 @@ auto vectors::builtin_masked(syntax::builtin_t which, gsl::span<const ref> args,
     const auto second{TRY(a_.as_runtime(given[1], src))};
     const auto mask{TRY(mask_of(2, value_vec->len))};
     DISCARD(a_.builder_.emit_builtin_call(
-        name, {first, second, mask}, a_.builtin(sema::type_kind::VOID_)));
+        name, {first, second, mask}, a_.builtin(types::type_kind::VOID_)));
     return a_.void_value();
 }
 
@@ -930,8 +929,8 @@ auto vectors::builtin_select(gsl::span<const ref> args, const source& src) -> re
     TRY(a_.expect_arity(args, 3, src));
     const auto pred_given{TRY(a_.resolve_value(args[0], src))};
     const auto pred{TRY(a_.read_through_reference(pred_given, src))};
-    const auto pred_vec{sema::vector_of(a_.type_of(pred))};
-    if (!pred_vec || pred_vec->underlying.get_kind() != sema::type_kind::BOOL) {
+    const auto pred_vec{types::vector_of(a_.type_of(pred))};
+    if (!pred_vec || pred_vec->underlying.get_kind() != types::type_kind::BOOL) {
         return a_.comp_.report(a_.u_,
                                src,
                                sema::error::TYPE_MISMATCH,
@@ -944,7 +943,7 @@ auto vectors::builtin_select(gsl::span<const ref> args, const source& src) -> re
     const auto len{pred_vec->len};
     for (const auto& branch : {a, b}) {
         const auto shape{vector_read(a_.type_of(branch))};
-        const auto vec{shape ? sema::vector_of(*shape) : stdx::none};
+        const auto vec{shape ? types::vector_of(*shape) : stdx::none};
         if (vec && vec->len != len) {
             return a_.comp_.report(a_.u_,
                                    src,
@@ -955,14 +954,14 @@ auto vectors::builtin_select(gsl::span<const ref> args, const source& src) -> re
                                                a_.comp_.ctx().type_display_name(a_.type_of(pred))));
         }
     }
-    auto&      lane{[&]() -> sema::type& {
-        if (const auto va{vector_read(a_.type_of(a))}) { return sema::vector_of(*va)->underlying; }
-        if (const auto vb{vector_read(a_.type_of(b))}) { return sema::vector_of(*vb)->underlying; }
+    auto&      lane{[&]() -> types::type& {
+        if (const auto va{vector_read(a_.type_of(a))}) { return types::vector_of(*va)->underlying; }
+        if (const auto vb{vector_read(a_.type_of(b))}) { return types::vector_of(*vb)->underlying; }
         return a_.comp_.ctx().default_concrete(a_.type_of(a));
     }()};
     const auto av{TRY(vector_operand(a, lane, len, src))};
     const auto bv{TRY(vector_operand(b, lane, len, src))};
-    auto&      result_type{a_.comp_.ctx().get_vector(sema::types::mut::CONSTANT, len, lane)};
+    auto&      result_type{a_.comp_.ctx().get_vector(types::mut::CONSTANT, len, lane)};
 
     // Known lanes are picked one at a time
     const auto known_pred{lanes_of(pred, len)};

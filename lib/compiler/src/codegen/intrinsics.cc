@@ -19,9 +19,9 @@
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/callables.hh"
-#include "compiler/sema/type/numbers.hh"
+#include "compiler/types/callables.hh"
+#include "compiler/types/numbers.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::codegen {
 
@@ -42,29 +42,29 @@ namespace {
 
 } // namespace
 
-auto intrinsic_value_type(llvm::LLVMContext& context, const sema::type& t, u32 ptr_bits)
+auto intrinsic_value_type(llvm::LLVMContext& context, const types::type& t, u32 ptr_bits)
     -> llvm::Type* {
     switch (t.get_kind()) {
-    case sema::type_kind::INT:   return llvm::IntegerType::get(context, sema::int_width(t));
-    case sema::type_kind::ISIZE:
-    case sema::type_kind::USIZE: return llvm::IntegerType::get(context, ptr_bits);
-    case sema::type_kind::BOOL:  return llvm::Type::getInt1Ty(context);
-    case sema::type_kind::F16:   return llvm::Type::getHalfTy(context);
-    case sema::type_kind::F32:   return llvm::Type::getFloatTy(context);
-    case sema::type_kind::F64:   return llvm::Type::getDoubleTy(context);
-    case sema::type_kind::F80:   return llvm::Type::getX86_FP80Ty(context);
-    case sema::type_kind::F128:  return llvm::Type::getFP128Ty(context);
-    case sema::type_kind::VOID_: return llvm::Type::getVoidTy(context);
-    case sema::type_kind::POINTER:
+    case types::type_kind::INT:   return llvm::IntegerType::get(context, types::int_width(t));
+    case types::type_kind::ISIZE:
+    case types::type_kind::USIZE: return llvm::IntegerType::get(context, ptr_bits);
+    case types::type_kind::BOOL:  return llvm::Type::getInt1Ty(context);
+    case types::type_kind::F16:   return llvm::Type::getHalfTy(context);
+    case types::type_kind::F32:   return llvm::Type::getFloatTy(context);
+    case types::type_kind::F64:   return llvm::Type::getDoubleTy(context);
+    case types::type_kind::F80:   return llvm::Type::getX86_FP80Ty(context);
+    case types::type_kind::F128:  return llvm::Type::getFP128Ty(context);
+    case types::type_kind::VOID_: return llvm::Type::getVoidTy(context);
+    case types::type_kind::POINTER:
         // A thin `^T`; `^dyn I` and `^fn` are two words
-        if (const auto p{t.get_data().as_opt<sema::types::pointer>()};
-            p && p->underlying.get_kind() == sema::type_kind::DYN) {
+        if (const auto p{t.get_data().as_opt<types::pointer>()};
+            p && p->underlying.get_kind() == types::type_kind::DYN) {
             return nullptr;
         }
-        if (sema::is_fat_callable(t)) { return nullptr; }
+        if (types::is_fat_callable(t)) { return nullptr; }
         return llvm::PointerType::getUnqual(context);
-    case sema::type_kind::VECTOR: {
-        const auto& vec{t.get_data().as<sema::types::vector>()};
+    case types::type_kind::VECTOR: {
+        const auto& vec{t.get_data().as<types::vector>()};
         auto*       lane{intrinsic_value_type(context, vec.underlying, ptr_bits)};
         return lane ? llvm::FixedVectorType::get(lane, vec.len) : nullptr;
     }
@@ -72,11 +72,11 @@ auto intrinsic_value_type(llvm::LLVMContext& context, const sema::type& t, u32 p
     }
 }
 
-auto check_llvm_intrinsic(std::string_view                                  name,
-                          const sema::type&                                 return_type,
-                          gsl::span<const gsl::not_null<const sema::type*>> arg_types,
-                          const llvm::Triple&                               triple,
-                          stdx::option<std::vector<usize>&>                 immediate_args)
+auto check_llvm_intrinsic(std::string_view                                   name,
+                          const types::type&                                 return_type,
+                          gsl::span<const gsl::not_null<const types::type*>> arg_types,
+                          const llvm::Triple&                                triple,
+                          stdx::option<std::vector<usize>&>                  immediate_args)
     -> stdx::option<std::string> {
     if (!name.starts_with("llvm.")) {
         return fmt::format("'{}' isn't an LLVM intrinsic name; they start with 'llvm.'", name);
@@ -98,9 +98,9 @@ auto check_llvm_intrinsic(std::string_view                                  name
 
     llvm::LLVMContext context;
     const auto        ptr_bits{triple.isArch64Bit() ? 64U : triple.isArch16Bit() ? 16U : 32U};
-    const auto        lower{[&](const sema::type& t) -> llvm::Type* {
+    const auto        lower{[&](const types::type& t) -> llvm::Type* {
         // Without x87 hardware an `f80` is an integer, which no float intrinsic takes
-        if (t.get_kind() == sema::type_kind::F80 && !triple.isX86()) { return nullptr; }
+        if (t.get_kind() == types::type_kind::F80 && !triple.isX86()) { return nullptr; }
         return intrinsic_value_type(context, t, ptr_bits);
     }};
 

@@ -11,11 +11,12 @@
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/ast/traits.hh"
-#include "compiler/sema/alignment.hh"
+#include "compiler/types/alignment.hh"
 #include "support/big_int.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::mod { struct module_t; } // namespace ghoti::mod
+namespace ghoti::types { class type; }    // namespace ghoti::types
 
 namespace ghoti::sema {
 
@@ -43,8 +44,6 @@ template <ast::IndexableID ID, typename T> struct side_table {
 
 } // namespace detail
 
-class type;
-
 // The values a field's `@[excludes(lo..=hi)]` names, as written
 struct excluded_values {
     big_int lo;
@@ -67,9 +66,9 @@ struct resolved_attributes {
     // An attribute whose argument names a parameter so only folds per instantiation
     stdx::option<ast::attribute_kind>    dependent{};
     stdx::option<ast::symbol_visibility> visibility{};
-    stdx::option<sema::alignment>        alignment{};
+    stdx::option<types::alignment>       alignment{};
     // A field's `@[mark(M)]` types, in written order
-    std::vector<gsl::not_null<type*>> markers{};
+    std::vector<gsl::not_null<types::type*>> markers{};
     stdx::option<excluded_values>     excludes{};
     // A field's `@[flatten]`
     bool flatten{false};
@@ -78,8 +77,8 @@ struct resolved_attributes {
 };
 
 struct side_tables {
-    detail::side_table<ast::node_id, stdx::option<sema::type&>>          node_types;
-    detail::side_table<ast::explicit_type_id, stdx::option<sema::type&>> explicit_types;
+    detail::side_table<ast::node_id, stdx::option<types::type&>>          node_types;
+    detail::side_table<ast::explicit_type_id, stdx::option<types::type&>> explicit_types;
 
     // Allocates `size` slots in all backing vectors
     constexpr auto resize(const ast::AST::data_pool_sizes& sizes) -> void {

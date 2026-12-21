@@ -5,9 +5,9 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/sema/type.hh"
+#include "compiler/types/type.hh"
 
-namespace ghoti::sema {
+namespace ghoti::types {
 
 // The most lanes a `@Vector` may have: past this LLVM's code generation time grows quadratically,
 // and at 65536 lanes it fails outright
@@ -28,4 +28,4 @@ template <typename Type> [[nodiscard]] auto lane_type_of(Type& t) noexcept -> Ty
 // Why `lane` can't be a `@Vector` lane, or none when it can
 [[nodiscard]] auto vector_lane_rejection(const type& lane) -> stdx::option<std::string>;
 
-} // namespace ghoti::sema
+} // namespace ghoti::types

@@ -22,11 +22,8 @@
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/gir/instruction.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/module/sema/side_tables.hh"
-#include "compiler/sema/alignment.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/helpers.hh"
@@ -36,11 +33,14 @@
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/context.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/conversions.hh"
-#include "compiler/sema/type/numbers.hh"
 #include "compiler/sema/uir/uir.hh"
-#include "compiler/sema/valid_range.hh"
+#include "compiler/types/alignment.hh"
+#include "compiler/types/conversions.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/numbers.hh"
+#include "compiler/types/type.hh"
+#include "compiler/types/valid_range.hh"
 #include "support/big_int.hh"
 #include "support/int128.hh"
 #include "types.hh"
@@ -48,14 +48,14 @@
 namespace ghoti::sema::analysis {
 
 auto comp::synthesized::enum_valid_range(const nominal& n,
-                                         sema::type&    underlying,
+                                         types::type&   underlying,
                                          bool           non_exhaustive) const
-    -> stdx::option<sema::valid_range> {
+    -> stdx::option<types::valid_range> {
     if (non_exhaustive) { return stdx::none; }
-    const auto bits{underlying.get_kind() == sema::type_kind::INT
-                        ? sema::int_width(underlying)
+    const auto bits{underlying.get_kind() == types::type_kind::INT
+                        ? types::int_width(underlying)
                         : static_cast<u16>(c_.ptr_bits())};
-    return sema::covering_range(n.enum_values, bits);
+    return types::covering_range(n.enum_values, bits);
 }
 
 auto comp::synthesized::enum_variant_values(const nominal& n) -> gsl::span<const u128> {
@@ -67,30 +67,30 @@ auto comp::synthesized::enum_variant_values(const nominal& n) -> gsl::span<const
     return bits;
 }
 
-auto comp::synthesized::synthesize_enum(nominal&                                    n,
-                                        gsl::span<const std::string>                names,
-                                        std::vector<big_int>                        values,
-                                        sema::type&                                 underlying,
-                                        bool                                        non_exhaustive,
-                                        gsl::span<const gsl::not_null<sema::type*>> merged_from)
+auto comp::synthesized::synthesize_enum(nominal&                                     n,
+                                        gsl::span<const std::string>                 names,
+                                        std::vector<big_int>                         values,
+                                        types::type&                                 underlying,
+                                        bool                                         non_exhaustive,
+                                        gsl::span<const gsl::not_null<types::type*>> merged_from)
     -> void {
     if (n.state == nominal_state::RESOLVED) { return; }
     auto variant_names{make_uninit_span<std::string_view>(c_.ctx_.arena, names.size())};
     for (usize i{0}; i < names.size(); ++i) { variant_names[i] = c_.lasting_name(names[i]); }
 
-    auto sources{make_uninit_span<gsl::not_null<sema::type*>>(c_.ctx_.arena, merged_from.size())};
+    auto sources{make_uninit_span<gsl::not_null<types::type*>>(c_.ctx_.arena, merged_from.size())};
     std::ranges::copy(merged_from, sources.begin());
     n.enum_values = std::move(values);
-    n.type->resolve<sema::types::enum_t>(gsl::span<const ast::enum_expr::enumeration>{},
-                                         non_exhaustive,
-                                         underlying,
-                                         c_.ctx_.pool.get_many_pending(0),
-                                         *n.owner->source,
-                                         gsl::span<const gsl::not_null<sema::type*>>{sources},
-                                         gsl::span<const std::string_view>{variant_names},
-                                         stdx::option<ast::node_id>{},
-                                         enum_valid_range(n, underlying, non_exhaustive),
-                                         enum_variant_values(n));
+    n.type->resolve<types::enum_t>(gsl::span<const ast::enum_expr::enumeration>{},
+                                   non_exhaustive,
+                                   underlying,
+                                   c_.ctx_.pool.get_many_pending(0),
+                                   *n.owner->source,
+                                   gsl::span<const gsl::not_null<types::type*>>{sources},
+                                   gsl::span<const std::string_view>{variant_names},
+                                   stdx::option<ast::node_id>{},
+                                   enum_valid_range(n, underlying, non_exhaustive),
+                                   enum_variant_values(n));
     n.state       = nominal_state::RESOLVED;
     n.synthesized = true;
 }
@@ -99,8 +99,8 @@ namespace {
 
 // Each field's type, alignment and name, in the arena so the type outlives the analysis
 struct field_spans {
-    gsl::span<stdx::option<sema::type&>>     types;
-    gsl::span<stdx::option<sema::alignment>> alignments;
+    gsl::span<stdx::option<types::type&>>     types;
+    gsl::span<stdx::option<types::alignment>> alignments;
     gsl::span<const std::string_view>        names;
     gsl::span<const bool>                    publics;
 };
@@ -113,12 +113,12 @@ auto comp::synthesized::synthesize_struct(nominal&                         n,
                                           bool                             is_packed) -> void {
     if (n.state == nominal_state::RESOLVED) { return; }
     auto field_types{c_.ctx_.pool.get_many_pending(fields.size())};
-    auto alignments{c_.ctx_.arena.make_span<stdx::option<sema::alignment>>(fields.size())};
+    auto alignments{c_.ctx_.arena.make_span<stdx::option<types::alignment>>(fields.size())};
     auto names{make_uninit_span<std::string_view>(c_.ctx_.arena, fields.size())};
     auto publics{make_uninit_span<bool>(c_.ctx_.arena, fields.size())};
     auto markers{
-        c_.ctx_.arena.make_span<gsl::span<const gsl::not_null<sema::type*>>>(fields.size())};
-    auto valid{c_.ctx_.arena.make_span<stdx::option<sema::valid_range>>(fields.size())};
+        c_.ctx_.arena.make_span<gsl::span<const gsl::not_null<types::type*>>>(fields.size())};
+    auto valid{c_.ctx_.arena.make_span<stdx::option<types::valid_range>>(fields.size())};
     for (usize i{0}; i < fields.size(); ++i) {
         field_types[i] = *fields[i].type;
         alignments[i]  = fields[i].alignment;
@@ -129,21 +129,21 @@ auto comp::synthesized::synthesize_struct(nominal&                         n,
         n.synthetic_defaults.emplace_back(fields[i].default_value);
     }
 
-    n.type->resolve<sema::types::struct_t>(field_types,
-                                           gsl::span<const ast::struct_expr::field>{},
-                                           c_.ctx_.pool.get_many_pending(0),
-                                           *n.owner->source,
-                                           is_extern,
-                                           is_packed,
-                                           alignments,
-                                           gsl::span<const std::string_view>{names},
-                                           gsl::span<const bool>{publics},
-                                           markers,
-                                           stdx::option<sema::type&>{},
-                                           stdx::option<ast::node_id>{},
-                                           false,
-                                           false,
-                                           valid);
+    n.type->resolve<types::struct_t>(field_types,
+                                     gsl::span<const ast::struct_expr::field>{},
+                                     c_.ctx_.pool.get_many_pending(0),
+                                     *n.owner->source,
+                                     is_extern,
+                                     is_packed,
+                                     alignments,
+                                     gsl::span<const std::string_view>{names},
+                                     gsl::span<const bool>{publics},
+                                     markers,
+                                     stdx::option<types::type&>{},
+                                     stdx::option<ast::node_id>{},
+                                     false,
+                                     false,
+                                     valid);
     n.state       = nominal_state::RESOLVED;
     n.synthesized = true;
 }
@@ -155,23 +155,23 @@ auto comp::synthesized::synthesize_union(nominal&                         n,
     auto field_types{c_.ctx_.pool.get_many_pending(fields.size())};
     auto names{make_uninit_span<std::string_view>(c_.ctx_.arena, fields.size())};
     auto markers{
-        c_.ctx_.arena.make_span<gsl::span<const gsl::not_null<sema::type*>>>(fields.size())};
+        c_.ctx_.arena.make_span<gsl::span<const gsl::not_null<types::type*>>>(fields.size())};
     for (usize i{0}; i < fields.size(); ++i) {
         field_types[i] = *fields[i].type;
         names[i]       = c_.lasting_name(fields[i].name);
         markers[i]     = c_.lasting_markers(fields[i].markers);
     }
 
-    n.type->resolve<sema::types::union_t>(field_types,
-                                          gsl::span<const ast::union_expr::field>{},
-                                          c_.ctx_.pool.get_many_pending(0),
-                                          *n.owner->source,
-                                          !shape.tagged,
-                                          shape.is_extern,
-                                          shape.is_packed,
-                                          shape.tag_enum,
-                                          gsl::span<const std::string_view>{names},
-                                          markers);
+    n.type->resolve<types::union_t>(field_types,
+                                    gsl::span<const ast::union_expr::field>{},
+                                    c_.ctx_.pool.get_many_pending(0),
+                                    *n.owner->source,
+                                    !shape.tagged,
+                                    shape.is_extern,
+                                    shape.is_packed,
+                                    shape.tag_enum,
+                                    gsl::span<const std::string_view>{names},
+                                    markers);
     n.state       = nominal_state::RESOLVED;
     n.synthesized = true;
 }
@@ -182,13 +182,13 @@ auto merge_key_hash::operator()(const merge_key& key) const noexcept -> u64 {
     return h.finalize();
 }
 
-auto comp::synthesized::merged_enum(const merge_key& key) -> stdx::option<sema::type&> {
+auto comp::synthesized::merged_enum(const merge_key& key) -> stdx::option<types::type&> {
     const auto found{c_.merges_.find(key)};
     if (found == c_.merges_.end()) { return stdx::none; }
     return *found->second;
 }
 
-auto comp::synthesized::remember_merge(const merge_key& key, sema::type& merged) -> void {
+auto comp::synthesized::remember_merge(const merge_key& key, types::type& merged) -> void {
     c_.merges_.emplace(key, &merged);
 }
 
@@ -196,8 +196,8 @@ auto synthesized::analyze_merge_enums(inst_id inst) -> result<operand> {
     const auto&                               d{a_.mod().data_of(inst)};
     const auto&                               src{a_.src_of(inst)};
     auto&                                     ctx{a_.comp_.ctx()};
-    std::array<gsl::not_null<sema::type*>, 2> sides{&a_.builtin(sema::type_kind::VOID_),
-                                                    &a_.builtin(sema::type_kind::VOID_)};
+    std::array<gsl::not_null<types::type*>, 2> sides{&a_.builtin(types::type_kind::VOID_),
+                                                     &a_.builtin(types::type_kind::VOID_)};
     for (usize i{0}; i < 2; ++i) {
         const auto side_ref{i == 0 ? d.bin.lhs : d.bin.rhs};
         const auto side_src{as_inst(side_ref).transform([&](inst_id s) { return a_.src_of(s); })};
@@ -205,8 +205,8 @@ auto synthesized::analyze_merge_enums(inst_id inst) -> result<operand> {
         const auto index{a_.comptime_value(value)};
         const bool is_type{index && a_.comp_.constants().is_type(*index)};
         auto&      side{is_type ? a_.comp_.constants().type_at(*index) : a_.type_of(value)};
-        if (!is_type || side.get_kind() != sema::type_kind::ENUM) {
-            const bool is_bool{side.get_kind() == sema::type_kind::BOOL};
+        if (!is_type || side.get_kind() != types::type_kind::ENUM) {
+            const bool is_bool{side.get_kind() == types::type_kind::BOOL};
             return a_.comp_.report(a_.u_,
                                    side_src.value_or(src),
                                    sema::error::TYPE_MISMATCH,
@@ -231,8 +231,8 @@ auto synthesized::analyze_merge_enums(inst_id inst) -> result<operand> {
     ASSERT(lhs_n && rhs_n, "Sema declares every nominal type it reaches");
 
     // The left enum keeps its values, so widening from it changes no bits
-    const auto&              lhs_en{lhs.get_data().as<sema::types::enum_t>()};
-    const auto&              rhs_en{rhs.get_data().as<sema::types::enum_t>()};
+    const auto&              lhs_en{lhs.get_data().as<types::enum_t>()};
+    const auto&              rhs_en{rhs.get_data().as<types::enum_t>()};
     std::vector<std::string> names;
     std::vector<big_int>     values;
     for (usize i{0}; i < lhs_en.variant_count(); ++i) {
@@ -253,12 +253,12 @@ auto synthesized::analyze_merge_enums(inst_id inst) -> result<operand> {
     }
 
     // The tag type of either side that holds every value, else the narrowest integer that does
-    const auto                 holds_all{[&](const sema::type& candidate) {
+    const auto                  holds_all{[&](const types::type& candidate) {
         return std::ranges::all_of(values, [&](const big_int& v) {
-            return sema::comptime_int_fits(v, candidate, a_.comp_.ptr_bits());
+            return types::comptime_int_fits(v, candidate, a_.comp_.ptr_bits());
         });
     }};
-    gsl::not_null<sema::type*> tag_type{&lhs_en.underlying};
+    gsl::not_null<types::type*> tag_type{&lhs_en.underlying};
     if (!holds_all(*tag_type)) {
         tag_type = &rhs_en.underlying;
         if (!holds_all(*tag_type)) {
@@ -274,9 +274,9 @@ auto synthesized::analyze_merge_enums(inst_id inst) -> result<operand> {
         }
     }
 
-    auto&                                           n{a_.comp_.declare_nominal(
-        a_.u_, inst, sema::type_kind::ENUM, {a_.interned_type(lhs), a_.interned_type(rhs)})};
-    const std::array<gsl::not_null<sema::type*>, 2> sources{&lhs, &rhs};
+    auto&                                            n{a_.comp_.declare_nominal(
+        a_.u_, inst, types::type_kind::ENUM, {a_.interned_type(lhs), a_.interned_type(rhs)})};
+    const std::array<gsl::not_null<types::type*>, 2> sources{&lhs, &rhs};
     comp::synthesized{a_.comp_}.synthesize_enum(n,
                                                 names,
                                                 std::move(values),
@@ -287,11 +287,11 @@ auto synthesized::analyze_merge_enums(inst_id inst) -> result<operand> {
     return a_.interned_type(*n.type);
 }
 
-auto synthesized::widen_enum(const operand& op, sema::type& target, const source& src)
+auto synthesized::widen_enum(const operand& op, types::type& target, const source& src)
     -> result<operand> {
     auto&       from{a_.type_of(op)};
-    const auto& from_en{from.get_data().as<sema::types::enum_t>()};
-    const auto& to_en{target.get_data().as<sema::types::enum_t>()};
+    const auto& from_en{from.get_data().as<types::enum_t>()};
+    const auto& to_en{target.get_data().as<types::enum_t>()};
 
     // A known value is the variant of the same name
     if (const auto known{a_.comptime_value(op)}) {
@@ -325,12 +325,12 @@ auto synthesized::widen_enum(const operand& op, sema::type& target, const source
     auto&            pool{a_.comp_.constants()};
     auto&            from_tag{from_en.underlying};
     auto&            to_tag{to_en.underlying};
-    auto&            bool_type{a_.builtin(sema::type_kind::BOOL)};
+    auto&            bool_type{a_.builtin(types::type_kind::BOOL)};
     const auto       value{TRY(a_.as_runtime(op, src))};
     const gir::value src_int{
         a_.builder_.emit_cast(gir::instruction_kind::WIDEN_CAST, value, from_tag), from_tag};
     gir::value dst_int{
-        sema::is_same_unqualified(from_tag, to_tag)
+        types::is_same_unqualified(from_tag, to_tag)
             ? src_int
             : gir::value{a_.builder_.emit_cast(gir::instruction_kind::INT_CAST, src_int, to_tag),
                          to_tag}};
@@ -361,15 +361,15 @@ auto synthesized::widen_enum(const operand& op, sema::type& target, const source
         a_.builder_.emit_cast(gir::instruction_kind::WIDEN_CAST, dst_int, target), target}};
 }
 
-auto synthesized::is_any_error(const sema::type& type) -> bool {
-    if (type.get_kind() != sema::type_kind::STRUCT) { return false; }
+auto synthesized::is_any_error(const types::type& type) -> bool {
+    if (type.get_kind() != types::type_kind::STRUCT) { return false; }
     const auto n{a_.comp_.nominal_of(type)};
     return n && !n->in_call && a_.comp_.is_prelude_source(*n->owner) && n->name == "AnyError";
 }
 
 auto synthesized::to_any_error(const operand& op, const source& src) -> result<operand> {
     auto&       from{a_.type_of(op)};
-    const auto& tag{from.get_data().as<sema::types::enum_t>().underlying};
+    const auto& tag{from.get_data().as<types::enum_t>().underlying};
     if (a_.domain_of(tag).bits > 64) {
         return a_.comp_.report(a_.u_,
                                src,
@@ -436,7 +436,7 @@ auto synthesized::builtin_enum(inst_id inst, gsl::span<const ref> args, const so
             return failed("every element of 'fields' needs a compile-time 'name' and 'value'");
         }
 
-        if (!sema::comptime_int_fits(*value, tag_type, a_.comp_.ptr_bits())) {
+        if (!types::comptime_int_fits(*value, tag_type, a_.comp_.ptr_bits())) {
             return a_.comp_.report(a_.u_,
                                    src,
                                    sema::error::LITERAL_OUT_OF_RANGE,
@@ -446,7 +446,7 @@ auto synthesized::builtin_enum(inst_id inst, gsl::span<const ref> args, const so
         values.emplace_back(*value);
     }
 
-    auto& n{a_.comp_.declare_nominal(a_.u_, inst, sema::type_kind::ENUM, {desc})};
+    auto& n{a_.comp_.declare_nominal(a_.u_, inst, types::type_kind::ENUM, {desc})};
     comp::synthesized{a_.comp_}.synthesize_enum(
         n, names, std::move(values), tag_type, non_exhaustive, {});
     return a_.interned_type(*n.type);
@@ -490,7 +490,7 @@ auto synthesized::descriptor_fields(ip::index        desc,
                 sema::error::DUPLICATE_FIELD,
                 fmt::format("'{}': two fields are named '{}'", builtin_name, *name));
         }
-        if (pool.type_at(*type_index).get_kind() == sema::type_kind::NORETURN) {
+        if (pool.type_at(*type_index).get_kind() == types::type_kind::NORETURN) {
             return failed(
                 fmt::format("field '{}' can't be a 'noreturn', which has no values", *name));
         }
@@ -539,7 +539,9 @@ auto synthesized::descriptor_fields(ip::index        desc,
 
         const auto pub_index{TRY(known_field(*element, "is_pub", src))};
         const auto is_pub{pub_index ? known_as<bool>(pool, *pub_index) : stdx::none};
-        if (alignment != 0) { field.alignment = sema::make_alignment(static_cast<u64>(alignment)); }
+        if (alignment != 0) {
+            field.alignment = types::make_alignment(static_cast<u64>(alignment));
+        }
         field.is_public = is_pub && *is_pub;
         out.emplace_back(std::move(field));
     }
@@ -609,7 +611,7 @@ auto synthesized::builtin_struct(inst_id inst, gsl::span<const ref> args, const 
     const auto anonymous{anonymous_index ? known_as<bool>(pool, *anonymous_index) : stdx::none};
     if (anonymous && *anonymous) { return built_anonymous(fields, *is_extern || *is_packed, src); }
 
-    auto& n{a_.comp_.declare_nominal(a_.u_, inst, sema::type_kind::STRUCT, {desc})};
+    auto& n{a_.comp_.declare_nominal(a_.u_, inst, types::type_kind::STRUCT, {desc})};
     comp::synthesized{a_.comp_}.synthesize_struct(n, fields, *is_extern, *is_packed);
     return a_.interned_type(*n.type);
 }
@@ -627,7 +629,7 @@ auto synthesized::built_tuple(gsl::span<const synthetic_field> fields,
     if (is_packed) { return failed("a tuple can't be packed"); }
 
     // A tuple's fields are its elements in order, with nothing of their own
-    std::vector<gsl::not_null<sema::type*>> elements;
+    std::vector<gsl::not_null<types::type*>> elements;
     for (usize i{0}; i < fields.size(); ++i) {
         const auto& field{fields[i]};
         if (field.name != fmt::to_string(i)) {
@@ -658,7 +660,7 @@ auto synthesized::built_anonymous(gsl::span<const synthetic_field> fields,
 
     // An anonymous struct's fields are public whatever the descriptor says
     std::vector<std::string_view>           names;
-    std::vector<gsl::not_null<sema::type*>> types;
+    std::vector<gsl::not_null<types::type*>> types;
     for (const auto& field : fields) {
         if (field.default_value || field.alignment || !field.markers.empty()) {
             return failed(fmt::format("field '{}' of an anonymous struct can't have a default "
@@ -686,8 +688,8 @@ auto synthesized::builtin_tuple(gsl::span<const ref> args, const source& src) ->
 
     // The element types are a slice known at compile time, even in a runtime body
     auto&      ctx{a_.comp_.ctx()};
-    auto&      type_type{a_.builtin(sema::type_kind::TYPE)};
-    auto&      types_type{ctx.get_slice(sema::types::mut::CONSTANT, false, type_type)};
+    auto&      type_type{a_.builtin(types::type_kind::TYPE)};
+    auto&      types_type{ctx.get_slice(types::mut::CONSTANT, false, type_type)};
     const auto listed{[&]() -> result<operand> {
         const auto scope{a_.comptime_scope()};
         const auto given{TRY(a_.resolve_value(args.front(), src))};
@@ -700,7 +702,7 @@ auto synthesized::builtin_tuple(gsl::span<const ref> args, const source& src) ->
     if (!listing) { return failed("its element types must be a slice known at compile time"); }
 
     const std::vector<stdx::option<ip::index>> values{listing->elements};
-    std::vector<gsl::not_null<sema::type*>>    elements;
+    std::vector<gsl::not_null<types::type*>>   elements;
     for (const auto value : values) {
         if (!value || !pool.is_type(*value)) { return failed("every element must be a type"); }
         elements.emplace_back(&pool.type_at(*value));
@@ -738,12 +740,12 @@ auto synthesized::builtin_union(inst_id inst, gsl::span<const ref> args, const s
     }};
 
     // `tag_type` defaults to empty, so a descriptor without it is a `union(enum)`
-    stdx::option<sema::type&> tag_enum;
+    stdx::option<types::type&> tag_enum;
     const auto                tag_option{TRY(known_field(desc, "tag_type", src))};
     const auto tag_index{tag_option ? option_payload(pool, *tag_option) : stdx::none};
     if (tag_index && pool.is_type(*tag_index)) {
         auto& tag{pool.type_at(*tag_index)};
-        if (tag.get_kind() != sema::type_kind::ENUM) {
+        if (tag.get_kind() != types::type_kind::ENUM) {
             return failed(fmt::format("'tag_type' must hold an enum, found '{}'",
                                       a_.comp_.ctx().type_display_name(tag)));
         }
@@ -759,7 +761,7 @@ auto synthesized::builtin_union(inst_id inst, gsl::span<const ref> args, const s
 
     // Every field names a variant of the tag enum, and every variant has a field
     if (tag_enum) {
-        const auto& variants{tag_enum->get_data().as<sema::types::enum_t>().variant_names};
+        const auto& variants{tag_enum->get_data().as<types::enum_t>().variant_names};
         for (const auto& field : fields) {
             if (!std::ranges::contains(variants, field.name)) {
                 return failed(fmt::format("field '{}' is not a variant of '{}'",
@@ -774,7 +776,7 @@ auto synthesized::builtin_union(inst_id inst, gsl::span<const ref> args, const s
         }
     }
 
-    auto& n{a_.comp_.declare_nominal(a_.u_, inst, sema::type_kind::UNION, {desc})};
+    auto& n{a_.comp_.declare_nominal(a_.u_, inst, types::type_kind::UNION, {desc})};
     comp::synthesized{a_.comp_}.synthesize_union(n,
                                                  fields,
                                                  {.tagged    = *tagged,

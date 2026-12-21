@@ -1,4 +1,4 @@
-#include "compiler/sema/type/conversions.hh"
+#include "compiler/types/conversions.hh"
 
 #include <algorithm>
 #include <ranges>
@@ -12,14 +12,14 @@
 #include <stdx/types.hh>
 
 #include "compiler/ast/attributes.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/aggregates.hh"
-#include "compiler/sema/type/callables.hh"
-#include "compiler/sema/type/names.hh"
-#include "compiler/sema/type/numbers.hh"
-#include "compiler/sema/type/vectors.hh"
+#include "compiler/types/aggregates.hh"
+#include "compiler/types/callables.hh"
+#include "compiler/types/names.hh"
+#include "compiler/types/numbers.hh"
+#include "compiler/types/type.hh"
+#include "compiler/types/vectors.hh"
 
-namespace ghoti::sema {
+namespace ghoti::types {
 
 namespace {
 
@@ -602,4 +602,4 @@ auto contains_poly(const type& t) noexcept -> bool {
     return false;
 }
 
-} // namespace ghoti::sema
+} // namespace ghoti::types

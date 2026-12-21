@@ -30,7 +30,7 @@
 #include "compiler/module/module.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/sema/context.hh"
-#include "compiler/sema/type.hh"
+#include "compiler/types/type.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/options.hh"
 #include "driver/package/semver.hh"

@@ -20,13 +20,13 @@
 #include "compiler/codegen/target.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/sema/error.hh"
-#include "compiler/sema/alignment.hh"
 #include "compiler/sema/backend_hooks.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/names.hh"
-#include "compiler/sema/type/ownership.hh"
-#include "compiler/sema/type_pool.hh"
 #include "compiler/sema/warnings.hh"
+#include "compiler/types/alignment.hh"
+#include "compiler/types/names.hh"
+#include "compiler/types/ownership.hh"
+#include "compiler/types/type.hh"
+#include "compiler/types/type_pool.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::sema {
@@ -65,7 +65,8 @@ struct applied_impl {
 };
 
 // Per type, the `impl` blocks an indexing analysis applied to it
-using applied_impl_map = ankerl::unordered_dense::map<const type*, std::vector<applied_impl>>;
+using applied_impl_map =
+    ankerl::unordered_dense::map<const types::type*, std::vector<applied_impl>>;
 
 // Can be constructed with as a layer over `parent`, which must be frozen (`freeze`) and outlive it.
 // What the parent holds is found there and never loaded again. The layer finds the parent's types
@@ -75,7 +76,7 @@ using applied_impl_map = ankerl::unordered_dense::map<const type*, std::vector<a
 struct context {
     mod::module_manager& modules;
     ghoti::arena&        arena;
-    type_pool            pool;
+    types::type_pool     pool;
     // Keys the types an analysis declares, so analyses sharing the pool never get another's
     u64 declared_types{0};
     // Shared context nominal types; per-analysis types number after them to avoid clashes
@@ -91,7 +92,7 @@ struct context {
     std::string             user_main_name{"main"};
     bool                    runtime_safety{true};
     // The types declared `@[move_only]`, whose values are never copied implicitly
-    move_only_set move_only_types{};
+    types::move_only_set move_only_types{};
     // Building an executable, which `std/start.gh`'s entry code joins
     bool entry_point{false};
     // Building a test executable, which `@cfg(testing)` reports
@@ -114,7 +115,7 @@ struct context {
     ankerl::unordered_dense::set<std::string> reported_warnings;
 
     // Declared names for user struct/enum/union types, for `@typeName`
-    type_name_map& user_type_names;
+    types::type_name_map& user_type_names;
 
     // What completion lists on a type beyond its own members, like a blanket impl's methods
     applied_impl_map applied_impls;
@@ -137,7 +138,7 @@ struct context {
     u64 comptime_seed{DEFAULT_COMPTIME_SEED};
 
     // The prelude's C types (`c_int`, `c_long`, ...), sized for the target
-    ankerl::unordered_dense::map<std::string_view, gsl::not_null<type*>> c_types;
+    ankerl::unordered_dense::map<std::string_view, gsl::not_null<types::type*>> c_types;
     bool                                                                 prelude_injected{false};
 
     context(mod::module_manager&    modules,
@@ -147,7 +148,7 @@ struct context {
             codegen::target_options target_opts = {}) noexcept
         : modules{modules}, arena{modules.arena()}, pool{arena}, diags{in_terminal},
           error_stream{error_stream}, target_opts{std::move(target_opts)}, backend{&backend},
-          user_type_names{*arena.make<type_name_map>()} {}
+          user_type_names{*arena.make<types::type_name_map>()} {}
     context(mod::module_manager& modules,
             std::ostream&        error_stream,
             stdx::option<bool>   in_terminal,
@@ -163,100 +164,108 @@ struct context {
     auto operator=(context&&) -> context&            = delete;
 
     // Gets the already-resolved poison type from the pool
-    [[nodiscard]] auto get_poison() -> type&;
+    [[nodiscard]] auto get_poison() -> types::type&;
 
     // A character literal's untyped constant: `comptime_int`, but `u21` once it needs a type
-    [[nodiscard]] auto get_char_constant() -> type&;
+    [[nodiscard]] auto get_char_constant() -> types::type&;
     // The concrete type an untyped `t` takes when nothing asks for one: `i32`, `u21` for a
     // character constant, or `f64`; any other type is itself
-    [[nodiscard]] auto default_concrete(type& t) -> type&;
+    [[nodiscard]] auto default_concrete(types::type& t) -> types::type&;
 
     // Pools and resolves the arbitrary-width integer type `iN` / `uN`
     [[nodiscard]] auto get_int(u16                              bits,
                                bool                             is_signed,
                                types::mut::mutability_modifiers mutability = types::mut::CONSTANT)
-        -> type&;
+        -> types::type&;
 
     // The integer `@backingInt`/`@fromBackingInt` convert through: an enum's underlying type, a
     // bit-packed struct/union's `uN`, or a tagged union's `i32` tag. None for any other type.
-    [[nodiscard]] auto backing_int_type(const type& t, u32 ptr_bits) -> stdx::option<type&>;
+    [[nodiscard]] auto backing_int_type(const types::type& t, u32 ptr_bits)
+        -> stdx::option<types::type&>;
 
     // Calls resolve_if on the resulting type
     [[nodiscard]] auto get_pointer(types::mut::mutability_modifiers mutability,
-                                   type&                            underlying,
-                                   stdx::option<alignment>          align = stdx::none) -> type&;
+                                   types::type&                     underlying,
+                                   stdx::option<types::alignment>   align = stdx::none)
+        -> types::type&;
 
     // Calls resolve_if on the resulting type
-    [[nodiscard]] auto get_reference(types::mut::mutability_modifiers mutability, type& underlying)
-        -> type&;
+    [[nodiscard]] auto get_reference(types::mut::mutability_modifiers mutability,
+                                     types::type&                     underlying) -> types::type&;
 
     // A structural (selfless) function type as spelled by `fn(...): R` / `extern fn(...): R`
-    [[nodiscard]] auto get_function(type_span               params,
-                                    type&                   return_type,
+    [[nodiscard]] auto get_function(types::type_span        params,
+                                    types::type&            return_type,
                                     bool                    is_variadic,
                                     ast::calling_convention conv,
-                                    bool                    erased) -> type&;
+                                    bool                    erased) -> types::type&;
 
     // The same signature as `fn`, toggled between erased and thin
-    [[nodiscard]] auto with_erasure(type& fn, bool erased) -> type&;
+    [[nodiscard]] auto with_erasure(types::type& fn, bool erased) -> types::type&;
 
     // `@Fn`'s result: `get_function` for a plain signature, else a thin method-shaped type
-    [[nodiscard]] auto get_function_like(type_span               params,
-                                         type&                   return_type,
+    [[nodiscard]] auto get_function_like(types::type_span        params,
+                                         types::type&            return_type,
                                          bool                    has_self,
                                          bool                    is_variadic,
                                          ast::calling_convention conv,
-                                         bool                    erased) -> type&;
+                                         bool                    erased) -> types::type&;
 
     // Calls resolve_if on the resulting type
     [[nodiscard]] auto get_array(types::mut::mutability_modifiers mutability,
                                  bool                             null_terminated,
                                  usize                            size,
-                                 type&                            underlying) -> type&;
+                                 types::type&                     underlying) -> types::type&;
 
     // `@Vector(len, lane)`; calls resolve_if on the resulting type
-    [[nodiscard]] auto get_vector(types::mut::mutability_modifiers mutability, u32 len, type& lane)
-        -> type&;
+    [[nodiscard]] auto get_vector(types::mut::mutability_modifiers mutability,
+                                  u32                              len,
+                                  types::type&                     lane) -> types::type&;
     // `t` as a vector lane: a value lane drops its `mut`, a pointer lane keeps its pointee's
-    [[nodiscard]] auto as_lane(type& t) -> type&;
+    [[nodiscard]] auto as_lane(types::type& t) -> types::type&;
     // `t`'s lanes as a vector of `lane`, e.g. the `@Vector(N, bool)` a comparison yields
-    [[nodiscard]] auto with_lane(const type& t, type& lane) -> type&;
+    [[nodiscard]] auto with_lane(const types::type& t, types::type& lane) -> types::type&;
 
     // Calls resolve_if on the resulting type
     [[nodiscard]] auto get_slice(types::mut::mutability_modifiers mutability,
                                  bool                             null_terminated,
-                                 type&                            underlying,
-                                 stdx::option<alignment>          align = stdx::none) -> type&;
+                                 types::type&                     underlying,
+                                 stdx::option<types::alignment> align = stdx::none) -> types::type&;
 
     // The tuple of `elements` aligned at least to `alignments`, one type for each pair of lists
-    [[nodiscard]] auto get_tuple(gsl::span<const gsl::not_null<type*>>    elements,
-                                 bool                                     is_extern,
-                                 gsl::span<const stdx::option<alignment>> alignments = {}) -> type&;
+    [[nodiscard]] auto get_tuple(gsl::span<const gsl::not_null<types::type*>>    elements,
+                                 bool                                            is_extern,
+                                 gsl::span<const stdx::option<types::alignment>> alignments = {})
+        -> types::type&;
     // The anonymous struct of `fields` named `names` in order, one type for each such list
-    [[nodiscard]] auto get_anonymous_struct(gsl::span<const std::string_view>     names,
-                                            gsl::span<const gsl::not_null<type*>> fields) -> type&;
+    [[nodiscard]] auto get_anonymous_struct(gsl::span<const std::string_view>            names,
+                                            gsl::span<const gsl::not_null<types::type*>> fields)
+        -> types::type&;
 
     // The unsized `dyn I` view with `assoc_bindings` in interface order; calls resolve_if
-    [[nodiscard]] auto get_dyn(type& interface, type_span assoc_bindings) -> type&;
+    [[nodiscard]] auto get_dyn(types::type& interface, types::type_span assoc_bindings)
+        -> types::type&;
     // The bound `I(Name = T, ...)`, its names the interface's own in interface order
-    [[nodiscard]] auto get_bound(type&                                 interface,
-                                 gsl::span<const std::string_view>     names,
-                                 gsl::span<const gsl::not_null<type*>> types) -> type&;
+    [[nodiscard]] auto get_bound(types::type&                                 interface,
+                                 gsl::span<const std::string_view>            names,
+                                 gsl::span<const gsl::not_null<types::type*>> types)
+        -> types::type&;
     // A new frame for the function `name`, its layout unknown until `settle_frame`
-    [[nodiscard]] auto make_frame(std::string_view name) -> type&;
+    [[nodiscard]] auto make_frame(std::string_view name) -> types::type&;
     // The type an import's name has, which names the module it imports
-    [[nodiscard]] auto get_module(mod::module_t& imported) -> type&;
+    [[nodiscard]] auto get_module(mod::module_t& imported) -> types::type&;
 
     // Resolves the builtin types and the target's C types, and creates the `builtin` module
     auto inject_prelude() -> void;
 
     // Convenience function for retrieving constant builtin types
-    [[nodiscard]] auto get_builtin_resolved_type(type_kind kind) -> type&;
+    [[nodiscard]] auto get_builtin_resolved_type(types::type_kind kind) -> types::type&;
 
-    [[nodiscard]] auto type_display_name(const type& t) const -> std::string;
+    [[nodiscard]] auto type_display_name(const types::type& t) const -> std::string;
     // "Cannot assign 'from' to 'to'", with the rejection reason if any
-    [[nodiscard]] auto store_mismatch_message(const type& from, const type& to, u32 ptr_bits) const
-        -> std::string;
+    [[nodiscard]] auto store_mismatch_message(const types::type& from,
+                                              const types::type& to,
+                                              u32                ptr_bits) const -> std::string;
 
     // Reads embedded file into embed_cache and returns reference to contents if successful
     [[nodiscard]] auto read_embed_file(const std::filesystem::path& path)

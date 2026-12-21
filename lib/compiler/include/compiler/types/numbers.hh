@@ -5,13 +5,13 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/sema/instance_id.hh"
-#include "compiler/sema/type.hh"
+#include "compiler/types/instance_id.hh"
+#include "compiler/types/type.hh"
 #include "support/big_int.hh"
 #include "support/float128.hh"
 #include "support/int128.hh"
 
-namespace ghoti::sema {
+namespace ghoti::types {
 
 // The width a character literal's untyped constant defaults to
 constexpr u16 CHAR_CONSTANT_BITS{21};
@@ -46,4 +46,4 @@ comptime_int_fits(const big_int& value, const type& target, u32 ptr_bits) noexce
 // `value` rounded into `t`'s format, unchanged when `t` is not a float type
 [[nodiscard]] auto fit_float(f128 value, const type& t) -> f128;
 
-} // namespace ghoti::sema
+} // namespace ghoti::types

@@ -2,12 +2,12 @@
 
 #include <stdx/types.hh>
 
-#include "compiler/ip/index.hh"
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/continuation.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/ip/index.hh"
 
 namespace ghoti::sema::analysis {
 

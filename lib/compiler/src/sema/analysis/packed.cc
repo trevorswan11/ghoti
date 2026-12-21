@@ -10,19 +10,19 @@
 #include <stdx/types.hh>
 
 #include "compiler/gir/instruction.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/aggregates.hh"
-#include "compiler/sema/type/conversions.hh"
-#include "compiler/sema/type/numbers.hh"
-#include "compiler/sema/type/vectors.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/aggregates.hh"
+#include "compiler/types/conversions.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/numbers.hh"
+#include "compiler/types/type.hh"
+#include "compiler/types/vectors.hh"
 #include "support/big_int.hh"
 #include "support/int128.hh"
 
@@ -33,28 +33,28 @@ namespace {
 using gir::instruction_kind;
 
 // A vector's lanes have no settled bit order inside a packed aggregate
-[[nodiscard]] auto packed_vector_hint(const sema::type& field) -> std::string_view {
-    if (!sema::is_vector(field)) { return ""; }
+[[nodiscard]] auto packed_vector_hint(const types::type& field) -> std::string_view {
+    if (!types::is_vector(field)) { return ""; }
     return " (store a vector's lanes as `[N]T` instead)";
 }
 
 // `bool` is `i1` and a packed aggregate its own `iN`, so their bits are reinterpreted
-[[nodiscard]] auto reinterprets_bits(sema::type_kind kind) -> bool {
-    return sema::is_float(kind) || kind == sema::type_kind::BOOL ||
-           kind == sema::type_kind::STRUCT || kind == sema::type_kind::UNION;
+[[nodiscard]] auto reinterprets_bits(types::type_kind kind) -> bool {
+    return types::is_float(kind) || kind == types::type_kind::BOOL ||
+           kind == types::type_kind::STRUCT || kind == types::type_kind::UNION;
 }
 
-[[nodiscard]] auto is_address(sema::type_kind kind) -> bool {
-    return kind == sema::type_kind::POINTER || kind == sema::type_kind::REFERENCE;
+[[nodiscard]] auto is_address(types::type_kind kind) -> bool {
+    return kind == types::type_kind::POINTER || kind == types::type_kind::REFERENCE;
 }
 
 } // namespace
 
-auto packed::check_packed_field(sema::type&      field,
+auto packed::check_packed_field(types::type&     field,
                                 std::string_view name,
                                 std::string_view kind,
                                 const source&    src) -> result<void> {
-    if (sema::packed_field_bits(field, a_.comp_.ptr_bits())) { return {}; }
+    if (types::packed_field_bits(field, a_.comp_.ptr_bits())) { return {}; }
     return a_.comp_.report(
         a_.u_,
         src,
@@ -80,7 +80,7 @@ auto packed::reject_packed_alignment(std::string_view name,
 
 auto packed::check_packed_width(u64 bits, std::string_view kind, const source& src)
     -> result<void> {
-    if (bits >= 1 && bits <= sema::MAX_INT_BITS) { return {}; }
+    if (bits >= 1 && bits <= types::MAX_INT_BITS) { return {}; }
     return a_.comp_.report(a_.u_,
                            src,
                            sema::error::ILLEGAL_PACKED_FIELD,
@@ -88,18 +88,18 @@ auto packed::check_packed_width(u64 bits, std::string_view kind, const source& s
                                        "the backing integer must be 1..{} bits wide",
                                        kind,
                                        bits,
-                                       sema::MAX_INT_BITS));
+                                       types::MAX_INT_BITS));
 }
 
 auto packed::declared_backing(gsl::span<const inst_id> body,
                               u64                      bits,
                               std::string_view         kind,
-                              const source&            src) -> result<stdx::option<sema::type&>> {
+                              const source&            src) -> result<stdx::option<types::type&>> {
     if (body.empty()) { return stdx::none; }
     const auto& backing_src{a_.src_of(body.back())};
     auto&       backing{*TRY(a_.eval_type(body, backing_src))};
     const auto  display{a_.comp_.ctx().type_display_name(backing)};
-    if (backing.get_kind() != sema::type_kind::INT) {
+    if (backing.get_kind() != types::type_kind::INT) {
         return a_.comp_.report(
             a_.u_,
             backing_src,
@@ -110,7 +110,7 @@ auto packed::declared_backing(gsl::span<const inst_id> body,
                         display));
     }
 
-    if (const auto width{sema::int_width(backing)}; width != bits) {
+    if (const auto width{types::int_width(backing)}; width != bits) {
         return a_.comp_.report(
             a_.u_,
             src,
@@ -127,7 +127,7 @@ auto packed::declared_backing(gsl::span<const inst_id> body,
     return backing;
 }
 
-auto packed::backing_int(u32 bits) -> sema::type& {
+auto packed::backing_int(u32 bits) -> types::type& {
     return a_.comp_.ctx().get_int(static_cast<u16>(bits), false);
 }
 
@@ -139,15 +139,15 @@ void packed::zero_backing(const place& whole, u32 bits) {
         .is_initializer = true;
 }
 
-auto packed::materialize_packed(const ip::value& value, sema::type& type, const source& src)
+auto packed::materialize_packed(const ip::value& value, types::type& type, const source& src)
     -> result<gir::value> {
     const auto  ptr_bits{a_.comp_.ptr_bits()};
-    const auto  st{type.get_data().as_opt<sema::types::struct_t>()};
+    const auto  st{type.get_data().as_opt<types::struct_t>()};
     const auto  slot{a_.builder_.emit_alloca(type)};
     const place whole{.address = gir::value{slot, type}, .pointee = &type, .is_mutable = true};
     const auto  n{
-        st ? sema::packed_backing_bits(*st, ptr_bits).value_or(1)
-           : sema::packed_union_backing_bits(type.get_data().as<sema::types::union_t>(), ptr_bits)
+        st ? types::packed_backing_bits(*st, ptr_bits).value_or(1)
+           : types::packed_union_backing_bits(type.get_data().as<types::union_t>(), ptr_bits)
                  .value_or(1)};
     zero_backing(whole, n);
 
@@ -185,7 +185,7 @@ auto packed::materialize_packed(const ip::value& value, sema::type& type, const 
             if (agg->elements[i]) { TRY(merge_known(i, *agg->elements[i])); }
         }
     } else if (const auto un{value.data.as_opt<ip::union_value>()}; un && !un->payload.empty()) {
-        const auto& ut{type.get_data().as<sema::types::union_t>()};
+        const auto& ut{type.get_data().as<types::union_t>()};
         const auto  field{std::ranges::find(ut.field_names, un->active_field)};
         TRY(merge_known(static_cast<usize>(field - ut.field_names.begin()), un->payload.front()));
     }
@@ -193,29 +193,27 @@ auto packed::materialize_packed(const ip::value& value, sema::type& type, const 
     return a_.load(place{.address = whole.address, .pointee = &type, .is_mutable = false});
 }
 
-auto packed::field_type_at(sema::type& type, usize index) -> sema::type& {
-    if (const auto st{type.get_data().as_opt<sema::types::struct_t>()}) {
-        return st->type_at(index);
-    }
-    return type.get_data().as<sema::types::union_t>().type_at(index);
+auto packed::field_type_at(types::type& type, usize index) -> types::type& {
+    if (const auto st{type.get_data().as_opt<types::struct_t>()}) { return st->type_at(index); }
+    return type.get_data().as<types::union_t>().type_at(index);
 }
 
-auto packed::packed_layout(sema::type& type, usize index, sema::type& field) -> packed_bits {
+auto packed::packed_layout(types::type& type, usize index, types::type& field) -> packed_bits {
     const auto  ptr_bits{a_.comp_.ptr_bits()};
     packed_bits at{.n = 1, .offset = 0, .fbits = 1};
-    if (const auto st{type.get_data().as_opt<sema::types::struct_t>()}) {
-        at.n      = sema::packed_backing_bits(*st, ptr_bits).value_or(1);
-        at.offset = sema::packed_field_offset(*st, index, ptr_bits);
+    if (const auto st{type.get_data().as_opt<types::struct_t>()}) {
+        at.n      = types::packed_backing_bits(*st, ptr_bits).value_or(1);
+        at.offset = types::packed_field_offset(*st, index, ptr_bits);
     } else {
-        at.n = sema::packed_union_backing_bits(type.get_data().as<sema::types::union_t>(), ptr_bits)
+        at.n = types::packed_union_backing_bits(type.get_data().as<types::union_t>(), ptr_bits)
                    .value_or(1);
     }
 
-    at.fbits = sema::packed_field_bits(field, ptr_bits).value_or(at.n);
+    at.fbits = types::packed_field_bits(field, ptr_bits).value_or(at.n);
     return at;
 }
 
-auto packed::packed_place(const place& base, usize index, sema::type& field) -> place {
+auto packed::packed_place(const place& base, usize index, types::type& field) -> place {
     auto at{packed_layout(*base.pointee, index, field)};
     if (base.packed) {
         at.parent = static_cast<u32>(a_.packed_parents_.size());
@@ -233,9 +231,9 @@ auto packed::packed_place(const place& base, usize index, sema::type& field) -> 
 }
 
 auto packed::packed_extract(const gir::value& object,
-                            sema::type&       type,
+                            types::type&      type,
                             usize             index,
-                            sema::type&       field) -> gir::value {
+                            types::type&      field) -> gir::value {
     const auto at{packed_layout(type, index, field)};
     return bits_extract(gir::value{object.data, backing_int(at.n)}, at, field);
 }
@@ -268,7 +266,7 @@ void packed::packed_store(const place& p, const gir::value& value) {
     a_.builder_.emit_store(p.address, bits_merge(old, at, *p.pointee, value));
 }
 
-auto packed::bits_extract(const gir::value& backing, const packed_bits& at, sema::type& field)
+auto packed::bits_extract(const gir::value& backing, const packed_bits& at, types::type& field)
     -> gir::value {
     auto&            backing_type{backing_int(at.n)};
     const gir::value shifted{
@@ -283,9 +281,9 @@ auto packed::bits_extract(const gir::value& backing, const packed_bits& at, sema
                          backing_type}};
 
     const auto kind{field.get_kind()};
-    if (kind == sema::type_kind::INT) {
-        const auto cast{sema::int_width(field) < at.n ? instruction_kind::TRUNC_CAST
-                                                      : instruction_kind::WIDEN_CAST};
+    if (kind == types::type_kind::INT) {
+        const auto cast{types::int_width(field) < at.n ? instruction_kind::TRUNC_CAST
+                                                       : instruction_kind::WIDEN_CAST};
         return gir::value{a_.builder_.emit_cast(cast, shifted, field), field};
     }
 
@@ -303,13 +301,13 @@ auto packed::bits_extract(const gir::value& backing, const packed_bits& at, sema
     }
 
     // An enum or `usize` is the field-width integer reinterpreted
-    if (sema::is_same_unqualified(narrow, field)) { return narrowed; }
+    if (types::is_same_unqualified(narrow, field)) { return narrowed; }
     return gir::value{a_.builder_.emit_cast(instruction_kind::BIT_CAST, narrowed, field), field};
 }
 
 auto packed::bits_merge(const gir::value&  old,
                         const packed_bits& at,
-                        sema::type&        field,
+                        types::type&       field,
                         const gir::value&  value) -> gir::value {
     auto& backing_type{backing_int(at.n)};
     auto& narrow{backing_int(at.fbits)};
@@ -325,7 +323,7 @@ auto packed::bits_merge(const gir::value&  old,
     } else {
         const auto value_bits{
             value.type
-                ? sema::packed_field_bits(*value.type, a_.comp_.ptr_bits()).value_or(at.fbits)
+                ? types::packed_field_bits(*value.type, a_.comp_.ptr_bits()).value_or(at.fbits)
                 : at.fbits};
         if (at.fbits < value_bits) {
             as_bits = gir::value{a_.builder_.emit_cast(instruction_kind::TRUNC_CAST, value, narrow),
@@ -333,7 +331,7 @@ auto packed::bits_merge(const gir::value&  old,
         } else if (at.fbits > value_bits) {
             as_bits = gir::value{a_.builder_.emit_cast(instruction_kind::WIDEN_CAST, value, narrow),
                                  narrow};
-        } else if (value.type && !sema::is_same_unqualified(*value.type, narrow)) {
+        } else if (value.type && !types::is_same_unqualified(*value.type, narrow)) {
             as_bits = gir::value{a_.builder_.emit_cast(instruction_kind::BIT_CAST, value, narrow),
                                  narrow};
         }

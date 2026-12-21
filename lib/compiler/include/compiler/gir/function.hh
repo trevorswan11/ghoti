@@ -19,9 +19,9 @@
 #include "compiler/ast/attributes.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/segment.hh"
-#include "compiler/ip/index.hh"
 #include "compiler/module/sema/side_tables.hh"
-#include "compiler/sema/type.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::mod { struct module_t; } // namespace ghoti::mod
 
@@ -31,7 +31,7 @@ class function {
   public:
     struct parameter {
         std::string name;
-        sema::type& type;
+        types::type& type;
         local_id    id;
         // Which argument this is as the call was written, when erased `comptime` parameters or a
         // hidden environment move it from its slot here
@@ -41,7 +41,7 @@ class function {
     // The source variable a local holds, for a debugger: its slot's address, else its value
     struct variable {
         std::string name;
-        sema::type& type;
+        types::type& type;
         // Where it is declared, 1-based
         u32  line;
         u32  column;
@@ -78,7 +78,7 @@ class function {
     function(ghoti::arena&   arena,
              const ip::pool& constants,
              std::string     name,
-             sema::type&     type,
+             types::type&    type,
              bool            is_test     = false,
              bool            is_comptime = false,
              bool            is_variadic = false,
@@ -93,7 +93,7 @@ class function {
     [[nodiscard]] auto constants() const noexcept -> const ip::pool& { return constants_; }
 
     MAKE_GETTER(name, std::string_view);
-    [[nodiscard]] auto get_type() const noexcept -> sema::type& { return *type_; }
+    [[nodiscard]] auto get_type() const noexcept -> types::type& { return *type_; }
     MAKE_GETTER(is_test, bool);
     MAKE_GETTER(is_comptime, bool);
     MAKE_GETTER(is_variadic, bool);
@@ -128,7 +128,7 @@ class function {
 
     auto set_link_name(std::string name) -> void { link_name_ = std::move(name); }
     // A signature whose return type its body infers is only complete once the body is analyzed
-    auto set_type(sema::type& type) -> void { type_ = &type; }
+    auto set_type(types::type& type) -> void { type_ = &type; }
     auto set_weak(bool weak) -> void { is_weak_ = weak; }
     auto set_linkage(gir::linkage linkage) -> void { linkage_ = linkage; }
     auto set_attributes(const sema::resolved_attributes& attributes) -> void {
@@ -143,7 +143,7 @@ class function {
         column_ = col;
     }
 
-    auto add_param(std::string name, sema::type& param_type) -> parameter&;
+    auto add_param(std::string name, types::type& param_type) -> parameter&;
 
     // The slot the caller gives for the result, which a `ret` with nothing to return gives back
     [[nodiscard]] auto get_result_slot() const noexcept -> stdx::option<local_id> {
@@ -228,7 +228,7 @@ class function {
     std::string                                      name_;
     std::string                                      qualified_name_;
     std::string                                      source_name_;
-    gsl::not_null<sema::type*>                       type_;
+    gsl::not_null<types::type*>                      type_;
     std::vector<gsl::not_null<parameter*>>           params_;
     std::vector<gsl::not_null<segment*>>             segments_;
     usize                                            next_local_index_{0};

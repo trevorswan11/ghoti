@@ -18,8 +18,8 @@
 #include "compiler/ast/id.hh"
 #include "compiler/codegen/type_translator.hh"
 #include "compiler/gir/function.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/names.hh"
+#include "compiler/types/names.hh"
+#include "compiler/types/type.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::mod { struct module_t; } // namespace ghoti::mod
@@ -29,11 +29,11 @@ namespace ghoti::codegen {
 // One module's debug info, DWARF or CodeView by its target: its unit, files, subprograms and types
 class debug_info {
   public:
-    debug_info(llvm::Module&                            mod,
-               std::string_view                         root_file,
-               bool                                     optimized,
-               type_translator&                         types,
-               stdx::option<const sema::type_name_map&> names);
+    debug_info(llvm::Module&                             mod,
+               std::string_view                          root_file,
+               bool                                      optimized,
+               type_translator&                          types,
+               stdx::option<const types::type_name_map&> names);
     ~debug_info() = default;
     MAKE_PINNED(debug_info);
 
@@ -52,7 +52,7 @@ class debug_info {
     [[nodiscard]] auto declaration(llvm::DISubprogram& scope) -> llvm::DILocation*;
 
     // The debug type of `type`, null for `void` and `noreturn`, which LLVM spells that way
-    [[nodiscard]] auto type_of(const sema::type& type) -> llvm::DIType*;
+    [[nodiscard]] auto type_of(const types::type& type) -> llvm::DIType*;
 
     // Describes `var` at `place` from the end of `block`, as parameter `arg` from 1, else a local
     auto describe_variable(llvm::DILocalScope&            scope,
@@ -75,13 +75,12 @@ class debug_info {
     [[nodiscard]] auto file_of(std::string_view path) -> llvm::DIFile&;
     [[nodiscard]] auto declaration_of(const mod::module_t& owner, stdx::option<ast::node_id> node)
         -> declared_at;
-    [[nodiscard]] auto name_of(const sema::type& type) const -> std::string;
+    [[nodiscard]] auto name_of(const types::type& type) const -> std::string;
     [[nodiscard]] auto size_bits(llvm::Type* type) const -> u64;
     [[nodiscard]] auto align_bits(llvm::Type* type) const -> u32;
 
-    [[nodiscard]] auto make_type(const sema::type& type) -> llvm::DIType*;
-    [[nodiscard]] auto subroutine_type_of(const sema::types::function& fn)
-        -> llvm::DISubroutineType*;
+    [[nodiscard]] auto make_type(const types::type& type) -> llvm::DIType*;
+    [[nodiscard]] auto subroutine_type_of(const types::function& fn) -> llvm::DISubroutineType*;
     [[nodiscard]] auto pointer_to(llvm::DIType* pointee, std::string_view name) -> llvm::DIType*;
     // `{ first, second }` of two pointers, as a slice, `dyn` or erased function is
     [[nodiscard]] auto pair_of(std::string_view                           name,
@@ -94,28 +93,28 @@ class debug_info {
                               u64              offset_bits,
                               u64              size_bits,
                               u32              align_bits) -> llvm::DIDerivedType*;
-    [[nodiscard]] auto struct_type_of(const sema::type& type, const sema::types::struct_t& s)
+    [[nodiscard]] auto struct_type_of(const types::type& type, const types::struct_t& s)
         -> llvm::DIType*;
-    [[nodiscard]] auto union_type_of(const sema::type& type, const sema::types::union_t& u)
+    [[nodiscard]] auto union_type_of(const types::type& type, const types::union_t& u)
         -> llvm::DIType*;
     // Every field of `u` laid over the others, as a C union is
-    [[nodiscard]] auto overlay_of(const sema::type&           type,
-                                  const sema::types::union_t& u,
-                                  std::string_view            name,
-                                  u64                         size_bits,
-                                  u32                         align_bits) -> llvm::DICompositeType*;
-    [[nodiscard]] auto enum_type_of(const sema::type& type, const sema::types::enum_t& e)
+    [[nodiscard]] auto overlay_of(const types::type&    type,
+                                  const types::union_t& u,
+                                  std::string_view      name,
+                                  u64                   size_bits,
+                                  u32                   align_bits) -> llvm::DICompositeType*;
+    [[nodiscard]] auto enum_type_of(const types::type& type, const types::enum_t& e)
         -> llvm::DIType*;
-    [[nodiscard]] auto closure_type_of(const sema::type& type, const sema::types::closure_t& c)
+    [[nodiscard]] auto closure_type_of(const types::type& type, const types::closure_t& c)
         -> llvm::DIType*;
 
   private:
     llvm::Module&                                                  module_;
     llvm::DIBuilder                                                builder_;
     type_translator&                                               types_;
-    stdx::option<const sema::type_name_map&>                       names_;
+    stdx::option<const types::type_name_map&>                       names_;
     ankerl::unordered_dense::map<std::string, llvm::DIFile*>       files_;
-    ankerl::unordered_dense::map<const sema::type*, llvm::DIType*> made_;
+    ankerl::unordered_dense::map<const types::type*, llvm::DIType*> made_;
     llvm::DICompileUnit*                                           unit_{nullptr};
     // A function's type when its signature isn't known, as for code the compiler made
     llvm::DISubroutineType* unknown_type_{nullptr};

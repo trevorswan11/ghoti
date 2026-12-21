@@ -8,9 +8,9 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/sema/type.hh"
+#include "compiler/types/type.hh"
 
-namespace ghoti::sema {
+namespace ghoti::types {
 
 [[nodiscard]] auto type_kind_display_name(type_kind kind) noexcept -> std::string_view;
 // Spelled-out name of a type, honoring an INT type's width (`i32`, `u17`, ...).
@@ -50,4 +50,4 @@ class type_name_map {
     stdx::option<const type_name_map&>                                         parent_;
 };
 
-} // namespace ghoti::sema
+} // namespace ghoti::types

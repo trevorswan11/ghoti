@@ -8,7 +8,7 @@
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/segment.hh"
-#include "compiler/sema/type.hh"
+#include "compiler/types/type.hh"
 #include "helpers/common.hh"
 #include "helpers/gir.hh"
 #include "helpers/sema.hh"
@@ -409,11 +409,11 @@ TEST_CASE("Deferred array underlying a reference parameter resolves to a concret
     REQUIRE(fn.get_params().size() == 1);
 
     const auto& param_type{fn.get_params()[0]->type};
-    REQUIRE(param_type.get_kind() == sema::type_kind::REFERENCE);
-    const auto& ref_data{UNWRAP(param_type.get_data().as_opt<sema::types::reference>())};
+    REQUIRE(param_type.get_kind() == types::type_kind::REFERENCE);
+    const auto& ref_data{UNWRAP(param_type.get_data().as_opt<types::reference>())};
 
-    CHECK(ref_data.underlying.get_kind() == sema::type_kind::ARRAY);
-    const auto& arr_data{UNWRAP(ref_data.underlying.get_data().as_opt<sema::types::array>())};
+    CHECK(ref_data.underlying.get_kind() == types::type_kind::ARRAY);
+    const auto& arr_data{UNWRAP(ref_data.underlying.get_data().as_opt<types::array>())};
     CHECK(arr_data.len == 3);
     CHECK_FALSE(param_type.is_constant());
 }

@@ -14,8 +14,8 @@
 #include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -36,17 +36,17 @@ class calls {
                                      const source&        src) -> result<std::vector<call_arg>>;
     // The implicit `&arg` of an argument passed for a read-only `&T`
     [[nodiscard]] auto
-    borrow_argument(const sema::type& param, ref arg, const use_site& site, const source& src)
+    borrow_argument(const types::type& param, ref arg, const use_site& site, const source& src)
         -> result<stdx::option<operand>>;
     // Where a runtime read like `xs[i]` or `s.f` reads from, within globals too with `globals`
     [[nodiscard]] auto read_place(ref arg, const source& src, bool globals = false)
         -> result<stdx::option<place>>;
     // A `&type` to a copy of `value` that lives for the call
-    [[nodiscard]] auto borrow_copy(const operand& value, sema::type& type, const source& src)
+    [[nodiscard]] auto borrow_copy(const operand& value, types::type& type, const source& src)
         -> result<operand>;
     // The argument `arg`, borrowed when `param` is a `&T` that `borrow_argument` takes it for
     [[nodiscard]] auto
-    argument_for(const sema::type& param, ref arg, const use_site& site, const source& src)
+    argument_for(const types::type& param, ref arg, const use_site& site, const source& src)
         -> result<operand>;
     [[nodiscard]] auto analyze_call(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_field_call(inst_id inst) -> result<operand>;
@@ -84,22 +84,21 @@ class calls {
                                           gsl::span<const u32> pack_mask,
                                           const source&        src) -> result<operand>;
     // A call through a function value of type `fn`
-    [[nodiscard]] auto call_value(const gir::value&            callee,
-                                  const sema::types::function& fn,
-                                  gsl::span<const ref>         args,
-                                  const source&                src) -> result<operand>;
+    [[nodiscard]] auto call_value(const gir::value&      callee,
+                                  const types::function& fn,
+                                  gsl::span<const ref>   args,
+                                  const source&          src) -> result<operand>;
     // The same with its arguments already resolved, as a spread pack's or tuple's are
-    [[nodiscard]] auto call_value(const gir::value&            callee,
-                                  const sema::types::function& fn,
-                                  gsl::span<const call_arg>    args,
-                                  const source&                src) -> result<operand>;
-    [[nodiscard]] auto check_value_arity(const sema::types::function& fn,
-                                         usize                        given,
-                                         const source&                src) -> result<void>;
+    [[nodiscard]] auto call_value(const gir::value&         callee,
+                                  const types::function&    fn,
+                                  gsl::span<const call_arg> args,
+                                  const source&             src) -> result<operand>;
+    [[nodiscard]] auto check_value_arity(const types::function& fn, usize given, const source& src)
+        -> result<void>;
     // The call of a function value with its arguments converted
-    [[nodiscard]] auto indirect_call(const gir::value&            callee,
-                                     const sema::types::function& fn,
-                                     std::vector<gir::value>      values) -> operand;
+    [[nodiscard]] auto indirect_call(const gir::value&       callee,
+                                     const types::function&  fn,
+                                     std::vector<gir::value> values) -> operand;
     // A call of `target`. `through_member` calls a type's function by its name: `T.f(x)`
     [[nodiscard]] auto call_function(instance&            target,
                                      gsl::span<const ref> args,

@@ -27,12 +27,12 @@
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/fixes.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/aggregates.hh"
-#include "compiler/sema/type/conversions.hh"
-#include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
+#include "compiler/types/aggregates.hh"
+#include "compiler/types/conversions.hh"
+#include "compiler/types/kinds.hh"
+#include "compiler/types/type.hh"
 #include "dyn.hh"
 #include "impls.hh"
 #include "support/diagnostic.hh"
@@ -181,8 +181,8 @@ namespace {
 
 } // namespace
 
-auto comp::conformance::check_impls(sema::type&                                    target,
-                                    stdx::option<sema::type&>                      iface,
+auto comp::conformance::check_impls(types::type&                                   target,
+                                    stdx::option<types::type&>                     iface,
                                     gsl::span<const gsl::not_null<impl_instance*>> applied)
     -> void {
     // A check may apply the impls again, which it then has nothing left to do for
@@ -196,7 +196,7 @@ auto comp::conformance::check_impls(sema::type&                                 
     if (std::ranges::all_of(applied, [&](const auto impl) { return reported(*impl); })) { return; }
 
     // An impl belongs to the module that declares its interface or its target
-    const auto home{[&](sema::type& t) -> const unit* {
+    const auto home{[&](types::type& t) -> const unit* {
         const auto n{c_.nominal_of(t)};
         return n ? n->owner.get() : nullptr;
     }};
@@ -206,7 +206,7 @@ auto comp::conformance::check_impls(sema::type&                                 
         const bool  target_here{home(*impl->target) == &u};
         const auto& at{u.uir->src_of(impl->entry->inst)};
         // An anonymous struct has no name of its own for an impl to be written against
-        if (sema::anonymous_struct_of(*impl->target) && impl->params.empty()) {
+        if (types::anonymous_struct_of(*impl->target) && impl->params.empty()) {
             DISCARD(c_.report(u,
                               at,
                               sema::error::ORPHAN_IMPL,
@@ -215,7 +215,7 @@ auto comp::conformance::check_impls(sema::type&                                 
             continue;
         }
         // Every module shares a tuple's type, so only its interface's module may implement it
-        const bool tuple{sema::is_tuple(*impl->target)};
+        const bool tuple{types::is_tuple(*impl->target)};
         if (impl->interface && !target_here && home(*impl->interface) != &u) {
             DISCARD(c_.report(
                 u,
@@ -279,10 +279,10 @@ auto comp::conformance::check_impls(sema::type&                                 
     const auto fields{[&] -> std::vector<std::string_view> {
         const auto n{c_.nominal_of(target)};
         if (!n || n->state != nominal_state::RESOLVED) { return {}; }
-        if (const auto st{target.get_data().as_opt<sema::types::struct_t>()}) {
+        if (const auto st{target.get_data().as_opt<types::struct_t>()}) {
             return {st->field_names.begin(), st->field_names.end()};
         }
-        if (const auto un{target.get_data().as_opt<sema::types::union_t>()}) {
+        if (const auto un{target.get_data().as_opt<types::union_t>()}) {
             return {un->field_names.begin(), un->field_names.end()};
         }
         return {};
@@ -403,12 +403,12 @@ auto comp::conformance::check_interface(nominal& iface) -> void {
             });
         }};
         const auto check{
-            [&](gsl::span<const inst_id> body, const source& at) -> stdx::option<sema::type&> {
+            [&](gsl::span<const inst_id> body, const source& at) -> stdx::option<types::type&> {
                 if (body.empty() || names_this(body)) { return stdx::none; }
                 const auto type{sig.signature_type(body, at)};
                 if (!type) { return stdx::none; }
                 DISCARD(type_checks{sig}.check_storable(**type, at));
-                return stdx::option<sema::type&>{**type};
+                return stdx::option<types::type&>{**type};
             }};
         // A generic method's types depend on what each call binds
         const auto generic{std::ranges::any_of(params, [&](inst_id param) {
@@ -425,7 +425,7 @@ auto comp::conformance::check_interface(nominal& iface) -> void {
 
             // A later type may ask a parameter's type but never its value, and `self`'s type is
             // the implementer's, which nothing here can name
-            auto& bound{type ? *type : c_.ctx_.get_builtin_resolved_type(sema::type_kind::VOID_)};
+            auto& bound{type ? *type : c_.ctx_.get_builtin_resolved_type(types::type_kind::VOID_)};
             sig.bind(param, operand{gir::value{gir::local_id{}, bound}});
         }
         check(ret, m.src_of(method.func));
@@ -449,7 +449,7 @@ auto comp::conformance::interface_requirements(nominal& iface)
         a.enter(iface);
         const auto type{a.eval_type(body, at)};
         if (!type) { continue; }
-        if ((*type)->get_kind() != sema::type_kind::INTERFACE) {
+        if ((*type)->get_kind() != types::type_kind::INTERFACE) {
             DISCARD(c_.report(*iface.owner,
                               at,
                               sema::error::TYPE_MISMATCH,
@@ -467,7 +467,7 @@ auto comp::conformance::interface_requirements(nominal& iface)
     return stored;
 }
 
-auto comp::conformance::comparison_of(const sema::type& iface) -> stdx::option<comparison> {
+auto comp::conformance::comparison_of(const types::type& iface) -> stdx::option<comparison> {
     const auto n{c_.nominal_of(iface)};
     if (!n || !c_.is_prelude_source(*n->owner) || !n->declaring_decl) { return stdx::none; }
     const auto& m{*n->owner->uir};
@@ -479,20 +479,20 @@ auto comp::conformance::comparison_of(const sema::type& iface) -> stdx::option<c
     return stdx::none;
 }
 
-auto comp::conformance::implements(sema::type& target, sema::type& iface) -> result<bool> {
+auto comp::conformance::implements(types::type& target, types::type& iface) -> result<bool> {
     // A stand-in implements exactly its bounds, and a type built from one what the clause says
     if (const auto info{comp::bounded_bodies{c_}.stand_in_of(target)}) {
         return std::ranges::contains(info->bounds, gsl::not_null{&iface});
     }
     if (c_.checking_bounds() &&
         std::ranges::any_of(c_.stand_in_facts_, [&](const stand_in_fact& f) {
-            return f.iface.get() == &iface && sema::is_same_unqualified(*f.subject, target);
+            return f.iface.get() == &iface && types::is_same_unqualified(*f.subject, target);
         })) {
         return true;
     }
 
     // `I(Name = T)` holds where `I` does with each named associated type as written
-    if (const auto bound{iface.get_data().as_opt<sema::types::bound_t>()}) {
+    if (const auto bound{iface.get_data().as_opt<types::bound_t>()}) {
         if (!TRY(implements(target, bound->interface))) { return false; }
         return !TRY(unmet_binding(target, iface));
     }
@@ -502,35 +502,35 @@ auto comp::conformance::implements(sema::type& target, sema::type& iface) -> res
         const auto kind{target.get_kind()};
         const bool ordered{*level == comparison::PARTIAL_COMPARABLE ||
                            *level == comparison::COMPARABLE};
-        if (sema::is_integer(kind) || kind == sema::type_kind::COMPTIME_INT ||
-            kind == sema::type_kind::BOOL || kind == sema::type_kind::ENUM ||
-            kind == sema::type_kind::POINTER) {
+        if (types::is_integer(kind) || kind == types::type_kind::COMPTIME_INT ||
+            kind == types::type_kind::BOOL || kind == types::type_kind::ENUM ||
+            kind == types::type_kind::POINTER) {
             return true;
         }
         // NaN equals nothing and orders against nothing, so floats keep only the partial promises
-        if (sema::is_float(kind) || kind == sema::type_kind::COMPTIME_FLOAT) {
+        if (types::is_float(kind) || kind == types::type_kind::COMPTIME_FLOAT) {
             return *level == comparison::PARTIAL_EQUATABLE ||
                    *level == comparison::PARTIAL_COMPARABLE;
         }
         // `void` has one value, equal to and ordered the same as itself
-        if (kind == sema::type_kind::VOID_) { return true; }
-        if (kind == sema::type_kind::TYPE) { return !ordered; }
-        if (const auto s{target.get_data().as_opt<sema::types::slice>()}) {
+        if (kind == types::type_kind::VOID_) { return true; }
+        if (kind == types::type_kind::TYPE) { return !ordered; }
+        if (const auto s{target.get_data().as_opt<types::slice>()}) {
             return implements(s->underlying, iface);
         }
-        if (const auto a{target.get_data().as_opt<sema::types::array>()}) {
+        if (const auto a{target.get_data().as_opt<types::array>()}) {
             return implements(a->underlying, iface);
         }
-        if (kind == sema::type_kind::REFERENCE) {
-            if (const auto pointee{sema::pointee_of(target)}) {
+        if (kind == types::type_kind::REFERENCE) {
+            if (const auto pointee{types::pointee_of(target)}) {
                 return implements(*pointee, iface);
             }
         }
     }
 
     // Each interface is asked once, so a cycle of requirements ends
-    std::vector<gsl::not_null<sema::type*>> pending{&iface};
-    std::vector<gsl::not_null<sema::type*>> seen;
+    std::vector<gsl::not_null<types::type*>> pending{&iface};
+    std::vector<gsl::not_null<types::type*>> seen;
     while (!pending.empty()) {
         auto& wanted{*pending.back()};
         pending.pop_back();
@@ -555,9 +555,9 @@ auto comp::conformance::implements(sema::type& target, sema::type& iface) -> res
     return true;
 }
 
-auto comp::conformance::unmet_binding(sema::type& target, sema::type& iface)
+auto comp::conformance::unmet_binding(types::type& target, types::type& iface)
     -> result<stdx::option<std::string>> {
-    const auto bound{iface.get_data().as_opt<sema::types::bound_t>()};
+    const auto bound{iface.get_data().as_opt<types::bound_t>()};
     if (!bound || comp::bounded_bodies{c_}.stand_in_of(target)) {
         return stdx::option<std::string>{};
     }
@@ -729,7 +729,7 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
         const auto member{comp::impls{c_}.impl_member(applied, method.name, method_src)};
         const auto fn{member && *member ? (*member)->as_opt<function_ref>() : stdx::none};
         if (!fn) { continue; }
-        const auto got_sig{fn->fn->type->get_data().as_opt<sema::types::function>()};
+        const auto got_sig{fn->fn->type->get_data().as_opt<types::function>()};
         if (!got_sig) { continue; }
 
         record_reader rec{im, im.data_of(method.func).pl.extra};
@@ -737,7 +737,7 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
         const auto    ret{rec.body_field()};
         analyzer      sig{c_, *iface->owner};
         const auto    before{c_.speculate()};
-        const auto    eval{[&](gsl::span<const inst_id> body) -> stdx::option<sema::type&> {
+        const auto    eval{[&](gsl::span<const inst_id> body) -> stdx::option<types::type&> {
             const auto type{sig.eval_type(body, im.src_of(method.func))};
             if (!type) { return stdx::none; }
             return **type;
@@ -751,7 +751,7 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
             param.skip_str();
             const auto wanted{eval(param.body_field())};
             if (!wanted) { break; }
-            if (!sema::is_same_unqualified(*wanted, *got_sig->params[p])) {
+            if (!types::is_same_unqualified(*wanted, *got_sig->params[p])) {
                 mismatch = true;
                 what     = fmt::format("parameter {} type", p - first + 1);
             }
@@ -767,7 +767,7 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
         auto& compared{kind && made ? *made->yields : returned};
         if (!mismatch) {
             if (const auto wanted{eval(ret)};
-                wanted && !sema::is_same_unqualified(*wanted, compared)) {
+                wanted && !types::is_same_unqualified(*wanted, compared)) {
                 mismatch = true;
                 what     = "return type";
             }

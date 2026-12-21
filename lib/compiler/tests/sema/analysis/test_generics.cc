@@ -7,8 +7,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "compiler/module/sema/error.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/names.hh"
+#include "compiler/types/names.hh"
+#include "compiler/types/type.hh"
 #include "helpers/analysis_run.hh"
 #include "helpers/common.hh"
 #include "helpers/gir.hh"
@@ -240,8 +240,8 @@ TEST_CASE("Single monomorphized instantiation") {
         if (fn->get_name() == "identity__i32") {
             has_identity_i32 = true;
             CHECK(fn->get_params().size() == 1);
-            CHECK(sema::type_kind_display_name(
-                      fn->get_type().get_data().as<sema::types::function>().return_type) == "i32");
+            CHECK(types::type_kind_display_name(
+                      fn->get_type().get_data().as<types::function>().return_type) == "i32");
         } else if (fn->get_name() == "test_fn") {
             has_test_fn = true;
             const auto dump_text{helpers::dump_gir(UNWRAP(fn))};
@@ -337,13 +337,13 @@ TEST_CASE("Multiple instantiations with diverse types") {
         if (fn->get_name() == "add__i32_i32") {
             has_add_i32 = true;
             CHECK(fn->get_params().size() == 2);
-            CHECK(sema::type_kind_display_name(
-                      fn->get_type().get_data().as<sema::types::function>().return_type) == "i32");
+            CHECK(types::type_kind_display_name(
+                      fn->get_type().get_data().as<types::function>().return_type) == "i32");
         } else if (fn->get_name() == "add__f64_f64") {
             has_add_f64 = true;
             CHECK(fn->get_params().size() == 2);
-            CHECK(fn->get_type().get_data().as<sema::types::function>().return_type.get_kind() ==
-                  sema::type_kind::F64);
+            CHECK(fn->get_type().get_data().as<types::function>().return_type.get_kind() ==
+                  types::type_kind::F64);
         } else if (fn->get_name() == "test_multi") {
             has_test_multi = true;
             const auto dump_text{helpers::dump_gir(UNWRAP(fn))};

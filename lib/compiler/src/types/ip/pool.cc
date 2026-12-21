@@ -1,4 +1,4 @@
-#include "compiler/ip/pool.hh"
+#include "compiler/types/ip/pool.hh"
 
 #include <string>
 #include <string_view>
@@ -12,8 +12,8 @@
 #include <stdx/types.hh>
 
 #include "compiler/arena.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/sema/type.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/type.hh"
 #include "support/big_int.hh"
 #include "support/float128.hh"
 #include "support/int128.hh"
@@ -26,11 +26,11 @@ namespace {
 class key_writer {
   public:
     // Writes over `key`, which a caller reuses so a lookup that hits allocates nothing
-    key_writer(std::string& key, const value_data& data, stdx::option<sema::type&> type)
+    key_writer(std::string& key, const value_data& data, stdx::option<types::type&> type)
         : key_{key} {
         key_.clear();
         raw(static_cast<u32>(data.index()));
-        element(type.transform([](const sema::type& t) { return t.get_ip_index(); }));
+        element(type.transform([](const types::type& t) { return t.get_ip_index(); }));
         data.visit([this](const auto& payload) { write(payload); });
     }
 
@@ -127,7 +127,7 @@ auto pool::freeze() -> void {
     }
 }
 
-auto pool::find_type(const sema::types::key_t& key) const -> stdx::option<sema::type&> {
+auto pool::find_type(const types::key_t& key) const -> stdx::option<types::type&> {
     if (const auto it{type_keys_.find(key)}; it != type_keys_.end()) { return type_at(it->second); }
     if (parent_) { return parent_->find_type(key); }
     return stdx::none;
@@ -139,18 +139,18 @@ auto pool::find_value(std::string_view key) const -> stdx::option<index> {
     return stdx::none;
 }
 
-auto pool::type_for(const sema::types::key_t& key) -> gsl::not_null<sema::type*> {
+auto pool::type_for(const types::key_t& key) -> gsl::not_null<types::type*> {
     if (const auto found{find_type(key)}) { return found.get(); }
     ASSERT(!frozen_, "A frozen intern pool creates no type");
-    const gsl::not_null<sema::type*> created{arena_.make<sema::type>(key).get()};
-    const auto                       at{next_index()};
+    const gsl::not_null<types::type*> created{arena_.make<types::type>(key).get()};
+    const auto                        at{next_index()};
     created->ip_index_ = at;
     entries_.emplace_back(*created, 0);
     type_keys_.emplace(key, at);
     return created;
 }
 
-auto pool::type_at(index i) const noexcept -> sema::type& {
+auto pool::type_at(index i) const noexcept -> types::type& {
     if (in_parent(i)) { return parent_->type_at(i); }
     const auto& e{own(i)};
     ASSERT(e.type_entry, "The intern pool entry is a value, not a type");
@@ -162,7 +162,7 @@ auto pool::is_type(index i) const noexcept -> bool {
     return own(i).type_entry.has_value();
 }
 
-auto pool::intern(value_data data, stdx::option<sema::type&> type) -> index {
+auto pool::intern(value_data data, stdx::option<types::type&> type) -> index {
     thread_local std::string key;
     const key_writer         written{key, data, type};
     if (const auto found{find_value(key)}) { return *found; }

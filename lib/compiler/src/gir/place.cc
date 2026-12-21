@@ -17,9 +17,9 @@
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/module.hh"
 #include "compiler/gir/segment.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/callables.hh"
-#include "compiler/sema/type/conversions.hh"
+#include "compiler/types/callables.hh"
+#include "compiler/types/conversions.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::gir {
 
@@ -59,14 +59,14 @@ struct access {
 };
 
 // Whether a result of `type` is held in memory as a whole, so placing it saves a copy
-[[nodiscard]] auto is_placeable(const sema::type& type) -> bool {
+[[nodiscard]] auto is_placeable(const types::type& type) -> bool {
     if (type.is_volatile()) { return false; }
     switch (type.get_kind()) {
-    case sema::type_kind::STRUCT:
-    case sema::type_kind::UNION:
-    case sema::type_kind::ARRAY:
-    case sema::type_kind::FRAME:
-    case sema::type_kind::CLOSURE: return true;
+    case types::type_kind::STRUCT:
+    case types::type_kind::UNION:
+    case types::type_kind::ARRAY:
+    case types::type_kind::FRAME:
+    case types::type_kind::CLOSURE: return true;
     default:                       return false;
     }
 }
@@ -368,7 +368,7 @@ class placer {
             const auto& inst{*found->second};
             // A packed struct's field may sit below its type's alignment, which no result may
             const auto packed{[](const value& base) {
-                const auto st{base.type ? base.type->get_data().as_opt<sema::types::struct_t>()
+                const auto st{base.type ? base.type->get_data().as_opt<types::struct_t>()
                                         : stdx::none};
                 return st && st->is_packed;
             }};
@@ -456,10 +456,10 @@ class placer {
     }
 
     // Whether this function may return a `type` through a result slot
-    [[nodiscard]] auto may_return_placed(const sema::type& type) const -> bool {
-        const auto sig{sema::signature_of(fn_.get_type())};
+    [[nodiscard]] auto may_return_placed(const types::type& type) const -> bool {
+        const auto sig{types::signature_of(fn_.get_type())};
         return options_.result_slot && !fn_.get_is_test() && sig &&
-               is_placeable(sig->return_type) && sema::is_same_unqualified(sig->return_type, type);
+               is_placeable(sig->return_type) && types::is_same_unqualified(sig->return_type, type);
     }
 
     // The result slot, made with each `ret` of a value storing that value there first
@@ -646,7 +646,7 @@ class placer {
         if (slot_def == defs_.end()) { return false; }
         auto& made{at(slot_def->second)};
         if (made.alignment || !made.type || made.type->is_volatile() ||
-            !sema::is_same_unqualified(*made.type, *load.type) || !movable(slot, p)) {
+            !types::is_same_unqualified(*made.type, *load.type) || !movable(slot, p)) {
             return false;
         }
         const auto user{only_user(*load.result)};
@@ -718,7 +718,7 @@ class placer {
         if (!slot || loads.empty() || !may_return_placed(*loads.front()->type)) { return false; }
         const auto& made{at(defs_.at(*slot))};
         if (made.alignment || !made.type || made.type->is_volatile() ||
-            !sema::is_same_unqualified(*made.type, *loads.front()->type)) {
+            !types::is_same_unqualified(*made.type, *loads.front()->type)) {
             return false;
         }
 

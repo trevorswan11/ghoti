@@ -1,4 +1,4 @@
-#include "compiler/sema/type/kinds.hh"
+#include "compiler/types/kinds.hh"
 
 #include <algorithm>
 
@@ -6,10 +6,10 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/callables.hh"
+#include "compiler/types/callables.hh"
+#include "compiler/types/type.hh"
 
-namespace ghoti::sema {
+namespace ghoti::types {
 
 namespace {
 
@@ -100,4 +100,4 @@ auto is_type_parameter_slot(const type& t) noexcept -> bool {
     return t.get_kind() == type_kind::TYPE && !t.get_data().is<types::deferred_array>();
 }
 
-} // namespace ghoti::sema
+} // namespace ghoti::types

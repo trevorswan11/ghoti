@@ -13,12 +13,12 @@
 #include <stdx/types.hh>
 
 #include "compiler/gir/dumper.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/sema/context.hh"
 #include "compiler/sema/sema.hh"
-#include "compiler/sema/type.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/type.hh"
 #include "helpers/analysis.hh"
 #include "helpers/analysis_run.hh"
 #include "helpers/sema.hh"

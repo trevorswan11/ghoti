@@ -13,8 +13,8 @@
 
 #include "compiler/codegen/c_abi.hh"
 #include "compiler/gir/layout.hh"
-#include "compiler/sema/alignment.hh"
-#include "compiler/sema/type.hh"
+#include "compiler/types/alignment.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::codegen {
 
@@ -27,9 +27,8 @@ class type_translator {
     MAKE_PINNED(type_translator);
 
     MAKE_DEDUCING_GETTER(context);
-    [[nodiscard]] auto translate(const sema::type& type) -> llvm::Type*;
-    [[nodiscard]] auto translate_function_type(const sema::types::function& fn)
-        -> llvm::FunctionType*;
+    [[nodiscard]] auto translate(const types::type& type) -> llvm::Type*;
+    [[nodiscard]] auto translate_function_type(const types::function& fn) -> llvm::FunctionType*;
     [[nodiscard]] auto translate_slice_type() -> llvm::StructType*;
     [[nodiscard]] auto translate_dyn_fat_ptr() -> llvm::StructType*;
 
@@ -47,13 +46,13 @@ class type_translator {
     // The LLVM element index of ghoti field `field` in `struct_ty`, past any inserted padding
     [[nodiscard]] auto struct_field_index(llvm::Type* struct_ty, u32 field) const -> u32;
     // A struct (or array of them) whose `@[align(n)]` fields raise its alignment past LLVM's
-    [[nodiscard]] auto explicit_alignment_of(const sema::type& type)
-        -> stdx::option<sema::alignment>;
+    [[nodiscard]] auto explicit_alignment_of(const types::type& type)
+        -> stdx::option<types::alignment>;
     // `ty` with the scalar at byte `offset` typed as `scalar`, itself when it already is
     [[nodiscard]] auto with_scalar_type(llvm::Type* ty, u64 offset, llvm::Type* scalar)
         -> llvm::Type*;
     // How the tagged union `type` is laid out, worked out once per type
-    [[nodiscard]] auto union_layout_of(const sema::type& type) -> gir::union_layout;
+    [[nodiscard]] auto union_layout_of(const types::type& type) -> gir::union_layout;
     [[nodiscard]] auto union_members() const noexcept -> const union_member_map& {
         return union_members_;
     }
@@ -63,19 +62,17 @@ class type_translator {
 
   private:
     using type_cache_t =
-        ankerl::unordered_dense::map<gsl::not_null<const sema::type*>, llvm::Type*>;
-    using aggregate_identity_cache_t =
-        ankerl::unordered_dense::map<sema::types::key_t, llvm::Type*>;
+        ankerl::unordered_dense::map<gsl::not_null<const types::type*>, llvm::Type*>;
+    using aggregate_identity_cache_t = ankerl::unordered_dense::map<types::key_t, llvm::Type*>;
 
   private:
-    auto translate_slice(const sema::types::slice& s) -> llvm::Type*;
-    auto translate_array(const sema::types::array& a) -> llvm::Type*;
+    auto translate_slice(const types::slice& s) -> llvm::Type*;
+    auto translate_array(const types::array& a) -> llvm::Type*;
     // An array element or struct field: a zero-sized `void` / `type` one is an empty struct
-    auto translate_slot(const sema::type& slot) -> llvm::Type*;
-    auto translate_struct(const sema::types::struct_t& s, const sema::type& original)
-        -> llvm::Type*;
+    auto translate_slot(const types::type& slot) -> llvm::Type*;
+    auto translate_struct(const types::struct_t& s, const types::type& original) -> llvm::Type*;
     auto set_struct_body(llvm::StructType*            struct_ty,
-                         const sema::types::struct_t& s,
+                         const types::struct_t&       s,
                          gsl::span<llvm::Type* const> element_types) -> void;
     // Lays `element_types` out at the offsets sema gave them (`wanted_alignments`, `@[align(n)]`
     // included) wherever LLVM's own alignment would put them elsewhere
@@ -83,14 +80,13 @@ class type_translator {
                          gsl::span<llvm::Type* const> element_types,
                          gsl::span<const u64>         wanted_alignments,
                          bool                         is_packed) -> void;
-    auto translate_union(const sema::types::union_t& u, const sema::type& original) -> llvm::Type*;
-    auto set_untagged_union_body(llvm::StructType* union_ty, const sema::types::union_t& u) -> void;
+    auto translate_union(const types::union_t& u, const types::type& original) -> llvm::Type*;
+    auto set_untagged_union_body(llvm::StructType* union_ty, const types::union_t& u) -> void;
     auto
     tagged_payload_type(u64 size, u64 align, llvm::Type* most_aligned, llvm::IntegerType* tag_ty)
         -> llvm::Type*;
-    auto translate_enum(const sema::types::enum_t& e) -> llvm::Type*;
-    auto translate_closure(const sema::types::closure_t& c, const sema::type& original)
-        -> llvm::Type*;
+    auto translate_enum(const types::enum_t& e) -> llvm::Type*;
+    auto translate_closure(const types::closure_t& c, const types::type& original) -> llvm::Type*;
 
   private:
     llvm::LLVMContext&         context_;
@@ -103,7 +99,7 @@ class type_translator {
 
     padded_struct_map                                                  padded_structs_;
     union_member_map                                                   union_members_;
-    ankerl::unordered_dense::map<const sema::type*, gir::union_layout> union_layouts_;
+    ankerl::unordered_dense::map<const types::type*, gir::union_layout> union_layouts_;
 };
 
 } // namespace ghoti::codegen

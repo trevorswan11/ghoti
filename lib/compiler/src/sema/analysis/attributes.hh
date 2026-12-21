@@ -9,16 +9,16 @@
 #include <stdx/types.hh>
 
 #include "compiler/ast/attributes.hh"
-#include "compiler/ip/index.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/sema/side_tables.hh"
-#include "compiler/sema/alignment.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/alignment.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -32,10 +32,11 @@ class attributes {
     [[nodiscard]] auto fold_attributes(gsl::span<const inst_id> body, const attribute_site& site)
         -> result<sema::resolved_attributes>;
     [[nodiscard]] auto attribute_arg_src(ref arg, const source& fallback) const -> const source&;
-    [[nodiscard]] auto attribute_value(ref arg, stdx::option<sema::type&> expect, const source& src)
-        -> stdx::option<ip::index>;
+    [[nodiscard]] auto attribute_value(ref                        arg,
+                                       stdx::option<types::type&> expect,
+                                       const source&              src) -> stdx::option<ip::index>;
     auto warn_deprecated_decl(const unit& owner, decl_id decl, const source& src) -> void;
-    auto warn_deprecated_field(sema::type& type, usize index, const source& src) -> void;
+    auto warn_deprecated_field(types::type& type, usize index, const source& src) -> void;
     // A reference to a `@[testing]` function, which only a test or another one may call directly
     [[nodiscard]] static auto testing_name(const unit& owner, decl_id decl)
         -> stdx::option<std::string>;
@@ -61,7 +62,7 @@ class attributes {
                                          ref                   arg,
                                          std::string_view enum_name) -> stdx::option<std::string>;
     [[nodiscard]] auto attribute_alignment(const attribute_item& item)
-        -> stdx::option<sema::alignment>;
+        -> stdx::option<types::alignment>;
     [[nodiscard]] auto attribute_visibility(const attribute_item& item)
         -> stdx::option<ast::symbol_visibility>;
     [[nodiscard]] auto attribute_features(const attribute_item& item) -> std::vector<std::string>;

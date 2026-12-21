@@ -10,12 +10,12 @@
 
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/id.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/context.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/type.hh"
 #include "support/big_int.hh"
 #include "support/float128.hh"
 
@@ -28,17 +28,17 @@ namespace ghoti::sema::analysis {
 // The spelling of an operator tag in diagnostics, `+` for `add`
 [[nodiscard]] auto operator_spelling(tag t) noexcept -> std::string_view;
 // Why `fn_type` can't cross a C boundary on a target with no C ABI model, when it can't
-[[nodiscard]] auto unmodeled_c_abi(const sema::context& ctx, const sema::type& fn_type)
+[[nodiscard]] auto unmodeled_c_abi(const sema::context& ctx, const types::type& fn_type)
     -> stdx::option<std::string>;
 
 // `value` as a `type` constant, at the narrowest integer width that holds it
-[[nodiscard]] auto intern_int(ip::pool& pool, const big_int& value, sema::type& type) -> ip::index;
+[[nodiscard]] auto intern_int(ip::pool& pool, const big_int& value, types::type& type) -> ip::index;
 // An integer of any width as the nearest `format` float, rounded once
 [[nodiscard]] auto float_of_int(const big_int& value, float_format format) -> f128;
 // Whether a type is `mut?` itself or views a `mut?` place
-[[nodiscard]] auto holds_poly(const sema::type& type) -> bool;
+[[nodiscard]] auto holds_poly(const types::type& type) -> bool;
 // `holds_poly`, also looking into a union's payloads
-[[nodiscard]] auto carries_poly(const sema::type& type) -> bool;
+[[nodiscard]] auto carries_poly(const types::type& type) -> bool;
 
 // Whether a value holds a compile-time address, whose memory a call may read or change
 [[nodiscard]] auto holds_memory(const ip::pool& pool, ip::index at) -> bool;
@@ -46,7 +46,7 @@ namespace ghoti::sema::analysis {
 [[nodiscard]] auto wrap_int(const big_int& value, u64 bits, bool is_signed) -> big_int;
 
 // What an array or slice holds
-[[nodiscard]] auto element_type_of(sema::type& t) -> stdx::option<sema::type&>;
+[[nodiscard]] auto element_type_of(types::type& t) -> stdx::option<types::type&>;
 
 // Whether `d`'s value is the function literal `func` itself
 [[nodiscard]] auto declares_literal(const module_t& m, const decl& d, inst_id func) -> bool;
@@ -59,13 +59,14 @@ namespace ghoti::sema::analysis {
 
 // An element as a container of `constant` mutability holds it. A pointer, reference or slice keeps
 // its own mutability, which is its pointee's
-[[nodiscard]] auto element_view(sema::context& ctx, sema::type& elem, bool constant) -> sema::type&;
+[[nodiscard]] auto element_view(sema::context& ctx, types::type& elem, bool constant)
+    -> types::type&;
 
 // Whether an array of references `from` is the array of pointers `to` with no conversion
-[[nodiscard]] auto decays_to(const sema::type& from, const sema::type& to) -> bool;
+[[nodiscard]] auto decays_to(const types::type& from, const types::type& to) -> bool;
 
 // Whether a value of `type` holds a `type` somewhere, which only exists at compile time
-[[nodiscard]] auto holds_types(const sema::type& type) -> bool;
+[[nodiscard]] auto holds_types(const types::type& type) -> bool;
 
 // The well-known type a parameter's or return's type body yields directly, if any
 [[nodiscard]] auto written_type(const module_t& m, gsl::span<const inst_id> body)
@@ -138,6 +139,6 @@ struct associated_item {
     -> std::vector<associated_item>;
 
 // Whether `subject` is a `dyn` of the bound's interface, its named associated types as written
-[[nodiscard]] auto dyn_meets(sema::type& subject, sema::type& iface) -> bool;
+[[nodiscard]] auto dyn_meets(types::type& subject, types::type& iface) -> bool;
 
 } // namespace ghoti::sema::analysis

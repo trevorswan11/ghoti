@@ -14,13 +14,13 @@
 #include <stdx/types.hh>
 
 #include "compiler/gir/module.hh"
-#include "compiler/ip/index.hh"
 #include "compiler/module/fingerprint.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/module/text_shift.hh"
 #include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/context.hh"
+#include "compiler/types/ip/index.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::sema {

@@ -21,21 +21,21 @@
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/layout.hh"
 #include "compiler/gir/semantics.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/error.hh"
-#include "compiler/sema/alignment.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/aggregates.hh"
-#include "compiler/sema/type/conversions.hh"
-#include "compiler/sema/type/numbers.hh"
-#include "compiler/sema/type/vectors.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
+#include "compiler/types/aggregates.hh"
+#include "compiler/types/alignment.hh"
+#include "compiler/types/conversions.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/numbers.hh"
+#include "compiler/types/type.hh"
+#include "compiler/types/vectors.hh"
 #include "dyn.hh"
 #include "heap_bytes.hh"
 #include "packed.hh"
@@ -49,8 +49,8 @@ namespace ghoti::sema::analysis {
 namespace {
 
 // An `extern fn` value, a thin code pointer that the pointer casts treat as an address
-[[nodiscard]] auto is_code_pointer(const sema::type& t) -> bool {
-    const auto fn{t.get_data().as_opt<sema::types::function>()};
+[[nodiscard]] auto is_code_pointer(const types::type& t) -> bool {
+    const auto fn{t.get_data().as_opt<types::function>()};
     return fn && !fn->erased;
 }
 
@@ -81,23 +81,23 @@ using syntax::builtin_t;
     }
 }
 
-[[nodiscard]] auto is_float_like(const sema::type& t) noexcept -> bool {
-    return sema::is_float(t.get_kind()) || t.get_kind() == sema::type_kind::COMPTIME_FLOAT;
+[[nodiscard]] auto is_float_like(const types::type& t) noexcept -> bool {
+    return types::is_float(t.get_kind()) || t.get_kind() == types::type_kind::COMPTIME_FLOAT;
 }
 
 // A scalar whose bits `@bitCast` reinterprets directly
-[[nodiscard]] auto has_fixed_bit_layout(const sema::type& t) noexcept -> bool {
+[[nodiscard]] auto has_fixed_bit_layout(const types::type& t) noexcept -> bool {
     switch (t.get_kind()) {
-    case sema::type_kind::INT:
-    case sema::type_kind::ISIZE:
-    case sema::type_kind::USIZE:
-    case sema::type_kind::BOOL:
-    case sema::type_kind::F16:
-    case sema::type_kind::F32:
-    case sema::type_kind::F64:
-    case sema::type_kind::F80:
-    case sema::type_kind::F128:
-    case sema::type_kind::POINTER: return true;
+    case types::type_kind::INT:
+    case types::type_kind::ISIZE:
+    case types::type_kind::USIZE:
+    case types::type_kind::BOOL:
+    case types::type_kind::F16:
+    case types::type_kind::F32:
+    case types::type_kind::F64:
+    case types::type_kind::F80:
+    case types::type_kind::F128:
+    case types::type_kind::POINTER: return true;
     default:                       return false;
     }
 }
@@ -136,7 +136,7 @@ auto analyzer::builtin_cast(inst_id inst, builtin_t which, gsl::span<const ref> 
     }
 }
 
-auto analyzer::cast_target_inferred(cast_ref cast, stdx::option<sema::type&> target)
+auto analyzer::cast_target_inferred(cast_ref cast, stdx::option<types::type&> target)
     -> result<operand> {
     const auto& src{src_of(cast.inst)};
     if (mod().tag_of(cast.inst) != tag::builtin) {
@@ -170,8 +170,8 @@ auto analyzer::cast_target_inferred(cast_ref cast, stdx::option<sema::type&> tar
     if (!target && which == builtin_t::INT_FROM_BOOL) {
         auto&      bit{comp_.ctx().get_int(1, false)};
         const auto from{TRY(resolve_value(operand_ref, src))};
-        if (const auto vec{sema::vector_of(type_of(from))}) {
-            target.emplace(comp_.ctx().get_vector(sema::types::mut::CONSTANT, vec->len, bit));
+        if (const auto vec{types::vector_of(type_of(from))}) {
+            target.emplace(comp_.ctx().get_vector(types::mut::CONSTANT, vec->len, bit));
         } else {
             target.emplace(bit);
         }
@@ -223,9 +223,9 @@ auto analyzer::cast_operand_src(inst_id call, ref operand_ref) const -> source {
     return src;
 }
 
-auto analyzer::folds_whole(builtin_t         which,
-                           const sema::type& from,
-                           const sema::type& target) noexcept -> bool {
+auto analyzer::folds_whole(builtin_t          which,
+                           const types::type& from,
+                           const types::type& target) noexcept -> bool {
     switch (which) {
     case builtin_t::INT_FROM_FLOAT:
     case builtin_t::FLOAT_FROM_INT:
@@ -234,12 +234,12 @@ auto analyzer::folds_whole(builtin_t         which,
 
     // An untyped operand has no width to reinterpret, so it folds into any scalar
     case builtin_t::BIT_CAST:
-        return sema::is_comptime_numeric(from.get_kind()) && has_fixed_bit_layout(target);
+        return types::is_comptime_numeric(from.get_kind()) && has_fixed_bit_layout(target);
     default: return false;
     }
 }
 
-auto analyzer::apply_cast(inst_id inst, builtin_t which, sema::type& target, ref operand_ref)
+auto analyzer::apply_cast(inst_id inst, builtin_t which, types::type& target, ref operand_ref)
     -> result<operand> {
     const auto& src{src_of(inst)};
     const auto  name{syntax::builtin_name(which)};
@@ -247,9 +247,9 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, sema::type& target, ref
 
     // `@splat`'s operand takes the element type of its result, so an inferred cast there has one
     if (which == builtin_t::SPLAT && value.is<cast_ref>()) {
-        const auto arr{target.get_data().as_opt<sema::types::array>()};
-        if (arr || sema::is_vector(target)) {
-            auto& elem{arr ? arr->underlying : sema::lane_type_of(target)};
+        const auto arr{target.get_data().as_opt<types::array>()};
+        if (arr || types::is_vector(target)) {
+            auto& elem{arr ? arr->underlying : types::lane_type_of(target)};
             value = TRY(coerce_to(
                 value, elem, cast_operand_src(inst, operand_ref), {.what = use_site::kind::STORE}));
         }
@@ -290,16 +290,16 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, sema::type& target, ref
     TRY(reject_runtime_to_comptime(value, target, src));
 
     if (which != builtin_t::SPLAT && which != builtin_t::BIT_CAST &&
-        (sema::is_vector(from) || sema::is_vector(target))) {
+        (types::is_vector(from) || types::is_vector(target))) {
         return vector_cast(which, value, target, src, cast_operand_src(inst, operand_ref));
     }
 
     // `@splat` puts its operand in every lane of the vector/element of the array it is used as
     if (which == builtin_t::SPLAT) {
-        if (target.get_data().is<sema::types::array>()) {
+        if (target.get_data().is<types::array>()) {
             return vectors{*this}.splat_array(value, target, src);
         }
-        if (!sema::is_vector(target)) {
+        if (!types::is_vector(target)) {
             return comp_.report(u_,
                                 src,
                                 sema::error::TYPE_MISMATCH,
@@ -314,8 +314,8 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, sema::type& target, ref
     const auto mismatch{[&](std::string message) -> stdx::err<stop> {
         return comp_.report(u_, src, sema::error::TYPE_MISMATCH, std::move(message));
     }};
-    const auto display{[&](const sema::type& t) { return comp_.ctx().type_display_name(t); }};
-    if (from.get_kind() == sema::type_kind::UNDEFINED) {
+    const auto display{[&](const types::type& t) { return comp_.ctx().type_display_name(t); }};
+    if (from.get_kind() == types::type_kind::UNDEFINED) {
         return mismatch(fmt::format("'{}' has no value to convert in 'undefined'; assign "
                                     "'undefined' directly instead",
                                     name));
@@ -334,15 +334,15 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, sema::type& target, ref
         }
         break;
     case builtin_t::TRUNCATE:
-        if (target.get_kind() == sema::type_kind::COMPTIME_INT) {
+        if (target.get_kind() == types::type_kind::COMPTIME_INT) {
             return mismatch("`@truncate` target 'comptime_int' has no width to truncate to; use "
                             "`@intCast`");
         }
-        if (!sema::is_integer(target.get_kind())) {
+        if (!types::is_integer(target.get_kind())) {
             return mismatch(fmt::format("`@truncate` target must be an integer type; found '{}'",
                                         display(target)));
         }
-        if (!sema::is_integer(from.get_kind())) {
+        if (!types::is_integer(from.get_kind())) {
             return mismatch(fmt::format("`@truncate` operand must be an integer type; found '{}'",
                                         display(from)));
         }
@@ -354,11 +354,11 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, sema::type& target, ref
         }
         break;
     case builtin_t::INT_FROM_BOOL:
-        if (!sema::is_integer(target.get_kind())) {
+        if (!types::is_integer(target.get_kind())) {
             return mismatch(fmt::format("`@intFromBool` target must be an integer type; found '{}'",
                                         display(target)));
         }
-        if (from.get_kind() != sema::type_kind::BOOL) {
+        if (from.get_kind() != types::type_kind::BOOL) {
             return mismatch(fmt::format("`@intFromBool` operand must be of type 'bool'; found '{}'",
                                         display(from)));
         }
@@ -388,12 +388,12 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, sema::type& target, ref
             return mismatch(fmt::format("`@floatCast` target must be a float type; found '{}'",
                                         display(target)));
         }
-        if (sema::is_integer(from.get_kind())) {
+        if (types::is_integer(from.get_kind())) {
             return mismatch(fmt::format("`@floatCast` operand must be a float; found '{}'; use "
                                         "`@floatFromInt` instead",
                                         display(from)));
         }
-        if (!is_float_like(from) && from.get_kind() != sema::type_kind::COMPTIME_INT) {
+        if (!is_float_like(from) && from.get_kind() != types::type_kind::COMPTIME_INT) {
             return mismatch(
                 fmt::format("`@floatCast` operand must be a float; found '{}'", display(from)));
         }
@@ -401,15 +401,15 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, sema::type& target, ref
     case builtin_t::BIT_CAST:         TRY(check_bit_cast(from, target, src)); break;
     case builtin_t::FROM_BACKING_INT: {
         const auto backing{comp_.ctx().backing_int_type(target, comp_.ptr_bits())};
-        const auto un{target.get_data().as_opt<sema::types::union_t>()};
+        const auto un{target.get_data().as_opt<types::union_t>()};
         if (!backing || (un && !un->is_bit_packed())) {
             return mismatch(fmt::format("`@fromBackingInt` target must be an enum or a packed "
                                         "struct or union; found '{}'",
                                         display(target)));
         }
 
-        if (from.get_kind() != sema::type_kind::COMPTIME_INT &&
-            !(sema::is_integer(from.get_kind()) && sema::is_assignable(from, *backing))) {
+        if (from.get_kind() != types::type_kind::COMPTIME_INT &&
+            !(types::is_integer(from.get_kind()) && types::is_assignable(from, *backing))) {
             return mismatch(fmt::format("`@fromBackingInt` operand must be an integer "
                                         "assignable to '{}', the backing integer of '{}'; "
                                         "found '{}'",
@@ -421,22 +421,22 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, sema::type& target, ref
     }
     case builtin_t::PTR_CAST:
     case builtin_t::ALIGN_CAST:
-        if (target.get_kind() != sema::type_kind::POINTER &&
+        if (target.get_kind() != types::type_kind::POINTER &&
             !(which == builtin_t::PTR_CAST && is_code_pointer(target))) {
             return mismatch(fmt::format(
                 "'{}' target type must be a pointer; found '{}'", name, display(target)));
         }
-        if (from.get_kind() != sema::type_kind::POINTER &&
+        if (from.get_kind() != types::type_kind::POINTER &&
             !(which == builtin_t::PTR_CAST && is_code_pointer(from))) {
             return mismatch(fmt::format("'{}' operand must be a pointer; found '{}'{}",
                                         name,
                                         display(from),
-                                        from.get_kind() == sema::type_kind::REFERENCE
+                                        from.get_kind() == types::type_kind::REFERENCE
                                             ? " (did you mean `^` instead of `&`?)"
                                             : ""));
         }
-        if (which == builtin_t::PTR_CAST && from.get_kind() == sema::type_kind::POINTER &&
-            target.get_kind() == sema::type_kind::POINTER && from.is_constant() &&
+        if (which == builtin_t::PTR_CAST && from.get_kind() == types::type_kind::POINTER &&
+            target.get_kind() == types::type_kind::POINTER && from.is_constant() &&
             !target.is_constant()) {
             return comp_.report(u_,
                                 src,
@@ -445,11 +445,11 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, sema::type& target, ref
         }
         break;
     case builtin_t::PTR_FROM_INT:
-        if (target.get_kind() != sema::type_kind::POINTER && !is_code_pointer(target)) {
+        if (target.get_kind() != types::type_kind::POINTER && !is_code_pointer(target)) {
             return mismatch(fmt::format("Expected a pointer type; found '{}'", display(target)));
         }
-        if (!sema::is_integer(from.get_kind()) &&
-            from.get_kind() != sema::type_kind::COMPTIME_INT) {
+        if (!types::is_integer(from.get_kind()) &&
+            from.get_kind() != types::type_kind::COMPTIME_INT) {
             return mismatch(fmt::format(
                 "`@ptrFromInt` operand must be an integer address; found '{}'", display(from)));
         }
@@ -472,8 +472,9 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, sema::type& target, ref
     }
 
     // A known untyped operand is cast as itself, rather than through its default type
-    auto runtime{known && sema::is_comptime_numeric(from.get_kind()) ? constant(*known, from)
-                                                                     : TRY(as_runtime(value, src))};
+    auto runtime{known && types::is_comptime_numeric(from.get_kind())
+                     ? constant(*known, from)
+                     : TRY(as_runtime(value, src))};
     switch (which) {
     case builtin_t::INT_CAST: {
         // An operand known at compile time is checked there instead of guarded
@@ -490,7 +491,7 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, sema::type& target, ref
     case builtin_t::INT_FROM_BOOL: return cast_value(instruction_kind::INT_CAST, runtime, target);
     case builtin_t::BIT_CAST:      {
         // An untyped integer takes every bit of the target, signed when it is negative
-        if (known && from.get_kind() == sema::type_kind::COMPTIME_INT) {
+        if (known && from.get_kind() == types::type_kind::COMPTIME_INT) {
             const auto layout{codegen::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
             const auto bits{gir::size_of(target, layout) * 8};
             const auto exact{*int_of(comp_.constants(), *known)};
@@ -531,16 +532,16 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, sema::type& target, ref
 
 auto analyzer::vector_cast(builtin_t      which,
                            const operand& value,
-                           sema::type&    target,
+                           types::type&   target,
                            const source&  src,
                            const source&  operand_src) -> result<operand> {
     auto&      ctx{comp_.ctx()};
     auto&      pool{comp_.constants()};
     auto&      from{type_of(value)};
     const auto name{syntax::builtin_name(which)};
-    const auto display{[&](const sema::type& t) { return ctx.type_display_name(t); }};
-    const auto to_vec{sema::vector_of(target)};
-    const auto from_vec{sema::vector_of(from)};
+    const auto display{[&](const types::type& t) { return ctx.type_display_name(t); }};
+    const auto to_vec{types::vector_of(target)};
+    const auto from_vec{types::vector_of(from)};
     if (!to_vec || !from_vec || to_vec->len != from_vec->len) {
         return comp_.report(u_,
                             operand_src,
@@ -554,16 +555,16 @@ auto analyzer::vector_cast(builtin_t      which,
 
     auto&      to{to_vec->underlying};
     auto&      lane{from_vec->underlying};
-    const bool to_int{sema::is_integer(to.get_kind())};
-    const bool to_float{sema::is_float(to.get_kind())};
-    const bool from_int{sema::is_integer(lane.get_kind())};
-    const bool from_float{sema::is_float(lane.get_kind())};
+    const bool to_int{types::is_integer(to.get_kind())};
+    const bool to_float{types::is_float(to.get_kind())};
+    const bool from_int{types::is_integer(lane.get_kind())};
+    const bool from_float{types::is_float(lane.get_kind())};
     const auto fits{[&] -> stdx::option<bool> {
         switch (which) {
         case builtin_t::INT_CAST: return to_int && from_int;
         case builtin_t::TRUNCATE:
             return to_int && from_int && domain_of(to).bits <= domain_of(lane).bits;
-        case builtin_t::INT_FROM_BOOL:  return to_int && lane.get_kind() == sema::type_kind::BOOL;
+        case builtin_t::INT_FROM_BOOL:  return to_int && lane.get_kind() == types::type_kind::BOOL;
         case builtin_t::INT_FROM_FLOAT: return to_int && from_float;
         case builtin_t::FLOAT_FROM_INT: return to_float && from_int;
         case builtin_t::FLOAT_CAST:     return to_float && from_float;
@@ -638,7 +639,7 @@ auto analyzer::vector_cast(builtin_t      which,
 
 auto analyzer::cast_operand(ref operand_ref, const source& src) -> result<operand> {
     const auto value{TRY(resolve_value(operand_ref, src))};
-    const auto referenced{type_of(value).get_data().as_opt<sema::types::reference>()};
+    const auto referenced{type_of(value).get_data().as_opt<types::reference>()};
     if (!referenced || comptime_value(value)) { return value; }
 
     // A cast reads what a reference operand refers to
@@ -648,15 +649,15 @@ auto analyzer::cast_operand(ref operand_ref, const source& src) -> result<operan
     return gir::value{builder_.emit_load(address, referent), referent};
 }
 
-auto analyzer::cast_value(instruction_kind kind, const gir::value& from, sema::type& target)
+auto analyzer::cast_value(instruction_kind kind, const gir::value& from, types::type& target)
     -> operand {
     return gir::value{builder_.emit_cast(kind, from, target), target};
 }
 
-auto analyzer::check_bit_cast(const sema::type& from, const sema::type& target, const source& src)
+auto analyzer::check_bit_cast(const types::type& from, const types::type& target, const source& src)
     -> result<void> {
-    const auto display{[&](const sema::type& t) { return comp_.ctx().type_display_name(t); }};
-    if (sema::is_comptime_numeric(target.get_kind())) {
+    const auto display{[&](const types::type& t) { return comp_.ctx().type_display_name(t); }};
+    if (types::is_comptime_numeric(target.get_kind())) {
         return comp_.report(
             u_,
             src,
@@ -665,26 +666,26 @@ auto analyzer::check_bit_cast(const sema::type& from, const sema::type& target, 
     }
 
     // A pointer's bits are an address, which only the pointer casts convert
-    if (from.get_kind() == sema::type_kind::POINTER ||
-        target.get_kind() == sema::type_kind::POINTER) {
+    if (from.get_kind() == types::type_kind::POINTER ||
+        target.get_kind() == types::type_kind::POINTER) {
         return comp_.report(
             u_,
             src,
             sema::error::TYPE_MISMATCH,
             fmt::format("`@bitCast` cannot convert the pointer '{}'; use "
                         "`@intFromPtr`, `@ptrFromInt` or `@ptrCast`",
-                        display(from.get_kind() == sema::type_kind::POINTER ? from : target)));
+                        display(from.get_kind() == types::type_kind::POINTER ? from : target)));
     }
 
     // A `bool` is one bit stored in a byte, which only the bool casts convert
-    const auto holds_bool{[](const sema::type& t) {
-        gsl::not_null<const sema::type*> element{&t};
-        while (const auto arr{element->get_data().as_opt<sema::types::array>()}) {
+    const auto holds_bool{[](const types::type& t) {
+        gsl::not_null<const types::type*> element{&t};
+        while (const auto arr{element->get_data().as_opt<types::array>()}) {
             element = &arr->underlying;
         }
-        return element->get_kind() == sema::type_kind::BOOL;
+        return element->get_kind() == types::type_kind::BOOL;
     }};
-    if (from.get_kind() == sema::type_kind::BOOL || holds_bool(target)) {
+    if (from.get_kind() == types::type_kind::BOOL || holds_bool(target)) {
         return comp_.report(
             u_,
             src,
@@ -693,16 +694,17 @@ auto analyzer::check_bit_cast(const sema::type& from, const sema::type& target, 
     }
 
     // An untyped float has the bit pattern of an `f64`, an untyped integer takes the target's
-    const auto& source_type{
-        from.get_kind() == sema::type_kind::COMPTIME_FLOAT ? builtin(sema::type_kind::F64) : from};
-    const bool untyped_int{from.get_kind() == sema::type_kind::COMPTIME_INT};
+    const auto& source_type{from.get_kind() == types::type_kind::COMPTIME_FLOAT
+                                ? builtin(types::type_kind::F64)
+                                : from};
+    const bool  untyped_int{from.get_kind() == types::type_kind::COMPTIME_INT};
     if (untyped_int && bit_width(target)) { return {}; }
 
     // An aggregate only has a bit pattern to reinterpret when it is bit-packed
-    const auto is_aggregate{[](const sema::type& t) {
-        return t.get_kind() == sema::type_kind::STRUCT || t.get_kind() == sema::type_kind::UNION;
+    const auto is_aggregate{[](const types::type& t) {
+        return t.get_kind() == types::type_kind::STRUCT || t.get_kind() == types::type_kind::UNION;
     }};
-    if (!sema::is_vector(source_type) && !sema::is_vector(target) &&
+    if (!types::is_vector(source_type) && !types::is_vector(target) &&
         (is_aggregate(source_type) || is_aggregate(target))) {
         const auto from_bits{bit_width(source_type)};
         const auto to_bits{bit_width(target)};
@@ -735,7 +737,7 @@ auto analyzer::check_bit_cast(const sema::type& from, const sema::type& target, 
     const auto to_bits{bit_width(target)};
     if (!from_bits || !to_bits) {
         const auto& layoutless{from_bits || untyped_int ? target : source_type};
-        const bool  is_enum{layoutless.get_kind() == sema::type_kind::ENUM};
+        const bool  is_enum{layoutless.get_kind() == types::type_kind::ENUM};
         return comp_.report(u_,
                             src,
                             sema::error::TYPE_MISMATCH,
@@ -765,8 +767,8 @@ auto analyzer::check_bit_cast(const sema::type& from, const sema::type& target, 
     return {};
 }
 
-auto analyzer::bit_width(const sema::type& t) const -> stdx::option<u64> {
-    if (const auto arr{t.get_data().as_opt<sema::types::array>()}) {
+auto analyzer::bit_width(const types::type& t) const -> stdx::option<u64> {
+    if (const auto arr{t.get_data().as_opt<types::array>()}) {
         // Elements lie end to end only when each fills its storage exactly
         const auto elem{bit_width(arr->underlying)};
         const auto layout{codegen::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
@@ -779,30 +781,30 @@ auto analyzer::bit_width(const sema::type& t) const -> stdx::option<u64> {
 
     // A bit-packed aggregate is its backing integer
     const auto ptr_bits{comp_.ptr_bits()};
-    if (const auto st{t.get_data().as_opt<sema::types::struct_t>()}) {
+    if (const auto st{t.get_data().as_opt<types::struct_t>()}) {
         if (!st->is_bit_packed()) { return stdx::none; }
-        return sema::packed_backing_bits(*st, ptr_bits).transform([](u32 b) { return u64{b}; });
+        return types::packed_backing_bits(*st, ptr_bits).transform([](u32 b) { return u64{b}; });
     }
 
-    if (const auto ut{t.get_data().as_opt<sema::types::union_t>()}) {
+    if (const auto ut{t.get_data().as_opt<types::union_t>()}) {
         if (!ut->is_bit_packed()) { return stdx::none; }
-        return sema::packed_union_backing_bits(*ut, ptr_bits).transform([](u32 b) {
+        return types::packed_union_backing_bits(*ut, ptr_bits).transform([](u32 b) {
             return u64{b};
         });
     }
 
     // A vector's lanes lie end to end, a `bool` lane taking one bit
-    if (const auto vec{sema::vector_of(t)}) {
-        const auto lane{vec->underlying.get_kind() == sema::type_kind::BOOL
+    if (const auto vec{types::vector_of(t)}) {
+        const auto lane{vec->underlying.get_kind() == types::type_kind::BOOL
                             ? stdx::option<u64>{1}
                             : bit_width(vec->underlying)};
         return lane.transform([&](u64 bits) { return bits * vec->len; });
     }
 
     if (!has_fixed_bit_layout(t)) { return stdx::none; }
-    if (const auto format{sema::float_format_of(t)}) { return format_info(*format).storage_bits; }
-    if (t.get_kind() == sema::type_kind::BOOL) { return u64{8}; }
-    if (t.get_kind() == sema::type_kind::POINTER) { return u64{comp_.ptr_bits()}; }
+    if (const auto format{types::float_format_of(t)}) { return format_info(*format).storage_bits; }
+    if (t.get_kind() == types::type_kind::BOOL) { return u64{8}; }
+    if (t.get_kind() == types::type_kind::POINTER) { return u64{comp_.ptr_bits()}; }
     return u64{domain_of(t).bits};
 }
 
@@ -812,31 +814,31 @@ auto analyzer::lane_offset(usize i, usize len, u64 width) const -> u64 {
     return (facts.endian == "little" ? i : len - 1 - i) * width;
 }
 
-auto analyzer::bits_of(ip::index value, const sema::type& type, const source& src)
+auto analyzer::bits_of(ip::index value, const types::type& type, const source& src)
     -> result<big_int> {
     auto&      pool{comp_.constants()};
     const auto data{pool.value_at(value).data};
 
     // A bit-packed aggregate's bits are its fields' at their offsets, a union's at offset zero
     const auto ptr_bits{comp_.ptr_bits()};
-    const auto field_bits{[&](ip::index field, const sema::type& field_type) -> result<big_int> {
-        const auto width{sema::packed_field_bits(field_type, ptr_bits)};
+    const auto field_bits{[&](ip::index field, const types::type& field_type) -> result<big_int> {
+        const auto width{types::packed_field_bits(field_type, ptr_bits)};
         const auto bits{TRY(bits_of(field, field_type, src))};
         return width ? bit_pattern(bits, *width) : bits;
     }};
-    if (const auto st{type.get_data().as_opt<sema::types::struct_t>()}; st && st->is_bit_packed()) {
+    if (const auto st{type.get_data().as_opt<types::struct_t>()}; st && st->is_bit_packed()) {
         const auto agg{data.as_opt<ip::aggregate_value>()};
         ASSERT(agg, "a known packed struct holds its fields");
         big_int out{};
         for (usize i{0}; i < agg->elements.size(); ++i) {
             if (!agg->elements[i]) { continue; }
             out = out | TRY(field_bits(*agg->elements[i], st->type_at(i)))
-                            .shl(sema::packed_field_offset(*st, i, ptr_bits));
+                            .shl(types::packed_field_offset(*st, i, ptr_bits));
         }
         return out;
     }
 
-    if (const auto ut{type.get_data().as_opt<sema::types::union_t>()}; ut && ut->is_bit_packed()) {
+    if (const auto ut{type.get_data().as_opt<types::union_t>()}; ut && ut->is_bit_packed()) {
         const auto un{data.as_opt<ip::union_value>()};
         ASSERT(un && !un->payload.empty(), "a known packed union holds its active field");
 
@@ -845,9 +847,9 @@ auto analyzer::bits_of(ip::index value, const sema::type& type, const source& sr
         return field_bits(un->payload.front(), ut->type_at(index));
     }
 
-    if (const auto vec{sema::vector_of(type)}) {
+    if (const auto vec{types::vector_of(type)}) {
         const auto& lane{vec->underlying};
-        const auto  width{lane.get_kind() == sema::type_kind::BOOL ? u64{1} : *bit_width(lane)};
+        const auto  width{lane.get_kind() == types::type_kind::BOOL ? u64{1} : *bit_width(lane)};
         const auto  agg{data.as_opt<ip::aggregate_value>()};
         big_int     out{};
         for (usize i{0}; i < vec->len; ++i) {
@@ -865,7 +867,7 @@ auto analyzer::bits_of(ip::index value, const sema::type& type, const source& sr
     }
 
     // An array is stored element after element, so it reads like a vector of them
-    if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
+    if (const auto arr{type.get_data().as_opt<types::array>()}) {
         const auto width{*bit_width(arr->underlying)};
         const auto agg{data.as_opt<ip::aggregate_value>()};
         const auto text{data.as_opt<std::string>()};
@@ -889,7 +891,7 @@ auto analyzer::bits_of(ip::index value, const sema::type& type, const source& sr
 
     if (const auto b{data.as_opt<bool>()}) { return big_int{u128{*b ? 1U : 0U}}; }
     if (const auto number{data.as_opt<f128>()}) {
-        return big_int{number->encode(*sema::float_format_of(type))};
+        return big_int{number->encode(*types::float_format_of(type))};
     }
 
     if (const auto exact{int_of(pool, value)}) { return bit_pattern(*exact, domain_of(type).bits); }
@@ -917,11 +919,11 @@ auto analyzer::bits_of(ip::index value, const sema::type& type, const source& sr
 }
 
 auto analyzer::check_field_bits(const big_int&   bits,
-                                sema::type&      type,
+                                types::type&     type,
                                 std::string_view name,
                                 const source&    src) -> result<void> {
     // A reference is never null, and an exhaustive enum holds one of its variants
-    if (type.get_kind() == sema::type_kind::REFERENCE && bits.is_zero()) {
+    if (type.get_kind() == types::type_kind::REFERENCE && bits.is_zero()) {
         return comp_.report(
             u_,
             src,
@@ -929,7 +931,7 @@ auto analyzer::check_field_bits(const big_int&   bits,
             fmt::format("field '{}' is a reference, which these bits leave null", name));
     }
 
-    const auto en{type.get_data().as_opt<sema::types::enum_t>()};
+    const auto en{type.get_data().as_opt<types::enum_t>()};
     const auto n{en && !en->non_exhaustive ? comp_.nominal_of(type) : stdx::none};
     if (!n) { return {}; }
     const auto domain{domain_of(en->underlying)};
@@ -944,15 +946,15 @@ auto analyzer::check_field_bits(const big_int&   bits,
                                     comp_.ctx().type_display_name(type)));
 }
 
-auto analyzer::value_of_bits(const big_int& bits, sema::type& type, const source& src)
+auto analyzer::value_of_bits(const big_int& bits, types::type& type, const source& src)
     -> result<ip::index> {
     auto&      pool{comp_.constants()};
     const auto extract{[](const big_int& from, u64 offset, u64 width) {
         return bit_pattern(from.shr(offset), width);
     }};
-    if (const auto vec{sema::vector_of(type)}) {
+    if (const auto vec{types::vector_of(type)}) {
         auto&      lane{vec->underlying};
-        const auto width{lane.get_kind() == sema::type_kind::BOOL ? u64{1} : *bit_width(lane)};
+        const auto width{lane.get_kind() == types::type_kind::BOOL ? u64{1} : *bit_width(lane)};
         std::vector<stdx::option<ip::index>> lanes;
         for (usize i{0}; i < vec->len; ++i) {
             const auto at{extract(bits, lane_offset(i, vec->len, width), width)};
@@ -961,7 +963,7 @@ auto analyzer::value_of_bits(const big_int& bits, sema::type& type, const source
         return pool.intern(ip::aggregate_value{std::move(lanes)}, type);
     }
 
-    if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
+    if (const auto arr{type.get_data().as_opt<types::array>()}) {
         const auto                           width{*bit_width(arr->underlying)};
         std::vector<stdx::option<ip::index>> elements;
         for (usize i{0}; i < arr->len; ++i) {
@@ -973,15 +975,15 @@ auto analyzer::value_of_bits(const big_int& bits, sema::type& type, const source
 
     // A packed struct's fields are read from their offsets
     const auto ptr_bits{comp_.ptr_bits()};
-    const auto field_width{[&](const sema::type& field_type) {
-        return sema::packed_field_bits(field_type, ptr_bits).value_or(0);
+    const auto field_width{[&](const types::type& field_type) {
+        return types::packed_field_bits(field_type, ptr_bits).value_or(0);
     }};
-    if (const auto st{type.get_data().as_opt<sema::types::struct_t>()}; st && st->is_bit_packed()) {
+    if (const auto st{type.get_data().as_opt<types::struct_t>()}; st && st->is_bit_packed()) {
         std::vector<stdx::option<ip::index>> fields;
         for (usize i{0}; i < st->fields.size(); ++i) {
             auto&      field_type{st->type_at(i)};
             const auto at{extract(
-                bits, sema::packed_field_offset(*st, i, ptr_bits), field_width(field_type))};
+                bits, types::packed_field_offset(*st, i, ptr_bits), field_width(field_type))};
             TRY(check_field_bits(at, field_type, st->field_names[i], src));
             fields.emplace_back(TRY(value_of_bits(at, field_type, src)));
         }
@@ -989,7 +991,7 @@ auto analyzer::value_of_bits(const big_int& bits, sema::type& type, const source
     }
 
     // A packed union's bits are its first field's, which any other field reads too
-    if (const auto ut{type.get_data().as_opt<sema::types::union_t>()}; ut && ut->is_bit_packed()) {
+    if (const auto ut{type.get_data().as_opt<types::union_t>()}; ut && ut->is_bit_packed()) {
         auto&      field_type{ut->type_at(0)};
         const auto payload{
             TRY(value_of_bits(extract(bits, 0, field_width(field_type)), field_type, src))};
@@ -999,7 +1001,7 @@ auto analyzer::value_of_bits(const big_int& bits, sema::type& type, const source
     }
 
     // An enum is the value its backing integer holds
-    if (type.get_kind() == sema::type_kind::ENUM) {
+    if (type.get_kind() == types::type_kind::ENUM) {
         if (const auto backing{comp_.ctx().backing_int_type(type, ptr_bits)}) {
             const auto domain{domain_of(*backing)};
             return intern_int(pool, wrap_int(bits, domain.bits, domain.is_signed), type);
@@ -1007,47 +1009,48 @@ auto analyzer::value_of_bits(const big_int& bits, sema::type& type, const source
     }
 
     // A pointer field's bits are its address, as `@ptrFromInt` makes it
-    if (type.get_kind() == sema::type_kind::POINTER ||
-        type.get_kind() == sema::type_kind::REFERENCE) {
+    if (type.get_kind() == types::type_kind::POINTER ||
+        type.get_kind() == types::type_kind::REFERENCE) {
         return pool.intern(static_cast<u64>(*bit_pattern(bits, 64).to_u128()), type);
     }
 
-    if (type.get_kind() == sema::type_kind::BOOL) { return pool.intern(!bits.is_zero(), type); }
-    if (const auto format{sema::float_format_of(type)}) {
+    if (type.get_kind() == types::type_kind::BOOL) { return pool.intern(!bits.is_zero(), type); }
+    if (const auto format{types::float_format_of(type)}) {
         const auto encoded{*bit_pattern(bits, 128).to_u128()};
         return gir::value::constant(pool, f128::decode(encoded, *format), type).constant_index();
     }
 
-    if (sema::is_integer(type.get_kind())) {
+    if (types::is_integer(type.get_kind())) {
         const auto domain{domain_of(type)};
         return intern_int(pool, wrap_int(bits, domain.bits, domain.is_signed), type);
     }
 
     // A field with no bits holds the one value it can
-    ASSERT(type.get_kind() == sema::type_kind::VOID_, "every type with a bit layout is read above");
+    ASSERT(type.get_kind() == types::type_kind::VOID_,
+           "every type with a bit layout is read above");
     return pool.intern(ip::void_value{}, type);
 }
 
-auto analyzer::fold_cast(builtin_t         which,
-                         ip::index         index,
-                         const sema::type& from,
-                         sema::type&       target,
-                         const source&     src,
-                         const source&     operand_src) -> result<operand> {
+auto analyzer::fold_cast(builtin_t          which,
+                         ip::index          index,
+                         const types::type& from,
+                         types::type&       target,
+                         const source&      src,
+                         const source&      operand_src) -> result<operand> {
     auto&       pool{comp_.constants()};
     auto&       ctx{comp_.ctx()};
     const auto& v{pool.value_at(index)};
     const auto  exact{int_of(v)};
     const auto  number{v.data.as_opt<f128>()};
-    const auto  display{[&](const sema::type& t) { return ctx.type_display_name(t); }};
+    const auto  display{[&](const types::type& t) { return ctx.type_display_name(t); }};
     const auto  fits{[&](const big_int& value) {
-        return target.get_kind() == sema::type_kind::COMPTIME_INT ||
-               sema::comptime_int_fits(value, target, comp_.ptr_bits());
+        return target.get_kind() == types::type_kind::COMPTIME_INT ||
+               types::comptime_int_fits(value, target, comp_.ptr_bits());
     }};
 
-    const auto format_of{[&](const sema::type& t) {
-        return t.get_kind() == sema::type_kind::COMPTIME_FLOAT ? float_format::QUAD
-                                                               : *sema::float_format_of(t);
+    const auto format_of{[&](const types::type& t) {
+        return t.get_kind() == types::type_kind::COMPTIME_FLOAT ? float_format::QUAD
+                                                                : *types::float_format_of(t);
     }};
 
     // An undefined value converts to an undefined one
@@ -1075,7 +1078,7 @@ auto analyzer::fold_cast(builtin_t         which,
     }
     case builtin_t::FROM_BACKING_INT: {
         // A packed struct or union is its backing integer's bits
-        if (target.get_kind() != sema::type_kind::ENUM) {
+        if (target.get_kind() != types::type_kind::ENUM) {
             ASSERT(exact, "`apply_cast` checks the operand is an integer of the backing width");
             return TRY(value_of_bits(bit_pattern(*exact, *bit_width(target)), target, src));
         }
@@ -1083,7 +1086,7 @@ auto analyzer::fold_cast(builtin_t         which,
         const auto n{comp_.nominal_of(target)};
         ASSERT(n && exact, "Sema declares every enum it reaches, and the operand is an integer");
         const bool  variant{std::ranges::contains(n->enum_values, *exact)};
-        const auto& en{target.get_data().as<sema::types::enum_t>()};
+        const auto& en{target.get_data().as<types::enum_t>()};
         if (!variant && !en.non_exhaustive) {
             return comp_.report(
                 u_,
@@ -1097,13 +1100,13 @@ auto analyzer::fold_cast(builtin_t         which,
     case builtin_t::BIT_CAST: {
         // An array or vector reinterprets its elements' bits end to end, a packed type its fields'
         // A speculated fold leaves reinterpreting a vector's bits to runtime
-        if (comp_.speculating() && (sema::is_vector(from) || sema::is_vector(target))) {
+        if (comp_.speculating() && (types::is_vector(from) || types::is_vector(target))) {
             return comp_.needs_runtime(u_, src);
         }
 
         // An integer keeps its pattern at any width
-        if (exact && from.get_kind() == sema::type_kind::COMPTIME_INT &&
-            sema::is_integer(target.get_kind())) {
+        if (exact && from.get_kind() == types::type_kind::COMPTIME_INT &&
+            types::is_integer(target.get_kind())) {
             const auto domain{domain_of(target)};
             return intern_int(pool, wrap_int(*exact, domain.bits, domain.is_signed), target);
         }
@@ -1111,7 +1114,7 @@ auto analyzer::fold_cast(builtin_t         which,
         // An untyped integer takes the target's width, an untyped float an `f64`'s pattern
         const auto width{bit_width(target)};
         ASSERT(width, "`check_bit_cast` leaves only targets with a bit layout");
-        if (exact && from.get_kind() == sema::type_kind::COMPTIME_INT) {
+        if (exact && from.get_kind() == types::type_kind::COMPTIME_INT) {
             if (!exact->fits(*width, false) && !exact->fits(*width, true)) {
                 return comp_.report(u_,
                                     src,
@@ -1122,8 +1125,8 @@ auto analyzer::fold_cast(builtin_t         which,
             }
             return operand{TRY(value_of_bits(bit_pattern(*exact, *width), target, src))};
         }
-        if (number && from.get_kind() == sema::type_kind::COMPTIME_FLOAT) {
-            const big_int pattern{number->encode(format_of(builtin(sema::type_kind::F64)))};
+        if (number && from.get_kind() == types::type_kind::COMPTIME_FLOAT) {
+            const big_int pattern{number->encode(format_of(builtin(types::type_kind::F64)))};
             return operand{TRY(value_of_bits(pattern, target, src))};
         }
         const auto pattern{TRY(bits_of(index, from, src))};
@@ -1205,7 +1208,7 @@ auto analyzer::unary_cast(inst_id inst, builtin_t which, ref operand_ref) -> res
     if (from.is_poison()) { return stdx::err{stop::POISON}; }
     auto&      ctx{comp_.ctx()};
     auto&      pool{comp_.constants()};
-    const auto display{[&](const sema::type& t) { return ctx.type_display_name(t); }};
+    const auto display{[&](const types::type& t) { return ctx.type_display_name(t); }};
     const auto mismatch{[&](std::string message) -> stdx::err<stop> {
         return comp_.report(u_,
                             cast_operand_src(inst, operand_ref),
@@ -1223,11 +1226,11 @@ auto analyzer::unary_cast(inst_id inst, builtin_t which, ref operand_ref) -> res
 
     switch (which) {
     case builtin_t::BOOL_FROM_INT: {
-        auto& bool_type{builtin(sema::type_kind::BOOL)};
+        auto& bool_type{builtin(types::type_kind::BOOL)};
 
         // Each lane of an integer vector is whether that one is non-zero
-        if (const auto vec{sema::vector_of(from)}) {
-            if (!sema::is_integer(vec->underlying.get_kind())) {
+        if (const auto vec{types::vector_of(from)}) {
+            if (!types::is_integer(vec->underlying.get_kind())) {
                 return mismatch(
                     fmt::format("'@boolFromInt' expects integer lanes; found '{}'", display(from)));
             }
@@ -1254,7 +1257,7 @@ auto analyzer::unary_cast(inst_id inst, builtin_t which, ref operand_ref) -> res
                 result_type};
         }
 
-        if (!is_int_like(from) && from.get_kind() != sema::type_kind::POINTER) {
+        if (!is_int_like(from) && from.get_kind() != types::type_kind::POINTER) {
             return mismatch(fmt::format(
                 "`@boolFromInt` operand must be an integer or pointer; found '{}'", display(from)));
         }
@@ -1278,18 +1281,18 @@ auto analyzer::unary_cast(inst_id inst, builtin_t which, ref operand_ref) -> res
         TRY(require_runtime(src));
         const auto operand{TRY(as_runtime(value, src))};
         const auto zero{
-            from.get_kind() == sema::type_kind::POINTER
-                ? constant(pool.intern(ip::nullptr_value{}, builtin(sema::type_kind::NULLPTR)),
-                           builtin(sema::type_kind::NULLPTR))
+            from.get_kind() == types::type_kind::POINTER
+                ? constant(pool.intern(ip::nullptr_value{}, builtin(types::type_kind::NULLPTR)),
+                           builtin(types::type_kind::NULLPTR))
                 : constant(pool.intern(u64{0}, from), from)};
         return gir::value{builder_.emit_binary(instruction_kind::NE, operand, zero, bool_type),
                           bool_type};
     }
     case builtin_t::INT_FROM_PTR: {
-        if (from.get_kind() != sema::type_kind::POINTER && !is_code_pointer(from)) {
+        if (from.get_kind() != types::type_kind::POINTER && !is_code_pointer(from)) {
             return mismatch(fmt::format("'@intFromPtr' operand must be a pointer; found '{}'{}",
                                         display(from),
-                                        from.get_kind() == sema::type_kind::REFERENCE
+                                        from.get_kind() == types::type_kind::REFERENCE
                                             ? " (did you mean `^` instead of `&`?)"
                                             : ""));
         }
@@ -1301,10 +1304,10 @@ auto analyzer::unary_cast(inst_id inst, builtin_t which, ref operand_ref) -> res
                 if (!is_comptime()) {
                     return cast_value(instruction_kind::INT_FROM_PTR,
                                       constant(*known, from),
-                                      builtin(sema::type_kind::USIZE));
+                                      builtin(types::type_kind::USIZE));
                 }
 
-                return operand{intern_int(pool, *number, builtin(sema::type_kind::USIZE))};
+                return operand{intern_int(pool, *number, builtin(types::type_kind::USIZE))};
             }
 
             // Heap memory's number is its block and offset, for compile-time code to compare
@@ -1312,7 +1315,7 @@ auto analyzer::unary_cast(inst_id inst, builtin_t which, ref operand_ref) -> res
                 memory && is_comptime() && !comp_.speculating()) {
                 if (const auto address{heap_bytes{*this}.heap_address(*memory)}) {
                     comp_.note_differs_at_runtime();
-                    return operand{pool.intern(*address, builtin(sema::type_kind::USIZE))};
+                    return operand{pool.intern(*address, builtin(types::type_kind::USIZE))};
                 }
             }
 
@@ -1320,13 +1323,13 @@ auto analyzer::unary_cast(inst_id inst, builtin_t which, ref operand_ref) -> res
             if (is_comptime()) { return comp_.needs_runtime(u_, src); }
             return cast_value(instruction_kind::INT_FROM_PTR,
                               TRY(as_runtime(value, src)),
-                              builtin(sema::type_kind::USIZE));
+                              builtin(types::type_kind::USIZE));
         }
 
         TRY(require_runtime(src));
         return cast_value(instruction_kind::INT_FROM_PTR,
                           TRY(as_runtime(value, src)),
-                          builtin(sema::type_kind::USIZE));
+                          builtin(types::type_kind::USIZE));
     }
     case builtin_t::BACKING_INT: {
         const auto backing{ctx.backing_int_type(from, comp_.ptr_bits())};
@@ -1340,13 +1343,13 @@ auto analyzer::unary_cast(inst_id inst, builtin_t which, ref operand_ref) -> res
         const auto folded{known || is_comptime() ? known : speculated_value(operand_ref, src)};
         if (folded) {
             const auto& v{pool.value_at(*folded)};
-            if (const auto exact{int_of(v)}; exact && from.get_kind() == sema::type_kind::ENUM) {
+            if (const auto exact{int_of(v)}; exact && from.get_kind() == types::type_kind::ENUM) {
                 return intern_int(pool, *exact, *backing);
             }
 
             // A tagged union's backing integer is its tag, while a packed one's is its bits
             const auto u{v.data.as_opt<ip::union_value>()};
-            const auto ut{from.get_data().as_opt<sema::types::union_t>()};
+            const auto ut{from.get_data().as_opt<types::union_t>()};
             if (u && ut && !ut->is_bit_packed()) {
                 const auto at{std::ranges::find(ut->field_names, u->active_field)};
                 const auto tag{static_cast<u128>(at - ut->field_names.begin())};
@@ -1366,7 +1369,7 @@ auto analyzer::unary_cast(inst_id inst, builtin_t which, ref operand_ref) -> res
         TRY(require_runtime(src));
 
         // A tagged union's backing integer is its tag, read where the union lies
-        if (from.get_kind() == sema::type_kind::UNION && !is_bit_packed(from)) {
+        if (from.get_kind() == types::type_kind::UNION && !is_bit_packed(from)) {
             const auto base{TRY(address_of(operand_ref, src))};
             return gir::value{builder_.emit_union_tag(base.address, *backing), *backing};
         }
@@ -1376,9 +1379,9 @@ auto analyzer::unary_cast(inst_id inst, builtin_t which, ref operand_ref) -> res
     case builtin_t::CONST_CAST:
     case builtin_t::VOLATILE_CAST: {
         const auto kind{from.get_kind()};
-        const bool castable{kind == sema::type_kind::POINTER ||
-                            kind == sema::type_kind::REFERENCE || kind == sema::type_kind::SLICE ||
-                            kind == sema::type_kind::ARRAY};
+        const bool castable{kind == types::type_kind::POINTER ||
+                            kind == types::type_kind::REFERENCE ||
+                            kind == types::type_kind::SLICE || kind == types::type_kind::ARRAY};
         if (which == builtin_t::CONST_CAST && !castable) {
             return mismatch(fmt::format(
                 "Expected pointer, reference, slice, or array type; found '{}'", display(from)));
@@ -1395,7 +1398,7 @@ auto analyzer::unary_cast(inst_id inst, builtin_t which, ref operand_ref) -> res
         TRY(require_runtime(src));
 
         // An array is retyped where it lies, so writes through the result reach it
-        if (kind == sema::type_kind::ARRAY) {
+        if (kind == types::type_kind::ARRAY) {
             const auto base{TRY(address_of(operand_ref, src))};
             return slot_value{.address    = gir::value{base.address.data, target},
                               .type       = &target,
@@ -1415,7 +1418,7 @@ auto analyzer::slice_from_ptr(inst_id inst, ref ptr_ref, ref len_ref) -> result<
     const auto  ptr{TRY(resolve_value(ptr_ref, src))};
     auto&       ptr_type{type_of(ptr)};
     if (ptr_type.is_poison()) { return stdx::err{stop::POISON}; }
-    const auto data{ptr_type.get_data().as_opt<sema::types::pointer>()};
+    const auto data{ptr_type.get_data().as_opt<types::pointer>()};
     if (!data) {
         return comp_.report(u_,
                             cast_operand_src(inst, ptr_ref),
@@ -1426,9 +1429,9 @@ auto analyzer::slice_from_ptr(inst_id inst, ref ptr_ref, ref len_ref) -> result<
 
     // The slice keeps the pointer's mutability, and no sentinel since the pointer promises none
     auto&      ctx{comp_.ctx()};
-    const auto mut{ptr_type.is_constant() ? sema::types::mut::CONSTANT : sema::types::mut::MUTABLE};
+    const auto mut{ptr_type.is_constant() ? types::mut::CONSTANT : types::mut::MUTABLE};
     auto&      slice_type{ctx.get_slice(mut, false, data->underlying)};
-    auto&      usize_type{builtin(sema::type_kind::USIZE)};
+    auto&      usize_type{builtin(types::type_kind::USIZE)};
     const auto len{TRY(resolve_value(len_ref, src))};
     // Speculating, the slice only means the value is computed at runtime
     if (const auto known{comptime_value(ptr)}; known && is_comptime() && !comp_.speculating()) {
@@ -1447,19 +1450,19 @@ auto analyzer::slice_from_ptr(inst_id inst, ref ptr_ref, ref len_ref) -> result<
     return assemble_slice(gir::value{ptr_value.data, ptr_type}, len_value, slice_type);
 }
 
-auto analyzer::int_cast_guard(const gir::value& value, const sema::type& target, const source& src)
+auto analyzer::int_cast_guard(const gir::value& value, const types::type& target, const source& src)
     -> result<void> {
-    const auto& to_lane{sema::lane_type_of(target)};
-    if (!runtime_safety() || !sema::is_integer(to_lane.get_kind()) || !value.type) { return {}; }
+    const auto& to_lane{types::lane_type_of(target)};
+    if (!runtime_safety() || !types::is_integer(to_lane.get_kind()) || !value.type) { return {}; }
 
     // A vector's lanes are each compared against splat bounds, and must all be in range
     auto&      from_type{*value.type};
-    const bool is_vector{sema::is_vector(from_type)};
-    auto&      from_lane{sema::lane_type_of(from_type)};
+    const bool is_vector{types::is_vector(from_type)};
+    auto&      from_lane{types::lane_type_of(from_type)};
     const auto from{domain_of(from_lane)};
     const auto to{domain_of(to_lane)};
     auto&      pool{comp_.constants()};
-    auto&      scalar_bool{builtin(sema::type_kind::BOOL)};
+    auto&      scalar_bool{builtin(types::type_kind::BOOL)};
     auto&      bool_type{is_vector ? comp_.ctx().with_lane(from_type, scalar_bool) : scalar_bool};
     const auto bound{[&](const big_int& exact) {
         const auto scalar{constant(intern_int(pool, exact, from_lane), from_lane)};
@@ -1518,18 +1521,18 @@ auto analyzer::int_cast_guard(const gir::value& value, const sema::type& target,
 
 auto analyzer::align_cast_guard(stdx::option<gir::value> ptr,
                                 stdx::option<ip::index>  known,
-                                const sema::type&        from,
-                                const sema::type&        target,
+                                const types::type&       from,
+                                const types::type&       target,
                                 const source&            src) -> result<void> {
     // Only an alignment past the operand's own can fail
-    const auto& want{target.get_data().as<sema::types::pointer>()};
-    const auto& have{from.get_data().as<sema::types::pointer>()};
+    const auto& want{target.get_data().as<types::pointer>()};
+    const auto& have{from.get_data().as<types::pointer>()};
     const auto  alignment{TRY(effective_alignment(want.underlying, want.alignment, src))};
     if (alignment <= TRY(effective_alignment(have.underlying, have.alignment, src))) { return {}; }
 
     // An address made from an integer is checked here, any other only once it runs
     if (const auto address{known ? known_as<u64>(comp_.constants(), *known) : stdx::none}) {
-        if (*address % sema::to_bytes(alignment) == 0) { return {}; }
+        if (*address % types::to_bytes(alignment) == 0) { return {}; }
         return comp_.report(u_,
                             src,
                             sema::error::COMPTIME_EVALUATION_FAILED,
@@ -1541,13 +1544,13 @@ auto analyzer::align_cast_guard(stdx::option<gir::value> ptr,
     }
     if (!ptr || !runtime_safety()) { return {}; }
 
-    auto&      usize_type{builtin(sema::type_kind::USIZE)};
-    auto&      bool_type{builtin(sema::type_kind::BOOL)};
+    auto&      usize_type{builtin(types::type_kind::USIZE)};
+    auto&      bool_type{builtin(types::type_kind::BOOL)};
     const auto address{gir::value{
         builder_.emit_cast(instruction_kind::INT_FROM_PTR, *ptr, usize_type), usize_type}};
     const auto low{gir::value{builder_.emit_binary(instruction_kind::AND,
                                                    address,
-                                                   usize_constant(sema::to_bytes(alignment) - 1),
+                                                   usize_constant(types::to_bytes(alignment) - 1),
                                                    usize_type),
                               usize_type}};
     const auto ok{gir::value{
@@ -1563,14 +1566,14 @@ auto analyzer::enum_cast_guard(const operand&    cast,
     if (!runtime_safety() || !value || !from.type) { return {}; }
 
     // A packed struct made of raw bits has each field checked as its own type
-    if (const auto st{value->type->get_data().as_opt<sema::types::struct_t>()};
+    if (const auto st{value->type->get_data().as_opt<types::struct_t>()};
         st && st->is_bit_packed()) {
         auto& type{*value->type};
         return packed_fields_guard(spill(*value, type, false), src);
     }
 
-    if (!sema::is_integer(from.type->get_kind())) { return {}; }
-    const auto en{value->type->get_data().as_opt<sema::types::enum_t>()};
+    if (!types::is_integer(from.type->get_kind())) { return {}; }
+    const auto en{value->type->get_data().as_opt<types::enum_t>()};
     const auto n{comp_.nominal_of(*value->type)};
     if (!en || en->non_exhaustive || !n || n->enum_values.empty()) { return {}; }
 
@@ -1584,19 +1587,19 @@ auto analyzer::enum_cast_guard(const operand&    cast,
 }
 
 auto analyzer::packed_fields_guard(const place& whole, const source& src) -> result<void> {
-    const auto& st{whole.pointee->get_data().as<sema::types::struct_t>()};
+    const auto& st{whole.pointee->get_data().as<types::struct_t>()};
     for (usize i{0}; i < st.fields.size(); ++i) {
         auto&      field_type{st.type_at(i)};
         const auto at{packed{*this}.packed_place(whole, i, field_type)};
-        const auto inner{field_type.get_data().as_opt<sema::types::struct_t>()};
+        const auto inner{field_type.get_data().as_opt<types::struct_t>()};
         if (inner && inner->is_bit_packed()) {
             TRY(packed_fields_guard(at, src));
-        } else if (field_type.get_kind() == sema::type_kind::ENUM) {
+        } else if (field_type.get_kind() == types::type_kind::ENUM) {
             TRY(enum_value_guard(packed{*this}.packed_read(at), src));
-        } else if (field_type.get_kind() == sema::type_kind::REFERENCE) {
+        } else if (field_type.get_kind() == types::type_kind::REFERENCE) {
             // A reference is never null
-            auto&            usize_type{builtin(sema::type_kind::USIZE)};
-            auto&            bool_type{builtin(sema::type_kind::BOOL)};
+            auto&            usize_type{builtin(types::type_kind::USIZE)};
+            auto&            bool_type{builtin(types::type_kind::BOOL)};
             const gir::value address{builder_.emit_cast(instruction_kind::INT_FROM_PTR,
                                                         packed{*this}.packed_read(at),
                                                         usize_type),
@@ -1612,7 +1615,7 @@ auto analyzer::packed_fields_guard(const place& whole, const source& src) -> res
 }
 
 auto analyzer::enum_value_guard(const gir::value& value, const source& src) -> result<void> {
-    const auto en{value.type->get_data().as_opt<sema::types::enum_t>()};
+    const auto en{value.type->get_data().as_opt<types::enum_t>()};
     const auto n{comp_.nominal_of(*value.type)};
     if (!en || en->non_exhaustive || !n || n->enum_values.empty()) { return {}; }
 
@@ -1625,7 +1628,7 @@ auto analyzer::enum_value_guard(const gir::value& value, const source& src) -> r
     // Valid when the raw value is any variant's, compared in the enum's own integer type
     auto&                    underlying{en->underlying};
     auto&                    pool{comp_.constants()};
-    auto&                    bool_type{builtin(sema::type_kind::BOOL)};
+    auto&                    bool_type{builtin(types::type_kind::BOOL)};
     const gir::value         raw{builder_.emit_cast(instruction_kind::BIT_CAST, value, underlying),
                                  underlying};
     stdx::option<gir::value> ok;

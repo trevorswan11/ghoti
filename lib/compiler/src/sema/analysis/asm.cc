@@ -24,13 +24,13 @@
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/layout.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -196,13 +196,13 @@ auto inline_asm::check_asm_form(const source& src) -> result<void> {
     return {};
 }
 
-auto inline_asm::require_register_type(sema::type&      type,
+auto inline_asm::require_register_type(types::type&     type,
                                        std::string_view role,
                                        std::string_view text,
                                        const source&    src) -> result<void> {
     // A register holds a value of some size, which `void`, `u0` and other empty types don't have
     const auto kind{type.get_kind()};
-    if (kind != sema::type_kind::VOID_ && kind != sema::type_kind::NORETURN) {
+    if (kind != types::type_kind::VOID_ && kind != types::type_kind::NORETURN) {
         TRY(a_.layout_ready(type, src));
         const auto layout{codegen::type_layout::resolve(a_.comp_.ctx().target_opts.triple_str)};
         if (gir::size_of(type, layout) != 0) { return {}; }
@@ -276,7 +276,7 @@ auto inline_asm::analyze_asm(inst_id inst) -> result<operand> {
     }
 
     // An output written to a place gets its address, and `_` is the asm's own result
-    stdx::option<sema::type&> result_type;
+    stdx::option<types::type&> result_type;
     for (const auto& [text, value] : outputs) {
         if (!value) {
             info.has_result_slot = true;
@@ -298,14 +298,14 @@ auto inline_asm::analyze_asm(inst_id inst) -> result<operand> {
         info.output_addrs.emplace_back(out.address);
     }
 
-    auto&      void_type{a_.builtin(sema::type_kind::VOID_)};
+    auto&      void_type{a_.builtin(types::type_kind::VOID_)};
     auto&      asm_type{result_type.value_or(void_type)};
     const bool noreturn{info.is_noreturn};
     const auto dest{a_.builder_.emit_inline_asm(std::move(info), std::move(values), asm_type)};
     if (noreturn) {
         a_.builder_.emit_unreachable();
         return a_.comp_.constants().intern(ip::undefined_value{},
-                                           a_.builtin(sema::type_kind::NORETURN));
+                                           a_.builtin(types::type_kind::NORETURN));
     }
 
     if (dest) { return gir::value{*dest, asm_type}; }

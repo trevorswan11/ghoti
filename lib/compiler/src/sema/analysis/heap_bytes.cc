@@ -17,19 +17,19 @@
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/layout.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/error.hh"
-#include "compiler/sema/alignment.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/comptime.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/conversions.hh"
-#include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/alignment.hh"
+#include "compiler/types/conversions.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/kinds.hh"
+#include "compiler/types/type.hh"
 #include "support/big_int.hh"
 #include "support/int128.hh"
 #include "types.hh"
@@ -68,7 +68,7 @@ auto heap_bytes::view_element(const memory_view& view, u64 i) const -> comptime_
     };
 }
 
-auto heap_bytes::byte_size(const sema::type& type) const -> u64 {
+auto heap_bytes::byte_size(const types::type& type) const -> u64 {
     const auto layout{codegen::type_layout::resolve(a_.comp_.ctx().target_opts.triple_str)};
     return gir::size_of(type, layout);
 }
@@ -85,7 +85,7 @@ auto heap_bytes::as_byte_block(const ip::memory_value& memory) -> void {
     }
 }
 
-auto heap_bytes::byte_view(const ip::memory_value& memory, sema::type& held)
+auto heap_bytes::byte_view(const ip::memory_value& memory, types::type& held)
     -> stdx::option<memory_view> {
     const auto block{a_.comp_.alloc_of(memory)};
     if (!block || !block->heap || !block->heap->cells || !memory.path.empty()) {
@@ -94,7 +94,7 @@ auto heap_bytes::byte_view(const ip::memory_value& memory, sema::type& held)
 
     const comptime_place whole{.alloc = memory.alloc, .path = {}, .borrowed = true};
     const bool           is_mutable{!held.is_constant()};
-    if (const auto slice{held.get_data().as_opt<sema::types::slice>()}) {
+    if (const auto slice{held.get_data().as_opt<types::slice>()}) {
         const auto stride{byte_size(slice->underlying)};
         if (stride == 0) { return stdx::none; }
         return memory_view{.array      = whole,
@@ -105,9 +105,9 @@ auto heap_bytes::byte_view(const ip::memory_value& memory, sema::type& held)
                            .stride     = stride};
     }
 
-    const auto pointee{sema::pointee_of(held)};
+    const auto pointee{types::pointee_of(held)};
     if (!pointee) { return stdx::none; }
-    const auto arr{pointee->get_data().as_opt<sema::types::array>()};
+    const auto arr{pointee->get_data().as_opt<types::array>()};
     auto&      elem{arr ? arr->underlying : *pointee};
     const auto stride{byte_size(elem)};
     if (stride == 0 || memory.offset > block->heap->len) { return stdx::none; }
@@ -138,7 +138,7 @@ auto heap_bytes::load_bytes(const comptime_place& p) -> operand {
     auto&      cells{*a_.comp_.alloc_at(p).heap->cells};
     const auto at{std::ranges::lower_bound(cells, u64{first.index}, {}, &heap_cell::byte)};
     if (at != cells.end() && at->byte == first.index &&
-        sema::is_same_unqualified(*at->type, type)) {
+        types::is_same_unqualified(*at->type, type)) {
         return a_.read_node(at->contents, type, rest);
     }
 
@@ -171,7 +171,7 @@ auto heap_bytes::store_bytes(const comptime_place& p, ip::index value, const sou
         auto&      cells{*a_.comp_.alloc_at(p).heap->cells};
         auto       at{std::ranges::lower_bound(cells, u64{first.index}, {}, &heap_cell::byte)};
         const bool found{at != cells.end() && at->byte == first.index &&
-                         sema::is_same_unqualified(*at->type, type)};
+                         types::is_same_unqualified(*at->type, type)};
         return found ? stdx::option<heap_cell&>{*at} : stdx::none;
     }};
     if (!exact()) {
@@ -182,7 +182,7 @@ auto heap_bytes::store_bytes(const comptime_place& p, ip::index value, const sou
     return a_.store_contents(exact()->contents, type, rest, value, src);
 }
 
-auto heap_bytes::gather_bytes(u32 alloc, u64 byte, sema::type& type, const source& src)
+auto heap_bytes::gather_bytes(u32 alloc, u64 byte, types::type& type, const source& src)
     -> result<ip::index> {
     auto&      pool{a_.comp_.constants()};
     auto&      ctx{a_.comp_.ctx()};
@@ -202,7 +202,7 @@ auto heap_bytes::gather_bytes(u32 alloc, u64 byte, sema::type& type, const sourc
         overlapping(*a_.comp_.alloc_at(comptime_place{alloc}).heap->cells, byte, size)};
     if (first == last) { return pool.intern(ip::undefined_value{}, type); }
 
-    const auto mismatch{[&](const sema::type& held) {
+    const auto mismatch{[&](const types::type& held) {
         return a_.comp_.report(
             a_.u_,
             src,
@@ -246,7 +246,7 @@ auto heap_bytes::gather_bytes(u32 alloc, u64 byte, sema::type& type, const sourc
 
 auto heap_bytes::put_cell(u32               alloc,
                           u64               byte,
-                          sema::type&       type,
+                          types::type&      type,
                           comptime_contents contents,
                           const source&     src) -> result<void> {
     auto&      pool{a_.comp_.constants()};
@@ -356,7 +356,7 @@ auto heap_bytes::step_memory(ip::index ptr, const big_int& by, const source& src
     const auto memory{pool.is_type(ptr) ? stdx::none : known_as<ip::memory_value>(pool, ptr)};
     if (!memory) { return stdx::none; }
     auto&      type{a_.type_of(operand{ptr})};
-    const auto pointee{sema::pointee_of(type)};
+    const auto pointee{types::pointee_of(type)};
     if (!pointee) { return stdx::none; }
 
     as_byte_block(*memory);
@@ -405,7 +405,7 @@ auto heap_bytes::step_memory(ip::index ptr, const big_int& by, const source& src
     const auto at{a_.named_place(*memory)};
     if (!at || at->path.empty()) { return stdx::none; }
     auto&      parent{at->path.size() > 1 ? *at->path[at->path.size() - 2].type : *block->type};
-    const auto arr{parent.get_data().as_opt<sema::types::array>()};
+    const auto arr{parent.get_data().as_opt<types::array>()};
     if (!arr) {
         if (by.is_zero()) { return stdx::option<ip::index>{ptr}; }
         return a_.comp_.report(a_.u_,
@@ -428,7 +428,7 @@ auto heap_bytes::heap_address(const ip::memory_value& memory) -> stdx::option<u6
         return base + memory.offset;
     }
 
-    const auto arr{block->type ? block->type->get_data().as_opt<sema::types::array>() : stdx::none};
+    const auto arr{block->type ? block->type->get_data().as_opt<types::array>() : stdx::none};
     if (memory.path.empty()) { return base; }
     if (!arr || memory.path.size() != 1 || memory.is_recast) { return stdx::none; }
     return base + (memory.path.front() * byte_size(arr->underlying));
@@ -451,7 +451,7 @@ auto heap_bytes::check_in_bounds(const comptime_place& p, const source& src) -> 
     auto container{alloc.type};
     for (const auto& step : p.path) {
         if (!container) { break; }
-        if (const auto arr{container->get_data().as_opt<sema::types::array>()};
+        if (const auto arr{container->get_data().as_opt<types::array>()};
             arr && step.index >= arr->len) {
             return past_end();
         }
@@ -477,7 +477,7 @@ auto heap_bytes::frozen_bytes(u32 alloc, frozen_values& done, const source& src)
     std::vector<frozen_field> layout;
     const auto                gap{[&](u64 byte, u64 size) {
         auto& bytes{
-            ctx.get_array(sema::types::mut::CONSTANT, false, static_cast<usize>(size), byte_type)};
+            ctx.get_array(types::mut::CONSTANT, false, static_cast<usize>(size), byte_type)};
         layout.emplace_back<frozen_field>(
             {.byte = byte, .size = size, .type = &bytes, .cell = false});
     }};
@@ -493,10 +493,10 @@ auto heap_bytes::frozen_bytes(u32 alloc, frozen_values& done, const source& src)
     gap(at, block_len - at);
 
     // A value off its natural alignment would move once laid out as a field
-    std::vector<gsl::not_null<sema::type*>> fields;
+    std::vector<gsl::not_null<types::type*>> fields;
     for (const auto& field : layout) { fields.emplace_back(field.type); }
     auto&       type{*TRY(type_checks{a_}.tuple_type(fields, true, src))};
-    const auto& st{type.get_data().as<sema::types::struct_t>()};
+    const auto& st{type.get_data().as<types::struct_t>()};
     const auto  target_layout{codegen::type_layout::resolve(ctx.target_opts.triple_str)};
     for (usize i{0}; i < layout.size(); ++i) {
         if (gir::struct_field_offset(st, i, target_layout) == layout[i].byte) { continue; }
@@ -528,12 +528,12 @@ auto heap_bytes::frozen_bytes(u32 alloc, frozen_values& done, const source& src)
 
     auto& global{a_.comp_.gir().add_global(name, type, true, stdx::none, gir::linkage::INTERNAL)};
     global.const_init.emplace(pool.intern(ip::aggregate_value{std::move(values)}, type));
-    global.alignment = sema::make_alignment(a_.comp_.alloc_at(p).heap->alignment);
+    global.alignment = types::make_alignment(a_.comp_.alloc_at(p).heap->alignment);
     return name;
 }
 
 auto heap_bytes::frozen_byte_address(const ip::memory_value& memory,
-                                     sema::type&             type,
+                                     types::type&            type,
                                      const std::string&      symbol,
                                      const source&           src) -> result<ip::index> {
     const auto& fields{a_.comp_.alloc_of(memory)->heap->frozen_fields};
@@ -558,15 +558,15 @@ auto heap_bytes::frozen_byte_address(const ip::memory_value& memory,
     }
 
     // What it points at, from the frozen values, so compile-time code still reads through it
-    const bool             slice{type.get_kind() == sema::type_kind::SLICE};
-    const auto             elem{slice ? element_type_of(type) : sema::pointee_of(type)};
+    const bool             slice{type.get_kind() == types::type_kind::SLICE};
+    const auto             elem{slice ? element_type_of(type) : types::pointee_of(type)};
     std::vector<ip::index> pointee;
     if (elem && memory.path.empty()) {
         // Values of one type laid end to end, read as the element type when it differs
         const auto stride{byte_size(*elem)};
         for (auto at{after - 1}; at != fields.end() && stride != 0; ++at) {
             const bool next{at->byte == memory.offset + (pointee.size() * stride)};
-            const bool same{pointee.empty() || sema::is_same_unqualified(*at->type, *field.type)};
+            const bool same{pointee.empty() || types::is_same_unqualified(*at->type, *field.type)};
             if (!at->cell || !next || !at->value || at->size != stride || !same) { break; }
             pointee.emplace_back(*at->value);
             if (slice && pointee.size() == memory.len) { break; }
@@ -574,12 +574,12 @@ auto heap_bytes::frozen_byte_address(const ip::memory_value& memory,
 
         auto& pool{a_.comp_.constants()};
         if (!pointee.empty()) {
-            auto& pointer{a_.comp_.ctx().get_pointer(sema::types::mut::CONSTANT, *elem)};
+            auto& pointer{a_.comp_.ctx().get_pointer(types::mut::CONSTANT, *elem)};
             const ip::address_value held{.symbol = {}, .pointee = std::move(pointee)};
             pointee = TRY(addresses{a_}.recast_address(held, pointer, src)).pointee;
         }
         const bool typed{pointee.empty() ||
-                         sema::is_same_unqualified(*pool.value_at(pointee.front()).type, *elem)};
+                         types::is_same_unqualified(*pool.value_at(pointee.front()).type, *elem)};
         if (!typed || (slice && pointee.size() != memory.len)) { pointee.clear(); }
     } else if (field.cell && field.value) {
         // A part of a value is found by its path through the value

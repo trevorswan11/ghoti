@@ -12,8 +12,8 @@
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/segment.hh"
-#include "compiler/sema/alignment.hh"
-#include "compiler/sema/type.hh"
+#include "compiler/types/alignment.hh"
+#include "compiler/types/type.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::gir {
@@ -49,55 +49,55 @@ class builder {
     auto emit_instruction(instruction_draft draft) -> instruction&;
     // Tags the most recent `CALL` in the active segment with `@call`'s modifier and returns it
     auto mark_last_call(ast::call_modifier modifier) -> stdx::option<instruction&>;
-    auto emit_alloca(sema::type&                   type,
-                     std::string_view              name      = {},
-                     bool                          is_const  = false,
-                     stdx::option<sema::alignment> alignment = stdx::none) -> local_id;
+    auto emit_alloca(types::type&                   type,
+                     std::string_view               name      = {},
+                     bool                           is_const  = false,
+                     stdx::option<types::alignment> alignment = stdx::none) -> local_id;
 
     // An alloca hoisted into the function's entry segment (before its terminator) so it dominates
     // every use, no matter which segment is currently being built.
-    auto emit_alloca_in_entry(sema::type& type, bool is_const = false) -> local_id;
+    auto emit_alloca_in_entry(types::type& type, bool is_const = false) -> local_id;
 
     // A store spliced into the entry segment, paired with `emit_alloca_in_entry` to initialize a
     // hoisted slot from an entry-live value (a parameter or a compile-time constant).
     auto emit_store_in_entry(local_id dest, value val, bool is_volatile = false) -> void;
-    auto emit_load(local_id src, sema::type& type) -> local_id;
-    auto emit_load(value src, sema::type& type, stdx::option<sema::alignment> align = stdx::none)
+    auto emit_load(local_id src, types::type& type) -> local_id;
+    auto emit_load(value src, types::type& type, stdx::option<types::alignment> align = stdx::none)
         -> local_id;
     auto emit_store(local_id dest, value val, bool is_volatile = false) -> instruction&;
     auto emit_store(value dest, value val) -> instruction&;
     // Produces a temporary holding the address of a module-level / static-member global.
-    auto emit_global_addr(std::string name, sema::type& type, bool is_const = false) -> local_id;
-    auto emit_make_callable(value ctx, stdx::option<std::string> code_fn, sema::type& erased_fn)
+    auto emit_global_addr(std::string name, types::type& type, bool is_const = false) -> local_id;
+    auto emit_make_callable(value ctx, stdx::option<std::string> code_fn, types::type& erased_fn)
         -> local_id;
-    auto emit_get_element_ptr(value base, std::vector<value> indices, sema::type& result_type)
+    auto emit_get_element_ptr(value base, std::vector<value> indices, types::type& result_type)
         -> local_id;
     // The active variant's index of the tagged union at `address`, as a `tag_type`
-    auto emit_union_tag(value address, sema::type& tag_type) -> local_id;
+    auto emit_union_tag(value address, types::type& tag_type) -> local_id;
     // Makes `variant` the active one of the tagged union at `address`
     auto emit_set_union_tag(value address, u32 variant) -> instruction&;
     // Where `variant`'s payload lies in the tagged union at `address`
-    auto emit_union_payload_ptr(value address, u32 variant, sema::type& payload_type) -> local_id;
-    auto emit_address_of(value target, sema::type& result_type) -> local_id;
-    auto emit_deref(value ptr, sema::type& result_type) -> local_id;
+    auto emit_union_payload_ptr(value address, u32 variant, types::type& payload_type) -> local_id;
+    auto emit_address_of(value target, types::type& result_type) -> local_id;
+    auto emit_deref(value ptr, types::type& result_type) -> local_id;
     auto emit_binary(instruction_kind kind,
                      value            lhs,
                      value            rhs,
-                     sema::type&      type,
+                     types::type&     type,
                      bool             checked    = false,
                      bool             saturating = false) -> local_id;
-    auto emit_unary(instruction_kind kind, value operand, sema::type& type, bool checked = false)
+    auto emit_unary(instruction_kind kind, value operand, types::type& type, bool checked = false)
         -> local_id;
     // `checked` guards a float -> integer cast against a NaN or out-of-range operand
     auto
-    emit_cast(instruction_kind kind, value operand, sema::type& target_type, bool checked = false)
+    emit_cast(instruction_kind kind, value operand, types::type& target_type, bool checked = false)
         -> local_id;
-    auto emit_call(std::string_view callee, std::vector<value> args, sema::type& return_type)
+    auto emit_call(std::string_view callee, std::vector<value> args, types::type& return_type)
         -> stdx::option<local_id>;
     // A `SPLAT` ... `REDUCE` vector instruction; `lane_op` is `REDUCE`'s operation
     auto emit_vector_op(instruction_kind   kind,
                         std::vector<value> operands,
-                        sema::type&        result_type,
+                        types::type&       result_type,
                         stdx::option<u8>   lane_op = stdx::none,
                         bool               checked = false) -> local_id;
 
@@ -105,14 +105,14 @@ class builder {
     // `AtomicRmwOp`/`MemoryOrder` enum ordinals; unused by every other builtin.
     auto emit_builtin_call(std::string_view   callee,
                            std::vector<value> args,
-                           sema::type&        return_type,
+                           types::type&       return_type,
                            stdx::option<u8>   atomic_op         = stdx::none,
                            stdx::option<u8>   atomic_order      = stdx::none,
                            stdx::option<u8>   atomic_fail_order = stdx::none,
                            bool               checked           = false) -> stdx::option<local_id>;
-    auto emit_indirect_call(value callee, std::vector<value> args, sema::type& return_type)
+    auto emit_indirect_call(value callee, std::vector<value> args, types::type& return_type)
         -> stdx::option<local_id>;
-    auto emit_inline_asm(inline_asm info, std::vector<value> inputs, sema::type& result_type)
+    auto emit_inline_asm(inline_asm info, std::vector<value> inputs, types::type& result_type)
         -> stdx::option<local_id>;
     auto emit_return(stdx::option<value> val = stdx::none) -> instruction&;
     auto emit_goto(segment_id target_segment) -> instruction&;

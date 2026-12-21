@@ -20,9 +20,9 @@
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/sema/error.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/syntax/token.hh"
 #include "compiler/syntax/token_type.hh"
+#include "compiler/types/type.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 #include "support/diagnostic.hh"
@@ -177,7 +177,7 @@ auto sort_by_position(std::vector<json>& diagnostics) -> void {
             if (!named) { continue; }
             const auto type{m.get_sema_type_opt(named->first)};
             if (!type) { continue; }
-            if (const auto imported{type->get_data().as_opt<sema::types::module_t>()}) {
+            if (const auto imported{type->get_data().as_opt<types::module_t>()}) {
                 out.emplace_back(source_span{m.ast.location_of(id), m.ast.end_location_of(id)},
                                  &imported->imported);
             }

@@ -19,17 +19,17 @@
 #include "compiler/gir/dumper.hh"
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/sema/type.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/type.hh"
 
 namespace ghoti::gir {
 
-auto module_t::add_type(std::string name, sema::type& type) -> type_decl& {
+auto module_t::add_type(std::string name, types::type& type) -> type_decl& {
     return *types_.emplace_back(arena_.make<type_decl>(std::move(name), type));
 }
 
 auto module_t::add_global(std::string         name,
-                          sema::type&         type,
+                          types::type&        type,
                           bool                is_const,
                           stdx::option<value> init,
                           gir::linkage        linkage,
@@ -47,7 +47,7 @@ auto module_t::add_global(std::string         name,
 }
 
 auto module_t::add_function(std::string  name,
-                            sema::type&  type,
+                            types::type& type,
                             bool         is_test,
                             bool         is_comptime,
                             bool         is_variadic,

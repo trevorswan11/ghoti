@@ -14,7 +14,7 @@
 #include "compiler/ast/kind.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/sema/index.hh"
-#include "compiler/sema/type.hh"
+#include "compiler/types/type.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {
@@ -93,7 +93,7 @@ auto expression_span(const ast::AST& tree, ast::node_id node) -> source_span {
 }
 
 auto type_of(const mod::module_t& module, const sema::index::occurrence& name)
-    -> stdx::option<sema::type&> {
+    -> stdx::option<types::type&> {
     return name.written.visit([&](auto id) { return module.get_sema_type_opt(id); });
 }
 

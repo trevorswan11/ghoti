@@ -25,8 +25,6 @@
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/module/sema/side_tables.hh"
 #include "compiler/sema/analysis/analyzer.hh"
@@ -37,8 +35,10 @@
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/fixes.hh"
 #include "compiler/sema/std_names.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/types/ip/index.hh"
+#include "compiler/types/ip/pool.hh"
+#include "compiler/types/type.hh"
 #include "decls.hh"
 #include "dyn.hh"
 #include "reflection.hh"
@@ -139,7 +139,7 @@ auto entry::builtin_export(gsl::span<const ref> args, const source& src) -> resu
     }
 
     auto& fn{*target};
-    if (fn.return_type->get_kind() == sema::type_kind::TYPE) {
+    if (fn.return_type->get_kind() == types::type_kind::TYPE) {
         return a_.comp_.report(a_.u_,
                                target_src,
                                sema::error::TYPE_MISMATCH,
@@ -240,7 +240,7 @@ auto entry::builtin_export(gsl::span<const ref> args, const source& src) -> resu
     }
 
     // A program's own `main` is called by the entry code, any other export by C
-    const auto sig{fn.type->get_data().as_opt<sema::types::function>()};
+    const auto sig{fn.type->get_data().as_opt<types::function>()};
     if (sig && sig->conv == ast::calling_convention::AUTO && (*name != "main" || from_start)) {
         return a_.comp_.report(a_.u_,
                                target_src,
@@ -270,8 +270,8 @@ auto entry::known_text(ip::index value) -> stdx::option<std::string> {
 
     // A function's value is its symbol, which isn't text
     const auto& known{a_.comp_.constants().value_at(value)};
-    const auto  kind{known.type.transform([](const sema::type& t) { return t.get_kind(); })};
-    if (kind == sema::type_kind::FUNCTION || kind == sema::type_kind::CLOSURE) {
+    const auto  kind{known.type.transform([](const types::type& t) { return t.get_kind(); })};
+    if (kind == types::type_kind::FUNCTION || kind == types::type_kind::CLOSURE) {
         return stdx::none;
     }
     const auto& data{known.data};
@@ -334,7 +334,7 @@ auto comp::entry::test_units() const -> std::vector<bool> {
 auto comp::entry::analyze_test(const unit& u, decl_id decl) -> void {
     const auto& m{*u.uir};
     const auto& d{m.decl_at(decl)};
-    auto&       bool_type{c_.ctx_.get_builtin_resolved_type(sema::type_kind::BOOL)};
+    auto&       bool_type{c_.ctx_.get_builtin_resolved_type(types::type_kind::BOOL)};
     auto& fn_type{c_.ctx_.get_function({}, bool_type, false, ast::calling_convention::C, false)};
     const auto body{m.body(d.value_body)};
     if (body.empty()) { return; }
@@ -400,7 +400,7 @@ auto entry::analyze_test(gsl::span<const inst_id> body) -> result<void> {
     if (a_.terminated()) { return {}; }
 
     // A test that reaches its end passes
-    auto& bool_type{a_.builtin(sema::type_kind::BOOL)};
+    auto& bool_type{a_.builtin(types::type_kind::BOOL)};
     a_.builder_.emit_return(a_.constant(a_.comp_.constants().intern(true, bool_type), bool_type));
     return {};
 }
@@ -446,17 +446,17 @@ auto entry::location_value(source_location at, const source& src) -> result<oper
     auto&      pool{a_.comp_.constants()};
     auto&      location_type{*TRY(a_.comp_.prelude_type("SourceLocation", a_.u_, src))};
     auto&      u32_type{ctx.get_int(32, false)};
-    auto&      path_type{ctx.get_slice(sema::types::mut::CONSTANT, false, ctx.get_int(8, false))};
+    auto&      path_type{ctx.get_slice(types::mut::CONSTANT, false, ctx.get_int(8, false))};
     const auto file{pool.intern(a_.u_.source->path.string(), path_type)};
     const auto line{pool.intern(u64{at.line}, u32_type)};
     const auto column{pool.intern(u64{at.column}, u32_type)};
     if (a_.is_comptime()) {
         // At runtime codegen fills in the function, which a fold has to know now
-        const auto name{
-            a_.fn_ ? stdx::option<ip::index>{pool.intern(
-                         a_.comp_.qualified_name(*a_.fn_),
-                         ctx.get_slice(sema::types::mut::CONSTANT, true, ctx.get_int(8, false)))}
-                   : stdx::none};
+        const auto name{a_.fn_
+                            ? stdx::option<ip::index>{pool.intern(
+                                  a_.comp_.qualified_name(*a_.fn_),
+                                  ctx.get_slice(types::mut::CONSTANT, true, ctx.get_int(8, false)))}
+                            : stdx::none};
         const auto function{
             TRY(reflection{a_}.info_option("SourceLocation", "function", name, src))};
         return operand{
@@ -475,7 +475,7 @@ auto entry::builtin_skip(gsl::span<const ref> args, const source& src) -> result
     TRY(a_.expect_arity(args, 0, 1, src));
     auto&       ctx{a_.comp_.ctx()};
     auto&       pool{a_.comp_.constants()};
-    auto&       text_type{ctx.get_slice(sema::types::mut::CONSTANT, false, ctx.get_int(8, false))};
+    auto&       text_type{ctx.get_slice(types::mut::CONSTANT, false, ctx.get_int(8, false))};
     gir::value  message{a_.constant(pool.intern(std::string{}, text_type), text_type)};
     std::string known_message;
     if (!args.empty()) {
@@ -499,7 +499,7 @@ auto entry::emit_skip(const gir::value& message, const source& src) -> result<op
     auto& ctx{a_.comp_.ctx()};
     auto& pool{a_.comp_.constants()};
     auto& u32_type{ctx.get_int(32, false)};
-    auto& text_type{ctx.get_slice(sema::types::mut::CONSTANT, false, ctx.get_int(8, false))};
+    auto& text_type{ctx.get_slice(types::mut::CONSTANT, false, ctx.get_int(8, false))};
     DISCARD(TRY(a_.comp_.prelude_function("skip_handler", a_.u_, src)));
     const auto              at{a_.builtin_name_location(src)};
     std::vector<gir::value> call_args;
@@ -510,24 +510,24 @@ auto entry::emit_skip(const gir::value& message, const source& src) -> result<op
     call_args.emplace_back(a_.constant(pool.intern(u64{at.column}, u32_type), u32_type));
     if (const auto whole{tracked_location()}) { call_args.emplace_back(*whole); }
     DISCARD(a_.builder_.emit_builtin_call(
-        "@skip", std::move(call_args), a_.builtin(sema::type_kind::VOID_)));
+        "@skip", std::move(call_args), a_.builtin(types::type_kind::VOID_)));
 
     // A skipped test passes, and a `@[testing]` helper never resumes, since the runner leaves it
     const bool helper{a_.fn_ && a_.fn_->attributes && a_.fn_->attributes->testing};
     if (helper) {
         a_.builder_.emit_unreachable();
     } else {
-        auto& bool_type{a_.builtin(sema::type_kind::BOOL)};
+        auto& bool_type{a_.builtin(types::type_kind::BOOL)};
         a_.builder_.emit_return(a_.constant(pool.intern(true, bool_type), bool_type));
     }
 
     return a_.comp_.constants().intern(ip::undefined_value{},
-                                       a_.builtin(sema::type_kind::NORETURN));
+                                       a_.builtin(types::type_kind::NORETURN));
 }
 
 auto entry::comptime_expect(gsl::span<const ref> args, const source& src, bool require)
     -> result<operand> {
-    auto&      bool_type{a_.builtin(sema::type_kind::BOOL)};
+    auto&      bool_type{a_.builtin(types::type_kind::BOOL)};
     const auto cond{TRY(a_.resolve_value(args.front(), src))};
     const auto known{a_.comptime_value(TRY(a_.coerce_to(cond, bool_type, src, {})))};
     const auto held{known ? known_as<bool>(a_.comp_.constants(), *known) : stdx::none};
@@ -657,10 +657,10 @@ auto entry::analyze_unused(inst_id inst) -> result<operand> {
 
     auto& type{a_.type_of(*value)};
     switch (type.get_kind()) {
-    case sema::type_kind::VOID_:
-    case sema::type_kind::NORETURN:
-    case sema::type_kind::AUTO:
-    case sema::type_kind::UNDEFINED: return a_.void_value();
+    case types::type_kind::VOID_:
+    case types::type_kind::NORETURN:
+    case types::type_kind::AUTO:
+    case types::type_kind::UNDEFINED: return a_.void_value();
     default:                         break;
     }
     if (type.is_poison()) { return a_.void_value(); }
@@ -739,7 +739,7 @@ auto entry::builtin_entry_main(const source& src) -> result<operand> {
     auto& ctx{a_.comp_.ctx()};
     if (!comp::entry{a_.comp_}.start_unit() || a_.comp_.root_unit().source->is_start) {
         auto& fn_type{ctx.get_function(
-            {}, a_.builtin(sema::type_kind::VOID_), false, ast::calling_convention::C, false)};
+            {}, a_.builtin(types::type_kind::VOID_), false, ast::calling_convention::C, false)};
         return a_.comp_.constants().intern(ip::undefined_value{}, fn_type);
     }
 
@@ -813,7 +813,7 @@ auto entry::builtin_test_functions(const source& src) -> result<operand> {
     // Lowering builds the table once every test function is known
     auto&      ctx{a_.comp_.ctx()};
     auto&      test_type{*TRY(a_.comp_.prelude_type("Test", a_.u_, src))};
-    auto&      tests_type{ctx.get_slice(sema::types::mut::CONSTANT, false, test_type)};
+    auto&      tests_type{ctx.get_slice(types::mut::CONSTANT, false, test_type)};
     const auto result{a_.builder_.emit_builtin_call("@testFunctions", {}, tests_type)};
     return gir::value{*result, tests_type};
 }

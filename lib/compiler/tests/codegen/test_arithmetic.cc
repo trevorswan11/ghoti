@@ -14,8 +14,8 @@
 #include "compiler/arena.hh"
 #include "compiler/codegen/llvm_lowering.hh"
 #include "compiler/gir/instruction.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type_pool.hh"
+#include "compiler/types/type.hh"
+#include "compiler/types/type_pool.hh"
 #include "helpers/common.hh"
 #include "support/float128.hh"
 
@@ -26,10 +26,10 @@ TEST_CASE("LLVM lowering integer and float constants") {
     codegen::llvm_lowering lowering{context, "test_consts"};
 
     ghoti::arena    arena;
-    sema::type_pool pool{arena};
-    auto&           i32_t{*pool[{sema::type_kind::INT, sema::types::mut::CONSTANT, u16{32}, true}]};
-    auto&           f64_t{*pool[{sema::type_kind::F64, sema::types::mut::CONSTANT}]};
-    auto&           bool_t{*pool[{sema::type_kind::BOOL, sema::types::mut::CONSTANT}]};
+    types::type_pool pool{arena};
+    auto&            i32_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{32}, true}]};
+    auto&            f64_t{*pool[{types::type_kind::F64, types::mut::CONSTANT}]};
+    auto&            bool_t{*pool[{types::type_kind::BOOL, types::mut::CONSTANT}]};
 
     auto& constants{pool.intern()};
     lowering.use_constants(constants);
@@ -54,11 +54,11 @@ TEST_CASE("LLVM lowering binary arithmetic instructions") {
     codegen::llvm_lowering lowering{context, "test_binary"};
 
     ghoti::arena    arena;
-    sema::type_pool pool{arena};
+    types::type_pool pool{arena};
     lowering.use_constants(pool.intern());
-    auto& i32_t{*pool[{sema::type_kind::INT, sema::types::mut::CONSTANT, u16{32}, true}]};
-    auto& u32_t{*pool[{sema::type_kind::INT, sema::types::mut::CONSTANT, u16{32}, false}]};
-    auto& f64_t{*pool[{sema::type_kind::F64, sema::types::mut::CONSTANT}]};
+    auto& i32_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{32}, true}]};
+    auto& u32_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{32}, false}]};
+    auto& f64_t{*pool[{types::type_kind::F64, types::mut::CONSTANT}]};
 
     // fn test_fn(a: i32, b: i32, u_a: u32, u_b: u32, f_a: f64, f_b: f64)
     auto* fn_ty{llvm::FunctionType::get(llvm::Type::getVoidTy(context),
@@ -140,10 +140,10 @@ TEST_CASE("LLVM lowering unary and comparison instructions") {
     codegen::llvm_lowering lowering{context, "test_unary_cmp"};
 
     ghoti::arena    arena;
-    sema::type_pool pool{arena};
+    types::type_pool pool{arena};
     lowering.use_constants(pool.intern());
-    auto& i32_t{*pool[{sema::type_kind::INT, sema::types::mut::CONSTANT, u16{32}, true}]};
-    auto& bool_t{*pool[{sema::type_kind::BOOL, sema::types::mut::CONSTANT}]};
+    auto& i32_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{32}, true}]};
+    auto& bool_t{*pool[{types::type_kind::BOOL, types::mut::CONSTANT}]};
 
     auto* fn_ty{llvm::FunctionType::get(llvm::Type::getVoidTy(context),
                                         {llvm::Type::getInt32Ty(context),
@@ -199,13 +199,13 @@ TEST_CASE("LLVM lowering cast instructions") {
     codegen::llvm_lowering lowering{context, "test_casts"};
 
     ghoti::arena    arena;
-    sema::type_pool pool{arena};
+    types::type_pool pool{arena};
     lowering.use_constants(pool.intern());
-    auto& i32_t{*pool[{sema::type_kind::INT, sema::types::mut::CONSTANT, u16{32}, true}]};
-    auto& i64_t{*pool[{sema::type_kind::INT, sema::types::mut::CONSTANT, u16{64}, true}]};
-    auto& u8_t{*pool[{sema::type_kind::INT, sema::types::mut::CONSTANT, u16{8}, false}]};
-    auto& u32_t{*pool[{sema::type_kind::INT, sema::types::mut::CONSTANT, u16{32}, false}]};
-    auto& ptr_t{*pool[{sema::type_kind::POINTER, sema::types::mut::CONSTANT, &i32_t}]};
+    auto& i32_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{32}, true}]};
+    auto& i64_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{64}, true}]};
+    auto& u8_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{8}, false}]};
+    auto& u32_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{32}, false}]};
+    auto& ptr_t{*pool[{types::type_kind::POINTER, types::mut::CONSTANT, &i32_t}]};
 
     auto* fn_ty = llvm::FunctionType::get(llvm::Type::getVoidTy(context),
                                           {llvm::Type::getInt32Ty(context),
