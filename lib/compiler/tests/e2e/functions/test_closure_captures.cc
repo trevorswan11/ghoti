@@ -372,4 +372,28 @@ TEST_CASE("A `&x` capture of a value is shared at compile time as it is at runti
     )") == 9);
 }
 
+TEST_CASE("A closure borrowing a `let mut` runs at compile time through `impl Fn` (#1428)") {
+    CHECK(helpers::compile_and_run(R"(
+        const apply = fn(h: impl Fn(): i32): i32 { return h(); };
+        const f = fn(key: i32): i32 {
+            let mut k = key;
+            k = 5;
+            return apply(fn(): i32 |&k| { return k + 1; });
+        };
+        const CT = f(3);
+        pub const main = fn(): i32 { return CT + f(3); };
+    )") == 12);
+
+    CHECK(helpers::compile_and_run(R"(
+        const apply = fn(h: impl Fn(): i32): i32 { return h(); };
+        const f = fn(key: i32): i32 {
+            let mut k = key;
+            let n = apply(fn(): i32 |&mut k| { k += 10; return k; });
+            return n + k;
+        };
+        const CT = f(3);
+        pub const main = fn(): i32 { return CT + f(1); };
+    )") == 26 + 22);
+}
+
 } // namespace ghoti::tests
