@@ -227,6 +227,7 @@ struct closure_capture {
         OWNED,      // `mut x`: a copy the body can change, kept across calls
         SHARED,     // `&x`: the original, read-only
         SHARED_MUT, // `&mut x`: the original, writable
+        MOVE,       // `move x`: the value itself, which leaves `x` undefined outside
     };
 
     mode              how{mode::COPY};

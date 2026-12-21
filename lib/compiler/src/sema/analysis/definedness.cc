@@ -11,6 +11,7 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/ip/pool.hh"
@@ -19,6 +20,7 @@
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/error.hh"
+#include "compiler/sema/fixes.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
 
@@ -150,7 +152,7 @@ class definedness {
 
     auto run(gsl::span<const inst_id> body) -> void {
         collect(body);
-        if (tracked_.empty() && marked_.empty()) { return; }
+        if (tracked_.empty() && !copies_matter_) { return; }
         DISCARD(walk(body, bindings(tracked_.size())));
     }
 
@@ -215,10 +217,13 @@ class definedness {
         return stdx::none;
     }
 
-    [[nodiscard]] auto move_only(ref r) const -> bool {
-        if (marked_.empty()) { return false; }
+    [[nodiscard]] auto move_only(ref r) -> bool {
         const auto type{type_held(r)};
-        return type && sema::is_move_only(marked_, *type);
+        if (!type) { return false; }
+        const auto [known, fresh]{copyable_.try_emplace(type.get(), false)};
+        if (fresh) { known->second = !sema::is_move_only(marked_, *type); }
+        copies_matter_ = copies_matter_ || !known->second;
+        return !known->second;
     }
 
     // An immutable binding, which every use names directly
@@ -247,19 +252,16 @@ class definedness {
                 if (target && mod_.tag_of(*target) == tag::alloc_mut && is_undefined(d.bin.rhs)) {
                     track(*target);
                 }
-                continue;
             }
 
-            if (t == tag::move) {
-                track(*as_inst(mod_.data_of(inst).un.operand));
-                continue;
-            }
+            if (t == tag::move) { track(*as_inst(mod_.data_of(inst).un.operand)); }
 
             if (t == tag::let_value && declared_undefined(inst)) { track(inst); }
 
             // A move-only binding may be handed on by a `return` or a `break`, which moves it
             const auto operand{t == tag::load ? mod_.data_of(inst).un.operand : ref{}};
-            if (t == tag::load && tracks_alloc(operand) && move_only(inst_ref(inst))) {
+            const bool reads_part{t == tag::load || t == tag::field_val || t == tag::elem_val};
+            if (reads_part && move_only(inst_ref(inst)) && tracks_alloc(operand)) {
                 track(*as_inst(operand));
             }
             each_operand(
@@ -497,7 +499,7 @@ class definedness {
                 if (by_value) { read(*binding, inst, state); }
             },
             [](auto) {});
-        if (!marked_.empty()) { check_copies(inst, state); }
+        check_copies(inst, state);
     }
 
     // A by-value use of a move-only binding that isn't a `move` hands it on or copies it
@@ -505,6 +507,7 @@ class definedness {
         const auto t{mod_.tag_of(inst)};
         if (t == tag::field_val || t == tag::elem_val) { return check_part_copy(inst); }
         if (t == tag::move || uses_place_only(t)) { return; }
+        if (t == tag::closure) { return check_capture_copies(inst); }
         const auto assigned{t == tag::store ? mod_.data_of(inst).bin.lhs : ref{}};
         const auto receiver{t == tag::field_call ? *a_.record(inst).ref_field() : ref{}};
         each_operand(
@@ -552,14 +555,55 @@ class definedness {
         copy(part, ref{}, inst_ref(part));
     }
 
+    // A closure copies what it captures by value, and only borrows the rest
+    auto check_capture_copies(inst_id inst) -> void {
+        auto rec{a_.record(inst)};
+        rec.skip_ref();
+        for (u32 i{0}, count{rec.count()}; i < count; ++i) {
+            const auto captured{*rec.ref_field()};
+            const auto how{rec.u32_field()};
+            rec.skip_str();
+            const bool borrows{(how & (flags::CAPTURE_BY_REF | flags::CAPTURE_SHARED)) != 0};
+            if (!borrows && names_value(captured) && move_only(captured)) {
+                copy(inst, captured, captured, capture_fixes(inst, captured));
+            }
+        }
+    }
+
+    // The two ways out of copying `captured` into a closure: give it away, or lend it
+    [[nodiscard]] auto capture_fixes(inst_id closure, ref captured) const
+        -> std::vector<diagnostic_fix> {
+        const auto  func{as_inst(*a_.record(closure).ref_field())};
+        const auto  node{func ? mod_.src_of(*func).as_opt<ast::node_id>() : stdx::none};
+        const auto& tree{a_.u_.source->ast};
+        const auto  fn{node ? tree.get_as_opt<ast::function_expr>(*node) : stdx::none};
+        if (!fn || !fn->body) { return {}; }
+
+        const auto name{a_.record(*as_inst(captured)).str_field()};
+        const auto listed{std::ranges::find_if(fn->captures, [&](const auto& entry) {
+            return tree.get_as<ast::identifier_expr>(entry.name).name == name;
+        })};
+        const auto edit{[&](const std::string& entry) {
+            return listed != fn->captures.end() ? sema::copy_capture_edit(tree, *listed, entry)
+                                                : sema::add_capture_edit(tree, *fn, entry);
+        }};
+        return {
+            {.title = fmt::format("Move '{0}' into the closure with 'move {0}'", name),
+             .edits = {edit(fmt::format("move {}", name))}},
+            {.title = fmt::format("Borrow '{0}' with '&{0}'", name),
+             .edits = {edit(fmt::format("&{}", name))}},
+        };
+    }
+
     [[nodiscard]] auto takes_by_value(inst_id call) const -> bool {
         const auto how{a_.receiver_uses_.find(call)};
         return how != a_.receiver_uses_.end() && how->second == ast::type_modifier::modifier::VALUE;
     }
 
     // Reports a copy of the move-only value `value`, read from `from`, at `at`
-    auto copy(inst_id at, ref from, ref value) -> void {
-        if (!reported_.insert(at).second) { return; }
+    auto copy(inst_id at, ref from, ref value, std::vector<diagnostic_fix> fixes = {}) -> void {
+        // The prelude is what hands values on for the rest, as `std.mem.replace` does
+        if (a_.comp_.is_prelude_source(a_.u_) || !reported_.insert(at).second) { return; }
         auto&       ctx{a_.comp_.ctx()};
         const auto& type{*type_held(value)};
         const auto  shown{ctx.type_display_name(type)};
@@ -594,7 +638,12 @@ class definedness {
                 a_.comp_.located_note(a_.u_, mod_.src_of(at), "the copy is made here")));
             return;
         }
-        DISCARD(a_.comp_.report(a_.u_, mod_.src_of(at), sema::error::MOVE_ONLY_COPY, message));
+        DISCARD(a_.comp_.report(a_.u_,
+                                mod_.src_of(at),
+                                sema::error::MOVE_ONLY_COPY,
+                                message,
+                                stdx::none,
+                                std::move(fixes)));
     }
 
     [[nodiscard]] auto name_of(usize binding) const -> std::string_view {
@@ -793,6 +842,9 @@ class definedness {
     pending                                      breaks_;
     pending                                      repeats_;
     ankerl::unordered_dense::set<inst_id>        reported_;
+    // Whether each type met so far can be copied, and whether any of them can't
+    ankerl::unordered_dense::map<const sema::type*, bool> copyable_;
+    bool                                                  copies_matter_{false};
     // A by-value read of a move-only part and the binding it reads, until its use is seen
     stdx::option<std::pair<inst_id, ref>>        pending_part_;
     u32                                          comptime_depth_{0};

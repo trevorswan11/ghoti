@@ -22,7 +22,7 @@ constexpr std::string_view RUNTIME{R"(
     let mut polls: i32 = 0;
 
     const run = fn(future: auto): auto {
-        let mut running = future;
+        let mut running = move future;
         let mut woken = false;
         let mut cx: builtin.Context = .{
             .waker = .{ .ctx = @ptrCast(^mut opaque, ^mut woken), .wake_fn = set_woken },
@@ -60,7 +60,7 @@ constexpr std::string_view RUNTIME{R"(
 
     // Polls `before` times, then cancels until the future answers
     const cancel_after = fn(future: auto, before: i32): auto {
-        let mut running = future;
+        let mut running = move future;
         let mut woken = false;
         let mut cx: builtin.Context = .{
             .waker = .{ .ctx = @ptrCast(^mut opaque, ^mut woken), .wake_fn = set_woken },

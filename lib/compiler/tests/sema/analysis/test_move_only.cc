@@ -203,4 +203,79 @@ pub const g = fn(): i32 { return f(open(1), open(2)); };
         sema::diagnostic{error::ILLEGAL_MOVE, std::pair{BODY, 45UZ}});
 }
 
+TEST_CASE("A `move x` capture takes the binding, and a plain capture of a move-only one copies") {
+    accepts(R"(pub const f = fn(): i32 {
+    let c = open(4);
+    let mut n: i32 = 3;
+    let get = fn(): i32 |move c, move n| { return look(&c) + n; };
+    n = 10;
+    let d = open(20);
+    let shared = fn(): i32 |&d| { return look(d); };
+    return get() + n + shared() + take(move d);
+};
+)");
+
+    helpers::expect_diagnostics(
+        fmt::format("{}{}",
+                    PRELUDE,
+                    "pub const f = fn(): i32 {\n    let c = open(4);\n"
+                    "    let get = fn(): i32 |move c| { return look(&c); };\n"
+                    "    return get() + look(&c);\n};\n"),
+        sema::diagnostic{error::READ_OF_UNDEFINED, std::pair{BODY + 3, 24UZ}});
+
+    rejects("pub const f = fn(): i32 {\n    let c = open(4);\n"
+            "    let get = fn(): i32 { return look(&c); };\n    return get();\n};\n",
+            2,
+            14);
+    rejects("pub const f = fn(): i32 {\n    let c = open(4);\n"
+            "    let get = fn(): i32 |c| { return look(&c); };\n    return get();\n};\n",
+            2,
+            14);
+}
+
+TEST_CASE("A copied capture of a move-only binding offers `move x` and `&x`") {
+    const auto found{helpers::analysis_diagnostics(
+        fmt::format("{}{}",
+                    PRELUDE,
+                    "pub const f = fn(): i32 {\n    let c = open(4);\n"
+                    "    let get = fn(): i32 |c| { return look(&c); };\n    return get();\n};\n"))};
+    REQUIRE(found.errors.size() == 1);
+    const auto fixes{found.errors[0].get_fixes()};
+    REQUIRE(fixes.size() == 2);
+    REQUIRE(fixes[0].edits.size() == 1);
+    CHECK(fixes[0].edits[0].replacement == "move c");
+    CHECK(fixes[1].edits[0].replacement == "&c");
+}
+
+TEST_CASE("A copy into a `let mut` is checked in a generic's instance too") {
+    rejects("const keep = fn(c: auto): i32 {\n    let mut r = c;\n    r.fd += 1;\n"
+            "    return r.fd;\n};\npub const f = fn(): i32 { return keep(open(1)); };\n",
+            1,
+            4);
+}
+
+TEST_CASE("A generator or a future is move-only, so handing one on takes `move`") {
+    constexpr std::string_view source{R"(const count = gen fn(n: i32): i32 {
+    let mut i: i32 = 0;
+    while (i < n) : (i += 1) { yield i; }
+};
+const drain = fn(items: impl builtin.Iterator): i32 {
+    let mut rest = move items;
+    let mut total: i32 = 0;
+    while (rest.next()) |x| { total += x; }
+    return total;
+};
+)"};
+
+    helpers::expect_accepted(fmt::format("{}{}",
+                                         source,
+                                         "pub const f = fn(): i32 {\n    let g = count(3);\n"
+                                         "    return drain(move g) + drain(count(2));\n};\n"));
+    helpers::expect_diagnostics(fmt::format("{}{}",
+                                            source,
+                                            "pub const f = fn(): i32 {\n    let g = count(3);\n"
+                                            "    return drain(g);\n};\n"),
+                                sema::diagnostic{error::MOVE_ONLY_COPY, std::pair{12UZ, 16UZ}});
+}
+
 } // namespace ghoti::tests

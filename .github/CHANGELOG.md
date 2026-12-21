@@ -2170,3 +2170,6 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `return x` and `break :label x` hand `x` on with no `move`, and so does returning a field of a by-value binding. A pending `defer` that uses `x` is then `MOVE_UNDER_DEFER`
     - A generic is checked at each instance, with a note at the call that made it
     - `PINNED_COPY` now says a pinned value can be handed over with `move`
+- A capture clause takes `move x` (#1414): the closure owns the value of `x`, and `x` is undefined outside it from the closure literal on. A plain `x` capture of a move-only value is `MOVE_ONLY_COPY`, with fixes that write `move x` or `&x`
+- **Breaking:** a generator, a future and a stream are move-only, as any `@[pinned]` struct now is (#1414). Handing one on takes `move`, unless it is a temporary: `block_on(move fut)`, `let mut running = move future;`, and `for (move s) |x| .await` to give a binding's stream to the loop
+    - A started generator or future that is moved still panics in a safe build the next time it is resumed

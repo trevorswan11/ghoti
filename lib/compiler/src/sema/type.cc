@@ -899,6 +899,13 @@ struct held_part {
     const type& part;
 };
 
+// Marked `@[move_only]`, or pinned where it is as a frame or a `@[pinned]` struct is
+[[nodiscard]] auto never_copied(const move_only_set& marked, const type& t) noexcept -> bool {
+    if (marked.contains(&t) || t.get_kind() == type_kind::FRAME) { return true; }
+    const auto st{t.get_data().as_opt<types::struct_t>()};
+    return st && st->is_pinned;
+}
+
 [[nodiscard]] auto move_only_part(const move_only_set& marked, const type& t)
     -> stdx::option<held_part> {
     if (const auto st{t.get_data().as_opt<types::struct_t>()}) {
@@ -929,8 +936,7 @@ struct held_part {
 } // namespace
 
 auto is_move_only(const move_only_set& marked, const type& t) noexcept -> bool {
-    if (marked.empty()) { return false; }
-    if (marked.contains(&t)) { return true; }
+    if (never_copied(marked, t)) { return true; }
     if (const auto st{t.get_data().as_opt<types::struct_t>()}) {
         return std::ranges::any_of(st->fields,
                                    [&](const auto f) { return f && is_move_only(marked, *f); });
@@ -948,7 +954,7 @@ auto is_move_only(const move_only_set& marked, const type& t) noexcept -> bool {
 auto move_only_path(const move_only_set& marked, const type& t) -> std::string {
     std::string                path;
     gsl::not_null<const type*> at{&t};
-    while (!marked.contains(at)) {
+    while (!never_copied(marked, *at)) {
         const auto next{move_only_part(marked, *at)};
         if (!next) { break; }
         path += next->step;
@@ -960,7 +966,7 @@ auto move_only_path(const move_only_set& marked, const type& t) -> std::string {
 auto move_only_root(const move_only_set& marked, const type& t) noexcept
     -> stdx::option<const type&> {
     gsl::not_null<const type*> at{&t};
-    while (!marked.contains(at)) {
+    while (!never_copied(marked, *at)) {
         const auto next{move_only_part(marked, *at)};
         if (!next) { return stdx::none; }
         at = &next->part;
