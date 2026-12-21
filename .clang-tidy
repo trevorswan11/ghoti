@@ -53,5 +53,3 @@ CheckOptions:
   - { key: readability-identifier-naming.PrivateMemberSuffix,   value: _          }
   - { key: readability-identifier-naming.ProtectedMemberCase,   value: lower_case }
   - { key: readability-identifier-naming.ProtectedMemberPrefix, value: _          }
-
-  - readability-magic-numbers.IgnoreMacros: true
