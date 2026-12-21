@@ -218,14 +218,6 @@ pub const f = fn(): void {
 
 TEST_CASE("`move` takes a whole local or parameter of the function it is in") {
     rejects(R"(
-const P = struct { a: i32 };
-pub const f = fn(p: P): i32 { return move p.a; };
-)",
-            error::ILLEGAL_MOVE,
-            2,
-            37);
-
-    rejects(R"(
 const make = fn(): i32 { return 1; };
 pub const f = fn(): i32 { return move make(); };
 )",

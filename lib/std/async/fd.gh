@@ -84,7 +84,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
     const close_fd = close;
 
     /// One end of a pipe
-    pub const PipeEnd = struct {
+    @[move_only] pub const PipeEnd = struct {
         ev: &mut Loop,
         fd: Handle,
 
@@ -180,7 +180,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
     const close_fd = close;
 
     /// One end of a pipe
-    pub const PipeEnd = struct {
+    @[move_only] pub const PipeEnd = struct {
         ev: &mut Loop,
         h: Handle,
 

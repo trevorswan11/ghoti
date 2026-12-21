@@ -138,6 +138,42 @@ pub const Unwrappable = interface {
     pub const branch = fn(&mut? self): Flow(&mut? Output, Residual);
 };
 
+/// Interface for types that duplicate themselves on purpose, which a move-only type can't do by
+/// being copied.
+pub const Clone = interface {
+    /// What a clone needs, such as an allocator. `void` for a type that needs nothing.
+    Context: type;
+    /// What cloning can fail with.
+    Error: type;
+
+    /// Returns a value equal to `self` that owns its own resources.
+    pub const clone = fn(&self, cx: Context): Result(@This(), Error);
+};
+
+/// Puts `value` in `place` and returns what was there, so `place` is never left without a value.
+/// This is how a field or an element is taken, since `move` takes only a whole binding.
+pub const mem_replace = fn(
+    place: &mut auto,
+    value: @typeInfo(@TypeOf(place)).reference.child,
+): @typeInfo(@TypeOf(place)).reference.child {
+    let old = *place;
+    *place = move value;
+    return old;
+};
+
+/// Reads the value out of `place` without putting one back. The caller must treat `place` as
+/// holding nothing until it is written again, as a container does with a slot it gives up.
+pub const mem_read = fn(place: &auto): @typeInfo(@TypeOf(place)).reference.child {
+    return *place;
+};
+
+/// Exchanges the values of `a` and `b`.
+pub const mem_swap = fn(a: &mut auto, b: @TypeOf(a)): void {
+    let held = *a;
+    *a = *b;
+    *b = move held;
+};
+
 /// Interface implemented by enclosing function return types to construct an early-return
 /// value from an unwrap expression's residual payload during `?` propagation.
 pub const Rewrappable = interface {

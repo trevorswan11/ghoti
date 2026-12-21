@@ -21,6 +21,7 @@ pub const Iterator = iter.Iterator;
 pub const Generator = iter.Generator;
 
 pub const SourceLocation = builtin.SourceLocation;
+pub const Clone = builtin.Clone;
 
 test {
     import "types/result.gh";

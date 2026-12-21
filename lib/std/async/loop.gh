@@ -27,15 +27,6 @@ const Poller = poller_impl.Poller;
 /// Readiness event that `Loop.ready_for` waits for on a descriptor
 pub const Interest = poller_impl.Interest;
 
-/// Moves `future` out of its location: uses `take` for compiler-generated `AsyncFrame`s (leaving
-/// them finished), and copies all other futures.
-const moved = fn(future: &mut auto): std.meta.Child(@TypeOf(future)) {
-    if comptime (@instanceOf(std.meta.Child(@TypeOf(future)), builtin.AsyncFrame)) {
-        return future.take();
-    }
-    return *future;
-};
-
 /// Clock source used by the event loop
 const Clock = union(enum) {
     /// OS monotonic clock; sleeps the thread to wait for deadlines
@@ -126,7 +117,7 @@ const wake_main = fn(ctx: ^mut opaque) callconv(.c): void {
 /// `Group`s, timers (`sleep`/`timeout`), and I/O polling.
 ///
 /// Futures hold `&mut Loop`, so the loop must not move while they are running.
-pub const Loop = struct {
+@[move_only] pub const Loop = struct {
     alloc: Allocator,
     clock: Clock,
     poller: Poller,
@@ -208,7 +199,7 @@ pub const Loop = struct {
         AllocError
     ) {
         const F = @TypeOf(future);
-        let task = self.start(F, &mut future, .none)?;
+        let task = self.start(F, move future, .none)?;
         return .ok(.{ .header = ^mut task.header, .output = ^mut task.output });
     };
 
@@ -216,7 +207,7 @@ pub const Loop = struct {
     const start = fn(
         &mut self,
         comptime F: type,
-        future: &mut F,
+        future: F,
         group: Option(^mut Group),
     ): std.Result(^mut TaskBox(F), AllocError) {
         let task = self.alloc.create(TaskBox(F))?;
@@ -227,7 +218,7 @@ pub const Loop = struct {
                 .destroy = TaskBox(F).destroy,
                 .group = group,
             },
-            .future = moved(future),
+            .future = move future,
         };
         self.tasks += 1;
         self.schedule(^mut task.header);
@@ -492,7 +483,7 @@ impl builtin.Future for ReadyFor {
 /// Handle to a task spawned by `Loop.spawn`.
 /// Awaiting returns its output; cancelling cancels the task.
 /// Must be awaited, cancelled, or detached to free the task.
-pub const Task = fn(comptime T: type): type {
+@[move_only] pub const Task = fn(comptime T: type): type {
     return struct {
         header: ^mut TaskHeader,
         output: ^mut Option(T),
@@ -644,7 +635,7 @@ impl(T: type) builtin.Future for CancelTask(T) {
     /// Spawns `future` into this group, first polled on the next loop turn
     pub const spawn = fn(&mut self, future: auto): std.Result(void, AllocError) {
         const F = @TypeOf(future);
-        let task = self.ev.start(F, &mut future, .some(^mut self))?;
+        let task = self.ev.start(F, move future, .some(^mut self))?;
         let header = ^mut task.header;
         header.group_next = self.head;
         if (self.head) |first| first.group_prev = .some(header);
@@ -882,7 +873,7 @@ impl(F: type) builtin.Future for Timeout(F) {
 /// On expiry, cancels `future` and waits for it to stop.
 /// Returns `.some` if `future` produced a value (even during cancellation), or `.none` on timeout.
 pub const timeout = fn(ev: &mut Loop, duration: Duration, future: auto): Timeout(@TypeOf(future)) {
-    return .{ .future = moved(&mut future), .timer = sleep(ev, duration) };
+    return .{ .future = move future, .timer = sleep(ev, duration) };
 };
 
 @[testing] const in_time = async fn(ev: &mut Loop, log: &mut Log): u32 {

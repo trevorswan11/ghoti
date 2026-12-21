@@ -195,7 +195,7 @@ pub const Address = union(enum) {
     };
 
     /// A listening TCP socket that accepts incoming connections
-    pub const TcpListener = struct {
+    @[move_only] pub const TcpListener = struct {
         ev: &mut Loop,
         fd: Handle,
 
@@ -238,7 +238,7 @@ pub const Address = union(enum) {
     };
 
     /// A TCP connection
-    pub const TcpStream = struct {
+    @[move_only] pub const TcpStream = struct {
         ev: &mut Loop,
         fd: Handle,
 
@@ -299,7 +299,7 @@ pub const Address = union(enum) {
     };
 
     /// A UDP socket for sending and receiving datagrams
-    pub const UdpSocket = struct {
+    @[move_only] pub const UdpSocket = struct {
         ev: &mut Loop,
         fd: Handle,
 
@@ -384,7 +384,7 @@ pub const Address = union(enum) {
     };
 
     /// A listening TCP socket that accepts incoming connections
-    pub const TcpListener = struct {
+    @[move_only] pub const TcpListener = struct {
         ev: &mut Loop,
         s: Socket,
         family: u16,
@@ -431,7 +431,7 @@ pub const Address = union(enum) {
     };
 
     /// A TCP connection
-    pub const TcpStream = struct {
+    @[move_only] pub const TcpStream = struct {
         ev: &mut Loop,
         s: Socket,
 
@@ -490,7 +490,7 @@ pub const Address = union(enum) {
     };
 
     /// A UDP socket for sending and receiving datagrams
-    pub const UdpSocket = struct {
+    @[move_only] pub const UdpSocket = struct {
         ev: &mut Loop,
         s: Socket,
 
@@ -565,7 +565,7 @@ pub const Address = union(enum) {
         client.shutdown_write()?;
         let mut got: [64]u8 = undefined;
         let len = client.read_all(got[..]).await?;
-        let echoed = server.await?;
+        let echoed = move server.await?;
         return .ok(echoed == 9 and std.mem.eql(u8, got[..len], "ping pong"));
     };
 

@@ -6,6 +6,7 @@
 #include "compiler/ast/ast.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
+#include "compiler/syntax/error.hh"
 #include "helpers/ast.hh"
 #include "helpers/formatter.hh"
 
@@ -35,6 +36,24 @@ TEST_CASE("the formatter keeps `move x` as it is written") {
 TEST_CASE("a capture clause lists `move x`, which `move` as a name doesn't") {
     helpers::round_trips("const f = fn(x: i32): i32 {\n    let g = fn(): i32 |move x, &y, move| {\n"
                          "        return x;\n    };\n    return g();\n};");
+}
+
+TEST_CASE("`move` binds tighter than what follows the name it takes") {
+    helpers::round_trips("const f = fn(x: R): i32 {\n    let a = move x?;\n    let b = move "
+                         "y!;\n    let c = move z.await;\n    return move w.into_fd();\n};");
+
+    ghoti::arena arena;
+    const auto   ast{helpers::parse("const f = fn(x: R): i32 { return move x?; };", arena)};
+    for (const auto id : ast.nodes_of<ast::unwrap_expr>()) {
+        CHECK(ast.get_as<ast::unwrap_expr>(id).operand.is<ast::move_expr>());
+    }
+}
+
+TEST_CASE("`move` of a field or an element is rejected where it is written") {
+    helpers::test_parser_fail("const f = fn(p: P): i32 { return move p.a; };",
+                              syntax::diagnostic{syntax::error::ILLEGAL_MOVE_OPERAND, 0, 33});
+    helpers::test_parser_fail("const f = fn(rest...): i32 { return move rest[0]; };",
+                              syntax::diagnostic{syntax::error::ILLEGAL_MOVE_OPERAND, 0, 36});
 }
 
 } // namespace ghoti::tests

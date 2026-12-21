@@ -255,6 +255,9 @@ class definedness {
             }
 
             if (t == tag::move) { track(*as_inst(mod_.data_of(inst).un.operand)); }
+            if (t == tag::ret_value || t == tag::ret) {
+                note_returned(mod_.data_of(inst).un.operand);
+            }
 
             if (t == tag::let_value && declared_undefined(inst)) { track(inst); }
 
@@ -271,6 +274,13 @@ class definedness {
                 },
                 [&](gsl::span<const inst_id> nested) { collect(nested); });
         }
+    }
+
+    // What a `return` hands on: its value, and each value that one is built from
+    auto note_returned(ref value) -> void {
+        const auto inst{as_inst(value)};
+        if (!inst || names_value(value) || !returned_.insert(*inst).second) { return; }
+        each_operand(*inst, [&](ref part) { note_returned(part); }, [](auto) {});
     }
 
     [[nodiscard]] auto tracks_alloc(ref r) const -> bool {
@@ -385,7 +395,7 @@ class definedness {
             if (!reads || !move_only(inst_ref(inst))) { return state; }
 
             // Leaving with a whole binding hands it on, and any other read would copy it
-            if (binding && use == load_use::LEAVE) {
+            if (binding && (use == load_use::LEAVE || returned_.contains(inst))) {
                 state[*binding] = {.is = status::UNDEFINED, .cause = inst, .moved = true};
             } else {
                 copy(inst, d.un.operand, inst_ref(inst));
@@ -515,7 +525,7 @@ class definedness {
             [&](ref r) {
                 if (!names_value(r) || r == assigned || !move_only(r)) { return; }
                 if (r == receiver && !takes_by_value(inst)) { return; }
-                if (leaves_with(inst, r)) {
+                if (leaves_with(inst, r) || returned_.contains(inst)) {
                     state[*tracked(r)] = {.is = status::UNDEFINED, .cause = inst, .moved = true};
                     return;
                 }
@@ -540,7 +550,11 @@ class definedness {
             if (t != tag::field_val && t != tag::elem_val && t != tag::field_ptr) { break; }
             from = object_of(*part);
         }
-        if (names_value(from) || tracks_alloc(from)) { pending_part_.emplace(inst, from); }
+        // A hidden binding a destructuring made is taken apart once, piece by piece
+        const bool written{as_inst(from) && !is_hidden(a_.record(*as_inst(from)).str_field())};
+        if (written && (names_value(from) || tracks_alloc(from))) {
+            pending_part_.emplace(inst, from);
+        }
     }
 
     // Leaving with a part of a binding hands the whole binding on, and any other use copies it
@@ -548,8 +562,9 @@ class definedness {
         if (!pending_part_) { return; }
         const auto [part, root]{*std::exchange(pending_part_, stdx::none)};
         const auto binding{tracked(root)};
-        if (next && binding && leaves_with(*next, inst_ref(part))) {
-            state[*binding] = {.is = status::UNDEFINED, .cause = *next, .moved = true};
+        const bool leaves{returned_.contains(part) || (next && leaves_with(*next, inst_ref(part)))};
+        if (binding && leaves) {
+            state[*binding] = {.is = status::UNDEFINED, .cause = part, .moved = true};
             return;
         }
         copy(part, ref{}, inst_ref(part));
@@ -593,6 +608,10 @@ class definedness {
             {.title = fmt::format("Borrow '{0}' with '&{0}'", name),
              .edits = {edit(fmt::format("&{}", name))}},
         };
+    }
+
+    [[nodiscard]] static auto is_hidden(std::string_view name) -> bool {
+        return name.empty() || name.starts_with("__ghoti");
     }
 
     [[nodiscard]] auto takes_by_value(inst_id call) const -> bool {
@@ -656,8 +675,14 @@ class definedness {
         const auto name{name_of(binding)};
         const auto move_src{mod_.src_of(*held.cause)};
 
+        // A `return` that hands the binding on succeeded where its `errdefer`s would have run
+        const auto deferred{mod_.defer_holding(at)};
+        const bool on_failure{deferred &&
+                              deferred->get_kind() == ast::node_kind::ERRDEFER_STATEMENT};
+        if (on_failure && returned_.contains(*held.cause)) { return; }
+
         // A pending `defer` runs after the move, against a binding that holds nothing
-        if (const auto deferred{mod_.defer_holding(at)}) {
+        if (deferred) {
             if (!reported_.insert(*held.cause).second) { return; }
             const auto note{fmt::format("this still uses '{}' when it runs", name)};
             DISCARD(a_.comp_.report(
@@ -733,6 +758,8 @@ class definedness {
         const auto binding{tracked(*rec.ref_field())};
         const auto how{a_.receiver_uses_.find(inst)};
         if (!binding || how == a_.receiver_uses_.end()) { return state; }
+        // A call inside a returned value has already handed its receiver on
+        if (state[*binding].cause == inst) { return state; }
         switch (how->second) {
         case VALUE:    read(*binding, inst, state); break;
         case MUT_REF:
@@ -842,6 +869,8 @@ class definedness {
     pending                                      breaks_;
     pending                                      repeats_;
     ankerl::unordered_dense::set<inst_id>        reported_;
+    // The instructions that build a value some `return` hands on
+    ankerl::unordered_dense::set<inst_id> returned_;
     // Whether each type met so far can be copied, and whether any of them can't
     ankerl::unordered_dense::map<const sema::type*, bool> copyable_;
     bool                                                  copies_matter_{false};

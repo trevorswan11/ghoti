@@ -13,7 +13,7 @@ pub const OpenFlags = struct {
     pub exclusive: bool = false,
 };
 
-pub const File = struct {
+@[move_only] pub const File = struct {
     pub handle: os.Handle,
 
     /// Opens a file at `path` with the options specified in `flags`.

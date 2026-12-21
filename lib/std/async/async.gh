@@ -72,12 +72,6 @@ const set_woken = fn(ctx: ^mut opaque) callconv(.c): void {
     *woken = true;
 };
 
-/// Moves `future` out of its location and leaves a finished future in its place.
-/// `future` must not have been polled yet, since a polled future may hold self-references.
-pub const take = fn(future: &mut auto): std.meta.Child(@TypeOf(future)) {
-    return future.take();
-};
-
 /// Polls `future` on this thread until it completes, without an event loop.
 /// Panics if `future` returns `.pending` without waking its waker.
 pub const block_on = fn(future: auto): auto {
