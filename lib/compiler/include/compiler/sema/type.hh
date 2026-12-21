@@ -5,17 +5,14 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
-#include <vector>
 
 #include <ankerl/unordered_dense.h>
 #include <gsl/pointers>
 #include <gsl/span>
-#include <stdx/arena.hh>
 #include <stdx/assert.hh>
 #include <stdx/enum.hh>
 #include <stdx/fixed/vector.hh>
 #include <stdx/hash.hh>
-#include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/type_traits.hh>
 #include <stdx/types.hh>
@@ -26,17 +23,15 @@
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
-#include "compiler/ast/type.hh"
 #include "compiler/ip/index.hh"
-#include "compiler/module/module.hh"
 #include "compiler/sema/alignment.hh"
 #include "compiler/sema/instance_id.hh"
 #include "compiler/sema/valid_range.hh"
-#include "support/big_int.hh"
-#include "support/float128.hh"
 #include "support/int128.hh"
 
+namespace ghoti::ast { struct explicit_array_type; } // namespace ghoti::ast
 namespace ghoti::ip { class pool; } // namespace ghoti::ip
+namespace ghoti::mod { struct module_t; } // namespace ghoti::mod
 
 namespace ghoti::sema {
 

@@ -18,6 +18,7 @@
 
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
+#include "compiler/ast/type.hh"
 #include "compiler/module/module.hh"
 #include "compiler/sema/type/numbers.hh"
 #include "compiler/syntax/token_type.hh"
