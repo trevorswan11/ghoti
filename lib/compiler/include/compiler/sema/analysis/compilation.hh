@@ -52,20 +52,20 @@ class analyzer;
 
 namespace comp {
 
-class calls;
-class synthesized;
-class members;
-class generators;
-class revisions;
-class generics;
 class bounded_bodies;
-class frames;
-class modules;
-class dyn;
+class calls;
 class conformance;
-class impls;
-class entry;
 class decls;
+class dyn;
+class entry;
+class frames;
+class generators;
+class generics;
+class impls;
+class members;
+class modules;
+class revisions;
+class synthesized;
 
 } // namespace comp
 
@@ -120,6 +120,8 @@ class compilation {
         std::vector<std::pair<gsl::not_null<const sema::type*>, gsl::not_null<sema::type*>>>;
     // A unit with one of its declarations
     using placed_decl = std::pair<gsl::not_null<const unit*>, decl_id>;
+
+    using function_names = ankerl::unordered_dense::map<std::string, gsl::not_null<instance*>>;
 
   public:
     compilation(sema::context& ctx, const program& prog, const analyze_options& opts);
@@ -202,7 +204,6 @@ class compilation {
     [[nodiscard]] auto closure_function(const instance& body, ip::index env) -> result<ip::index>;
     // Leaves a just-declared function's body off the queue until a runtime use needs it
     auto defer_body(instance& fn) -> void;
-    using function_names = ankerl::unordered_dense::map<std::string, gsl::not_null<instance*>>;
     // The function a compile-time value of a symbol in `names` names
     [[nodiscard]] auto named_function(const function_names& names, ip::index value)
         -> stdx::option<instance&>;
@@ -262,7 +263,6 @@ class compilation {
     [[nodiscard]] auto
     declare_function(const unit& u, decl_id decl, inst_id func, const member_context& member = {})
         -> result<operand>;
-    // Entry (entry.cc)
     // What `@export` and `export` declarations export, the latter by symbol as (unit, declaration)
     [[nodiscard]] auto exports() const noexcept -> gsl::span<const function_export> {
         return exports_;
@@ -278,7 +278,6 @@ class compilation {
     // A compile-time argument as a call would write it, a struct naming only its changed fields
     [[nodiscard]] auto display_value(ip::index value) -> std::string;
 
-    // Modules (modules.cc)
     // The math kernel `name`, like `sin_f64`, which folds its builtin as compiler_rt computes it
     [[nodiscard]] auto
     math_kernel(math_function function, std::string_view name, const unit& user, const source& use)
@@ -286,7 +285,6 @@ class compilation {
     // Whether a compile-time call is running
     [[nodiscard]] auto in_comptime_call() const noexcept -> bool { return !calls_.empty(); }
 
-    // Compile-time frames (frames.cc)
     // A compile-time frame of the `gen fn` or `async fn` instance `fn` called with `args`
     [[nodiscard]] auto
     make_frame(instance& fn, std::vector<ip::index> args, const unit& caller, const source& src)
@@ -312,7 +310,6 @@ class compilation {
                (path.filename() == "builtin.gh" && path.parent_path().filename() == "compiler");
     }
 
-    // Impls (impls.cc)
     // Every impl whose target is `target`, applied to it
     [[nodiscard]] auto impls_of(sema::type& target)
         -> result<std::vector<gsl::not_null<impl_instance*>>>;
@@ -320,13 +317,11 @@ class compilation {
     [[nodiscard]] auto impls_of(sema::type& target, sema::type& iface)
         -> result<std::vector<gsl::not_null<impl_instance*>>>;
 
-    // Conformance (conformance.cc)
     // Whether `more` covers fewer types than `less`, so it's the impl a type both name takes
     [[nodiscard]] auto more_specific(const impl_entry& more, const impl_entry& less) const -> bool {
         return specific_over_.contains({&more, &less});
     }
 
-    // Bounded bodies (bounded_bodies.cc)
     // Whether a bounded-body check is running
     [[nodiscard]] auto checking_bounds() const noexcept -> bool { return checking_bounds_ > 0; }
     // The call a check followed into a default wrapper, if it's inside one
@@ -339,9 +334,6 @@ class compilation {
     }
     [[nodiscard]] auto arena() noexcept -> ghoti::arena& { return arena_; }
 
-
-
-    // Generic functions (generics.cc)
     // Whether a generic already has the instance a binding names
     [[nodiscard]] auto has_instance(const instance_key& key) const -> bool {
         return instances_by_key_.contains(key);
@@ -785,7 +777,6 @@ class compilation {
     auto check_main_visibility() -> void;
     [[nodiscard]] auto analyze_body(instance& fn) -> result<void>;
 
-    // Generators (generators.cc)
     // Lays out every generator's frame, analyzing the bodies nothing else did
     auto settle_frames() -> void;
     // A declaration whose whole value is `@compileError(...)`, which fires where it is used
@@ -1005,20 +996,20 @@ class compilation {
     ankerl::unordered_dense::map<u32, usize> revision_of_;
     bool                                     misfit_{false};
 
-    friend class comp::calls;
-    friend class comp::synthesized;
-    friend class comp::members;
-    friend class comp::generators;
-    friend class comp::revisions;
-    friend class comp::generics;
     friend class comp::bounded_bodies;
-    friend class comp::frames;
-    friend class comp::modules;
-    friend class comp::dyn;
+    friend class comp::calls;
     friend class comp::conformance;
-    friend class comp::impls;
-    friend class comp::entry;
     friend class comp::decls;
+    friend class comp::dyn;
+    friend class comp::entry;
+    friend class comp::frames;
+    friend class comp::generators;
+    friend class comp::generics;
+    friend class comp::impls;
+    friend class comp::members;
+    friend class comp::modules;
+    friend class comp::revisions;
+    friend class comp::synthesized;
 };
 
 } // namespace ghoti::sema::analysis
