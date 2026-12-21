@@ -6,13 +6,13 @@
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 
-#include "compiler/ast/expression.hh"
-#include "compiler/ast/id.hh"
-#include "compiler/ast/primitive.hh"
-#include "compiler/ast/statement.hh"
-#include "compiler/module/module.hh"
-#include "compiler/module/sema/index.hh"
-#include "compiler/types/type.hh"
+#include "ast/expression.hh"
+#include "ast/id.hh"
+#include "ast/primitive.hh"
+#include "ast/statement.hh"
+#include "module/module.hh"
+#include "module/sema/index.hh"
+#include "types/type.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/resolve.hh"

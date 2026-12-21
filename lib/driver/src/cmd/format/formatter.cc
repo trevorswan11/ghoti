@@ -15,11 +15,11 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "compiler/arena.hh"
-#include "compiler/ast/ast.hh"
-#include "compiler/ast/dumper.hh"
-#include "compiler/ast/formatter.hh"
-#include "compiler/ast/parser.hh"
+#include "support/arena.hh"
+#include "ast/ast.hh"
+#include "ast/dumper.hh"
+#include "ast/formatter.hh"
+#include "ast/parser.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/format/options.hh"
 #include "driver/platform/win32.hh"

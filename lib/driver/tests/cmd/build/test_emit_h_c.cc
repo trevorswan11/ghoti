@@ -12,8 +12,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <stdx/types.hh>
 
-#include "compiler/codegen/llvm_scope.hh"
-#include "compiler/codegen/target.hh"
+#include "codegen/llvm_scope.hh"
+#include "codegen/target.hh"
 #include "driver/cmd/build/executable.hh"
 #include "driver/cmd/build/object.hh"
 #include "ghoti/c_compiler.h"

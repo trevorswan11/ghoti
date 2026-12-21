@@ -7,9 +7,9 @@
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 
-#include "compiler/module/module.hh"
-#include "compiler/module/overlay_loader.hh"
-#include "compiler/module/sema/index.hh"
+#include "module/module.hh"
+#include "module/overlay_loader.hh"
+#include "module/sema/index.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/relations.hh"

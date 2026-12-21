@@ -11,9 +11,9 @@
 #include <fmt/format.h>
 #include <stdx/types.hh>
 
-#include "compiler/codegen/target.hh"
-#include "compiler/sema/context.hh"
-#include "compiler/target/triple.hh"
+#include "codegen/target.hh"
+#include "sema/context.hh"
+#include "target/triple.hh"
 #include "driver/package/manifest.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"

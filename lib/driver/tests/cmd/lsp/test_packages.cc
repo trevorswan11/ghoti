@@ -11,8 +11,8 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/codegen/llvm_scope.hh"
-#include "compiler/module/overlay_loader.hh"
+#include "codegen/llvm_scope.hh"
+#include "module/overlay_loader.hh"
 #include "driver/cmd/lsp/analysis_config.hh"
 #include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/import_completion.hh"

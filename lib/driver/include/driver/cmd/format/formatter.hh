@@ -10,7 +10,7 @@
 #include <stdx/result.hh>
 #include <stdx/utility.hh>
 
-#include "compiler/ast/ast.hh"
+#include "ast/ast.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/command.hh"
 #include "driver/cmd/format/options.hh"

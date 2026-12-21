@@ -12,9 +12,9 @@
 #include <stdx/memory.hh>
 #include <stdx/types.hh>
 
-#include "compiler/module/overlay_loader.hh"
-#include "compiler/syntax/lexer.hh"
-#include "compiler/syntax/token_type.hh"
+#include "module/overlay_loader.hh"
+#include "syntax/lexer.hh"
+#include "syntax/token_type.hh"
 #include "driver/cmd/lsp/hover.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/session.hh"

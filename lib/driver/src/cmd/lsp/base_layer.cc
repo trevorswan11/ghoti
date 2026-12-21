@@ -18,10 +18,10 @@
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 
-#include "compiler/module/module.hh"
-#include "compiler/module/overlay_loader.hh"
-#include "compiler/module/parse_cache.hh"
-#include "compiler/sema/astgen/astgen.hh"
+#include "module/module.hh"
+#include "module/overlay_loader.hh"
+#include "module/parse_cache.hh"
+#include "sema/astgen/astgen.hh"
 #include "driver/cmd/lsp/analysis_config.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/session.hh"

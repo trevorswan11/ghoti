@@ -8,9 +8,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 
-#include "compiler/codegen/llvm_scope.hh"
-#include "compiler/codegen/target.hh"
-#include "compiler/module/error.hh"
+#include "codegen/llvm_scope.hh"
+#include "codegen/target.hh"
+#include "module/error.hh"
 #include "driver/cmd/build/analyze.hh"
 #include "driver/cmd/build/executable.hh"
 #include "driver/cmd/build/library.hh"

@@ -10,9 +10,9 @@
 #include <fmt/format.h>
 #include <stdx/types.hh>
 
-#include "compiler/codegen/llvm_scope.hh"
-#include "compiler/codegen/target.hh"
-#include "compiler/target/triple.hh"
+#include "codegen/llvm_scope.hh"
+#include "codegen/target.hh"
+#include "target/triple.hh"
 #include "driver/cmd/package.hh"
 #include "driver/package/graph.hh"
 #include "driver/package/manifest.hh"

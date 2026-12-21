@@ -14,7 +14,7 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/module/overlay_loader.hh"
+#include "module/overlay_loader.hh"
 #include "driver/cmd/lsp/code_actions.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/json.hh"

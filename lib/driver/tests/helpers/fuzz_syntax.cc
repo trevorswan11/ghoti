@@ -11,11 +11,11 @@
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 
-#include "compiler/arena.hh"
-#include "compiler/ast/ast.hh"
-#include "compiler/ast/id.hh"
-#include "compiler/ast/kind.hh"
-#include "compiler/ast/parser.hh"
+#include "support/arena.hh"
+#include "ast/ast.hh"
+#include "ast/id.hh"
+#include "ast/kind.hh"
+#include "ast/parser.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::tests::fuzz {

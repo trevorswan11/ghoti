@@ -12,11 +12,11 @@
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
 
-#include "compiler/ast/attributes.hh"
-#include "compiler/ast/statement.hh"
-#include "compiler/module/module.hh"
-#include "compiler/module/sema/index.hh"
-#include "compiler/types/type.hh"
+#include "ast/attributes.hh"
+#include "ast/statement.hh"
+#include "module/module.hh"
+#include "module/sema/index.hh"
+#include "types/type.hh"
 #include "driver/cmd/lsp/document_symbols.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/position_index.hh"

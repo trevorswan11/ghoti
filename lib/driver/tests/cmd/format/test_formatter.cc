@@ -6,9 +6,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/ostream.h>
 
-#include "compiler/arena.hh"
-#include "compiler/ast/ast.hh"
-#include "compiler/ast/parser.hh"
+#include "support/arena.hh"
+#include "ast/ast.hh"
+#include "ast/parser.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/format/formatter.hh"
 #include "driver/cmd/format/options.hh"

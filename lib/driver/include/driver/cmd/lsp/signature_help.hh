@@ -6,9 +6,9 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/module/module.hh"
-#include "compiler/types/names.hh"
-#include "compiler/types/type.hh"
+#include "module/module.hh"
+#include "types/names.hh"
+#include "types/type.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "support/diagnostic.hh"
 

@@ -15,14 +15,14 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "compiler/module/error.hh"
-#include "compiler/module/fingerprint.hh"
-#include "compiler/module/module.hh"
-#include "compiler/module/overlay_loader.hh"
-#include "compiler/module/parse_cache.hh"
-#include "compiler/sema/astgen/astgen.hh"
-#include "compiler/sema/context.hh"
-#include "compiler/sema/sema.hh"
+#include "module/error.hh"
+#include "module/fingerprint.hh"
+#include "module/module.hh"
+#include "module/overlay_loader.hh"
+#include "module/parse_cache.hh"
+#include "sema/astgen/astgen.hh"
+#include "sema/context.hh"
+#include "sema/sema.hh"
 #include "driver/cmd/c_headers.hh"
 #include "driver/cmd/lsp/analysis_config.hh"
 #include "driver/cmd/lsp/diagnostics.hh"

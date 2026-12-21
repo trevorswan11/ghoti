@@ -10,14 +10,14 @@
 #include <stdx/result.hh>
 #include <stdx/string.hh>
 
-#include "compiler/ast/dumper.hh"
-#include "compiler/codegen/backend_hooks.hh"
-#include "compiler/module/memory_loader.hh"
-#include "compiler/module/module.hh"
-#include "compiler/sema/astgen/astgen.hh"
-#include "compiler/sema/cfg_evaluator.hh"
-#include "compiler/sema/context.hh"
-#include "compiler/sema/uir/dumper.hh"
+#include "ast/dumper.hh"
+#include "codegen/backend_hooks.hh"
+#include "module/memory_loader.hh"
+#include "module/module.hh"
+#include "sema/astgen/astgen.hh"
+#include "sema/cfg_evaluator.hh"
+#include "sema/context.hh"
+#include "sema/uir/dumper.hh"
 #include "driver/clap/error.hh"
 
 namespace ghoti::cmd {

@@ -11,7 +11,7 @@
 #include <stdx/memory.hh>
 #include <stdx/types.hh>
 
-#include "compiler/module/overlay_loader.hh"
+#include "module/overlay_loader.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/relations.hh"
 #include "driver/cmd/lsp/rename.hh"

@@ -8,11 +8,11 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/codegen/target.hh"
-#include "compiler/module/module.hh"
-#include "compiler/sema/context.hh"
-#include "compiler/sema/warnings.hh"
-#include "compiler/target/options.hh"
+#include "codegen/target.hh"
+#include "module/module.hh"
+#include "sema/context.hh"
+#include "sema/warnings.hh"
+#include "target/options.hh"
 #include "driver/cmd/build/options.hh"
 #include "driver/cmd/c_headers.hh"
 

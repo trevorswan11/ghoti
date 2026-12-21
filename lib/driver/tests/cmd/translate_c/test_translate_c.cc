@@ -11,7 +11,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <stdx/option.hh>
 
-#include "compiler/codegen/llvm_scope.hh"
+#include "codegen/llvm_scope.hh"
 #include "driver/clap/error.hh"
 #include "driver/clap/parser.hh"
 #include "driver/cmd/build/analyze.hh"

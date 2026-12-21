@@ -3,9 +3,9 @@
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
 
-#include "compiler/codegen/backend.hh"
-#include "compiler/codegen/error.hh"
-#include "compiler/codegen/target.hh"
+#include "codegen/backend.hh"
+#include "codegen/error.hh"
+#include "codegen/target.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/options.hh"
 #include "support/env.hh"

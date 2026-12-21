@@ -12,10 +12,10 @@
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
 
-#include "compiler/codegen/target.hh"
-#include "compiler/module/stdlib.hh"
-#include "compiler/runtime/compiler_rt.hh"
-#include "compiler/target/triple.hh"
+#include "codegen/target.hh"
+#include "module/stdlib.hh"
+#include "runtime/compiler_rt.hh"
+#include "target/triple.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "ghoti/config.h"

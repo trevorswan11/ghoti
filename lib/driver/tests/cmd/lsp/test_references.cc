@@ -9,8 +9,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <stdx/memory.hh>
 
-#include "compiler/module/overlay_loader.hh"
-#include "compiler/types/type.hh"
+#include "module/overlay_loader.hh"
+#include "types/type.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/session.hh"

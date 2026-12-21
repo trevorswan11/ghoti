@@ -10,8 +10,8 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
-#include "compiler/module/c_header_source.hh"
-#include "compiler/module/error.hh"
+#include "module/c_header_source.hh"
+#include "module/error.hh"
 #include "support/string_utils.hh"
 #include "translate_c/reader.hh"
 
