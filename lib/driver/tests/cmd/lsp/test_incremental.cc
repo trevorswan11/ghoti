@@ -382,8 +382,7 @@ class edited_workspace {
                 INFO("layered: " << describe(got[at]));
                 CHECK(got[at] == wanted);
                 if (!wanted.definition) { continue; }
-                // Kept analysis may also have instantiated generic bodies a fresh one never reads,
-                // so it finds every use a fresh analysis does and perhaps more, all in current text
+                // Kept analysis may instantiate generics a fresh one skips, finding more uses
                 const auto layered_uses{uses_outside(layered, *wanted.definition, base)};
                 const auto fresh_uses{uses_outside(fresh, *wanted.definition, base)};
                 INFO("layered uses: " << fmt::format("{}", fmt::join(layered_uses, ", ")));
