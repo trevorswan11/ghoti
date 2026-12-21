@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <functional>
@@ -15,6 +16,7 @@
 #include <gsl/span>
 #include <gsl/util>
 #include <magic_enum/magic_enum.hpp>
+#include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
@@ -49,6 +51,25 @@
 namespace ghoti::sema::analysis {
 
 class analyzer;
+
+namespace comp {
+
+class bounded_bodies;
+class calls;
+class conformance;
+class decls;
+class dyn;
+class entry;
+class frames;
+class generators;
+class generics;
+class impls;
+class members;
+class modules;
+class revisions;
+class synthesized;
+
+} // namespace comp
 
 // A function `@export` defines under another symbol
 struct function_export {
@@ -102,6 +123,8 @@ class compilation {
     // A unit with one of its declarations
     using placed_decl = std::pair<gsl::not_null<const unit*>, decl_id>;
 
+    using function_names = ankerl::unordered_dense::map<std::string, gsl::not_null<instance*>>;
+
   public:
     compilation(sema::context& ctx, const program& prog, const analyze_options& opts);
     // An analysis layered over the frozen `parent`: it starts from everything the parent found,
@@ -152,10 +175,6 @@ class compilation {
         return *arena_.make<std::vector<Item>>(std::move(items));
     }
 
-    // The declaration's value, analyzing it on first use.
-    // A use during its own analysis is a cycle reported at `use`
-    [[nodiscard]] auto analyze_decl(const unit& u, decl_id decl, const source& use)
-        -> result<operand>;
     // Puts the function's body on the work queue
     auto request_body(instance& fn) -> void;
     // Whether calls to `fn` run only at compile time, since its signature holds types
@@ -187,7 +206,6 @@ class compilation {
     [[nodiscard]] auto closure_function(const instance& body, ip::index env) -> result<ip::index>;
     // Leaves a just-declared function's body off the queue until a runtime use needs it
     auto defer_body(instance& fn) -> void;
-    using function_names = ankerl::unordered_dense::map<std::string, gsl::not_null<instance*>>;
     // The function a compile-time value of a symbol in `names` names
     [[nodiscard]] auto named_function(const function_names& names, ip::index value)
         -> stdx::option<instance&>;
@@ -207,18 +225,6 @@ class compilation {
     [[nodiscard]] auto generic_value(generic_fn& g) -> result<ip::index>;
     // The generic a compile-time value from `generic_value` names
     [[nodiscard]] auto known_generic(ip::index value) -> stdx::option<generic_fn&>;
-    // `g(args...)` as a pattern, for a type constructor called with an `auto` among `args`
-    [[nodiscard]] auto make_ctor_pattern(const generic_fn&          g,
-                                         gsl::span<const ip::index> args,
-                                         stdx::option<ip::index>    ctor) -> sema::type&;
-    // Whether two compile-time arguments of a type constructor make the same instance
-    [[nodiscard]] auto same_argument(ip::index a, ip::index b) -> bool;
-    // Why `given` isn't an instance of the ctor `pattern` names with arguments that fit it
-    [[nodiscard]] auto ctor_pattern_mismatch(const sema::types::ctor_pattern& pattern,
-                                             sema::type& given) -> stdx::option<std::string>;
-    // Whether `given` is an instance of the ctor `pattern` names with arguments that fit it
-    [[nodiscard]] auto fits_ctor_pattern(const sema::types::ctor_pattern& pattern,
-                                         sema::type&                      given) -> bool;
     // A fresh function type of `signature` that `g`'s values have
     [[nodiscard]] auto new_generic_value(generic_fn& g, sema::type& signature) -> sema::type&;
     // `signature` taking an environment of `env_type` by `&mut` first
@@ -252,24 +258,13 @@ class compilation {
 
     // An inferred return type that an untyped `return` leaves to the peer of every `return`
     [[nodiscard]] auto infer_peer_return(instance& fn) -> result<void>;
-    // The generator a frame belongs to
-    [[nodiscard]] auto generator_of(const sema::type& frame) const -> stdx::option<generator_info&>;
     // Analyzes a body whose return type is inferred now, since a caller needs that type
     [[nodiscard]] auto infer_return(instance& fn, const unit& caller, const source& use)
         -> result<void>;
-    // The function type a bodyless literal written as a value spells
-    [[nodiscard]] auto function_type_of(const unit& u, inst_id func, const member_context& member)
-        -> result<operand>;
     // Declares the function `decl`'s `func` value creates, leaving its body for the queue
     [[nodiscard]] auto
     declare_function(const unit& u, decl_id decl, inst_id func, const member_context& member = {})
         -> result<operand>;
-    // Entry (entry.cc)
-    // Records an `@export`, reporting a symbol already exported by another function
-    [[nodiscard]] auto add_export(const unit& u, function_export exported, const source& src)
-        -> result<void>;
-    // Gives each exported function its symbol and aliases
-    auto apply_exports() -> void;
     // What `@export` and `export` declarations export, the latter by symbol as (unit, declaration)
     [[nodiscard]] auto exports() const noexcept -> gsl::span<const function_export> {
         return exports_;
@@ -278,37 +273,13 @@ class compilation {
     [[nodiscard]] auto unit_at(u32 index) const -> const unit& { return *units_[index]; }
     // The program's root module and its entry code, when it is attached
     [[nodiscard]] auto root_unit() const -> const unit&;
-    [[nodiscard]] auto start_unit() const -> stdx::option<const unit&>;
     [[nodiscard]] auto units() const noexcept {
         return units_ | std::views::transform(
                             [](gsl::not_null<const unit*> u) -> const unit& { return *u; });
     }
-    // A module-level declaration of `u` named `name`, analyzed
-    [[nodiscard]] auto named_decl(const unit& u, std::string_view name, const source& use)
-        -> stdx::option<result<operand>>;
-    // Whether a call to `fn` may drop its result
-    [[nodiscard]] auto is_discardable(instance& fn) -> bool;
     // A compile-time argument as a call would write it, a struct naming only its changed fields
     [[nodiscard]] auto display_value(ip::index value) -> std::string;
-    // Whether `fn` is `@[track_caller]`, so a call passes it the caller's location last
-    [[nodiscard]] auto tracks_caller(const instance& fn) const -> bool;
-    // Reports `fn` used as a value at `src` of `u` when it is tracked, which only a call can pass
-    [[nodiscard]] auto reject_tracked_value(const instance& fn, const unit& u, const source& src)
-        -> result<void>;
-    // Per unit, whether the test build runs its tests
-    [[nodiscard]] auto test_units() const -> std::vector<bool>;
-    // Analyzes a `test` block into a test function
-    auto analyze_test(const unit& u, decl_id decl) -> void;
 
-    // Modules (modules.cc)
-    // The module an import of `u` loads, reached through the name `name`
-    [[nodiscard]] auto import_target(const unit& u, import_id import, std::string_view name)
-        -> result<operand>;
-    // The module-level declaration `name` of `m`
-    [[nodiscard]] auto
-    module_member(const module_ref& m, std::string_view name, const unit& user, const source& src)
-        -> result<operand>;
-    [[nodiscard]] auto prelude_module() -> stdx::option<module_ref>;
     // The math kernel `name`, like `sin_f64`, which folds its builtin as compiler_rt computes it
     [[nodiscard]] auto
     math_kernel(math_function function, std::string_view name, const unit& user, const source& use)
@@ -316,23 +287,14 @@ class compilation {
     // Whether a compile-time call is running
     [[nodiscard]] auto in_comptime_call() const noexcept -> bool { return !calls_.empty(); }
 
-    // Compile-time frames (frames.cc)
     // A compile-time frame of the `gen fn` or `async fn` instance `fn` called with `args`
     [[nodiscard]] auto
     make_frame(instance& fn, std::vector<ip::index> args, const unit& caller, const source& src)
         -> result<u32>;
-    // Runs frame `id` to its next suspension, giving what it handed back
-    [[nodiscard]] auto
-    resume_frame(u32 id, resume_request request, const unit& caller, const source& src)
-        -> result<operand>;
-    // Suspends the frame running now, handing back `value`, and gives what resumes it
-    [[nodiscard]] auto suspend_frame(operand value) -> resume_request;
     // The frame whose body runs now, none for the analysis's own evaluation
     [[nodiscard]] auto running_frame() const noexcept -> stdx::option<u32> {
         return running_frame_;
     }
-    // Whether `value` holds a compile-time frame, which never reaches runtime
-    [[nodiscard]] auto holds_comptime_frame(ip::index value) -> bool;
     // Starts reading the return type of the instance `key` names, which may call the generic again
     [[nodiscard]] auto enter_return_type(const instance_key& key, const unit& u, const source& src)
         -> result<void>;
@@ -350,148 +312,18 @@ class compilation {
                (path.filename() == "builtin.gh" && path.parent_path().filename() == "compiler");
     }
 
-    // Impls (impls.cc)
-    auto register_impl(const unit& u, decl_id decl) -> void;
-    // Analyzes a plain impl's members, which are roots as every non-generic declaration is
-    auto analyze_impl_roots(const unit& u, decl_id decl) -> void;
-    // A plain impl applied to its one target
-    [[nodiscard]] auto plain_impl(const impl_entry& entry) -> result<stdx::option<impl_instance&>>;
-    // The generic `I.f` is as a value, one per interface method
-    [[nodiscard]] auto interface_dispatcher(nominal& iface, std::string_view name) -> generic_fn&;
     // Every impl whose target is `target`, applied to it
     [[nodiscard]] auto impls_of(sema::type& target)
         -> result<std::vector<gsl::not_null<impl_instance*>>>;
     // `target`'s impls of `iface` alone, which leaves its other interfaces' impls unsettled
     [[nodiscard]] auto impls_of(sema::type& target, sema::type& iface)
         -> result<std::vector<gsl::not_null<impl_instance*>>>;
-    // `target`'s impls that could give it a member `name`, the rest left unsettled
-    [[nodiscard]] auto impls_naming(sema::type& target, std::string_view name)
-        -> result<std::vector<gsl::not_null<impl_instance*>>>;
-    // `impls_naming` for member lookup in `user`, ignoring impls from other co-analyzed programs
-    [[nodiscard]] auto impls_seen_from(const unit& user, sema::type& target, std::string_view name)
-        -> result<std::vector<gsl::not_null<impl_instance*>>>;
-    // Whether `user` sees any impl that holds for `target`
-    [[nodiscard]] auto has_impls(const unit& user, sema::type& target) -> result<bool>;
-    // The interfaces an impl's target matches `target` for, whether or not the impl holds there
-    [[nodiscard]] auto impl_interfaces(sema::type& target)
-        -> result<std::vector<gsl::not_null<sema::type*>>>;
-    // `entry` applied to `target`, if it holds there
-    [[nodiscard]] auto applied_impl(const impl_entry& entry, sema::type& target)
-        -> result<stdx::option<impl_instance&>>;
-    // Settles the impls whose mistakes a member read of `target` reports, once per type
-    [[nodiscard]] auto scan_impls(sema::type& target) -> result<void>;
-    // The member an applied impl gives its target, a default method or associated item included
-    [[nodiscard]] auto impl_member(impl_instance& applied, std::string_view name, const source& use)
-        -> result<stdx::option<operand>>;
-    // The target's own function named for one of the interface's methods, which meets it
-    [[nodiscard]] auto body_method_for(const impl_instance& applied, std::string_view name)
-        -> stdx::option<body_method>;
-    // The interface's default for an associated type or constant `name` the impl leaves out
-    [[nodiscard]] auto default_associated(impl_instance&   applied,
-                                          std::string_view name,
-                                          const source&    use) -> result<stdx::option<operand>>;
 
-    // Conformance (conformance.cc)
-    // Reports what the impls applied to `target` get wrong, the first time any is applied
-    auto check_impls(sema::type&                                    target,
-                     stdx::option<sema::type&>                      iface,
-                     gsl::span<const gsl::not_null<impl_instance*>> applied) -> void;
-    // Reports what an interface's impl lacks, adds, or declares differently from it
-    auto check_conformance(impl_instance& applied) -> void;
-    // Reports a method signature of an interface whose types can't hold their values
-    auto check_interface(nominal& iface) -> void;
-    // The interfaces `interface : A + B` requires, each reported once if it isn't an interface
-    [[nodiscard]] auto interface_requirements(nominal& iface)
-        -> gsl::span<const interface_requirement>;
-    // Applies `entry` to `target` if it holds there, adding the instance to `found`
-    // `wanted` is the interface asked for, which fixes parameters the target doesn't
-    [[nodiscard]] auto apply_impl(const impl_entry&                           entry,
-                                  sema::type&                                 target,
-                                  std::vector<gsl::not_null<impl_instance*>>& found,
-                                  stdx::option<sema::type&> wanted = {}) -> result<void>;
-    // `entry` with its parameters bound for `target`, before its `where` clause is asked
-    [[nodiscard]] auto
-    match_impl(const impl_entry& entry, sema::type& target, stdx::option<sema::type&> wanted = {})
-        -> result<stdx::option<impl_instance&>>;
-    // Whether a matched impl's `where` clause and a derive's fields let it apply
-    [[nodiscard]] auto impl_holds(impl_instance& matched, stdx::option<sema::type&> wanted = {})
-        -> result<bool>;
-    // Whether an interface declares a method or an associated item `name`
-    [[nodiscard]] auto interface_names(const nominal& iface, std::string_view name) -> bool;
-    // `target`'s impl of the interface `iface`, including one whose parameters only `iface` fixes,
-    // as `impl(T: type, U: type) Into(U) for T` is for `Into(u64)`
-    [[nodiscard]] auto impl_for(sema::type& target, sema::type& iface)
-        -> result<stdx::option<impl_instance&>>;
-    // Compares the impls of each interface once all are registered: one whose pattern another's
-    // covers wins for the types it names, and any other overlap is reported where it's written
-    auto check_impl_coherence() -> void;
-    // Records that `entry`'s block applies to `target`, for completion to list its members
-    auto note_applied_impl(const impl_entry& entry, const sema::type& target) -> void;
     // Whether `more` covers fewer types than `less`, so it's the impl a type both name takes
     [[nodiscard]] auto more_specific(const impl_entry& more, const impl_entry& less) const -> bool {
         return specific_over_.contains({&more, &less});
     }
-    // Whether an impl the interface fixes, as `Into(U)`, declares `name` for `owner`
-    [[nodiscard]] auto has_interface_bound_method(sema::type& owner, std::string_view name)
-        -> result<bool>;
-    // The impls giving `owner` a method `name` that returns `wanted`, each with its one open
-    // parameter taken from `wanted`, as `let y: u64 = x.into()` picks `Into(u64)`
-    [[nodiscard]] auto
-    impls_by_result(sema::type& owner, std::string_view name, sema::type& wanted, const source& use)
-        -> result<std::vector<gsl::not_null<impl_instance*>>>;
-    // The impl of `required` that a derive of `entry`'s interface brings along
-    [[nodiscard]] auto derived_requirement(const impl_entry& entry, sema::type& required)
-        -> const impl_entry&;
-    // Whether every field of a derived impl's target implements the derived interface
-    [[nodiscard]] auto derived_fields_hold(impl_instance& applied) -> result<bool>;
-    // The fix deriving `iface` for `target`, when every member of `iface` has a default
-    [[nodiscard]] auto derive_fix_for(sema::type& target, sema::type& iface)
-        -> result<stdx::option<diagnostic_fix>>;
-    // The `Skip` marker that leaves a field out of a derive of `iface`
-    [[nodiscard]] auto skip_marker_for(sema::type& iface, const unit& u, const source& at)
-        -> result<gsl::not_null<sema::type*>>;
-    // Whether `target` implements `iface` and every interface it requires
-    [[nodiscard]] auto implements(sema::type& target, sema::type& iface) -> result<bool>;
-    // Why `target` misses a bound `I(Name = T)` whose interface it implements, if it does
-    [[nodiscard]] auto unmet_binding(sema::type& target, sema::type& iface)
-        -> result<stdx::option<std::string>>;
-    // Which of `builtin`'s comparison interfaces `iface` is, if it is one
-    [[nodiscard]] auto comparison_of(const sema::type& iface) -> stdx::option<comparison>;
 
-    // Bounded bodies (bounded_bodies.cc)
-    // A new stand-in for the type parameter `name` of the generic `generic`
-    [[nodiscard]] auto make_stand_in(const unit&      owner,
-                                     std::string_view name,
-                                     std::string_view generic) -> sema::type&;
-    // What a bounded-body check knows of `t`, a stand-in or a qualified copy of one
-    [[nodiscard]] auto stand_in_of(const sema::type& t) -> stdx::option<stand_in_info&>;
-    // The stand-in a type is or holds, which no instance outside a check may take
-    [[nodiscard]] auto stand_in_within(sema::type& t, u32 depth = 0) -> stdx::option<sema::type&>;
-    // Records that a type built from a stand-in implements `iface` and what it requires
-    auto add_stand_in_fact(sema::type& subject, sema::type& iface) -> void;
-    // Adds `iface` and every interface it requires to a stand-in's bounds
-    auto bound_stand_in(stand_in_info& info, sema::type& iface) -> void;
-    // Checks a generic's body against its `where` bounds, keeping only the uses they don't allow
-    auto check_bounded_body(generic_fn& g) -> void;
-    // Queues a generic for its bounded-body check, once
-    auto note_bounded_generic(generic_fn& g) -> void;
-    // Queues a parameterized impl for its bounded-body check, once
-    auto note_bounded_impl(const impl_entry& entry) -> void;
-    // Checks each method a parameterized impl writes against the impl's `where` bounds
-    auto check_bounded_impl(const impl_entry& entry) -> void;
-    // The stand-in check of a parameterized impl's written methods
-    [[nodiscard]] auto bounded_impl_methods(const impl_entry& entry) -> result<void>;
-    // Bounds an impl's stand-ins by its `where` clause, and tells whether any is bounded
-    [[nodiscard]] auto bound_impl_stand_ins(analyzer&                                   a,
-                                            const impl_entry&                           entry,
-                                            gsl::span<const gsl::not_null<sema::type*>> stand_ins,
-                                            bool unbounded_dependent) -> result<bool>;
-    // Analyzes a function's body into a GIR function nothing keeps, as a check's last step
-    auto analyze_scratch(instance& fn) -> void;
-    // Runs `check` speculatively, keeping only the uses of stand-ins their bounds don't allow
-    auto run_bounded_check(const std::function<void()>& check) -> void;
-    // Runs every queued bounded-body check, once nothing else is being analyzed
-    auto check_bounded_generics() -> void;
     // Whether a bounded-body check is running
     [[nodiscard]] auto checking_bounds() const noexcept -> bool { return checking_bounds_ > 0; }
     // The call a check followed into a default wrapper, if it's inside one
@@ -504,71 +336,10 @@ class compilation {
     }
     [[nodiscard]] auto arena() noexcept -> ghoti::arena& { return arena_; }
 
-    // `dyn` (dyn.cc)
-    [[nodiscard]] auto interface_methods(const nominal& iface) -> std::vector<interface_method>;
-    // Whether the interface's method `name` gives any parameter a default argument
-    [[nodiscard]] auto method_has_defaults(const nominal& iface, std::string_view name) -> bool;
-    // The interface's wrapper a call of `name` with `written` arguments goes to, else `name`
-    [[nodiscard]] auto defaulted_method(const nominal& iface, std::string_view name, usize written)
-        -> std::string;
-    // The vtable of an impl's interface for its target, made and its methods requested on first use
-    [[nodiscard]] auto vtable_for(impl_instance& applied) -> result<std::string_view>;
-    // Whether `u` is the `builtin` module, whose interfaces the language may compute
-    [[nodiscard]] auto is_builtin_unit(const unit& u) const -> bool;
-    // The requirement indices from `iface` to the nearest interface declaring the method `name`
-    [[nodiscard]] auto method_requirement_path(nominal& iface, std::string_view name)
-        -> stdx::option<std::vector<usize>>;
-    // The requirement indices from `iface` to the interface `wanted`
-    [[nodiscard]] auto interface_requirement_path(nominal& iface, const sema::type& wanted)
-        -> stdx::option<std::vector<usize>>;
-    // Whether an interface declares associated types or constants
-    [[nodiscard]] static auto declares_associated_items(const nominal& iface) -> bool;
-    // Whether every associated item of an interface has a default
-    [[nodiscard]] static auto defaults_every_associated_item(const nominal& iface) -> bool;
-    // An associated item's value: the impl's own, else the interface's default
-    [[nodiscard]] auto associated_value(const nominal&               iface,
-                                        stdx::option<impl_instance&> applied,
-                                        std::string_view             name,
-                                        const source&                use) -> result<ip::index>;
-    // The values a method's closure over the interface's associated items captures
-    [[nodiscard]] auto associated_captures(const nominal&               iface,
-                                           inst_id                      closure,
-                                           stdx::option<impl_instance&> applied,
-                                           const source& use) -> result<std::vector<ip::index>>;
-    // The program's root module, whose list of vtables codegen lowers
-    [[nodiscard]] auto root_source() -> mod::module_t&;
-
-    // A member declaration of `n`, analyzed per instance when a comptime call created `n`
-    [[nodiscard]] auto analyze_member(nominal& n, decl_id decl, const source& use)
-        -> result<operand>;
-    // An impl member declaration, analyzed once per target
-    [[nodiscard]] auto analyze_impl_decl(impl_instance& applied, decl_id decl, const source& use)
-        -> result<operand>;
-    // What a function declared in `n`'s namespace sees of it
-    [[nodiscard]] auto member_context_of(nominal& n) -> member_context;
-    // A method's `self` type for its modifier, none for a modifier Sema doesn't implement yet
-    [[nodiscard]] auto self_param_type(const member_context&        member,
-                                       ast::type_modifier::modifier how)
-        -> stdx::option<sema::type&>;
-
-    // Generic functions (generics.cc)
-    [[nodiscard]] auto is_generic(const unit& u, inst_id func) const -> bool;
-    [[nodiscard]] auto
-    declare_generic(const unit& u, decl_id decl, inst_id func, const member_context& member)
-        -> result<operand>;
     // Whether a generic already has the instance a binding names
     [[nodiscard]] auto has_instance(const instance_key& key) const -> bool {
         return instances_by_key_.contains(key);
     }
-    // The instance a binding names, created on first use
-    [[nodiscard]] auto instance_for(generic_fn& g, generic_binding binding)
-        -> result<gsl::not_null<instance*>>;
-    // A type as a monomorph's symbol spells it
-    [[nodiscard]] auto mangle_type(const sema::type& t) -> std::string;
-    // A function's symbol, under its ctor instance's prefix when it has one
-    [[nodiscard]] auto
-    member_symbol(const unit& u, decl_id decl, inst_id func, const member_context& member)
-        -> result<std::string>;
 
     // Reports a diagnostic at `src`, with the compile-time calls in progress as notes, and returns
     // the poison stop. An identical diagnostic already reported isn't repeated
@@ -671,16 +442,6 @@ class compilation {
         return {.text = std::move(text), .at = located_span{u.source->path, span_of(u, src)}};
     }
 
-    // The GIR symbol of a module-level declaration, a function's or a global's
-    [[nodiscard]] auto symbol_for(const unit& u, decl_id decl, const source& src, bool function)
-        -> result<std::string>;
-    // `name` declared in `owner`'s scope of `scope`, qualified when another scope shares it
-    [[nodiscard]] auto        scoped_symbol(const unit&           scope,
-                                            stdx::option<inst_id> owner,
-                                            std::string_view      name) -> result<std::string>;
-    [[nodiscard]] static auto linkage_of(const decl& d) noexcept -> gir::linkage;
-    [[nodiscard]] static auto
-    member_linkage(const unit& u, const decl& d, const member_context& member) -> gir::linkage;
     // The hidden read-only global holding a local `const`'s value, one for each value, so every
     // address into it names the same storage
     [[nodiscard]] auto local_constant_global(ip::index value, sema::type& type) -> std::string_view;
@@ -706,8 +467,6 @@ class compilation {
 
     // Where a declaration is analyzed: in a revised module's old unit when it was written there
     [[nodiscard]] auto home_of(const unit& u, decl_id decl) const -> placed_decl;
-    // Where a declaration is written now: in the unit revising `u`, when it still writes it
-    [[nodiscard]] auto current_of(const unit& u, decl_id decl) const -> placed_decl;
     // Whether `u` is a module's new or old unit in this analysis
     [[nodiscard]] auto is_revised(const unit& u) const noexcept -> bool {
         return revision_of_.contains(u.index);
@@ -787,32 +546,6 @@ class compilation {
                                        inst_id                inst,
                                        sema::type_kind        kind,
                                        std::vector<ip::index> identity = {}) -> nominal&;
-    // The values the backing integer of an enum with `n`'s variants may hold
-    [[nodiscard]] auto
-    enum_valid_range(const nominal& n, sema::type& underlying, bool non_exhaustive) const
-        -> stdx::option<sema::valid_range>;
-    // `n`'s variant values as the type keeps them, for what reads it without the analysis
-    [[nodiscard]] auto enum_variant_values(const nominal& n) -> gsl::span<const u128>;
-    // An enum with no declaration in any AST, its variants given here
-    auto synthesize_enum(nominal&                                    n,
-                         gsl::span<const std::string>                names,
-                         std::vector<big_int>                        values,
-                         sema::type&                                 underlying,
-                         bool                                        non_exhaustive,
-                         gsl::span<const gsl::not_null<sema::type*>> merged_from) -> void;
-    // An `extern` function's declaration, called by its link name
-    [[nodiscard]] auto declare_extern(const unit& u, decl_id decl, sema::type& type)
-        -> result<operand>;
-    auto synthesize_struct(nominal&                         n,
-                           gsl::span<const synthetic_field> fields,
-                           bool                             is_extern,
-                           bool                             is_packed) -> void;
-    auto synthesize_union(nominal&                         n,
-                          gsl::span<const synthetic_field> fields,
-                          synthetic_union                  shape) -> void;
-    // `A || B`, one enum per pair of enums however many merges name it
-    [[nodiscard]] auto merged_enum(const merge_key& key) -> stdx::option<sema::type&>;
-    auto               remember_merge(const merge_key& key, sema::type& merged) -> void;
     [[nodiscard]] auto nominal_of(const sema::type& t) -> stdx::option<nominal&>;
     // The variant an interned enum value names, none for any other value
     [[nodiscard]] auto variant_name(ip::index value) -> stdx::option<std::string_view>;
@@ -1019,78 +752,15 @@ class compilation {
                                      std::vector<ip::index>         captures,
                                      sema::type&                    type,
                                      gsl::span<const named_capture> named) -> result<ip::index>;
-    // A declaration's value; `state_of` gets its analysis state after `setup` binds its namespace
-    template <typename State, typename Setup>
-    [[nodiscard]] auto
-    resolve_decl(const unit& u, decl_id decl, const source& use, State&& state_of, Setup&& setup)
-        -> result<operand>;
     // How `@typeName` names a type a ctor instance creates: `Box(u8)`
     [[nodiscard]] auto instance_display_name(const instance& call) -> std::string;
-    // Whether a plain impl names a declaration whose value is still resolving
-    [[nodiscard]] auto resolving_target(const impl_entry& entry) const -> bool;
     // Marks an impl that matches nothing, reported where it's written
     auto mark_broken(const impl_entry& entry) -> void {
         if (broken_impls_.insert(&entry).second) { broken_order_.emplace_back(&entry); }
     }
-    // The impl's parameter values for `target`, none when the impl doesn't apply to it
-    // `partial`, when given, takes what the target binds of an impl that needs an interface
-    [[nodiscard]] auto impl_params_for(const impl_entry&                     entry,
-                                       sema::type&                           target,
-                                       stdx::option<sema::type&>             wanted  = {},
-                                       std::vector<stdx::option<ip::index>>* partial = nullptr)
-        -> result<stdx::option<std::vector<ip::index>>>;
-    // Whether the interface `call` of an impl names `param`, directly or in a ctor call inside
-    [[nodiscard]] auto pattern_mentions(const impl_entry& entry, inst_id call, inst_id param)
-        -> result<bool>;
-    // The ctor an impl target's call names, with the arguments written
-    [[nodiscard]] auto called_ctor(const impl_entry& entry, inst_id call)
-        -> result<stdx::option<ctor_call>>;
-    // Binds an impl's parameter in `a`, a pack parameter to the values its array holds
-    auto bind_impl_param(analyzer& a, const module_t& m, inst_id param, ip::index value) -> void;
-    // A pack's values as one array, which an impl binds a pack parameter to
-    [[nodiscard]] auto pack_array(gsl::span<const ip::index> values) -> ip::index;
-    // Matches `call` to `target`'s ctor instance at any depth, binding named params
-    [[nodiscard]] auto unify_impl_target(const impl_entry&        entry,
-                                         gsl::span<const inst_id> params,
-                                         inst_id                  call,
-                                         sema::type&              target,
-                                         impl_unification&        unified) -> result<bool>;
-    // Matches an impl target written as a constructor or indirect type
-    [[nodiscard]] auto unify_impl_shape(const impl_entry&        entry,
-                                        gsl::span<const inst_id> params,
-                                        inst_id                  shape,
-                                        sema::type&              target,
-                                        impl_unification&        unified) -> result<bool>;
-    // The type an impl's value parameter declares
-    [[nodiscard]] auto impl_param_type(const impl_entry& entry, inst_id param)
-        -> result<gsl::not_null<sema::type*>>;
-    // The interface an impl implements, with its parameters bound to `params` when it has any
-    [[nodiscard]] auto impl_interface(const impl_entry&          entry,
-                                      gsl::span<const ip::index> params = {})
-        -> result<stdx::option<sema::type&>>;
-    [[nodiscard]] auto impl_symbol_prefix(const impl_entry& entry, sema::type& target)
-        -> std::string;
-    // A symbol-safe spelling of a type with no declaration, its nominal parts by their prefixes
-    [[nodiscard]] auto structural_symbol(const sema::type& t) -> std::string;
-    // Binds an impl's parameters and target in the analyzer of one of its members
-    auto enter_impl(impl_instance& applied, analyzer& a) -> void;
-    // What an impl's member functions see of their target
-    [[nodiscard]] auto impl_context(impl_instance& applied) -> member_context;
-    // The interface's default method `name` instantiated for an impl's target
-    [[nodiscard]] auto default_method(impl_instance& applied, std::string_view name)
-        -> result<stdx::option<operand>>;
     // The declarations of every module, module-level type and impl that may claim each name
-    [[nodiscard]] auto declared_names() -> result<gsl::not_null<scoped_names*>>;
-    // Whether more than one declaration with storage carries `name`
-    [[nodiscard]] auto collides(const std::string& name, bool function) -> result<bool>;
-    // The number a qualified symbol names its declaring scope by: a module, type or impl
-    [[nodiscard]] auto        scope_number(const unit& u, stdx::option<inst_id> owner) -> u32;
+    [[nodiscard]] auto        declared_names() -> result<gsl::not_null<scoped_names*>>;
     [[nodiscard]] static auto declares_function(const unit& u, const decl& d) -> bool;
-    // A template's name for its instances, numbered after the first same-named template
-    [[nodiscard]] auto versioned_name(const generic_fn& g) -> std::string;
-    // The type a declaration's value body declares outright, if any
-    [[nodiscard]] static auto declared_nominal(const unit& u, const decl& d)
-        -> stdx::option<inst_id>;
     // What tells a type a compile-time call creates apart from the same call's other instances
     [[nodiscard]] static auto call_identity(const comptime_frame& frame) -> std::vector<ip::index>;
     auto                      analyze_roots() -> void;
@@ -1100,40 +770,17 @@ class compilation {
     auto report_unused() -> void;
     // Whether every by-value part of `type` had its fields resolved, so it can be sized
     [[nodiscard]] auto layout_settled(const sema::type& type) -> bool;
-    // Analyzes the member declarations of a type a module-level declaration declared
-    auto analyze_members(const unit& u, sema::type& owner) -> void;
-    // The type a declaration's value body declares directly
-    [[nodiscard]] auto declared_type(const unit&                   u,
-                                     const stdx::option<body_ref>& body,
-                                     const operand& value) -> stdx::option<sema::type&>;
     auto               drain_queue() -> void;
     // A module-level declaration a lazy build analyzes whether or not anything uses it
     [[nodiscard]] auto is_lazy_root(const unit& u, const decl& d) const -> bool;
-    // Whether the target has the calling convention a function names
-    [[nodiscard]] auto supports_callconv(ast::calling_convention conv) const -> bool;
     // The root module's `main`, or a test build's `test_runner`, which entry code errors point at
     [[nodiscard]] auto user_main_decl() const -> stdx::option<const decl&>;
     // Reports an executable's `main` that isn't `pub`
-    auto check_main_visibility() -> void;
-    // Reports each `@call` modifier its call can't honor
-    auto               check_call_modifiers() -> void;
-    auto               check_call_modifier(const modified_call& site) -> void;
+    auto               check_main_visibility() -> void;
     [[nodiscard]] auto analyze_body(instance& fn) -> result<void>;
 
-    // Generators (generators.cc)
-    // `Generator(frame, yields)` for a `gen fn` named `name`, whose frame `@resume` finds it by
-    [[nodiscard]] auto make_generator(analyzer&        sig,
-                                      const unit&      u,
-                                      std::string_view name,
-                                      sema::type&      yields,
-                                      frame_kind       kind,
-                                      const source& src) -> result<gsl::not_null<generator_info*>>;
-    // Lets a generator's frame be measured before its body is otherwise analyzed
-    auto settle_on_demand(instance& fn) -> void;
     // Lays out every generator's frame, analyzing the bodies nothing else did
     auto settle_frames() -> void;
-    // Splits a `gen fn`'s body into its resume function, and makes `constructor` fill its frame
-    [[nodiscard]] auto analyze_generator(instance& fn, gir::function& constructor) -> result<void>;
     // A declaration whose whole value is `@compileError(...)`, which fires where it is used
     [[nodiscard]] auto is_deferred_error(const unit& u, const decl& d) const -> bool;
     [[nodiscard]] auto deferred_error_message(const unit& u, const decl& d) const -> std::string;
@@ -1142,39 +789,13 @@ class compilation {
     auto add_call_notes(sema::diagnostic& d) const -> void;
     // Makes a unit for `uir` in the arena, with its declarations unanalyzed
     auto add_unit(mod::module_t& source, const module_t& uir, bool late = false) -> const unit&;
-    // True if `a` and `b` unify, binding stand-ins in `vars` and treating others as rigid
-    [[nodiscard]] auto
-    unify_patterns(sema::type& a, sema::type& b, const type_set_t& vars, var_vec_t& bound) -> bool;
-    [[nodiscard]] auto unify_patterns(sema::type&       a,
-                                      sema::type&       b,
-                                      const type_set_t& vars,
-                                      var_vec_t&        bound,
-                                      pair_stack&       open) -> bool;
-    // Lines `revised`'s units up with their old ones. False when one doesn't fit
-    [[nodiscard]] auto add_revision(const body_revision& revised) -> bool;
-    // Analyzes the changed bodies of `rev` as the functions the parent made of them
-    auto               analyze_revision(const revision& rev) -> void;
     [[nodiscard]] auto revision_of(const unit& u) const -> stdx::option<const revision&> {
         const auto found{revision_of_.find(u.index)};
         if (found == revision_of_.end()) { return stdx::none; }
         return revisions_[found->second];
     }
-    // Matches every impl to `target` without asking any `where` clause
-    [[nodiscard]] auto match_impls(sema::type& target) -> result<gsl::not_null<matched_impls*>>;
-    // The impls of one group that hold for `target`, most specific only
-    [[nodiscard]] auto settle_impls(sema::type& target, impl_group& group)
-        -> result<std::vector<gsl::not_null<impl_instance*>>>;
-    // The impls that hold among the groups `chosen` picks, in the order they were registered
-    [[nodiscard]] auto chosen_impls(sema::type& target, const impl_choice& chosen)
-        -> result<std::vector<gsl::not_null<impl_instance*>>>;
-    // Whether a group's impls or its interface could give a member `name`
-    [[nodiscard]] auto group_names(const impl_group& group, std::string_view name) -> bool;
-    // Ends what the frame running now allocated, once its body has ended
-    auto end_frame_allocs() -> void;
     // Whether `u` is std's or the prelude's, rather than the program's own
     [[nodiscard]] auto is_library_unit(const unit& u) const -> bool;
-    // Ends every compile-time frame still suspended, once nothing can resume it
-    auto tear_down_frames() -> void;
 
   private:
     ghoti::arena                            arena_;
@@ -1376,6 +997,21 @@ class compilation {
     // By the index of either unit
     ankerl::unordered_dense::map<u32, usize> revision_of_;
     bool                                     misfit_{false};
+
+    friend class comp::bounded_bodies;
+    friend class comp::calls;
+    friend class comp::conformance;
+    friend class comp::decls;
+    friend class comp::dyn;
+    friend class comp::entry;
+    friend class comp::frames;
+    friend class comp::generators;
+    friend class comp::generics;
+    friend class comp::impls;
+    friend class comp::members;
+    friend class comp::modules;
+    friend class comp::revisions;
+    friend class comp::synthesized;
 };
 
 } // namespace ghoti::sema::analysis

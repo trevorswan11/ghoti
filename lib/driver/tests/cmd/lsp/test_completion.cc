@@ -3,6 +3,7 @@
 #include <string>
 #include <string_view>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <stdx/memory.hh>
@@ -11,6 +12,7 @@
 #include "compiler/ast/attributes.hh"
 #include "compiler/module/overlay_loader.hh"
 #include "driver/cmd/lsp/completion.hh"
+#include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/rpc.hh"
 #include "driver/cmd/lsp/session.hh"
 #include "helpers/json_read.hh"

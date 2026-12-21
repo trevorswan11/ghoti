@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -7,6 +8,8 @@
 #include <stdx/types.hh>
 
 #include "compiler/sema/context.hh"
+#include "compiler/sema/error.hh"
+#include "compiler/sema/warnings.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/settings.hh"
 #include "helpers/json_read.hh"

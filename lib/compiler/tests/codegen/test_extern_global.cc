@@ -8,7 +8,6 @@
 #include <llvm/IR/Verifier.h>
 
 #include "compiler/codegen/backend.hh"
-#include "compiler/gir/module.hh"
 #include "compiler/gir/verifier.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"

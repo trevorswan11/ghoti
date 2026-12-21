@@ -1,11 +1,13 @@
 #include "driver/cmd/info/targets.hh"
 
 #include <algorithm>
+#include <ostream>
+#include <ranges>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
-#include <fmt/format.h>
 #include <fmt/ostream.h>
 #include <fmt/ranges.h>
 #include <stdx/option.hh>

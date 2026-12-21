@@ -6,7 +6,7 @@
 
 #include "helpers/analysis_run.hh"
 #include "helpers/codegen.hh"
-#include "helpers/common.hh"
+#include "helpers/sema.hh"
 
 namespace ghoti::tests {
 

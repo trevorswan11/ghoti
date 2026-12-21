@@ -5,7 +5,6 @@
 
 #include <stdx/option.hh>
 
-#include "compiler/module/module.hh"
 #include "compiler/sema/index.hh"
 #include "compiler/sema/type.hh"
 

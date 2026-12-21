@@ -15,7 +15,6 @@
 #include <vector>
 
 #include <ankerl/unordered_dense.h>
-#include <fmt/color.h>
 #include <fmt/format.h>
 #include <fmt/ostream.h>
 #include <gsl/pointers>

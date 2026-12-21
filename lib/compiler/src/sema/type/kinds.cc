@@ -6,6 +6,7 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
+#include "compiler/sema/type.hh"
 #include "compiler/sema/type/callables.hh"
 
 namespace ghoti::sema {

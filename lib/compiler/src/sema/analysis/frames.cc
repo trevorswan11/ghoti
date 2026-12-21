@@ -1,36 +1,49 @@
+#include "frames.hh"
+
+#include <algorithm>
+#include <stop_token>
 #include <utility>
 #include <vector>
 
 #include <fmt/format.h>
 #include <stdx/memory.hh>
+#include <stdx/option.hh>
+#include <stdx/types.hh>
+#include <stdx/utility.hh>
 
+#include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
+#include "compiler/sema/analysis/comptime.hh"
 #include "compiler/sema/analysis/continuation.hh"
-#include "support/stack_thread.hh"
-
+#include "compiler/sema/analysis/instance.hh"
+#include "compiler/sema/analysis/operand.hh"
+#include "compiler/sema/analysis/result.hh"
+#include "compiler/sema/error.hh"
+#include "compiler/sema/uir/uir.hh"
 #include "generators.hh"
+#include "support/stack_thread.hh"
 
 namespace ghoti::sema::analysis {
 
 compilation::~compilation() {
-    tear_down_frames();
+    comp::frames{*this}.tear_down_frames();
     // Each thread is joined as its continuation goes
     continuations_.clear();
 }
 
-auto compilation::tear_down_frames() -> void {
-    for (auto& frame : continuations_) {
+auto comp::frames::tear_down_frames() -> void {
+    for (auto& frame : c_.continuations_) {
         if (frame->at != continuation::state::SUSPENDED) { continue; }
-        frame->request = resume_request{.tear_down = true};
-        frame->at      = continuation::state::RUNNING;
-        running_frame_ = static_cast<u32>(&frame - continuations_.data());
+        frame->request    = resume_request{.tear_down = true};
+        frame->at         = continuation::state::RUNNING;
+        c_.running_frame_ = static_cast<u32>(&frame - c_.continuations_.data());
         frame->to_frame.release();
         frame->to_resumer.acquire();
     }
     // Each ends finished, so a value still holding its id resumes it to nothing
-    running_frame_ = stdx::none;
+    c_.running_frame_ = stdx::none;
 }
 
 auto compilation::make_frame(instance&              fn,
@@ -54,64 +67,65 @@ auto compilation::make_frame(instance&              fn,
     return id;
 }
 
-auto compilation::resume_frame(u32            id,
-                               resume_request request,
-                               const unit&    caller,
-                               const source&  src) -> result<operand> {
-    auto& frame{*continuations_[id]};
+auto comp::frames::resume_frame(u32            id,
+                                resume_request request,
+                                const unit&    caller,
+                                const source&  src) -> result<operand> {
+    auto& frame{*c_.continuations_[id]};
     switch (frame.at) {
     case continuation::state::RUNNING:
-        return report(caller,
-                      src,
-                      sema::error::COMPTIME_EVALUATION_FAILED,
-                      "A generator or future resumed itself while it was running");
+        return c_.report(caller,
+                         src,
+                         sema::error::COMPTIME_EVALUATION_FAILED,
+                         "A generator or future resumed itself while it was running");
     case continuation::state::FINISHED: {
-        analyzer at{*this, caller};
-        return generators{at}.ended_frame(*frame.gen, src);
+        analyzer at{c_, caller};
+        return analysis::generators{at}.ended_frame(*frame.gen, src);
     }
     case continuation::state::FRESH:
         // One cancelled before its first resume stops at once
         if (request.cancelling) {
             frame.at = continuation::state::FINISHED;
             frame.args.clear();
-            --live_frames_;
-            analyzer at{*this, caller};
-            return generators{at}.ended_frame(*frame.gen, src);
+            --c_.live_frames_;
+            analyzer at{c_, caller};
+            return analysis::generators{at}.ended_frame(*frame.gen, src);
         }
         break;
     case continuation::state::SUSPENDED: break;
     }
 
     // The frame's open calls go back on the stack above the resumer's while it runs
-    const auto base{calls_.size()};
-    calls_.insert(calls_.end(), frame.calls.begin(), frame.calls.end());
+    const auto base{c_.calls_.size()};
+    c_.calls_.insert(c_.calls_.end(), frame.calls.begin(), frame.calls.end());
     frame.calls.clear();
-    const auto outer_frame{std::exchange(running_frame_, id)};
-    const auto outer_depth{std::exchange(runtime_depth_base_, frame.runtime_depth_base)};
+    const auto outer_frame{std::exchange(c_.running_frame_, id)};
+    const auto outer_depth{std::exchange(c_.runtime_depth_base_, frame.runtime_depth_base)};
     frame.request = request;
     // A body runs under its own limits, starting from its first resumer's
-    const auto limits{limits_};
-    if (frame.at != continuation::state::FRESH) { limits_ = frame.limits; }
+    const auto limits{c_.limits_};
+    if (frame.at != continuation::state::FRESH) { c_.limits_ = frame.limits; }
     // An `async fn`'s body returns its output while it runs, as its runtime analysis has it
     auto* const returns{frame.fn->return_type.get()};
     if (frame.gen->kind == frame_kind::ASYNC) { frame.fn->return_type = frame.gen->yields; }
 
     if (frame.at == continuation::state::FRESH) {
         frame.at     = continuation::state::RUNNING;
-        frame.thread = stdx::box<stack_thread>::make([this, &frame, id](const std::stop_token&) {
+        frame.thread = stdx::box<stack_thread>::make([&c = c_, &frame, id](const std::stop_token&) {
 #ifdef GHOTI_DEBUG
             stack_thread::name_current(fmt::format("ghoti-comptime-frame-{}", id));
 #else
             DISCARD(id);
 #endif
             {
-                analyzer body{*this, *frame.fn->owner, *frame.fn};
+                analyzer body{c, *frame.fn->owner, *frame.fn};
                 body.enter_frame(*frame.gen, frame.request.context);
                 const auto& at{frame.fn->owner->uir->src_of(frame.fn->func)};
                 auto        output{body.eval_call(frame.args)};
-                frame.handed = generators{body}.finished_frame(*frame.gen, std::move(output), at);
+                frame.handed =
+                    analysis::generators{body}.finished_frame(*frame.gen, std::move(output), at);
             }
-            end_frame_allocs();
+            comp::frames{c}.end_frame_allocs();
             frame.at = continuation::state::FINISHED;
             frame.to_resumer.release();
         });
@@ -121,24 +135,24 @@ auto compilation::resume_frame(u32            id,
     }
     frame.to_resumer.acquire();
     frame.fn->return_type = returns;
-    frame.limits          = limits_;
-    limits_               = limits;
+    frame.limits          = c_.limits_;
+    c_.limits_            = limits;
     // A finished frame's thread is done, so it's joined and the frame stops counting
     if (frame.at == continuation::state::FINISHED) {
         frame.thread = stdx::box<stack_thread>{};
         frame.args.clear();
-        --live_frames_;
+        --c_.live_frames_;
     }
 
-    frame.calls.assign(calls_.begin() + static_cast<isize>(base), calls_.end());
-    calls_.erase(calls_.begin() + static_cast<isize>(base), calls_.end());
-    running_frame_      = outer_frame;
-    runtime_depth_base_ = outer_depth;
+    frame.calls.assign(c_.calls_.begin() + static_cast<isize>(base), c_.calls_.end());
+    c_.calls_.erase(c_.calls_.begin() + static_cast<isize>(base), c_.calls_.end());
+    c_.running_frame_      = outer_frame;
+    c_.runtime_depth_base_ = outer_depth;
     return frame.handed;
 }
 
-auto compilation::suspend_frame(operand value) -> resume_request {
-    auto& frame{*continuations_[*running_frame_]};
+auto comp::frames::suspend_frame(operand value) -> resume_request {
+    auto& frame{*c_.continuations_[*c_.running_frame_]};
     frame.handed = value;
     frame.at     = continuation::state::SUSPENDED;
     frame.to_resumer.release();
@@ -146,9 +160,9 @@ auto compilation::suspend_frame(operand value) -> resume_request {
     return frame.request;
 }
 
-auto compilation::end_frame_allocs() -> void {
-    for (auto& alloc : allocs_) {
-        if (alloc.owner != running_frame_ || alloc.lasting || alloc.serial == ENDED_ALLOC) {
+auto comp::frames::end_frame_allocs() -> void {
+    for (auto& alloc : c_.allocs_) {
+        if (alloc.owner != c_.running_frame_ || alloc.lasting || alloc.serial == ENDED_ALLOC) {
             continue;
         }
         alloc = comptime_alloc{.type                = stdx::none,
@@ -160,8 +174,8 @@ auto compilation::end_frame_allocs() -> void {
     }
 }
 
-auto compilation::holds_comptime_frame(ip::index value) -> bool {
-    const auto& pool{constants()};
+auto comp::frames::holds_comptime_frame(ip::index value) -> bool {
+    const auto& pool{c_.constants()};
     if (pool.is_type(value)) { return false; }
     const auto& data{pool.value_at(value).data};
     if (data.is<ip::frame_value>()) { return true; }

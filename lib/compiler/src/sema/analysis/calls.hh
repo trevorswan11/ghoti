@@ -1,6 +1,21 @@
 #pragma once
 
+#include <functional>
+#include <vector>
+
+#include <gsl/span>
+#include <stdx/option.hh>
+#include <stdx/types.hh>
+#include <string_view>
+
+#include "compiler/gir/instruction.hh"
 #include "compiler/sema/analysis/analyzer.hh"
+#include "compiler/sema/analysis/compilation.hh"
+#include "compiler/sema/analysis/instance.hh"
+#include "compiler/sema/analysis/operand.hh"
+#include "compiler/sema/analysis/result.hh"
+#include "compiler/sema/type.hh"
+#include "compiler/sema/uir/uir.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -95,5 +110,23 @@ class calls {
   private:
     analyzer& a_;
 };
+
+namespace comp {
+
+class calls {
+  public:
+    explicit calls(compilation& c) noexcept : c_{c} {}
+
+    // Reports each `@call` modifier its call can't honor
+    auto check_call_modifiers() -> void;
+
+  private:
+    auto check_call_modifier(const modified_call& site) -> void;
+
+  private:
+    compilation& c_;
+};
+
+} // namespace comp
 
 } // namespace ghoti::sema::analysis

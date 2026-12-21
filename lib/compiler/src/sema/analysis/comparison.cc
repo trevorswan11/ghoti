@@ -10,6 +10,7 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
+#include "calls.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/helpers.hh"
@@ -23,11 +24,10 @@
 #include "compiler/sema/type/conversions.hh"
 #include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "conformance.hh"
 #include "support/big_int.hh"
 #include "support/diagnostic.hh"
 #include "support/int128.hh"
-
-#include "calls.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -127,7 +127,7 @@ auto comparisons::compare_through_interfaces(tag               t,
     const bool equality{t == tag::cmp_eq || t == tag::cmp_ne};
     auto&      iface{*TRY(
         a_.comp_.prelude_type(equality ? "PartialEquatable" : "PartialComparable", a_.u_, src))};
-    if (!TRY(a_.comp_.implements(lhs_type, iface))) {
+    if (!TRY(comp::conformance{a_.comp_}.implements(lhs_type, iface))) {
         auto&       named{lhs_elem ? *lhs_elem : lhs_type};
         const auto& ctx{a_.comp_.ctx()};
         const auto  iface_name{equality ? "PartialEquatable" : "PartialComparable"};
@@ -136,7 +136,7 @@ auto comparisons::compare_through_interfaces(tag               t,
         if (const auto fields{sema::structural_of(lhs_type)}) {
             for (usize i{0}; i < fields->fields.size(); ++i) {
                 auto& field{fields->type_at(i)};
-                if (TRY(a_.comp_.implements(field, iface))) { continue; }
+                if (TRY(comp::conformance{a_.comp_}.implements(field, iface))) { continue; }
                 const auto at_fault{fields->is_tuple
                                         ? fmt::format("element {}", i)
                                         : fmt::format("field '{}'", fields->field_names[i])};

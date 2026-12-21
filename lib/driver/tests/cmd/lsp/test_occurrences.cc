@@ -19,6 +19,8 @@
 #include "helpers/lsp_session.hh"
 #include "support/diagnostic.hh"
 #include "support/test.hh"
+#include <catch2/catch_message.hpp>
+#include <gsl/pointers>
 
 namespace ghoti::tests {
 

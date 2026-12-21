@@ -1,6 +1,7 @@
 #include "match.hh"
 
 #include <algorithm>
+#include <iterator>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -38,12 +39,12 @@
 #include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/type/numbers.hh"
 #include "compiler/sema/uir/uir.hh"
-#include "support/big_int.hh"
-#include "support/int128.hh"
-#include "support/string_utils.hh"
-
 #include "index.hh"
 #include "packed.hh"
+#include "support/big_int.hh"
+#include "support/diagnostic.hh"
+#include "support/int128.hh"
+#include "support/string_utils.hh"
 
 namespace ghoti::sema::analysis {
 

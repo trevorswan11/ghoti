@@ -19,6 +19,7 @@
 #include <stdx/utility.hh>
 
 #include "compiler/ast/expression.hh"
+#include "compiler/ast/id.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/segment.hh"
 #include "compiler/ip/index.hh"
@@ -26,6 +27,7 @@
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/helpers.hh"
+#include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/messages.hh"
 #include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/operand.hh"
@@ -35,8 +37,9 @@
 #include "compiler/sema/type.hh"
 #include "compiler/sema/type/conversions.hh"
 #include "compiler/sema/uir/uir.hh"
-
+#include "conformance.hh"
 #include "generators.hh"
+#include "support/diagnostic.hh"
 #include "unwrap.hh"
 
 namespace ghoti::sema::analysis {
@@ -799,8 +802,8 @@ auto analyzer::check_return_bound(sema::type& ret, const source& src) -> result<
                                             "`{}`",
                                             ctx.type_display_name(iface)));
         }
-        if (TRY(comp_.implements(ret, iface))) { continue; }
-        const auto why{TRY(comp_.unmet_binding(ret, iface))};
+        if (TRY(comp::conformance{comp_}.implements(ret, iface))) { continue; }
+        const auto why{TRY(comp::conformance{comp_}.unmet_binding(ret, iface))};
         const auto name{fn_->source_name.empty() ? std::string{m.string(m.decl_at(fn_->decl).name)}
                                                  : fn_->source_name};
         return comp_.report(u_,

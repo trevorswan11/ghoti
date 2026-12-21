@@ -8,8 +8,9 @@
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Type.h>
 #include <llvm/Support/Casting.h>
-#include <stdx/arena.hh>
+#include <stdx/types.hh>
 
+#include "compiler/arena.hh"
 #include "compiler/codegen/type_translator.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/type_pool.hh"

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <fmt/format.h>
+#include <gsl/pointers>
 #include <gsl/span>
 #include <gsl/util>
 #include <stdx/assert.hh>
@@ -16,9 +17,12 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "attributes.hh"
+#include "callables.hh"
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/codegen/target.hh"
+#include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/layout.hh"
 #include "compiler/ip/index.hh"
@@ -31,6 +35,7 @@
 #include "compiler/sema/analysis/messages.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
+#include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/fixes.hh"
 #include "compiler/sema/type.hh"
@@ -41,18 +46,16 @@
 #include "compiler/sema/type/vectors.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
-#include "support/big_int.hh"
-#include "support/diagnostic.hh"
-#include "support/int128.hh"
-
-#include "attributes.hh"
-#include "callables.hh"
+#include "decls.hh"
 #include "heap_bytes.hh"
 #include "index.hh"
 #include "init.hh"
 #include "iteration.hh"
 #include "math.hh"
 #include "packed.hh"
+#include "support/big_int.hh"
+#include "support/diagnostic.hh"
+#include "support/int128.hh"
 #include "types.hh"
 #include "vectors.hh"
 
@@ -2478,9 +2481,9 @@ auto analyzer::analyze_decl_val(inst_id inst, bool as_place) -> result<operand> 
     }
     // A revised module's declaration is analyzed where its old unit wrote it
     const auto [home, at]{comp_.home_of(u_, decl)};
-    const auto value{TRY(in_impl    ? comp_.analyze_impl_decl(*in_impl, at, src)
-                         : in_scope ? comp_.analyze_member(*in_scope, at, src)
-                                    : comp_.analyze_decl(*home, at, src))};
+    const auto value{TRY(in_impl    ? comp::decls{comp_}.analyze_impl_decl(*in_impl, at, src)
+                         : in_scope ? comp::decls{comp_}.analyze_member(*in_scope, at, src)
+                                    : comp::decls{comp_}.analyze_decl(*home, at, src))};
     attributes{*this}.warn_deprecated_decl(*home, at, src);
     // A sibling member's address names its global, as `T.member`'s does
     if (const auto g{value.as_opt<global_const>()}; g && (in_impl || in_scope)) {

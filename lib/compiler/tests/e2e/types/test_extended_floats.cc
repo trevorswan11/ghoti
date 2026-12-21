@@ -1,15 +1,12 @@
 #include <string>
 #include <string_view>
-#include <utility>
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
-#include <llvm/IR/Verifier.h>
 
-#include "compiler/sema/error.hh"
 #include "ghoti/config.h"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"

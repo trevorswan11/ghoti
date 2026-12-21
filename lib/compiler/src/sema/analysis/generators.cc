@@ -19,6 +19,8 @@
 #include <stdx/utility.hh>
 
 #include "compiler/ast/attributes.hh"
+#include "compiler/ast/expression.hh"
+#include "compiler/ast/statement.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/builder.hh"
 #include "compiler/gir/function.hh"
@@ -26,9 +28,11 @@
 #include "compiler/gir/layout.hh"
 #include "compiler/gir/place.hh"
 #include "compiler/gir/split.hh"
+#include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
+#include "compiler/sema/analysis/continuation.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/operand.hh"
@@ -39,8 +43,10 @@
 #include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/type/ownership.hh"
 #include "compiler/sema/uir/uir.hh"
-
+#include "conformance.hh"
+#include "frames.hh"
 #include "init.hh"
+#include "support/diagnostic.hh"
 #include "unwrap.hh"
 
 namespace ghoti::sema::analysis {
@@ -143,49 +149,50 @@ auto generators::prelude_instance(std::string_view                              
     return &type;
 }
 
-auto compilation::make_generator(analyzer&        sig,
-                                 const unit&      u,
-                                 std::string_view name,
-                                 sema::type&      yields,
-                                 frame_kind       frame_of,
-                                 const source&    src) -> result<gsl::not_null<generator_info*>> {
+auto comp::generators::make_generator(analyzer&        sig,
+                                      const unit&      u,
+                                      std::string_view name,
+                                      sema::type&      yields,
+                                      frame_kind       frame_of,
+                                      const source& src) -> result<gsl::not_null<generator_info*>> {
     const bool returns{frame_of == frame_kind::ASYNC};
     const bool polled{frame_of != frame_kind::GEN};
     const auto kind{yields.get_kind()};
     if (kind == sema::type_kind::AUTO) {
-        return report(u,
-                      src,
-                      sema::error::TYPE_MISMATCH,
-                      fmt::format("An `{} fn` names the type it {}, which its body can't infer",
-                                  keywords_of(frame_of),
-                                  returns ? "returns" : "yields"));
+        return c_.report(u,
+                         src,
+                         sema::error::TYPE_MISMATCH,
+                         fmt::format("An `{} fn` names the type it {}, which its body can't infer",
+                                     keywords_of(frame_of),
+                                     returns ? "returns" : "yields"));
     }
     const bool nothing{kind == sema::type_kind::VOID_ && !returns};
     if (nothing || kind == sema::type_kind::NORETURN ||
         (!sema::is_value_type(kind) && kind != sema::type_kind::VOID_) ||
         sema::is_comptime_numeric(kind) || sema::holds_type_values(yields)) {
-        return report(u,
-                      src,
-                      sema::error::TYPE_MISMATCH,
-                      fmt::format("An `{} fn` {} values at runtime, which '{}' has none of",
-                                  keywords_of(frame_of),
-                                  returns ? "returns" : "yields",
-                                  ctx_.type_display_name(yields)));
+        return c_.report(u,
+                         src,
+                         sema::error::TYPE_MISMATCH,
+                         fmt::format("An `{} fn` {} values at runtime, which '{}' has none of",
+                                     keywords_of(frame_of),
+                                     returns ? "returns" : "yields",
+                                     c_.ctx_.type_display_name(yields)));
     }
 
-    auto&            frame{ctx_.make_frame(name)};
-    auto&            option{*TRY(sig.option_type(yields, src))};
-    auto& resumed{polled ? *TRY(generators{sig}.prelude_instance("Poll", {&option}, src)) : option};
+    auto& frame{c_.ctx_.make_frame(name)};
+    auto& option{*TRY(sig.option_type(yields, src))};
+    auto& resumed{polled ? *TRY(analysis::generators{sig}.prelude_instance("Poll", {&option}, src))
+                         : option};
     std::string_view made_by{frame_of == frame_kind::GEN     ? "Generator"
                              : frame_of == frame_kind::ASYNC ? "AsyncFrame"
                                                              : "AsyncGenerator"};
-    auto&            made{*TRY(generators{sig}.prelude_instance(made_by, {&frame, &yields}, src))};
+    auto& made{*TRY(analysis::generators{sig}.prelude_instance(made_by, {&frame, &yields}, src))};
     stdx::option<sema::type&> context;
     if (polled) {
-        context =
-            ctx_.get_reference(sema::types::mut::MUTABLE, *TRY(prelude_type("Context", u, src)));
+        context = c_.ctx_.get_reference(sema::types::mut::MUTABLE,
+                                        *TRY(c_.prelude_type("Context", u, src)));
     }
-    auto& info{*arena_.make<generator_info>(generator_info{
+    auto& info{*c_.arena_.make<generator_info>(generator_info{
         .yields  = &yields,
         .resumed = &resumed,
         .frame   = &frame,
@@ -195,37 +202,38 @@ auto compilation::make_generator(analyzer&        sig,
             fmt::format("{}.resume.{}", name, frame.get_data().as<sema::types::frame_t>().id),
         .kind = frame_of,
     })};
-    generators_.emplace(&frame, &info);
+    c_.generators_.emplace(&frame, &info);
     return &info;
 }
 
-auto compilation::generator_of(const sema::type& frame) const -> stdx::option<generator_info&> {
-    if (const auto found{generators_.find(&frame)}; found != generators_.end()) {
+auto comp::generators::generator_of(const sema::type& frame) const
+    -> stdx::option<generator_info&> {
+    if (const auto found{c_.generators_.find(&frame)}; found != c_.generators_.end()) {
         return *found->second;
     }
     return stdx::none;
 }
 
-auto compilation::settle_on_demand(instance& fn) -> void {
+auto comp::generators::settle_on_demand(instance& fn) -> void {
     auto& gen{*fn.generator};
-    gen.frame->get_data().as<sema::types::frame_t>().storage->on_demand = [this, &fn] {
+    gen.frame->get_data().as<sema::types::frame_t>().storage->on_demand = [&c = c_, &fn] {
         auto& frame{*fn.generator->frame};
-        if (!fn.analyzed) { DISCARD(analyze_body(fn)); }
+        if (!fn.analyzed) { DISCARD(c.analyze_body(fn)); }
         if (sema::frame_layout(frame)) { return; }
 
         // Measured while its own body is analyzed, or after that failed: it's empty, and wrong
         if (fn.analyzed && !fn.generator->failed) {
-            DISCARD(report(*fn.owner,
-                           fn.owner->uir->src_of(fn.func),
-                           sema::error::TYPE_MISMATCH,
-                           fmt::format("'{}' needs its own size while its body is analyzed",
-                                       fn.source_name.empty() ? fn.symbol : fn.source_name)));
+            DISCARD(c.report(*fn.owner,
+                             fn.owner->uir->src_of(fn.func),
+                             sema::error::TYPE_MISMATCH,
+                             fmt::format("'{}' needs its own size while its body is analyzed",
+                                         fn.source_name.empty() ? fn.symbol : fn.source_name)));
         }
-        sema::settle_frame(frame, ctx_.get_tuple({}, true));
+        sema::settle_frame(frame, c.ctx_.get_tuple({}, true));
     };
 }
 
-auto compilation::analyze_generator(instance& fn, gir::function& constructor) -> result<void> {
+auto comp::generators::analyze_generator(instance& fn, gir::function& constructor) -> result<void> {
     auto&       gen{*fn.generator};
     const auto& src{fn.owner->uir->src_of(fn.func)};
     // A closure's environment is an argument like any other, kept in the frame first
@@ -236,28 +244,29 @@ auto compilation::analyze_generator(instance& fn, gir::function& constructor) ->
     arguments.insert(arguments.end(), fn.params.begin(), fn.params.end());
 
     // Each resume passes the frame, whether it's cancelling, and an `async fn`'s context
-    auto& address{ctx_.get_pointer(sema::types::mut::MUTABLE, ctx_.get_int(8, false))};
-    auto& boolean{ctx_.get_builtin_resolved_type(sema::type_kind::BOOL)};
+    auto& address{c_.ctx_.get_pointer(sema::types::mut::MUTABLE, c_.ctx_.get_int(8, false))};
+    auto& boolean{c_.ctx_.get_builtin_resolved_type(sema::type_kind::BOOL)};
     std::vector<gsl::not_null<sema::type*>> passed{&address, &boolean};
     if (gen.context) { passed.emplace_back(&*gen.context); }
 
     // A function type keeps its parameter list, so the list lives in the pool
     const auto signature{[&](gsl::span<const gsl::not_null<sema::type*>> extra) -> sema::type& {
-        auto params{ctx_.pool.get_many_unsafe(passed.size() + extra.size())};
+        auto params{c_.ctx_.pool.get_many_unsafe(passed.size() + extra.size())};
         std::ranges::copy(passed, params.begin());
         std::ranges::copy(extra, params.begin() + static_cast<idiff>(passed.size()));
-        return ctx_.get_function(params, *gen.resumed, false, ast::calling_convention::AUTO, false);
+        return c_.ctx_.get_function(
+            params, *gen.resumed, false, ast::calling_convention::AUTO, false);
     }};
 
     // The body suspends at each `yield` or `.await`, and is split into what `@resume` calls
     gir::function body{
-        arena_, constants(), fmt::format("{}.body", fn.symbol), signature(arguments)};
+        c_.arena_, c_.constants(), fmt::format("{}.body", fn.symbol), signature(arguments)};
     {
         // An `async fn`'s body returns its output, which each `return` wraps in `Poll`
         auto* const returns{fn.return_type.get()};
         if (gen.kind == frame_kind::ASYNC) { fn.return_type = gen.yields; }
         const auto restore{gsl::finally([&] { fn.return_type = returns; })};
-        analyzer   a{*this, *fn.owner, fn, body};
+        analyzer   a{c_, *fn.owner, fn, body};
         a.generate(gen);
         if (const auto analyzed{a.analyze_function()}; !analyzed) {
             gen.failed = true;
@@ -265,14 +274,14 @@ auto compilation::analyze_generator(instance& fn, gir::function& constructor) ->
         }
     }
 
-    auto& resume{gir_.add_function(gen.resume_symbol, signature({}))};
+    auto& resume{c_.gir_.add_function(gen.resume_symbol, signature({}))};
     resume.set_calling_conv(ast::calling_convention::AUTO);
     resume.set_source_file(fn.owner->source->path.string());
     DISCARD(resume.add_param("frame", address));
     DISCARD(resume.add_param("cancelling", boolean));
     if (gen.context) { DISCARD(resume.add_param("cx", *gen.context)); }
     // What the frame keeps is measured to share space, but not a frame that would hold itself
-    const auto layout{codegen::type_layout::resolve(ctx_.target_opts.triple_str)};
+    const auto layout{codegen::type_layout::resolve(c_.ctx_.target_opts.triple_str)};
     const auto measure{[&](const sema::type& type) -> stdx::option<gir::measured> {
         ankerl::unordered_dense::set<const sema::type*> seen;
         if (holds_frame(type, *gen.frame) || !measurable(type, seen)) { return stdx::none; }
@@ -282,21 +291,21 @@ auto compilation::analyze_generator(instance& fn, gir::function& constructor) ->
     // What the body places stays in its frame, and it returns no result slot of its own
     gir::place_results(body, {.result_slot = false});
     const auto split{gir::split(
-        body, resume, ctx_, [&](gir::builder& b) { return emit_finished(b, gen); }, measure)};
+        body, resume, c_.ctx_, [&](gir::builder& b) { return emit_finished(b, gen); }, measure)};
     if (holds_frame(split.layout, *gen.frame)) {
         gen.failed = true;
         const auto name{fn.source_name.empty() ? fn.symbol : fn.source_name};
-        return report(*fn.owner,
-                      src,
-                      sema::error::TYPE_MISMATCH,
-                      gen.kind != frame_kind::GEN
-                          ? fmt::format("'{}' awaits a call of itself, so its frame would hold "
-                                        "itself; await a `&mut dyn builtin.Future` whose frame "
-                                        "the caller allocates instead",
-                                        name)
-                          : fmt::format("'{}' keeps a generator of its own across a `yield`, so "
-                                        "its frame would hold itself",
-                                        name));
+        return c_.report(*fn.owner,
+                         src,
+                         sema::error::TYPE_MISMATCH,
+                         gen.kind != frame_kind::GEN
+                             ? fmt::format("'{}' awaits a call of itself, so its frame would hold "
+                                           "itself; await a `&mut dyn builtin.Future` whose frame "
+                                           "the caller allocates instead",
+                                           name)
+                             : fmt::format("'{}' keeps a generator of its own across a `yield`, so "
+                                           "its frame would hold itself",
+                                           name));
     }
     // Measured while the body was analyzed, it already reported why and settled as empty
     if (gen.frame->get_data().as<sema::types::frame_t>().storage->layout) {
@@ -306,10 +315,10 @@ auto compilation::analyze_generator(instance& fn, gir::function& constructor) ->
 
     // Hover shows what a call of a declared, non-generic one gives
     const auto& declared{fn.owner->uir->decl_at(fn.decl)};
-    if (indexing(*fn.owner) && fn.bindings.empty() && !fn.env && declared.node) {
+    if (c_.indexing(*fn.owner) && fn.bindings.empty() && !fn.env && declared.node) {
         auto& m{*fn.owner->source};
         if (const auto stmt{m.ast.get_as_opt<ast::decl_stmt>(*declared.node)}) {
-            note_future(m, ast::node_id{stmt->name}, gen);
+            c_.note_future(m, ast::node_id{stmt->name}, gen);
         }
     }
 
@@ -317,13 +326,14 @@ auto compilation::analyze_generator(instance& fn, gir::function& constructor) ->
     gir::builder b{constructor, constructor.add_segment()};
     auto&        made{*gen.type};
     const auto   slot{b.emit_alloca(made)};
-    DISCARD(b.emit_store(slot, gir::value{constants().intern(ip::zero_value{}, made), made}));
+    DISCARD(b.emit_store(slot, gir::value{c_.constants().intern(ip::zero_value{}, made), made}));
     const auto& fields{made.get_data().as<sema::types::struct_t>()};
-    auto&       usize_type{ctx_.get_builtin_resolved_type(sema::type_kind::USIZE)};
+    auto&       usize_type{c_.ctx_.get_builtin_resolved_type(sema::type_kind::USIZE)};
     const auto  frame_at{b.emit_get_element_ptr(
         gir::value{slot, made},
-        {gir::value{constants().intern(u64{named_field(fields.field_names, "frame")}, usize_type),
-                    usize_type}},
+        {gir::value{
+            c_.constants().intern(u64{named_field(fields.field_names, "frame")}, usize_type),
+            usize_type}},
         *gen.frame)};
     for (usize i{0}; i < arguments.size(); ++i) {
         auto&      type{*arguments[i]};
@@ -331,7 +341,7 @@ auto compilation::analyze_generator(instance& fn, gir::function& constructor) ->
         const auto param{constructor.add_param(name, type).id};
         const auto field{b.emit_get_element_ptr(
             gir::value{frame_at, split.layout},
-            {gir::value{constants().intern(u64{split.param_fields[i]}, usize_type), usize_type}},
+            {gir::value{c_.constants().intern(u64{split.param_fields[i]}, usize_type), usize_type}},
             type)};
         DISCARD(b.emit_store(field, gir::value{param, type}));
     }
@@ -605,7 +615,7 @@ auto generators::await_fixes(sema::type&       from,
 
 auto generators::is_stream(sema::type& t, const source& src) -> result<bool> {
     auto& stream{*TRY(a_.comp_.prelude_type("Stream", a_.u_, src))};
-    return dyn_meets(t, stream) || TRY(a_.comp_.implements(t, stream));
+    return dyn_meets(t, stream) || TRY(comp::conformance{a_.comp_}.implements(t, stream));
 }
 
 auto generators::analyze_await_iterables(inst_id inst) -> result<operand> {
@@ -633,7 +643,7 @@ auto generators::analyze_await_iterables(inst_id inst) -> result<operand> {
 
         // An iterator's items come one call at a time, which a plain loop takes
         auto&      iterator{*TRY(a_.comp_.prelude_type("Iterator", a_.u_, at))};
-        const bool iterates{TRY(a_.comp_.implements(walked, iterator))};
+        const bool iterates{TRY(comp::conformance{a_.comp_}.implements(walked, iterator))};
         DISCARD(a_.comp_.report(
             a_.u_,
             at,
@@ -700,7 +710,7 @@ auto generators::builtin_resume(gsl::span<const ref> args, const source& src) ->
     if (args.empty()) { TRY(a_.expect_arity(args, 2, src)); }
     const auto frame{TRY(a_.resolve_value(args[0], src))};
     const auto pointee{sema::pointee_of(a_.type_of(frame))};
-    const auto gen{pointee ? a_.comp_.generator_of(*pointee) : stdx::none};
+    const auto gen{pointee ? comp::generators{a_.comp_}.generator_of(*pointee) : stdx::none};
     if (!gen) {
         return a_.comp_.report(a_.u_,
                                src,
@@ -794,13 +804,13 @@ auto generators::comptime_resume(const operand&       frame,
             TRY(a_.coerce_to(TRY(a_.resolve_value(args[2], src)), *gen.context, src, {}))};
         request.context = TRY(a_.require_comptime(cx, src));
     }
-    return a_.comp_.resume_frame(handle->continuation, request, a_.u_, src);
+    return comp::frames{a_.comp_}.resume_frame(handle->continuation, request, a_.u_, src);
 }
 
 auto generators::comptime_suspend(const operand&           value,
                                   gsl::span<const inst_id> cancel_body,
                                   bool                     cleanup) -> result<bool> {
-    const auto request{a_.comp_.suspend_frame(value)};
+    const auto request{comp::frames{a_.comp_}.suspend_frame(value)};
     // The analysis is ending, so the frame unwinds without running anything more
     if (request.tear_down) { return stdx::err{stop::POISON}; }
     if (request.context) { a_.frame_context_ = request.context; }
@@ -880,7 +890,7 @@ auto generators::comptime_await(ref                      operand_ref,
     const auto& poll_union{resumed.get_data().as<sema::types::union_t>()};
     const auto  pending{TRY(initializers{a_}.union_of(
         resumed, named_field(poll_union.field_names, "pending"), a_.void_value(), src))};
-    const auto ready_payload{[&](ip::index polled) -> stdx::option<ip::index> {
+    const auto  ready_payload{[&](ip::index polled) -> stdx::option<ip::index> {
         const auto un{known_as<ip::union_value>(pool, polled)};
         if (!un || un->active_field != "ready") { return stdx::none; }
         return un->payload.empty() ? pool.intern(ip::void_value{}, output) : un->payload.front();

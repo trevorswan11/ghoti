@@ -1,14 +1,11 @@
 #pragma once
 
-#include <filesystem>
 #include <iostream>
 #include <ostream>
 #include <string>
 #include <utility>
 #include <vector>
 
-#include <gsl/span>
-#include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>

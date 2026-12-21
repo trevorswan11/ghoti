@@ -64,9 +64,9 @@ auto generator::emit_defers(usize height, stdx::option<ref> residual) -> void {
 auto generator::emit_defer(const defer_entry& entry, stdx::option<ref> residual) -> void {
     // The copy sees what was declared when the defer was written, not what came after it
     hidden_.emplace_back(entry.visible_seq, seq_);
-    auto&      state{functions_.back()};
-    const auto floor{std::exchange(state.target_floor, state.targets.size())};
-    const auto was_in_defer{std::exchange(state.in_defer, true)};
+    auto&         state{functions_.back()};
+    const auto    floor{std::exchange(state.target_floor, state.targets.size())};
+    const auto    was_in_defer{std::exchange(state.in_defer, true)};
     const inst_id first{out_.instruction_count()};
     const auto    restore{gsl::finally([&, this] {
         hidden_.pop_back();

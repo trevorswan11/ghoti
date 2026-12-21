@@ -30,8 +30,8 @@
 #include "support/int128.hh"
 
 namespace ghoti::ast { struct explicit_array_type; } // namespace ghoti::ast
-namespace ghoti::ip { class pool; } // namespace ghoti::ip
-namespace ghoti::mod { struct module_t; } // namespace ghoti::mod
+namespace ghoti::ip { class pool; }                  // namespace ghoti::ip
+namespace ghoti::mod { struct module_t; }            // namespace ghoti::mod
 
 namespace ghoti::sema {
 

@@ -39,6 +39,7 @@
 #include "compiler/syntax/token_type.hh"
 #include "compiler/syntax/trvia.hh"
 #include "support/diagnostic.hh"
+#include <gsl/span>
 
 namespace ghoti::ast {
 

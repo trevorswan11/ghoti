@@ -7,7 +7,6 @@
 #include <ostream>
 #include <stop_token>
 #include <string>
-#include <thread>
 #include <vector>
 
 #include <ankerl/unordered_dense.h>

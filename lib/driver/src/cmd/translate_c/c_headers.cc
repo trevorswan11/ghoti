@@ -6,7 +6,6 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <utility>
 #include <vector>
 
 #include <fmt/format.h>
@@ -26,6 +25,7 @@
 #include "support/file_cache.hh"
 #include "support/string_utils.hh"
 #include "support/subprocess.hh"
+#include "translate_c/model.hh"
 #include "translate_c/reader.hh"
 #include "translate_c/writer.hh"
 

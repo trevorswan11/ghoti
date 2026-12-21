@@ -1,4 +1,3 @@
-#include <algorithm>
 #include <string_view>
 
 #include <catch2/catch_message.hpp>

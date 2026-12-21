@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <iostream> // IWYU pragma: keep
 #include <string>
 #include <string_view>
@@ -12,6 +13,7 @@
 #include <fmt/format.h>
 #include <fmt/ostream.h>
 #include <gsl/pointers>
+#include <gsl/span>
 #include <stdx/assert.hh>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
@@ -20,10 +22,15 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "bounded_bodies.hh"
+#include "calls.hh"
+#include "compiler/ast/expression.hh"
+#include "compiler/ast/id.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/const_value.hh"
 #include "compiler/gir/function.hh"
+#include "compiler/gir/instruction.hh"
 #include "compiler/gir/layout.hh"
 #include "compiler/gir/module.hh"
 #include "compiler/gir/place.hh"
@@ -35,6 +42,7 @@
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/instance.hh"
+#include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/astgen/astgen.hh"
@@ -43,14 +51,26 @@
 #include "compiler/sema/error.hh"
 #include "compiler/sema/peer_type.hh"
 #include "compiler/sema/sema.hh"
+#include "compiler/sema/suppressions.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/type/ownership.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/sema/unused.hh"
+#include "compiler/sema/warnings.hh"
 #include "compiler/syntax/builtins.hh"
+#include "decls.hh"
+#include "entry.hh"
+#include "frames.hh"
+#include "generators.hh"
+#include "generics.hh"
+#include "impls.hh"
+#include "revision.hh"
+#include "support/big_int.hh"
 #include "support/diagnostic.hh"
+#include "support/float128.hh"
 #include "support/float_math.hh"
+#include "support/int128.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -134,7 +154,7 @@ compilation::compilation(sema::context&         ctx,
         add_unit(*lowered.source, lowered.result.uir);
     }
     for (const auto& revised : prog.revised) {
-        if (!add_revision(revised)) { misfit_ = true; }
+        if (!comp::revisions{*this}.add_revision(revised)) { misfit_ = true; }
     }
 }
 
@@ -159,7 +179,7 @@ auto compilation::prelude_decl(std::string_view name, const unit& user, const so
     const auto& u{*units_[*prelude_unit_]};
     for (const auto decl : u.uir->root_namespace().decls) {
         if (u.uir->string(u.uir->decl_at(decl).name) == name) {
-            return analyze_decl(u, decl, *u.uir->decl_at(decl).node);
+            return comp::decls{*this}.analyze_decl(u, decl, *u.uir->decl_at(decl).node);
         }
     }
 
@@ -224,7 +244,7 @@ auto compilation::math_kernel(math_function    function,
     const auto& u{*units_[*loaded]};
     for (const auto decl : u.uir->root_namespace().decls) {
         if (u.uir->string(u.uir->decl_at(decl).name) != name) { continue; }
-        const auto value{TRY(analyze_decl(u, decl, *u.uir->decl_at(decl).node))};
+        const auto value{TRY(comp::decls{*this}.analyze_decl(u, decl, *u.uir->decl_at(decl).node))};
         const auto fn{value.as_opt<function_ref>()};
         ASSERT(fn, "every math kernel is a function");
         return fn->fn;
@@ -248,7 +268,7 @@ auto compilation::prelude_function(std::string_view name, const unit& user, cons
                 (d.has(decl_flags::EXTERN) && !d.value_body)) {
                 continue;
             }
-            const auto value{TRY(analyze_decl(u, candidate.decl, *d.node))};
+            const auto value{TRY(comp::decls{*this}.analyze_decl(u, candidate.decl, *d.node))};
             if (const auto fn{value.as_opt<function_ref>()}) {
                 request_body(*fn->fn);
                 return fn->fn;
@@ -282,10 +302,10 @@ auto compilation::run(bool keep) -> outcome {
     }
     analyze_roots();
     drain_queue();
-    check_bounded_generics();
+    comp::bounded_bodies{*this}.check_bounded_generics();
     report_unused();
     // A frame still suspended once analysis ends can't be resumed by anything
-    tear_down_frames();
+    comp::frames{*this}.tear_down_frames();
     finish_indexes();
     if (cancelled()) {
         return outcome{.gir = stdx::none, .diagnostics = sema::diagnostics{}, .cancelled = true};
@@ -294,8 +314,8 @@ auto compilation::run(bool keep) -> outcome {
         return outcome{.gir = stdx::none, .diagnostics = sema::diagnostics{}, .misfit = true};
     }
     check_main_visibility();
-    check_call_modifiers();
-    apply_exports();
+    comp::calls{*this}.check_call_modifiers();
+    comp::entry{*this}.apply_exports();
     stdx::option<std::string> c_header;
     if (ctx_.c_header_name && diagnostics_.empty()) {
         c_header = c_header_writer{*this}.write(*ctx_.c_header_name);
@@ -485,19 +505,22 @@ auto compilation::analyze_roots() -> void {
         // A revised module's impls are its old unit's
         if (revision_of(u)) { continue; }
         for (const auto decl : u.uir->root_namespace().decls) {
-            if (u.uir->decl_at(decl).kind == decl_kind::IMPL) { register_impl(u, decl); }
+            if (u.uir->decl_at(decl).kind == decl_kind::IMPL) {
+                comp::impls{*this}.register_impl(u, decl);
+            }
         }
     }
-    check_impl_coherence();
+    comp::impls{*this}.check_impl_coherence();
 
     // By index, since an analysis can add the math kernels' units, which are analyzed on demand
     const auto roots{units_.size()};
-    const auto tested{ctx_.testing ? test_units() : std::vector<bool>(roots, false)};
+    const auto tested{ctx_.testing ? comp::entry{*this}.test_units()
+                                   : std::vector<bool>(roots, false)};
     for (usize i{inherited_units_}; i < roots; ++i) {
         const auto& u{*units_[i]};
         if (prelude_unit_ && u.index == *prelude_unit_) { continue; }
         if (const auto rev{revision_of(u)}) {
-            analyze_revision(*rev);
+            comp::revisions{*this}.analyze_revision(*rev);
             if (cancelled()) { return; }
             continue;
         }
@@ -510,7 +533,7 @@ auto compilation::analyze_roots() -> void {
                 // A declaration that is only `@compileError(...)` reports where it is used
                 if (is_deferred_error(u, d) || (!checked && !is_lazy_root(u, d))) { break; }
 
-                const auto value{analyze_decl(u, decl, *d.node)};
+                const auto value{comp::decls{*this}.analyze_decl(u, decl, *d.node)};
                 // A generic function has no one symbol to export
                 if (value && d.has(decl_flags::EXPORT) && value->is<generic_ref>()) {
                     DISCARD(report(u,
@@ -521,9 +544,11 @@ auto compilation::analyze_roots() -> void {
                     break;
                 }
                 if (!value || !checked) { break; }
-                if (const auto g{value->as_opt<generic_ref>()}) { note_bounded_generic(*g->fn); }
-                if (const auto type{declared_type(u, d.value_body, *value)}) {
-                    analyze_members(u, *type);
+                if (const auto g{value->as_opt<generic_ref>()}) {
+                    comp::bounded_bodies{*this}.note_bounded_generic(*g->fn);
+                }
+                if (const auto type{comp::decls{*this}.declared_type(u, d.value_body, *value)}) {
+                    comp::decls{*this}.analyze_members(u, *type);
                 }
 
                 break;
@@ -531,11 +556,11 @@ auto compilation::analyze_roots() -> void {
             case decl_kind::IMPORT: break;
             case decl_kind::TEST:
                 if (ctx_.testing && (tested[u.index] || (opts_.test_all && checked))) {
-                    analyze_test(u, decl);
+                    comp::entry{*this}.analyze_test(u, decl);
                 }
                 break;
             case decl_kind::IMPL:
-                if (checked) { analyze_impl_roots(u, decl); }
+                if (checked) { comp::impls{*this}.analyze_impl_roots(u, decl); }
                 break;
             case decl_kind::COMPTIME: {
                 // A top-level statement is checked but never run
@@ -567,7 +592,9 @@ auto compilation::is_lazy_root(const unit& u, const decl& d) const -> bool {
 
 auto compilation::check_main_visibility() -> void {
     // Only an executable's `main` must be `pub`, and one exported as `main` needn't be
-    if (ctx_.testing || !start_unit() || root_unit().source->is_start) { return; }
+    if (ctx_.testing || !comp::entry{*this}.start_unit() || root_unit().source->is_start) {
+        return;
+    }
     const bool exported{std::ranges::any_of(
         exports_, [](const function_export& e) { return e.name == "main" && !e.from_start; })};
     if (exported) { return; }
@@ -950,12 +977,13 @@ auto compilation::analyze_body(instance& fn) -> result<void> {
     gir_fn.set_source_file(fn.owner->source->path.string());
     const auto at{location_of(*fn.owner, fn.owner->uir->src_of(fn.func)).one_based()};
     gir_fn.set_location(static_cast<u32>(at.line), static_cast<u32>(at.column));
-    if (fn.generator) { return analyze_generator(fn, gir_fn); }
+    if (fn.generator) { return comp::generators{*this}.analyze_generator(fn, gir_fn); }
     const auto pattern{fn.return_type->get_data().as_opt<sema::types::ctor_pattern>()};
     analyzer   a{*this, *fn.owner, fn, gir_fn};
     const auto analyzed{a.analyze_function()};
     if (pattern && analyzed && fn.return_type->get_kind() != sema::type_kind::AUTO) {
-        if (const auto why{ctor_pattern_mismatch(*pattern, *fn.return_type)}) {
+        if (const auto why{
+                comp::generics{*this}.ctor_pattern_mismatch(*pattern, *fn.return_type)}) {
             return report(*fn.owner,
                           fn.owner->uir->src_of(fn.func),
                           sema::error::RETURN_TYPE_MISMATCH,

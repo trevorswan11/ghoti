@@ -3,8 +3,12 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <stdx/types.hh>
 
+#include "compiler/arena.hh"
+#include "compiler/ast/ast.hh"
 #include "compiler/syntax/error.hh"
+#include "compiler/syntax/parser.hh"
 #include "helpers/ast.hh"
 
 namespace ghoti::tests {

@@ -7,12 +7,8 @@
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Verifier.h>
 #include <llvm/Support/Casting.h>
-#include <llvm/Support/ManagedStatic.h>
-#include <magic_enum/magic_enum.hpp>
 #include <stdx/enum.hh>
 #include <stdx/memory.hh>
-#include <stdx/option.hh>
-#include <stdx/result.hh>
 #include <stdx/types.hh>
 
 #include "compiler/codegen/backend.hh"

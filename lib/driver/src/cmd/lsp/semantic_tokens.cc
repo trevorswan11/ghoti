@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <filesystem>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <stdx/option.hh>
@@ -257,8 +259,8 @@ auto semantic_token_edits(const std::vector<u32>& before, const std::vector<u32>
            before[before.size() - 1 - suffix] == after[after.size() - 1 - suffix]) {
         ++suffix;
     }
-    const std::vector<u32> inserted(after.begin() + static_cast<std::ptrdiff_t>(prefix),
-                                    after.end() - static_cast<std::ptrdiff_t>(suffix));
+    const std::vector<u32> inserted(after.begin() + static_cast<idiff>(prefix),
+                                    after.end() - static_cast<idiff>(suffix));
     edits.push_back({{"start", prefix},
                      {"deleteCount", before.size() - suffix - prefix},
                      {"data", token_data(inserted)}});

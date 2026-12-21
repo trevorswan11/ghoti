@@ -1,16 +1,16 @@
 #include <string>
 #include <string_view>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <stdx/string.hh>
+#include <stdx/types.hh>
 
 #include "compiler/codegen/opt_level.hh"
 #include "compiler/codegen/target.hh"
-#include "compiler/gir/module.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"
-#include "helpers/gir.hh"
 #include "helpers/sema.hh"
 
 namespace ghoti::tests {

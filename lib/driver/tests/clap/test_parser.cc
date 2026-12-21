@@ -7,9 +7,12 @@
 #include <utility>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
+#include <stdx/option.hh>
+#include <stdx/types.hh>
 
 #include "compiler/codegen/opt_level.hh"
 #include "compiler/codegen/target.hh"

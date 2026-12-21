@@ -9,7 +9,6 @@
 #include "support/file_cache.hh"
 #include "support/path_utils.hh"
 #include "support/tempfile.hh"
-#include "support/test.hh"
 
 namespace ghoti::tests {
 
