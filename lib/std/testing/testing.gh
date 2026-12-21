@@ -697,7 +697,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         let printed = report_of(
             buf[..],
             fn(): Check {
-                let mut a: [40]u32 = undefined;
+                let mut a: [40]u32 = @splat(0);
                 for (0uz..40uz) |i| {
                     a[i] = @intCast(u32, i);
                 }

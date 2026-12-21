@@ -44,7 +44,7 @@ pub const frexp = fn(x: auto): Frexp(@TypeOf(x)) {
     const ones_place = @as(i32, mant_bits) - @as(i32, frac_bits);
     const extra_denorm_shift = 1 - ones_place;
 
-    let mut result: Frexp(T) = undefined;
+    let mut result: Frexp(T) = .{ .significand = undefined, .exponent = undefined };
     let mut v = @bitCast(Int, x);
 
     let m: MantInt = @truncate(v);

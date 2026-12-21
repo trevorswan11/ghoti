@@ -147,7 +147,7 @@ TEST_CASE("a binding of a call or a literal is written in place at O0") {
         const Big = struct { a: [64]u64, b: u64 };
         const lit = fn(x: u64): Big { return .{ .a = @splat(x), .b = x }; };
         const build = fn(x: u64): Big {
-            let mut r: Big = undefined;
+            let mut r: Big = .{ .a = undefined, .b = 0 };
             r.b = x;
             return r;
         };

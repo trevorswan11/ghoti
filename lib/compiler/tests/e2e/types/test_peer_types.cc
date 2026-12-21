@@ -300,8 +300,8 @@ TEST_CASE("a local declared in a loop body reuses one stack slot") {
     // 200000 iterations of a 4 KiB temporary would need 800 MiB of stack otherwise
     CHECK(helpers::compile_and_run(R"(
         let mut flag: bool = true;
-        const big = fn(): [4096]u8 { let mut a: [4096]u8 = undefined; return a; };
-        const small = fn(): [16]u8 { let mut a: [16]u8 = undefined; return a; };
+        const big = fn(): [4096]u8 { let mut a: [4096]u8 = @splat(undefined); return a; };
+        const small = fn(): [16]u8 { let mut a: [16]u8 = @splat(undefined); return a; };
 
         pub const main = fn(): i32 {
             let mut total: usize = 0;

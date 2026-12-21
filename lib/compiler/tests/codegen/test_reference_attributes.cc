@@ -79,7 +79,7 @@ TEST_CASE("a result slot is reachable only through the callee, and writable to i
         const S24 = extern struct { a: i64, b: i64, c: i64 };
         const H = struct { xs: [40]i64, tag: i64 };
         pub const give = fn(tag: i64): H {
-            let mut h: H = undefined;
+            let mut h: H = .{ .xs = undefined, .tag = 0 };
             h.tag = tag;
             return h;
         };

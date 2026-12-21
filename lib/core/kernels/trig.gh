@@ -209,7 +209,7 @@ pub const tan = fn(x: f64, y: f64, odd: bool): f64 {
     let mut w0: f64 = undefined;
     let mut a0: f64 = undefined;
     let mut hx: u32 = undefined;
-    let mut sign: bool = undefined;
+    let mut sign: bool = false;
 
     hx = @intCast(u32, @bitCast(u64, x) >> 32);
     let big = (hx & 0x7fffffff) >= 0x3FE59428; // |x| >= 0.6744

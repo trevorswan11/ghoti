@@ -892,8 +892,9 @@ const ForNext = fn(comptime Cs: type): type {
                 }
             }
             let mut items: ForItems(Cs, false) = undefined;
+            let slots = &mut items;
             unroll for (0..@typeInfo(Cs).struct.fields.len) |i| {
-                items[i] = self.got[i].unwrap();
+                slots[i] = self.got[i].unwrap();
             }
             return .ready(.some(items));
         };
@@ -919,8 +920,9 @@ impl(Cs: type) Future for ForNext(Cs) {
 const for_next = fn(cursors: &mut auto): ForNext(@typeInfo(@TypeOf(cursors)).reference.child) {
     const Cs = @typeInfo(@TypeOf(cursors)).reference.child;
     let mut got: ForItems(Cs, true) = undefined;
+    let slots = &mut got;
     unroll for (0..@typeInfo(Cs).struct.fields.len) |i| {
-        got[i] = .none;
+        slots[i] = .none;
     }
     return .{ .cursors = cursors, .got = got };
 };
@@ -1682,7 +1684,7 @@ const ErrorTable = fn(comptime E: type): type {
         const merged = info.merged_from.len != 0;
         let sources: [info.merged_from.len]^ErrorInfo = sources_of();
         const sources_of = fn(): [info.merged_from.len]^ErrorInfo {
-            let mut out: [info.merged_from.len]^ErrorInfo = undefined;
+            let mut out: [info.merged_from.len]^ErrorInfo = @splat(undefined);
             unroll for (info.merged_from, 0..) |source, i| {
                 out[i] = ^ErrorTable(source).table;
             }

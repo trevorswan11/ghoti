@@ -92,8 +92,12 @@ struct bound_interface {
     std::vector<binding>       bindings{};
 };
 
+class definedness;
+
 // Analyzes one body: a function's runtime body, or a comptime body such as a declaration's value
 class analyzer {
+    friend class definedness;
+
   private:
     // The first item of a `where` clause an analysis doesn't satisfy
     struct where_failure {
@@ -638,6 +642,8 @@ class analyzer {
                                        u32 depth = 0) -> result<gsl::not_null<sema::type*>>;
     // Reports the stale captures lowering found for the call being analyzed, if it writes
     auto report_receiver_writes(const receiver_arg& self) -> void;
+    // Reports by-value reads of locals that hold no value on some path to the read
+    auto check_definedness(gsl::span<const inst_id> body) -> void;
     // A `mut?` call's result, its `mut?` views resolved to `mut`'s
     [[nodiscard]] auto resolve_poly_result(const operand&                         called,
                                            sema::types::mut::mutability_modifiers mut,
@@ -2862,6 +2868,10 @@ class analyzer {
     // The call instruction being analyzed, and the function each call reached
     stdx::option<inst_id>                                           calling_;
     ankerl::unordered_dense::map<inst_id, gsl::not_null<instance*>> callees_;
+    // Instructions a runtime path ends at, such as a call that never returns
+    ankerl::unordered_dense::set<inst_id> path_ends_;
+    // How each method call takes the object it is called on
+    ankerl::unordered_dense::map<inst_id, ast::type_modifier::modifier> receiver_uses_;
     // The `dyn` calls whose interface method is `@[discardable]`
     ankerl::unordered_dense::set<inst_id> discardable_calls_;
     // References to `@[testing]` functions by name, and the callee a call is resolving

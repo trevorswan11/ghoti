@@ -1,0 +1,567 @@
+#include <algorithm>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include <ankerl/unordered_dense.h>
+#include <fmt/format.h>
+#include <gsl/span>
+#include <stdx/option.hh>
+#include <stdx/types.hh>
+#include <stdx/utility.hh>
+
+#include "compiler/ast/id.hh"
+#include "compiler/ip/pool.hh"
+#include "compiler/sema/analysis/analyzer.hh"
+#include "compiler/sema/analysis/compilation.hh"
+#include "compiler/sema/analysis/helpers.hh"
+#include "compiler/sema/analysis/operand.hh"
+#include "compiler/sema/error.hh"
+#include "compiler/sema/uir/uir.hh"
+
+namespace ghoti::sema::analysis {
+
+namespace {
+
+enum class status : u8 {
+    DEFINED,
+    UNDEFINED,
+    MAYBE, // undefined on some paths here and defined on others
+};
+
+struct binding_state {
+    status is{status::DEFINED};
+    // The store that last left the binding undefined
+    stdx::option<inst_id> cause{};
+
+    [[nodiscard]] auto operator==(const binding_state&) const noexcept -> bool = default;
+};
+
+// What a load of a whole local is for
+enum class load_use : u8 {
+    READ,
+    NONE,  // `_ = x`, or a `for` that borrows its elements
+    WRITE, // a `for` that captures its elements by `&mut`, or a memory builtin's destination
+};
+
+using bindings = std::vector<binding_state>;
+// None where no path arrives, as after a `return`
+using flow_state = stdx::option<bindings>;
+
+[[nodiscard]] auto same(const flow_state& a, const flow_state& b) -> bool {
+    if (!a || !b) { return !a && !b; }
+    return *a == *b;
+}
+
+[[nodiscard]] auto join(flow_state a, const flow_state& b) -> flow_state {
+    if (!a) { return b; }
+    if (!b) { return a; }
+    for (usize i{0}; i < a->size(); ++i) {
+        auto&       mine{(*a)[i]};
+        const auto& theirs{(*b)[i]};
+        if (mine == theirs) { continue; }
+        const auto cause{mine.is == status::DEFINED ? theirs.cause : mine.cause};
+        const bool undefined{mine.is == status::UNDEFINED && theirs.is == status::UNDEFINED};
+        mine = {.is = undefined ? status::UNDEFINED : status::MAYBE, .cause = cause};
+    }
+    return a;
+}
+
+[[nodiscard]] auto same_node(const source& a, const source& b) -> bool {
+    const auto x{a.as_opt<ast::node_id>()};
+    const auto y{b.as_opt<ast::node_id>()};
+    return x && y && x->get_index() == y->get_index();
+}
+
+// A use of a tracked binding that reads none of its value
+[[nodiscard]] constexpr auto uses_place_only(tag t) noexcept -> bool {
+    switch (t) {
+    case tag::field_val:
+    case tag::field_ptr:
+    case tag::elem_val:
+    case tag::elem_ptr:
+    case tag::slice:
+    case tag::ref_of:
+    case tag::address_of:
+    case tag::discard:
+    case tag::for_iter:   return true;
+    default:              return false;
+    }
+}
+
+// Declarations nested in a body, which run as bodies of their own or not at all
+[[nodiscard]] constexpr auto is_nested_declaration(tag t) noexcept -> bool {
+    switch (t) {
+    case tag::func:
+    case tag::struct_decl:
+    case tag::union_decl:
+    case tag::enum_decl:
+    case tag::interface_decl:
+    case tag::impl_decl:
+    case tag::type_of:        return true;
+    default:                  return false;
+    }
+}
+
+template <typename OnRef, typename OnBody>
+auto each_field(gsl::span<const field> schema,
+                record_reader&         rec,
+                const OnRef&           on_ref,
+                const OnBody&          on_body) -> void {
+    for (const auto& f : schema) {
+        switch (f.kind) {
+        case field_kind::REF:
+            if (const auto r{rec.ref_field()}) { on_ref(*r); }
+            break;
+        case field_kind::U32:   rec.skip_u32(); break;
+        case field_kind::DECL:  DISCARD(rec.decl_field()); break;
+        case field_kind::INDEX: rec.skip_index(); break;
+        case field_kind::INST:  DISCARD(rec.inst_field()); break;
+        case field_kind::STR:   rec.skip_str(); break;
+        case field_kind::BODY:  on_body(rec.body_field()); break;
+        case field_kind::REFS:
+            for (const auto r : rec.refs_field()) { on_ref(r); }
+            break;
+        case field_kind::WORDS: DISCARD(rec.words_field()); break;
+        case field_kind::LIST:
+            for (u32 i{0}, count{rec.count()}; i < count; ++i) {
+                each_field(f.items, rec, on_ref, on_body);
+            }
+            break;
+        }
+    }
+}
+
+} // namespace
+
+// Walks a function's analyzed body in order, tracking which locals hold a value
+class definedness {
+  public:
+    explicit definedness(analyzer& a) noexcept : a_{a}, mod_{a.mod()} {}
+
+    auto run(gsl::span<const inst_id> body) -> void {
+        collect(body);
+        if (tracked_.empty()) { return; }
+        DISCARD(walk(body, bindings(tracked_.size())));
+    }
+
+  private:
+    template <typename OnRef, typename OnBody>
+    auto each_operand(inst_id inst, const OnRef& on_ref, const OnBody& on_body) const -> void {
+        const auto  t{mod_.tag_of(inst)};
+        const auto& d{mod_.data_of(inst)};
+        switch (payload_of(t)) {
+        case payload_kind::NONE:
+        case payload_kind::INT:
+        case payload_kind::STR:  return;
+        case payload_kind::UN:   on_ref(d.un.operand); return;
+        case payload_kind::BIN:
+            on_ref(d.bin.lhs);
+            on_ref(d.bin.rhs);
+            return;
+        case payload_kind::PL: {
+            record_reader rec{mod_, d.pl.extra};
+            each_field(schema_of(t), rec, on_ref, on_body);
+            return;
+        }
+        }
+    }
+
+    [[nodiscard]] auto is_undefined(ref value) const -> bool {
+        if (value == to_ref(well_known::undefined)) { return true; }
+        const auto inst{as_inst(value)};
+        const auto held{inst ? a_.values_.find(*inst) : a_.values_.end()};
+        if (held == a_.values_.end()) { return false; }
+        const auto known{a_.comptime_value(held->second)};
+        return known && known_is<ip::undefined_value>(a_.comp_.constants(), *known);
+    }
+
+    [[nodiscard]] auto known_condition(ref cond) const -> stdx::option<bool> {
+        if (cond == to_ref(well_known::bool_true)) { return true; }
+        if (cond == to_ref(well_known::bool_false)) { return false; }
+        const auto inst{as_inst(cond)};
+        const auto held{inst ? a_.values_.find(*inst) : a_.values_.end()};
+        if (held == a_.values_.end()) { return stdx::none; }
+        const auto known{a_.comptime_value(held->second)};
+        if (!known) { return stdx::none; }
+        if (const auto value{known_as<bool>(a_.comp_.constants(), *known)}) { return *value; }
+        return stdx::none;
+    }
+
+    [[nodiscard]] auto tracked(ref r) const -> stdx::option<usize> {
+        const auto inst{as_inst(r)};
+        if (!inst) { return stdx::none; }
+        if (const auto it{tracked_.find(*inst)}; it != tracked_.end()) { return it->second; }
+        return stdx::none;
+    }
+
+    // Finds the locals some store leaves undefined, which are the only ones worth tracking
+    auto collect(gsl::span<const inst_id> body) -> void {
+        for (const auto inst : body) {
+            const auto t{mod_.tag_of(inst)};
+            if (is_nested_declaration(t)) { continue; }
+            if (t == tag::store) {
+                const auto& d{mod_.data_of(inst)};
+                const auto  target{as_inst(d.bin.lhs)};
+                if (target && mod_.tag_of(*target) == tag::alloc_mut && is_undefined(d.bin.rhs)) {
+                    track(*target);
+                }
+                continue;
+            }
+
+            if (t == tag::let_value) {
+                auto rec{a_.record(inst)};
+                rec.skip_str().skip_ref();
+                if (const auto init{rec.ref_field()}; init && is_undefined(*init)) { track(inst); }
+                continue;
+            }
+
+            each_operand(
+                inst, [](ref) {}, [&](gsl::span<const inst_id> nested) { collect(nested); });
+        }
+    }
+
+    auto track(inst_id binding) -> void { tracked_.try_emplace(binding, tracked_.size()); }
+
+    [[nodiscard]] auto walk(gsl::span<const inst_id> body, flow_state state) -> flow_state {
+        for (usize i{0}; i < body.size() && state; ++i) {
+            const auto inst{body[i]};
+            const auto t{mod_.tag_of(inst)};
+            if (t == tag::str) { continue; }
+            if (t == tag::yield) {
+                read_values(inst, *state);
+                return state;
+            }
+
+            // Sema stops at what nothing reaches, such as code after a call that never returns
+            if (!a_.values_.contains(inst)) { return stdx::none; }
+            state =
+                step(inst, std::move(*state), t == tag::load ? use_of(body, i) : load_use::READ);
+            if (a_.path_ends_.contains(inst)) { return stdx::none; }
+        }
+        return state;
+    }
+
+    // What becomes of the value `body[at]` loads, which decides whether the load reads it at all
+    [[nodiscard]] auto use_of(gsl::span<const inst_id> body, usize at) const -> load_use {
+        const auto loaded{inst_ref(body[at])};
+        const auto rest{body.subspan(at + 1)};
+        if (!rest.empty() && mod_.tag_of(rest.front()) == tag::discard &&
+            mod_.data_of(rest.front()).un.operand == loaded) {
+            return load_use::NONE;
+        }
+
+        // A memory builtin such as `@memset` fills the buffer it is given first
+        if (!rest.empty() && mod_.tag_of(rest.front()) == tag::mem_view &&
+            mod_.data_of(rest.front()).un.operand == loaded) {
+            const bool destination{mod_.data_of(rest.front()).un.aux >= MEM_VIEW_BUILTIN};
+            return destination ? load_use::WRITE : load_use::READ;
+        }
+
+        // A `for` names what it iterates just before it, and its captures say how it takes it
+        const auto loop{
+            std::ranges::find(rest, tag::for_iter, [&](inst_id i) { return mod_.tag_of(i); })};
+        if (loop == rest.end()) { return load_use::READ; }
+        auto rec{a_.record(*loop)};
+        rec.skip_str().skip_u32();
+        const auto iterables{rec.refs_field()};
+        const auto slot{std::ranges::find(iterables, loaded)};
+        if (slot == iterables.end()) { return load_use::READ; }
+
+        using enum ast::type_modifier::modifier;
+        for (const auto inst : rec.body_field()) {
+            if (mod_.tag_of(inst) != tag::bind) { break; }
+            auto bound{a_.record(inst)};
+            bound.skip_str();
+            if (bound.u32_field() != static_cast<u32>(slot - iterables.begin())) { continue; }
+            switch (static_cast<ast::type_modifier::modifier>(bound.u32_field())) {
+            case MUT_REF:
+            case MUT_PTR: return load_use::WRITE;
+            case REF:
+            case PTR:     return load_use::NONE;
+            default:      return load_use::READ;
+            }
+        }
+        return load_use::READ;
+    }
+
+    [[nodiscard]] auto step(inst_id inst, bindings state, load_use use) -> flow_state {
+        const auto  t{mod_.tag_of(inst)};
+        const auto& d{mod_.data_of(inst)};
+        if (is_nested_declaration(t)) { return state; }
+        if (!uses_place_only(t)) { read_values(inst, state); }
+
+        switch (t) {
+        case tag::let_value:
+            if (const auto binding{tracked_.find(inst)}; binding != tracked_.end()) {
+                state[binding->second] = {.is = status::UNDEFINED, .cause = inst};
+            }
+            return state;
+        case tag::load:
+            if (const auto binding{tracked(d.un.operand)}) {
+                if (use == load_use::READ) { read(*binding, inst, state); }
+                if (use == load_use::WRITE) { fill(*binding, state); }
+            }
+            return state;
+        case tag::store:
+            if (const auto binding{tracked(d.bin.lhs)}) {
+                state[*binding] = is_undefined(d.bin.rhs)
+                                      ? binding_state{.is = status::UNDEFINED, .cause = inst}
+                                      : binding_state{};
+            }
+            return state;
+        case tag::ref_of:
+        case tag::address_of: {
+            auto       rec{a_.record(inst)};
+            const auto binding{tracked(*rec.ref_field())};
+            const bool writable{(rec.u32_field() & (flags::MUT | flags::LENIENT)) != 0};
+            if (binding && writable) { fill(*binding, state); }
+            return state;
+        }
+        case tag::slice: {
+            auto rec{a_.record(inst)};
+            if (const auto binding{tracked(*rec.ref_field())}) { fill(*binding, state); }
+            return state;
+        }
+        case tag::asm_expr: {
+            auto rec{a_.record(inst)};
+            rec.skip_str().skip_ref();
+            for (u32 i{0}, count{rec.count()}; i < count; ++i) {
+                rec.skip_str();
+                if (const auto binding{tracked(*rec.ref_field())}) { state[*binding] = {}; }
+            }
+            return state;
+        }
+        case tag::closure:    return capture(inst, std::move(state));
+        case tag::field_call: return call_method(inst, std::move(state));
+        case tag::break_to:
+            leave(breaks_, *as_inst(d.bin.lhs), std::move(state));
+            return stdx::none;
+        case tag::repeat:
+            leave(repeats_, *as_inst(d.un.operand), std::move(state));
+            return stdx::none;
+        case tag::ret:
+        case tag::ret_residual:
+        case tag::unreachable:    return stdx::none;
+        case tag::block:
+        case tag::block_comptime: {
+            auto rec{a_.record(inst)};
+            rec.skip_str();
+            comptime_depth_ += t == tag::block_comptime ? 1 : 0;
+            auto out{walk(rec.body_field(), std::move(state))};
+            comptime_depth_ -= t == tag::block_comptime ? 1 : 0;
+            return join(std::move(out), take(breaks_, inst));
+        }
+        case tag::condbr:
+        case tag::condbr_comptime: {
+            auto       rec{a_.record(inst)};
+            const auto known{known_condition(*rec.ref_field())};
+            const auto then_body{rec.body_field()};
+            const auto else_body{rec.body_field()};
+            auto       out{known == false ? flow_state{} : walk(then_body, state)};
+            return join(std::move(out), known == true ? flow_state{} : walk(else_body, state));
+        }
+        case tag::unwrap_branch: {
+            auto rec{a_.record(inst)};
+            rec.skip_ref();
+            auto out{walk(rec.body_field(), state)};
+            return join(std::move(out), walk(rec.body_field(), state));
+        }
+        case tag::eval_branch: {
+            auto       rec{a_.record(inst)};
+            const auto comptime_body{rec.body_field()};
+            const auto runtime_body{rec.body_field()};
+            return walk(comptime_depth_ > 0 ? comptime_body : runtime_body, std::move(state));
+        }
+        case tag::loop:     return loop(inst, std::move(state));
+        case tag::for_iter: return for_loop(inst, std::move(state));
+        case tag::match:    return match(inst, std::move(state));
+        default:            break;
+        }
+
+        // Any other body an instruction holds may run or not, such as the right side of an `and`
+        flow_state out{state};
+        each_operand(
+            inst,
+            [](ref) {},
+            [&](gsl::span<const inst_id> nested) {
+                out = join(std::move(out), walk(nested, state));
+            });
+        return out;
+    }
+
+    // An immutable `let` is named by its instruction, so any operand naming one reads it
+    auto read_values(inst_id inst, bindings& state) -> void {
+        if (mod_.tag_of(inst) == tag::field_call) { return; }
+        each_operand(inst, [&](ref r) { read_value(r, inst, state); }, [](auto) {});
+    }
+
+    auto read_value(ref r, inst_id at, bindings& state) -> void {
+        const auto binding{tracked(r)};
+        if (binding && mod_.tag_of(*as_inst(r)) == tag::let_value) { read(*binding, at, state); }
+    }
+
+    auto read(usize binding, inst_id at, bindings& state) -> void {
+        const auto held{state[binding]};
+        if (held.is == status::DEFINED) { return; }
+        state[binding] = {};
+        if (!reported_.insert(at).second) { return; }
+
+        const auto declared{
+            std::ranges::find(tracked_, binding, [](const auto& entry) { return entry.second; })};
+        const auto name{a_.record(declared->first).str_field()};
+        const auto message{held.is == status::UNDEFINED
+                               ? fmt::format("'{}' is read here, but it holds no value yet", name)
+                               : fmt::format("'{}' is read here, but some paths to this read "
+                                             "leave it without a value",
+                                             name)};
+        const bool at_declaration{
+            mod_.tag_of(*held.cause) == tag::let_value ||
+            same_node(mod_.src_of(*held.cause), mod_.src_of(declared->first))};
+        const auto note{fmt::format(
+            "'{}' is {} `undefined` here", name, at_declaration ? "declared" : "set to")};
+        DISCARD(a_.comp_.report(a_.u_,
+                                mod_.src_of(at),
+                                sema::error::READ_OF_UNDEFINED,
+                                message,
+                                a_.comp_.located_note(a_.u_, mod_.src_of(*held.cause), note)));
+    }
+
+    // A mutable borrow may write the whole binding, which nothing here can see
+    static auto fill(usize binding, bindings& state) -> void { state[binding] = {}; }
+
+    [[nodiscard]] auto capture(inst_id inst, bindings state) const -> flow_state {
+        auto rec{a_.record(inst)};
+        rec.skip_ref();
+        for (u32 i{0}, count{rec.count()}; i < count; ++i) {
+            const auto binding{tracked(*rec.ref_field())};
+            const auto how{rec.u32_field()};
+            rec.skip_str();
+            const bool writable{(how & flags::CAPTURE_BY_REF) != 0 &&
+                                (how & flags::CAPTURE_SHARED) == 0};
+            if (binding && writable) { fill(*binding, state); }
+        }
+        return state;
+    }
+
+    [[nodiscard]] auto call_method(inst_id inst, bindings state) -> flow_state {
+        using enum ast::type_modifier::modifier;
+        auto       rec{a_.record(inst)};
+        const auto binding{tracked(*rec.ref_field())};
+        const auto how{a_.receiver_uses_.find(inst)};
+        if (!binding || how == a_.receiver_uses_.end()) { return state; }
+        switch (how->second) {
+        case VALUE:    read(*binding, inst, state); break;
+        case MUT_REF:
+        case MUT_PTR:
+        case POLY_REF:
+        case POLY_PTR: fill(*binding, state); break;
+        default:       break;
+        }
+        return state;
+    }
+
+    using pending = ankerl::unordered_dense::map<inst_id, flow_state>;
+
+    static auto leave(pending& jumps, inst_id target, bindings state) -> void {
+        auto& arrived{jumps[target]};
+        arrived = join(std::move(arrived), flow_state{std::move(state)});
+    }
+
+    [[nodiscard]] static auto take(pending& jumps, inst_id target) -> flow_state {
+        const auto it{jumps.find(target)};
+        if (it == jumps.end()) { return stdx::none; }
+        auto arrived{std::move(it->second)};
+        jumps.erase(it);
+        return arrived;
+    }
+
+    // Whether a loop's condition is known to hold, so only a `break` leaves it
+    [[nodiscard]] auto never_exits(gsl::span<const inst_id> cond) const -> bool {
+        if (cond.empty() || mod_.tag_of(cond.back()) != tag::yield) { return false; }
+        return known_condition(mod_.data_of(cond.back()).un.operand) == true;
+    }
+
+    [[nodiscard]] auto loop(inst_id inst, bindings entry) -> flow_state {
+        auto rec{a_.record(inst)};
+        rec.skip_str();
+        const auto loop_flags{rec.u32_field()};
+        const auto cond{rec.body_field()};
+        const auto body{rec.body_field()};
+        const auto cont{rec.body_field()};
+        const auto else_body{rec.body_field()};
+        const bool has_cond{(loop_flags & flags::HAS_COND) != 0};
+        const bool do_while{(loop_flags & flags::DO_WHILE) != 0};
+
+        const flow_state in{std::move(entry)};
+        flow_state       head{in};
+        flow_state       tested;
+        // Each binding's state at the head changes at most twice before it settles
+        for (usize round{0}; round < 2 * tracked_.size() + 2; ++round) {
+            auto state{head};
+            if (has_cond && !do_while) { tested = state = walk(cond, std::move(state)); }
+            state = walk(body, std::move(state));
+            state = walk(cont, join(std::move(state), take(repeats_, inst)));
+            if (has_cond && do_while) { tested = state = walk(cond, std::move(state)); }
+
+            auto next{join(in, state)};
+            if (same(next, head)) { break; }
+            head = std::move(next);
+        }
+
+        const bool exits{has_cond && !never_exits(cond)};
+        auto       out{exits ? walk(else_body, tested) : flow_state{}};
+        return join(std::move(out), take(breaks_, inst));
+    }
+
+    [[nodiscard]] auto for_loop(inst_id inst, bindings entry) -> flow_state {
+        auto rec{a_.record(inst)};
+        rec.skip_str().skip_u32().skip_refs();
+        const auto body{rec.body_field()};
+        const auto else_body{rec.body_field()};
+
+        const flow_state in{std::move(entry)};
+        flow_state       head{in};
+        for (usize round{0}; round < 2 * tracked_.size() + 2; ++round) {
+            auto next{join(in, join(walk(body, head), take(repeats_, inst)))};
+            if (same(next, head)) { break; }
+            head = std::move(next);
+        }
+
+        return join(walk(else_body, head), take(breaks_, inst));
+    }
+
+    [[nodiscard]] auto match(inst_id inst, bindings state) -> flow_state {
+        auto rec{a_.record(inst)};
+        rec.skip_ref().skip_u32();
+        for (u32 i{0}, count{rec.count()}; i < count; ++i) { rec.skip_ref().skip_str(); }
+        rec.skip_index();
+
+        const auto arms{rec.count()};
+        if (arms == 0) { return state; }
+        flow_state out;
+        for (u32 i{0}; i < arms; ++i) {
+            rec.skip_refs().skip_body();
+            auto guarded{walk(rec.body_field(), state)};
+            out = join(std::move(out), walk(rec.body_field(), std::move(guarded)));
+        }
+        return out;
+    }
+
+  private:
+    analyzer&       a_;
+    const module_t& mod_;
+    // Each tracked `let mut` or `let`, and its index in a path's bindings
+    ankerl::unordered_dense::map<inst_id, usize> tracked_;
+    pending                                      breaks_;
+    pending                                      repeats_;
+    ankerl::unordered_dense::set<inst_id>        reported_;
+    u32                                          comptime_depth_{0};
+};
+
+auto analyzer::check_definedness(gsl::span<const inst_id> body) -> void {
+    definedness{*this}.run(body);
+}
+
+} // namespace ghoti::sema::analysis

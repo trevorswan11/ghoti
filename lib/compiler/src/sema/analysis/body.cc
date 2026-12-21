@@ -297,6 +297,7 @@ auto analyzer::analyze_function() -> result<void> {
 
     const auto reported{comp_.report_count()};
     const auto out{analyze_body(body)};
+    if (out && comp_.report_count() == reported && failed_.empty()) { check_definedness(body); }
     if (terminated()) { return {}; }
 
     // An inferred return type with no `return` to fix it is `void`, unless the body failed first
@@ -494,7 +495,10 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
         if (comp_.indexing(u_) && mod().tag_of(inst) != tag::mem_view) { note_type(inst, *value); }
         values_.insert_or_assign(inst, std::move(*value));
         if (jump_) { return flow{}; }
-        if (!is_comptime() && terminated()) { return flow{}; }
+        if (!is_comptime() && terminated()) {
+            path_ends_.insert(inst);
+            return flow{};
+        }
     }
 
     return flow{};

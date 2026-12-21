@@ -271,7 +271,7 @@ TEST_CASE("A by-value method reads a `let mut` receiver where it lives") {
             pub const get = fn(self): u16 { return self.exp; };
         };
         pub const f = fn(sign: u16): u16 {
-            let mut dst: S = undefined;
+            let mut dst: S = .{ .exp = undefined };
             dst.exp = 0;
             dst.exp |= sign;
             return dst.get();

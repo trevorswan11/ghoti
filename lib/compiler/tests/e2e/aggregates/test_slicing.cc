@@ -114,7 +114,7 @@ TEST_CASE("a growable buffer over a backing array can append and hand out its it
             len: usize,
 
             const init = fn(): @This() {
-                let mut l: @This() = undefined;
+                let mut l: @This() = .{ .buf = undefined, .len = 0 };
                 l.len = 0uz;
                 return l;
             };

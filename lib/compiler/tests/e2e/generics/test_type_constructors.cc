@@ -1289,7 +1289,7 @@ TEST_CASE("an instance stored as undefined resolves its fields for its storage (
         pub const main = fn(): i32 {
             let r: B(u8) = undefined;
             _ = r;
-            let copy = r;
+            let copy = &r;
             _ = copy;
             let mut m: B(u16) = undefined;
             _ = m;

@@ -522,7 +522,7 @@ TEST_CASE("Compile-time memory stores only what's written to it (#694)") {
         const U = union(enum) { x: i32, y: [2]i32 };
         pub const main = fn(): i32 {
             const v = comptime blk: {
-                let mut p: [2]P = undefined;
+                let mut p: [2]P = @splat(undefined);
                 p[1].b[2] = 5;
                 p[1].a = 2;
                 p[0] = .{ .a = 1, .b = .{ 0, 0, 0 } };
@@ -689,7 +689,7 @@ TEST_CASE("A field store to an undefined @This() in a type constructor folds (#7
                 items: []T,
                 n: T,
                 pub const init = fn(): @This() {
-                    let mut self: @This() = undefined;
+                    let mut self: @This() = .{ .items = undefined, .n = undefined };
                     self.items = &.{ 4, 5 };
                     self.n = 2;
                     return self;

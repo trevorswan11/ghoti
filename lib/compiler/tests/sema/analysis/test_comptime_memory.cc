@@ -526,7 +526,7 @@ TEST_CASE("A compile-time call returns addresses its caller gave it, and copies 
             return buf[1];
         };
         const copied = fn(): [2]i32 {
-            let mut buf: [2]i32 = undefined;
+            let mut buf: [2]i32 = @splat(undefined);
             buf[0] = 4;
             buf[1] = 5;
             return buf;

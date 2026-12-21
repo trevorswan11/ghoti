@@ -358,7 +358,7 @@ TEST_CASE("A global is built by a function storing into its elements") {
     const auto run{helpers::analyze_accepted(R"(
         const Lock = struct { locked: bool = false, id: u8 = 0 };
         const build = fn(): [4]Lock {
-            let mut l: [4]Lock = undefined;
+            let mut l: [4]Lock = @splat(undefined);
             for (0..4) |i| {
                 l[i] = .{};
                 l[i].id = @intCast(u8, i * 2);

@@ -225,6 +225,7 @@ auto analyzer::global_symbol(decl_id decl, const source& src) -> result<std::str
 
 auto analyzer::receiver(modifier how, sema::type& self_type, ref object_ref, const source& src)
     -> result<receiver_arg> {
+    if (calling_) { receiver_uses_.insert_or_assign(*calling_, how); }
     if (how == modifier::VALUE) {
         // A receiver named as a place or a mutable global is read from where it lives
         const auto object{TRY(resolve(object_ref, src))};
