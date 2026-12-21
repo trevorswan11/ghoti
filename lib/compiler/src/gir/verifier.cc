@@ -15,6 +15,9 @@
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/module.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type/callables.hh"
+#include "compiler/sema/type/conversions.hh"
+#include "compiler/sema/type/names.hh"
 
 namespace ghoti::gir {
 

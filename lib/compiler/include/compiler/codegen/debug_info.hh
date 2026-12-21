@@ -19,6 +19,7 @@
 #include "compiler/codegen/type_translator.hh"
 #include "compiler/gir/function.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type/names.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::mod { struct module_t; } // namespace ghoti::mod

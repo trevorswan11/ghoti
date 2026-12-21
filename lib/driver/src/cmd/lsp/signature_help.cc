@@ -20,6 +20,7 @@
 #include "compiler/sema/declaration.hh"
 #include "compiler/sema/index.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type/names.hh"
 #include "compiler/syntax/builtins.hh"
 #include "compiler/syntax/lexer.hh"
 #include "compiler/syntax/token.hh"

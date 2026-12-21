@@ -22,6 +22,8 @@
 #include "compiler/gir/verifier.hh"
 #include "compiler/sema/context.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type/aggregates.hh"
+#include "compiler/sema/type/ownership.hh"
 #include "helpers/analysis.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"

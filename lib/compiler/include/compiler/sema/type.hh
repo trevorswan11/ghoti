@@ -84,12 +84,7 @@ enum class type_kind : u8 {
     NORETURN,
 };
 
-[[nodiscard]] auto type_kind_display_name(type_kind kind) noexcept -> std::string_view;
-
 class type;
-
-// Spelled-out name of a type, honoring an INT type's width (`i32`, `u17`, ...).
-[[nodiscard]] auto type_kind_display_name(const type& t) -> std::string;
 
 [[nodiscard]] constexpr auto is_integer(type_kind kind) noexcept -> bool {
     switch (kind) {
@@ -99,9 +94,6 @@ class type;
     default:               return false;
     }
 }
-
-[[nodiscard]] auto is_signed_integer(const type& t) noexcept -> bool;
-[[nodiscard]] auto is_unsigned_integer(const type& t) noexcept -> bool;
 
 [[nodiscard]] constexpr auto is_float(type_kind kind) noexcept -> bool {
     switch (kind) {
@@ -133,9 +125,6 @@ class type;
     return kind == type_kind::COMPTIME_FLOAT;
 }
 
-// The width a character literal's untyped constant defaults to
-constexpr u16 CHAR_CONSTANT_BITS{21};
-
 [[nodiscard]] constexpr auto is_comptime_numeric(type_kind kind) noexcept -> bool {
     return is_comptime_int(kind) || is_comptime_float(kind);
 }
@@ -144,10 +133,6 @@ constexpr u16 CHAR_CONSTANT_BITS{21};
 [[nodiscard]] constexpr auto is_numeric(type_kind kind) noexcept -> bool {
     return is_integer(kind) || is_float(kind) || is_comptime_numeric(kind);
 }
-
-[[nodiscard]] auto is_implicit_widenable(const type& from, const type& to) noexcept -> bool;
-// Whether `from` is an enum an `A || B` merge `to` was built from, at any depth
-[[nodiscard]] auto is_enum_widenable(const type& from, const type& to) noexcept -> bool;
 
 [[nodiscard]] constexpr auto is_value_type(type_kind kind) noexcept -> bool {
     switch (kind) {
@@ -199,94 +184,11 @@ constexpr u16 CHAR_CONSTANT_BITS{21};
     }
 }
 
-class type;
-
 // Types that are all known, like a function's parameters
 using type_span = gsl::span<gsl::not_null<type*>>;
 
-// Declared names of user struct/enum/union types, which a type's `mut` and `volatile` copies share
-class type_name_map {
-  public:
-    type_name_map() noexcept = default;
-    // Names `parent` holds are found through it, and it must outlive this map
-    explicit type_name_map(const type_name_map& parent) noexcept : parent_{parent} {}
-
-    auto               insert_or_assign(const type& t, std::string_view name) -> void;
-    [[nodiscard]] auto find(const type& t) const -> stdx::option<std::string_view>;
-
-  private:
-    // What a type and its qualified copies have in common
-    struct identity {
-        usize table;
-        u64   instance;
-
-        [[nodiscard]] auto operator==(const identity&) const noexcept -> bool = default;
-    };
-
-    struct identity_hash {
-        using is_avalanching = void;
-        [[nodiscard]] auto operator()(const identity& id) const noexcept -> u64;
-    };
-
-  private:
-    [[nodiscard]] static auto identity_of(const type& t) -> stdx::option<identity>;
-
-  private:
-    ankerl::unordered_dense::map<identity, std::string_view, identity_hash> by_identity_;
-    // A named type with no identity, keyed by itself
-    ankerl::unordered_dense::map<gsl::not_null<const type*>, std::string_view> by_type_;
-    stdx::option<const type_name_map&>                                         parent_;
-};
-
-// What an `impl I` / `impl Fn(...)` parameter's argument must satisfy
-struct param_bound {
-    u32                                     param_index;
-    std::vector<gsl::not_null<const type*>> interfaces;
-    // `impl Fn(...)`'s signature, resolved per instantiation since it may name the enclosing
-    // constructor's parameters
-    stdx::option<ast::explicit_type_id> callable;
-};
-
-// Every generic function's parameter bounds for a caller in any module to check
-using param_bound_map = ankerl::unordered_dense::map<gsl::not_null<const ast::function_expr*>,
-                                                     std::vector<param_bound>>;
-
-// Why an implicit `from` -> `to` conversion is rejected, naming user types through `names`
-[[nodiscard]] auto cast_rejection_reason(const type&                        from,
-                                         const type&                        to,
-                                         u32                                ptr_bits,
-                                         stdx::option<const type_name_map&> names = stdx::none)
-    -> stdx::option<std::string>;
-
-[[nodiscard]] auto is_same_unqualified(const type& a, const type& b) noexcept -> bool;
-[[nodiscard]] auto is_assignable(const type& src, const type& dest) noexcept -> bool;
-// Whether `t` mentions `mut?` anywhere in its view or element types
-[[nodiscard]] auto contains_poly(const type& t) noexcept -> bool;
-
-// Same params/return/variadic/conv, ignoring whether either side is an erased callable
-[[nodiscard]] auto is_same_fn_signature(const type& a, const type& b) noexcept -> bool;
-
-// A thin function flows into an erased `fn(...)` slot, never the reverse
-[[nodiscard]] auto is_fn_assignable(const type& src, const type& dest) noexcept -> bool;
-
-// A bare `fn(...)` value: the `{ctx, code}` pair rather than a thin code pointer
-[[nodiscard]] auto is_erased_fn(const type& t) noexcept -> bool;
-
-// `fn(...)` or `^fn(...)`: both lower to the same two-word `{ctx, code}` pair
-[[nodiscard]] auto is_fat_callable(const type& t) noexcept -> bool;
-
-// True when `t` still contains an unbound generic parameter rather than a fully concrete type.
-[[nodiscard]] auto is_generic_type(const type& t, bool unmodified = true) noexcept -> bool;
-
-// A `type`-kinded slot that takes a type argument, as opposed to a still-deferred `[n]T`
-[[nodiscard]] auto is_type_parameter_slot(const type& t) noexcept -> bool;
-
-// True when a value of `t` holds a `type`, so it only exists at compile time and has no runtime
-// representation
-[[nodiscard]] auto holds_type_values(const type& t) noexcept -> bool;
-
-// A value of `t` has no runtime form: it holds a `type`, or is an untyped number
-[[nodiscard]] auto only_at_comptime(const type& t) noexcept -> bool;
+// Names user types by their declarations, in `type/names.hh`
+class type_name_map;
 
 namespace types {
 
@@ -885,244 +787,6 @@ class type {
 };
 
 static_assert(stdx::TriviallyDestructible<type>);
-
-// `{bits, is_signed}` of a resolved `type_kind::INT`, or none for any other kind.
-[[nodiscard]] auto as_integer(const type& t) noexcept -> stdx::option<types::integer>;
-// The instance id that tells `c_longdouble` apart from the `f64` / `f80` / `f128` it's sized as
-inline constexpr instance_id C_LONGDOUBLE_INSTANCE{~u64{0}};
-[[nodiscard]] auto           is_c_longdouble(const type& t) noexcept -> bool;
-// `i32`, `u7`, or the C type's own name (`c_int`)
-[[nodiscard]] auto int_display_name(const types::integer& info) -> std::string;
-// Whether every value of `from` is also a value of `to`
-[[nodiscard]] auto int_range_fits(const types::integer& from, const types::integer& to) noexcept
-    -> bool;
-
-// Bit width of a resolved `type_kind::INT`; asserts the kind.
-[[nodiscard]] auto int_width(const type& t) noexcept -> u16;
-
-// Whether the compile-time integer `value` (two's-complement, up to 128 bits) is representable
-// in the concrete integer type `target`
-[[nodiscard]] auto comptime_int_fits(i128 value, const type& target, u32 ptr_bits) noexcept -> bool;
-[[nodiscard]] auto
-comptime_int_fits(const big_int& value, const type& target, u32 ptr_bits) noexcept -> bool;
-
-// The format a compile-time float of type `t` is held in; `comptime_float` keeps full `f128`
-[[nodiscard]] auto float_format_of(const type& t) noexcept -> stdx::option<float_format>;
-
-// `value` rounded into `t`'s format, unchanged when `t` is not a float type
-[[nodiscard]] auto fit_float(f128 value, const type& t) -> f128;
-
-// Bit width of `t` when used as a field of a bit-packed `packed struct`/`packed union`, or
-// none when `t` is not packed-eligible. `ptr_bits` sizes pointer-like fields.
-[[nodiscard]] auto packed_field_bits(const type& t, u32 ptr_bits) noexcept -> stdx::option<u32>;
-
-// Total backing width `N` of a bit-packed `packed struct`: the sum of its field widths.
-// None if any field is ineligible or the sum exceeds `MAX_INT_BITS`.
-[[nodiscard]] auto packed_backing_bits(const types::struct_t& s, u32 ptr_bits) noexcept
-    -> stdx::option<u32>;
-
-// LSB-first bit offset of field `idx` in a bit-packed `packed struct`.
-[[nodiscard]] auto packed_field_offset(const types::struct_t& s, usize idx, u32 ptr_bits) noexcept
-    -> u32;
-
-// Backing width `N` of a bit-packed `packed union`: the width of its widest field.
-//  None if any field is ineligible or `N` exceeds `MAX_INT_BITS`.
-[[nodiscard]] auto packed_union_backing_bits(const types::union_t& u, u32 ptr_bits) noexcept
-    -> stdx::option<u32>;
-
-// A data field found by name on a `struct`/`union`
-struct field_lookup_result {
-    usize index;
-    type& field_type;
-};
-// Whether field `idx` of a struct or union is `@[flatten]`
-[[nodiscard]] auto is_flattened_field(const type& aggregate, usize idx) noexcept -> bool;
-[[nodiscard]] auto find_aggregate_field(type& denoted, std::string_view name) noexcept
-    -> stdx::option<field_lookup_result>;
-
-// The declared name of each field or variant in `items`
-template <typename Item>
-[[nodiscard]] auto
-declared_names(ghoti::arena& arena, const mod::module_t& owner, gsl::span<const Item> items)
-    -> gsl::span<const std::string_view> {
-    auto names{arena.make_span<std::string_view>(items.size())};
-    for (usize i{0}; i < items.size(); ++i) {
-        names[i] = owner.ast.get_as<ast::identifier_expr>(items[i].name).name;
-    }
-    return names;
-}
-
-// All associated type lifetimes are tied to the pool, which interns them as `ip` entries
-//
-// Can be constructed as a layer over `parent`, whose intern pool must be frozen and outlive it. A
-// type the parent holds is found there, and anything new is allocated in `arena`
-class type_pool {
-  public:
-    explicit type_pool(ghoti::arena& arena);
-    type_pool(ghoti::arena& arena, const type_pool& parent);
-    ~type_pool();
-
-    MAKE_MOVE_CONSTRUCTABLE_ONLY(type_pool)
-
-    [[nodiscard]] auto arena() noexcept -> auto& { return arena_; }
-    // The intern pool every type is created in, which also holds the interned values
-    [[nodiscard]] auto intern(this auto&& self) noexcept -> auto& { return *self.intern_; }
-
-    // Gets a type by its key or emplace's it into the internal cache
-    [[nodiscard]] auto operator[](const types::key_t& key) -> gsl::not_null<type*> {
-        return get_or_emplace(key);
-    }
-
-    // Allocate a quasi-contiguous span of types with the provided keys
-    template <std::same_as<types::key_t>... Keys>
-    [[nodiscard]] auto get_many(Keys&&... keys) noexcept -> type_span {
-        auto  types{make_uninit_span<gsl::not_null<type*>>(arena_, sizeof...(Keys))};
-        usize i{0};
-        (..., (types[i++] = get_or_emplace(keys)));
-        return types;
-    }
-
-    // Allocates the requested number of types but does not initialize any data, so each must be
-    // filled before it is read
-    [[nodiscard]] auto get_many_unsafe(usize count) noexcept -> type_span;
-    // Allocates slots for types that are filled in as they resolve, each empty until then
-    [[nodiscard]] auto get_many_pending(usize count) noexcept -> gsl::span<stdx::option<type&>>;
-    // The types of slots that have all resolved
-    [[nodiscard]] auto settle(gsl::span<const stdx::option<type&>> slots) noexcept -> type_span;
-
-    // Allocate a quasi-contiguous span of types with the same types
-    [[nodiscard]] auto get_many(usize count, type& common_type) noexcept -> type_span;
-
-    // Allocate a quasi-contiguous span of types with the same key types
-    [[nodiscard]] auto get_many(usize count, types::key_t common_key) noexcept -> type_span {
-        return get_many(count, *get_or_emplace(common_key));
-    }
-
-    // The type of a value read from a place of type `t`: a value is never `mut` or `volatile`
-    template <typename Type> [[nodiscard]] auto value_type(Type& t) -> gsl::not_null<Type*> {
-        if (!is_value_type(t.get_kind()) || qualifies_elements(t.get_kind())) { return &t; }
-        return with_const(*strip_volatile(t), true);
-    }
-
-    template <typename Type> [[nodiscard]] auto strip_const(Type& t) -> gsl::not_null<Type*> {
-        if (!t.is_constant()) { return &t; }
-        return strip_modifiers(t, types::mut::CONSTANT);
-    }
-
-    template <typename Type> [[nodiscard]] auto strip_volatile(Type& t) -> gsl::not_null<Type*> {
-        if (!t.is_volatile()) { return &t; }
-        return strip_modifiers(t, types::mut::VOLATILE);
-    }
-
-    template <typename Type>
-    [[nodiscard]] auto with_const(Type& t, bool is_const) -> gsl::not_null<Type*> {
-        if (t.is_constant() == is_const) { return &t; }
-        if (!is_const) { return strip_modifiers(t, types::mut::CONSTANT); }
-
-        auto key{t.get_key()};
-        key.set_mut(key.get_mut() | types::mut::CONSTANT);
-        auto new_type{(*this)[key]};
-        new_type->template resolve_if<type::data_t>(t.get_data());
-        new_type->copy_identity_from(t);
-        return new_type;
-    }
-
-    template <typename Type>
-    [[nodiscard]] auto with_volatile(Type& t, bool is_vol) -> gsl::not_null<Type*> {
-        if (t.is_volatile() == is_vol) { return &t; }
-        if (!is_vol) { return strip_modifiers(t, types::mut::VOLATILE); }
-
-        auto key{t.get_key()};
-        key.set_mut(key.get_mut() | types::mut::VOLATILE);
-        auto new_type{(*this)[key]};
-        new_type->template resolve_if<type::data_t>(t.get_data());
-        new_type->copy_identity_from(t);
-        return new_type;
-    }
-
-  private:
-    [[nodiscard]] auto get_or_emplace(const types::key_t& key) -> gsl::not_null<type*>;
-    [[nodiscard]] auto strip_modifiers(const type& old_type, types::mutability_modifiers mut)
-        -> gsl::not_null<type*>;
-
-  private:
-    ghoti::arena&       arena_;
-    stdx::box<ip::pool> intern_;
-};
-
-// What `t` points at when it is a pointer or a reference
-[[nodiscard]] auto pointee_of(const type& t) noexcept -> stdx::option<type&>;
-// The interface a bound names: `I` for `I(Name = T)`, else the type itself
-[[nodiscard]] auto bound_interface(type& t) noexcept -> type&;
-
-// Whether `t` is a frame or holds one by value, which may then hold addresses into itself
-[[nodiscard]] auto is_pinned(const type& t) noexcept -> bool;
-
-// The types declared `@[move_only]`
-using move_only_set = ankerl::unordered_dense::set<const type*>;
-// Whether `t` is in `marked` or holds such a value, so a by-value use of one needs `move`
-[[nodiscard]] auto is_move_only(const move_only_set& marked, const type& t) noexcept -> bool;
-// The way from `t` to the move-only value it holds, like `.conn.fd`: empty when `t` is marked
-[[nodiscard]] auto move_only_path(const move_only_set& marked, const type& t) -> std::string;
-// The marked type at the end of that path
-[[nodiscard]] auto move_only_root(const move_only_set& marked, const type& t) noexcept
-    -> stdx::option<const type&>;
-
-// Gives `frame` the layout its split body made, once
-auto settle_frame(type& frame, type& layout) -> void;
-// What `frame` is laid out as, settling it first when it has a way to
-[[nodiscard]] auto frame_layout(const type& frame) -> stdx::option<type&>;
-
-// `t` as a tuple, `struct { T0, T1 }`, when it is one
-[[nodiscard]] auto tuple_of(const type& t) noexcept -> stdx::option<const types::struct_t&>;
-[[nodiscard]] auto is_tuple(const type& t) noexcept -> bool;
-// `t` as a structural struct when it is one: a tuple, or an anonymous struct
-[[nodiscard]] auto structural_of(const type& t) noexcept -> stdx::option<const types::struct_t&>;
-// `t` as the anonymous struct an untyped `.{ .a = x }` has, when it is one
-[[nodiscard]] auto anonymous_struct_of(const type& t) noexcept
-    -> stdx::option<const types::struct_t&>;
-
-// The most lanes a `@Vector` may have: past this LLVM's code generation time grows quadratically,
-// and at 65536 lanes it fails outright
-constexpr u32 MAX_VECTOR_LEN{1U << 12U};
-
-// The widest integer type, `u65535`, which also bounds a packed aggregate's backing integer
-constexpr u32 MAX_INT_BITS{65'535};
-
-[[nodiscard]] auto vector_of(const type& t) noexcept -> stdx::option<const types::vector&>;
-[[nodiscard]] auto is_vector(const type& t) noexcept -> bool;
-
-// A vector's lane type, else `t` itself
-template <typename Type> [[nodiscard]] auto lane_type_of(Type& t) noexcept -> Type& {
-    if (const auto v{t.get_data().template as_opt<types::vector>()}) { return v->underlying; }
-    return t;
-}
-
-// A vector's width with its lanes back to back and no padding, `bool`s as single bits
-[[nodiscard]] auto vector_bits(const types::vector& vec, u32 ptr_bits) noexcept -> u64;
-
-// `[N]T` and `@Vector(N, T)` in either order, which convert into each other by value
-[[nodiscard]] auto is_array_vector_pair(const type& a, const type& b) noexcept -> bool;
-
-// Why `lane` can't be a `@Vector` lane, or none when it can
-[[nodiscard]] auto vector_lane_rejection(const type& lane) -> stdx::option<std::string>;
-
-// Unwraps meta_type to obtain the denoted underlying instance type
-// The signature behind a function value typed directly, by reference, or by pointer
-[[nodiscard]] auto signature_of(const type& fn_value_type) noexcept
-    -> stdx::option<const types::function&>;
-
-template <typename Type> [[nodiscard]] auto denoted_type(Type& t) noexcept -> Type& {
-    if (t.get_kind() == type_kind::TYPE) {
-        if (const auto meta{t.get_data().template as_opt<types::meta_type>()}) {
-            return meta->instance;
-        }
-    }
-    return t;
-}
-
-// The erased function behind a `fn(...)` or `^fn(...)`
-[[nodiscard]] auto fat_callable_fn(const type& t) noexcept -> stdx::option<const types::function&>;
 
 } // namespace ghoti::sema
 

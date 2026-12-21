@@ -27,6 +27,7 @@
 #include "compiler/sema/side_tables.hh"
 #include "compiler/sema/std_names.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type/names.hh"
 #include "compiler/syntax/builtins.hh"
 #include "compiler/syntax/keyword_docs.hh"
 #include "compiler/syntax/keywords.hh"

@@ -16,6 +16,7 @@
 #include "compiler/codegen/llvm_lowering.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type_pool.hh"
 #include "helpers/common.hh"
 
 namespace ghoti::tests {

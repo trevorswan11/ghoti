@@ -1,0 +1,30 @@
+#pragma once
+
+#include <string>
+
+#include <ankerl/unordered_dense.h>
+#include <stdx/option.hh>
+
+#include "compiler/sema/type.hh"
+
+namespace ghoti::sema {
+
+// Whether `t` is a frame or holds one by value, which may then hold addresses into itself
+[[nodiscard]] auto is_pinned(const type& t) noexcept -> bool;
+
+// The types declared `@[move_only]`
+using move_only_set = ankerl::unordered_dense::set<const type*>;
+// Whether `t` is in `marked` or holds such a value, so a by-value use of one needs `move`
+[[nodiscard]] auto is_move_only(const move_only_set& marked, const type& t) noexcept -> bool;
+// The way from `t` to the move-only value it holds, like `.conn.fd`: empty when `t` is marked
+[[nodiscard]] auto move_only_path(const move_only_set& marked, const type& t) -> std::string;
+// The marked type at the end of that path
+[[nodiscard]] auto move_only_root(const move_only_set& marked, const type& t) noexcept
+    -> stdx::option<const type&>;
+
+// Gives `frame` the layout its split body made, once
+auto settle_frame(type& frame, type& layout) -> void;
+// What `frame` is laid out as, settling it first when it has a way to
+[[nodiscard]] auto frame_layout(const type& frame) -> stdx::option<type&>;
+
+} // namespace ghoti::sema

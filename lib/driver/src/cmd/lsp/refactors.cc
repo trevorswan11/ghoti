@@ -23,6 +23,7 @@
 #include "compiler/sema/fixes.hh"
 #include "compiler/sema/index.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type/names.hh"
 #include "compiler/syntax/token_type.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/position_index.hh"

@@ -35,6 +35,11 @@
 #include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type/aggregates.hh"
+#include "compiler/sema/type/callables.hh"
+#include "compiler/sema/type/kinds.hh"
+#include "compiler/sema/type/numbers.hh"
+#include "compiler/sema/type/vectors.hh"
 #include "compiler/sema/uir/uir.hh"
 
 namespace ghoti::sema::analysis {

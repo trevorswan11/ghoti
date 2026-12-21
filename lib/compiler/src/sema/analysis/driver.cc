@@ -44,6 +44,8 @@
 #include "compiler/sema/peer_type.hh"
 #include "compiler/sema/sema.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type/kinds.hh"
+#include "compiler/sema/type/ownership.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/sema/unused.hh"
 #include "compiler/syntax/builtins.hh"

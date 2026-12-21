@@ -23,6 +23,9 @@
 #include "compiler/sema/alignment.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type/names.hh"
+#include "compiler/sema/type/ownership.hh"
+#include "compiler/sema/type_pool.hh"
 #include "compiler/sema/warnings.hh"
 #include "support/diagnostic.hh"
 

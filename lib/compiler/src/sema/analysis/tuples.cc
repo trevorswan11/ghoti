@@ -19,6 +19,7 @@
 #include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type/aggregates.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "support/int128.hh"
 

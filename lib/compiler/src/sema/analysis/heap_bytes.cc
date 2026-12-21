@@ -24,6 +24,8 @@
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type/conversions.hh"
+#include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "support/big_int.hh"
 #include "support/int128.hh"

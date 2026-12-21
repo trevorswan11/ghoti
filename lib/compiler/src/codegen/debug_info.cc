@@ -21,6 +21,11 @@
 
 #include "compiler/gir/layout.hh"
 #include "compiler/module/module.hh"
+#include "compiler/sema/type/aggregates.hh"
+#include "compiler/sema/type/callables.hh"
+#include "compiler/sema/type/kinds.hh"
+#include "compiler/sema/type/names.hh"
+#include "compiler/sema/type/numbers.hh"
 #include "ghoti/config.h"
 
 namespace ghoti::codegen {

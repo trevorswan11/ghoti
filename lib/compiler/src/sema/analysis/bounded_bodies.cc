@@ -28,6 +28,7 @@
 #include "compiler/sema/error.hh"
 #include "compiler/sema/fixes.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
 
 namespace ghoti::sema::analysis {

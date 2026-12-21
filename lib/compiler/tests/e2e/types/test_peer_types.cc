@@ -10,6 +10,7 @@
 
 #include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type/conversions.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 

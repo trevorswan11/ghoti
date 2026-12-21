@@ -19,6 +19,7 @@
 #include "compiler/sema/declaration.hh"
 #include "compiler/sema/index.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type/names.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/text_edit.hh"

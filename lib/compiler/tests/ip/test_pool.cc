@@ -14,6 +14,7 @@
 #include "compiler/gir/instruction.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type_pool.hh"
 #include "helpers/analysis_run.hh"
 #include "support/big_int.hh"
 #include "support/float128.hh"

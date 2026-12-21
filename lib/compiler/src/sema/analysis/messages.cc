@@ -9,6 +9,7 @@
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/context.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type/conversions.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "support/big_int.hh"
 

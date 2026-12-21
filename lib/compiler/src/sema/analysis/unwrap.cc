@@ -29,6 +29,8 @@
 #include "compiler/sema/pattern.hh"
 #include "compiler/sema/std_names.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type/conversions.hh"
+#include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
 
 namespace ghoti::sema::analysis {

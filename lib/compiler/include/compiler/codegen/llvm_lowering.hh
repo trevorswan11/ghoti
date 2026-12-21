@@ -36,6 +36,7 @@
 #include "compiler/gir/module.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type/names.hh"
 #include "compiler/syntax/builtins.hh"
 #include "support/float_math.hh"
 #include "support/int128.hh"

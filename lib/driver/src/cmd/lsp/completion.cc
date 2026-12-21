@@ -25,6 +25,7 @@
 #include "compiler/module/module.hh"
 #include "compiler/sema/index.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type/names.hh"
 #include "compiler/syntax/builtins.hh"
 #include "compiler/syntax/keywords.hh"
 #include "compiler/syntax/token_type.hh"
