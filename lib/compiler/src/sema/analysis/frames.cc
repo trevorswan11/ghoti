@@ -10,6 +10,8 @@
 #include "compiler/sema/analysis/continuation.hh"
 #include "support/stack_thread.hh"
 
+#include "generators.hh"
+
 namespace ghoti::sema::analysis {
 
 compilation::~compilation() {
@@ -65,7 +67,7 @@ auto compilation::resume_frame(u32            id,
                       "A generator or future resumed itself while it was running");
     case continuation::state::FINISHED: {
         analyzer at{*this, caller};
-        return at.ended_frame(*frame.gen, src);
+        return generators{at}.ended_frame(*frame.gen, src);
     }
     case continuation::state::FRESH:
         // One cancelled before its first resume stops at once
@@ -74,7 +76,7 @@ auto compilation::resume_frame(u32            id,
             frame.args.clear();
             --live_frames_;
             analyzer at{*this, caller};
-            return at.ended_frame(*frame.gen, src);
+            return generators{at}.ended_frame(*frame.gen, src);
         }
         break;
     case continuation::state::SUSPENDED: break;
@@ -107,7 +109,7 @@ auto compilation::resume_frame(u32            id,
                 body.enter_frame(*frame.gen, frame.request.context);
                 const auto& at{frame.fn->owner->uir->src_of(frame.fn->func)};
                 auto        output{body.eval_call(frame.args)};
-                frame.handed = body.finished_frame(*frame.gen, std::move(output), at);
+                frame.handed = generators{body}.finished_frame(*frame.gen, std::move(output), at);
             }
             end_frame_allocs();
             frame.at = continuation::state::FINISHED;

@@ -42,9 +42,17 @@
 #include "support/diagnostic.hh"
 #include "support/int128.hh"
 
+#include "addresses.hh"
+#include "attributes.hh"
+#include "bounded_bodies.hh"
+#include "heap_bytes.hh"
+#include "index.hh"
 #include "iteration.hh"
 #include "modules.hh"
+#include "packed.hh"
 #include "tuples.hh"
+#include "types.hh"
+#include "vectors.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -74,7 +82,7 @@ auto analyzer::spill(const gir::value& v, sema::type& type, bool to_entry) -> pl
 }
 
 auto analyzer::load(const place& p) -> gir::value {
-    if (p.packed) { return packed_read(p); }
+    if (p.packed) { return packed{*this}.packed_read(p); }
     if (p.lane) {
         return gir::value{builder_.emit_vector_op(gir::instruction_kind::EXTRACT_LANE,
                                                   {p.lane->vector, p.lane->index},
@@ -115,7 +123,7 @@ auto analyzer::read(const place& p, const source& src) -> result<gir::value> {
         TRY(check_active_field(p.pending->union_address, p.pending->index, p.pending->name, src));
     }
 
-    TRY(check_sized(*p.pointee, "read or written through a pointer", src));
+    TRY(type_checks{*this}.check_sized(*p.pointee, "read or written through a pointer", src));
     return load(settle(p));
 }
 
@@ -340,8 +348,8 @@ auto analyzer::field_index(sema::type& type, std::string_view name, const source
                                 std::move(fixes));
         }
 
-        warn_deprecated_field(type, *found, src);
-        note_field(src, type, *found);
+        attributes{*this}.warn_deprecated_field(type, *found, src);
+        lsp_index{*this}.note_field(src, type, *found);
         return *found;
     }
 
@@ -377,7 +385,7 @@ auto analyzer::field_place(const place& object, std::string_view name, const sou
     const auto base{TRY(through_pointer(object, src))};
     auto&      type{*base.pointee};
     auto&      ctx{comp_.ctx()};
-    TRY(stand_in_field(type, name, src));
+    TRY(bounded_bodies{*this}.stand_in_field(type, name, src));
     if (const auto s{type.get_data().as_opt<sema::types::slice>()}) {
         const bool is_len{name == "len"};
         if (!is_len && name != "ptr") {
@@ -416,7 +424,9 @@ auto analyzer::field_place(const place& object, std::string_view name, const sou
     }
 
     const auto index{TRY(field_index(type, name, src))};
-    if (is_bit_packed(type)) { return packed_place(base, index, field_type_at(type, index)); }
+    if (is_bit_packed(type)) {
+        return packed{*this}.packed_place(base, index, packed{*this}.field_type_at(type, index));
+    }
     if (const auto ut{type.get_data().as_opt<sema::types::union_t>()}) {
         auto& declared{ut->type_at(index)};
         auto& field_type{declared};
@@ -476,7 +486,8 @@ auto analyzer::analyze_field_val(inst_id inst) -> result<operand> {
     if (const auto m{object.as_opt<module_ref>()};
         m && (value.is<function_ref>() || value.is<generic_ref>())) {
         const auto decl{modules{*this}.module_decl(*m, name)};
-        if (auto testing{decl ? testing_use_name(*m->target, *decl, value) : stdx::none}) {
+        if (auto testing{decl ? attributes{*this}.testing_use_name(*m->target, *decl, value)
+                              : stdx::none}) {
             testing_refs_.insert_or_assign(inst, std::move(*testing));
         }
     }
@@ -491,7 +502,7 @@ auto analyzer::field_value(ref object_ref, std::string_view name, const source& 
         return declaration_use(TRY(modules{*this}.module_member(*m, name, src)), false, src);
     }
 
-    TRY(stand_in_field(type_of(object), name, src));
+    TRY(bounded_bodies{*this}.stand_in_field(type_of(object), name, src));
 
     // A closure's `.thunk` is its body, which takes the environment as its first argument
     if (const auto body{comp_.closure_body(type_of(object))}; body && name == "thunk") {
@@ -595,7 +606,8 @@ auto analyzer::field_value(ref object_ref, std::string_view name, const source& 
     if (const auto v{object.as_opt<gir::value>()}; v && is_bit_packed(type_of(object))) {
         auto&      type{type_of(object)};
         const auto index{TRY(field_index(type, name, src))};
-        return operand{packed_extract(*v, type, index, field_type_at(type, index))};
+        return operand{packed{*this}.packed_extract(
+            *v, type, index, packed{*this}.field_type_at(type, index))};
     }
 
     const auto object_place{TRY(address_of(object_ref, src))};
@@ -853,7 +865,7 @@ auto analyzer::elem_place(const place& object, ref index_ref, const source& src,
     const auto pointer{object.pointee->get_data().as_opt<sema::types::pointer>()};
     if (pointer && !pointer->underlying.get_data().is<sema::types::array>() &&
         !pointer->underlying.get_data().is<sema::types::slice>()) {
-        TRY(check_sized(pointer->underlying, "indexed through a pointer", src));
+        TRY(type_checks{*this}.check_sized(pointer->underlying, "indexed through a pointer", src));
         const auto index{TRY(index_operand(index_ref, src))};
         const auto base{TRY(through_pointer(object, src))};
         auto&      elem{*base.pointee};
@@ -978,8 +990,8 @@ auto analyzer::analyze_elem_val(inst_id inst) -> result<operand> {
         return load_comptime(element.as<comptime_place>());
     }
 
-    if (!object.is<module_ref>() && vector_read(type_of(object))) {
-        return vector_lane(object, d.bin.rhs, src);
+    if (!object.is<module_ref>() && vectors{*this}.vector_read(type_of(object))) {
+        return vectors{*this}.vector_lane(object, d.bin.rhs, src);
     }
 
     // A known reference to a slice indexes the slice it refers to, not the reference
@@ -1429,7 +1441,8 @@ auto analyzer::reference_to(ref operand_ref, u32 bits, bool is_pointer, const so
         }
 
         if (symbol.empty()) {
-            if (const auto element{TRY(global_element_address(operand_ref, address_type, src))}) {
+            if (const auto element{
+                    TRY(addresses{*this}.global_element_address(operand_ref, address_type, src))}) {
                 return *element;
             }
             if (auto local{TRY(local_constant_address(operand_ref, *known, address_type, src))}) {
@@ -1576,7 +1589,8 @@ auto analyzer::comptime_deref(const operand& ptr, const source& src)
         std::vector<stdx::option<ip::index>> elements;
         if (const auto view{TRY(view_of(ptr, src))}) {
             for (u64 i{0}; i < view->len; ++i) {
-                elements.emplace_back(comptime_value(load_comptime(view_element(*view, i))));
+                elements.emplace_back(
+                    comptime_value(load_comptime(heap_bytes{*this}.view_element(*view, i))));
             }
         } else if (!known) {
             return stdx::none;
@@ -1602,7 +1616,9 @@ auto analyzer::comptime_deref(const operand& ptr, const source& src)
                                ? known_as<ip::address_value>(pool, *known)
                                : stdx::none};
         address && pointee) {
-        if (const auto read{TRY(read_address(*address, *pointee, src))}) { return operand{*read}; }
+        if (const auto read{TRY(addresses{*this}.read_address(*address, *pointee, src))}) {
+            return operand{*read};
+        }
     }
     if (known && pointee && !pool.is_type(*known) && known_is<ip::undefined_value>(pool, *known)) {
         return operand{pool.intern(ip::undefined_value{}, *pointee)};
@@ -1628,7 +1644,7 @@ auto analyzer::analyze_deref(inst_id inst) -> result<operand> {
     const bool  as_place{(d.un.aux & flags::DEREF_PLACE) != 0};
     // `^*r` only names where an opaque lies, which reading it would need a size for
     if (const auto pointee{sema::pointee_of(type_of(ptr))}; pointee && !as_place) {
-        TRY(check_sized(*pointee, "read or written through a pointer", src));
+        TRY(type_checks{*this}.check_sized(*pointee, "read or written through a pointer", src));
     }
 
     // A `^fn` constant holds its function, which it dereferences to
@@ -1638,7 +1654,7 @@ auto analyzer::analyze_deref(inst_id inst) -> result<operand> {
 
     // A compile-time address reads or writes the memory it names
     if (const auto memory{TRY(memory_place(ptr, src))}) {
-        TRY(check_in_bounds(*memory, src));
+        TRY(heap_bytes{*this}.check_in_bounds(*memory, src));
         if (as_place) { return operand{*memory}; }
 
         // A slice read through a pointer cast to or from its sentinel form takes that form

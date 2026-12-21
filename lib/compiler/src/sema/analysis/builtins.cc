@@ -48,9 +48,16 @@
 #include "support/int128.hh"
 
 #include "atomics.hh"
+#include "dyn.hh"
+#include "entry.hh"
+#include "generators.hh"
+#include "init.hh"
 #include "math.hh"
+#include "packed.hh"
 #include "reflection.hh"
 #include "synthesized.hh"
+#include "types.hh"
+#include "vectors.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -177,7 +184,7 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
     case builtin_t::BIT_SIZE_OF:           return builtin_bit_size(args, src);
     case builtin_t::TYPE_NAME:             return builtin_type_name(args, src);
     case builtin_t::EMBED:                 return builtin_embed(args, src);
-    case builtin_t::DYN_CAST:              return builtin_dyn_cast(inst, args, src);
+    case builtin_t::DYN_CAST: return dyn_objects{*this}.builtin_dyn_cast(inst, args, src);
     case builtin_t::TAG_NAME:              return builtin_tag_name(args, src);
     case builtin_t::FIELD:                 return builtin_field(args, src);
     case builtin_t::HAS_FIELD:
@@ -197,12 +204,12 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
         return operand{
             comp_.constants().intern(comp_.ctx().comptime_seed, comp_.ctx().get_int(64, false))};
     }
-    case builtin_t::ENTRY_MAIN:         return builtin_entry_main(src);
-    case builtin_t::ENTRY_TEST_RUNNER:  return builtin_entry_test_runner(src);
-    case builtin_t::TEST_FUNCTIONS:     return builtin_test_functions(src);
-    case builtin_t::EXPORT:             return builtin_export(args, src);
-    case builtin_t::SRC:                return builtin_src(src);
-    case builtin_t::SKIP:               return builtin_skip(args, src);
+    case builtin_t::ENTRY_MAIN:         return entry{*this}.builtin_entry_main(src);
+    case builtin_t::ENTRY_TEST_RUNNER:  return entry{*this}.builtin_entry_test_runner(src);
+    case builtin_t::TEST_FUNCTIONS:     return entry{*this}.builtin_test_functions(src);
+    case builtin_t::EXPORT:             return entry{*this}.builtin_export(args, src);
+    case builtin_t::SRC:                return entry{*this}.builtin_src(src);
+    case builtin_t::SKIP:               return entry{*this}.builtin_skip(args, src);
     case builtin_t::EXPECT:             return builtin_expect(args, src, false);
     case builtin_t::REQUIRE:            return builtin_expect(args, src, true);
     case builtin_t::FAIL:               return builtin_fail(args, src);
@@ -233,7 +240,7 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
     case builtin_t::CMPXCHG_STRONG:
     case builtin_t::FENCE:              return atomics{*this}.builtin_atomic(which, args, src);
     case builtin_t::BRANCH_HINT:        return builtin_branch_hint(inst, args, src);
-    case builtin_t::RESUME:             return builtin_resume(args, src);
+    case builtin_t::RESUME:             return generators{*this}.builtin_resume(args, src);
     case builtin_t::SET_RUNTIME_SAFETY: return builtin_set_runtime_safety(args, src);
     case builtin_t::RUNTIME_SAFETY:
         return operand{comp_.constants().intern(runtime_safety(), builtin(sema::type_kind::BOOL))};
@@ -301,13 +308,13 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
     case builtin_t::VOLATILE_CAST:
     case builtin_t::SLICE_FROM_PTR:
     case builtin_t::SPLAT:             return builtin_cast(inst, which, args);
-    case builtin_t::REDUCE:            return builtin_reduce(args, src);
-    case builtin_t::SELECT:            return builtin_select(args, src);
-    case builtin_t::SHUFFLE:           return builtin_shuffle(args, src);
+    case builtin_t::REDUCE:            return vectors{*this}.builtin_reduce(args, src);
+    case builtin_t::SELECT:            return vectors{*this}.builtin_select(args, src);
+    case builtin_t::SHUFFLE:           return vectors{*this}.builtin_shuffle(args, src);
     case builtin_t::MASKED_LOAD:
     case builtin_t::MASKED_STORE:
     case builtin_t::GATHER:
-    case builtin_t::SCATTER:           return builtin_masked(which, args, src);
+    case builtin_t::SCATTER:           return vectors{*this}.builtin_masked(which, args, src);
     default:                           break;
     }
 
@@ -334,8 +341,9 @@ auto analyzer::analyze_type_of(inst_id inst) -> result<operand> {
         if (pack || is_aggregate_literal(value)) {
             const auto& at{body.empty() ? src : src_of(body.back())};
             peers.emplace_back<sema::peer_operand>(
-                {.type = pack ? TRY(pack_tuple_type(*pack, at))
-                              : TRY(literal_type(value.as<anon_init>().inst, at))});
+                {.type =
+                     pack ? TRY(initializers{*this}.pack_tuple_type(*pack, at))
+                          : TRY(initializers{*this}.literal_type(value.as<anon_init>().inst, at))});
             sources.emplace_back(at);
             continue;
         }
@@ -584,7 +592,7 @@ auto analyzer::builtin_message(std::string_view name, gsl::span<const ref> args,
     }()};
     if (!message && message.error() != stop::RUNTIME) { return stdx::err{message.error()}; }
     const auto known{message ? comptime_value(*message) : stdx::none};
-    auto       text{known ? known_text(*known) : stdx::none};
+    auto       text{known ? entry{*this}.known_text(*known) : stdx::none};
     if (!text) {
         return comp_.report(u_,
                             src,
@@ -708,7 +716,7 @@ auto analyzer::builtin_embed(gsl::span<const ref> args, const source& src) -> re
     const auto path{[&]() -> result<stdx::option<std::string>> {
         const auto scope{comptime_scope()};
         const auto known{comptime_value(TRY(resolve_value(args.front(), arg_at)))};
-        return known ? known_text(*known) : stdx::none;
+        return known ? entry{*this}.known_text(*known) : stdx::none;
     }()};
     if (!path && path.error() != stop::RUNTIME) { return stdx::err{path.error()}; }
     if (!path || !*path) {
@@ -843,7 +851,7 @@ auto analyzer::layout_ready(sema::type& type, const source& src) -> result<void>
     }
 
     TRY(comp_.require_fields(u_, src, type));
-    TRY(check_sized(type, "measured", src));
+    TRY(type_checks{*this}.check_sized(type, "measured", src));
 
     // Every by-value part of an aggregate must be sized too
     if (const auto st{type.get_data().as_opt<sema::types::struct_t>()}) {
@@ -1341,7 +1349,7 @@ auto analyzer::builtin_field_query(syntax::builtin_t    which,
         const auto hop{TRY(promoted_hop(*owner, *name, src))};
         if (!hop) { break; }
         outer_bytes += byte_offset(*owner, *hop);
-        owner = &field_type_at(*owner, *hop);
+        owner = &packed{*this}.field_type_at(*owner, *hop);
     }
     auto&      type{*owner};
     const auto field{name ? sema::find_aggregate_field(type, *name) : stdx::none};
@@ -1384,7 +1392,7 @@ auto analyzer::builtin_field_query(syntax::builtin_t    which,
 
     // `@fieldDefault` is the field's own default, of the field's type
     const auto defaults{type.get_data().is<sema::types::struct_t>()
-                            ? TRY(field_defaults(type))
+                            ? TRY(initializers{*this}.field_defaults(type))
                             : std::vector<default_source>{}};
     if (field->index >= defaults.size() || !defaults[field->index].present()) {
         return comp_.report(u_,
@@ -1393,7 +1401,7 @@ auto analyzer::builtin_field_query(syntax::builtin_t    which,
                             "@fieldDefault: field has no default value");
     }
 
-    return field_default(type, field->index, defaults[field->index], src);
+    return initializers{*this}.field_default(type, field->index, defaults[field->index], src);
 }
 
 auto analyzer::builtin_field_parent_ptr(gsl::span<const ref> args, const source& src)
@@ -1500,7 +1508,7 @@ auto analyzer::builtin_expect(gsl::span<const ref> args, const source& src, bool
     -> result<operand> {
     TRY(expect_arity(args, 1, 2, src));
 
-    if (is_comptime()) { return comptime_expect(args, src, require); }
+    if (is_comptime()) { return entry{*this}.comptime_expect(args, src, require); }
 
     auto&      ctx{comp_.ctx()};
     const auto cond{TRY(resolve_value(args.front(), src))};
@@ -1538,7 +1546,7 @@ auto analyzer::check_operands(gir::value checked, gir::value message, const sour
     call_args.emplace_back(constant(pool.intern(u64{at.line}, u32_type), u32_type));
     call_args.emplace_back(constant(pool.intern(u64{at.column}, u32_type), u32_type));
     call_args.emplace_back(message);
-    if (const auto whole{tracked_location()}) { call_args.emplace_back(*whole); }
+    if (const auto whole{entry{*this}.tracked_location()}) { call_args.emplace_back(*whole); }
     return call_args;
 }
 
@@ -1561,7 +1569,7 @@ auto analyzer::builtin_fail(gsl::span<const ref> args, const source& src) -> res
     // At compile time the test fails as a failed `@require` does
     if (is_comptime()) {
         const auto text{given ? comptime_value(*given) : stdx::none};
-        const auto known_message{text ? known_text(*text) : stdx::none};
+        const auto known_message{text ? entry{*this}.known_text(*text) : stdx::none};
         return comp_.report(u_,
                             src,
                             sema::error::STATIC_ASSERTION_FAILED,
@@ -1721,7 +1729,7 @@ auto analyzer::known_message(gsl::span<const ref> args, usize index, const sourc
     jump_.reset();
     if (!folded || !*folded) { return stdx::none; }
     const auto known{comptime_value(**folded)};
-    return known ? known_text(*known) : stdx::none;
+    return known ? entry{*this}.known_text(*known) : stdx::none;
 }
 
 auto analyzer::descriptor(gsl::span<const ref> args,
@@ -1763,7 +1771,7 @@ auto analyzer::positional_descriptor(gsl::span<const ref>  args,
                                      const source&         src) -> result<ip::index> {
     TRY(comp_.require_fields(u_, src, info));
     const auto& st{info.get_data().as<sema::types::struct_t>()};
-    const auto  defaults{TRY(field_defaults(info))};
+    const auto  defaults{TRY(initializers{*this}.field_defaults(info))};
     const auto  fields{st.field_names.size()};
 
     // Trailing fields with defaults may be left out
@@ -1788,7 +1796,9 @@ auto analyzer::positional_descriptor(gsl::span<const ref>  args,
         const auto at{i < args.size() ? arg_src(src, i).value_or(src) : src};
         const auto typed{[&] -> result<operand> {
             const auto scope{comptime_scope()};
-            if (i >= args.size()) { return field_default(info, i, defaults[i], src); }
+            if (i >= args.size()) {
+                return initializers{*this}.field_default(info, i, defaults[i], src);
+            }
             const auto value{i == 0 ? *first : TRY(resolve(args[i], at))};
             return coerce_to(value, st.type_at(i), at, {.what = use_site::kind::STORE});
         }()};
@@ -1921,7 +1931,7 @@ auto analyzer::builtin_shaped_type(syntax::builtin_t    which,
                                             "alignment must be empty",
                                             name));
         }
-        return stdx::option<sema::alignment>{TRY(checked_alignment(value, src))};
+        return stdx::option<sema::alignment>{TRY(type_checks{*this}.checked_alignment(value, src))};
     }};
     switch (which) {
     case builtin_t::POINTER: return interned_type(ctx.get_pointer(mods, child, TRY(alignment())));
@@ -1930,7 +1940,7 @@ auto analyzer::builtin_shaped_type(syntax::builtin_t    which,
         return interned_type(ctx.get_reference(mods, child));
     case builtin_t::SLICE: {
         const bool sentinel{TRY(flag("sentinel"))};
-        if (sentinel) { TRY(check_sentinel_element(child, src)); }
+        if (sentinel) { TRY(type_checks{*this}.check_sentinel_element(child, src)); }
         return interned_type(ctx.get_slice(mods, sentinel, child, TRY(alignment())));
     }
     default: break;
@@ -1941,7 +1951,7 @@ auto analyzer::builtin_shaped_type(syntax::builtin_t    which,
     const auto small{len ? len->to_u128() : stdx::none};
     if (!small) { return missing("len"); }
     const bool sentinel{TRY(flag("sentinel"))};
-    if (sentinel) { TRY(check_sentinel_element(child, src)); }
+    if (sentinel) { TRY(type_checks{*this}.check_sentinel_element(child, src)); }
     return interned_type(ctx.get_array(mods, sentinel, static_cast<usize>(*small), child));
 }
 
@@ -2127,7 +2137,7 @@ auto analyzer::builtin_panic(gsl::span<const ref> args, const source& src) -> re
     // A message known at compile time is a constant, any other is passed on as it is
     const auto given{TRY(resolve_value(args.front(), src))};
     const auto known{comptime_value(given)};
-    if (const auto text{known ? known_text(*known) : stdx::none}) {
+    if (const auto text{known ? entry{*this}.known_text(*known) : stdx::none}) {
         TRY(emit_panic(*text, src));
         return void_value();
     }

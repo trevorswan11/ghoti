@@ -26,6 +26,9 @@
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
 
+#include "attributes.hh"
+#include "types.hh"
+
 namespace ghoti::sema::analysis {
 
 namespace { using modifier = ast::type_modifier::modifier; } // namespace
@@ -373,7 +376,7 @@ auto compilation::check_interface(nominal& iface) -> void {
         record_reader shape{m, m.data_of(method.func).pl.extra};
         shape.skip_body().skip_body().skip_body().skip_u32();
         if ((shape.u32_field() & flags::BODYLESS) != 0) {
-            sig.check_bodyless_attributes(method.attrs);
+            attributes{sig}.check_bodyless_attributes(method.attrs);
         }
 
         // A method reading associated items is typed only for an impl that binds them
@@ -394,7 +397,7 @@ auto compilation::check_interface(nominal& iface) -> void {
                 if (body.empty() || names_this(body)) { return stdx::none; }
                 const auto type{sig.signature_type(body, at)};
                 if (!type) { return stdx::none; }
-                DISCARD(sig.check_storable(**type, at));
+                DISCARD(type_checks{sig}.check_storable(**type, at));
                 return stdx::option<sema::type&>{**type};
             }};
         // A generic method's types depend on what each call binds

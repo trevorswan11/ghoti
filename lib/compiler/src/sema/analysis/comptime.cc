@@ -34,6 +34,8 @@
 #include "compiler/syntax/builtins.hh"
 #include "support/diagnostic.hh"
 
+#include "entry.hh"
+
 namespace ghoti::sema::analysis {
 
 namespace {
@@ -505,7 +507,7 @@ auto analyzer::at_comptime_boundary(result<operand> value, const source& src) ->
                                 "'@skip' may only be used inside a 'test' block or a `@[testing]` "
                                 "function");
         }
-        return emit_skip(constant(message, text_type), src);
+        return entry{*this}.emit_skip(constant(message, text_type), src);
     }
 
     if (value || value.error() != stop::RUNTIME) { return value; }

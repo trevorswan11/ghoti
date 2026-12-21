@@ -1,3 +1,5 @@
+#include "decls.hh"
+
 #include <algorithm>
 #include <string>
 #include <string_view>
@@ -38,6 +40,11 @@
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
 
+#include "attributes.hh"
+#include "callables.hh"
+#include "index.hh"
+#include "types.hh"
+#include "unwrap.hh"
 #include "where.hh"
 
 namespace ghoti::sema::analysis {
@@ -89,11 +96,11 @@ constexpr std::string_view GLOBAL_CONSTANT{
 
 } // namespace
 
-auto analyzer::default_wrapper(const unit&            owner,
-                               decl_id                decl,
-                               usize                  written,
-                               stdx::option<nominal&> scope,
-                               const source&          src) -> result<stdx::option<operand>> {
+auto decls::default_wrapper(const unit&            owner,
+                            decl_id                decl,
+                            usize                  written,
+                            stdx::option<nominal&> scope,
+                            const source&          src) -> result<stdx::option<operand>> {
     const auto& m{*owner.uir};
     const auto& d{m.decl_at(decl)};
     const auto  wanted{ast::default_wrapper_name(m.string(d.name), written)};
@@ -104,9 +111,9 @@ auto analyzer::default_wrapper(const unit&            owner,
         // A type made by a call reads its captures in its members, the wrapper among them
         const decl_id found{static_cast<u32>(i)};
         if (scope && d.owner) {
-            return stdx::option<operand>{TRY(comp_.analyze_member(*scope, found, src))};
+            return stdx::option<operand>{TRY(a_.comp_.analyze_member(*scope, found, src))};
         }
-        return stdx::option<operand>{TRY(comp_.analyze_decl(owner, found, src))};
+        return stdx::option<operand>{TRY(a_.comp_.analyze_decl(owner, found, src))};
     }
 
     return stdx::option<operand>{};
@@ -186,7 +193,7 @@ auto compilation::resolve_decl(
     const auto own{declaration_scope()};
     const auto depth{runtime_depth_scope(0)};
     initializers_.emplace_back(d.kind == decl_kind::VALUE);
-    const auto value{a.analyze_decl(decl)};
+    const auto value{decls{a}.analyze_decl(decl)};
     initializers_.pop_back();
 
     // The analysis may have added states, so the entry is looked up again
@@ -683,8 +690,8 @@ auto compilation::declare_function(const unit&           u,
 
         ASSERT(modifier == 0, "AstGen gives only a `self` parameter a modifier");
         auto& type{*TRY(sig.signature_type(type_body, param_src))};
-        TRY(sig.check_passable(type, param_src));
-        TRY(sig.check_storable(type, param_src));
+        TRY(type_checks{sig}.check_passable(type, param_src));
+        TRY(type_checks{sig}.check_storable(type, param_src));
         // A ctor instance's method taking an untyped number runs only at compile time
         const bool is_void{type.get_kind() == sema::type_kind::VOID_};
         const bool instance_member{!member.symbol_prefix.empty()};
@@ -716,8 +723,8 @@ auto compilation::declare_function(const unit&           u,
     }
     auto& return_type{gen ? *gen->type : written_return};
     if (!return_type.get_data().is<sema::types::ctor_pattern>()) {
-        TRY(sig.check_passable(return_type, src));
-        TRY(sig.check_storable(return_type, src));
+        TRY(type_checks{sig}.check_passable(return_type, src));
+        TRY(type_checks{sig}.check_storable(return_type, src));
     }
 
     // With no parameter to bind, a `where` clause is checked once, where the function is
@@ -737,9 +744,10 @@ auto compilation::declare_function(const unit&           u,
     if ((fn_flags & flags::HAS_ERRDEFER) != 0 && !written_return.is_generic_value() &&
         written_return.get_kind() != sema::type_kind::AUTO) {
         using opt_view = stdx::option<std::string_view>;
-        const auto missing{!TRY(sig.is_rewrappable(written_return, src))   ? opt_view{"Rewrappable"}
-                           : !TRY(sig.is_unwrappable(written_return, src)) ? opt_view{"Unwrappable"}
-                                                                           : stdx::none};
+        const auto missing{
+            !TRY(unwrap{sig}.is_rewrappable(written_return, src))   ? opt_view{"Rewrappable"}
+            : !TRY(unwrap{sig}.is_unwrappable(written_return, src)) ? opt_view{"Unwrappable"}
+                                                                    : stdx::none};
         if (missing) {
             return report(u,
                           src,
@@ -799,7 +807,7 @@ auto compilation::declare_function(const unit&           u,
     }
 
     // A non-generic function's attributes are known before its body, for `@typeInfo`
-    auto folded{TRY(sig.fold_attributes(
+    auto folded{TRY(attributes{sig}.fold_attributes(
         attrs,
         {
             .target       = ast::attribute_target::FN,
@@ -860,13 +868,13 @@ auto compilation::function_type_of(const unit& u, inst_id func, const member_con
         p.skip_str();
         const auto type_body{p.body_field()};
         param_types.emplace_back(TRY(sig.signature_type(type_body, m.src_of(param))));
-        TRY(sig.check_passable(*param_types.back(), m.src_of(param)));
+        TRY(type_checks{sig}.check_passable(*param_types.back(), m.src_of(param)));
         // A later type may ask a parameter's type but never its value
         sig.bind(param, operand{gir::value{gir::local_id{}, *param_types.back()}});
     }
 
     auto& return_type{*TRY(sig.signature_type(ret, src))};
-    TRY(sig.check_passable(return_type, src));
+    TRY(type_checks{sig}.check_passable(return_type, src));
     auto span{ctx_.pool.get_many_unsafe(param_types.size())};
     for (usize i{0}; i < param_types.size(); ++i) { span[i] = param_types[i]; }
     const bool thin{(fn_flags & flags::EXTERN_FN) != 0};
@@ -920,34 +928,34 @@ auto compilation::declare_extern(const unit& u, decl_id decl, sema::type& type) 
     return function_ref{&fn};
 }
 
-auto analyzer::comptime_global(const decl& d, const source& src) -> result<operand> {
+auto decls::comptime_global(const decl& d, const source& src) -> result<operand> {
     stdx::option<sema::type&> declared;
-    if (d.type_body) { declared.emplace(*TRY(eval_type(mod().body(d.type_body), src))); }
+    if (d.type_body) { declared.emplace(*TRY(a_.eval_type(a_.mod().body(d.type_body), src))); }
 
-    const auto scope{comptime_scope()};
-    auto       value{TRY(eval_comptime(mod().body(d.value_body)))};
+    const auto scope{a_.comptime_scope()};
+    auto       value{TRY(a_.eval_comptime(a_.mod().body(d.value_body)))};
     if (declared) {
-        value = TRY(coerce_to(value, *declared, src, {.what = use_site::kind::STORE}));
+        value = TRY(a_.coerce_to(value, *declared, src, {.what = use_site::kind::STORE}));
     }
 
     // Writes need a type to hold, which a bare `undefined` doesn't give
-    if (!declared && type_of(value).get_kind() == sema::type_kind::UNDEFINED) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::TYPE_MISMATCH,
-                            "A `comptime let mut` set to `undefined` needs a type written");
+    if (!declared && a_.type_of(value).get_kind() == sema::type_kind::UNDEFINED) {
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::TYPE_MISMATCH,
+                               "A `comptime let mut` set to `undefined` needs a type written");
     }
-    const auto known{comptime_value(value)};
+    const auto known{a_.comptime_value(value)};
     if (!known) {
-        return comp_.report_runtime_need(
-            u_, src, sema::error::COMPTIME_EVALUATION_FAILED, std::string{GLOBAL_CONSTANT});
+        return a_.comp_.report_runtime_need(
+            a_.u_, src, sema::error::COMPTIME_EVALUATION_FAILED, std::string{GLOBAL_CONSTANT});
     }
 
     // Any compile-time evaluation of the program may write it
-    auto place{comp_.new_alloc({
-        .type                = type_of(value),
+    auto place{a_.comp_.new_alloc({
+        .type                = a_.type_of(value),
         .contents            = {.whole = *known, .parts = {}},
-        .frame               = frame_,
+        .frame               = a_.frame_,
         .runtime_depth       = 0,
         .keeps_comptime_type = true,
         .lasting             = true,
@@ -956,43 +964,43 @@ auto analyzer::comptime_global(const decl& d, const source& src) -> result<opera
     return place;
 }
 
-auto analyzer::analyze_decl(decl_id decl) -> result<operand> {
+auto decls::analyze_decl(decl_id decl) -> result<operand> {
     const auto value{decl_value(decl)};
-    if (value && comp_.indexing(u_)) {
-        if (const auto node{mod().decl_at(decl).node}) {
-            note_type_at(source{*node}, *value);
-            note_value(*node, *value);
+    if (value && a_.comp_.indexing(a_.u_)) {
+        if (const auto node{a_.mod().decl_at(decl).node}) {
+            lsp_index{a_}.note_type_at(source{*node}, *value);
+            lsp_index{a_}.note_value(*node, *value);
         }
     }
 
     return value;
 }
 
-auto analyzer::decl_value(decl_id decl) -> result<operand> {
+auto decls::decl_value(decl_id decl) -> result<operand> {
     PROFILE_FUNCTION();
-    const auto& d{mod().decl_at(decl)};
+    const auto& d{a_.mod().decl_at(decl)};
     ASSERT(d.node, "a module-level declaration has a source node");
     const source src{*d.node};
     if (d.kind == decl_kind::IMPORT) {
-        return comp_.import_target(u_, *d.import, mod().string(d.name));
+        return a_.comp_.import_target(a_.u_, *d.import, a_.mod().string(d.name));
     }
 
     // An `extern` function or global is declared with its type only for the linker to find
     if (d.has(decl_flags::EXTERN) && !d.value_body && d.type_body) {
         const auto unhandled{d.flags &
                              ~(HANDLED_FLAGS | decl_flags::EXTERN | decl_flags::THREADLOCAL)};
-        auto&      type{comp_.c_side(*TRY(eval_type(mod().body(*d.type_body), src)))};
-        TRY(check_extern_scalars(type, src));
-        TRY(check_extern_type(type, src));
-        TRY(check_c_abi_model(type, src));
+        auto&      type{a_.comp_.c_side(*TRY(a_.eval_type(a_.mod().body(*d.type_body), src)))};
+        TRY(type_checks{a_}.check_extern_scalars(type, src));
+        TRY(type_checks{a_}.check_extern_type(type, src));
+        TRY(type_checks{a_}.check_c_abi_model(type, src));
         ASSERT(unhandled == decl_flags::NONE,
                "the parser allows one ABI modifier on a declaration");
 
         if (type.get_kind() != sema::type_kind::FUNCTION) {
             const auto value{TRY(declare_extern_global(decl, type))};
-            const auto attrs{TRY(decl_attributes(d, value))};
+            const auto attrs{TRY(attributes{a_}.decl_attributes(d, value))};
             const auto symbol{value.as<global_ref>().symbol};
-            for (auto g : comp_.gir().get_globals()) {
+            for (auto g : a_.comp_.gir().get_globals()) {
                 if (g->name != symbol) { continue; }
                 g->visibility = attrs.visibility;
                 g->alignment  = attrs.alignment;
@@ -1001,10 +1009,10 @@ auto analyzer::decl_value(decl_id decl) -> result<operand> {
         }
 
         // Its attributes are the declaration's, for the linker and for `@typeInfo`
-        const auto value{TRY(comp_.declare_extern(u_, decl, type))};
+        const auto value{TRY(a_.comp_.declare_extern(a_.u_, decl, type))};
         auto&      fn{*value.as<function_ref>().fn};
-        if (!fn.sealed) { fn.attributes = TRY(decl_attributes(d, value)); }
-        for (auto gir_fn : comp_.gir().get_functions()) {
+        if (!fn.sealed) { fn.attributes = TRY(attributes{a_}.decl_attributes(d, value)); }
+        for (auto gir_fn : a_.comp_.gir().get_functions()) {
             if (gir_fn->get_name() == fn.symbol && gir_fn->get_linkage() == gir::linkage::EXTERN) {
                 gir_fn->set_attributes(*fn.attributes);
             }
@@ -1024,14 +1032,14 @@ auto analyzer::decl_value(decl_id decl) -> result<operand> {
     stdx::option<sema::type&> pattern;
     bool                      infers{false};
     if (d.type_body) {
-        auto& type{*TRY(eval_type(mod().body(d.type_body), src))};
+        auto& type{*TRY(a_.eval_type(a_.mod().body(d.type_body), src))};
         if (type.get_data().is<sema::types::ctor_pattern>() && !d.has(decl_flags::MUT)) {
             pattern.emplace(type);
         } else {
             // A `const` may name a compile-time-only type, which it folds into its readers
-            TRY(check_unpolymorphic(type, src));
+            TRY(type_checks{a_}.check_unpolymorphic(type, src));
             if (type.get_kind() != sema::type_kind::UNDEFINED || !d.has(decl_flags::CONSTANT)) {
-                TRY(check_storable(type, src));
+                TRY(type_checks{a_}.check_storable(type, src));
             }
             infers = type.get_kind() == sema::type_kind::AUTO;
             if (!infers) { declared.emplace(type); }
@@ -1039,41 +1047,41 @@ auto analyzer::decl_value(decl_id decl) -> result<operand> {
     }
 
     // A `const` naming a `@[testing]` function is an alias, which keeps its restriction
-    const auto value_body{mod().body(d.value_body)};
+    const auto value_body{a_.mod().body(d.value_body)};
     if (d.has(decl_flags::CONSTANT) && !value_body.empty() &&
-        mod().tag_of(value_body.back()) == tag::yield) {
-        aliased_ = as_inst(mod().data_of(value_body.back()).un.operand);
+        a_.mod().tag_of(value_body.back()) == tag::yield) {
+        a_.aliased_ = as_inst(a_.mod().data_of(value_body.back()).un.operand);
     }
-    const auto value{eval_comptime(value_body)};
+    const auto value{a_.eval_comptime(value_body)};
     if (!value && value.error() == stop::RUNTIME) {
-        return comp_.report_runtime_need(
-            u_, src, sema::error::COMPTIME_EVALUATION_FAILED, std::string{GLOBAL_CONSTANT});
+        return a_.comp_.report_runtime_need(
+            a_.u_, src, sema::error::COMPTIME_EVALUATION_FAILED, std::string{GLOBAL_CONSTANT});
     }
 
     if (!value) { return stdx::err{value.error()}; }
-    note_break_origin(decl, value_body);
-    if (pattern) { declared.emplace(*TRY(bound_type(*pattern, *value, src))); }
+    a_.note_break_origin(decl, value_body);
+    if (pattern) { declared.emplace(*TRY(a_.bound_type(*pattern, *value, src))); }
 
     // `auto` takes its type from the value, which `undefined` doesn't have
-    if (infers && type_of(*value).get_kind() == sema::type_kind::UNDEFINED) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::AUTO_WITHOUT_INITIALIZER,
-                            "Type 'auto' requires an initializer expression");
+    if (infers && a_.type_of(*value).get_kind() == sema::type_kind::UNDEFINED) {
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::AUTO_WITHOUT_INITIALIZER,
+                               "Type 'auto' requires an initializer expression");
     }
-    if (const auto known{comptime_value(*value)};
-        known && comp_.constants().is_type(*known) &&
-        comp_.constants().type_at(*known).get_kind() == sema::type_kind::AUTO) {
-        return comp_.report(
-            u_, src, sema::error::ILLEGAL_AUTO_USAGE, "Type aliases cannot be 'auto'");
+    if (const auto known{a_.comptime_value(*value)};
+        known && a_.comp_.constants().is_type(*known) &&
+        a_.comp_.constants().type_at(*known).get_kind() == sema::type_kind::AUTO) {
+        return a_.comp_.report(
+            a_.u_, src, sema::error::ILLEGAL_AUTO_USAGE, "Type aliases cannot be 'auto'");
     }
-    const auto attrs{TRY(decl_attributes(d, *value))};
+    const auto attrs{TRY(attributes{a_}.decl_attributes(d, *value))};
 
     // A module alias has no storage
     if (value->is<module_ref>()) {
         if (declared) {
-            return comp_.report(
-                u_,
+            return a_.comp_.report(
+                a_.u_,
                 src,
                 sema::error::TYPE_MISMATCH,
                 "A module has no type to annotate; write `const m = ...` without one");
@@ -1085,20 +1093,22 @@ auto analyzer::decl_value(decl_id decl) -> result<operand> {
         // An immutable one names the function, while a `let mut` keeps it in storage
         const auto fn{value->as_opt<function_ref>()};
         const bool is_mut{d.has(decl_flags::MUT)};
-        if (!declared || (fn && !is_mut && names_function(*fn, *declared))) { return *value; }
+        if (!declared || (fn && !is_mut && callables{a_}.names_function(*fn, *declared))) {
+            return *value;
+        }
 
         // A typed `fn` or `^fn` global holds the function as a value
         const auto held{[&] {
-            const auto scope{comptime_scope()};
-            return as_erased_callable(*value, *declared, src);
+            const auto scope{a_.comptime_scope()};
+            return callables{a_}.as_erased_callable(*value, *declared, src);
         }()};
         const auto erased{TRY(held)};
         if (!erased) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::TYPE_MISMATCH,
-                                fmt::format("A function can't be stored as '{}'",
-                                            comp_.ctx().type_display_name(*declared)));
+            return a_.comp_.report(a_.u_,
+                                   src,
+                                   sema::error::TYPE_MISMATCH,
+                                   fmt::format("A function can't be stored as '{}'",
+                                               a_.comp_.ctx().type_display_name(*declared)));
         }
 
         // A constant one is folded where it is read, with no storage
@@ -1108,29 +1118,29 @@ auto analyzer::decl_value(decl_id decl) -> result<operand> {
 
     // A `let` global has storage, which `undefined` with no type to take can't fill
     if (!d.type_body && !d.has(decl_flags::CONSTANT)) {
-        TRY(reject_untyped_undefined(*value, src));
+        TRY(a_.reject_untyped_undefined(*value, src));
     }
 
     const bool needs_concrete{infers || (!d.type_body && d.has(decl_flags::MUT))};
-    if (needs_concrete && sema::is_comptime_numeric(type_of(*value).get_kind())) {
-        declared.emplace(comp_.ctx().default_concrete(type_of(*value)));
+    if (needs_concrete && sema::is_comptime_numeric(a_.type_of(*value).get_kind())) {
+        declared.emplace(a_.comp_.ctx().default_concrete(a_.type_of(*value)));
     }
 
     const auto global{analyze_global(decl, *value, declared, attrs, src)};
     if (!global && global.error() == stop::RUNTIME) {
-        return comp_.report_runtime_need(
-            u_, src, sema::error::COMPTIME_EVALUATION_FAILED, std::string{GLOBAL_CONSTANT});
+        return a_.comp_.report_runtime_need(
+            a_.u_, src, sema::error::COMPTIME_EVALUATION_FAILED, std::string{GLOBAL_CONSTANT});
     }
 
     return global;
 }
 
-auto analyzer::declares_type(const decl& d) const -> bool {
-    const auto body{mod().body(d.value_body)};
-    if (body.empty() || mod().tag_of(body.back()) != tag::yield) { return false; }
-    const auto yielded{as_inst(mod().data_of(body.back()).un.operand)};
+auto decls::declares_type(const decl& d) const -> bool {
+    const auto body{a_.mod().body(d.value_body)};
+    if (body.empty() || a_.mod().tag_of(body.back()) != tag::yield) { return false; }
+    const auto yielded{as_inst(a_.mod().data_of(body.back()).un.operand)};
     if (!yielded) { return false; }
-    switch (mod().tag_of(*yielded)) {
+    switch (a_.mod().tag_of(*yielded)) {
     case tag::struct_decl:
     case tag::union_decl:
     case tag::enum_decl:
@@ -1139,7 +1149,7 @@ auto analyzer::declares_type(const decl& d) const -> bool {
     }
 }
 
-auto analyzer::callable_init_type(const ip::value& init, sema::type& type) -> sema::type& {
+auto decls::callable_init_type(const ip::value& init, sema::type& type) -> sema::type& {
     if (!sema::is_erased_fn(type) && !sema::is_fat_callable(type)) { return type; }
     const auto address{init.data.as_opt<ip::address_value>()};
     const auto text{init.data.as_opt<std::string>()};
@@ -1147,41 +1157,41 @@ auto analyzer::callable_init_type(const ip::value& init, sema::type& type) -> se
                       : text  ? stdx::option<std::string_view>{*text}
                               : stdx::none};
     if (!symbol) { return type; }
-    const auto fn{comp_.function_named(*symbol)};
+    const auto fn{a_.comp_.function_named(*symbol)};
     return fn ? *fn->type : type;
 }
 
-auto analyzer::analyze_global(decl_id                          decl,
-                              const operand&                   value,
-                              stdx::option<sema::type&>        declared,
-                              const sema::resolved_attributes& attrs,
-                              const source&                    src) -> result<operand> {
-    const auto& d{mod().decl_at(decl)};
-    const auto  constant_index{comptime_value(value)};
+auto decls::analyze_global(decl_id                          decl,
+                           const operand&                   value,
+                           stdx::option<sema::type&>        declared,
+                           const sema::resolved_attributes& attrs,
+                           const source&                    src) -> result<operand> {
+    const auto& d{a_.mod().decl_at(decl)};
+    const auto  constant_index{a_.comptime_value(value)};
     if (d.has(decl_flags::LET) || d.has(decl_flags::MUT)) {
-        TRY(reject_type_holding(declared ? *declared : type_of(value), src));
+        TRY(type_checks{a_}.reject_type_holding(declared ? *declared : a_.type_of(value), src));
     }
 
     // A module-level `comptime let mut` read as a value is what its memory holds now
     if (const auto memory{value.as_opt<comptime_place>()}; memory && !constant_index) {
-        return analyze_global(decl, load_comptime(*memory), declared, attrs, src);
+        return analyze_global(decl, a_.load_comptime(*memory), declared, attrs, src);
     }
 
     if (!constant_index) {
-        if (is_untyped_literal(value)) {
+        if (a_.is_untyped_literal(value)) {
             // An inferred cast or a range has a type of its own
             const auto init{value.as_opt<anon_init>()};
-            const bool is_range{init && mod().tag_of(init->inst) == tag::range};
-            if (!declared && (value.is<cast_ref>() || is_range || is_aggregate_literal(value))) {
-                return analyze_global(decl, TRY(concrete(value, src)), declared, attrs, src);
+            const bool is_range{init && a_.mod().tag_of(init->inst) == tag::range};
+            if (!declared && (value.is<cast_ref>() || is_range || a_.is_aggregate_literal(value))) {
+                return analyze_global(decl, TRY(a_.concrete(value, src)), declared, attrs, src);
             }
 
             // A constant enum literal has no storage and takes its type where it is read
             const bool is_mut{d.has(decl_flags::LET) || d.has(decl_flags::MUT)};
             if (!declared && value.is<enum_literal>() && !is_mut) { return value; }
             if (!declared) {
-                return comp_.report(
-                    u_,
+                return a_.comp_.report(
+                    a_.u_,
                     src,
                     sema::error::TYPE_MISMATCH,
                     "A module-level declaration of an untyped value needs a type written");
@@ -1189,42 +1199,44 @@ auto analyzer::analyze_global(decl_id                          decl,
 
             return analyze_global(
                 decl,
-                TRY(coerce_to(value, *declared, src, {.what = use_site::kind::STORE})),
+                TRY(a_.coerce_to(value, *declared, src, {.what = use_site::kind::STORE})),
                 declared,
                 attrs,
                 src);
         }
 
         // What a global holds is fixed before the program runs
-        return comp_.report(
-            u_, src, sema::error::COMPTIME_EVALUATION_FAILED, std::string{GLOBAL_CONSTANT});
+        return a_.comp_.report(
+            a_.u_, src, sema::error::COMPTIME_EVALUATION_FAILED, std::string{GLOBAL_CONSTANT});
     }
 
-    auto& pool{comp_.constants()};
+    auto& pool{a_.comp_.constants()};
 
     // An untyped type alias is listed by name, with no storage of its own
     if (pool.is_type(*constant_index)) {
         if (d.has(decl_flags::LET) || d.has(decl_flags::MUT)) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::MUTABLE_TYPE_BINDING,
-                                std::string{messages::MUTABLE_TYPE_BINDING});
+            return a_.comp_.report(a_.u_,
+                                   src,
+                                   sema::error::MUTABLE_TYPE_BINDING,
+                                   std::string{messages::MUTABLE_TYPE_BINDING});
         }
 
         if (declared && declared->get_kind() != sema::type_kind::TYPE) {
-            return comp_.report(
-                u_,
+            return a_.comp_.report(
+                a_.u_,
                 src,
                 sema::error::TYPE_USED_AS_VALUE,
                 fmt::format("'{}' is a type, not a value",
-                            comp_.ctx().type_display_name(pool.type_at(*constant_index))));
+                            a_.comp_.ctx().type_display_name(pool.type_at(*constant_index))));
         }
 
         // Only a module-level alias is listed and never one of `type` itself
-        const bool module_level{std::ranges::contains(mod().root_namespace().decls, decl)};
+        const bool module_level{std::ranges::contains(a_.mod().root_namespace().decls, decl)};
         const bool of_type{pool.type_at(*constant_index).get_kind() == sema::type_kind::TYPE};
-        if (!declared && !declares_type(d) && module_level && !of_type && !comp_.is_prelude(u_)) {
-            comp_.gir().add_type(std::string{mod().string(d.name)}, pool.type_at(*constant_index));
+        if (!declared && !declares_type(d) && module_level && !of_type &&
+            !a_.comp_.is_prelude(a_.u_)) {
+            a_.comp_.gir().add_type(std::string{a_.mod().string(d.name)},
+                                    pool.type_at(*constant_index));
         }
 
         return value;
@@ -1232,36 +1244,41 @@ auto analyzer::analyze_global(decl_id                          decl,
 
     // An `undefined` that isn't given a storable type has nothing to store
     const bool undefined_type{!declared || declared->get_kind() == sema::type_kind::UNDEFINED};
-    if (undefined_type && type_of(value).get_kind() == sema::type_kind::UNDEFINED) { return value; }
+    if (undefined_type && a_.type_of(value).get_kind() == sema::type_kind::UNDEFINED) {
+        return value;
+    }
     const auto coerced{
-        declared ? TRY(coerce_to(value, *declared, src, {.what = use_site::kind::STORE})) : value};
+        declared ? TRY(a_.coerce_to(value, *declared, src, {.what = use_site::kind::STORE}))
+                 : value};
 
     // Heap memory it holds becomes read-only globals, which outlast the compilation
-    const auto  index{TRY(freeze_heap(*comptime_value(coerced), src))};
-    const auto  stored{index == *comptime_value(coerced) ? coerced : operand{index}};
-    auto&       type{declared ? *declared : type_of(stored)};
+    const auto  index{TRY(a_.freeze_heap(*a_.comptime_value(coerced), src))};
+    const auto  stored{index == *a_.comptime_value(coerced) ? coerced : operand{index}};
+    auto&       type{declared ? *declared : a_.type_of(stored)};
     const bool  is_mutable{d.has(decl_flags::MUT)};
     const auto& data{pool.value_at(index).data};
-    TRY(reject_escaping_memory(index, src));
+    TRY(a_.reject_escaping_memory(index, src));
 
     // A compile-time frame stays a compile-time value, which runtime code can't read
-    if (comp_.holds_comptime_frame(index)) {
+    if (a_.comp_.holds_comptime_frame(index)) {
         if (d.has(decl_flags::CONSTANT) && !d.has(decl_flags::EXPORT)) { return stored; }
-        return comp_.report(u_,
-                            src,
-                            sema::error::COMPTIME_FRAME_ESCAPES,
-                            "A global can't hold a generator or future made at compile time, which "
-                            "has no storage at runtime");
+        return a_.comp_.report(
+            a_.u_,
+            src,
+            sema::error::COMPTIME_FRAME_ESCAPES,
+            "A global can't hold a generator or future made at compile time, which "
+            "has no storage at runtime");
     }
 
     // An address of a module-level `comptime let mut` is only a name for compile-time code
     if (holds_memory(pool, index)) {
         if (d.has(decl_flags::CONSTANT) && !d.has(decl_flags::EXPORT)) { return stored; }
-        return comp_.report(u_,
-                            src,
-                            sema::error::COMPTIME_MUT_ADDRESS_OF,
-                            "A global can't hold an address of compile-time memory, which has no "
-                            "storage at runtime");
+        return a_.comp_.report(
+            a_.u_,
+            src,
+            sema::error::COMPTIME_MUT_ADDRESS_OF,
+            "A global can't hold an address of compile-time memory, which has no "
+            "storage at runtime");
     }
 
     // An aggregate has no operand form, so the global holds it apart
@@ -1273,66 +1290,66 @@ auto analyzer::analyze_global(decl_id                          decl,
     }
 
     // A ctor instance's constant is folded wherever it is read, but its `let` has an address
-    const bool instance_let{scope_ && scope_->in_call && d.has(decl_flags::LET)};
-    if (scope_ && scope_->in_call && !is_mutable && !instance_let) { return stored; }
+    const bool instance_let{a_.scope_ && a_.scope_->in_call && d.has(decl_flags::LET)};
+    if (a_.scope_ && a_.scope_->in_call && !is_mutable && !instance_let) { return stored; }
     // An `undefined` written as the initializer leaves the global unset, one it computes is kept
-    const auto init_body{mod().body(d.value_body)};
+    const auto init_body{a_.mod().body(d.value_body)};
     const bool written_undefined{
-        !init_body.empty() && mod().tag_of(init_body.back()) == tag::yield &&
-        as_well_known(mod().data_of(init_body.back()).un.operand) == well_known::undefined};
+        !init_body.empty() && a_.mod().tag_of(init_body.back()) == tag::yield &&
+        as_well_known(a_.mod().data_of(init_body.back()).un.operand) == well_known::undefined};
     const bool is_undefined{data.is<ip::undefined_value>() && written_undefined};
     const bool text_array{data.is<std::string>() && type.get_kind() == sema::type_kind::ARRAY};
     auto&      init_type{callable_init_type(pool.value_at(index), type)};
-    auto       symbol_name{TRY(global_symbol(decl, src))};
-    auto& global{comp_.gir().add_global(std::move(symbol_name),
-                                        type,
-                                        !is_mutable,
-                                        is_undefined || is_aggregate
-                                            ? stdx::none
-                                            : stdx::option<gir::value>{constant(index, init_type)},
-                                        compilation::linkage_of(d))};
+    auto       symbol_name{TRY(a_.global_symbol(decl, src))};
+    auto&      global{a_.comp_.gir().add_global(
+        std::move(symbol_name),
+        type,
+        !is_mutable,
+        is_undefined || is_aggregate ? stdx::none
+                                     : stdx::option<gir::value>{a_.constant(index, init_type)},
+        compilation::linkage_of(d))};
     if (is_aggregate) { global.const_init.emplace(index); }
-    if (d.link_name.len != 0) { global.link_name = std::string{mod().string(d.link_name)}; }
+    if (d.link_name.len != 0) { global.link_name = std::string{a_.mod().string(d.link_name)}; }
     global.is_thread_local = d.has(decl_flags::THREADLOCAL);
     global.is_weak         = d.has(decl_flags::WEAK);
     global.visibility      = attrs.visibility;
     global.alignment       = attrs.alignment;
-    comp_.note_storage(u_, decl);
-    if (comp_.is_root(u_)) { comp_.note_root_global(global.name); }
+    a_.comp_.note_storage(a_.u_, decl);
+    if (a_.comp_.is_root(a_.u_)) { a_.comp_.note_root_global(global.name); }
     // A string array is read where the global stores it, a volatile one at each read
     const bool is_volatile{type.is_volatile()};
     if (!is_mutable && !is_aggregate && !text_array && !is_volatile && !instance_let) {
         return stored;
     }
-    const auto symbol{comp_.lasting_name(global.name)};
+    const auto symbol{a_.comp_.lasting_name(global.name)};
     if (!is_mutable && !is_volatile) {
         return global_const{.symbol = symbol, .type = &type, .value = index};
     }
     return global_ref{symbol, &type};
 }
 
-auto analyzer::declare_extern_global(decl_id decl, sema::type& type) -> result<operand> {
-    const auto&       d{mod().decl_at(decl)};
-    const std::string name{mod().string(d.name)};
-    const auto        target{d.extern_target.len != 0 ? std::string{mod().string(d.extern_target)}
-                                                      : std::string{"c"}};
+auto decls::declare_extern_global(decl_id decl, sema::type& type) -> result<operand> {
+    const auto&       d{a_.mod().decl_at(decl)};
+    const std::string name{a_.mod().string(d.name)};
+    const auto target{d.extern_target.len != 0 ? std::string{a_.mod().string(d.extern_target)}
+                                               : std::string{"c"}};
 
     // Modules declaring the same extern global share one declaration
-    if (const auto existing{comp_.global_named(name)};
+    if (const auto existing{a_.comp_.global_named(name)};
         existing && existing->name == name && existing->linkage == gir::linkage::EXTERN) {
-        comp_.note_storage(u_, decl);
-        return global_ref{comp_.lasting_name(existing->name), &type};
+        a_.comp_.note_storage(a_.u_, decl);
+        return global_ref{a_.comp_.lasting_name(existing->name), &type};
     }
 
-    auto& global{comp_.gir().add_global(
+    auto& global{a_.comp_.gir().add_global(
         name, type, !d.has(decl_flags::MUT), stdx::none, gir::linkage::EXTERN, target)};
-    global.link_name       = d.link_name.len != 0 ? std::string{mod().string(d.link_name)} : name;
+    global.link_name = d.link_name.len != 0 ? std::string{a_.mod().string(d.link_name)} : name;
     global.is_thread_local = d.has(decl_flags::THREADLOCAL);
     global.is_weak         = d.has(decl_flags::WEAK);
-    comp_.note_storage(u_, decl);
+    a_.comp_.note_storage(a_.u_, decl);
 
     // Its value is the linker's, so every read loads it
-    return global_ref{comp_.lasting_name(global.name), &type};
+    return global_ref{a_.comp_.lasting_name(global.name), &type};
 }
 
 } // namespace ghoti::sema::analysis

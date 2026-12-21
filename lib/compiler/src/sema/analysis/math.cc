@@ -38,6 +38,12 @@
 #include "support/float_math.hh"
 #include "support/int128.hh"
 
+#include "arith.hh"
+#include "calls.hh"
+#include "init.hh"
+#include "types.hh"
+#include "vectors.hh"
+
 namespace ghoti::sema::analysis {
 
 namespace semantics = gir::semantics;
@@ -115,7 +121,7 @@ auto math::reverse_of(syntax::builtin_t which, const operand& arg, const source&
         }
         const auto value{int_of(a_.comp_.constants(), *known)};
         ASSERT(value, "a known integer operand that isn't undefined is a number");
-        if (!a_.folds_exactly(type)) {
+        if (!arith{a_}.folds_exactly(type)) {
             const auto reversed{semantics::fold_wide_unary(op, domain, *value)};
             return operand{intern_int(a_.comp_.constants(), *reversed, type)};
         }
@@ -176,7 +182,7 @@ auto math::bit_count_of(syntax::builtin_t which, const operand& arg, const sourc
         }
         const auto value{int_of(a_.comp_.constants(), *known)};
         ASSERT(value, "a known integer operand that isn't undefined is a number");
-        if (!a_.folds_exactly(type)) {
+        if (!arith{a_}.folds_exactly(type)) {
             return operand{intern_int(a_.comp_.constants(),
                                       *semantics::fold_wide_unary(op, domain, *value),
                                       result_type)};
@@ -236,7 +242,7 @@ auto math::abs_of(const operand& arg, const source& src) -> result<operand> {
         }
 
         const auto domain{a_.domain_of(type)};
-        if (!a_.folds_exactly(type)) {
+        if (!arith{a_}.folds_exactly(type)) {
             if (const auto wide{
                     semantics::fold_wide_unary(semantics::int_unary_op::ABS, domain, *i)}) {
                 return operand{intern_int(pool, *wide, type)};
@@ -358,7 +364,9 @@ auto math::binary_math_of(syntax::builtin_t which,
 
         const auto domain{a_.domain_of(work)};
         const auto folded{[&] -> semantics::int_result<big_int> {
-            if (!a_.folds_exactly(work)) { return semantics::fold_wide_int(*op, domain, *li, *ri); }
+            if (!arith{a_}.folds_exactly(work)) {
+                return semantics::fold_wide_int(*op, domain, *li, *ri);
+            }
             const auto bits{semantics::fold_int(
                 *op, domain, domain_bits(*li, domain), domain_bits(*ri, domain))};
             if (!bits) { return stdx::err{bits.error()}; }
@@ -574,7 +582,7 @@ auto math::fold_math(math_function function, f128 x, sema::type& type, const sou
     auto&      pool{a_.comp_.constants()};
     const auto arg{gir::value::constant(pool, x, operand_type).constant_index()};
     const auto scope{a_.comptime_scope()};
-    const auto out{TRY(a_.call_with(kernel, {operand{arg}}, src, false))};
+    const auto out{TRY(calls{a_}.call_with(kernel, {operand{arg}}, src, false))};
     const auto known{a_.comptime_value(out)};
     ASSERT(known, "a kernel run at compile time on a known float returns one");
     const auto value{known_as<f128>(pool, *known)};
@@ -629,8 +637,8 @@ auto math::mul_add_of(sema::type& type, gsl::span<const operand> values, const s
 
         const binary_info mul{.kind = gir::instruction_kind::MUL, .cls = op_class::ARITHMETIC};
         const binary_info add{.kind = gir::instruction_kind::ADD, .cls = op_class::ARITHMETIC};
-        if (const auto product{TRY(a_.fold_binary(mul, type, typed[0], typed[1], src))}) {
-            if (const auto sum{TRY(a_.fold_binary(add, type, *product, typed[2], src))}) {
+        if (const auto product{TRY(arith{a_}.fold_binary(mul, type, typed[0], typed[1], src))}) {
+            if (const auto sum{TRY(arith{a_}.fold_binary(add, type, *product, typed[2], src))}) {
                 return *sum;
             }
         }
@@ -744,13 +752,13 @@ auto math::vector_math(syntax::builtin_t         which,
     // Every operand is the vector itself, a scalar operand splat into its lanes
     std::vector<operand> widened;
     for (const auto& v : values) {
-        widened.emplace_back(TRY(a_.vector_operand(v, lane, vec.len, src)));
+        widened.emplace_back(TRY(vectors{a_}.vector_operand(v, lane, vec.len, src)));
     }
 
     // Known lanes fold one at a time, otherwise the whole call runs at runtime
     std::vector<std::vector<ip::index>> known;
     for (const auto& w : widened) {
-        if (const auto lanes{a_.lanes_of(w, vec.len)}) { known.emplace_back(*lanes); }
+        if (const auto lanes{vectors{a_}.lanes_of(w, vec.len)}) { known.emplace_back(*lanes); }
     }
 
     const auto fold_lane{[&](u32 i) -> result<stdx::option<ip::index>> {
@@ -788,7 +796,7 @@ auto math::vector_math(syntax::builtin_t         which,
     TRY(a_.require_runtime(src));
     std::vector<gir::value> call_args;
     for (usize i{0}; i < values.size(); ++i) {
-        call_args.emplace_back(TRY(a_.runtime_lanes(values[i], widened[i], src)));
+        call_args.emplace_back(TRY(vectors{a_}.runtime_lanes(values[i], widened[i], src)));
     }
 
     // Division by zero, `MIN / -1` and `@abs(MIN)` panic in any lane like the operators they mirror
@@ -829,7 +837,8 @@ auto math::builtin_overflow(syntax::builtin_t which, gsl::span<const ref> args, 
                                    wrapped};
             const std::array<gsl::not_null<sema::type*>, 2> elements{&wrapped, &flag};
             const std::array values{operand{value}, operand{gir::value{*overflowed, flag}}};
-            return a_.build_fields(*TRY(a_.tuple_type(elements, false, src)), values, src);
+            return initializers{a_}.build_fields(
+                *TRY(type_checks{a_}.tuple_type(elements, false, src)), values, src);
         }};
 
     // A vector's lanes each overflow on their own, a scalar operand taking every lane
@@ -849,10 +858,10 @@ auto math::builtin_overflow(syntax::builtin_t which, gsl::span<const ref> args, 
         }
 
         TRY(a_.require_runtime(src));
-        const auto a{TRY(a_.vector_operand(lhs, lane, vec->len, src))};
-        const auto b{TRY(a_.vector_operand(rhs, lane, vec->len, src))};
-        const auto a_lanes{TRY(a_.runtime_lanes(lhs, a, src))};
-        const auto b_lanes{TRY(a_.runtime_lanes(rhs, b, src))};
+        const auto a{TRY(vectors{a_}.vector_operand(lhs, lane, vec->len, src))};
+        const auto b{TRY(vectors{a_}.vector_operand(rhs, lane, vec->len, src))};
+        const auto a_lanes{TRY(vectors{a_}.runtime_lanes(lhs, a, src))};
+        const auto b_lanes{TRY(vectors{a_}.runtime_lanes(rhs, b, src))};
         return paired(
             a_lanes, b_lanes, shape, ctx.with_lane(shape, a_.builtin(sema::type_kind::BOOL)));
     }
@@ -933,7 +942,7 @@ auto math::fold_overflow(syntax::builtin_t which,
     const auto result{wrap_int(exact, domain.bits, domain.is_signed)};
     auto&      flag{a_.builtin(sema::type_kind::BOOL)};
     const std::array<gsl::not_null<sema::type*>, 2> elements{&wrapped, &flag};
-    auto&                                           pair{*TRY(a_.tuple_type(elements, false, src))};
+    auto& pair{*TRY(type_checks{a_}.tuple_type(elements, false, src))};
     const std::vector<stdx::option<ip::index>>      values{intern_int(pool, result, wrapped),
                                                            pool.intern(result != exact, flag)};
     return operand{pool.intern(ip::aggregate_value{values}, pair)};

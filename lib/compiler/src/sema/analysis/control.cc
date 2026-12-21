@@ -36,6 +36,9 @@
 #include "compiler/sema/type/conversions.hh"
 #include "compiler/sema/uir/uir.hh"
 
+#include "generators.hh"
+#include "unwrap.hh"
+
 namespace ghoti::sema::analysis {
 
 namespace {
@@ -79,7 +82,7 @@ auto analyzer::condition(const operand& op, const source& src) -> result<gir::va
 
     if (type.get_kind() != sema::type_kind::BOOL) {
         // An `Unwrappable` condition is unwrapped, which a capture has to receive
-        if (TRY(unwrap_shape_of(type, src))) {
+        if (TRY(unwrap{*this}.unwrap_shape_of(type, src))) {
             return comp_.report(u_,
                                 src,
                                 sema::error::ILLEGAL_UNWRAP_CAPTURE,
@@ -491,9 +494,9 @@ auto analyzer::analyze_loop(inst_id inst) -> result<operand> {
         if (unwrapping) {
             const auto cond_ref{mod().data_of(cond_body.back()).un.operand};
             const auto cond_src{as_inst(cond_ref).transform([&](inst_id i) { return src_of(i); })};
-            shape.emplace(TRY(capture_shape(
+            shape.emplace(TRY(unwrap{*this}.capture_shape(
                 *out.yielded, unwrapping->else_capture, "while", cond_src.value_or(src), src)));
-            flow.emplace(TRY(emit_flow(cond_ref, *out.yielded, *shape, src)));
+            flow.emplace(TRY(unwrap{*this}.emit_flow(cond_ref, *out.yielded, *shape, src)));
             normal_exit = builder_.get_segment()->get_id();
             builder_.emit_cond_goto(flow->is_break, else_seg.value_or(exit), body_seg);
             return {};
@@ -518,8 +521,9 @@ auto analyzer::analyze_loop(inst_id inst) -> result<operand> {
     // The payload is captured again where the continuation reads it
     const auto capture_payload{[&] -> result<void> {
         if (!flow) { return {}; }
-        const auto captured{TRY(payload_capture(*unwrapping->payload_capture, *flow, *shape))};
-        bind_unwrapped(body, 0, captured);
+        const auto captured{
+            TRY(unwrap{*this}.payload_capture(*unwrapping->payload_capture, *flow, *shape))};
+        unwrap{*this}.bind_unwrapped(body, 0, captured);
         return {};
     }};
 
@@ -540,7 +544,8 @@ auto analyzer::analyze_loop(inst_id inst) -> result<operand> {
     if (else_seg) {
         switch_to(*else_seg);
         if (flow && unwrapping->else_capture) {
-            bind_unwrapped(else_body, 1, residual_capture(*flow, *shape));
+            unwrap{*this}.bind_unwrapped(
+                else_body, 1, unwrap{*this}.residual_capture(*flow, *shape));
         }
 
         const auto out{TRY(analyze_body(else_body))};
@@ -829,7 +834,7 @@ auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
         return void_value();
     }
     if (generating_ && generating_->kind != frame_kind::ASYNC) {
-        finish_generator();
+        generators{*this}.finish_generator();
         return void_value();
     }
     TRY(reject_unlabeled_loop(mod().data_of(inst).un.operand, src));
@@ -842,7 +847,7 @@ auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
                                         {.what               = use_site::kind::RETURN,
                                          .from               = mod().data_of(inst).un.operand,
                                          .computes_in_target = true}))};
-        TRY(finish_async(output, src));
+        TRY(generators{*this}.finish_async(output, src));
         return void_value();
     }
     auto value{TRY(resolve_value(mod().data_of(inst).un.operand, src))};
@@ -1160,9 +1165,9 @@ auto analyzer::run_loop(inst_id inst) -> result<operand> {
         // `while (x) |v|` holds while `x.branch()` continues
         const auto cond_ref{mod().data_of(cond_body.back()).un.operand};
         const auto cond_src{as_inst(cond_ref).transform([&](inst_id i) { return src_of(i); })};
-        shape.emplace(TRY(capture_shape(
+        shape.emplace(TRY(unwrap{*this}.capture_shape(
             *out.yielded, unwrapping->else_capture, "while", cond_src.value_or(src), src)));
-        flow.emplace(TRY(emit_flow(cond_ref, *out.yielded, *shape, src)));
+        flow.emplace(TRY(unwrap{*this}.emit_flow(cond_ref, *out.yielded, *shape, src)));
         return !flow->known->is_break;
     }};
 
@@ -1180,8 +1185,10 @@ auto analyzer::run_loop(inst_id inst) -> result<operand> {
 
         for (const auto part : {body, cont_body}) {
             if (flow) {
-                bind_unwrapped(
-                    part, 0, TRY(payload_capture(*unwrapping->payload_capture, *flow, *shape)));
+                unwrap{*this}.bind_unwrapped(part,
+                                             0,
+                                             TRY(unwrap{*this}.payload_capture(
+                                                 *unwrapping->payload_capture, *flow, *shape)));
             }
 
             DISCARD(TRY(analyze_body(part)));
@@ -1208,7 +1215,7 @@ auto analyzer::run_loop(inst_id inst) -> result<operand> {
     }
 
     if (flow && unwrapping->else_capture) {
-        bind_unwrapped(else_body, 1, residual_capture(*flow, *shape));
+        unwrap{*this}.bind_unwrapped(else_body, 1, unwrap{*this}.residual_capture(*flow, *shape));
     }
 
     return run_block(inst, else_body);

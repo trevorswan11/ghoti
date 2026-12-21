@@ -16,6 +16,9 @@
 #include "compiler/sema/fixes.hh"
 #include "compiler/sema/uir/uir.hh"
 
+#include "attributes.hh"
+#include "index.hh"
+
 namespace ghoti::sema::analysis {
 
 auto compilation::import_target(const unit& u, import_id import, std::string_view name)
@@ -97,8 +100,8 @@ auto modules::module_member(const module_ref& m, std::string_view name, const so
     -> result<operand> {
     const auto value{TRY(a_.comp_.module_member(m, name, a_.u_, src))};
     if (const auto decl{module_decl(m, name)}) {
-        a_.warn_deprecated_decl(*m.target, *decl, src);
-        a_.note_member_decl(src, *m.target, *decl);
+        attributes{a_}.warn_deprecated_decl(*m.target, *decl, src);
+        lsp_index{a_}.note_member_decl(src, *m.target, *decl);
     }
     return value;
 }

@@ -27,6 +27,8 @@
 #include "support/diagnostic.hh"
 #include "support/int128.hh"
 
+#include "calls.hh"
+
 namespace ghoti::sema::analysis {
 
 namespace {
@@ -185,12 +187,12 @@ auto comparisons::compare_through_interfaces(tag               t,
                 return stored;
             }
             auto& ref_type{a_.comp_.ctx().get_reference(sema::types::mut::CONSTANT, type)};
-            if (auto in_place{TRY(a_.borrow_argument(
+            if (auto in_place{TRY(calls{a_}.borrow_argument(
                     ref_type, *written, {.what = use_site::kind::ARGUMENT}, src))}) {
                 return *in_place;
             }
         }
-        return a_.borrow_copy(value, type, src);
+        return calls{a_}.borrow_copy(value, type, src);
     }};
     args.emplace_back(call_arg{.value = TRY(borrowed(lhs, lhs_given, lhs_ref, lhs_converted))});
     args.emplace_back(call_arg{.value = TRY(borrowed(rhs, rhs_given, rhs_ref, rhs_converted))});

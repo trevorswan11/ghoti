@@ -1,3 +1,5 @@
+#include "bounded_bodies.hh"
+
 #include <algorithm>
 #include <functional>
 #include <string>
@@ -30,6 +32,8 @@
 #include "compiler/sema/type.hh"
 #include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
+
+#include "index.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -163,7 +167,7 @@ auto compilation::check_bounded_body(generic_fn& g) -> void {
     if (func_where(m, g.func).empty() && !has_impl_bounds) { return; }
     run_bounded_check([&] {
         analyzer checker{*this, *g.owner};
-        DISCARD(checker.check_bounded_body(g));
+        DISCARD(bounded_bodies{checker}.check_bounded_body(g));
     });
 }
 
@@ -197,7 +201,7 @@ auto compilation::run_bounded_check(const std::function<void()>& check) -> void 
     }
 }
 
-auto analyzer::check_bounded_body(generic_fn& g) -> result<void> {
+auto bounded_bodies::check_bounded_body(generic_fn& g) -> result<void> {
     const auto&   m{*g.owner->uir};
     const auto&   at_fn{m.src_of(g.func)};
     record_reader rec{m, m.data_of(g.func).pl.extra};
@@ -208,7 +212,7 @@ auto analyzer::check_bounded_body(generic_fn& g) -> result<void> {
     const auto impl_bounds{impl_bounds_of(rec)};
 
     // Each `comptime T: type` and `auto` parameter gets a stand-in; packs and patterns wait
-    analyzer sig{comp_, *g.owner};
+    analyzer sig{a_.comp_, *g.owner};
     sig.enter(member_context{.captures = g.captures, .pack_captures = g.pack_captures});
     std::vector<call_arg>                   args;
     std::vector<gsl::not_null<sema::type*>> stand_ins;
@@ -225,7 +229,7 @@ auto analyzer::check_bounded_body(generic_fn& g) -> result<void> {
         if ((param_flags & flags::PARAM_COMPTIME) != 0) {
             const auto written{written_type(m, type_body)};
             if (written == well_known::type_type) {
-                auto& stand_in{comp_.make_stand_in(*g.owner, name, g.name)};
+                auto& stand_in{a_.comp_.make_stand_in(*g.owner, name, g.name)};
                 sig.bind(param, operand{stand_in.get_ip_index()});
                 args.emplace_back(call_arg{.value = operand{stand_in.get_ip_index()}});
                 stand_ins.emplace_back(&stand_in);
@@ -235,7 +239,7 @@ auto analyzer::check_bounded_body(generic_fn& g) -> result<void> {
             // A compile-time value is unknown to the check, so what reads it isn't judged
             if (type_body.empty() || written == well_known::auto_type) { return {}; }
             auto&      declared{*TRY(sig.signature_type(type_body, m.src_of(param)))};
-            const auto unknown{comp_.constants().intern(ip::undefined_value{}, declared)};
+            const auto unknown{a_.comp_.constants().intern(ip::undefined_value{}, declared)};
             sig.bind(param, operand{unknown});
             args.emplace_back(call_arg{.value = operand{unknown}});
             continue;
@@ -243,7 +247,8 @@ auto analyzer::check_bounded_body(generic_fn& g) -> result<void> {
 
         // An `auto` parameter's type is a stand-in, which `where @TypeOf(x): I` or `impl I` bounds
         if (type_body.empty() || written_type(m, type_body) == well_known::auto_type) {
-            auto& stand_in{comp_.make_stand_in(*g.owner, fmt::format("@TypeOf({})", name), g.name)};
+            auto& stand_in{
+                a_.comp_.make_stand_in(*g.owner, fmt::format("@TypeOf({})", name), g.name)};
             const operand value{gir::value{gir::local_id{}, stand_in}};
             sig.bind(param, value);
             args.emplace_back(call_arg{.value = value});
@@ -252,7 +257,7 @@ auto analyzer::check_bounded_body(generic_fn& g) -> result<void> {
             continue;
         }
         if (is_auto_pattern(m, type_body)) { return {}; }
-        args.emplace_back(call_arg{.value = void_value()});
+        args.emplace_back(call_arg{.value = a_.void_value()});
     }
     if (stand_ins.empty()) { return {}; }
 
@@ -262,11 +267,11 @@ auto analyzer::check_bounded_body(generic_fn& g) -> result<void> {
         if (item.subject.empty()) { continue; }
         const auto& at{m.src_of(item.bound.back())};
         auto&       subject{*TRY(sig.eval_type(item.subject, at))};
-        const auto  info{comp_.stand_in_of(subject)};
+        const auto  info{a_.comp_.stand_in_of(subject)};
         if (!info) { continue; }
         auto& iface{*TRY(sig.eval_type(item.bound, at))};
         if (!is_bound_kind(iface.get_kind())) { return {}; }
-        comp_.bound_stand_in(*info, iface);
+        a_.comp_.bound_stand_in(*info, iface);
         info->written.emplace_back(&iface);
         if (!info->bound_at) { info->bound_at.emplace(at); }
     }
@@ -283,13 +288,13 @@ auto analyzer::check_bounded_body(generic_fn& g) -> result<void> {
     }};
     for (const auto& bound : impl_bounds) {
         if (bound.param >= params.size() || !param_stand_ins[bound.param]) { return {}; }
-        auto&       info{*comp_.stand_in_of(*param_stand_ins[bound.param])};
+        auto&       info{*a_.comp_.stand_in_of(*param_stand_ins[bound.param])};
         const auto& at{m.src_of(params[bound.param])};
         for (const auto written : bound.interfaces) {
             TRY(prepare_through(as_inst(written)));
             auto& iface{*TRY(sig.resolve_type(written, at))};
             if (!is_bound_kind(iface.get_kind())) { return {}; }
-            comp_.bound_stand_in(info, iface);
+            a_.comp_.bound_stand_in(info, iface);
             info.written.emplace_back(&iface);
         }
         if (!info.bound_at) { info.bound_at.emplace(at); }
@@ -301,16 +306,16 @@ auto analyzer::check_bounded_body(generic_fn& g) -> result<void> {
         if (item.subject.empty()) { continue; }
         const auto& at{m.src_of(item.bound.back())};
         auto&       subject{*TRY(sig.eval_type(item.subject, at))};
-        if (comp_.stand_in_of(subject) || !comp_.stand_in_within(subject)) { continue; }
+        if (a_.comp_.stand_in_of(subject) || !a_.comp_.stand_in_within(subject)) { continue; }
         auto& iface{*TRY(sig.eval_type(item.bound, at))};
         if (!is_bound_kind(iface.get_kind())) { return {}; }
-        comp_.add_stand_in_fact(subject, iface);
+        a_.comp_.add_stand_in_fact(subject, iface);
     }
 
     // An unbounded type parameter stays duck-typed: its stand-in is dependent, its uses unjudged
     bool any_bounded{false};
     for (const auto stand_in : stand_ins) {
-        auto& info{*comp_.stand_in_of(*stand_in)};
+        auto& info{*a_.comp_.stand_in_of(*stand_in)};
         info.dependent = info.bounds.empty();
         any_bounded    = any_bounded || !info.dependent;
     }
@@ -319,121 +324,123 @@ auto analyzer::check_bounded_body(generic_fn& g) -> result<void> {
     // A type constructor runs over the stand-ins, and the methods of what it makes are checked
     if (written_type(m, ret) == well_known::type_type) {
         const auto made{[&] -> result<operand> {
-            const auto scope{comptime_scope()};
-            return call_generic(g, std::move(args), at_fn, at_fn);
+            const auto scope{a_.comptime_scope()};
+            return a_.call_generic(g, std::move(args), at_fn, at_fn);
         }()};
-        const auto known{made ? comptime_value(*made) : stdx::none};
-        if (!known || !comp_.constants().is_type(*known)) { return {}; }
-        const auto n{comp_.nominal_of(comp_.constants().type_at(*known))};
+        const auto known{made ? a_.comptime_value(*made) : stdx::none};
+        if (!known || !a_.comp_.constants().is_type(*known)) { return {}; }
+        const auto n{a_.comp_.nominal_of(a_.comp_.constants().type_at(*known))};
         const auto ns{n ? n->owner->uir->namespace_of(n->inst) : stdx::none};
         if (!ns) { return {}; }
         for (const auto member : ns->decls) {
             const auto& d{n->owner->uir->decl_at(member)};
             if (d.kind != decl_kind::VALUE || !d.node) { continue; }
-            const auto value{comp_.analyze_member(*n, member, *d.node)};
+            const auto value{a_.comp_.analyze_member(*n, member, *d.node)};
             if (const auto fn{value ? value->as_opt<function_ref>() : stdx::none}) {
-                comp_.analyze_scratch(*fn->fn);
+                a_.comp_.analyze_scratch(*fn->fn);
             }
         }
         return {};
     }
 
-    placeholder_args_ = true;
-    auto binding{TRY(bind_generic(g, args, at_fn))};
-    placeholder_args_ = false;
-    auto& fn{*TRY(comp_.instance_for(g, std::move(binding)))};
+    a_.placeholder_args_ = true;
+    auto binding{TRY(a_.bind_generic(g, args, at_fn))};
+    a_.placeholder_args_ = false;
+    auto& fn{*TRY(a_.comp_.instance_for(g, std::move(binding)))};
     fn.queued   = true;
     fn.analyzed = true;
 
     // The body is emitted into a function nothing keeps
-    gir::module_t scratch{*g.owner->source, comp_.arena(), comp_.constants()};
+    gir::module_t scratch{*g.owner->source, a_.comp_.arena(), a_.comp_.constants()};
     auto&         gir_fn{scratch.add_function(fn.symbol, *fn.type)};
-    analyzer      body{comp_, *g.owner, fn, gir_fn};
+    analyzer      body{a_.comp_, *g.owner, fn, gir_fn};
     if (fn.generator) { body.generate(*fn.generator); }
     return body.analyze_function();
 }
 
-auto analyzer::exceeds_bounds(const sema::type&         stand_in,
-                              std::string               message,
-                              const source&             src,
-                              stdx::option<std::string> needed) -> stdx::err<stop> {
+auto bounded_bodies::exceeds_bounds(const sema::type&         stand_in,
+                                    std::string               message,
+                                    const source&             src,
+                                    stdx::option<std::string> needed) -> stdx::err<stop> {
     // A use inside a default wrapper is the caller's, made where it left the argument off
-    if (const auto site{comp_.check_site_here()}) {
-        analyzer   at_site{comp_, *site->u};
-        const auto restore{comp_.enter_check_site(stdx::none)};
-        DISCARD(at_site.exceeds_bounds(
+    if (const auto site{a_.comp_.check_site_here()}) {
+        analyzer   at_site{a_.comp_, *site->u};
+        const auto restore{a_.comp_.enter_check_site(stdx::none)};
+        DISCARD(bounded_bodies{at_site}.exceeds_bounds(
             stand_in,
             fmt::format("{}, through the default arguments of '{}'", message, site->callee),
             site->at));
-        DISCARD(comp_.enter_check_site(restore));
+        DISCARD(a_.comp_.enter_check_site(restore));
         return stdx::err{stop::POISON};
     }
-    const auto info{comp_.stand_in_of(stand_in)};
+    const auto info{a_.comp_.stand_in_of(stand_in)};
     if (!info || !info->bound_at) {
-        return comp_.report(u_, src, sema::error::BODY_EXCEEDS_BOUNDS, std::move(message));
+        return a_.comp_.report(a_.u_, src, sema::error::BODY_EXCEEDS_BOUNDS, std::move(message));
     }
 
     std::vector<std::string> names;
     for (const auto bound : info->written) {
-        names.emplace_back(fmt::format("'{}'", comp_.ctx().type_display_name(*bound)));
+        names.emplace_back(fmt::format("'{}'", a_.comp_.ctx().type_display_name(*bound)));
     }
     const auto note{fmt::format("'{}' is bounded here by {}",
-                                comp_.ctx().type_display_name(stand_in),
+                                a_.comp_.ctx().type_display_name(stand_in),
                                 fmt::join(names, ", "))};
     // The bound that would allow the use goes beside the ones the `where` clause wrote
     std::vector<diagnostic_fix> fixes;
-    if (needed && info->owner == &u_) {
-        const auto bound{comp_.span_of(*info->owner, *info->bound_at)};
-        if (auto fix{sema::bound_fix(*u_.source, bound, *needed)}) {
+    if (needed && info->owner == &a_.u_) {
+        const auto bound{a_.comp_.span_of(*info->owner, *info->bound_at)};
+        if (auto fix{sema::bound_fix(*a_.u_.source, bound, *needed)}) {
             fixes.emplace_back(std::move(*fix));
         }
     }
-    return comp_.report(u_,
-                        src,
-                        sema::error::BODY_EXCEEDS_BOUNDS,
-                        std::move(message),
-                        comp_.located_note(*info->owner, *info->bound_at, note),
-                        std::move(fixes));
+    return a_.comp_.report(a_.u_,
+                           src,
+                           sema::error::BODY_EXCEEDS_BOUNDS,
+                           std::move(message),
+                           a_.comp_.located_note(*info->owner, *info->bound_at, note),
+                           std::move(fixes));
 }
 
-auto analyzer::follow_default_wrapper(generic_fn& g, generic_binding binding, const source& src)
-    -> result<operand> {
+auto bounded_bodies::follow_default_wrapper(generic_fn&     g,
+                                            generic_binding binding,
+                                            const source&   src) -> result<operand> {
     auto& returned{*binding.return_type};
-    auto& fn{*TRY(comp_.instance_for(g, std::move(binding)))};
+    auto& fn{*TRY(a_.comp_.instance_for(g, std::move(binding)))};
     fn.queued   = true;
     fn.analyzed = true;
 
     // The wrapper only fills the defaults in, so its body is checked where the call was made
     const auto    callee{ast::wrapped_name(g.name).value_or(g.name)};
-    const auto    outer{comp_.enter_check_site(
-        comp_.check_site_here() ? comp_.check_site_here()
-                                : stdx::option<check_site>{check_site{&u_, src, callee}})};
-    gir::module_t scratch{*g.owner->source, comp_.arena(), comp_.constants()};
+    const auto    outer{a_.comp_.enter_check_site(
+        a_.comp_.check_site_here() ? a_.comp_.check_site_here()
+                                   : stdx::option<check_site>{check_site{&a_.u_, src, callee}})};
+    gir::module_t scratch{*g.owner->source, a_.comp_.arena(), a_.comp_.constants()};
     auto&         gir_fn{scratch.add_function(fn.symbol, *fn.type)};
     {
-        analyzer body{comp_, *g.owner, fn, gir_fn};
+        analyzer body{a_.comp_, *g.owner, fn, gir_fn};
         DISCARD(body.analyze_function());
     }
-    DISCARD(comp_.enter_check_site(outer));
-    TRY(require_runtime(src));
+    DISCARD(a_.comp_.enter_check_site(outer));
+    TRY(a_.require_runtime(src));
     return opaque_value(returned);
 }
 
-auto analyzer::opaque_value(sema::type& type) -> operand {
-    if (type.get_kind() == sema::type_kind::VOID_) { return void_value(); }
-    const gir::value slot{builder_.emit_alloca(type), type};
-    return operand{gir::value{builder_.emit_load(slot, type), type}};
+auto bounded_bodies::opaque_value(sema::type& type) -> operand {
+    if (type.get_kind() == sema::type_kind::VOID_) { return a_.void_value(); }
+    const gir::value slot{a_.builder_.emit_alloca(type), type};
+    return operand{gir::value{a_.builder_.emit_load(slot, type), type}};
 }
 
-auto analyzer::call_stand_in(const operand&            object,
-                             std::string_view          name,
-                             gsl::span<const ref>      args,
-                             const source&             src,
-                             stdx::option<sema::type&> through) -> result<stdx::option<operand>> {
-    const auto behind{stand_in_behind(type_of(object))};
+auto bounded_bodies::call_stand_in(const operand&            object,
+                                   std::string_view          name,
+                                   gsl::span<const ref>      args,
+                                   const source&             src,
+                                   stdx::option<sema::type&> through)
+    -> result<stdx::option<operand>> {
+    const auto behind{stand_in_behind(a_.type_of(object))};
     if (!behind) { return stdx::option<operand>{}; }
     auto&      stand_in{*behind};
-    const auto info{comp_.stand_in_of(stand_in)};
+    const auto info{a_.comp_.stand_in_of(stand_in)};
     if (!info) { return stdx::option<operand>{}; }
     if (info->dependent) { return stdx::err{stop::POISON}; }
 
@@ -444,10 +451,10 @@ auto analyzer::call_stand_in(const operand&            object,
     for (const auto bound : info->bounds) {
         // `I.f(x)` takes `f` from `I` alone
         if (through && bound.get() != &*through) { continue; }
-        const auto n{comp_.nominal_of(*bound)};
+        const auto n{a_.comp_.nominal_of(*bound)};
         if (!n) { continue; }
-        const auto methods{comp_.interface_methods(*n)};
-        const auto chosen{comp_.defaulted_method(*n, name, args.size())};
+        const auto methods{a_.comp_.interface_methods(*n)};
+        const auto chosen{a_.comp_.defaulted_method(*n, name, args.size())};
         const auto found{std::ranges::find(methods, chosen, &interface_method::name)};
         if (found == methods.end()) { continue; }
         iface.emplace(*n);
@@ -460,12 +467,12 @@ auto analyzer::call_stand_in(const operand&            object,
                               fmt::format("'{}' calls `{}` on '{}', which its bounds don't provide",
                                           info->generic,
                                           name,
-                                          comp_.ctx().type_display_name(stand_in)),
+                                          a_.comp_.ctx().type_display_name(stand_in)),
                               src);
     }
 
     // The call names the interface's method, which no one type's impl stands for here
-    note_interface_method(src, *iface->owner, *func);
+    lsp_index{a_}.note_interface_method(src, *iface->owner, *func);
 
     // A method reading an associated item waits until the check knows those
     if (closure) { return stdx::err{stop::POISON}; }
@@ -478,7 +485,7 @@ auto analyzer::call_stand_in(const operand&            object,
     if (params.size() != args.size() + 1) { return stdx::err{stop::POISON}; }
 
     // The interface's own signature, read with `@This()` as the stand-in
-    analyzer sig{comp_, owner};
+    analyzer sig{a_.comp_, owner};
     sig.enter(member_context{.self_type = stand_in});
     {
         record_reader self{m, m.data_of(params.front()).pl.extra};
@@ -486,7 +493,7 @@ auto analyzer::call_stand_in(const operand&            object,
         const auto bits{self.u32_field()};
         const auto how{static_cast<ast::type_modifier::modifier>(self.u32_field())};
         if ((bits & flags::PARAM_SELF) == 0) { return stdx::err{stop::POISON}; }
-        const auto self_type{comp_.self_param_type({.self_type = stand_in}, how)};
+        const auto self_type{a_.comp_.self_param_type({.self_type = stand_in}, how)};
         if (!self_type) { return stdx::err{stop::POISON}; }
         sig.bind(params.front(), operand{gir::value{gir::local_id{}, *self_type}});
     }
@@ -497,21 +504,21 @@ auto analyzer::call_stand_in(const operand&            object,
         p.skip_str();
         auto& param_type{*TRY(sig.signature_type(p.body_field(), m.src_of(params[i + 1])))};
         sig.bind(params[i + 1], operand{gir::value{gir::local_id{}, param_type}});
-        const auto arg{TRY(resolve_value(args[i], src))};
-        DISCARD(TRY(coerce_to(
+        const auto arg{TRY(a_.resolve_value(args[i], src))};
+        DISCARD(TRY(a_.coerce_to(
             arg, param_type, src, {.what = use_site::kind::ARGUMENT, .arg_index = i + 1})));
     }
 
     auto& ret_type{*TRY(sig.signature_type(ret, m.src_of(*func)))};
-    TRY(require_runtime(src));
+    TRY(a_.require_runtime(src));
     return stdx::option<operand>{opaque_value(ret_type)};
 }
 
-auto analyzer::stand_in_field(sema::type& object, std::string_view name, const source& src)
+auto bounded_bodies::stand_in_field(sema::type& object, std::string_view name, const source& src)
     -> result<void> {
     const auto behind{stand_in_behind(object)};
     if (!behind) { return {}; }
-    const auto info{comp_.stand_in_of(*behind)};
+    const auto info{a_.comp_.stand_in_of(*behind)};
     if (!info) { return {}; }
     if (info->dependent) { return stdx::err{stop::POISON}; }
     return exceeds_bounds(*behind,
@@ -519,20 +526,22 @@ auto analyzer::stand_in_field(sema::type& object, std::string_view name, const s
                                       "it no fields",
                                       info->generic,
                                       name,
-                                      comp_.ctx().type_display_name(*behind)),
+                                      a_.comp_.ctx().type_display_name(*behind)),
                           src);
 }
 
-auto analyzer::stand_in_binary(tag t, const operand& lhs, const operand& rhs, const source& src)
-    -> result<stdx::option<operand>> {
-    auto&      lhs_type{type_of(lhs)};
-    auto&      rhs_type{type_of(rhs)};
+auto bounded_bodies::stand_in_binary(tag            t,
+                                     const operand& lhs,
+                                     const operand& rhs,
+                                     const source&  src) -> result<stdx::option<operand>> {
+    auto&      lhs_type{a_.type_of(lhs)};
+    auto&      rhs_type{a_.type_of(rhs)};
     const auto side{
         lhs_type.get_kind() == sema::type_kind::STAND_IN   ? stdx::option<sema::type&>{lhs_type}
         : rhs_type.get_kind() == sema::type_kind::STAND_IN ? stdx::option<sema::type&>{rhs_type}
                                                            : stdx::none};
     if (!side) { return stdx::option<operand>{}; }
-    const auto info{comp_.stand_in_of(*side)};
+    const auto info{a_.comp_.stand_in_of(*side)};
     if (!info) { return stdx::option<operand>{}; }
     if (info->dependent) { return stdx::err{stop::POISON}; }
 
@@ -542,17 +551,17 @@ auto analyzer::stand_in_binary(tag t, const operand& lhs, const operand& rhs, co
                         t == tag::cmp_ge};
     if (equality || ordering) {
         const auto needed{equality ? "PartialEquatable" : "PartialComparable"};
-        auto&      iface{*TRY(comp_.prelude_type(needed, u_, src))};
+        auto&      iface{*TRY(a_.comp_.prelude_type(needed, a_.u_, src))};
         if (std::ranges::contains(info->bounds, gsl::not_null{&iface})) {
-            TRY(require_runtime(src));
-            return stdx::option<operand>{opaque_value(builtin(sema::type_kind::BOOL))};
+            TRY(a_.require_runtime(src));
+            return stdx::option<operand>{opaque_value(a_.builtin(sema::type_kind::BOOL))};
         }
         return exceeds_bounds(*side,
                               fmt::format("'{}' uses `{}` on '{}', which its bounds don't "
                                           "provide; `{}` needs '{}'",
                                           info->generic,
                                           spelled(t),
-                                          comp_.ctx().type_display_name(*side),
+                                          a_.comp_.ctx().type_display_name(*side),
                                           spelled(t),
                                           needed),
                               src,
@@ -562,7 +571,7 @@ auto analyzer::stand_in_binary(tag t, const operand& lhs, const operand& rhs, co
     return exceeds_bounds(*side,
                           fmt::format("'{}' uses an operator on '{}' that no interface provides",
                                       info->generic,
-                                      comp_.ctx().type_display_name(*side)),
+                                      a_.comp_.ctx().type_display_name(*side)),
                           src);
 }
 

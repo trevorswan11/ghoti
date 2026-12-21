@@ -36,6 +36,13 @@
 #include "support/float128.hh"
 #include "support/int128.hh"
 
+#include "addresses.hh"
+#include "arith.hh"
+#include "dyn.hh"
+#include "heap_bytes.hh"
+#include "packed.hh"
+#include "vectors.hh"
+
 namespace ghoti::sema::analysis {
 
 namespace {
@@ -136,7 +143,7 @@ auto analyzer::cast_target_inferred(cast_ref cast, stdx::option<sema::type&> tar
         const auto t{mod().tag_of(cast.inst)};
         if (!target &&
             (t == tag::shl || t == tag::shl_wrap || t == tag::shl_sat || t == tag::shr)) {
-            return binary_as(cast.inst, comp_.ctx().get_int(32, true), src);
+            return arith{*this}.binary_as(cast.inst, comp_.ctx().get_int(32, true), src);
         }
 
         if (!target) {
@@ -148,10 +155,10 @@ auto analyzer::cast_target_inferred(cast_ref cast, stdx::option<sema::type&> tar
         }
 
         if (t == tag::neg || t == tag::neg_wrap || t == tag::bit_not || t == tag::pos) {
-            return unary_as(cast.inst, *target, src);
+            return arith{*this}.unary_as(cast.inst, *target, src);
         }
 
-        return binary_as(cast.inst, *target, src);
+        return arith{*this}.binary_as(cast.inst, *target, src);
     }
 
     auto       rec{record(cast.inst)};
@@ -187,7 +194,8 @@ auto analyzer::cast_target_inferred(cast_ref cast, stdx::option<sema::type&> tar
 
     if (which == builtin_t::AS) { return as_to(*target, operand_ref, src); }
     if (which == builtin_t::DYN_CAST) {
-        return dyn_cast_to(*target, true, src, operand_ref, arg_src(src, 0).value_or(src), src);
+        return dyn_objects{*this}.dyn_cast_to(
+            *target, true, src, operand_ref, arg_src(src, 0).value_or(src), src);
     }
     return apply_cast(cast.inst, which, *target, operand_ref);
 }
@@ -287,7 +295,9 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, sema::type& target, ref
 
     // `@splat` puts its operand in every lane of the vector/element of the array it is used as
     if (which == builtin_t::SPLAT) {
-        if (target.get_data().is<sema::types::array>()) { return splat_array(value, target, src); }
+        if (target.get_data().is<sema::types::array>()) {
+            return vectors{*this}.splat_array(value, target, src);
+        }
         if (!sema::is_vector(target)) {
             return comp_.report(u_,
                                 src,
@@ -296,7 +306,7 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, sema::type& target, ref
                                             comp_.ctx().type_display_name(target)));
         }
 
-        return splat(value, target, src);
+        return vectors{*this}.splat(value, target, src);
     }
 
     const auto operand_src{cast_operand_src(inst, operand_ref)};
@@ -1167,7 +1177,7 @@ auto analyzer::fold_cast(builtin_t         which,
     case builtin_t::PTR_CAST: {
         // A known address keeps what it points at under its new type
         if (const auto address{v.data.as_opt<ip::address_value>()}) {
-            return pool.intern(TRY(recast_address(*address, target, src)), target);
+            return pool.intern(TRY(addresses{*this}.recast_address(*address, target, src)), target);
         }
 
         if (v.data.is<ip::nullptr_value>()) { return pool.intern(ip::nullptr_value{}, target); }
@@ -1222,7 +1232,8 @@ auto analyzer::unary_cast(inst_id inst, builtin_t which, ref operand_ref) -> res
             }
 
             auto& result_type{ctx.with_lane(from, bool_type)};
-            if (const auto lanes{lanes_of(value, vec->len)}; lanes && is_comptime()) {
+            if (const auto lanes{vectors{*this}.lanes_of(value, vec->len)};
+                lanes && is_comptime()) {
                 std::vector<stdx::option<ip::index>> out;
                 for (const auto lane : *lanes) {
                     const auto exact{int_of(pool, lane)};
@@ -1298,7 +1309,7 @@ auto analyzer::unary_cast(inst_id inst, builtin_t which, ref operand_ref) -> res
             // Heap memory's number is its block and offset, for compile-time code to compare
             if (const auto memory{known_as<ip::memory_value>(pool, *known)};
                 memory && is_comptime() && !comp_.speculating()) {
-                if (const auto address{heap_address(*memory)}) {
+                if (const auto address{heap_bytes{*this}.heap_address(*memory)}) {
                     comp_.note_differs_at_runtime();
                     return operand{pool.intern(*address, builtin(sema::type_kind::USIZE))};
                 }
@@ -1575,19 +1586,20 @@ auto analyzer::packed_fields_guard(const place& whole, const source& src) -> res
     const auto& st{whole.pointee->get_data().as<sema::types::struct_t>()};
     for (usize i{0}; i < st.fields.size(); ++i) {
         auto&      field_type{st.type_at(i)};
-        const auto at{packed_place(whole, i, field_type)};
+        const auto at{packed{*this}.packed_place(whole, i, field_type)};
         const auto inner{field_type.get_data().as_opt<sema::types::struct_t>()};
         if (inner && inner->is_bit_packed()) {
             TRY(packed_fields_guard(at, src));
         } else if (field_type.get_kind() == sema::type_kind::ENUM) {
-            TRY(enum_value_guard(packed_read(at), src));
+            TRY(enum_value_guard(packed{*this}.packed_read(at), src));
         } else if (field_type.get_kind() == sema::type_kind::REFERENCE) {
             // A reference is never null
             auto&            usize_type{builtin(sema::type_kind::USIZE)};
             auto&            bool_type{builtin(sema::type_kind::BOOL)};
-            const gir::value address{
-                builder_.emit_cast(instruction_kind::INT_FROM_PTR, packed_read(at), usize_type),
-                usize_type};
+            const gir::value address{builder_.emit_cast(instruction_kind::INT_FROM_PTR,
+                                                        packed{*this}.packed_read(at),
+                                                        usize_type),
+                                     usize_type};
             const gir::value set{
                 builder_.emit_binary(instruction_kind::NE, address, usize_constant(0), bool_type),
                 bool_type};

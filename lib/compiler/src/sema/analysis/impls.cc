@@ -47,6 +47,7 @@
 #include "support/big_int.hh"
 #include "support/int128.hh"
 
+#include "decls.hh"
 #include "where.hh"
 
 namespace ghoti::sema::analysis {
@@ -192,7 +193,7 @@ auto compilation::analyze_impl_roots(const unit& u, decl_id decl) -> void {
             const auto    callee{as_inst(*rec.ref_field())};
             analyzer      a{*this, u};
             const auto    object{callee && m.tag_of(*callee) == tag::decl_val
-                                     ? a.analyze_decl(decl_id{m.data_of(*callee).un.aux})
+                                     ? decls{a}.analyze_decl(decl_id{m.data_of(*callee).un.aux})
                                      : result<operand>{stdx::err{stop::POISON}}};
             if (object && object->is<module_ref>()) {
                 DISCARD(report(u,
@@ -497,7 +498,7 @@ auto compilation::called_ctor(const impl_entry& entry, inst_id call)
             const auto  init{d.value_body ? yielded_inst(m, m.body(d.value_body)) : stdx::none};
             if (init && (m.tag_of(*init) == tag::field_val || m.tag_of(*init) == tag::decl_val)) {
                 analyzer   a{*this, *entry.owner};
-                const auto named{TRY(a.analyze_decl(decl))};
+                const auto named{TRY(decls{a}.analyze_decl(decl))};
                 if (const auto g{named.as_opt<generic_ref>()}) {
                     ctor_decl.emplace(g->fn->decl);
                     ctor_unit = g->fn->owner.get();
@@ -509,7 +510,7 @@ auto compilation::called_ctor(const impl_entry& entry, inst_id call)
         rec.skip_u32().skip_ref();
         if (callee && m.tag_of(*callee) == tag::decl_val) {
             analyzer   a{*this, *entry.owner};
-            const auto object{TRY(a.analyze_decl(decl_id{m.data_of(*callee).un.aux}))};
+            const auto object{TRY(decls{a}.analyze_decl(decl_id{m.data_of(*callee).un.aux}))};
             // The member may alias the ctor, so the generic it names is the one matched
             if (const auto module{object.as_opt<module_ref>()}) {
                 const auto member{TRY(module_member(*module, name, *entry.owner, src))};

@@ -41,6 +41,8 @@
 #include "support/big_int.hh"
 #include "support/int128.hh"
 
+#include "types.hh"
+
 namespace ghoti::sema::analysis {
 
 auto compilation::enum_valid_range(const nominal& n,
@@ -630,7 +632,7 @@ auto synthesized::built_tuple(gsl::span<const synthetic_field> fields,
         elements.emplace_back(field.type);
     }
 
-    return a_.interned_type(*TRY(a_.tuple_type(elements, is_extern, src)));
+    return a_.interned_type(*TRY(type_checks{a_}.tuple_type(elements, is_extern, src)));
 }
 
 auto synthesized::built_anonymous(gsl::span<const synthetic_field> fields,
@@ -657,7 +659,7 @@ auto synthesized::built_anonymous(gsl::span<const synthetic_field> fields,
         types.emplace_back(field.type);
     }
 
-    return a_.interned_type(*TRY(a_.anonymous_struct_type(names, types, src)));
+    return a_.interned_type(*TRY(type_checks{a_}.anonymous_struct_type(names, types, src)));
 }
 
 auto synthesized::builtin_tuple(gsl::span<const ref> args, const source& src) -> result<operand> {
@@ -694,7 +696,7 @@ auto synthesized::builtin_tuple(gsl::span<const ref> args, const source& src) ->
         elements.emplace_back(&pool.type_at(*value));
     }
 
-    return a_.interned_type(*TRY(a_.tuple_type(elements, false, src)));
+    return a_.interned_type(*TRY(type_checks{a_}.tuple_type(elements, false, src)));
 }
 
 auto synthesized::builtin_union(inst_id inst, gsl::span<const ref> args, const source& src)

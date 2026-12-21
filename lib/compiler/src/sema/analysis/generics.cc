@@ -47,6 +47,10 @@
 #include "support/big_int.hh"
 #include "support/string_utils.hh"
 
+#include "bounded_bodies.hh"
+#include "calls.hh"
+#include "decls.hh"
+#include "init.hh"
 #include "where.hh"
 
 namespace ghoti::sema::analysis {
@@ -793,7 +797,8 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                 // A `void` value is passed like any other
                 auto& type{declared ? *declared
                            : is_aggregate_literal(args[j].value)
-                               ? *TRY(literal_type(args[j].value.as<anon_init>().inst, src))
+                               ? *TRY(initializers{*this}.literal_type(
+                                     args[j].value.as<anon_init>().inst, src))
                                : pack_element_type(args[j].value)};
 
                 // An `impl I...` bound holds for every argument, an untyped one in its default type
@@ -941,8 +946,9 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                                             written_arg(i)));
         }
 
-        auto& type{tuple_arg ? *TRY(literal_type(arg.as<anon_init>().inst, src))
-                   : is_auto && arg.is<pack_ref>() ? *TRY(pack_tuple_type(arg.as<pack_ref>(), src))
+        auto& type{tuple_arg ? *TRY(initializers{*this}.literal_type(arg.as<anon_init>().inst, src))
+                   : is_auto && arg.is<pack_ref>()
+                       ? *TRY(initializers{*this}.pack_tuple_type(arg.as<pack_ref>(), src))
                    : declared && placeholder_args_ ? *declared
                    : declared                      ? *TRY(matched_type(*declared, arg, src))
                                                    : inferred_type(arg)};
@@ -1009,13 +1015,14 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
             if (stand_in) {
                 const auto info{comp_.stand_in_of(*stand_in)};
                 if (!info || info->dependent) { return stdx::err{stop::POISON}; }
-                return exceeds_bounds(*stand_in,
-                                      fmt::format("'{}' passes '{}' to '{}', which requires {}",
-                                                  info->generic,
-                                                  comp_.ctx().type_display_name(*failed->subject),
-                                                  g.name,
-                                                  failed->item),
-                                      src);
+                return bounded_bodies{*this}.exceeds_bounds(
+                    *stand_in,
+                    fmt::format("'{}' passes '{}' to '{}', which requires {}",
+                                info->generic,
+                                comp_.ctx().type_display_name(*failed->subject),
+                                g.name,
+                                failed->item),
+                    src);
             }
             std::string note{"required by this bound"};
             if (failed->close) { note = fmt::format("{}; {}", note, *failed->close); }
@@ -1403,7 +1410,8 @@ auto analyzer::call_generic(generic_fn&              g,
     })};
     if (has_pack ? args.size() + 1 < param_count : args.size() < param_count) {
         const auto written{args.size() - (has_self && !args.empty() ? 1 : 0)};
-        if (const auto wrapper{TRY(default_wrapper(*g.owner, g.decl, written, g.scope, src))}) {
+        if (const auto wrapper{
+                TRY(decls{*this}.default_wrapper(*g.owner, g.decl, written, g.scope, src))}) {
             receiver_first_ = receiver;
             if (const auto other{wrapper->as_opt<generic_ref>()}) {
                 return call_generic(*other->fn, std::move(args), src, callee_src, env);
@@ -1433,14 +1441,14 @@ auto analyzer::call_generic(generic_fn&              g,
     // Only a type constructor runs over a stand-in; anything else gives what its type says
     if (over_stand_ins) {
         if (ast::wrapped_name(g.name)) {
-            return follow_default_wrapper(g, std::move(binding), src);
+            return bounded_bodies{*this}.follow_default_wrapper(g, std::move(binding), src);
         }
         auto& type{*binding.return_type};
         if (binding.infers_return) { return stdx::err{stop::POISON}; }
         if (type.get_kind() != sema::type_kind::TYPE &&
             !sema::is_comptime_numeric(type.get_kind())) {
             TRY(require_runtime(src));
-            return opaque_value(type);
+            return bounded_bodies{*this}.opaque_value(type);
         }
     }
 
@@ -1485,8 +1493,8 @@ auto analyzer::call_generic(generic_fn&              g,
             const use_site site{.what      = use_site::kind::ARGUMENT,
                                 .arg_index = i + 1 - (receiver ? 1 : 0),
                                 .callee    = comp_.callee_name(target)};
-            if (auto borrowed{
-                    TRY(borrow_argument(*target.params[slot], *args[i].written, site, src))}) {
+            if (auto borrowed{TRY(calls{*this}.borrow_argument(
+                    *target.params[slot], *args[i].written, site, src))}) {
                 note_borrowed_argument(*args[i].written);
                 values.emplace_back(std::move(*borrowed));
                 continue;
@@ -1511,7 +1519,7 @@ auto analyzer::call_following_poly(instance&            target,
         if (target.params[i]->is_poly()) { mut = type_of(values[i]).get_key().get_mut(); }
     }
 
-    const auto result{TRY(call_with(target, std::move(values), src, through_member))};
+    const auto result{TRY(calls{*this}.call_with(target, std::move(values), src, through_member))};
     return resolve_poly_result(result, mut, src);
 }
 

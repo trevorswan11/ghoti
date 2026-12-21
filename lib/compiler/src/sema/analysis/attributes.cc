@@ -1,3 +1,5 @@
+#include "attributes.hh"
+
 #include <algorithm>
 #include <limits>
 #include <string>
@@ -51,90 +53,90 @@ auto declares_literal(const module_t& m, const decl& d, inst_id func) -> bool {
            m.data_of(value.back()).un.operand == inst_ref(func);
 }
 
-auto analyzer::attribute_arg_src(ref arg, const source& fallback) const -> const source& {
-    if (const auto inst{as_inst(arg)}) { return src_of(*inst); }
+auto attributes::attribute_arg_src(ref arg, const source& fallback) const -> const source& {
+    if (const auto inst{as_inst(arg)}) { return a_.src_of(*inst); }
     return fallback;
 }
 
-auto analyzer::attribute_value(ref arg, stdx::option<sema::type&> expect, const source& src)
+auto attributes::attribute_value(ref arg, stdx::option<sema::type&> expect, const source& src)
     -> stdx::option<ip::index> {
-    auto value{resolve_value(arg, src)};
+    auto value{a_.resolve_value(arg, src)};
     if (value && expect) {
-        value = coerce_to(*value, *expect, src, {.what = use_site::kind::STORE});
+        value = a_.coerce_to(*value, *expect, src, {.what = use_site::kind::STORE});
     }
 
     if (!value) { return stdx::none; }
-    return comptime_value(*value);
+    return a_.comptime_value(*value);
 }
 
-auto analyzer::attribute_bool(const attribute_item& item) -> bool {
+auto attributes::attribute_bool(const attribute_item& item) -> bool {
     if (item.args.empty()) { return true; }
     const auto& src{attribute_arg_src(item.args.front(), item.src)};
-    const auto  index{attribute_value(item.args.front(), builtin(sema::type_kind::BOOL), src)};
-    const auto  folded{index ? known_as<bool>(comp_.constants(), *index) : stdx::none};
+    const auto  index{attribute_value(item.args.front(), a_.builtin(sema::type_kind::BOOL), src)};
+    const auto  folded{index ? known_as<bool>(a_.comp_.constants(), *index) : stdx::none};
     if (folded) { return *folded; }
-    DISCARD(comp_.report(u_,
-                         src,
-                         sema::error::ILLEGAL_ATTRIBUTE,
-                         fmt::format("Attribute '{}' requires a compile-time 'bool' argument",
-                                     attribute_name(item.kind))));
+    DISCARD(a_.comp_.report(a_.u_,
+                            src,
+                            sema::error::ILLEGAL_ATTRIBUTE,
+                            fmt::format("Attribute '{}' requires a compile-time 'bool' argument",
+                                        attribute_name(item.kind))));
     return false;
 }
 
-auto analyzer::attribute_variant(const attribute_item& item, ref arg, std::string_view enum_name)
+auto attributes::attribute_variant(const attribute_item& item, ref arg, std::string_view enum_name)
     -> stdx::option<std::string> {
     const auto& src{attribute_arg_src(arg, item.src)};
-    const auto  enum_type{comp_.prelude_type(enum_name, u_, src)};
+    const auto  enum_type{a_.comp_.prelude_type(enum_name, a_.u_, src)};
     if (enum_type) {
         const auto index{attribute_value(arg, **enum_type, src)};
-        if (const auto variant{index ? variant_name(*index) : stdx::none}) {
+        if (const auto variant{index ? a_.variant_name(*index) : stdx::none}) {
             return std::string{*variant};
         }
     }
 
-    DISCARD(comp_.report(u_,
-                         src,
-                         sema::error::ILLEGAL_ATTRIBUTE,
-                         fmt::format("Attribute '{}' requires a compile-time 'builtin.{}' value",
-                                     attribute_name(item.kind),
-                                     enum_name)));
+    DISCARD(a_.comp_.report(a_.u_,
+                            src,
+                            sema::error::ILLEGAL_ATTRIBUTE,
+                            fmt::format("Attribute '{}' requires a compile-time 'builtin.{}' value",
+                                        attribute_name(item.kind),
+                                        enum_name)));
     return stdx::none;
 }
 
-auto analyzer::attribute_alignment(const attribute_item& item) -> stdx::option<sema::alignment> {
+auto attributes::attribute_alignment(const attribute_item& item) -> stdx::option<sema::alignment> {
     const auto& src{attribute_arg_src(item.args.front(), item.src)};
     const auto  index{attribute_value(item.args.front(), stdx::none, src)};
-    const auto  exact{index ? int_of(comp_.constants(), *index) : stdx::none};
+    const auto  exact{index ? int_of(a_.comp_.constants(), *index) : stdx::none};
     const auto  small{exact ? exact->to_i128() : stdx::none};
     if (small && *small > 0 && (*small & (*small - 1)) == 0 &&
         *small <= std::numeric_limits<u32>::max()) {
         return sema::make_alignment(static_cast<u64>(*small));
     }
 
-    DISCARD(comp_.report(u_,
-                         src,
-                         sema::error::ILLEGAL_ATTRIBUTE,
-                         "Attribute 'align' requires a compile-time power-of-two integer"));
+    DISCARD(a_.comp_.report(a_.u_,
+                            src,
+                            sema::error::ILLEGAL_ATTRIBUTE,
+                            "Attribute 'align' requires a compile-time power-of-two integer"));
     return stdx::none;
 }
 
-auto analyzer::attribute_excludes(const attribute_item& item)
+auto attributes::attribute_excludes(const attribute_item& item)
     -> stdx::option<sema::excluded_values> {
     const auto  arg{item.args.front()};
     const auto& src{attribute_arg_src(arg, item.src)};
     const auto  bound{[&](ref at) -> stdx::option<big_int> {
         const auto index{attribute_value(at, stdx::none, attribute_arg_src(at, src))};
-        return index ? int_of(comp_.constants(), *index) : stdx::none;
+        return index ? int_of(a_.comp_.constants(), *index) : stdx::none;
     }};
     const auto  values{[&] -> stdx::option<sema::excluded_values> {
         // A range is read by its bounds, never built as the array of its values
         const auto inst{as_inst(arg)};
-        if (!inst || mod().tag_of(*inst) != tag::range) {
+        if (!inst || a_.mod().tag_of(*inst) != tag::range) {
             return bound(arg).transform(
                 [](const big_int& one) { return sema::excluded_values{.lo = one, .hi = one}; });
         }
 
-        const auto range{range_bounds_of(mod(), *inst)};
+        const auto range{range_bounds_of(a_.mod(), *inst)};
         if (!range.lo || !range.hi || !range.inclusive) { return stdx::none; }
         const auto lo{bound(*range.lo)};
         const auto hi{bound(*range.hi)};
@@ -142,59 +144,59 @@ auto analyzer::attribute_excludes(const attribute_item& item)
         return sema::excluded_values{.lo = *lo, .hi = *hi};
     }()};
     if (!values) {
-        DISCARD(comp_.report(u_,
-                             src,
-                             sema::error::ILLEGAL_ATTRIBUTE,
-                             "Attribute 'excludes' requires a compile-time integer or an "
-                             "ascending range `lo..=hi` of them"));
+        DISCARD(a_.comp_.report(a_.u_,
+                                src,
+                                sema::error::ILLEGAL_ATTRIBUTE,
+                                "Attribute 'excludes' requires a compile-time integer or an "
+                                "ascending range `lo..=hi` of them"));
     }
 
     return values;
 }
 
-auto analyzer::attribute_visibility(const attribute_item& item)
+auto attributes::attribute_visibility(const attribute_item& item)
     -> stdx::option<ast::symbol_visibility> {
     const auto variant{attribute_variant(item, item.args.front(), "Visibility")};
     const auto visibility{variant ? ast::symbol_visibility_from_name(*variant) : stdx::none};
     if (visibility != ast::symbol_visibility::PROTECTED) { return visibility; }
 
-    const auto triple{codegen::resolve_target_triple(comp_.ctx().target_opts.triple_str)};
+    const auto triple{codegen::resolve_target_triple(a_.comp_.ctx().target_opts.triple_str)};
     if (triple.isOSBinFormatELF()) { return visibility; }
-    DISCARD(comp_.report(u_,
-                         attribute_arg_src(item.args.front(), item.src),
-                         sema::error::ILLEGAL_ATTRIBUTE,
-                         fmt::format("Visibility '.protected' needs an ELF target; '{}' has no "
-                                     "protected symbols",
-                                     triple.str())));
+    DISCARD(a_.comp_.report(a_.u_,
+                            attribute_arg_src(item.args.front(), item.src),
+                            sema::error::ILLEGAL_ATTRIBUTE,
+                            fmt::format("Visibility '.protected' needs an ELF target; '{}' has no "
+                                        "protected symbols",
+                                        triple.str())));
     return stdx::none;
 }
 
-auto analyzer::attribute_features(const attribute_item& item) -> std::vector<std::string> {
-    const auto triple{codegen::resolve_target_triple(comp_.ctx().target_opts.triple_str)};
+auto attributes::attribute_features(const attribute_item& item) -> std::vector<std::string> {
+    const auto triple{codegen::resolve_target_triple(a_.comp_.ctx().target_opts.triple_str)};
     const auto family{codegen::cpu_feature_family_of(triple)};
 
     std::vector<std::string> features;
     for (const auto arg : item.args) {
         const auto& src{attribute_arg_src(arg, item.src)};
-        const auto  feature_type{comp_.prelude_type("CpuFeature", u_, src)};
-        const auto  reported{comp_.report_count()};
+        const auto  feature_type{a_.comp_.prelude_type("CpuFeature", a_.u_, src)};
+        const auto  reported{a_.comp_.report_count()};
         const auto  index{feature_type ? attribute_value(arg, **feature_type, src) : stdx::none};
-        const auto  variant{index ? variant_name(*index) : stdx::none};
+        const auto  variant{index ? a_.variant_name(*index) : stdx::none};
         const auto  at{variant && family ? std::ranges::find(family->ghoti_names, *variant)
                                          : std::vector<std::string>::const_iterator{}};
         // Another architecture's feature already said it names no variant here
         const auto named{as_inst(arg)};
-        if (!index && comp_.report_count() != reported && named &&
-            mod().tag_of(*named) == tag::implicit_access) {
+        if (!index && a_.comp_.report_count() != reported && named &&
+            a_.mod().tag_of(*named) == tag::implicit_access) {
             continue;
         }
         if (!variant || !family || at == family->ghoti_names.end()) {
-            DISCARD(comp_.report(
-                u_,
+            DISCARD(a_.comp_.report(
+                a_.u_,
                 src,
                 sema::error::ILLEGAL_ATTRIBUTE,
                 fmt::format("Attribute 'target_features' requires compile-time '{}' values",
-                            sema::builtin_display_name(*u_.source, "CpuFeature"))));
+                            sema::builtin_display_name(*a_.u_.source, "CpuFeature"))));
             continue;
         }
 
@@ -205,38 +207,40 @@ auto analyzer::attribute_features(const attribute_item& item) -> std::vector<std
     return features;
 }
 
-auto analyzer::attribute_items(gsl::span<const inst_id> body)
+auto attributes::attribute_items(gsl::span<const inst_id> body)
     -> result<std::vector<attribute_item>> {
-    const auto                  scope{comptime_scope()};
+    const auto                  scope{a_.comptime_scope()};
     std::vector<attribute_item> items;
     for (const auto inst : body) {
-        if (mod().tag_of(inst) == tag::str) { continue; }
-        if (mod().tag_of(inst) != tag::attribute) {
-            TRY(prepare(inst));
+        if (a_.mod().tag_of(inst) == tag::str) { continue; }
+        if (a_.mod().tag_of(inst) != tag::attribute) {
+            TRY(a_.prepare(inst));
             continue;
         }
 
-        auto       rec{record(inst)};
+        auto       rec{a_.record(inst)};
         const auto kind{static_cast<attribute_kind>(rec.u32_field())};
         const auto args{rec.refs_field()};
-        items.emplace_back(attribute_item{
-            .kind = kind, .args = {args.begin(), args.end()}, .src = src_of(inst), .inst = inst});
+        items.emplace_back(attribute_item{.kind = kind,
+                                          .args = {args.begin(), args.end()},
+                                          .src  = a_.src_of(inst),
+                                          .inst = inst});
     }
 
     return items;
 }
 
-auto analyzer::check_deprecation_message(const attribute_item& item) -> void {
+auto attributes::check_deprecation_message(const attribute_item& item) -> void {
     if (item.args.empty()) { return; }
     const auto inst{as_inst(item.args.front())};
-    if (inst && mod().tag_of(*inst) == tag::str) { return; }
-    DISCARD(comp_.report(u_,
-                         attribute_arg_src(item.args.front(), item.src),
-                         sema::error::ILLEGAL_ATTRIBUTE,
-                         "Attribute 'deprecated' takes a string literal message"));
+    if (inst && a_.mod().tag_of(*inst) == tag::str) { return; }
+    DISCARD(a_.comp_.report(a_.u_,
+                            attribute_arg_src(item.args.front(), item.src),
+                            sema::error::ILLEGAL_ATTRIBUTE,
+                            "Attribute 'deprecated' takes a string literal message"));
 }
 
-auto analyzer::check_bodyless_attributes(gsl::span<const inst_id> attrs) -> void {
+auto attributes::check_bodyless_attributes(gsl::span<const inst_id> attrs) -> void {
     if (attrs.empty()) { return; }
     const auto items{attribute_items(attrs)};
     if (!items) { return; }
@@ -251,7 +255,7 @@ auto analyzer::check_bodyless_attributes(gsl::span<const inst_id> attrs) -> void
     }
 }
 
-auto analyzer::fold_attributes(gsl::span<const inst_id> body, const attribute_site& site)
+auto attributes::fold_attributes(gsl::span<const inst_id> body, const attribute_site& site)
     -> result<sema::resolved_attributes> {
     sema::resolved_attributes resolved;
     if (body.empty()) { return resolved; }
@@ -265,12 +269,12 @@ auto analyzer::fold_attributes(gsl::span<const inst_id> body, const attribute_si
                             return earlier.kind == item.kind;
                         })};
         if (seen) {
-            DISCARD(comp_.report(u_,
-                                 item.src,
-                                 sema::error::ILLEGAL_ATTRIBUTE,
-                                 fmt::format("Attribute '{}' is applied to both the declaration "
-                                             "and its function literal",
-                                             attribute_name(item.kind))));
+            DISCARD(a_.comp_.report(a_.u_,
+                                    item.src,
+                                    sema::error::ILLEGAL_ATTRIBUTE,
+                                    fmt::format("Attribute '{}' is applied to both the declaration "
+                                                "and its function literal",
+                                                attribute_name(item.kind))));
             continue;
         }
 
@@ -288,8 +292,8 @@ auto analyzer::fold_attributes(gsl::span<const inst_id> body, const attribute_si
         switch (item.kind) {
         case attribute_kind::DISCARDABLE:
             if (site.returns_void) {
-                DISCARD(comp_.report(
-                    u_,
+                DISCARD(a_.comp_.report(
+                    a_.u_,
                     item.src,
                     sema::error::ILLEGAL_ATTRIBUTE,
                     "Attribute 'discardable' has no effect on a function that returns 'void'"));
@@ -317,7 +321,7 @@ auto analyzer::fold_attributes(gsl::span<const inst_id> body, const attribute_si
         case attribute_kind::PINNED:
         case attribute_kind::MOVE_ONLY: break;
         case attribute_kind::MARK:
-            resolved.markers.emplace_back(TRY(resolve_type(item.args.front(), item.src)));
+            resolved.markers.emplace_back(TRY(a_.resolve_type(item.args.front(), item.src)));
             break;
         case attribute_kind::EXCLUDES: resolved.excludes = attribute_excludes(item); break;
         case attribute_kind::FLATTEN:  resolved.flatten = true; break;
@@ -331,19 +335,19 @@ auto analyzer::fold_attributes(gsl::span<const inst_id> body, const attribute_si
     if (resolved.naked && resolved.inlining == ast::inline_mode::ALWAYS) {
         const auto inline_item{
             std::ranges::find(applied, attribute_kind::INLINE, &attribute_item::kind)};
-        DISCARD(comp_.report(u_,
-                             inline_item->src,
-                             sema::error::ILLEGAL_ATTRIBUTE,
-                             "A 'naked' function cannot be 'inline(.always)'"));
+        DISCARD(a_.comp_.report(a_.u_,
+                                inline_item->src,
+                                sema::error::ILLEGAL_ATTRIBUTE,
+                                "A 'naked' function cannot be 'inline(.always)'"));
     }
 
     if (resolved.naked && !resolved.inlining) { resolved.inlining = ast::inline_mode::NEVER; }
     return resolved;
 }
 
-auto analyzer::decl_attributes(const decl& d, const operand& value)
+auto attributes::decl_attributes(const decl& d, const operand& value)
     -> result<sema::resolved_attributes> {
-    const auto body{mod().body(d.attrs_body)};
+    const auto body{a_.mod().body(d.attrs_body)};
     if (body.empty()) { return sema::resolved_attributes{}; }
 
     // A declaration that names a function is checked as one, its literal's own list aside
@@ -357,62 +361,64 @@ auto analyzer::decl_attributes(const decl& d, const operand& value)
 
     // Without storage there is nothing to align
     const auto align{std::ranges::find_if(body, [&](inst_id inst) {
-        return mod().tag_of(inst) == tag::attribute &&
-               static_cast<attribute_kind>(record(inst).u32_field()) == attribute_kind::ALIGN;
+        return a_.mod().tag_of(inst) == tag::attribute &&
+               static_cast<attribute_kind>(a_.record(inst).u32_field()) == attribute_kind::ALIGN;
     })};
     if (align != body.end() && !callable && d.has(decl_flags::COMPTIME)) {
-        DISCARD(comp_.report(u_,
-                             src_of(*align),
-                             sema::error::ILLEGAL_ATTRIBUTE,
-                             "Attribute 'align' needs storage; a 'const' declaration has none"));
+        DISCARD(a_.comp_.report(a_.u_,
+                                a_.src_of(*align),
+                                sema::error::ILLEGAL_ATTRIBUTE,
+                                "Attribute 'align' needs storage; a 'const' declaration has none"));
     }
 
     return resolved;
 }
 
-auto analyzer::check_visibility_linkage(gsl::span<const attribute_item> items,
-                                        const attribute_site&           site) -> void {
+auto attributes::check_visibility_linkage(gsl::span<const attribute_item> items,
+                                          const attribute_site&           site) -> void {
     const auto item{std::ranges::find(items, attribute_kind::VISIBILITY, &attribute_item::kind)};
     if (item == items.end()) { return; }
     const auto linked{decl_flags::PUBLIC | decl_flags::EXPORT | decl_flags::EXTERN |
                       decl_flags::WEAK};
     if (site.declared_by && (site.declared_by->flags & linked) != decl_flags::NONE) { return; }
-    DISCARD(comp_.report(u_,
-                         item->src,
-                         sema::error::ILLEGAL_ATTRIBUTE,
-                         "Attribute 'visibility' needs a symbol other objects can link to: a "
-                         "'pub', 'export', 'extern', or 'weak' declaration"));
+    DISCARD(a_.comp_.report(a_.u_,
+                            item->src,
+                            sema::error::ILLEGAL_ATTRIBUTE,
+                            "Attribute 'visibility' needs a symbol other objects can link to: a "
+                            "'pub', 'export', 'extern', or 'weak' declaration"));
 }
 
-auto analyzer::report_misplaced(const attribute_item& item, const attribute_site& site) -> void {
+auto attributes::report_misplaced(const attribute_item& item, const attribute_site& site) -> void {
     const auto name{attribute_name(item.kind)};
     if (site.target == attribute_target::FIELD) {
-        DISCARD(comp_.report(u_,
-                             item.src,
-                             sema::error::ILLEGAL_ATTRIBUTE,
-                             fmt::format("Attribute '{}' cannot be applied to a field", name)));
+        DISCARD(a_.comp_.report(a_.u_,
+                                item.src,
+                                sema::error::ILLEGAL_ATTRIBUTE,
+                                fmt::format("Attribute '{}' cannot be applied to a field", name)));
         return;
     }
 
     const auto* what{ast::routes_to_fn_literal(item.kind)
                          ? "a declaration whose initializer is not a function literal"
                          : "a non-function declaration"};
-    DISCARD(comp_.report(u_,
-                         item.src,
-                         sema::error::ILLEGAL_ATTRIBUTE,
-                         fmt::format("Attribute '{}' cannot be applied to {}", name, what)));
+    DISCARD(a_.comp_.report(a_.u_,
+                            item.src,
+                            sema::error::ILLEGAL_ATTRIBUTE,
+                            fmt::format("Attribute '{}' cannot be applied to {}", name, what)));
 }
 
-auto analyzer::quiet_deprecation() const -> bool {
-    if (fn_) { return fn_->owner->uir->decl_at(fn_->decl).has(decl_flags::QUIET_DEPRECATION); }
-    const auto decl{declaring_ ? declaring_ : statement_};
-    return decl && mod().decl_at(*decl).has(decl_flags::QUIET_DEPRECATION);
+auto attributes::quiet_deprecation() const -> bool {
+    if (a_.fn_) {
+        return a_.fn_->owner->uir->decl_at(a_.fn_->decl).has(decl_flags::QUIET_DEPRECATION);
+    }
+    const auto decl{a_.declaring_ ? a_.declaring_ : a_.statement_};
+    return decl && a_.mod().decl_at(*decl).has(decl_flags::QUIET_DEPRECATION);
 }
 
-auto analyzer::warn_deprecated(const mod::module_t&                     owner,
-                               const stdx::option<ast::attribute_list>& attributes,
-                               std::string_view                         name,
-                               const source&                            src) -> void {
+auto attributes::warn_deprecated(const mod::module_t&                     owner,
+                                 const stdx::option<ast::attribute_list>& attributes,
+                                 std::string_view                         name,
+                                 const source&                            src) -> void {
     const auto deprecation{attributes ? attributes->find(attribute_kind::DEPRECATED)
                                       : stdx::option<const ast::attribute&>{}};
     if (!deprecation || quiet_deprecation()) { return; }
@@ -425,10 +431,10 @@ auto analyzer::warn_deprecated(const mod::module_t&                     owner,
         message += fmt::format(": {}", note->value);
     }
 
-    comp_.report_deprecated(u_, src, std::move(message));
+    a_.comp_.report_deprecated(a_.u_, src, std::move(message));
 }
 
-auto analyzer::warn_deprecated_decl(const unit& owner, decl_id decl, const source& src) -> void {
+auto attributes::warn_deprecated_decl(const unit& owner, decl_id decl, const source& src) -> void {
     const auto& d{owner.uir->decl_at(decl)};
     if (!d.node) { return; }
     if (const auto stmt{owner.source->ast.get_as_opt<ast::decl_stmt>(*d.node)}) {
@@ -436,7 +442,7 @@ auto analyzer::warn_deprecated_decl(const unit& owner, decl_id decl, const sourc
     }
 }
 
-auto analyzer::warn_deprecated_field(sema::type& type, usize index, const source& src) -> void {
+auto attributes::warn_deprecated_field(sema::type& type, usize index, const source& src) -> void {
     if (const auto st{type.get_data().as_opt<sema::types::struct_t>()};
         st && index < st->ast_fields.size()) {
         warn_deprecated(
@@ -448,24 +454,26 @@ auto analyzer::warn_deprecated_field(sema::type& type, usize index, const source
     }
 }
 
-auto analyzer::in_testing_context() const -> bool {
-    if (!fn_) { return false; }
-    if (fn_->is_test) { return true; }
+auto attributes::in_testing_context() const -> bool {
+    if (!a_.fn_) { return false; }
+    if (a_.fn_->is_test) { return true; }
 
-    if (fn_->attributes && fn_->attributes->testing) { return true; }
+    if (a_.fn_->attributes && a_.fn_->attributes->testing) { return true; }
 
     // A closure written in a test or a `@[testing]` function is part of it
-    const auto& declared{fn_->owner->uir->decl_at(fn_->decl)};
-    if (declared.kind == decl_kind::TEST || testing_name(*fn_->owner, fn_->decl)) { return true; }
-    if (fn_->attributes) { return false; }
+    const auto& declared{a_.fn_->owner->uir->decl_at(a_.fn_->decl)};
+    if (declared.kind == decl_kind::TEST || testing_name(*a_.fn_->owner, a_.fn_->decl)) {
+        return true;
+    }
+    if (a_.fn_->attributes) { return false; }
 
     // A generic's instance run at compile time hasn't folded its attributes, but the mark is syntax
-    const auto& d{fn_->owner->uir->decl_at(fn_->decl)};
-    return declares_literal(*fn_->owner->uir, d, fn_->func) &&
-           testing_name(*fn_->owner, fn_->decl).has_value();
+    const auto& d{a_.fn_->owner->uir->decl_at(a_.fn_->decl)};
+    return declares_literal(*a_.fn_->owner->uir, d, a_.fn_->func) &&
+           testing_name(*a_.fn_->owner, a_.fn_->decl).has_value();
 }
 
-auto analyzer::testing_name(const unit& owner, decl_id decl) -> stdx::option<std::string> {
+auto attributes::testing_name(const unit& owner, decl_id decl) -> stdx::option<std::string> {
     const auto& d{owner.uir->decl_at(decl)};
     if (!d.node) { return stdx::none; }
     const auto& tree{owner.source->ast};
@@ -485,9 +493,9 @@ auto analyzer::testing_name(const unit& owner, decl_id decl) -> stdx::option<std
     return std::string{owner.uir->string(d.name)};
 }
 
-auto analyzer::written_in_test_only(const source& src) const -> bool {
-    const auto& tree{u_.source->ast};
-    const auto  at{comp_.location_of(u_, src)};
+auto attributes::written_in_test_only(const source& src) const -> bool {
+    const auto& tree{a_.u_.source->ast};
+    const auto  at{a_.comp_.location_of(a_.u_, src)};
     const auto  within{[&](ast::node_id id) {
         return tree.location_of(id) <= at && at <= tree.end_location_of(id);
     }};
@@ -515,7 +523,7 @@ auto analyzer::written_in_test_only(const source& src) const -> bool {
     return false;
 }
 
-auto analyzer::testing_use_name(const unit& owner, decl_id decl, const operand& value)
+auto attributes::testing_use_name(const unit& owner, decl_id decl, const operand& value)
     -> stdx::option<std::string> {
     if (auto marked{testing_name(owner, decl)}) { return marked; }
     const auto fn{value.as_opt<function_ref>()};
@@ -523,31 +531,31 @@ auto analyzer::testing_use_name(const unit& owner, decl_id decl, const operand& 
     return std::string{owner.uir->string(owner.uir->decl_at(decl).name)};
 }
 
-auto analyzer::check_testing_use(std::string_view name, bool called, const source& src)
+auto attributes::check_testing_use(std::string_view name, bool called, const source& src)
     -> result<void> {
     // A test may call it, pass it along or capture it, since all of that stays in the test
     if (in_testing_context() || written_in_test_only(src)) { return {}; }
     if (!called) {
-        return comp_.report(
-            u_,
+        return a_.comp_.report(
+            a_.u_,
             src,
             sema::error::TESTING_FN_OUTSIDE_TEST,
             fmt::format("'{}' is a `@[testing]` function, so only a test or another `@[testing]` "
                         "function may use it",
                         name));
     }
-    return comp_.report(u_,
-                        src,
-                        sema::error::TESTING_FN_OUTSIDE_TEST,
-                        fmt::format("'{}' is a `@[testing]` function, so only a test or another "
-                                    "`@[testing]` function may call it",
-                                    name));
+    return a_.comp_.report(a_.u_,
+                           src,
+                           sema::error::TESTING_FN_OUTSIDE_TEST,
+                           fmt::format("'{}' is a `@[testing]` function, so only a test or another "
+                                       "`@[testing]` function may call it",
+                                       name));
 }
 
-auto analyzer::check_testing_ref(inst_id inst, bool called) -> result<void> {
-    const auto found{testing_refs_.find(inst)};
-    if (found == testing_refs_.end() || naming_test_subject_) { return {}; }
-    return check_testing_use(found->second, called, src_of(inst));
+auto attributes::check_testing_ref(inst_id inst, bool called) -> result<void> {
+    const auto found{a_.testing_refs_.find(inst)};
+    if (found == a_.testing_refs_.end() || a_.naming_test_subject_) { return {}; }
+    return check_testing_use(found->second, called, a_.src_of(inst));
 }
 
 } // namespace ghoti::sema::analysis

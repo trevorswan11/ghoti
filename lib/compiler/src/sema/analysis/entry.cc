@@ -1,3 +1,5 @@
+#include "entry.hh"
+
 #include <algorithm>
 #include <ranges>
 #include <string>
@@ -39,7 +41,10 @@
 #include "compiler/sema/uir/uir.hh"
 #include "support/diagnostic.hh"
 
+#include "attributes.hh"
 #include "reflection.hh"
+#include "types.hh"
+#include "unwrap.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -99,72 +104,73 @@ auto compilation::apply_exports() -> void {
     }
 }
 
-auto analyzer::export_target(ref arg, const source& src) -> result<stdx::option<instance&>> {
-    const auto value{TRY(resolve_value(arg, src))};
+auto entry::export_target(ref arg, const source& src) -> result<stdx::option<instance&>> {
+    const auto value{TRY(a_.resolve_value(arg, src))};
     if (const auto fn{value.as_opt<function_ref>()}) {
         if (fn->fn->env) { return stdx::none; }
         return *fn->fn;
     }
 
     // A function passed to a `comptime` parameter
-    const auto index{comptime_value(value)};
-    const auto fn{index ? comp_.const_function(*index) : stdx::none};
+    const auto index{a_.comptime_value(value)};
+    const auto fn{index ? a_.comp_.const_function(*index) : stdx::none};
     if (!fn || !fn->captures.empty() || fn->env) { return stdx::none; }
     return *fn;
 }
 
-auto analyzer::builtin_export(gsl::span<const ref> args, const source& src) -> result<operand> {
-    TRY(expect_arity(args, 2, src));
+auto entry::builtin_export(gsl::span<const ref> args, const source& src) -> result<operand> {
+    TRY(a_.expect_arity(args, 2, src));
 
-    const auto& target_src{attribute_arg_src(args[0], src)};
-    if (const auto generic{resolve_value(args[0], target_src)};
+    const auto& target_src{attributes{a_}.attribute_arg_src(args[0], src)};
+    if (const auto generic{a_.resolve_value(args[0], target_src)};
         generic && generic->is<generic_ref>()) {
-        return comp_.report(u_,
-                            target_src,
-                            sema::error::TYPE_MISMATCH,
-                            "'@export' can't export a generic function; export a non-generic "
-                            "wrapper that calls one instantiation");
+        return a_.comp_.report(a_.u_,
+                               target_src,
+                               sema::error::TYPE_MISMATCH,
+                               "'@export' can't export a generic function; export a non-generic "
+                               "wrapper that calls one instantiation");
     }
 
     const auto target{TRY(export_target(args[0], target_src))};
     if (!target) {
-        return comp_.report(
-            u_, target_src, sema::error::TYPE_MISMATCH, std::string{NOT_A_FUNCTION});
+        return a_.comp_.report(
+            a_.u_, target_src, sema::error::TYPE_MISMATCH, std::string{NOT_A_FUNCTION});
     }
 
     auto& fn{*target};
     if (fn.return_type->get_kind() == sema::type_kind::TYPE) {
-        return comp_.report(u_,
-                            target_src,
-                            sema::error::TYPE_MISMATCH,
-                            "'@export' can't export a function that returns a type as it only "
-                            "exists at compile time");
+        return a_.comp_.report(a_.u_,
+                               target_src,
+                               sema::error::TYPE_MISMATCH,
+                               "'@export' can't export a function that returns a type as it only "
+                               "exists at compile time");
     }
 
     const auto& owner{*fn.owner->uir};
     const auto& d{owner.decl_at(fn.decl)};
     const auto  fn_name{owner.string(d.name)};
-    TRY(check_c_abi_model(*fn.type, target_src));
+    TRY(type_checks{a_}.check_c_abi_model(*fn.type, target_src));
     if (d.has(decl_flags::EXPORT)) {
-        return comp_.report(u_,
-                            target_src,
-                            sema::error::TYPE_MISMATCH,
-                            fmt::format("'{}' is already exported by its declaration; give every "
-                                        "name it needs with '@export' instead",
-                                        fn_name));
+        return a_.comp_.report(
+            a_.u_,
+            target_src,
+            sema::error::TYPE_MISMATCH,
+            fmt::format("'{}' is already exported by its declaration; give every "
+                        "name it needs with '@export' instead",
+                        fn_name));
     }
 
     // The options fold to a `builtin.ExportOptions` value
-    const auto& options_src{attribute_arg_src(args[1], src)};
-    auto&       options_type{*TRY(comp_.prelude_type("ExportOptions", u_, options_src))};
+    const auto& options_src{attributes{a_}.attribute_arg_src(args[1], src)};
+    auto&       options_type{*TRY(a_.comp_.prelude_type("ExportOptions", a_.u_, options_src))};
     const auto  options{[&] {
-        const auto scope{comptime_scope()};
-        return attribute_value(args[1], options_type, options_src);
+        const auto scope{a_.comptime_scope()};
+        return attributes{a_}.attribute_value(args[1], options_type, options_src);
     }()};
-    auto&       pool{comp_.constants()};
+    auto&       pool{a_.comp_.constants()};
     const auto  agg{options ? known_as<ip::aggregate_value>(pool, *options) : stdx::none};
     const auto  field{[&](std::string_view name) -> stdx::option<ip::index> {
-        const auto at{field_index(options_type, name, options_src)};
+        const auto at{a_.field_index(options_type, name, options_src)};
         if (!agg || !at || *at >= agg->elements.size()) { return stdx::none; }
         return agg->elements[*at];
     }};
@@ -172,93 +178,97 @@ auto analyzer::builtin_export(gsl::span<const ref> args, const source& src) -> r
     const auto name_index{field("name")};
     const auto name{name_index ? known_text(*name_index) : stdx::none};
     if (!name) {
-        return comp_.report(u_,
-                            options_src,
-                            sema::error::TYPE_MISMATCH,
-                            fmt::format("'@export' options must be a compile-time '{}' with a "
-                                        "'name'",
-                                        sema::builtin_display_name(*u_.source, "ExportOptions")));
+        return a_.comp_.report(
+            a_.u_,
+            options_src,
+            sema::error::TYPE_MISMATCH,
+            fmt::format("'@export' options must be a compile-time '{}' with a "
+                        "'name'",
+                        sema::builtin_display_name(*a_.u_.source, "ExportOptions")));
     }
 
     if (name->empty() || name->contains('\0')) {
-        return comp_.report(u_,
-                            options_src,
-                            sema::error::TYPE_MISMATCH,
-                            "An exported symbol name can't be empty or hold a zero byte");
+        return a_.comp_.report(a_.u_,
+                               options_src,
+                               sema::error::TYPE_MISMATCH,
+                               "An exported symbol name can't be empty or hold a zero byte");
     }
 
     const auto variant{[&](std::string_view name) -> std::string_view {
         const auto index{field(name)};
-        return index ? variant_name(*index).value_or(std::string_view{}) : std::string_view{};
+        return index ? a_.variant_name(*index).value_or(std::string_view{}) : std::string_view{};
     }};
     const auto visibility{ast::symbol_visibility_from_name(variant("visibility"))
                               .value_or(ast::symbol_visibility::DEFAULT)};
     if (visibility == ast::symbol_visibility::PROTECTED &&
-        !codegen::resolve_target_triple(comp_.ctx().target_opts.triple_str).isOSBinFormatELF()) {
-        return comp_.report(u_,
-                            options_src,
-                            sema::error::TYPE_MISMATCH,
-                            "Visibility '.protected' needs an ELF target");
+        !codegen::resolve_target_triple(a_.comp_.ctx().target_opts.triple_str).isOSBinFormatELF()) {
+        return a_.comp_.report(a_.u_,
+                               options_src,
+                               sema::error::TYPE_MISMATCH,
+                               "Visibility '.protected' needs an ELF target");
     }
 
     // Exporting a function as `main` makes it the program's entry point
-    const bool from_start{u_.source->is_start};
+    const bool from_start{a_.u_.source->is_start};
     if (*name == "main" && !from_start) {
-        const bool named{fn.owner->index == u_.index && as_inst(args[0]) &&
-                         mod().tag_of(*as_inst(args[0])) == tag::decl_val};
+        const bool named{fn.owner->index == a_.u_.index && as_inst(args[0]) &&
+                         a_.mod().tag_of(*as_inst(args[0])) == tag::decl_val};
         if (!named) {
-            return comp_.report(u_,
-                                target_src,
-                                sema::error::TYPE_MISMATCH,
-                                "A function exported as 'main' must be declared in the module "
-                                "that exports it, and named directly");
+            return a_.comp_.report(a_.u_,
+                                   target_src,
+                                   sema::error::TYPE_MISMATCH,
+                                   "A function exported as 'main' must be declared in the module "
+                                   "that exports it, and named directly");
         }
 
-        const auto& root{mod().root_namespace().decls};
-        const bool  declares_main{std::ranges::any_of(
-            root, [&](decl_id id) { return mod().string(mod().decl_at(id).name) == "main"; })};
+        const auto& root{a_.mod().root_namespace().decls};
+        const bool  declares_main{std::ranges::any_of(root, [&](decl_id id) {
+            return a_.mod().string(a_.mod().decl_at(id).name) == "main";
+        })};
         if (declares_main && fn_name != "main") {
-            return comp_.report(u_,
-                                target_src,
-                                sema::error::TYPE_MISMATCH,
-                                fmt::format("'{}' can't be exported as 'main' because this module "
-                                            "already declares 'main'",
-                                            fn_name));
+            return a_.comp_.report(
+                a_.u_,
+                target_src,
+                sema::error::TYPE_MISMATCH,
+                fmt::format("'{}' can't be exported as 'main' because this module "
+                            "already declares 'main'",
+                            fn_name));
         }
 
-        comp_.ctx().user_main_name = std::string{fn_name};
+        a_.comp_.ctx().user_main_name = std::string{fn_name};
     }
 
     // A program's own `main` is called by the entry code, any other export by C
     const auto sig{fn.type->get_data().as_opt<sema::types::function>()};
     if (sig && sig->conv == ast::calling_convention::AUTO && (*name != "main" || from_start)) {
-        return comp_.report(u_,
-                            target_src,
-                            sema::error::CALLCONV_MISMATCH,
-                            fmt::format("'@export' can't export '{}', which uses ghoti's own "
-                                        "calling convention; declare it with `callconv(.c)`",
-                                        fn_name));
+        return a_.comp_.report(a_.u_,
+                               target_src,
+                               sema::error::CALLCONV_MISMATCH,
+                               fmt::format("'@export' can't export '{}', which uses ghoti's own "
+                                           "calling convention; declare it with `callconv(.c)`",
+                                           fn_name));
     }
 
-    TRY(comp_.add_export(
-        u_,
+    TRY(a_.comp_.add_export(
+        a_.u_,
         {
             .fn         = &fn,
             .name       = std::move(*name),
             .weak       = variant("linkage") == "weak",
             .visibility = visibility,
-            .site = located_span{u_.source->path, comp_.span_of(u_, builtin_name_source(src))},
+            .site       = located_span{a_.u_.source->path,
+                                       a_.comp_.span_of(a_.u_, a_.builtin_name_source(src))},
             .from_start = from_start,
         },
         options_src));
-    return void_value();
+    return a_.void_value();
 }
 
-auto analyzer::known_text(ip::index value) -> stdx::option<std::string> {
-    if (comp_.constants().is_type(value)) { return stdx::none; }
+auto entry::known_text(ip::index value) -> stdx::option<std::string> {
+    if (a_.comp_.constants().is_type(value)) { return stdx::none; }
 
     // A function's value is its symbol, which isn't text
-    const auto& known{comp_.constants().value_at(value)};
+    const auto& known{a_.comp_.constants().value_at(value)};
     const auto  kind{known.type.transform([](const sema::type& t) { return t.get_kind(); })};
     if (kind == sema::type_kind::FUNCTION || kind == sema::type_kind::CLOSURE) {
         return stdx::none;
@@ -266,7 +276,7 @@ auto analyzer::known_text(ip::index value) -> stdx::option<std::string> {
     const auto& data{known.data};
     if (const auto text{data.as_opt<std::string>()}) { return *text; }
     if (const auto agg{data.as_opt<ip::aggregate_value>()}) {
-        return known_bytes(*agg, comp_.ctx().get_int(8, false));
+        return a_.known_bytes(*agg, a_.comp_.ctx().get_int(8, false));
     }
 
     return stdx::none;
@@ -369,44 +379,44 @@ auto compilation::analyze_test(const unit& u, decl_id decl) -> void {
     gir_fn.set_location(static_cast<u32>(at.line), static_cast<u32>(at.column));
 
     analyzer a{*this, u, fn, gir_fn};
-    DISCARD(a.analyze_test(body));
+    DISCARD(entry{a}.analyze_test(body));
 }
 
-auto analyzer::analyze_test(gsl::span<const inst_id> body) -> result<void> {
-    builder_.set_insert_point(*gir_fn_, gir_fn_->add_segment());
-    gir_fn_->set_attributes(*fn_->attributes);
+auto entry::analyze_test(gsl::span<const inst_id> body) -> result<void> {
+    a_.builder_.set_insert_point(*a_.gir_fn_, a_.gir_fn_->add_segment());
+    a_.gir_fn_->set_attributes(*a_.fn_->attributes);
 
     // The subject a test names is only written, so even a `@[testing]` function may be one
-    if (!body.empty() && mod().tag_of(body.front()) == tag::type_of) {
-        const auto outer{std::exchange(naming_test_subject_, true)};
-        const auto named{analyze_body(body.first(1))};
-        naming_test_subject_ = outer;
+    if (!body.empty() && a_.mod().tag_of(body.front()) == tag::type_of) {
+        const auto outer{std::exchange(a_.naming_test_subject_, true)};
+        const auto named{a_.analyze_body(body.first(1))};
+        a_.naming_test_subject_ = outer;
         if (!named && named.error() != stop::POISON) { return stdx::err{named.error()}; }
         body = body.subspan(1);
     }
 
-    const auto out{analyze_body(body)};
-    if (terminated()) { return {}; }
+    const auto out{a_.analyze_body(body)};
+    if (a_.terminated()) { return {}; }
 
     // A test that reaches its end passes
-    auto& bool_type{builtin(sema::type_kind::BOOL)};
-    builder_.emit_return(constant(comp_.constants().intern(true, bool_type), bool_type));
+    auto& bool_type{a_.builtin(sema::type_kind::BOOL)};
+    a_.builder_.emit_return(a_.constant(a_.comp_.constants().intern(true, bool_type), bool_type));
     return {};
 }
 
-auto analyzer::builtin_src(const source& src) -> result<operand> {
-    if (caller_location_) { return *caller_location_; }
-    return location_value(builtin_name_location(src), src);
+auto entry::builtin_src(const source& src) -> result<operand> {
+    if (a_.caller_location_) { return *a_.caller_location_; }
+    return location_value(a_.builtin_name_location(src), src);
 }
 
-auto analyzer::tracked_location() const -> stdx::option<gir::value> {
-    if (!caller_location_) { return stdx::none; }
-    return caller_location_->as_opt<gir::value>().materialize();
+auto entry::tracked_location() const -> stdx::option<gir::value> {
+    if (!a_.caller_location_) { return stdx::none; }
+    return a_.caller_location_->as_opt<gir::value>().materialize();
 }
 
-auto analyzer::call_start(const source& src) const -> source {
+auto entry::call_start(const source& src) const -> source {
     // A call is located where it starts, at its callee's leftmost operand
-    const auto& ast{u_.source->ast};
+    const auto& ast{a_.u_.source->ast};
     auto        at{src};
     while (const auto node{at.as_opt<ast::node_id>()}) {
         if (const auto call{ast.get_as_opt<ast::call_expr>(*node)}) {
@@ -422,120 +432,122 @@ auto analyzer::call_start(const source& src) const -> source {
     return at;
 }
 
-auto analyzer::call_location(const source& src) -> result<operand> {
+auto entry::call_location(const source& src) -> result<operand> {
     // A runtime location can't reach a call made at compile time, which reports its own place
-    if (caller_location_ && (!is_comptime() || comptime_value(*caller_location_))) {
-        return *caller_location_;
+    if (a_.caller_location_ && (!a_.is_comptime() || a_.comptime_value(*a_.caller_location_))) {
+        return *a_.caller_location_;
     }
-    return location_value(comp_.location_of(u_, call_start(src)).one_based(), src);
+    return location_value(a_.comp_.location_of(a_.u_, call_start(src)).one_based(), src);
 }
 
-auto analyzer::location_value(source_location at, const source& src) -> result<operand> {
-    auto&      ctx{comp_.ctx()};
-    auto&      pool{comp_.constants()};
-    auto&      location_type{*TRY(comp_.prelude_type("SourceLocation", u_, src))};
+auto entry::location_value(source_location at, const source& src) -> result<operand> {
+    auto&      ctx{a_.comp_.ctx()};
+    auto&      pool{a_.comp_.constants()};
+    auto&      location_type{*TRY(a_.comp_.prelude_type("SourceLocation", a_.u_, src))};
     auto&      u32_type{ctx.get_int(32, false)};
     auto&      path_type{ctx.get_slice(sema::types::mut::CONSTANT, false, ctx.get_int(8, false))};
-    const auto file{pool.intern(u_.source->path.string(), path_type)};
+    const auto file{pool.intern(a_.u_.source->path.string(), path_type)};
     const auto line{pool.intern(u64{at.line}, u32_type)};
     const auto column{pool.intern(u64{at.column}, u32_type)};
-    if (is_comptime()) {
+    if (a_.is_comptime()) {
         // At runtime codegen fills in the function, which a fold has to know now
         const auto name{
-            fn_ ? stdx::option<ip::index>{pool.intern(
-                      comp_.qualified_name(*fn_),
-                      ctx.get_slice(sema::types::mut::CONSTANT, true, ctx.get_int(8, false)))}
-                : stdx::none};
+            a_.fn_ ? stdx::option<ip::index>{pool.intern(
+                         a_.comp_.qualified_name(*a_.fn_),
+                         ctx.get_slice(sema::types::mut::CONSTANT, true, ctx.get_int(8, false)))}
+                   : stdx::none};
         const auto function{
-            TRY(reflection{*this}.info_option("SourceLocation", "function", name, src))};
+            TRY(reflection{a_}.info_option("SourceLocation", "function", name, src))};
         return operand{
             pool.intern(ip::aggregate_value{{file, line, column, function}}, location_type)};
     }
 
     std::vector<gir::value> args;
-    args.emplace_back(constant(file, path_type));
-    args.emplace_back(constant(line, u32_type));
-    args.emplace_back(constant(column, u32_type));
-    const auto result{builder_.emit_builtin_call("@src", std::move(args), location_type)};
+    args.emplace_back(a_.constant(file, path_type));
+    args.emplace_back(a_.constant(line, u32_type));
+    args.emplace_back(a_.constant(column, u32_type));
+    const auto result{a_.builder_.emit_builtin_call("@src", std::move(args), location_type)};
     return gir::value{*result, location_type};
 }
 
-auto analyzer::builtin_skip(gsl::span<const ref> args, const source& src) -> result<operand> {
-    TRY(expect_arity(args, 0, 1, src));
-    auto&       ctx{comp_.ctx()};
-    auto&       pool{comp_.constants()};
+auto entry::builtin_skip(gsl::span<const ref> args, const source& src) -> result<operand> {
+    TRY(a_.expect_arity(args, 0, 1, src));
+    auto&       ctx{a_.comp_.ctx()};
+    auto&       pool{a_.comp_.constants()};
     auto&       text_type{ctx.get_slice(sema::types::mut::CONSTANT, false, ctx.get_int(8, false))};
-    gir::value  message{constant(pool.intern(std::string{}, text_type), text_type)};
+    gir::value  message{a_.constant(pool.intern(std::string{}, text_type), text_type)};
     std::string known_message;
     if (!args.empty()) {
         // A known message is passed as its text
-        const auto given{TRY(resolve_value(args.front(), src))};
-        const auto known{comptime_value(given)};
+        const auto given{TRY(a_.resolve_value(args.front(), src))};
+        const auto known{a_.comptime_value(given)};
         if (const auto text{known ? known_text(*known) : stdx::none}) {
             known_message = *text;
-            message       = constant(pool.intern(*text, text_type), text_type);
+            message       = a_.constant(pool.intern(*text, text_type), text_type);
         } else {
-            message = TRY(message_text(given, "@skip", src));
+            message = TRY(a_.message_text(given, "@skip", src));
         }
     }
 
     // At compile time the whole evaluation is left, and the test skips where it began
-    if (is_comptime()) { return stdx::err{comp_.skip(std::move(known_message))}; }
+    if (a_.is_comptime()) { return stdx::err{a_.comp_.skip(std::move(known_message))}; }
     return emit_skip(message, src);
 }
 
-auto analyzer::emit_skip(const gir::value& message, const source& src) -> result<operand> {
-    auto& ctx{comp_.ctx()};
-    auto& pool{comp_.constants()};
+auto entry::emit_skip(const gir::value& message, const source& src) -> result<operand> {
+    auto& ctx{a_.comp_.ctx()};
+    auto& pool{a_.comp_.constants()};
     auto& u32_type{ctx.get_int(32, false)};
     auto& text_type{ctx.get_slice(sema::types::mut::CONSTANT, false, ctx.get_int(8, false))};
-    DISCARD(TRY(comp_.prelude_function("skip_handler", u_, src)));
-    const auto              at{builtin_name_location(src)};
+    DISCARD(TRY(a_.comp_.prelude_function("skip_handler", a_.u_, src)));
+    const auto              at{a_.builtin_name_location(src)};
     std::vector<gir::value> call_args;
     call_args.emplace_back(message);
-    call_args.emplace_back(constant(pool.intern(u_.source->path.string(), text_type), text_type));
-    call_args.emplace_back(constant(pool.intern(u64{at.line}, u32_type), u32_type));
-    call_args.emplace_back(constant(pool.intern(u64{at.column}, u32_type), u32_type));
+    call_args.emplace_back(
+        a_.constant(pool.intern(a_.u_.source->path.string(), text_type), text_type));
+    call_args.emplace_back(a_.constant(pool.intern(u64{at.line}, u32_type), u32_type));
+    call_args.emplace_back(a_.constant(pool.intern(u64{at.column}, u32_type), u32_type));
     if (const auto whole{tracked_location()}) { call_args.emplace_back(*whole); }
-    DISCARD(
-        builder_.emit_builtin_call("@skip", std::move(call_args), builtin(sema::type_kind::VOID_)));
+    DISCARD(a_.builder_.emit_builtin_call(
+        "@skip", std::move(call_args), a_.builtin(sema::type_kind::VOID_)));
 
     // A skipped test passes, and a `@[testing]` helper never resumes, since the runner leaves it
-    const bool helper{fn_ && fn_->attributes && fn_->attributes->testing};
+    const bool helper{a_.fn_ && a_.fn_->attributes && a_.fn_->attributes->testing};
     if (helper) {
-        builder_.emit_unreachable();
+        a_.builder_.emit_unreachable();
     } else {
-        auto& bool_type{builtin(sema::type_kind::BOOL)};
-        builder_.emit_return(constant(pool.intern(true, bool_type), bool_type));
+        auto& bool_type{a_.builtin(sema::type_kind::BOOL)};
+        a_.builder_.emit_return(a_.constant(pool.intern(true, bool_type), bool_type));
     }
 
-    return comp_.constants().intern(ip::undefined_value{}, builtin(sema::type_kind::NORETURN));
+    return a_.comp_.constants().intern(ip::undefined_value{},
+                                       a_.builtin(sema::type_kind::NORETURN));
 }
 
-auto analyzer::comptime_expect(gsl::span<const ref> args, const source& src, bool require)
+auto entry::comptime_expect(gsl::span<const ref> args, const source& src, bool require)
     -> result<operand> {
-    auto&      bool_type{builtin(sema::type_kind::BOOL)};
-    const auto cond{TRY(resolve_value(args.front(), src))};
-    const auto known{comptime_value(TRY(coerce_to(cond, bool_type, src, {})))};
-    const auto held{known ? known_as<bool>(comp_.constants(), *known) : stdx::none};
-    if (!held) { return comp_.needs_runtime(u_, src); }
+    auto&      bool_type{a_.builtin(sema::type_kind::BOOL)};
+    const auto cond{TRY(a_.resolve_value(args.front(), src))};
+    const auto known{a_.comptime_value(TRY(a_.coerce_to(cond, bool_type, src, {})))};
+    const auto held{known ? known_as<bool>(a_.comp_.constants(), *known) : stdx::none};
+    if (!held) { return a_.comp_.needs_runtime(a_.u_, src); }
     if (*held) {
-        return require ? void_value() : operand{comp_.constants().intern(true, bool_type)};
+        return require ? a_.void_value() : operand{a_.comp_.constants().intern(true, bool_type)};
     }
 
     std::string message{require ? "Compile-time requirement failed"
                                 : "Compile-time expectation failed"};
     if (args.size() > 1) {
-        const auto given{TRY(message_operand(args[1], src))};
-        const auto text{given ? comptime_value(*given) : stdx::none};
+        const auto given{TRY(a_.message_operand(args[1], src))};
+        const auto text{given ? a_.comptime_value(*given) : stdx::none};
         if (const auto known_message{text ? known_text(*text) : stdx::none}) {
             message = *known_message;
         }
     }
 
-    const auto failed{comp_.report(u_, src, sema::error::STATIC_ASSERTION_FAILED, message)};
+    const auto failed{a_.comp_.report(a_.u_, src, sema::error::STATIC_ASSERTION_FAILED, message)};
     if (require) { return failed; }
-    return operand{comp_.constants().intern(false, bool_type)};
+    return operand{a_.comp_.constants().intern(false, bool_type)};
 }
 
 auto lists_discardable(const module_t& m, gsl::span<const inst_id> attrs) -> bool {
@@ -624,59 +636,63 @@ auto compilation::is_discardable(instance& fn) -> bool {
     return false;
 }
 
-auto analyzer::analyze_unused(inst_id inst) -> result<operand> {
-    const auto& src{src_of(inst)};
-    const auto& d{mod().data_of(inst)};
-    const auto  value{resolve(d.un.operand, src)};
-    if (!value) { return void_value(); }
+auto entry::analyze_unused(inst_id inst) -> result<operand> {
+    const auto& src{a_.src_of(inst)};
+    const auto& d{a_.mod().data_of(inst)};
+    const auto  value{a_.resolve(d.un.operand, src)};
+    if (!value) { return a_.void_value(); }
 
     // An untyped `.{...}` with nothing to give it a type is never built
     if (const auto init{value->as_opt<anon_init>()};
-        init && (mod().tag_of(init->inst) == tag::init_struct ||
-                 mod().tag_of(init->inst) == tag::init_array)) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::TYPE_MISMATCH,
-                            "Initializer expression requires a known type; provide an explicit "
-                            "type or use in a typed context");
+        init && (a_.mod().tag_of(init->inst) == tag::init_struct ||
+                 a_.mod().tag_of(init->inst) == tag::init_array)) {
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::TYPE_MISMATCH,
+                               "Initializer expression requires a known type; provide an explicit "
+                               "type or use in a typed context");
     }
 
-    auto& type{type_of(*value)};
+    auto& type{a_.type_of(*value)};
     switch (type.get_kind()) {
     case sema::type_kind::VOID_:
     case sema::type_kind::NORETURN:
     case sema::type_kind::AUTO:
-    case sema::type_kind::UNDEFINED: return void_value();
+    case sema::type_kind::UNDEFINED: return a_.void_value();
     default:                         break;
     }
-    if (type.is_poison()) { return void_value(); }
+    if (type.is_poison()) { return a_.void_value(); }
 
     // A value that can fail is more often meant to be unwrapped than thrown away
     const auto fixes{[&] {
-        const auto unwraps{is_unwrappable(type, src)};
-        return sema::unused_result_fixes(*u_.source, comp_.span_of(u_, src), unwraps && *unwraps);
+        const auto unwraps{unwrap{a_}.is_unwrappable(type, src)};
+        return sema::unused_result_fixes(
+            *a_.u_.source, a_.comp_.span_of(a_.u_, src), unwraps && *unwraps);
     }};
     if (d.un.aux == 0) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::UNUSED_RESULT,
-                            "result of this expression is unused; bind it, or `_ =` it to "
-                            "discard it on purpose",
-                            stdx::none,
-                            fixes());
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::UNUSED_RESULT,
+                               "result of this expression is unused; bind it, or `_ =` it to "
+                               "discard it on purpose",
+                               stdx::none,
+                               fixes());
     }
 
     const auto call{as_inst(d.un.operand)};
-    const auto callee{call ? callees_.find(*call) : callees_.end()};
-    if (callee != callees_.end() && comp_.is_discardable(*callee->second)) { return void_value(); }
-    if (call && discardable_calls_.contains(*call)) { return void_value(); }
-    return comp_.report(u_,
-                        src,
-                        sema::error::UNUSED_RESULT,
-                        "result of this call is unused; bind it, pass it on, `_ =` it, or mark the "
-                        "callee '@[discardable]'",
-                        stdx::none,
-                        fixes());
+    const auto callee{call ? a_.callees_.find(*call) : a_.callees_.end()};
+    if (callee != a_.callees_.end() && a_.comp_.is_discardable(*callee->second)) {
+        return a_.void_value();
+    }
+    if (call && a_.discardable_calls_.contains(*call)) { return a_.void_value(); }
+    return a_.comp_.report(
+        a_.u_,
+        src,
+        sema::error::UNUSED_RESULT,
+        "result of this call is unused; bind it, pass it on, `_ =` it, or mark the "
+        "callee '@[discardable]'",
+        stdx::none,
+        fixes());
 }
 
 auto compilation::root_unit() const -> const unit& {
@@ -703,39 +719,39 @@ auto compilation::named_decl(const unit& u, std::string_view name, const source&
     return stdx::none;
 }
 
-auto analyzer::require_start(std::string_view name, const source& src) -> result<void> {
-    if (u_.source->is_start) { return {}; }
-    return comp_.report(
-        u_,
+auto entry::require_start(std::string_view name, const source& src) -> result<void> {
+    if (a_.u_.source->is_start) { return {}; }
+    return a_.comp_.report(
+        a_.u_,
         src,
         sema::error::TYPE_MISMATCH,
         fmt::format("'{}()' is only valid in the program's entry code (`std/start.gh`)", name));
 }
 
-auto analyzer::builtin_entry_main(const source& src) -> result<operand> {
+auto entry::builtin_entry_main(const source& src) -> result<operand> {
     TRY(require_start("@entryMain", src));
 
     // Entry code analyzed on its own has no `main` to call, so its value is unknown
-    auto& ctx{comp_.ctx()};
-    if (!comp_.start_unit() || comp_.root_unit().source->is_start) {
+    auto& ctx{a_.comp_.ctx()};
+    if (!a_.comp_.start_unit() || a_.comp_.root_unit().source->is_start) {
         auto& fn_type{ctx.get_function(
-            {}, builtin(sema::type_kind::VOID_), false, ast::calling_convention::C, false)};
-        return comp_.constants().intern(ip::undefined_value{}, fn_type);
+            {}, a_.builtin(sema::type_kind::VOID_), false, ast::calling_convention::C, false)};
+        return a_.comp_.constants().intern(ip::undefined_value{}, fn_type);
     }
 
-    if (auto main{comp_.named_decl(comp_.root_unit(), ctx.user_main_name, src)}) {
+    if (auto main{a_.comp_.named_decl(a_.comp_.root_unit(), ctx.user_main_name, src)}) {
         if (!*main) { return std::move(*main); }
         return entry_runtime_params(**main, ctx.user_main_name);
     }
 
-    return comp_.report(
-        u_,
+    return a_.comp_.report(
+        a_.u_,
         src,
         sema::error::TYPE_MISMATCH,
         fmt::format("'@entryMain()': the program has no '{}' function", ctx.user_main_name));
 }
 
-auto analyzer::entry_runtime_params(operand entry, std::string_view name) -> result<operand> {
+auto entry::entry_runtime_params(operand entry, std::string_view name) -> result<operand> {
     const auto generic{entry.as_opt<generic_ref>()};
     if (!generic) { return entry; }
 
@@ -744,8 +760,8 @@ auto analyzer::entry_runtime_params(operand entry, std::string_view name) -> res
     const auto&   m{*g.owner->uir};
     record_reader rec{m, m.data_of(g.func).pl.extra};
     for (const auto param : params_of(m, rec.body_field())) {
-        if (const auto reason{inferred_comptime_reason(*g.owner, g.func, param)}) {
-            return comp_.report(
+        if (const auto reason{a_.inferred_comptime_reason(*g.owner, g.func, param)}) {
+            return a_.comp_.report(
                 *g.owner,
                 m.src_of(param),
                 sema::error::TYPE_MISMATCH,
@@ -755,44 +771,44 @@ auto analyzer::entry_runtime_params(operand entry, std::string_view name) -> res
     return entry;
 }
 
-auto analyzer::builtin_entry_test_runner(const source& src) -> result<operand> {
+auto entry::builtin_entry_test_runner(const source& src) -> result<operand> {
     TRY(require_start("@entryTestRunner", src));
 
     // The program's own runner, then `std.testing`'s, then `builtin`'s
     constexpr std::string_view RUNNER{"test_runner"};
-    if (auto own{comp_.named_decl(comp_.root_unit(), RUNNER, src)}) {
+    if (auto own{a_.comp_.named_decl(a_.comp_.root_unit(), RUNNER, src)}) {
         if (!*own) { return std::move(*own); }
         return entry_runtime_params(**own, RUNNER);
     }
-    if (const auto std_mod{comp_.ctx().modules.find_loaded_library_module("std")}) {
+    if (const auto std_mod{a_.comp_.ctx().modules.find_loaded_library_module("std")}) {
         // Found before analyzing, since an analysis can add units
-        const auto all{comp_.units()};
+        const auto all{a_.comp_.units()};
         const auto std_unit{
             std::ranges::find_if(all, [&](const unit& u) { return u.source.get() == &*std_mod; })};
         if (std_unit != all.end()) {
-            const auto testing{comp_.named_decl(*std_unit, "testing", src)};
+            const auto testing{a_.comp_.named_decl(*std_unit, "testing", src)};
             const auto testing_mod{testing && *testing ? (*testing)->as_opt<module_ref>()
                                                        : stdx::none};
             if (testing_mod) {
-                if (auto runner{comp_.named_decl(*testing_mod->target, RUNNER, src)}) {
+                if (auto runner{a_.comp_.named_decl(*testing_mod->target, RUNNER, src)}) {
                     return std::move(*runner);
                 }
             }
         }
     }
 
-    return comp_.prelude_decl(RUNNER, u_, src);
+    return a_.comp_.prelude_decl(RUNNER, a_.u_, src);
 }
 
-auto analyzer::builtin_test_functions(const source& src) -> result<operand> {
+auto entry::builtin_test_functions(const source& src) -> result<operand> {
     TRY(require_start("@testFunctions", src));
-    TRY(require_runtime(src));
+    TRY(a_.require_runtime(src));
 
     // Lowering builds the table once every test function is known
-    auto&      ctx{comp_.ctx()};
-    auto&      test_type{*TRY(comp_.prelude_type("Test", u_, src))};
+    auto&      ctx{a_.comp_.ctx()};
+    auto&      test_type{*TRY(a_.comp_.prelude_type("Test", a_.u_, src))};
     auto&      tests_type{ctx.get_slice(sema::types::mut::CONSTANT, false, test_type)};
-    const auto result{builder_.emit_builtin_call("@testFunctions", {}, tests_type)};
+    const auto result{a_.builder_.emit_builtin_call("@testFunctions", {}, tests_type)};
     return gir::value{*result, tests_type};
 }
 

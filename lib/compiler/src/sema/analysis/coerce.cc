@@ -41,8 +41,18 @@
 #include "support/int128.hh"
 #include "support/string_utils.hh"
 
+#include "arith.hh"
+#include "callables.hh"
+#include "calls.hh"
+#include "dyn.hh"
+#include "generators.hh"
+#include "index.hh"
+#include "init.hh"
 #include "iteration.hh"
 #include "synthesized.hh"
+#include "types.hh"
+#include "unwrap.hh"
+#include "vectors.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -203,9 +213,10 @@ auto analyzer::variant_call(sema::type&          target,
                                         shown,
                                         name));
     }
-    if (comp_.indexing(u_)) { note_field(name_src, target, index); }
+    if (comp_.indexing(u_)) { lsp_index{*this}.note_field(name_src, target, index); }
     if (args.empty()) {
-        return stdx::option<operand>{TRY(union_of(target, index, void_value(), call_src))};
+        return stdx::option<operand>{
+            TRY(initializers{*this}.union_of(target, index, void_value(), call_src))};
     }
 
     const auto arg_at{arg_src(call_src, 0).value_or(call_src)};
@@ -216,14 +227,14 @@ auto analyzer::variant_call(sema::type&          target,
                                    {.what      = use_site::kind::ARGUMENT,
                                     .arg_index = 1,
                                     .callee    = comp_.lasting_name(fmt::format(".{}", name))}))};
-    return stdx::option<operand>{TRY(union_of(target, index, value, call_src))};
+    return stdx::option<operand>{TRY(initializers{*this}.union_of(target, index, value, call_src))};
 }
 
 auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
     -> result<stdx::option<operand>> {
     // A pack named as a value is the tuple of its values, which converts like any tuple
     if (const auto pack{op.as_opt<pack_ref>()}) {
-        return coerce(TRY(pack_tuple(*pack, src)), target, src);
+        return coerce(TRY(initializers{*this}.pack_tuple(*pack, src)), target, src);
     }
     if (const auto m{op.as_opt<merge_ref>()}) {
         if (!untyped_takes(op, target) && !TRY(merge_wraps(*m, target, src))) { return stdx::none; }
@@ -274,12 +285,12 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
             }
         }
         const auto member{TRY(member_of(target, name, name_src))};
-        note_resolved_member(name_src, member);
-        auto result{TRY(call_operand(member, args, call_src, name_src))};
+        lsp_index{*this}.note_resolved_member(name_src, member);
+        auto result{TRY(calls{*this}.call_operand(member, args, call_src, name_src))};
         // The unwrap reads its operand through the call's instruction, which now has a value
         if (unwrapped) {
             values_.insert_or_assign(unwrapped->call, result);
-            result = TRY(unwrap_value(unwrapped->inst, result));
+            result = TRY(unwrap{*this}.unwrap_value(unwrapped->inst, result));
         }
         return operand{TRY(coerce_to(result, target, src, {.what = use_site::kind::STORE}))};
     }
@@ -292,7 +303,7 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
         // Resolved at `.name`, as `src` may be the receiving decl recorded as the member
         const auto& name_src{src_of(literal->inst)};
 
-        note_expected(name_src, target);
+        lsp_index{*this}.note_expected(name_src, target);
         // A name the parser recovered without was reported there
         if (name.empty()) { return stdx::err{stop::POISON}; }
 
@@ -335,8 +346,8 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
             const auto  at{std::ranges::find(ut.field_names, name)};
             const usize index{static_cast<usize>(at - ut.field_names.begin())};
             if (ut.type_at(index).get_kind() != sema::type_kind::VOID_) { return stdx::none; }
-            if (comp_.indexing(u_)) { note_field(name_src, target, index); }
-            return operand{TRY(union_of(target, index, void_value(), src))};
+            if (comp_.indexing(u_)) { lsp_index{*this}.note_field(name_src, target, index); }
+            return operand{TRY(initializers{*this}.union_of(target, index, void_value(), src))};
         }
 
         // A type with no members has nothing for `.name` to name
@@ -350,7 +361,7 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
         }
 
         if (target.get_kind() != sema::type_kind::ENUM) { return stdx::none; }
-        note_variant(name_src, target, name);
+        lsp_index{*this}.note_variant(name_src, target, name);
         return enum_constant(target, name, src);
     }
 
@@ -408,15 +419,17 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
             return coerce_to(value, target, src, {.what = use_site::kind::STORE});
         }
 
-        if (kind == sema::type_kind::VECTOR) { return coerce_vector(op, target, target, src); }
+        if (kind == sema::type_kind::VECTOR) {
+            return vectors{*this}.coerce_vector(op, target, target, src);
+        }
         if (kind != sema::type_kind::STRUCT && kind != sema::type_kind::UNION &&
             kind != sema::type_kind::ARRAY) {
             return stdx::none;
         }
 
         // `.{ ... }` has a type only once it meets one, which is when hover and hints learn it
-        auto value{operand{TRY(init_as(init->inst, target, src))}};
-        note_type(init->inst, value);
+        auto value{operand{TRY(initializers{*this}.init_as(init->inst, target, src))}};
+        lsp_index{*this}.note_type(init->inst, value);
         return value;
     }
 
@@ -474,7 +487,9 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
         }
         return op;
     }
-    if (auto fat{TRY(coerce_to_dyn(op, target, src))}) { return std::move(*fat); }
+    if (auto fat{TRY(dyn_objects{*this}.coerce_to_dyn(op, target, src))}) {
+        return std::move(*fat);
+    }
     if (from.get_kind() == sema::type_kind::ENUM && target.get_kind() == sema::type_kind::ENUM &&
         sema::is_enum_widenable(from, target)) {
         return operand{TRY(synthesized{*this}.widen_enum(op, target, src))};
@@ -935,7 +950,8 @@ auto analyzer::slice_literal_as(slice_literal lit, sema::type& target, const sou
                                         comp_.ctx().type_display_name(target)));
     }
 
-    const auto count{empty ? 0 : TRY(positional_operands(lit.init, src)).size()};
+    const auto count{empty ? 0
+                           : TRY(initializers{*this}.positional_operands(lit.init, src)).size()};
     auto&      elem{slice.underlying};
     auto&      array{comp_.ctx().get_array(target.is_constant() ? sema::types::mut::CONSTANT
                                                                 : sema::types::mut::MUTABLE,
@@ -946,7 +962,7 @@ auto analyzer::slice_literal_as(slice_literal lit, sema::type& target, const sou
 
     // At compile time the slice holds the elements themselves
     if (is_comptime()) {
-        const auto value{TRY(init_as(lit.init, array, src))};
+        const auto value{TRY(initializers{*this}.init_as(lit.init, array, src))};
         const auto known{TRY(require_comptime(value, src))};
         if (const auto slice_value{comptime_slice_of(known, array, target)}) {
             return *slice_value;
@@ -960,7 +976,7 @@ auto analyzer::slice_literal_as(slice_literal lit, sema::type& target, const sou
     const auto folded{[&] {
         const auto folding{comp_.folding_scope(comp_.folds_for_runtime() || !is_comptime())};
         const auto scope{comptime_scope()};
-        return init_as(lit.init, array, src);
+        return initializers{*this}.init_as(lit.init, array, src);
     }()};
     comp_.abandon(before);
 
@@ -971,7 +987,7 @@ auto analyzer::slice_literal_as(slice_literal lit, sema::type& target, const sou
         global.const_init.emplace(*known);
         address = gir::value{builder_.emit_global_addr(std::move(name), array, true), array};
     } else {
-        const auto value{TRY(init_as(lit.init, array, src))};
+        const auto value{TRY(initializers{*this}.init_as(lit.init, array, src))};
         address = spill(TRY(as_runtime(value, src)), array, false).address;
     }
 
@@ -1032,7 +1048,7 @@ auto analyzer::read_through_reference(const operand& op, const source& src) -> r
     }
     if (is_comptime()) { return op; }
     auto& referent{*sema::pointee_of(type)};
-    TRY(check_sized(referent, "read or written through a pointer", src));
+    TRY(type_checks{*this}.check_sized(referent, "read or written through a pointer", src));
     const auto address{TRY(as_runtime(op, src))};
     return operand{
         gir::value{builder_.emit_load(gir::value{address.data, referent}, referent), referent}};
@@ -1060,8 +1076,9 @@ auto analyzer::reject_runtime_to_comptime(const operand& op, sema::type& target,
 auto analyzer::wrap_hint(const sema::type& from, sema::type& target, const source& src)
     -> result<std::string> {
     if (sema::is_generic_type(target) || !comp_.nominal_of(target)) { return std::string{}; }
-    const auto applied{TRY(prelude_impl(target, "Wrappable", src))};
-    const auto output{applied ? TRY(associated_type(*applied, "Output", src)) : stdx::none};
+    const auto applied{TRY(unwrap{*this}.prelude_impl(target, "Wrappable", src))};
+    const auto output{applied ? TRY(unwrap{*this}.associated_type(*applied, "Output", src))
+                              : stdx::none};
     if (!output) { return std::string{}; }
     auto& ctx{comp_.ctx()};
     return fmt::format("; '{}' wraps a success value of '{}', and '{}' isn't one",
@@ -1072,8 +1089,9 @@ auto analyzer::wrap_hint(const sema::type& from, sema::type& target, const sourc
 
 auto analyzer::merge_wraps(merge_ref m, sema::type& target, const source& src) -> result<bool> {
     if (sema::is_generic_type(target) || !comp_.nominal_of(target)) { return false; }
-    const auto applied{TRY(prelude_impl(target, "Wrappable", src))};
-    const auto output{applied ? TRY(associated_type(*applied, "Output", src)) : stdx::none};
+    const auto applied{TRY(unwrap{*this}.prelude_impl(target, "Wrappable", src))};
+    const auto output{applied ? TRY(unwrap{*this}.associated_type(*applied, "Output", src))
+                              : stdx::none};
     if (!output) { return false; }
 
     // Each value meeting there either is a `target` already or is one its wrapping takes
@@ -1105,9 +1123,9 @@ auto analyzer::wrap_success(const operand&  op,
     }
     (void)site;
 
-    const auto applied{TRY(prelude_impl(target, "Wrappable", src))};
+    const auto applied{TRY(unwrap{*this}.prelude_impl(target, "Wrappable", src))};
     if (!applied) { return stdx::option<operand>{}; }
-    const auto output{TRY(associated_type(*applied, "Output", src))};
+    const auto output{TRY(unwrap{*this}.associated_type(*applied, "Output", src))};
     if (!output) { return stdx::option<operand>{}; }
     if (kind != sema::type_kind::ENUM) { TRY(comp_.require_fields(u_, src, target)); }
 
@@ -1125,7 +1143,7 @@ auto analyzer::wrap_success(const operand&  op,
     // One level only: the value must be an `Output` as it is, without wrapping it again
     const auto value{TRY(coerce(op, *output, src))};
     if (!value) { return stdx::option<operand>{}; }
-    auto wrapped{TRY(call_impl_method(*applied, "from_output", {*value}, src))};
+    auto wrapped{TRY(unwrap{*this}.call_impl_method(*applied, "from_output", {*value}, src))};
     return stdx::option<operand>{TRY(coerce(wrapped, target, src)).value_or(wrapped)};
 }
 
@@ -1153,7 +1171,7 @@ auto analyzer::coerce_to(const operand&  op,
     if (const auto value{op.as_opt<gir::value>()};
         value && site.from && site.computes_in_target && value->type &&
         sema::is_integer(value->type->get_kind()) && sema::is_integer(target.get_kind())) {
-        if (const auto widened{TRY(widened_arithmetic(*site.from, target, src))}) {
+        if (const auto widened{TRY(arith{*this}.widened_arithmetic(*site.from, target, src))}) {
             return operand{*widened};
         }
     }
@@ -1177,7 +1195,9 @@ auto analyzer::coerce_to(const operand&  op,
     if (const auto referent{sema::pointee_of(from)};
         from.get_kind() == sema::type_kind::REFERENCE && !is_comptime() && referent &&
         (comp_.closure_body(*referent) || comp_.closure_generic(*referent))) {
-        if (const auto erased{TRY(as_erased_callable(op, target, src))}) { return *erased; }
+        if (const auto erased{TRY(callables{*this}.as_erased_callable(op, target, src))}) {
+            return *erased;
+        }
     }
 
     // A reference is read where a value is wanted
@@ -1209,11 +1229,15 @@ auto analyzer::coerce_to(const operand&  op,
     // Only a callable converts to a callable, so anything else is a plain mismatch
     const bool from_callable{callable(from) || op.is<function_ref>() || op.is<generic_ref>()};
     if (from_callable || callable(target)) {
-        if (const auto erased{TRY(as_erased_callable(op, target, src))}) { return *erased; }
+        if (const auto erased{TRY(callables{*this}.as_erased_callable(op, target, src))}) {
+            return *erased;
+        }
     }
     if (from.get_kind() == sema::type_kind::VECTOR ||
         target.get_kind() == sema::type_kind::VECTOR) {
-        if (const auto converted{TRY(coerce_vector(op, from, target, src))}) { return *converted; }
+        if (const auto converted{TRY(vectors{*this}.coerce_vector(op, from, target, src))}) {
+            return *converted;
+        }
     }
 
     // A named-field initializer only builds a struct or union
@@ -1241,7 +1265,7 @@ auto analyzer::coerce_to(const operand&  op,
                                       "you mean `^` instead of `&`?)"
                                     : "A reference does not implicitly convert to a pointer");
     }
-    auto fixes{TRY(await_fixes(type_of(op), target, site, src))};
+    auto fixes{TRY(generators{*this}.await_fixes(type_of(op), target, site, src))};
     switch (site.what) {
     case use_site::kind::STORE:
         return comp_.report(u_,
@@ -1320,9 +1344,13 @@ auto analyzer::concrete(const operand& op, const source& src) -> result<operand>
         return iteration{*this}.range_value(init->inst, stdx::none, src);
     }
     // A `.{ ... }` with no type to take is a tuple, or an anonymous struct when it names its fields
-    if (is_aggregate_literal(op)) { return aggregate_literal(op.as<anon_init>().inst, src); }
+    if (is_aggregate_literal(op)) {
+        return initializers{*this}.aggregate_literal(op.as<anon_init>().inst, src);
+    }
     // A pack named as a value is the tuple of its values
-    if (const auto pack{op.as_opt<pack_ref>()}) { return pack_tuple(*pack, src); }
+    if (const auto pack{op.as_opt<pack_ref>()}) {
+        return initializers{*this}.pack_tuple(*pack, src);
+    }
 
     if (const auto m{op.as_opt<merge_ref>()}) {
         // A lone untyped arrival, like a block breaking out a range, is that value
@@ -1448,7 +1476,7 @@ auto analyzer::as_runtime(const operand& op, const source& src) -> result<gir::v
             dyn && (dyn->object || !dyn->data_symbol.empty())) {
             TRY(require_runtime(src));
             const ip::dyn_value copy{*dyn};
-            return runtime_dyn(copy, type_of(typed), src);
+            return dyn_objects{*this}.runtime_dyn(copy, type_of(typed), src);
         }
 
         if (comp_.holds_comptime_frame(*index)) {
@@ -1589,7 +1617,7 @@ auto analyzer::materialize_merge(merge_ref m, sema::type& type, const source& sr
         const auto ov{TRY(as_runtime(other, src))};
         const auto int_op{
             gir::semantics::int_op_of(op.info.kind, op.info.wrapping, op.info.saturating)};
-        const bool checked{int_op && checks_overflow(*int_op, type)};
+        const bool checked{int_op && arith{*this}.checks_overflow(*int_op, type)};
         loaded = gir::value{builder_.emit_binary(op.info.kind,
                                                  op.merge_left ? loaded : ov,
                                                  op.merge_left ? ov : loaded,

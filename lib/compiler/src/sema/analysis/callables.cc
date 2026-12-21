@@ -1,3 +1,5 @@
+#include "callables.hh"
+
 #include <algorithm>
 #include <stdx/utility.hh>
 #include <string>
@@ -31,6 +33,9 @@
 #include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "gsl/pointers"
+
+#include "calls.hh"
+#include "entry.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -214,7 +219,7 @@ auto compilation::generic_value_type(generic_fn& g) -> result<gsl::not_null<sema
         return here->second.type;
     }
     analyzer   sig{*this, *g.owner};
-    const auto signature{TRY(sig.local_generic_signature(g.func, {}))};
+    const auto signature{TRY(callables{sig}.local_generic_signature(g.func, {}))};
     return &new_generic_value(g, *signature);
 }
 
@@ -403,9 +408,9 @@ auto compilation::closure_generic(const sema::type& type) -> stdx::option<generi
     return *found->second;
 }
 
-auto analyzer::wrapping_closure(inst_id func) const -> bool {
+auto callables::wrapping_closure(inst_id func) const -> bool {
     // Only the loads and captures of what the closure captures come between the two
-    const auto& m{mod()};
+    const auto& m{a_.mod()};
     for (auto at{std::to_underlying(func) + 1}; at < m.instruction_count(); ++at) {
         const inst_id next{at};
         const auto    t{m.tag_of(next)};
@@ -420,9 +425,9 @@ auto analyzer::wrapping_closure(inst_id func) const -> bool {
     return false;
 }
 
-auto analyzer::binder_of(inst_id value) const -> stdx::option<inst_id> {
+auto callables::binder_of(inst_id value) const -> stdx::option<inst_id> {
     // A binding is numbered before its initializer, so any instruction may be the one
-    const auto& m{mod()};
+    const auto& m{a_.mod()};
     for (u32 at{0}; at < m.instruction_count(); ++at) {
         const inst_id next{at};
         const auto    t{m.tag_of(next)};
@@ -445,43 +450,43 @@ auto analyzer::binder_of(inst_id value) const -> stdx::option<inst_id> {
     return stdx::none;
 }
 
-auto analyzer::binding_name_of(inst_id value) const -> std::string_view {
+auto callables::binding_name_of(inst_id value) const -> std::string_view {
     const auto binder{binder_of(value)};
     if (!binder) { return "anonymous"; }
-    record_reader rec{mod(), mod().data_of(*binder).pl.extra};
+    record_reader rec{a_.mod(), a_.mod().data_of(*binder).pl.extra};
     return rec.str_field();
 }
 
-auto analyzer::local_generic_signature(inst_id func, gsl::span<const ref> captured)
+auto callables::local_generic_signature(inst_id func, gsl::span<const ref> captured)
     -> result<gsl::not_null<sema::type*>> {
     // A type the enclosing body knows is that type, one a call binds stays `auto`
-    const auto& m{mod()};
-    auto        rec{record(func)};
+    const auto& m{a_.mod()};
+    auto        rec{a_.record(func)};
     const auto  params{params_of(m, rec.body_field())};
     const auto  ret{rec.body_field()};
-    auto&       auto_type{builtin(sema::type_kind::AUTO)};
+    auto&       auto_type{a_.builtin(sema::type_kind::AUTO)};
     const auto  written{[&](gsl::span<const inst_id> body) -> result<gsl::not_null<sema::type*>> {
         if (body.empty() || m.tag_of(body.back()) != tag::yield) { return &auto_type; }
         const auto  yielded{m.data_of(body.back()).un.operand};
-        const auto& at{src_of(body.back())};
+        const auto& at{a_.src_of(body.back())};
         if (body.size() > 2) { return &auto_type; }
         const auto named{as_inst(yielded)};
-        if (!named) { return resolve_type(yielded, at); }
+        if (!named) { return a_.resolve_type(yielded, at); }
 
         // A type one of the literal's own parameters names is that parameter's `type`
-        if (std::ranges::contains(params, *named)) { return &builtin(sema::type_kind::TYPE); }
+        if (std::ranges::contains(params, *named)) { return &a_.builtin(sema::type_kind::TYPE); }
         if (m.tag_of(*named) != tag::capture) { return &auto_type; }
         const auto slot{m.data_of(*named).un.aux};
         if (slot >= captured.size()) { return &auto_type; }
-        const auto value{comptime_value(TRY(resolve(captured[slot], at)))};
-        if (!value || !comp_.constants().is_type(*value)) { return &auto_type; }
-        return &comp_.constants().type_at(*value);
+        const auto value{a_.comptime_value(TRY(a_.resolve(captured[slot], at)))};
+        if (!value || !a_.comp_.constants().is_type(*value)) { return &auto_type; }
+        return &a_.comp_.constants().type_at(*value);
     }};
 
-    auto& ctx{comp_.ctx()};
+    auto& ctx{a_.comp_.ctx()};
     auto  types{ctx.pool.get_many_unsafe(params.size())};
     for (usize i{0}; i < params.size(); ++i) {
-        record_reader p{record(params[i])};
+        record_reader p{a_.record(params[i])};
         p.skip_str();
         types[i] = TRY(written(p.body_field()));
     }
@@ -490,35 +495,37 @@ auto analyzer::local_generic_signature(inst_id func, gsl::span<const ref> captur
     return &ctx.get_function(types, return_type, false, conv_of(m, func), false);
 }
 
-auto analyzer::names_itself(stdx::option<inst_id> from) const -> bool {
-    if (!from || values_.contains(*from)) { return false; }
-    const auto t{mod().tag_of(*from)};
+auto callables::names_itself(stdx::option<inst_id> from) const -> bool {
+    if (!from || a_.values_.contains(*from)) { return false; }
+    const auto t{a_.mod().tag_of(*from)};
     return t == tag::let_value || t == tag::const_local;
 }
 
-auto analyzer::local_function(inst_id                                             func,
-                              std::vector<ip::index>                              captures,
-                              stdx::option<u32>                                   self_slot,
-                              std::vector<std::pair<u32, std::vector<ip::index>>> known_packs)
+auto callables::local_function(inst_id                                             func,
+                               std::vector<ip::index>                              captures,
+                               stdx::option<u32>                                   self_slot,
+                               std::vector<std::pair<u32, std::vector<ip::index>>> known_packs)
     -> result<operand> {
-    if (const auto known{comp_.local_function_of(u_, func, &*fn_, captures)}) { return *known; }
+    if (const auto known{a_.comp_.local_function_of(a_.u_, func, &*a_.fn_, captures)}) {
+        return *known;
+    }
 
-    auto member{member_context_here()};
+    auto member{a_.member_context_here()};
     member.captures = std::move(captures);
-    return comp_.declare_local(u_,
-                               *fn_,
-                               {.inst        = func,
-                                .func        = func,
-                                .member      = std::move(member),
-                                .name        = binding_name_of(func),
-                                .self_slot   = self_slot,
-                                .known_packs = std::move(known_packs)});
+    return a_.comp_.declare_local(a_.u_,
+                                  *a_.fn_,
+                                  {.inst        = func,
+                                   .func        = func,
+                                   .member      = std::move(member),
+                                   .name        = binding_name_of(func),
+                                   .self_slot   = self_slot,
+                                   .known_packs = std::move(known_packs)});
 }
 
-auto analyzer::comptime_closure(inst_id inst) -> result<operand> {
-    const auto& src{src_of(inst)};
-    if (comp_.speculating()) { return comp_.needs_runtime(u_, src); }
-    record_reader rec{record(inst)};
+auto callables::comptime_closure(inst_id inst) -> result<operand> {
+    const auto& src{a_.src_of(inst)};
+    if (a_.comp_.speculating()) { return a_.comp_.needs_runtime(a_.u_, src); }
+    record_reader rec{a_.record(inst)};
     const auto    func{*as_inst(*rec.ref_field())};
     const auto    count{rec.count()};
 
@@ -533,28 +540,31 @@ auto analyzer::comptime_closure(inst_id inst) -> result<operand> {
         const bool by_ref{(bits & (flags::CAPTURE_BY_REF | flags::CAPTURE_SHARED)) != 0};
         const bool owned{(bits & flags::CAPTURE_OWNED) != 0};
         rec.skip_str();
-        if (names_itself(as_inst(value_ref))) { return comp_.needs_runtime(u_, src); }
+        if (names_itself(as_inst(value_ref))) { return a_.comp_.needs_runtime(a_.u_, src); }
 
         // A copy of its own captures a read of a `let mut`, whose memory it copies
         auto read{value_ref};
         if (const auto from{as_inst(value_ref)};
-            owned && from && mod().tag_of(*from) == tag::load) {
-            read = mod().data_of(*from).un.operand;
+            owned && from && a_.mod().tag_of(*from) == tag::load) {
+            read = a_.mod().data_of(*from).un.operand;
         }
 
-        const auto target{TRY(resolve(read, src))};
+        const auto target{TRY(a_.resolve(read, src))};
         const auto at{target.as_opt<comptime_place>()};
-        if ((bits & flags::CAPTURE_BY_REF) != 0 && !at) { return comp_.needs_runtime(u_, src); }
+        if ((bits & flags::CAPTURE_BY_REF) != 0 && !at) {
+            return a_.comp_.needs_runtime(a_.u_, src);
+        }
 
         // A copy of its own is kept in memory its calls write
         if (owned) {
-            const auto held{at ? comptime_value(load_comptime(*at)) : comptime_value(target)};
-            if (!held) { return comp_.needs_runtime(u_, src); }
-            env.emplace_back(operand{comp_.new_alloc({
-                .type                = type_of(at ? load_comptime(*at) : target),
+            const auto held{at ? a_.comptime_value(a_.load_comptime(*at))
+                               : a_.comptime_value(target)};
+            if (!held) { return a_.comp_.needs_runtime(a_.u_, src); }
+            env.emplace_back(operand{a_.comp_.new_alloc({
+                .type                = a_.type_of(at ? a_.load_comptime(*at) : target),
                 .contents            = {.whole = *held, .parts = {}},
-                .frame               = frame_,
-                .runtime_depth       = absolute_runtime_depth(),
+                .frame               = a_.frame_,
+                .runtime_depth       = a_.absolute_runtime_depth(),
                 .keeps_comptime_type = false,
             })});
             known.emplace_back(placeholder);
@@ -569,36 +579,38 @@ auto analyzer::comptime_closure(inst_id inst) -> result<operand> {
             continue;
         }
 
-        const auto index{comptime_value(at ? load_comptime(*at) : target)};
-        if (!index) { return comp_.needs_runtime(u_, src); }
+        const auto index{a_.comptime_value(at ? a_.load_comptime(*at) : target)};
+        if (!index) { return a_.comp_.needs_runtime(a_.u_, src); }
         env.emplace_back(stdx::none);
         known.emplace_back(*index);
     }
 
     // A closure over known values is its environment, as a runtime one is
     if (!borrows) {
-        if (fn_) { return closure_value(inst); }
+        if (a_.fn_) { return closure_value(inst); }
         return local_function(func, std::move(known));
     }
-    auto member{member_context_here()};
+    auto member{a_.member_context_here()};
     member.captures = std::move(known);
-    return comp_.declare_comptime_closure(
-        u_, *fn_, func, std::move(member), std::move(env), frame_);
+    return a_.comp_.declare_comptime_closure(
+        a_.u_, *a_.fn_, func, std::move(member), std::move(env), a_.frame_);
 }
 
-auto analyzer::local_closure(inst_id inst) -> result<operand> {
+auto callables::local_closure(inst_id inst) -> result<operand> {
     // A closure borrowing compile-time memory runs only there, as does one with no body around it
-    if (!fn_ || (is_comptime() && captures_place(mod(), inst))) { return comptime_closure(inst); }
+    if (!a_.fn_ || (a_.is_comptime() && captures_place(a_.mod(), inst))) {
+        return comptime_closure(inst);
+    }
     return closure_value(inst);
 }
 
-auto analyzer::closure_value(inst_id inst) -> result<operand> {
-    const auto&   src{src_of(inst)};
-    record_reader rec{record(inst)};
+auto callables::closure_value(inst_id inst) -> result<operand> {
+    const auto&   src{a_.src_of(inst)};
+    record_reader rec{a_.record(inst)};
     const auto    func{*as_inst(*rec.ref_field())};
     const auto    count{rec.count()};
 
-    auto&                                               ctx{comp_.ctx()};
+    auto&                                               ctx{a_.comp_.ctx()};
     std::vector<ip::index>                              known;
     std::vector<stdx::option<u32>>                      fields;
     std::vector<sema::types::closure_capture>           captures;
@@ -611,7 +623,7 @@ auto analyzer::closure_value(inst_id inst) -> result<operand> {
     std::vector<std::pair<u32, ip::index>>              folded;
     std::vector<stdx::option<ip::index>>                env_values;
     const auto                                          placeholder{capture_placeholder()};
-    const auto                                          methods{receiver_methods(mod(), inst)};
+    const auto                                          methods{receiver_methods(a_.mod(), inst)};
 
     // A receiver is borrowed only when a method called on it writes through `&mut self`
     const auto writes_through{[&](sema::type& object, u32 slot) -> result<bool> {
@@ -619,15 +631,15 @@ auto analyzer::closure_value(inst_id inst) -> result<operand> {
         for (const auto& [at, method] : methods) {
             if (at != slot) { continue; }
             if (method.empty()) { return true; }
-            const auto before{comp_.speculate()};
-            const auto member{member_of(owner, method, src)};
-            comp_.abandon(before);
+            const auto before{a_.comp_.speculate()};
+            const auto member{a_.member_of(owner, method, src)};
+            a_.comp_.abandon(before);
             if (!member) { return true; }
             stdx::option<ast::type_modifier::modifier> how;
             if (const auto fn{member->as_opt<function_ref>()}) {
                 how = fn->fn->self_modifier;
             } else if (const auto g{member->as_opt<generic_ref>()}) {
-                how = self_modifier_of(*g->fn->owner, g->fn->func);
+                how = a_.self_modifier_of(*g->fn->owner, g->fn->func);
             }
             const ast::type_modifier self{how.value_or(ast::type_modifier::modifier::VALUE)};
             if (self.is_mutable_ref() || self.is_mutable_ptr() || self.is_poly()) { return true; }
@@ -635,12 +647,13 @@ auto analyzer::closure_value(inst_id inst) -> result<operand> {
         return false;
     }};
     const auto pack_error{[&](std::string_view name) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::ILLEGAL_CLOSURE_CAPTURE,
-                            fmt::format("A pack has no single place to share; list '{0}' or 'mut "
-                                        "{0}' to copy its values",
-                                        name));
+        return a_.comp_.report(
+            a_.u_,
+            src,
+            sema::error::ILLEGAL_CLOSURE_CAPTURE,
+            fmt::format("A pack has no single place to share; list '{0}' or 'mut "
+                        "{0}' to copy its values",
+                        name));
     }};
     for (u32 i{0}; i < count; ++i) {
         const auto value_ref{*rec.ref_field()};
@@ -651,7 +664,7 @@ auto analyzer::closure_value(inst_id inst) -> result<operand> {
         const bool owned{(bits & flags::CAPTURE_OWNED) != 0};
         const bool listed_copy{(bits & flags::CAPTURE_EXPLICIT) != 0 && !by_ref && !shared &&
                                !owned};
-        const auto name{comp_.lasting_name(rec.str_field())};
+        const auto name{a_.comp_.lasting_name(rec.str_field())};
         const auto from{as_inst(value_ref)};
         // The literal's own binding, which a generic calls itself through
         if (names_itself(from)) {
@@ -663,16 +676,16 @@ auto analyzer::closure_value(inst_id inst) -> result<operand> {
 
         // A borrowed place is the variable, or an enclosing closure's copy it may change
         if (by_ref) {
-            const auto target{TRY(resolve(value_ref, src))};
+            const auto target{TRY(a_.resolve(value_ref, src))};
             if (target.is<pack_ref>()) { return pack_error(name); }
             // A `comptime let mut` has no runtime place for a function to write through
             if (target.is<comptime_place>()) {
-                return comp_.report(u_,
-                                    src,
-                                    sema::error::COMPTIME_MUT_ASSIGN_NOT_FOLDABLE,
-                                    fmt::format("A function can't write the `comptime let mut` "
-                                                "'{}', which only compile-time code can change",
-                                                name));
+                return a_.comp_.report(a_.u_,
+                                       src,
+                                       sema::error::COMPTIME_MUT_ASSIGN_NOT_FOLDABLE,
+                                       fmt::format("A function can't write the `comptime let mut` "
+                                                   "'{}', which only compile-time code can change",
+                                                   name));
             }
             stdx::option<gir::value>  address;
             stdx::option<sema::type&> held;
@@ -689,8 +702,9 @@ auto analyzer::closure_value(inst_id inst) -> result<operand> {
 
             // Called on only with methods that read it, it's a copy read where it's stored
             if ((bits & flags::CAPTURE_RECEIVER) != 0 && !TRY(writes_through(captured, i))) {
-                stored.emplace_back(gir::value{
-                    builder_.emit_load(gir::value{address->data, captured}, captured), captured});
+                stored.emplace_back(
+                    gir::value{a_.builder_.emit_load(gir::value{address->data, captured}, captured),
+                               captured});
                 fields.emplace_back(static_cast<u32>(captures.size()));
                 captures.emplace_back(sema::types::closure_capture{
                     name, &captured, &captured, sema::types::capture_mode::VALUE, true});
@@ -708,9 +722,9 @@ auto analyzer::closure_value(inst_id inst) -> result<operand> {
         }
 
         // At compile time a value that isn't a place can't change, so sharing it is a copy of it
-        const auto shared_target{shared ? stdx::option<operand>{TRY(resolve(value_ref, src))}
+        const auto shared_target{shared ? stdx::option<operand>{TRY(a_.resolve(value_ref, src))}
                                         : stdx::none};
-        const bool copies_value{shared && is_comptime() && !shared_target->is<place>() &&
+        const bool copies_value{shared && a_.is_comptime() && !shared_target->is<place>() &&
                                 !shared_target->is<slot_value>() &&
                                 !shared_target->is<pack_ref>() &&
                                 !shared_target->is<comptime_place>()};
@@ -720,12 +734,12 @@ auto analyzer::closure_value(inst_id inst) -> result<operand> {
             const auto& target{*shared_target};
             if (target.is<pack_ref>()) { return pack_error(name); }
             if (target.is<comptime_place>()) {
-                return comp_.report(u_,
-                                    src,
-                                    sema::error::COMPTIME_MUT_ASSIGN_NOT_FOLDABLE,
-                                    fmt::format("A function can't share the `comptime let mut` "
-                                                "'{0}' at runtime; list '{0}' to copy its value",
-                                                name));
+                return a_.comp_.report(a_.u_,
+                                       src,
+                                       sema::error::COMPTIME_MUT_ASSIGN_NOT_FOLDABLE,
+                                       fmt::format("A function can't share the `comptime let mut` "
+                                                   "'{0}' at runtime; list '{0}' to copy its value",
+                                                   name));
             }
             stdx::option<gir::value>  address;
             stdx::option<sema::type&> held;
@@ -736,10 +750,10 @@ auto analyzer::closure_value(inst_id inst) -> result<operand> {
                 address.emplace(slot->address);
                 held.emplace(*slot->type);
             } else {
-                const auto value{TRY(resolve_value(value_ref, src))};
-                const auto typed{TRY(concrete(value, src))};
-                held.emplace(type_of(typed));
-                address.emplace(spill(TRY(as_runtime(typed, src)), *held, false).address);
+                const auto value{TRY(a_.resolve_value(value_ref, src))};
+                const auto typed{TRY(a_.concrete(value, src))};
+                held.emplace(a_.type_of(typed));
+                address.emplace(a_.spill(TRY(a_.as_runtime(typed, src)), *held, false).address);
             }
             auto& captured{*held};
             auto& storage{ctx.get_reference(sema::types::mut::CONSTANT, captured)};
@@ -752,19 +766,19 @@ auto analyzer::closure_value(inst_id inst) -> result<operand> {
         }
 
         // A `const`, a compile-time parameter, a type or a function cannot be stored
-        const auto value{TRY(resolve_value(value_ref, src))};
+        const auto value{TRY(a_.resolve_value(value_ref, src))};
 
         // A pack is copied element by element, from the fields that follow its slot
         if (const auto pack{value.as_opt<pack_ref>()}) {
-            if (is_comptime()) { return comp_.needs_runtime(u_, src); }
-            const auto elements{packs_[pack->index]};
+            if (a_.is_comptime()) { return a_.comp_.needs_runtime(a_.u_, src); }
+            const auto elements{a_.packs_[pack->index]};
 
             // A pack only measured stores nothing, its elements known by type alone
-            if ((bits & flags::CAPTURE_UNREAD) != 0 && !comp_.is_generic(u_, func)) {
+            if ((bits & flags::CAPTURE_UNREAD) != 0 && !a_.comp_.is_generic(a_.u_, func)) {
                 std::vector<ip::index> typed;
                 for (const auto& element : elements) {
-                    auto& type{type_of(TRY(concrete(element, src)))};
-                    typed.emplace_back(comp_.constants().intern(ip::undefined_value{}, type));
+                    auto& type{a_.type_of(TRY(a_.concrete(element, src)))};
+                    typed.emplace_back(a_.comp_.constants().intern(ip::undefined_value{}, type));
                 }
 
                 known_packs.emplace_back(i, std::move(typed));
@@ -783,12 +797,12 @@ auto analyzer::closure_value(inst_id inst) -> result<operand> {
             fields.emplace_back(static_cast<u32>(captures.size()));
             pack_slots.emplace_back(i, static_cast<u32>(elements.size()));
             for (usize k{0}; k < elements.size(); ++k) {
-                const auto typed{TRY(concrete(elements[k], src))};
-                auto&      captured{type_of(typed)};
-                stored.emplace_back(TRY(as_runtime(typed, src)));
+                const auto typed{TRY(a_.concrete(elements[k], src))};
+                auto&      captured{a_.type_of(typed)};
+                stored.emplace_back(TRY(a_.as_runtime(typed, src)));
                 stored.back().type.emplace(captured);
                 captures.emplace_back(sema::types::closure_capture{
-                    comp_.lasting_name(fmt::format("{}#{}", name, k)),
+                    a_.comp_.lasting_name(fmt::format("{}#{}", name, k)),
                     &captured,
                     &captured,
                     owned ? sema::types::capture_mode::OWNED : sema::types::capture_mode::VALUE});
@@ -798,29 +812,29 @@ auto analyzer::closure_value(inst_id inst) -> result<operand> {
             continue;
         }
 
-        auto index{comptime_value(value)};
+        auto index{a_.comptime_value(value)};
         // A local function is captured as its value, which a call goes through
         if (const auto fn{value.as_opt<function_ref>()}; fn && !index) {
-            index = comp_.function_value(*fn->fn);
+            index = a_.comp_.function_value(*fn->fn);
         }
         if (const auto g{value.as_opt<generic_ref>()}; g && !index && !g->fn->env) {
-            index = TRY(comp_.generic_value(*g->fn));
+            index = TRY(a_.comp_.generic_value(*g->fn));
         }
 
         // A runtime parameter is stored, though a compile-time call knows its value
-        const bool param{from && mod().tag_of(*from) == tag::param};
-        const bool stored_param{param && is_comptime() && !is_comptime_param(*from) && index &&
-                                !comp_.constants().is_type(*index) &&
-                                !sema::is_comptime_numeric(type_of(value).get_kind())};
-        const bool is_const{
-            from && (mod().tag_of(*from) == tag::const_local || (param && index && !stored_param))};
+        const bool param{from && a_.mod().tag_of(*from) == tag::param};
+        const bool stored_param{param && a_.is_comptime() && !a_.is_comptime_param(*from) &&
+                                index && !a_.comp_.constants().is_type(*index) &&
+                                !sema::is_comptime_numeric(a_.type_of(value).get_kind())};
+        const bool is_const{from && (a_.mod().tag_of(*from) == tag::const_local ||
+                                     (param && index && !stored_param))};
         // A capturing generic's binding holds its environment, which is captured like a value
-        const auto generic{value.is<slot_value>() ? comp_.closure_generic(type_of(value))
+        const auto generic{value.is<slot_value>() ? a_.comp_.closure_generic(a_.type_of(value))
                                                   : stdx::none};
         const bool holds_env{generic && generic->env};
         const bool runtime{holds_env || (!is_const && !value.is<function_ref>() &&
                                          !value.is<generic_ref>() && !value.is<module_ref>() &&
-                                         !(index && comp_.constants().is_type(*index)))};
+                                         !(index && a_.comp_.constants().is_type(*index)))};
         if (!runtime) {
             ASSERT(index, "a capture that isn't stored is a known value");
             fields.emplace_back(stdx::none);
@@ -828,18 +842,18 @@ auto analyzer::closure_value(inst_id inst) -> result<operand> {
             continue;
         }
 
-        if (is_comptime() && !index) { return comp_.needs_runtime(u_, src); }
-        const auto typed{TRY(concrete(value, src))};
-        auto&      captured{type_of(typed)};
+        if (a_.is_comptime() && !index) { return a_.comp_.needs_runtime(a_.u_, src); }
+        const auto typed{TRY(a_.concrete(value, src))};
+        auto&      captured{a_.type_of(typed)};
 
         // At compile time the environment holds the known value, as the runtime one would
-        if (is_comptime()) {
-            const auto held{comptime_value(typed)};
-            if (!held || captured.is_generic_value()) { return comp_.needs_runtime(u_, src); }
+        if (a_.is_comptime()) {
+            const auto held{a_.comptime_value(typed)};
+            if (!held || captured.is_generic_value()) { return a_.comp_.needs_runtime(a_.u_, src); }
             // A shared value is held as a reference to it, which is what runtime's closure holds
             if (copies_value) {
                 auto&      storage{ctx.get_reference(sema::types::mut::CONSTANT, captured)};
-                const auto address{comp_.constants().intern(
+                const auto address{a_.comp_.constants().intern(
                     ip::address_value{.symbol = {}, .pointee = {*held}}, storage)};
                 named.emplace_back(named_capture{name, address});
                 folded.emplace_back(i, address);
@@ -877,7 +891,7 @@ auto analyzer::closure_value(inst_id inst) -> result<operand> {
         }
 
         // A copy is held by value whatever its size, so a closure of copies can escape
-        stored.emplace_back(TRY(as_runtime(typed, src)));
+        stored.emplace_back(TRY(a_.as_runtime(typed, src)));
         stored.back().type.emplace(captured);
         fields.emplace_back(static_cast<u32>(captures.size()));
         captures.emplace_back(sema::types::closure_capture{
@@ -888,14 +902,14 @@ auto analyzer::closure_value(inst_id inst) -> result<operand> {
         known.emplace_back(placeholder);
     }
 
-    if (is_comptime() && !named.empty()) {
-        if (self_slot) { return comp_.needs_runtime(u_, src); }
+    if (a_.is_comptime() && !named.empty()) {
+        if (self_slot) { return a_.comp_.needs_runtime(a_.u_, src); }
 
         // A generic's instances read the known captures it was declared with
-        if (comp_.is_generic(u_, func)) {
+        if (a_.comp_.is_generic(a_.u_, func)) {
             for (const auto& [slot, value] : folded) { known[slot] = value; }
             const auto plain{TRY(local_function(func, std::move(known)))};
-            if (!plain.is<generic_ref>()) { return comp_.needs_runtime(u_, src); }
+            if (!plain.is<generic_ref>()) { return a_.comp_.needs_runtime(a_.u_, src); }
             return plain;
         }
     }
@@ -903,81 +917,82 @@ auto analyzer::closure_value(inst_id inst) -> result<operand> {
     if (captures.empty()) {
         return local_function(func, std::move(known), self_slot, std::move(known_packs));
     }
-    if (is_comptime() && named.empty()) { return comp_.needs_runtime(u_, src); }
+    if (a_.is_comptime() && named.empty()) { return a_.comp_.needs_runtime(a_.u_, src); }
 
     // A `const` names a compile-time value, which an environment of runtime values isn't, while a
     // generic's instances are each built where they are called
-    if (const auto binder{binder_of(inst)}; !is_comptime() && binder &&
-                                            mod().tag_of(*binder) == tag::const_local &&
-                                            !comp_.is_generic(u_, func)) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::ILLEGAL_BINDING_KIND,
-                            fmt::format("A 'const' function cannot capture the runtime value '{}'; "
-                                        "declare the closure with 'let'",
-                                        captures.front().name));
+    if (const auto binder{binder_of(inst)}; !a_.is_comptime() && binder &&
+                                            a_.mod().tag_of(*binder) == tag::const_local &&
+                                            !a_.comp_.is_generic(a_.u_, func)) {
+        return a_.comp_.report(
+            a_.u_,
+            src,
+            sema::error::ILLEGAL_BINDING_KIND,
+            fmt::format("A 'const' function cannot capture the runtime value '{}'; "
+                        "declare the closure with 'let'",
+                        captures.front().name));
     }
 
-    auto declared{comp_.local_function_of(u_, inst, &*fn_, known)};
+    auto declared{a_.comp_.local_function_of(a_.u_, inst, &*a_.fn_, known)};
     if (!declared) {
-        auto member{member_context_here()};
+        auto member{a_.member_context_here()};
         member.captures = known;
         stdx::option<sema::type&> signature;
-        if (comp_.is_generic(u_, func)) {
+        if (a_.comp_.is_generic(a_.u_, func)) {
             signature.emplace(*TRY(local_generic_signature(func, capture_refs)));
         }
 
-        declared.emplace(TRY(comp_.declare_local(u_,
-                                                 *fn_,
-                                                 {.inst         = inst,
-                                                  .func         = func,
-                                                  .member       = std::move(member),
-                                                  .name         = binding_name_of(inst),
-                                                  .env_captures = std::move(captures),
-                                                  .fields       = std::move(fields),
-                                                  .pack_slots   = std::move(pack_slots),
-                                                  .self_slot    = self_slot,
-                                                  .known_packs  = std::move(known_packs),
-                                                  .signature    = signature})));
+        declared.emplace(TRY(a_.comp_.declare_local(a_.u_,
+                                                    *a_.fn_,
+                                                    {.inst         = inst,
+                                                     .func         = func,
+                                                     .member       = std::move(member),
+                                                     .name         = binding_name_of(inst),
+                                                     .env_captures = std::move(captures),
+                                                     .fields       = std::move(fields),
+                                                     .pack_slots   = std::move(pack_slots),
+                                                     .self_slot    = self_slot,
+                                                     .known_packs  = std::move(known_packs),
+                                                     .signature    = signature})));
     }
 
     const auto  generic{declared->as_opt<generic_ref>()};
     const auto& env{generic ? *generic->fn->env : *declared->as<function_ref>().fn->env};
 
     // A closure made at compile time is its known environment, of the type a runtime one has
-    if (is_comptime()) {
-        return operand{comp_.constants().intern(ip::aggregate_value{std::move(env_values)},
-                                                env.value_type.value_or(*env.type))};
+    if (a_.is_comptime()) {
+        return operand{a_.comp_.constants().intern(ip::aggregate_value{std::move(env_values)},
+                                                   env.value_type.value_or(*env.type))};
     }
     return build_environment(env, stored);
 }
 
-auto analyzer::capture_placeholder() -> ip::index {
-    return comp_.constants().intern(ip::undefined_value{}, builtin(sema::type_kind::VOID_));
+auto callables::capture_placeholder() -> ip::index {
+    return a_.comp_.constants().intern(ip::undefined_value{}, a_.builtin(sema::type_kind::VOID_));
 }
 
-auto analyzer::build_environment(const closure_env& env, gsl::span<const gir::value> stored)
+auto callables::build_environment(const closure_env& env, gsl::span<const gir::value> stored)
     -> gir::value {
     // The environment is built in a slot of its own and read whole
     auto&      env_type{*env.type};
-    const auto slot{builder_.emit_alloca(env_type)};
+    const auto slot{a_.builder_.emit_alloca(env_type)};
     for (usize i{0}; i < stored.size(); ++i) {
         auto&      storage{*stored[i].type};
-        const auto field{builder_.emit_get_element_ptr(
-            gir::value{slot, env_type}, {usize_constant(i)}, storage)};
-        builder_.emit_store(gir::value{field, storage}, stored[i]).is_initializer = true;
+        const auto field{a_.builder_.emit_get_element_ptr(
+            gir::value{slot, env_type}, {a_.usize_constant(i)}, storage)};
+        a_.builder_.emit_store(gir::value{field, storage}, stored[i]).is_initializer = true;
     }
 
-    return gir::value{builder_.emit_load(gir::value{slot, env_type}, env_type),
+    return gir::value{a_.builder_.emit_load(gir::value{slot, env_type}, env_type),
                       env.value_type.value_or(env_type)};
 }
 
-auto analyzer::bind_environment(const closure_env& env, const gir::value& self) -> void {
+auto callables::bind_environment(const closure_env& env, const gir::value& self) -> void {
     // Every capture is read once up front
     const auto& closure{env.type->get_data().as<sema::types::closure_t>()};
-    env_values_.assign(env.fields.size(), stdx::none);
+    a_.env_values_.assign(env.fields.size(), stdx::none);
     if (env.self_slot) {
-        env_values_[*env.self_slot] = slot_value{
+        a_.env_values_[*env.self_slot] = slot_value{
             .address    = gir::value{self.data, *env.type},
             .type       = env.type,
             .is_mutable = true,
@@ -990,19 +1005,19 @@ auto analyzer::bind_environment(const closure_env& env, const gir::value& self) 
         for (u32 k{0}; k < len; ++k) {
             const auto       field{*env.fields[slot] + k};
             auto&            storage{*closure.captures[field].storage_type};
-            const auto       address{builder_.emit_get_element_ptr(
-                gir::value{self.data, *env.type}, {usize_constant(field)}, storage)};
+            const auto       address{a_.builder_.emit_get_element_ptr(
+                gir::value{self.data, *env.type}, {a_.usize_constant(field)}, storage)};
             const gir::value at{address, storage};
             if (closure.captures[field].mode == sema::types::capture_mode::OWNED) {
                 elements.emplace_back(
                     slot_value{.address = at, .type = &storage, .is_mutable = true});
             } else {
-                elements.emplace_back(gir::value{builder_.emit_load(at, storage), storage});
+                elements.emplace_back(gir::value{a_.builder_.emit_load(at, storage), storage});
             }
         }
 
-        env_values_[slot] = pack_ref{static_cast<u32>(packs_.size())};
-        packs_.emplace_back(std::move(elements));
+        a_.env_values_[slot] = pack_ref{static_cast<u32>(a_.packs_.size())};
+        a_.packs_.emplace_back(std::move(elements));
     }
 
     for (usize slot{0}; slot < env.fields.size(); ++slot) {
@@ -1014,67 +1029,68 @@ auto analyzer::bind_environment(const closure_env& env, const gir::value& self) 
         const auto& capture{closure.captures[*field]};
         auto&       storage{*capture.storage_type};
         auto&       captured{*capture.captured_type};
-        const auto  address{builder_.emit_get_element_ptr(
-            gir::value{self.data, *env.type}, {usize_constant(*field)}, storage)};
+        const auto  address{a_.builder_.emit_get_element_ptr(
+            gir::value{self.data, *env.type}, {a_.usize_constant(*field)}, storage)};
 
         // A closure owns these copies, so a write to one is still there on the next call
         if (capture.mode == sema::types::capture_mode::OWNED) {
-            env_values_[slot] = slot_value{
+            a_.env_values_[slot] = slot_value{
                 .address = gir::value{address, storage}, .type = &storage, .is_mutable = true};
             continue;
         }
 
         // A receiver kept as a copy is read through a load, where it's stored
         if (capture.as_place) {
-            env_values_[slot] = place{
+            a_.env_values_[slot] = place{
                 .address = gir::value{address, storage}, .pointee = &storage, .is_mutable = false};
             continue;
         }
 
-        const auto loaded{builder_.emit_load(gir::value{address, storage}, storage)};
+        const auto loaded{a_.builder_.emit_load(gir::value{address, storage}, storage)};
         if (capture.mode == sema::types::capture_mode::VALUE) {
-            env_values_[slot] = gir::value{loaded, storage};
+            a_.env_values_[slot] = gir::value{loaded, storage};
             continue;
         }
 
         // A borrowed capture reads like an immutable binding, a mutated one is a place
         const gir::value target{loaded, captured};
         if (captured.is_generic_value()) {
-            env_values_[slot] =
+            a_.env_values_[slot] =
                 slot_value{.address = target, .type = &captured, .is_mutable = true};
         } else if (capture.mode == sema::types::capture_mode::MUT_REF) {
-            env_values_[slot] = place{.address = target, .pointee = &captured, .is_mutable = true};
+            a_.env_values_[slot] =
+                place{.address = target, .pointee = &captured, .is_mutable = true};
         } else {
-            env_values_[slot] = slot_value{.address = target, .type = &captured};
+            a_.env_values_[slot] = slot_value{.address = target, .type = &captured};
         }
     }
 }
 
-auto analyzer::names_function(const function_ref& fn, sema::type& declared) -> bool {
+auto callables::names_function(const function_ref& fn, sema::type& declared) -> bool {
     auto& thin{*fn.fn->type};
     return &declared == &thin || (declared.get_data().is<sema::types::function>() &&
-                                  &comp_.ctx().with_erasure(thin, true) == &declared);
+                                  &a_.comp_.ctx().with_erasure(thin, true) == &declared);
 }
 
-auto analyzer::require_runtime_body(const instance& body, const source& src) -> result<void> {
+auto callables::require_runtime_body(const instance& body, const source& src) -> result<void> {
     // A return type that only exists at compile time is out of reach of a runtime environment
     if (!body.comptime_only) { return {}; }
-    return comp_.report(
-        u_,
+    return a_.comp_.report(
+        a_.u_,
         src,
         sema::error::COMPTIME_EVALUATION_FAILED,
         fmt::format(
             "A closure returning '{}' must run at compile time, so it can't capture runtime values",
-            comp_.ctx().type_display_name(*body.return_type)));
+            a_.comp_.ctx().type_display_name(*body.return_type)));
 }
 
-auto analyzer::call_thunk(instance& body, gsl::span<const ref> args, const source& src)
+auto callables::call_thunk(instance& body, gsl::span<const ref> args, const source& src)
     -> result<operand> {
-    TRY(require_runtime(src));
+    TRY(a_.require_runtime(src));
     const auto& impl{body.type->get_data().as<sema::types::function>()};
     if (args.size() != impl.params.size()) {
-        return comp_.report(
-            u_,
+        return a_.comp_.report(
+            a_.u_,
             src,
             sema::error::ARITY_MISMATCH,
             fmt::format("Expected {} arguments, found {}", impl.params.size(), args.size()));
@@ -1085,35 +1101,35 @@ auto analyzer::call_thunk(instance& body, gsl::span<const ref> args, const sourc
     for (usize i{0}; i < args.size(); ++i) {
         const use_site site{
             .what = use_site::kind::ARGUMENT, .arg_index = i + 1, .callee = body.symbol};
-        const auto given{TRY(argument_for(*impl.params[i], args[i], site, src))};
-        const auto coerced{TRY(coerce_to(given, *impl.params[i], src, site))};
-        values.emplace_back(TRY(as_runtime(coerced, src)));
+        const auto given{TRY(calls{a_}.argument_for(*impl.params[i], args[i], site, src))};
+        const auto coerced{TRY(a_.coerce_to(given, *impl.params[i], src, site))};
+        values.emplace_back(TRY(a_.as_runtime(coerced, src)));
     }
-    if (comp_.tracks_caller(body)) {
-        values.emplace_back(TRY(as_runtime(TRY(call_location(src)), src)));
+    if (a_.comp_.tracks_caller(body)) {
+        values.emplace_back(TRY(a_.as_runtime(TRY(entry{a_}.call_location(src)), src)));
     }
 
-    comp_.request_body(body);
+    a_.comp_.request_body(body);
     auto&      ret{*body.return_type};
-    const auto result{builder_.emit_call(body.symbol, std::move(values), ret)};
-    if (!result) { return void_value(); }
+    const auto result{a_.builder_.emit_call(body.symbol, std::move(values), ret)};
+    if (!result) { return a_.void_value(); }
     return gir::value{*result, ret};
 }
 
-auto analyzer::closure_address(const operand& op, const source& src) -> result<gir::value> {
+auto callables::closure_address(const operand& op, const source& src) -> result<gir::value> {
     if (const auto slot{op.as_opt<slot_value>()}) { return slot->address; }
-    auto& type{type_of(op)};
-    return spill(TRY(as_runtime(op, src)), type, false).address;
+    auto& type{a_.type_of(op)};
+    return a_.spill(TRY(a_.as_runtime(op, src)), type, false).address;
 }
 
-auto analyzer::call_closure(const operand&       callee,
-                            instance&            body,
-                            gsl::span<const ref> args,
-                            const source&        src) -> result<operand> {
-    TRY(require_runtime(src));
+auto callables::call_closure(const operand&       callee,
+                             instance&            body,
+                             gsl::span<const ref> args,
+                             const source&        src) -> result<operand> {
+    TRY(a_.require_runtime(src));
     if (args.size() != body.params.size()) {
-        return comp_.report(
-            u_,
+        return a_.comp_.report(
+            a_.u_,
             src,
             sema::error::ARITY_MISMATCH,
             fmt::format("Expected {} arguments, found {}", body.params.size(), args.size()));
@@ -1127,38 +1143,38 @@ auto analyzer::call_closure(const operand&       callee,
     for (usize i{0}; i < args.size(); ++i) {
         const use_site site{
             .what = use_site::kind::ARGUMENT, .arg_index = i + 1, .callee = body.symbol};
-        const auto given{TRY(argument_for(*body.params[i], args[i], site, src))};
-        const auto coerced{TRY(coerce_to(given, *body.params[i], src, site))};
-        values.emplace_back(TRY(as_runtime(coerced, src)));
+        const auto given{TRY(calls{a_}.argument_for(*body.params[i], args[i], site, src))};
+        const auto coerced{TRY(a_.coerce_to(given, *body.params[i], src, site))};
+        values.emplace_back(TRY(a_.as_runtime(coerced, src)));
     }
-    if (comp_.tracks_caller(body)) {
-        values.emplace_back(TRY(as_runtime(TRY(call_location(src)), src)));
+    if (a_.comp_.tracks_caller(body)) {
+        values.emplace_back(TRY(a_.as_runtime(TRY(entry{a_}.call_location(src)), src)));
     }
 
-    comp_.request_body(body);
+    a_.comp_.request_body(body);
     auto&      ret{*body.return_type};
-    const auto result{builder_.emit_call(body.symbol, std::move(values), ret)};
-    if (!result) { return void_value(); }
+    const auto result{a_.builder_.emit_call(body.symbol, std::move(values), ret)};
+    if (!result) { return a_.void_value(); }
     return gir::value{*result, ret};
 }
 
-auto analyzer::comptime_callable(const operand& op, sema::type& target, const source& src)
+auto callables::comptime_callable(const operand& op, sema::type& target, const source& src)
     -> result<stdx::option<operand>> {
     // A `^fn(...)` holds the function the same way, and is never null
     const auto pointer{target.get_data().as_opt<sema::types::pointer>()};
     auto&      signature{pointer ? pointer->underlying : target};
     if (!signature.get_data().is<sema::types::function>()) { return stdx::none; }
-    const auto index{comptime_value(op)};
-    if (index && comp_.const_function(*index)) { return operand{*index}; }
+    const auto index{a_.comptime_value(op)};
+    if (index && a_.comp_.const_function(*index)) { return operand{*index}; }
 
     // A known closure is its body's copy over the environment
-    if (const auto body{comp_.closure_body(type_of(op))}; index && body) {
-        const auto& closure{type_of(op).get_data().as<sema::types::closure_t>()};
-        if (&comp_.ctx().with_erasure(closure.signature, true) != &signature &&
+    if (const auto body{a_.comp_.closure_body(a_.type_of(op))}; index && body) {
+        const auto& closure{a_.type_of(op).get_data().as<sema::types::closure_t>()};
+        if (&a_.comp_.ctx().with_erasure(closure.signature, true) != &signature &&
             &closure.signature != &signature) {
             return stdx::none;
         }
-        return operand{TRY(comp_.closure_function(*body, *index))};
+        return operand{TRY(a_.comp_.closure_function(*body, *index))};
     }
 
     // A generic that captures nothing is its instance for the signature's parameters
@@ -1167,22 +1183,22 @@ auto analyzer::comptime_callable(const operand& op, sema::type& target, const so
             *generic->fn, signature.get_data().as<sema::types::function>(), src))};
         const function_ref instance{&target_fn};
         if (!names_function(instance, signature)) { return stdx::none; }
-        return operand{comp_.function_value(target_fn)};
+        return operand{a_.comp_.function_value(target_fn)};
     }
 
     const auto fn{op.as_opt<function_ref>()};
     if (!fn || fn->fn->env || !names_function(*fn, signature)) { return stdx::none; }
-    return operand{comp_.function_value(*fn->fn)};
+    return operand{a_.comp_.function_value(*fn->fn)};
 }
 
-auto analyzer::instance_for_signature(generic_fn&                  g,
-                                      const sema::types::function& signature,
-                                      const source& src) -> result<gsl::not_null<instance*>> {
+auto callables::instance_for_signature(generic_fn&                  g,
+                                       const sema::types::function& signature,
+                                       const source& src) -> result<gsl::not_null<instance*>> {
     // `I.f` for a signature is the `f` of the impl of `I` its first parameter names
     if (g.dispatch) {
         if (signature.params.empty()) {
-            return comp_.report(
-                u_,
+            return a_.comp_.report(
+                a_.u_,
                 src,
                 sema::error::ARITY_MISMATCH,
                 fmt::format("`{}` takes its receiver as its first argument", g.name));
@@ -1190,15 +1206,15 @@ auto analyzer::instance_for_signature(generic_fn&                  g,
         auto&      first{*signature.params.front()};
         const auto pointee{sema::pointee_of(first)};
         auto&      receiver{pointee ? *pointee : first};
-        const auto member{TRY(interface_member_of(receiver, *g.dispatch, g.dispatch_name, src))};
+        const auto member{TRY(a_.interface_member_of(receiver, *g.dispatch, g.dispatch_name, src))};
         if (const auto generic{member.as_opt<generic_ref>()}) {
             return instance_for_signature(*generic->fn, signature, src);
         }
         if (const auto fn{member.as_opt<function_ref>()}) { return fn->fn; }
-        return comp_.report(u_,
-                            src,
-                            sema::error::NON_CALLABLE_EXPRESSION,
-                            fmt::format("`{}` is not a function", g.name));
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::NON_CALLABLE_EXPRESSION,
+                               fmt::format("`{}` is not a function", g.name));
     }
 
     std::vector<call_arg> args;
@@ -1206,19 +1222,19 @@ auto analyzer::instance_for_signature(generic_fn&                  g,
         args.emplace_back(call_arg{.value = operand{gir::value{gir::local_id{}, *param}}});
     }
 
-    auto binding{TRY(bind_generic(g, args, src))};
-    if (comp_.growth_of(g).runaway && !comp_.has_instance(binding.key)) {
+    auto binding{TRY(a_.bind_generic(g, args, src))};
+    if (a_.comp_.growth_of(g).runaway && !a_.comp_.has_instance(binding.key)) {
         return stdx::err{stop::POISON};
     }
-    auto& target_fn{*TRY(comp_.instance_for(g, std::move(binding)))};
-    TRY(note_made_at(g, target_fn, src));
-    TRY(comp_.infer_return(target_fn, u_, src));
+    auto& target_fn{*TRY(a_.comp_.instance_for(g, std::move(binding)))};
+    TRY(a_.note_made_at(g, target_fn, src));
+    TRY(a_.comp_.infer_return(target_fn, a_.u_, src));
     return &target_fn;
 }
 
-auto analyzer::as_erased_callable(const operand& op, sema::type& target, const source& src)
+auto callables::as_erased_callable(const operand& op, sema::type& target, const source& src)
     -> result<stdx::option<operand>> {
-    if (is_comptime()) { return comptime_callable(op, target, src); }
+    if (a_.is_comptime()) { return comptime_callable(op, target, src); }
 
     // A `^fn(...)` is the same two words, but nullable
     const auto pointer{target.get_data().as_opt<sema::types::pointer>()};
@@ -1226,7 +1242,7 @@ auto analyzer::as_erased_callable(const operand& op, sema::type& target, const s
     const auto erased{signature.get_data().as_opt<sema::types::function>()};
     if (!erased || !erased->erased) { return stdx::none; }
 
-    auto& ctx{comp_.ctx()};
+    auto& ctx{a_.comp_.ctx()};
 
     // A generic's instance for the signature's parameters still has to give its result
     const auto misfit{[&](const sema::type& got) -> result<stdx::option<operand>> {
@@ -1236,23 +1252,24 @@ auto analyzer::as_erased_callable(const operand& op, sema::type& target, const s
                             : fmt::format("it returns '{}', not '{}'",
                                           ctx.type_display_name(have.return_type),
                                           ctx.type_display_name(erased->return_type))};
-        return comp_.report(u_,
-                            src,
-                            sema::error::CLOSURE_SIGNATURE_MISMATCH,
-                            fmt::format("This generic function doesn't fit '{}': {}",
-                                        ctx.type_display_name(signature),
-                                        why));
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::CLOSURE_SIGNATURE_MISMATCH,
+                               fmt::format("This generic function doesn't fit '{}': {}",
+                                           ctx.type_display_name(signature),
+                                           why));
     }};
 
     // A function item is its code address, called through a trampoline
     if (const auto fn{op.as_opt<function_ref>()}) {
         auto& thin{*fn->fn->type};
         if (&ctx.with_erasure(thin, true) != &signature) { return stdx::none; }
-        TRY(comp_.reject_tracked_value(*fn->fn, u_, src));
-        TRY(require_runtime(src));
-        comp_.request_body(*fn->fn);
-        const auto code{constant(comp_.constants().intern(fn->fn->symbol, thin), thin)};
-        return operand{gir::value{builder_.emit_make_callable(code, stdx::none, target), target}};
+        TRY(a_.comp_.reject_tracked_value(*fn->fn, a_.u_, src));
+        TRY(a_.require_runtime(src));
+        a_.comp_.request_body(*fn->fn);
+        const auto code{a_.constant(a_.comp_.constants().intern(fn->fn->symbol, thin), thin)};
+        return operand{
+            gir::value{a_.builder_.emit_make_callable(code, stdx::none, target), target}};
     }
 
     // A generic that captures nothing is its instance for the signature's parameters
@@ -1260,23 +1277,25 @@ auto analyzer::as_erased_callable(const operand& op, sema::type& target, const s
         auto& target_fn{*TRY(instance_for_signature(*generic->fn, *erased, src))};
         auto& thin{*target_fn.type};
         if (&ctx.with_erasure(thin, true) != &signature) { return misfit(thin); }
-        TRY(require_runtime(src));
-        comp_.request_body(target_fn);
-        const auto code{constant(comp_.constants().intern(target_fn.symbol, thin), thin)};
-        return operand{gir::value{builder_.emit_make_callable(code, stdx::none, target), target}};
+        TRY(a_.require_runtime(src));
+        a_.comp_.request_body(target_fn);
+        const auto code{a_.constant(a_.comp_.constants().intern(target_fn.symbol, thin), thin)};
+        return operand{
+            gir::value{a_.builder_.emit_make_callable(code, stdx::none, target), target}};
     }
 
     // A closure is its environment's address, and its body is the code
-    auto&      given{type_of(op)};
+    auto&      given{a_.type_of(op)};
     const bool by_reference{given.get_kind() == sema::type_kind::REFERENCE};
     auto&      from{by_reference ? *sema::pointee_of(given) : given};
-    auto& opaque_ptr{ctx.get_pointer(sema::types::mut::CONSTANT, builtin(sema::type_kind::OPAQUE))};
+    auto&      opaque_ptr{
+        ctx.get_pointer(sema::types::mut::CONSTANT, a_.builtin(sema::type_kind::OPAQUE))};
     const auto environment{[&] -> result<gir::value> {
-        if (by_reference) { return as_runtime(op, src); }
+        if (by_reference) { return a_.as_runtime(op, src); }
         const auto address{TRY(closure_address(op, src))};
-        return gir::value{builder_.emit_address_of(address, opaque_ptr), opaque_ptr};
+        return gir::value{a_.builder_.emit_address_of(address, opaque_ptr), opaque_ptr};
     }};
-    if (const auto body{comp_.closure_body(from)}) {
+    if (const auto body{a_.comp_.closure_body(from)}) {
         const auto& closure{from.get_data().as<sema::types::closure_t>()};
         // Its body is called as the erased code itself, so it must be ghoti's own
         const auto conv{closure.signature.get_data().as<sema::types::function>().conv};
@@ -1284,14 +1303,15 @@ auto analyzer::as_erased_callable(const operand& op, sema::type& target, const s
             &ctx.with_erasure(closure.signature, true) != &signature) {
             return stdx::none;
         }
-        TRY(require_runtime(src));
+        TRY(a_.require_runtime(src));
         const auto env{TRY(environment())};
-        comp_.request_body(*body);
-        return operand{gir::value{builder_.emit_make_callable(env, body->symbol, target), target}};
+        a_.comp_.request_body(*body);
+        return operand{
+            gir::value{a_.builder_.emit_make_callable(env, body->symbol, target), target}};
     }
 
     // A capturing generic is its instance for the signature, over its environment
-    if (const auto g{comp_.closure_generic(from)}; g && g->env) {
+    if (const auto g{a_.comp_.closure_generic(from)}; g && g->env) {
         auto&       target_fn{*TRY(instance_for_signature(*g, *erased, src))};
         const auto& impl{target_fn.type->get_data().as<sema::types::function>()};
         auto        params{ctx.pool.get_many_unsafe(impl.params.size() - 1)};
@@ -1301,18 +1321,18 @@ auto analyzer::as_erased_callable(const operand& op, sema::type& target, const s
             &ctx.with_erasure(visible, true) != &signature) {
             return misfit(visible);
         }
-        TRY(require_runtime(src));
+        TRY(a_.require_runtime(src));
         const auto env{TRY(environment())};
-        comp_.request_body(target_fn);
+        a_.comp_.request_body(target_fn);
         return operand{
-            gir::value{builder_.emit_make_callable(env, target_fn.symbol, target), target}};
+            gir::value{a_.builder_.emit_make_callable(env, target_fn.symbol, target), target}};
     }
 
     // A thin function value, such as an `extern fn`, is wrapped the same way
     const auto thin{from.get_data().as_opt<sema::types::function>()};
     if (!thin || thin->erased || &ctx.with_erasure(from, true) != &signature) { return stdx::none; }
-    const auto code{TRY(as_runtime(op, src))};
-    return operand{gir::value{builder_.emit_make_callable(code, stdx::none, target), target}};
+    const auto code{TRY(a_.as_runtime(op, src))};
+    return operand{gir::value{a_.builder_.emit_make_callable(code, stdx::none, target), target}};
 }
 
 } // namespace ghoti::sema::analysis

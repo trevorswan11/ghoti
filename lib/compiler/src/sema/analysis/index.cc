@@ -1,3 +1,5 @@
+#include "index.hh"
+
 #include <algorithm>
 #include <concepts>
 #include <string_view>
@@ -90,15 +92,15 @@ namespace {
 
 } // namespace
 
-auto analyzer::note_type(inst_id inst, const operand& value) -> void {
-    note_type_at(src_of(inst), value);
+auto lsp_index::note_type(inst_id inst, const operand& value) -> void {
+    note_type_at(a_.src_of(inst), value);
 }
 
 // Whether `value` has a type yet: a generic has none, nor does a value waiting for a store
-auto analyzer::is_typed(const operand& value) -> bool {
+auto lsp_index::is_typed(const operand& value) -> bool {
     if (const auto slot{value.as_opt<place>()}; slot && !slot->address.type) { return false; }
     if (const auto slot{value.as_opt<comptime_place>()};
-        slot && slot->path.empty() && !comp_.alloc_at(*slot).type) {
+        slot && slot->path.empty() && !a_.comp_.alloc_at(*slot).type) {
         return false;
     }
     if (const auto made{value.as_opt<gir::value>()}; made && !made->type) { return false; }
@@ -107,81 +109,81 @@ auto analyzer::is_typed(const operand& value) -> bool {
              value.is<slice_literal>() || value.is<pack_ref>());
 }
 
-auto analyzer::in_instance() const noexcept -> bool {
-    return !captures_.empty() || (fn_ && (fn_->from_generic || !fn_->bindings.empty()));
+auto lsp_index::in_instance() const noexcept -> bool {
+    return !a_.captures_.empty() || (a_.fn_ && (a_.fn_->from_generic || !a_.fn_->bindings.empty()));
 }
 
-auto analyzer::index_type(ast::node_id name, sema::type& type) -> void {
-    auto& m{*u_.source};
+auto lsp_index::index_type(ast::node_id name, sema::type& type) -> void {
+    auto& m{*a_.u_.source};
     // A name another body typed differently reads as whichever came first
     const auto typed{m.get_sema_type_opt(name)};
     if (in_instance() || (typed && &*typed != &type)) {
         m.index.note_per_instance(name.get_index());
     }
     // The first instance of a generic body stands for the others until its bounds are read
-    if (comp_.checking_bounds()) {
+    if (a_.comp_.checking_bounds()) {
         m.set_sema_type(name, type);
     } else {
         DISCARD(m.set_sema_type_if(name, type));
     }
 }
 
-auto analyzer::note_expected(const source& at, sema::type& expected) -> void {
+auto lsp_index::note_expected(const source& at, sema::type& expected) -> void {
     const auto node{at.as_opt<ast::node_id>()};
     const auto kind{expected.get_kind()};
     const bool named{kind == sema::type_kind::STRUCT || kind == sema::type_kind::UNION ||
                      kind == sema::type_kind::ENUM};
-    if (!node || !named || !comp_.indexing(u_)) { return; }
-    u_.source->set_sema_type(*node, expected);
+    if (!node || !named || !a_.comp_.indexing(a_.u_)) { return; }
+    a_.u_.source->set_sema_type(*node, expected);
 }
 
-auto analyzer::note_expected_arguments(gsl::span<const gsl::not_null<sema::type*>> params,
-                                       gsl::span<const ref>                        args) -> void {
+auto lsp_index::note_expected_arguments(gsl::span<const gsl::not_null<sema::type*>> params,
+                                        gsl::span<const ref>                        args) -> void {
     for (usize i{0}; i < args.size() && i < params.size(); ++i) {
         const auto inst{as_inst(args[i])};
-        if (inst && mod().tag_of(*inst) == tag::implicit_access) {
-            note_expected(src_of(*inst), *params[i]);
+        if (inst && a_.mod().tag_of(*inst) == tag::implicit_access) {
+            note_expected(a_.src_of(*inst), *params[i]);
         }
     }
 }
 
-auto analyzer::note_value(ast::node_id decl, const operand& value) -> void {
-    auto&      m{*u_.source};
+auto lsp_index::note_value(ast::node_id decl, const operand& value) -> void {
+    auto&      m{*a_.u_.source};
     const auto stmt{m.ast.get_as_opt<ast::decl_stmt>(decl)};
-    const auto known{stmt ? comptime_value(value) : stdx::none};
+    const auto known{stmt ? a_.comptime_value(value) : stdx::none};
     if (!known) { return; }
-    if (comp_.constants().is_type(*known)) {
-        comp_.note_layout(m, ast::node_id{stmt->name}, comp_.constants().type_at(*known));
+    if (a_.comp_.constants().is_type(*known)) {
+        a_.comp_.note_layout(m, ast::node_id{stmt->name}, a_.comp_.constants().type_at(*known));
         return;
     }
-    if (auto shown{comp_.shown_value(*known)}) {
+    if (auto shown{a_.comp_.shown_value(*known)}) {
         m.index.set_value(ast::node_id{stmt->name}, std::move(*shown));
     }
 }
 
-auto analyzer::note_method(const source& src, const instance& fn) -> void {
-    if (!comp_.indexing(u_)) { return; }
+auto lsp_index::note_method(const source& src, const instance& fn) -> void {
+    if (!a_.comp_.indexing(a_.u_)) { return; }
     // An interface's default carries the interface's declaration, so its signature names it
     const auto& owner{*fn.owner};
     const auto  signature{owner.uir->src_of(fn.func).as_opt<ast::node_id>()};
-    if (signature && comp_.interface_method_name(*owner.source, *signature)) {
+    if (signature && a_.comp_.interface_method_name(*owner.source, *signature)) {
         note_interface_method(src, owner, fn.func);
         return;
     }
     note_member_decl(src, owner, fn.decl);
 }
 
-auto analyzer::note_interface_method(const source& src, const unit& owner, inst_id func) -> void {
-    if (!comp_.indexing(u_)) { return; }
+auto lsp_index::note_interface_method(const source& src, const unit& owner, inst_id func) -> void {
+    if (!a_.comp_.indexing(a_.u_)) { return; }
     const auto signature{owner.uir->src_of(func).as_opt<ast::node_id>()};
-    const auto name{signature ? comp_.interface_method_name(*owner.source, *signature)
+    const auto name{signature ? a_.comp_.interface_method_name(*owner.source, *signature)
                               : stdx::none};
     if (name) { note_member(src, *owner.source, *name, stdx::none); }
 }
 
-auto analyzer::note_type_at(const source& src, const operand& value) -> void {
-    if (!comp_.owns(u_)) { return; }
-    auto&      m{*u_.source};
+auto lsp_index::note_type_at(const source& src, const operand& value) -> void {
+    if (!a_.comp_.owns(a_.u_)) { return; }
+    auto&      m{*a_.u_.source};
     const auto node{src.as_opt<ast::node_id>()};
     const auto name{named_identifier(m, src, false)};
     // An expression that names something is typed too, beside its name
@@ -192,9 +194,9 @@ auto analyzer::note_type_at(const source& src, const operand& value) -> void {
 
     // A module hovers as the module it names
     if (const auto imported{value.as_opt<module_ref>()}) {
-        DISCARD(m.set_sema_type_if(*name, comp_.ctx().get_module(*imported->target->source)));
+        DISCARD(m.set_sema_type_if(*name, a_.comp_.ctx().get_module(*imported->target->source)));
         // A module named without an import of its own, like `builtin`, is still found
-        if (comp_.indexing(u_)) { m.index_name(*name); }
+        if (a_.comp_.indexing(a_.u_)) { m.index_name(*name); }
         return;
     }
 
@@ -203,40 +205,40 @@ auto analyzer::note_type_at(const source& src, const operand& value) -> void {
     if (!is_typed(value)) { return; }
 
     // A member access is found under the cursor, `.len` too though it declares nothing
-    if (comp_.indexing(u_) && node && m.ast.get_as_opt<ast::dot_expr>(*node)) {
+    if (a_.comp_.indexing(a_.u_) && node && m.ast.get_as_opt<ast::dot_expr>(*node)) {
         m.index_name(*name);
     }
 
-    index_type(*name, type_of(value));
+    index_type(*name, a_.type_of(value));
 }
 
-auto analyzer::note_expression(ast::node_id node, const operand& value) -> void {
-    auto& m{*u_.source};
+auto lsp_index::note_expression(ast::node_id node, const operand& value) -> void {
+    auto& m{*a_.u_.source};
     // A statement has no type, and a node of another module's tree isn't this module's to type
-    if (!comp_.indexing(u_) || node.get_kind() >= ast::node_kind::BLOCK_STATEMENT ||
+    if (!a_.comp_.indexing(a_.u_) || node.get_kind() >= ast::node_kind::BLOCK_STATEMENT ||
         node.get_index() >= m.ast.get_pool_sizes().nodes_size || !is_typed(value) ||
         value.is<module_ref>()) {
         return;
     }
-    auto&      type{type_of(value)};
+    auto&      type{a_.type_of(value)};
     const auto kind{type.get_kind()};
     if (kind == sema::type_kind::UNDEFINED || kind == sema::type_kind::AUTO) { return; }
 
-    if (!index_pass_) { index_pass_ = comp_.next_index_pass(); }
-    if (!m.index.claim(node.get_index(), *index_pass_, comp_.checking_bounds())) { return; }
+    if (!a_.index_pass_) { a_.index_pass_ = a_.comp_.next_index_pass(); }
+    if (!m.index.claim(node.get_index(), *a_.index_pass_, a_.comp_.checking_bounds())) { return; }
     // An expression's last instruction is its result, unless that one yields nothing
     if (kind == sema::type_kind::VOID_ && m.has_sema_type(node)) { return; }
     m.set_sema_type(node, type);
 }
 
-auto analyzer::note_resolved_member(const source& src, const operand& member) -> void {
-    if (!comp_.indexing(u_)) { return; }
-    auto&      m{*u_.source};
+auto lsp_index::note_resolved_member(const source& src, const operand& member) -> void {
+    if (!a_.comp_.indexing(a_.u_)) { return; }
+    auto&      m{*a_.u_.source};
     const auto name{named_identifier(m, src, true)};
     // `.name` hovered first as the literal it's written as, so its member's type replaces that
     if (!name) { return; }
     // As in `index_type`, a member another body resolved to a different type is per instance
-    auto&      type{type_of(member)};
+    auto&      type{a_.type_of(member)};
     const auto typed{m.get_sema_type_opt(*name)};
     if (in_instance() || (typed && &*typed != &type)) {
         m.index.note_per_instance(name->get_index());
@@ -244,12 +246,12 @@ auto analyzer::note_resolved_member(const source& src, const operand& member) ->
     m.set_sema_type(*name, type);
 }
 
-auto analyzer::note_member(const source&             src,
-                           const mod::module_t&      owner,
-                           ast::node_id              name,
-                           stdx::option<sema::type&> type) -> void {
-    if (!comp_.indexing(u_)) { return; }
-    auto& m{*u_.source};
+auto lsp_index::note_member(const source&             src,
+                            const mod::module_t&      owner,
+                            ast::node_id              name,
+                            stdx::option<sema::type&> type) -> void {
+    if (!a_.comp_.indexing(a_.u_)) { return; }
+    auto& m{*a_.u_.source};
 
     // `@field(x, "name")` names the member by a written string's text
     if (const auto call{field_call_of(m, src)}) {
@@ -276,8 +278,8 @@ auto analyzer::note_member(const source&             src,
     if (type) { index_type(*member, *type); }
 }
 
-auto analyzer::note_member_decl(const source& src, const unit& owner, decl_id decl) -> void {
-    if (!comp_.indexing(u_)) { return; }
+auto lsp_index::note_member_decl(const source& src, const unit& owner, decl_id decl) -> void {
+    if (!a_.comp_.indexing(a_.u_)) { return; }
     const auto& d{owner.uir->decl_at(decl)};
     if (!d.node) { return; }
     const auto& tree{owner.source->ast};
@@ -291,12 +293,12 @@ auto analyzer::note_member_decl(const source& src, const unit& owner, decl_id de
     if (named) { note_member(src, *owner.source, ast::node_id{named->first}, stdx::none); }
 }
 
-auto analyzer::note_init_field(inst_id init, std::string_view name, sema::type& type, usize index)
+auto lsp_index::note_init_field(inst_id init, std::string_view name, sema::type& type, usize index)
     -> void {
-    if (!comp_.indexing(u_)) { return; }
-    const auto&                tree{u_.source->ast};
+    if (!a_.comp_.indexing(a_.u_)) { return; }
+    const auto&                tree{a_.u_.source->ast};
     stdx::option<ast::node_id> node;
-    if (const auto written_at{src_of(init).as_opt<ast::node_id>()}) { node = *written_at; }
+    if (const auto written_at{a_.src_of(init).as_opt<ast::node_id>()}) { node = *written_at; }
     // `base with .{ ... }` names the fields in its literal
     if (const auto with{node ? tree.get_as_opt<ast::with_expr>(*node) : stdx::none}) {
         node = ast::node_id{with->overrides};
@@ -313,7 +315,7 @@ auto analyzer::note_init_field(inst_id init, std::string_view name, sema::type& 
             const auto st{type.get_data().as_opt<sema::types::struct_t>()};
             if (!st || index >= st->ast_fields.size()) { return; }
             const auto dot{tree.location_of(ast::node_id{*entry.member})};
-            u_.source->index.add({
+            a_.u_.source->index.add({
                 .written = ast::node_id{*entry.member},
                 .span    = {dot, {dot.line, dot.column + 1}},
                 .symbol = sema::index::symbol_ref{.owner = &st->enclosing,
@@ -326,9 +328,9 @@ auto analyzer::note_init_field(inst_id init, std::string_view name, sema::type& 
     }
 }
 
-auto analyzer::note_variant(const source& src, sema::type& enum_type, std::string_view name)
+auto lsp_index::note_variant(const source& src, sema::type& enum_type, std::string_view name)
     -> void {
-    if (!comp_.indexing(u_)) { return; }
+    if (!a_.comp_.indexing(a_.u_)) { return; }
     const auto en{enum_type.get_data().as_opt<sema::types::enum_t>()};
     if (!en) { return; }
     const auto at{std::ranges::find(en->variant_names, name)};
@@ -337,15 +339,15 @@ auto analyzer::note_variant(const source& src, sema::type& enum_type, std::strin
     note_member(src, en->enclosing, ast::node_id{en->ast_enumerations[index].name}, enum_type);
 }
 
-auto analyzer::note_declared_name(ast::node_id name, sema::type& type) -> void {
-    if (!comp_.indexing(u_)) { return; }
-    auto& m{*u_.source};
+auto lsp_index::note_declared_name(ast::node_id name, sema::type& type) -> void {
+    if (!a_.comp_.indexing(a_.u_)) { return; }
+    auto& m{*a_.u_.source};
     m.index_declared(name);
     index_type(name, type);
 }
 
-auto analyzer::note_field(const source& src, sema::type& type, usize index) -> void {
-    if (!comp_.indexing(u_)) { return; }
+auto lsp_index::note_field(const source& src, sema::type& type, usize index) -> void {
+    if (!a_.comp_.indexing(a_.u_)) { return; }
     if (const auto st{type.get_data().as_opt<sema::types::struct_t>()};
         st && index < st->ast_fields.size()) {
         const auto& field{st->ast_fields[index]};

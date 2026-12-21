@@ -45,8 +45,16 @@
 #include "support/diagnostic.hh"
 #include "support/int128.hh"
 
+#include "attributes.hh"
+#include "callables.hh"
+#include "heap_bytes.hh"
+#include "index.hh"
+#include "init.hh"
 #include "iteration.hh"
 #include "math.hh"
+#include "packed.hh"
+#include "types.hh"
+#include "vectors.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -121,7 +129,7 @@ constexpr u64 MAX_MATERIALIZED_ELEMENTS{u64{1} << 24};
 auto analyzer::local_alignment(gsl::span<const inst_id> attrs)
     -> result<stdx::option<sema::alignment>> {
     if (attrs.empty()) { return stdx::none; }
-    const auto resolved{TRY(fold_attributes(
+    const auto resolved{TRY(attributes{*this}.fold_attributes(
         attrs, {.target = ast::attribute_target::DECL, .returns_void = false, .declared_by = {}}))};
     return resolved.alignment;
 }
@@ -170,8 +178,8 @@ auto analyzer::analyze_alloc_mut(inst_id inst, bool is_comptime_alloc) -> result
                             sema::error::MUTABLE_TYPE_BINDING,
                             std::string{messages::MUTABLE_TYPE_BINDING});
     }
-    if (type) { TRY(check_storable(*type, src)); }
-    if (type) { TRY(reject_type_holding(*type, src)); }
+    if (type) { TRY(type_checks{*this}.check_storable(*type, src)); }
+    if (type) { TRY(type_checks{*this}.reject_type_holding(*type, src)); }
     if (type && sema::is_comptime_numeric(type->get_kind())) {
         return comp_.report(
             u_,
@@ -250,7 +258,7 @@ auto analyzer::check_store(const comptime_place& p, const source& src) -> result
 auto analyzer::store_comptime(const comptime_place& p, const operand& value, const source& src)
     -> result<void> {
     // A field that excludes values is checked as a runtime store to it is
-    const bool byte_block{is_byte_block(p.alloc)};
+    const bool byte_block{heap_bytes{*this}.is_byte_block(p.alloc)};
     if (p.path.size() > (byte_block ? 1U : 0U)) {
         auto parent{p};
         parent.path.pop_back();
@@ -270,7 +278,7 @@ auto analyzer::store_comptime(const comptime_place& p, const operand& value, con
         const auto typed{TRY(stored)};
         const auto element{TRY(require_comptime(typed, src))};
         if (byte_block) {
-            TRY(store_bytes(p, element, src));
+            TRY(heap_bytes{*this}.store_bytes(p, element, src));
             comp_.note_store(p);
             return {};
         }
@@ -363,9 +371,9 @@ auto analyzer::comptime_range_copy(const operand&   dest,
     std::vector<operand> elements;
     if (const auto view{TRY(view_of(from, src))}) {
         // Byte-addressed memory copies the values it holds, whatever type the views read
-        if (TRY(copy_cells(into, *view, src))) { return {}; }
+        if (TRY(heap_bytes{*this}.copy_cells(into, *view, src))) { return {}; }
         for (u64 i{0}; i < view->len; ++i) {
-            elements.emplace_back(load_comptime(view_element(*view, i)));
+            elements.emplace_back(load_comptime(heap_bytes{*this}.view_element(*view, i)));
         }
     } else {
         auto&      array{comp_.ctx().get_array(
@@ -409,7 +417,8 @@ auto analyzer::comptime_range_copy(const operand&   dest,
     }
 
     for (u64 i{0}; i < into.len; ++i) {
-        TRY(store_comptime(view_element(into, i), elements[static_cast<usize>(i)], src));
+        TRY(store_comptime(
+            heap_bytes{*this}.view_element(into, i), elements[static_cast<usize>(i)], src));
     }
 
     return {};
@@ -434,13 +443,15 @@ auto analyzer::comptime_fill(const operand& dest, const operand& value, const so
     // Each element takes the value itself, as the runtime fill stores it
     const auto filled{TRY(coerce_to(value, *into.elem, src, {.what = use_site::kind::STORE}))};
     DISCARD(TRY(require_comptime(filled, src)));
-    for (u64 i{0}; i < into.len; ++i) { TRY(store_comptime(view_element(into, i), filled, src)); }
+    for (u64 i{0}; i < into.len; ++i) {
+        TRY(store_comptime(heap_bytes{*this}.view_element(into, i), filled, src));
+    }
 
     return {};
 }
 
 auto analyzer::load_comptime(const comptime_place& p) -> operand {
-    if (is_byte_block(p.alloc)) { return load_bytes(p); }
+    if (heap_bytes{*this}.is_byte_block(p.alloc)) { return heap_bytes{*this}.load_bytes(p); }
     comp_.note_read(p);
     auto& alloc{comp_.alloc_at(p)};
     return read_node(
@@ -604,13 +615,14 @@ auto analyzer::comptime_copy(const comptime_place& p, const source& src) -> resu
 
 auto analyzer::memory_address(const comptime_place& p, sema::type& type) -> ip::index {
     // A byte-addressed block's address is its offset, and a part's the path into the value there
-    if (is_byte_block(p.alloc)) {
+    if (heap_bytes{*this}.is_byte_block(p.alloc)) {
         const auto& first{p.path.front()};
         if (p.path.size() > 1) {
             ASSERT(last_src_, "compile-time memory is addressed while an instruction is analyzed");
-            DISCARD(store_bytes(
+            DISCARD(heap_bytes{*this}.store_bytes(
                 comptime_place{.alloc = p.alloc, .path = {first}, .borrowed = true},
-                load_bytes(comptime_place{.alloc = p.alloc, .path = {first}, .borrowed = true})
+                heap_bytes{*this}
+                    .load_bytes(comptime_place{.alloc = p.alloc, .path = {first}, .borrowed = true})
                     .as<ip::index>(),
                 *last_src_));
         }
@@ -817,7 +829,7 @@ auto analyzer::frozen_address(const ip::memory_value& memory,
 
     const auto symbol{TRY(frozen_block(memory.alloc, done, src))};
     if (comp_.alloc_of(memory)->heap->cells) {
-        return frozen_byte_address(memory, type, symbol, src);
+        return heap_bytes{*this}.frozen_byte_address(memory, type, symbol, src);
     }
     std::vector<u64> path{memory.path.begin(), memory.path.end()};
     const bool       slice{type.get_kind() == sema::type_kind::SLICE};
@@ -874,7 +886,7 @@ auto analyzer::frozen_block(u32 alloc, frozen_values& done, const source& src)
     -> result<std::string> {
     const comptime_place p{alloc};
     if (const auto& symbol{comp_.alloc_at(p).heap->frozen}) { return *symbol; }
-    if (comp_.alloc_at(p).heap->cells) { return frozen_bytes(alloc, done, src); }
+    if (comp_.alloc_at(p).heap->cells) { return heap_bytes{*this}.frozen_bytes(alloc, done, src); }
 
     auto&       type{*comp_.alloc_at(p).type};
     const auto& arr{type.get_data().as<sema::types::array>()};
@@ -1141,7 +1153,7 @@ auto analyzer::view_of(const operand& object, const source& src)
     }};
 
     if (const auto p{held.as_opt<comptime_place>()}) { return array_view(*p, 0, stdx::none); }
-    if (const auto bytes{byte_view_of(held)}) { return bytes; }
+    if (const auto bytes{heap_bytes{*this}.byte_view_of(held)}) { return bytes; }
 
     const auto index{comptime_value(held)};
     const auto place{TRY(memory_place(held, src))};
@@ -1204,7 +1216,7 @@ auto analyzer::slice_from(ip::index ptr, u64 len, sema::type& slice_type, const 
     }
 
     if (const auto memory{known_as<ip::memory_value>(pool, ptr)}) {
-        as_byte_block(*memory);
+        heap_bytes{*this}.as_byte_block(*memory);
 
         // Recast memory has no elements of this type, so its slice only carries the address
         if (memory->is_recast) {
@@ -1257,7 +1269,7 @@ auto analyzer::with_length(ip::index slice, ip::index len, const source& src) ->
     // A view is measured against the whole array, which a shorter slice may grow back into
     if (const auto memory{known_as<ip::memory_value>(pool, slice)}) {
         // A byte-addressed block holds as many elements as fit before its end
-        if (const auto view{byte_view(*memory, slice_type)}) {
+        if (const auto view{heap_bytes{*this}.byte_view(*memory, slice_type)}) {
             const auto block_len{comp_.alloc_at(view->array).heap->len};
             if (*small > (block_len - view->offset) / view->stride) {
                 return comp_.report(u_,
@@ -1297,7 +1309,7 @@ auto analyzer::with_length(ip::index slice, ip::index len, const source& src) ->
 
 auto analyzer::pointed_view(const operand& held, const source& src)
     -> result<stdx::option<memory_view>> {
-    if (const auto bytes{byte_view_of(held)}) { return bytes; }
+    if (const auto bytes{heap_bytes{*this}.byte_view_of(held)}) { return bytes; }
     const auto at{TRY(memory_place(held, src))};
     if (!at || at->path.empty()) { return stdx::none; }
     auto parent{*at};
@@ -1332,7 +1344,7 @@ auto analyzer::memory_element(const operand& object, ref index_ref, const source
             u_, src, sema::error::COMPTIME_EVALUATION_FAILED, "index out of bounds");
     }
 
-    auto element{view_element(*view, static_cast<u64>(*small))};
+    auto element{heap_bytes{*this}.view_element(*view, static_cast<u64>(*small))};
     return stdx::option<comptime_place>{std::move(element)};
 }
 
@@ -1366,7 +1378,7 @@ auto analyzer::memory_field(const operand& object, std::string_view name, const 
         return operand{comp_.constants().intern(view->len, builtin(sema::type_kind::USIZE))};
     }
 
-    const auto first{view_element(*view, 0)};
+    const auto first{heap_bytes{*this}.view_element(*view, 0)};
     auto&      ptr_type{comp_.ctx().get_pointer(
         view->is_mutable ? sema::types::mut::MUTABLE : sema::types::mut::CONSTANT, *view->elem)};
     return operand{memory_address(first, ptr_type)};
@@ -1652,8 +1664,8 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
 
     // A pack bound to a name is the tuple of its values
     if (const auto pack{init.as_opt<pack_ref>()}; pack && !type_ref) {
-        init = TRY(pack_tuple(*pack, src));
-        if (!is_comptime()) { TRY(reject_type_holding(type_of(init), src)); }
+        init = TRY(initializers{*this}.pack_tuple(*pack, src));
+        if (!is_comptime()) { TRY(type_checks{*this}.reject_type_holding(type_of(init), src)); }
     }
 
     // A method its result type picks has nothing to pick it with in an untyped binding
@@ -1720,7 +1732,9 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
     }
     // An immutable binding of a function names it, so calls through it stay direct
     if (const auto fn{init.as_opt<function_ref>()}) {
-        if (!type_ref || names_function(*fn, *TRY(resolve_type(*type_ref, src)))) { return init; }
+        if (!type_ref || callables{*this}.names_function(*fn, *TRY(resolve_type(*type_ref, src)))) {
+            return init;
+        }
     }
 
     if (const auto index{comptime_value(init)}; index && comp_.constants().is_type(*index)) {
@@ -1736,7 +1750,7 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
         !type_ref && literal &&
         (mod().tag_of(literal->inst) == tag::range || is_aggregate_literal(init))) {
         init = TRY(concrete(init, src));
-        if (!is_comptime()) { TRY(reject_type_holding(type_of(init), src)); }
+        if (!is_comptime()) { TRY(type_checks{*this}.reject_type_holding(type_of(init), src)); }
     }
 
     // A branch whose every arm is an enum literal is one too
@@ -1763,7 +1777,7 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
     if (type_ref) {
         auto& written{*TRY(resolve_type(*type_ref, src))};
         declared.emplace(*TRY(bound_type(written, init, src)));
-        TRY(check_storable(*declared, src));
+        TRY(type_checks{*this}.check_storable(*declared, src));
         value = TRY(coerce_to(
             init,
             *declared,
@@ -1786,7 +1800,7 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
         // A known vector is built where it is bound
         const auto known{comptime_value(value)};
         if (known && !alignment && !known_is<ip::undefined_value>(comp_.constants(), *known)) {
-            return bind_known_vector(*known, src);
+            return vectors{*this}.bind_known_vector(*known, src);
         }
     }
 
@@ -1909,7 +1923,7 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
     if (yielded.is<generic_ref>() && !type_ref) { return yielded; }
     // A function is bound only at its signature, while `^f` coerces to a pointer type like a value
     if (const auto fn{yielded.as_opt<function_ref>()}) {
-        if (!type_ref || names_function(*fn, *TRY(resolve_type(*type_ref, src)))) {
+        if (!type_ref || callables{*this}.names_function(*fn, *TRY(resolve_type(*type_ref, src)))) {
             return yielded;
         }
         auto& declared{*TRY(resolve_type(*type_ref, src))};
@@ -1931,7 +1945,7 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
     if (type_ref && is_untyped_literal(yielded)) {
         auto& written{*TRY(resolve_type(*type_ref, src))};
         auto& type{*TRY(bound_type(written, yielded, init_src))};
-        TRY(reject_pattern(type, src));
+        TRY(type_checks{*this}.reject_pattern(type, src));
         const auto scope{comptime_scope()};
         auto       typed{coerce_to(yielded, type, init_src, {.what = use_site::kind::STORE})};
         if (!typed && typed.error() == stop::RUNTIME) {
@@ -1963,7 +1977,7 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
     if (type_ref) {
         auto& written{*TRY(resolve_type(*type_ref, src))};
         auto& type{*TRY(bound_type(written, yielded, init_src))};
-        TRY(reject_pattern(type, src));
+        TRY(type_checks{*this}.reject_pattern(type, src));
         const auto yield_ref{!body.empty() && mod().tag_of(body.back()) == tag::yield
                                  ? stdx::option<ref>{mod().data_of(body.back()).un.operand}
                                  : stdx::none};
@@ -1996,14 +2010,16 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
 
     // Hover shows a local `const`'s value and a local type's layout, as for a module-level one
     if (comp_.indexing(u_)) {
-        if (const auto node{src.as_opt<ast::node_id>()}) { note_value(*node, yielded); }
+        if (const auto node{src.as_opt<ast::node_id>()}) {
+            lsp_index{*this}.note_value(*node, yielded);
+        }
     }
 
     // A known vector in a runtime body is built where it is declared
     const auto vector_value{comptime_value(yielded)};
     if (vector_value && gir_fn_ && !is_comptime() && sema::is_vector(type_of(yielded)) &&
         !known_is<ip::undefined_value>(comp_.constants(), *vector_value)) {
-        return bind_known_vector(*vector_value, src);
+        return vectors{*this}.bind_known_vector(*vector_value, src);
     }
 
     return yielded;
@@ -2196,7 +2212,7 @@ auto analyzer::analyze_store(inst_id inst) -> result<operand> {
         const auto lhs_tag{lhs_inst ? mod().tag_of(*lhs_inst) : tag::load};
         if (comp_.indexing(u_) && comptime_slot->path.empty() &&
             (lhs_tag == tag::alloc_mut || lhs_tag == tag::alloc_comptime)) {
-            note_type(*lhs_inst, *comptime_slot);
+            lsp_index{*this}.note_type(*lhs_inst, *comptime_slot);
         }
         return void_value();
     }
@@ -2227,7 +2243,8 @@ auto analyzer::analyze_store(inst_id inst) -> result<operand> {
     }
 
     auto destination{TRY(store_destination(through, src))};
-    TRY(check_sized(*destination.pointee, "read or written through a pointer", src));
+    TRY(type_checks{*this}.check_sized(
+        *destination.pointee, "read or written through a pointer", src));
 
     // A `let mut` holding a reference has value semantics
     const auto lhs_inst{as_inst(d.bin.lhs)};
@@ -2290,7 +2307,9 @@ auto analyzer::analyze_store(inst_id inst) -> result<operand> {
         destination.address = gir::value{builder_.emit_alloca(type), type};
         destination.pointee = &type;
         values_.insert_or_assign(*as_inst(d.bin.lhs), operand{destination});
-        if (comp_.indexing(u_)) { note_type(*as_inst(d.bin.lhs), operand{destination}); }
+        if (comp_.indexing(u_)) {
+            lsp_index{*this}.note_type(*as_inst(d.bin.lhs), operand{destination});
+        }
     }
 
     const auto stored{
@@ -2312,7 +2331,7 @@ auto analyzer::analyze_store(inst_id inst) -> result<operand> {
     if (!known || !known_is<ip::undefined_value>(comp_.constants(), *known)) {
         const auto runtime{TRY(as_runtime(stored, src))};
         if (destination.packed) {
-            packed_store(destination, runtime);
+            packed{*this}.packed_store(destination, runtime);
         } else if (const auto& lane{destination.lane}) {
             auto&            vec_type{*lane->vector.type};
             const gir::value updated{builder_.emit_vector_op(gir::instruction_kind::INSERT_LANE,
@@ -2414,7 +2433,7 @@ auto analyzer::poison_storage(const place& slot) -> void {
         sema::only_at_comptime(*slot.pointee)) {
         return;
     }
-    const auto size{byte_size(*slot.pointee)};
+    const auto size{heap_bytes{*this}.byte_size(*slot.pointee)};
     if (size == 0) { return; }
 
     auto&      pool{comp_.constants()};
@@ -2462,13 +2481,13 @@ auto analyzer::analyze_decl_val(inst_id inst, bool as_place) -> result<operand> 
     const auto value{TRY(in_impl    ? comp_.analyze_impl_decl(*in_impl, at, src)
                          : in_scope ? comp_.analyze_member(*in_scope, at, src)
                                     : comp_.analyze_decl(*home, at, src))};
-    warn_deprecated_decl(*home, at, src);
+    attributes{*this}.warn_deprecated_decl(*home, at, src);
     // A sibling member's address names its global, as `T.member`'s does
     if (const auto g{value.as_opt<global_const>()}; g && (in_impl || in_scope)) {
         addressed_globals_.insert_or_assign(inst, g->symbol);
     }
     if (value.is<function_ref>() || value.is<generic_ref>()) {
-        if (auto name{testing_use_name(*home, at, value)}) {
+        if (auto name{attributes{*this}.testing_use_name(*home, at, value)}) {
             testing_refs_.insert_or_assign(inst, std::move(*name));
         }
     }

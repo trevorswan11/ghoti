@@ -42,6 +42,9 @@
 #include "support/int128.hh"
 #include "support/string_utils.hh"
 
+#include "index.hh"
+#include "packed.hh"
+
 namespace ghoti::sema::analysis {
 
 namespace pattern = sema::pattern;
@@ -929,7 +932,7 @@ auto match::aggregate_pattern(inst_id pat, sema::type& type, bool place_is_const
 
     TRY(a_.comp_.require_fields(a_.u_, src, type));
     // The fields a pattern names are the type's, which completion offers
-    a_.note_expected(src, type);
+    lsp_index{a_}.note_expected(src, type);
     auto                                           out{make_node(pattern::node_kind::RECORD, type)};
     ankerl::unordered_dense::set<std::string_view> seen;
     for (usize i{0}; i < entries.size(); ++i) {
@@ -985,7 +988,7 @@ auto match::aggregate_pattern(inst_id pat, sema::type& type, bool place_is_const
         }
 
         // The name is a use of the field, which references and rename find
-        a_.note_init_field(pat, name, type, *index);
+        lsp_index{a_}.note_init_field(pat, name, type, *index);
         auto&      field_type{st->type_at(*index)};
         auto       sub{TRY(pattern_node(sub_pat, field_type, place_is_const, false))};
         const bool bit_packed{st->is_bit_packed()};
@@ -1058,7 +1061,7 @@ auto match::variant_pattern(inst_id pat, sema::type& type, bool place_is_const)
     if (a_.comp_.indexing(a_.u_)) {
         for (const auto inst : callee) {
             if (a_.mod().tag_of(inst) == tag::implicit_access) {
-                a_.note_field(a_.src_of(inst), type, *index);
+                lsp_index{a_}.note_field(a_.src_of(inst), type, *index);
             }
         }
     }
@@ -2089,7 +2092,7 @@ template <typename Lookup> void match::bind_arm_names(const match_arm& arm, Look
         auto       rec{a_.record(inst)};
         const auto name{rec.str_field()};
         if (auto value{lookup(name)}) {
-            if (a_.comp_.indexing(a_.u_)) { a_.note_type(inst, *value); }
+            if (a_.comp_.indexing(a_.u_)) { lsp_index{a_}.note_type(inst, *value); }
             a_.values_.insert_or_assign(inst, std::move(*value));
         }
     }
@@ -2520,7 +2523,8 @@ auto match::occurrence_address(const match_lowering& m, usize occ) -> result<gir
         if (at.bit_packed) {
             auto&       parent_type{*m.tree.occurrences[*at.parent].value_type};
             const place whole{.address = parent, .pointee = &parent_type, .is_mutable = false};
-            const auto  read{a_.packed_read(a_.packed_place(whole, at.index, field_type))};
+            const auto  read{
+                packed{a_}.packed_read(packed{a_}.packed_place(whole, at.index, field_type))};
             return a_.spill(read, field_type, false).address;
         }
         break;
