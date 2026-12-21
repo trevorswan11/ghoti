@@ -168,6 +168,18 @@ auto analyzer::check_naked_body() -> result<void> {
     return {};
 }
 
+namespace {
+
+// Whether `type` is a closure that holds a `mut x` capture, which its calls change
+[[nodiscard]] auto keeps_state(const sema::type& type) -> bool {
+    const auto closure{type.get_data().as_opt<sema::types::closure_t>()};
+    return closure && std::ranges::any_of(closure->captures, [](const auto& capture) {
+               return capture.mode == sema::types::capture_mode::OWNED;
+           });
+}
+
+} // namespace
+
 auto analyzer::analyze_function() -> result<void> {
     PROFILE_FUNCTION();
     ASSERT(fn_ && gir_fn_, "a function analysis has a function");
@@ -253,8 +265,9 @@ auto analyzer::analyze_function() -> result<void> {
         // A slice parameter is passed in a slot of its own, and a written one is spilled to one
         if (type.get_kind() == sema::type_kind::SLICE) {
             values_.insert_or_assign(param, slot_value{.address = value, .type = &type});
-        } else if ((param_flags & flags::PARAM_WRITTEN) != 0 || type.is_generic_value()) {
-            // A capturing generic is called through its environment's address
+        } else if ((param_flags & flags::PARAM_WRITTEN) != 0 || type.is_generic_value() ||
+                   keeps_state(type)) {
+            // Called through its address: a capturing generic, or a closure with a copy of its own
             const auto spilled{spill(value, type, true)};
             values_.insert_or_assign(
                 param, slot_value{.address = spilled.address, .type = &type, .is_mutable = true});
