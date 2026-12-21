@@ -2221,6 +2221,10 @@ auto formatter::visit(node_id, const comptime_expr& node) -> syntax::doc_id {
     return doc_manager_.concat({doc_manager_.text("comptime "), format(node.rhs)});
 }
 
+auto formatter::visit(node_id, const move_expr& node) -> syntax::doc_id {
+    return doc_manager_.concat({doc_manager_.text("move "), format(node.rhs)});
+}
+
 auto formatter::visit(node_id id, const unary_expr& node) -> syntax::doc_id {
     // `- -x` keeps its space, since `--x` decrements; `-(-x)` stays as written in parens
     const auto op{id.get_token_type()};

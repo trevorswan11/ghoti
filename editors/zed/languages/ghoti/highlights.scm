@@ -159,6 +159,9 @@
 ; `async fn` and `gen fn`
 (function_kind) @keyword
 
+; `move x`, and a `|move x|` capture
+(move_keyword) @keyword
+
 ; Boolean/logical operators spelled as words
 ["and" "or" "with"] @keyword
 

@@ -2156,3 +2156,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - An assignment to the whole local defines it. So does a mutable borrow, since the compiler can't see what it writes: `&mut x`, `^mut x`, a slice of it, a `&mut self` method, a `for` capturing its elements by `&mut`, a memory builtin's destination, an `asm` output and a closure capturing it to write
     - Writing a field or an element reads nothing and defines nothing. Build a value in pieces from a literal that says which parts are undefined: `.{ .len = 0, .buf = undefined }` or `@splat(undefined)`
     - `&x`, `x.field`, `x[i]` and `_ = x` aren't reads. Module-level variables and `comptime let mut` aren't tracked: compile-time memory already reports a read of an undefined element
+- `move x` takes the value of a local or a by-value parameter and leaves it undefined (#1412). Any use of `x` before it is assigned again is `READ_OF_UNDEFINED`, a borrow or a field access included, and so is a move on only some paths to the use, or one a loop repeats
+    - `move` is a keyword only right before a name, so `move(x)` and `let move = 1;` are as before. Its operand is a whole binding: `move a.b`, `move f()` and a move of a module variable or of a name an enclosing function declares are `ILLEGAL_MOVE`
+    - A move that a pending `defer` or `errdefer` would use is `MOVE_UNDER_DEFER`, reported at the move with a note at the `defer`
+    - A move may take a `@[pinned]` value out of its place, which a copy can't
+    - At compile time the moved-from memory reads as undefined
+    - A safe build fills a moved-from local, and one declared or set `= undefined`, with `0xaa` bytes, so a stale read through a pointer stands out
+    - `ghoti fmt`, the tree-sitter grammar and the Zed extension know `move x`, and the language server offers `move` and describes it on hover

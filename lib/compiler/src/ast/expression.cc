@@ -1068,6 +1068,13 @@ namespace {
     return parser.peek_token_is(syntax::token_type_t::FUNCTION);
 }
 
+// `move` right before a name, which is a name itself anywhere else
+[[nodiscard]] auto move_at(const syntax::parser& parser) -> bool {
+    const auto& token{parser.get_current_token()};
+    return token.type == syntax::token_type_t::IDENT && !token.is_raw_identifier() &&
+           token.slice == "move" && parser.get_peek_token().type == syntax::token_type_t::IDENT;
+}
+
 // The kind of `async fn`, `gen fn` or `async gen fn` starting at the current token
 [[nodiscard]] auto kind_at(syntax::parser& parser) -> stdx::option<function_kind> {
     if (async_gen_at(parser)) { return function_kind::ASYNC_GEN; }
@@ -1559,6 +1566,7 @@ auto grouped_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, sy
 auto parse_identifier_reference(syntax::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     if (const auto kind{kind_at(parser)}) { return parse_kinded_function_expr(parser, *kind); }
+    if (move_at(parser)) { return move_expr::parse(parser); }
     const auto ident{TRY(identifier_expr::parse(parser))};
     parser.note_identifier_reference(parser.get_ast().get_as<identifier_expr>(ident).name, ident);
     return ident;
@@ -2759,6 +2767,14 @@ auto comptime_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, s
     const syntax::parser::compile_time_scope cx_scope{parser, true};
     const auto operand{TRY(parser.parse_expression(syntax::bind_precedence::PREFIX))};
     return parser.add_expr<comptime_expr>(start_token, operand);
+}
+
+auto move_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
+    PROFILE_FINE_FUNCTION();
+    const auto start_token{parser.get_current_token()};
+    parser.advance();
+    const auto operand{TRY(parser.parse_expression(syntax::bind_precedence::PREFIX))};
+    return parser.add_expr<move_expr>(start_token, operand);
 }
 
 auto label_expr::deconstruct_body(syntax::parser& parser, stmt_handle raw_stmt)

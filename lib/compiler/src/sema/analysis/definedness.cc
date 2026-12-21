@@ -196,7 +196,14 @@ class definedness {
         return stdx::none;
     }
 
-    // Finds the locals some store leaves undefined, which are the only ones worth tracking
+    [[nodiscard]] auto declared_undefined(inst_id let) const -> bool {
+        auto rec{a_.record(let)};
+        rec.skip_str().skip_ref();
+        const auto init{rec.ref_field()};
+        return init && is_undefined(*init);
+    }
+
+    // Finds the locals a store or a move leaves undefined, which are the only ones worth tracking
     auto collect(gsl::span<const inst_id> body) -> void {
         for (const auto inst : body) {
             const auto t{mod_.tag_of(inst)};
@@ -210,10 +217,13 @@ class definedness {
                 continue;
             }
 
+            if (t == tag::move) {
+                track(*as_inst(mod_.data_of(inst).un.operand));
+                continue;
+            }
+
             if (t == tag::let_value) {
-                auto rec{a_.record(inst)};
-                rec.skip_str().skip_ref();
-                if (const auto init{rec.ref_field()}; init && is_undefined(*init)) { track(inst); }
+                if (declared_undefined(inst)) { track(inst); }
                 continue;
             }
 
@@ -222,7 +232,9 @@ class definedness {
         }
     }
 
-    auto track(inst_id binding) -> void { tracked_.try_emplace(binding, tracked_.size()); }
+    auto track(inst_id binding) -> void {
+        if (tracked_.try_emplace(binding, tracked_.size()).second) { order_.emplace_back(binding); }
+    }
 
     [[nodiscard]] auto walk(gsl::span<const inst_id> body, flow_state state) -> flow_state {
         for (usize i{0}; i < body.size() && state; ++i) {
@@ -230,7 +242,7 @@ class definedness {
             const auto t{mod_.tag_of(inst)};
             if (t == tag::str) { continue; }
             if (t == tag::yield) {
-                read_values(inst, *state);
+                check_uses(inst, *state);
                 return state;
             }
 
@@ -290,13 +302,23 @@ class definedness {
         const auto  t{mod_.tag_of(inst)};
         const auto& d{mod_.data_of(inst)};
         if (is_nested_declaration(t)) { return state; }
-        if (!uses_place_only(t)) { read_values(inst, state); }
+        check_uses(inst, state);
 
         switch (t) {
+        // A declaration a loop runs again makes a new binding, whatever became of the last one
+        case tag::alloc_mut:
+        case tag::bind:
+            if (const auto binding{tracked(inst_ref(inst))}) { state[*binding] = {}; }
+            return state;
         case tag::let_value:
-            if (const auto binding{tracked_.find(inst)}; binding != tracked_.end()) {
-                state[binding->second] = {.is = status::UNDEFINED, .cause = inst};
+            if (const auto binding{tracked(inst_ref(inst))}) {
+                state[*binding] = declared_undefined(inst)
+                                      ? binding_state{.is = status::UNDEFINED, .cause = inst}
+                                      : binding_state{};
             }
+            return state;
+        case tag::move:
+            state[*tracked(d.un.operand)] = {.is = status::UNDEFINED, .cause = inst};
             return state;
         case tag::load:
             if (const auto binding{tracked(d.un.operand)}) {
@@ -391,26 +413,78 @@ class definedness {
         return out;
     }
 
-    // An immutable `let` is named by its instruction, so any operand naming one reads it
-    auto read_values(inst_id inst, bindings& state) -> void {
-        if (mod_.tag_of(inst) == tag::field_call) { return; }
-        each_operand(inst, [&](ref r) { read_value(r, inst, state); }, [](auto) {});
+    // Reports the operands that name a moved binding, or read an immutable one that holds nothing
+    auto check_uses(inst_id inst, bindings& state) -> void {
+        const auto t{mod_.tag_of(inst)};
+        const auto assigned{t == tag::store ? tracked(mod_.data_of(inst).bin.lhs) : stdx::none};
+        each_operand(
+            inst,
+            [&](ref r) {
+                const auto binding{tracked(r)};
+                if (!binding || binding == assigned || state[*binding].is == status::DEFINED) {
+                    return;
+                }
+                if (moved(state[*binding])) { return use_after_move(*binding, inst, state); }
+
+                // A `let mut` is read through a load, and what else names it only borrows it
+                const bool by_value{mod_.tag_of(*as_inst(r)) != tag::alloc_mut &&
+                                    !uses_place_only(t) && t != tag::field_call};
+                if (by_value) { read(*binding, inst, state); }
+            },
+            [](auto) {});
     }
 
-    auto read_value(ref r, inst_id at, bindings& state) -> void {
-        const auto binding{tracked(r)};
-        if (binding && mod_.tag_of(*as_inst(r)) == tag::let_value) { read(*binding, at, state); }
+    [[nodiscard]] auto moved(const binding_state& held) const -> bool {
+        return held.cause && mod_.tag_of(*held.cause) == tag::move;
+    }
+
+    [[nodiscard]] auto name_of(usize binding) const -> std::string_view {
+        return a_.record(order_[binding]).str_field();
+    }
+
+    auto use_after_move(usize binding, inst_id at, bindings& state) -> void {
+        const auto held{state[binding]};
+        state[binding] = {};
+        const auto name{name_of(binding)};
+        const auto move_src{mod_.src_of(*held.cause)};
+
+        // A pending `defer` runs after the move, against a binding that holds nothing
+        if (const auto deferred{mod_.defer_holding(at)}) {
+            if (!reported_.insert(*held.cause).second) { return; }
+            const auto note{fmt::format("this still uses '{}' when it runs", name)};
+            DISCARD(a_.comp_.report(
+                a_.u_,
+                move_src,
+                sema::error::MOVE_UNDER_DEFER,
+                fmt::format("'{0}' is moved while a `defer` that uses it is pending; move '{0}' "
+                            "before the `defer`, or drop the `defer`",
+                            name),
+                a_.comp_.located_note(a_.u_, source{*deferred}, note)));
+            return;
+        }
+
+        if (!reported_.insert(at).second) { return; }
+        const auto message{held.is == status::UNDEFINED
+                               ? fmt::format("'{}' is used here after it was moved", name)
+                               : fmt::format("'{}' is used here, but some paths to this use "
+                                             "moved it",
+                                             name)};
+        DISCARD(a_.comp_.report(
+            a_.u_,
+            mod_.src_of(at),
+            sema::error::READ_OF_UNDEFINED,
+            message,
+            a_.comp_.located_note(a_.u_, move_src, fmt::format("'{}' is moved here", name))));
     }
 
     auto read(usize binding, inst_id at, bindings& state) -> void {
         const auto held{state[binding]};
         if (held.is == status::DEFINED) { return; }
+        if (moved(held)) { return use_after_move(binding, at, state); }
         state[binding] = {};
         if (!reported_.insert(at).second) { return; }
 
-        const auto declared{
-            std::ranges::find(tracked_, binding, [](const auto& entry) { return entry.second; })};
-        const auto name{a_.record(declared->first).str_field()};
+        const auto name{name_of(binding)};
         const auto message{held.is == status::UNDEFINED
                                ? fmt::format("'{}' is read here, but it holds no value yet", name)
                                : fmt::format("'{}' is read here, but some paths to this read "
@@ -418,7 +492,7 @@ class definedness {
                                              name)};
         const bool at_declaration{
             mod_.tag_of(*held.cause) == tag::let_value ||
-            same_node(mod_.src_of(*held.cause), mod_.src_of(declared->first))};
+            same_node(mod_.src_of(*held.cause), mod_.src_of(order_[binding]))};
         const auto note{fmt::format(
             "'{}' is {} `undefined` here", name, at_declaration ? "declared" : "set to")};
         DISCARD(a_.comp_.report(a_.u_,
@@ -554,6 +628,7 @@ class definedness {
     const module_t& mod_;
     // Each tracked `let mut` or `let`, and its index in a path's bindings
     ankerl::unordered_dense::map<inst_id, usize> tracked_;
+    std::vector<inst_id>                         order_;
     pending                                      breaks_;
     pending                                      repeats_;
     ankerl::unordered_dense::set<inst_id>        reported_;

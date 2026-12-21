@@ -67,10 +67,12 @@ auto generator::emit_defer(const defer_entry& entry, stdx::option<ref> residual)
     auto&      state{functions_.back()};
     const auto floor{std::exchange(state.target_floor, state.targets.size())};
     const auto was_in_defer{std::exchange(state.in_defer, true)};
-    const auto restore{gsl::finally([&, this] {
+    const inst_id first{out_.instruction_count()};
+    const auto    restore{gsl::finally([&, this] {
         hidden_.pop_back();
         functions_.back().target_floor = floor;
         functions_.back().in_defer     = was_in_defer;
+        out_.add_defer_copy(first, entry.stmt);
     })};
 
     if (entry.cursors) {

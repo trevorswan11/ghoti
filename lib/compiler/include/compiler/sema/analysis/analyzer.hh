@@ -1821,6 +1821,10 @@ class analyzer {
     // Where a store to `target` writes: a place, a written parameter, or what a pointer points at
     [[nodiscard]] auto store_destination(const operand& target, const source& src) -> result<place>;
     [[nodiscard]] auto analyze_load(inst_id inst) -> result<operand>;
+    // `move x`: reads the binding, then leaves its storage undefined
+    [[nodiscard]] auto analyze_move(inst_id inst) -> result<operand>;
+    // Fills a slot whose value is gone with `0xaa` in a safe build, so a stale read stands out
+    auto               poison_storage(const place& slot) -> void;
     [[nodiscard]] auto analyze_decl_val(inst_id inst, bool as_place) -> result<operand>;
     // Notes the declarations a module initializer's body takes the address of
     auto note_addressed_decls(gsl::span<const inst_id> body) -> void;
@@ -2868,6 +2872,8 @@ class analyzer {
     // The call instruction being analyzed, and the function each call reached
     stdx::option<inst_id>                                           calling_;
     ankerl::unordered_dense::map<inst_id, gsl::not_null<instance*>> callees_;
+    // Whether a `move` is reading its operand, which may take a pinned value out of its place
+    bool moving_{false};
     // Instructions a runtime path ends at, such as a call that never returns
     ankerl::unordered_dense::set<inst_id> path_ends_;
     // How each method call takes the object it is called on

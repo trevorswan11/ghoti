@@ -2282,7 +2282,7 @@ auto analyzer::analyze_store(inst_id inst) -> result<operand> {
         TRY(check_not_null(TRY(as_runtime(stored, src)), src));
     }
 
-    // Storing `undefined` leaves the slot as it is, so nothing is emitted
+    // Storing `undefined` writes no value, only a safe build's fill
     const auto known{comptime_value(value)};
     if (!known || !known_is<ip::undefined_value>(comp_.constants(), *known)) {
         const auto runtime{TRY(as_runtime(stored, src))};
@@ -2298,6 +2298,8 @@ auto analyzer::analyze_store(inst_id inst) -> result<operand> {
         } else {
             builder_.emit_store(destination.address, runtime).align = destination.alignment;
         }
+    } else {
+        poison_storage(destination);
     }
 
     return void_value();
@@ -2361,9 +2363,50 @@ auto analyzer::analyze_load(inst_id inst) -> result<operand> {
     return operand{TRY(read(*slot, src))};
 }
 
+auto analyzer::analyze_move(inst_id inst) -> result<operand> {
+    const auto& src{src_of(inst)};
+    const auto  from{mod().data_of(inst).un.operand};
+    const bool  outer{std::exchange(moving_, true)};
+    const auto  restore{gsl::finally([&] { moving_ = outer; })};
+
+    // An immutable binding is its value, which has no storage of its own to leave undefined
+    if (mod().tag_of(*as_inst(from)) != tag::alloc_mut) { return resolve_value(from, src); }
+    const auto target{TRY(resolve(from, src))};
+    const auto taken{TRY(analyze_load(inst))};
+    if (const auto memory{target.as_opt<comptime_place>()}) {
+        auto&      type{comp_.alloc_at(*memory).type.value_or(builtin(sema::type_kind::UNDEFINED))};
+        const auto gone{comp_.constants().intern(ip::undefined_value{}, type)};
+        TRY(store_comptime(*memory, operand{gone}, src));
+    } else if (const auto slot{target.as_opt<place>()}; slot && slot->address.type) {
+        poison_storage(*slot);
+    }
+    return taken;
+}
+
+auto analyzer::poison_storage(const place& slot) -> void {
+    if (!gir_fn_ || is_comptime() || !runtime_safety() || slot.packed || slot.lane) { return; }
+    if (!slot.address.type || slot.pointee->is_generic_value() ||
+        sema::only_at_comptime(*slot.pointee)) {
+        return;
+    }
+    const auto size{byte_size(*slot.pointee)};
+    if (size == 0) { return; }
+
+    auto&      pool{comp_.constants()};
+    auto&      byte_type{comp_.ctx().get_int(8, false)};
+    const auto name{syntax::builtin_name(syntax::builtin_t::MEMSET)};
+    DISCARD(builder_.emit_builtin_call(name,
+                                       {slot.address,
+                                        constant(pool.intern(i64{0xaa}, byte_type), byte_type),
+                                        usize_constant(size)},
+                                       builtin(sema::type_kind::VOID_)));
+}
+
 auto analyzer::reject_pinned_copy(const sema::type& type, const source& src) -> result<void> {
     // The prelude moves a future that was never polled, as `take` does, and `@TypeOf` moves nothing
-    if (!sema::is_pinned(type) || comp_.is_prelude_source(u_) || unevaluated_) { return {}; }
+    if (!sema::is_pinned(type) || comp_.is_prelude_source(u_) || unevaluated_ || moving_) {
+        return {};
+    }
     return comp_.report(u_,
                         src,
                         sema::error::PINNED_COPY,

@@ -473,6 +473,8 @@ class generator {
     // What an errdefer captures: the residual, or in an `async fn` an `Option` of it
     [[nodiscard]] auto captured_residual(ref residual, ast::node_id at) -> ref;
     [[nodiscard]] auto await_expr(ast::node_id id, const ast::await_expr& node) -> ref;
+    // `move x`, whose operand must name a local or a parameter of the function it is in
+    [[nodiscard]] auto move_expr(ast::node_id id, const ast::move_expr& node) -> ref;
     [[nodiscard]] auto awaits_in_async(ast::node_id id) -> bool;
     [[nodiscard]] auto await_value(ast::node_id id, place_result future) -> ref;
     [[nodiscard]] auto for_await(ast::node_id id, const ast::for_loop_expr& node) -> ref;
