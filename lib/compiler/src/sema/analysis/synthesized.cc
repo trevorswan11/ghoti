@@ -14,13 +14,13 @@
 #include <gsl/span>
 #include <stdx/assert.hh>
 #include <stdx/hash.hh>
-#include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
 #include "compiler/arena.hh"
 #include "compiler/ast/expression.hh"
+#include "compiler/ast/id.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
@@ -28,19 +28,21 @@
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/helpers.hh"
+#include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/messages.hh"
 #include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
+#include "compiler/sema/side_tables.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/type/conversions.hh"
 #include "compiler/sema/type/numbers.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/sema/valid_range.hh"
 #include "support/big_int.hh"
 #include "support/int128.hh"
-
 #include "types.hh"
 
 namespace ghoti::sema::analysis {

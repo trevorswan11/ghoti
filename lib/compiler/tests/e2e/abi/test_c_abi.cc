@@ -9,7 +9,6 @@
 #include <catch2/generators/catch_generators_range.hpp>
 #include <fmt/base.h>
 #include <fmt/format.h>
-#include <fmt/ranges.h>
 #include <stdx/types.hh>
 
 #include "ghoti/test_fixtures.h"

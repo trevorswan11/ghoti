@@ -1,6 +1,22 @@
 #pragma once
 
+#include <functional>
+#include <string>
+#include <string_view>
+
+#include <gsl/span>
+#include <stdx/option.hh>
+#include <stdx/result.hh>
+#include <stdx/types.hh>
+
 #include "compiler/sema/analysis/analyzer.hh"
+#include "compiler/sema/analysis/compilation.hh"
+#include "compiler/sema/analysis/instance.hh"
+#include "compiler/sema/analysis/nominal.hh"
+#include "compiler/sema/analysis/operand.hh"
+#include "compiler/sema/analysis/result.hh"
+#include "compiler/sema/type.hh"
+#include "compiler/sema/uir/uir.hh"
 
 namespace ghoti::sema::analysis {
 

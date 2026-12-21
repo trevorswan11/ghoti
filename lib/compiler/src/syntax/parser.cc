@@ -8,7 +8,6 @@
 #include <vector>
 
 #include <fmt/format.h>
-#include <fmt/ranges.h>
 #include <stdx/enum.hh>
 #include <stdx/fixed/enum_map.hh>
 #include <stdx/option.hh>

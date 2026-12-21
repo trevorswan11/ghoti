@@ -3,7 +3,6 @@
 #include <string>
 
 #include <stdx/result.hh>
-#include <stdx/types.hh>
 
 #include "driver/clap/error.hh"
 #include "driver/cmd/command.hh"

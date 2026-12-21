@@ -5,7 +5,6 @@
 #include <vector>
 
 #include <ankerl/unordered_dense.h>
-#include <stdx/option.hh>
 #include <stdx/types.hh>
 
 #include "driver/cmd/lsp/document_symbols.hh"

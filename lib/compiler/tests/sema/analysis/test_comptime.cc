@@ -8,8 +8,6 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
-#include <fmt/ostream.h>
-#include <fmt/ranges.h>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/types.hh>

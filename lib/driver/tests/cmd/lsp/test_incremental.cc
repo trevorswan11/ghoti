@@ -24,6 +24,7 @@
 #include "driver/cmd/lsp/hover.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/references.hh"
+#include "driver/cmd/lsp/relations.hh"
 #include "driver/cmd/lsp/snapshot.hh"
 #include "driver/cmd/lsp/verify.hh"
 #include "support/diagnostic.hh"

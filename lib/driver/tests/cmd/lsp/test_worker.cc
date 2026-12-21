@@ -10,6 +10,7 @@
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <stdx/memory.hh>
+#include <stdx/option.hh>
 #include <stdx/types.hh>
 
 #include "compiler/module/overlay_loader.hh"

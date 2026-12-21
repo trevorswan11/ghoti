@@ -15,6 +15,11 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "arith.hh"
+#include "asm.hh"
+#include "attributes.hh"
+#include "callables.hh"
+#include "calls.hh"
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
@@ -38,12 +43,6 @@
 #include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
-
-#include "arith.hh"
-#include "asm.hh"
-#include "attributes.hh"
-#include "callables.hh"
-#include "calls.hh"
 #include "concat.hh"
 #include "dyn.hh"
 #include "entry.hh"
@@ -579,13 +578,13 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     if (t == tag::failure_residual) { return unwrap{*this}.analyze_failure_residual(inst); }
 
     switch (t) {
-    case tag::int_value:          return type_checks{*this}.analyze_int_value(inst);
-    case tag::int_lit:            return type_checks{*this}.analyze_int_lit(inst);
-    case tag::float_lit:          return type_checks{*this}.analyze_float_lit(inst);
-    case tag::int_type:           return type_checks{*this}.analyze_int_type(inst);
-    case tag::func:               return type_checks{*this}.analyze_func(inst);
-    case tag::capture:            return analyze_capture(inst);
-    case tag::closure:            return analyze_closure(inst);
+    case tag::int_value:        return type_checks{*this}.analyze_int_value(inst);
+    case tag::int_lit:          return type_checks{*this}.analyze_int_lit(inst);
+    case tag::float_lit:        return type_checks{*this}.analyze_float_lit(inst);
+    case tag::int_type:         return type_checks{*this}.analyze_int_type(inst);
+    case tag::func:             return type_checks{*this}.analyze_func(inst);
+    case tag::capture:          return analyze_capture(inst);
+    case tag::closure:          return analyze_closure(inst);
 
     case tag::add:
     case tag::sub:
@@ -610,61 +609,61 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     case tag::cmp_lt:
     case tag::cmp_le:
     case tag::cmp_gt:
-    case tag::cmp_ge:             return arith{*this}.analyze_binary(inst, t);
-    case tag::bool_and:           return arith{*this}.analyze_bool_op(inst, true);
-    case tag::bool_or:            return arith{*this}.analyze_bool_op(inst, false);
+    case tag::cmp_ge:           return arith{*this}.analyze_binary(inst, t);
+    case tag::bool_and:         return arith{*this}.analyze_bool_op(inst, true);
+    case tag::bool_or:          return arith{*this}.analyze_bool_op(inst, false);
     case tag::neg:
     case tag::neg_wrap:
     case tag::pos:
     case tag::bool_not:
-    case tag::bit_not:            return arith{*this}.analyze_unary(inst, t);
-    case tag::int_only:           return arith{*this}.analyze_int_only(inst);
+    case tag::bit_not:          return arith{*this}.analyze_unary(inst, t);
+    case tag::int_only:         return arith{*this}.analyze_int_only(inst);
 
-    case tag::decl_val:           return analyze_decl_val(inst, false);
-    case tag::decl_ref:           return analyze_decl_val(inst, true);
-    case tag::import:             return modules{*this}.analyze_import(inst);
-    case tag::alloc_mut:          return analyze_alloc_mut(inst, false);
-    case tag::alloc_comptime:     return analyze_alloc_mut(inst, true);
-    case tag::let_value:          return analyze_let_value(inst);
-    case tag::const_local:        return analyze_const_local(inst);
-    case tag::store:              return analyze_store(inst);
-    case tag::load:               return analyze_load(inst);
-    case tag::move:               return analyze_move(inst);
-    case tag::discard:            return analyze_discard(inst);
-    case tag::unused:             return entry{*this}.analyze_unused(inst);
+    case tag::decl_val:         return analyze_decl_val(inst, false);
+    case tag::decl_ref:         return analyze_decl_val(inst, true);
+    case tag::import:           return modules{*this}.analyze_import(inst);
+    case tag::alloc_mut:        return analyze_alloc_mut(inst, false);
+    case tag::alloc_comptime:   return analyze_alloc_mut(inst, true);
+    case tag::let_value:        return analyze_let_value(inst);
+    case tag::const_local:      return analyze_const_local(inst);
+    case tag::store:            return analyze_store(inst);
+    case tag::load:             return analyze_load(inst);
+    case tag::move:             return analyze_move(inst);
+    case tag::discard:          return analyze_discard(inst);
+    case tag::unused:           return entry{*this}.analyze_unused(inst);
 
-    case tag::block:              return analyze_block(inst);
-    case tag::block_comptime:     return analyze_block_comptime(inst);
-    case tag::condbr_comptime:    return analyze_condbr_comptime(inst);
-    case tag::eval_branch:        return analyze_eval_branch(inst);
-    case tag::unreachable:        return analyze_unreachable(inst);
+    case tag::block:            return analyze_block(inst);
+    case tag::block_comptime:   return analyze_block_comptime(inst);
+    case tag::condbr_comptime:  return analyze_condbr_comptime(inst);
+    case tag::eval_branch:      return analyze_eval_branch(inst);
+    case tag::unreachable:      return analyze_unreachable(inst);
     // The parser reported what it could not read
-    case tag::poison:             comp_.note_unreadable(); return stdx::err{stop::POISON};
-    case tag::builtin:            return analyze_builtin(inst);
-    case tag::type_of:            return analyze_type_of(inst);
+    case tag::poison:           comp_.note_unreadable(); return stdx::err{stop::POISON};
+    case tag::builtin:          return analyze_builtin(inst);
+    case tag::type_of:          return analyze_type_of(inst);
     // The builtin that takes it runs its body where it needs the value
-    case tag::deferred:           return void_value();
-    case tag::loop:               return analyze_loop(inst);
-    case tag::condbr:             return analyze_condbr(inst);
-    case tag::break_to:           return analyze_break(inst);
-    case tag::repeat:             return analyze_repeat(inst);
-    case tag::ret:                return analyze_ret(inst);
-    case tag::ret_value:          return analyze_ret_value(inst);
-    case tag::mem_view:           return math{*this}.analyze_mem_view(inst);
-    case tag::concat:             return concat{*this}.analyze_concat(inst);
-    case tag::unwrap:             return unwrap{*this}.analyze_unwrap(inst);
-    case tag::merge_enums:        return synthesized{*this}.analyze_merge_enums(inst);
-    case tag::unwrap_branch:      return unwrap{*this}.analyze_unwrap_branch(inst);
-    case tag::residual:           return unwrap{*this}.analyze_residual(inst);
-    case tag::ret_residual:       return unwrap{*this}.analyze_ret_residual(inst);
-    case tag::residual_item:      return unwrap{*this}.analyze_residual_item(inst);
-    case tag::call:               return calls{*this}.analyze_call(inst);
-    case tag::field_call:         return calls{*this}.analyze_field_call(inst);
+    case tag::deferred:         return void_value();
+    case tag::loop:             return analyze_loop(inst);
+    case tag::condbr:           return analyze_condbr(inst);
+    case tag::break_to:         return analyze_break(inst);
+    case tag::repeat:           return analyze_repeat(inst);
+    case tag::ret:              return analyze_ret(inst);
+    case tag::ret_value:        return analyze_ret_value(inst);
+    case tag::mem_view:         return math{*this}.analyze_mem_view(inst);
+    case tag::concat:           return concat{*this}.analyze_concat(inst);
+    case tag::unwrap:           return unwrap{*this}.analyze_unwrap(inst);
+    case tag::merge_enums:      return synthesized{*this}.analyze_merge_enums(inst);
+    case tag::unwrap_branch:    return unwrap{*this}.analyze_unwrap_branch(inst);
+    case tag::residual:         return unwrap{*this}.analyze_residual(inst);
+    case tag::ret_residual:     return unwrap{*this}.analyze_ret_residual(inst);
+    case tag::residual_item:    return unwrap{*this}.analyze_residual_item(inst);
+    case tag::call:             return calls{*this}.analyze_call(inst);
+    case tag::field_call:       return calls{*this}.analyze_field_call(inst);
 
     case tag::ptr_type:
     case tag::ref_type:
-    case tag::slice_type:         return type_checks{*this}.analyze_elem_type(inst, t);
-    case tag::ptr_type_aligned:   return type_checks{*this}.analyze_elem_type(inst, tag::ptr_type);
+    case tag::slice_type:       return type_checks{*this}.analyze_elem_type(inst, t);
+    case tag::ptr_type_aligned: return type_checks{*this}.analyze_elem_type(inst, tag::ptr_type);
     case tag::slice_type_aligned:
         return type_checks{*this}.analyze_elem_type(inst, tag::slice_type);
     case tag::array_type: return type_checks{*this}.analyze_array_type(inst);

@@ -1,12 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
-#include <fmt/base.h>
-#include <fmt/format.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Verifier.h>
 #include <stdx/memory.hh>
-#include <stdx/option.hh>
-#include <stdx/result.hh>
 
 #include "compiler/codegen/backend.hh"
 #include "helpers/codegen.hh"

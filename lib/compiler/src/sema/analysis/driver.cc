@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <iostream> // IWYU pragma: keep
 #include <string>
 #include <string_view>
@@ -12,6 +13,7 @@
 #include <fmt/format.h>
 #include <fmt/ostream.h>
 #include <gsl/pointers>
+#include <gsl/span>
 #include <stdx/assert.hh>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
@@ -20,10 +22,15 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "bounded_bodies.hh"
+#include "calls.hh"
+#include "compiler/ast/expression.hh"
+#include "compiler/ast/id.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/const_value.hh"
 #include "compiler/gir/function.hh"
+#include "compiler/gir/instruction.hh"
 #include "compiler/gir/layout.hh"
 #include "compiler/gir/module.hh"
 #include "compiler/gir/place.hh"
@@ -35,6 +42,7 @@
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/instance.hh"
+#include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/astgen/astgen.hh"
@@ -43,17 +51,14 @@
 #include "compiler/sema/error.hh"
 #include "compiler/sema/peer_type.hh"
 #include "compiler/sema/sema.hh"
+#include "compiler/sema/suppressions.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/type/ownership.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/sema/unused.hh"
+#include "compiler/sema/warnings.hh"
 #include "compiler/syntax/builtins.hh"
-#include "support/diagnostic.hh"
-#include "support/float_math.hh"
-
-#include "bounded_bodies.hh"
-#include "calls.hh"
 #include "decls.hh"
 #include "entry.hh"
 #include "frames.hh"
@@ -61,6 +66,11 @@
 #include "generics.hh"
 #include "impls.hh"
 #include "revision.hh"
+#include "support/big_int.hh"
+#include "support/diagnostic.hh"
+#include "support/float128.hh"
+#include "support/float_math.hh"
+#include "support/int128.hh"
 
 namespace ghoti::sema::analysis {
 

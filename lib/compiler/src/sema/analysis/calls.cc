@@ -17,6 +17,9 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "attributes.hh"
+#include "bounded_bodies.hh"
+#include "callables.hh"
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/codegen/target.hh"
@@ -37,10 +40,6 @@
 #include "compiler/sema/type/conversions.hh"
 #include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
-
-#include "attributes.hh"
-#include "bounded_bodies.hh"
-#include "callables.hh"
 #include "decls.hh"
 #include "dyn.hh"
 #include "entry.hh"

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <fmt/format.h>
+#include <gsl/pointers>
 #include <gsl/span>
 #include <gsl/util>
 #include <stdx/assert.hh>
@@ -16,9 +17,12 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "attributes.hh"
+#include "callables.hh"
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/codegen/target.hh"
+#include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/layout.hh"
 #include "compiler/ip/index.hh"
@@ -31,6 +35,7 @@
 #include "compiler/sema/analysis/messages.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
+#include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/fixes.hh"
 #include "compiler/sema/type.hh"
@@ -41,12 +46,6 @@
 #include "compiler/sema/type/vectors.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
-#include "support/big_int.hh"
-#include "support/diagnostic.hh"
-#include "support/int128.hh"
-
-#include "attributes.hh"
-#include "callables.hh"
 #include "decls.hh"
 #include "heap_bytes.hh"
 #include "index.hh"
@@ -54,6 +53,9 @@
 #include "iteration.hh"
 #include "math.hh"
 #include "packed.hh"
+#include "support/big_int.hh"
+#include "support/diagnostic.hh"
+#include "support/int128.hh"
 #include "types.hh"
 #include "vectors.hh"
 

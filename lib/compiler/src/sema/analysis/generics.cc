@@ -21,6 +21,8 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "bounded_bodies.hh"
+#include "calls.hh"
 #include "compiler/arena.hh"
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
@@ -46,17 +48,15 @@
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
 #include "compiler/syntax/token_type.hh"
-#include "support/big_int.hh"
-#include "support/string_utils.hh"
-
-#include "bounded_bodies.hh"
-#include "calls.hh"
 #include "conformance.hh"
 #include "decls.hh"
 #include "generators.hh"
 #include "impls.hh"
 #include "init.hh"
 #include "members.hh"
+#include "support/big_int.hh"
+#include "support/diagnostic.hh"
+#include "support/string_utils.hh"
 #include "where.hh"
 
 namespace ghoti::sema::analysis {
@@ -1390,16 +1390,14 @@ auto analyzer::call_generic(generic_fn&              g,
     if (const auto pattern{TRY(ctor_pattern(g, args))}) { return operand{pattern->get_ip_index()}; }
 
     // A call over a stand-in checks the callee's bounds but never makes its body
-    const bool over_stand_ins{comp_.checking_bounds() &&
-                              std::ranges::any_of(args, [&](const call_arg& arg) {
-                                  const auto known{comptime_value(arg.value)};
-                                  auto&      type{known && comp_.constants().is_type(*known)
-                                                      ? comp_.constants().type_at(*known)
-                                                      : type_of(arg.value)};
-                                  return comp::bounded_bodies{comp_}
-                                      .stand_in_within(type)
-                                      .has_value();
-                              })};
+    const bool over_stand_ins{
+        comp_.checking_bounds() && std::ranges::any_of(args, [&](const call_arg& arg) {
+            const auto known{comptime_value(arg.value)};
+            auto&      type{known && comp_.constants().is_type(*known)
+                                ? comp_.constants().type_at(*known)
+                                : type_of(arg.value)};
+            return comp::bounded_bodies{comp_}.stand_in_within(type).has_value();
+        })};
     if (!comp_.checking_bounds()) { comp::bounded_bodies{comp_}.note_bounded_generic(g); }
 
     // A method's receiver comes first, which the call didn't list

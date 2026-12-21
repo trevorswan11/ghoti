@@ -32,10 +32,10 @@
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
-#include "support/diagnostic.hh"
-
 #include "entry.hh"
 #include "frames.hh"
+#include "support/big_int.hh"
+#include "support/diagnostic.hh"
 
 namespace ghoti::sema::analysis {
 

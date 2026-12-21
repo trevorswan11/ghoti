@@ -2,6 +2,8 @@
 
 #include <vector>
 
+#include <gsl/span>
+
 #include "compiler/module/module.hh"
 #include "compiler/sema/index.hh"
 #include "driver/cmd/lsp/json.hh"

@@ -5,6 +5,7 @@
 
 #include <stdx/option.hh>
 
+#include "compiler/ast/id.hh"
 #include "compiler/sema/index.hh"
 #include "compiler/sema/side_tables.hh"
 

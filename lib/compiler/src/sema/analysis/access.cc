@@ -13,6 +13,9 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "addresses.hh"
+#include "attributes.hh"
+#include "bounded_bodies.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/instruction.hh"
@@ -38,18 +41,14 @@
 #include "compiler/sema/type/vectors.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/sema/valid_range.hh"
-#include "support/big_int.hh"
-#include "support/diagnostic.hh"
-#include "support/int128.hh"
-
-#include "addresses.hh"
-#include "attributes.hh"
-#include "bounded_bodies.hh"
 #include "heap_bytes.hh"
 #include "index.hh"
 #include "iteration.hh"
 #include "modules.hh"
 #include "packed.hh"
+#include "support/big_int.hh"
+#include "support/diagnostic.hh"
+#include "support/int128.hh"
 #include "tuples.hh"
 #include "types.hh"
 #include "vectors.hh"

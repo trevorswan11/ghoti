@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <fmt/format.h>
+#include <gsl/pointers>
 #include <gsl/span>
 #include <stdx/assert.hh>
 #include <stdx/option.hh>
@@ -15,6 +16,7 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "attributes.hh"
 #include "compiler/ast/attributes.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
@@ -30,11 +32,10 @@
 #include "compiler/sema/type/aggregates.hh"
 #include "compiler/sema/type/numbers.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/sema/valid_range.hh"
+#include "init.hh"
 #include "support/big_int.hh"
 #include "support/int128.hh"
-
-#include "attributes.hh"
-#include "init.hh"
 
 namespace ghoti::sema::analysis {
 

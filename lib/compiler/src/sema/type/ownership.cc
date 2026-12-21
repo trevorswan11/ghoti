@@ -10,6 +10,8 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
+#include "compiler/sema/type.hh"
+
 namespace ghoti::sema {
 
 auto is_pinned(const type& t) noexcept -> bool {

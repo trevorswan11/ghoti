@@ -10,7 +10,6 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
-#include <fmt/ranges.h>
 #include <stdx/types.hh>
 
 #include "support/float128.hh"

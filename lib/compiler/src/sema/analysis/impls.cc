@@ -22,8 +22,10 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "bounded_bodies.hh"
 #include "compiler/arena.hh"
 #include "compiler/ast/ast.hh"
+#include "compiler/ast/handle.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
@@ -34,6 +36,7 @@
 #include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
+#include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/fixes.hh"
 #include "compiler/sema/std_names.hh"
@@ -44,15 +47,14 @@
 #include "compiler/sema/type/vectors.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
-#include "support/big_int.hh"
-#include "support/int128.hh"
-
-#include "bounded_bodies.hh"
 #include "conformance.hh"
 #include "decls.hh"
 #include "dyn.hh"
 #include "generics.hh"
 #include "modules.hh"
+#include "support/big_int.hh"
+#include "support/diagnostic.hh"
+#include "support/int128.hh"
 #include "where.hh"
 
 namespace ghoti::sema::analysis {
@@ -580,7 +582,7 @@ auto comp::impls::unify_impl_target(const impl_entry&        entry,
                 unified.fixed = true;
                 return true;
             }
-            const std::span rest{values.begin() + static_cast<isize>(j), values.end()};
+            const gsl::span rest{values.data() + j, values.size() - j};
             auto&           slot{unified.bound[static_cast<usize>(param - params.begin())]};
             const auto      packed{pack_array(rest)};
             if (slot && *slot != packed) { return false; }

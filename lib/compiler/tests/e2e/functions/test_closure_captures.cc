@@ -1,13 +1,10 @@
-#include <string>
 #include <string_view>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
-#include <stdx/types.hh>
 
-#include "compiler/sema/error.hh"
-#include "helpers/analysis_run.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 

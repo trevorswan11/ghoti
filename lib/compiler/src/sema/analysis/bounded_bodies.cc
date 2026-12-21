@@ -32,7 +32,6 @@
 #include "compiler/sema/type.hh"
 #include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
-
 #include "conformance.hh"
 #include "decls.hh"
 #include "dyn.hh"
@@ -40,6 +39,7 @@
 #include "impls.hh"
 #include "index.hh"
 #include "members.hh"
+#include "support/diagnostic.hh"
 
 namespace ghoti::sema::analysis {
 

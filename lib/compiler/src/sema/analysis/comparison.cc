@@ -10,6 +10,7 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
+#include "calls.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/helpers.hh"
@@ -23,12 +24,10 @@
 #include "compiler/sema/type/conversions.hh"
 #include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "conformance.hh"
 #include "support/big_int.hh"
 #include "support/diagnostic.hh"
 #include "support/int128.hh"
-
-#include "calls.hh"
-#include "conformance.hh"
 
 namespace ghoti::sema::analysis {
 

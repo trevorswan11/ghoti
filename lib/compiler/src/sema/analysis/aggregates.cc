@@ -5,22 +5,23 @@
 #include <utility>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <gsl/pointers>
 #include <gsl/span>
-#include <gsl/util>
 #include <stdx/hash.hh>
-#include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "attributes.hh"
 #include "compiler/arena.hh"
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
+#include "compiler/codegen/target.hh"
 #include "compiler/gir/const_value.hh"
 #include "compiler/gir/layout.hh"
 #include "compiler/ip/index.hh"
@@ -37,21 +38,21 @@
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/error.hh"
+#include "compiler/sema/side_tables.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/type/aggregates.hh"
 #include "compiler/sema/type/conversions.hh"
 #include "compiler/sema/type/numbers.hh"
 #include "compiler/sema/uir/uir.hh"
-#include "stdx/assert.hh"
-#include "support/big_int.hh"
-#include "support/int128.hh"
-
-#include "attributes.hh"
+#include "compiler/sema/valid_range.hh"
 #include "decls.hh"
 #include "dyn.hh"
 #include "impls.hh"
 #include "index.hh"
 #include "packed.hh"
+#include "stdx/assert.hh"
+#include "support/big_int.hh"
+#include "support/int128.hh"
 #include "synthesized.hh"
 #include "types.hh"
 
@@ -536,8 +537,8 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
     const bool  is_extern{(agg_flags & flags::AGG_EXTERN) != 0};
     const bool  is_packed{(agg_flags & flags::AGG_PACKED) != 0};
     if ((agg_flags & flags::AGG_MOVE_ONLY) != 0) { comp_.ctx().move_only_types.insert(n.type); }
-    const bool  bit_packed{is_packed && !is_extern};
-    const auto  backing_body{rec.body_field()};
+    const bool bit_packed{is_packed && !is_extern};
+    const auto backing_body{rec.body_field()};
     DISCARD(skip_captures(rec));
 
     const auto& expr{ast_of<ast::struct_expr>(u_, src)};

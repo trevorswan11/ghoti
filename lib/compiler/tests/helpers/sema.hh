@@ -11,16 +11,11 @@
 #include <utility>
 #include <vector>
 
-#include <catch2/catch_test_macros.hpp>
-#include <fmt/format.h>
-#include <fmt/ranges.h>
-#include <gsl/pointers>
 #include <gsl/span>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
-#include <stdx/variant.hh>
 
 #include "compiler/module/memory_loader.hh"
 #include "compiler/module/module.hh"

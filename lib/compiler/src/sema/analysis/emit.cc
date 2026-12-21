@@ -1,5 +1,3 @@
-#include <stdx/result.hh>
-
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/segment.hh"
 #include "compiler/ip/index.hh"

@@ -11,11 +11,13 @@
 #include <gsl/span>
 #include <gsl/util>
 #include <llvm/TargetParser/Triple.h>
+#include <stdx/assert.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "atomics.hh"
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
@@ -29,6 +31,7 @@
 #include "compiler/sema/alignment.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/helpers.hh"
+#include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
@@ -43,11 +46,6 @@
 #include "compiler/sema/type/vectors.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
-#include "support/big_int.hh"
-#include "support/diagnostic.hh"
-#include "support/int128.hh"
-
-#include "atomics.hh"
 #include "conformance.hh"
 #include "dyn.hh"
 #include "entry.hh"
@@ -56,6 +54,9 @@
 #include "math.hh"
 #include "packed.hh"
 #include "reflection.hh"
+#include "support/big_int.hh"
+#include "support/diagnostic.hh"
+#include "support/int128.hh"
 #include "synthesized.hh"
 #include "types.hh"
 #include "vectors.hh"
@@ -185,22 +186,22 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
     case builtin_t::BIT_SIZE_OF:           return builtin_bit_size(args, src);
     case builtin_t::TYPE_NAME:             return builtin_type_name(args, src);
     case builtin_t::EMBED:                 return builtin_embed(args, src);
-    case builtin_t::DYN_CAST: return dyn_objects{*this}.builtin_dyn_cast(inst, args, src);
-    case builtin_t::TAG_NAME:              return builtin_tag_name(args, src);
-    case builtin_t::FIELD:                 return builtin_field(args, src);
+    case builtin_t::DYN_CAST:         return dyn_objects{*this}.builtin_dyn_cast(inst, args, src);
+    case builtin_t::TAG_NAME:         return builtin_tag_name(args, src);
+    case builtin_t::FIELD:            return builtin_field(args, src);
     case builtin_t::HAS_FIELD:
     case builtin_t::FIELD_TYPE:
     case builtin_t::FIELD_DEFAULT:
     case builtin_t::OFFSET_OF:
-    case builtin_t::BIT_OFFSET_OF:         return builtin_field_query(which, args, src);
-    case builtin_t::FIELD_PARENT_PTR:      return builtin_field_parent_ptr(args, src);
-    case builtin_t::TYPE_INFO:             return reflection{*this}.builtin_type_info(args, src);
-    case builtin_t::ALIGN_OF:              return builtin_layout(args, src, false);
-    case builtin_t::LLVM_INTRINSIC:        return builtin_llvm_intrinsic(args, src);
-    case builtin_t::RETURN_ADDRESS:        return builtin_return_address(args, src);
-    case builtin_t::COMPTIME_ALLOC:        return builtin_comptime_alloc(args, src);
-    case builtin_t::COMPTIME_FREE:         return builtin_comptime_free(args, src);
-    case builtin_t::COMPTIME_SEED:         {
+    case builtin_t::BIT_OFFSET_OF:    return builtin_field_query(which, args, src);
+    case builtin_t::FIELD_PARENT_PTR: return builtin_field_parent_ptr(args, src);
+    case builtin_t::TYPE_INFO:        return reflection{*this}.builtin_type_info(args, src);
+    case builtin_t::ALIGN_OF:         return builtin_layout(args, src, false);
+    case builtin_t::LLVM_INTRINSIC:   return builtin_llvm_intrinsic(args, src);
+    case builtin_t::RETURN_ADDRESS:   return builtin_return_address(args, src);
+    case builtin_t::COMPTIME_ALLOC:   return builtin_comptime_alloc(args, src);
+    case builtin_t::COMPTIME_FREE:    return builtin_comptime_free(args, src);
+    case builtin_t::COMPTIME_SEED:    {
         TRY(expect_arity(args, 0, src));
         return operand{
             comp_.constants().intern(comp_.ctx().comptime_seed, comp_.ctx().get_int(64, false))};

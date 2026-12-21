@@ -1,13 +1,16 @@
 #include "modules.hh"
 
 #include <string_view>
+#include <vector>
 
 #include <fmt/format.h>
+#include <stdx/assert.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
-#include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "attributes.hh"
+#include "compiler/ast/statement.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/operand.hh"
@@ -15,10 +18,9 @@
 #include "compiler/sema/error.hh"
 #include "compiler/sema/fixes.hh"
 #include "compiler/sema/uir/uir.hh"
-
-#include "attributes.hh"
 #include "decls.hh"
 #include "index.hh"
+#include "support/diagnostic.hh"
 
 namespace ghoti::sema::analysis {
 

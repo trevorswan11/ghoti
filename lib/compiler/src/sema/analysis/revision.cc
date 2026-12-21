@@ -1,7 +1,6 @@
 #include "revision.hh"
 
 #include <algorithm>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -16,15 +15,13 @@
 #include "compiler/module/fingerprint.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/text_shift.hh"
-#include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/sema.hh"
 #include "compiler/sema/uir/uir.hh"
-#include "support/diagnostic.hh"
-
 #include "entry.hh"
+#include "support/diagnostic.hh"
 
 namespace ghoti::sema::analysis {
 

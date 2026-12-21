@@ -2,7 +2,6 @@
 
 #include <string_view>
 
-#include <stdx/option.hh>
 #include <stdx/types.hh>
 
 #include "driver/cmd/lsp/json.hh"

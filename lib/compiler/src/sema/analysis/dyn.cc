@@ -34,7 +34,6 @@
 #include "compiler/sema/type.hh"
 #include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
-
 #include "conformance.hh"
 #include "entry.hh"
 #include "impls.hh"
@@ -1089,7 +1088,7 @@ auto dyn_objects::dyn_cast_to(sema::type&   target,
                                                : sema::types::mut::mutability_modifiers{}};
     const bool reads_only{wanted && wanted->is_constant() && !wanted->is_poly()};
     auto& held{ctx.get_reference(reads_only ? sema::types::mut::CONSTANT : mutability, *concrete)};
-    auto&       option{*TRY(a_.option_of(held, src))};
+    auto& option{*TRY(a_.option_of(held, src))};
     const auto& ut{option.get_data().as<sema::types::union_t>()};
     const auto  variant{[&](std::string_view name) {
         return static_cast<usize>(std::ranges::find(ut.field_names, name) - ut.field_names.begin());
