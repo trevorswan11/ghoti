@@ -7,14 +7,14 @@
 #include <stdx/profiler.hh>
 #include <stdx/string.hh>
 
-#include "compiler/ast/ast.hh"
-#include "compiler/ast/expression.hh"
-#include "compiler/ast/handle.hh"
-#include "compiler/ast/id.hh"
-#include "compiler/ast/kind.hh"
-#include "compiler/module/module.hh"
-#include "compiler/sema/index.hh"
-#include "compiler/sema/type.hh"
+#include "ast/ast.hh"
+#include "ast/expression.hh"
+#include "ast/handle.hh"
+#include "ast/id.hh"
+#include "ast/kind.hh"
+#include "module/module.hh"
+#include "module/sema/index.hh"
+#include "types/type.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {
@@ -93,7 +93,7 @@ auto expression_span(const ast::AST& tree, ast::node_id node) -> source_span {
 }
 
 auto type_of(const mod::module_t& module, const sema::index::occurrence& name)
-    -> stdx::option<sema::type&> {
+    -> stdx::option<types::type&> {
     return name.written.visit([&](auto id) { return module.get_sema_type_opt(id); });
 }
 

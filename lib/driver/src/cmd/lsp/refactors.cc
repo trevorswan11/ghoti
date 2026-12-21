@@ -14,18 +14,18 @@
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
 
-#include "compiler/ast/ast.hh"
-#include "compiler/ast/expression.hh"
-#include "compiler/ast/handle.hh"
-#include "compiler/ast/id.hh"
-#include "compiler/ast/kind.hh"
-#include "compiler/ast/statement.hh"
-#include "compiler/module/module.hh"
-#include "compiler/sema/fixes.hh"
-#include "compiler/sema/index.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/names.hh"
-#include "compiler/syntax/token_type.hh"
+#include "ast/ast.hh"
+#include "ast/expression.hh"
+#include "ast/handle.hh"
+#include "ast/id.hh"
+#include "ast/kind.hh"
+#include "ast/statement.hh"
+#include "module/module.hh"
+#include "module/sema/index.hh"
+#include "sema/fixes.hh"
+#include "syntax/token_type.hh"
+#include "types/names.hh"
+#include "types/type.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/resolve.hh"
@@ -52,11 +52,11 @@ constexpr std::string_view INDENT{"    "};
 // What every refactor reads: the module, and the selection with the blanks around it cut off
 class refactoring {
   public:
-    refactoring(const mod::module_manager& manager,
-                const sema::type_name_map& type_names,
-                const mod::module_t&       module,
-                const std::string&         uri,
-                source_span                selection)
+    refactoring(const mod::module_manager&  manager,
+                const types::type_name_map& type_names,
+                const mod::module_t&        module,
+                const std::string&          uri,
+                source_span                 selection)
         : manager_{manager}, type_names_{type_names}, module_{module}, uri_{uri},
           selection_{trimmed(selection)} {}
 
@@ -311,7 +311,7 @@ class refactoring {
         }
 
         const auto type{module_.get_sema_type_opt(node)};
-        const auto st{type ? type->get_data().as_opt<sema::types::struct_t>() : stdx::none};
+        const auto st{type ? type->get_data().as_opt<types::struct_t>() : stdx::none};
         for (usize i{0}; st && i < st->field_names.size(); ++i) {
             out.emplace_back<field>(
                 {.name = st->field_names[i],
@@ -462,7 +462,7 @@ class refactoring {
 
   private:
     const mod::module_manager& manager_;
-    const sema::type_name_map& type_names_;
+    const types::type_name_map& type_names_;
     const mod::module_t&       module_;
     const std::string&         uri_;
     source_span                selection_;
@@ -471,11 +471,11 @@ class refactoring {
 
 } // namespace
 
-auto refactor_actions(const mod::module_manager& manager,
-                      const sema::type_name_map& type_names,
-                      const mod::module_t&       module,
-                      const std::string&         uri,
-                      source_span                selection) -> json {
+auto refactor_actions(const mod::module_manager&  manager,
+                      const types::type_name_map& type_names,
+                      const mod::module_t&        module,
+                      const std::string&          uri,
+                      source_span                 selection) -> json {
     PROFILE_FUNCTION();
     return refactoring{manager, type_names, module, uri, selection}.all();
 }

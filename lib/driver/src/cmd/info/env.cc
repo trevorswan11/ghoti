@@ -12,9 +12,10 @@
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
 
-#include "compiler/codegen/target.hh"
-#include "compiler/module/stdlib.hh"
-#include "compiler/runtime/compiler_rt.hh"
+#include "codegen/target.hh"
+#include "module/stdlib.hh"
+#include "runtime/compiler_rt.hh"
+#include "target/triple.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "ghoti/config.h"
@@ -43,13 +44,13 @@ auto env_entries() -> std::vector<env_entry> {
         {"git", GHOTI_GIT_INFO},
         {"build_mode", GHOTI_BUILD_MODE},
         {"llvm_version", std::string{codegen::llvm_version()}},
-        {"host", codegen::host_triple()},
+        {"host", target::host_triple()},
         {"exe", self_exe_path().generic_string()},
         {"std", shown(mod::find_stdlib())},
         {"start", shown(mod::find_start())},
         {"core", shown(mod::find_core())},
         {"build", shown(mod::find_build())},
-        {"compiler_rt", shown(runtime::locate_compiler_rt({}))},
+        {"compiler_rt", shown(runtime::locate_compiler_rt(runtime::make_compiler_rt_options()))},
         {"c_headers", shown(mod::find_clang_include())},
         {"mingw_runtime", shown(mod::find_mingw_runtimes())},
         {"cache_dir", shown(user_cache_dir())},

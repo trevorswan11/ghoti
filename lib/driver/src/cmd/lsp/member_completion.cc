@@ -17,17 +17,17 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "compiler/ast/expression.hh"
-#include "compiler/ast/handle.hh"
-#include "compiler/ast/id.hh"
-#include "compiler/ast/statement.hh"
-#include "compiler/module/module.hh"
-#include "compiler/sema/context.hh"
-#include "compiler/sema/declaration.hh"
-#include "compiler/sema/index.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/aggregates.hh"
-#include "compiler/sema/type/names.hh"
+#include "ast/expression.hh"
+#include "ast/handle.hh"
+#include "ast/id.hh"
+#include "ast/statement.hh"
+#include "module/module.hh"
+#include "module/sema/index.hh"
+#include "sema/context.hh"
+#include "sema/declaration.hh"
+#include "types/aggregates.hh"
+#include "types/names.hh"
+#include "types/type.hh"
 #include "driver/cmd/lsp/completion.hh"
 #include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/json.hh"
@@ -215,10 +215,10 @@ enum class member_reach : u8 {
 // The members reached one way through one type, once each by name
 class member_list {
   public:
-    member_list(const mod::module_manager& manager,
-                const sema::type_name_map& type_names,
-                const mod::module_t&       from,
-                member_reach               reach)
+    member_list(const mod::module_manager&  manager,
+                const types::type_name_map& type_names,
+                const mod::module_t&        from,
+                member_reach                reach)
         : manager_{manager}, type_names_{type_names}, from_{from}, reach_{reach} {}
 
     [[nodiscard]] auto take() -> json { return std::move(out_); }
@@ -241,7 +241,7 @@ class member_list {
         out_.push_back(ranked(std::move(item), completion_rank::MEMBER));
     }
 
-    auto add_field(std::string_view name, stdx::option<sema::type&> type) -> void {
+    auto add_field(std::string_view name, stdx::option<types::type&> type) -> void {
         add(name, completion_kind::FIELD, type ? type->to_string(type_names_) : std::string{});
     }
 
@@ -332,7 +332,7 @@ class member_list {
 
   private:
     const mod::module_manager& manager_;
-    const sema::type_name_map& type_names_;
+    const types::type_name_map& type_names_;
     const mod::module_t&       from_;
     member_reach               reach_;
     std::vector<std::string>   seen_{};
@@ -340,12 +340,12 @@ class member_list {
 };
 
 // A value's type with the references and pointers a member access reads through taken off
-[[nodiscard]] auto read_through(const sema::type& type) -> const sema::type& {
-    gsl::not_null<const sema::type*> at{&type};
+[[nodiscard]] auto read_through(const types::type& type) -> const types::type& {
+    gsl::not_null<const types::type*> at{&type};
     while (true) {
-        if (const auto ref{at->get_data().as_opt<sema::types::reference>()}) {
+        if (const auto ref{at->get_data().as_opt<types::reference>()}) {
             at = &ref->underlying;
-        } else if (const auto ptr{at->get_data().as_opt<sema::types::pointer>()}) {
+        } else if (const auto ptr{at->get_data().as_opt<types::pointer>()}) {
             at = &ptr->underlying;
         } else {
             return *at;
@@ -366,11 +366,11 @@ class member_list {
 }
 
 // What a value of `type` has, false when its type is one whose members aren't listed
-[[nodiscard]] auto add_value_members(member_list&               members,
-                                     const relation_index&      relations,
-                                     const sema::type_name_map& type_names,
-                                     const mod::module_t&       from,
-                                     const sema::type&          type) -> bool {
+[[nodiscard]] auto add_value_members(member_list&                members,
+                                     const relation_index&       relations,
+                                     const types::type_name_map& type_names,
+                                     const mod::module_t&        from,
+                                     const types::type&          type) -> bool {
     const auto& data{type.get_data()};
     const auto  declared{
         [&](const mod::module_t& owner, stdx::option<ast::node_id> node, const auto& members_of) {
@@ -382,21 +382,21 @@ class member_list {
         }};
 
     // The fields a `@[flatten]` field of `holder` makes reachable from it
-    const auto promoted{[&](this const auto& self, const sema::type& holder) -> void {
+    const auto promoted{[&](this const auto& self, const types::type& holder) -> void {
         const auto fields_of{
-            [](const sema::type& t) -> std::pair<gsl::span<const std::string_view>,
-                                                 gsl::span<const stdx::option<sema::type&>>> {
-                if (const auto s{t.get_data().as_opt<sema::types::struct_t>()}) {
+            [](const types::type& t) -> std::pair<gsl::span<const std::string_view>,
+                                                  gsl::span<const stdx::option<types::type&>>> {
+                if (const auto s{t.get_data().as_opt<types::struct_t>()}) {
                     return {s->field_names, s->fields};
                 }
-                if (const auto u{t.get_data().as_opt<sema::types::union_t>()}) {
+                if (const auto u{t.get_data().as_opt<types::union_t>()}) {
                     return {u->field_names, u->fields};
                 }
                 return {};
             }};
         const auto [names, types]{fields_of(holder)};
         for (usize i{0}; i < names.size(); ++i) {
-            if (!sema::is_flattened_field(holder, i) || !types[i]) { continue; }
+            if (!types::is_flattened_field(holder, i) || !types[i]) { continue; }
             const auto [inner_names, inner_types]{fields_of(*types[i])};
             for (usize j{0}; j < inner_names.size(); ++j) {
                 members.add_field(inner_names[j], inner_types[j]);
@@ -405,7 +405,7 @@ class member_list {
         }
     }};
 
-    if (const auto st{data.as_opt<sema::types::struct_t>()}) {
+    if (const auto st{data.as_opt<types::struct_t>()}) {
         const bool foreign{&st->enclosing != &from};
         for (usize i{0}; i < st->field_names.size(); ++i) {
             if (foreign && !st->is_field_public(i)) { continue; }
@@ -419,7 +419,7 @@ class member_list {
         });
         return true;
     }
-    if (const auto un{data.as_opt<sema::types::union_t>()}) {
+    if (const auto un{data.as_opt<types::union_t>()}) {
         for (usize i{0}; i < un->field_names.size(); ++i) {
             members.add_field(un->field_names[i], un->fields[i]);
         }
@@ -429,21 +429,21 @@ class member_list {
         });
         return true;
     }
-    if (const auto op{data.as_opt<sema::types::opaque_t>()}) {
+    if (const auto op{data.as_opt<types::opaque_t>()}) {
         declared(op->enclosing, op->node, [&](ast::node_id node) -> const ast::member_list& {
             return op->enclosing.ast.get_as<ast::struct_expr>(node).members;
         });
         return true;
     }
-    if (const auto en{data.as_opt<sema::types::enum_t>()}) {
+    if (const auto en{data.as_opt<types::enum_t>()}) {
         declared(en->enclosing, en->node, [&](ast::node_id node) -> const ast::member_list& {
             return en->enclosing.ast.get_as<ast::enum_expr>(node).members;
         });
         return en->node.has_value();
     }
 
-    const auto slice{data.as_opt<sema::types::slice>()};
-    const auto array{data.as_opt<sema::types::array>()};
+    const auto slice{data.as_opt<types::slice>()};
+    const auto array{data.as_opt<types::array>()};
     if (!slice && !array) { return false; }
     const auto& element{slice ? slice->underlying : array->underlying};
     members.add("len", completion_kind::FIELD, "usize");
@@ -490,7 +490,7 @@ class member_list {
 
 auto receiver_member_completions(const mod::module_manager&                  manager,
                                  const relation_index&                       relations,
-                                 const sema::type_name_map&                  type_names,
+                                 const types::type_name_map&                 type_names,
                                  const mod::module_t&                        module,
                                  const completion_context&                   context,
                                  stdx::option<const sema::applied_impl_map&> applied) -> json {
@@ -516,7 +516,7 @@ auto receiver_member_completions(const mod::module_manager&                  man
     const auto receiver{expression_at(module, *context.receiver_end)};
     const auto typed{receiver ? module.get_sema_type_opt(*receiver) : stdx::none};
     if (!typed) { return nullptr; }
-    if (const auto imported{typed->get_data().as_opt<sema::types::module_t>()}) {
+    if (const auto imported{typed->get_data().as_opt<types::module_t>()}) {
         member_list members{manager, type_names, module, member_reach::TYPE};
         members.add_module(imported->imported);
         return members.take();
@@ -542,15 +542,15 @@ auto receiver_member_completions(const mod::module_manager&                  man
     return members.take();
 }
 
-auto implicit_member_completions(const mod::module_manager& manager,
-                                 const relation_index&      relations,
-                                 const sema::type_name_map& type_names,
-                                 const mod::module_t&       module,
-                                 const completion_context&  context) -> json {
+auto implicit_member_completions(const mod::module_manager&  manager,
+                                 const relation_index&       relations,
+                                 const types::type_name_map& type_names,
+                                 const mod::module_t&        module,
+                                 const completion_context&   context) -> json {
     PROFILE_FUNCTION();
     if (!context.dot) { return nullptr; }
     const auto&               tree{module.ast};
-    stdx::option<sema::type&> expected;
+    stdx::option<types::type&> expected;
     for (const auto id : tree.nodes_of<ast::implicit_access_expr>()) {
         if (tree.location_of(id) == *context.dot) { expected = module.get_sema_type_opt(id); }
     }
@@ -564,9 +564,9 @@ auto implicit_member_completions(const mod::module_manager& manager,
                 return std::pair<const mod::module_t&, ast::node_id>{aggregate.enclosing, node};
             });
         }};
-        if (const auto st{data.as_opt<sema::types::struct_t>()}) { return found(*st); }
-        if (const auto un{data.as_opt<sema::types::union_t>()}) { return found(*un); }
-        if (const auto en{data.as_opt<sema::types::enum_t>()}) { return found(*en); }
+        if (const auto st{data.as_opt<types::struct_t>()}) { return found(*st); }
+        if (const auto un{data.as_opt<types::union_t>()}) { return found(*un); }
+        if (const auto en{data.as_opt<types::enum_t>()}) { return found(*en); }
         return stdx::none;
     }()};
     if (!home) { return nullptr; }
@@ -624,7 +624,7 @@ auto struct_field_completions(const mod::module_t& module, const completion_cont
     const auto                                 before{[](source_location a, source_location b) {
         return a.line < b.line || (a.line == b.line && a.column <= b.column);
     }};
-    stdx::option<const sema::types::struct_t&> found;
+    stdx::option<const types::struct_t&>       found;
     stdx::option<source_location>              found_start;
     for (const auto id : tree.nodes_of<ast::initializer_expr>()) {
         const auto start{tree.location_of(id)};
@@ -633,7 +633,7 @@ auto struct_field_completions(const mod::module_t& module, const completion_cont
         }
         if (found_start && before(start, *found_start)) { continue; }
         const auto type{module.get_sema_type_opt(id)};
-        const auto st{type ? type->get_data().as_opt<sema::types::struct_t>() : stdx::none};
+        const auto st{type ? type->get_data().as_opt<types::struct_t>() : stdx::none};
         if (!st) { continue; }
         found.emplace(*st);
         found_start = start;
@@ -663,7 +663,7 @@ auto match_arm_completions(const mod::module_t&      module,
     PROFILE_FUNCTION();
     if (context.match_subject.empty()) { return nullptr; }
     // The statement may not have parsed yet, so the name is found by scope and not in the tree
-    stdx::option<sema::type&> type;
+    stdx::option<types::type&> type;
     for (const auto s : module.index.symbols().visible_at(module, target)) {
         if (module.ast.get_as<ast::identifier_expr>(s->name).name == context.match_subject) {
             type = module.get_sema_type_opt(s->name);
@@ -673,8 +673,8 @@ auto match_arm_completions(const mod::module_t&      module,
     if (!type) { return nullptr; }
 
     const auto& data{read_through(*type).get_data()};
-    const auto  un{data.as_opt<sema::types::union_t>()};
-    const auto  en{data.as_opt<sema::types::enum_t>()};
+    const auto  un{data.as_opt<types::union_t>()};
+    const auto  en{data.as_opt<types::enum_t>()};
     if (!un && !en) { return nullptr; }
     auto out = json::array();
     for (const auto name : un ? un->field_names : en->variant_names) {

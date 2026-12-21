@@ -10,9 +10,9 @@
 #include <gsl/pointers>
 #include <stdx/memory.hh>
 
-#include "compiler/module/module.hh"
-#include "compiler/module/overlay_loader.hh"
-#include "compiler/sema/index.hh"
+#include "module/module.hh"
+#include "module/overlay_loader.hh"
+#include "module/sema/index.hh"
 #include "driver/cmd/lsp/document_symbols.hh"
 #include "driver/cmd/lsp/hierarchy.hh"
 #include "driver/cmd/lsp/json.hh"

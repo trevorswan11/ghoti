@@ -15,11 +15,11 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "compiler/arena.hh"
-#include "compiler/ast/ast.hh"
-#include "compiler/ast/dumper.hh"
-#include "compiler/ast/formatter.hh"
-#include "compiler/syntax/parser.hh"
+#include "support/arena.hh"
+#include "ast/ast.hh"
+#include "ast/dumper.hh"
+#include "ast/formatter.hh"
+#include "ast/parser.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/format/options.hh"
 #include "driver/platform/win32.hh"
@@ -33,7 +33,7 @@ namespace ghoti::cmd {
 namespace format {
 
 auto describe_ast_difference(const ast::AST& original, std::string_view formatted) -> std::string {
-    syntax::parser parser{formatted};
+    ast::parser    parser{formatted};
     ghoti::arena   arena;
     ast::AST       reparsed;
     const auto     diagnostics{parser.consume(reparsed, arena)};
@@ -131,7 +131,7 @@ auto formatter::failed() -> stdx::result<void, clap::error> {
 auto formatter::process_target(std::string_view                           source_code,
                                const stdx::option<std::string>&           display_name,
                                stdx::option<const std::filesystem::path&> file_path) -> bool {
-    syntax::parser parser{source_code};
+    ast::parser    parser{source_code};
     ghoti::arena   arena;
     ast::AST       ast;
     const auto     diagnostics{parser.consume(ast, arena)};

@@ -11,11 +11,11 @@
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 
-#include "compiler/arena.hh"
-#include "compiler/ast/ast.hh"
-#include "compiler/ast/id.hh"
-#include "compiler/ast/kind.hh"
-#include "compiler/syntax/parser.hh"
+#include "support/arena.hh"
+#include "ast/ast.hh"
+#include "ast/id.hh"
+#include "ast/kind.hh"
+#include "ast/parser.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::tests::fuzz {
@@ -137,7 +137,7 @@ constexpr std::array STATEMENT_WRAPPERS{
 } // namespace
 
 auto node_spans(std::string_view source) -> std::vector<node_span> {
-    syntax::parser parser{source};
+    ast::parser    parser{source};
     ghoti::arena   arena;
     ast::AST       ast;
     std::ignore = parser.consume(ast, arena);

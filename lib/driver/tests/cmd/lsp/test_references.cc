@@ -9,8 +9,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <stdx/memory.hh>
 
-#include "compiler/module/overlay_loader.hh"
-#include "compiler/sema/type.hh"
+#include "module/overlay_loader.hh"
+#include "types/type.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/session.hh"
@@ -314,7 +314,7 @@ TEST_CASE(
     CHECK(UNWRAP(lsp::definition_location_at(*module, {3, 12})) == declaration);
     const auto declared{module->get_sema_type_opt(UNWRAP(lsp::identifier_at(*module, {2, 8})))};
     REQUIRE(declared);
-    CHECK(declared->get_kind() == sema::type_kind::UNION);
+    CHECK(declared->get_kind() == types::type_kind::UNION);
 
     // So the field's references which a rename edits, are the initializer's and never the variable
     const auto field{UNWRAP(lsp::definition_location_at(*module, {0, 24}))};

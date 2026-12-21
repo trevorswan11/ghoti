@@ -5,8 +5,8 @@
 
 #include <stdx/option.hh>
 
-#include "compiler/module/module.hh"
-#include "compiler/sema/index.hh"
+#include "module/module.hh"
+#include "module/sema/index.hh"
 #include "driver/cmd/lsp/document_symbols.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/relations.hh"

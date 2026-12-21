@@ -15,14 +15,14 @@
 #include <stdx/types.hh>
 #include <stdx/variant.hh>
 
-#include "compiler/ast/id.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
-#include "compiler/module/file_loader.hh"
-#include "compiler/module/module.hh"
-#include "compiler/sema/context.hh"
-#include "compiler/sema/error.hh"
-#include "compiler/sema/type.hh"
+#include "ast/id.hh"
+#include "module/file_loader.hh"
+#include "module/module.hh"
+#include "module/sema/error.hh"
+#include "sema/context.hh"
+#include "types/ip/index.hh"
+#include "types/ip/pool.hh"
+#include "types/type.hh"
 #include "driver/clap/error.hh"
 
 namespace ghoti::package {
@@ -52,7 +52,7 @@ struct problem {
 struct value {
     gsl::not_null<const ip::pool*>  pool;
     ip::index                       at;
-    stdx::option<const sema::type&> type;
+    stdx::option<const types::type&> type;
 
     [[nodiscard]] auto data() const -> const ip::value_data& { return pool->value_at(at).data; }
 

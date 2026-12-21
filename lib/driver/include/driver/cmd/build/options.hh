@@ -14,19 +14,20 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "compiler/codegen/backend.hh"
-#include "compiler/codegen/error.hh"
-#include "compiler/codegen/foreign_input.hh"
-#include "compiler/codegen/linker.hh"
-#include "compiler/codegen/mingw_runtime.hh"
-#include "compiler/codegen/opt_level.hh"
-#include "compiler/codegen/target.hh"
-#include "compiler/gir/module.hh"
-#include "compiler/module/file_loader.hh"
-#include "compiler/module/module.hh"
-#include "compiler/sema/astgen/astgen.hh"
-#include "compiler/sema/context.hh"
-#include "compiler/sema/warnings.hh"
+#include "codegen/backend.hh"
+#include "codegen/error.hh"
+#include "codegen/foreign_input.hh"
+#include "codegen/linker.hh"
+#include "codegen/mingw_runtime.hh"
+#include "codegen/opt_level.hh"
+#include "codegen/target.hh"
+#include "gir/module.hh"
+#include "module/file_loader.hh"
+#include "module/module.hh"
+#include "sema/astgen/astgen.hh"
+#include "sema/context.hh"
+#include "sema/warnings.hh"
+#include "target/options.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/c_headers.hh"
 #include "support/tempfile.hh"
@@ -114,7 +115,7 @@ struct options {
     // The ghoti source, empty when the build is of other files alone
     std::filesystem::path       input_path{};
     std::filesystem::path       output_path{};
-    codegen::target_options     target_opts{};
+    target::target_options      target_opts{};
     codegen::optimizer_options  opt_opts{};
     std::vector<module_binding> modules{};
     // Objects and archives to link, and assembly and LLVM IR files compiled to objects first
@@ -258,7 +259,7 @@ class compilation {
 
 // `debug`, `release_safe`, `release_fast` or `release_small`
 [[nodiscard]] auto parse_optimize_mode(std::string_view name) -> stdx::option<sema::optimize_mode>;
-[[nodiscard]] auto mode_opt_level(sema::optimize_mode mode) -> codegen::opt_level;
+[[nodiscard]] auto mode_opt_level(sema::optimize_mode mode) -> target::opt_level;
 [[nodiscard]] auto mode_has_runtime_safety(sema::optimize_mode mode) -> bool;
 // What each `-W family=level` sets, in order, or what is wrong with the first that is malformed
 [[nodiscard]] auto parse_warning_levels(gsl::span<const std::string> written)

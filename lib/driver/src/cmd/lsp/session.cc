@@ -21,19 +21,20 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "compiler/module/error.hh"
-#include "compiler/module/fingerprint.hh"
-#include "compiler/module/module.hh"
-#include "compiler/module/overlay_loader.hh"
-#include "compiler/module/parse_cache.hh"
-#include "compiler/module/stdlib.hh"
-#include "compiler/sema/astgen/astgen.hh"
-#include "compiler/sema/cfg_evaluator.hh"
-#include "compiler/sema/context.hh"
-#include "compiler/sema/error.hh"
-#include "compiler/sema/sema.hh"
-#include "compiler/sema/unused.hh"
-#include "compiler/sema/warnings.hh"
+#include "codegen/backend_hooks.hh"
+#include "module/error.hh"
+#include "module/fingerprint.hh"
+#include "module/module.hh"
+#include "module/overlay_loader.hh"
+#include "module/parse_cache.hh"
+#include "module/sema/error.hh"
+#include "module/stdlib.hh"
+#include "sema/astgen/astgen.hh"
+#include "sema/cfg_evaluator.hh"
+#include "sema/context.hh"
+#include "sema/sema.hh"
+#include "sema/unused.hh"
+#include "sema/warnings.hh"
 #include "driver/cmd/build/options.hh"
 #include "driver/cmd/c_headers.hh"
 #include "driver/cmd/lsp/analysis_config.hh"
@@ -47,7 +48,8 @@ analysis_session::analysis_session(mod::overlay_loader&            loader,
                                    std::ostream&                   error_stream,
                                    stdx::option<mod::parse_cache&> cache,
                                    const analysis_config&          config) noexcept
-    : manager_{loader}, ctx_{manager_, error_stream, false, config.target_options()} {
+    : manager_{loader},
+      ctx_{manager_, error_stream, false, codegen::llvm_backend_hooks(), config.target_options()} {
     PROFILE_FUNCTION();
     manager_.enable_syntax_recovery();
     if (cache) { manager_.set_parse_cache(*cache); }

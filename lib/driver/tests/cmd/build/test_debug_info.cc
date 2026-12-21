@@ -7,10 +7,11 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
-#include "compiler/codegen/llvm_scope.hh"
-#include "compiler/codegen/opt_level.hh"
-#include "compiler/codegen/target.hh"
-#include "compiler/module/stdlib.hh"
+#include "codegen/llvm_scope.hh"
+#include "codegen/opt_level.hh"
+#include "codegen/target.hh"
+#include "module/stdlib.hh"
+#include "target/options.hh"
 #include "driver/cmd/build/executable.hh"
 #include "support/path_utils.hh"
 #include "support/tempfile.hh"
@@ -20,7 +21,7 @@ namespace ghoti::tests {
 
 TEST_CASE("Every example with a main builds with debug info, unoptimized and optimized") {
     codegen::llvm_scope scope;
-    const auto          level{GENERATE(codegen::opt_level::O0, codegen::opt_level::O2)};
+    const auto          level{GENERATE(target::opt_level::O0, target::opt_level::O2)};
     CAPTURE(level);
 
     // Each module is verified as it is built, the debug info with it

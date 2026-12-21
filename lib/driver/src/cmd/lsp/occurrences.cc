@@ -10,8 +10,8 @@
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
 
-#include "compiler/module/module.hh"
-#include "compiler/sema/index.hh"
+#include "module/module.hh"
+#include "module/sema/index.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/references.hh"

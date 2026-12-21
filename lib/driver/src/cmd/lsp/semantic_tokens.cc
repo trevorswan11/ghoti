@@ -12,11 +12,11 @@
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
 
-#include "compiler/ast/attributes.hh"
-#include "compiler/ast/statement.hh"
-#include "compiler/module/module.hh"
-#include "compiler/sema/index.hh"
-#include "compiler/sema/type.hh"
+#include "ast/attributes.hh"
+#include "ast/statement.hh"
+#include "module/module.hh"
+#include "module/sema/index.hh"
+#include "types/type.hh"
 #include "driver/cmd/lsp/document_symbols.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/position_index.hh"
@@ -118,10 +118,12 @@ class classifier {
         const auto type{type_of(module_, name)};
         if (!type) { return stdx::none; }
         const auto kind{type->get_kind()};
-        if (kind == sema::type_kind::FUNCTION || kind == sema::type_kind::CLOSURE) {
+        if (kind == types::type_kind::FUNCTION || kind == types::type_kind::CLOSURE) {
             return classified{.type = token_type::METHOD};
         }
-        if (kind == sema::type_kind::TYPE || kind == sema::type_kind::MODULE) { return stdx::none; }
+        if (kind == types::type_kind::TYPE || kind == types::type_kind::MODULE) {
+            return stdx::none;
+        }
         return classified{.type = token_type::PROPERTY};
     }
 
@@ -177,7 +179,7 @@ class classifier {
         default:                     {
             // `const Bytes = []u8;` names a type
             const auto type{owner.get_sema_type_opt(declared.name)};
-            if (type && type->get_kind() == sema::type_kind::TYPE) {
+            if (type && type->get_kind() == types::type_kind::TYPE) {
                 found.type = token_type::TYPE;
                 break;
             }

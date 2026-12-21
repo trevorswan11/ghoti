@@ -7,9 +7,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <stdx/types.hh>
 
-#include "compiler/sema/context.hh"
-#include "compiler/sema/error.hh"
-#include "compiler/sema/warnings.hh"
+#include "module/sema/error.hh"
+#include "sema/context.hh"
+#include "sema/warnings.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/settings.hh"
 #include "helpers/json_read.hh"

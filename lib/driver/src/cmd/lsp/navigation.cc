@@ -6,13 +6,13 @@
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 
-#include "compiler/ast/expression.hh"
-#include "compiler/ast/id.hh"
-#include "compiler/ast/primitive.hh"
-#include "compiler/ast/statement.hh"
-#include "compiler/module/module.hh"
-#include "compiler/sema/index.hh"
-#include "compiler/sema/type.hh"
+#include "ast/expression.hh"
+#include "ast/id.hh"
+#include "ast/primitive.hh"
+#include "ast/statement.hh"
+#include "module/module.hh"
+#include "module/sema/index.hh"
+#include "types/type.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/resolve.hh"
@@ -59,17 +59,17 @@ namespace {
 }
 
 // What a pointer, reference, slice or array holds, down to a type that holds nothing
-[[nodiscard]] auto held_type(const sema::type& type) -> const sema::type& {
-    gsl::not_null<const sema::type*> at{&type};
+[[nodiscard]] auto held_type(const types::type& type) -> const types::type& {
+    gsl::not_null<const types::type*> at{&type};
     while (true) {
         const auto& data{at->get_data()};
-        if (const auto ptr{data.as_opt<sema::types::pointer>()}) {
+        if (const auto ptr{data.as_opt<types::pointer>()}) {
             at = &ptr->underlying;
-        } else if (const auto ref{data.as_opt<sema::types::reference>()}) {
+        } else if (const auto ref{data.as_opt<types::reference>()}) {
             at = &ref->underlying;
-        } else if (const auto slice{data.as_opt<sema::types::slice>()}) {
+        } else if (const auto slice{data.as_opt<types::slice>()}) {
             at = &slice->underlying;
-        } else if (const auto arr{data.as_opt<sema::types::array>()}) {
+        } else if (const auto arr{data.as_opt<types::array>()}) {
             at = &arr->underlying;
         } else {
             return *at;
@@ -83,15 +83,15 @@ struct declaring_node {
     ast::node_id                        node;
 };
 
-[[nodiscard]] auto declaring_node_of(const sema::type& type) -> stdx::option<declaring_node> {
+[[nodiscard]] auto declaring_node_of(const types::type& type) -> stdx::option<declaring_node> {
     const auto& data{type.get_data()};
     const auto  from{[](const auto& nominal) -> stdx::option<declaring_node> {
         if (!nominal.node) { return stdx::none; }
         return declaring_node{.owner = &nominal.enclosing, .node = *nominal.node};
     }};
-    if (const auto st{data.as_opt<sema::types::struct_t>()}) { return from(*st); }
-    if (const auto un{data.as_opt<sema::types::union_t>()}) { return from(*un); }
-    if (const auto en{data.as_opt<sema::types::enum_t>()}) { return from(*en); }
+    if (const auto st{data.as_opt<types::struct_t>()}) { return from(*st); }
+    if (const auto un{data.as_opt<types::union_t>()}) { return from(*un); }
+    if (const auto en{data.as_opt<types::enum_t>()}) { return from(*en); }
     return stdx::none;
 }
 
@@ -112,7 +112,7 @@ auto definition_target_at(const mod::module_manager& manager,
 
     // An import alias leads to the file it imports, as an `#include` does
     if (const auto type{type_of(module, *found)}) {
-        if (const auto imported{type->get_data().as_opt<sema::types::module_t>()}) {
+        if (const auto imported{type->get_data().as_opt<types::module_t>()}) {
             return file_start(imported->imported, found->span);
         }
     }

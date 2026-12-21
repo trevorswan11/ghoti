@@ -9,8 +9,8 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/module/module.hh"
-#include "compiler/sema/index.hh"
+#include "module/module.hh"
+#include "module/sema/index.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {

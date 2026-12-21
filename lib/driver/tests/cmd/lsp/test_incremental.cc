@@ -15,10 +15,10 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/module/fingerprint.hh"
-#include "compiler/module/module.hh"
-#include "compiler/module/parse_cache.hh"
-#include "compiler/module/stdlib.hh"
+#include "module/fingerprint.hh"
+#include "module/module.hh"
+#include "module/parse_cache.hh"
+#include "module/stdlib.hh"
 #include "driver/cmd/lsp/base_layer.hh"
 #include "driver/cmd/lsp/document_store.hh"
 #include "driver/cmd/lsp/hover.hh"
@@ -582,7 +582,7 @@ auto std_edits(std::string_view tag, fixture files) -> void {
 auto std_body_edits(std::string_view tag, fixture files) -> void {
     edited_workspace workspace{tag, std::move(files)};
     // The compiler's own workspace holds the source of `builtin`
-    workspace.add_root(std_path("../compiler/include/compiler/builtin.gh"));
+    workspace.add_root(std_path("../sema/builtin.gh"));
     const auto before{workspace.revisions()};
     for (const std::string_view relative : {"sort/sort.gh", "fmt/fmt.gh", "mem/allocator.gh"}) {
         const auto file{std_path(relative)};

@@ -5,12 +5,12 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/ast/attributes.hh"
-#include "compiler/ast/statement.hh"
-#include "compiler/module/module.hh"
-#include "compiler/sema/index.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/names.hh"
+#include "ast/attributes.hh"
+#include "ast/statement.hh"
+#include "module/module.hh"
+#include "module/sema/index.hh"
+#include "types/names.hh"
+#include "types/type.hh"
 #include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "support/diagnostic.hh"
@@ -59,10 +59,10 @@ auto attach_symbol(json& item, const sema::index::symbol_ref& symbol) -> void;
     -> stdx::option<sema::index::symbol_ref>;
 
 // `item` with the documentation and detail left out of the list: a symbol's or a builtin's
-[[nodiscard]] auto resolve_completion(const mod::module_manager& manager,
-                                      const sema::type_name_map& type_names,
-                                      json_view                  item,
-                                      bool                       markdown = true) -> json;
+[[nodiscard]] auto resolve_completion(const mod::module_manager&  manager,
+                                      const types::type_name_map& type_names,
+                                      json_view                   item,
+                                      bool                        markdown = true) -> json;
 
 // Makes each function of `items` insert its `(` as a snippet, unless one is already written
 [[nodiscard]] auto
@@ -89,15 +89,15 @@ struct attribute_context {
 [[nodiscard]] auto completion_items(const mod::module_t& module, source_location target) -> json;
 
 // The same, at a position whose `context` is already known
-[[nodiscard]] auto completion_items(const mod::module_t&            module,
-                                    source_location                 target,
-                                    const completion_context&       context,
-                                    stdx::option<const sema::type&> expected = stdx::none) -> json;
+[[nodiscard]] auto completion_items(const mod::module_t&             module,
+                                    source_location                  target,
+                                    const completion_context&        context,
+                                    stdx::option<const types::type&> expected = stdx::none) -> json;
 
 // The type the argument being written is passed as, when its call names a function by a path
 [[nodiscard]] auto expected_argument_type(const mod::module_manager& manager,
                                           const mod::module_t&       module,
                                           source_location            target)
-    -> stdx::option<const sema::type&>;
+    -> stdx::option<const types::type&>;
 
 } // namespace ghoti::lsp

@@ -10,9 +10,10 @@
 #include <catch2/catch_test_macros.hpp>
 #include <stdx/types.hh>
 
-#include "compiler/codegen/foreign_input.hh"
-#include "compiler/codegen/llvm_scope.hh"
-#include "compiler/codegen/target.hh"
+#include "codegen/foreign_input.hh"
+#include "codegen/llvm_scope.hh"
+#include "codegen/target.hh"
+#include "target/options.hh"
 #include "driver/clap/error.hh"
 #include "driver/clap/parser.hh"
 #include "driver/cmd/build/executable.hh"
@@ -370,7 +371,7 @@ pub const main = fn(): i32 {
     std::ostringstream err;
 
     SECTION("An ELF target's objects merge, and the one object links as both did") {
-        const codegen::target_options target{.triple_str = "x86_64-unknown-linux-gnu"};
+        const target::target_options  target{.triple_str = "x86_64-unknown-linux-gnu"};
         const auto                    merged{dir.path / "merged.o"};
         cmd::build_obj                obj_cmd{{.input_path    = dir.path / "lib.gh",
                                                .output_path   = merged,
@@ -431,7 +432,7 @@ TEST_CASE("With no ghoti source, the one LLVM IR input's IR, bitcode and assembl
 TEST_CASE("An executable of inputs alone needs one of them to bring the entry point") {
     codegen::llvm_scope           scope;
     tempdir                       dir{"foreign_entry"};
-    const codegen::target_options target{.triple_str = "x86_64-unknown-linux-gnu"};
+    const target::target_options  target{.triple_str = "x86_64-unknown-linux-gnu"};
     std::ostringstream            err;
 
     SECTION("None does") {

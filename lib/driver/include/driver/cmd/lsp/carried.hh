@@ -2,9 +2,9 @@
 
 #include <stdx/option.hh>
 
-#include "compiler/module/module.hh"
-#include "compiler/module/text_shift.hh"
-#include "compiler/sema/error.hh"
+#include "module/module.hh"
+#include "module/sema/error.hh"
+#include "module/text_shift.hh"
 
 namespace ghoti::lsp {
 

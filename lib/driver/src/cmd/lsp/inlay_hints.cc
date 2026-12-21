@@ -13,15 +13,15 @@
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
 
-#include "compiler/ast/expression.hh"
-#include "compiler/ast/id.hh"
-#include "compiler/ast/statement.hh"
-#include "compiler/module/module.hh"
-#include "compiler/sema/declaration.hh"
-#include "compiler/sema/index.hh"
-#include "compiler/sema/side_tables.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/names.hh"
+#include "ast/expression.hh"
+#include "ast/id.hh"
+#include "ast/statement.hh"
+#include "module/module.hh"
+#include "module/sema/index.hh"
+#include "module/sema/side_tables.hh"
+#include "sema/declaration.hh"
+#include "types/names.hh"
+#include "types/type.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/text_edit.hh"
@@ -69,10 +69,10 @@ struct hint {
 // Gathers the hints over one range of one module
 class hint_writer {
   public:
-    hint_writer(const mod::module_t&       module,
-                const sema::type_name_map& type_names,
-                source_span                range,
-                inlay_hint_kinds           kinds)
+    hint_writer(const mod::module_t&        module,
+                const types::type_name_map& type_names,
+                source_span                 range,
+                inlay_hint_kinds            kinds)
         : module_{module}, tree_{module.ast}, type_names_{type_names}, range_{range}, kinds_{kinds},
           generic_{generic_spans()} {}
 
@@ -131,8 +131,8 @@ class hint_writer {
     }
 
     // A type as a hint names it, or none for one a hint can't say anything useful about
-    [[nodiscard]] auto shown(const sema::type& type) const -> stdx::option<std::string> {
-        using enum sema::type_kind;
+    [[nodiscard]] auto shown(const types::type& type) const -> stdx::option<std::string> {
+        using enum types::type_kind;
         switch (type.get_kind()) {
         case POISON:
         case TYPE:
@@ -234,8 +234,8 @@ class hint_writer {
     // Whether the `.` before a method passes the value written before it as `self`
     [[nodiscard]] auto passes_receiver(const ast::dot_expr& dot) const -> bool {
         const auto type{module_.get_sema_type_opt(dot.object)};
-        return type && type->get_kind() != sema::type_kind::TYPE &&
-               type->get_kind() != sema::type_kind::MODULE;
+        return type && type->get_kind() != types::type_kind::TYPE &&
+               type->get_kind() != types::type_kind::MODULE;
     }
 
     auto calls() -> void {
@@ -266,8 +266,8 @@ class hint_writer {
         const auto fn{function_of(declaration)};
         if (!fn || !fn->self || !fn->self->modifier.is_ref()) { return; }
         const auto object{module_.get_sema_type_opt(dot.object)};
-        if (!object || object->get_kind() == sema::type_kind::POINTER ||
-            object->get_kind() == sema::type_kind::REFERENCE) {
+        if (!object || object->get_kind() == types::type_kind::POINTER ||
+            object->get_kind() == types::type_kind::REFERENCE) {
             return;
         }
         const auto at{expression_span(tree_, ast::node_id{dot.object}).start};
@@ -332,14 +332,14 @@ class hint_writer {
         }
         if (!in_range(at) || in_generic(at)) { return; }
         const auto type{module_.get_sema_type_opt(id)};
-        if (!type || type->get_kind() == sema::type_kind::ENUM_LITERAL) { return; }
+        if (!type || type->get_kind() == types::type_kind::ENUM_LITERAL) { return; }
         if (auto text{shown(*type)}) { add_type(at, std::move(*text), ""); }
     }
 
   private:
     const mod::module_t&       module_;
     const ast::AST&            tree_;
-    const sema::type_name_map& type_names_;
+    const types::type_name_map& type_names_;
     source_span                range_;
     inlay_hint_kinds           kinds_;
     std::vector<source_span>   generic_;
@@ -358,10 +358,10 @@ auto inlay_hint_kinds::from(json_view options, inlay_hint_kinds base) -> inlay_h
     return kinds;
 }
 
-auto inlay_hints(const mod::module_t&       module,
-                 const sema::type_name_map& type_names,
-                 source_span                range,
-                 inlay_hint_kinds           kinds) -> json {
+auto inlay_hints(const mod::module_t&        module,
+                 const types::type_name_map& type_names,
+                 source_span                 range,
+                 inlay_hint_kinds            kinds) -> json {
     PROFILE_FUNCTION();
     return hint_writer{module, type_names, range, kinds}.run();
 }

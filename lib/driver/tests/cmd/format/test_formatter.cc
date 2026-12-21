@@ -6,9 +6,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/ostream.h>
 
-#include "compiler/arena.hh"
-#include "compiler/ast/ast.hh"
-#include "compiler/syntax/parser.hh"
+#include "support/arena.hh"
+#include "ast/ast.hh"
+#include "ast/parser.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/format/formatter.hh"
 #include "driver/cmd/format/options.hh"
@@ -126,7 +126,7 @@ namespace {
 
 // What the formatter's meaning check says about `formatted` standing in for `source`
 [[nodiscard]] auto difference(std::string_view source, std::string_view formatted) -> std::string {
-    syntax::parser parser{source};
+    ast::parser    parser{source};
     ghoti::arena   arena;
     ast::AST       ast;
     REQUIRE(parser.consume(ast, arena).empty());

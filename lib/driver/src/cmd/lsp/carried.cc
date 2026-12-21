@@ -9,12 +9,12 @@
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
 
-#include "compiler/ast/ast.hh"
-#include "compiler/ast/id.hh"
-#include "compiler/module/module.hh"
-#include "compiler/module/text_shift.hh"
-#include "compiler/sema/error.hh"
-#include "compiler/sema/index.hh"
+#include "ast/ast.hh"
+#include "ast/id.hh"
+#include "module/module.hh"
+#include "module/sema/error.hh"
+#include "module/sema/index.hh"
+#include "module/text_shift.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {

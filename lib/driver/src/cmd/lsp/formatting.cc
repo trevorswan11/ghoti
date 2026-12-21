@@ -11,10 +11,10 @@
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 
-#include "compiler/arena.hh"
-#include "compiler/ast/ast.hh"
-#include "compiler/ast/formatter.hh"
-#include "compiler/syntax/parser.hh"
+#include "support/arena.hh"
+#include "ast/ast.hh"
+#include "ast/formatter.hh"
+#include "ast/parser.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 
@@ -77,7 +77,7 @@ namespace {
 // Skips `ghoti fmt`'s post-format reparse check; the editor previews edits before saving
 [[nodiscard]] auto format_document(std::string_view source_code, formatting_options opts)
     -> stdx::option<std::string> {
-    syntax::parser parser{source_code};
+    ast::parser    parser{source_code};
     ghoti::arena   arena;
     ast::AST       ast;
     if (!parser.consume(ast, arena).empty()) { return stdx::none; }
@@ -92,7 +92,7 @@ struct root_lines {
 
 // A parsed text and its top-level declarations' lines, or none when it doesn't parse
 [[nodiscard]] auto roots_of(std::string_view text) -> stdx::option<std::vector<root_lines>> {
-    syntax::parser parser{text};
+    ast::parser    parser{text};
     ghoti::arena   arena;
     ast::AST       ast;
     if (!parser.consume(ast, arena).empty()) { return stdx::none; }

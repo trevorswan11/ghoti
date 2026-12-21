@@ -8,7 +8,8 @@
 #include <fmt/format.h>
 #include <stdx/types.hh>
 
-#include "compiler/codegen/target.hh"
+#include "codegen/target.hh"
+#include "target/triple.hh"
 #include "driver/clap/error.hh"
 #include "driver/clap/parser.hh"
 #include "driver/cmd/build/object.hh"
@@ -28,7 +29,7 @@ TEST_CASE("targets lists the host, the linked architectures and common triples")
     REQUIRE(cmd.execute());
 
     const auto text{out.view()};
-    CHECK(text.contains(fmt::format("Host target: {}", codegen::host_triple())));
+    CHECK(text.contains(fmt::format("Host target: {}", target::host_triple())));
     CHECK(text.contains("  x86_64 "));
     CHECK(text.contains("  aarch64 "));
     CHECK(text.contains("  x86_64-unknown-linux-gnu\n"));
@@ -80,7 +81,7 @@ TEST_CASE("targets and env print JSON for a program to read") {
         cmd::targets_cmd cmd{{.json = true}, err, out};
         REQUIRE(cmd.execute());
         const auto parsed = UNWRAP(lsp::json::parse(out.view()));
-        CHECK(parsed.value("host", "") == codegen::host_triple());
+        CHECK(parsed.value("host", "") == target::host_triple());
         CHECK(parsed.member("architectures").size() > 4);
         CHECK(parsed.member("architectures")[usize{0}].contains("description"));
         CHECK(parsed.member("operating_systems").dump().contains("\"linux\""));
@@ -107,14 +108,14 @@ TEST_CASE("targets and env print JSON for a program to read") {
         REQUIRE(all.execute());
         const auto parsed = UNWRAP(lsp::json::parse(out.view()));
         CHECK(parsed.value("version", "") == GHOTI_VERSION_STR);
-        CHECK(parsed.value("host", "") == codegen::host_triple());
+        CHECK(parsed.value("host", "") == target::host_triple());
         CHECK(parsed.contains("cache_dir"));
         CHECK(parsed.value("local_cache_dir", "").ends_with(".ghoti-cache"));
 
         std::ostringstream one;
         cmd::env_cmd       named{{"host"}, err, one, true};
         REQUIRE(named.execute());
-        CHECK(one.view() == fmt::format("{{\"host\":\"{}\"}}\n", codegen::host_triple()));
+        CHECK(one.view() == fmt::format("{{\"host\":\"{}\"}}\n", target::host_triple()));
 
         std::ostringstream none;
         cmd::env_cmd       wrong{{"nonsense"}, err, none, true};
@@ -133,7 +134,7 @@ TEST_CASE("env prints the compiler's configuration") {
         const auto text{out.view()};
         CHECK(text.starts_with(fmt::format("version={}\n", GHOTI_VERSION_STR)));
         CHECK(text.contains(fmt::format("llvm_version={}\n", codegen::llvm_version())));
-        CHECK(text.contains(fmt::format("host={}\n", codegen::host_triple())));
+        CHECK(text.contains(fmt::format("host={}\n", target::host_triple())));
         CHECK(text.contains("std="));
         CHECK(text.contains("std.gh\n"));
         CHECK(text.contains("compiler_rt="));
@@ -142,7 +143,7 @@ TEST_CASE("env prints the compiler's configuration") {
     SECTION("Named entries print bare values in the order asked") {
         cmd::env_cmd cmd{{"host", "version"}, err, out};
         REQUIRE(cmd.execute());
-        CHECK(out.view() == fmt::format("{}\n{}\n", codegen::host_triple(), GHOTI_VERSION_STR));
+        CHECK(out.view() == fmt::format("{}\n{}\n", target::host_triple(), GHOTI_VERSION_STR));
     }
 
     SECTION("An unknown name is an error") {

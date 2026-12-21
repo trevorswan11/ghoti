@@ -17,18 +17,18 @@
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 
-#include "compiler/ast/attribute_docs.hh"
-#include "compiler/ast/attributes.hh"
-#include "compiler/ast/expression.hh"
-#include "compiler/ast/id.hh"
-#include "compiler/ast/statement.hh"
-#include "compiler/module/module.hh"
-#include "compiler/sema/index.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/names.hh"
-#include "compiler/syntax/builtins.hh"
-#include "compiler/syntax/keywords.hh"
-#include "compiler/syntax/token_type.hh"
+#include "ast/attribute_docs.hh"
+#include "ast/attributes.hh"
+#include "ast/expression.hh"
+#include "ast/id.hh"
+#include "ast/statement.hh"
+#include "module/module.hh"
+#include "module/sema/index.hh"
+#include "syntax/builtins.hh"
+#include "syntax/keywords.hh"
+#include "syntax/token_type.hh"
+#include "types/names.hh"
+#include "types/type.hh"
 #include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/resolve.hh"
@@ -59,7 +59,7 @@ auto completion_kind_of(const mod::module_t& module, const ast::decl_stmt& decl)
 // Whether analysis found the name at `name` to stand for a type
 [[nodiscard]] static auto is_type_valued(const mod::module_t& module, ast::node_id name) -> bool {
     const auto type{module.get_sema_type_opt(name)};
-    return type && type->get_kind() == sema::type_kind::TYPE;
+    return type && type->get_kind() == types::type_kind::TYPE;
 }
 
 auto declares_type(const mod::module_t& module, const ast::decl_stmt& decl) -> bool {
@@ -91,9 +91,9 @@ constexpr auto COMMON_INTEGERS{std::to_array<std::string_view>(
     {"i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128"})};
 
 // Whether analysis typed the name at `name` as exactly `expected`
-[[nodiscard]] auto is_typed_as(const mod::module_t&            module,
-                               ast::node_id                    name,
-                               stdx::option<const sema::type&> expected) -> bool {
+[[nodiscard]] auto is_typed_as(const mod::module_t&             module,
+                               ast::node_id                     name,
+                               stdx::option<const types::type&> expected) -> bool {
     const auto type{module.get_sema_type_opt(name)};
     return expected && type && &*type == &*expected;
 }
@@ -186,10 +186,10 @@ enum class name_place : u8 {
 }
 
 // Every local name a bare identifier at `target` can stand for, a shadowed one left out
-auto local_scope_completions(const mod::module_t&            module,
-                             source_location                 target,
-                             bool                            types_only = false,
-                             stdx::option<const sema::type&> expected   = stdx::none) -> json {
+auto local_scope_completions(const mod::module_t&             module,
+                             source_location                  target,
+                             bool                             types_only = false,
+                             stdx::option<const types::type&> expected   = stdx::none) -> json {
     auto                                           out = json::array();
     ankerl::unordered_dense::set<std::string_view> named;
     for (const auto s : module.index.symbols().visible_at(module, target)) {
@@ -296,11 +296,11 @@ auto attribute_context_at(std::string_view source, source_location target)
 
 namespace {
 
-using type_ref = stdx::option<const sema::type&>;
+using type_ref = stdx::option<const types::type&>;
 
 // A pattern position's type with any reference looked through, as patterns look through one
-[[nodiscard]] auto matched_type(const sema::type& type) -> type_ref {
-    if (const auto ref{type.get_data().as_opt<sema::types::reference>()}) {
+[[nodiscard]] auto matched_type(const types::type& type) -> type_ref {
+    if (const auto ref{type.get_data().as_opt<types::reference>()}) {
         return type_ref{ref->underlying};
     }
     return type_ref{type};
@@ -416,10 +416,10 @@ class pattern_walk {
 
         // An array's element, or a struct's field
         if (!type) { return {stdx::none, stdx::none}; }
-        if (const auto arr{type->get_data().as_opt<sema::types::array>()}) {
+        if (const auto arr{type->get_data().as_opt<types::array>()}) {
             return {entry, matched_type(arr->underlying)};
         }
-        if (const auto st{type->get_data().as_opt<sema::types::struct_t>()}; st && name) {
+        if (const auto st{type->get_data().as_opt<types::struct_t>()}; st && name) {
             return {entry, field_type(*st, *name)};
         }
         return {stdx::none, stdx::none};
@@ -428,7 +428,7 @@ class pattern_walk {
     // The payload pattern of `.name(p)` holding the target, and the type it matches
     [[nodiscard]] auto payload_at(const ast::call_expr& call, type_ref type) const
         -> stdx::option<std::pair<ast::node_id, type_ref>> {
-        const auto ut{type ? type->get_data().as_opt<sema::types::union_t>() : stdx::none};
+        const auto ut{type ? type->get_data().as_opt<types::union_t>() : stdx::none};
         if (!ut) { return stdx::none; }
 
         const ast::node_id             callee{call.function};
@@ -465,9 +465,9 @@ class pattern_walk {
     const auto type{pattern_walk{module, target}.type_at()};
     if (!type) { return nullptr; }
     gsl::span<const std::string_view> names;
-    if (const auto ut{type->get_data().as_opt<sema::types::union_t>()}) {
+    if (const auto ut{type->get_data().as_opt<types::union_t>()}) {
         names = ut->field_names;
-    } else if (const auto et{type->get_data().as_opt<sema::types::enum_t>()}) {
+    } else if (const auto et{type->get_data().as_opt<types::enum_t>()}) {
         names = et->variant_names;
     } else {
         return nullptr;
@@ -503,7 +503,7 @@ auto completion_items(const mod::module_t& module, source_location target) -> js
 
 auto expected_argument_type(const mod::module_manager& manager,
                             const mod::module_t&       module,
-                            source_location            target) -> stdx::option<const sema::type&> {
+                            source_location            target) -> stdx::option<const types::type&> {
     const auto call{call_context_at(std::string_view{module.source}, target)};
     if (!call) { return stdx::none; }
     std::vector<std::string_view> path;
@@ -523,10 +523,10 @@ auto expected_argument_type(const mod::module_manager& manager,
     return owner.get_sema_type_opt(ast::node_id{fn->parameters[call->active_parameter].name});
 }
 
-auto completion_items(const mod::module_t&            module,
-                      source_location                 target,
-                      const completion_context&       context,
-                      stdx::option<const sema::type&> expected) -> json {
+auto completion_items(const mod::module_t&             module,
+                      source_location                  target,
+                      const completion_context&        context,
+                      stdx::option<const types::type&> expected) -> json {
     PROFILE_FUNCTION();
     if (context.place == completion_place::NOWHERE ||
         context.place == completion_place::IMPORT_PATH) {
@@ -692,10 +692,10 @@ auto symbol_of_data(const mod::module_manager& manager, json_view data)
     return sema::index::symbol_ref{.owner = owner.get(), .name = symbol->name};
 }
 
-auto resolve_completion(const mod::module_manager& manager,
-                        const sema::type_name_map& type_names,
-                        json_view                  item,
-                        bool                       markdown) -> json {
+auto resolve_completion(const mod::module_manager&  manager,
+                        const types::type_name_map& type_names,
+                        json_view                   item,
+                        bool                        markdown) -> json {
     PROFILE_FUNCTION();
     json       out{item};
     const auto data{item.member("data")};

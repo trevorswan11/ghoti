@@ -15,19 +15,20 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
-#include "compiler/ast/ast.hh"
-#include "compiler/ast/expression.hh"
-#include "compiler/ast/id.hh"
-#include "compiler/ast/kind.hh"
-#include "compiler/ast/statement.hh"
-#include "compiler/ip/pool.hh"
-#include "compiler/module/module.hh"
-#include "compiler/sema/astgen/astgen.hh"
-#include "compiler/sema/cfg_evaluator.hh"
-#include "compiler/sema/context.hh"
-#include "compiler/sema/error.hh"
-#include "compiler/sema/sema.hh"
-#include "compiler/sema/type.hh"
+#include "ast/ast.hh"
+#include "ast/expression.hh"
+#include "ast/id.hh"
+#include "ast/kind.hh"
+#include "ast/statement.hh"
+#include "codegen/backend_hooks.hh"
+#include "module/module.hh"
+#include "module/sema/error.hh"
+#include "sema/astgen/astgen.hh"
+#include "sema/cfg_evaluator.hh"
+#include "sema/context.hh"
+#include "sema/sema.hh"
+#include "types/ip/pool.hh"
+#include "types/type.hh"
 #include "driver/clap/error.hh"
 #include "ghoti/config.h"
 #include "support/diagnostic.hh"
@@ -148,7 +149,7 @@ auto check_literal(const ast::AST& ast, ast::node_id node, std::vector<ast::node
 
 auto value::field(std::string_view name) const -> stdx::option<value> {
     const auto fields{data().as_opt<ip::aggregate_value>()};
-    const auto shape{type ? type->get_data().as_opt<sema::types::struct_t>() : stdx::none};
+    const auto shape{type ? type->get_data().as_opt<types::struct_t>() : stdx::none};
     if (!fields || !shape) { return stdx::none; }
     const auto found{std::ranges::find(shape->field_names, name)};
     if (found == shape->field_names.end()) { return stdx::none; }
@@ -161,10 +162,10 @@ auto value::items() const -> std::vector<value> {
     std::vector<value> out;
     const auto         elements{data().as_opt<ip::aggregate_value>()};
     if (!elements || !type) { return out; }
-    stdx::option<const sema::type&> element;
-    if (const auto slice{type->get_data().as_opt<sema::types::slice>()}) {
+    stdx::option<const types::type&> element;
+    if (const auto slice{type->get_data().as_opt<types::slice>()}) {
         element.emplace(slice->underlying);
-    } else if (const auto array{type->get_data().as_opt<sema::types::array>()}) {
+    } else if (const auto array{type->get_data().as_opt<types::array>()}) {
         element.emplace(array->underlying);
     }
     for (const auto& each : elements->elements) {
@@ -193,7 +194,7 @@ auto value::number() const -> stdx::option<u64> {
 
 auto value::enumerator() const -> std::string_view {
     if (const auto named{data().as_opt<ip::enum_value>()}) { return named->name; }
-    const auto shape{type ? type->get_data().as_opt<sema::types::enum_t>() : stdx::none};
+    const auto shape{type ? type->get_data().as_opt<types::enum_t>() : stdx::none};
     const auto ordinal{
         data().visit([](i64 v) -> stdx::option<usize> { return static_cast<usize>(v); },
                      [](u64 v) -> stdx::option<usize> { return static_cast<usize>(v); },
@@ -204,7 +205,7 @@ auto value::enumerator() const -> std::string_view {
 
 auto value::variant() const -> std::pair<std::string_view, stdx::option<value>> {
     const auto held{data().as_opt<ip::union_value>()};
-    const auto shape{type ? type->get_data().as_opt<sema::types::union_t>() : stdx::none};
+    const auto shape{type ? type->get_data().as_opt<types::union_t>() : stdx::none};
     if (!held || !shape) { return {}; }
     const auto found{std::ranges::find(shape->field_names, held->active_field)};
     if (found == shape->field_names.end() || held->payload.empty()) {
@@ -218,7 +219,7 @@ auto value::variant() const -> std::pair<std::string_view, stdx::option<value>> 
 
 auto value::some() const -> stdx::option<value> {
     const auto held{data().as_opt<ip::union_value>()};
-    const auto shape{type ? type->get_data().as_opt<sema::types::union_t>() : stdx::none};
+    const auto shape{type ? type->get_data().as_opt<types::union_t>() : stdx::none};
     if (!held || !shape || held->active_field != "some" || held->payload.empty()) {
         return stdx::none;
     }
@@ -251,7 +252,7 @@ auto value::texts_of(std::string_view name) const -> std::vector<std::string> {
 
 data_file::data_file(data_kind kind, std::ostream& error_stream)
     : kind_{kind}, error_stream_{error_stream}, manager_{loader_},
-      ctx_{manager_, error_stream, true} {}
+      ctx_{manager_, error_stream, true, codegen::llvm_backend_hooks()} {}
 
 auto data_file::check_shape(sema::diagnostics& found) const -> stdx::option<shape> {
     const auto& module{*module_};

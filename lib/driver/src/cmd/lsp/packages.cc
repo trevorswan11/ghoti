@@ -14,8 +14,9 @@
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
 
-#include "compiler/codegen/target.hh"
-#include "compiler/module/stdlib.hh"
+#include "codegen/target.hh"
+#include "module/stdlib.hh"
+#include "target/triple.hh"
 #include "driver/cmd/build/options.hh"
 #include "driver/cmd/lsp/analysis_config.hh"
 #include "driver/package/graph.hh"
@@ -63,7 +64,7 @@ auto with_packages(analysis_config              config,
     std::ostringstream said;
     auto               manifest{package::load(*found, said)};
     if (!manifest) { return {.config = std::move(config), .problems = plain(said.str())}; }
-    const auto target{codegen::target_facts::resolve(
+    const auto target{target::target_facts::resolve(
         config.target ? stdx::option<std::string_view>{*config.target} : stdx::none)};
     // A script is never run from an editor, which reads what the last build's script answered
     const bool scripted{manifest->build_script.has_value()};

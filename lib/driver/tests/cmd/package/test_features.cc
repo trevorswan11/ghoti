@@ -11,7 +11,7 @@
 #include <fmt/format.h>
 #include <stdx/types.hh>
 
-#include "compiler/codegen/llvm_scope.hh"
+#include "codegen/llvm_scope.hh"
 #include "driver/clap/parser.hh"
 #include "driver/cmd/build/analyze.hh"
 #include "driver/cmd/package.hh"

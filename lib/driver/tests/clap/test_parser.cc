@@ -14,9 +14,10 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/codegen/opt_level.hh"
-#include "compiler/codegen/target.hh"
-#include "compiler/sema/context.hh"
+#include "codegen/opt_level.hh"
+#include "codegen/target.hh"
+#include "sema/context.hh"
+#include "target/options.hh"
 #include "driver/clap/error.hh"
 #include "driver/clap/parser.hh"
 #include "driver/cmd/build/analyze.hh"
@@ -60,7 +61,7 @@ TEST_CASE("build-obj subcommand parser") {
             fmt::format("ghoti-out/main{}",
                         codegen::get_default_output_extension(codegen::output_type::OBJECT))};
         CHECK(opts.output_path == expected_default);
-        CHECK(opts.opt_opts.level == codegen::opt_level::O0);
+        CHECK(opts.opt_opts.level == target::opt_level::O0);
     }
 
     SECTION("Explicit output path") {
@@ -115,7 +116,7 @@ TEST_CASE("build-obj subcommand parser") {
             auto&        build_cmd{UNWRAP(cmd->as_opt<cmd::build_obj>())};
             const auto&  opts{build_cmd.get_opts()};
             CHECK(opts.mode == sema::optimize_mode::DEBUG);
-            CHECK(opts.opt_opts.level == codegen::opt_level::O0);
+            CHECK(opts.opt_opts.level == target::opt_level::O0);
         }
 
         SECTION("Each release mode picks its optimization level") {
@@ -127,9 +128,9 @@ TEST_CASE("build-obj subcommand parser") {
                 auto&        build_cmd{UNWRAP(cmd->as_opt<cmd::build_obj>())};
                 return build_cmd.get_opts().opt_opts.level;
             }};
-            CHECK(level_for("--mode", "release_safe") == codegen::opt_level::O2);
-            CHECK(level_for("--mode", "release_fast") == codegen::opt_level::O3);
-            CHECK(level_for("-M", "release_small") == codegen::opt_level::Oz);
+            CHECK(level_for("--mode", "release_safe") == target::opt_level::O2);
+            CHECK(level_for("--mode", "release_fast") == target::opt_level::O3);
+            CHECK(level_for("-M", "release_small") == target::opt_level::Oz);
         }
 
         SECTION("Pass debugging and timing flags") {
@@ -266,7 +267,7 @@ TEST_CASE("build-exe subcommand parser") {
         const auto& opts{build_cmd.get_opts()};
         CHECK(opts.input_path == "src/main.gh");
         CHECK(opts.output_path == "bin/myprog");
-        CHECK(opts.opt_opts.level == codegen::opt_level::O0);
+        CHECK(opts.opt_opts.level == target::opt_level::O0);
     }
 }
 
@@ -465,7 +466,7 @@ TEST_CASE("build-lib subcommand parser") {
             "ghoti-out/lib{}",
             codegen::get_default_output_extension(codegen::output_type::STATIC_LIBRARY))};
         CHECK(opts.output_path == expected_default);
-        CHECK(opts.opt_opts.level == codegen::opt_level::O0);
+        CHECK(opts.opt_opts.level == target::opt_level::O0);
         CHECK_FALSE(opts.dynamic);
     }
 

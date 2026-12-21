@@ -11,9 +11,10 @@
 #include <fmt/base.h>
 #include <fmt/ostream.h>
 
-#include "compiler/codegen/llvm_scope.hh"
-#include "compiler/codegen/opt_level.hh"
-#include "compiler/codegen/target.hh"
+#include "codegen/llvm_scope.hh"
+#include "codegen/opt_level.hh"
+#include "codegen/target.hh"
+#include "target/options.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/object.hh"
 #include "driver/cmd/build/options.hh"
@@ -52,8 +53,8 @@ TEST_CASE("build_obj command execution") {
             )");
         }
 
-        codegen::target_options    target_opts{.level = codegen::opt_level::O2};
-        codegen::optimizer_options opt_opts{.level = codegen::opt_level::O2};
+        target::target_options     target_opts{.level = target::opt_level::O2};
+        codegen::optimizer_options opt_opts{.level = target::opt_level::O2};
 
         cmd::build_obj cmd{{
             .input_path  = src_file,
@@ -80,11 +81,11 @@ TEST_CASE("build_obj command execution") {
             )");
         }
 
-        codegen::target_options target_opts{
+        target::target_options target_opts{
             .triple_str = "x86_64-unknown-linux-gnu",
-            .level      = codegen::opt_level::O2,
+            .level      = target::opt_level::O2,
         };
-        codegen::optimizer_options opt_opts{.level = codegen::opt_level::O2};
+        codegen::optimizer_options opt_opts{.level = target::opt_level::O2};
 
         cmd::build_obj cmd{{
             .input_path  = src_file,
@@ -370,7 +371,7 @@ TEST_CASE("build_obj reports an assembler error in inline asm instead of exiting
         )");
     }
 
-    codegen::target_options target_opts{.triple_str = "x86_64-unknown-linux-gnu"};
+    target::target_options  target_opts{.triple_str = "x86_64-unknown-linux-gnu"};
     cmd::build_obj          cmd{
         {.input_path = src_file, .output_path = obj_file, .target_opts = target_opts}};
     CHECK(UNWRAP_ERR(cmd.execute()) == clap::error::COMPILATION_FAILED);

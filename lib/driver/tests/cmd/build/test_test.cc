@@ -4,8 +4,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/ostream.h>
 
-#include "compiler/codegen/llvm_scope.hh"
-#include "compiler/codegen/target.hh"
+#include "codegen/llvm_scope.hh"
+#include "codegen/target.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/test.hh"
 #include "support/path_utils.hh"
