@@ -45,8 +45,7 @@ class backend_hooks {
                                                stdx::option<std::string_view> triple) const
         -> bool = 0;
 
-    // The CPU `target_opts` generates code for and the features it enables, or why it can't be
-    // resolved
+    // The CPU `target_opts` builds for and the features it enables, or why it can't be resolved
     [[nodiscard]] virtual auto resolve_target_cpu(const target::target_options& target_opts) const
         -> stdx::result<target::target_cpu, std::string> = 0;
 
