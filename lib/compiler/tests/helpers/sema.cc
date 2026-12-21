@@ -24,6 +24,7 @@
 #include "compiler/module/module.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/syntax/error.hh"
+#include "compiler/target/options.hh"
 #include "fmt/base.h"
 #include "helpers/analysis.hh"
 #include "helpers/common.hh"
@@ -40,8 +41,8 @@ sema_test_context::sema_test_context(const std::vector<mock_file>&  imports,
                error_stream,
                false,
                codegen::llvm_backend_hooks(),
-               codegen::target_options{.triple_str = target_triple.transform(
-                                           [](std::string_view s) { return std::string{s}; })}},
+               target::target_options{.triple_str = target_triple.transform(
+                                          [](std::string_view s) { return std::string{s}; })}},
       root_mod{[&] -> auto& {
           loader->add(root_path, std::string{input});
           for (const auto& mock : imports) {

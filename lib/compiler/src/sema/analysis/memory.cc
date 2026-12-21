@@ -21,7 +21,6 @@
 #include "callables.hh"
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
-#include "compiler/codegen/target.hh"
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/layout.hh"
@@ -37,6 +36,7 @@
 #include "compiler/sema/fixes.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
+#include "compiler/target/layout.hh"
 #include "compiler/types/alignment.hh"
 #include "compiler/types/conversions.hh"
 #include "compiler/types/ip/index.hh"
@@ -1046,7 +1046,7 @@ auto analyzer::type_heap_block(const ip::memory_value& memory,
     if (pointee.get_kind() == types::type_kind::OPAQUE) { return pool.intern(memory, target); }
 
     TRY(layout_ready(pointee, src));
-    const auto layout{codegen::type_layout::resolve(ctx.target_opts.triple_str)};
+    const auto layout{ghoti::target::type_layout::resolve(ctx.target_opts.triple_str)};
     const u64  size{gir::size_of(pointee, layout)};
     const u64  alignment{gir::align_of(pointee, layout)};
     const auto name{ctx.type_display_name(pointee)};

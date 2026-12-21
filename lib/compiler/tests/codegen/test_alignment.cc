@@ -10,6 +10,7 @@
 
 #include "compiler/codegen/opt_level.hh"
 #include "compiler/module/sema/error.hh"
+#include "compiler/target/options.hh"
 #include "helpers/analysis_run.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
@@ -158,7 +159,7 @@ TEST_CASE("A pointer stepped by `n` keeps only the alignment the step leaves it 
         pub const back = fn(p: ^align(16) u32): u32 { return *(p - 2); };
         pub const any = fn(p: ^align(16) u16, n: usize): u16 { return *(p + n); };
     )")};
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = codegen::opt_level::O0}))};
+    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
     const auto ir{helpers::ir_text(*llvm_mod)};
     INFO(ir);
     CHECK(ir.contains("load i32, ptr %ptr.step, align 4"));

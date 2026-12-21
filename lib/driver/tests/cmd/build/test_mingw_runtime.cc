@@ -11,6 +11,7 @@
 #include "compiler/codegen/linker.hh"
 #include "compiler/codegen/llvm_scope.hh"
 #include "compiler/codegen/target.hh"
+#include "compiler/target/options.hh"
 #include "driver/cmd/build/executable.hh"
 #include "driver/cmd/build/library.hh"
 #include "driver/cmd/build/object.hh"
@@ -87,7 +88,7 @@ auto run_with_runtime(const stdx::option<std::filesystem::path>& mingw_dir,
     CAPTURE(counter);
     codegen::llvm_scope           scope;
     tempdir                       dir{"mingw_runtime_e2e"};
-    const codegen::target_options target_opts{.triple_str = std::string{TRIPLE}};
+    const target::target_options  target_opts{.triple_str = std::string{TRIPLE}};
     dir.write("fromc.c", LIBRARY);
     dir.write("main.gh", counter == "none" ? PROGRAM : COUNTED_PROGRAM);
     dir.write("counter.gh", COUNTER);

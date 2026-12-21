@@ -8,6 +8,7 @@
 
 #include "compiler/codegen/llvm_scope.hh"
 #include "compiler/codegen/opt_level.hh"
+#include "compiler/target/options.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
@@ -20,7 +21,7 @@ namespace {
     codegen::llvm_scope scope;
     llvm::LLVMContext   context;
     auto                ctx{helpers::checked_program(source)};
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = codegen::opt_level::O0}))};
+    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
     return helpers::ir_text(*llvm_mod);
 }
 

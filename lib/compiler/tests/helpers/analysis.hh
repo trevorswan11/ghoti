@@ -22,12 +22,13 @@
 #include "compiler/sema/context.hh"
 #include "compiler/sema/sema.hh"
 #include "compiler/sema/warnings.hh"
+#include "compiler/target/options.hh"
 
 namespace ghoti::tests::helpers {
 
 // The build a program is analyzed for
 struct analysis_settings {
-    codegen::target_options target_opts{};
+    target::target_options  target_opts{};
     bool                    runtime_safety{true};
     bool                    testing{false};
     sema::optimize_mode     build_mode{sema::optimize_mode::DEBUG};

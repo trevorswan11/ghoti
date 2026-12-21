@@ -1,4 +1,5 @@
 #include "compiler/codegen/windows_tls.hh"
+#include "compiler/target/options.hh"
 
 #include <algorithm>
 #include <filesystem>
@@ -76,7 +77,8 @@ auto add_windows_tls_directory(llvm::Module& module) -> void {
     if (has_tls) { define_tls_directory(module, llvm::GlobalValue::WeakAnyLinkage); }
 }
 
-auto write_windows_tls_archive(const target_options& target_opts, const std::filesystem::path& dir)
+auto write_windows_tls_archive(const target::target_options& target_opts,
+                               const std::filesystem::path&  dir)
     -> stdx::result<std::filesystem::path, diagnostic> {
     const auto        machine{TRY(create_target_machine(target_opts))};
     llvm::LLVMContext context;

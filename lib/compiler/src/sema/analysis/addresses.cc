@@ -11,7 +11,6 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
-#include "compiler/codegen/target.hh"
 #include "compiler/gir/module.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/sema/analysis/analyzer.hh"
@@ -19,6 +18,7 @@
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/target/triple.hh"
 #include "compiler/types/conversions.hh"
 #include "compiler/types/ip/index.hh"
 #include "compiler/types/ip/pool.hh"
@@ -107,8 +107,8 @@ auto addresses::read_address(const ip::address_value& address, types::type& want
     const auto width{a_.bit_width(want)};
     if (!width) { return stdx::none; }
     const auto size{heap_bytes{a_}.byte_size(want)};
-    const bool little{
-        codegen::target_facts::resolve(a_.comp_.ctx().target_opts.triple_str).endian == "little"};
+    const bool little{target::target_facts::resolve(a_.comp_.ctx().target_opts.triple_str).endian ==
+                      "little"};
     big_int bits{};
     u64     covered{0};
     for (const auto element : elements) {

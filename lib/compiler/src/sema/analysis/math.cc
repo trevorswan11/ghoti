@@ -19,7 +19,6 @@
 
 #include "arith.hh"
 #include "calls.hh"
-#include "compiler/codegen/target.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/layout.hh"
 #include "compiler/gir/semantics.hh"
@@ -31,6 +30,7 @@
 #include "compiler/sema/context.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
+#include "compiler/target/layout.hh"
 #include "compiler/types/conversions.hh"
 #include "compiler/types/ip/index.hh"
 #include "compiler/types/ip/pool.hh"
@@ -976,7 +976,7 @@ auto math::buffer_view(ref arg_ref, const operand& given, u32 role, const source
     auto&      ctx{a_.comp_.ctx()};
     auto&      usize_type{a_.builtin(types::type_kind::USIZE)};
     auto&      byte_ptr{ctx.get_pointer(types::mut::MUTABLE, ctx.get_int(8, false))};
-    const auto layout{codegen::type_layout::resolve(ctx.target_opts.triple_str)};
+    const auto layout{target::type_layout::resolve(ctx.target_opts.triple_str)};
     auto&      type{a_.type_of(given)};
     const auto immutable{[&] {
         if (role == MEM_VIEW_RANGE) {

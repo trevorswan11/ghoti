@@ -12,6 +12,8 @@
 #include "compiler/codegen/soft_f80.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/module/sema/error.hh"
+#include "compiler/target/options.hh"
+#include "compiler/target/triple.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
@@ -77,10 +79,10 @@ export let mut third: f80 = 1.0 / 3.0;
 )"};
 
 [[nodiscard]] auto
-emit_for(std::string_view source, std::string_view triple, codegen::opt_level level, bool assembly)
+emit_for(std::string_view source, std::string_view triple, target::opt_level level, bool assembly)
     -> std::string {
     auto                             ctx{helpers::program(source, {}, triple)};
-    const codegen::target_options    target_opts{.triple_str = std::string{triple}, .level = level};
+    const target::target_options     target_opts{.triple_str = std::string{triple}, .level = level};
     const codegen::optimizer_options opt_opts{.level = level};
     return UNWRAP(helpers::emit_library_text(*ctx, target_opts, opt_opts, assembly));
 }
@@ -95,7 +97,7 @@ TEST_CASE("f80 is accepted on every target") {
 }
 
 TEST_CASE("f80 operations off x86 lower to compiler_rt calls") {
-    const auto ir{emit_for(operations, "aarch64-unknown-linux-gnu", codegen::opt_level::O0, false)};
+    const auto ir{emit_for(operations, "aarch64-unknown-linux-gnu", target::opt_level::O0, false)};
     CHECK_FALSE(ir.contains("x86_fp80"));
     for (const std::string_view call : {
              "call i80 @__addxf3(i80",
@@ -146,7 +148,7 @@ TEST_CASE("f80 compiles to native code on targets without x87") {
                                "riscv64-unknown-linux-gnu",
                                "arm-unknown-linux-gnueabihf",
                                "wasm32-unknown-unknown")};
-    const auto level{GENERATE(codegen::opt_level::O0, codegen::opt_level::O2)};
+    const auto level{GENERATE(target::opt_level::O0, target::opt_level::O2)};
     const auto assembly{emit_for(operations, triple, level, true)};
     CHECK(assembly.contains("__addxf3"));
     CHECK(assembly.contains("__ltxf2"));
@@ -164,7 +166,7 @@ TEST_CASE("a conversion between any float and an integer wider than 128 bits com
         };
     )"};
 
-    const auto ir{emit_for(source, "aarch64-unknown-linux-gnu", codegen::opt_level::O0, false)};
+    const auto ir{emit_for(source, "aarch64-unknown-linux-gnu", target::opt_level::O0, false)};
     for (const std::string_view call : {
              "call double @__floateidf(ptr",
              "call float @__floatuneisf(ptr",
@@ -182,10 +184,10 @@ TEST_CASE("a conversion between any float and an integer wider than 128 bits com
                                           "riscv32-unknown-linux-gnu",
                                           "arm-unknown-linux-gnueabihf",
                                           "wasm32-unknown-unknown"}) {
-        CHECK(emit_for(source, triple, codegen::opt_level::O2, true).contains("__fixdfei"));
+        CHECK(emit_for(source, triple, target::opt_level::O2, true).contains("__fixdfei"));
     }
-    CHECK(codegen::is_compiler_rt_symbol(
-        codegen::resolve_target_triple("aarch64-unknown-linux-gnu"), "__floateisf"));
+    CHECK(codegen::is_compiler_rt_symbol(target::resolve_target_triple("aarch64-unknown-linux-gnu"),
+                                         "__floateisf"));
 }
 
 TEST_CASE("an aggregate holding an f80 keeps its layout off x86") {
@@ -207,21 +209,21 @@ TEST_CASE("an aggregate holding an f80 keeps its layout off x86") {
         GENERATE_COPY(std::pair{"arm-unknown-linux-gnueabihf", padded},
                       std::pair{"riscv32-unknown-linux-gnu", padded},
                       std::pair{"aarch64-unknown-linux-gnu", std::string_view{"{ i8, i80, i8 }"}})};
-    const auto ir{emit_for(source, triple, codegen::opt_level::O0, false)};
+    const auto ir{emit_for(source, triple, target::opt_level::O0, false)};
     CHECK(ir.contains(layout));
-    CHECK_FALSE(emit_for(source, triple, codegen::opt_level::O2, true).empty());
+    CHECK_FALSE(emit_for(source, triple, target::opt_level::O2, true).empty());
 }
 
 TEST_CASE("x86 keeps its native f80 instructions") {
-    const auto ir{emit_for(operations, "x86_64-unknown-linux-gnu", codegen::opt_level::O0, false)};
+    const auto ir{emit_for(operations, "x86_64-unknown-linux-gnu", target::opt_level::O0, false)};
     CHECK(ir.contains("fadd x86_fp80"));
     CHECK(ir.contains("fcmp olt x86_fp80"));
     CHECK_FALSE(ir.contains("__addxf3"));
 }
 
 TEST_CASE("f80 math off x86 names compiler_rt's routines") {
-    const auto aarch64{codegen::resolve_target_triple("aarch64-unknown-linux-gnu")};
-    const auto x86_64{codegen::resolve_target_triple("x86_64-unknown-linux-gnu")};
+    const auto aarch64{target::resolve_target_triple("aarch64-unknown-linux-gnu")};
+    const auto x86_64{target::resolve_target_triple("x86_64-unknown-linux-gnu")};
     CHECK(codegen::needs_soft_f80(aarch64));
     CHECK_FALSE(codegen::needs_soft_f80(x86_64));
     CHECK(codegen::math_libcall_name(aarch64, math_function::SIN, float_format::X87) == "__sinx");

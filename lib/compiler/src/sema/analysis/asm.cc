@@ -21,7 +21,6 @@
 #include "compiler/ast/id.hh"
 #include "compiler/ast/kind.hh"
 #include "compiler/ast/primitive.hh"
-#include "compiler/codegen/target.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/layout.hh"
 #include "compiler/module/sema/error.hh"
@@ -29,6 +28,8 @@
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/target/layout.hh"
+#include "compiler/target/triple.hh"
 #include "compiler/types/ip/pool.hh"
 #include "compiler/types/type.hh"
 
@@ -182,7 +183,7 @@ auto inline_asm::check_asm_form(const source& src) -> result<void> {
     }
 
     // A COFF object can't relocate a branch against a bare address, which LLVM asserts on
-    const auto triple{codegen::resolve_target_triple(a_.comp_.ctx().target_opts.triple_str)};
+    const auto triple{target::resolve_target_triple(a_.comp_.ctx().target_opts.triple_str)};
     if (triple.isOSBinFormatCOFF() && triple.isX86()) {
         if (const auto stmt{absolute_branch(tmpl)}) {
             return fail(src,
@@ -204,7 +205,7 @@ auto inline_asm::require_register_type(types::type&     type,
     const auto kind{type.get_kind()};
     if (kind != types::type_kind::VOID_ && kind != types::type_kind::NORETURN) {
         TRY(a_.layout_ready(type, src));
-        const auto layout{codegen::type_layout::resolve(a_.comp_.ctx().target_opts.triple_str)};
+        const auto layout{target::type_layout::resolve(a_.comp_.ctx().target_opts.triple_str)};
         if (gir::size_of(type, layout) != 0) { return {}; }
     }
 

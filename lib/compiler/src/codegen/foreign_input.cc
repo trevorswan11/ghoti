@@ -1,4 +1,6 @@
 #include "compiler/codegen/foreign_input.hh"
+#include "compiler/target/options.hh"
+#include "compiler/target/triple.hh"
 
 #include <algorithm>
 #include <array>
@@ -161,7 +163,7 @@ constexpr std::array FOREIGN_LANGUAGES{
 
     TRY(soften_f80(*mod));
     expand_wide_int_arith(*mod);
-    if (opt_options.level != opt_level::O0) {
+    if (opt_options.level != target::opt_level::O0) {
         optimizer_options opts{opt_options};
         opts.target_machine = &target_machine;
         llvm_optimizer optimizer{context};
@@ -326,11 +328,11 @@ auto refused_input(const std::filesystem::path& path, input_kind kind)
                        language != FOREIGN_LANGUAGES.end() ? language->name : "foreign source"sv);
 }
 
-auto compile_foreign_input(const std::filesystem::path& input_path,
-                           input_kind                   kind,
-                           const target_options&        target_opts,
-                           const optimizer_options&     opt_options,
-                           const std::filesystem::path& output_path)
+auto compile_foreign_input(const std::filesystem::path&  input_path,
+                           input_kind                    kind,
+                           const target::target_options& target_opts,
+                           const optimizer_options&      opt_options,
+                           const std::filesystem::path&  output_path)
     -> stdx::result<void, diagnostic> {
     PROFILE_FUNCTION();
     auto target_machine{TRY(create_target_machine(target_opts))};
@@ -345,9 +347,9 @@ auto compile_foreign_input(const std::filesystem::path& input_path,
     return emit_object_file(*mod, *target_machine, output_path, false);
 }
 
-auto foreign_input_dump(const std::filesystem::path& input_path,
-                        const target_options&        target_opts,
-                        const optimizer_options&     opt_options,
+auto foreign_input_dump(const std::filesystem::path&  input_path,
+                        const target::target_options& target_opts,
+                        const optimizer_options&      opt_options,
                         foreign_dump what) -> stdx::result<std::string, diagnostic> {
     PROFILE_FUNCTION();
     auto              target_machine{TRY(create_target_machine(target_opts))};
@@ -368,7 +370,7 @@ auto foreign_input_dump(const std::filesystem::path& input_path,
 }
 
 auto add_input_compiler_rt(extra_linker_options&                  linker_opts,
-                           const target_options&                  target_opts,
+                           const target::target_options&          target_opts,
                            gsl::span<const std::filesystem::path> objects)
     -> stdx::result<void, diagnostic> {
     if (!linker_opts.compiler_rt) { return {}; }
@@ -386,13 +388,13 @@ auto add_input_compiler_rt(extra_linker_options&                  linker_opts,
 }
 
 auto entry_symbol_of(stdx::option<std::string_view> triple_str) -> std::string_view {
-    return resolve_target_triple(triple_str).isOSLinux() ? "_start"sv : "main"sv;
+    return target::resolve_target_triple(triple_str).isOSLinux() ? "_start"sv : "main"sv;
 }
 
 auto link_objects(gsl::span<const std::filesystem::path> objects,
                   const std::filesystem::path&           output_path,
                   output_type                            type,
-                  const target_options&                  target_opts,
+                  const target::target_options&          target_opts,
                   const extra_linker_options& linker_opts) -> stdx::result<void, diagnostic> {
     PROFILE_FUNCTION();
     if (objects.empty()) {
@@ -405,7 +407,7 @@ auto link_objects(gsl::span<const std::filesystem::path> objects,
 
     // Nothing here brings ghoti's entry code, and a linker only warns when there is no entry
     if (type == output_type::EXECUTABLE) {
-        const auto triple{resolve_target_triple(target_opts.triple_str)};
+        const auto triple{target::resolve_target_triple(target_opts.triple_str)};
         const auto entry{entry_symbol_of(target_opts.triple_str)};
         if (defines_symbol(objects, triple, entry) == false) {
             return make_codegen_err(
@@ -421,7 +423,7 @@ auto link_objects(gsl::span<const std::filesystem::path> objects,
     auto effective{linker_opts};
     // With no ghoti entry code among them, a Windows program starts at the inputs' own `main`
     if (type == output_type::EXECUTABLE &&
-        resolve_target_triple(target_opts.triple_str).isOSWindows()) {
+        target::resolve_target_triple(target_opts.triple_str).isOSWindows()) {
         effective.entry = std::string{entry_symbol_of(target_opts.triple_str)};
     }
     TRY(add_input_compiler_rt(effective, target_opts, objects));

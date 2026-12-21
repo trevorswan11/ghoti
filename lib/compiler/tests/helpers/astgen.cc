@@ -12,6 +12,7 @@
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 
+#include "compiler/codegen/backend_hooks.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/module/memory_loader.hh"
 #include "compiler/module/module.hh"
@@ -20,6 +21,7 @@
 #include "compiler/sema/context.hh"
 #include "compiler/sema/uir/dumper.hh"
 #include "compiler/syntax/error.hh"
+#include "compiler/target/triple.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
 #include "support/test.hh"
@@ -32,11 +34,12 @@ astgen_test_context::astgen_test_context(const std::vector<mock_file>& imports,
                                          bool                          testing)
     : loader{stdx::make_box<mod::memory_loader>()}, manager{*loader},
       cfg{.target_opts    = {},
-          .facts          = codegen::target_facts::resolve(stdx::none),
+          .facts          = target::target_facts::resolve(stdx::none),
           .build_mode     = sema::optimize_mode::DEBUG,
           .runtime_safety = true,
           .testing        = testing,
-          .modules        = manager},
+          .modules        = manager,
+          .backend        = &codegen::llvm_backend_hooks()},
       root{[&] -> auto& {
           loader->add(root_path, std::string{input});
           for (const auto& mock : imports) {

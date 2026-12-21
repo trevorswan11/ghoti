@@ -21,7 +21,6 @@
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/statement.hh"
-#include "compiler/codegen/target.hh"
 #include "compiler/gir/builder.hh"
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
@@ -38,6 +37,7 @@
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/frame_types.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/target/layout.hh"
 #include "compiler/types/conversions.hh"
 #include "compiler/types/ip/index.hh"
 #include "compiler/types/ip/pool.hh"
@@ -280,7 +280,7 @@ auto comp::generators::analyze_generator(instance& fn, gir::function& constructo
     DISCARD(resume.add_param("cancelling", boolean));
     if (gen.context) { DISCARD(resume.add_param("cx", *gen.context)); }
     // What the frame keeps is measured to share space, but not a frame that would hold itself
-    const auto layout{codegen::type_layout::resolve(c_.ctx_.target_opts.triple_str)};
+    const auto layout{target::type_layout::resolve(c_.ctx_.target_opts.triple_str)};
     const auto measure{[&](const types::type& type) -> stdx::option<gir::measured> {
         ankerl::unordered_dense::set<const types::type*> seen;
         if (holds_frame(type, *gen.frame) || !measurable(type, seen)) { return stdx::none; }

@@ -16,6 +16,8 @@
 #include "compiler/codegen/opt_level.hh"
 #include "compiler/codegen/runtime_libcalls.hh"
 #include "compiler/codegen/target.hh"
+#include "compiler/target/options.hh"
+#include "compiler/target/triple.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 #include "support/tempfile.hh"
@@ -73,16 +75,16 @@ TEST_CASE("objects reference only compiler_rt, even after the optimizer forms me
                                         "arm-unknown-linux-gnueabihf",
                                         "riscv32-unknown-linux-gnu",
                                         "wasm32-unknown-unknown")};
-    const auto          level{GENERATE(codegen::opt_level::O0, codegen::opt_level::O2)};
+    const auto          level{GENERATE(target::opt_level::O0, target::opt_level::O2)};
     codegen::llvm_scope scope;
     llvm::LLVMContext   context;
     auto                ctx{helpers::checked_program(source)};
 
     tempfile                   obj_file{"test_freestanding.o"};
-    codegen::target_options    target_opts{.triple_str = std::string{triple}, .level = level};
+    target::target_options     target_opts{.triple_str = std::string{triple}, .level = level};
     codegen::optimizer_options opt_opts{.level = level};
     REQUIRE(helpers::emit_object(*ctx, context, obj_file, target_opts, opt_opts));
-    const auto triple_obj{codegen::resolve_target_triple(target_opts.triple_str)};
+    const auto triple_obj{target::resolve_target_triple(target_opts.triple_str)};
     for (const auto& name : runtime_dependencies(obj_file.path)) {
         CHECK(codegen::is_compiler_rt_symbol(triple_obj,
                                              codegen::strip_global_prefix(triple_obj, name)));

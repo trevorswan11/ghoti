@@ -35,6 +35,8 @@
 #include "compiler/module/module.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/module/stdlib.hh"
+#include "compiler/target/options.hh"
+#include "compiler/target/triple.hh"
 #include "ghoti/config.h"
 #include "helpers/analysis.hh"
 #include "helpers/codegen.hh"
@@ -74,7 +76,7 @@ struct lowered {
                                     llvm::LLVMContext& context,
                                     std::string_view   triple_str) -> lowered {
     auto                       ctx{helpers::program(source, {}, triple_str)};
-    codegen::target_options    target_opts{.triple_str = std::string{triple_str}};
+    target::target_options     target_opts{.triple_str = std::string{triple_str}};
     auto                       machine{UNWRAP(codegen::create_target_machine(target_opts))};
     codegen::optimizer_options opt_opts{.target_machine = machine.get()};
     auto mod{UNWRAP(helpers::emit_llvm_ir_executable(*ctx, context, opt_opts))};
@@ -85,7 +87,7 @@ struct lowered {
 [[nodiscard]] auto lower_error_for_triple(helpers::sema_test_context& ctx,
                                           llvm::LLVMContext&          context,
                                           std::string_view triple_str) -> codegen::error {
-    codegen::target_options    target_opts{.triple_str = std::string{triple_str}};
+    target::target_options     target_opts{.triple_str = std::string{triple_str}};
     auto                       machine{UNWRAP(codegen::create_target_machine(target_opts))};
     codegen::optimizer_options opt_opts{.target_machine = machine.get()};
     return UNWRAP_ERR(helpers::emit_llvm_ir_executable(ctx, context, opt_opts)).get_error();
@@ -359,7 +361,7 @@ TEST_CASE("Windows entry wrapper with an args parameter emits valid, verifiable 
     )")};
 
     tempfile                out_file{"test_windows_args_obj"};
-    codegen::target_options target_opts{.triple_str = "x86_64-w64-windows-gnu"};
+    target::target_options  target_opts{.triple_str = "x86_64-w64-windows-gnu"};
     CHECK(helpers::emit_object(*ctx, context, out_file, target_opts));
     CHECK(path_utils::exists(out_file));
 }
@@ -447,7 +449,7 @@ TEST_CASE("Linux executables get a freestanding _start that calls main and exits
     // Run the whole `_start` InlineAsm -> MC -> object -> link path so a bad
     // mnemonic for this arch fails here rather than silently at `build-exe` time.
     auto                    exe_ctx{helpers::program(source, {}, tc.triple)};
-    codegen::target_options exe_target{.triple_str = std::string{tc.triple}};
+    target::target_options  exe_target{.triple_str = std::string{tc.triple}};
     tempfile                exe_file{"test_start_exe"};
     REQUIRE(helpers::emit_executable(*exe_ctx, context, exe_file, exe_target));
     CHECK(path_utils::exists(exe_file));
@@ -528,9 +530,9 @@ TEST_CASE("A Linux arch with no freestanding _start is rejected with a diagnosti
     CHECK(lower_error_for_triple(*ctx, context, "powerpc64le-unknown-linux-gnu") ==
           codegen::error::UNSUPPORTED_TARGET);
     CHECK_FALSE(codegen::can_emit_freestanding_entry(
-        codegen::resolve_target_triple("powerpc64le-unknown-linux-gnu")));
+        target::resolve_target_triple("powerpc64le-unknown-linux-gnu")));
     CHECK(codegen::can_emit_freestanding_entry(
-        codegen::resolve_target_triple("riscv64-unknown-linux-gnu")));
+        target::resolve_target_triple("riscv64-unknown-linux-gnu")));
 }
 
 TEST_CASE("Non-Linux targets keep the crt-provided entry and get no _start") {

@@ -16,6 +16,8 @@
 #include <stdx/types.hh>
 
 #include "compiler/codegen/target.hh"
+#include "compiler/target/cpu.hh"
+#include "compiler/target/triple.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/lsp/json.hh"
 
@@ -23,7 +25,7 @@ namespace ghoti::cmd {
 
 namespace {
 
-auto print_entries(std::ostream& out, const std::vector<codegen::cpu_entry>& entries) -> void {
+auto print_entries(std::ostream& out, const std::vector<target::cpu_entry>& entries) -> void {
     usize width{0};
     for (const auto& entry : entries) { width = std::max(width, entry.name.size()); }
     for (const auto& entry : entries) {
@@ -35,7 +37,7 @@ auto print_entries(std::ostream& out, const std::vector<codegen::cpu_entry>& ent
     }
 }
 
-[[nodiscard]] auto described(const std::vector<codegen::cpu_entry>& entries) -> lsp::json {
+[[nodiscard]] auto described(const std::vector<target::cpu_entry>& entries) -> lsp::json {
     auto list = lsp::json::array();
     for (const auto& entry : entries) {
         list.push_back(lsp::json{{"name", entry.name}, {"description", entry.description}});
@@ -52,7 +54,7 @@ template <typename Names> [[nodiscard]] auto named(const Names& names) -> lsp::j
 // The common triples whose backend this compiler has
 [[nodiscard]] auto buildable_triples() -> std::vector<std::string_view> {
     std::vector<std::string_view> triples;
-    for (const auto triple : codegen::common_triples()) {
+    for (const auto triple : target::common_triples()) {
         if (!codegen::unsupported_target(triple)) { triples.emplace_back(triple); }
     }
     return triples;
@@ -62,7 +64,7 @@ template <typename Names> [[nodiscard]] auto named(const Names& names) -> lsp::j
 
 auto targets_cmd::execute() -> stdx::result<void, clap::error> {
     PROFILE_FUNCTION();
-    const auto host{codegen::host_triple()};
+    const auto host{target::host_triple()};
     const auto triple_str{opts_.target ? stdx::option<std::string_view>{*opts_.target}
                                        : stdx::none};
     if (opts_.target) {
@@ -86,7 +88,7 @@ auto targets_cmd::execute() -> stdx::result<void, clap::error> {
             std::erase_if(*models, [](const auto& m) { return m.name == "generic"; });
             models->insert(models->begin(), {{"generic", ""}, {"native", ""}});
             if (opts_.json) {
-                out.set("cpus", named(*models | std::views::transform(&codegen::cpu_entry::name)));
+                out.set("cpus", named(*models | std::views::transform(&target::cpu_entry::name)));
             } else {
                 fmt::println(out_stream_, "CPUs for {} (--cpu):", shown);
                 print_entries(out_stream_, *models);
@@ -107,7 +109,7 @@ auto targets_cmd::execute() -> stdx::result<void, clap::error> {
         return {};
     }
 
-    std::vector<codegen::cpu_entry> archs;
+    std::vector<target::cpu_entry> archs;
     for (auto& arch : codegen::available_archs()) {
         archs.emplace_back(std::move(arch.name), std::move(arch.description));
     }
@@ -116,8 +118,8 @@ auto targets_cmd::execute() -> stdx::result<void, clap::error> {
     if (opts_.json) {
         lsp::json out{{"host", host}};
         out.set("architectures", described(archs));
-        out.set("operating_systems", named(codegen::target_os_names()));
-        out.set("abis", named(codegen::target_abi_names()));
+        out.set("operating_systems", named(target::target_os_names()));
+        out.set("abis", named(target::target_abi_names()));
         out.set("common_targets", named(triples));
         fmt::println(out_stream_, "{}", out.dump());
         return {};
@@ -135,11 +137,11 @@ auto targets_cmd::execute() -> stdx::result<void, clap::error> {
     fmt::println(out_stream_, "");
 
     fmt::println(out_stream_, "Operating systems:");
-    fmt::println(out_stream_, "  {}", fmt::join(codegen::target_os_names(), ", "));
+    fmt::println(out_stream_, "  {}", fmt::join(target::target_os_names(), ", "));
     fmt::println(out_stream_, "");
 
     fmt::println(out_stream_, "ABIs:");
-    fmt::println(out_stream_, "  {}", fmt::join(codegen::target_abi_names(), ", "));
+    fmt::println(out_stream_, "  {}", fmt::join(target::target_abi_names(), ", "));
     fmt::println(out_stream_, "");
 
     fmt::println(out_stream_, "Common targets:");

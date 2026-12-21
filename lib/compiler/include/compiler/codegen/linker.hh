@@ -13,6 +13,7 @@
 #include "compiler/codegen/error.hh"
 #include "compiler/codegen/mingw_runtime.hh"
 #include "compiler/codegen/target.hh"
+#include "compiler/target/options.hh"
 
 namespace ghoti::codegen {
 
@@ -29,14 +30,14 @@ class compiler_rt_builder {
     virtual ~compiler_rt_builder()                                     = default;
 
     // The archive `object` needs. `none` when it calls no runtime libcall or no sources exist
-    [[nodiscard]] virtual auto resolve(const target_options&        target_opts,
-                                       const std::filesystem::path& object,
-                                       const compiler_rt_options&   options) const
+    [[nodiscard]] virtual auto resolve(const target::target_options& target_opts,
+                                       const std::filesystem::path&  object,
+                                       const compiler_rt_options&    options) const
         -> stdx::result<stdx::option<std::filesystem::path>, diagnostic> = 0;
 
     // The target's archive whatever calls into it. `none` with no compiler_rt sources
-    [[nodiscard]] virtual auto build(const target_options&      target_opts,
-                                     const compiler_rt_options& options) const
+    [[nodiscard]] virtual auto build(const target::target_options& target_opts,
+                                     const compiler_rt_options&    options) const
         -> stdx::result<stdx::option<std::filesystem::path>, diagnostic> = 0;
 };
 
@@ -87,28 +88,28 @@ inline constexpr u64 DEFAULT_STACK_SIZE{stdx::sizes::mib(16UZ)};
 // A wasm stack is reserved in linear memory up front, so it starts smaller
 inline constexpr u64 WASM_STACK_SIZE{stdx::sizes::mib(1UZ)};
 
-[[nodiscard]] auto link_executable(const std::filesystem::path& object_file,
-                                   const std::filesystem::path& output_file,
-                                   const target_options&        target_opts,
-                                   const extra_linker_options&  linker_opts = {})
+[[nodiscard]] auto link_executable(const std::filesystem::path&  object_file,
+                                   const std::filesystem::path&  output_file,
+                                   const target::target_options& target_opts,
+                                   const extra_linker_options&   linker_opts = {})
     -> stdx::result<void, diagnostic>;
 
 // Archives `object_files`. An archive among them gives its members, not itself as one
 [[nodiscard]] auto create_static_library(const std::filesystem::path&           output_file,
                                          gsl::span<const std::filesystem::path> object_files,
-                                         const target_options&                  target_opts)
+                                         const target::target_options&          target_opts)
     -> stdx::result<void, diagnostic>;
 
 // Merges `object_files` into the one object at `output_file`, for ELF and wasm targets only
 [[nodiscard]] auto link_relocatable(gsl::span<const std::filesystem::path> object_files,
                                     const std::filesystem::path&           output_file,
-                                    const target_options&                  target_opts)
+                                    const target::target_options&          target_opts)
     -> stdx::result<void, diagnostic>;
 
-[[nodiscard]] auto link_dynamic_library(const std::filesystem::path& object_file,
-                                        const std::filesystem::path& output_file,
-                                        const target_options&        target_opts,
-                                        const extra_linker_options&  linker_opts = {})
+[[nodiscard]] auto link_dynamic_library(const std::filesystem::path&  object_file,
+                                        const std::filesystem::path&  output_file,
+                                        const target::target_options& target_opts,
+                                        const extra_linker_options&   linker_opts = {})
     -> stdx::result<void, diagnostic>;
 
 } // namespace ghoti::codegen

@@ -29,6 +29,7 @@
 #include "compiler/sema/cfg_evaluator.hh"
 #include "compiler/sema/context.hh"
 #include "compiler/sema/sema.hh"
+#include "compiler/target/triple.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
 
@@ -60,11 +61,12 @@ auto configure(sema::context& ctx, const analysis_settings& settings) -> void {
                           const analysis_settings& settings,
                           mod::module_manager&     modules) -> sema::cfg_context {
     return {.target_opts    = ctx.target_opts,
-            .facts          = codegen::target_facts::resolve(settings.target_opts.triple_str),
+            .facts          = target::target_facts::resolve(settings.target_opts.triple_str),
             .build_mode     = ctx.build_mode,
             .runtime_safety = ctx.runtime_safety,
             .testing        = settings.testing,
-            .modules        = modules};
+            .modules        = modules,
+            .backend        = &codegen::llvm_backend_hooks()};
 }
 
 } // namespace

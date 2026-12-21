@@ -1,4 +1,6 @@
 #include "compiler/codegen/linker.hh"
+#include "compiler/target/options.hh"
+#include "compiler/target/triple.hh"
 
 #include <algorithm>
 #include <array>
@@ -489,13 +491,14 @@ auto add_elf_args(std::vector<std::string>&   args,
 }
 
 // How hard the linker optimizes bitcode, which it takes as a level from 0 to 3
-auto add_lto_args(std::vector<std::string>& args, const llvm::Triple& triple, opt_level level)
-    -> void {
+auto add_lto_args(std::vector<std::string>& args,
+                  const llvm::Triple&       triple,
+                  target::opt_level         level) -> void {
     const auto lto_level{[&] {
         switch (level) {
-        case opt_level::O0: return 0;
-        case opt_level::O1: return 1;
-        case opt_level::O3: return 3;
+        case target::opt_level::O0: return 0;
+        case target::opt_level::O1: return 1;
+        case target::opt_level::O3: return 3;
         default:            return 2;
         }
     }()};
@@ -808,12 +811,12 @@ constexpr std::string_view IMPORT_PREFIX{"__imp_"};
     return {};
 }
 
-[[nodiscard]] auto link_image(const std::filesystem::path& object_file,
-                              const std::filesystem::path& output_file,
-                              const target_options&        target_opts,
-                              const extra_linker_options&  linker_opts,
+[[nodiscard]] auto link_image(const std::filesystem::path&  object_file,
+                              const std::filesystem::path&  output_file,
+                              const target::target_options& target_opts,
+                              const extra_linker_options&   linker_opts,
                               bool is_dylib) -> stdx::result<void, diagnostic> {
-    const auto               triple{resolve_target_triple(target_opts.triple_str)};
+    const auto               triple{target::resolve_target_triple(target_opts.triple_str)};
     const auto               obj_path_str{object_file.string()};
     const auto               out_path_str{output_file.string()};
     std::vector<std::string> args;
@@ -922,18 +925,19 @@ constexpr std::string_view IMPORT_PREFIX{"__imp_"};
 
 } // namespace
 
-auto link_executable(const std::filesystem::path& object_file,
-                     const std::filesystem::path& output_file,
-                     const target_options&        target_opts,
-                     const extra_linker_options&  linker_opts) -> stdx::result<void, diagnostic> {
+auto link_executable(const std::filesystem::path&  object_file,
+                     const std::filesystem::path&  output_file,
+                     const target::target_options& target_opts,
+                     const extra_linker_options&   linker_opts) -> stdx::result<void, diagnostic> {
     PROFILE_FUNCTION();
     return link_image(object_file, output_file, target_opts, linker_opts, false);
 }
 
 auto create_static_library(const std::filesystem::path&           output_file,
                            gsl::span<const std::filesystem::path> object_files,
-                           const target_options& target_opts) -> stdx::result<void, diagnostic> {
-    const auto triple{resolve_target_triple(target_opts.triple_str)};
+                           const target::target_options&          target_opts)
+    -> stdx::result<void, diagnostic> {
+    const auto triple{target::resolve_target_triple(target_opts.triple_str)};
     const auto kind{llvm::object::Archive::getDefaultKindForTriple(triple)};
 
     const auto unreadable{[](const std::filesystem::path& path, llvm::Error problem) {
@@ -999,9 +1003,9 @@ auto create_static_library(const std::filesystem::path&           output_file,
 
 auto link_relocatable(gsl::span<const std::filesystem::path> object_files,
                       const std::filesystem::path&           output_file,
-                      const target_options& target_opts) -> stdx::result<void, diagnostic> {
+                      const target::target_options& target_opts) -> stdx::result<void, diagnostic> {
     PROFILE_FUNCTION();
-    const auto triple{resolve_target_triple(target_opts.triple_str)};
+    const auto triple{target::resolve_target_triple(target_opts.triple_str)};
     if (triple.isOSWindows() || triple.isOSDarwin()) {
         return make_codegen_err(
             fmt::format("objects can't be merged into one for '{}', whose linker has no step for "
@@ -1016,10 +1020,10 @@ auto link_relocatable(gsl::span<const std::filesystem::path> object_files,
     return run_link(triple, args, false);
 }
 
-auto link_dynamic_library(const std::filesystem::path& object_file,
-                          const std::filesystem::path& output_file,
-                          const target_options&        target_opts,
-                          const extra_linker_options&  linker_opts)
+auto link_dynamic_library(const std::filesystem::path&  object_file,
+                          const std::filesystem::path&  output_file,
+                          const target::target_options& target_opts,
+                          const extra_linker_options&   linker_opts)
     -> stdx::result<void, diagnostic> {
     PROFILE_FUNCTION();
     return link_image(object_file, output_file, target_opts, linker_opts, true);

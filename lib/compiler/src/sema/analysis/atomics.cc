@@ -14,7 +14,6 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "compiler/codegen/target.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/sema/analysis/analyzer.hh"
@@ -24,6 +23,7 @@
 #include "compiler/sema/context.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
+#include "compiler/target/triple.hh"
 #include "compiler/types/conversions.hh"
 #include "compiler/types/ip/index.hh"
 #include "compiler/types/ip/pool.hh"
@@ -189,7 +189,7 @@ auto atomics::builtin_atomic(builtin_t which, gsl::span<const ref> args, const s
             return stdx::none;
         }
     }()};
-    const auto arch{codegen::target_facts::resolve(ctx.target_opts.triple_str).arch};
+    const auto arch{target::target_facts::resolve(ctx.target_opts.triple_str).arch};
     const bool wide_ok{arch == "x86_64" || arch == "aarch64"};
     if (!width || (*width != 8 && *width != 16 && *width != 32 && *width != 64 &&
                    (*width != 128 || !wide_ok))) {

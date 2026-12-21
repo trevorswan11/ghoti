@@ -6,10 +6,14 @@
 
 #include <gsl/pointers>
 #include <gsl/span>
+#include <stdx/fixed/vector.hh>
 #include <stdx/option.hh>
+#include <stdx/result.hh>
 #include <stdx/types.hh>
 
 #include "compiler/ast/attributes.hh"
+#include "compiler/target/cpu.hh"
+#include "compiler/target/options.hh"
 #include "compiler/types/type.hh"
 
 namespace ghoti::sema {
@@ -40,6 +44,20 @@ class backend_hooks {
     [[nodiscard]] virtual auto has_c_abi_model(ast::calling_convention        conv,
                                                stdx::option<std::string_view> triple) const
         -> bool = 0;
+
+    // The CPU `target_opts` generates code for and the features it enables, or why it can't be
+    // resolved
+    [[nodiscard]] virtual auto resolve_target_cpu(const target::target_options& target_opts) const
+        -> stdx::result<target::target_cpu, std::string> = 0;
+
+    // Every architecture family's CPU features, in a fixed order
+    [[nodiscard]] virtual auto cpu_feature_families() const
+        -> stdx::fixed::vector<gsl::not_null<const target::cpu_feature_family*>,
+                               target::MAX_CPU_FEATURE_FAMILIES> = 0;
+
+    // The family `triple`'s architecture belongs to, if ghoti knows one
+    [[nodiscard]] virtual auto cpu_feature_family_of(stdx::option<std::string_view> triple) const
+        -> stdx::option<const target::cpu_feature_family&> = 0;
 };
 
 } // namespace ghoti::sema

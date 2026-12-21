@@ -27,7 +27,6 @@
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/ast/statement.hh"
-#include "compiler/codegen/target.hh"
 #include "compiler/gir/const_value.hh"
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
@@ -55,6 +54,8 @@
 #include "compiler/sema/unused.hh"
 #include "compiler/sema/warnings.hh"
 #include "compiler/syntax/builtins.hh"
+#include "compiler/target/layout.hh"
+#include "compiler/target/triple.hh"
 #include "compiler/types/ip/index.hh"
 #include "compiler/types/kinds.hh"
 #include "compiler/types/ownership.hh"
@@ -83,7 +84,7 @@ constexpr usize DEFAULT_RECURSION_LIMIT{256};
 
 compilation::compilation(sema::context& ctx, const program& prog, const analyze_options& opts)
     : ctx_{ctx}, prog_{prog}, opts_{opts}, gir_{*prog.root, ctx.arena, ctx.pool.intern()},
-      ptr_bits_{codegen::target_facts::resolve(ctx.target_opts.triple_str).ptr_bits},
+      ptr_bits_{target::target_facts::resolve(ctx.target_opts.triple_str).ptr_bits},
       limits_{.recursion  = DEFAULT_RECURSION_LIMIT,
               .unroll     = ctx.eval_unroll_limit,
               .steps      = ctx.eval_step_limit,
@@ -388,7 +389,7 @@ auto compilation::interface_method_name(const mod::module_t& m, ast::node_id sig
 auto compilation::finish_indexes() -> void {
     if (!opts_.index) { return; }
     // Measuring a frame may analyze its body, which indexes names and may measure more
-    const auto layout{codegen::type_layout::resolve(ctx_.target_opts.triple_str)};
+    const auto layout{target::type_layout::resolve(ctx_.target_opts.triple_str)};
     while (!pending_layouts_.empty() || !pending_futures_.empty()) {
         for (const auto& pending : std::exchange(pending_layouts_, {})) {
             if (!layout_settled(*pending.type)) { continue; }

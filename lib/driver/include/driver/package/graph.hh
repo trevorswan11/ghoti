@@ -12,6 +12,7 @@
 
 #include "compiler/codegen/target.hh"
 #include "compiler/module/module.hh"
+#include "compiler/target/triple.hh"
 #include "driver/clap/error.hh"
 #include "driver/package/manifest.hh"
 
@@ -38,7 +39,7 @@ struct script_feature {
 struct graph {
     std::vector<node> packages;
     // The target the graph was resolved for, which picks the library each dependency gives
-    codegen::target_facts target{};
+    target::target_facts target{};
 
     [[nodiscard]] auto root() const -> const node& { return packages.front(); }
 
@@ -51,7 +52,7 @@ struct resolve_options {
     gsl::span<const std::string> features{};
     bool                         default_features{true};
     // What a `when` is checked against
-    codegen::target_facts target{};
+    target::target_facts target{};
     // What build scripts turned on, each on once its package is part of the build
     gsl::span<const script_feature> script_features{};
 };

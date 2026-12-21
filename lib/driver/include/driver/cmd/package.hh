@@ -11,6 +11,7 @@
 #include <stdx/utility.hh>
 
 #include "compiler/codegen/target.hh"
+#include "compiler/target/triple.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/options.hh"
 #include "driver/cmd/command.hh"
@@ -84,7 +85,7 @@ class package_cmd final : public command {
 
   private:
     // The artifacts `opts_.what` is done with for `target`, in the manifest's order
-    [[nodiscard]] auto chosen(const package::node& built, const codegen::target_facts& target) const
+    [[nodiscard]] auto chosen(const package::node& built, const target::target_facts& target) const
         -> stdx::result<std::vector<package::artifact>, clap::error>;
     // The command line flags a build of `artifact` under `profile` would be given by hand
     [[nodiscard]] auto flags_for(const package::graph&    packages,

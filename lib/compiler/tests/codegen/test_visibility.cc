@@ -13,6 +13,7 @@
 
 #include "compiler/codegen/target.hh"
 #include "compiler/module/sema/error.hh"
+#include "compiler/target/options.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
@@ -114,7 +115,7 @@ TEST_CASE("A hidden symbol stays out of a shared library's exports") {
                                                   "x86_64-w64-windows-gnu",
                                                   "x86_64-pc-windows-msvc",
                                                   "arm64-apple-macos")};
-    const codegen::target_options target_opts{.triple_str = std::string{triple}};
+    const target::target_options  target_opts{.triple_str = std::string{triple}};
     auto                          ctx{helpers::checked_program(visible_library, {}, triple)};
     llvm::LLVMContext             context;
     const tempfile                library{"visibility_library"};

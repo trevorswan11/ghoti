@@ -22,7 +22,6 @@
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
-#include "compiler/codegen/target.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/module/sema/side_tables.hh"
@@ -36,6 +35,7 @@
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
+#include "compiler/target/triple.hh"
 #include "compiler/types/callables.hh"
 #include "compiler/types/ip/pool.hh"
 #include "compiler/types/kinds.hh"
@@ -577,7 +577,7 @@ auto comp::decls::member_linkage(const unit& u, const decl& d, const member_cont
 }
 
 auto comp::decls::supports_callconv(ast::calling_convention conv) const -> bool {
-    const auto arch{codegen::target_facts::resolve(c_.ctx_.target_opts.triple_str).arch};
+    const auto arch{target::target_facts::resolve(c_.ctx_.target_opts.triple_str).arch};
     switch (conv) {
     case ast::calling_convention::SYSV:
     case ast::calling_convention::WIN64:        return arch == "x86_64";

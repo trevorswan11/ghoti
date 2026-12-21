@@ -27,6 +27,7 @@
 #include "compiler/module/module.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/module/stdlib.hh"
+#include "compiler/target/triple.hh"
 #include "data_file.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/executable.hh"
@@ -99,7 +100,7 @@ class runner {
     runner(const node& package, const script_options& options, std::ostream& error_stream)
         : package_{package}, script_{*package.declared.build_script}, options_{options},
           error_stream_{error_stream},
-          triple_{options.triple.empty() ? codegen::host_triple() : options.triple} {
+          triple_{options.triple.empty() ? target::host_triple() : options.triple} {
         // One folder per way of running it, so two targets or profiles never share an answer
         string_utils::digest key;
         key.add(package.declared.path.generic_string()).add(triple_).add(options.profile);

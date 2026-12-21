@@ -22,7 +22,6 @@
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/ast/statement.hh"
-#include "compiler/codegen/target.hh"
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/module/sema/error.hh"
@@ -36,6 +35,7 @@
 #include "compiler/sema/fixes.hh"
 #include "compiler/sema/std_names.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/target/triple.hh"
 #include "compiler/types/ip/index.hh"
 #include "compiler/types/ip/pool.hh"
 #include "compiler/types/type.hh"
@@ -202,7 +202,7 @@ auto entry::builtin_export(gsl::span<const ref> args, const source& src) -> resu
     const auto visibility{ast::symbol_visibility_from_name(variant("visibility"))
                               .value_or(ast::symbol_visibility::DEFAULT)};
     if (visibility == ast::symbol_visibility::PROTECTED &&
-        !codegen::resolve_target_triple(a_.comp_.ctx().target_opts.triple_str).isOSBinFormatELF()) {
+        !target::resolve_target_triple(a_.comp_.ctx().target_opts.triple_str).isOSBinFormatELF()) {
         return a_.comp_.report(a_.u_,
                                options_src,
                                sema::error::TYPE_MISMATCH,

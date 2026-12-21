@@ -11,6 +11,7 @@
 #include "compiler/codegen/llvm_scope.hh"
 #include "compiler/codegen/opt_level.hh"
 #include "compiler/codegen/target.hh"
+#include "compiler/target/options.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/executable.hh"
 #include "driver/cmd/build/options.hh"
@@ -46,9 +47,9 @@ TEST_CASE("build_exe command execution") {
             )");
         }
 
-        codegen::target_options    target_opts{.triple_str = "x86_64-unknown-linux-gnu",
-                                               .level      = codegen::opt_level::O2};
-        codegen::optimizer_options opt_opts{.level = codegen::opt_level::O2};
+        target::target_options     target_opts{.triple_str = "x86_64-unknown-linux-gnu",
+                                               .level      = target::opt_level::O2};
+        codegen::optimizer_options opt_opts{.level = target::opt_level::O2};
 
         cmd::build_exe cmd{{
             .input_path  = src_file,
@@ -98,9 +99,9 @@ TEST_CASE("build_exe command execution") {
             )");
         }
 
-        codegen::target_options    target_opts{.triple_str = "x86_64-unknown-linux-gnu",
-                                               .level      = codegen::opt_level::O2};
-        codegen::optimizer_options opt_opts{.level = codegen::opt_level::O2};
+        target::target_options     target_opts{.triple_str = "x86_64-unknown-linux-gnu",
+                                               .level      = target::opt_level::O2};
+        codegen::optimizer_options opt_opts{.level = target::opt_level::O2};
 
         cmd::build_exe cmd{{
             .input_path  = src_file,
@@ -133,7 +134,7 @@ TEST_CASE("build_exe command execution") {
             .target_opts =
                 {
                     .triple_str = "x86_64-unknown-linux-gnu",
-                    .level      = codegen::opt_level::O2,
+                    .level      = target::opt_level::O2,
                 },
         }};
         REQUIRE(cmd.execute());
@@ -155,11 +156,11 @@ TEST_CASE("build_exe command execution") {
             )");
         }
 
-        codegen::target_options target_opts{
+        target::target_options target_opts{
             .triple_str = "x86_64-unknown-linux-gnu",
-            .level      = codegen::opt_level::O2,
+            .level      = target::opt_level::O2,
         };
-        codegen::optimizer_options opt_opts{.level = codegen::opt_level::O2};
+        codegen::optimizer_options opt_opts{.level = target::opt_level::O2};
 
         cmd::build_exe cmd{{
             .input_path  = src_file,
@@ -265,9 +266,9 @@ TEST_CASE("build_exe command execution") {
             .target_opts =
                 {
                     .triple_str = "x86_64-unknown-linux-gnu",
-                    .level      = codegen::opt_level::O2,
+                    .level      = target::opt_level::O2,
                 },
-            .opt_opts      = {.level = codegen::opt_level::O2},
+            .opt_opts      = {.level = target::opt_level::O2},
             .extra_objects = {extra_obj},
             .library_paths = {std::filesystem::path{"/usr/lib"}, std::filesystem::path{"/lib"}},
             .libraries     = {"m", "c"},

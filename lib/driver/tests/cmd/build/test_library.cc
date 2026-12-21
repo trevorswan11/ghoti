@@ -8,6 +8,7 @@
 #include "compiler/codegen/llvm_scope.hh"
 #include "compiler/codegen/opt_level.hh"
 #include "compiler/codegen/target.hh"
+#include "compiler/target/options.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/executable.hh"
 #include "driver/cmd/build/library.hh"
@@ -41,8 +42,8 @@ TEST_CASE("build_lib command execution") {
             )");
         }
 
-        codegen::target_options    target_opts{.level = codegen::opt_level::O2};
-        codegen::optimizer_options opt_opts{.level = codegen::opt_level::O2};
+        target::target_options     target_opts{.level = target::opt_level::O2};
+        codegen::optimizer_options opt_opts{.level = target::opt_level::O2};
 
         cmd::build_lib cmd{{
             .input_path  = src_file,
@@ -69,9 +70,9 @@ TEST_CASE("build_lib command execution") {
             )");
         }
 
-        codegen::target_options    target_opts{.triple_str = "x86_64-unknown-linux-gnu",
-                                               .level      = codegen::opt_level::O2};
-        codegen::optimizer_options opt_opts{.level = codegen::opt_level::O2};
+        target::target_options     target_opts{.triple_str = "x86_64-unknown-linux-gnu",
+                                               .level      = target::opt_level::O2};
+        codegen::optimizer_options opt_opts{.level = target::opt_level::O2};
 
         cmd::build_lib cmd{{
             .input_path  = src_file,
@@ -98,9 +99,9 @@ TEST_CASE("build_lib command execution") {
             )");
         }
 
-        codegen::target_options    target_opts{.triple_str = "x86_64-unknown-linux-gnu",
-                                               .level      = codegen::opt_level::O2};
-        codegen::optimizer_options opt_opts{.level = codegen::opt_level::O2};
+        target::target_options     target_opts{.triple_str = "x86_64-unknown-linux-gnu",
+                                               .level      = target::opt_level::O2};
+        codegen::optimizer_options opt_opts{.level = target::opt_level::O2};
 
         cmd::build_lib cmd{{
             .input_path  = src_file,
@@ -171,9 +172,9 @@ TEST_CASE("build_lib command execution") {
             )");
         }
 
-        codegen::target_options    target_opts{.triple_str = "x86_64-unknown-linux-gnu",
-                                               .level      = codegen::opt_level::O2};
-        codegen::optimizer_options opt_opts{.level = codegen::opt_level::O2};
+        target::target_options     target_opts{.triple_str = "x86_64-unknown-linux-gnu",
+                                               .level      = target::opt_level::O2};
+        codegen::optimizer_options opt_opts{.level = target::opt_level::O2};
 
         // 1. Build static library
         cmd::build_lib lib_cmd{{

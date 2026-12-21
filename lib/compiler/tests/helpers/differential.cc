@@ -28,6 +28,7 @@
 
 #include "compiler/codegen/target.hh"
 #include "compiler/module/sema/error.hh"
+#include "compiler/target/triple.hh"
 #include "ghoti/config.h"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
@@ -356,7 +357,7 @@ struct run_result {
 
 [[nodiscard]] auto try_run(std::string_view source) -> run_result {
     dump_program(source);
-    if (!codegen::resolve_target_triple().isOSLinux()) {
+    if (!target::resolve_target_triple().isOSLinux()) {
         if (auto missing{helpers::missing_builtins(source)}; !missing.empty()) {
             return {.missing_builtins = std::move(missing)};
         }

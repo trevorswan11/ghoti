@@ -14,6 +14,7 @@
 #include "compiler/codegen/linker.hh"
 #include "compiler/gir/module.hh"
 #include "compiler/sema/context.hh"
+#include "compiler/target/options.hh"
 
 namespace llvm {
 
@@ -25,7 +26,6 @@ class Module;
 namespace ghoti::codegen {
 
 struct optimizer_options;
-struct target_options;
 
 // What a build produces, which decides how its GIR is pruned and lowered
 enum class build_artifact : u8 {
@@ -55,21 +55,21 @@ class backend {
         -> stdx::result<stdx::box<llvm::Module>, diagnostic>;
 
     // Textual LLVM IR / native assembly of `gir_module` exactly as `artifact`'s real build emits it
-    [[nodiscard]] auto emit_llvm_ir_text(gir::module_t&           gir_module,
-                                         const target_options&    target_opts,
-                                         const optimizer_options& opt_options,
-                                         build_artifact           artifact)
+    [[nodiscard]] auto emit_llvm_ir_text(gir::module_t&                gir_module,
+                                         const target::target_options& target_opts,
+                                         const optimizer_options&      opt_options,
+                                         build_artifact                artifact)
         -> stdx::result<std::string, diagnostic>;
     // LLVM bitcode of `gir_module`, from the same module `emit_llvm_ir_text` prints
-    [[nodiscard]] auto emit_llvm_bc(gir::module_t&           gir_module,
-                                    const target_options&    target_opts,
-                                    const optimizer_options& opt_options,
-                                    build_artifact           artifact)
+    [[nodiscard]] auto emit_llvm_bc(gir::module_t&                gir_module,
+                                    const target::target_options& target_opts,
+                                    const optimizer_options&      opt_options,
+                                    build_artifact                artifact)
         -> stdx::result<std::string, diagnostic>;
-    [[nodiscard]] auto emit_asm_text(gir::module_t&           gir_module,
-                                     const target_options&    target_opts,
-                                     const optimizer_options& opt_options,
-                                     build_artifact           artifact)
+    [[nodiscard]] auto emit_asm_text(gir::module_t&                gir_module,
+                                     const target::target_options& target_opts,
+                                     const optimizer_options&      opt_options,
+                                     build_artifact                artifact)
         -> stdx::result<std::string, diagnostic>;
 
     [[nodiscard]] auto emit_llvm_ir_executable(gir::module_t&           gir_module,
@@ -82,79 +82,79 @@ class backend {
                                                     const optimizer_options& options)
         -> stdx::result<stdx::box<llvm::Module>, diagnostic>;
 
-    [[nodiscard]] auto emit_object(gir::module_t&               gir_module,
-                                   const target_options&        target_opts,
-                                   const optimizer_options&     opt_options,
-                                   const std::filesystem::path& output_path)
+    [[nodiscard]] auto emit_object(gir::module_t&                gir_module,
+                                   const target::target_options& target_opts,
+                                   const optimizer_options&      opt_options,
+                                   const std::filesystem::path&  output_path)
         -> stdx::result<void, diagnostic>;
-    [[nodiscard]] auto emit_object(gir::module_t&               gir_module,
-                                   llvm::LLVMContext&           context,
-                                   const target_options&        target_opts,
-                                   const optimizer_options&     opt_options,
-                                   const std::filesystem::path& output_path)
-        -> stdx::result<void, diagnostic>;
-
-    [[nodiscard]] auto emit_executable(gir::module_t&               gir_module,
-                                       const target_options&        target_opts,
-                                       const optimizer_options&     opt_options,
-                                       const std::filesystem::path& output_path,
-                                       const extra_linker_options&  linker_opts = {})
-        -> stdx::result<void, diagnostic>;
-    [[nodiscard]] auto emit_executable(gir::module_t&               gir_module,
-                                       llvm::LLVMContext&           context,
-                                       const target_options&        target_opts,
-                                       const optimizer_options&     opt_options,
-                                       const std::filesystem::path& output_path,
-                                       const extra_linker_options&  linker_opts = {})
+    [[nodiscard]] auto emit_object(gir::module_t&                gir_module,
+                                   llvm::LLVMContext&            context,
+                                   const target::target_options& target_opts,
+                                   const optimizer_options&      opt_options,
+                                   const std::filesystem::path&  output_path)
         -> stdx::result<void, diagnostic>;
 
-    [[nodiscard]] auto emit_test_executable(gir::module_t&               gir_module,
-                                            const target_options&        target_opts,
-                                            const optimizer_options&     opt_options,
-                                            const std::filesystem::path& output_path,
-                                            const extra_linker_options&  linker_opts = {})
+    [[nodiscard]] auto emit_executable(gir::module_t&                gir_module,
+                                       const target::target_options& target_opts,
+                                       const optimizer_options&      opt_options,
+                                       const std::filesystem::path&  output_path,
+                                       const extra_linker_options&   linker_opts = {})
         -> stdx::result<void, diagnostic>;
-    [[nodiscard]] auto emit_test_executable(gir::module_t&               gir_module,
-                                            llvm::LLVMContext&           context,
-                                            const target_options&        target_opts,
-                                            const optimizer_options&     opt_options,
-                                            const std::filesystem::path& output_path,
-                                            const extra_linker_options&  linker_opts = {})
+    [[nodiscard]] auto emit_executable(gir::module_t&                gir_module,
+                                       llvm::LLVMContext&            context,
+                                       const target::target_options& target_opts,
+                                       const optimizer_options&      opt_options,
+                                       const std::filesystem::path&  output_path,
+                                       const extra_linker_options&   linker_opts = {})
         -> stdx::result<void, diagnostic>;
 
-    [[nodiscard]] auto emit_static_library(gir::module_t&               gir_module,
-                                           const target_options&        target_opts,
-                                           const optimizer_options&     opt_options,
-                                           const std::filesystem::path& output_path,
-                                           const extra_linker_options&  linker_opts = {})
+    [[nodiscard]] auto emit_test_executable(gir::module_t&                gir_module,
+                                            const target::target_options& target_opts,
+                                            const optimizer_options&      opt_options,
+                                            const std::filesystem::path&  output_path,
+                                            const extra_linker_options&   linker_opts = {})
+        -> stdx::result<void, diagnostic>;
+    [[nodiscard]] auto emit_test_executable(gir::module_t&                gir_module,
+                                            llvm::LLVMContext&            context,
+                                            const target::target_options& target_opts,
+                                            const optimizer_options&      opt_options,
+                                            const std::filesystem::path&  output_path,
+                                            const extra_linker_options&   linker_opts = {})
+        -> stdx::result<void, diagnostic>;
+
+    [[nodiscard]] auto emit_static_library(gir::module_t&                gir_module,
+                                           const target::target_options& target_opts,
+                                           const optimizer_options&      opt_options,
+                                           const std::filesystem::path&  output_path,
+                                           const extra_linker_options&   linker_opts = {})
         -> stdx::result<void, diagnostic>;
     // The same, with `inspect` shown the assembly of the module the library is made from first
-    [[nodiscard]] auto emit_inspected_static_library(gir::module_t&               gir_module,
-                                                     const target_options&        target_opts,
-                                                     const optimizer_options&     opt_options,
-                                                     const std::filesystem::path& output_path,
-                                                     const asm_inspector&         inspect)
+    [[nodiscard]] auto emit_inspected_static_library(gir::module_t&                gir_module,
+                                                     const target::target_options& target_opts,
+                                                     const optimizer_options&      opt_options,
+                                                     const std::filesystem::path&  output_path,
+                                                     const asm_inspector&          inspect)
         -> stdx::result<void, diagnostic>;
-    [[nodiscard]] auto emit_static_library(gir::module_t&               gir_module,
-                                           llvm::LLVMContext&           context,
-                                           const target_options&        target_opts,
-                                           const optimizer_options&     opt_options,
-                                           const std::filesystem::path& output_path,
-                                           const extra_linker_options&  linker_opts = {})
+    [[nodiscard]] auto emit_static_library(gir::module_t&                gir_module,
+                                           llvm::LLVMContext&            context,
+                                           const target::target_options& target_opts,
+                                           const optimizer_options&      opt_options,
+                                           const std::filesystem::path&  output_path,
+                                           const extra_linker_options&   linker_opts = {})
         -> stdx::result<void, diagnostic>;
 
-    [[nodiscard]] auto emit_dynamic_library(gir::module_t&               gir_module,
-                                            const target_options&        target_opts,
-                                            const optimizer_options&     opt_options,
-                                            const std::filesystem::path& output_path,
-                                            const extra_linker_options&  linker_opts = {})
+    [[nodiscard]] auto emit_dynamic_library(gir::module_t&                gir_module,
+                                            const target::target_options& target_opts,
+                                            const optimizer_options&      opt_options,
+                                            const std::filesystem::path&  output_path,
+                                            const extra_linker_options&   linker_opts = {})
         -> stdx::result<void, diagnostic>;
-    [[nodiscard]] auto emit_dynamic_library(gir::module_t&               gir_module,
-                                            llvm::LLVMContext&           context,
-                                            const target_options&        target_opts,
-                                            const optimizer_options&     opt_options,
-                                            const std::filesystem::path& output_path,
-                                            const extra_linker_options&  linker_opts = {})
+    [[nodiscard]] auto emit_dynamic_library(gir::module_t&                gir_module,
+                                            llvm::LLVMContext&            context,
+                                            const target::target_options& target_opts,
+                                            const optimizer_options&      opt_options,
+                                            const std::filesystem::path&  output_path,
+                                            const extra_linker_options&   linker_opts = {})
         -> stdx::result<void, diagnostic>;
 
   private:
@@ -165,12 +165,12 @@ class backend {
                                       build_artifact           artifact)
         -> stdx::result<stdx::box<llvm::Module>, diagnostic>;
 
-    [[nodiscard]] auto link_artifact(gir::module_t&               gir_module,
-                                     llvm::LLVMContext&           context,
-                                     const target_options&        target_opts,
-                                     const optimizer_options&     opt_options,
-                                     const std::filesystem::path& output_path,
-                                     const extra_linker_options&  linker_opts,
+    [[nodiscard]] auto link_artifact(gir::module_t&                gir_module,
+                                     llvm::LLVMContext&            context,
+                                     const target::target_options& target_opts,
+                                     const optimizer_options&      opt_options,
+                                     const std::filesystem::path&  output_path,
+                                     const extra_linker_options&   linker_opts,
                                      build_artifact artifact) -> stdx::result<void, diagnostic>;
 
   private:

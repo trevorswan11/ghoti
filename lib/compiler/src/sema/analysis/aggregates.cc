@@ -21,7 +21,6 @@
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
-#include "compiler/codegen/target.hh"
 #include "compiler/gir/const_value.hh"
 #include "compiler/gir/layout.hh"
 #include "compiler/module/module.hh"
@@ -37,6 +36,7 @@
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/target/layout.hh"
 #include "compiler/types/aggregates.hh"
 #include "compiler/types/alignment.hh"
 #include "compiler/types/conversions.hh"
@@ -596,7 +596,7 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
         // Only an `extern packed` field sits below its type's alignment, so elsewhere it's refused
         if (resolved.alignment && !bit_packed && !(is_extern && is_packed)) {
             TRY(layout_ready(*field_types[i], field_src));
-            const auto layout{codegen::type_layout::resolve(ctx.target_opts.triple_str)};
+            const auto layout{ghoti::target::type_layout::resolve(ctx.target_opts.triple_str)};
             const auto natural{gir::align_of(*field_types[i], layout)};
             const auto asked{static_cast<usize>(types::to_bytes_or_zero(resolved.alignment))};
             if (asked < natural) {

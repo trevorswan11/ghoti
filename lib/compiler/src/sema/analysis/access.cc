@@ -17,7 +17,6 @@
 #include "attributes.hh"
 #include "bounded_bodies.hh"
 #include "compiler/ast/id.hh"
-#include "compiler/codegen/target.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/layout.hh"
 #include "compiler/module/sema/error.hh"
@@ -30,6 +29,7 @@
 #include "compiler/sema/context.hh"
 #include "compiler/sema/fixes.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/target/layout.hh"
 #include "compiler/types/aggregates.hh"
 #include "compiler/types/alignment.hh"
 #include "compiler/types/callables.hh"
@@ -1917,7 +1917,8 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
             auto&      field_type{ut.type_at(index)};
 
             // One of the same size reads them as its own type
-            const auto layout{codegen::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
+            const auto layout{
+                ghoti::target::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
             if (gir::size_of(active_type, layout) == gir::size_of(field_type, layout)) {
                 const auto bits{TRY(bits_of(un->payload.front(), active_type, src))};
                 return TRY(value_of_bits(bits, field_type, src));

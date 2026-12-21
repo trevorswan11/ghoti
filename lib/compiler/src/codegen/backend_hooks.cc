@@ -2,6 +2,7 @@
 
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <gsl/pointers>
@@ -15,6 +16,9 @@
 #include "compiler/codegen/intrinsics.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/sema/backend_hooks.hh"
+#include "compiler/target/cpu.hh"
+#include "compiler/target/options.hh"
+#include "compiler/target/triple.hh"
 #include "compiler/types/type.hh"
 
 namespace ghoti::codegen {
@@ -31,7 +35,7 @@ class llvm_hooks final : public sema::backend_hooks {
                          std::vector<usize>&                                immediate_args) const
         -> stdx::option<std::string> override {
         return codegen::check_llvm_intrinsic(
-            name, return_type, arg_types, resolve_target_triple(triple), immediate_args);
+            name, return_type, arg_types, target::resolve_target_triple(triple), immediate_args);
     }
 
     [[nodiscard]] auto valid_asm_constraint(std::string_view constraint, bool is_output) const
@@ -45,8 +49,29 @@ class llvm_hooks final : public sema::backend_hooks {
     [[nodiscard]] auto has_c_abi_model(ast::calling_convention        conv,
                                        stdx::option<std::string_view> triple) const
         -> bool override {
-        const auto resolved{resolve_target_triple(triple)};
+        const auto resolved{target::resolve_target_triple(triple)};
         return codegen::has_c_abi_model(resolved, to_llvm_callconv(conv, resolved));
+    }
+
+    [[nodiscard]] auto resolve_target_cpu(const target::target_options& target_opts) const
+        -> stdx::result<target::target_cpu, std::string> override {
+        auto resolved{codegen::resolve_target_cpu(target_opts)};
+        if (!resolved) {
+            return stdx::err{
+                resolved.error().get_message().value_or("the target CPU can't be resolved")};
+        }
+        return std::move(*resolved);
+    }
+
+    [[nodiscard]] auto cpu_feature_families() const
+        -> stdx::fixed::vector<gsl::not_null<const target::cpu_feature_family*>,
+                               target::MAX_CPU_FEATURE_FAMILIES> override {
+        return codegen::cpu_feature_families();
+    }
+
+    [[nodiscard]] auto cpu_feature_family_of(stdx::option<std::string_view> triple) const
+        -> stdx::option<const target::cpu_feature_family&> override {
+        return codegen::cpu_feature_family_of(target::resolve_target_triple(triple));
     }
 };
 

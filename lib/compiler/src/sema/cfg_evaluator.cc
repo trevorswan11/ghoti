@@ -1,4 +1,5 @@
 #include "compiler/sema/cfg_evaluator.hh"
+#include "compiler/target/triple.hh"
 
 #include <algorithm>
 #include <array>
@@ -24,7 +25,6 @@
 #include "compiler/ast/kind.hh"
 #include "compiler/ast/primitive.hh"
 #include "compiler/ast/statement.hh"
-#include "compiler/codegen/target.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/sema/cfg_atoms.hh"
@@ -99,11 +99,12 @@ struct atom_enum_info {
 
 auto cfg_context::from(const context& ctx) -> cfg_context {
     return {.target_opts    = ctx.target_opts,
-            .facts          = codegen::target_facts::resolve(ctx.target_opts.triple_str),
+            .facts          = target::target_facts::resolve(ctx.target_opts.triple_str),
             .build_mode     = ctx.build_mode,
             .runtime_safety = ctx.runtime_safety,
             .testing        = ctx.testing,
             .modules        = ctx.modules,
+            .backend        = ctx.backend,
             .features       = ctx.features,
             .declared_features =
                 ctx.declared_features.transform([](const std::vector<std::string>& declared) {
@@ -459,12 +460,9 @@ auto cfg_evaluator::cpu_has(ast::node_id at, const ast::call_expr& call)
     const auto& name{module_.ast.get_as<ast::identifier_expr>(access->member).name};
 
     if (!target_cpu_) {
-        auto resolved{codegen::resolve_target_cpu(cx_.target_opts)};
+        auto resolved{cx_.backend->resolve_target_cpu(cx_.target_opts)};
         if (!resolved) {
-            fail(at,
-                 error::CFG_ILLEGAL_PREDICATE,
-                 "{}",
-                 resolved.error().get_message().value_or("the target CPU can't be resolved"));
+            fail(at, error::CFG_ILLEGAL_PREDICATE, "{}", resolved.error());
             return stdx::none;
         }
         target_cpu_.emplace(std::move(*resolved));
@@ -473,7 +471,7 @@ auto cfg_evaluator::cpu_has(ast::node_id at, const ast::call_expr& call)
 
     std::string_view closest;
     usize            closest_dist{3}; // suggest only for distance <= 2
-    for (const auto family : codegen::cpu_feature_families()) {
+    for (const auto family : cx_.backend->cpu_feature_families()) {
         if (std::ranges::contains(family->ghoti_names, name)) { return cfg_value{false}; }
         for (const auto& candidate : family->ghoti_names) {
             const auto dist{string_utils::edit_distance(name, candidate)};

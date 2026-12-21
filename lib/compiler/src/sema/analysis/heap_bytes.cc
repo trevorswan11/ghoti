@@ -14,7 +14,6 @@
 #include <stdx/types.hh>
 
 #include "addresses.hh"
-#include "compiler/codegen/target.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/layout.hh"
 #include "compiler/module/sema/error.hh"
@@ -24,6 +23,8 @@
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/target/layout.hh"
+#include "compiler/target/triple.hh"
 #include "compiler/types/alignment.hh"
 #include "compiler/types/conversions.hh"
 #include "compiler/types/ip/index.hh"
@@ -69,7 +70,7 @@ auto heap_bytes::view_element(const memory_view& view, u64 i) const -> comptime_
 }
 
 auto heap_bytes::byte_size(const types::type& type) const -> u64 {
-    const auto layout{codegen::type_layout::resolve(a_.comp_.ctx().target_opts.triple_str)};
+    const auto layout{target::type_layout::resolve(a_.comp_.ctx().target_opts.triple_str)};
     return gir::size_of(type, layout);
 }
 
@@ -217,8 +218,7 @@ auto heap_bytes::gather_bytes(u32 alloc, u64 byte, types::type& type, const sour
     }
 
     // Each byte is taken from the value holding it, in the target's byte order
-    const bool little{codegen::target_facts::resolve(ctx.target_opts.triple_str).endian ==
-                      "little"};
+    const bool little{target::target_facts::resolve(ctx.target_opts.triple_str).endian == "little"};
     const auto shift{[&](u64 at, u64 of) { return 8 * (little ? at : of - 1 - at); }};
     big_int    bits{};
     u64        covered{0};
@@ -266,8 +266,7 @@ auto heap_bytes::put_cell(u32               alloc,
     // A value the write only partly covers keeps its other bytes, as bytes
     std::vector<heap_cell> kept;
     auto&                  byte_type{ctx.get_int(8, false)};
-    const bool little{codegen::target_facts::resolve(ctx.target_opts.triple_str).endian ==
-                      "little"};
+    const bool little{target::target_facts::resolve(ctx.target_opts.triple_str).endian == "little"};
     const auto [first, last]{
         overlapping(*a_.comp_.alloc_at(comptime_place{alloc}).heap->cells, byte, size)};
     for (auto i{first}; i < last; ++i) {
@@ -497,7 +496,7 @@ auto heap_bytes::frozen_bytes(u32 alloc, frozen_values& done, const source& src)
     for (const auto& field : layout) { fields.emplace_back(field.type); }
     auto&       type{*TRY(type_checks{a_}.tuple_type(fields, true, src))};
     const auto& st{type.get_data().as<types::struct_t>()};
-    const auto  target_layout{codegen::type_layout::resolve(ctx.target_opts.triple_str)};
+    const auto  target_layout{target::type_layout::resolve(ctx.target_opts.triple_str)};
     for (usize i{0}; i < layout.size(); ++i) {
         if (gir::struct_field_offset(st, i, target_layout) == layout[i].byte) { continue; }
         return a_.comp_.report(a_.u_,

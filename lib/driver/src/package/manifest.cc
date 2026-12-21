@@ -2,6 +2,7 @@
 
 #include "compiler/ast/primitive.hh"
 #include "compiler/codegen/target.hh"
+#include "compiler/target/triple.hh"
 #include "data_file.hh"
 
 #include <algorithm>
@@ -508,7 +509,7 @@ auto manifest::find_dependency(std::string_view named) const -> stdx::option<con
     return *found;
 }
 
-auto manifest::find_artifact(std::string_view named, const codegen::target_facts& target) const
+auto manifest::find_artifact(std::string_view named, const target::target_facts& target) const
     -> stdx::option<const artifact&> {
     const auto found{std::ranges::find_if(artifacts, [&](const artifact& each) {
         return each.name == named && each.when.holds(target);
@@ -531,7 +532,7 @@ auto manifest::library() const -> stdx::option<const artifact&> {
     return *found;
 }
 
-auto manifest::library(const codegen::target_facts& target) const -> stdx::option<const artifact&> {
+auto manifest::library(const target::target_facts& target) const -> stdx::option<const artifact&> {
     const auto found{std::ranges::find_if(artifacts, [&](const artifact& each) {
         return is_library(each) && each.when.holds(target);
     })};
@@ -539,7 +540,7 @@ auto manifest::library(const codegen::target_facts& target) const -> stdx::optio
     return *found;
 }
 
-auto condition::holds(const codegen::target_facts& target) const -> bool {
+auto condition::holds(const target::target_facts& target) const -> bool {
     const auto part_holds{[&](const condition& part) { return part.holds(target); }};
     switch (what) {
     case kind::ALWAYS:  return true;

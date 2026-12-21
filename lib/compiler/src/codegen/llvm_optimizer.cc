@@ -1,4 +1,5 @@
 #include "compiler/codegen/llvm_optimizer.hh"
+#include "compiler/target/options.hh"
 
 #include <algorithm>
 #include <string>
@@ -31,27 +32,27 @@ namespace ghoti::codegen {
 
 namespace {
 
-[[nodiscard]] constexpr auto to_llvm_opt_level(opt_level level) noexcept
+[[nodiscard]] constexpr auto to_llvm_opt_level(target::opt_level level) noexcept
     -> llvm::OptimizationLevel {
     switch (level) {
-    case opt_level::O0: return llvm::OptimizationLevel::O0;
-    case opt_level::O1: return llvm::OptimizationLevel::O1;
-    case opt_level::O2: return llvm::OptimizationLevel::O2;
-    case opt_level::O3: return llvm::OptimizationLevel::O3;
-    case opt_level::Os: return llvm::OptimizationLevel::O2;
-    case opt_level::Oz: return llvm::OptimizationLevel::O2;
+    case target::opt_level::O0: return llvm::OptimizationLevel::O0;
+    case target::opt_level::O1: return llvm::OptimizationLevel::O1;
+    case target::opt_level::O2: return llvm::OptimizationLevel::O2;
+    case target::opt_level::O3: return llvm::OptimizationLevel::O3;
+    case target::opt_level::Os: return llvm::OptimizationLevel::O2;
+    case target::opt_level::Oz: return llvm::OptimizationLevel::O2;
     }
     return llvm::OptimizationLevel::O0;
 }
 
 // What clang does for -Os/-Oz: `optsize`, plus `minsize` for -Oz, on every definition
-auto mark_size_optimized(llvm::Module& module, opt_level level) -> void {
-    if (level != opt_level::Os && level != opt_level::Oz) { return; }
+auto mark_size_optimized(llvm::Module& module, target::opt_level level) -> void {
+    if (level != target::opt_level::Os && level != target::opt_level::Oz) { return; }
     for (auto& fn : module) {
         // `minsize` and `optnone` are incompatible, and optnone already means no optimizing
         if (fn.isDeclaration() || fn.hasFnAttribute(llvm::Attribute::OptimizeNone)) { continue; }
         fn.addFnAttr(llvm::Attribute::OptimizeForSize);
-        if (level == opt_level::Oz) { fn.addFnAttr(llvm::Attribute::MinSize); }
+        if (level == target::opt_level::Oz) { fn.addFnAttr(llvm::Attribute::MinSize); }
     }
 }
 
@@ -141,7 +142,7 @@ auto llvm_optimizer::optimize(llvm::Module& module, const optimizer_options& opt
         // The pre-link half leaves inlining across inputs and the late passes to the linker
         const auto phase{options.lto ? llvm::ThinOrFullLTOPhase::FullLTOPreLink
                                      : llvm::ThinOrFullLTOPhase::None};
-        if (options.level == opt_level::O0) {
+        if (options.level == target::opt_level::O0) {
             mpm.addPass(pb.buildO0DefaultPipeline(llvm_level, phase));
         } else if (options.lto) {
             mpm.addPass(pb.buildLTOPreLinkDefaultPipeline(llvm_level));

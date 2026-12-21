@@ -13,6 +13,7 @@
 #include "compiler/codegen/llvm_scope.hh"
 #include "compiler/codegen/opt_level.hh"
 #include "compiler/codegen/target.hh"
+#include "compiler/target/options.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/executable.hh"
 #include "driver/cmd/build/object.hh"
@@ -97,8 +98,8 @@ TEST_CASE("A build with --lto compiles its C sources to bitcode and links them w
     const auto     exe{exe_in(dir)};
     cmd::build_exe build{{.input_path    = dir.path / "main.gh",
                           .output_path   = exe,
-                          .target_opts   = {.level = codegen::opt_level::O2},
-                          .opt_opts      = {.level = codegen::opt_level::O2, .lto = true},
+                          .target_opts   = {.level = target::opt_level::O2},
+                          .opt_opts      = {.level = target::opt_level::O2, .lto = true},
                           .extra_objects = {dir.path / "helper.c"},
                           .lto           = true,
                           .c_headers     = headers}};
@@ -258,7 +259,7 @@ pub const main = fn(): i32 {
 };
 )");
     const auto     exe{exe_in(dir)};
-    const auto     level{lto ? codegen::opt_level::O2 : codegen::opt_level::O0};
+    const auto     level{lto ? target::opt_level::O2 : target::opt_level::O0};
     cmd::build_exe build{{.input_path    = dir.path / "main.gh",
                           .output_path   = exe,
                           .target_opts   = {.level = level},

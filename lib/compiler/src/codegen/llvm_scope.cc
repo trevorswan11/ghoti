@@ -1,4 +1,5 @@
 #include "compiler/codegen/llvm_scope.hh"
+#include "compiler/target/options.hh"
 
 #include <array>
 #include <string>
@@ -47,8 +48,8 @@ auto llvm_init_warmup() -> void {
     };
 
     for (const auto triple : warmup_triples) {
-        for (const auto level : stdx::enum_range<codegen::opt_level>()) {
-            codegen::target_options opts{.level = level};
+        for (const auto level : stdx::enum_range<target::opt_level>()) {
+            target::target_options opts{.level = level};
             if (!triple.empty()) { opts.triple_str = std::string{triple}; }
             if (auto tm_res{codegen::create_target_machine(opts)}) {
                 auto&             tm{*tm_res};
@@ -78,10 +79,10 @@ auto llvm_init_warmup() -> void {
 
     {
         for (const auto triple : {""sv, "x86_64-unknown-linux-gnu"sv}) {
-            for (const auto level : stdx::enum_range<codegen::opt_level>()) {
+            for (const auto level : stdx::enum_range<target::opt_level>()) {
                 tempfile                obj_p{"ghoti_warmup.o"};
                 tempfile                exe_p{"ghoti_warmup_exe"};
-                codegen::target_options opts{.level = level};
+                target::target_options  opts{.level = level};
                 if (!triple.empty()) { opts.triple_str = std::string{triple}; }
                 if (auto tm_res{codegen::create_target_machine(opts)}) {
                     auto&             tm{*tm_res};

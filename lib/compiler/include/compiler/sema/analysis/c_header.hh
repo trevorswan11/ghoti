@@ -12,11 +12,11 @@
 #include <stdx/utility.hh>
 
 #include "compiler/ast/attributes.hh"
-#include "compiler/codegen/target.hh"
 #include "compiler/gir/function.hh"
 #include "compiler/gir/module.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/target/layout.hh"
 #include "compiler/types/type.hh"
 
 namespace ghoti::sema::analysis {
@@ -113,7 +113,7 @@ class c_header_writer {
 
   private:
     compilation&         comp_;
-    codegen::type_layout layout_;
+    target::type_layout  layout_;
     u32                  c_longdouble_bits_;
     // Whether C's `va_list` is an array of one, so a parameter of it is a pointer to the storage
     bool va_list_decays_{false};

@@ -1,4 +1,6 @@
 #include "compiler/sema/analysis/c_header.hh"
+#include "compiler/target/layout.hh"
+#include "compiler/target/triple.hh"
 
 #include <algorithm>
 #include <array>
@@ -28,7 +30,6 @@
 #include "compiler/ast/handle.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/ast/statement.hh"
-#include "compiler/codegen/target.hh"
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/layout.hh"
@@ -181,10 +182,10 @@ field_name_nodes(const ast::AST& tree, const Fields& written, stdx::option<ast::
 } // namespace
 
 c_header_writer::c_header_writer(compilation& comp)
-    : comp_{comp}, layout_{codegen::type_layout::resolve(comp.ctx().target_opts.triple_str)},
+    : comp_{comp}, layout_{target::type_layout::resolve(comp.ctx().target_opts.triple_str)},
       c_longdouble_bits_{
-          codegen::target_facts::resolve(comp.ctx().target_opts.triple_str).c_longdouble_bits} {
-    const auto facts{codegen::target_facts::resolve(comp.ctx().target_opts.triple_str)};
+          target::target_facts::resolve(comp.ctx().target_opts.triple_str).c_longdouble_bits} {
+    const auto facts{target::target_facts::resolve(comp.ctx().target_opts.triple_str)};
     va_list_decays_ = facts.arch == "x86_64" && facts.os != "windows" && facts.os != "uefi";
 }
 
@@ -697,7 +698,7 @@ auto c_header_writer::convention_macro(ast::calling_convention conv) -> spelled 
                                      "call; give it 'callconv(.c)'"}};
     }
     // The Win32 API's convention is C's own everywhere but on 32-bit x86
-    const auto arch{codegen::target_facts::resolve(comp_.ctx().target_opts.triple_str).arch};
+    const auto arch{target::target_facts::resolve(comp_.ctx().target_opts.triple_str).arch};
     if (conv == X86_WINAPI && arch != "x86") { return std::string{}; }
     const auto recorded{conv == X86_WINAPI ? X86_STDCALL : conv};
     if (!std::ranges::contains(conventions_, recorded)) { conventions_.emplace_back(recorded); }

@@ -11,6 +11,8 @@
 #include "compiler/codegen/opt_level.hh"
 #include "compiler/codegen/runtime_libcalls.hh"
 #include "compiler/codegen/target.hh"
+#include "compiler/target/options.hh"
+#include "compiler/target/triple.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
@@ -20,13 +22,13 @@ namespace ghoti::tests {
 
 namespace {
 
-[[nodiscard]] auto emit_for(std::string_view   source,
-                            std::string_view   triple,
-                            codegen::opt_level level,
-                            bool               assembly,
-                            bool               keep_handlers = true) -> std::string {
+[[nodiscard]] auto emit_for(std::string_view  source,
+                            std::string_view  triple,
+                            target::opt_level level,
+                            bool              assembly,
+                            bool              keep_handlers = true) -> std::string {
     auto                             ctx{helpers::program(source, {}, triple)};
-    const codegen::target_options    target_opts{.triple_str = std::string{triple}, .level = level};
+    const target::target_options     target_opts{.triple_str = std::string{triple}, .level = level};
     const codegen::optimizer_options opt_opts{.level = level};
     return UNWRAP(helpers::emit_library_text(*ctx, target_opts, opt_opts, assembly, keep_handlers));
 }
@@ -52,7 +54,7 @@ TEST_CASE("f128 floor, ceil, trunc, sqrt and % call the f128 routines on every t
                                "riscv64-unknown-linux-gnu",
                                "wasm32-unknown-unknown")};
     // `floorl` and friends are `long double`'s, which is f128 on only some of these
-    const auto asm_text{emit_for(exact_math, triple, codegen::opt_level::O2, true)};
+    const auto asm_text{emit_for(exact_math, triple, target::opt_level::O2, true)};
     for (const std::string_view name :
          {"floorf128", "ceilf128", "truncf128", "sqrtf128", "fmodf128"}) {
         CHECK(asm_text.contains(name));
@@ -61,7 +63,7 @@ TEST_CASE("f128 floor, ceil, trunc, sqrt and % call the f128 routines on every t
 }
 
 TEST_CASE("f80 floor, ceil, trunc and % use their own names where long double is double") {
-    const auto msvc{emit_for(exact_math, "x86_64-pc-windows-msvc", codegen::opt_level::O0, false)};
+    const auto msvc{emit_for(exact_math, "x86_64-pc-windows-msvc", target::opt_level::O0, false)};
     CHECK(msvc.contains("call x86_fp80 @floorf64x("));
     CHECK(msvc.contains("call x86_fp80 @ceilf64x("));
     CHECK(msvc.contains("call x86_fp80 @truncf64x("));
@@ -71,11 +73,11 @@ TEST_CASE("f80 floor, ceil, trunc and % use their own names where long double is
 
     // Where `long double` is x87, LLVM's own `floorl`/`fmodl` are already right
     const auto linux_out{
-        emit_for(exact_math, "x86_64-unknown-linux-gnu", codegen::opt_level::O0, false)};
+        emit_for(exact_math, "x86_64-unknown-linux-gnu", target::opt_level::O0, false)};
     CHECK(linux_out.contains("@llvm.floor.f80"));
     CHECK(linux_out.contains("frem x86_fp80"));
 
-    const auto msvc_triple{codegen::resolve_target_triple("x86_64-pc-windows-msvc")};
+    const auto msvc_triple{target::resolve_target_triple("x86_64-pc-windows-msvc")};
     for (const std::string_view name : {"floorf128", "fmodf128", "sinf128", "fmodf64x"}) {
         CHECK(codegen::is_compiler_rt_symbol(msvc_triple, name));
     }
@@ -90,7 +92,7 @@ TEST_CASE("128-bit atomics are native on x86-64") {
     )"};
     for (const std::string_view triple :
          {"x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "x86_64-apple-macos"}) {
-        const auto asm_text{emit_for(source, triple, codegen::opt_level::O2, true)};
+        const auto asm_text{emit_for(source, triple, target::opt_level::O2, true)};
         CHECK(asm_text.contains("cmpxchg16b"));
         CHECK_FALSE(asm_text.contains("__atomic"));
     }
@@ -105,11 +107,11 @@ TEST_CASE("64-bit atomics on i686 stay instructions where the ABI aligns u64 to 
     )"};
     const auto                 triple{
         GENERATE(as<std::string_view>{}, "i686-unknown-linux-gnu", "i686-pc-windows-msvc")};
-    const auto ir{emit_for(source, triple, codegen::opt_level::O0, false)};
+    const auto ir{emit_for(source, triple, target::opt_level::O0, false)};
     CHECK(ir.contains("load atomic i64, ptr %"));
     CHECK(ir.contains("acquire, align 8"));
     CHECK(ir.contains("release, align 8"));
-    CHECK_FALSE(emit_for(source, triple, codegen::opt_level::O2, true).contains("__atomic"));
+    CHECK_FALSE(emit_for(source, triple, target::opt_level::O2, true).contains("__atomic"));
 }
 
 TEST_CASE("RISC-V Linux defaults to RV64GC with the hard-float ABI") {
@@ -122,7 +124,7 @@ TEST_CASE("RISC-V Linux defaults to RV64GC with the hard-float ABI") {
         };
     )"};
     const auto                 linux_out{
-        emit_for(source, "riscv64-unknown-linux-gnu", codegen::opt_level::O2, true)};
+        emit_for(source, "riscv64-unknown-linux-gnu", target::opt_level::O2, true)};
     CHECK(linux_out.contains("fmul.d"));
     CHECK(linux_out.contains("divu"));
     CHECK(linux_out.contains("amoadd.w"));
@@ -132,7 +134,7 @@ TEST_CASE("RISC-V Linux defaults to RV64GC with the hard-float ABI") {
     CHECK(linux_out.contains("fa0"));
 
     // Bare metal keeps the bare `generic` CPU
-    const auto elf{emit_for(source, "riscv64-unknown-elf", codegen::opt_level::O2, true)};
+    const auto elf{emit_for(source, "riscv64-unknown-elf", target::opt_level::O2, true)};
     CHECK(elf.contains("__muldf3"));
 }
 
@@ -140,14 +142,14 @@ TEST_CASE("Hard-float ARM passes floats in VFP registers (#439)") {
     constexpr std::string_view source{R"(
         export const add = fn(a: f32, b: f64): f64 { return @floatCast(f64, a) + b; };
     )"};
-    const auto hard{emit_for(source, "arm-unknown-linux-gnueabihf", codegen::opt_level::O2, true)};
+    const auto hard{emit_for(source, "arm-unknown-linux-gnueabihf", target::opt_level::O2, true)};
     CHECK(hard.contains("vadd.f64\td0"));
     CHECK(hard.contains("s0"));
     CHECK_FALSE(hard.contains("__aeabi_dadd"));
     CHECK_FALSE(hard.contains(".fpu\tneon"));
 
     // The soft-float ABI still passes them in core registers and calls the runtime
-    const auto soft{emit_for(source, "arm-unknown-linux-gnueabi", codegen::opt_level::O2, true)};
+    const auto soft{emit_for(source, "arm-unknown-linux-gnueabi", target::opt_level::O2, true)};
     CHECK(soft.contains("__aeabi_dadd"));
 }
 
@@ -155,7 +157,7 @@ TEST_CASE("A big-endian arch is its base arch with a big endian") {
     const auto [triple, arch]{GENERATE(std::pair{"armebv7-unknown-linux-gnueabihf", "arm"},
                                        std::pair{"thumbeb-none-eabi", "thumb"},
                                        std::pair{"aarch64_be-unknown-linux-gnu", "aarch64"})};
-    const auto facts{codegen::target_facts::resolve(std::string_view{triple})};
+    const auto facts{target::target_facts::resolve(std::string_view{triple})};
     CHECK(facts.arch == arch);
     CHECK(facts.endian == "big");
 }
@@ -170,11 +172,11 @@ TEST_CASE("A library can leave its panic_handler out") {
         export const f = fn(a: i32): i32 { return a +% 1; };
     )"};
     constexpr std::string_view triple{"x86_64-w64-windows-gnu"};
-    const auto                 kept{emit_for(source, triple, codegen::opt_level::O2, false)};
+    const auto                 kept{emit_for(source, triple, target::opt_level::O2, false)};
     CHECK(kept.contains("define weak fastcc void @panic_handler"));
     CHECK(kept.contains("GetStdHandle"));
 
-    const auto dropped{emit_for(source, triple, codegen::opt_level::O2, false, false)};
+    const auto dropped{emit_for(source, triple, target::opt_level::O2, false, false)};
     CHECK(dropped.contains("define i32 @f("));
     CHECK_FALSE(dropped.contains("panic_handler"));
     CHECK_FALSE(dropped.contains("GetStdHandle"));
@@ -194,9 +196,9 @@ TEST_CASE("A 64 KiB array viewed as a slice builds at O0 on x86-64 (#728)") {
     CAPTURE(triple);
 
     // The array is only sliced, so nothing loads all of it
-    const auto ir{emit_for(source, triple, codegen::opt_level::O0, false)};
+    const auto ir{emit_for(source, triple, target::opt_level::O0, false)};
     CHECK_FALSE(ir.contains("load [65536 x i8]"));
-    CHECK_FALSE(emit_for(source, triple, codegen::opt_level::O0, true).empty());
+    CHECK_FALSE(emit_for(source, triple, target::opt_level::O0, true).empty());
 }
 
 } // namespace ghoti::tests

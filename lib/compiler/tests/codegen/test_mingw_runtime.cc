@@ -21,6 +21,7 @@
 #include "compiler/codegen/llvm_scope.hh"
 #include "compiler/codegen/mingw_runtime.hh"
 #include "compiler/codegen/target.hh"
+#include "compiler/target/options.hh"
 #include "ghoti/config.h"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
@@ -70,7 +71,7 @@ auto emit_object_for(std::string_view             source,
                      bool                         archive) -> void {
     llvm::LLVMContext             context;
     auto                          ctx{helpers::checked_program(source, {}, triple, false)};
-    const codegen::target_options target_opts{.triple_str = std::string{triple}};
+    const target::target_options  target_opts{.triple_str = std::string{triple}};
     if (archive) {
         REQUIRE(helpers::emit_static_lib(*ctx, context, path, target_opts));
     } else {

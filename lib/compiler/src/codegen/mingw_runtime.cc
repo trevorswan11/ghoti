@@ -1,4 +1,5 @@
 #include "compiler/codegen/mingw_runtime.hh"
+#include "compiler/target/triple.hh"
 
 #include <array>
 #include <filesystem>
@@ -167,7 +168,8 @@ auto mingw_runtime_in(const std::filesystem::path& dir, const llvm::Triple& trip
 auto shipped_mingw_runtime(const llvm::Triple& triple) -> stdx::option<mingw_runtime> {
     const auto runtimes{mod::find_mingw_runtimes()};
     if (!runtimes) { return stdx::none; }
-    return mingw_runtime_in(*runtimes / std::string{normalized_target_arch(triple)}, triple);
+    return mingw_runtime_in(*runtimes / std::string{target::normalized_target_arch(triple)},
+                            triple);
 }
 
 auto find_library_archive(std::string_view                       library,

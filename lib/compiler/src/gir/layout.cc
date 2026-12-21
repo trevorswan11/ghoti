@@ -1,3 +1,4 @@
+#include "compiler/target/layout.hh"
 #include "compiler/gir/layout.hh"
 
 #include <algorithm>
@@ -10,7 +11,6 @@
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
 
-#include "compiler/codegen/target.hh"
 #include "compiler/types/aggregates.hh"
 #include "compiler/types/alignment.hh"
 #include "compiler/types/callables.hh"
@@ -31,7 +31,7 @@ namespace {
 }
 
 // Integers wider than 32 bits and at most 64 take the target's 64-bit alignment
-[[nodiscard]] auto int_abi_align(u16 bits, const codegen::type_layout& layout) -> usize {
+[[nodiscard]] auto int_abi_align(u16 bits, const target::type_layout& layout) -> usize {
     if (bits > 32 && bits <= 64) { return layout.i64_align; }
     return std::max<usize>(int_abi_bytes(bits), 1);
 }
@@ -41,7 +41,7 @@ namespace {
 }
 
 // The widest and the most aligned payload, ignoring the tag
-[[nodiscard]] auto payload_extent(const types::union_t& un, const codegen::type_layout& layout)
+[[nodiscard]] auto payload_extent(const types::union_t& un, const target::type_layout& layout)
     -> std::pair<usize, usize> {
     usize max_size{0};
     usize max_align{1};
@@ -57,8 +57,7 @@ namespace {
 }
 
 // `union(E)` keeps its tag in `E`'s backing integer, any other in the smallest unsigned integer
-[[nodiscard]] auto tag_bits_of(const types::union_t& un, const codegen::type_layout& layout)
-    -> u16 {
+[[nodiscard]] auto tag_bits_of(const types::union_t& un, const target::type_layout& layout) -> u16 {
     if (un.tag_enum) {
         return static_cast<u16>(std::max<usize>(size_of(*un.tag_enum, layout), 1) * 8);
     }
@@ -72,23 +71,22 @@ namespace {
 }
 
 [[nodiscard]] auto capture_field_align(const types::closure_capture& capture,
-                                       const codegen::type_layout&   layout) -> usize {
+                                       const target::type_layout&    layout) -> usize {
     return align_of(*capture.storage_type, layout);
 }
 
 [[nodiscard]] auto capture_field_size(const types::closure_capture& capture,
-                                      const codegen::type_layout&   layout) -> usize {
+                                      const target::type_layout&    layout) -> usize {
     return size_of(*capture.storage_type, layout);
 }
 
-[[nodiscard]] auto vector_bits(const types::vector& vec, const codegen::type_layout& layout)
-    -> u64 {
+[[nodiscard]] auto vector_bits(const types::vector& vec, const target::type_layout& layout) -> u64 {
     return types::vector_bits(vec, static_cast<u32>(layout.ptr_bytes) * 8);
 }
 
 // Walks an aggregate's fields in order, keeping the niche with the most spare values
 struct field_niches {
-    explicit field_niches(const codegen::type_layout& target) : layout{target} {}
+    explicit field_niches(const target::type_layout& target) : layout{target} {}
 
     // `valid` is what a field with `@[excludes(...)]` may hold
     auto add(const types::type&               field,
@@ -106,14 +104,14 @@ struct field_niches {
         offset += size_of(field, layout);
     }
 
-    const codegen::type_layout& layout;
+    const target::type_layout&  layout;
     usize                       offset{0};
     stdx::option<niche>         best{};
 };
 
 } // namespace
 
-auto struct_field_align(const types::struct_t& st, usize idx, const codegen::type_layout& layout)
+auto struct_field_align(const types::struct_t& st, usize idx, const target::type_layout& layout)
     -> usize {
     // An `extern packed` field sits wherever the last ends, as under C's `packed` attribute
     const auto natural{st.is_packed && st.is_c_abi ? usize{1} : align_of(*st.fields[idx], layout)};
@@ -121,7 +119,7 @@ auto struct_field_align(const types::struct_t& st, usize idx, const codegen::typ
                     static_cast<usize>(types::to_bytes_or_zero(st.explicit_field_alignment(idx))));
 }
 
-auto struct_field_offset(const types::struct_t& st, usize idx, const codegen::type_layout& layout)
+auto struct_field_offset(const types::struct_t& st, usize idx, const target::type_layout& layout)
     -> usize {
     usize offset{0};
     for (usize i{0}; i <= idx; ++i) {
@@ -133,7 +131,7 @@ auto struct_field_offset(const types::struct_t& st, usize idx, const codegen::ty
     return offset;
 }
 
-auto niche_of(const types::type& type, const codegen::type_layout& layout) -> stdx::option<niche> {
+auto niche_of(const types::type& type, const target::type_layout& layout) -> stdx::option<niche> {
     PROFILE_FUNCTION();
     const auto ptr_bits{static_cast<u16>(layout.ptr_bytes * 8)};
     // A pointer that is never null spares the one value 0
@@ -205,7 +203,7 @@ auto niche_of(const types::type& type, const codegen::type_layout& layout) -> st
     }
 }
 
-auto union_layout_of(const types::union_t& un, const codegen::type_layout& layout) -> union_layout {
+auto union_layout_of(const types::union_t& un, const target::type_layout& layout) -> union_layout {
     PROFILE_FUNCTION();
     ASSERT(is_tagged(un), "Only a tagged union has a tag to place");
     // One variant with data whose niche has a value for each of the others needs no tag
@@ -262,7 +260,7 @@ namespace {
 
 } // namespace
 
-auto align_of(const types::type& type, const codegen::type_layout& layout) -> usize {
+auto align_of(const types::type& type, const target::type_layout& layout) -> usize {
     PROFILE_FUNCTION();
     switch (type.get_kind()) {
     case types::type_kind::FRAME:          return align_of(settled_frame(type), layout);
@@ -338,7 +336,7 @@ auto align_of(const types::type& type, const codegen::type_layout& layout) -> us
     }
 }
 
-auto size_of(const types::type& type, const codegen::type_layout& layout) -> usize {
+auto size_of(const types::type& type, const target::type_layout& layout) -> usize {
     PROFILE_FUNCTION();
     switch (type.get_kind()) {
     case types::type_kind::FRAME:          return size_of(settled_frame(type), layout);

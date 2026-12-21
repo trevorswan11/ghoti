@@ -1,4 +1,6 @@
 #include "compiler/codegen/backend.hh"
+#include "compiler/target/options.hh"
+#include "compiler/target/triple.hh"
 
 #include <algorithm>
 #include <array>
@@ -141,12 +143,12 @@ auto prune_to_test_reachable(gir::module_t& gir_module) -> void {
     return names;
 }
 
-[[nodiscard]] auto with_target_machine(const optimizer_options& opt_options,
-                                       const target_options&    target_opts,
+[[nodiscard]] auto with_target_machine(const optimizer_options&      opt_options,
+                                       const target::target_options& target_opts,
                                        llvm::TargetMachine& target_machine) -> optimizer_options {
     optimizer_options opts{opt_options};
     opts.target_machine = &target_machine;
-    if (opts.level == opt_level::O0 && target_opts.level != opt_level::O0) {
+    if (opts.level == target::opt_level::O0 && target_opts.level != target::opt_level::O0) {
         opts.level = target_opts.level;
     }
     return opts;
@@ -202,9 +204,9 @@ auto mark_dll_exports(llvm::Module& llvm_mod) -> void {
 }
 
 // Builds the compiler builtins archive when the object calls into it and none was given
-[[nodiscard]] auto add_compiler_rt(extra_linker_options&        linker_opts,
-                                   const target_options&        target_opts,
-                                   const std::filesystem::path& object)
+[[nodiscard]] auto add_compiler_rt(extra_linker_options&         linker_opts,
+                                   const target::target_options& target_opts,
+                                   const std::filesystem::path&  object)
     -> stdx::result<void, diagnostic> {
     if (linker_opts.builtins || !linker_opts.compiler_rt) { return {}; }
     linker_opts.builtins = TRY(
@@ -220,7 +222,7 @@ auto mark_dll_exports(llvm::Module& llvm_mod) -> void {
                     "freestanding entry point for the '{}' architecture (supported: {})",
                     artifact,
                     triple.str(),
-                    normalized_target_arch(triple),
+                    target::normalized_target_arch(triple),
                     fmt::join(supported_archs, ", ")),
         error::UNSUPPORTED_TARGET);
 }
@@ -271,7 +273,7 @@ auto apply_target_features(llvm::Module& llvm_mod, const llvm::TargetMachine* ta
                                 error::VERIFICATION_FAILED);
     }
 
-    if (options.level != opt_level::O0 || options.debug_logging || options.time_passes ||
+    if (options.level != target::opt_level::O0 || options.debug_logging || options.time_passes ||
         has_always_inline(llvm_mod)) {
         llvm_optimizer optimizer{llvm_mod.getContext()};
         TRY(optimizer.optimize(llvm_mod, options));
@@ -322,7 +324,7 @@ auto backend::emit_llvm_ir(gir::module_t&           gir_module,
         configure_module_for_target(lowering.module(), *options.target_machine);
     }
     if (options.debug_info) {
-        lowering.enable_debug_info(options.level != opt_level::O0, ctx_.user_type_names);
+        lowering.enable_debug_info(options.level != target::opt_level::O0, ctx_.user_type_names);
     }
     auto llvm_mod{lowering.lower(gir_module)};
     TRY(verify_and_optimize(*llvm_mod, options));
@@ -349,7 +351,7 @@ auto backend::emit_llvm_ir_executable(gir::module_t&           gir_module,
         configure_module_for_target(lowering.module(), *options.target_machine);
     }
     if (options.debug_info) {
-        lowering.enable_debug_info(options.level != opt_level::O0, ctx_.user_type_names);
+        lowering.enable_debug_info(options.level != target::opt_level::O0, ctx_.user_type_names);
     }
     auto llvm_mod{lowering.lower_executable(gir_module, effective_main_name)};
 
@@ -376,7 +378,7 @@ auto backend::emit_llvm_ir_test_executable(gir::module_t&           gir_module,
         configure_module_for_target(lowering.module(), *options.target_machine);
     }
     if (options.debug_info) {
-        lowering.enable_debug_info(options.level != opt_level::O0, ctx_.user_type_names);
+        lowering.enable_debug_info(options.level != target::opt_level::O0, ctx_.user_type_names);
     }
     auto llvm_mod{lowering.lower_test_executable(gir_module, ctx_.user_main_name)};
     TRY(verify_and_optimize(*llvm_mod, options));
@@ -401,9 +403,9 @@ auto backend::lower_artifact(gir::module_t&           gir_module,
     return emit_llvm_ir(gir_module, context, options);
 }
 
-auto backend::emit_llvm_ir_text(gir::module_t&           gir_module,
-                                const target_options&    target_opts,
-                                const optimizer_options& opt_options,
+auto backend::emit_llvm_ir_text(gir::module_t&                gir_module,
+                                const target::target_options& target_opts,
+                                const optimizer_options&      opt_options,
                                 build_artifact artifact) -> stdx::result<std::string, diagnostic> {
     PROFILE_FUNCTION();
     llvm::LLVMContext context;
@@ -413,9 +415,9 @@ auto backend::emit_llvm_ir_text(gir::module_t&           gir_module,
     return llvm_lowering::to_ir_string(*llvm_mod);
 }
 
-auto backend::emit_llvm_bc(gir::module_t&           gir_module,
-                           const target_options&    target_opts,
-                           const optimizer_options& opt_options,
+auto backend::emit_llvm_bc(gir::module_t&                gir_module,
+                           const target::target_options& target_opts,
+                           const optimizer_options&      opt_options,
                            build_artifact artifact) -> stdx::result<std::string, diagnostic> {
     PROFILE_FUNCTION();
     llvm::LLVMContext        context;
@@ -429,9 +431,9 @@ auto backend::emit_llvm_bc(gir::module_t&           gir_module,
     return bitcode;
 }
 
-auto backend::emit_asm_text(gir::module_t&           gir_module,
-                            const target_options&    target_opts,
-                            const optimizer_options& opt_options,
+auto backend::emit_asm_text(gir::module_t&                gir_module,
+                            const target::target_options& target_opts,
+                            const optimizer_options&      opt_options,
                             build_artifact artifact) -> stdx::result<std::string, diagnostic> {
     PROFILE_FUNCTION();
     build_context       owned{opt_options};
@@ -443,21 +445,21 @@ auto backend::emit_asm_text(gir::module_t&           gir_module,
     return emit_asm_string(*llvm_mod, *target_machine, verifies(opts));
 }
 
-auto backend::emit_object(gir::module_t&               gir_module,
-                          const target_options&        target_opts,
-                          const optimizer_options&     opt_options,
-                          const std::filesystem::path& output_path)
+auto backend::emit_object(gir::module_t&                gir_module,
+                          const target::target_options& target_opts,
+                          const optimizer_options&      opt_options,
+                          const std::filesystem::path&  output_path)
     -> stdx::result<void, diagnostic> {
     build_context owned{opt_options};
     auto&         context{owned.get()};
     return emit_object(gir_module, context, target_opts, opt_options, output_path);
 }
 
-auto backend::emit_object(gir::module_t&               gir_module,
-                          llvm::LLVMContext&           context,
-                          const target_options&        target_opts,
-                          const optimizer_options&     opt_options,
-                          const std::filesystem::path& output_path)
+auto backend::emit_object(gir::module_t&                gir_module,
+                          llvm::LLVMContext&            context,
+                          const target::target_options& target_opts,
+                          const optimizer_options&      opt_options,
+                          const std::filesystem::path&  output_path)
     -> stdx::result<void, diagnostic> {
     PROFILE_FUNCTION();
     auto       target_machine{TRY(create_target_machine(target_opts))};
@@ -468,11 +470,11 @@ auto backend::emit_object(gir::module_t&               gir_module,
     return emit_object_file(*llvm_mod, *target_machine, output_path, verifies(opts));
 }
 
-auto backend::emit_test_executable(gir::module_t&               gir_module,
-                                   const target_options&        target_opts,
-                                   const optimizer_options&     opt_options,
-                                   const std::filesystem::path& output_path,
-                                   const extra_linker_options&  linker_opts)
+auto backend::emit_test_executable(gir::module_t&                gir_module,
+                                   const target::target_options& target_opts,
+                                   const optimizer_options&      opt_options,
+                                   const std::filesystem::path&  output_path,
+                                   const extra_linker_options&   linker_opts)
     -> stdx::result<void, diagnostic> {
     build_context owned{opt_options};
     auto&         context{owned.get()};
@@ -480,12 +482,12 @@ auto backend::emit_test_executable(gir::module_t&               gir_module,
         gir_module, context, target_opts, opt_options, output_path, linker_opts);
 }
 
-auto backend::emit_test_executable(gir::module_t&               gir_module,
-                                   llvm::LLVMContext&           context,
-                                   const target_options&        target_opts,
-                                   const optimizer_options&     opt_options,
-                                   const std::filesystem::path& output_path,
-                                   const extra_linker_options&  linker_opts)
+auto backend::emit_test_executable(gir::module_t&                gir_module,
+                                   llvm::LLVMContext&            context,
+                                   const target::target_options& target_opts,
+                                   const optimizer_options&      opt_options,
+                                   const std::filesystem::path&  output_path,
+                                   const extra_linker_options&   linker_opts)
     -> stdx::result<void, diagnostic> {
     PROFILE_FUNCTION();
     return link_artifact(gir_module,
@@ -497,23 +499,23 @@ auto backend::emit_test_executable(gir::module_t&               gir_module,
                          build_artifact::TEST_EXECUTABLE);
 }
 
-auto backend::emit_executable(gir::module_t&               gir_module,
-                              const target_options&        target_opts,
-                              const optimizer_options&     opt_options,
-                              const std::filesystem::path& output_path,
-                              const extra_linker_options&  linker_opts)
+auto backend::emit_executable(gir::module_t&                gir_module,
+                              const target::target_options& target_opts,
+                              const optimizer_options&      opt_options,
+                              const std::filesystem::path&  output_path,
+                              const extra_linker_options&   linker_opts)
     -> stdx::result<void, diagnostic> {
     build_context owned{opt_options};
     auto&         context{owned.get()};
     return emit_executable(gir_module, context, target_opts, opt_options, output_path, linker_opts);
 }
 
-auto backend::emit_executable(gir::module_t&               gir_module,
-                              llvm::LLVMContext&           context,
-                              const target_options&        target_opts,
-                              const optimizer_options&     opt_options,
-                              const std::filesystem::path& output_path,
-                              const extra_linker_options&  linker_opts)
+auto backend::emit_executable(gir::module_t&                gir_module,
+                              llvm::LLVMContext&            context,
+                              const target::target_options& target_opts,
+                              const optimizer_options&      opt_options,
+                              const std::filesystem::path&  output_path,
+                              const extra_linker_options&   linker_opts)
     -> stdx::result<void, diagnostic> {
     PROFILE_FUNCTION();
     return link_artifact(gir_module,
@@ -525,11 +527,11 @@ auto backend::emit_executable(gir::module_t&               gir_module,
                          build_artifact::EXECUTABLE);
 }
 
-auto backend::emit_static_library(gir::module_t&               gir_module,
-                                  const target_options&        target_opts,
-                                  const optimizer_options&     opt_options,
-                                  const std::filesystem::path& output_path,
-                                  const extra_linker_options&  linker_opts)
+auto backend::emit_static_library(gir::module_t&                gir_module,
+                                  const target::target_options& target_opts,
+                                  const optimizer_options&      opt_options,
+                                  const std::filesystem::path&  output_path,
+                                  const extra_linker_options&   linker_opts)
     -> stdx::result<void, diagnostic> {
     build_context owned{opt_options};
     auto&         context{owned.get()};
@@ -537,12 +539,12 @@ auto backend::emit_static_library(gir::module_t&               gir_module,
         gir_module, context, target_opts, opt_options, output_path, linker_opts);
 }
 
-auto backend::emit_static_library(gir::module_t&               gir_module,
-                                  llvm::LLVMContext&           context,
-                                  const target_options&        target_opts,
-                                  const optimizer_options&     opt_options,
-                                  const std::filesystem::path& output_path,
-                                  const extra_linker_options&  linker_opts)
+auto backend::emit_static_library(gir::module_t&                gir_module,
+                                  llvm::LLVMContext&            context,
+                                  const target::target_options& target_opts,
+                                  const optimizer_options&      opt_options,
+                                  const std::filesystem::path&  output_path,
+                                  const extra_linker_options&   linker_opts)
     -> stdx::result<void, diagnostic> {
     PROFILE_FUNCTION();
     auto       target_machine{TRY(create_target_machine(target_opts))};
@@ -560,11 +562,11 @@ auto backend::emit_static_library(gir::module_t&               gir_module,
     return create_static_library(output_path, objects, target_opts);
 }
 
-auto backend::emit_inspected_static_library(gir::module_t&               gir_module,
-                                            const target_options&        target_opts,
-                                            const optimizer_options&     opt_options,
-                                            const std::filesystem::path& output_path,
-                                            const asm_inspector&         inspect)
+auto backend::emit_inspected_static_library(gir::module_t&                gir_module,
+                                            const target::target_options& target_opts,
+                                            const optimizer_options&      opt_options,
+                                            const std::filesystem::path&  output_path,
+                                            const asm_inspector&          inspect)
     -> stdx::result<void, diagnostic> {
     PROFILE_FUNCTION();
     build_context owned{opt_options};
@@ -586,11 +588,11 @@ auto backend::emit_inspected_static_library(gir::module_t&               gir_mod
     return create_static_library(output_path, objects, target_opts);
 }
 
-auto backend::emit_dynamic_library(gir::module_t&               gir_module,
-                                   const target_options&        target_opts,
-                                   const optimizer_options&     opt_options,
-                                   const std::filesystem::path& output_path,
-                                   const extra_linker_options&  linker_opts)
+auto backend::emit_dynamic_library(gir::module_t&                gir_module,
+                                   const target::target_options& target_opts,
+                                   const optimizer_options&      opt_options,
+                                   const std::filesystem::path&  output_path,
+                                   const extra_linker_options&   linker_opts)
     -> stdx::result<void, diagnostic> {
     build_context owned{opt_options};
     auto&         context{owned.get()};
@@ -598,15 +600,15 @@ auto backend::emit_dynamic_library(gir::module_t&               gir_module,
         gir_module, context, target_opts, opt_options, output_path, linker_opts);
 }
 
-auto backend::emit_dynamic_library(gir::module_t&               gir_module,
-                                   llvm::LLVMContext&           context,
-                                   const target_options&        target_opts,
-                                   const optimizer_options&     opt_options,
-                                   const std::filesystem::path& output_path,
-                                   const extra_linker_options&  linker_opts)
+auto backend::emit_dynamic_library(gir::module_t&                gir_module,
+                                   llvm::LLVMContext&            context,
+                                   const target::target_options& target_opts,
+                                   const optimizer_options&      opt_options,
+                                   const std::filesystem::path&  output_path,
+                                   const extra_linker_options&   linker_opts)
     -> stdx::result<void, diagnostic> {
     PROFILE_FUNCTION();
-    if (target_opts.reloc != reloc_model::PIC_) {
+    if (target_opts.reloc != target::reloc_model::PIC_) {
         return make_codegen_err("Dynamic libraries require PIC relocation mode enabled",
                                 error::ILLEGAL_DYLIB_RELOC_MODE);
     }
@@ -649,7 +651,7 @@ constexpr u32   MAX_DEFAULT_UNITS{8};
             *options.codegen_units, 1, static_cast<u32>(std::max<usize>(1, defined)));
     }
     // Optimized code keeps to one unit unless asked, so its output never depends on the machine
-    if (options.level != opt_level::O0) { return 1; }
+    if (options.level != target::opt_level::O0) { return 1; }
     const auto threads{std::clamp<u32>(std::thread::hardware_concurrency(), 1, MAX_DEFAULT_UNITS)};
     return std::min(useful, threads);
 }
@@ -700,11 +702,11 @@ auto share_locals(llvm::Module& mod) -> void {
 }
 
 // Emits to `path` one unit's functions, the variables if it is the first, and the constants read
-[[nodiscard]] auto emit_unit(std::string_view             bitcode,
-                             gsl::span<const u32>         owners,
-                             u32                          unit,
-                             const target_options&        target_opts,
-                             const std::filesystem::path& path,
+[[nodiscard]] auto emit_unit(std::string_view              bitcode,
+                             gsl::span<const u32>          owners,
+                             u32                           unit,
+                             const target::target_options& target_opts,
+                             const std::filesystem::path&  path,
                              bool verify) -> stdx::result<void, diagnostic> {
     PROFILE_FUNCTION();
     const auto unreadable{[](llvm::Error failed) {
@@ -761,11 +763,11 @@ auto share_locals(llvm::Module& mod) -> void {
 }
 
 // Emits `mod` to `first`, or as units to `first` and the returned objects, which link as one
-[[nodiscard]] auto emit_units(llvm::Module&            mod,
-                              llvm::TargetMachine&     target_machine,
-                              const target_options&    target_opts,
-                              const optimizer_options& options,
-                              const tempfile&          first)
+[[nodiscard]] auto emit_units(llvm::Module&                 mod,
+                              llvm::TargetMachine&          target_machine,
+                              const target::target_options& target_opts,
+                              const optimizer_options&      options,
+                              const tempfile&               first)
     -> stdx::result<std::vector<stdx::box<tempfile>>, diagnostic> {
     const auto units{can_split(mod) ? unit_count(mod, options) : 1U};
     if (units == 1) {
@@ -808,12 +810,12 @@ auto share_locals(llvm::Module& mod) -> void {
 
 } // namespace
 
-auto backend::link_artifact(gir::module_t&               gir_module,
-                            llvm::LLVMContext&           context,
-                            const target_options&        target_opts,
-                            const optimizer_options&     opt_options,
-                            const std::filesystem::path& output_path,
-                            const extra_linker_options&  linker_opts,
+auto backend::link_artifact(gir::module_t&                gir_module,
+                            llvm::LLVMContext&            context,
+                            const target::target_options& target_opts,
+                            const optimizer_options&      opt_options,
+                            const std::filesystem::path&  output_path,
+                            const extra_linker_options&   linker_opts,
                             build_artifact artifact) -> stdx::result<void, diagnostic> {
     auto                target_machine{TRY(create_target_machine(target_opts))};
     const auto          opts{with_target_machine(opt_options, target_opts, *target_machine)};

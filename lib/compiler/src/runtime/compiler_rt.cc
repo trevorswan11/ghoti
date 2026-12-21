@@ -1,5 +1,7 @@
 #include "compiler/runtime/compiler_rt.hh"
 #include "compiler/codegen/backend_hooks.hh"
+#include "compiler/target/options.hh"
+#include "compiler/target/triple.hh"
 
 #include <algorithm>
 #include <array>
@@ -79,9 +81,9 @@ struct archive_memo {
     return instance;
 }
 
-[[nodiscard]] auto memo_key(const codegen::target_options& target_opts,
-                            const llvm::Triple&            triple,
-                            const std::filesystem::path&   root) -> std::string {
+[[nodiscard]] auto memo_key(const target::target_options& target_opts,
+                            const llvm::Triple&           triple,
+                            const std::filesystem::path&  root) -> std::string {
     const auto reloc{target_opts.reloc ? static_cast<i32>(*target_opts.reloc) : -1};
     const auto code{target_opts.code ? static_cast<i32>(*target_opts.code) : -1};
     return fmt::format("{}|{}|{}|{}|{}|{}",
@@ -175,10 +177,10 @@ constexpr std::chrono::hours UNUSED_ARCHIVE_AGE{24 * 14};
 }
 
 // Builds the archive, returning the files it was built from
-[[nodiscard]] auto build_archive(const std::filesystem::path&   root,
-                                 const codegen::target_options& target_opts,
-                                 const llvm::Triple&            triple,
-                                 const std::filesystem::path&   archive)
+[[nodiscard]] auto build_archive(const std::filesystem::path&  root,
+                                 const target::target_options& target_opts,
+                                 const llvm::Triple&           triple,
+                                 const std::filesystem::path&  archive)
     -> stdx::result<std::vector<std::filesystem::path>, codegen::diagnostic> {
     PROFILE_FUNCTION();
     std::ostringstream  diagnostics;
@@ -196,7 +198,7 @@ constexpr std::chrono::hours UNUSED_ARCHIVE_AGE{24 * 14};
 
     // Builtins are always optimized and never panic, whatever the program being linked asks for
     auto rt_target{target_opts};
-    rt_target.level = codegen::opt_level::O2;
+    rt_target.level = target::opt_level::O2;
     sema::context ctx{manager, diagnostics, false, codegen::llvm_backend_hooks(), rt_target};
     ctx.runtime_safety = false;
     ctx.build_mode     = sema::optimize_mode::RELEASE_FAST;
@@ -206,7 +208,7 @@ constexpr std::chrono::hours UNUSED_ARCHIVE_AGE{24 * 14};
     auto gir_mod{analyze_builtins(ctx, manager, root, diagnostics)};
     if (!gir_mod) { return stdx::err{build_failed(triple, diagnostics.str())}; }
 
-    const codegen::optimizer_options opt_opts{.level = codegen::opt_level::O2};
+    const codegen::optimizer_options opt_opts{.level = target::opt_level::O2};
     const auto                       no_self_calls{
         [&](std::string_view asm_text) -> stdx::result<void, codegen::diagnostic> {
             const auto self_calls{find_self_calling_libcalls(asm_text, rt_target)};
@@ -251,10 +253,10 @@ auto locate_compiler_rt(const codegen::compiler_rt_options& options)
     return mod::find_lib_path("compiler_rt/compiler_rt.gh");
 }
 
-auto compiler_rt_imports(const std::filesystem::path&   object,
-                         const codegen::target_options& target_opts)
+auto compiler_rt_imports(const std::filesystem::path&  object,
+                         const target::target_options& target_opts)
     -> stdx::result<std::vector<std::string>, codegen::diagnostic> {
-    const auto triple{codegen::resolve_target_triple(target_opts.triple_str)};
+    const auto triple{target::resolve_target_triple(target_opts.triple_str)};
     const auto unreadable{[&](llvm::Error problem) {
         return codegen::make_codegen_err(fmt::format("failed to read object '{}': {}",
                                                      object.string(),
@@ -312,10 +314,10 @@ auto compiler_rt_imports(const std::filesystem::path&   object,
     return imports;
 }
 
-auto find_self_calling_libcalls(std::string_view               asm_text,
-                                const codegen::target_options& target_opts)
+auto find_self_calling_libcalls(std::string_view              asm_text,
+                                const target::target_options& target_opts)
     -> std::vector<std::string> {
-    const auto               triple{codegen::resolve_target_triple(target_opts.triple_str)};
+    const auto               triple{target::resolve_target_triple(target_opts.triple_str)};
     std::vector<std::string> found;
     std::string              current;
 
@@ -368,7 +370,7 @@ auto find_self_calling_libcalls(std::string_view               asm_text,
     return found;
 }
 
-auto resolve_compiler_rt(const codegen::target_options&      target_opts,
+auto resolve_compiler_rt(const target::target_options&       target_opts,
                          const std::filesystem::path&        object,
                          const codegen::compiler_rt_options& options)
     -> stdx::result<stdx::option<std::filesystem::path>, codegen::diagnostic> {
@@ -377,14 +379,14 @@ auto resolve_compiler_rt(const codegen::target_options&      target_opts,
     return build_compiler_rt(target_opts, options);
 }
 
-auto build_compiler_rt(const codegen::target_options&      target_opts,
+auto build_compiler_rt(const target::target_options&       target_opts,
                        const codegen::compiler_rt_options& options)
     -> stdx::result<stdx::option<std::filesystem::path>, codegen::diagnostic> {
     PROFILE_FUNCTION();
     const auto root{locate_compiler_rt(options)};
     if (!root) { return stdx::none; }
 
-    const auto triple{codegen::resolve_target_triple(target_opts.triple_str)};
+    const auto triple{target::resolve_target_triple(target_opts.triple_str)};
     const auto key{memo_key(target_opts, triple, *root)};
     auto&      state{memo()};
 
@@ -432,14 +434,14 @@ namespace {
 
 class pipeline_builder final : public codegen::compiler_rt_builder {
   public:
-    [[nodiscard]] auto resolve(const codegen::target_options&      target_opts,
+    [[nodiscard]] auto resolve(const target::target_options&       target_opts,
                                const std::filesystem::path&        object,
                                const codegen::compiler_rt_options& options) const
         -> stdx::result<stdx::option<std::filesystem::path>, codegen::diagnostic> override {
         return resolve_compiler_rt(target_opts, object, options);
     }
 
-    [[nodiscard]] auto build(const codegen::target_options&      target_opts,
+    [[nodiscard]] auto build(const target::target_options&       target_opts,
                              const codegen::compiler_rt_options& options) const
         -> stdx::result<stdx::option<std::filesystem::path>, codegen::diagnostic> override {
         return build_compiler_rt(target_opts, options);

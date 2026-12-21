@@ -21,6 +21,8 @@
 #include "compiler/codegen/runtime_libcalls.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/runtime/compiler_rt.hh"
+#include "compiler/target/options.hh"
+#include "compiler/target/triple.hh"
 #include "ghoti/config.h"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
@@ -84,9 +86,9 @@ struct fixture_root {
     }
 };
 
-[[nodiscard]] auto emit_program_object(std::string_view               source,
-                                       const std::filesystem::path&   path,
-                                       const codegen::target_options& target_opts)
+[[nodiscard]] auto emit_program_object(std::string_view              source,
+                                       const std::filesystem::path&  path,
+                                       const target::target_options& target_opts)
     -> stdx::result<void, codegen::diagnostic> {
     auto              ctx{helpers::checked_program(source)};
     llvm::LLVMContext context;
@@ -94,7 +96,7 @@ struct fixture_root {
 }
 
 [[nodiscard]] auto link_error(std::string_view                     source,
-                              const codegen::target_options&       target_opts,
+                              const target::target_options&        target_opts,
                               const codegen::extra_linker_options& linker_opts) -> std::string {
     auto              ctx{helpers::checked_program(source)};
     llvm::LLVMContext context;
@@ -181,7 +183,7 @@ TEST_CASE("A compiler_rt that fails to compile is reported against its own file"
     const auto message{
         link_error(f128_program, {.triple_str = std::string{triple}}, rt.linker_options())};
     CHECK(message.contains(fmt::format("the compiler builtins failed to build for '{}'",
-                                       codegen::resolve_target_triple(triple).str())));
+                                       target::resolve_target_triple(triple).str())));
     CHECK(message.contains("compiler_rt.gh"));
     CHECK(message.contains("not_declared"));
 }
@@ -198,7 +200,7 @@ TEST_CASE("A builtin compiled into a call to itself trips the recursion guard") 
 
 TEST_CASE("The shipped compiler_rt builds for every tier-1 target") {
     for (const std::string_view triple : tier_one_triples) {
-        const codegen::target_options target_opts{.triple_str = std::string{triple}};
+        const target::target_options  target_opts{.triple_str = std::string{triple}};
         const tempfile                object{"shipped_compiler_rt.o"};
         REQUIRE(emit_program_object(f128_program, object.path, target_opts));
         CHECK_FALSE(UNWRAP(runtime::compiler_rt_imports(object.path, target_opts)).empty());
@@ -219,7 +221,7 @@ TEST_CASE("A compiler_rt that uses std builds for every tier-1 target") {
         };
     )"};
     for (const std::string_view triple : tier_one_triples) {
-        const codegen::target_options target_opts{.triple_str = std::string{triple}};
+        const target::target_options  target_opts{.triple_str = std::string{triple}};
         const tempfile                object{"std_compiler_rt.o"};
         REQUIRE(emit_program_object(f128_program, object.path, target_opts));
         const auto archive{UNWRAP(runtime::resolve_compiler_rt(
@@ -230,7 +232,7 @@ TEST_CASE("A compiler_rt that uses std builds for every tier-1 target") {
 }
 
 TEST_CASE("compiler_rt imports are the runtime libcalls an object leaves undefined") {
-    const codegen::target_options target_opts{.triple_str = "x86_64-unknown-linux-gnu"};
+    const target::target_options  target_opts{.triple_str = "x86_64-unknown-linux-gnu"};
     const tempfile                object{"compiler_rt_imports.o"};
     REQUIRE(emit_program_object(f128_program, object.path, target_opts));
     const auto imports{UNWRAP(runtime::compiler_rt_imports(object.path, target_opts))};
@@ -245,9 +247,9 @@ TEST_CASE("compiler_rt imports are the runtime libcalls an object leaves undefin
 }
 
 TEST_CASE("Runtime libcall names follow the target") {
-    const auto linux_triple{codegen::resolve_target_triple("x86_64-unknown-linux-gnu")};
-    const auto msvc_triple{codegen::resolve_target_triple("x86_64-pc-windows-msvc")};
-    const auto macos_triple{codegen::resolve_target_triple("arm64-apple-macos")};
+    const auto linux_triple{target::resolve_target_triple("x86_64-unknown-linux-gnu")};
+    const auto msvc_triple{target::resolve_target_triple("x86_64-pc-windows-msvc")};
+    const auto macos_triple{target::resolve_target_triple("arm64-apple-macos")};
     CHECK(codegen::is_runtime_libcall(linux_triple, "__addtf3"));
     CHECK(codegen::is_runtime_libcall(linux_triple, "fmodf"));
     CHECK_FALSE(codegen::is_runtime_libcall(linux_triple, "main"));
@@ -256,7 +258,7 @@ TEST_CASE("Runtime libcall names follow the target") {
     // libSystem's allocator is in LLVM's Darwin libcall table, but it never comes from compiler_rt
     CHECK_FALSE(codegen::is_compiler_rt_symbol(macos_triple, "malloc"));
     CHECK(codegen::is_compiler_rt_symbol(msvc_triple, "__chkstk"));
-    CHECK(codegen::is_compiler_rt_symbol(codegen::resolve_target_triple("x86_64-w64-windows-gnu"),
+    CHECK(codegen::is_compiler_rt_symbol(target::resolve_target_triple("x86_64-w64-windows-gnu"),
                                          "___chkstk_ms"));
     CHECK_FALSE(codegen::is_compiler_rt_symbol(linux_triple, "__chkstk"));
     CHECK(codegen::is_compiler_rt_symbol(msvc_triple, "_fltused"));
@@ -266,7 +268,7 @@ TEST_CASE("Runtime libcall names follow the target") {
 }
 
 TEST_CASE("Self-calling builtins are found in any target's assembly") {
-    const codegen::target_options linux_opts{.triple_str = "x86_64-unknown-linux-gnu"};
+    const target::target_options  linux_opts{.triple_str = "x86_64-unknown-linux-gnu"};
     constexpr std::string_view    self_call{"__addtf3:\n"
                                             "# %bb.0:\n"
                                             ".LBB0_1:\n"
@@ -283,7 +285,7 @@ TEST_CASE("Self-calling builtins are found in any target's assembly") {
                                           "\tcallq\thelper\n"};
     CHECK(runtime::find_self_calling_libcalls(other_call, linux_opts).empty());
 
-    const codegen::target_options macos_opts{.triple_str = "arm64-apple-macos"};
+    const target::target_options  macos_opts{.triple_str = "arm64-apple-macos"};
     constexpr std::string_view    macho{"___addtf3:\n"
                                         "Ltmp0:\n"
                                         "\tb\t___addtf3\n"};
@@ -358,7 +360,7 @@ TEST_CASE("A program's memory routines and stack probe come from compiler_rt") {
         auto                          ctx{helpers::checked_program(source)};
         const tempfile                object{"rt_imports.o"};
         llvm::LLVMContext             context;
-        const codegen::target_options target_opts{.triple_str = std::string{triple}};
+        const target::target_options  target_opts{.triple_str = std::string{triple}};
         REQUIRE(helpers::emit_object(*ctx, context, object.path, target_opts));
         return UNWRAP(runtime::compiler_rt_imports(object.path, target_opts));
     }};

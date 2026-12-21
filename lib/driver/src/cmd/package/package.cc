@@ -20,6 +20,7 @@
 
 #include "compiler/codegen/target.hh"
 #include "compiler/sema/context.hh"
+#include "compiler/target/triple.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/executable.hh"
 #include "driver/cmd/build/library.hh"
@@ -58,7 +59,7 @@ using package::artifact_kind;
 
 } // namespace
 
-auto package_cmd::chosen(const package::node& built, const codegen::target_facts& target) const
+auto package_cmd::chosen(const package::node& built, const target::target_facts& target) const
     -> stdx::result<std::vector<package::artifact>, clap::error> {
     using packages::action;
     const auto& manifest{built.declared};
@@ -289,7 +290,7 @@ auto package_cmd::execute() -> stdx::result<void, clap::error> {
                            clap::error::INVALID_MANIFEST);
     }
 
-    const auto target{codegen::target_facts::resolve(
+    const auto target{target::target_facts::resolve(
         opts_.shared.target.empty() ? stdx::none
                                     : stdx::option<std::string_view>{opts_.shared.target})};
     const auto cache_dir{

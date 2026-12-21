@@ -9,6 +9,7 @@
 
 #include "compiler/codegen/opt_level.hh"
 #include "compiler/codegen/target.hh"
+#include "compiler/target/options.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
@@ -41,9 +42,9 @@ constexpr std::string_view PROGRAM{R"(
 
 [[nodiscard]] auto ir_for(std::string_view triple) -> std::string {
     auto                             ctx{helpers::program(PROGRAM, {}, triple)};
-    const codegen::target_options    target_opts{.triple_str = std::string{triple},
-                                                 .level      = codegen::opt_level::O0};
-    const codegen::optimizer_options opt_opts{.level = codegen::opt_level::O0};
+    const target::target_options     target_opts{.triple_str = std::string{triple},
+                                                 .level      = target::opt_level::O0};
+    const codegen::optimizer_options opt_opts{.level = target::opt_level::O0};
     return UNWRAP(helpers::emit_library_text(*ctx, target_opts, opt_opts, false));
 }
 
@@ -134,9 +135,9 @@ namespace {
 
 [[nodiscard]] auto program_ir(std::string_view source) -> std::string {
     auto                             ctx{helpers::program(source, {}, "x86_64-unknown-linux-gnu")};
-    const codegen::target_options    target_opts{.triple_str = "x86_64-unknown-linux-gnu",
-                                                 .level      = codegen::opt_level::O0};
-    const codegen::optimizer_options opt_opts{.level = codegen::opt_level::O0};
+    const target::target_options     target_opts{.triple_str = "x86_64-unknown-linux-gnu",
+                                                 .level      = target::opt_level::O0};
+    const codegen::optimizer_options opt_opts{.level = target::opt_level::O0};
     return UNWRAP(helpers::emit_library_text(*ctx, target_opts, opt_opts, false));
 }
 

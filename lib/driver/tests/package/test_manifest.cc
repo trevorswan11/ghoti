@@ -13,6 +13,7 @@
 
 #include "compiler/codegen/target.hh"
 #include "compiler/sema/context.hh"
+#include "compiler/target/triple.hh"
 #include "driver/package/manifest.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
@@ -291,8 +292,8 @@ TEST_CASE("What a manifest gets wrong is reported where it is written") {
         INFO(said.str());
         const auto& manifest{UNWRAP(loaded)};
         REQUIRE(manifest.artifacts.size() == 2);
-        const auto windows{codegen::target_facts::resolve("x86_64-pc-windows-msvc")};
-        const auto linux{codegen::target_facts::resolve("x86_64-unknown-linux-gnu")};
+        const auto windows{target::target_facts::resolve("x86_64-pc-windows-msvc")};
+        const auto linux{target::target_facts::resolve("x86_64-unknown-linux-gnu")};
         CHECK(UNWRAP(manifest.find_artifact("tide", windows)).root.filename() == "win.gh");
         CHECK(UNWRAP(manifest.find_artifact("tide", linux)).root.filename() == "posix.gh");
     }

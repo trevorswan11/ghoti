@@ -44,6 +44,7 @@
 #include "compiler/sema/sema.hh"
 #include "compiler/sema/uir/dumper.hh"
 #include "compiler/sema/warnings.hh"
+#include "compiler/target/options.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/c_headers.hh"
 #include "ghoti/config.h"
@@ -82,14 +83,14 @@ auto parse_optimize_mode(std::string_view name) -> stdx::option<sema::optimize_m
     return stdx::none;
 }
 
-auto mode_opt_level(sema::optimize_mode mode) -> codegen::opt_level {
+auto mode_opt_level(sema::optimize_mode mode) -> target::opt_level {
     switch (mode) {
-    case sema::optimize_mode::DEBUG:         return codegen::opt_level::O0;
-    case sema::optimize_mode::RELEASE_SAFE:  return codegen::opt_level::O2;
-    case sema::optimize_mode::RELEASE_FAST:  return codegen::opt_level::O3;
-    case sema::optimize_mode::RELEASE_SMALL: return codegen::opt_level::Oz;
+    case sema::optimize_mode::DEBUG:         return target::opt_level::O0;
+    case sema::optimize_mode::RELEASE_SAFE:  return target::opt_level::O2;
+    case sema::optimize_mode::RELEASE_FAST:  return target::opt_level::O3;
+    case sema::optimize_mode::RELEASE_SMALL: return target::opt_level::Oz;
     }
-    return codegen::opt_level::O0;
+    return target::opt_level::O0;
 }
 
 auto mode_has_runtime_safety(sema::optimize_mode mode) -> bool {
@@ -375,7 +376,7 @@ auto options::process_raw(const raw_options&   raw,
     // Only a linked image is optimized across its inputs, and only when it is optimized at all
     const bool links{type == codegen::output_type::EXECUTABLE ||
                      type == codegen::output_type::DYNAMIC_LIBRARY};
-    const bool lto{raw.lto && links && opt_opts.level != codegen::opt_level::O0};
+    const bool lto{raw.lto && links && opt_opts.level != target::opt_level::O0};
     opt_opts.lto = lto;
 
     if (raw.debug_info && raw.no_debug_info) {
@@ -467,7 +468,7 @@ auto options::process_raw(const raw_options&   raw,
         output_path = raw.output;
     }
 
-    codegen::target_options target_opts{
+    target::target_options target_opts{
         .triple_str = raw.target.empty() ? stdx::none : stdx::option<std::string>{raw.target},
         .cpu        = raw.cpu.empty() ? "generic" : raw.cpu,
         .features   = raw.features,
@@ -779,11 +780,11 @@ auto compilation::compile_c(const std::filesystem::path& source)
     // Clang's levels, by what ghoti's own code is optimized for
     const auto level{[&]() -> std::string_view {
         switch (opts_.opt_opts.level) {
-        case codegen::opt_level::O0: return "0";
-        case codegen::opt_level::O1: return "1";
-        case codegen::opt_level::O3: return "3";
-        case codegen::opt_level::Os: return "s";
-        case codegen::opt_level::Oz: return "z";
+        case target::opt_level::O0:  return "0";
+        case target::opt_level::O1:  return "1";
+        case target::opt_level::O3:  return "3";
+        case target::opt_level::Os:  return "s";
+        case target::opt_level::Oz:  return "z";
         default:                     return "2";
         }
     }()};

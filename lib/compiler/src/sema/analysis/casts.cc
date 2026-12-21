@@ -17,7 +17,6 @@
 #include "arith.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
-#include "compiler/codegen/target.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/layout.hh"
 #include "compiler/gir/semantics.hh"
@@ -28,6 +27,8 @@
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
+#include "compiler/target/layout.hh"
+#include "compiler/target/triple.hh"
 #include "compiler/types/aggregates.hh"
 #include "compiler/types/alignment.hh"
 #include "compiler/types/conversions.hh"
@@ -492,7 +493,8 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, types::type& target, re
     case builtin_t::BIT_CAST:      {
         // An untyped integer takes every bit of the target, signed when it is negative
         if (known && from.get_kind() == types::type_kind::COMPTIME_INT) {
-            const auto layout{codegen::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
+            const auto layout{
+                ghoti::target::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
             const auto bits{gir::size_of(target, layout) * 8};
             const auto exact{*int_of(comp_.constants(), *known)};
             auto&      width{comp_.ctx().get_int(static_cast<u16>(bits), exact.is_negative())};
@@ -771,7 +773,7 @@ auto analyzer::bit_width(const types::type& t) const -> stdx::option<u64> {
     if (const auto arr{t.get_data().as_opt<types::array>()}) {
         // Elements lie end to end only when each fills its storage exactly
         const auto elem{bit_width(arr->underlying)};
-        const auto layout{codegen::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
+        const auto layout{ghoti::target::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
         if (!elem || arr->null_terminated || *elem != gir::size_of(arr->underlying, layout) * 8) {
             return stdx::none;
         }
@@ -810,7 +812,7 @@ auto analyzer::bit_width(const types::type& t) const -> stdx::option<u64> {
 
 auto analyzer::lane_offset(usize i, usize len, u64 width) const -> u64 {
     // Lane zero is lowest on a little-endian target, and highest on a big-endian one
-    const auto facts{codegen::target_facts::resolve(comp_.ctx().target_opts.triple_str)};
+    const auto facts{ghoti::target::target_facts::resolve(comp_.ctx().target_opts.triple_str)};
     return (facts.endian == "little" ? i : len - 1 - i) * width;
 }
 

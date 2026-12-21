@@ -1,4 +1,5 @@
 #include "compiler/codegen/type_translator.hh"
+#include "compiler/target/layout.hh"
 
 #include <algorithm>
 #include <utility>
@@ -226,7 +227,7 @@ auto type_translator::translate_struct(const types::struct_t& s, const types::ty
 auto type_translator::set_struct_body(llvm::StructType*            struct_ty,
                                       const types::struct_t&       s,
                                       gsl::span<llvm::Type* const> element_types) -> void {
-    const auto       layout{type_layout::resolve(module_.getDataLayout())};
+    const auto       layout{target::type_layout::resolve(module_.getDataLayout())};
     std::vector<u64> wanted;
     wanted.reserve(element_types.size());
     for (usize i{0}; i < element_types.size(); ++i) {
@@ -411,7 +412,7 @@ auto type_translator::union_layout_of(const types::type& type) -> gir::union_lay
         return it->second;
     }
     const auto layout{gir::union_layout_of(type.get_data().as<types::union_t>(),
-                                           type_layout::resolve(module_.getDataLayout()))};
+                                           target::type_layout::resolve(module_.getDataLayout()))};
     union_layouts_.emplace(&type, layout);
     return layout;
 }
@@ -494,7 +495,7 @@ auto type_translator::translate_closure(const types::closure_t& c, const types::
     auto* closure_ty{llvm::StructType::create(context_)};
     closure_cache_[&original] = closure_ty;
 
-    const auto               layout{type_layout::resolve(module_.getDataLayout())};
+    const auto               layout{target::type_layout::resolve(module_.getDataLayout())};
     std::vector<llvm::Type*> element_types;
     std::vector<u64>         wanted;
     element_types.reserve(c.captures.size());

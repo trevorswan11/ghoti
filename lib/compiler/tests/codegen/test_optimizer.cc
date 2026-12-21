@@ -14,6 +14,7 @@
 #include "compiler/codegen/backend.hh"
 #include "compiler/codegen/llvm_scope.hh"
 #include "compiler/codegen/opt_level.hh"
+#include "compiler/target/options.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 #include "support/test.hh"
@@ -24,7 +25,7 @@ TEST_CASE("Optimizer over non trivial function at all levels") {
     codegen::llvm_scope scope;
     llvm::LLVMContext   context;
 
-    const auto level{GENERATE(from_range(stdx::enum_range<codegen::opt_level>()))};
+    const auto level{GENERATE(from_range(stdx::enum_range<target::opt_level>()))};
     auto       ctx{helpers::checked_program(R"(
                 pub const calc = fn(a: i64, b: i64): i64 {
                     let mut sum: i64 = a;
@@ -61,7 +62,7 @@ TEST_CASE("Optimizing, folding, and propagating constants") {
     )")};
 
     SECTION("O0 preserves instructions") {
-        codegen::optimizer_options options{.level = codegen::opt_level::O0};
+        codegen::optimizer_options options{.level = target::opt_level::O0};
         auto                       llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, options))};
         CHECK_FALSE(llvm::verifyModule(*llvm_mod));
 
@@ -73,7 +74,7 @@ TEST_CASE("Optimizing, folding, and propagating constants") {
     }
 
     SECTION("O2 folds to constant 42") {
-        codegen::optimizer_options options{.level = codegen::opt_level::O2};
+        codegen::optimizer_options options{.level = target::opt_level::O2};
         auto                       llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, options))};
         CHECK_FALSE(llvm::verifyModule(*llvm_mod));
 
@@ -100,7 +101,7 @@ TEST_CASE("Mem2Reg and Alloca elimination") {
     )")};
 
     SECTION("O0 has allocas") {
-        codegen::optimizer_options options{.level = codegen::opt_level::O0};
+        codegen::optimizer_options options{.level = target::opt_level::O0};
         auto                       llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, options))};
         auto&                      fn{UNWRAP(llvm_mod->getFunction("add_vars"))};
 
@@ -114,7 +115,7 @@ TEST_CASE("Mem2Reg and Alloca elimination") {
     }
 
     SECTION("O2 eliminates all allocas") {
-        codegen::optimizer_options options{.level = codegen::opt_level::O2};
+        codegen::optimizer_options options{.level = target::opt_level::O2};
         auto                       llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, options))};
         auto&                      fn{UNWRAP(llvm_mod->getFunction("add_vars"))};
 
@@ -140,7 +141,7 @@ TEST_CASE("Dead code elimination") {
         };
     )")};
 
-    codegen::optimizer_options options{.level = codegen::opt_level::O2};
+    codegen::optimizer_options options{.level = target::opt_level::O2};
     auto                       llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, options))};
     auto&                      fn{UNWRAP(llvm_mod->getFunction("dead_calc"))};
 
@@ -179,14 +180,14 @@ TEST_CASE("Function inlining") {
     }};
 
     SECTION("O0 contains call to helper") {
-        codegen::optimizer_options options{.level = codegen::opt_level::O0};
+        codegen::optimizer_options options{.level = target::opt_level::O0};
         auto                       llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, options))};
         auto&                      fn{UNWRAP(llvm_mod->getFunction("caller"))};
         CHECK(calls_helper(fn));
     }
 
     SECTION("O2 inlines helper into caller") {
-        codegen::optimizer_options options{.level = codegen::opt_level::O2};
+        codegen::optimizer_options options{.level = target::opt_level::O2};
         auto                       llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, options))};
         auto&                      fn{UNWRAP(llvm_mod->getFunction("caller"))};
         CHECK_FALSE(calls_helper(fn));
@@ -204,7 +205,7 @@ TEST_CASE("Optimizer with debug and timing flags") {
     )")};
 
     codegen::optimizer_options options{
-        .level         = codegen::opt_level::O1,
+        .level         = target::opt_level::O1,
         .verify_each   = true,
         .debug_logging = true,
         .time_passes   = true,

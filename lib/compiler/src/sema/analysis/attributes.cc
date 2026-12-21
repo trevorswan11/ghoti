@@ -19,7 +19,6 @@
 #include "compiler/ast/id.hh"
 #include "compiler/ast/primitive.hh"
 #include "compiler/ast/statement.hh"
-#include "compiler/codegen/target.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/module/sema/side_tables.hh"
 #include "compiler/sema/analysis/analyzer.hh"
@@ -29,6 +28,7 @@
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/std_names.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/target/triple.hh"
 #include "compiler/types/alignment.hh"
 #include "compiler/types/ip/index.hh"
 #include "compiler/types/type.hh"
@@ -160,7 +160,7 @@ auto attributes::attribute_visibility(const attribute_item& item)
     const auto visibility{variant ? ast::symbol_visibility_from_name(*variant) : stdx::none};
     if (visibility != ast::symbol_visibility::PROTECTED) { return visibility; }
 
-    const auto triple{codegen::resolve_target_triple(a_.comp_.ctx().target_opts.triple_str)};
+    const auto triple{target::resolve_target_triple(a_.comp_.ctx().target_opts.triple_str)};
     if (triple.isOSBinFormatELF()) { return visibility; }
     DISCARD(a_.comp_.report(a_.u_,
                             attribute_arg_src(item.args.front(), item.src),
@@ -172,8 +172,9 @@ auto attributes::attribute_visibility(const attribute_item& item)
 }
 
 auto attributes::attribute_features(const attribute_item& item) -> std::vector<std::string> {
-    const auto triple{codegen::resolve_target_triple(a_.comp_.ctx().target_opts.triple_str)};
-    const auto family{codegen::cpu_feature_family_of(triple)};
+    const auto triple{target::resolve_target_triple(a_.comp_.ctx().target_opts.triple_str)};
+    const auto family{
+        a_.comp_.ctx().backend->cpu_feature_family_of(a_.comp_.ctx().target_opts.triple_str)};
 
     std::vector<std::string> features;
     for (const auto arg : item.args) {

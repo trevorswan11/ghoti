@@ -20,7 +20,6 @@
 #include "callables.hh"
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/primitive.hh"
-#include "compiler/codegen/target.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/layout.hh"
 #include "compiler/gir/semantics.hh"
@@ -33,6 +32,8 @@
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/context.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/target/layout.hh"
+#include "compiler/target/triple.hh"
 #include "compiler/types/aggregates.hh"
 #include "compiler/types/alignment.hh"
 #include "compiler/types/ip/index.hh"
@@ -506,7 +507,7 @@ auto type_checks::analyze_array_type(inst_id inst) -> result<operand> {
                           elem.get_kind() == types::type_kind::POINTER};
     const auto     elem_bytes{
         scalar ? gir::size_of(elem,
-                              codegen::type_layout::resolve(a_.comp_.ctx().target_opts.triple_str))
+                              target::type_layout::resolve(a_.comp_.ctx().target_opts.triple_str))
                : usize{1}};
     if (u128{len} > MAX_ARRAY_BYTES || u128{len} * u128{elem_bytes} > MAX_ARRAY_BYTES) {
         return a_.comp_.report(a_.u_, src, sema::error::TYPE_MISMATCH, "Array type is too large");
@@ -657,7 +658,7 @@ auto unmodeled_c_abi(const sema::context& ctx, const types::type& fn_type)
                        "on '{}' yet; pass a pointer to it instead",
                        ctx.type_display_name(fn_type),
                        ctx.type_display_name(*offender),
-                       codegen::resolve_target_triple(ctx.target_opts.triple_str).str());
+                       target::resolve_target_triple(ctx.target_opts.triple_str).str());
 }
 
 auto type_checks::check_c_abi_model(const types::type& fn_type, const source& src) -> result<void> {
@@ -667,7 +668,7 @@ auto type_checks::check_c_abi_model(const types::type& fn_type, const source& sr
 }
 
 auto type_checks::native_f80() const -> bool {
-    const auto arch{codegen::target_facts::resolve(a_.comp_.ctx().target_opts.triple_str).arch};
+    const auto arch{target::target_facts::resolve(a_.comp_.ctx().target_opts.triple_str).arch};
     return arch == "x86_64" || arch == "x86";
 }
 
@@ -879,7 +880,7 @@ auto type_checks::zero_is_value(const types::type& type) -> bool {
         const auto un{data.as_opt<types::union_t>()};
         if (!un || un->is_untagged || un->is_bit_packed() || un->fields.empty()) { return true; }
         const auto layout{gir::union_layout_of(
-            *un, codegen::type_layout::resolve(a_.comp_.ctx().target_opts.triple_str))};
+            *un, target::type_layout::resolve(a_.comp_.ctx().target_opts.triple_str))};
         // All zero bytes are the first variant behind a tag, or whatever a niche's 0 stands for
         const auto filled{layout.tag.as_opt<gir::niche_filled>()};
         if (!filled) { return !un->fields.front() || zero_is_value(*un->fields.front()); }

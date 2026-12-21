@@ -21,7 +21,6 @@
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
-#include "compiler/codegen/target.hh"
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/layout.hh"
@@ -37,6 +36,8 @@
 #include "compiler/sema/std_names.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
+#include "compiler/target/layout.hh"
+#include "compiler/target/triple.hh"
 #include "compiler/types/aggregates.hh"
 #include "compiler/types/alignment.hh"
 #include "compiler/types/conversions.hh"
@@ -665,7 +666,7 @@ auto analyzer::builtin_layout(gsl::span<const ref> args, const source& src, bool
     TRY(expect_arity(args, 1, src));
     auto& type{*TRY(resolve_type(args.front(), src))};
     TRY(layout_ready(type, src));
-    const auto  layout{codegen::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
+    const auto  layout{ghoti::target::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
     const usize bytes{size ? gir::size_of(type, layout) : gir::align_of(type, layout)};
     return intern_int(comp_.constants(),
                       big_int{static_cast<u128>(bytes)},
@@ -676,7 +677,7 @@ auto analyzer::builtin_bit_size(gsl::span<const ref> args, const source& src) ->
     TRY(expect_arity(args, 1, src));
     auto& type{*TRY(resolve_type(args.front(), src))};
     TRY(layout_ready(type, src));
-    const auto layout{codegen::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
+    const auto layout{ghoti::target::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
     const auto ptr_bits{static_cast<u32>(layout.ptr_bytes) * 8};
     const auto kind{type.get_kind()};
     const auto bits{[&] -> u64 {
@@ -1161,7 +1162,7 @@ auto analyzer::builtin_llvm_intrinsic(gsl::span<const ref> args, const source& s
     }
 
     // LLVM has no zero-width values, so a type with no size can't cross into an intrinsic
-    const auto layout{codegen::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
+    const auto layout{ghoti::target::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
     const auto require_sized{[&](types::type& type, std::string_view role) -> result<void> {
         TRY(layout_ready(type, src));
         if (gir::size_of(type, layout) != 0) { return {}; }
@@ -1321,7 +1322,7 @@ auto analyzer::builtin_field_query(syntax::builtin_t    which,
     auto&      asked{*TRY(resolve_type(args[0], src))};
     const auto name{TRY(field_name_arg(args[1], src))};
     if (comp_.nominal_of(asked)) { TRY(comp_.require_fields(u_, src, asked)); }
-    const auto layout{codegen::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
+    const auto layout{ghoti::target::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
     // Where field `index` of a struct or union that isn't bit-packed starts, in bytes
     const auto byte_offset{[&](types::type& owner, usize index) -> usize {
         if (const auto st{owner.get_data().as_opt<types::struct_t>()}) {
@@ -2017,7 +2018,7 @@ auto analyzer::builtin_fn_type(gsl::span<const ref> args, const source& src) -> 
 auto analyzer::builtin_target(syntax::builtin_t which, const source& src) -> result<operand> {
     auto&      ctx{comp_.ctx()};
     auto&      pool{comp_.constants()};
-    const auto facts{codegen::target_facts::resolve(ctx.target_opts.triple_str)};
+    const auto facts{ghoti::target::target_facts::resolve(ctx.target_opts.triple_str)};
     if (which == syntax::builtin_t::TARGET_PTR_BITS) {
         return operand{intern_int(
             pool, big_int{u128{facts.ptr_bits}}, builtin(types::type_kind::COMPTIME_INT))};
@@ -2025,8 +2026,8 @@ auto analyzer::builtin_target(syntax::builtin_t which, const source& src) -> res
 
     if (which == syntax::builtin_t::TARGET_TRIPLE) {
         auto& text{ctx.get_slice(types::mut::CONSTANT, true, ctx.get_int(8, false))};
-        return operand{
-            pool.intern(codegen::resolve_target_triple(ctx.target_opts.triple_str).str(), text)};
+        return operand{pool.intern(
+            ghoti::target::resolve_target_triple(ctx.target_opts.triple_str).str(), text)};
     }
 
     const auto [enum_name, member]{[&] -> std::pair<std::string_view, std::string_view> {

@@ -15,6 +15,7 @@
 #include "compiler/codegen/target.hh"
 #include "compiler/module/stdlib.hh"
 #include "compiler/runtime/compiler_rt.hh"
+#include "compiler/target/triple.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "ghoti/config.h"
@@ -43,7 +44,7 @@ auto env_entries() -> std::vector<env_entry> {
         {"git", GHOTI_GIT_INFO},
         {"build_mode", GHOTI_BUILD_MODE},
         {"llvm_version", std::string{codegen::llvm_version()}},
-        {"host", codegen::host_triple()},
+        {"host", target::host_triple()},
         {"exe", self_exe_path().generic_string()},
         {"std", shown(mod::find_stdlib())},
         {"start", shown(mod::find_start())},

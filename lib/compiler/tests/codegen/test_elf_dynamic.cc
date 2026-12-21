@@ -14,6 +14,8 @@
 #include "compiler/codegen/linker.hh"
 #include "compiler/codegen/llvm_scope.hh"
 #include "compiler/codegen/target.hh"
+#include "compiler/target/options.hh"
+#include "compiler/target/triple.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 #include "support/subprocess.hh"
@@ -72,7 +74,7 @@ TEST_CASE("A target's standard dynamic linker is where its C library installs it
         {"x86_64-unknown-linux-musl", "/lib/ld-musl-x86_64.so.1"},
         {"aarch64-unknown-linux-musl", "/lib/ld-musl-aarch64.so.1"},
     }))};
-    const llvm::Triple triple{codegen::resolve_target_triple(triple_str)};
+    const llvm::Triple triple{target::resolve_target_triple(triple_str)};
     // This machine names its own, which `/usr/bin/env` may keep elsewhere
     if (codegen::is_native_target(triple)) { return; }
     CHECK(codegen::dynamic_linker(triple) == std::string{expected});
@@ -86,8 +88,8 @@ TEST_CASE("An executable that links a shared object names the dynamic linker tha
                                                       "x86_64-unknown-linux-gnu",
                                                       "aarch64-unknown-linux-gnu",
                                                       "x86_64-unknown-linux-musl")};
-    const codegen::target_options target_opts{.triple_str = std::string{triple_str}};
-    const llvm::Triple            triple{codegen::resolve_target_triple(triple_str)};
+    const target::target_options  target_opts{.triple_str = std::string{triple_str}};
+    const llvm::Triple            triple{target::resolve_target_triple(triple_str)};
 
     llvm::LLVMContext context;
     tempdir           dir{"elf_shared_probe"};

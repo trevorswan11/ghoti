@@ -9,6 +9,7 @@
 #include <stdx/types.hh>
 
 #include "compiler/codegen/opt_level.hh"
+#include "compiler/target/options.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 #include "support/test.hh"
@@ -20,7 +21,7 @@ namespace {
 [[nodiscard]] auto store_count(std::string_view source) -> usize {
     llvm::LLVMContext context;
     auto              ctx{helpers::checked_program(source)};
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = codegen::opt_level::O0}))};
+    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod, &llvm::errs()));
     const auto ir{helpers::ir_text(*llvm_mod)};
     usize      count{0};

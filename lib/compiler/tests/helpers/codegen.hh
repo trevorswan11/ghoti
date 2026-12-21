@@ -17,6 +17,7 @@
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/module.hh"
 #include "compiler/sema/context.hh"
+#include "compiler/target/options.hh"
 #include "helpers/sema.hh"
 
 namespace ghoti::tests::helpers {
@@ -36,7 +37,7 @@ auto emit_llvm_ir_executable(helpers::sema_test_context&       test_ctx,
 
 // A library build's LLVM IR, or its assembly when `assembly`, after `edit` changes its GIR
 auto emit_library_text(helpers::sema_test_context&                test_ctx,
-                       const codegen::target_options&             target_opts,
+                       const target::target_options&              target_opts,
                        const codegen::optimizer_options&          opt_options,
                        bool                                       assembly,
                        bool                                       keep_handlers = true,
@@ -46,7 +47,7 @@ auto emit_library_text(helpers::sema_test_context&                test_ctx,
 auto emit_object(helpers::sema_test_context&       test_ctx,
                  llvm::LLVMContext&                context,
                  const std::filesystem::path&      output_path,
-                 const codegen::target_options&    target_opts = {},
+                 const target::target_options&     target_opts = {},
                  const codegen::optimizer_options& opt_options = {})
     -> stdx::result<void, codegen::diagnostic>;
 
@@ -56,7 +57,7 @@ auto emit_object(helpers::sema_test_context&       test_ctx,
 auto emit_executable(helpers::sema_test_context&          test_ctx,
                      llvm::LLVMContext&                   context,
                      const std::filesystem::path&         output_path,
-                     const codegen::target_options&       target_opts = {},
+                     const target::target_options&        target_opts = {},
                      const codegen::optimizer_options&    opt_options = {},
                      const codegen::extra_linker_options& linker_opts = default_linker_options())
     -> stdx::result<void, codegen::diagnostic>;
@@ -64,7 +65,7 @@ auto emit_executable(helpers::sema_test_context&          test_ctx,
 auto emit_test_executable(helpers::sema_test_context&          test_ctx,
                           llvm::LLVMContext&                   context,
                           const std::filesystem::path&         output_path,
-                          const codegen::target_options&       target_opts = {},
+                          const target::target_options&        target_opts = {},
                           const codegen::optimizer_options&    opt_options = {},
                           const codegen::extra_linker_options& linker_opts =
                               default_linker_options()) -> stdx::result<void, codegen::diagnostic>;
@@ -72,20 +73,20 @@ auto emit_test_executable(helpers::sema_test_context&          test_ctx,
 auto emit_static_lib(helpers::sema_test_context&       test_ctx,
                      llvm::LLVMContext&                context,
                      const std::filesystem::path&      output_path,
-                     const codegen::target_options&    target_opts = {},
+                     const target::target_options&     target_opts = {},
                      const codegen::optimizer_options& opt_options = {})
     -> stdx::result<void, codegen::diagnostic>;
 
 auto emit_dynamic_lib(helpers::sema_test_context&       test_ctx,
                       llvm::LLVMContext&                context,
                       const std::filesystem::path&      output_path,
-                      const codegen::target_options&    target_opts = {},
+                      const target::target_options&     target_opts = {},
                       const codegen::optimizer_options& opt_options = {})
     -> stdx::result<void, codegen::diagnostic>;
 
 // The names a shared library, DLL, or dylib exports, without the target's global prefix
-[[nodiscard]] auto exported_symbols(const std::filesystem::path&   library,
-                                    const codegen::target_options& target_opts = {})
+[[nodiscard]] auto exported_symbols(const std::filesystem::path&  library,
+                                    const target::target_options& target_opts = {})
     -> std::vector<std::string>;
 
 // A child's exit code, failing the test when POSIX would see a different one
@@ -102,14 +103,14 @@ compile_and_run_edited(std::string_view                                         
                        const std::function<void(gir::module_t&, sema::context&)>& edit) -> u32;
 
 // Every symbol an archive's index says it defines, without the target's global prefix
-[[nodiscard]] auto archive_definitions(const std::filesystem::path&   archive,
-                                       const codegen::target_options& target_opts = {})
+[[nodiscard]] auto archive_definitions(const std::filesystem::path&  archive,
+                                       const target::target_options& target_opts = {})
     -> std::vector<std::string>;
 
 // The runtime libcalls `source`'s program needs that the shipped compiler_rt doesn't define yet,
 // so a test can `SKIP` until the routines exist
-[[nodiscard]] auto missing_builtins(std::string_view               source,
-                                    const codegen::target_options& target_opts = {})
+[[nodiscard]] auto missing_builtins(std::string_view              source,
+                                    const target::target_options& target_opts = {})
     -> std::vector<std::string>;
 
 struct run_output {

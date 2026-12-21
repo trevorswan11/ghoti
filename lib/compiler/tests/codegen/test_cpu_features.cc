@@ -9,13 +9,15 @@
 
 #include "compiler/codegen/error.hh"
 #include "compiler/codegen/target.hh"
+#include "compiler/target/options.hh"
+#include "compiler/target/triple.hh"
 #include "support/test.hh"
 
 namespace ghoti::tests {
 
 namespace {
 
-[[nodiscard]] auto enabled(const codegen::target_options& opts) -> std::vector<std::string> {
+[[nodiscard]] auto enabled(const target::target_options& opts) -> std::vector<std::string> {
     return UNWRAP(codegen::resolve_target_cpu(opts)).enabled;
 }
 
@@ -103,7 +105,7 @@ TEST_CASE("The target CPU's features follow --cpu, --features, and ghoti's basel
 }
 
 TEST_CASE("An unknown CPU or feature is an error, not LLVM's warning") {
-    const auto error_of{[](const codegen::target_options& opts) {
+    const auto error_of{[](const target::target_options& opts) {
         const auto cpu{codegen::resolve_target_cpu(opts)};
         REQUIRE_FALSE(cpu);
         CHECK(cpu.error().get_error() == codegen::error::UNKNOWN_CPU);
@@ -118,8 +120,8 @@ TEST_CASE("An unknown CPU or feature is an error, not LLVM's warning") {
     CHECK(error_of({.triple_str = "x86_64-unknown-linux-gnu", .features = "+neon"})
               .contains("Unknown CPU feature 'neon'"));
     // `native` can only describe the machine's own architecture
-    const auto foreign{codegen::resolve_target_triple().isX86() ? "aarch64-unknown-linux-gnu"
-                                                                : "x86_64-unknown-linux-gnu"};
+    const auto foreign{target::resolve_target_triple().isX86() ? "aarch64-unknown-linux-gnu"
+                                                               : "x86_64-unknown-linux-gnu"};
     CHECK(error_of({.triple_str = foreign, .cpu = "native"}).contains("'--cpu native'"));
 
     // `create_target_machine` rejects them the same way

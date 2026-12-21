@@ -34,6 +34,8 @@
 #include "compiler/codegen/llvm_scope.hh"
 #include "compiler/codegen/opt_level.hh"
 #include "compiler/codegen/target.hh"
+#include "compiler/target/options.hh"
+#include "compiler/target/triple.hh"
 #include "ghoti/config.h"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
@@ -64,13 +66,13 @@ TEST_CASE("In-process LLD execution for main entry point across targets and opti
                                    "x86_64-apple-darwin",
                                    "arm64-apple-darwin",
                                    "wasm32-unknown-unknown")};
-    const auto level{GENERATE(from_range(stdx::enum_range<codegen::opt_level>()))};
+    const auto level{GENERATE(from_range(stdx::enum_range<target::opt_level>()))};
 
     llvm::LLVMContext context;
     auto              ctx{helpers::checked_program(input)};
 
     tempfile                out_file{"test_e2e_exe"};
-    codegen::target_options target_opts{
+    target::target_options  target_opts{
         .triple_str = std::string{triple_str},
         .level      = level,
     };
@@ -104,11 +106,11 @@ TEST_CASE("extern targets are forwarded to the real linker invocation") {
     auto              ctx{helpers::checked_program(input)};
 
     tempfile                out_file{"test_extern_lib_link"};
-    codegen::target_options target_opts{.triple_str = std::string{triple_str}};
+    target::target_options  target_opts{.triple_str = std::string{triple_str}};
 
     // Windows writes the missing import library itself; elsewhere the linker names it
     const auto result{helpers::emit_executable(*ctx, context, out_file, target_opts)};
-    if (codegen::resolve_target_triple(triple_str).isOSWindows()) {
+    if (target::resolve_target_triple(triple_str).isOSWindows()) {
         CHECK(result);
     } else {
         const auto& diag{UNWRAP_ERR(result)};
@@ -136,7 +138,7 @@ TEST_CASE("macOS targets link against libSystem from any host") {
     auto              ctx{helpers::checked_program(input)};
 
     tempfile                out_file{"test_macos_libsystem_link"};
-    codegen::target_options target_opts{.triple_str = std::string{triple_str}};
+    target::target_options  target_opts{.triple_str = std::string{triple_str}};
 
     CHECK(helpers::emit_executable(*ctx, context, out_file, target_opts));
     CHECK(std::filesystem::file_size(out_file) > 0);
@@ -230,7 +232,7 @@ TEST_CASE("an executable starts at an entry its inputs define") {
         export("ghoti_named_entry") const go = fn(): void {};
     )")};
     tempfile                      object{"test_entry_object.o"};
-    const codegen::target_options target_opts{.triple_str = std::string{triple_str}};
+    const target::target_options  target_opts{.triple_str = std::string{triple_str}};
     REQUIRE(helpers::emit_object(*ctx, context, object, target_opts));
     tempfile out_file{"test_entry_exe"};
 
@@ -261,7 +263,7 @@ TEST_CASE("windows entry point argv link failure includes sysroot hint") {
     auto              ctx{helpers::checked_program(input)};
 
     tempfile                out_file{"test_windows_argv_link"};
-    codegen::target_options target_opts{.triple_str = "x86_64-w64-windows-gnu"};
+    target::target_options  target_opts{.triple_str = "x86_64-w64-windows-gnu"};
 
     const auto result{helpers::emit_executable(*ctx, context, out_file, target_opts)};
     if (!result) {
@@ -299,7 +301,7 @@ TEST_CASE("A Windows import library that can't be found is written from what the
     const tempfile    exe{
         std::in_place,
         fmt::format("{}.exe", tempfile::make_temp_path("test_written_implib").string())};
-    const codegen::target_options target_opts{.triple_str = std::string{triple}};
+    const target::target_options target_opts{.triple_str = std::string{triple}};
     REQUIRE(helpers::emit_executable(*ctx, context, exe.path, target_opts));
 #if GHOTI_WINDOWS
     CHECK(helpers::portable_exit_code(UNWRAP(spawn_child(mock_argv{exe.path.string()}))) == 7);
@@ -358,7 +360,7 @@ TEST_CASE("Objects and static libraries with thread-locals carry their own Windo
                                        "i686-w64-windows-gnu")};
     CAPTURE(triple_str);
     const llvm::Triple            triple{std::string{triple_str}};
-    const codegen::target_options target_opts{.triple_str = std::string{triple_str}};
+    const target::target_options  target_opts{.triple_str = std::string{triple_str}};
 
     llvm::LLVMContext context;
     tempfile          object{"test_tls_object.o"};
@@ -410,7 +412,7 @@ TEST_CASE("A stripped executable keeps no symbol table and still links for every
                                    "arm64-apple-darwin",
                                    "wasm32-unknown-unknown")};
     CAPTURE(triple_str);
-    const codegen::target_options target_opts{.triple_str = std::string{triple_str}};
+    const target::target_options target_opts{.triple_str = std::string{triple_str}};
 
     const auto size_of{[&](bool strip) {
         llvm::LLVMContext context;
@@ -488,7 +490,7 @@ TEST_CASE("An executable's stack is 16 MiB, 1 MiB on wasm, unless the options as
                                    "wasm32-unknown-unknown")};
     CAPTURE(triple_str);
     const llvm::Triple            triple{std::string{triple_str}};
-    const codegen::target_options target_opts{.triple_str = std::string{triple_str}};
+    const target::target_options  target_opts{.triple_str = std::string{triple_str}};
     const auto                    stack_of{[&](stdx::option<u64> asked) {
         llvm::LLVMContext context;
         auto              ctx{helpers::checked_program(input)};
@@ -529,9 +531,9 @@ TEST_CASE("An executable built for link-time optimization links for every target
                                    "arm64-apple-darwin",
                                    "wasm32-unknown-unknown")};
     CAPTURE(triple_str);
-    const codegen::target_options    target_opts{.triple_str = std::string{triple_str},
-                                                 .level      = codegen::opt_level::O2};
-    const codegen::optimizer_options opt_opts{.level = codegen::opt_level::O2, .lto = true};
+    const target::target_options     target_opts{.triple_str = std::string{triple_str},
+                                                 .level      = target::opt_level::O2};
+    const codegen::optimizer_options opt_opts{.level = target::opt_level::O2, .lto = true};
 
     llvm::LLVMContext context;
     auto              ctx{helpers::checked_program(input)};
@@ -551,15 +553,15 @@ TEST_CASE("A wasm image links for link-time optimization after another wasm link
     )";
 
     // wasm-ld once refused any LTO link after its first link in a process
-    const codegen::target_options target_opts{.triple_str = "wasm32-unknown-unknown",
-                                              .level      = codegen::opt_level::O2};
+    const target::target_options target_opts{.triple_str = "wasm32-unknown-unknown",
+                                             .level      = target::opt_level::O2};
     for (const bool lto : {false, true, true}) {
         CAPTURE(lto);
         llvm::LLVMContext context;
         auto              ctx{helpers::checked_program(input)};
         const tempfile    out_file{"test_wasm_relink"};
         const auto        built{helpers::emit_executable(
-            *ctx, context, out_file, target_opts, {.level = codegen::opt_level::O2, .lto = lto})};
+            *ctx, context, out_file, target_opts, {.level = target::opt_level::O2, .lto = lto})};
         INFO((built ? std::string{} : built.error().get_message().value_or(std::string{})));
         CHECK(built);
     }
@@ -578,8 +580,8 @@ TEST_CASE("An executable built for link-time optimization runs, calling into com
         };
     )";
 
-    const codegen::target_options    target_opts{.level = codegen::opt_level::O2};
-    const codegen::optimizer_options opt_opts{.level = codegen::opt_level::O2, .lto = true};
+    const target::target_options     target_opts{.level = target::opt_level::O2};
+    const codegen::optimizer_options opt_opts{.level = target::opt_level::O2, .lto = true};
     llvm::LLVMContext                context;
     auto                             ctx{helpers::checked_program(input)};
     const tempfile exe{std::in_place,
@@ -601,8 +603,8 @@ TEST_CASE("Under link-time optimization a C function the program calls is inline
 
     // An ELF image keeps a symbol table to look in, whichever machine builds it
     constexpr std::string_view    ELF{"x86_64-unknown-linux-gnu"};
-    const codegen::target_options target_opts{.triple_str = std::string{ELF},
-                                              .level      = codegen::opt_level::O2};
+    const target::target_options  target_opts{.triple_str = std::string{ELF},
+                                              .level      = target::opt_level::O2};
     const auto                    links_add{[&](bool lto) {
         const auto                      c_object{dir.path / (lto ? "add.bc" : "add.o")};
         const translate_c::read_options c_source{.header               = dir.path / "add.c",
@@ -617,7 +619,7 @@ TEST_CASE("Under link-time optimization a C function the program calls is inline
         std::vector<std::filesystem::path> objects{c_object};
         auto                               linker_opts{helpers::default_linker_options()};
         linker_opts.objects = objects;
-        const codegen::optimizer_options opt_opts{.level = codegen::opt_level::O2, .lto = lto};
+        const codegen::optimizer_options opt_opts{.level = target::opt_level::O2, .lto = lto};
         const auto                       built{
             helpers::emit_executable(*ctx, context, exe, target_opts, opt_opts, linker_opts)};
         INFO((built ? std::string{} : built.error().get_message().value_or(std::string{})));
@@ -648,7 +650,7 @@ TEST_CASE("Bitcode is read for the symbols and thread-locals a link looks for") 
         GENERATE(as<std::string_view>{}, "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu")};
     CAPTURE(triple_str);
     const llvm::Triple            triple{std::string{triple_str}};
-    const codegen::target_options target_opts{.triple_str = std::string{triple_str}};
+    const target::target_options  target_opts{.triple_str = std::string{triple_str}};
 
     llvm::LLVMContext context;
     auto              ctx{helpers::checked_program(input, {}, triple_str, false)};
@@ -690,7 +692,7 @@ TEST_CASE("An executable emitted as several code units runs like one emitted who
     )";
 
     const auto units{GENERATE(u32{1}, u32{2}, u32{5})};
-    const auto level{GENERATE(codegen::opt_level::O0, codegen::opt_level::O2)};
+    const auto level{GENERATE(target::opt_level::O0, target::opt_level::O2)};
 
     llvm::LLVMContext context;
     auto              ctx{helpers::checked_program(input)};
@@ -699,7 +701,7 @@ TEST_CASE("An executable emitted as several code units runs like one emitted who
         std::in_place,
         fmt::format("{}{}", tempfile::make_temp_path("code_units").string(), extension)};
 
-    const codegen::target_options    target_opts{.level = level};
+    const target::target_options     target_opts{.level = level};
     const codegen::optimizer_options opt_opts{.level = level, .codegen_units = units};
     REQUIRE(helpers::emit_executable(*ctx, context, exe.path, target_opts, opt_opts));
     CHECK(spawn_child(mock_argv{exe.path.string()}).transform(helpers::portable_exit_code) == 15U);

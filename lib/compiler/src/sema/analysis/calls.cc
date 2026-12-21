@@ -22,7 +22,6 @@
 #include "callables.hh"
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
-#include "compiler/codegen/target.hh"
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/module/sema/error.hh"
@@ -34,6 +33,7 @@
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/target/triple.hh"
 #include "compiler/types/alignment.hh"
 #include "compiler/types/conversions.hh"
 #include "compiler/types/ip/index.hh"
@@ -1004,9 +1004,9 @@ auto comp::calls::check_call_modifier(const modified_call& site) -> void {
             break;
         }
 
-        const auto triple{codegen::resolve_target_triple(c_.ctx_.target_opts.triple_str)};
+        const auto triple{target::resolve_target_triple(c_.ctx_.target_opts.triple_str)};
         if (triple.isWasm()) {
-            const auto cpu{codegen::resolve_target_cpu(c_.ctx_.target_opts)};
+            const auto cpu{c_.ctx_.backend->resolve_target_cpu(c_.ctx_.target_opts)};
             if (!cpu || !std::ranges::contains(cpu->enabled, "tail_call")) {
                 fail("WebAssembly makes tail calls only with the `tail_call` feature "
                      "(`--features +tail-call`)");

@@ -1,4 +1,6 @@
 #include "compiler/sema/context.hh"
+#include "compiler/target/options.hh"
+#include "compiler/target/triple.hh"
 
 #include <algorithm>
 #include <array>
@@ -26,7 +28,6 @@
 #include <stdx/utility.hh>
 
 #include "compiler/ast/attributes.hh"
-#include "compiler/codegen/target.hh"
 #include "compiler/gir/const_value.hh"
 #include "compiler/module/module.hh"
 #include "compiler/syntax/keywords.hh"
@@ -336,7 +337,7 @@ struct c_type_layout {
 };
 
 // `c_int` & co. are their own integer types, sized and signed as the target's C ABI says
-auto inject_c_types(context& ctx, const codegen::target_facts& facts) -> void {
+auto inject_c_types(context& ctx, const target::target_facts& facts) -> void {
     auto&            pool{ctx.pool};
     const auto       long_bits{static_cast<u16>(facts.c_long_bits)};
     const std::array layouts{
@@ -363,7 +364,7 @@ auto inject_c_types(context& ctx, const codegen::target_facts& facts) -> void {
 }
 
 // `c_longdouble` is the target's `long double`: a float of that width, but its own type
-auto inject_c_longdouble(context& ctx, const codegen::target_facts& facts) -> void {
+auto inject_c_longdouble(context& ctx, const target::target_facts& facts) -> void {
     auto&      pool{ctx.pool};
     const auto kind{facts.c_longdouble_bits == 80    ? types::type_kind::F80
                     : facts.c_longdouble_bits == 128 ? types::type_kind::F128
@@ -393,12 +394,12 @@ const std::string_view BUILTIN_MODULE_SOURCE{reinterpret_cast<const char*>(g_bui
 
 // The `builtin` declarations that depend on the target CPU: the target architecture family's
 // feature enum, also named `CpuFeature`, and `cpu`, the CPU code is generated for
-[[nodiscard]] auto cpu_builtin_source(const codegen::target_options& target_opts) -> std::string {
+[[nodiscard]] auto cpu_builtin_source(const target::target_options& target_opts,
+                                      const backend_hooks&          backend) -> std::string {
     // Only the target's own family: code naming another architecture's features sits behind an
     // `@cfg` that removes it, and resolving every family's enum would slow every compilation
-    const auto cpu{codegen::resolve_target_cpu(target_opts)};
-    const auto target_family{
-        codegen::cpu_feature_family_of(codegen::resolve_target_triple(target_opts.triple_str))};
+    const auto  cpu{backend.resolve_target_cpu(target_opts)};
+    const auto  target_family{backend.cpu_feature_family_of(target_opts.triple_str)};
     std::string out;
     if (target_family) {
         const auto& f{*target_family};
@@ -482,8 +483,9 @@ pub const cpu: Cpu = .{{
 
 } // namespace
 
-auto builtin_module_source(const codegen::target_options& target_opts) -> std::string {
-    return fmt::format("{}{}", BUILTIN_MODULE_SOURCE, cpu_builtin_source(target_opts));
+auto builtin_module_source(const target::target_options& target_opts, const backend_hooks& backend)
+    -> std::string {
+    return fmt::format("{}{}", BUILTIN_MODULE_SOURCE, cpu_builtin_source(target_opts, backend));
 }
 
 context::context(mod::module_manager& modules,
@@ -512,10 +514,10 @@ auto context::inject_prelude() -> void {
     prelude_injected = true;
 
     inject_types(pool);
-    const auto facts{codegen::target_facts::resolve(target_opts.triple_str)};
+    const auto facts{target::target_facts::resolve(target_opts.triple_str)};
     inject_c_types(*this, facts);
     inject_c_longdouble(*this, facts);
-    DISCARD(modules.get_or_create_builtin_module(builtin_module_source(target_opts)));
+    DISCARD(modules.get_or_create_builtin_module(builtin_module_source(target_opts, *backend)));
 }
 
 auto context::get_char_constant() -> types::type& {

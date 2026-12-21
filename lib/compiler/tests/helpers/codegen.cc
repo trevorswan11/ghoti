@@ -49,6 +49,8 @@
 #include "compiler/module/sema/error.hh"
 #include "compiler/runtime/compiler_rt.hh"
 #include "compiler/syntax/error.hh"
+#include "compiler/target/options.hh"
+#include "compiler/target/triple.hh"
 #include "ghoti/config.h"
 #include "helpers/analysis.hh"
 #include "helpers/common.hh"
@@ -157,7 +159,7 @@ auto emit_llvm_ir_executable(helpers::sema_test_context&       test_ctx,
 }
 
 auto emit_library_text(helpers::sema_test_context&                test_ctx,
-                       const codegen::target_options&             target_opts,
+                       const target::target_options&              target_opts,
                        const codegen::optimizer_options&          opt_options,
                        bool                                       assembly,
                        bool                                       keep_handlers,
@@ -175,7 +177,7 @@ auto emit_library_text(helpers::sema_test_context&                test_ctx,
 auto emit_object(helpers::sema_test_context&       test_ctx,
                  llvm::LLVMContext&                context,
                  const std::filesystem::path&      output_path,
-                 const codegen::target_options&    target_opts,
+                 const target::target_options&     target_opts,
                  const codegen::optimizer_options& opt_options)
     -> stdx::result<void, codegen::diagnostic> {
     auto& run{*TRY(analyze_program(test_ctx, false, false, target_opts.triple_str))};
@@ -191,7 +193,7 @@ auto default_linker_options() -> codegen::extra_linker_options {
 auto emit_executable(helpers::sema_test_context&          test_ctx,
                      llvm::LLVMContext&                   context,
                      const std::filesystem::path&         output_path,
-                     const codegen::target_options&       target_opts,
+                     const target::target_options&        target_opts,
                      const codegen::optimizer_options&    opt_options,
                      const codegen::extra_linker_options& linker_opts)
     -> stdx::result<void, codegen::diagnostic> {
@@ -203,7 +205,7 @@ auto emit_executable(helpers::sema_test_context&          test_ctx,
 auto emit_test_executable(helpers::sema_test_context&          test_ctx,
                           llvm::LLVMContext&                   context,
                           const std::filesystem::path&         output_path,
-                          const codegen::target_options&       target_opts,
+                          const target::target_options&        target_opts,
                           const codegen::optimizer_options&    opt_options,
                           const codegen::extra_linker_options& linker_opts)
     -> stdx::result<void, codegen::diagnostic> {
@@ -215,7 +217,7 @@ auto emit_test_executable(helpers::sema_test_context&          test_ctx,
 auto emit_static_lib(helpers::sema_test_context&       test_ctx,
                      llvm::LLVMContext&                context,
                      const std::filesystem::path&      output_path,
-                     const codegen::target_options&    target_opts,
+                     const target::target_options&     target_opts,
                      const codegen::optimizer_options& opt_options)
     -> stdx::result<void, codegen::diagnostic> {
     auto& run{*TRY(analyze_program(test_ctx, false, false, target_opts.triple_str))};
@@ -226,7 +228,7 @@ auto emit_static_lib(helpers::sema_test_context&       test_ctx,
 auto emit_dynamic_lib(helpers::sema_test_context&       test_ctx,
                       llvm::LLVMContext&                context,
                       const std::filesystem::path&      output_path,
-                      const codegen::target_options&    target_opts,
+                      const target::target_options&     target_opts,
                       const codegen::optimizer_options& opt_options)
     -> stdx::result<void, codegen::diagnostic> {
     auto& run{*TRY(analyze_program(test_ctx, false, false, target_opts.triple_str))};
@@ -234,9 +236,9 @@ auto emit_dynamic_lib(helpers::sema_test_context&       test_ctx,
         *run.out->gir, context, target_opts, opt_options, output_path, default_linker_options());
 }
 
-auto exported_symbols(const std::filesystem::path&   library,
-                      const codegen::target_options& target_opts) -> std::vector<std::string> {
-    const auto triple{codegen::resolve_target_triple(target_opts.triple_str)};
+auto exported_symbols(const std::filesystem::path&  library,
+                      const target::target_options& target_opts) -> std::vector<std::string> {
+    const auto triple{target::resolve_target_triple(target_opts.triple_str)};
     auto       binary{llvm::object::createBinary(library.string())};
     REQUIRE(static_cast<bool>(binary));
     const auto* object{llvm::dyn_cast<llvm::object::ObjectFile>(binary->getBinary())};
@@ -307,7 +309,7 @@ auto compile_and_run_edited(std::string_view                                    
     return portable_exit_code(UNWRAP(spawn_child(mock_argv{exe.path.string()})));
 }
 
-auto missing_builtins(std::string_view source, const codegen::target_options& target_opts)
+auto missing_builtins(std::string_view source, const target::target_options& target_opts)
     -> std::vector<std::string> {
     sema_test_context test_ctx{{}, TEST_FILENAME, source};
     check_errors<syntax::diagnostics>(test_ctx.root_mod);
@@ -326,9 +328,9 @@ auto missing_builtins(std::string_view source, const codegen::target_options& ta
     return imports;
 }
 
-auto archive_definitions(const std::filesystem::path&   archive,
-                         const codegen::target_options& target_opts) -> std::vector<std::string> {
-    const auto triple{codegen::resolve_target_triple(target_opts.triple_str)};
+auto archive_definitions(const std::filesystem::path&  archive,
+                         const target::target_options& target_opts) -> std::vector<std::string> {
+    const auto triple{target::resolve_target_triple(target_opts.triple_str)};
     auto       buffer{llvm::MemoryBuffer::getFile(archive.string())};
     REQUIRE(buffer);
     auto parsed{llvm::object::Archive::create((*buffer)->getMemBufferRef())};

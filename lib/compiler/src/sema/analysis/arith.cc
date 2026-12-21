@@ -20,7 +20,6 @@
 #include "addresses.hh"
 #include "bounded_bodies.hh"
 #include "comparison.hh"
-#include "compiler/codegen/target.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/layout.hh"
 #include "compiler/gir/semantics.hh"
@@ -31,6 +30,7 @@
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/target/layout.hh"
 #include "compiler/types/alignment.hh"
 #include "compiler/types/conversions.hh"
 #include "compiler/types/ip/index.hh"
@@ -1547,7 +1547,7 @@ auto arith::stepped_pointer(types::type& ptr_type, const operand& count, const s
     // Stepping `n` pointees keeps address & `n * @sizeOf(T)`'s alignment (or `@sizeOf(T)`)
     auto& pointee{pointer->underlying};
     TRY(a_.layout_ready(pointee, src));
-    const auto layout{codegen::type_layout::resolve(a_.comp_.ctx().target_opts.triple_str)};
+    const auto layout{target::type_layout::resolve(a_.comp_.ctx().target_opts.triple_str)};
     const u64  size{gir::size_of(pointee, layout)};
     const u64  natural{gir::align_of(pointee, layout)};
     u64        step{size};

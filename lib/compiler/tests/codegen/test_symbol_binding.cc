@@ -23,6 +23,7 @@
 #include "compiler/codegen/backend.hh"
 #include "compiler/codegen/opt_level.hh"
 #include "compiler/codegen/target.hh"
+#include "compiler/target/options.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
@@ -383,7 +384,7 @@ TEST_CASE("An extern declaration calls with its type's convention, and winapi is
     )"};
     const auto                 conv_of{[&](std::string_view triple) {
         auto                       ctx{helpers::checked_program(source, {}, triple)};
-        codegen::target_options    target{.triple_str = std::string{triple}};
+        target::target_options     target{.triple_str = std::string{triple}};
         auto                       machine{UNWRAP(codegen::create_target_machine(target))};
         codegen::optimizer_options opts{.target_machine = machine.get()};
         auto                       llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, opts))};

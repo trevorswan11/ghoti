@@ -14,6 +14,7 @@
 #include "compiler/codegen/linker.hh"
 #include "compiler/codegen/opt_level.hh"
 #include "compiler/codegen/target.hh"
+#include "compiler/target/options.hh"
 
 namespace ghoti::codegen {
 
@@ -43,11 +44,11 @@ enum class input_kind : u8 {
     -> stdx::option<std::string>;
 
 // Assembles an `ASSEMBLY` input, or compiles an `LLVM_IR` one, into an object at `output_path`
-[[nodiscard]] auto compile_foreign_input(const std::filesystem::path& input_path,
-                                         input_kind                   kind,
-                                         const target_options&        target_opts,
-                                         const optimizer_options&     opt_options,
-                                         const std::filesystem::path& output_path)
+[[nodiscard]] auto compile_foreign_input(const std::filesystem::path&  input_path,
+                                         input_kind                    kind,
+                                         const target::target_options& target_opts,
+                                         const optimizer_options&      opt_options,
+                                         const std::filesystem::path&  output_path)
     -> stdx::result<void, diagnostic>;
 
 // What `foreign_input_dump` shows of an input
@@ -58,14 +59,14 @@ enum class foreign_dump : u8 {
 };
 
 // An `LLVM_IR` input as the build compiles it: its optimized IR as text or bitcode, or its assembly
-[[nodiscard]] auto foreign_input_dump(const std::filesystem::path& input_path,
-                                      const target_options&        target_opts,
-                                      const optimizer_options&     opt_options,
+[[nodiscard]] auto foreign_input_dump(const std::filesystem::path&  input_path,
+                                      const target::target_options& target_opts,
+                                      const optimizer_options&      opt_options,
                                       foreign_dump what) -> stdx::result<std::string, diagnostic>;
 
 // Builds the compiler builtins archive if one of `objects` calls into it and none is set yet
 [[nodiscard]] auto add_input_compiler_rt(extra_linker_options&                  linker_opts,
-                                         const target_options&                  target_opts,
+                                         const target::target_options&          target_opts,
                                          gsl::span<const std::filesystem::path> objects)
     -> stdx::result<void, diagnostic>;
 
@@ -73,7 +74,7 @@ enum class foreign_dump : u8 {
 [[nodiscard]] auto link_objects(gsl::span<const std::filesystem::path> objects,
                                 const std::filesystem::path&           output_path,
                                 output_type                            type,
-                                const target_options&                  target_opts,
+                                const target::target_options&          target_opts,
                                 const extra_linker_options&            linker_opts = {})
     -> stdx::result<void, diagnostic>;
 

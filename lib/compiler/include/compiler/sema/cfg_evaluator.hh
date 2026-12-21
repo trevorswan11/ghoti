@@ -18,11 +18,14 @@
 #include "compiler/ast/handle.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/ast/statement.hh"
-#include "compiler/codegen/target.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/sema/error.hh"
+#include "compiler/sema/backend_hooks.hh"
 #include "compiler/sema/context.hh"
 #include "compiler/syntax/token_type.hh"
+#include "compiler/target/cpu.hh"
+#include "compiler/target/options.hh"
+#include "compiler/target/triple.hh"
 
 namespace ghoti::sema {
 
@@ -49,12 +52,14 @@ using value = stdx::variant<bool, i64, member, text, diverges>;
 
 // Everything a `@cfg` predicate can observe about the build
 struct cfg_context {
-    codegen::target_options target_opts;
-    codegen::target_facts   facts;
+    target::target_options  target_opts;
+    target::target_facts    facts;
     optimize_mode           build_mode{optimize_mode::DEBUG};
     bool                    runtime_safety{true};
     bool                    testing{false};
     mod::module_manager&    modules;
+    // Answers what only the code generator knows, such as the target CPU's features
+    gsl::not_null<const backend_hooks*> backend;
     // The features that are on, and every feature there is when a package declares them
     gsl::span<const std::string>               features{};
     stdx::option<gsl::span<const std::string>> declared_features{};
@@ -192,7 +197,7 @@ class cfg_evaluator {
     bool                 ok_{true};
     bool                 select_only_{false};
     // Resolved on the first `cpu.has(...)`
-    stdx::option<codegen::target_cpu> target_cpu_;
+    stdx::option<target::target_cpu> target_cpu_;
 
     ankerl::unordered_dense::map<std::string_view, cfg_decl>        cfg_value_decls_;
     ankerl::unordered_dense::map<usize, cfg_value>                  cfg_value_cache_;

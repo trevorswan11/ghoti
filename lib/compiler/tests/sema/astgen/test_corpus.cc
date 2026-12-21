@@ -7,6 +7,7 @@
 #include <fmt/ranges.h>
 #include <stdx/option.hh>
 
+#include "compiler/codegen/backend_hooks.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/module/file_loader.hh"
 #include "compiler/module/module.hh"
@@ -14,6 +15,7 @@
 #include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/cfg_evaluator.hh"
 #include "compiler/sema/context.hh"
+#include "compiler/target/triple.hh"
 #include "support/path_utils.hh"
 #include "support/test.hh"
 
@@ -26,11 +28,12 @@ class corpus_context {
   public:
     explicit corpus_context(bool testing)
         : cfg_{.target_opts    = {},
-               .facts          = codegen::target_facts::resolve(stdx::none),
+               .facts          = target::target_facts::resolve(stdx::none),
                .build_mode     = sema::optimize_mode::DEBUG,
                .runtime_safety = true,
                .testing        = testing,
-               .modules        = manager_} {
+               .modules        = manager_,
+               .backend        = &codegen::llvm_backend_hooks()} {
         REQUIRE(manager_.add_library_module("std", UNWRAP(mod::find_stdlib())));
     }
 
@@ -87,7 +90,8 @@ TEST_CASE("compiler_rt lowers") {
 
 TEST_CASE("The builtin prelude lowers") {
     corpus_context ctx{false};
-    ctx.check_lowers(ctx.manager().get_or_create_builtin_module(sema::builtin_module_source({})));
+    ctx.check_lowers(ctx.manager().get_or_create_builtin_module(
+        sema::builtin_module_source({}, codegen::llvm_backend_hooks())));
 }
 
 TEST_CASE("Every example lowers") {

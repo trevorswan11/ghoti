@@ -22,6 +22,7 @@
 #include "compiler/gir/verifier.hh"
 #include "compiler/sema/context.hh"
 #include "compiler/sema/frame_types.hh"
+#include "compiler/target/layout.hh"
 #include "compiler/types/aggregates.hh"
 #include "compiler/types/ownership.hh"
 #include "compiler/types/type.hh"
@@ -272,7 +273,7 @@ TEST_CASE("a frame measures as the layout its split settled on") {
     CHECK(&made != &ctx.make_frame("count"));
     types::settle_frame(made, frame.layout);
 
-    const auto layout{codegen::type_layout::resolve(ctx.target_opts.triple_str)};
+    const auto layout{target::type_layout::resolve(ctx.target_opts.triple_str)};
     CHECK(gir::size_of(made, layout) == 16);
     CHECK(gir::align_of(made, layout) == 4);
     CHECK(gir::size_of(made, layout) == gir::size_of(frame.layout, layout));
@@ -353,7 +354,7 @@ TEST_CASE("what two branches keep across their suspends shares one space") {
     b.set_segment(cancelled);
     DISCARD(b.emit_return(f.number(-2)));
 
-    const auto layout{codegen::type_layout::resolve(ctx.target_opts.triple_str)};
+    const auto layout{target::type_layout::resolve(ctx.target_opts.triple_str)};
     const auto measure{[&](const types::type& type) -> stdx::option<gir::measured> {
         return gir::measured{.size  = gir::size_of(type, layout),
                              .align = gir::align_of(type, layout)};
@@ -387,7 +388,7 @@ TEST_CASE("what lives together across a suspend keeps a space each") {
     auto&         body{f.make_body(bodies, {&f.i32})};
     build_one_suspend(f, body);
 
-    const auto layout{codegen::type_layout::resolve(ctx.target_opts.triple_str)};
+    const auto layout{target::type_layout::resolve(ctx.target_opts.triple_str)};
     const auto measure{[&](const types::type& type) -> stdx::option<gir::measured> {
         return gir::measured{.size  = gir::size_of(type, layout),
                              .align = gir::align_of(type, layout)};

@@ -20,6 +20,8 @@
 #include "compiler/codegen/llvm_scope.hh"
 #include "compiler/codegen/opt_level.hh"
 #include "compiler/codegen/target.hh"
+#include "compiler/target/options.hh"
+#include "compiler/target/triple.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 #include "support/bin_utils.hh"
@@ -31,7 +33,7 @@ namespace ghoti::tests {
 
 TEST_CASE("Every common triple is one the compiler builds an object for") {
     codegen::llvm_scope scope;
-    for (const auto triple : codegen::common_triples()) {
+    for (const auto triple : target::common_triples()) {
         INFO(triple);
         CHECK_FALSE(codegen::unsupported_target(triple).has_value());
 
@@ -84,31 +86,31 @@ TEST_CASE("Target initialization and triple resolution") {
     codegen::llvm_scope scope;
 
     SECTION("Default triple resolves to host") {
-        const auto default_triple{codegen::resolve_target_triple()};
+        const auto default_triple{target::resolve_target_triple()};
         CHECK_FALSE(default_triple.empty());
     }
 
     SECTION("Explicit triples are normalized") {
-        const auto  linux_triple{codegen::resolve_target_triple("x86_64-unknown-linux-gnu")};
+        const auto  linux_triple{target::resolve_target_triple("x86_64-unknown-linux-gnu")};
         const auto& linux_triple_str{linux_triple.str()};
         CHECK(linux_triple_str.contains("x86_64"));
         CHECK(linux_triple_str.contains("linux"));
 
-        const auto arm_triple{codegen::resolve_target_triple("aarch64-unknown-linux-gnu")};
+        const auto arm_triple{target::resolve_target_triple("aarch64-unknown-linux-gnu")};
         const auto arm_triple_str{arm_triple.str()};
         CHECK(arm_triple_str.contains("aarch64"));
     }
 
     SECTION("Windows triples default to GNU unless MSVC is explicitly requested") {
-        const auto win_plain{codegen::resolve_target_triple("x86_64-windows")};
+        const auto win_plain{target::resolve_target_triple("x86_64-windows")};
         CHECK(win_plain.isOSWindows());
         CHECK(win_plain.isGNUEnvironment());
 
-        const auto win_gnu{codegen::resolve_target_triple("x86_64-w64-windows-gnu")};
+        const auto win_gnu{target::resolve_target_triple("x86_64-w64-windows-gnu")};
         CHECK(win_gnu.isOSWindows());
         CHECK(win_gnu.isGNUEnvironment());
 
-        const auto win_msvc{codegen::resolve_target_triple("x86_64-pc-windows-msvc")};
+        const auto win_msvc{target::resolve_target_triple("x86_64-pc-windows-msvc")};
         CHECK(win_msvc.isOSWindows());
         CHECK(win_msvc.getEnvironment() == llvm::Triple::MSVC);
     }
@@ -118,7 +120,7 @@ TEST_CASE("Target machine creation across architectures") {
     codegen::llvm_scope scope;
 
     SECTION("Host target machine creation") {
-        codegen::target_options opts;
+        target::target_options opts;
         REQUIRE(UNWRAP(codegen::create_target_machine(opts)));
     }
 
@@ -130,20 +132,20 @@ TEST_CASE("Target machine creation across architectures") {
                                           "riscv64-unknown-linux-gnu",
                                           "wasm32-unknown-unknown")};
 
-        codegen::target_options opts{.triple_str = triple};
+        target::target_options  opts{.triple_str = triple};
         auto                    tm{UNWRAP(codegen::create_target_machine(opts))};
         CHECK(tm->getTargetTriple().str().contains(stdx::string::substr(triple, 0, 4)));
     }
 
     SECTION("Invalid target triple returns error") {
-        codegen::target_options opts{.triple_str = "invalid-unknown-target-triple"};
+        target::target_options opts{.triple_str = "invalid-unknown-target-triple"};
         CHECK(UNWRAP_ERR(codegen::create_target_machine(opts)).get_error() ==
               codegen::error::TARGET_LOOKUP_FAILED);
     }
 }
 
 TEST_CASE("CodeGen OptLevel translation") {
-    using codegen::opt_level;
+    using target::opt_level;
 
     CHECK(codegen::to_llvm_codegen_opt_level(opt_level::O0) == llvm::CodeGenOptLevel::None);
     CHECK(codegen::to_llvm_codegen_opt_level(opt_level::O1) == llvm::CodeGenOptLevel::Less);
@@ -170,8 +172,8 @@ TEST_CASE("Object file emission") {
         auto                ctx{helpers::checked_program(input)};
 
         tempfile                   f{"test_output_host.o"};
-        codegen::target_options    target_opts{.level = codegen::opt_level::O2};
-        codegen::optimizer_options opt_opts{.level = codegen::opt_level::O2};
+        target::target_options     target_opts{.level = target::opt_level::O2};
+        codegen::optimizer_options opt_opts{.level = target::opt_level::O2};
 
         REQUIRE(helpers::emit_object(*ctx, context, f, target_opts, opt_opts));
         CHECK(path_utils::exists(f));
@@ -184,9 +186,9 @@ TEST_CASE("Object file emission") {
         auto                ctx{helpers::checked_program(input)};
 
         tempfile                f{"test_output_linux_x86_64.o"};
-        codegen::target_options target_opts{
+        target::target_options  target_opts{
             .triple_str = "x86_64-unknown-linux-gnu",
-            .level      = codegen::opt_level::O2,
+            .level      = target::opt_level::O2,
         };
 
         REQUIRE(helpers::emit_object(*ctx, context, f, target_opts));
@@ -201,9 +203,9 @@ TEST_CASE("Object file emission") {
         auto                ctx{helpers::checked_program(input)};
 
         tempfile                f{"test_output_windows_x86_64.o"};
-        codegen::target_options target_opts{
+        target::target_options  target_opts{
             .triple_str = "x86_64-w64-windows-gnu",
-            .level      = codegen::opt_level::O1,
+            .level      = target::opt_level::O1,
         };
 
         REQUIRE(helpers::emit_object(*ctx, context, f, target_opts));

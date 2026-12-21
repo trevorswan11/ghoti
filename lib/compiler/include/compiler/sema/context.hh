@@ -17,11 +17,11 @@
 #include "compiler/arena.hh"
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/id.hh"
-#include "compiler/codegen/target.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/sema/backend_hooks.hh"
 #include "compiler/sema/warnings.hh"
+#include "compiler/target/options.hh"
 #include "compiler/types/alignment.hh"
 #include "compiler/types/names.hh"
 #include "compiler/types/ownership.hh"
@@ -86,7 +86,7 @@ struct context {
 
     diagnostics             diags;
     std::ostream&           error_stream;
-    codegen::target_options target_opts;
+    target::target_options  target_opts;
     // What only the code generator can answer
     gsl::not_null<const backend_hooks*> backend;
     std::string             user_main_name{"main"};
@@ -141,11 +141,11 @@ struct context {
     ankerl::unordered_dense::map<std::string_view, gsl::not_null<types::type*>> c_types;
     bool                                                                 prelude_injected{false};
 
-    context(mod::module_manager&    modules,
-            std::ostream&           error_stream,
-            stdx::option<bool>      in_terminal,
-            const backend_hooks&    backend,
-            codegen::target_options target_opts = {}) noexcept
+    context(mod::module_manager&   modules,
+            std::ostream&          error_stream,
+            stdx::option<bool>     in_terminal,
+            const backend_hooks&   backend,
+            target::target_options target_opts = {}) noexcept
         : modules{modules}, arena{modules.arena()}, pool{arena}, diags{in_terminal},
           error_stream{error_stream}, target_opts{std::move(target_opts)}, backend{&backend},
           user_type_names{*arena.make<types::type_name_map>()} {}
@@ -273,6 +273,7 @@ struct context {
 };
 
 // The `builtin` module's source for a target including the target CPU's
-[[nodiscard]] auto builtin_module_source(const codegen::target_options& target_opts) -> std::string;
+[[nodiscard]] auto builtin_module_source(const target::target_options& target_opts,
+                                         const backend_hooks&          backend) -> std::string;
 
 } // namespace ghoti::sema
