@@ -18,7 +18,6 @@
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/segment.hh"
-#include "compiler/sema/context.hh"
 #include "compiler/types/alignment.hh"
 #include "compiler/types/type.hh"
 
@@ -340,16 +339,16 @@ using suspend_point = std::pair<gsl::not_null<const instruction*>, u32>;
 // Writes the split body into `out`, one segment after the dispatch for each of the body's
 class splitter {
   public:
-    splitter(const function& body,
-             function&       out,
-             sema::context&  ctx,
-             finished_value  finished,
-             measure_fn      measure)
-        : body_{body}, out_{out}, ctx_{ctx}, finished_{std::move(finished)},
-          measure_{std::move(measure)}, plan_{body}, state_type_{ctx.get_int(32, false)},
-          address_type_{ctx.get_pointer(types::mut::MUTABLE, ctx.get_int(8, false))},
-          usize_type_{ctx.get_builtin_resolved_type(types::type_kind::USIZE)},
-          bool_type_{ctx.get_builtin_resolved_type(types::type_kind::BOOL)} {}
+    splitter(const function&    body,
+             function&          out,
+             const frame_types& factory,
+             finished_value     finished,
+             measure_fn         measure)
+        : body_{body}, out_{out}, types_{factory}, finished_{std::move(finished)},
+          measure_{std::move(measure)}, plan_{body}, state_type_{factory.int_type(32, false)},
+          address_type_{factory.mut_pointer(factory.int_type(8, false))},
+          usize_type_{factory.builtin(types::type_kind::USIZE)},
+          bool_type_{factory.builtin(types::type_kind::BOOL)} {}
 
     auto run() -> split_frame {
         ASSERT(out_.get_params().size() >= CALL_PARAMS &&
@@ -406,7 +405,7 @@ class splitter {
 
   private:
     [[nodiscard]] auto constant(u64 number, types::type& type) -> value {
-        return value::constant(ctx_.pool.intern(), number, type);
+        return value::constant(types_.pool(), number, type);
     }
 
     // Where a body segment lands in `out`, after the entry
@@ -439,7 +438,7 @@ class splitter {
             const auto field{add_field(space_type(sp), sp.members.front().align)};
             for (const auto& m : sp.members) { member_of_.emplace(m.id, member{field, m.type}); }
         }
-        return ctx_.get_tuple(fields_, true, field_aligns_);
+        return types_.tuple(fields_, true, field_aligns_);
     }
 
     // Each kept local joins the space it grows least, if that's less than a space of its own
@@ -486,15 +485,15 @@ class splitter {
         })};
         const auto pad{sp.extent.size - head->size->size};
         if (pad == 0) { return *head->type; }
-        auto& bytes{ctx_.get_array(types::mut::MUTABLE, false, pad, ctx_.get_int(8, false))};
+        auto&                                            bytes{types_.byte_array(pad)};
         const std::array<gsl::not_null<types::type*>, 2> parts{head->type, &bytes};
-        return ctx_.get_tuple(parts, true);
+        return types_.tuple(parts, true, {});
     }
 
     // Each field's address, computed where every segment can read it
     auto address_fields(types::type& layout) -> void {
         const auto& frame_param{*out_.get_params().front()};
-        auto&       frame_pointer{ctx_.get_pointer(types::mut::MUTABLE, layout)};
+        auto&       frame_pointer{types_.mut_pointer(layout)};
         const auto  frame{builder_.emit_cast(
             instruction_kind::PTR_CAST, value{frame_param.id, frame_param.type}, frame_pointer)};
         for (usize i{0}; i < fields_.size(); ++i) {
@@ -510,9 +509,8 @@ class splitter {
                 place_of_.emplace(id, kept_place{address, m.type});
                 continue;
             }
-            const auto cast{builder_.emit_cast(instruction_kind::PTR_CAST,
-                                               value{address, field},
-                                               ctx_.get_pointer(types::mut::MUTABLE, *m.type))};
+            const auto cast{builder_.emit_cast(
+                instruction_kind::PTR_CAST, value{address, field}, types_.mut_pointer(*m.type))};
             place_of_.emplace(id, kept_place{cast, m.type});
         }
     }
@@ -663,7 +661,7 @@ class splitter {
   private:
     const function&                                    body_;
     function&                                          out_;
-    sema::context&                                     ctx_;
+    const frame_types&                                 types_;
     finished_value                                     finished_;
     measure_fn                                         measure_;
     frame_plan                                         plan_;
@@ -687,11 +685,11 @@ class splitter {
 
 auto split(const function&       body,
            function&             out,
-           sema::context&        ctx,
+           const frame_types&    factory,
            const finished_value& finished,
            const measure_fn&     measure) -> split_frame {
     PROFILE_FUNCTION();
-    return splitter{body, out, ctx, finished, measure}.run();
+    return splitter{body, out, factory, finished, measure}.run();
 }
 
 } // namespace ghoti::gir

@@ -21,6 +21,7 @@
 #include "compiler/gir/split.hh"
 #include "compiler/gir/verifier.hh"
 #include "compiler/sema/context.hh"
+#include "compiler/sema/frame_types.hh"
 #include "compiler/types/aggregates.hh"
 #include "compiler/types/ownership.hh"
 #include "compiler/types/type.hh"
@@ -159,7 +160,7 @@ TEST_CASE("the split keeps only what lives across a suspend") {
     build_one_suspend(f, body);
 
     auto&      out{f.make_out(split_mod)};
-    const auto frame{gir::split(body, out, ctx)};
+    const auto frame{gir::split(body, out, sema::context_frame_types{ctx})};
     CHECK(frame.resume_points == 1);
     CHECK(frame.param_fields == std::vector<u32>{1});
 
@@ -208,7 +209,7 @@ TEST_CASE("a slot whose address escapes is kept even when no load follows a susp
     b.set_segment(resumed);
     DISCARD(b.emit_return(f.number(0)));
 
-    const auto frame{gir::split(body, f.make_out(split_mod), ctx)};
+    const auto frame{gir::split(body, f.make_out(split_mod), sema::context_frame_types{ctx})};
     CHECK(UNWRAP(types::tuple_of(frame.layout)).fields.size() == 2);
     CHECK(gir::format_violations(gir::verify(split_mod)).empty());
 }
@@ -236,7 +237,7 @@ TEST_CASE("an address into a slot that outlives a suspend keeps the slot and the
     DISCARD(b.emit_return(f.number(0)));
 
     // The state, the slot, and the address as any pointer
-    const auto frame{gir::split(body, f.make_out(split_mod), ctx)};
+    const auto frame{gir::split(body, f.make_out(split_mod), sema::context_frame_types{ctx})};
     const auto tuple{UNWRAP(types::tuple_of(frame.layout))};
     REQUIRE(tuple.fields.size() == 3);
     CHECK(tuple.fields[1].get() == &f.i32);
@@ -263,7 +264,7 @@ TEST_CASE("a frame measures as the layout its split settled on") {
     gir::module_t split_mod{root, ctx.arena, ctx.pool.intern()};
     auto&         body{f.make_body(bodies, {&f.i32})};
     build_one_suspend(f, body);
-    const auto frame{gir::split(body, f.make_out(split_mod), ctx)};
+    const auto frame{gir::split(body, f.make_out(split_mod), sema::context_frame_types{ctx})};
 
     auto& made{ctx.make_frame("count")};
     CHECK_FALSE(types::frame_layout(made));
@@ -307,7 +308,7 @@ TEST_CASE("a split body runs to the end over several calls, and cancels at a sus
               for (const auto fn : mod.get_functions()) {
                   if (fn->get_name() != "resume_body") { continue; }
                   fn->set_linkage(gir::linkage::INTERNAL);
-                  const auto frame{gir::split(body, *fn, ctx)};
+                  const auto frame{gir::split(body, *fn, sema::context_frame_types{ctx})};
                   CHECK(frame.resume_points == 1);
                   CHECK(UNWRAP(types::tuple_of(frame.layout)).fields.size() == 4);
               }
@@ -360,11 +361,12 @@ TEST_CASE("what two branches keep across their suspends shares one space") {
 
     // Unmeasured, each keeps a field of its own
     gir::module_t apart_mod{root, ctx.arena, ctx.pool.intern()};
-    const auto    apart{gir::split(body, f.make_out(apart_mod), ctx)};
+    const auto    apart{gir::split(body, f.make_out(apart_mod), sema::context_frame_types{ctx})};
     CHECK(UNWRAP(types::tuple_of(apart.layout)).fields.size() == 4);
 
     // Measured, they share a space laid out as the `i32` padded to 8 bytes
-    const auto frame{gir::split(body, f.make_out(split_mod), ctx, {}, measure)};
+    const auto frame{
+        gir::split(body, f.make_out(split_mod), sema::context_frame_types{ctx}, {}, measure)};
     const auto tuple{UNWRAP(types::tuple_of(frame.layout))};
     REQUIRE(tuple.fields.size() == 3);
     const auto space{UNWRAP(types::tuple_of(*tuple.fields[2]))};
@@ -390,7 +392,8 @@ TEST_CASE("what lives together across a suspend keeps a space each") {
         return gir::measured{.size  = gir::size_of(type, layout),
                              .align = gir::align_of(type, layout)};
     }};
-    const auto frame{gir::split(body, f.make_out(split_mod), ctx, {}, measure)};
+    const auto frame{
+        gir::split(body, f.make_out(split_mod), sema::context_frame_types{ctx}, {}, measure)};
     CHECK(UNWRAP(types::tuple_of(frame.layout)).fields.size() == 4);
     CHECK(gir::format_violations(gir::verify(split_mod)).empty());
 }

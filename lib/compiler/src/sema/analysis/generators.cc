@@ -36,6 +36,7 @@
 #include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
+#include "compiler/sema/frame_types.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/types/conversions.hh"
 #include "compiler/types/ip/index.hh"
@@ -289,7 +290,11 @@ auto comp::generators::analyze_generator(instance& fn, gir::function& constructo
     // What the body places stays in its frame, and it returns no result slot of its own
     gir::place_results(body, {.result_slot = false});
     const auto split{gir::split(
-        body, resume, c_.ctx_, [&](gir::builder& b) { return emit_finished(b, gen); }, measure)};
+        body,
+        resume,
+        sema::context_frame_types{c_.ctx_},
+        [&](gir::builder& b) { return emit_finished(b, gen); },
+        measure)};
     if (holds_frame(split.layout, *gen.frame)) {
         gen.failed = true;
         const auto name{fn.source_name.empty() ? fn.symbol : fn.source_name};

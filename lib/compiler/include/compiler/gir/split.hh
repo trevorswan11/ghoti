@@ -3,15 +3,18 @@
 #include <functional>
 #include <vector>
 
+#include <gsl/pointers>
+#include <gsl/span>
+
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
 #include "compiler/gir/builder.hh"
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
+#include "compiler/types/alignment.hh"
+#include "compiler/types/ip/pool.hh"
 #include "compiler/types/type.hh"
-
-namespace ghoti::sema { struct context; } // namespace ghoti::sema
 
 namespace ghoti::gir {
 
@@ -30,6 +33,28 @@ struct split_frame {
     u32 resume_points;
 };
 
+// The types a frame is built from, made by whoever owns the type pool
+class frame_types {
+  public:
+    frame_types()                                      = default;
+    frame_types(const frame_types&)                    = delete;
+    frame_types(frame_types&&)                         = delete;
+    auto operator=(const frame_types&) -> frame_types& = delete;
+    auto operator=(frame_types&&) -> frame_types&      = delete;
+    virtual ~frame_types()                             = default;
+
+    [[nodiscard]] virtual auto int_type(u16 bits, bool is_signed) const -> types::type& = 0;
+    [[nodiscard]] virtual auto builtin(types::type_kind kind) const -> types::type&     = 0;
+    [[nodiscard]] virtual auto mut_pointer(types::type& pointee) const -> types::type&  = 0;
+    // A mutable `[size]u8`
+    [[nodiscard]] virtual auto byte_array(usize size) const -> types::type& = 0;
+    [[nodiscard]] virtual auto
+    tuple(gsl::span<const gsl::not_null<types::type*>>    elements,
+          bool                                            is_extern,
+          gsl::span<const stdx::option<types::alignment>> alignments) const -> types::type& = 0;
+    [[nodiscard]] virtual auto pool() const -> ip::pool&                                    = 0;
+};
+
 // Emits what a finished frame gives, where `split` asks for it
 using finished_value = std::function<value(builder&)>;
 
@@ -45,7 +70,7 @@ using measure_fn = std::function<stdx::option<measured>(const types::type&)>;
 // Writes `body(frame, cancelling, passed..., kept...)` as `out(frame, cancelling, passed...)`
 [[nodiscard]] auto split(const function&       body,
                          function&             out,
-                         sema::context&        ctx,
+                         const frame_types&    factory,
                          const finished_value& finished = {},
                          const measure_fn&     measure  = {}) -> split_frame;
 
