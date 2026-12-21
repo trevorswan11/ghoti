@@ -1895,7 +1895,9 @@ auto compilation::impl_symbol_prefix(const impl_entry& entry, sema::type& target
                            structural_symbol(target));
     }
     if (shape.params.empty()) { return {}; }
-    return fmt::format("pimpl{}#{}", std::to_underlying(entry.inst), n->symbol_prefix);
+    // A module-level type has no prefix of its own, so its spelling tells two of them apart
+    const auto served{n->symbol_prefix.empty() ? mangle_type(target) : n->symbol_prefix};
+    return fmt::format("pimpl{}#{}", std::to_underlying(entry.inst), served);
 }
 
 auto compilation::structural_symbol(const sema::type& t) -> std::string {

@@ -370,7 +370,7 @@ pub const RawTable = fn(comptime T: type): type {
             self.table.record_item_insert_at(index, old_ctrl, tag);
 
             let buck = self.bucket(index);
-            buck.write(value);
+            buck.write(move value);
             return buck;
         };
 

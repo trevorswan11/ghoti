@@ -407,12 +407,12 @@ pub const Bucket = fn(comptime T: type): type {
 
         /// Reads the element stored in `self`.
         @[inline(.always)] pub const read = fn(self): T {
-            return *self.as_ptr();
+            return std.mem.read(self.as_ref());
         };
 
         /// Overwrites the element stored in `self` with `val`.
         @[inline(.always)] pub const write = fn(self, val: T): void {
-            *self.as_ptr() = val;
+            *self.as_ptr() = move val;
         };
 
         /// Acquires a reference to the element.

@@ -1480,6 +1480,7 @@ auto analyzer::call_generic(generic_fn&              g,
                                 .callee    = comp_.callee_name(target)};
             if (auto borrowed{
                     TRY(borrow_argument(*target.params[slot], *args[i].written, site, src))}) {
+                note_borrowed_argument(*args[i].written);
                 values.emplace_back(std::move(*borrowed));
                 continue;
             }

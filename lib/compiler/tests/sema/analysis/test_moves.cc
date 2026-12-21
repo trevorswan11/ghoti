@@ -255,4 +255,68 @@ pub const f = fn(x: i32): i32 {
 )");
 }
 
+TEST_CASE("Code that only runs at compile time is checked the same way") {
+    rejects(R"(
+const VALUE = blk: {
+    let a: i32 = 1;
+    let b = move a;
+    break :blk a + b;
+};
+pub const main = fn(): i32 { return VALUE; };
+)",
+            error::READ_OF_UNDEFINED,
+            4,
+            15);
+
+    rejects(R"(
+const VALUE = blk: {
+    let mut u: i32 = undefined;
+    break :blk u;
+};
+pub const main = fn(): i32 { return VALUE; };
+)",
+            error::READ_OF_UNDEFINED,
+            3,
+            15);
+
+    rejects(R"(
+const Make = fn(comptime n: usize): type {
+    let x: usize = n;
+    let y = move x;
+    return [x + y]u8;
+};
+pub const main = fn(): i32 {
+    let made: Make(2) = @splat(0);
+    return made[0];
+};
+)",
+            error::READ_OF_UNDEFINED,
+            4,
+            12);
+
+    rejects(R"(
+const pick = fn(comptime T: type): T {
+    let v: T = 3;
+    let w = move v;
+    return v + w;
+};
+pub const main = fn(): i32 { return comptime pick(i32); };
+)",
+            error::READ_OF_UNDEFINED,
+            4,
+            11);
+
+    helpers::expect_accepted(R"(
+const pick = fn(comptime T: type, c: bool): T {
+    let mut v: T = undefined;
+    if (c) { v = 3; } else { @compileError("no value"); }
+    let w = move v;
+    v = 4;
+    return v + w;
+};
+const VALUE = pick(i32, true);
+pub const main = fn(): i32 { return VALUE; };
+)");
+}
+
 } // namespace ghoti::tests

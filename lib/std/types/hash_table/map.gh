@@ -327,11 +327,13 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
             self.settle_seed();
             let seed = self.hash_seed();
 
+            // The closure compares through a reference, so `key` is still whole to hand on below
+            let wanted = &key;
             let found = self.table.entry(
                 allocator,
                 self.hash(key),
                 fn(kv: &Pair): bool {
-                    return kv.0 == key;
+                    return kv.0 == *wanted;
                 },
                 fn(kv: &Pair): u64 {
                     return hash_key(seed, kv.0);
@@ -339,7 +341,7 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
             )?;
             return .ok(match (found) {
                 .occupied(|inner|) => .{ .occupied = .{ .inner = inner } },
-                .vacant(|inner|) => .{ .vacant = .{ .inner = inner, .key = key } },
+                .vacant(|inner|) => .{ .vacant = .{ .inner = inner, .key = move key } },
             });
         };
 
@@ -385,10 +387,10 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
             key: K,
             value: V,
         ): Result(Option(V), AllocError) {
-            return .ok(match (self.entry(allocator, key)?) {
-                .occupied(|occupied|) => .some(occupied.insert(value)),
+            return .ok(match (self.entry(allocator, move key)?) {
+                .occupied(|occupied|) => .some(occupied.insert(move value)),
                 .vacant(|vacant|) => {
-                    _ = vacant.insert(value);
+                    _ = move vacant.insert(move value);
                     return .ok(.none);
                 },
             });
@@ -403,8 +405,8 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
             value: V,
         ): Result(Result(&mut V, OccupiedError(K, V)), AllocError) {
             return .ok(match (self.entry(allocator, key)?) {
-                .occupied(|occupied|) => .err(.{ .entry = occupied, .value = value }),
-                .vacant(|vacant|) => .ok(vacant.insert(value)),
+                .occupied(|occupied|) => .err(.{ .entry = occupied, .value = move value }),
+                .vacant(|vacant|) => .ok(vacant.insert(move value)),
             });
         };
 
@@ -1251,7 +1253,7 @@ pub const Entry = fn(comptime K: type, comptime V: type): type {
         pub const or_insert = fn(self, default: V): &mut V {
             return match (self) {
                 .occupied(|occupied|) => occupied.slot(),
-                .vacant(|vacant|) => vacant.insert(default),
+                .vacant(|vacant|) => move vacant.insert(move default),
             };
         };
 
@@ -1319,10 +1321,7 @@ pub const OccupiedEntry = fn(comptime K: type, comptime V: type): type {
 
         /// Sets the value, returning the old one.
         pub const insert = fn(&self, value: V): V {
-            let current = self.slot();
-            let old = *current;
-            current = value;
-            return old;
+            return std.mem.replace(self.slot(), move value);
         };
 
         /// Removes the entry, returning its value.
@@ -1356,7 +1355,7 @@ pub const VacantEntry = fn(comptime K: type, comptime V: type): type {
         /// Inserts the key with `value`, and returns a reference to the value.
         /// Room was reserved when the entry was made so this cannot fail.
         pub const insert = fn(self, value: V): &mut V {
-            return &mut self.insert_entry(value).inner.into_mut().1;
+            return &mut move self.insert_entry(move value).inner.into_mut().1;
         };
 
         /// Inserts the key with `value`, and returns the now-occupied entry.
@@ -1473,3 +1472,56 @@ pub const ExtractIf = fn(comptime K: type, comptime V: type): type {
         };
     };
 };
+
+test HashMap "holds move-only values, handing each on once" {
+    @[move_only] const Handle = struct { id: u32 };
+    let allocator = testing.allocator;
+    let mut map: HashMap(u32, Handle) = .new();
+    defer map.deinit(allocator);
+
+    let first: Handle = .{ .id = 10 };
+    testing.expect(map.insert(allocator, 1, move first)?.is_none())?;
+    testing.expect(map.insert(allocator, 2, .{ .id = 20 })?.is_none())?;
+    testing.expect(map.try_insert(allocator, 3, .{ .id = 30 })?.is_ok())?;
+    testing.expect_equal(map.get(1u32).unwrap().id, 10)?;
+
+    let replaced = map.insert(allocator, 1, .{ .id = 11 })?.unwrap();
+    testing.expect_equal(replaced.id, 10)?;
+    let removed = map.remove(2u32).unwrap();
+    testing.expect_equal(removed.id, 20)?;
+    let pair = map.remove_entry(3u32).unwrap();
+    testing.expect(pair.0 == 3 and pair.1.id == 30)?;
+
+    _ = map.entry(allocator, 4)?.or_insert(.{ .id = 40 });
+    let mut total: u32 = 0;
+    let mut entries = map.iter();
+    while (entries.next()) |entry| { total += entry.1.id; }
+    testing.expect_equal(total, 11 + 40)?;
+
+    let mut drained: u32 = 0;
+    let mut drain = map.drain();
+    while (drain.next()) |entry| { drained += entry.1.id; }
+    testing.expect_equal(drained, 11 + 40)?;
+    testing.expect(map.is_empty())?;
+}
+
+@[testing, move_only, derive(std.cmp.Equatable, std.hash.Hashable)] const Token = struct { id: u32 };
+
+test HashMap "holds move-only keys" {
+    let allocator = testing.allocator;
+    let mut map: HashMap(Token, u32) = .new();
+    defer map.deinit(allocator);
+
+    let key: Token = .{ .id = 1 };
+    testing.expect(map.insert(allocator, move key, 10)?.is_none())?;
+    testing.expect(map.insert(allocator, .{ .id = 1 }, 11)?.unwrap() == 10)?;
+    _ = map.entry(allocator, .{ .id = 2 })?.or_insert(20);
+    testing.expect(map.get(&Token{ .id = 2 }).unwrap() == 20)?;
+
+    let pair = map.remove_entry(&Token{ .id = 1 }).unwrap();
+    testing.expect(pair.0.id == 1 and pair.1 == 11)?;
+    let mut ids: u32 = 0;
+    let mut drain = map.drain();
+    while (drain.next()) |entry| { ids += entry.0.id; }
+    testing.expect_equal(ids, 2)?;
+}

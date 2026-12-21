@@ -2182,3 +2182,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - A binding used to build a returned value is handed on with no `move`, as a bare `return x` already was (#1415): `return .ok(list)`, `return wrap(conn)`. An `errdefer` that uses it doesn't count against that `return`, which succeeded where the `errdefer` would have run
 - Hover on a binding after a `move` of it says where it was moved, and the fixes for a copied capture of a move-only value are code actions (#1416)
 - The docs site has a page for moves, move-only types and undefined locals
+- The move and undefined checks cover code that only runs at compile time: a module-level `const X = blk: { ... };`, a function that returns a type, and a generic called only at compile time (#1410). A use after `move` of a `let` there, and a read of an undefined scalar, were let through before
+- More copies of a move-only value are `MOVE_ONLY_COPY` (#1410): `*p` read by value, and a by-value `for` over an array held by a `let` or a parameter. A comparison with `==` and an argument borrowed for a `&T` parameter are not copies
+- `@[move_only]` and `@[pinned]` apply to a type declared inside a function body, where they were silently ignored
+- `HashMap` and `HashSet` hold move-only keys and values: they hand items on rather than copying them. `HashSet.replace` no longer uses its argument twice
+- Fixed: two module-level types that used the same blanket impl got one symbol for its methods, which the GIR verifier rejected

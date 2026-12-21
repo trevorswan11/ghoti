@@ -600,7 +600,10 @@ auto analyzer::argument_for(const sema::type& param,
                             ref               arg,
                             const use_site&   site,
                             const source&     src) -> result<operand> {
-    if (auto borrowed{TRY(borrow_argument(param, arg, site, src))}) { return *borrowed; }
+    if (auto borrowed{TRY(borrow_argument(param, arg, site, src))}) {
+        note_borrowed_argument(arg);
+        return *borrowed;
+    }
     return resolve_value(arg, src);
 }
 
