@@ -396,4 +396,37 @@ TEST_CASE("A closure borrowing a `let mut` runs at compile time through `impl Fn
     )") == 26 + 22);
 }
 
+TEST_CASE("A `mut x` capture keeps its state across calls through a parameter (#1430)") {
+    CHECK(helpers::compile_and_run(R"(
+        const twice = fn(h: impl Fn(): i32): i32 { return h() + h(); };
+        const any = fn(h: auto): i32 { return h() + h(); };
+        const pass = fn(h: impl Fn(): i32): i32 { return twice(h); };
+        const looped = fn(h: impl Fn(): i32, n: usize): i32 {
+            let mut total: i32 = 0;
+            for (0..n) |i| {
+                if (i != 1) { total += h(); }
+            }
+            return total;
+        };
+        const at_compile_time = fn(): i32 {
+            let key: i32 = 3;
+            return twice(fn(): i32 |mut key| { key += 1; return key; });
+        };
+        const CT = at_compile_time();
+        pub const main = fn(): i32 {
+            let key: i32 = 3;
+            if (twice(fn(): i32 |mut key| { key += 1; return key; }) != 9) { return 1; }
+            if (any(fn(): i32 |mut key| { key += 1; return key; }) != 9) { return 2; }
+            if (pass(fn(): i32 |mut key| { key += 1; return key; }) != 9) { return 3; }
+            if (looped(fn(): i32 |mut key| { key += 1; return key; }, 3) != 9) { return 4; }
+            if (CT != 9) { return 5; }
+
+            // The caller's closure is its own copy, which the callee's calls don't advance
+            let counter = fn(): i32 |mut key| { key += 1; return key; };
+            if (twice(counter) != 9) { return 6; }
+            return counter();
+        };
+    )") == 4);
+}
+
 } // namespace ghoti::tests
