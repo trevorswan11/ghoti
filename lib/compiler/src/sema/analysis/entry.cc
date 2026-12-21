@@ -10,7 +10,6 @@
 #include <fmt/format.h>
 #include <gsl/pointers>
 #include <gsl/span>
-#include <gsl/util>
 #include <llvm/TargetParser/Triple.h>
 #include <stdx/assert.hh>
 #include <stdx/option.hh>
@@ -18,6 +17,7 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "attributes.hh"
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
@@ -39,10 +39,10 @@
 #include "compiler/sema/std_names.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
-#include "support/diagnostic.hh"
-
-#include "attributes.hh"
+#include "decls.hh"
+#include "dyn.hh"
 #include "reflection.hh"
+#include "support/diagnostic.hh"
 #include "types.hh"
 #include "unwrap.hh"
 
@@ -56,36 +56,37 @@ constexpr std::string_view NOT_A_FUNCTION{
 
 } // namespace
 
-auto compilation::add_export(const unit& u, function_export exported, const source& src)
+auto comp::entry::add_export(const unit& u, function_export exported, const source& src)
     -> result<void> {
     exported.unit = u.index;
     // An export of the name in another program analyzed alongside is no conflict
-    const auto earlier{std::ranges::find_if(exports_, [&](const function_export& e) {
-        return e.name == exported.name && share_program(u, *units_[e.unit]);
+    const auto earlier{std::ranges::find_if(c_.exports_, [&](const function_export& e) {
+        return e.name == exported.name && c_.share_program(u, *c_.units_[e.unit]);
     })};
-    if (earlier != exports_.end()) {
+    if (earlier != c_.exports_.end()) {
         // Analyzing the same `@export` again is no conflict
         if (earlier->fn.get() == exported.fn.get()) { return {}; }
 
         // The entry code's C `main` stands in for the program's `main` export
         if (exported.name != "main" || (!exported.from_start && !earlier->from_start)) {
-            return report(u,
-                          src,
-                          sema::error::TYPE_MISMATCH,
-                          fmt::format("The symbol '{}' is already exported", exported.name),
-                          diagnostic_note{.text = "the first export is here", .at = earlier->site});
+            return c_.report(
+                u,
+                src,
+                sema::error::TYPE_MISMATCH,
+                fmt::format("The symbol '{}' is already exported", exported.name),
+                diagnostic_note{.text = "the first export is here", .at = earlier->site});
         }
     }
 
-    request_body(*exported.fn);
-    exports_.emplace_back(std::move(exported));
+    c_.request_body(*exported.fn);
+    c_.exports_.emplace_back(std::move(exported));
     return {};
 }
 
-auto compilation::apply_exports() -> void {
-    for (auto fn : gir_.get_functions()) {
+auto comp::entry::apply_exports() -> void {
+    for (auto fn : c_.gir_.get_functions()) {
         bool first{true};
-        for (const auto& exported : exports_) {
+        for (const auto& exported : c_.exports_) {
             if (exported.fn->symbol != fn->get_name()) { continue; }
 
             // The first names the function's own symbol, and each further one is an alias of it
@@ -249,7 +250,7 @@ auto entry::builtin_export(gsl::span<const ref> args, const source& src) -> resu
                                            fn_name));
     }
 
-    TRY(a_.comp_.add_export(
+    TRY(comp::entry{a_.comp_}.add_export(
         a_.u_,
         {
             .fn         = &fn,
@@ -282,12 +283,12 @@ auto entry::known_text(ip::index value) -> stdx::option<std::string> {
     return stdx::none;
 }
 
-auto compilation::test_units() const -> std::vector<bool> {
+auto comp::entry::test_units() const -> std::vector<bool> {
     // Tests are found through the imports written in another discovered module's tests
-    std::vector<bool> found(units_.size(), false);
-    const auto        all{units()};
+    std::vector<bool> found(c_.units_.size(), false);
+    const auto        all{c_.units()};
     const auto        root{std::ranges::find_if(
-        all, [&](const unit& u) { return u.source.get() == prog_.root.get(); })};
+        all, [&](const unit& u) { return u.source.get() == c_.prog_.root.get(); })};
     if (root == all.end()) { return found; }
 
     std::vector<gsl::not_null<const unit*>> frontier{&*root};
@@ -318,7 +319,7 @@ auto compilation::test_units() const -> std::vector<bool> {
                            info.node.get_kind() == stmt.get_kind();
                 })};
                 if (import == imports.end() || !import->path) { continue; }
-                for (const auto& target : units()) {
+                for (const auto& target : c_.units()) {
                     if (target.source->path != *import->path || found[target.index]) { continue; }
                     found[target.index] = true;
                     frontier.emplace_back(&target);
@@ -330,16 +331,16 @@ auto compilation::test_units() const -> std::vector<bool> {
     return found;
 }
 
-auto compilation::analyze_test(const unit& u, decl_id decl) -> void {
+auto comp::entry::analyze_test(const unit& u, decl_id decl) -> void {
     const auto& m{*u.uir};
     const auto& d{m.decl_at(decl)};
-    auto&       bool_type{ctx_.get_builtin_resolved_type(sema::type_kind::BOOL)};
-    auto&       fn_type{ctx_.get_function({}, bool_type, false, ast::calling_convention::C, false)};
-    const auto  body{m.body(d.value_body)};
+    auto&       bool_type{c_.ctx_.get_builtin_resolved_type(sema::type_kind::BOOL)};
+    auto& fn_type{c_.ctx_.get_function({}, bool_type, false, ast::calling_convention::C, false)};
+    const auto body{m.body(d.value_body)};
     if (body.empty()) { return; }
     auto        desc{d.name.len != 0 ? std::string{m.string(d.name)}
-                                     : fmt::format("anonymous_test{}", anonymous_tests_++)};
-    const auto& filters{ctx_.test_filters};
+                                     : fmt::format("anonymous_test{}", c_.anonymous_tests_++)};
+    const auto& filters{c_.ctx_.test_filters};
     if (!filters.empty() && std::ranges::none_of(filters, [&](const std::string& filter) {
             return desc.contains(filter);
         })) {
@@ -355,15 +356,15 @@ auto compilation::analyze_test(const unit& u, decl_id decl) -> void {
         owner = m.decl_at(*declaring).owner;
     }
     for (const auto holder : holders | std::views::reverse) {
-        DISCARD(analyze_decl(u, holder, source{*m.decl_at(holder).node}));
+        DISCARD(comp::decls{c_}.analyze_decl(u, holder, source{*m.decl_at(holder).node}));
     }
 
     // Every test is a `fn(): bool` of its own
-    auto& fn{*instances_.emplace_back(arena_.make<instance>(instance{
-        .owner       = units_[u.index],
+    auto& fn{*c_.instances_.emplace_back(c_.arena_.make<instance>(instance{
+        .owner       = c_.units_[u.index],
         .decl        = decl,
         .func        = body.front(),
-        .symbol      = fmt::format("__ghoti_test_fn_{}", tests_++),
+        .symbol      = fmt::format("__ghoti_test_fn_{}", c_.tests_++),
         .type        = &fn_type,
         .params      = {},
         .return_type = &bool_type,
@@ -372,14 +373,14 @@ auto compilation::analyze_test(const unit& u, decl_id decl) -> void {
         .attributes  = sema::resolved_attributes{},
     }))};
     fn.is_test = true;
-    auto& gir_fn{gir_.add_function(fn.symbol, fn_type, true)};
+    auto& gir_fn{c_.gir_.add_function(fn.symbol, fn_type, true)};
     gir_fn.set_test_desc(std::move(desc));
-    const auto at{location_of(u, *d.node).one_based()};
+    const auto at{c_.location_of(u, *d.node).one_based()};
     gir_fn.set_source_file(u.source->path.string());
     gir_fn.set_location(static_cast<u32>(at.line), static_cast<u32>(at.column));
 
-    analyzer a{*this, u, fn, gir_fn};
-    DISCARD(entry{a}.analyze_test(body));
+    analyzer a{c_, u, fn, gir_fn};
+    DISCARD(analysis::entry{a}.analyze_test(body));
 }
 
 auto entry::analyze_test(gsl::span<const inst_id> body) -> result<void> {
@@ -572,7 +573,7 @@ auto lists_attribute(const module_t& m, gsl::span<const inst_id> attrs, ast::att
     });
 }
 
-auto compilation::tracks_caller(const instance& fn) const -> bool {
+auto comp::entry::tracks_caller(const instance& fn) const -> bool {
     // A frame's body is split into resumes, which have no single caller to report
     if (fn.generator) { return false; }
     if (fn.attributes) { return fn.attributes->track_caller; }
@@ -586,21 +587,22 @@ auto compilation::tracks_caller(const instance& fn) const -> bool {
     return lists_attribute(m, rec.body_field(), TRACK);
 }
 
-auto compilation::reject_tracked_value(const instance& fn, const unit& u, const source& src)
+auto comp::entry::reject_tracked_value(const instance& fn, const unit& u, const source& src)
     -> result<void> {
     if (!tracks_caller(fn)) { return {}; }
-    return report(u,
-                  src,
-                  sema::error::TRACKED_FUNCTION_VALUE,
-                  fmt::format("'{}' is '@[track_caller]', so it can only be called, not used as a "
-                              "value as a value has no caller to report",
-                              fn.source_name.empty() ? fn.symbol : fn.source_name));
+    return c_.report(
+        u,
+        src,
+        sema::error::TRACKED_FUNCTION_VALUE,
+        fmt::format("'{}' is '@[track_caller]', so it can only be called, not used as a "
+                    "value as a value has no caller to report",
+                    fn.source_name.empty() ? fn.symbol : fn.source_name));
 }
 
-auto compilation::is_discardable(instance& fn) -> bool {
+auto comp::entry::is_discardable(instance& fn) -> bool {
     // A generic's instance folds its attributes with its body, which may depend on its parameters
     if (!fn.attributes && !fn.sealed && !fn.analyzed && !fn.comptime_only && !fn.bindings.empty()) {
-        DISCARD(analyze_body(fn));
+        DISCARD(c_.analyze_body(fn));
     }
 
     if (fn.attributes && fn.attributes->discardable) { return true; }
@@ -618,15 +620,15 @@ auto compilation::is_discardable(instance& fn) -> bool {
     // An impl's method is discardable when its interface's member is
     if (!d.owner || m.tag_of(*d.owner) != tag::impl_decl) { return false; }
     const auto name{m.string(d.name)};
-    for (const auto& [key, applied] : impl_instances_) {
+    for (const auto& [key, applied] : c_.impl_instances_) {
         if (!applied || applied->entry->inst != *d.owner ||
             applied->entry->owner.get() != fn.owner.get() || !applied->interface) {
             continue;
         }
 
-        const auto n{nominal_of(*applied->interface)};
+        const auto n{c_.nominal_of(*applied->interface)};
         if (!n) { continue; }
-        for (const auto& method : interface_methods(*n)) {
+        for (const auto& method : comp::dyn{c_}.interface_methods(*n)) {
             if (method.name == name && lists_discardable(*n->owner->uir, method.attrs)) {
                 return true;
             }
@@ -681,7 +683,7 @@ auto entry::analyze_unused(inst_id inst) -> result<operand> {
 
     const auto call{as_inst(d.un.operand)};
     const auto callee{call ? a_.callees_.find(*call) : a_.callees_.end()};
-    if (callee != a_.callees_.end() && a_.comp_.is_discardable(*callee->second)) {
+    if (callee != a_.callees_.end() && comp::entry{a_.comp_}.is_discardable(*callee->second)) {
         return a_.void_value();
     }
     if (call && a_.discardable_calls_.contains(*call)) { return a_.void_value(); }
@@ -703,17 +705,19 @@ auto compilation::root_unit() const -> const unit& {
     return *root;
 }
 
-auto compilation::start_unit() const -> stdx::option<const unit&> {
-    const auto all{units()};
+auto comp::entry::start_unit() const -> stdx::option<const unit&> {
+    const auto all{c_.units()};
     const auto start{std::ranges::find_if(all, [](const unit& u) { return u.source->is_start; })};
     if (start == all.end()) { return stdx::none; }
     return *start;
 }
 
-auto compilation::named_decl(const unit& u, std::string_view name, const source& use)
+auto comp::entry::named_decl(const unit& u, std::string_view name, const source& use)
     -> stdx::option<result<operand>> {
     for (const auto decl : u.uir->root_namespace().decls) {
-        if (u.uir->string(u.uir->decl_at(decl).name) == name) { return analyze_decl(u, decl, use); }
+        if (u.uir->string(u.uir->decl_at(decl).name) == name) {
+            return comp::decls{c_}.analyze_decl(u, decl, use);
+        }
     }
 
     return stdx::none;
@@ -733,13 +737,14 @@ auto entry::builtin_entry_main(const source& src) -> result<operand> {
 
     // Entry code analyzed on its own has no `main` to call, so its value is unknown
     auto& ctx{a_.comp_.ctx()};
-    if (!a_.comp_.start_unit() || a_.comp_.root_unit().source->is_start) {
+    if (!comp::entry{a_.comp_}.start_unit() || a_.comp_.root_unit().source->is_start) {
         auto& fn_type{ctx.get_function(
             {}, a_.builtin(sema::type_kind::VOID_), false, ast::calling_convention::C, false)};
         return a_.comp_.constants().intern(ip::undefined_value{}, fn_type);
     }
 
-    if (auto main{a_.comp_.named_decl(a_.comp_.root_unit(), ctx.user_main_name, src)}) {
+    if (auto main{
+            comp::entry{a_.comp_}.named_decl(a_.comp_.root_unit(), ctx.user_main_name, src)}) {
         if (!*main) { return std::move(*main); }
         return entry_runtime_params(**main, ctx.user_main_name);
     }
@@ -776,7 +781,7 @@ auto entry::builtin_entry_test_runner(const source& src) -> result<operand> {
 
     // The program's own runner, then `std.testing`'s, then `builtin`'s
     constexpr std::string_view RUNNER{"test_runner"};
-    if (auto own{a_.comp_.named_decl(a_.comp_.root_unit(), RUNNER, src)}) {
+    if (auto own{comp::entry{a_.comp_}.named_decl(a_.comp_.root_unit(), RUNNER, src)}) {
         if (!*own) { return std::move(*own); }
         return entry_runtime_params(**own, RUNNER);
     }
@@ -786,11 +791,12 @@ auto entry::builtin_entry_test_runner(const source& src) -> result<operand> {
         const auto std_unit{
             std::ranges::find_if(all, [&](const unit& u) { return u.source.get() == &*std_mod; })};
         if (std_unit != all.end()) {
-            const auto testing{a_.comp_.named_decl(*std_unit, "testing", src)};
+            const auto testing{comp::entry{a_.comp_}.named_decl(*std_unit, "testing", src)};
             const auto testing_mod{testing && *testing ? (*testing)->as_opt<module_ref>()
                                                        : stdx::none};
             if (testing_mod) {
-                if (auto runner{a_.comp_.named_decl(*testing_mod->target, RUNNER, src)}) {
+                if (auto runner{
+                        comp::entry{a_.comp_}.named_decl(*testing_mod->target, RUNNER, src)}) {
                     return std::move(*runner);
                 }
             }

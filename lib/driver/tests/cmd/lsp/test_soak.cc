@@ -3,6 +3,7 @@
 #include <chrono>
 #include <filesystem>
 #include <iostream>
+#include <ratio>
 #include <string>
 #include <string_view>
 #include <vector>

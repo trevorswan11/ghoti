@@ -3,16 +3,17 @@
 #include <chrono>
 #include <iostream>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 #include <CLI/CLI.hpp>
-#include <fmt/color.h>
 #include <fmt/format.h>
 #include <fmt/ostream.h>
 #include <gsl/pointers>
+#include <gsl/span>
 #include <stdx/assert.hh>
-#include <stdx/config.h>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
@@ -34,10 +35,14 @@
 #include "driver/cmd/format/options.hh"
 #include "driver/cmd/info/env.hh"
 #include "driver/cmd/info/targets.hh"
+#include "driver/cmd/lsp/analysis_config.hh"
 #include "driver/cmd/lsp/server.hh"
+#include "driver/cmd/lsp/settings.hh"
 #include "driver/cmd/lsp/supervisor.hh"
+#include "driver/cmd/package.hh"
 #include "driver/cmd/repl/shell.hh"
 #include "driver/cmd/translate_c.hh"
+#include "driver/package/manifest.hh"
 #include "ghoti/config.h"
 #include "support/env.hh"
 
@@ -152,7 +157,7 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
         if (!lsp_supervised_ && !get_env("GHOTI_LSP_NO_SUPERVISOR")) {
             std::vector<std::string> args;
             bool                     after_lsp{false};
-            for (const auto* arg : std::span{argv_, static_cast<usize>(argc_)}.subspan(1)) {
+            for (const auto* arg : gsl::span{argv_, static_cast<usize>(argc_)}.subspan(1)) {
                 if (after_lsp) {
                     args.emplace_back(arg);
                 } else {

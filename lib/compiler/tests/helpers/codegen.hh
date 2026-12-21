@@ -7,10 +7,8 @@
 #include <vector>
 
 #include <stdx/memory.hh>
-#include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
-#include <stdx/utility.hh>
 
 #include "compiler/codegen/backend.hh"
 #include "compiler/codegen/error.hh"

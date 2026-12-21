@@ -2,13 +2,12 @@
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
-#include <stdx/arena.hh>
 
+#include "compiler/arena.hh"
 #include "compiler/ast/ast.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/syntax/parser.hh"
 #include "helpers/codegen.hh"
-#include "helpers/common.hh"
 #include "helpers/sema.hh"
 
 namespace ghoti::tests {

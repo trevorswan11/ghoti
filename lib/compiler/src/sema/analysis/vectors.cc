@@ -8,11 +8,14 @@
 
 #include <fmt/format.h>
 #include <gsl/span>
+#include <stdx/assert.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "addresses.hh"
+#include "arith.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/semantics.hh"
 #include "compiler/ip/index.hh"
@@ -29,11 +32,8 @@
 #include "compiler/sema/type/vectors.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
-#include "support/big_int.hh"
-
-#include "addresses.hh"
-#include "arith.hh"
 #include "heap_bytes.hh"
+#include "support/big_int.hh"
 
 namespace ghoti::sema::analysis {
 

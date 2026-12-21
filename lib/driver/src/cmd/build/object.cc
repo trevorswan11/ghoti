@@ -1,6 +1,7 @@
 #include "driver/cmd/build/object.hh"
 
 #include <filesystem>
+#include <utility>
 #include <vector>
 
 #include <stdx/profiler.hh>

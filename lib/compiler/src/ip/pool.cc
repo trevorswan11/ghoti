@@ -11,6 +11,7 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
+#include "compiler/arena.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/sema/type.hh"
 #include "support/big_int.hh"

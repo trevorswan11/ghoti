@@ -1,7 +1,6 @@
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
-#include <fmt/format.h>
 #include <magic_enum/magic_enum.hpp>
 
 #include "compiler/syntax/token.hh"

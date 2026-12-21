@@ -9,9 +9,7 @@
 #include <ankerl/unordered_dense.h>
 #include <gsl/pointers>
 #include <gsl/span>
-#include <stdx/arena.hh>
 #include <stdx/assert.hh>
-#include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/type_traits.hh>
 #include <stdx/types.hh>
@@ -21,6 +19,7 @@
 #include "compiler/ast/attributes.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/segment.hh"
+#include "compiler/ip/index.hh"
 #include "compiler/sema/side_tables.hh"
 #include "compiler/sema/type.hh"
 

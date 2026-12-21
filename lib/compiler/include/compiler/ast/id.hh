@@ -4,7 +4,6 @@
 #include <string_view>
 
 #include <fmt/base.h>
-#include <fmt/format.h>
 #include <magic_enum/magic_enum.hpp>
 #include <stdx/assert.hh>
 #include <stdx/option.hh>

@@ -2,26 +2,19 @@
 #include <string>
 #include <string_view>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <llvm/IR/BasicBlock.h>
-#include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/LLVMContext.h>
-#include <llvm/IR/LegacyPassManager.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Type.h>
-#include <llvm/IR/Verifier.h>
 #include <llvm/Support/CodeGen.h>
-#include <llvm/Support/raw_ostream.h>
 #include <llvm/Target/TargetMachine.h>
 #include <llvm/TargetParser/Triple.h>
-#include <magic_enum/magic_enum.hpp>
-#include <stdx/enum.hh>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
-#include <stdx/result.hh>
 #include <stdx/string.hh>
-#include <stdx/types.hh>
 
 #include "compiler/codegen/error.hh"
 #include "compiler/codegen/llvm_scope.hh"

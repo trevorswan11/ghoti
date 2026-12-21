@@ -5,12 +5,16 @@
 #include <vector>
 
 #include <fmt/format.h>
+#include <gsl/pointers>
 #include <gsl/span>
+#include <stdx/assert.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "addresses.hh"
+#include "arith.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/codegen/target.hh"
@@ -32,15 +36,12 @@
 #include "compiler/sema/type/vectors.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
-#include "support/big_int.hh"
-#include "support/float128.hh"
-#include "support/int128.hh"
-
-#include "addresses.hh"
-#include "arith.hh"
 #include "dyn.hh"
 #include "heap_bytes.hh"
 #include "packed.hh"
+#include "support/big_int.hh"
+#include "support/float128.hh"
+#include "support/int128.hh"
 #include "vectors.hh"
 
 namespace ghoti::sema::analysis {

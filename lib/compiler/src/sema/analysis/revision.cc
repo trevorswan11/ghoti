@@ -1,5 +1,6 @@
+#include "revision.hh"
+
 #include <algorithm>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -14,12 +15,12 @@
 #include "compiler/module/fingerprint.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/text_shift.hh"
-#include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/sema.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "entry.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::sema::analysis {
@@ -53,16 +54,16 @@ namespace {
 
 } // namespace
 
-auto compilation::add_revision(const body_revision& revised) -> bool {
+auto comp::revisions::add_revision(const body_revision& revised) -> bool {
     const auto unit_of{[&](const mod::module_t& m) -> stdx::option<const unit&> {
-        for (const auto& u : units()) {
+        for (const auto& u : c_.units()) {
             if (u.source.get() == &m) { return u; }
         }
         return stdx::none;
     }};
     const auto before{unit_of(*revised.before)};
     const auto after{unit_of(*revised.after)};
-    if (!before || !after || owns(*before) || !owns(*after)) { return false; }
+    if (!before || !after || c_.owns(*before) || !c_.owns(*after)) { return false; }
 
     revision rev{
         .before  = &*before,
@@ -87,9 +88,9 @@ auto compilation::add_revision(const body_revision& revised) -> bool {
         rev.current[std::to_underlying(old_decls[i])].emplace(new_decls[i]);
     }
 
-    revision_of_.emplace(before->index, revisions_.size());
-    revision_of_.emplace(after->index, revisions_.size());
-    revisions_.emplace_back(std::move(rev));
+    c_.revision_of_.emplace(before->index, c_.revisions_.size());
+    c_.revision_of_.emplace(after->index, c_.revisions_.size());
+    c_.revisions_.emplace_back(std::move(rev));
     return true;
 }
 
@@ -100,14 +101,14 @@ auto compilation::home_of(const unit& u, decl_id decl) const -> placed_decl {
     return home ? placed_decl{rev->before, *home} : placed_decl{&u, decl};
 }
 
-auto compilation::current_of(const unit& u, decl_id decl) const -> placed_decl {
-    const auto rev{revision_of(u)};
+auto comp::revisions::current_of(const unit& u, decl_id decl) const -> placed_decl {
+    const auto rev{c_.revision_of(u)};
     if (!rev || rev->before.get() != &u) { return {&u, decl}; }
     const auto current{rev->current[std::to_underlying(decl)]};
     return current ? placed_decl{rev->after, *current} : placed_decl{&u, decl};
 }
 
-auto compilation::analyze_revision(const revision& rev) -> void {
+auto comp::revisions::analyze_revision(const revision& rev) -> void {
     PROFILE_FUNCTION();
     const auto& now{*rev.after->uir};
     const auto  decls{now.decls()};
@@ -118,34 +119,34 @@ auto compilation::analyze_revision(const revision& rev) -> void {
         if (written == decls.end()) {
             // A test is lowered only for a test build
             if (rev.after->source->ast.get_as_opt<ast::test_stmt>(body.owner)) { continue; }
-            misfit_ = true;
+            c_.misfit_ = true;
             return;
         }
         const decl_id decl{static_cast<u32>(written - decls.begin())};
         const auto    home{rev.home[std::to_underlying(decl)]};
         if (!home) {
-            misfit_ = true;
+            c_.misfit_ = true;
             return;
         }
 
         // The parent made a function of the body for each analysis it ran of it
         std::vector<gsl::not_null<instance*>> made;
-        for (const auto fn : instances_) {
+        for (const auto fn : c_.instances_) {
             if (fn->owner == rev.before && fn->decl == *home) { made.emplace_back(fn); }
         }
         for (const auto old : made) {
             if (old->is_test) {
-                analyze_test(*rev.after, decl);
+                comp::entry{c_}.analyze_test(*rev.after, decl);
                 continue;
             }
 
             const auto func{function_of(now, *written)};
             if (!func || !old->bindings.empty() || old->env) {
-                misfit_ = true;
+                c_.misfit_ = true;
                 return;
             }
             // The same function as the parent's, read from the new text
-            auto& fn{*instances_.emplace_back(arena_.make<instance>(*old))};
+            auto& fn{*c_.instances_.emplace_back(c_.arena_.make<instance>(*old))};
             fn.owner    = rev.after;
             fn.decl     = decl;
             fn.func     = *func;
@@ -153,9 +154,9 @@ auto compilation::analyze_revision(const revision& rev) -> void {
             fn.analyzed = false;
             fn.sealed   = false;
             fn.made_at.reset();
-            DISCARD(analyze_body(fn));
+            DISCARD(c_.analyze_body(fn));
         }
-        if (cancelled()) { return; }
+        if (c_.cancelled()) { return; }
     }
 }
 

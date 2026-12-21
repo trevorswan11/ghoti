@@ -1,25 +1,28 @@
 #include "compiler/codegen/mingw_runtime.hh"
 
-#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
 #include <gsl/span>
 #include <llvm/Object/Archive.h>
+#include <llvm/Object/Binary.h>
 #include <llvm/Object/COFF.h>
 #include <llvm/Object/ObjectFile.h>
+#include <llvm/Object/SymbolicFile.h>
+#include <llvm/Support/Casting.h>
 #include <llvm/Support/Error.h>
 #include <llvm/Support/MemoryBuffer.h>
+#include <llvm/Support/raw_ostream.h>
 #include <llvm/TargetParser/Triple.h>
 #include <stdx/hash.hh>
 #include <stdx/option.hh>
-#include <stdx/types.hh>
 
 #include "compiler/codegen/target.hh"
 #include "compiler/module/stdlib.hh"

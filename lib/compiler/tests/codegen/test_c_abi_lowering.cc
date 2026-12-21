@@ -25,6 +25,7 @@
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 
+#include "compiler/codegen/aggregate_copy.hh"
 #include "compiler/codegen/backend.hh"
 #include "compiler/codegen/c_abi.hh"
 #include "compiler/codegen/opt_level.hh"

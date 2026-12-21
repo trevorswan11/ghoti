@@ -10,7 +10,6 @@
 #include <fmt/format.h>
 #include <gsl/pointers>
 #include <gsl/span>
-#include <gsl/util>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
@@ -641,11 +640,11 @@ class generator {
     bool in_match_alias_{false}; // a match's alias captures read the subject, not write it
     // Capture clause entries already reported
     ankerl::unordered_dense::set<std::pair<usize, usize>> reported_listings_;
-    std::string_view pending_type_name_;           // the declaration an aggregate value initializes
-    bool             pending_pinned_{false};       // the struct it initializes is `@[pinned]`
-    bool pending_move_only_{false};    // the aggregate being lowered next is `@[move_only]`
-    bool pending_fn_move_only_{false}; // the function being lowered next is `@[move_only]`
-    bool move_only_returns_{false};    // the function being lowered marks what it returns
+    std::string_view pending_type_name_;     // the declaration an aggregate value initializes
+    bool             pending_pinned_{false}; // the struct it initializes is `@[pinned]`
+    bool pending_move_only_{false};          // the aggregate being lowered next is `@[move_only]`
+    bool pending_fn_move_only_{false};       // the function being lowered next is `@[move_only]`
+    bool move_only_returns_{false};          // the function being lowered marks what it returns
     stdx::option<std::string_view> pending_label_; // a label waiting for the loop it names
     // The locals whose initializers are being lowered, named before they are bound
     std::vector<std::pair<std::string_view, source_location>> initializing_;

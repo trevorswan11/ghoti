@@ -11,13 +11,14 @@
 #include <gsl/pointers>
 #include <gsl/util>
 #include <stdx/assert.hh>
-#include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "attributes.hh"
+#include "callables.hh"
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
@@ -39,10 +40,16 @@
 #include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
-
-#include "attributes.hh"
-#include "callables.hh"
+#include "conformance.hh"
+#include "dyn.hh"
+#include "frames.hh"
+#include "generators.hh"
+#include "generics.hh"
+#include "impls.hh"
 #include "index.hh"
+#include "members.hh"
+#include "modules.hh"
+#include "support/diagnostic.hh"
 #include "types.hh"
 #include "unwrap.hh"
 #include "where.hh"
@@ -111,60 +118,61 @@ auto decls::default_wrapper(const unit&            owner,
         // A type made by a call reads its captures in its members, the wrapper among them
         const decl_id found{static_cast<u32>(i)};
         if (scope && d.owner) {
-            return stdx::option<operand>{TRY(a_.comp_.analyze_member(*scope, found, src))};
+            return stdx::option<operand>{
+                TRY(comp::decls{a_.comp_}.analyze_member(*scope, found, src))};
         }
-        return stdx::option<operand>{TRY(a_.comp_.analyze_decl(owner, found, src))};
+        return stdx::option<operand>{TRY(comp::decls{a_.comp_}.analyze_decl(owner, found, src))};
     }
 
     return stdx::option<operand>{};
 }
 
-auto compilation::analyze_decl(const unit& u, decl_id decl, const source& use) -> result<operand> {
+auto comp::decls::analyze_decl(const unit& u, decl_id decl, const source& use) -> result<operand> {
     // A revised module's declaration outside its changed bodies is its old unit's
-    if (const auto [home, at]{home_of(u, decl)}; home.get() != &u) {
+    if (const auto [home, at]{c_.home_of(u, decl)}; home.get() != &u) {
         return analyze_decl(*home, at, use);
     }
 
     // A member of a type declared outside any call reads the type's namespace
     const auto owner{u.uir->decl_at(decl).owner};
-    const auto scope{owner ? existing_nominal(u, *owner) : stdx::none};
+    const auto scope{owner ? c_.existing_nominal(u, *owner) : stdx::none};
 
     // The declaration resolves the same in every call, so no call in progress owns its types
-    const auto floor{std::exchange(call_floor_, calls_.size())};
-    const auto restore{gsl::finally([&] { call_floor_ = floor; })};
+    const auto floor{std::exchange(c_.call_floor_, c_.calls_.size())};
+    const auto restore{gsl::finally([&] { c_.call_floor_ = floor; })};
     return resolve_decl(
         u,
         decl,
         use,
-        [this, &u, decl] -> decl_state& { return decls_[u.index][std::to_underlying(decl)]; },
+        [&c = c_, &u, decl] -> decl_state& { return c.decls_[u.index][std::to_underlying(decl)]; },
         [&](analyzer& a) {
             if (scope) { a.enter(*scope); }
         });
 }
 
-auto compilation::analyze_member(nominal& n, decl_id decl, const source& use) -> result<operand> {
+auto comp::decls::analyze_member(nominal& n, decl_id decl, const source& use) -> result<operand> {
     // A type with captured values, as one written in a generic's body, reads them in its members
     if (!n.in_call && n.symbol_prefix.empty()) { return analyze_decl(*n.owner, decl, use); }
     return resolve_decl(
         *n.owner,
         decl,
         use,
-        [this, &n, decl] -> decl_state& { return member_state(n, decl); },
+        [&c = c_, &n, decl] -> decl_state& { return c.member_state(n, decl); },
         [&](analyzer& a) { a.enter(n); });
 }
 
-auto compilation::analyze_impl_decl(impl_instance& applied, decl_id decl, const source& use)
+auto comp::decls::analyze_impl_decl(impl_instance& applied, decl_id decl, const source& use)
     -> result<operand> {
     return resolve_decl(
         *applied.entry->owner,
         decl,
         use,
-        [this, &applied, decl] -> decl_state& { return member_state(applied, decl); },
-        [&](analyzer& a) { enter_impl(applied, a); });
+        [&c = c_, &applied, decl] -> decl_state& { return c.member_state(applied, decl); },
+        [&](analyzer& a) { comp::impls{c_}.enter_impl(applied, a); });
 }
 
 template <typename State, typename Setup>
-auto compilation::resolve_decl(
+auto comp::decls::resolve_decl(
     const unit& u, decl_id decl, const source& use, State&& state_of, Setup&& setup)
     -> result<operand> {
     const auto& d{u.uir->decl_at(decl)};
@@ -172,37 +180,39 @@ auto compilation::resolve_decl(
     case decl_status::RESOLVED: return *state_of().value;
     case decl_status::FAILED:   return stdx::err{stop::POISON};
     case decl_status::IN_PROGRESS:
-        return report(u,
-                      use,
-                      sema::error::CYCLIC_DEPENDENCY,
-                      fmt::format("'{}' is used during its own resolution", u.uir->string(d.name)));
+        return c_.report(
+            u,
+            use,
+            sema::error::CYCLIC_DEPENDENCY,
+            fmt::format("'{}' is used during its own resolution", u.uir->string(d.name)));
     case decl_status::UNRESOLVED: break;
     }
 
-    if (is_deferred_error(u, d)) {
+    if (c_.is_deferred_error(u, d)) {
         state_of().status = decl_status::FAILED;
-        if (speculating()) { failed_decls_.emplace_back(state_of); }
-        return report(u, use, sema::error::COMPILE_ERROR_REACHED, deferred_error_message(u, d));
+        if (c_.speculating()) { c_.failed_decls_.emplace_back(state_of); }
+        return c_.report(
+            u, use, sema::error::COMPILE_ERROR_REACHED, c_.deferred_error_message(u, d));
     }
 
     state_of().status = decl_status::IN_PROGRESS;
-    analyzer a{*this, u, decl};
+    analyzer a{c_, u, decl};
     setup(a);
     // A declaration is compile-time code of its own, whatever reads it
-    const auto folding{folding_scope(false)};
-    const auto own{declaration_scope()};
-    const auto depth{runtime_depth_scope(0)};
-    initializers_.emplace_back(d.kind == decl_kind::VALUE);
-    const auto value{decls{a}.analyze_decl(decl)};
-    initializers_.pop_back();
+    const auto folding{c_.folding_scope(false)};
+    const auto own{c_.declaration_scope()};
+    const auto depth{c_.runtime_depth_scope(0)};
+    c_.initializers_.emplace_back(d.kind == decl_kind::VALUE);
+    const auto value{analysis::decls{a}.analyze_decl(decl)};
+    c_.initializers_.pop_back();
 
     // The analysis may have added states, so the entry is looked up again
     auto& state{state_of()};
     if (!value) {
         state.status = decl_status::FAILED;
-        if (speculating()) { failed_decls_.emplace_back(state_of); }
+        if (c_.speculating()) { c_.failed_decls_.emplace_back(state_of); }
         if (value.error() == stop::RUNTIME) {
-            return report_runtime_need(
+            return c_.report_runtime_need(
                 u,
                 d.node ? source{*d.node} : use,
                 sema::error::COMPTIME_EVALUATION_FAILED,
@@ -218,24 +228,24 @@ auto compilation::resolve_decl(
     // declaration can be named by them. Named while other fields resolve, it may hold those types
     // by value, so its own wait for them
     if (const auto type{declared_type(u, d.value_body, *value)}) {
-        name_nominal(*type, u.uir->string(d.name));
-        if (resolving_fields()) {
-            pending_fields_.emplace_back<pending_fields>({.u = &u, .use = use, .type = &*type});
+        c_.name_nominal(*type, u.uir->string(d.name));
+        if (c_.resolving_fields()) {
+            c_.pending_fields_.emplace_back<pending_fields>({.u = &u, .use = use, .type = &*type});
         } else {
-            DISCARD(require_fields(u, use, *type));
+            DISCARD(c_.require_fields(u, use, *type));
         }
     }
 
     return *value;
 }
 
-auto compilation::declared_type(const unit&                   u,
+auto comp::decls::declared_type(const unit&                   u,
                                 const stdx::option<body_ref>& body,
                                 const operand&                value) -> stdx::option<sema::type&> {
     const auto index{value.as_opt<ip::index>()};
-    if (!index || !constants().is_type(*index)) { return stdx::none; }
-    auto&      type{constants().type_at(*index)};
-    const auto n{nominal_of(type)};
+    if (!index || !c_.constants().is_type(*index)) { return stdx::none; }
+    auto&      type{c_.constants().type_at(*index)};
+    const auto n{c_.nominal_of(type)};
     const auto insts{u.uir->body(body)};
     if (!n || n->owner->index != u.index || insts.empty() ||
         u.uir->tag_of(insts.back()) != tag::yield ||
@@ -246,30 +256,30 @@ auto compilation::declared_type(const unit&                   u,
     return type;
 }
 
-auto compilation::analyze_members(const unit& u, sema::type& owner) -> void {
-    const auto n{nominal_of(owner)};
+auto comp::decls::analyze_members(const unit& u, sema::type& owner) -> void {
+    const auto n{c_.nominal_of(owner)};
     if (!n || n->in_call || !n->symbol_prefix.empty()) { return; }
     if (owner.get_kind() == sema::type_kind::INTERFACE) {
-        check_interface(*n);
+        comp::conformance{c_}.check_interface(*n);
         return;
     }
 
     // A derive is checked where its type is declared, not only where something compares it
     if (n->declaring_decl) {
         const auto written{u.uir->decl_at(*n->declaring_decl).node};
-        const bool derives{std::ranges::any_of(impls_, [&](const auto entry) {
+        const bool derives{std::ranges::any_of(c_.impls_, [&](const auto entry) {
             const auto node{u.uir->decl_at(entry->decl).node};
             return entry->owner.get() == &u && written && node &&
                    node->get_index() == written->get_index() && is_derived(*entry);
         })};
-        if (derives) { DISCARD(scan_impls(owner)); }
+        if (derives) { DISCARD(comp::impls{c_}.scan_impls(owner)); }
     }
 
     const auto ns{u.uir->namespace_of(n->inst)};
     if (!ns) { return; }
     for (const auto decl : ns->decls) {
         const auto& d{u.uir->decl_at(decl)};
-        if (d.kind != decl_kind::VALUE || is_deferred_error(u, d)) { continue; }
+        if (d.kind != decl_kind::VALUE || c_.is_deferred_error(u, d)) { continue; }
         const auto value{analyze_decl(u, decl, *d.node)};
         if (!value) { continue; }
         if (const auto nested{declared_type(u, d.value_body, *value)}) {
@@ -278,7 +288,7 @@ auto compilation::analyze_members(const unit& u, sema::type& owner) -> void {
     }
 }
 
-auto compilation::symbol_for(const unit& u, decl_id decl, const source& src, bool function)
+auto comp::decls::symbol_for(const unit& u, decl_id decl, const source& src, bool function)
     -> result<std::string> {
     const auto& d{u.uir->decl_at(decl)};
     std::string name{u.uir->string(d.name)};
@@ -287,9 +297,10 @@ auto compilation::symbol_for(const unit& u, decl_id decl, const source& src, boo
     // unless an outside contract fixes it or it is the program's entry point
     const bool fixed{d.has(decl_flags::EXTERN) || d.has(decl_flags::EXPORT) ||
                      d.has(decl_flags::WEAK) || d.link_name.len != 0};
-    const bool entry{u.source.get() == prog_.root.get() && !d.owner && name == ctx_.user_main_name};
-    naming_.emplace_back(u.index, decl);
-    const auto named{gsl::finally([this] { naming_.pop_back(); })};
+    const bool entry{u.source.get() == c_.prog_.root.get() && !d.owner &&
+                     name == c_.ctx_.user_main_name};
+    c_.naming_.emplace_back(u.index, decl);
+    const auto named{gsl::finally([this] { c_.naming_.pop_back(); })};
     auto       symbol{!fixed && !entry && (u.late || TRY(collides(name, function)))
                           ? fmt::format("m{}.{}", scope_number(u, d.owner), name)
                           : name};
@@ -304,59 +315,59 @@ auto compilation::symbol_for(const unit& u, decl_id decl, const source& src, boo
         if (linked == "main" && name != "main" && std::ranges::any_of(root, [&](decl_id id) {
                 return u.uir->string(u.uir->decl_at(id).name) == "main";
             })) {
-            return report(u,
-                          src,
-                          sema::error::TYPE_MISMATCH,
-                          fmt::format("'{}' can't be exported as 'main' because this module "
-                                      "already declares 'main'",
-                                      name));
+            return c_.report(u,
+                             src,
+                             sema::error::TYPE_MISMATCH,
+                             fmt::format("'{}' can't be exported as 'main' because this module "
+                                         "already declares 'main'",
+                                         name));
         }
 
-        const auto [at, first]{exported_names_.try_emplace(linked, u.index, decl)};
+        const auto [at, first]{c_.exported_names_.try_emplace(linked, u.index, decl)};
         if (!first && at->second != std::pair{u.index, decl} &&
-            share_program(u, *units_[at->second.first])) {
-            const auto& owner{*units_[at->second.first]};
+            c_.share_program(u, *c_.units_[at->second.first])) {
+            const auto& owner{*c_.units_[at->second.first]};
             const auto  node{owner.uir->decl_at(at->second.second).node};
-            return report(u,
-                          src,
-                          sema::error::DUPLICATE_SYMBOL,
-                          fmt::format("The symbol '{}' is already exported", linked),
-                          node ? stdx::option<diagnostic_note>{located_note(
-                                     owner, source{*node}, "the first export is here")}
-                               : stdx::none);
+            return c_.report(u,
+                             src,
+                             sema::error::DUPLICATE_SYMBOL,
+                             fmt::format("The symbol '{}' is already exported", linked),
+                             node ? stdx::option<diagnostic_note>{c_.located_note(
+                                        owner, source{*node}, "the first export is here")}
+                                  : stdx::none);
         }
     }
 
     // Only a name an outside contract fixes can meet another declaration's
-    const auto [it, fresh]{symbols_.try_emplace(symbol, u.index, decl)};
+    const auto [it, fresh]{c_.symbols_.try_emplace(symbol, u.index, decl)};
     if (!fresh && it->second != std::pair{u.index, decl}) {
-        const auto& owner{*units_[it->second.first]};
+        const auto& owner{*c_.units_[it->second.first]};
         // Local-type members aren't in declared names; sibling programs don't clash (scope tells)
-        if ((!fixed && !entry) || !share_program(u, owner)) {
+        if ((!fixed && !entry) || !c_.share_program(u, owner)) {
             symbol = fmt::format("m{}.{}", scope_number(u, d.owner), name);
-            symbols_.try_emplace(symbol, u.index, decl);
+            c_.symbols_.try_emplace(symbol, u.index, decl);
             return symbol;
         }
         // A weak declaration of `builtin` is there to be replaced, whichever is analyzed first
         const auto replaceable{[&](const unit& of, decl_id id) {
-            return is_builtin_unit(of) && of.uir->decl_at(id).has(decl_flags::WEAK);
+            return comp::dyn{c_}.is_builtin_unit(of) && of.uir->decl_at(id).has(decl_flags::WEAK);
         }};
         if (replaceable(owner, it->second.second) || replaceable(u, decl)) { return symbol; }
 
         const auto node{owner.uir->decl_at(it->second.second).node};
-        return report(u,
-                      src,
-                      sema::error::DUPLICATE_SYMBOL,
-                      fmt::format("Another declaration already defines the symbol '{}'", symbol),
-                      node ? stdx::option<diagnostic_note>{located_note(
-                                 owner, source{*node}, "the other declaration is here")}
-                           : stdx::none);
+        return c_.report(u,
+                         src,
+                         sema::error::DUPLICATE_SYMBOL,
+                         fmt::format("Another declaration already defines the symbol '{}'", symbol),
+                         node ? stdx::option<diagnostic_note>{c_.located_note(
+                                    owner, source{*node}, "the other declaration is here")}
+                              : stdx::none);
     }
 
     return symbol;
 }
 
-auto compilation::scoped_symbol(const unit&           scope,
+auto comp::decls::scoped_symbol(const unit&           scope,
                                 stdx::option<inst_id> owner,
                                 std::string_view      name) -> result<std::string> {
     const std::string plain{name};
@@ -364,43 +375,43 @@ auto compilation::scoped_symbol(const unit&           scope,
     return fmt::format("m{}.{}", scope_number(scope, owner), name);
 }
 
-auto compilation::scope_number(const unit& u, stdx::option<inst_id> owner) -> u32 {
+auto comp::decls::scope_number(const unit& u, stdx::option<inst_id> owner) -> u32 {
     const u64 key{
         (static_cast<u64>(u.index) << 32U) |
         owner.transform([](inst_id i) { return u64{std::to_underlying(i)} + 1; }).value_or(0)};
-    const auto next{static_cast<u32>(scope_numbers_.size())};
-    return scope_numbers_.try_emplace(key, next).first->second;
+    const auto next{static_cast<u32>(c_.scope_numbers_.size())};
+    return c_.scope_numbers_.try_emplace(key, next).first->second;
 }
 
-auto compilation::collides(const std::string& name, bool function) -> result<bool> {
-    auto&      names{*TRY(declared_names())};
+auto comp::decls::collides(const std::string& name, bool function) -> result<bool> {
+    auto&      names{*TRY(c_.declared_names())};
     const auto found{names.candidates.find(name)};
     if (found == names.candidates.end() || names.weak.contains(name)) { return false; }
 
     // A declaration that may lack storage only counts once its value shows it has some, while one
     // being named has storage since its symbol is asked for
     const auto is_named{[&](const name_candidate& c) {
-        return std::ranges::contains(naming_, std::pair{c.unit, c.decl});
+        return std::ranges::contains(c_.naming_, std::pair{c.unit, c.decl});
     }};
     u32        count{0};
     for (const auto& c : found->second) { count += c.certain || is_named(c) ? 1 : 0; }
     if (count > 1 || found->second.size() < 2) { return count > 1; }
     for (const auto& c : found->second) {
         if (c.certain || is_named(c)) { continue; }
-        const auto& u{*units_[c.unit]};
+        const auto& u{*c_.units_[c.unit]};
         // A `const` still resolving is on the way to what is being named
-        auto& state{decls_[c.unit][std::to_underlying(c.decl)]};
+        auto& state{c_.decls_[c.unit][std::to_underlying(c.decl)]};
         if (state.status == decl_status::IN_PROGRESS) {
             count += function ? 0 : 1;
             continue;
         }
 
         // A candidate that can't be resolved yet is resolved again at its next use
-        const auto before{speculate()};
+        const auto before{c_.speculate()};
         const auto probed{analyze_decl(u, c.decl, *u.uir->decl_at(c.decl).node)};
-        auto&      probed_state{decls_[c.unit][std::to_underlying(c.decl)]};
+        auto&      probed_state{c_.decls_[c.unit][std::to_underlying(c.decl)]};
         if (!probed) {
-            abandon(before);
+            c_.abandon(before);
             probed_state.status = decl_status::UNRESOLVED;
             probed_state.value.reset();
             count += function ? 0 : 1;
@@ -411,7 +422,7 @@ auto compilation::collides(const std::string& name, bool function) -> result<boo
         const auto known{probed->as_opt<ip::index>()};
         const bool names_value{!probed->is<function_ref>() && !probed->is<generic_ref>() &&
                                !probed->is<module_ref>() &&
-                               !(known && constants().is_type(*known))};
+                               !(known && c_.constants().is_type(*known))};
         count += probed_state.has_storage || names_value ? 1 : 0;
     }
 
@@ -446,7 +457,7 @@ auto compilation::declared_names() -> result<gsl::not_null<scoped_names*>> {
             return;
         }
 
-        const auto owner{declared_nominal(u, d)};
+        const auto owner{comp::decls{*this}.declared_nominal(u, d)};
         if (!owner) {
             note(u, decl, false);
             return;
@@ -473,12 +484,12 @@ auto compilation::declared_names() -> result<gsl::not_null<scoped_names*>> {
         }
 
         // An impl of something not an interface reports itself and declares nothing
-        const auto implemented{impl_interface(*entry)};
+        const auto implemented{comp::impls{*this}.impl_interface(*entry)};
         if (!implemented) { continue; }
         if (const auto iface{*implemented}) {
             const auto n{nominal_of(*iface)};
             ASSERT(n, "Sema declares every nominal type it reaches");
-            for (const auto& method : interface_methods(*n)) {
+            for (const auto& method : comp::dyn{*this}.interface_methods(*n)) {
                 names.candidates[std::string{method.name}].emplace_back(
                     name_candidate{.unit = u.index, .decl = entry->decl, .certain = true});
             }
@@ -507,7 +518,7 @@ auto compilation::declares_function(const unit& u, const decl& d) -> bool {
            (u.uir->tag_of(*yielded) == tag::func || u.uir->tag_of(*yielded) == tag::closure);
 }
 
-auto compilation::declared_nominal(const unit& u, const decl& d) -> stdx::option<inst_id> {
+auto comp::decls::declared_nominal(const unit& u, const decl& d) -> stdx::option<inst_id> {
     const auto body{u.uir->body(d.value_body)};
     if (body.empty() || u.uir->tag_of(body.back()) != tag::yield) { return stdx::none; }
     const auto yielded{as_inst(u.uir->data_of(body.back()).un.operand)};
@@ -549,14 +560,14 @@ auto holds_types(const sema::type& type) -> bool {
     return false;
 }
 
-auto compilation::linkage_of(const decl& d) noexcept -> gir::linkage {
+auto comp::decls::linkage_of(const decl& d) noexcept -> gir::linkage {
     if (d.has(decl_flags::EXPORT)) { return gir::linkage::EXPORT; }
     if (d.has(decl_flags::PUBLIC)) { return gir::linkage::PUBLIC; }
     if (d.has(decl_flags::EXTERN)) { return gir::linkage::EXTERN; }
     return gir::linkage::INTERNAL;
 }
 
-auto compilation::member_linkage(const unit& u, const decl& d, const member_context& member)
+auto comp::decls::member_linkage(const unit& u, const decl& d, const member_context& member)
     -> gir::linkage {
     // An impl's methods and an interface's defaults stay internal whatever their visibility
     const bool in_impl{d.owner && u.uir->tag_of(*d.owner) == tag::impl_decl};
@@ -565,8 +576,8 @@ auto compilation::member_linkage(const unit& u, const decl& d, const member_cont
     return linkage_of(d);
 }
 
-auto compilation::supports_callconv(ast::calling_convention conv) const -> bool {
-    const auto arch{codegen::target_facts::resolve(ctx_.target_opts.triple_str).arch};
+auto comp::decls::supports_callconv(ast::calling_convention conv) const -> bool {
+    const auto arch{codegen::target_facts::resolve(c_.ctx_.target_opts.triple_str).arch};
     switch (conv) {
     case ast::calling_convention::SYSV:
     case ast::calling_convention::WIN64:        return arch == "x86_64";
@@ -593,7 +604,7 @@ auto compilation::declare_function(const unit&           u,
     const auto    fn_flags{rec.u32_field()};
     const auto    attrs{rec.body_field()};
     const auto    bound_count{rec.count()};
-    if (!supports_callconv(conv)) {
+    if (!comp::decls{*this}.supports_callconv(conv)) {
         return report(u,
                       src,
                       sema::error::TYPE_MISMATCH,
@@ -627,8 +638,8 @@ auto compilation::declare_function(const unit&           u,
                       sema::error::MALFORMED_PACK_USE,
                       "a parameter pack cannot appear in a `fn(...): type` value expression");
     }
-    if (type_expr && bound_count == 0 && !is_generic(u, func)) {
-        return function_type_of(u, func, member);
+    if (type_expr && bound_count == 0 && !comp::generics{*this}.is_generic(u, func)) {
+        return comp::decls{*this}.function_type_of(u, func, member);
     }
 
     if ((fn_flags & flags::BODYLESS) != 0) {
@@ -646,7 +657,7 @@ auto compilation::declare_function(const unit&           u,
 
     // A C-variadic function takes its extra arguments as a C function does
     const bool variadic{(fn_flags & flags::VARIADIC) != 0};
-    if (variadic && (bound_count != 0 || is_generic(u, func))) {
+    if (variadic && (bound_count != 0 || comp::generics{*this}.is_generic(u, func))) {
         return report(u,
                       src,
                       sema::error::MALFORMED_PACK_USE,
@@ -655,7 +666,9 @@ auto compilation::declare_function(const unit&           u,
 
     const bool generator{(fn_flags & flags::GENERATOR) != 0};
     const bool async_fn{(fn_flags & flags::ASYNC) != 0};
-    if (bound_count != 0 || is_generic(u, func)) { return declare_generic(u, decl, func, member); }
+    if (bound_count != 0 || comp::generics{*this}.is_generic(u, func)) {
+        return comp::generics{*this}.declare_generic(u, decl, func, member);
+    }
 
     analyzer sig{*this, u};
     sig.enter(member);
@@ -675,7 +688,7 @@ auto compilation::declare_function(const unit&           u,
 
         if ((param_flags & flags::PARAM_SELF) != 0) {
             const auto mod_kind{static_cast<ast::type_modifier::modifier>(modifier)};
-            const auto self{self_param_type(member, mod_kind)};
+            const auto self{comp::members{*this}.self_param_type(member, mod_kind)};
             if (!self) {
                 return report(u,
                               param_src,
@@ -719,7 +732,8 @@ auto compilation::declare_function(const unit&           u,
         const auto kind{generator && async_fn ? frame_kind::STREAM
                         : async_fn            ? frame_kind::ASYNC
                                               : frame_kind::GEN};
-        gen = *TRY(make_generator(sig, u, m.string(d.name), written_return, kind, src));
+        gen = *TRY(comp::generators{*this}.make_generator(
+            sig, u, m.string(d.name), written_return, kind, src));
     }
     auto& return_type{gen ? *gen->type : written_return};
     if (!return_type.get_data().is<sema::types::ctor_pattern>()) {
@@ -819,7 +833,7 @@ auto compilation::declare_function(const unit&           u,
     // A body that starts with `@branchHint(.cold)` makes its function cold
     folded.cold = sig.branch_hint_of(fn_body) == ast::branch_hint::COLD;
 
-    auto  symbol{TRY(member_symbol(u, decl, func, member))};
+    auto  symbol{TRY(comp::members{*this}.member_symbol(u, decl, func, member))};
     auto& fn{*instances_.emplace_back(arena_.make<instance>(instance{
         .owner         = units_[u.index],
         .decl          = decl,
@@ -828,7 +842,7 @@ auto compilation::declare_function(const unit&           u,
         .type          = &fn_type,
         .params        = std::move(param_types),
         .return_type   = &return_type,
-        .linkage       = member_linkage(u, d, member),
+        .linkage       = comp::decls{*this}.member_linkage(u, d, member),
         .weak          = d.has(decl_flags::WEAK),
         .queued        = false,
         .comptime_only = comptime_only,
@@ -844,12 +858,12 @@ auto compilation::declare_function(const unit&           u,
         .attributes    = folded,
         .generator     = gen,
     }))};
-    if (gen) { settle_on_demand(fn); }
+    if (gen) { comp::generators{*this}.settle_on_demand(fn); }
     if (!member.on_use) { request_body(fn); }
     return function_ref{&fn};
 }
 
-auto compilation::function_type_of(const unit& u, inst_id func, const member_context& member)
+auto comp::decls::function_type_of(const unit& u, inst_id func, const member_context& member)
     -> result<operand> {
     const auto&   m{*u.uir};
     const auto&   src{m.src_of(func)};
@@ -859,7 +873,7 @@ auto compilation::function_type_of(const unit& u, inst_id func, const member_con
     rec.skip_body();
     const auto conv{static_cast<ast::calling_convention>(rec.u32_field())};
     const auto fn_flags{rec.u32_field()};
-    analyzer   sig{*this, u};
+    analyzer   sig{c_, u};
     sig.enter(member);
 
     std::vector<gsl::not_null<sema::type*>> param_types;
@@ -875,30 +889,30 @@ auto compilation::function_type_of(const unit& u, inst_id func, const member_con
 
     auto& return_type{*TRY(sig.signature_type(ret, src))};
     TRY(type_checks{sig}.check_passable(return_type, src));
-    auto span{ctx_.pool.get_many_unsafe(param_types.size())};
+    auto span{c_.ctx_.pool.get_many_unsafe(param_types.size())};
     for (usize i{0}; i < param_types.size(); ++i) { span[i] = param_types[i]; }
     const bool thin{(fn_flags & flags::EXTERN_FN) != 0};
     if (!thin && (fn_flags & flags::EXPLICIT_CONV) != 0) {
-        return report(u,
-                      src,
-                      sema::error::CALLCONV_REQUIRES_EXTERN_FN,
-                      "`callconv(...)` only applies to a thin `extern fn(...)` type; an erased "
-                      "`fn(...)` callable has no C calling convention");
+        return c_.report(u,
+                         src,
+                         sema::error::CALLCONV_REQUIRES_EXTERN_FN,
+                         "`callconv(...)` only applies to a thin `extern fn(...)` type; an erased "
+                         "`fn(...)` callable has no C calling convention");
     }
     return operand{
-        ctx_.get_function(span, return_type, (fn_flags & flags::VARIADIC) != 0, conv, !thin)
+        c_.ctx_.get_function(span, return_type, (fn_flags & flags::VARIADIC) != 0, conv, !thin)
             .get_ip_index()};
 }
 
-auto compilation::declare_extern(const unit& u, decl_id decl, sema::type& type) -> result<operand> {
+auto comp::decls::declare_extern(const unit& u, decl_id decl, sema::type& type) -> result<operand> {
     const auto&       m{*u.uir};
     const auto&       d{m.decl_at(decl)};
     const auto&       sig{type.get_data().as<sema::types::function>()};
     const std::string name{m.string(d.name)};
     const auto        target{d.extern_target.len != 0 ? std::string{m.string(d.extern_target)}
                                                       : std::string{"c"}};
-    auto&             gir_fn{
-        gir_.add_function(name, type, false, false, sig.is_variadic, gir::linkage::EXTERN, target)};
+    auto&             gir_fn{c_.gir_.add_function(
+        name, type, false, false, sig.is_variadic, gir::linkage::EXTERN, target)};
     gir_fn.set_link_name(d.link_name.len != 0 ? std::string{m.string(d.link_name)} : name);
     gir_fn.set_calling_conv(sig.conv);
     gir_fn.set_weak(d.has(decl_flags::WEAK));
@@ -909,8 +923,8 @@ auto compilation::declare_extern(const unit& u, decl_id decl, sema::type& type) 
     }
 
     // Its body is the linker's, so nothing is queued for it
-    auto& fn{*instances_.emplace_back(arena_.make<instance>(instance{
-        .owner         = units_[u.index],
+    auto& fn{*c_.instances_.emplace_back(c_.arena_.make<instance>(instance{
+        .owner         = c_.units_[u.index],
         .decl          = decl,
         .func          = inst_id{0},
         .symbol        = name,
@@ -982,7 +996,7 @@ auto decls::decl_value(decl_id decl) -> result<operand> {
     ASSERT(d.node, "a module-level declaration has a source node");
     const source src{*d.node};
     if (d.kind == decl_kind::IMPORT) {
-        return a_.comp_.import_target(a_.u_, *d.import, a_.mod().string(d.name));
+        return comp::modules{a_.comp_}.import_target(a_.u_, *d.import, a_.mod().string(d.name));
     }
 
     // An `extern` function or global is declared with its type only for the linker to find
@@ -1009,7 +1023,7 @@ auto decls::decl_value(decl_id decl) -> result<operand> {
         }
 
         // Its attributes are the declaration's, for the linker and for `@typeInfo`
-        const auto value{TRY(a_.comp_.declare_extern(a_.u_, decl, type))};
+        const auto value{TRY(comp::decls{a_.comp_}.declare_extern(a_.u_, decl, type))};
         auto&      fn{*value.as<function_ref>().fn};
         if (!fn.sealed) { fn.attributes = TRY(attributes{a_}.decl_attributes(d, value)); }
         for (auto gir_fn : a_.comp_.gir().get_functions()) {
@@ -1260,7 +1274,7 @@ auto decls::analyze_global(decl_id                          decl,
     TRY(a_.reject_escaping_memory(index, src));
 
     // A compile-time frame stays a compile-time value, which runtime code can't read
-    if (a_.comp_.holds_comptime_frame(index)) {
+    if (comp::frames{a_.comp_}.holds_comptime_frame(index)) {
         if (d.has(decl_flags::CONSTANT) && !d.has(decl_flags::EXPORT)) { return stored; }
         return a_.comp_.report(
             a_.u_,
@@ -1307,7 +1321,7 @@ auto decls::analyze_global(decl_id                          decl,
         !is_mutable,
         is_undefined || is_aggregate ? stdx::none
                                      : stdx::option<gir::value>{a_.constant(index, init_type)},
-        compilation::linkage_of(d))};
+        comp::decls::linkage_of(d))};
     if (is_aggregate) { global.const_init.emplace(index); }
     if (d.link_name.len != 0) { global.link_name = std::string{a_.mod().string(d.link_name)}; }
     global.is_thread_local = d.has(decl_flags::THREADLOCAL);

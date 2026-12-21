@@ -17,6 +17,9 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "attributes.hh"
+#include "bounded_bodies.hh"
+#include "callables.hh"
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/codegen/target.hh"
@@ -37,14 +40,11 @@
 #include "compiler/sema/type/conversions.hh"
 #include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
-
-#include "attributes.hh"
-#include "bounded_bodies.hh"
-#include "callables.hh"
 #include "decls.hh"
 #include "dyn.hh"
 #include "entry.hh"
 #include "generators.hh"
+#include "impls.hh"
 #include "index.hh"
 #include "init.hh"
 #include "modules.hh"
@@ -371,7 +371,7 @@ auto calls::field_call_unmodified(inst_id              inst,
 
         // A method only an impl the interface fixes gives waits for the type it must return
         if (!TRY(a_.has_direct_member(*owner, name)) &&
-            TRY(a_.comp_.has_interface_bound_method(*owner, name))) {
+            TRY(comp::impls{a_.comp_}.has_interface_bound_method(*owner, name))) {
             return implicit_call{inst};
         }
 
@@ -388,7 +388,7 @@ auto calls::field_call_unmodified(inst_id              inst,
                                 })};
             if (iface && !declared &&
                 std::ranges::contains(
-                    a_.comp_.interface_methods(*iface), name, &interface_method::name)) {
+                    comp::dyn{a_.comp_}.interface_methods(*iface), name, &interface_method::name)) {
                 through.emplace(*a_.impl_->interface);
             }
         }
@@ -408,7 +408,7 @@ auto calls::field_call_unmodified(inst_id              inst,
     if (const auto iface{owner.get_kind() == sema::type_kind::INTERFACE ? a_.comp_.nominal_of(owner)
                                                                         : stdx::none};
         iface && !args.empty() &&
-        std::ranges::any_of(a_.comp_.interface_methods(*iface), [&](const auto& m) {
+        std::ranges::any_of(comp::dyn{a_.comp_}.interface_methods(*iface), [&](const auto& m) {
             return m.name == name && shape_of_signature(*iface->owner->uir, m.func).has_self;
         })) {
         return a_.call_through_interface(owner, inst, name, args, pack_mask, src);
@@ -813,7 +813,7 @@ auto calls::call_with(instance&            target,
                                                      .callee    = a_.comp_.callee_name(target)}))};
                 values.emplace_back(TRY(a_.require_comptime(coerced, src)));
             }
-            if (a_.comp_.tracks_caller(target)) {
+            if (comp::entry{a_.comp_}.tracks_caller(target)) {
                 values.emplace_back(
                     TRY(a_.require_comptime(TRY(entry{a_}.call_location(src)), src)));
             }
@@ -874,7 +874,7 @@ auto calls::call_with(instance&            target,
     auto& ret{target.generator ? *target.generator->type : *target.return_type};
 
     // A tracked callee takes where it was called last
-    if (a_.comp_.tracks_caller(target)) {
+    if (comp::entry{a_.comp_}.tracks_caller(target)) {
         values.emplace_back(TRY(a_.as_runtime(TRY(entry{a_}.call_location(src)), src)));
     }
 
@@ -949,26 +949,26 @@ namespace {
 
 } // namespace
 
-auto compilation::check_call_modifiers() -> void {
-    for (const auto& site : modified_calls_) { check_call_modifier(site); }
+auto comp::calls::check_call_modifiers() -> void {
+    for (const auto& site : c_.modified_calls_) { check_call_modifier(site); }
 }
 
-auto compilation::check_call_modifier(const modified_call& site) -> void {
+auto comp::calls::check_call_modifier(const modified_call& site) -> void {
     const auto& call{*site.call};
     const auto  modifier{*call.call_modifier};
     const auto  callee{[&] -> stdx::option<gir::function&> {
         if (!call.callee_name) { return stdx::none; }
-        for (const auto fn : gir_.get_functions()) {
+        for (const auto fn : c_.gir_.get_functions()) {
             if (fn->get_name() == *call.callee_name) { return *fn; }
         }
         return stdx::none;
     }()};
     const auto  fail{[&](std::string_view why) {
-        DISCARD(
-            report(*site.owner,
-                   site.at,
-                   sema::error::IMPOSSIBLE_CALL_MODIFIER,
-                   fmt::format("'@call(.{}, ...)': {}", ast::call_modifier_name(modifier), why)));
+        DISCARD(c_.report(
+            *site.owner,
+            site.at,
+            sema::error::IMPOSSIBLE_CALL_MODIFIER,
+            fmt::format("'@call(.{}, ...)': {}", ast::call_modifier_name(modifier), why)));
     }};
     const auto  inlining{callee ? callee->get_attributes().inlining : stdx::none};
 
@@ -1003,9 +1003,9 @@ auto compilation::check_call_modifier(const modified_call& site) -> void {
             break;
         }
 
-        const auto triple{codegen::resolve_target_triple(ctx_.target_opts.triple_str)};
+        const auto triple{codegen::resolve_target_triple(c_.ctx_.target_opts.triple_str)};
         if (triple.isWasm()) {
-            const auto cpu{codegen::resolve_target_cpu(ctx_.target_opts)};
+            const auto cpu{codegen::resolve_target_cpu(c_.ctx_.target_opts)};
             if (!cpu || !std::ranges::contains(cpu->enabled, "tail_call")) {
                 fail("WebAssembly makes tail calls only with the `tail_call` feature "
                      "(`--features +tail-call`)");

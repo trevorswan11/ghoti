@@ -1,6 +1,23 @@
 #pragma once
 
+#include <string_view>
+#include <vector>
+#include <initializer_list>
+
+#include <gsl/pointers>
+#include <gsl/span>
+#include <stdx/option.hh>
+#include <stdx/types.hh>
+
+#include "compiler/gir/function.hh"
 #include "compiler/sema/analysis/analyzer.hh"
+#include "compiler/sema/analysis/compilation.hh"
+#include "compiler/sema/analysis/instance.hh"
+#include "compiler/sema/analysis/operand.hh"
+#include "compiler/sema/analysis/result.hh"
+#include "compiler/sema/type.hh"
+#include "compiler/sema/uir/uir.hh"
+#include "support/diagnostic.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -79,5 +96,31 @@ class generators {
   private:
     analyzer& a_;
 };
+
+namespace comp {
+
+class generators {
+  public:
+    explicit generators(compilation& c) noexcept : c_{c} {}
+
+    // The generator a frame belongs to
+    [[nodiscard]] auto generator_of(const sema::type& frame) const -> stdx::option<generator_info&>;
+    // `Generator(frame, yields)` for a `gen fn` named `name`, whose frame `@resume` finds it by
+    [[nodiscard]] auto make_generator(analyzer&        sig,
+                                      const unit&      u,
+                                      std::string_view name,
+                                      sema::type&      yields,
+                                      frame_kind       kind,
+                                      const source& src) -> result<gsl::not_null<generator_info*>>;
+    // Lets a generator's frame be measured before its body is otherwise analyzed
+    auto settle_on_demand(instance& fn) -> void;
+    // Splits a `gen fn`'s body into its resume function, and makes `constructor` fill its frame
+    [[nodiscard]] auto analyze_generator(instance& fn, gir::function& constructor) -> result<void>;
+
+  private:
+    compilation& c_;
+};
+
+} // namespace comp
 
 } // namespace ghoti::sema::analysis

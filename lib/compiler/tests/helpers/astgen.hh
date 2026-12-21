@@ -7,7 +7,6 @@
 
 #include <gsl/span>
 #include <stdx/memory.hh>
-#include <stdx/option.hh>
 #include <stdx/utility.hh>
 
 #include "compiler/module/memory_loader.hh"

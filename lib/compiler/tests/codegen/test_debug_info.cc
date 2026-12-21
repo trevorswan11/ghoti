@@ -3,9 +3,12 @@
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <utility>
 #include <vector>
 
 #include <ankerl/unordered_dense.h>
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
@@ -25,9 +28,12 @@
 #include <llvm/IR/Verifier.h>
 #include <llvm/Object/MachO.h>
 #include <llvm/Object/ObjectFile.h>
+#include <llvm/Support/Casting.h>
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/TargetParser/Triple.h>
 #include <stdx/harness/hooks.hh>
+#include <stdx/types.hh>
+#include <stdx/utility.hh>
 
 #include "compiler/codegen/llvm_scope.hh"
 #include "compiler/codegen/opt_level.hh"

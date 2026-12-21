@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <fmt/format.h>
+#include <gsl/pointers>
 #include <gsl/span>
 #include <llvm/TargetParser/Triple.h>
 #include <stdx/assert.hh>
@@ -16,6 +17,7 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
+#include "callables.hh"
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/primitive.hh"
 #include "compiler/codegen/c_abi.hh"
@@ -28,6 +30,7 @@
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/messages.hh"
+#include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/context.hh"
@@ -38,11 +41,10 @@
 #include "compiler/sema/type/numbers.hh"
 #include "compiler/sema/type/vectors.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "decls.hh"
 #include "support/big_int.hh"
 #include "support/float128.hh"
 #include "support/int128.hh"
-
-#include "callables.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -1037,7 +1039,7 @@ auto type_checks::analyze_func(inst_id inst) -> result<operand> {
         shape.skip_body().skip_body().skip_body().skip_u32();
         constexpr auto SPELLS_TYPE{flags::BODYLESS | flags::TYPE_EXPR};
         if ((shape.u32_field() & SPELLS_TYPE) == SPELLS_TYPE && a_.typing_) {
-            return a_.comp_.function_type_of(a_.u_, inst, a_.member_context_here());
+            return comp::decls{a_.comp_}.function_type_of(a_.u_, inst, a_.member_context_here());
         }
 
         // A literal after the first in a module-level declaration is a function of its own

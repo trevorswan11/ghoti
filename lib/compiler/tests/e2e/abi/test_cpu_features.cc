@@ -4,6 +4,7 @@
 
 #include "compiler/sema/error.hh"
 #include "ghoti/config.h"
+#include "helpers/analysis.hh"
 #include "helpers/analysis_run.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"

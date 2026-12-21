@@ -1,6 +1,22 @@
 #pragma once
 
+#include <functional>
+#include <string>
+#include <string_view>
+
+#include <gsl/span>
+#include <stdx/option.hh>
+#include <stdx/result.hh>
+#include <stdx/types.hh>
+
 #include "compiler/sema/analysis/analyzer.hh"
+#include "compiler/sema/analysis/compilation.hh"
+#include "compiler/sema/analysis/instance.hh"
+#include "compiler/sema/analysis/nominal.hh"
+#include "compiler/sema/analysis/operand.hh"
+#include "compiler/sema/analysis/result.hh"
+#include "compiler/sema/type.hh"
+#include "compiler/sema/uir/uir.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -43,5 +59,42 @@ class bounded_bodies {
   private:
     analyzer& a_;
 };
+
+namespace comp {
+
+class bounded_bodies {
+  public:
+    explicit bounded_bodies(compilation& c) noexcept : c_{c} {}
+
+    // A new stand-in for the type parameter `name` of the generic `generic`
+    [[nodiscard]] auto make_stand_in(const unit&      owner,
+                                     std::string_view name,
+                                     std::string_view generic) -> sema::type&;
+    // What a bounded-body check knows of `t`, a stand-in or a qualified copy of one
+    [[nodiscard]] auto stand_in_of(const sema::type& t) -> stdx::option<stand_in_info&>;
+    // The stand-in a type is or holds, which no instance outside a check may take
+    [[nodiscard]] auto stand_in_within(sema::type& t, u32 depth = 0) -> stdx::option<sema::type&>;
+    // Records that a type built from a stand-in implements `iface` and what it requires
+    auto add_stand_in_fact(sema::type& subject, sema::type& iface) -> void;
+    // Adds `iface` and every interface it requires to a stand-in's bounds
+    auto bound_stand_in(stand_in_info& info, sema::type& iface) -> void;
+    // Checks a generic's body against its `where` bounds, keeping only the uses they don't allow
+    auto check_bounded_body(generic_fn& g) -> void;
+    // Queues a generic for its bounded-body check, once
+    auto note_bounded_generic(generic_fn& g) -> void;
+    // Queues a parameterized impl for its bounded-body check, once
+    auto note_bounded_impl(const impl_entry& entry) -> void;
+    // Analyzes a function's body into a GIR function nothing keeps, as a check's last step
+    auto analyze_scratch(instance& fn) -> void;
+    // Runs `check` speculatively, keeping only the uses of stand-ins their bounds don't allow
+    auto run_bounded_check(const std::function<void()>& check) -> void;
+    // Runs every queued bounded-body check, once nothing else is being analyzed
+    auto check_bounded_generics() -> void;
+
+  private:
+    compilation& c_;
+};
+
+} // namespace comp
 
 } // namespace ghoti::sema::analysis

@@ -1,12 +1,16 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <stdx/types.hh>
 
 #include "compiler/codegen/llvm_scope.hh"
 #include "compiler/codegen/target.hh"
@@ -14,12 +18,9 @@
 #include "driver/cmd/build/object.hh"
 #include "ghoti/c_compiler.h"
 #include "ghoti/config.h"
-#include "support/path_utils.hh"
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
-
-// These compile C against an `--emit-h` header, link it with the ghoti object and run the result
 
 namespace ghoti::tests {
 

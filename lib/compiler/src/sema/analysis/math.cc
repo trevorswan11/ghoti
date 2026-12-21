@@ -9,12 +9,16 @@
 #include <vector>
 
 #include <fmt/format.h>
+#include <gsl/pointers>
 #include <gsl/span>
+#include <stdx/assert.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "arith.hh"
+#include "calls.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/layout.hh"
@@ -33,14 +37,11 @@
 #include "compiler/sema/type/vectors.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
+#include "init.hh"
 #include "support/big_int.hh"
 #include "support/float128.hh"
 #include "support/float_math.hh"
 #include "support/int128.hh"
-
-#include "arith.hh"
-#include "calls.hh"
-#include "init.hh"
 #include "types.hh"
 #include "vectors.hh"
 
@@ -943,8 +944,8 @@ auto math::fold_overflow(syntax::builtin_t which,
     auto&      flag{a_.builtin(sema::type_kind::BOOL)};
     const std::array<gsl::not_null<sema::type*>, 2> elements{&wrapped, &flag};
     auto& pair{*TRY(type_checks{a_}.tuple_type(elements, false, src))};
-    const std::vector<stdx::option<ip::index>>      values{intern_int(pool, result, wrapped),
-                                                           pool.intern(result != exact, flag)};
+    const std::vector<stdx::option<ip::index>> values{intern_int(pool, result, wrapped),
+                                                      pool.intern(result != exact, flag)};
     return operand{pool.intern(ip::aggregate_value{values}, pair)};
 }
 

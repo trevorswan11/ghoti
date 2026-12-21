@@ -18,6 +18,7 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "attributes.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
@@ -32,14 +33,12 @@
 #include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/type/vectors.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "index.hh"
+#include "packed.hh"
 #include "support/big_int.hh"
 #include "support/float128.hh"
 #include "support/int128.hh"
 #include "support/string_utils.hh"
-
-#include "attributes.hh"
-#include "index.hh"
-#include "packed.hh"
 #include "tuples.hh"
 #include "types.hh"
 #include "vectors.hh"

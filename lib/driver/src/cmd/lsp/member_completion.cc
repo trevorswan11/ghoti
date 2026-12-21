@@ -22,6 +22,7 @@
 #include "compiler/ast/id.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
+#include "compiler/sema/context.hh"
 #include "compiler/sema/declaration.hh"
 #include "compiler/sema/index.hh"
 #include "compiler/sema/type.hh"

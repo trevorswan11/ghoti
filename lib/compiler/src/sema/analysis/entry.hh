@@ -1,6 +1,21 @@
 #pragma once
 
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <gsl/span>
+#include <stdx/option.hh>
+
+#include "compiler/gir/instruction.hh"
+#include "compiler/ip/index.hh"
 #include "compiler/sema/analysis/analyzer.hh"
+#include "compiler/sema/analysis/compilation.hh"
+#include "compiler/sema/analysis/instance.hh"
+#include "compiler/sema/analysis/operand.hh"
+#include "compiler/sema/analysis/result.hh"
+#include "compiler/sema/uir/uir.hh"
+#include "support/diagnostic.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -48,5 +63,38 @@ class entry {
   private:
     analyzer& a_;
 };
+
+namespace comp {
+
+class entry {
+  public:
+    explicit entry(compilation& c) noexcept : c_{c} {}
+
+    // Records an `@export`, reporting a symbol already exported by another function
+    [[nodiscard]] auto add_export(const unit& u, function_export exported, const source& src)
+        -> result<void>;
+    // Gives each exported function its symbol and aliases
+    auto               apply_exports() -> void;
+    [[nodiscard]] auto start_unit() const -> stdx::option<const unit&>;
+    // A module-level declaration of `u` named `name`, analyzed
+    [[nodiscard]] auto named_decl(const unit& u, std::string_view name, const source& use)
+        -> stdx::option<result<operand>>;
+    // Whether a call to `fn` may drop its result
+    [[nodiscard]] auto is_discardable(instance& fn) -> bool;
+    // Whether `fn` is `@[track_caller]`, so a call passes it the caller's location last
+    [[nodiscard]] auto tracks_caller(const instance& fn) const -> bool;
+    // Reports `fn` used as a value at `src` of `u` when it is tracked, which only a call can pass
+    [[nodiscard]] auto reject_tracked_value(const instance& fn, const unit& u, const source& src)
+        -> result<void>;
+    // Per unit, whether the test build runs its tests
+    [[nodiscard]] auto test_units() const -> std::vector<bool>;
+    // Analyzes a `test` block into a test function
+    auto analyze_test(const unit& u, decl_id decl) -> void;
+
+  private:
+    compilation& c_;
+};
+
+} // namespace comp
 
 } // namespace ghoti::sema::analysis

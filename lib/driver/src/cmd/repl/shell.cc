@@ -5,7 +5,6 @@
 #include <string>
 
 #include <fmt/base.h>
-#include <fmt/format.h>
 #include <fmt/ostream.h>
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>

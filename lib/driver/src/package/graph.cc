@@ -15,6 +15,7 @@
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
+#include <stdx/utility.hh>
 
 #include "compiler/module/module.hh"
 #include "driver/clap/error.hh"

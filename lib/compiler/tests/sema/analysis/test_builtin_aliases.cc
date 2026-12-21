@@ -10,6 +10,7 @@
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <fmt/base.h>
 #include <fmt/format.h>
 #include <fmt/ostream.h>
 #include <stdx/option.hh>
@@ -19,6 +20,7 @@
 #include "compiler/module/memory_loader.hh"
 #include "compiler/module/stdlib.hh"
 #include "compiler/sema/context.hh"
+#include "compiler/sema/error.hh"
 #include "compiler/sema/std_names.hh"
 #include "helpers/analysis.hh"
 #include "helpers/common.hh"

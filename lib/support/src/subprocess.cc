@@ -18,10 +18,8 @@
 #include <fmt/base.h>
 #include <fmt/format.h>
 #include <fmt/ostream.h>
-#include <gsl/span>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
-#include <stdx/result.hh>
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 

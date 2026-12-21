@@ -1,10 +1,10 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
-#include <llvm/TargetParser/Triple.h>
 
 #include "compiler/codegen/backend.hh"
 #include "compiler/codegen/opt_level.hh"
