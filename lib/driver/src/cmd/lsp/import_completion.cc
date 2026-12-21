@@ -17,10 +17,10 @@
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 
-#include "compiler/ast/expression.hh"
-#include "compiler/ast/id.hh"
-#include "compiler/ast/statement.hh"
-#include "compiler/module/module.hh"
+#include "ast/expression.hh"
+#include "ast/id.hh"
+#include "ast/statement.hh"
+#include "module/module.hh"
 #include "driver/cmd/lsp/completion.hh"
 #include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/json.hh"

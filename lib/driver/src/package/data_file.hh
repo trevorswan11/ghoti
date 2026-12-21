@@ -15,14 +15,14 @@
 #include <stdx/types.hh>
 #include <stdx/variant.hh>
 
-#include "compiler/ast/id.hh"
-#include "compiler/module/file_loader.hh"
-#include "compiler/module/module.hh"
-#include "compiler/module/sema/error.hh"
-#include "compiler/sema/context.hh"
-#include "compiler/types/ip/index.hh"
-#include "compiler/types/ip/pool.hh"
-#include "compiler/types/type.hh"
+#include "ast/id.hh"
+#include "module/file_loader.hh"
+#include "module/module.hh"
+#include "module/sema/error.hh"
+#include "sema/context.hh"
+#include "types/ip/index.hh"
+#include "types/ip/pool.hh"
+#include "types/type.hh"
 #include "driver/clap/error.hh"
 
 namespace ghoti::package {

@@ -10,7 +10,7 @@
 
 #include <stdx/profiler.hh>
 
-#include "compiler/module/module.hh"
+#include "module/module.hh"
 #include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/import_completion.hh"
 #include "driver/cmd/lsp/json.hh"

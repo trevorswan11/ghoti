@@ -9,9 +9,9 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
-#include "compiler/codegen/llvm_scope.hh"
-#include "compiler/codegen/target.hh"
-#include "compiler/target/options.hh"
+#include "codegen/llvm_scope.hh"
+#include "codegen/target.hh"
+#include "target/options.hh"
 #include "driver/clap/error.hh"
 #include "driver/clap/parser.hh"
 #include "driver/cmd/build/analyze.hh"

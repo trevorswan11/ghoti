@@ -10,7 +10,7 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/ast/kind.hh"
+#include "ast/kind.hh"
 
 namespace ghoti::tests::fuzz {
 

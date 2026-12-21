@@ -8,10 +8,10 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <stdx/option.hh>
 
-#include "compiler/codegen/linker.hh"
-#include "compiler/codegen/llvm_scope.hh"
-#include "compiler/codegen/target.hh"
-#include "compiler/target/options.hh"
+#include "codegen/linker.hh"
+#include "codegen/llvm_scope.hh"
+#include "codegen/target.hh"
+#include "target/options.hh"
 #include "driver/cmd/build/executable.hh"
 #include "driver/cmd/build/library.hh"
 #include "driver/cmd/build/object.hh"

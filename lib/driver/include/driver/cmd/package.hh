@@ -10,8 +10,8 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "compiler/codegen/target.hh"
-#include "compiler/target/triple.hh"
+#include "codegen/target.hh"
+#include "target/triple.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/options.hh"
 #include "driver/cmd/command.hh"

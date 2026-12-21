@@ -1,8 +1,8 @@
 #include "driver/package/manifest.hh"
 
-#include "compiler/ast/primitive.hh"
-#include "compiler/codegen/target.hh"
-#include "compiler/target/triple.hh"
+#include "ast/primitive.hh"
+#include "codegen/target.hh"
+#include "target/triple.hh"
 #include "data_file.hh"
 
 #include <algorithm>
@@ -24,14 +24,14 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "compiler/ast/ast.hh"
-#include "compiler/ast/expression.hh"
-#include "compiler/ast/id.hh"
-#include "compiler/ast/statement.hh"
-#include "compiler/module/module.hh"
-#include "compiler/module/sema/error.hh"
-#include "compiler/sema/context.hh"
-#include "compiler/types/type.hh"
+#include "ast/ast.hh"
+#include "ast/expression.hh"
+#include "ast/id.hh"
+#include "ast/statement.hh"
+#include "module/module.hh"
+#include "module/sema/error.hh"
+#include "sema/context.hh"
+#include "types/type.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/options.hh"
 #include "driver/package/semver.hh"

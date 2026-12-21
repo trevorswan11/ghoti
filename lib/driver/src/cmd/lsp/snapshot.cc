@@ -22,10 +22,10 @@
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
 
-#include "compiler/module/error.hh"
-#include "compiler/module/module.hh"
-#include "compiler/module/overlay_loader.hh"
-#include "compiler/module/parse_cache.hh"
+#include "module/error.hh"
+#include "module/module.hh"
+#include "module/overlay_loader.hh"
+#include "module/parse_cache.hh"
 #include "driver/cmd/lsp/analysis_config.hh"
 #include "driver/cmd/lsp/base_layer.hh"
 #include "driver/cmd/lsp/diagnostics.hh"

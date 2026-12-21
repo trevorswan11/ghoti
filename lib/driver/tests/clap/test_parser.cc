@@ -14,10 +14,10 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/codegen/opt_level.hh"
-#include "compiler/codegen/target.hh"
-#include "compiler/sema/context.hh"
-#include "compiler/target/options.hh"
+#include "codegen/opt_level.hh"
+#include "codegen/target.hh"
+#include "sema/context.hh"
+#include "target/options.hh"
 #include "driver/clap/error.hh"
 #include "driver/clap/parser.hh"
 #include "driver/cmd/build/analyze.hh"

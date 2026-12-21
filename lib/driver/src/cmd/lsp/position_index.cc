@@ -7,14 +7,14 @@
 #include <stdx/profiler.hh>
 #include <stdx/string.hh>
 
-#include "compiler/ast/ast.hh"
-#include "compiler/ast/expression.hh"
-#include "compiler/ast/handle.hh"
-#include "compiler/ast/id.hh"
-#include "compiler/ast/kind.hh"
-#include "compiler/module/module.hh"
-#include "compiler/module/sema/index.hh"
-#include "compiler/types/type.hh"
+#include "ast/ast.hh"
+#include "ast/expression.hh"
+#include "ast/handle.hh"
+#include "ast/id.hh"
+#include "ast/kind.hh"
+#include "module/module.hh"
+#include "module/sema/index.hh"
+#include "types/type.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {

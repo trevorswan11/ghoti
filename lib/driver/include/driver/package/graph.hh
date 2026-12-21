@@ -10,9 +10,9 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
-#include "compiler/codegen/target.hh"
-#include "compiler/module/module.hh"
-#include "compiler/target/triple.hh"
+#include "codegen/target.hh"
+#include "module/module.hh"
+#include "target/triple.hh"
 #include "driver/clap/error.hh"
 #include "driver/package/manifest.hh"
 

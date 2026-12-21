@@ -9,7 +9,7 @@
 #include <stdx/memory.hh>
 #include <stdx/types.hh>
 
-#include "compiler/module/overlay_loader.hh"
+#include "module/overlay_loader.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/navigation.hh"
 #include "driver/cmd/lsp/session.hh"

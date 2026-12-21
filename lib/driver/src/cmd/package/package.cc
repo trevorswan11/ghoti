@@ -18,9 +18,9 @@
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
 
-#include "compiler/codegen/target.hh"
-#include "compiler/sema/context.hh"
-#include "compiler/target/triple.hh"
+#include "codegen/target.hh"
+#include "sema/context.hh"
+#include "target/triple.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/executable.hh"
 #include "driver/cmd/build/library.hh"

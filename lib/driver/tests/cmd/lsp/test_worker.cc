@@ -13,9 +13,9 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/module/overlay_loader.hh"
-#include "compiler/module/parse_cache.hh"
-#include "compiler/module/stdlib.hh"
+#include "module/overlay_loader.hh"
+#include "module/parse_cache.hh"
+#include "module/stdlib.hh"
 #include "driver/cmd/lsp/base_layer.hh"
 #include "driver/cmd/lsp/document_store.hh"
 #include "driver/cmd/lsp/event_queue.hh"

@@ -13,11 +13,11 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "compiler/ast/statement.hh"
-#include "compiler/module/module.hh"
-#include "compiler/module/overlay_loader.hh"
-#include "compiler/module/sema/error.hh"
-#include "compiler/types/type.hh"
+#include "ast/statement.hh"
+#include "module/module.hh"
+#include "module/overlay_loader.hh"
+#include "module/sema/error.hh"
+#include "types/type.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/session.hh"

@@ -5,7 +5,7 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/module/module.hh"
+#include "module/module.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "support/diagnostic.hh"
 

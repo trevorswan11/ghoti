@@ -10,10 +10,10 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <stdx/types.hh>
 
-#include "compiler/codegen/llvm_scope.hh"
-#include "compiler/codegen/opt_level.hh"
-#include "compiler/codegen/target.hh"
-#include "compiler/target/options.hh"
+#include "codegen/llvm_scope.hh"
+#include "codegen/opt_level.hh"
+#include "codegen/target.hh"
+#include "target/options.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/executable.hh"
 #include "driver/cmd/build/object.hh"

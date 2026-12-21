@@ -14,7 +14,7 @@
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
 
-#include "compiler/types/type.hh"
+#include "types/type.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/position_index.hh"

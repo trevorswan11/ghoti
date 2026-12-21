@@ -14,9 +14,9 @@
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
 
-#include "compiler/codegen/target.hh"
-#include "compiler/module/stdlib.hh"
-#include "compiler/target/triple.hh"
+#include "codegen/target.hh"
+#include "module/stdlib.hh"
+#include "target/triple.hh"
 #include "driver/cmd/build/options.hh"
 #include "driver/cmd/lsp/analysis_config.hh"
 #include "driver/package/graph.hh"

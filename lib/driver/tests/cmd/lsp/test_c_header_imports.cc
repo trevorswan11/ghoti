@@ -8,7 +8,7 @@
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 
-#include "compiler/module/overlay_loader.hh"
+#include "module/overlay_loader.hh"
 #include "driver/cmd/lsp/analysis_config.hh"
 #include "driver/cmd/lsp/navigation.hh"
 #include "driver/cmd/lsp/session.hh"

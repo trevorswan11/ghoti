@@ -12,7 +12,7 @@
 #include <stdx/option.hh>
 #include <stdx/utility.hh>
 
-#include "compiler/module/parse_cache.hh"
+#include "module/parse_cache.hh"
 #include "driver/cmd/lsp/base_layer.hh"
 #include "driver/cmd/lsp/snapshot.hh"
 #include "support/stack_thread.hh"
