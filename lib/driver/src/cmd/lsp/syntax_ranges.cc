@@ -14,12 +14,12 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "compiler/arena.hh"
-#include "compiler/ast/ast.hh"
-#include "compiler/ast/parser.hh"
-#include "compiler/syntax/lexer.hh"
-#include "compiler/syntax/token.hh"
-#include "compiler/syntax/token_type.hh"
+#include "support/arena.hh"
+#include "ast/ast.hh"
+#include "ast/parser.hh"
+#include "syntax/lexer.hh"
+#include "syntax/token.hh"
+#include "syntax/token_type.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 #include "support/diagnostic.hh"

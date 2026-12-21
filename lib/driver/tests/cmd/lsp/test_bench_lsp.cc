@@ -20,8 +20,8 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "compiler/module/fingerprint.hh"
-#include "compiler/module/parse_cache.hh"
+#include "module/fingerprint.hh"
+#include "module/parse_cache.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "helpers/json_read.hh"
 #include "helpers/lsp_session.hh"

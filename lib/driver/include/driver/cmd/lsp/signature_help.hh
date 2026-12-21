@@ -6,9 +6,9 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/module/module.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/names.hh"
+#include "module/module.hh"
+#include "types/names.hh"
+#include "types/type.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "support/diagnostic.hh"
 
@@ -56,10 +56,10 @@ struct signature_format {
 };
 
 // The `SignatureHelp` for the call or struct initializer the cursor is inside
-[[nodiscard]] auto signature_help(const mod::module_manager& manager,
-                                  const sema::type_name_map& type_names,
-                                  const mod::module_t&       module,
-                                  source_location            target,
-                                  signature_format           format = {}) -> json;
+[[nodiscard]] auto signature_help(const mod::module_manager&  manager,
+                                  const types::type_name_map& type_names,
+                                  const mod::module_t&        module,
+                                  source_location             target,
+                                  signature_format            format = {}) -> json;
 
 } // namespace ghoti::lsp

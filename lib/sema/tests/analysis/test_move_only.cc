@@ -1,0 +1,360 @@
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
+#include <stdx/types.hh>
+
+#include "module/sema/error.hh"
+#include "helpers/analysis.hh"
+#include "helpers/sema.hh"
+
+namespace ghoti::tests {
+
+namespace {
+
+using sema::error;
+
+constexpr std::string_view PRELUDE{R"(@[move_only] const Conn = struct {
+    fd: i32,
+
+    pub const close = fn(&mut self): void { self.fd = -1; };
+    pub const peek = fn(&self): i32 { return self.fd; };
+    pub const into_fd = fn(self): i32 { return self.fd; };
+};
+const Pair = struct { a: Conn, n: i32 };
+const open = fn(fd: i32): Conn { return .{ .fd = fd }; };
+const take = fn(c: Conn): i32 { return c.fd; };
+const look = fn(c: &Conn): i32 { return c.fd; };
+)"};
+
+// The prelude's lines come first, so a body's first line is line 11
+constexpr usize BODY{11};
+
+auto accepts(std::string_view body) -> void {
+    helpers::expect_accepted(fmt::format("{}{}", PRELUDE, body));
+}
+
+auto rejects(std::string_view body, usize line, usize column) -> void {
+    helpers::expect_diagnostics(
+        fmt::format("{}{}", PRELUDE, body),
+        sema::diagnostic{error::MOVE_ONLY_COPY, std::pair{BODY + line, column}});
+}
+
+[[nodiscard]] auto message_of(std::string_view body) -> std::string {
+    const auto found{helpers::analysis_diagnostics(fmt::format("{}{}", PRELUDE, body))};
+    REQUIRE(found.errors.size() == 1);
+    return found.errors.begin()->get_message().value_or(std::string{});
+}
+
+} // namespace
+
+TEST_CASE("A by-value use of a move-only binding needs `move`") {
+    rejects("pub const f = fn(c: Conn): i32 {\n    let n = take(c);\n    return n;\n};\n", 1, 16);
+    rejects(
+        "pub const f = fn(c: Conn): i32 {\n    let d = c;\n    return take(move d);\n};\n", 1, 4);
+    rejects("pub const f = fn(): i32 {\n    let mut c = open(1);\n    let d = c;\n"
+            "    return take(move d) + look(&c);\n};\n",
+            2,
+            12);
+    rejects("pub const f = fn(c: Conn): i32 {\n    let p: Pair = .{ .a = c, .n = 1 };\n"
+            "    return p.n;\n};\n",
+            1,
+            19);
+    rejects("pub const f = fn(c: Conn): i32 {\n    let mut d = open(2);\n    d = c;\n"
+            "    return take(move d);\n};\n",
+            2,
+            4);
+    rejects(
+        "pub const f = fn(c: Conn): i32 {\n    let n = c.into_fd();\n    return n;\n};\n", 1, 21);
+
+    accepts(R"(pub const f = fn(c: Conn): i32 {
+    let d = move c;
+    let mut e = open(2);
+    e = move d;
+    let p: Pair = .{ .a = move e, .n = 1 };
+    return take(open(3)) + look(&p.a) + p.n + open(4).into_fd();
+};
+)");
+}
+
+TEST_CASE("A reference, a copyable field and a `&self` method copy nothing") {
+    accepts(R"(pub const f = fn(c: Conn): i32 {
+    let mut d = move c;
+    let n = d.fd + look(&d) + d.peek();
+    d.close();
+    return n + take(move d);
+};
+)");
+}
+
+TEST_CASE("A type that holds a move-only value is move-only, and the error says where") {
+    CHECK(message_of("pub const f = fn(p: Pair): i32 { let q = p; return q.n; };\n")
+              .contains("since it holds a 'Conn' in `.a`"));
+    CHECK(message_of("pub const f = fn(cs: [2]Conn): void { let ds = cs; _ = ds; };\n")
+              .contains("in `[..]`"));
+    CHECK(message_of("const Opt = union(enum) { some: Pair, none: void };\n"
+                     "pub const f = fn(o: Opt): void { let p = o; _ = p; };\n")
+              .contains("in `.some.a`"));
+    CHECK(message_of("pub const f = fn(t: struct { i32, Conn }): void { let u = t; _ = u; };\n")
+              .contains("in `.1`"));
+}
+
+TEST_CASE("`@[move_only]` marks a union, an enum, and what a type constructor returns") {
+    constexpr std::string_view source{R"(@[move_only] const Mode = enum { read, write };
+@[move_only] const Either = union(enum) { l: i32, r: i32 };
+@[move_only] const Box = fn(comptime T: type): type {
+    return struct {
+        v: T,
+
+        pub const get = fn(&self): T { return self.v; };
+    };
+};
+)"};
+
+    const auto codes{[&](std::string_view body) {
+        std::vector<error> found;
+        const auto         all{helpers::analysis_diagnostics(fmt::format("{}{}", source, body))};
+        for (const auto& d : all.errors) { found.emplace_back(d.get_error()); }
+        return found;
+    }};
+    CHECK(codes("pub const f = fn(m: Mode): void { let n = m; _ = n; };\n") ==
+          std::vector{error::MOVE_ONLY_COPY});
+    CHECK(codes("pub const f = fn(e: Either): void { let n = e; _ = n; };\n") ==
+          std::vector{error::MOVE_ONLY_COPY});
+    CHECK(codes("pub const f = fn(b: Box(i32)): i32 { let c = b; return c.v; };\n") ==
+          std::vector{error::MOVE_ONLY_COPY});
+    CHECK(
+        codes("pub const f = fn(b: Box(i32)): i32 { let c = move b; return c.get(); };\n").empty());
+    CHECK(codes("@[move_only] const n: i32 = 1;\n") == std::vector{error::ILLEGAL_ATTRIBUTE});
+}
+
+TEST_CASE("Reading a move-only field or element by value copies it out of its binding") {
+    rejects(
+        "pub const f = fn(p: &mut Pair): i32 {\n    let c = p.a;\n    return take(move c);\n};\n",
+        1,
+        13);
+    rejects(
+        "pub const f = fn(cs: [2]Conn): i32 {\n    let c = cs[0];\n    return take(move c);\n};\n",
+        1,
+        14);
+    rejects("pub const f = fn(): i32 {\n    let mut p: Pair = .{ .a = open(1), .n = 2 };\n"
+            "    let c = p.a;\n    return take(move c) + p.n;\n};\n",
+            2,
+            13);
+}
+
+TEST_CASE("`return x` and `break :label x` hand a move-only binding on without `move`") {
+    accepts(R"(pub const wrapped = fn(c: Conn): Pair { return .{ .a = c, .n = 1 }; };
+pub const called = fn(c: Conn): i32 { return take(c); };
+pub const guarded = fn(c: Conn): builtin.Result(Conn, i32) {
+    errdefer _ = look(&c);
+    return .ok(c);
+};
+pub const f = fn(c: bool, a: Conn, b: Conn): Conn {
+    if (c) { return a; }
+    let out = blk: { break :blk b; };
+    return out;
+};
+pub const g = fn(): Conn {
+    let mut c = open(1);
+    c.close();
+    return c;
+};
+pub const h = fn(p: Pair): Conn { return p.a; };
+)");
+
+    helpers::expect_diagnostics(
+        fmt::format("{}{}",
+                    PRELUDE,
+                    "pub const f = fn(c: Conn): Conn {\n    defer _ = look(&c);\n    return "
+                    "c;\n};\n"),
+        sema::diagnostic{error::MOVE_UNDER_DEFER, std::pair{BODY + 2, 4UZ}});
+
+    helpers::expect_diagnostics(
+        fmt::format("{}{}",
+                    PRELUDE,
+                    "pub const f = fn(c: Conn): i32 {\n    let d = blk: { break :blk c; };\n"
+                    "    return take(move d) + look(&c);\n};\n"),
+        sema::diagnostic{error::READ_OF_UNDEFINED, std::pair{BODY + 2, 31UZ}});
+}
+
+TEST_CASE("A `return` hands a binding on once, so building the value from it twice copies it") {
+    rejects("pub const f = fn(c: Conn): [2]Conn { return .{ c, c }; };\n", 0, 45);
+    accepts("pub const f = fn(a: Conn, b: Conn): [2]Conn { return .{ a, b }; };\n");
+}
+
+TEST_CASE("A generic is checked at each instance, and names the call that made it") {
+    const auto found{helpers::analysis_diagnostics(fmt::format(
+        "{}{}",
+        PRELUDE,
+        "const dup = fn(v: auto): @TypeOf(v) {\n    let copy = v;\n    return copy;\n};\n"
+        "pub const f = fn(c: Conn): i32 { return dup(1) + take(dup(move c)); };\n"))};
+    REQUIRE(found.errors.size() == 1);
+    const auto& d{*found.errors.begin()};
+    CHECK(d.get_error() == error::MOVE_ONLY_COPY);
+    REQUIRE_FALSE(d.get_notes().empty());
+    REQUIRE(d.get_notes().front().at);
+    CHECK(d.get_notes().front().at->span.start.line == BODY + 4);
+}
+
+TEST_CASE("A pack of move-only values is moved whole, and an unrolled copy moves its own") {
+    accepts(R"(const sum = fn(cs...): i32 {
+    let mut total: i32 = 0;
+    unroll for (cs) |c| { total += take(move c); }
+    return total;
+};
+pub const f = fn(rest...): i32 { return sum(move rest...); };
+pub const g = fn(): i32 { return f(open(1), open(2)); };
+)");
+}
+
+TEST_CASE("A `move x` capture takes the binding, and a plain capture of a move-only one copies") {
+    accepts(R"(pub const f = fn(): i32 {
+    let c = open(4);
+    let mut n: i32 = 3;
+    let get = fn(): i32 |move c, move n| { return look(&c) + n; };
+    n = 10;
+    let d = open(20);
+    let shared = fn(): i32 |&d| { return look(d); };
+    return get() + n + shared() + take(move d);
+};
+)");
+
+    helpers::expect_diagnostics(
+        fmt::format("{}{}",
+                    PRELUDE,
+                    "pub const f = fn(): i32 {\n    let c = open(4);\n"
+                    "    let get = fn(): i32 |move c| { return look(&c); };\n"
+                    "    return get() + look(&c);\n};\n"),
+        sema::diagnostic{error::READ_OF_UNDEFINED, std::pair{BODY + 3, 24UZ}});
+
+    rejects("pub const f = fn(): i32 {\n    let c = open(4);\n"
+            "    let get = fn(): i32 { return look(&c); };\n    return get();\n};\n",
+            2,
+            14);
+    rejects("pub const f = fn(): i32 {\n    let c = open(4);\n"
+            "    let get = fn(): i32 |c| { return look(&c); };\n    return get();\n};\n",
+            2,
+            14);
+}
+
+TEST_CASE("A copied capture of a move-only binding offers `move x` and `&x`") {
+    const auto found{helpers::analysis_diagnostics(
+        fmt::format("{}{}",
+                    PRELUDE,
+                    "pub const f = fn(): i32 {\n    let c = open(4);\n"
+                    "    let get = fn(): i32 |c| { return look(&c); };\n    return get();\n};\n"))};
+    REQUIRE(found.errors.size() == 1);
+    const auto fixes{found.errors[0].get_fixes()};
+    REQUIRE(fixes.size() == 2);
+    REQUIRE(fixes[0].edits.size() == 1);
+    CHECK(fixes[0].edits[0].replacement == "move c");
+    CHECK(fixes[1].edits[0].replacement == "&c");
+}
+
+TEST_CASE("A copy into a `let mut` is checked in a generic's instance too") {
+    rejects("const keep = fn(c: auto): i32 {\n    let mut r = c;\n    r.fd += 1;\n"
+            "    return r.fd;\n};\npub const f = fn(): i32 { return keep(open(1)); };\n",
+            1,
+            4);
+}
+
+TEST_CASE("A generator or a future is move-only, so handing one on takes `move`") {
+    constexpr std::string_view source{R"(const count = gen fn(n: i32): i32 {
+    let mut i: i32 = 0;
+    while (i < n) : (i += 1) { yield i; }
+};
+const drain = fn(items: impl builtin.Iterator): i32 {
+    let mut rest = move items;
+    let mut total: i32 = 0;
+    while (rest.next()) |x| { total += x; }
+    return total;
+};
+)"};
+
+    helpers::expect_accepted(fmt::format("{}{}",
+                                         source,
+                                         "pub const f = fn(): i32 {\n    let g = count(3);\n"
+                                         "    return drain(move g) + drain(count(2));\n};\n"));
+    helpers::expect_diagnostics(fmt::format("{}{}",
+                                            source,
+                                            "pub const f = fn(): i32 {\n    let g = count(3);\n"
+                                            "    let n = drain(g);\n    return n;\n};\n"),
+                                sema::diagnostic{error::MOVE_ONLY_COPY, std::pair{12UZ, 17UZ}});
+}
+
+TEST_CASE("std's handles, containers and async runtime types reject a copy") {
+    const auto        copies{[](std::string_view type, std::string_view extra = "") {
+        return helpers::codes_with_std(fmt::format("import std;\n{}\npub const f = fn(v: {}): void "
+                                                   "{{\n    let w = v;\n    _ = &w;\n}};\n",
+                                                   extra,
+                                                   type));
+    }};
+    const std::vector expected{error::MOVE_ONLY_COPY};
+    CHECK(copies("std.ArrayList(u8)") == expected);
+    CHECK(copies("std.HashMap(u32, u32)") == expected);
+    CHECK(copies("std.HashSet(u32)") == expected);
+    CHECK(copies("std.io.File") == expected);
+    CHECK(copies("std.net.TcpStream") == expected);
+    CHECK(copies("std.net.TcpListener") == expected);
+    CHECK(copies("std.net.UdpSocket") == expected);
+    CHECK(copies("std.async.Loop") == expected);
+    CHECK(copies("std.async.Task(i32)") == expected);
+    CHECK(copies("std.async.Group") == expected);
+    CHECK(copies("std.Option(std.ArrayList(u8))") == expected);
+
+    CHECK(helpers::codes_with_std("import std;\npub const f = fn(v: std.ArrayList(u8)): "
+                                  "std.ArrayList(u8) {\n    let w = move v;\n    return w;\n};\n")
+              .empty());
+}
+
+TEST_CASE("A by-value `for` over a move-only array copies it, whatever kind of binding it is") {
+    rejects("pub const f = fn(cs: [2]Conn): i32 {\n    let mut t: i32 = 0;\n"
+            "    for (cs) |c| { t += take(move c); }\n    return t;\n};\n",
+            2,
+            4);
+    accepts(R"(pub const f = fn(cs: [2]Conn): i32 {
+    let mut t: i32 = 0;
+    for (cs) |&c| { t += look(c); }
+    for (move cs) |c| { t += take(move c); }
+    return t;
+};
+)");
+}
+
+TEST_CASE("`*p` read by value copies a move-only value, and a comparison or a borrow doesn't") {
+    rejects(
+        "pub const f = fn(p: ^mut Conn): i32 {\n    let c = *p;\n    return take(move c);\n};\n",
+        1,
+        12);
+    rejects("pub const f = fn(p: &mut Conn): Conn { return *p; };\n", 0, 46);
+    accepts(R"(const same = fn(a: &Pair, b: &Pair): bool { return a.n == b.n; };
+pub const f = fn(p: ^mut Conn, c: Conn, d: Conn): i32 {
+    *p = move c;
+    let pair: Pair = .{ .a = move d, .n = 1 };
+    return look(pair.a) + @intFromBool(i32, same(pair, pair));
+};
+)");
+}
+
+TEST_CASE("`@[move_only]` and `@[pinned]` apply to a type declared in a function body") {
+    const auto codes{helpers::analysis_diagnostics(R"(
+pub const f = fn(): i32 {
+    @[move_only] const Local = struct { id: i32 };
+    @[move_only] const Boxed = fn(comptime T: type): type { return struct { v: T }; };
+    let a: Local = .{ .id = 1 };
+    let b = a;
+    let c: Boxed(i32) = .{ .v = 2 };
+    let d = c;
+    return b.id + d.v;
+};
+)")};
+    REQUIRE(codes.errors.size() == 2);
+    CHECK(codes.errors[0].get_error() == error::MOVE_ONLY_COPY);
+    CHECK(codes.errors[1].get_error() == error::MOVE_ONLY_COPY);
+}
+
+} // namespace ghoti::tests

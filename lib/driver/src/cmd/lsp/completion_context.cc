@@ -8,9 +8,9 @@
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
 
-#include "compiler/syntax/lexer.hh"
-#include "compiler/syntax/token.hh"
-#include "compiler/syntax/token_type.hh"
+#include "syntax/lexer.hh"
+#include "syntax/token.hh"
+#include "syntax/token_type.hh"
 #include "driver/cmd/lsp/resolve.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 #include "support/diagnostic.hh"

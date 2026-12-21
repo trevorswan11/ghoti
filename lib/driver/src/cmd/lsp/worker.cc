@@ -12,7 +12,7 @@
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 
-#include "compiler/module/parse_cache.hh"
+#include "module/parse_cache.hh"
 #include "driver/cmd/lsp/snapshot.hh"
 #include "driver/cmd/lsp/verify.hh"
 #include "support/env.hh"

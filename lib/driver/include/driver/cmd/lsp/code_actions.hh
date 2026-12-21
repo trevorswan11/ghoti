@@ -2,7 +2,7 @@
 
 #include <string>
 
-#include "compiler/module/module.hh"
+#include "module/module.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/rpc.hh"
 

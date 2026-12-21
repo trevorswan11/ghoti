@@ -10,12 +10,12 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
-#include "compiler/arena.hh"
-#include "compiler/ast/ast.hh"
-#include "compiler/ast/expression.hh"
-#include "compiler/ast/id.hh"
-#include "compiler/ast/parser.hh"
-#include "compiler/ast/statement.hh"
+#include "support/arena.hh"
+#include "ast/ast.hh"
+#include "ast/expression.hh"
+#include "ast/id.hh"
+#include "ast/parser.hh"
+#include "ast/statement.hh"
 #include "support/source_file.hh"
 
 namespace ghoti::package {

@@ -9,8 +9,9 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
-#include "compiler/codegen/llvm_scope.hh"
-#include "compiler/codegen/target.hh"
+#include "codegen/llvm_scope.hh"
+#include "codegen/target.hh"
+#include "target/options.hh"
 #include "driver/clap/error.hh"
 #include "driver/clap/parser.hh"
 #include "driver/cmd/build/analyze.hh"
@@ -39,7 +40,7 @@ namespace {
                              std::string_view triple = {}) -> std::string {
     codegen::llvm_scope     scope;
     tempdir                 dir{"emit_h"};
-    codegen::target_options target_opts{};
+    target::target_options  target_opts{};
     if (!triple.empty()) { target_opts.triple_str.emplace(triple); }
     dir.write("lib.gh", source);
     std::ostringstream err;

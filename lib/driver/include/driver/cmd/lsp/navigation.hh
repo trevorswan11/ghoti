@@ -5,7 +5,7 @@
 
 #include <stdx/option.hh>
 
-#include "compiler/module/module.hh"
+#include "module/module.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {

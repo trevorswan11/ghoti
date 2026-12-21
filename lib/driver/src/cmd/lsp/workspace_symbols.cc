@@ -5,7 +5,7 @@
 
 #include <stdx/profiler.hh>
 
-#include "compiler/module/module.hh"
+#include "module/module.hh"
 #include "driver/cmd/lsp/document_symbols.hh"
 
 namespace ghoti::lsp {

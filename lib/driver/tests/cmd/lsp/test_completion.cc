@@ -9,8 +9,8 @@
 #include <stdx/memory.hh>
 #include <stdx/types.hh>
 
-#include "compiler/ast/attributes.hh"
-#include "compiler/module/overlay_loader.hh"
+#include "ast/attributes.hh"
+#include "module/overlay_loader.hh"
 #include "driver/cmd/lsp/completion.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/rpc.hh"

@@ -1,0 +1,26 @@
+#pragma once
+
+#include <llvm/IR/LLVMContext.h>
+#include <llvm/IR/Module.h>
+#include <stdx/result.hh>
+#include <stdx/utility.hh>
+
+#include "codegen/error.hh"
+#include "codegen/opt_level.hh"
+
+namespace ghoti::codegen {
+
+class llvm_optimizer {
+  public:
+    explicit llvm_optimizer(llvm::LLVMContext& context) noexcept : context_{context} {}
+    ~llvm_optimizer() = default;
+    MAKE_PINNED(llvm_optimizer);
+
+    auto optimize(llvm::Module& module, const optimizer_options& options)
+        -> stdx::result<void, diagnostic>;
+
+  private:
+    llvm::LLVMContext& context_;
+};
+
+} // namespace ghoti::codegen

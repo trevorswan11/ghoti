@@ -15,8 +15,8 @@
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
 
-#include "compiler/module/error.hh"
-#include "compiler/module/module.hh"
+#include "module/error.hh"
+#include "module/module.hh"
 #include "driver/cmd/lsp/analysis_config.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/snapshot.hh"

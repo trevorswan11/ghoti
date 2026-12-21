@@ -13,18 +13,18 @@
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
 
-#include "compiler/ast/expression.hh"
-#include "compiler/ast/id.hh"
-#include "compiler/ast/statement.hh"
-#include "compiler/module/module.hh"
-#include "compiler/module/sema/index.hh"
-#include "compiler/sema/declaration.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/sema/type/names.hh"
-#include "compiler/syntax/builtins.hh"
-#include "compiler/syntax/lexer.hh"
-#include "compiler/syntax/token.hh"
-#include "compiler/syntax/token_type.hh"
+#include "ast/expression.hh"
+#include "ast/id.hh"
+#include "ast/statement.hh"
+#include "module/module.hh"
+#include "module/sema/index.hh"
+#include "sema/declaration.hh"
+#include "syntax/builtins.hh"
+#include "syntax/lexer.hh"
+#include "syntax/token.hh"
+#include "syntax/token_type.hh"
+#include "types/names.hh"
+#include "types/type.hh"
 #include "driver/cmd/lsp/completion.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/position_index.hh"
@@ -238,20 +238,20 @@ auto interface_signature(const sema::index::symbol_ref& symbol, bool receiver_pa
 }
 
 // The signature of the analyzed callable named at `at`, from its type
-auto analyzed_signature(const mod::module_t&       module,
-                        const sema::type_name_map& type_names,
-                        source_location            at,
-                        bool                       receiver_passed) -> stdx::option<signature> {
+auto analyzed_signature(const mod::module_t&        module,
+                        const types::type_name_map& type_names,
+                        source_location             at,
+                        bool                        receiver_passed) -> stdx::option<signature> {
     const auto id{identifier_at(module, at)};
     if (!id) { return stdx::none; }
     const auto type{module.get_sema_type_opt(*id)};
     const auto ident{module.ast.get_as_opt<ast::identifier_expr>(*id)};
     if (!type || !ident) { return stdx::none; }
-    gsl::not_null<const sema::type*> target{&*type};
-    if (const auto closure{target->get_data().as_opt<sema::types::closure_t>()}) {
+    gsl::not_null<const types::type*> target{&*type};
+    if (const auto closure{target->get_data().as_opt<types::closure_t>()}) {
         target = &closure->signature;
     }
-    const auto fn{target->get_data().as_opt<sema::types::function>()};
+    const auto fn{target->get_data().as_opt<types::function>()};
     if (!fn) { return stdx::none; }
 
     const auto declaration{sema::declaration_at(module, *id)};
@@ -322,15 +322,14 @@ auto builtin_signature(std::string_view name) -> stdx::option<signature> {
     const auto name{name_at(module, *context.receiver_at)};
     const auto type{name ? type_of(module, *name) : stdx::none};
     if (!type) { return false; }
-    return type->get_kind() != sema::type_kind::TYPE &&
-           !type->get_data().is<sema::types::module_t>();
+    return type->get_kind() != types::type_kind::TYPE && !type->get_data().is<types::module_t>();
 }
 
 // Call signatures: own declaration, implemented interface item, then typed generic instance
-auto call_signatures(const mod::module_manager& manager,
-                     const sema::type_name_map& type_names,
-                     const mod::module_t&       module,
-                     const call_context&        context) -> std::vector<signature> {
+auto call_signatures(const mod::module_manager&  manager,
+                     const types::type_name_map& type_names,
+                     const mod::module_t&        module,
+                     const call_context&         context) -> std::vector<signature> {
     std::vector<signature> found;
     const auto             add{[&](stdx::option<signature> candidate) {
         if (!candidate) { return; }
@@ -446,10 +445,10 @@ auto named_fields(const mod::module_manager& manager,
 }
 
 // The fields of a struct type analysis found, as its declaration writes them where it has one
-auto typed_fields(const sema::type&          type,
-                  const sema::type_name_map& type_names,
+auto typed_fields(const types::type&          type,
+                  const types::type_name_map& type_names,
                   const initializer_context& context) -> stdx::option<std::pair<signature, usize>> {
-    const auto st{type.get_data().as_opt<sema::types::struct_t>()};
+    const auto st{type.get_data().as_opt<types::struct_t>()};
     if (!st) { return stdx::none; }
     std::vector<field_entry> fields;
     for (usize i{0}; i < st->field_names.size(); ++i) {
@@ -466,10 +465,10 @@ auto typed_fields(const sema::type&          type,
 }
 
 // A struct initializer's fields: from the type it names, or for `.{` the type it's given
-auto initializer_signature(const mod::module_manager& manager,
-                           const sema::type_name_map& type_names,
-                           const mod::module_t&       module,
-                           const initializer_context& context)
+auto initializer_signature(const mod::module_manager&  manager,
+                           const types::type_name_map& type_names,
+                           const mod::module_t&        module,
+                           const initializer_context&  context)
     -> stdx::option<std::pair<signature, usize>> {
     if (context.type_at) {
         if (auto named{named_fields(manager, module, *context.type_at, context)}) { return named; }
@@ -610,11 +609,11 @@ auto initializer_context_at(std::string_view source, source_location target)
     return out;
 }
 
-auto signature_help(const mod::module_manager& manager,
-                    const sema::type_name_map& type_names,
-                    const mod::module_t&       module,
-                    source_location            target,
-                    signature_format           format) -> json {
+auto signature_help(const mod::module_manager&  manager,
+                    const types::type_name_map& type_names,
+                    const mod::module_t&        module,
+                    source_location             target,
+                    signature_format            format) -> json {
     PROFILE_FUNCTION();
     const std::string_view source{module.source};
     std::vector<signature> signatures;

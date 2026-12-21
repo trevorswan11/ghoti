@@ -2,7 +2,7 @@
 
 #include <string_view>
 
-#include "compiler/module/module.hh"
+#include "module/module.hh"
 #include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/json.hh"
 

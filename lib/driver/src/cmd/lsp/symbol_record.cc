@@ -5,14 +5,14 @@
 
 #include <stdx/option.hh>
 
-#include "compiler/ast/attributes.hh"
-#include "compiler/ast/expression.hh"
-#include "compiler/ast/id.hh"
-#include "compiler/ast/primitive.hh"
-#include "compiler/ast/statement.hh"
-#include "compiler/module/module.hh"
-#include "compiler/module/sema/index.hh"
-#include "compiler/syntax/token_type.hh"
+#include "ast/attributes.hh"
+#include "ast/expression.hh"
+#include "ast/id.hh"
+#include "ast/primitive.hh"
+#include "ast/statement.hh"
+#include "module/module.hh"
+#include "module/sema/index.hh"
+#include "syntax/token_type.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {

@@ -4,12 +4,13 @@
 
 #include <stdx/memory.hh>
 
-#include "compiler/codegen/target.hh"
+#include "codegen/target.hh"
+#include "target/options.hh"
 #include "driver/cmd/build/options.hh"
 
 namespace ghoti::lsp {
 
-auto analysis_config::target_options() const -> codegen::target_options {
+auto analysis_config::target_options() const -> target::target_options {
     return {.triple_str = target, .cpu = cpu, .level = cmd::build::mode_opt_level(mode)};
 }
 

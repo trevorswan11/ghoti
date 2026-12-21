@@ -11,8 +11,8 @@
 #include <gsl/util>
 #include <stdx/option.hh>
 
-#include "compiler/module/overlay_loader.hh"
-#include "compiler/module/parse_cache.hh"
+#include "module/overlay_loader.hh"
+#include "module/parse_cache.hh"
 #include "driver/cmd/lsp/base_layer.hh"
 #include "driver/cmd/lsp/snapshot.hh"
 #include "support/env.hh"

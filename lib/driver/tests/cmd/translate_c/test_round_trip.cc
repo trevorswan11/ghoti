@@ -8,8 +8,8 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include "catch2/catch_message.hpp"
-#include "compiler/codegen/llvm_scope.hh"
-#include "compiler/codegen/target.hh"
+#include "codegen/llvm_scope.hh"
+#include "codegen/target.hh"
 #include "driver/cmd/build/analyze.hh"
 #include "driver/cmd/build/executable.hh"
 #include "driver/cmd/build/object.hh"

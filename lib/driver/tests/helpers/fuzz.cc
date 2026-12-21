@@ -554,7 +554,11 @@ auto raw_strings(std::string_view cc_source) -> std::vector<std::string_view> {
 
 auto seed_programs(const std::filesystem::path& repo_root) -> std::vector<fuzz_case> {
     std::vector<fuzz_case> programs;
-    add_raw_string_seeds(programs, repo_root / "lib" / "compiler" / "tests", "");
+    // The pipeline's tests, then each compiler library's own
+    add_raw_string_seeds(programs, repo_root / "lib" / "tests", "");
+    for (const std::string_view lib : {"syntax", "ast", "types", "module", "gir", "sema", "codegen"}) {
+        add_raw_string_seeds(programs, repo_root / "lib" / lib / "tests", fmt::format("{}.", lib));
+    }
     add_raw_string_seeds(programs, repo_root / "lib" / "driver" / "tests", "drv.");
     for (const auto& file : collect_files(repo_root / "examples", ".gh", false)) {
         programs.emplace_back<fuzz_case>({
