@@ -1452,11 +1452,22 @@ auto analyzer::as_runtime(const operand& op, const source& src) -> result<gir::v
         }
 
         if (data.is<ip::memory_value>()) {
+            // A function meant for compile-time calls is checked as runtime code too
+            const auto checked{
+                fn_ && !is_comptime()
+                    ? stdx::option<diagnostic_note>{diagnostic_note{
+                          .text = fmt::format("every function is also checked as runtime code; "
+                                              "if '{}' runs only at compile time, put this under "
+                                              "`if comptime`",
+                                              comp_.qualified_name(*fn_)),
+                          .at   = stdx::none}}
+                    : stdx::none};
             return comp_.report(u_,
                                 src,
                                 sema::error::COMPTIME_MUT_ADDRESS_OF,
                                 "An address of compile-time memory can't reach runtime code, "
-                                "which has no storage for it; copy the value out instead");
+                                "which has no storage for it; copy the value out instead",
+                                checked);
         }
 
         if (data.is<ip::aggregate_value>() || data.is<ip::union_value>()) {

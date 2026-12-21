@@ -2063,10 +2063,8 @@ TEST_CASE("A comment after a one-line interface stays after it (#640)") {
 }
 
 TEST_CASE("An if expression followed by an operator or a call keeps its grouping (#641)") {
-    CHECK(helpers::format_source("const f = fn(): void {\n    return if (c) 0;();\n};\n") ==
-          "const f = fn(): void {\n    return (if (c) 0)();\n};\n");
-    CHECK(helpers::format_source("const f = fn(): void {\n    x = if (c) 0 ;^1;\n};\n") ==
-          "const f = fn(): void {\n    x = (if (c) 0) ^ 1;\n};\n");
+    round_trips("const f = fn(): void {\n    return (if (c) 0)();\n};");
+    round_trips("const f = fn(): void {\n    x = (if (c) 0) ^ 1;\n};");
     round_trips("const f = fn(): void {\n    x = (if (c) 0 else 1) + 2;\n};");
     round_trips("const f = fn(): void {\n    x = 2 + if (c) 0 else 1;\n};");
 }
@@ -2088,10 +2086,8 @@ TEST_CASE("The rest of a line goes on from where a broken fill stopped (#644)") 
 
 TEST_CASE(
     "An if expression as an assignment target or a postfix operand keeps its grouping (#653)") {
-    CHECK(helpers::format_source("const f = fn(): void {\n    return if (c) 0; = 0;\n};\n") ==
-          "const f = fn(): void {\n    return (if (c) 0) = 0;\n};\n");
-    CHECK(helpers::format_source("const f = fn(): void {\n    (^if (c) 0;?);\n};\n") ==
-          "const f = fn(): void {\n    (^(if (c) 0)?);\n};\n");
+    round_trips("const f = fn(): void {\n    return (if (c) 0) = 0;\n};");
+    round_trips("const f = fn(): void {\n    (^(if (c) 0)?);\n};");
     round_trips("const f = fn(): void {\n    x = (if (c) 0 else 1)?;\n};");
 }
 
@@ -2170,9 +2166,9 @@ TEST_CASE("A labeled loop's else arm keeps the `;` ending the label's body (#716
     round_trips("const f = fn(): void {\n    blk: while (c) {} else 0;\n};");
 }
 
-TEST_CASE("An if arm's `;` stays when more expression follows the if (#714)") {
-    round_trips("const v = a == if (c) 0 else 1; and b;");
-    round_trips("const v = f(if (c) 0 else 1; + 2);");
+TEST_CASE("An if arm's `;` ends the expression, so what follows an if is grouped (#714)") {
+    round_trips("const v = a == (if (c) 0 else 1) and b;");
+    round_trips("const v = f((if (c) 0 else 1) + 2);");
     CHECK(helpers::format_source("const v = (if (c) 0 else 1;);\n") ==
           "const v = (if (c) 0 else 1);\n");
 }

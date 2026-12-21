@@ -447,8 +447,10 @@ auto analyzer::eval_call(gsl::span<const ip::index> args) -> result<operand> {
     }
     if (comp_.tracks_caller(*fn_) && arg < args.size()) { caller_location_.emplace(args[arg]); }
 
-    DISCARD(TRY(analyze_body(body)));
     // A call that ran at compile time followed one path, and the checks cover the rest
+    if (auto ran{analyze_body(body)}; !ran) {
+        return stdx::err{explain_failed_eval(body, ran.error())};
+    }
     check_definedness(body, true);
     if (jump_ && jump_->what == jump::kind::RETURN) { return *jump_->value; }
     // A frame's body ends by running out, which its frame turns into what it hands back

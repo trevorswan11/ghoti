@@ -599,7 +599,12 @@ class definedness {
                 if (r == receiver && !takes_by_value(inst)) { return; }
                 if (a_.borrowed_args_.contains(analyzer::borrowed_key(inst, r))) { return; }
                 if (leaves_with(inst, r) || returned_.contains(inst)) {
-                    state[*tracked(r)] = {.is = status::UNDEFINED, .cause = inst, .moved = true};
+                    // A value handed on twice, as in `return .{ x, x }`, is copied the second time
+                    const auto binding{*tracked(r)};
+                    if (state[binding].moved && state[binding].cause == inst) {
+                        return copy(inst, r, r);
+                    }
+                    state[binding] = {.is = status::UNDEFINED, .cause = inst, .moved = true};
                     return;
                 }
                 copy(inst, r, r);
@@ -974,6 +979,13 @@ class definedness {
 
 auto analyzer::check_definedness(gsl::span<const inst_id> body, bool evaluated) -> void {
     definedness{*this, evaluated}.run(body);
+}
+
+auto analyzer::explain_failed_eval(gsl::span<const inst_id> body, stop why) -> stop {
+    if (why != stop::RUNTIME) { return why; }
+    const auto reported{comp_.report_count()};
+    check_definedness(body, true);
+    return comp_.report_count() == reported ? why : stop::POISON;
 }
 
 } // namespace ghoti::sema::analysis

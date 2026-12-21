@@ -186,6 +186,9 @@ class writes {
         const auto type{[&](usize i) { return i < tokens_.size() ? tokens_[i].type : END; }};
         while (true) {
             if (type(at) == DOT) {
+                // `.await` polls a future where it is, through `&mut`
+                if (type(at + 1) == AWAIT) { return true; }
+
                 // A method may take its receiver by `&mut`
                 if (type(at + 1) == IDENT && type(at + 2) == LPAREN) { return true; }
                 // A mutable array's `.ptr` is a `^mut` its user may write through

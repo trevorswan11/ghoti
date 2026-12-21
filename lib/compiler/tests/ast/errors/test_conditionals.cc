@@ -1,7 +1,11 @@
+#include <algorithm>
 #include <utility>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "compiler/arena.hh"
+#include "compiler/ast/ast.hh"
+#include "compiler/ast/statement.hh"
 #include "compiler/syntax/error.hh"
 #include "helpers/ast.hh"
 
@@ -20,6 +24,18 @@ TEST_CASE("If with illegal consequence") {
 TEST_CASE("If with illegal alternate") {
     helpers::test_parser_fail("if (a) {} else import std;",
                               syntax::diagnostic{syntax::error::ILLEGAL_IF_BRANCH, 0, 15});
+}
+
+TEST_CASE("An `if` expression whose branch ends on `;` ends the statement it is in") {
+    ghoti::arena arena;
+    const auto   tree{helpers::parse(
+        "const f = fn(p: &mut u8, c: bool): void { let x: u8 = if (c) 1 else 2;\n*p += x; };",
+        arena)};
+    const auto   nodes{tree.all_nodes()};
+    const auto   block{
+        std::ranges::find_if(nodes, [](ast::node_id id) { return id.is<ast::block_stmt>(); })};
+    REQUIRE(block != nodes.end());
+    CHECK(tree.get_as<ast::block_stmt>(*block).statements.size() == 2);
 }
 
 TEST_CASE("Match without condition") {

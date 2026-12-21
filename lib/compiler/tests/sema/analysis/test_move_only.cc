@@ -183,6 +183,11 @@ pub const h = fn(p: Pair): Conn { return p.a; };
         sema::diagnostic{error::READ_OF_UNDEFINED, std::pair{BODY + 2, 31UZ}});
 }
 
+TEST_CASE("A `return` hands a binding on once, so building the value from it twice copies it") {
+    rejects("pub const f = fn(c: Conn): [2]Conn { return .{ c, c }; };\n", 0, 45);
+    accepts("pub const f = fn(a: Conn, b: Conn): [2]Conn { return .{ a, b }; };\n");
+}
+
 TEST_CASE("A generic is checked at each instance, and names the call that made it") {
     const auto found{helpers::analysis_diagnostics(fmt::format(
         "{}{}",

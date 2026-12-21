@@ -216,6 +216,18 @@ TEST_CASE("Warning levels are set by family, with `all` for every warning") {
     }
 }
 
+TEST_CASE("`.await` polls a future where it is, which writes it") {
+    CHECK(unwritten_in(R"(
+    const one = async fn(): i32 { return 1; };
+    const outer = async fn(): i32 {
+        let mut f = one();
+        return f.await;
+    };
+    _ = outer;
+)")
+              .empty());
+}
+
 TEST_CASE("A stream a `for (s) |x| .await` takes is written by the loop") {
     CHECK(unwritten_in(R"(
     const items = async gen fn(): i32 { yield 1; };

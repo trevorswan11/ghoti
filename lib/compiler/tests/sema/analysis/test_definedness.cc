@@ -490,4 +490,29 @@ pub const f = fn(c: bool): i32 {
     CHECK(notes.front().at->span.start.line == 2);
 }
 
+TEST_CASE("A module-level compile-time block that reads an undefined local says so") {
+    rejects_read(R"(
+const A: i32 = comptime blk: {
+    let x: i32 = undefined;
+    break :blk x + 1;
+};
+pub const f = fn(): i32 { return A; };
+)",
+                 3,
+                 15);
+
+    rejects_read(R"(
+const Box = struct { v: i32 };
+const take = fn(b: Box): i32 { return b.v; };
+const B: i32 = comptime blk: {
+    let b: Box = .{ .v = 41 };
+    let n = take(move b);
+    break :blk n + b.v;
+};
+pub const f = fn(): i32 { return B; };
+)",
+                 6,
+                 20);
+}
+
 } // namespace ghoti::tests
