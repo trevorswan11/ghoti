@@ -1,3 +1,5 @@
+#include "reflection.hh"
+
 #include <algorithm>
 #include <array>
 #include <string>
@@ -6,6 +8,7 @@
 #include <vector>
 
 #include <fmt/format.h>
+#include <gsl/pointers>
 #include <gsl/span>
 #include <stdx/assert.hh>
 #include <stdx/option.hh>
@@ -13,6 +16,7 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "attributes.hh"
 #include "compiler/ast/attributes.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
@@ -28,15 +32,17 @@
 #include "compiler/sema/type/aggregates.hh"
 #include "compiler/sema/type/numbers.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/sema/valid_range.hh"
+#include "init.hh"
 #include "support/big_int.hh"
 #include "support/int128.hh"
 
 namespace ghoti::sema::analysis {
 
-auto analyzer::info_struct(std::string_view            type_name,
-                           gsl::span<const info_field> fields,
-                           const source&               src) -> result<ip::index> {
-    auto&                                type{*TRY(comp_.prelude_type(type_name, u_, src))};
+auto reflection::info_struct(std::string_view            type_name,
+                             gsl::span<const info_field> fields,
+                             const source&               src) -> result<ip::index> {
+    auto&                                type{*TRY(a_.comp_.prelude_type(type_name, a_.u_, src))};
     const auto&                          st{type.get_data().as<sema::types::struct_t>()};
     std::vector<stdx::option<ip::index>> elements(st.field_names.size());
     for (const auto& [name, value] : fields) {
@@ -46,92 +52,94 @@ auto analyzer::info_struct(std::string_view            type_name,
         elements[static_cast<usize>(at - st.field_names.begin())] = value;
     }
 
-    return comp_.constants().intern(ip::aggregate_value{std::move(elements)}, type);
+    return a_.comp_.constants().intern(ip::aggregate_value{std::move(elements)}, type);
 }
 
-auto analyzer::info_union(std::string_view tag, stdx::option<ip::index> payload, const source& src)
-    -> result<ip::index> {
-    auto& pool{comp_.constants()};
-    auto& info{*TRY(comp_.prelude_type("TypeInfo", u_, src))};
+auto reflection::info_union(std::string_view        tag,
+                            stdx::option<ip::index> payload,
+                            const source&           src) -> result<ip::index> {
+    auto& pool{a_.comp_.constants()};
+    auto& info{*TRY(a_.comp_.prelude_type("TypeInfo", a_.u_, src))};
     return pool.intern(
         ip::union_value{
             .active_field = std::string{tag},
             .payload      = {payload.value_or(
-                pool.intern(ip::void_value{}, builtin(sema::type_kind::VOID_)))},
+                pool.intern(ip::void_value{}, a_.builtin(sema::type_kind::VOID_)))},
         },
         info);
 }
 
-auto analyzer::info_variant(std::string_view enum_name, std::string_view variant, const source& src)
-    -> result<ip::index> {
-    auto&      type{*TRY(comp_.prelude_type(enum_name, u_, src))};
-    const auto value{TRY(enum_constant(type, variant, src))};
-    return *comptime_value(value);
+auto reflection::info_variant(std::string_view enum_name,
+                              std::string_view variant,
+                              const source&    src) -> result<ip::index> {
+    auto&      type{*TRY(a_.comp_.prelude_type(enum_name, a_.u_, src))};
+    const auto value{TRY(a_.enum_constant(type, variant, src))};
+    return *a_.comptime_value(value);
 }
 
-auto analyzer::info_slice(std::string_view       elem_name,
-                          std::vector<ip::index> elements,
-                          const source&          src) -> result<ip::index> {
-    auto& elem{*TRY(comp_.prelude_type(elem_name, u_, src))};
-    auto& slice{comp_.ctx().get_slice(sema::types::mut::CONSTANT, false, elem)};
+auto reflection::info_slice(std::string_view       elem_name,
+                            std::vector<ip::index> elements,
+                            const source&          src) -> result<ip::index> {
+    auto& elem{*TRY(a_.comp_.prelude_type(elem_name, a_.u_, src))};
+    auto& slice{a_.comp_.ctx().get_slice(sema::types::mut::CONSTANT, false, elem)};
     std::vector<stdx::option<ip::index>> items{elements.begin(), elements.end()};
-    return comp_.constants().intern(ip::aggregate_value{std::move(items)}, slice);
+    return a_.comp_.constants().intern(ip::aggregate_value{std::move(items)}, slice);
 }
 
-auto analyzer::info_types(gsl::span<const gsl::not_null<sema::type*>> types) -> ip::index {
-    auto& slice{
-        comp_.ctx().get_slice(sema::types::mut::CONSTANT, false, builtin(sema::type_kind::TYPE))};
+auto reflection::info_types(gsl::span<const gsl::not_null<sema::type*>> types) -> ip::index {
+    auto&                                slice{a_.comp_.ctx().get_slice(
+        sema::types::mut::CONSTANT, false, a_.builtin(sema::type_kind::TYPE))};
     std::vector<stdx::option<ip::index>> items;
     items.reserve(types.size());
-    for (const auto type : types) { items.emplace_back(interned_type(*type)); }
-    return comp_.constants().intern(ip::aggregate_value{std::move(items)}, slice);
+    for (const auto type : types) { items.emplace_back(a_.interned_type(*type)); }
+    return a_.comp_.constants().intern(ip::aggregate_value{std::move(items)}, slice);
 }
 
-auto analyzer::info_name(std::string_view name) -> ip::index {
-    auto& ctx{comp_.ctx()};
+auto reflection::info_name(std::string_view name) -> ip::index {
+    auto& ctx{a_.comp_.ctx()};
     auto& text{ctx.get_slice(sema::types::mut::CONSTANT, false, ctx.get_int(8, false))};
-    return comp_.constants().intern(std::string{name}, text);
+    return a_.comp_.constants().intern(std::string{name}, text);
 }
 
-auto analyzer::info_bool(bool value) -> ip::index {
-    return comp_.constants().intern(value, builtin(sema::type_kind::BOOL));
+auto reflection::info_bool(bool value) -> ip::index {
+    return a_.comp_.constants().intern(value, a_.builtin(sema::type_kind::BOOL));
 }
 
-auto analyzer::info_int(u64 value, sema::type& type) -> ip::index {
-    return intern_int(comp_.constants(), big_int{static_cast<u128>(value)}, type);
+auto reflection::info_int(u64 value, sema::type& type) -> ip::index {
+    return intern_int(a_.comp_.constants(), big_int{static_cast<u128>(value)}, type);
 }
 
-auto analyzer::info_option(std::string_view        type_name,
-                           std::string_view        field,
-                           stdx::option<ip::index> value,
-                           const source&           src) -> result<ip::index> {
-    auto& owner{*TRY(comp_.prelude_type(type_name, u_, src))};
-    TRY(comp_.require_fields(u_, src, owner));
+auto reflection::info_option(std::string_view        type_name,
+                             std::string_view        field,
+                             stdx::option<ip::index> value,
+                             const source&           src) -> result<ip::index> {
+    auto& owner{*TRY(a_.comp_.prelude_type(type_name, a_.u_, src))};
+    TRY(a_.comp_.require_fields(a_.u_, src, owner));
     const auto& st{owner.get_data().as<sema::types::struct_t>()};
     const auto  at{std::ranges::find(st.field_names, field)};
     ASSERT(at != st.field_names.end(), "a prelude info struct declares its optional fields");
     auto& option{st.type_at(static_cast<usize>(at - st.field_names.begin()))};
 
-    auto&      pool{comp_.constants()};
+    auto&      pool{a_.comp_.constants()};
     const auto payload{
-        value.value_or(pool.intern(ip::void_value{}, builtin(sema::type_kind::VOID_)))};
+        value.value_or(pool.intern(ip::void_value{}, a_.builtin(sema::type_kind::VOID_)))};
     return pool.intern(
         ip::union_value{.active_field = value ? "some" : "none", .payload = {payload}}, option);
 }
 
-auto analyzer::info_alignment(std::string_view              type_name,
-                              stdx::option<sema::alignment> alignment,
-                              const source&                 src) -> result<ip::index> {
+auto reflection::info_alignment(std::string_view              type_name,
+                                stdx::option<sema::alignment> alignment,
+                                const source&                 src) -> result<ip::index> {
     const auto bytes{alignment.transform([&](sema::alignment a) {
-        return info_int(sema::to_bytes(a), builtin(sema::type_kind::USIZE));
+        return info_int(sema::to_bytes(a), a_.builtin(sema::type_kind::USIZE));
     })};
     return info_option(type_name, "alignment", bytes, src);
 }
 
-auto analyzer::excluded_of(const sema::valid_range& valid, const sema::type& type) const
+auto reflection::excluded_of(const sema::valid_range& valid, const sema::type& type) const
     -> sema::excluded_values {
     // The excluded values lie just past the valid range on both sides
-    const auto domain{domain_of(type)};
+    const auto domain{a_.domain_of(type)};
     const auto bound{[&](u128 pattern) {
         const std::vector<u64> words{static_cast<u64>(pattern), static_cast<u64>(pattern >> 64)};
         return big_int::from_words(words, domain.bits, domain.is_signed);
@@ -140,13 +148,13 @@ auto analyzer::excluded_of(const sema::valid_range& valid, const sema::type& typ
                                  .hi = bound((valid.start - 1) & valid.mask())};
 }
 
-auto analyzer::info_excludes(stdx::option<sema::valid_range> valid,
-                             sema::type&                     type,
-                             const source&                   src) -> result<ip::index> {
+auto reflection::info_excludes(stdx::option<sema::valid_range> valid,
+                               sema::type&                     type,
+                               const source&                   src) -> result<ip::index> {
     stdx::option<ip::index> range;
     if (valid) {
-        auto&            pool{comp_.constants()};
-        auto&            int_type{builtin(sema::type_kind::COMPTIME_INT)};
+        auto&            pool{a_.comp_.constants()};
+        auto&            int_type{a_.builtin(sema::type_kind::COMPTIME_INT)};
         const auto       excluded{excluded_of(*valid, type)};
         const std::array bounds{
             info_field{"first", intern_int(pool, excluded.lo, int_type)},
@@ -158,11 +166,11 @@ auto analyzer::info_excludes(stdx::option<sema::valid_range> valid,
     return info_option("StructFieldInfo", "excludes", range, src);
 }
 
-auto analyzer::type_info(sema::type&                                    type,
-                         stdx::option<const sema::resolved_attributes&> declared,
-                         const source&                                  src) -> result<ip::index> {
-    auto&      ctx{comp_.ctx()};
-    auto&      usize_type{builtin(sema::type_kind::USIZE)};
+auto reflection::type_info(sema::type&                                    type,
+                           stdx::option<const sema::resolved_attributes&> declared,
+                           const source& src) -> result<ip::index> {
+    auto&      ctx{a_.comp_.ctx()};
+    auto&      usize_type{a_.builtin(sema::type_kind::USIZE)};
     auto&      u16_type{ctx.get_int(16, false)};
     const auto int_info{[&](u64 bits, bool is_signed) -> result<ip::index> {
         const std::array fields{
@@ -176,7 +184,7 @@ auto analyzer::type_info(sema::type&                                    type,
                                 sema::type&                   child,
                                 stdx::option<sema::alignment> alignment) -> result<ip::index> {
         const std::array fields{
-            info_field{"child", interned_type(child)},
+            info_field{"child", a_.interned_type(child)},
             info_field{"is_mut", info_bool(!type.is_constant())},
             info_field{"is_volatile", info_bool(type.is_volatile())},
             info_field{"alignment", TRY(info_alignment("PointerInfo", alignment, src))},
@@ -188,7 +196,8 @@ auto analyzer::type_info(sema::type&                                    type,
     case sema::type_kind::INT:
         return int_info(sema::int_width(type), sema::is_signed_integer(type));
     case sema::type_kind::ISIZE:
-    case sema::type_kind::USIZE: return int_info(comp_.ptr_bits(), sema::is_signed_integer(type));
+    case sema::type_kind::USIZE:
+        return int_info(a_.comp_.ptr_bits(), sema::is_signed_integer(type));
     case sema::type_kind::COMPTIME_INT: return info_union("comptime_int", stdx::none, src);
     case sema::type_kind::F16:
     case sema::type_kind::F32:
@@ -216,7 +225,7 @@ auto analyzer::type_info(sema::type&                                    type,
     case sema::type_kind::SLICE: {
         const auto&      slice{type.get_data().as<sema::types::slice>()};
         const std::array fields{
-            info_field{"child", interned_type(slice.underlying)},
+            info_field{"child", a_.interned_type(slice.underlying)},
             info_field{"sentinel", info_bool(slice.null_terminated)},
             info_field{"is_mut", info_bool(!type.is_constant())},
             info_field{"is_volatile", info_bool(type.is_volatile())},
@@ -227,7 +236,7 @@ auto analyzer::type_info(sema::type&                                    type,
     case sema::type_kind::ARRAY: {
         const auto&      arr{type.get_data().as<sema::types::array>()};
         const std::array fields{
-            info_field{"child", interned_type(arr.underlying)},
+            info_field{"child", a_.interned_type(arr.underlying)},
             info_field{"len", info_int(arr.len, usize_type)},
             info_field{"sentinel", info_bool(arr.null_terminated)},
             info_field{"is_volatile", info_bool(type.is_volatile())},
@@ -237,7 +246,7 @@ auto analyzer::type_info(sema::type&                                    type,
     case sema::type_kind::VECTOR: {
         const auto&      vec{type.get_data().as<sema::types::vector>()};
         const std::array fields{
-            info_field{"child", interned_type(vec.underlying)},
+            info_field{"child", a_.interned_type(vec.underlying)},
             info_field{"len", info_int(vec.len, usize_type)},
         };
         return info_union("vector", TRY(info_struct("VectorInfo", fields, src)), src);
@@ -252,14 +261,14 @@ auto analyzer::type_info(sema::type&                                    type,
     }
 }
 
-auto analyzer::function_info(sema::type&                                    type,
-                             stdx::option<const sema::resolved_attributes&> declared,
-                             const source& src) -> result<ip::index> {
+auto reflection::function_info(sema::type&                                    type,
+                               stdx::option<const sema::resolved_attributes&> declared,
+                               const source& src) -> result<ip::index> {
     const auto&            fn{type.get_data().as<sema::types::function>()};
     std::vector<ip::index> params;
-    for (const auto param : fn.params) { params.emplace_back(interned_type(*param)); }
-    auto& type_type{builtin(sema::type_kind::TYPE)};
-    auto& params_type{comp_.ctx().get_slice(sema::types::mut::CONSTANT, false, type_type)};
+    for (const auto param : fn.params) { params.emplace_back(a_.interned_type(*param)); }
+    auto& type_type{a_.builtin(sema::type_kind::TYPE)};
+    auto& params_type{a_.comp_.ctx().get_slice(sema::types::mut::CONSTANT, false, type_type)};
     std::vector<stdx::option<ip::index>> items{params.begin(), params.end()};
 
     const auto       attrs{declared ? *declared : sema::resolved_attributes{}};
@@ -267,8 +276,8 @@ auto analyzer::function_info(sema::type&                                    type
     const auto       visibility{attrs.visibility.value_or(ast::symbol_visibility::DEFAULT)};
     const std::array fields{
         info_field{"params",
-                   comp_.constants().intern(ip::aggregate_value{std::move(items)}, params_type)},
-        info_field{"return_type", interned_type(fn.return_type)},
+                   a_.comp_.constants().intern(ip::aggregate_value{std::move(items)}, params_type)},
+        info_field{"return_type", a_.interned_type(fn.return_type)},
         info_field{"variadic", info_bool(fn.is_variadic)},
         info_field{"has_self", info_bool(fn.has_self)},
         info_field{"callconv",
@@ -287,10 +296,10 @@ auto analyzer::function_info(sema::type&                                    type
     return info_union("function", TRY(info_struct("FnInfo", fields, src)), src);
 }
 
-auto analyzer::enum_info(sema::type& type, const source& src) -> result<ip::index> {
-    TRY(comp_.require_fields(u_, src, type));
+auto reflection::enum_info(sema::type& type, const source& src) -> result<ip::index> {
+    TRY(a_.comp_.require_fields(a_.u_, src, type));
     const auto& en{type.get_data().as<sema::types::enum_t>()};
-    const auto  n{comp_.nominal_of(type)};
+    const auto  n{a_.comp_.nominal_of(type)};
     ASSERT(n, "Sema declares every nominal type it reaches");
 
     std::vector<ip::index> fields;
@@ -298,34 +307,36 @@ auto analyzer::enum_info(sema::type& type, const source& src) -> result<ip::inde
         const std::array field{
             info_field{"name", info_name(en.variant_names[i])},
             info_field{"value",
-                       intern_int(comp_.constants(),
+                       intern_int(a_.comp_.constants(),
                                   n->enum_values[i],
-                                  builtin(sema::type_kind::COMPTIME_INT))},
+                                  a_.builtin(sema::type_kind::COMPTIME_INT))},
         };
         fields.emplace_back(TRY(info_struct("EnumFieldInfo", field, src)));
     }
 
     std::vector<stdx::option<ip::index>> sources;
-    for (const auto source : en.merged_from) { sources.emplace_back(interned_type(*source)); }
-    auto& types_type{
-        comp_.ctx().get_slice(sema::types::mut::CONSTANT, false, builtin(sema::type_kind::TYPE))};
+    for (const auto source : en.merged_from) { sources.emplace_back(a_.interned_type(*source)); }
+    auto& types_type{a_.comp_.ctx().get_slice(
+        sema::types::mut::CONSTANT, false, a_.builtin(sema::type_kind::TYPE))};
 
     const std::array info{
-        info_field{"tag_type", interned_type(en.underlying)},
+        info_field{"tag_type", a_.interned_type(en.underlying)},
         info_field{"fields", TRY(info_slice("EnumFieldInfo", std::move(fields), src))},
         info_field{"exhaustive", info_bool(!en.non_exhaustive)},
-        info_field{"merged_from",
-                   comp_.constants().intern(ip::aggregate_value{std::move(sources)}, types_type)},
+        info_field{
+            "merged_from",
+            a_.comp_.constants().intern(ip::aggregate_value{std::move(sources)}, types_type)},
     };
     return info_union("enum", TRY(info_struct("EnumInfo", info, src)), src);
 }
 
-auto analyzer::struct_info(sema::type& type, const source& src) -> result<ip::index> {
-    TRY(comp_.require_fields(u_, src, type));
+auto reflection::struct_info(sema::type& type, const source& src) -> result<ip::index> {
+    TRY(a_.comp_.require_fields(a_.u_, src, type));
     const auto& st{type.get_data().as<sema::types::struct_t>()};
-    auto&       ctx{comp_.ctx()};
-    auto& opaque_ptr{ctx.get_pointer(sema::types::mut::CONSTANT, builtin(sema::type_kind::OPAQUE))};
-    auto& pool{comp_.constants()};
+    auto&       ctx{a_.comp_.ctx()};
+    auto&       opaque_ptr{
+        ctx.get_pointer(sema::types::mut::CONSTANT, a_.builtin(sema::type_kind::OPAQUE))};
+    auto& pool{a_.comp_.constants()};
 
     std::vector<ip::index> fields;
     for (usize i{0}; i < st.field_names.size(); ++i) {
@@ -335,7 +346,7 @@ auto analyzer::struct_info(sema::type& type, const source& src) -> result<ip::in
         })};
         const std::array field{
             info_field{"name", info_name(st.field_names[i])},
-            info_field{"type", interned_type(st.type_at(i))},
+            info_field{"type", a_.interned_type(st.type_at(i))},
             info_field{"default_value",
                        TRY(info_option("StructFieldInfo", "default_value", pointer, src))},
             info_field{"alignment",
@@ -352,7 +363,7 @@ auto analyzer::struct_info(sema::type& type, const source& src) -> result<ip::in
     }
 
     // Only a packed struct has a backing integer
-    const auto bits{st.is_packed ? sema::packed_backing_bits(st, comp_.ptr_bits()) : stdx::none};
+    const auto bits{st.is_packed ? sema::packed_backing_bits(st, a_.comp_.ptr_bits()) : stdx::none};
     const auto backing{bits.transform([&](u32 b) { return info_int(b, ctx.get_int(32, false)); })};
     const std::array info{
         info_field{"fields", TRY(info_slice("StructFieldInfo", std::move(fields), src))},
@@ -365,15 +376,15 @@ auto analyzer::struct_info(sema::type& type, const source& src) -> result<ip::in
     return info_union("struct", TRY(info_struct("StructInfo", info, src)), src);
 }
 
-auto analyzer::union_info(sema::type& type, const source& src) -> result<ip::index> {
-    TRY(comp_.require_fields(u_, src, type));
+auto reflection::union_info(sema::type& type, const source& src) -> result<ip::index> {
+    TRY(a_.comp_.require_fields(a_.u_, src, type));
     const auto& ut{type.get_data().as<sema::types::union_t>()};
 
     std::vector<ip::index> fields;
     for (usize i{0}; i < ut.field_names.size(); ++i) {
         const std::array field{
             info_field{"name", info_name(ut.field_names[i])},
-            info_field{"type", interned_type(ut.type_at(i))},
+            info_field{"type", a_.interned_type(ut.type_at(i))},
             info_field{"markers",
                        info_types(i < ut.field_markers.size()
                                       ? ut.field_markers[i]
@@ -388,29 +399,29 @@ auto analyzer::union_info(sema::type& type, const source& src) -> result<ip::ind
         info_field{"is_extern", info_bool(ut.is_c_abi)},
         info_field{"is_packed", info_bool(ut.is_packed)},
         info_field{"tagged", info_bool(!ut.is_untagged)},
-        info_field{
-            "tag_type",
-            TRY(info_option("UnionInfo",
-                            "tag_type",
-                            ut.tag_enum.transform([&](sema::type& t) { return interned_type(t); }),
-                            src))},
+        info_field{"tag_type",
+                   TRY(info_option(
+                       "UnionInfo",
+                       "tag_type",
+                       ut.tag_enum.transform([&](sema::type& t) { return a_.interned_type(t); }),
+                       src))},
     };
     return info_union("union", TRY(info_struct("UnionInfo", info, src)), src);
 }
 
-auto analyzer::field_default_value(sema::type& type, usize index, const source& src)
+auto reflection::field_default_value(sema::type& type, usize index, const source& src)
     -> result<stdx::option<ip::index>> {
     // A default that can't be folded reports none
-    const auto defaults{TRY(field_defaults(type))};
+    const auto defaults{TRY(initializers{a_}.field_defaults(type))};
     if (index >= defaults.size() || !defaults[index].present()) { return stdx::none; }
-    const auto scope{comptime_scope()};
-    const auto value{field_default(type, index, defaults[index], src)};
+    const auto scope{a_.comptime_scope()};
+    const auto value{initializers{a_}.field_default(type, index, defaults[index], src)};
     if (!value) { return stdx::none; }
 
-    return comptime_value(*value);
+    return a_.comptime_value(*value);
 }
 
-auto analyzer::generic_attributes(generic_fn& g, const source& src)
+auto reflection::generic_attributes(generic_fn& g, const source& src)
     -> result<sema::resolved_attributes> {
     if (g.attributes) { return *g.attributes; }
     const auto&   m{*g.owner->uir};
@@ -426,26 +437,27 @@ auto analyzer::generic_attributes(generic_fn& g, const source& src)
         record_reader item{m, m.data_of(inst).pl.extra};
         const auto    kind{static_cast<ast::attribute_kind>(item.u32_field())};
         if ((item.skip_refs().u32_field() & flags::ATTR_READS_PARAMS) == 0) { continue; }
-        return comp_.report(u_,
-                            src,
-                            sema::error::ILLEGAL_ATTRIBUTE,
-                            fmt::format("Attribute '{}' depends on the function's parameters, so "
-                                        "it has a value only within an instantiation",
-                                        ast::attribute_spec_of(kind).name));
+        return a_.comp_.report(
+            a_.u_,
+            src,
+            sema::error::ILLEGAL_ATTRIBUTE,
+            fmt::format("Attribute '{}' depends on the function's parameters, so "
+                        "it has a value only within an instantiation",
+                        ast::attribute_spec_of(kind).name));
     }
 
-    analyzer sig{comp_, *g.owner};
+    analyzer sig{a_.comp_, *g.owner};
     sig.enter(member_context{.captures      = g.captures,
                              .pack_captures = g.pack_captures,
                              .self_type     = g.self_type,
                              .scope         = g.scope,
                              .impl          = g.impl});
     const auto& d{m.decl_at(g.decl)};
-    auto        folded{TRY(sig.fold_attributes(attrs,
-                                               {.target      = ast::attribute_target::FN,
-                                                .declared_by = declares_literal(m, d, g.func)
-                                                                   ? stdx::option<const decl&>{d}
-                                                                   : stdx::none}))};
+    auto        folded{TRY(attributes{sig}.fold_attributes(
+        attrs,
+        {.target = ast::attribute_target::FN,
+         .declared_by =
+             declares_literal(m, d, g.func) ? stdx::option<const decl&>{d} : stdx::none}))};
 
     // A body that starts with `@branchHint(.cold)` makes its function cold
     folded.cold = sig.branch_hint_of(body) == ast::branch_hint::COLD;
@@ -453,9 +465,10 @@ auto analyzer::generic_attributes(generic_fn& g, const source& src)
     return folded;
 }
 
-auto analyzer::builtin_type_info(gsl::span<const ref> args, const source& src) -> result<operand> {
-    TRY(expect_arity(args, 1, src));
-    const auto value{TRY(resolve_value(args.front(), src))};
+auto reflection::builtin_type_info(gsl::span<const ref> args, const source& src)
+    -> result<operand> {
+    TRY(a_.expect_arity(args, 1, src));
+    const auto value{TRY(a_.resolve_value(args.front(), src))};
 
     // A function passed by name reflects its declaration's attributes too
     if (const auto fn{value.as_opt<function_ref>()}) {
@@ -469,11 +482,11 @@ auto analyzer::builtin_type_info(gsl::span<const ref> args, const source& src) -
             const auto body{rec.body_field()};
             rec.skip_u32().skip_u32();
             const auto attrs{rec.body_field()};
-            analyzer   sig{comp_, *f.owner};
+            analyzer   sig{a_.comp_, *f.owner};
             sig.enter(
                 member_context{.captures = f.captures, .self_type = f.self_type, .scope = f.scope});
             const auto& d{m.decl_at(f.decl)};
-            auto        folded{TRY(sig.fold_attributes(
+            auto        folded{TRY(attributes{sig}.fold_attributes(
                 attrs,
                 {.target       = ast::attribute_target::FN,
                  .returns_void = f.return_type->get_kind() == sema::type_kind::VOID_,
@@ -494,17 +507,18 @@ auto analyzer::builtin_type_info(gsl::span<const ref> args, const source& src) -
     // A generic inside its own instance reflects that instance's attributes
     if (const auto generic{value.as_opt<generic_ref>()}) {
         auto&      g{*generic->fn};
-        const bool own_instance{fn_ && fn_->owner.get() == g.owner.get() && fn_->func == g.func};
-        if (own_instance && fn_->attributes) {
-            return operand{TRY(type_info(*fn_->type, *fn_->attributes, src))};
+        const bool own_instance{a_.fn_ && a_.fn_->owner.get() == g.owner.get() &&
+                                a_.fn_->func == g.func};
+        if (own_instance && a_.fn_->attributes) {
+            return operand{TRY(type_info(*a_.fn_->type, *a_.fn_->attributes, src))};
         }
 
-        const auto attrs{TRY(generic_attributes(g, arg_src(src, 0).value_or(src)))};
-        auto&      type{*TRY(comp_.generic_value_type(g))};
+        const auto attrs{TRY(generic_attributes(g, a_.arg_src(src, 0).value_or(src)))};
+        auto&      type{*TRY(a_.comp_.generic_value_type(g))};
         return operand{TRY(type_info(type, attrs, src))};
     }
 
-    auto& type{*TRY(denoted_type(value, src))};
+    auto& type{*TRY(a_.denoted_type(value, src))};
     return operand{TRY(type_info(type, stdx::none, src))};
 }
 

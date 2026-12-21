@@ -20,6 +20,7 @@
 #include <fmt/format.h>
 #include <fmt/ostream.h>
 #include <gsl/pointers>
+#include <gsl/span>
 #include <stdx/assert.hh>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
@@ -31,6 +32,7 @@
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/stdlib.hh"
+#include "compiler/sema/index.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/lsp/builtin_file.hh"
 #include "driver/cmd/lsp/cfg_hints.hh"
@@ -60,6 +62,7 @@
 #include "driver/cmd/lsp/request_pool.hh"
 #include "driver/cmd/lsp/rpc.hh"
 #include "driver/cmd/lsp/semantic_tokens.hh"
+#include "driver/cmd/lsp/server_log.hh"
 #include "driver/cmd/lsp/signature_help.hh"
 #include "driver/cmd/lsp/snapshot.hh"
 #include "driver/cmd/lsp/source_actions.hh"

@@ -3,11 +3,9 @@
 #include <string>
 #include <string_view>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
-#include <stdx/types.hh>
 
 #include "compiler/module/module.hh"
 #include "compiler/module/overlay_loader.hh"

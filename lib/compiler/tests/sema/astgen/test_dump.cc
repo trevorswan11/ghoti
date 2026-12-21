@@ -2,7 +2,6 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/base.h>
-#include <fmt/format.h>
 
 #include "helpers/astgen.hh"
 

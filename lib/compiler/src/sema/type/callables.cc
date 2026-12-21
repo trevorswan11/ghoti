@@ -3,6 +3,8 @@
 #include <gsl/pointers>
 #include <stdx/option.hh>
 
+#include "compiler/sema/type.hh"
+
 namespace ghoti::sema {
 
 auto signature_of(const type& fn_value_type) noexcept -> stdx::option<const types::function&> {

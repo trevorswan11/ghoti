@@ -3,18 +3,17 @@
 #include <iostream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <gsl/util>
 #include <stdx/option.hh>
-#include <stdx/types.hh>
 
 #include "compiler/module/overlay_loader.hh"
 #include "compiler/module/parse_cache.hh"
 #include "driver/cmd/lsp/base_layer.hh"
-#include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/snapshot.hh"
 #include "support/env.hh"
 #include "support/tempfile.hh"

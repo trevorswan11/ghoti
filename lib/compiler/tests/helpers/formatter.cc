@@ -5,10 +5,12 @@
 #include <string>
 #include <string_view>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <stdx/types.hh>
 
+#include "compiler/arena.hh"
 #include "compiler/ast/dumper.hh"
 #include "compiler/ast/formatter.hh"
 #include "compiler/syntax/doc.hh"

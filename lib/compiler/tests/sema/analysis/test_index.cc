@@ -5,14 +5,17 @@
 #include <utility>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <gsl/pointers>
+#include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
 #include "compiler/ast/expression.hh"
+#include "compiler/ast/id.hh"
 #include "compiler/module/memory_loader.hh"
 #include "compiler/module/module.hh"
 #include "compiler/sema/declaration.hh"

@@ -6,7 +6,6 @@
 #include <string_view>
 #include <vector>
 
-#include <gsl/span>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>

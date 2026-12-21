@@ -1,11 +1,13 @@
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <string>
 #include <system_error>
 #include <utility>
 
 #include <fmt/format.h>
 #include <stdx/result.hh>
+#include <stdx/utility.hh>
 
 #include "driver/clap/error.hh"
 #include "driver/cmd/package.hh"

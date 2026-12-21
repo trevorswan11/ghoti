@@ -1,3 +1,5 @@
+#include "conformance.hh"
+
 #include <algorithm>
 #include <string>
 #include <string_view>
@@ -6,17 +8,23 @@
 #include <fmt/format.h>
 #include <gsl/pointers>
 #include <gsl/span>
+#include <gsl/util>
+#include <stdx/assert.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "attributes.hh"
+#include "bounded_bodies.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/helpers.hh"
+#include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/operand.hh"
+#include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/fixes.hh"
 #include "compiler/sema/type.hh"
@@ -25,6 +33,10 @@
 #include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
+#include "dyn.hh"
+#include "impls.hh"
+#include "support/diagnostic.hh"
+#include "types.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -169,22 +181,23 @@ namespace {
 
 } // namespace
 
-auto compilation::check_impls(sema::type&                                    target,
-                              stdx::option<sema::type&>                      iface,
-                              gsl::span<const gsl::not_null<impl_instance*>> applied) -> void {
+auto comp::conformance::check_impls(sema::type&                                    target,
+                                    stdx::option<sema::type&>                      iface,
+                                    gsl::span<const gsl::not_null<impl_instance*>> applied)
+    -> void {
     // A check may apply the impls again, which it then has nothing left to do for
     const impl_group_key checked{.target = &target, .interface = iface};
-    if (!checked_impls_.insert(checked).second) { return; }
-    auto& ctx{ctx_};
+    if (!c_.checked_impls_.insert(checked).second) { return; }
+    auto& ctx{c_.ctx_};
 
     // A parent that checked this type reported what its own impls get wrong
-    const bool again{inherited_checks_.contains(checked)};
+    const bool again{c_.inherited_checks_.contains(checked)};
     const auto reported{[&](const impl_instance& impl) { return again && impl.sealed; }};
     if (std::ranges::all_of(applied, [&](const auto impl) { return reported(*impl); })) { return; }
 
     // An impl belongs to the module that declares its interface or its target
     const auto home{[&](sema::type& t) -> const unit* {
-        const auto n{nominal_of(t)};
+        const auto n{c_.nominal_of(t)};
         return n ? n->owner.get() : nullptr;
     }};
     for (const auto impl : applied) {
@@ -194,17 +207,17 @@ auto compilation::check_impls(sema::type&                                    tar
         const auto& at{u.uir->src_of(impl->entry->inst)};
         // An anonymous struct has no name of its own for an impl to be written against
         if (sema::anonymous_struct_of(*impl->target) && impl->params.empty()) {
-            DISCARD(report(u,
-                           at,
-                           sema::error::ORPHAN_IMPL,
-                           "An anonymous struct can't be an impl's target; declare a named "
-                           "struct with these fields"));
+            DISCARD(c_.report(u,
+                              at,
+                              sema::error::ORPHAN_IMPL,
+                              "An anonymous struct can't be an impl's target; declare a named "
+                              "struct with these fields"));
             continue;
         }
         // Every module shares a tuple's type, so only its interface's module may implement it
         const bool tuple{sema::is_tuple(*impl->target)};
         if (impl->interface && !target_here && home(*impl->interface) != &u) {
-            DISCARD(report(
+            DISCARD(c_.report(
                 u,
                 at,
                 sema::error::ORPHAN_IMPL,
@@ -212,7 +225,7 @@ auto compilation::check_impls(sema::type&                                    tar
                         "interface; wrap the tuple in a named struct to implement it here"
                       : "`impl I for T` is only allowed in the module that declares `I` or `T`"));
         } else if (!impl->interface && !target_here) {
-            DISCARD(report(
+            DISCARD(c_.report(
                 u,
                 at,
                 sema::error::ORPHAN_IMPL,
@@ -227,20 +240,20 @@ auto compilation::check_impls(sema::type&                                    tar
         if (!later.interface || reported(later)) { continue; }
         for (usize j{0}; j < i; ++j) {
             if (!applied[j]->interface || &*applied[j]->interface != &*later.interface ||
-                overlapping_.contains({applied[j]->entry.get(), later.entry.get()})) {
+                c_.overlapping_.contains({applied[j]->entry.get(), later.entry.get()})) {
                 continue;
             }
             const auto& u{*later.entry->owner};
             const auto& first{*applied[j]->entry->owner};
-            DISCARD(report(u,
-                           u.uir->src_of(later.entry->inst),
-                           sema::error::DUPLICATE_IMPL,
-                           fmt::format("`{}` already implements `{}`",
-                                       ctx.type_display_name(target),
-                                       ctx.type_display_name(*later.interface)),
-                           located_note(first,
-                                        first.uir->src_of(applied[j]->entry->inst),
-                                        "the first impl is here")));
+            DISCARD(c_.report(u,
+                              u.uir->src_of(later.entry->inst),
+                              sema::error::DUPLICATE_IMPL,
+                              fmt::format("`{}` already implements `{}`",
+                                          ctx.type_display_name(target),
+                                          ctx.type_display_name(*later.interface)),
+                              c_.located_note(first,
+                                              first.uir->src_of(applied[j]->entry->inst),
+                                              "the first impl is here")));
             break;
         }
     }
@@ -252,7 +265,7 @@ auto compilation::check_impls(sema::type&                                    tar
         decl_id                    decl;
     };
     std::vector<member_name> names;
-    if (const auto n{nominal_of(target)}) {
+    if (const auto n{c_.nominal_of(target)}) {
         if (const auto ns{n->owner->uir->namespace_of(n->inst)}) {
             for (const auto decl : ns->decls) {
                 names.emplace_back<member_name>(
@@ -264,7 +277,7 @@ auto compilation::check_impls(sema::type&                                    tar
 
     // A field already resolved names each value's part, which a method of that name would hide
     const auto fields{[&] -> std::vector<std::string_view> {
-        const auto n{nominal_of(target)};
+        const auto n{c_.nominal_of(target)};
         if (!n || n->state != nominal_state::RESOLVED) { return {}; }
         if (const auto st{target.get_data().as_opt<sema::types::struct_t>()}) {
             return {st->field_names.begin(), st->field_names.end()};
@@ -280,9 +293,9 @@ auto compilation::check_impls(sema::type&                                    tar
         const auto  ns{m.namespace_of(impl->entry->inst)};
         if (!ns) { continue; }
         // An impl already reported still gives its names, which a new impl's may share
-        const auto before{diagnostics_.size()};
+        const auto before{c_.diagnostics_.size()};
         const auto quiet{gsl::finally([&] {
-            if (reported(*impl)) { DISCARD(diagnostics_.split_off(before)); }
+            if (reported(*impl)) { DISCARD(c_.diagnostics_.split_off(before)); }
         })};
         for (const auto decl : ns->decls) {
             const auto name{m.string(m.decl_at(decl).name)};
@@ -293,42 +306,42 @@ auto compilation::check_impls(sema::type&                                    tar
                 const auto earlier{std::ranges::find(own, name, &member_name::name)};
                 if (earlier == own.end()) { continue; }
                 const auto& owner{*earlier->owner};
-                DISCARD(
-                    report(u,
-                           source{*m.decl_at(decl).node},
-                           sema::error::DUPLICATE_MEMBER,
-                           fmt::format("`{}` is already a member of `{}`, which meets `{}` itself; "
-                                       "remove one of them",
-                                       name,
-                                       ctx.type_display_name(target),
-                                       ctx.type_display_name(*impl->interface)),
-                           located_note(owner,
-                                        source{*owner.uir->decl_at(earlier->decl).node},
-                                        "the type's own member is here")));
+                DISCARD(c_.report(
+                    u,
+                    source{*m.decl_at(decl).node},
+                    sema::error::DUPLICATE_MEMBER,
+                    fmt::format("`{}` is already a member of `{}`, which meets `{}` itself; "
+                                "remove one of them",
+                                name,
+                                ctx.type_display_name(target),
+                                ctx.type_display_name(*impl->interface)),
+                    c_.located_note(owner,
+                                    source{*owner.uir->decl_at(earlier->decl).node},
+                                    "the type's own member is here")));
                 continue;
             }
             if (std::ranges::contains(fields, name)) {
-                DISCARD(report(u,
-                               source{*m.decl_at(decl).node},
-                               sema::error::DUPLICATE_MEMBER,
-                               fmt::format("`{}` is already a field of `{}`, which a method of "
-                                           "that name would hide",
-                                           name,
-                                           ctx.type_display_name(target))));
+                DISCARD(c_.report(u,
+                                  source{*m.decl_at(decl).node},
+                                  sema::error::DUPLICATE_MEMBER,
+                                  fmt::format("`{}` is already a field of `{}`, which a method of "
+                                              "that name would hide",
+                                              name,
+                                              ctx.type_display_name(target))));
                 continue;
             }
             if (const auto earlier{std::ranges::find(names, name, &member_name::name)};
                 earlier != names.end()) {
                 const auto& owner{*earlier->owner};
-                DISCARD(report(u,
-                               source{*m.decl_at(decl).node},
-                               sema::error::DUPLICATE_MEMBER,
-                               fmt::format("`{}` is already a member of `{}`",
-                                           name,
-                                           ctx.type_display_name(target)),
-                               located_note(owner,
-                                            source{*owner.uir->decl_at(earlier->decl).node},
-                                            "the other member is here")));
+                DISCARD(c_.report(u,
+                                  source{*m.decl_at(decl).node},
+                                  sema::error::DUPLICATE_MEMBER,
+                                  fmt::format("`{}` is already a member of `{}`",
+                                              name,
+                                              ctx.type_display_name(target)),
+                                  c_.located_note(owner,
+                                                  source{*owner.uir->decl_at(earlier->decl).node},
+                                                  "the other member is here")));
                 continue;
             }
             names.emplace_back<member_name>({name, &u, decl});
@@ -340,40 +353,40 @@ auto compilation::check_impls(sema::type&                                    tar
     }
 }
 
-auto compilation::check_interface(nominal& iface) -> void {
+auto comp::conformance::check_interface(nominal& iface) -> void {
     const auto& m{*iface.owner->uir};
 
     // An interface reaching itself through its requirements could never be implemented
     std::vector<gsl::not_null<nominal*>> pending;
     std::vector<gsl::not_null<nominal*>> seen;
     for (const auto& required : interface_requirements(iface)) {
-        if (const auto n{nominal_of(*required.type)}) { pending.emplace_back(n.get()); }
+        if (const auto n{c_.nominal_of(*required.type)}) { pending.emplace_back(n.get()); }
     }
     while (!pending.empty()) {
         auto& next{*pending.back()};
         pending.pop_back();
         if (&next == &iface) {
-            DISCARD(report(*iface.owner,
-                           m.src_of(iface.inst),
-                           sema::error::CYCLIC_DEPENDENCY,
-                           fmt::format("`{}` requires itself through its requirements",
-                                       ctx_.type_display_name(*iface.type))));
+            DISCARD(c_.report(*iface.owner,
+                              m.src_of(iface.inst),
+                              sema::error::CYCLIC_DEPENDENCY,
+                              fmt::format("`{}` requires itself through its requirements",
+                                          c_.ctx_.type_display_name(*iface.type))));
             break;
         }
         if (std::ranges::contains(seen, gsl::not_null{&next})) { continue; }
         seen.emplace_back(&next);
         for (const auto& required : interface_requirements(next)) {
-            if (const auto n{nominal_of(*required.type)}) { pending.emplace_back(n.get()); }
+            if (const auto n{c_.nominal_of(*required.type)}) { pending.emplace_back(n.get()); }
         }
     }
 
-    for (const auto& method : interface_methods(iface)) {
-        analyzer sig{*this, *iface.owner};
+    for (const auto& method : comp::dyn{c_}.interface_methods(iface)) {
+        analyzer sig{c_, *iface.owner};
         sig.enter(iface);
         record_reader shape{m, m.data_of(method.func).pl.extra};
         shape.skip_body().skip_body().skip_body().skip_u32();
         if ((shape.u32_field() & flags::BODYLESS) != 0) {
-            sig.check_bodyless_attributes(method.attrs);
+            attributes{sig}.check_bodyless_attributes(method.attrs);
         }
 
         // A method reading associated items is typed only for an impl that binds them
@@ -394,7 +407,7 @@ auto compilation::check_interface(nominal& iface) -> void {
                 if (body.empty() || names_this(body)) { return stdx::none; }
                 const auto type{sig.signature_type(body, at)};
                 if (!type) { return stdx::none; }
-                DISCARD(sig.check_storable(**type, at));
+                DISCARD(type_checks{sig}.check_storable(**type, at));
                 return stdx::option<sema::type&>{**type};
             }};
         // A generic method's types depend on what each call binds
@@ -412,50 +425,51 @@ auto compilation::check_interface(nominal& iface) -> void {
 
             // A later type may ask a parameter's type but never its value, and `self`'s type is
             // the implementer's, which nothing here can name
-            auto& bound{type ? *type : ctx_.get_builtin_resolved_type(sema::type_kind::VOID_)};
+            auto& bound{type ? *type : c_.ctx_.get_builtin_resolved_type(sema::type_kind::VOID_)};
             sig.bind(param, operand{gir::value{gir::local_id{}, bound}});
         }
         check(ret, m.src_of(method.func));
     }
 }
 
-auto compilation::interface_requirements(nominal& iface) -> gsl::span<const interface_requirement> {
-    if (const auto known{requirements_.find(&iface)}; known != requirements_.end()) {
+auto comp::conformance::interface_requirements(nominal& iface)
+    -> gsl::span<const interface_requirement> {
+    if (const auto known{c_.requirements_.find(&iface)}; known != c_.requirements_.end()) {
         return known->second;
     }
 
     // Recorded before evaluating, so a requirement naming this interface back finds an answer
-    requirements_.emplace(&iface, std::vector<interface_requirement>{});
+    c_.requirements_.emplace(&iface, std::vector<interface_requirement>{});
     const auto&                        m{*iface.owner->uir};
     std::vector<interface_requirement> types;
     for (const auto body : requirement_bodies(m, iface.inst)) {
         if (body.empty()) { continue; }
         const auto& at{m.src_of(body.back())};
-        analyzer    a{*this, *iface.owner};
+        analyzer    a{c_, *iface.owner};
         a.enter(iface);
         const auto type{a.eval_type(body, at)};
         if (!type) { continue; }
         if ((*type)->get_kind() != sema::type_kind::INTERFACE) {
-            DISCARD(report(*iface.owner,
-                           at,
-                           sema::error::TYPE_MISMATCH,
-                           fmt::format("`{}` is not an interface; an interface can only require "
-                                       "interfaces",
-                                       ctx_.type_display_name(**type))));
+            DISCARD(c_.report(*iface.owner,
+                              at,
+                              sema::error::TYPE_MISMATCH,
+                              fmt::format("`{}` is not an interface; an interface can only require "
+                                          "interfaces",
+                                          c_.ctx_.type_display_name(**type))));
             continue;
         }
         types.emplace_back<interface_requirement>({.type = *type, .at = at});
     }
 
     // Evaluating may have added other interfaces, so the entry is found again
-    auto& stored{requirements_[&iface]};
+    auto& stored{c_.requirements_[&iface]};
     stored = std::move(types);
     return stored;
 }
 
-auto compilation::comparison_of(const sema::type& iface) -> stdx::option<comparison> {
-    const auto n{nominal_of(iface)};
-    if (!n || !is_prelude_source(*n->owner) || !n->declaring_decl) { return stdx::none; }
+auto comp::conformance::comparison_of(const sema::type& iface) -> stdx::option<comparison> {
+    const auto n{c_.nominal_of(iface)};
+    if (!n || !c_.is_prelude_source(*n->owner) || !n->declaring_decl) { return stdx::none; }
     const auto& m{*n->owner->uir};
     const auto  name{m.string(m.decl_at(*n->declaring_decl).name)};
     if (name == "PartialEquatable") { return comparison::PARTIAL_EQUATABLE; }
@@ -465,12 +479,13 @@ auto compilation::comparison_of(const sema::type& iface) -> stdx::option<compari
     return stdx::none;
 }
 
-auto compilation::implements(sema::type& target, sema::type& iface) -> result<bool> {
+auto comp::conformance::implements(sema::type& target, sema::type& iface) -> result<bool> {
     // A stand-in implements exactly its bounds, and a type built from one what the clause says
-    if (const auto info{stand_in_of(target)}) {
+    if (const auto info{comp::bounded_bodies{c_}.stand_in_of(target)}) {
         return std::ranges::contains(info->bounds, gsl::not_null{&iface});
     }
-    if (checking_bounds() && std::ranges::any_of(stand_in_facts_, [&](const stand_in_fact& f) {
+    if (c_.checking_bounds() &&
+        std::ranges::any_of(c_.stand_in_facts_, [&](const stand_in_fact& f) {
             return f.iface.get() == &iface && sema::is_same_unqualified(*f.subject, target);
         })) {
         return true;
@@ -522,7 +537,7 @@ auto compilation::implements(sema::type& target, sema::type& iface) -> result<bo
         if (std::ranges::contains(seen, gsl::not_null{&wanted})) { continue; }
         seen.emplace_back(&wanted);
 
-        const bool direct{TRY(impl_for(target, wanted)).has_value()};
+        const bool direct{TRY(comp::impls{c_}.impl_for(target, wanted)).has_value()};
 
         // A required comparison interface may hold with no impl, as `Equatable` does for `u8`
         if (!direct) {
@@ -531,7 +546,7 @@ auto compilation::implements(sema::type& target, sema::type& iface) -> result<bo
             if (!computed) { return false; }
             continue;
         }
-        if (const auto n{nominal_of(wanted)}) {
+        if (const auto n{c_.nominal_of(wanted)}) {
             for (const auto& required : interface_requirements(*n)) {
                 pending.emplace_back(required.type);
             }
@@ -540,32 +555,36 @@ auto compilation::implements(sema::type& target, sema::type& iface) -> result<bo
     return true;
 }
 
-auto compilation::unmet_binding(sema::type& target, sema::type& iface)
+auto comp::conformance::unmet_binding(sema::type& target, sema::type& iface)
     -> result<stdx::option<std::string>> {
     const auto bound{iface.get_data().as_opt<sema::types::bound_t>()};
-    if (!bound || stand_in_of(target)) { return stdx::option<std::string>{}; }
-    const auto n{nominal_of(bound->interface)};
+    if (!bound || comp::bounded_bodies{c_}.stand_in_of(target)) {
+        return stdx::option<std::string>{};
+    }
+    const auto n{c_.nominal_of(bound->interface)};
     ASSERT(n, "Sema declares every nominal type it reaches");
-    const auto  applied{TRY(impl_for(target, bound->interface))};
+    const auto  applied{TRY(comp::impls{c_}.impl_for(target, bound->interface))};
     const auto& at{n->owner->uir->src_of(n->inst)};
     for (usize i{0}; i < bound->names.size(); ++i) {
         const auto name{bound->names[i]};
         auto&      wanted{*bound->types[i]};
-        const auto value{TRY(associated_value(*n, applied, name, at))};
-        if (constants().is_type(value) && &constants().type_at(value) == &wanted) { continue; }
-        const auto have{constants().is_type(value)
-                            ? ctx_.type_display_name(constants().type_at(value))
+        const auto value{TRY(comp::dyn{c_}.associated_value(*n, applied, name, at))};
+        if (c_.constants().is_type(value) && &c_.constants().type_at(value) == &wanted) {
+            continue;
+        }
+        const auto have{c_.constants().is_type(value)
+                            ? c_.ctx_.type_display_name(c_.constants().type_at(value))
                             : std::string{"not a type"}};
-        return stdx::option<std::string>{
-            fmt::format("its `{}` is '{}', not '{}'", name, have, ctx_.type_display_name(wanted))};
+        return stdx::option<std::string>{fmt::format(
+            "its `{}` is '{}', not '{}'", name, have, c_.ctx_.type_display_name(wanted))};
     }
     return stdx::option<std::string>{};
 }
 
-auto compilation::body_method_for(const impl_instance& applied, std::string_view name)
+auto comp::conformance::body_method_for(const impl_instance& applied, std::string_view name)
     -> stdx::option<body_method> {
     if (!applied.interface) { return stdx::none; }
-    const auto n{nominal_of(*applied.target)};
+    const auto n{c_.nominal_of(*applied.target)};
     if (!n) { return stdx::none; }
     const auto& m{*n->owner->uir};
     const auto  ns{m.namespace_of(n->inst)};
@@ -576,9 +595,9 @@ auto compilation::body_method_for(const impl_instance& applied, std::string_view
         ns->decls, [&](decl_id decl) { return m.string(m.decl_at(decl).name) == name; })};
     if (found == ns->decls.end()) { return stdx::none; }
     const auto func{declared_func(m, m.decl_at(*found))};
-    const auto iface{nominal_of(*applied.interface)};
+    const auto iface{c_.nominal_of(*applied.interface)};
     if (!func || !iface) { return stdx::none; }
-    const auto methods{interface_methods(*iface)};
+    const auto methods{comp::dyn{c_}.interface_methods(*iface)};
     if (std::ranges::none_of(methods,
                              [&](const interface_method& method) { return method.name == name; })) {
         return stdx::none;
@@ -586,17 +605,17 @@ auto compilation::body_method_for(const impl_instance& applied, std::string_view
     return body_method{.owner = &*n, .decl = *found, .func = *func};
 }
 
-auto compilation::check_conformance(impl_instance& applied) -> void {
+auto comp::conformance::check_conformance(impl_instance& applied) -> void {
     if (!applied.interface) { return; }
-    const auto iface{nominal_of(*applied.interface)};
+    const auto iface{c_.nominal_of(*applied.interface)};
     if (!iface) { return; }
 
     const auto& u{*applied.entry->owner};
     const auto& m{*u.uir};
     const auto& im{*iface->owner->uir};
     const auto& site{m.src_of(applied.entry->inst)};
-    const auto  iface_name{ctx_.type_display_name(*applied.interface)};
-    const auto  target_name{ctx_.type_display_name(*applied.target)};
+    const auto  iface_name{c_.ctx_.type_display_name(*applied.interface)};
+    const auto  target_name{c_.ctx_.type_display_name(*applied.target)};
     const auto  ns{m.namespace_of(applied.entry->inst)};
     const auto  written{[&](std::string_view name) -> stdx::option<decl_id> {
         if (!ns) { return stdx::none; }
@@ -610,7 +629,7 @@ auto compilation::check_conformance(impl_instance& applied) -> void {
     const bool derived{is_derived(*applied.entry)};
     if (!derived) {
         for (const auto& required : interface_requirements(*iface)) {
-            const auto impls{impls_of(*applied.target, *required.type)};
+            const auto impls{c_.impls_of(*applied.target, *required.type)};
             if (!impls) { break; }
             if (!impls->empty()) { continue; }
 
@@ -618,21 +637,22 @@ auto compilation::check_conformance(impl_instance& applied) -> void {
             if (const auto met{implements(*applied.target, *required.type)}; !met || *met) {
                 continue;
             }
-            const auto required_name{ctx_.type_display_name(*required.type)};
-            DISCARD(report(
-                u,
-                site,
-                sema::error::MISSING_REQUIRED_IMPL,
-                fmt::format("`{}` implements `{}`, which requires `{}`; add `impl {} for "
-                            "{}`",
-                            target_name,
-                            iface_name,
-                            required_name,
-                            required_name,
-                            target_name),
-                located_note(*iface->owner,
-                             required.at,
-                             fmt::format("`{}` requires `{}` here", iface_name, required_name))));
+            const auto required_name{c_.ctx_.type_display_name(*required.type)};
+            DISCARD(
+                c_.report(u,
+                          site,
+                          sema::error::MISSING_REQUIRED_IMPL,
+                          fmt::format("`{}` implements `{}`, which requires `{}`; add `impl {} for "
+                                      "{}`",
+                                      target_name,
+                                      iface_name,
+                                      required_name,
+                                      required_name,
+                                      target_name),
+                          c_.located_note(
+                              *iface->owner,
+                              required.at,
+                              fmt::format("`{}` requires `{}` here", iface_name, required_name))));
         }
     }
 
@@ -647,26 +667,26 @@ auto compilation::check_conformance(impl_instance& applied) -> void {
         }
         return fixes;
     }};
-    const auto methods{interface_methods(*iface)};
+    const auto methods{comp::dyn{c_}.interface_methods(*iface)};
     for (const auto& method : methods) {
         const auto written_decl{written(method.name)};
         const auto own{written_decl ? stdx::none : body_method_for(applied, method.name)};
         if (!written_decl && !own) {
             if (is_bodyless(im, method.func)) {
-                DISCARD(report(u,
-                               site,
-                               sema::error::MISSING_IMPL_METHOD,
-                               derived ? fmt::format("`{}` can't be derived: method `{}` has no "
-                                                     "default",
-                                                     iface_name,
-                                                     method.name)
-                                       : fmt::format("`{}` does not implement `{}`: missing "
-                                                     "method `{}`",
-                                                     target_name,
-                                                     iface_name,
-                                                     method.name),
-                               stdx::none,
-                               stub_for(method.name)));
+                DISCARD(c_.report(u,
+                                  site,
+                                  sema::error::MISSING_IMPL_METHOD,
+                                  derived ? fmt::format("`{}` can't be derived: method `{}` has no "
+                                                        "default",
+                                                        iface_name,
+                                                        method.name)
+                                          : fmt::format("`{}` does not implement `{}`: missing "
+                                                        "method `{}`",
+                                                        target_name,
+                                                        iface_name,
+                                                        method.name),
+                                  stdx::none,
+                                  stub_for(method.name)));
             }
             continue;
         }
@@ -681,18 +701,19 @@ auto compilation::check_conformance(impl_instance& applied) -> void {
         const auto   want{shape_of_signature(im, method.func)};
         const auto   got{shape_of_signature(mm, *func)};
         if (want.has_self != got.has_self || want.count != got.count) {
-            DISCARD(report(mu,
-                           method_src,
-                           sema::error::IMPL_SIGNATURE_MISMATCH,
-                           fmt::format("method `{}` does not match the signature required by `{}` "
-                                       "(parameter count or `self` differs)",
-                                       method.name,
-                                       iface_name)));
+            DISCARD(
+                c_.report(mu,
+                          method_src,
+                          sema::error::IMPL_SIGNATURE_MISMATCH,
+                          fmt::format("method `{}` does not match the signature required by `{}` "
+                                      "(parameter count or `self` differs)",
+                                      method.name,
+                                      iface_name)));
             continue;
         }
 
         if (want.has_self && !self_compatible(want.how, got.how)) {
-            DISCARD(report(
+            DISCARD(c_.report(
                 mu,
                 method_src,
                 sema::error::IMPL_SELF_MISMATCH,
@@ -705,7 +726,7 @@ auto compilation::check_conformance(impl_instance& applied) -> void {
 
         // The types are compared where both spell them plainly, the method's own not generic
         if (method.closure) { continue; }
-        const auto member{impl_member(applied, method.name, method_src)};
+        const auto member{comp::impls{c_}.impl_member(applied, method.name, method_src)};
         const auto fn{member && *member ? (*member)->as_opt<function_ref>() : stdx::none};
         if (!fn) { continue; }
         const auto got_sig{fn->fn->type->get_data().as_opt<sema::types::function>()};
@@ -714,8 +735,8 @@ auto compilation::check_conformance(impl_instance& applied) -> void {
         record_reader rec{im, im.data_of(method.func).pl.extra};
         const auto    params{params_of(im, rec.body_field())};
         const auto    ret{rec.body_field()};
-        analyzer      sig{*this, *iface->owner};
-        const auto    before{speculate()};
+        analyzer      sig{c_, *iface->owner};
+        const auto    before{c_.speculate()};
         const auto    eval{[&](gsl::span<const inst_id> body) -> stdx::option<sema::type&> {
             const auto type{sig.eval_type(body, im.src_of(method.func))};
             if (!type) { return stdx::none; }
@@ -751,16 +772,16 @@ auto compilation::check_conformance(impl_instance& applied) -> void {
                 what     = "return type";
             }
         }
-        abandon(before);
+        c_.abandon(before);
 
         if (mismatch) {
-            DISCARD(report(mu,
-                           method_src,
-                           sema::error::IMPL_SIGNATURE_MISMATCH,
-                           fmt::format("method `{}`: {} does not match the requirement in `{}`",
-                                       method.name,
-                                       what,
-                                       iface_name)));
+            DISCARD(c_.report(mu,
+                              method_src,
+                              sema::error::IMPL_SIGNATURE_MISMATCH,
+                              fmt::format("method `{}`: {} does not match the requirement in `{}`",
+                                          method.name,
+                                          what,
+                                          iface_name)));
         }
     }
 
@@ -769,7 +790,7 @@ auto compilation::check_conformance(impl_instance& applied) -> void {
     const auto consts{associated_items(im, iface->inst, false)};
     for (const auto& item : types) {
         if (item.defaulted || written(item.name)) { continue; }
-        DISCARD(report(
+        DISCARD(c_.report(
             u,
             site,
             sema::error::MISSING_IMPL_METHOD,
@@ -792,14 +813,15 @@ auto compilation::check_conformance(impl_instance& applied) -> void {
                          std::ranges::contains(consts, name, &associated_item::name) ||
                          d.has(decl_flags::MUT)};
         if (item) { continue; }
-        DISCARD(report(u,
-                       site,
-                       sema::error::UNKNOWN_IMPL_MEMBER,
-                       fmt::format("`{}` is not a member of interface `{}`; put unrelated items in "
-                                   "an inherent `impl {}` block",
-                                   name,
-                                   iface_name,
-                                   target_name)));
+        DISCARD(
+            c_.report(u,
+                      site,
+                      sema::error::UNKNOWN_IMPL_MEMBER,
+                      fmt::format("`{}` is not a member of interface `{}`; put unrelated items in "
+                                  "an inherent `impl {}` block",
+                                  name,
+                                  iface_name,
+                                  target_name)));
     }
 }
 

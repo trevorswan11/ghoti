@@ -5,10 +5,12 @@
 #include <vector>
 
 #include <gsl/span>
+#include <llvm/ADT/ArrayRef.h>
 #include <llvm/IR/DataLayout.h>
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Type.h>
+#include <llvm/Support/Casting.h>
 #include <llvm/Support/MathExtras.h>
 #include <stdx/assert.hh>
 #include <stdx/option.hh>

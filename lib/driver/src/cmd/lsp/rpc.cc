@@ -8,7 +8,6 @@
 #include <string_view>
 #include <utility>
 
-#include <fmt/format.h>
 #include <fmt/ostream.h>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>

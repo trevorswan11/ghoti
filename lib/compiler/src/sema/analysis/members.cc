@@ -1,3 +1,5 @@
+#include "members.hh"
+
 #include <algorithm>
 #include <string>
 #include <string_view>
@@ -5,14 +7,20 @@
 #include <vector>
 
 #include <fmt/format.h>
+#include <gsl/pointers>
 #include <gsl/span>
+#include <stdx/assert.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "bounded_bodies.hh"
+#include "callables.hh"
+#include "calls.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/gir/instruction.hh"
+#include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
@@ -28,6 +36,10 @@
 #include "compiler/sema/type/conversions.hh"
 #include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "decls.hh"
+#include "dyn.hh"
+#include "impls.hh"
+#include "index.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -46,7 +58,7 @@ using modifier = ast::type_modifier::modifier;
 
 } // namespace
 
-auto compilation::member_context_of(nominal& n) -> member_context {
+auto comp::members::member_context_of(nominal& n) -> member_context {
     return member_context{
         .captures      = n.captures,
         .pack_captures = n.pack_captures,
@@ -56,34 +68,36 @@ auto compilation::member_context_of(nominal& n) -> member_context {
     };
 }
 
-auto compilation::member_symbol(const unit&           u,
-                                decl_id               decl,
-                                inst_id               func,
-                                const member_context& member) -> result<std::string> {
+auto comp::members::member_symbol(const unit&           u,
+                                  decl_id               decl,
+                                  inst_id               func,
+                                  const member_context& member) -> result<std::string> {
     if (!member.symbol.empty()) { return std::string{member.symbol}; }
-    if (member.symbol_prefix.empty()) { return symbol_for(u, decl, u.uir->src_of(func), true); }
+    if (member.symbol_prefix.empty()) {
+        return comp::decls{c_}.symbol_for(u, decl, u.uir->src_of(func), true);
+    }
     return fmt::format("{}.{}", member.symbol_prefix, u.uir->string(u.uir->decl_at(decl).name));
 }
 
-auto compilation::self_param_type(const member_context& member, modifier how)
+auto comp::members::self_param_type(const member_context& member, modifier how)
     -> stdx::option<sema::type&> {
     if (!member.self_type) { return stdx::none; }
     auto& self{*member.self_type};
     switch (how) {
     case modifier::VALUE:    return self;
-    case modifier::REF:      return ctx_.get_reference(sema::types::mut::CONSTANT, self);
-    case modifier::MUT_REF:  return ctx_.get_reference(sema::types::mut::MUTABLE, self);
-    case modifier::PTR:      return ctx_.get_pointer(sema::types::mut::CONSTANT, self);
-    case modifier::MUT_PTR:  return ctx_.get_pointer(sema::types::mut::MUTABLE, self);
+    case modifier::REF:      return c_.ctx_.get_reference(sema::types::mut::CONSTANT, self);
+    case modifier::MUT_REF:  return c_.ctx_.get_reference(sema::types::mut::MUTABLE, self);
+    case modifier::PTR:      return c_.ctx_.get_pointer(sema::types::mut::CONSTANT, self);
+    case modifier::MUT_PTR:  return c_.ctx_.get_pointer(sema::types::mut::MUTABLE, self);
 
     // `mut?` is one function whose `self` takes the mutability each call passes
-    case modifier::POLY_REF: return ctx_.get_reference(sema::types::mut::POLY, self);
-    case modifier::POLY_PTR: return ctx_.get_pointer(sema::types::mut::POLY, self);
+    case modifier::POLY_REF: return c_.ctx_.get_reference(sema::types::mut::POLY, self);
+    case modifier::POLY_PTR: return c_.ctx_.get_pointer(sema::types::mut::POLY, self);
     default:                 return stdx::none;
     }
 }
 
-auto analyzer::enter(nominal& n) -> void { enter(comp_.member_context_of(n)); }
+auto analyzer::enter(nominal& n) -> void { enter(comp::members{comp_}.member_context_of(n)); }
 
 auto analyzer::enter(const member_context& member) -> void {
     captures_      = member.captures;
@@ -144,7 +158,7 @@ auto analyzer::analyze_closure(inst_id inst) -> result<operand> {
     const bool  further{!declaring_ && declared_ && is_comptime()};
     if (!further && (!declaring_ || !is_comptime())) {
         ASSERT(fn_ && !declaring_, "a closure outside a function is part of a declaration");
-        return local_closure(inst);
+        return callables{*this}.local_closure(inst);
     }
 
     auto       rec{record(inst)};
@@ -223,7 +237,7 @@ auto analyzer::global_symbol(decl_id decl, const source& src) -> result<std::str
         return fmt::format("{}.{}", symbol_prefix_, mod().string(mod().decl_at(decl).name));
     }
 
-    return comp_.symbol_for(u_, decl, src, false);
+    return comp::decls{comp_}.symbol_for(u_, decl, src, false);
 }
 
 auto analyzer::receiver(modifier how, sema::type& self_type, ref object_ref, const source& src)
@@ -455,7 +469,7 @@ auto analyzer::receiver_type(const operand& object) -> stdx::option<sema::type&>
 
     // A builtin type's methods come from the impls for it, through a pointer to it too
     const auto has_impls{[&](sema::type& t) {
-        const auto any{comp_.has_impls(u_, t)};
+        const auto any{comp::impls{comp_}.has_impls(u_, t)};
         return any && *any;
     }};
     if (has_impls(type)) { return type; }
@@ -477,15 +491,15 @@ auto analyzer::interface_wrapper(sema::type&               owner,
                                  stdx::option<sema::type&> through)
     -> result<stdx::option<instance&>> {
     // Only an interface with such a wrapper has its impls asked whether they hold
-    for (const auto wrapped : TRY(comp_.impl_interfaces(owner))) {
+    for (const auto wrapped : TRY(comp::impls{comp_}.impl_interfaces(owner))) {
         if (through && wrapped.get() != &*through) { continue; }
         const auto iface{comp_.nominal_of(*wrapped)};
         if (!iface) { continue; }
-        const auto wrapper{comp_.defaulted_method(*iface, name, written)};
+        const auto wrapper{comp::dyn{comp_}.defaulted_method(*iface, name, written)};
         if (wrapper == name) { continue; }
         for (const auto applied : TRY(comp_.impls_of(owner, *wrapped))) {
             if (!comp_.share_program(u_, *applied->entry->owner)) { continue; }
-            const auto member{TRY(comp_.impl_member(*applied, wrapper, src))};
+            const auto member{TRY(comp::impls{comp_}.impl_member(*applied, wrapper, src))};
             const auto fn{member ? member->as_opt<function_ref>() : stdx::none};
             if (fn && fn->fn->self_modifier) { return stdx::option<instance&>{*fn->fn}; }
         }
@@ -498,8 +512,10 @@ auto analyzer::interface_member_of(sema::type&      owner,
                                    sema::type&      iface,
                                    std::string_view name,
                                    const source&    src) -> result<operand> {
-    if (const auto applied{TRY(comp_.impl_for(owner, iface))}) {
-        if (const auto member{TRY(comp_.impl_member(*applied, name, src))}) { return *member; }
+    if (const auto applied{TRY(comp::impls{comp_}.impl_for(owner, iface))}) {
+        if (const auto member{TRY(comp::impls{comp_}.impl_member(*applied, name, src))}) {
+            return *member;
+        }
     }
     return comp_.report(u_,
                         src,
@@ -534,19 +550,22 @@ auto analyzer::call_through_interface(sema::type&          iface,
     const auto rest{args.subspan(1)};
 
     // Upcasts sub-interfaces to this interface's vtable first so shadowed names aren't called
-    if (const auto erased{dyn_interface(type_of(object))}) {
+    if (const auto erased{dyn_objects{*this}.dyn_interface(type_of(object))}) {
         const auto erased_n{comp_.nominal_of(*erased)};
         const auto path{&*erased == &iface || !erased_n
                             ? stdx::option<std::vector<usize>>{std::vector<usize>{}}
-                            : comp_.interface_requirement_path(*erased_n, iface)};
+                            : comp::dyn{comp_}.interface_requirement_path(*erased_n, iface)};
         if (path) {
-            const auto viewed{path->empty() ? object : TRY(upcast_dyn(object, *path, src))};
-            if (const auto through_vtable{TRY(call_dyn(inst, viewed, name, rest, src))}) {
+            const auto viewed{
+                path->empty() ? object : TRY(dyn_objects{*this}.upcast_dyn(object, *path, src))};
+            if (const auto through_vtable{
+                    TRY(dyn_objects{*this}.call_dyn(inst, viewed, name, rest, src))}) {
                 return *through_vtable;
             }
         }
     }
-    if (const auto through_bounds{TRY(call_stand_in(object, name, rest, src, iface))}) {
+    if (const auto through_bounds{
+            TRY(bounded_bodies{*this}.call_stand_in(object, name, rest, src, iface))}) {
         return *through_bounds;
     }
     const auto owner{receiver_type(object)};
@@ -571,11 +590,12 @@ auto analyzer::has_direct_member(sema::type& owner, std::string_view name) -> re
             return true;
         }
     }
-    for (const auto applied : TRY(comp_.impls_seen_from(u_, owner, name))) {
+    for (const auto applied : TRY(comp::impls{comp_}.impls_seen_from(u_, owner, name))) {
         if (applied->interface) {
             if (const auto iface{comp_.nominal_of(*applied->interface)};
-                iface && std::ranges::contains(
-                             comp_.interface_methods(*iface), name, &interface_method::name)) {
+                iface && std::ranges::contains(comp::dyn{comp_}.interface_methods(*iface),
+                                               name,
+                                               &interface_method::name)) {
                 return true;
             }
         }
@@ -604,7 +624,7 @@ auto analyzer::call_by_result(inst_id inst, sema::type& wanted, const source& sr
     const auto  owner{receiver_type(object)};
     ASSERT(owner, "a call waits for its result type only with a receiver type");
 
-    const auto found{TRY(comp_.impls_by_result(*owner, name, wanted, call_src))};
+    const auto found{TRY(comp::impls{comp_}.impls_by_result(*owner, name, wanted, call_src))};
     auto&      ctx{comp_.ctx()};
     if (found.empty()) {
         return comp_.report(u_,
@@ -682,7 +702,7 @@ auto analyzer::call_dispatched(generic_fn& g, std::vector<call_arg> args, const 
             .what = use_site::kind::ARGUMENT, .arg_index = i, .callee = comp_.callee_name(method)};
         values.emplace_back(TRY(coerce_to(args[i].value, *method.params[i], src, site)));
     }
-    return call_with(method, std::move(values), src, false);
+    return calls{*this}.call_with(method, std::move(values), src, false);
 }
 
 auto analyzer::call_method(sema::type&               owner,
@@ -696,8 +716,8 @@ auto analyzer::call_method(sema::type&               owner,
                               : TRY(member_of(owner, name, src))};
     // The interface's method is found at the call, as a member `member_of` reaches is
     if (const auto method{through ? member.as_opt<function_ref>() : stdx::none}) {
-        note_method(src, *method->fn);
-        note_resolved_member(src, member);
+        lsp_index{*this}.note_method(src, *method->fn);
+        lsp_index{*this}.note_resolved_member(src, member);
     }
     if (!member.is<generic_ref>() && !member.is<function_ref>()) {
         return comp_.report(
@@ -710,7 +730,7 @@ auto analyzer::call_method(sema::type&               owner,
     // `rest...` spreads a pack's values, read once the receiver is
     const bool expands{std::ranges::any_of(pack_mask, [](u32 word) { return word != 0; })};
     const auto spread{[&] -> result<std::vector<call_arg>> {
-        if (expands) { return expanded_args(args, pack_mask, src); }
+        if (expands) { return calls{*this}.expanded_args(args, pack_mask, src); }
         std::vector<call_arg> values;
         for (const auto arg : args) {
             values.emplace_back(call_arg{.value = TRY(resolve_value(arg, src)), .written = arg});
@@ -720,7 +740,7 @@ auto analyzer::call_method(sema::type&               owner,
     if (const auto generic{member.as_opt<generic_ref>()}) {
         auto&      g{*generic->fn};
         const auto how{self_modifier_of(*g.owner, g.func)};
-        const auto self{how ? comp_.self_param_type({.self_type = g.self_type}, *how)
+        const auto self{how ? comp::members{comp_}.self_param_type({.self_type = g.self_type}, *how)
                             : stdx::option<sema::type&>{}};
         if (!self) { return not_a_method(owner, name, src); }
 
@@ -756,8 +776,8 @@ auto analyzer::call_method(sema::type&               owner,
     // A call leaving trailing defaulted arguments off goes to the method's wrapper for them
     auto* chosen{fn->fn.get()};
     if (count + 1 < chosen->params.size()) {
-        if (const auto wrapper{
-                TRY(default_wrapper(*chosen->owner, chosen->decl, count, chosen->scope, src))}) {
+        if (const auto wrapper{TRY(decls{*this}.default_wrapper(
+                *chosen->owner, chosen->decl, count, chosen->scope, src))}) {
             if (const auto other{wrapper->as_opt<function_ref>()};
                 other && other->fn->self_modifier) {
                 chosen = other->fn.get();
@@ -793,7 +813,8 @@ auto analyzer::call_method(sema::type&               owner,
             const use_site site{.what      = use_site::kind::ARGUMENT,
                                 .arg_index = i + 1,
                                 .callee    = comp_.callee_name(method)};
-            values.emplace_back(TRY(argument_for(*method.params[i + 1], args[i], site, src)));
+            values.emplace_back(
+                TRY(calls{*this}.argument_for(*method.params[i + 1], args[i], site, src)));
         }
     }
 
@@ -801,11 +822,11 @@ auto analyzer::call_method(sema::type&               owner,
     const auto result{TRY([&] -> analysis::result<operand> {
         receiver_first_ = true;
         if (!TRY(memory_place(self.value, src)) || is_comptime()) {
-            return call_with(method, std::move(values), src, false);
+            return calls{*this}.call_with(method, std::move(values), src, false);
         }
 
         const auto scope{comptime_scope()};
-        return call_with(method, std::move(values), src, false);
+        return calls{*this}.call_with(method, std::move(values), src, false);
     }())};
 
     // A `mut?` method's result takes the mutability of the object it was called on

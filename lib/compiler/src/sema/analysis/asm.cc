@@ -1,3 +1,5 @@
+#include "asm.hh"
+
 #include <algorithm>
 #include <cctype>
 #include <string>
@@ -73,13 +75,13 @@ namespace {
 
 } // namespace
 
-auto analyzer::check_asm_form(const source& src) -> result<void> {
+auto inline_asm::check_asm_form(const source& src) -> result<void> {
     const auto id{src.as_opt<ast::node_id>()};
     if (!id) { return {}; }
-    const auto& node{u_.source->ast.get_as<ast::asm_expr>(*id)};
-    const auto& ast{u_.source->ast};
+    const auto& node{a_.u_.source->ast.get_as<ast::asm_expr>(*id)};
+    const auto& ast{a_.u_.source->ast};
     const auto  fail{[&](const source& at, std::string message) -> result<void> {
-        return comp_.report(u_, at, sema::error::ILLEGAL_INLINE_ASM, std::move(message));
+        return a_.comp_.report(a_.u_, at, sema::error::ILLEGAL_INLINE_ASM, std::move(message));
     }};
 
     // Only an output may be discarded, since an input has to pass something in
@@ -185,7 +187,7 @@ auto analyzer::check_asm_form(const source& src) -> result<void> {
     }
 
     // A COFF object can't relocate a branch against a bare address, which LLVM asserts on
-    const auto triple{codegen::resolve_target_triple(comp_.ctx().target_opts.triple_str)};
+    const auto triple{codegen::resolve_target_triple(a_.comp_.ctx().target_opts.triple_str)};
     if (triple.isOSBinFormatCOFF() && triple.isX86()) {
         if (const auto stmt{absolute_branch(tmpl)}) {
             return fail(src,
@@ -199,32 +201,32 @@ auto analyzer::check_asm_form(const source& src) -> result<void> {
     return {};
 }
 
-auto analyzer::require_register_type(sema::type&      type,
-                                     std::string_view role,
-                                     std::string_view text,
-                                     const source&    src) -> result<void> {
+auto inline_asm::require_register_type(sema::type&      type,
+                                       std::string_view role,
+                                       std::string_view text,
+                                       const source&    src) -> result<void> {
     // A register holds a value of some size, which `void`, `u0` and other empty types don't have
     const auto kind{type.get_kind()};
     if (kind != sema::type_kind::VOID_ && kind != sema::type_kind::NORETURN) {
-        TRY(layout_ready(type, src));
-        const auto layout{codegen::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
+        TRY(a_.layout_ready(type, src));
+        const auto layout{codegen::type_layout::resolve(a_.comp_.ctx().target_opts.triple_str)};
         if (gir::size_of(type, layout) != 0) { return {}; }
     }
 
-    return comp_.report(
-        u_,
+    return a_.comp_.report(
+        a_.u_,
         src,
         sema::error::ILLEGAL_INLINE_ASM,
         fmt::format("asm {} '{}' is a '{}', which has no size to pass in a register",
                     role,
                     text,
-                    comp_.ctx().type_display_name(type)));
+                    a_.comp_.ctx().type_display_name(type)));
 }
 
-auto analyzer::analyze_asm(inst_id inst) -> result<operand> {
-    auto        rec{record(inst)};
-    const auto& src{src_of(inst)};
-    TRY(require_runtime(src));
+auto inline_asm::analyze_asm(inst_id inst) -> result<operand> {
+    auto        rec{a_.record(inst)};
+    const auto& src{a_.src_of(inst)};
+    TRY(a_.require_runtime(src));
     TRY(check_asm_form(src));
     const auto tmpl{rec.str_field()};
     const auto result_type_ref{rec.ref_field()};
@@ -263,17 +265,18 @@ auto analyzer::analyze_asm(inst_id inst) -> result<operand> {
     values.reserve(inputs.size());
     for (const auto& [text, value] : inputs) {
         if (!value) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::ILLEGAL_INLINE_ASM,
-                                fmt::format("asm input '{}' needs a value; only an output can be "
-                                            "'_'",
-                                            text));
+            return a_.comp_.report(
+                a_.u_,
+                src,
+                sema::error::ILLEGAL_INLINE_ASM,
+                fmt::format("asm input '{}' needs a value; only an output can be "
+                            "'_'",
+                            text));
         }
-        const auto given{TRY(resolve_value(*value, src))};
+        const auto given{TRY(a_.resolve_value(*value, src))};
         // A value that only exists at compile time reports itself on the way to runtime first
-        auto passed{TRY(as_runtime(given, src))};
-        TRY(require_register_type(type_of(given), "input", text, src));
+        auto passed{TRY(a_.as_runtime(given, src))};
+        TRY(require_register_type(a_.type_of(given), "input", text, src));
         values.emplace_back(std::move(passed));
     }
 
@@ -283,34 +286,35 @@ auto analyzer::analyze_asm(inst_id inst) -> result<operand> {
         if (!value) {
             info.has_result_slot = true;
             if (!result_type_ref) {
-                return comp_.report(u_,
-                                    src,
-                                    sema::error::ILLEGAL_INLINE_ASM,
-                                    "An output to `_` is the `asm`'s result, which needs the "
-                                    "result's type written");
+                return a_.comp_.report(a_.u_,
+                                       src,
+                                       sema::error::ILLEGAL_INLINE_ASM,
+                                       "An output to `_` is the `asm`'s result, which needs the "
+                                       "result's type written");
             }
 
-            result_type.emplace(*TRY(resolve_type(*result_type_ref, src)));
+            result_type.emplace(*TRY(a_.resolve_type(*result_type_ref, src)));
             TRY(require_register_type(*result_type, "result", text, src));
             continue;
         }
 
-        const auto out{TRY(address_of(*value, src))};
+        const auto out{TRY(a_.address_of(*value, src))};
         TRY(require_register_type(*out.pointee, "output", text, src));
         info.output_addrs.emplace_back(out.address);
     }
 
-    auto&      void_type{builtin(sema::type_kind::VOID_)};
+    auto&      void_type{a_.builtin(sema::type_kind::VOID_)};
     auto&      asm_type{result_type.value_or(void_type)};
     const bool noreturn{info.is_noreturn};
-    const auto dest{builder_.emit_inline_asm(std::move(info), std::move(values), asm_type)};
+    const auto dest{a_.builder_.emit_inline_asm(std::move(info), std::move(values), asm_type)};
     if (noreturn) {
-        builder_.emit_unreachable();
-        return comp_.constants().intern(ip::undefined_value{}, builtin(sema::type_kind::NORETURN));
+        a_.builder_.emit_unreachable();
+        return a_.comp_.constants().intern(ip::undefined_value{},
+                                           a_.builtin(sema::type_kind::NORETURN));
     }
 
     if (dest) { return gir::value{*dest, asm_type}; }
-    return void_value();
+    return a_.void_value();
 }
 
 } // namespace ghoti::sema::analysis

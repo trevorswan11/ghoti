@@ -13,9 +13,13 @@
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/helpers.hh"
+#include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
+#include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "reflection.hh"
+#include "support/diagnostic.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -31,7 +35,7 @@ auto analyzer::check_excluded(const ranged_field& field,
                               sema::type&         type,
                               const source&       src) -> result<void> {
     const auto domain{domain_of(type)};
-    const auto [lo, hi]{excluded_of(field.valid, type)};
+    const auto [lo, hi]{reflection{*this}.excluded_of(field.valid, type)};
     auto& pool{comp_.constants()};
     if (const auto known{comptime_value(value)}) {
         const auto held{pool.is_type(*known) ? stdx::none : int_of(pool, *known)};

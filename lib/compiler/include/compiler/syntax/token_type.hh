@@ -1,15 +1,13 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
 
 #include <ankerl/unordered_dense.h>
-#include <magic_enum/magic_enum.hpp>
-#include <stdx/assert.hh>
-#include <stdx/fixed/hash_table.hh>
 #include <stdx/hash.hh>
 #include <stdx/option.hh>
 #include <stdx/types.hh>

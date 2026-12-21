@@ -3,7 +3,6 @@
 #include <utility>
 
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
 
 #include "compiler/module/file_loader.hh"
 #include "compiler/module/stdlib.hh"

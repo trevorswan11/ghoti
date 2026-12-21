@@ -1,6 +1,3 @@
-#include "helpers/lsp_session.hh"
-#include "helpers/json_read.hh"
-
 #include <filesystem>
 #include <iostream>
 #include <mutex>
@@ -10,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
@@ -19,6 +17,8 @@
 
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/rpc.hh"
+#include "helpers/json_read.hh"
+#include "helpers/lsp_session.hh"
 #include "support/path_utils.hh"
 #include "support/string_utils.hh"
 #include "support/subprocess.hh"

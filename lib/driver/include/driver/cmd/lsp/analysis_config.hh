@@ -13,6 +13,7 @@
 #include "compiler/sema/context.hh"
 #include "compiler/sema/warnings.hh"
 #include "driver/cmd/build/options.hh"
+#include "driver/cmd/c_headers.hh"
 
 namespace ghoti::lsp {
 

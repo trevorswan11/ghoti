@@ -12,6 +12,7 @@
 #include <stdx/types.hh>
 
 #include "compiler/ast/attributes.hh"
+#include "compiler/sema/type.hh"
 #include "compiler/sema/type/aggregates.hh"
 #include "compiler/sema/type/callables.hh"
 #include "compiler/sema/type/names.hh"

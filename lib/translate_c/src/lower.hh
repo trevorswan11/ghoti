@@ -5,6 +5,7 @@
 
 #include <clang/AST/ASTContext.h>
 #include <stdx/option.hh>
+#include <stdx/types.hh>
 
 #include "translate_c/model.hh"
 

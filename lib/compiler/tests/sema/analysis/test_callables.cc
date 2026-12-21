@@ -6,7 +6,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <stdx/option.hh>
-#include <stdx/types.hh>
 
 #include "compiler/ip/pool.hh"
 #include "compiler/module/memory_loader.hh"

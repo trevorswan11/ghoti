@@ -7,7 +7,6 @@
 #include <vector>
 
 #include <fmt/ostream.h>
-#include <stdx/assert.hh>
 #include <stdx/option.hh>
 #include <stdx/variant.hh>
 
