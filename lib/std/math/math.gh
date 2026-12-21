@@ -613,3 +613,44 @@ test ceil_power_of_two {
     test_ceil_power_of_two()?;
     comptime test_ceil_power_of_two()?;
 }
+
+/// A value bounded by a `lower` and an `upper` bound.
+/// - If input is less than min then this returns min.
+/// - If input is greater than max then this returns max. Otherwise this returns input.
+/// - Asserts that `lower` is at most `upper`.
+pub const clamp = fn(input: auto, lower: auto, upper: auto): @TypeOf(input, lower, upper) {
+    const T = @TypeOf(input, lower, upper);
+    match comptime (@typeInfo(T)) {
+        .int, .float, .comptime_int, .comptime_float => @assert(lower <= upper),
+        .vector(|vinfo|) => match comptime (@typeInfo(vinfo.child)) {
+            .int, .float => @assert(@reduce(.and, lower <= upper)),
+            _ => @compileError("Expected vector of ints or floats, found " ++ @typeName(T)),
+        },
+        _ => @compileError("Expected an int, float or vector of one, found " ++ @typeName(T)),
+    }
+    return @max(lower, @min(input, upper));
+};
+
+test clamp "ints" {
+    // Within range
+    testing.expect_equal(clamp(-1i32, -4i32, 7i32), -1)?;
+    // Below
+    testing.expect_equal(clamp(-5i32, -4i32, 7i32), -4)?;
+    // Above
+    testing.expect_equal(clamp(8i32, -4i32, 7i32), 7)?;
+}
+
+test clamp "floats" {
+    testing.expect_equal(clamp(1.1f32, 0.0f32, 1.0f32), 1.0)?;
+    testing.expect_equal(clamp(-127.5f32, -200f32, -100f32), -127.5)?;
+}
+
+test clamp "vectors" {
+    testing.expect(
+        @reduce(.and, clamp(
+            @as(@Vector(3, f32), .{ 1.4, 15.23, 28.3 }),
+            @as(@Vector(3, f32), .{ 9.8, 13.2, 15.6 }),
+            @as(@Vector(3, f32), .{ 15.2, 22.8, 26.3 }),
+        ) == .{ 9.8, 15.23, 26.3 }),
+    )?;
+}
