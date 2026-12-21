@@ -7,7 +7,6 @@
 #include <string_view>
 #include <vector>
 
-#include <ankerl/unordered_dense.h>
 #include <gsl/pointers>
 #include <gsl/span>
 #include <stdx/memory.hh>
@@ -15,6 +14,7 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "analysis_config.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/overlay_loader.hh"
 #include "compiler/module/parse_cache.hh"

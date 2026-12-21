@@ -1,3 +1,5 @@
+#include "calls.hh"
+
 #include <algorithm>
 #include <functional>
 #include <iterator>
@@ -15,6 +17,9 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "attributes.hh"
+#include "bounded_bodies.hh"
+#include "callables.hh"
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/codegen/target.hh"
@@ -35,28 +40,39 @@
 #include "compiler/sema/type/conversions.hh"
 #include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "decls.hh"
+#include "dyn.hh"
+#include "entry.hh"
+#include "generators.hh"
+#include "impls.hh"
+#include "index.hh"
+#include "init.hh"
+#include "modules.hh"
+#include "tuples.hh"
+#include "vectors.hh"
 
 namespace ghoti::sema::analysis {
 
-auto analyzer::analyze_call(inst_id inst) -> result<operand> {
-    auto        rec{record(inst)};
-    const auto& src{src_of(inst)};
+auto calls::analyze_call(inst_id inst) -> result<operand> {
+    auto        rec{a_.record(inst)};
+    const auto& src{a_.src_of(inst)};
     const auto  callee_ref{*rec.ref_field()};
     const auto  modifier{rec.ref_field()};
     const auto  args{rec.refs_field()};
     const auto  pack_mask{rec.words_field()};
-    const auto  outer{std::exchange(calling_, inst)};
-    const auto  restore{gsl::finally([&] { calling_ = outer; })};
+    const auto  outer{std::exchange(a_.calling_, inst)};
+    const auto  restore{gsl::finally([&] { a_.calling_ = outer; })};
     return with_modifier(modifier, src, [&] -> result<operand> {
-        const auto callee_src{as_inst(callee_ref).transform([&](inst_id i) { return src_of(i); })};
+        const auto callee_src{
+            as_inst(callee_ref).transform([&](inst_id i) { return a_.src_of(i); })};
         const auto resolved{[&] {
-            const auto outer_callee{std::exchange(resolving_callee_, as_inst(callee_ref))};
-            const auto restore_callee{gsl::finally([&] { resolving_callee_ = outer_callee; })};
-            return resolve_value(callee_ref, src);
+            const auto outer_callee{std::exchange(a_.resolving_callee_, as_inst(callee_ref))};
+            const auto restore_callee{gsl::finally([&] { a_.resolving_callee_ = outer_callee; })};
+            return a_.resolve_value(callee_ref, src);
         }()};
         const auto callee{TRY(resolved)};
         if (const auto callee_inst{as_inst(callee_ref)}) {
-            TRY(check_testing_ref(*callee_inst, true));
+            TRY(attributes{a_}.check_testing_ref(*callee_inst, true));
         }
 
         const bool expands{std::ranges::any_of(pack_mask, [](u32 word) { return word != 0; })};
@@ -66,31 +82,32 @@ auto analyzer::analyze_call(inst_id inst) -> result<operand> {
 
         // A function bound to a local is a value, which leaves its declaration's defaults behind
         const auto callee_inst{as_inst(callee_ref)};
-        defaults_hidden_ = callee_inst && (mod().tag_of(*callee_inst) == tag::let_value ||
-                                           mod().tag_of(*callee_inst) == tag::const_local);
+        a_.defaults_hidden_ = callee_inst && (a_.mod().tag_of(*callee_inst) == tag::let_value ||
+                                              a_.mod().tag_of(*callee_inst) == tag::const_local);
         auto called{call_expanding(callee, args, pack_mask, src, callee_src.value_or(src))};
-        defaults_hidden_ = false;
+        a_.defaults_hidden_ = false;
         return called;
     });
 }
 
-auto analyzer::with_modifier(stdx::option<ref>                       modifier,
-                             const source&                           src,
-                             const std::function<result<operand>()>& call) -> result<operand> {
+auto calls::with_modifier(stdx::option<ref>                       modifier,
+                          const source&                           src,
+                          const std::function<result<operand>()>& call) -> result<operand> {
     if (!modifier) { return call(); }
 
     // The modifier is a `builtin.CallModifier` known at compile time
-    const auto at{as_inst(*modifier).transform([&](inst_id i) { return src_of(i); }).value_or(src)};
-    const auto value{[&] {
-        const auto scope{comptime_scope()};
-        return resolve_value(*modifier, at);
+    const auto at{
+        as_inst(*modifier).transform([&](inst_id i) { return a_.src_of(i); }).value_or(src)};
+    const auto  value{[&] {
+        const auto scope{a_.comptime_scope()};
+        return a_.resolve_value(*modifier, at);
     }()};
     std::string name;
     if (value) {
         if (const auto literal{value->as_opt<enum_literal>()}) {
-            name = literal_name(*literal);
-        } else if (const auto index{comptime_value(*value)}) {
-            if (const auto e{known_as<ip::enum_value>(comp_.constants(), *index)}) {
+            name = a_.literal_name(*literal);
+        } else if (const auto index{a_.comptime_value(*value)}) {
+            if (const auto e{known_as<ip::enum_value>(a_.comp_.constants(), *index)}) {
                 name = e->name;
             }
         }
@@ -98,28 +115,28 @@ auto analyzer::with_modifier(stdx::option<ref>                       modifier,
 
     const auto how{ast::call_modifier_from_name(name)};
     if (!how && !name.empty()) {
-        return comp_.report(u_,
-                            at,
-                            sema::error::UNDECLARED_IDENTIFIER,
-                            fmt::format("Type 'CallModifier' has no field named '{}'", name));
+        return a_.comp_.report(a_.u_,
+                               at,
+                               sema::error::UNDECLARED_IDENTIFIER,
+                               fmt::format("Type 'CallModifier' has no field named '{}'", name));
     }
 
     if (!how) {
-        return comp_.report(u_,
-                            at,
-                            sema::error::COMPTIME_EVALUATION_FAILED,
-                            "'@call' modifier must be known at compile time");
+        return a_.comp_.report(a_.u_,
+                               at,
+                               sema::error::COMPTIME_EVALUATION_FAILED,
+                               "'@call' modifier must be known at compile time");
     }
 
     if (*how == ast::call_modifier::AUTO) { return call(); }
     if (*how == ast::call_modifier::COMPILE_TIME) {
         auto folded{[&] {
-            const auto scope{comptime_scope()};
+            const auto scope{a_.comptime_scope()};
             return call();
         }()};
         if (!folded && folded.error() == stop::RUNTIME) {
-            return comp_.report_runtime_need(
-                u_,
+            return a_.comp_.report_runtime_need(
+                a_.u_,
                 stdx::none,
                 sema::error::COMPTIME_EVALUATION_FAILED,
                 "'@call(.compile_time, ...)': this call can't be evaluated at compile time");
@@ -129,20 +146,20 @@ auto analyzer::with_modifier(stdx::option<ref>                       modifier,
     }
 
     auto result{TRY(call())};
-    if (is_comptime()) { return result; }
-    if (const auto marked{builder_.mark_last_call(*how)}) {
-        comp_.note_modified_call(
-            modified_call{.owner = &u_, .at = src, .caller = gir_fn_.get(), .call = &*marked});
+    if (a_.is_comptime()) { return result; }
+    if (const auto marked{a_.builder_.mark_last_call(*how)}) {
+        a_.comp_.note_modified_call(modified_call{
+            .owner = &a_.u_, .at = src, .caller = a_.gir_fn_.get(), .call = &*marked});
     }
 
     return result;
 }
 
-auto analyzer::call_expanding(const operand&       callee,
-                              gsl::span<const ref> args,
-                              gsl::span<const u32> pack_mask,
-                              const source&        src,
-                              const source&        callee_src) -> result<operand> {
+auto calls::call_expanding(const operand&       callee,
+                           gsl::span<const ref> args,
+                           gsl::span<const u32> pack_mask,
+                           const source&        src,
+                           const source&        callee_src) -> result<operand> {
     const bool expands{std::ranges::any_of(pack_mask, [](u32 word) { return word != 0; })};
     if (!expands) { return call_operand(callee, args, src, callee_src); }
 
@@ -150,38 +167,39 @@ auto analyzer::call_expanding(const operand&       callee,
     const auto generic{callee.as_opt<generic_ref>()};
     const auto function{callee.as_opt<function_ref>()};
     auto       values{TRY(expanded_args(args, pack_mask, src))};
-    if (generic) { return call_generic(*generic->fn, std::move(values), src, callee_src); }
+    if (generic) { return a_.call_generic(*generic->fn, std::move(values), src, callee_src); }
     if (function) { return call_expanded(*function->fn, std::move(values), src, callee_src); }
 
     // A function value takes the values in order, as its type lists them
-    auto&      callee_type{type_of(callee)};
+    auto&      callee_type{a_.type_of(callee)};
     const auto pointee{callee_type.get_data().as_opt<sema::types::pointer>()};
     const auto fn_type{
         (pointee ? pointee->underlying : callee_type).get_data().as_opt<sema::types::function>()};
-    if (!fn_type || comp_.closure_body(callee_type) || comp_.closure_generic(callee_type) ||
-        is_comptime()) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::PACK_USE_OUT_OF_POSITION,
-                            "A pack or tuple is spread only into a call of a function, a generic "
-                            "or a function value");
+    if (!fn_type || a_.comp_.closure_body(callee_type) || a_.comp_.closure_generic(callee_type) ||
+        a_.is_comptime()) {
+        return a_.comp_.report(
+            a_.u_,
+            src,
+            sema::error::PACK_USE_OUT_OF_POSITION,
+            "A pack or tuple is spread only into a call of a function, a generic "
+            "or a function value");
     }
-    return call_value(TRY(as_runtime(callee, src)), *fn_type, values, src);
+    return call_value(TRY(a_.as_runtime(callee, src)), *fn_type, values, src);
 }
 
-auto analyzer::expanded_args(gsl::span<const ref> args,
-                             gsl::span<const u32> pack_mask,
-                             const source&        src) -> result<std::vector<call_arg>> {
+auto calls::expanded_args(gsl::span<const ref> args,
+                          gsl::span<const u32> pack_mask,
+                          const source&        src) -> result<std::vector<call_arg>> {
     std::vector<call_arg> values;
     for (usize i{0}; i < args.size(); ++i) {
         const bool spread{(pack_mask[i / 32] & (1U << (i % 32))) != 0};
         if (!spread) {
             values.emplace_back(
-                call_arg{.value = TRY(resolve_value(args[i], src)), .written = args[i]});
+                call_arg{.value = TRY(a_.resolve_value(args[i], src)), .written = args[i]});
             continue;
         }
 
-        for (auto& element : TRY(spread_values(args[i], src))) {
+        for (auto& element : TRY(initializers{a_}.spread_values(args[i], src))) {
             values.emplace_back(call_arg{.value = std::move(element), .written = stdx::none});
         }
     }
@@ -189,15 +207,15 @@ auto analyzer::expanded_args(gsl::span<const ref> args,
     return values;
 }
 
-auto analyzer::call_expanded(instance&             target,
-                             std::vector<call_arg> values,
-                             const source&         src,
-                             const source&         callee_src) -> result<operand> {
+auto calls::call_expanded(instance&             target,
+                          std::vector<call_arg> values,
+                          const source&         src,
+                          const source&         callee_src) -> result<operand> {
     // A plain function's fixed parameters take the expanded values in order
     if (values.size() != target.params.size() ||
         target.type->get_data().as<sema::types::function>().is_variadic) {
-        return comp_.report(
-            u_,
+        return a_.comp_.report(
+            a_.u_,
             callee_src,
             sema::error::ARITY_MISMATCH,
             fmt::format("Expected {} arguments, found {}", target.params.size(), values.size()));
@@ -205,138 +223,142 @@ auto analyzer::call_expanded(instance&             target,
 
     std::vector<operand> operands;
     for (auto& value : values) { operands.emplace_back(std::move(value.value)); }
-    return call_following_poly(target, std::move(operands), src, false);
+    return a_.call_following_poly(target, std::move(operands), src, false);
 }
 
-auto analyzer::call_operand(const operand&       callee,
-                            gsl::span<const ref> args,
-                            const source&        src,
-                            const source&        callee_src) -> result<operand> {
+auto calls::call_operand(const operand&       callee,
+                         gsl::span<const ref> args,
+                         const source&        src,
+                         const source&        callee_src) -> result<operand> {
     if (const auto generic{callee.as_opt<generic_ref>()}) {
         std::vector<call_arg> values;
         for (const auto arg : args) {
-            values.emplace_back(call_arg{.value = TRY(resolve_value(arg, src)), .written = arg});
+            values.emplace_back(call_arg{.value = TRY(a_.resolve_value(arg, src)), .written = arg});
         }
 
-        return call_generic(*generic->fn, std::move(values), src, callee_src);
+        return a_.call_generic(*generic->fn, std::move(values), src, callee_src);
     }
 
-    if (const auto body{comp_.closure_body(type_of(callee))}) {
+    if (const auto body{a_.comp_.closure_body(a_.type_of(callee))}) {
         // A known closure runs at compile time as its body's copy over the environment
-        if (const auto env{comptime_value(callee)}; env && is_comptime()) {
-            const auto copy{TRY(comp_.closure_function(*body, *env))};
-            return call_function(*comp_.const_function(copy), args, src, callee_src, false);
+        if (const auto env{a_.comptime_value(callee)}; env && a_.is_comptime()) {
+            const auto copy{TRY(a_.comp_.closure_function(*body, *env))};
+            return call_function(*a_.comp_.const_function(copy), args, src, callee_src, false);
         }
-        return call_closure(callee, *body, args, src);
+        return callables{a_}.call_closure(callee, *body, args, src);
     }
 
     // A compile-time function value calls its own copy directly
-    if (const auto index{comptime_value(callee)}) {
-        if (const auto target{comp_.const_function(*index)}) {
+    if (const auto index{a_.comptime_value(callee)}) {
+        if (const auto target{a_.comp_.const_function(*index)}) {
             return call_function(*target, args, src, callee_src, false);
         }
     }
 
     // A capturing local generic is called through the environment its binding holds
-    if (const auto g{comp_.closure_generic(type_of(callee))}) {
+    if (const auto g{a_.comp_.closure_generic(a_.type_of(callee))}) {
         std::vector<call_arg> values;
         for (const auto arg : args) {
-            values.emplace_back(call_arg{.value = TRY(resolve_value(arg, src)), .written = arg});
+            values.emplace_back(call_arg{.value = TRY(a_.resolve_value(arg, src)), .written = arg});
         }
 
         // A generic that captures nothing is its instances, called directly
-        if (!g->env) { return call_generic(*g, std::move(values), src, callee_src); }
-        TRY(require_runtime(src));
-        const auto env{TRY(closure_address(callee, src))};
-        return call_generic(*g, std::move(values), src, callee_src, env);
+        if (!g->env) { return a_.call_generic(*g, std::move(values), src, callee_src); }
+        TRY(a_.require_runtime(src));
+        const auto env{TRY(callables{a_}.closure_address(callee, src))};
+        return a_.call_generic(*g, std::move(values), src, callee_src, env);
     }
 
     const auto fn{callee.as_opt<function_ref>()};
     if (!fn) {
         // A function value or `^fn(...)` is called through
-        auto&      callee_type{type_of(callee)};
+        auto&      callee_type{a_.type_of(callee)};
         const auto pointee{callee_type.get_data().as_opt<sema::types::pointer>()};
         const auto fn_type{(pointee ? pointee->underlying : callee_type)
                                .get_data()
                                .as_opt<sema::types::function>()};
         if (callee_type.is_poison()) { return stdx::err{stop::POISON}; }
-        if (!fn_type && !comp_.closure_body(callee_type) &&
+        if (!fn_type && !a_.comp_.closure_body(callee_type) &&
             callee_type.get_kind() != sema::type_kind::CLOSURE) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::NON_CALLABLE_EXPRESSION,
-                                fmt::format("Expression of type '{}' is not callable",
-                                            comp_.ctx().type_display_name(callee_type)));
+            return a_.comp_.report(a_.u_,
+                                   src,
+                                   sema::error::NON_CALLABLE_EXPRESSION,
+                                   fmt::format("Expression of type '{}' is not callable",
+                                               a_.comp_.ctx().type_display_name(callee_type)));
         }
 
         // A function value only the running program holds is called when the code runs
-        if (!fn_type || is_comptime()) { return comp_.needs_runtime(u_, src); }
+        if (!fn_type || a_.is_comptime()) { return a_.comp_.needs_runtime(a_.u_, src); }
 
-        return call_value(TRY(as_runtime(callee, src)), *fn_type, args, src);
+        return call_value(TRY(a_.as_runtime(callee, src)), *fn_type, args, src);
     }
 
-    if (fn->fn->env) { return call_thunk(*fn->fn, args, src); }
+    if (fn->fn->env) { return callables{a_}.call_thunk(*fn->fn, args, src); }
     return call_function(*fn->fn, args, src, callee_src, false);
 }
 
-auto analyzer::analyze_field_call(inst_id inst) -> result<operand> {
-    auto        rec{record(inst)};
-    const auto& src{src_of(inst)};
+auto calls::analyze_field_call(inst_id inst) -> result<operand> {
+    auto        rec{a_.record(inst)};
+    const auto& src{a_.src_of(inst)};
     const auto  object_ref{*rec.ref_field()};
     const auto  name{rec.str_field()};
     rec.skip_u32();
     const auto modifier{rec.ref_field()};
     const auto args{rec.refs_field()};
     const auto pack_mask{rec.words_field()};
-    const auto outer{std::exchange(calling_, inst)};
-    const auto restore{gsl::finally([&] { calling_ = outer; })};
+    const auto outer{std::exchange(a_.calling_, inst)};
+    const auto restore{gsl::finally([&] { a_.calling_ = outer; })};
     return with_modifier(modifier, src, [&] {
         return field_call_unmodified(inst, object_ref, name, args, pack_mask);
     });
 }
 
-auto analyzer::field_call_unmodified(inst_id              inst,
-                                     ref                  object_ref,
-                                     std::string_view     name,
-                                     gsl::span<const ref> args,
-                                     gsl::span<const u32> pack_mask) -> result<operand> {
-    const auto& src{src_of(inst)};
-    const auto  object{TRY(resolve_object(object_ref, src))};
+auto calls::field_call_unmodified(inst_id              inst,
+                                  ref                  object_ref,
+                                  std::string_view     name,
+                                  gsl::span<const ref> args,
+                                  gsl::span<const u32> pack_mask) -> result<operand> {
+    const auto& src{a_.src_of(inst)};
+    const auto  object{TRY(tuples{a_}.resolve_object(object_ref, src))};
 
     // A module's function is called like one declared here
     if (const auto m{object.as_opt<module_ref>()}) {
-        const auto member{TRY(module_member(*m, name, src))};
-        const auto decl{module_decl(*m, name)};
-        if (const auto testing{decl ? testing_name(*m->target, *decl) : stdx::none}) {
-            TRY(check_testing_use(*testing, true, src));
+        const auto member{TRY(modules{a_}.module_member(*m, name, src))};
+        const auto decl{modules{a_}.module_decl(*m, name)};
+        if (const auto testing{decl ? attributes{a_}.testing_name(*m->target, *decl)
+                                    : stdx::none}) {
+            TRY(attributes{a_}.check_testing_use(*testing, true, src));
         }
 
         return call_expanding(member, args, pack_mask, src, src);
     }
 
     const bool expands{std::ranges::any_of(pack_mask, [](u32 word) { return word != 0; })};
-    const auto index{comptime_value(object)};
-    if (!index || !comp_.constants().is_type(*index)) {
-        if (const auto through_vtable{TRY(call_dyn(inst, object, name, args, src))}) {
+    const auto index{a_.comptime_value(object)};
+    if (!index || !a_.comp_.constants().is_type(*index)) {
+        if (const auto through_vtable{
+                TRY(dyn_objects{a_}.call_dyn(inst, object, name, args, src))}) {
             return *through_vtable;
         }
-        if (const auto through_bounds{TRY(call_stand_in(object, name, args, src))}) {
+        if (const auto through_bounds{
+                TRY(bounded_bodies{a_}.call_stand_in(object, name, args, src))}) {
             return *through_bounds;
         }
 
-        const auto owner{receiver_type(object)};
+        const auto owner{a_.receiver_type(object)};
         if (!owner) {
             if (object.is<pack_ref>()) {
-                return comp_.report(u_,
-                                    src,
-                                    sema::error::PACK_USE_OUT_OF_POSITION,
-                                    "A parameter pack is not a value; use 'rest.len', 'rest[k]', "
-                                    "'rest...', or an `unroll for` iterable");
+                return a_.comp_.report(
+                    a_.u_,
+                    src,
+                    sema::error::PACK_USE_OUT_OF_POSITION,
+                    "A parameter pack is not a value; use 'rest.len', 'rest[k]', "
+                    "'rest...', or an `unroll for` iterable");
             }
-            return comp_.report(u_,
-                                src,
-                                sema::error::NON_CALLABLE_EXPRESSION,
-                                fmt::format("'{}' has no method to call", name));
+            return a_.comp_.report(a_.u_,
+                                   src,
+                                   sema::error::NON_CALLABLE_EXPRESSION,
+                                   fmt::format("'{}' has no method to call", name));
         }
 
         // `s.f()` of a field holding a function calls through the function value
@@ -348,16 +370,16 @@ auto analyzer::field_call_unmodified(inst_id              inst,
         }
 
         // A method only an impl the interface fixes gives waits for the type it must return
-        if (!TRY(has_direct_member(*owner, name)) &&
-            TRY(comp_.has_interface_bound_method(*owner, name))) {
+        if (!TRY(a_.has_direct_member(*owner, name)) &&
+            TRY(comp::impls{a_.comp_}.has_interface_bound_method(*owner, name))) {
             return implicit_call{inst};
         }
 
         // In interface defaults/wrappers, `self.f()` calls the interface's `f` unless overridden
         stdx::option<sema::type&> through;
-        if (impl_ && impl_->interface && impl_->target.get() == &*owner) {
-            const auto iface{comp_.nominal_of(*impl_->interface)};
-            const auto own{comp_.nominal_of(*owner)};
+        if (a_.impl_ && a_.impl_->interface && a_.impl_->target.get() == &*owner) {
+            const auto iface{a_.comp_.nominal_of(*a_.impl_->interface)};
+            const auto own{a_.comp_.nominal_of(*owner)};
             const auto ns{own ? own->owner->uir->namespace_of(own->inst)
                               : stdx::option<const namespace_info&>{}};
             const bool declared{ns && std::ranges::any_of(ns->decls, [&](const decl_id d) {
@@ -366,88 +388,88 @@ auto analyzer::field_call_unmodified(inst_id              inst,
                                 })};
             if (iface && !declared &&
                 std::ranges::contains(
-                    comp_.interface_methods(*iface), name, &interface_method::name)) {
-                through.emplace(*impl_->interface);
+                    comp::dyn{a_.comp_}.interface_methods(*iface), name, &interface_method::name)) {
+                through.emplace(*a_.impl_->interface);
             }
         }
-        return call_method(*owner, object_ref, name, args, pack_mask, src, through);
+        return a_.call_method(*owner, object_ref, name, args, pack_mask, src, through);
     }
 
     // A type's own function is called like any other, packs spread into its arguments
     if (expands) {
-        auto&      owner{comp_.constants().type_at(*index)};
-        const auto member{TRY(member_of(owner, name, src))};
+        auto&      owner{a_.comp_.constants().type_at(*index)};
+        const auto member{TRY(a_.member_of(owner, name, src))};
         return call_expanding(member, args, pack_mask, src, src);
     }
 
-    auto& owner{comp_.constants().type_at(*index)};
+    auto& owner{a_.comp_.constants().type_at(*index)};
 
     // `I.f(x, ...)` is the `f` of `x`'s impl of `I`, which `x.f(...)` may not single out
-    if (const auto iface{owner.get_kind() == sema::type_kind::INTERFACE ? comp_.nominal_of(owner)
+    if (const auto iface{owner.get_kind() == sema::type_kind::INTERFACE ? a_.comp_.nominal_of(owner)
                                                                         : stdx::none};
         iface && !args.empty() &&
-        std::ranges::any_of(comp_.interface_methods(*iface), [&](const auto& m) {
+        std::ranges::any_of(comp::dyn{a_.comp_}.interface_methods(*iface), [&](const auto& m) {
             return m.name == name && shape_of_signature(*iface->owner->uir, m.func).has_self;
         })) {
-        return call_through_interface(owner, inst, name, args, pack_mask, src);
+        return a_.call_through_interface(owner, inst, name, args, pack_mask, src);
     }
 
-    const auto member{TRY(member_of(owner, name, src))};
+    const auto member{TRY(a_.member_of(owner, name, src))};
     if (const auto generic{member.as_opt<generic_ref>()}) {
         std::vector<call_arg> values;
         for (const auto arg : args) {
-            values.emplace_back(call_arg{.value = TRY(resolve_value(arg, src)), .written = arg});
+            values.emplace_back(call_arg{.value = TRY(a_.resolve_value(arg, src)), .written = arg});
         }
 
-        return call_generic(*generic->fn, std::move(values), src, src);
+        return a_.call_generic(*generic->fn, std::move(values), src, src);
     }
 
     const auto fn{member.as_opt<function_ref>()};
     if (!fn) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::NON_CALLABLE_EXPRESSION,
-                            fmt::format("Member '{}' is not callable", name));
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::NON_CALLABLE_EXPRESSION,
+                               fmt::format("Member '{}' is not callable", name));
     }
 
     // A plain type's static function is called by name, a ctor instance's or a method directly
-    const auto n{comp_.nominal_of(owner)};
+    const auto n{a_.comp_.nominal_of(owner)};
     const bool by_name{!fn->fn->self_modifier && !(n && n->in_call)};
     return call_function(*fn->fn, args, src, src, by_name);
 }
 
-auto analyzer::call_through_field(ref                  object_ref,
-                                  std::string_view     name,
-                                  gsl::span<const ref> args,
-                                  gsl::span<const u32> pack_mask,
-                                  const source&        src) -> result<operand> {
+auto calls::call_through_field(ref                  object_ref,
+                               std::string_view     name,
+                               gsl::span<const ref> args,
+                               gsl::span<const u32> pack_mask,
+                               const source&        src) -> result<operand> {
     // A known aggregate's field holds a known function, which is called directly
-    if (const auto known{comptime_value(TRY(resolve(object_ref, src)))};
-        known && !known_is<ip::memory_value>(comp_.constants(), *known)) {
-        const auto field{TRY(comptime_field(*known, name, src))};
+    if (const auto known{a_.comptime_value(TRY(a_.resolve(object_ref, src)))};
+        known && !known_is<ip::memory_value>(a_.comp_.constants(), *known)) {
+        const auto field{TRY(a_.comptime_field(*known, name, src))};
         return call_expanding(field, args, pack_mask, src, src);
     }
 
     // One in compile-time memory, or reached through a pointer to it, holds its function there
-    if (is_comptime()) {
+    if (a_.is_comptime()) {
         const auto held{TRY([&] -> result<operand> {
-            if (const auto memory{TRY(memory_receiver(object_ref, src))}) {
-                return comptime_field_place(*memory, name, src);
+            if (const auto memory{TRY(a_.memory_receiver(object_ref, src))}) {
+                return a_.comptime_field_place(*memory, name, src);
             }
-            return field_value(object_ref, name, src, false);
+            return a_.field_value(object_ref, name, src, false);
         }())};
-        const auto field{held.is<comptime_place>() ? load_comptime(held.as<comptime_place>())
+        const auto field{held.is<comptime_place>() ? a_.load_comptime(held.as<comptime_place>())
                                                    : held};
         return call_expanding(field, args, pack_mask, src, src);
     }
 
-    TRY(require_runtime(src));
-    const auto base{TRY(address_of(object_ref, src))};
-    const auto field{TRY(field_place(base, name, src))};
+    TRY(a_.require_runtime(src));
+    const auto base{TRY(a_.address_of(object_ref, src))};
+    const auto field{TRY(a_.field_place(base, name, src))};
     auto&      field_type{*field.pointee};
 
     // A closure field is called through the environment it holds
-    if (comp_.closure_body(field_type) || comp_.closure_generic(field_type)) {
+    if (a_.comp_.closure_body(field_type) || a_.comp_.closure_generic(field_type)) {
         const slot_value env{.address = field.address, .type = &field_type};
         return call_operand(env, args, src, src);
     }
@@ -456,46 +478,46 @@ auto analyzer::call_through_field(ref                  object_ref,
     const auto fn{
         (pointer ? pointer->underlying : field_type).get_data().as_opt<sema::types::function>()};
     if (!fn) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::NON_CALLABLE_EXPRESSION,
-                            fmt::format("Expression of type '{}' is not callable",
-                                        comp_.ctx().type_display_name(field_type)));
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::NON_CALLABLE_EXPRESSION,
+                               fmt::format("Expression of type '{}' is not callable",
+                                           a_.comp_.ctx().type_display_name(field_type)));
     }
     // A pack or tuple spread into the call gives one argument per value
     if (std::ranges::any_of(pack_mask, [](u32 word) { return word != 0; })) {
         const auto values{TRY(expanded_args(args, pack_mask, src))};
-        return call_value(TRY(read(field, src)), *fn, values, src);
+        return call_value(TRY(a_.read(field, src)), *fn, values, src);
     }
-    return call_value(TRY(read(field, src)), *fn, args, src);
+    return call_value(TRY(a_.read(field, src)), *fn, args, src);
 }
 
-auto analyzer::borrow_copy(const operand& value, sema::type& type, const source& src)
+auto calls::borrow_copy(const operand& value, sema::type& type, const source& src)
     -> result<operand> {
     // One only compile time has, as a type, is borrowed at compile time wherever the call is
-    auto&      ref_type{comp_.ctx().get_reference(sema::types::mut::CONSTANT, type)};
+    auto&      ref_type{a_.comp_.ctx().get_reference(sema::types::mut::CONSTANT, type)};
     const bool comptime_only{sema::only_at_comptime(type)};
-    if (const auto known{comptime_value(value)}; known && (is_comptime() || comptime_only)) {
-        return operand{comp_.constants().intern(
+    if (const auto known{a_.comptime_value(value)}; known && (a_.is_comptime() || comptime_only)) {
+        return operand{a_.comp_.constants().intern(
             ip::address_value{.symbol = {}, .pointee = {*known}}, ref_type)};
     }
-    TRY(require_runtime(src));
-    const auto slot{spill(TRY(as_runtime(value, src)), type, false)};
-    return operand{gir::value{builder_.emit_address_of(slot.address, ref_type), ref_type}};
+    TRY(a_.require_runtime(src));
+    const auto slot{a_.spill(TRY(a_.as_runtime(value, src)), type, false)};
+    return operand{gir::value{a_.builder_.emit_address_of(slot.address, ref_type), ref_type}};
 }
 
-auto analyzer::borrow_argument(const sema::type& param,
-                               ref               arg,
-                               const use_site&   site,
-                               const source&     src) -> result<stdx::option<operand>> {
+auto calls::borrow_argument(const sema::type& param,
+                            ref               arg,
+                            const use_site&   site,
+                            const source&     src) -> result<stdx::option<operand>> {
     // Only a read-only reference borrows implicitly; `&mut` stays written at the call
     const auto reference{param.get_data().as_opt<sema::types::reference>()};
     if (!reference || param.get_key().get_mut() != sema::types::mut::CONSTANT) {
         return stdx::option<operand>{};
     }
     auto&      underlying{reference->underlying};
-    auto&      ref_type{comp_.ctx().get_reference(sema::types::mut::CONSTANT, underlying)};
-    const auto given{TRY(resolve(arg, src))};
+    auto&      ref_type{a_.comp_.ctx().get_reference(sema::types::mut::CONSTANT, underlying)};
+    const auto given{TRY(a_.resolve(arg, src))};
 
     // A copy of the value, which lives for the call
     const auto borrow_copy{[&](const operand& value) -> result<stdx::option<operand>> {
@@ -504,49 +526,49 @@ auto analyzer::borrow_argument(const sema::type& param,
     // A reference assumes its referent is naturally aligned, which a `^align(1)` place isn't
     const auto under_aligned{[&](const place& at) -> result<bool> {
         if (!at.alignment) { return false; }
-        const auto natural{TRY(effective_alignment(underlying, stdx::none, src))};
+        const auto natural{TRY(a_.effective_alignment(underlying, stdx::none, src))};
         return sema::to_bytes(*at.alignment) < sema::to_bytes(natural);
     }};
 
-    if (sema::is_same_unqualified(type_of(given), underlying)) {
+    if (sema::is_same_unqualified(a_.type_of(given), underlying)) {
         if (sema::only_at_comptime(underlying)) {
-            return borrow_copy(TRY(resolve_value(arg, src)));
+            return borrow_copy(TRY(a_.resolve_value(arg, src)));
         }
 
         // An element or field read by value is borrowed where it lives, not from the read's copy
         if (const auto at{TRY(read_place(arg, src))}) {
-            if (TRY(under_aligned(*at))) { return borrow_copy(TRY(resolve_value(arg, src))); }
+            if (TRY(under_aligned(*at))) { return borrow_copy(TRY(a_.resolve_value(arg, src))); }
             return stdx::option<operand>{
-                gir::value{builder_.emit_address_of(at->address, ref_type), ref_type}};
+                gir::value{a_.builder_.emit_address_of(at->address, ref_type), ref_type}};
         }
 
         // A read through a pointer is borrowed where the pointer points, if that's aligned
         const auto inst{as_inst(arg)};
-        if (inst && gir_fn_ && !is_comptime() &&
-            (mod().tag_of(*inst) == tag::load || mod().tag_of(*inst) == tag::deref) &&
+        if (inst && a_.gir_fn_ && !a_.is_comptime() &&
+            (a_.mod().tag_of(*inst) == tag::load || a_.mod().tag_of(*inst) == tag::deref) &&
             (given.is<gir::value>() || given.is<place>())) {
-            const auto stored{TRY(address_of(arg, src))};
-            if (TRY(under_aligned(stored))) { return borrow_copy(TRY(resolve_value(arg, src))); }
+            const auto stored{TRY(a_.address_of(arg, src))};
+            if (TRY(under_aligned(stored))) { return borrow_copy(TRY(a_.resolve_value(arg, src))); }
         }
-        return stdx::option<operand>{TRY(reference_to(arg, 0, false, src))};
+        return stdx::option<operand>{TRY(a_.reference_to(arg, 0, false, src))};
     }
 
     // A value with no type of its own can only mean a `T` of its kind, which lives for the call.
     // One of another kind is left to the conversion, which reports it against the `&T`
-    const bool untyped{(awaits_type(given) && untyped_takes(given, underlying)) ||
-                       (sema::is_comptime_numeric(type_of(given).get_kind()) &&
+    const bool untyped{(a_.awaits_type(given) && a_.untyped_takes(given, underlying)) ||
+                       (sema::is_comptime_numeric(a_.type_of(given).get_kind()) &&
                         sema::is_numeric(underlying.get_kind()))};
     // An array, like a string literal, lends the slice of it a `&[]T` reads
-    const bool sliced{type_of(given).get_kind() == sema::type_kind::ARRAY &&
+    const bool sliced{a_.type_of(given).get_kind() == sema::type_kind::ARRAY &&
                       underlying.get_kind() == sema::type_kind::SLICE};
     if (!untyped && !sliced) { return stdx::option<operand>{}; }
-    const auto written{TRY(resolve_value(arg, src))};
-    return borrow_copy(TRY(coerce_to(written, underlying, src, site)));
+    const auto written{TRY(a_.resolve_value(arg, src))};
+    return borrow_copy(TRY(a_.coerce_to(written, underlying, src, site)));
 }
 
-auto analyzer::read_place(ref arg, const source& src, bool globals) -> result<stdx::option<place>> {
+auto calls::read_place(ref arg, const source& src, bool globals) -> result<stdx::option<place>> {
     const auto inst{as_inst(arg)};
-    if (!inst || is_comptime() || !gir_fn_) { return stdx::option<place>{}; }
+    if (!inst || a_.is_comptime() || !a_.gir_fn_) { return stdx::option<place>{}; }
 
     // Only what a runtime body holds has a place; known values and compile-time memory don't
     const auto runtime{[&](const operand& op) {
@@ -556,120 +578,120 @@ auto analyzer::read_place(ref arg, const source& src, bool globals) -> result<st
     // The object's own place when it's an element or field too, else where it's stored
     const auto object_place{[&](ref object_ref) -> result<place> {
         if (const auto inner{TRY(read_place(object_ref, src, globals))}) { return *inner; }
-        return address_of(object_ref, src);
+        return a_.address_of(object_ref, src);
     }};
     const auto usable{[](const place& at) -> stdx::option<place> {
         if (at.packed || at.lane || at.pending) { return stdx::none; }
         return at;
     }};
 
-    switch (mod().tag_of(*inst)) {
+    switch (a_.mod().tag_of(*inst)) {
     // A read of what an aggregate's `*r` names, which lives where `r` points
     case tag::load: {
-        const auto target{TRY(resolve(mod().data_of(*inst).un.operand, src))};
+        const auto target{TRY(a_.resolve(a_.mod().data_of(*inst).un.operand, src))};
         const auto slot{target.as_opt<slot_value>()};
         if (!slot) { return stdx::option<place>{}; }
         return usable(place{.address = slot->address, .pointee = slot->type, .is_mutable = false});
     }
     case tag::elem_val: {
-        const auto& d{mod().data_of(*inst)};
-        const auto  object{TRY(resolve(d.bin.lhs, src))};
-        if (!runtime(object) || vector_read(type_of(object))) { return stdx::option<place>{}; }
+        const auto& d{a_.mod().data_of(*inst)};
+        const auto  object{TRY(a_.resolve(d.bin.lhs, src))};
+        if (!runtime(object) || vectors{a_}.vector_read(a_.type_of(object))) {
+            return stdx::option<place>{};
+        }
         const auto base{TRY(object_place(d.bin.lhs))};
-        return usable(TRY(elem_place(base, d.bin.rhs, src)));
+        return usable(TRY(a_.elem_place(base, d.bin.rhs, src)));
     }
     case tag::field_val: {
-        auto       rec{record(*inst)};
+        auto       rec{a_.record(*inst)};
         const auto object_ref{*rec.ref_field()};
         const auto name{rec.str_field()};
-        const auto object{TRY(resolve(object_ref, src))};
-        if (!runtime(object) || is_bit_packed(type_of(object)) ||
-            comp_.closure_body(type_of(object))) {
+        const auto object{TRY(a_.resolve(object_ref, src))};
+        if (!runtime(object) || is_bit_packed(a_.type_of(object)) ||
+            a_.comp_.closure_body(a_.type_of(object))) {
             return stdx::option<place>{};
         }
         const auto stored{TRY(object_place(object_ref))};
-        const auto base{TRY(through_pointer(stored, src))};
+        const auto base{TRY(a_.through_pointer(stored, src))};
         // An array's `len` and `ptr` are computed, not stored
         if (base.pointee->get_kind() == sema::type_kind::ARRAY) { return stdx::option<place>{}; }
         // Named where the field is written, not at the call it is an argument of
-        return usable(TRY(field_place(base, name, src_of(*inst))));
+        return usable(TRY(a_.field_place(base, name, a_.src_of(*inst))));
     }
     default: return stdx::option<place>{};
     }
 }
 
-auto analyzer::argument_for(const sema::type& param,
-                            ref               arg,
-                            const use_site&   site,
-                            const source&     src) -> result<operand> {
+auto calls::argument_for(const sema::type& param, ref arg, const use_site& site, const source& src)
+    -> result<operand> {
     if (auto borrowed{TRY(borrow_argument(param, arg, site, src))}) {
-        note_borrowed_argument(arg);
+        a_.note_borrowed_argument(arg);
         return *borrowed;
     }
-    return resolve_value(arg, src);
+    return a_.resolve_value(arg, src);
 }
 
-auto analyzer::call_value(const gir::value&            callee,
-                          const sema::types::function& fn,
-                          gsl::span<const call_arg>    args,
-                          const source&                src) -> result<operand> {
+auto calls::call_value(const gir::value&            callee,
+                       const sema::types::function& fn,
+                       gsl::span<const call_arg>    args,
+                       const source&                src) -> result<operand> {
     TRY(check_value_arity(fn, args.size(), src));
     std::vector<gir::value> values;
     values.reserve(args.size());
     for (usize i{0}; i < args.size(); ++i) {
         const use_site site{.what = use_site::kind::ARGUMENT, .arg_index = i + 1};
-        const auto     coerced{TRY(coerce_to(args[i].value, *fn.params[i], src, site))};
-        values.emplace_back(TRY(as_runtime(coerced, src)));
+        const auto     coerced{TRY(a_.coerce_to(args[i].value, *fn.params[i], src, site))};
+        values.emplace_back(TRY(a_.as_runtime(coerced, src)));
     }
     return indirect_call(callee, fn, std::move(values));
 }
 
-auto analyzer::call_value(const gir::value&            callee,
-                          const sema::types::function& fn,
-                          gsl::span<const ref>         args,
-                          const source&                src) -> result<operand> {
+auto calls::call_value(const gir::value&            callee,
+                       const sema::types::function& fn,
+                       gsl::span<const ref>         args,
+                       const source&                src) -> result<operand> {
     TRY(check_value_arity(fn, args.size(), src));
     std::vector<gir::value> values;
     values.reserve(args.size());
     for (usize i{0}; i < args.size(); ++i) {
         const use_site site{.what = use_site::kind::ARGUMENT, .arg_index = i + 1};
         const auto     given{TRY(argument_for(*fn.params[i], args[i], site, src))};
-        const auto     coerced{TRY(coerce_to(given, *fn.params[i], src, site))};
-        values.emplace_back(TRY(as_runtime(coerced, src)));
+        const auto     coerced{TRY(a_.coerce_to(given, *fn.params[i], src, site))};
+        values.emplace_back(TRY(a_.as_runtime(coerced, src)));
     }
     return indirect_call(callee, fn, std::move(values));
 }
 
-auto analyzer::check_value_arity(const sema::types::function& fn, usize given, const source& src)
+auto calls::check_value_arity(const sema::types::function& fn, usize given, const source& src)
     -> result<void> {
     if (given == fn.params.size()) { return {}; }
-    return comp_.report(u_,
-                        src,
-                        sema::error::ARITY_MISMATCH,
-                        fmt::format("Expected {} arguments, found {}", fn.params.size(), given));
+    return a_.comp_.report(a_.u_,
+                           src,
+                           sema::error::ARITY_MISMATCH,
+                           fmt::format("Expected {} arguments, found {}", fn.params.size(), given));
 }
 
-auto analyzer::indirect_call(const gir::value&            callee,
-                             const sema::types::function& fn,
-                             std::vector<gir::value>      values) -> operand {
+auto calls::indirect_call(const gir::value&            callee,
+                          const sema::types::function& fn,
+                          std::vector<gir::value>      values) -> operand {
     auto&      ret{fn.return_type};
-    const auto result{builder_.emit_indirect_call(callee, std::move(values), ret)};
-    if (!result) { return void_value(); }
+    const auto result{a_.builder_.emit_indirect_call(callee, std::move(values), ret)};
+    if (!result) { return a_.void_value(); }
     return gir::value{*result, ret};
 }
 
-auto analyzer::call_function(instance&            target,
-                             gsl::span<const ref> args,
-                             const source&        src,
-                             const source&        callee_src,
-                             bool                 through_member) -> result<operand> {
+auto calls::call_function(instance&            target,
+                          gsl::span<const ref> args,
+                          const source&        src,
+                          const source&        callee_src,
+                          bool                 through_member) -> result<operand> {
     // A call leaving trailing defaulted arguments off goes to the declaration's wrapper for them
-    const bool hidden{std::exchange(defaults_hidden_, false)};
+    const bool hidden{std::exchange(a_.defaults_hidden_, false)};
     const bool variadic{target.type->get_data().as<sema::types::function>().is_variadic};
     if (!variadic && !hidden && args.size() < target.params.size()) {
         const auto written{args.size() - (target.self_modifier && !args.empty() ? 1 : 0)};
-        if (const auto wrapper{
-                TRY(default_wrapper(*target.owner, target.decl, written, target.scope, src))}) {
+        if (const auto wrapper{TRY(decls{a_}.default_wrapper(
+                *target.owner, target.decl, written, target.scope, src))}) {
             if (const auto fn{wrapper->as_opt<function_ref>()}) {
                 return call_function(*fn->fn, args, src, callee_src, through_member);
             }
@@ -680,18 +702,19 @@ auto analyzer::call_function(instance&            target,
 
     // A C-variadic function takes any arguments after its parameters
     if (variadic && args.size() < target.params.size()) {
-        return comp_.report(u_,
-                            callee_src,
-                            sema::error::ARITY_MISMATCH,
-                            fmt::format("Expected at least {} arguments, found {}",
-                                        target.params.size(),
-                                        args.size()));
+        return a_.comp_.report(a_.u_,
+                               callee_src,
+                               sema::error::ARITY_MISMATCH,
+                               fmt::format("Expected at least {} arguments, found {}",
+                                           target.params.size(),
+                                           args.size()));
     }
 
     if (!variadic && args.size() != target.params.size()) {
-        note_expected_arguments(target.type->get_data().as<sema::types::function>().params, args);
-        return comp_.report(
-            u_,
+        lsp_index{a_}.note_expected_arguments(
+            target.type->get_data().as<sema::types::function>().params, args);
+        return a_.comp_.report(
+            a_.u_,
             callee_src,
             sema::error::ARITY_MISMATCH,
             fmt::format("Expected {} arguments, found {}", target.params.size(), args.size()));
@@ -701,12 +724,12 @@ auto analyzer::call_function(instance&            target,
     values.reserve(args.size());
     for (usize i{0}; i < args.size(); ++i) {
         // An array in comptime memory passed for a slice is viewed where it lies
-        if (is_comptime() && i < target.params.size() &&
+        if (a_.is_comptime() && i < target.params.size() &&
             target.params[i]->get_kind() == sema::type_kind::SLICE) {
-            const auto given{TRY(resolve(args[i], src))};
-            if (const auto view{given.is<comptime_place>() ? TRY(view_of(given, src))
+            const auto given{TRY(a_.resolve(args[i], src))};
+            if (const auto view{given.is<comptime_place>() ? TRY(a_.view_of(given, src))
                                                            : stdx::none}) {
-                values.emplace_back(memory_slice(*view, 0, view->len));
+                values.emplace_back(a_.memory_slice(*view, 0, view->len));
                 continue;
             }
         }
@@ -714,89 +737,92 @@ auto analyzer::call_function(instance&            target,
         if (i < target.params.size()) {
             const use_site site{.what      = use_site::kind::ARGUMENT,
                                 .arg_index = written_position(target, i),
-                                .callee    = comp_.callee_name(target)};
+                                .callee    = a_.comp_.callee_name(target)};
             values.emplace_back(TRY(argument_for(*target.params[i], args[i], site, src)));
             continue;
         }
-        values.emplace_back(TRY(resolve_value(args[i], src)));
+        values.emplace_back(TRY(a_.resolve_value(args[i], src)));
     }
 
-    return call_following_poly(target, std::move(values), src, through_member);
+    return a_.call_following_poly(target, std::move(values), src, through_member);
 }
 
-auto analyzer::call_with(instance&            target,
-                         std::vector<operand> args,
-                         const source&        src,
-                         bool                 through_member) -> result<operand> {
-    const auto env{std::exchange(call_env_, stdx::none)};
+auto calls::call_with(instance&            target,
+                      std::vector<operand> args,
+                      const source&        src,
+                      bool                 through_member) -> result<operand> {
+    const auto env{std::exchange(a_.call_env_, stdx::none)};
     // A method's receiver comes before what the call lists, which is numbered from its own first
-    const usize receiver{std::exchange(receiver_first_, false) ? 1U : 0U};
+    const usize receiver{std::exchange(a_.receiver_first_, false) ? 1U : 0U};
     const auto  arg_index{
         [&](usize i) { return std::max<usize>(written_position(target, i) - receiver, 1); }};
-    if (calling_) { callees_.insert_or_assign(*calling_, &target); }
-    if (target.env && is_comptime()) { return comp_.needs_runtime(u_, src); }
+    if (a_.calling_) { a_.callees_.insert_or_assign(*a_.calling_, &target); }
+    if (target.env && a_.is_comptime()) { return a_.comp_.needs_runtime(a_.u_, src); }
     // A generator called at compile time is a frame whose body runs as it's resumed
-    if (target.generator && is_comptime()) {
-        if (only_types_) { return operand{gir::value{gir::local_id{}, *target.generator->type}}; }
-        TRY(comp_.infer_return(target, u_, src));
+    if (target.generator && a_.is_comptime()) {
+        if (a_.only_types_) {
+            return operand{gir::value{gir::local_id{}, *target.generator->type}};
+        }
+        TRY(a_.comp_.infer_return(target, a_.u_, src));
         std::vector<ip::index> values;
         values.reserve(args.size());
         for (usize i{0}; i < args.size(); ++i) {
             if (target.params[i]->get_kind() == sema::type_kind::TYPE && !target.bindings.empty()) {
-                values.emplace_back(*comptime_value(args[i]));
+                values.emplace_back(*a_.comptime_value(args[i]));
                 continue;
             }
-            const auto coerced{TRY(coerce_to(args[i],
-                                             *target.params[i],
-                                             src,
-                                             {.what      = use_site::kind::ARGUMENT,
-                                              .arg_index = arg_index(i),
-                                              .callee    = comp_.callee_name(target)}))};
-            values.emplace_back(TRY(require_comptime(coerced, src)));
+            const auto coerced{TRY(a_.coerce_to(args[i],
+                                                *target.params[i],
+                                                src,
+                                                {.what      = use_site::kind::ARGUMENT,
+                                                 .arg_index = arg_index(i),
+                                                 .callee    = a_.comp_.callee_name(target)}))};
+            values.emplace_back(TRY(a_.require_comptime(coerced, src)));
         }
-        const auto id{TRY(comp_.make_frame(target, std::move(values), u_, src))};
-        return comptime_frame_value(*target.generator, id);
+        const auto id{TRY(a_.comp_.make_frame(target, std::move(values), a_.u_, src))};
+        return generators{a_}.comptime_frame_value(*target.generator, id);
     }
-    TRY(comp_.infer_return(target, u_, src));
+    TRY(a_.comp_.infer_return(target, a_.u_, src));
     // A C-variadic body reads its extra arguments through a runtime `va_list`
     const bool variadic{target.type->get_data().as<sema::types::function>().is_variadic};
-    if ((target.linkage == gir::linkage::EXTERN || variadic) && is_comptime()) {
-        return comp_.needs_runtime(u_, src);
+    if ((target.linkage == gir::linkage::EXTERN || variadic) && a_.is_comptime()) {
+        return a_.comp_.needs_runtime(a_.u_, src);
     }
 
     // A return type or parameter holding types, like `Option(type)`, only exists at compile time
-    const bool comptime_only{TRY(comp_.settle_comptime_only(target, u_, src))};
+    const bool comptime_only{TRY(a_.comp_.settle_comptime_only(target, a_.u_, src))};
 
     // A call returning `type` always runs at compile time
-    if (is_comptime() || comptime_only) {
+    if (a_.is_comptime() || comptime_only) {
         auto value{[&] -> result<operand> {
-            const auto             scope{comptime_scope()};
+            const auto             scope{a_.comptime_scope()};
             std::vector<ip::index> values;
             values.reserve(args.size());
             for (usize i{0}; i < args.size(); ++i) {
                 if (target.params[i]->get_kind() == sema::type_kind::TYPE &&
                     !target.bindings.empty()) {
-                    values.emplace_back(*comptime_value(args[i]));
+                    values.emplace_back(*a_.comptime_value(args[i]));
                     continue;
                 }
 
-                const auto coerced{TRY(coerce_to(args[i],
-                                                 *target.params[i],
-                                                 src,
-                                                 {.what      = use_site::kind::ARGUMENT,
-                                                  .arg_index = arg_index(i),
-                                                  .callee    = comp_.callee_name(target)}))};
-                values.emplace_back(TRY(require_comptime(coerced, src)));
+                const auto coerced{TRY(a_.coerce_to(args[i],
+                                                    *target.params[i],
+                                                    src,
+                                                    {.what      = use_site::kind::ARGUMENT,
+                                                     .arg_index = arg_index(i),
+                                                     .callee    = a_.comp_.callee_name(target)}))};
+                values.emplace_back(TRY(a_.require_comptime(coerced, src)));
             }
-            if (comp_.tracks_caller(target)) {
-                values.emplace_back(TRY(require_comptime(TRY(call_location(src)), src)));
+            if (comp::entry{a_.comp_}.tracks_caller(target)) {
+                values.emplace_back(
+                    TRY(a_.require_comptime(TRY(entry{a_}.call_location(src)), src)));
             }
 
-            const auto depth{comp_.runtime_depth_scope(absolute_runtime_depth())};
-            return comp_.call_comptime(u_, src, target, std::move(values));
+            const auto depth{a_.comp_.runtime_depth_scope(a_.absolute_runtime_depth())};
+            return a_.comp_.call_comptime(a_.u_, src, target, std::move(values));
         }()};
-        if (is_comptime()) { return value; }
-        return at_comptime_boundary(std::move(value), src);
+        if (a_.is_comptime()) { return value; }
+        return a_.at_comptime_boundary(std::move(value), src);
     }
 
     std::vector<gir::value> values;
@@ -805,14 +831,14 @@ auto analyzer::call_with(instance&            target,
         // A variadic argument is passed in its own type
         if (i >= target.params.size()) {
             // An untyped number goes as itself, which codegen promotes like C
-            const auto known{comptime_value(args[i])};
-            if (known && sema::is_comptime_numeric(type_of(args[i]).get_kind())) {
-                values.emplace_back(constant(*known, type_of(args[i])));
+            const auto known{a_.comptime_value(args[i])};
+            if (known && sema::is_comptime_numeric(a_.type_of(args[i]).get_kind())) {
+                values.emplace_back(a_.constant(*known, a_.type_of(args[i])));
                 continue;
             }
 
-            const auto extra{TRY(concrete(args[i], src))};
-            values.emplace_back(TRY(as_runtime(extra, src)));
+            const auto extra{TRY(a_.concrete(args[i], src))};
+            values.emplace_back(TRY(a_.as_runtime(extra, src)));
             continue;
         }
 
@@ -820,36 +846,36 @@ auto analyzer::call_with(instance&            target,
 
         // A type parameter's slot is left undefined, since the instance already knows it
         if (param.get_kind() == sema::type_kind::TYPE && !target.bindings.empty()) {
-            values.emplace_back(constant(*comptime_value(args[i]), param));
+            values.emplace_back(a_.constant(*a_.comptime_value(args[i]), param));
             continue;
         }
 
-        const auto coerced{TRY(coerce_to(args[i],
-                                         param,
-                                         src,
-                                         {.what      = use_site::kind::ARGUMENT,
-                                          .arg_index = arg_index(i),
-                                          .callee    = comp_.callee_name(target)}))};
-        values.emplace_back(TRY(as_runtime(coerced, src)));
+        const auto coerced{TRY(a_.coerce_to(args[i],
+                                            param,
+                                            src,
+                                            {.what      = use_site::kind::ARGUMENT,
+                                             .arg_index = arg_index(i),
+                                             .callee    = a_.comp_.callee_name(target)}))};
+        values.emplace_back(TRY(a_.as_runtime(coerced, src)));
     }
 
-    TRY(require_runtime(src));
+    TRY(a_.require_runtime(src));
     if (!target.comptime_env.empty()) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::COMPTIME_MUT_ADDRESS_OF,
-                            "A closure made at compile time borrows compile-time memory, so "
-                            "runtime code can't call it");
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::COMPTIME_MUT_ADDRESS_OF,
+                               "A closure made at compile time borrows compile-time memory, so "
+                               "runtime code can't call it");
     }
 
-    comp_.request_body(target);
+    a_.comp_.request_body(target);
 
     // A generator's own body sees its output as the return type, but a call of it is a frame
     auto& ret{target.generator ? *target.generator->type : *target.return_type};
 
     // A tracked callee takes where it was called last
-    if (comp_.tracks_caller(target)) {
-        values.emplace_back(TRY(as_runtime(TRY(call_location(src)), src)));
+    if (comp::entry{a_.comp_}.tracks_caller(target)) {
+        values.emplace_back(TRY(a_.as_runtime(TRY(entry{a_}.call_location(src)), src)));
     }
 
     // A local generic's instance takes the environment first
@@ -860,19 +886,19 @@ auto analyzer::call_with(instance&            target,
     }
 
     // Call a type's member function through its name as a constant
-    auto&      callee_type{*TRY(comp_.gir_type(target))};
+    auto&      callee_type{*TRY(a_.comp_.gir_type(target))};
     const auto result{
         through_member
-            ? builder_.emit_indirect_call(
-                  constant(comp_.constants().intern(target.symbol, callee_type), callee_type),
+            ? a_.builder_.emit_indirect_call(
+                  a_.constant(a_.comp_.constants().intern(target.symbol, callee_type), callee_type),
                   std::move(values),
                   ret)
-            : builder_.emit_call(target.symbol, std::move(values), ret)};
+            : a_.builder_.emit_call(target.symbol, std::move(values), ret)};
     if (ret.get_kind() == sema::type_kind::NORETURN) {
-        builder_.emit_unreachable();
-        return comp_.constants().intern(ip::undefined_value{}, ret);
+        a_.builder_.emit_unreachable();
+        return a_.comp_.constants().intern(ip::undefined_value{}, ret);
     }
-    if (!result) { return void_value(); }
+    if (!result) { return a_.void_value(); }
     return gir::value{*result, ret};
 }
 
@@ -923,26 +949,26 @@ namespace {
 
 } // namespace
 
-auto compilation::check_call_modifiers() -> void {
-    for (const auto& site : modified_calls_) { check_call_modifier(site); }
+auto comp::calls::check_call_modifiers() -> void {
+    for (const auto& site : c_.modified_calls_) { check_call_modifier(site); }
 }
 
-auto compilation::check_call_modifier(const modified_call& site) -> void {
+auto comp::calls::check_call_modifier(const modified_call& site) -> void {
     const auto& call{*site.call};
     const auto  modifier{*call.call_modifier};
     const auto  callee{[&] -> stdx::option<gir::function&> {
         if (!call.callee_name) { return stdx::none; }
-        for (const auto fn : gir_.get_functions()) {
+        for (const auto fn : c_.gir_.get_functions()) {
             if (fn->get_name() == *call.callee_name) { return *fn; }
         }
         return stdx::none;
     }()};
     const auto  fail{[&](std::string_view why) {
-        DISCARD(
-            report(*site.owner,
-                   site.at,
-                   sema::error::IMPOSSIBLE_CALL_MODIFIER,
-                   fmt::format("'@call(.{}, ...)': {}", ast::call_modifier_name(modifier), why)));
+        DISCARD(c_.report(
+            *site.owner,
+            site.at,
+            sema::error::IMPOSSIBLE_CALL_MODIFIER,
+            fmt::format("'@call(.{}, ...)': {}", ast::call_modifier_name(modifier), why)));
     }};
     const auto  inlining{callee ? callee->get_attributes().inlining : stdx::none};
 
@@ -977,9 +1003,9 @@ auto compilation::check_call_modifier(const modified_call& site) -> void {
             break;
         }
 
-        const auto triple{codegen::resolve_target_triple(ctx_.target_opts.triple_str)};
+        const auto triple{codegen::resolve_target_triple(c_.ctx_.target_opts.triple_str)};
         if (triple.isWasm()) {
-            const auto cpu{codegen::resolve_target_cpu(ctx_.target_opts)};
+            const auto cpu{codegen::resolve_target_cpu(c_.ctx_.target_opts)};
             if (!cpu || !std::ranges::contains(cpu->enabled, "tail_call")) {
                 fail("WebAssembly makes tail calls only with the `tail_call` feature "
                      "(`--features +tail-call`)");

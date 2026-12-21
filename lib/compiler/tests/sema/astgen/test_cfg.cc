@@ -4,10 +4,8 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
-#include <stdx/option.hh>
 #include <stdx/types.hh>
 
 #include "catch2/catch_message.hpp"

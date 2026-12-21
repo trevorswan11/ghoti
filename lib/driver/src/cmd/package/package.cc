@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <iterator>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -16,7 +17,6 @@
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
-#include <stdx/types.hh>
 
 #include "compiler/codegen/target.hh"
 #include "compiler/sema/context.hh"

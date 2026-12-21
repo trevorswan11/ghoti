@@ -16,7 +16,6 @@
 #include "compiler/gir/function.hh"
 #include "compiler/gir/module.hh"
 #include "compiler/sema/analysis/operand.hh"
-#include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
 

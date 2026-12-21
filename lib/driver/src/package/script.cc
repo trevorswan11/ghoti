@@ -14,7 +14,6 @@
 #include <vector>
 
 #include <fmt/format.h>
-#include <fmt/ostream.h>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>

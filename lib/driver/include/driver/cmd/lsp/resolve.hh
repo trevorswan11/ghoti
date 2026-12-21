@@ -6,7 +6,6 @@
 #include <gsl/pointers>
 #include <gsl/span>
 #include <stdx/option.hh>
-#include <stdx/types.hh>
 
 #include "compiler/ast/ast.hh"
 #include "compiler/ast/expression.hh"

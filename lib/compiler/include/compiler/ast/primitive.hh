@@ -3,6 +3,7 @@
 #include <string_view>
 #include <type_traits>
 
+#include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 

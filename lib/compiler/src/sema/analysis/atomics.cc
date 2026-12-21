@@ -1,3 +1,5 @@
+#include "atomics.hh"
+
 #include <algorithm>
 #include <array>
 #include <string>
@@ -58,27 +60,28 @@ using syntax::builtin_t;
 
 } // namespace
 
-auto analyzer::atomic_enum_arg(builtin_t            which,
-                               gsl::span<const ref> args,
-                               usize                index,
-                               std::string_view     prelude,
-                               std::string_view     what,
-                               const source&        src) -> result<atomic_choice> {
+auto atomics::atomic_enum_arg(builtin_t            which,
+                              gsl::span<const ref> args,
+                              usize                index,
+                              std::string_view     prelude,
+                              std::string_view     what,
+                              const source&        src) -> result<atomic_choice> {
     const auto name{syntax::builtin_name(which)};
-    const auto at{arg_src(src, index).value_or(src)};
-    auto&      type{*TRY(comp_.prelude_type(prelude, u_, src))};
-    const auto given{TRY(resolve_value(args[index], src))};
+    const auto at{a_.arg_src(src, index).value_or(src)};
+    auto&      type{*TRY(a_.comp_.prelude_type(prelude, a_.u_, src))};
+    const auto given{TRY(a_.resolve_value(args[index], src))};
     const auto value{[&]() -> result<stdx::option<ip::index>> {
-        const auto scope{comptime_scope()};
-        return comptime_value(TRY(coerce_to(given, type, at, {.what = use_site::kind::STORE})));
+        const auto scope{a_.comptime_scope()};
+        return a_.comptime_value(
+            TRY(a_.coerce_to(given, type, at, {.what = use_site::kind::STORE})));
     }()};
     if (!value && value.error() != stop::RUNTIME) { return stdx::err{value.error()}; }
     const auto known{value ? *value : stdx::none};
-    const auto variant{known ? variant_name(*known) : stdx::none};
-    const auto number{known ? int_of(comp_.constants(), *known) : stdx::none};
+    const auto variant{known ? a_.variant_name(*known) : stdx::none};
+    const auto number{known ? int_of(a_.comp_.constants(), *known) : stdx::none};
     if (!variant || !number) {
-        return comp_.report(
-            u_,
+        return a_.comp_.report(
+            a_.u_,
             at,
             sema::error::TYPE_MISMATCH,
             fmt::format("'{}' expects '{}' to be a compile-time constant", name, what));
@@ -88,13 +91,13 @@ auto analyzer::atomic_enum_arg(builtin_t            which,
         .name = std::string{*variant}, .value = static_cast<u8>(*number->to_i128()), .at = at};
 }
 
-auto analyzer::builtin_atomic(builtin_t which, gsl::span<const ref> args, const source& src)
+auto atomics::builtin_atomic(builtin_t which, gsl::span<const ref> args, const source& src)
     -> result<operand> {
     const auto name{syntax::builtin_name(which)};
-    auto&      ctx{comp_.ctx()};
+    auto&      ctx{a_.comp_.ctx()};
     const auto display{[&](const sema::type& t) { return ctx.type_display_name(t); }};
     const auto fail{[&](const source& at, std::string message) -> stdx::err<stop> {
-        return comp_.report(u_, at, sema::error::TYPE_MISMATCH, std::move(message));
+        return a_.comp_.report(a_.u_, at, sema::error::TYPE_MISMATCH, std::move(message));
     }};
     const auto arity{[&] -> usize {
         switch (which) {
@@ -110,14 +113,14 @@ auto analyzer::builtin_atomic(builtin_t which, gsl::span<const ref> args, const 
     // A call one short whose first argument is a type is still missing an argument
     const auto first_is_type{[&] -> result<bool> {
         if (args.empty()) { return false; }
-        const auto first{TRY(resolve(args.front(), src))};
-        const auto known{comptime_value(first)};
-        return known && comp_.constants().is_type(*known);
+        const auto first{TRY(a_.resolve(args.front(), src))};
+        const auto known{a_.comptime_value(first)};
+        return known && a_.comp_.constants().is_type(*known);
     }};
     const bool omits_type{names_type && args.size() + 1 == arity && !TRY(first_is_type())};
-    if (!omits_type) { TRY(expect_arity(args, arity, src)); }
+    if (!omits_type) { TRY(a_.expect_arity(args, arity, src)); }
     const usize skip{omits_type ? 1UZ : 0UZ};
-    auto&       void_type{builtin(sema::type_kind::VOID_)};
+    auto&       void_type{a_.builtin(sema::type_kind::VOID_)};
     const auto  order_arg{[&](usize i, std::string_view what) {
         return atomic_enum_arg(which, args, i - skip, "MemoryOrder", what, src);
     }};
@@ -132,19 +135,19 @@ auto analyzer::builtin_atomic(builtin_t which, gsl::span<const ref> args, const 
                                     order.name));
         }
 
-        TRY(require_runtime(src));
-        DISCARD(builder_.emit_builtin_call(name, {}, void_type, stdx::none, order.value));
-        return void_value();
+        TRY(a_.require_runtime(src));
+        DISCARD(a_.builder_.emit_builtin_call(name, {}, void_type, stdx::none, order.value));
+        return a_.void_value();
     }
 
     // `@atomicStore` names no `T`, which is the pointee of its `ptr`
     const bool                has_type{names_type && !omits_type};
     const usize               ptr_i{has_type ? 1UZ : 0UZ};
-    const auto                ptr_at{arg_src(src, ptr_i).value_or(src)};
+    const auto                ptr_at{a_.arg_src(src, ptr_i).value_or(src)};
     stdx::option<sema::type&> named;
-    if (has_type) { named.emplace(*TRY(resolve_type(args[0], src))); }
-    const auto ptr{TRY(resolve_value(args[ptr_i], src))};
-    auto&      ptr_type{type_of(ptr)};
+    if (has_type) { named.emplace(*TRY(a_.resolve_type(args[0], src))); }
+    const auto ptr{TRY(a_.resolve_value(args[ptr_i], src))};
+    auto&      ptr_type{a_.type_of(ptr)};
     const auto pointer{ptr_type.get_data().as_opt<sema::types::pointer>()};
     if (!pointer) {
         return fail(ptr_at,
@@ -176,8 +179,8 @@ auto analyzer::builtin_atomic(builtin_t which, gsl::span<const ref> args, const 
         switch (t.get_kind()) {
         case sema::type_kind::INT:
         case sema::type_kind::ISIZE:
-        case sema::type_kind::USIZE:   return domain_of(t).bits;
-        case sema::type_kind::POINTER: return comp_.ptr_bits();
+        case sema::type_kind::USIZE:   return a_.domain_of(t).bits;
+        case sema::type_kind::POINTER: return a_.comp_.ptr_bits();
         case sema::type_kind::BOOL:    return 8U;
         default:
             if (const auto format{sema::float_format_of(t)}) {
@@ -200,12 +203,13 @@ auto analyzer::builtin_atomic(builtin_t which, gsl::span<const ref> args, const 
     // Every value operand is a `T`, an untyped number taking it
     const auto operand_as_t{[&](usize written, std::string_view what) -> result<gir::value> {
         const auto i{written - skip};
-        const auto at{arg_src(src, i).value_or(src)};
-        const auto given{TRY(resolve_value(args[i], src))};
-        auto&      from{type_of(given)};
-        if (const auto known{comptime_value(given)}; known && comp_.constants().is_type(*known)) {
-            return comp_.report(
-                u_,
+        const auto at{a_.arg_src(src, i).value_or(src)};
+        const auto given{TRY(a_.resolve_value(args[i], src))};
+        auto&      from{a_.type_of(given)};
+        if (const auto known{a_.comptime_value(given)};
+            known && a_.comp_.constants().is_type(*known)) {
+            return a_.comp_.report(
+                a_.u_,
                 at,
                 sema::error::TYPE_USED_AS_VALUE,
                 fmt::format("'{}' expects '{}' to be a value, but was given a type", name, what));
@@ -224,7 +228,7 @@ auto analyzer::builtin_atomic(builtin_t which, gsl::span<const ref> args, const 
                                     display(from)));
         }
 
-        return as_runtime(TRY(coerce_to(given, t, at, {.what = use_site::kind::STORE})), src);
+        return a_.as_runtime(TRY(a_.coerce_to(given, t, at, {.what = use_site::kind::STORE})), src);
     }};
 
     switch (which) {
@@ -238,9 +242,10 @@ auto analyzer::builtin_atomic(builtin_t which, gsl::span<const ref> args, const 
                                     order.name));
         }
 
-        TRY(require_runtime(src));
-        const auto address{TRY(as_runtime(ptr, src))};
-        const auto loaded{builder_.emit_builtin_call(name, {address}, t, stdx::none, order.value)};
+        TRY(a_.require_runtime(src));
+        const auto address{TRY(a_.as_runtime(ptr, src))};
+        const auto loaded{
+            a_.builder_.emit_builtin_call(name, {address}, t, stdx::none, order.value)};
         return operand{gir::value{*loaded, t}};
     }
     case builtin_t::ATOMIC_STORE: {
@@ -254,11 +259,11 @@ auto analyzer::builtin_atomic(builtin_t which, gsl::span<const ref> args, const 
                                     order.name));
         }
 
-        TRY(require_runtime(src));
-        const auto address{TRY(as_runtime(ptr, src))};
-        DISCARD(builder_.emit_builtin_call(
+        TRY(a_.require_runtime(src));
+        const auto address{TRY(a_.as_runtime(ptr, src))};
+        DISCARD(a_.builder_.emit_builtin_call(
             name, {address, stored}, void_type, stdx::none, order.value));
-        return void_value();
+        return a_.void_value();
     }
     case builtin_t::ATOMIC_RMW: {
         const auto op{TRY(atomic_enum_arg(which, args, 2 - skip, "AtomicRmwOp", "op", src))};
@@ -274,10 +279,10 @@ auto analyzer::builtin_atomic(builtin_t which, gsl::span<const ref> args, const 
                         fmt::format("'{}' cannot use memory order '{}'", name, order.name));
         }
 
-        TRY(require_runtime(src));
-        const auto address{TRY(as_runtime(ptr, src))};
-        const auto old{
-            builder_.emit_builtin_call(name, {address, operand_value}, t, op.value, order.value)};
+        TRY(a_.require_runtime(src));
+        const auto address{TRY(a_.as_runtime(ptr, src))};
+        const auto old{a_.builder_.emit_builtin_call(
+            name, {address, operand_value}, t, op.value, order.value)};
         return operand{gir::value{*old, t}};
     }
     default: break;
@@ -310,9 +315,9 @@ auto analyzer::builtin_atomic(builtin_t which, gsl::span<const ref> args, const 
                                 success.name));
     }
 
-    const auto out_at{arg_src(src, 6 - skip).value_or(src)};
-    const auto out{TRY(resolve_value(args[6 - skip], src))};
-    auto&      out_type{type_of(out)};
+    const auto out_at{a_.arg_src(src, 6 - skip).value_or(src)};
+    const auto out{TRY(a_.resolve_value(args[6 - skip], src))};
+    auto&      out_type{a_.type_of(out)};
     const auto out_pointee{sema::pointee_of(out_type)};
     if (!out_pointee || out_type.is_constant() || !sema::is_same_unqualified(*out_pointee, t)) {
         return fail(out_at,
@@ -323,16 +328,16 @@ auto analyzer::builtin_atomic(builtin_t which, gsl::span<const ref> args, const 
                                 display(out_type)));
     }
 
-    TRY(require_runtime(src));
-    auto&      bool_type{builtin(sema::type_kind::BOOL)};
-    const auto address{TRY(as_runtime(ptr, src))};
-    const auto out_address{TRY(as_runtime(out, src))};
-    const auto swapped{builder_.emit_builtin_call(name,
-                                                  {address, expected, desired, out_address},
-                                                  bool_type,
-                                                  stdx::none,
-                                                  success.value,
-                                                  failure.value)};
+    TRY(a_.require_runtime(src));
+    auto&      bool_type{a_.builtin(sema::type_kind::BOOL)};
+    const auto address{TRY(a_.as_runtime(ptr, src))};
+    const auto out_address{TRY(a_.as_runtime(out, src))};
+    const auto swapped{a_.builder_.emit_builtin_call(name,
+                                                     {address, expected, desired, out_address},
+                                                     bool_type,
+                                                     stdx::none,
+                                                     success.value,
+                                                     failure.value)};
     return operand{gir::value{*swapped, bool_type}};
 }
 

@@ -16,6 +16,7 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
+#include "compiler/module/fingerprint.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/overlay_loader.hh"
 #include "compiler/module/source_loader.hh"

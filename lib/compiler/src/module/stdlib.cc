@@ -1,9 +1,11 @@
 #include "compiler/module/stdlib.hh"
 
 #include <filesystem>
+#include <string>
 
 #include <fmt/format.h>
 #include <stdx/option.hh>
+#include <stdx/result.hh>
 #include <stdx/types.hh>
 
 #include "ghoti/config.h"

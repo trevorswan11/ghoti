@@ -10,6 +10,7 @@
 
 #include "compiler/module/module.hh"
 #include "compiler/module/parse_cache.hh"
+#include "compiler/module/source_loader.hh"
 #include "helpers/analysis.hh"
 #include "helpers/sema.hh"
 #include "support/test.hh"

@@ -6,7 +6,6 @@
 #include <mutex>
 #include <ostream>
 #include <stop_token>
-#include <thread>
 #include <vector>
 
 #include <stdx/memory.hh>

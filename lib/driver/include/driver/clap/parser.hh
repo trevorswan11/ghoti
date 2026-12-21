@@ -10,7 +10,6 @@
 #include <stdx/memory.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
-#include <stdx/utility.hh>
 
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/options.hh"

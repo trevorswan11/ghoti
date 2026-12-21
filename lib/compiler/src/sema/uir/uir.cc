@@ -15,6 +15,7 @@
 
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/id.hh"
+#include "compiler/sema/error.hh"
 #include "compiler/syntax/builtins.hh"
 
 namespace ghoti::sema::uir {

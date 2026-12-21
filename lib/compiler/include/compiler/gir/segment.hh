@@ -6,8 +6,7 @@
 #include <vector>
 
 #include <gsl/pointers>
-#include <stdx/arena.hh>
-#include <stdx/assert.hh>
+#include <gsl/span>
 #include <stdx/option.hh>
 #include <stdx/type_traits.hh>
 #include <stdx/types.hh>

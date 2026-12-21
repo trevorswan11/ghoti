@@ -10,6 +10,7 @@
 #include <stdx/types.hh>
 
 #include "compiler/ast/ast.hh"
+#include "compiler/ast/id.hh"
 #include "compiler/module/text_shift.hh"
 #include "compiler/syntax/token_type.hh"
 #include "support/source_file.hh"

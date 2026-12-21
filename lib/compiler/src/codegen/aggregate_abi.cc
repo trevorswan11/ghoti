@@ -1,10 +1,12 @@
 #include "compiler/codegen/aggregate_abi.hh"
 
 #include <algorithm>
+#include <utility>
 #include <vector>
 
 #include <llvm/IR/Argument.h>
 #include <llvm/IR/Attributes.h>
+#include <llvm/IR/CallingConv.h>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/DataLayout.h>
 #include <llvm/IR/DerivedTypes.h>

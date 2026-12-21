@@ -3,7 +3,6 @@
 #include "compiler/sema/error.hh"
 
 #include "helpers/codegen.hh"
-#include "helpers/common.hh"
 #include "helpers/sema.hh"
 
 namespace ghoti::tests {

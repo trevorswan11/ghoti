@@ -1,6 +1,5 @@
 #include "helpers/gir.hh"
 
-#include <algorithm>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -12,7 +11,6 @@
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/module.hh"
-#include "compiler/gir/segment.hh"
 #include "helpers/analysis.hh"
 #include "helpers/sema.hh"
 

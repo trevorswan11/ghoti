@@ -19,7 +19,9 @@
 #include "compiler/module/source_loader.hh"
 #include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/context.hh"
+#include "compiler/sema/error.hh"
 #include "compiler/sema/sema.hh"
+#include "compiler/sema/warnings.hh"
 
 namespace ghoti::tests::helpers {
 

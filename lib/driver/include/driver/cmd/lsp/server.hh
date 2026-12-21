@@ -6,6 +6,7 @@
 #include <iostream>
 #include <ostream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -17,17 +18,17 @@
 #include <stdx/types.hh>
 #include <stdx/variant.hh>
 
+#include "analysis_config.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/command.hh"
 #include "driver/cmd/lsp/diagnostic_reports.hh"
 #include "driver/cmd/lsp/document_store.hh"
-#include "driver/cmd/lsp/inlay_hints.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/rpc.hh"
 #include "driver/cmd/lsp/server_log.hh"
 #include "driver/cmd/lsp/settings.hh"
 #include "driver/cmd/lsp/snapshot.hh"
-#include "driver/cmd/lsp/workspace_scan.hh"
+#include "support/diagnostic.hh"
 
 namespace ghoti::lsp {
 

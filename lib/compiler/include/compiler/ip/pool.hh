@@ -7,7 +7,6 @@
 
 #include <ankerl/unordered_dense.h>
 #include <gsl/pointers>
-#include <stdx/assert.hh>
 #include <stdx/hash.hh>
 #include <stdx/option.hh>
 #include <stdx/types.hh>

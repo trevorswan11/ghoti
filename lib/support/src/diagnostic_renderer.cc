@@ -12,7 +12,6 @@
 #include <fmt/base.h>
 #include <fmt/color.h>
 #include <fmt/format.h>
-#include <fmt/ostream.h>
 #include <stdx/option.hh>
 #include <stdx/string.hh>
 #include <stdx/types.hh>

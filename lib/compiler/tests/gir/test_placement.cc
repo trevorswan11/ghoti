@@ -1,8 +1,6 @@
-#include <algorithm>
 #include <sstream>
 #include <string>
 #include <string_view>
-#include <utility>
 
 #include <catch2/catch_test_macros.hpp>
 #include <stdx/option.hh>
@@ -11,7 +9,6 @@
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/module.hh"
-#include "compiler/gir/segment.hh"
 #include "compiler/gir/verifier.hh"
 
 #include "helpers/analysis.hh"

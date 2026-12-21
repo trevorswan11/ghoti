@@ -5,12 +5,14 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
+#include <stdx/result.hh>
 #include <stdx/utility.hh>
 
 #include "compiler/arena.hh"
@@ -26,6 +28,7 @@
 #include "support/diagnostic_renderer.hh"
 #include "support/source_file.hh"
 
+#include "translate_c/model.hh"
 #include "translate_c/reader.hh"
 #include "translate_c/writer.hh"
 

@@ -6,7 +6,6 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
-#include <stdx/types.hh>
 
 #include "compiler/syntax/builtins.hh"
 #include "compiler/syntax/lexer.hh"

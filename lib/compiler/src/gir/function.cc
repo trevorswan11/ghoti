@@ -4,8 +4,6 @@
 #include <utility>
 #include <vector>
 
-#include <stdx/arena.hh>
-
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/segment.hh"
 #include "compiler/sema/type.hh"

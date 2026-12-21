@@ -4,11 +4,13 @@
 #include <utility>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <gsl/util>
 #include <llvm/IR/Attributes.h>
+#include <llvm/IR/CallingConv.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/InlineAsm.h>
 #include <llvm/IR/InstrTypes.h>
@@ -21,7 +23,6 @@
 #include <llvm/Target/TargetMachine.h>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
-#include <stdx/result.hh>
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 
@@ -34,6 +35,7 @@
 #include "compiler/module/module.hh"
 #include "compiler/module/stdlib.hh"
 #include "compiler/sema/error.hh"
+#include "ghoti/config.h"
 #include "helpers/analysis.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"

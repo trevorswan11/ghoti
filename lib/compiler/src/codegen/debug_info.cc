@@ -18,15 +18,21 @@
 #include <llvm/Support/Casting.h>
 #include <llvm/TargetParser/Triple.h>
 #include <stdx/option.hh>
+#include <stdx/types.hh>
 
+#include "compiler/ast/id.hh"
+#include "compiler/codegen/type_translator.hh"
+#include "compiler/gir/function.hh"
 #include "compiler/gir/layout.hh"
 #include "compiler/module/module.hh"
+#include "compiler/sema/type.hh"
 #include "compiler/sema/type/aggregates.hh"
 #include "compiler/sema/type/callables.hh"
 #include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/type/names.hh"
 #include "compiler/sema/type/numbers.hh"
 #include "ghoti/config.h"
+#include "support/int128.hh"
 
 namespace ghoti::codegen {
 
@@ -190,7 +196,7 @@ auto debug_info::subroutine_type_of(const sema::types::function& fn) -> llvm::DI
 
 auto debug_info::pointer_to(llvm::DIType* pointee, std::string_view name) -> llvm::DIType* {
     const auto bits{module_.getDataLayout().getPointerSizeInBits()};
-    return builder_.createPointerType(pointee, bits, 0, std::nullopt, as_ref(name));
+    return builder_.createPointerType(pointee, bits, 0, stdx::none, as_ref(name));
 }
 
 auto debug_info::member(llvm::DIScope&   scope,
