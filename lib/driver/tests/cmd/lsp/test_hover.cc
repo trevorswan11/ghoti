@@ -360,6 +360,28 @@ TEST_CASE("hover describes `move` where it takes a binding, and not where it is 
     CHECK_FALSE(hover_text(source, {4, 12}).contains("leaves `x` undefined"));
 }
 
+TEST_CASE("hover on a binding after a move says where it was moved") {
+    constexpr std::string_view source{"const take = fn(v: i32): void { _ = v; };\n"
+                                      "pub const f = fn(x: i32): i32 {\n"
+                                      "    let before = x;\n"
+                                      "    take(move x);\n"
+                                      "    let mut y: i32 = 1;\n"
+                                      "    y = 2;\n"
+                                      "    return before + y;\n"
+                                      "};\n"
+                                      "pub const g = fn(x: i32): i32 {\n"
+                                      "    let h = fn(): i32 |move x| { return x; };\n"
+                                      "    return h() + x;\n"
+                                      "};\n"};
+
+    CHECK_FALSE(hover_text(source, {2, 17}).contains("Moved at line"));
+    CHECK_FALSE(hover_text(source, {3, 14}).contains("Moved at line"));
+    CHECK_FALSE(hover_text(source, {5, 4}).contains("Moved at line"));
+    const auto after{hover_text(source, {10, 17})};
+    INFO(after);
+    CHECK(after.contains("Moved at line 10"));
+}
+
 TEST_CASE("hover answers on the names analysis gives no type, keywords and operators") {
     constexpr std::string_view source{
         "import std;\n"

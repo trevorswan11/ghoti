@@ -41,7 +41,8 @@ pub const main = fn(): void {
 	<h2>Staying in Place</h2>
 	<ul>
 		<li>A future may hold addresses into itself once polled, so it's used where it is, through <code>{ "&mut" }</code>: copying one out of a variable or field is an error. A safe build also panics when a polled future has been moved by other means</li>
-		<li><code>{ "std.async.take(&mut f)" }</code> moves a future that was never polled out of its place, leaving one that's finished</li>
+		<li>A future, a generator and a stream are move-only: <code>{ "move f" }</code> hands one that was never polled on, and a temporary needs no <code>move</code>. See <a href="/doc/syntax/moves">Moves and Undefined</a></li>
+		<li><code>{ "for (move s) |x| .await" }</code> gives a binding's stream to the loop</li>
 		<li>A future made to be awaited, as in <code>{ "f(x).await" }</code>, is built in the awaiting future's frame, so a chain of them never copies a frame</li>
 		<li><code>{ "@[pinned]" }</code> on a struct declaration gives its values the same rule, for a hand-written future that holds addresses into itself</li>
 		<li>An <code>async fn</code> that awaits a call of itself is an error, since its future would contain itself. Await a <code>{ "&mut dyn builtin.Future" }</code> whose future the caller made instead</li>
