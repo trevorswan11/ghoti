@@ -41,6 +41,9 @@
 #include "support/int128.hh"
 #include "support/string_utils.hh"
 
+#include "iteration.hh"
+#include "synthesized.hh"
+
 namespace ghoti::sema::analysis {
 
 namespace {
@@ -382,7 +385,7 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
             const auto s{target.get_data().as_opt<sema::types::slice>()};
             if (!arr && !s) { return stdx::none; }
             auto&      elem{arr ? arr->underlying : s->underlying};
-            const auto value{TRY(range_value(init->inst, elem, src))};
+            const auto value{TRY(iteration{*this}.range_value(init->inst, elem, src))};
             if (arr) {
                 const auto len{comp_.constants()
                                    .value_at(*comptime_value(value))
@@ -474,11 +477,11 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
     if (auto fat{TRY(coerce_to_dyn(op, target, src))}) { return std::move(*fat); }
     if (from.get_kind() == sema::type_kind::ENUM && target.get_kind() == sema::type_kind::ENUM &&
         sema::is_enum_widenable(from, target)) {
-        return operand{TRY(widen_enum(op, target, src))};
+        return operand{TRY(synthesized{*this}.widen_enum(op, target, src))};
     }
     // Every error enum's value converts to `AnyError`, with the enum it came from
-    if (from.get_kind() == sema::type_kind::ENUM && is_any_error(target)) {
-        return TRY(to_any_error(op, src));
+    if (from.get_kind() == sema::type_kind::ENUM && synthesized{*this}.is_any_error(target)) {
+        return TRY(synthesized{*this}.to_any_error(op, src));
     }
 
     // An array of references is an array of pointers to the same values
@@ -1314,7 +1317,7 @@ auto analyzer::concrete(const operand& op, const source& src) -> result<operand>
             u_, src, sema::error::TYPE_MISMATCH, "`&.{ ... }` needs a slice type to take");
     }
     if (const auto init{op.as_opt<anon_init>()}; init && mod().tag_of(init->inst) == tag::range) {
-        return range_value(init->inst, stdx::none, src);
+        return iteration{*this}.range_value(init->inst, stdx::none, src);
     }
     // A `.{ ... }` with no type to take is a tuple, or an anonymous struct when it names its fields
     if (is_aggregate_literal(op)) { return aggregate_literal(op.as<anon_init>().inst, src); }

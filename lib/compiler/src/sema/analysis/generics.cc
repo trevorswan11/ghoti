@@ -47,6 +47,8 @@
 #include "support/big_int.hh"
 #include "support/string_utils.hh"
 
+#include "where.hh"
+
 namespace ghoti::sema::analysis {
 
 namespace {
@@ -999,7 +1001,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
 
     // A `where` clause holds for these arguments, or the call is reported where it's made
     if (const auto wheres{func_where(m, g.func)}; !wheres.empty() && !placeholder_args_) {
-        if (const auto failed{TRY(sig.failed_where_item(wheres))}) {
+        if (const auto failed{TRY(where{sig}.failed_where_item(wheres))}) {
             // Inside a check, a stand-in falling short is the checked body's to answer for
             const auto stand_in{failed->subject && comp_.checking_bounds()
                                     ? comp_.stand_in_within(*failed->subject)

@@ -39,6 +39,8 @@
 #include "compiler/sema/uir/uir.hh"
 #include "support/diagnostic.hh"
 
+#include "reflection.hh"
+
 namespace ghoti::sema::analysis {
 
 namespace {
@@ -444,7 +446,8 @@ auto analyzer::location_value(source_location at, const source& src) -> result<o
                       comp_.qualified_name(*fn_),
                       ctx.get_slice(sema::types::mut::CONSTANT, true, ctx.get_int(8, false)))}
                 : stdx::none};
-        const auto function{TRY(info_option("SourceLocation", "function", name, src))};
+        const auto function{
+            TRY(reflection{*this}.info_option("SourceLocation", "function", name, src))};
         return operand{
             pool.intern(ip::aggregate_value{{file, line, column, function}}, location_type)};
     }

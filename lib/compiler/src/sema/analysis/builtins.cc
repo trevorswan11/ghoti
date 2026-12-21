@@ -47,6 +47,11 @@
 #include "support/diagnostic.hh"
 #include "support/int128.hh"
 
+#include "atomics.hh"
+#include "math.hh"
+#include "reflection.hh"
+#include "synthesized.hh"
+
 namespace ghoti::sema::analysis {
 
 namespace {
@@ -181,7 +186,7 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
     case builtin_t::OFFSET_OF:
     case builtin_t::BIT_OFFSET_OF:         return builtin_field_query(which, args, src);
     case builtin_t::FIELD_PARENT_PTR:      return builtin_field_parent_ptr(args, src);
-    case builtin_t::TYPE_INFO:             return builtin_type_info(args, src);
+    case builtin_t::TYPE_INFO:             return reflection{*this}.builtin_type_info(args, src);
     case builtin_t::ALIGN_OF:              return builtin_layout(args, src, false);
     case builtin_t::LLVM_INTRINSIC:        return builtin_llvm_intrinsic(args, src);
     case builtin_t::RETURN_ADDRESS:        return builtin_return_address(args, src);
@@ -218,15 +223,15 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
     case builtin_t::CTZ:
     case builtin_t::POP_COUNT:
     case builtin_t::BYTE_SWAP:
-    case builtin_t::BIT_REVERSE:        return builtin_bit_count(which, args, src);
-    case builtin_t::ABS:                return builtin_abs(args, src);
-    case builtin_t::MUL_ADD:            return builtin_mul_add(args, src);
+    case builtin_t::BIT_REVERSE:        return math{*this}.builtin_bit_count(which, args, src);
+    case builtin_t::ABS:                return math{*this}.builtin_abs(args, src);
+    case builtin_t::MUL_ADD:            return math{*this}.builtin_mul_add(args, src);
     case builtin_t::ATOMIC_LOAD:
     case builtin_t::ATOMIC_STORE:
     case builtin_t::ATOMIC_RMW:
     case builtin_t::CMPXCHG_WEAK:
     case builtin_t::CMPXCHG_STRONG:
-    case builtin_t::FENCE:              return builtin_atomic(which, args, src);
+    case builtin_t::FENCE:              return atomics{*this}.builtin_atomic(which, args, src);
     case builtin_t::BRANCH_HINT:        return builtin_branch_hint(inst, args, src);
     case builtin_t::RESUME:             return builtin_resume(args, src);
     case builtin_t::SET_RUNTIME_SAFETY: return builtin_set_runtime_safety(args, src);
@@ -235,17 +240,17 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
     case builtin_t::ADD_WITH_OVERFLOW:
     case builtin_t::SUB_WITH_OVERFLOW:
     case builtin_t::MUL_WITH_OVERFLOW:
-    case builtin_t::SHL_WITH_OVERFLOW: return builtin_overflow(which, args, src);
+    case builtin_t::SHL_WITH_OVERFLOW: return math{*this}.builtin_overflow(which, args, src);
     case builtin_t::MEMCPY:
     case builtin_t::MEMMOVE:
-    case builtin_t::MEMSET:            return builtin_mem(which, args, src);
+    case builtin_t::MEMSET:            return math{*this}.builtin_mem(which, args, src);
     case builtin_t::MIN:
     case builtin_t::MAX:
     case builtin_t::DIV_TRUNC:
     case builtin_t::DIV_FLOOR:
     case builtin_t::DIV_EXACT:
     case builtin_t::REM:
-    case builtin_t::MOD:               return builtin_binary_math(which, args, src);
+    case builtin_t::MOD:               return math{*this}.builtin_binary_math(which, args, src);
     case builtin_t::SQRT:
     case builtin_t::SIN:
     case builtin_t::COS:
@@ -257,12 +262,12 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
     case builtin_t::LOG10:
     case builtin_t::FLOOR:
     case builtin_t::CEIL:
-    case builtin_t::TRUNC:             return builtin_float_math(which, args, src);
+    case builtin_t::TRUNC:             return math{*this}.builtin_float_math(which, args, src);
     case builtin_t::VECTOR:            return builtin_vector_type(args, src);
-    case builtin_t::ENUM:              return builtin_enum(inst, args, src);
-    case builtin_t::STRUCT:            return builtin_struct(inst, args, src);
-    case builtin_t::UNION:             return builtin_union(inst, args, src);
-    case builtin_t::TUPLE:             return builtin_tuple(args, src);
+    case builtin_t::ENUM:              return synthesized{*this}.builtin_enum(inst, args, src);
+    case builtin_t::STRUCT:            return synthesized{*this}.builtin_struct(inst, args, src);
+    case builtin_t::UNION:             return synthesized{*this}.builtin_union(inst, args, src);
+    case builtin_t::TUPLE:             return synthesized{*this}.builtin_tuple(args, src);
     case builtin_t::TARGET_OS:
     case builtin_t::TARGET_ARCH:
     case builtin_t::TARGET_ABI:
@@ -1888,13 +1893,13 @@ auto analyzer::builtin_shaped_type(syntax::builtin_t    which,
                 "'{}': descriptor is missing a compile-time-known '{}' field", name, field));
     }};
     const auto flag{[&](std::string_view field) -> result<bool> {
-        const auto known{TRY(known_field(desc, field, src))};
+        const auto known{TRY(synthesized{*this}.known_field(desc, field, src))};
         const auto value{known ? known_as<bool>(pool, *known) : stdx::none};
         if (!value) { return missing(field); }
         return *value;
     }};
 
-    const auto child_index{TRY(known_field(desc, "child", src))};
+    const auto child_index{TRY(synthesized{*this}.known_field(desc, "child", src))};
     if (!child_index || !pool.is_type(*child_index)) { return missing("child"); }
     auto& child{pool.type_at(*child_index)};
     // An array's mutability is its path's, so only a view's descriptor says `is_mut`
@@ -1904,7 +1909,7 @@ auto analyzer::builtin_shaped_type(syntax::builtin_t    which,
 
     // An `alignment` that holds a value is an `align(n)`, which a reference can't take
     const auto alignment{[&] -> result<stdx::option<sema::alignment>> {
-        const auto known{TRY(known_field(desc, "alignment", src))};
+        const auto known{TRY(synthesized{*this}.known_field(desc, "alignment", src))};
         const auto held{known ? option_payload(pool, *known) : stdx::none};
         if (!held) { return stdx::none; }
         const auto value{int_of(pool, *held)};
@@ -1931,7 +1936,7 @@ auto analyzer::builtin_shaped_type(syntax::builtin_t    which,
     default: break;
     }
 
-    const auto len_index{TRY(known_field(desc, "len", src))};
+    const auto len_index{TRY(synthesized{*this}.known_field(desc, "len", src))};
     const auto len{len_index ? int_of(pool, *len_index) : stdx::none};
     const auto small{len ? len->to_u128() : stdx::none};
     if (!small) { return missing("len"); }
@@ -1953,24 +1958,24 @@ auto analyzer::builtin_fn_type(gsl::span<const ref> args, const source& src) -> 
             fmt::format("'@Fn': descriptor is missing a compile-time-known '{}' field", field));
     }};
     const auto flag{[&](std::string_view field) -> result<bool> {
-        const auto known{TRY(known_field(desc, field, src))};
+        const auto known{TRY(synthesized{*this}.known_field(desc, field, src))};
         const auto value{known ? known_as<bool>(pool, *known) : stdx::none};
         if (!value) { return missing(field); }
         return *value;
     }};
 
-    const auto params_index{TRY(known_field(desc, "params", src))};
+    const auto params_index{TRY(synthesized{*this}.known_field(desc, "params", src))};
     const auto params{params_index ? known_as<ip::aggregate_value>(pool, *params_index)
                                    : stdx::none};
     if (!params) { return missing("params"); }
     const std::vector<stdx::option<ip::index>> elements{params->elements};
-    const auto ret_index{TRY(known_field(desc, "return_type", src))};
+    const auto ret_index{TRY(synthesized{*this}.known_field(desc, "return_type", src))};
     if (!ret_index || !pool.is_type(*ret_index)) { return missing("return_type"); }
     auto&      ret{pool.type_at(*ret_index)};
     const bool variadic{TRY(flag("variadic"))};
     const bool has_self{TRY(flag("has_self"))};
     const bool erased{TRY(flag("erased"))};
-    const auto conv_index{TRY(known_field(desc, "callconv", src))};
+    const auto conv_index{TRY(synthesized{*this}.known_field(desc, "callconv", src))};
     const auto conv_name{conv_index ? variant_name(*conv_index) : stdx::none};
     if (!conv_name) { return missing("callconv"); }
     const auto conv{ast::calling_convention_from_name(*conv_name)};
@@ -2066,8 +2071,8 @@ auto analyzer::builtin_vector_type(gsl::span<const ref> args, const source& src)
     stdx::option<big_int>     len;
     stdx::option<sema::type&> lane;
     const auto                desc{TRY(descriptor(args, "@Vector", "VectorInfo", src))};
-    const auto                len_index{TRY(known_field(desc, "len", src))};
-    const auto                child_index{TRY(known_field(desc, "child", src))};
+    const auto                len_index{TRY(synthesized{*this}.known_field(desc, "len", src))};
+    const auto                child_index{TRY(synthesized{*this}.known_field(desc, "child", src))};
     if (len_index) { len = int_of(pool, *len_index); }
     if (!len) { return unknown(0, "lane count"); }
     if (!child_index || !pool.is_type(*child_index)) { return unknown(1, "lane type"); }

@@ -39,6 +39,15 @@
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
 
+#include "asm.hh"
+#include "concat.hh"
+#include "impls.hh"
+#include "iteration.hh"
+#include "match.hh"
+#include "math.hh"
+#include "modules.hh"
+#include "synthesized.hh"
+
 namespace ghoti::sema::analysis {
 
 namespace {
@@ -600,7 +609,7 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
 
     case tag::decl_val:           return analyze_decl_val(inst, false);
     case tag::decl_ref:           return analyze_decl_val(inst, true);
-    case tag::import:             return analyze_import(inst);
+    case tag::import:             return modules{*this}.analyze_import(inst);
     case tag::alloc_mut:          return analyze_alloc_mut(inst, false);
     case tag::alloc_comptime:     return analyze_alloc_mut(inst, true);
     case tag::let_value:          return analyze_let_value(inst);
@@ -628,10 +637,10 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     case tag::repeat:             return analyze_repeat(inst);
     case tag::ret:                return analyze_ret(inst);
     case tag::ret_value:          return analyze_ret_value(inst);
-    case tag::mem_view:           return analyze_mem_view(inst);
-    case tag::concat:             return analyze_concat(inst);
+    case tag::mem_view:           return math{*this}.analyze_mem_view(inst);
+    case tag::concat:             return concat{*this}.analyze_concat(inst);
     case tag::unwrap:             return analyze_unwrap(inst);
-    case tag::merge_enums:        return analyze_merge_enums(inst);
+    case tag::merge_enums:        return synthesized{*this}.analyze_merge_enums(inst);
     case tag::unwrap_branch:      return analyze_unwrap_branch(inst);
     case tag::residual:           return analyze_residual(inst);
     case tag::ret_residual:       return analyze_ret_residual(inst);
@@ -654,7 +663,7 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
                                         : sema::type_kind::STRUCT);
     case tag::union_decl:      return analyze_nominal_decl(inst, sema::type_kind::UNION);
     case tag::enum_decl:       return analyze_nominal_decl(inst, sema::type_kind::ENUM);
-    case tag::interface_decl:  return analyze_interface_decl(inst);
+    case tag::interface_decl:  return impls{*this}.analyze_interface_decl(inst);
     case tag::dyn_type:        return analyze_dyn_type(inst);
     case tag::bound_type:      return analyze_bound_type(inst);
     case tag::gen_yield:       return analyze_gen_yield(inst);
@@ -693,15 +702,15 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     case tag::field_ptr:   return analyze_field_ptr(inst);
     case tag::elem_val:    return analyze_elem_val(inst);
     case tag::elem_ptr:    return analyze_elem_ptr(inst);
-    case tag::asm_expr:    return analyze_asm(inst);
+    case tag::asm_expr:    return inline_asm{*this}.analyze_asm(inst);
     case tag::ref_of:      return noting_written_ref(analyze_ref_of(inst, false));
     case tag::address_of:  return analyze_ref_of(inst, true);
     case tag::deref:       return analyze_deref(inst);
-    case tag::match:       return analyze_match(inst);
-    case tag::slice:       return analyze_slice(inst);
-    case tag::range:       return analyze_range(inst);
-    case tag::for_iter:    return analyze_for(inst);
-    case tag::bind:        return analyze_bind(inst);
+    case tag::match:       return match{*this}.analyze_match(inst);
+    case tag::slice:       return iteration{*this}.analyze_slice(inst);
+    case tag::range:       return iteration{*this}.analyze_range(inst);
+    case tag::for_iter:    return iteration{*this}.analyze_for(inst);
+    case tag::bind:        return iteration{*this}.analyze_bind(inst);
 
     // A builtin is only ever called, never named as a value
     case tag::builtin_ref:

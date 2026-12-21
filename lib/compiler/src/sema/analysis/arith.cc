@@ -36,6 +36,8 @@
 #include "support/float128.hh"
 #include "support/int128.hh"
 
+#include "comparison.hh"
+
 namespace ghoti::sema::analysis {
 
 namespace semantics = gir::semantics;
@@ -545,8 +547,8 @@ auto analyzer::analyze_binary(inst_id inst, tag t) -> result<operand> {
 
     // Other types compare through `builtin`'s comparison interfaces, elements included
     if (info.cls == op_class::EQUALITY || info.cls == op_class::ORDERING) {
-        if (const auto compared{
-                TRY(compare_through_interfaces(t, lhs, rhs, d.bin.lhs, d.bin.rhs, src))}) {
+        if (const auto compared{TRY(comparisons{*this}.compare_through_interfaces(
+                t, lhs, rhs, d.bin.lhs, d.bin.rhs, src))}) {
             return *compared;
         }
     }

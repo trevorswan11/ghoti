@@ -1,3 +1,5 @@
+#include "impls.hh"
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -44,6 +46,8 @@
 #include "compiler/syntax/builtins.hh"
 #include "support/big_int.hh"
 #include "support/int128.hh"
+
+#include "where.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -242,7 +246,7 @@ auto compilation::bound_impl_stand_ins(analyzer&                                
         const auto& at{m.src_of(item.bound.back())};
         auto&       iface{*TRY(a.eval_type(item.bound, at))};
         if (!sema::is_bound_kind(iface.get_kind())) { return false; }
-        for (const auto subject_type : TRY(a.where_subjects(item.subject, at))) {
+        for (const auto subject_type : TRY(where{a}.where_subjects(item.subject, at))) {
             auto& subject{*subject_type};
             if (const auto info{stand_in_of(subject)}) {
                 bound_stand_in(*info, iface);
@@ -1576,7 +1580,7 @@ auto compilation::impl_holds(impl_instance& matched, stdx::option<sema::type&> w
 
         analyzer a{*this, *entry.owner};
         enter_impl(matched, a);
-        if (TRY(a.failed_where_item(wheres))) { return false; }
+        if (TRY(where{a}.failed_where_item(wheres))) { return false; }
     }
 
     // Nor is an instance whose fields can't take a derived impl's defaults
@@ -2080,20 +2084,20 @@ auto compilation::default_method(impl_instance& applied, std::string_view name)
     return stdx::option<operand>{};
 }
 
-auto analyzer::analyze_interface_decl(inst_id inst) -> result<operand> {
-    if (!is_comptime()) {
-        return comp_.report(u_,
-                            src_of(inst),
-                            sema::error::TYPE_USED_AS_VALUE,
-                            "An interface is a type, so it is declared with `const`");
+auto impls::analyze_interface_decl(inst_id inst) -> result<operand> {
+    if (!a_.is_comptime()) {
+        return a_.comp_.report(a_.u_,
+                               a_.src_of(inst),
+                               sema::error::TYPE_USED_AS_VALUE,
+                               "An interface is a type, so it is declared with `const`");
     }
 
-    auto& n{comp_.declare_nominal(u_, inst, sema::type_kind::INTERFACE)};
+    auto& n{a_.comp_.declare_nominal(a_.u_, inst, sema::type_kind::INTERFACE)};
 
     // Only a `dyn`'s name reads the payload, so it lists only the associated items' names
     if (n.state == nominal_state::DECLARED) {
-        auto&         ctx{comp_.ctx()};
-        record_reader rec{record(inst)};
+        auto&         ctx{a_.comp_.ctx()};
+        record_reader rec{a_.record(inst)};
         for (u32 i{0}, count{rec.count()}; i < count; ++i) { rec.skip_ref().skip_u32().skip_str(); }
         rec.skip_body();
         std::array<gsl::span<std::string_view>, 2> names;
@@ -2101,7 +2105,7 @@ auto analyzer::analyze_interface_decl(inst_id inst) -> result<operand> {
             const auto count{rec.count()};
             list = make_uninit_span<std::string_view>(ctx.arena, count);
             for (u32 i{0}; i < count; ++i) {
-                list[i] = comp_.lasting_name(rec.str_field());
+                list[i] = a_.comp_.lasting_name(rec.str_field());
                 rec.skip_body().skip_body();
             }
         }
@@ -2117,13 +2121,13 @@ auto analyzer::analyze_interface_decl(inst_id inst) -> result<operand> {
             .ast_methods        = {},
             .ast_assoc_types    = {},
             .ast_assoc_consts   = {},
-            .enclosing          = *u_.source,
+            .enclosing          = *a_.u_.source,
         });
     }
 
     n.state = nominal_state::RESOLVED;
-    if (!n.declaring_decl) { n.declaring_decl = declaring_; }
-    return interned_type(*n.type);
+    if (!n.declaring_decl) { n.declaring_decl = a_.declaring_; }
+    return a_.interned_type(*n.type);
 }
 
 } // namespace ghoti::sema::analysis

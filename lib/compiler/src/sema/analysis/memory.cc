@@ -45,6 +45,9 @@
 #include "support/diagnostic.hh"
 #include "support/int128.hh"
 
+#include "iteration.hh"
+#include "math.hh"
+
 namespace ghoti::sema::analysis {
 
 namespace {
@@ -1510,7 +1513,7 @@ auto analyzer::comptime_elem_place(const comptime_place& p, ref index_ref, const
                             sema::error::COMPTIME_MUT_ASSIGN_NOT_FOLDABLE,
                             std::string{ASSIGN_NOT_FOLDABLE});
     }
-    if (!arr && !vec) { return stdx::err{unsliceable(container, src).error()}; }
+    if (!arr && !vec) { return stdx::err{iteration{*this}.unsliceable(container, src).error()}; }
     if (!small) {
         return comp_.report(u_, src, sema::error::COMPTIME_EVALUATION_FAILED, "index is undefined");
     }
@@ -2148,7 +2151,7 @@ auto analyzer::analyze_store(inst_id inst) -> result<operand> {
             // An untyped `.{...}` is an array of the range's elements, spilled to be read from
             const auto init{given.as_opt<anon_init>()};
             if (!init || mod().tag_of(init->inst) != tag::init_array || !dest.elem) {
-                const auto view{TRY(buffer_view(d.bin.rhs, given, false, src))};
+                const auto view{TRY(math{*this}.buffer_view(d.bin.rhs, given, false, src))};
                 return view.data;
             }
 

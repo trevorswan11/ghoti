@@ -1,3 +1,5 @@
+#include "synthesized.hh"
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -181,40 +183,40 @@ auto compilation::remember_merge(const merge_key& key, sema::type& merged) -> vo
     merges_.emplace(key, &merged);
 }
 
-auto analyzer::analyze_merge_enums(inst_id inst) -> result<operand> {
-    const auto&                               d{mod().data_of(inst)};
-    const auto&                               src{src_of(inst)};
-    auto&                                     ctx{comp_.ctx()};
-    std::array<gsl::not_null<sema::type*>, 2> sides{&builtin(sema::type_kind::VOID_),
-                                                    &builtin(sema::type_kind::VOID_)};
+auto synthesized::analyze_merge_enums(inst_id inst) -> result<operand> {
+    const auto&                               d{a_.mod().data_of(inst)};
+    const auto&                               src{a_.src_of(inst)};
+    auto&                                     ctx{a_.comp_.ctx()};
+    std::array<gsl::not_null<sema::type*>, 2> sides{&a_.builtin(sema::type_kind::VOID_),
+                                                    &a_.builtin(sema::type_kind::VOID_)};
     for (usize i{0}; i < 2; ++i) {
         const auto side_ref{i == 0 ? d.bin.lhs : d.bin.rhs};
-        const auto side_src{as_inst(side_ref).transform([&](inst_id s) { return src_of(s); })};
-        const auto value{TRY(resolve_value(side_ref, src))};
-        const auto index{comptime_value(value)};
-        const bool is_type{index && comp_.constants().is_type(*index)};
-        auto&      side{is_type ? comp_.constants().type_at(*index) : type_of(value)};
+        const auto side_src{as_inst(side_ref).transform([&](inst_id s) { return a_.src_of(s); })};
+        const auto value{TRY(a_.resolve_value(side_ref, src))};
+        const auto index{a_.comptime_value(value)};
+        const bool is_type{index && a_.comp_.constants().is_type(*index)};
+        auto&      side{is_type ? a_.comp_.constants().type_at(*index) : a_.type_of(value)};
         if (!is_type || side.get_kind() != sema::type_kind::ENUM) {
             const bool is_bool{side.get_kind() == sema::type_kind::BOOL};
-            return comp_.report(u_,
-                                side_src.value_or(src),
-                                sema::error::TYPE_MISMATCH,
-                                fmt::format("'||' merges two enum types, but found '{}'{}",
-                                            ctx.type_display_name(side),
-                                            is_bool ? "; use 'or' for a logical or" : ""));
+            return a_.comp_.report(a_.u_,
+                                   side_src.value_or(src),
+                                   sema::error::TYPE_MISMATCH,
+                                   fmt::format("'||' merges two enum types, but found '{}'{}",
+                                               ctx.type_display_name(side),
+                                               is_bool ? "; use 'or' for a logical or" : ""));
         }
 
-        TRY(comp_.require_fields(u_, side_src.value_or(src), side));
+        TRY(a_.comp_.require_fields(a_.u_, side_src.value_or(src), side));
         sides[i] = &side;
     }
 
     auto&           lhs{*sides[0]};
     auto&           rhs{*sides[1]};
     const merge_key key{.lhs = &lhs, .rhs = &rhs};
-    if (const auto known{comp_.merged_enum(key)}) { return interned_type(*known); }
+    if (const auto known{a_.comp_.merged_enum(key)}) { return a_.interned_type(*known); }
 
-    const auto lhs_n{comp_.nominal_of(lhs)};
-    const auto rhs_n{comp_.nominal_of(rhs)};
+    const auto lhs_n{a_.comp_.nominal_of(lhs)};
+    const auto rhs_n{a_.comp_.nominal_of(rhs)};
     ASSERT(lhs_n && rhs_n, "Sema declares every nominal type it reaches");
 
     // The left enum keeps its values, so widening from it changes no bits
@@ -242,7 +244,7 @@ auto analyzer::analyze_merge_enums(inst_id inst) -> result<operand> {
     // The tag type of either side that holds every value, else the narrowest integer that does
     const auto                 holds_all{[&](const sema::type& candidate) {
         return std::ranges::all_of(values, [&](const big_int& v) {
-            return sema::comptime_int_fits(v, candidate, comp_.ptr_bits());
+            return sema::comptime_int_fits(v, candidate, a_.comp_.ptr_bits());
         });
     }};
     gsl::not_null<sema::type*> tag_type{&lhs_en.underlying};
@@ -261,39 +263,39 @@ auto analyzer::analyze_merge_enums(inst_id inst) -> result<operand> {
         }
     }
 
-    auto&                                           n{comp_.declare_nominal(
-        u_, inst, sema::type_kind::ENUM, {interned_type(lhs), interned_type(rhs)})};
+    auto&                                           n{a_.comp_.declare_nominal(
+        a_.u_, inst, sema::type_kind::ENUM, {a_.interned_type(lhs), a_.interned_type(rhs)})};
     const std::array<gsl::not_null<sema::type*>, 2> sources{&lhs, &rhs};
-    comp_.synthesize_enum(n,
-                          names,
-                          std::move(values),
-                          *tag_type,
-                          lhs_en.non_exhaustive || rhs_en.non_exhaustive,
-                          sources);
-    comp_.remember_merge(key, *n.type);
-    return interned_type(*n.type);
+    a_.comp_.synthesize_enum(n,
+                             names,
+                             std::move(values),
+                             *tag_type,
+                             lhs_en.non_exhaustive || rhs_en.non_exhaustive,
+                             sources);
+    a_.comp_.remember_merge(key, *n.type);
+    return a_.interned_type(*n.type);
 }
 
-auto analyzer::widen_enum(const operand& op, sema::type& target, const source& src)
+auto synthesized::widen_enum(const operand& op, sema::type& target, const source& src)
     -> result<operand> {
-    auto&       from{type_of(op)};
+    auto&       from{a_.type_of(op)};
     const auto& from_en{from.get_data().as<sema::types::enum_t>()};
     const auto& to_en{target.get_data().as<sema::types::enum_t>()};
 
     // A known value is the variant of the same name
-    if (const auto known{comptime_value(op)}) {
-        const auto name{variant_name(*known)};
+    if (const auto known{a_.comptime_value(op)}) {
+        const auto name{a_.variant_name(*known)};
         ASSERT(name, "only an exhaustive enum widens, so its known value is a variant");
-        return enum_constant(target, *name, src);
+        return a_.enum_constant(target, *name, src);
     }
 
     // A one-tag enum's zero-bit value holds nothing to compare, so it is that tag
     if (from_en.variant_count() == 1) {
-        return enum_constant(target, from_en.variant_names.front(), src);
+        return a_.enum_constant(target, from_en.variant_names.front(), src);
     }
 
-    const auto from_n{comp_.nominal_of(from)};
-    const auto to_n{comp_.nominal_of(target)};
+    const auto from_n{a_.comp_.nominal_of(from)};
+    const auto to_n{a_.comp_.nominal_of(target)};
     ASSERT(from_n && to_n, "Sema declares every nominal type it reaches");
 
     // Each tag whose value moved, from its old value to its new one
@@ -309,86 +311,86 @@ auto analyzer::widen_enum(const operand& op, sema::type& target, const source& s
         }
     }
 
-    auto&            pool{comp_.constants()};
+    auto&            pool{a_.comp_.constants()};
     auto&            from_tag{from_en.underlying};
     auto&            to_tag{to_en.underlying};
-    auto&            bool_type{builtin(sema::type_kind::BOOL)};
-    const auto       value{TRY(as_runtime(op, src))};
-    const gir::value src_int{builder_.emit_cast(gir::instruction_kind::WIDEN_CAST, value, from_tag),
-                             from_tag};
-    gir::value       dst_int{
+    auto&            bool_type{a_.builtin(sema::type_kind::BOOL)};
+    const auto       value{TRY(a_.as_runtime(op, src))};
+    const gir::value src_int{
+        a_.builder_.emit_cast(gir::instruction_kind::WIDEN_CAST, value, from_tag), from_tag};
+    gir::value dst_int{
         sema::is_same_unqualified(from_tag, to_tag)
             ? src_int
-            : gir::value{builder_.emit_cast(gir::instruction_kind::INT_CAST, src_int, to_tag),
+            : gir::value{a_.builder_.emit_cast(gir::instruction_kind::INT_CAST, src_int, to_tag),
                          to_tag}};
 
     // A tag whose value moved is rewritten, and any other value keeps its bits
     if (!remaps.empty()) {
-        const gir::value slot{builder_.emit_alloca(to_tag), to_tag};
-        builder_.emit_store(slot, dst_int).is_initializer = true;
+        const gir::value slot{a_.builder_.emit_alloca(to_tag), to_tag};
+        a_.builder_.emit_store(slot, dst_int).is_initializer = true;
         for (const auto& [old_value, new_value] : remaps) {
-            const auto is_tag{
-                builder_.emit_binary(gir::instruction_kind::EQ,
-                                     src_int,
-                                     constant(intern_int(pool, old_value, from_tag), from_tag),
-                                     bool_type)};
-            const auto rewrite{new_segment()};
-            const auto next{new_segment()};
-            builder_.emit_cond_goto(gir::value{is_tag, bool_type}, rewrite, next);
-            switch_to(rewrite);
-            builder_.emit_store(slot, constant(intern_int(pool, new_value, to_tag), to_tag));
-            emit_goto(next);
-            switch_to(next);
+            const auto is_tag{a_.builder_.emit_binary(
+                gir::instruction_kind::EQ,
+                src_int,
+                a_.constant(intern_int(pool, old_value, from_tag), from_tag),
+                bool_type)};
+            const auto rewrite{a_.new_segment()};
+            const auto next{a_.new_segment()};
+            a_.builder_.emit_cond_goto(gir::value{is_tag, bool_type}, rewrite, next);
+            a_.switch_to(rewrite);
+            a_.builder_.emit_store(slot, a_.constant(intern_int(pool, new_value, to_tag), to_tag));
+            a_.emit_goto(next);
+            a_.switch_to(next);
         }
 
-        dst_int = gir::value{builder_.emit_load(slot, to_tag), to_tag};
+        dst_int = gir::value{a_.builder_.emit_load(slot, to_tag), to_tag};
     }
 
-    return operand{
-        gir::value{builder_.emit_cast(gir::instruction_kind::WIDEN_CAST, dst_int, target), target}};
+    return operand{gir::value{
+        a_.builder_.emit_cast(gir::instruction_kind::WIDEN_CAST, dst_int, target), target}};
 }
 
-auto analyzer::is_any_error(const sema::type& type) -> bool {
+auto synthesized::is_any_error(const sema::type& type) -> bool {
     if (type.get_kind() != sema::type_kind::STRUCT) { return false; }
-    const auto n{comp_.nominal_of(type)};
-    return n && !n->in_call && comp_.is_prelude_source(*n->owner) && n->name == "AnyError";
+    const auto n{a_.comp_.nominal_of(type)};
+    return n && !n->in_call && a_.comp_.is_prelude_source(*n->owner) && n->name == "AnyError";
 }
 
-auto analyzer::to_any_error(const operand& op, const source& src) -> result<operand> {
-    auto&       from{type_of(op)};
+auto synthesized::to_any_error(const operand& op, const source& src) -> result<operand> {
+    auto&       from{a_.type_of(op)};
     const auto& tag{from.get_data().as<sema::types::enum_t>().underlying};
-    if (domain_of(tag).bits > 64) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::TYPE_MISMATCH,
-                            fmt::format("'{}' has a tag wider than 64 bits, which an 'AnyError' "
-                                        "can't hold",
-                                        comp_.ctx().type_display_name(from)));
+    if (a_.domain_of(tag).bits > 64) {
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::TYPE_MISMATCH,
+                               fmt::format("'{}' has a tag wider than 64 bits, which an 'AnyError' "
+                                           "can't hold",
+                                           a_.comp_.ctx().type_display_name(from)));
     }
 
-    const auto convert{TRY(comp_.prelude_decl("__ghoti_any_error", u_, src))};
+    const auto convert{TRY(a_.comp_.prelude_decl("__ghoti_any_error", a_.u_, src))};
     const auto generic{convert.as_opt<generic_ref>()};
     ASSERT(generic, "`builtin.__ghoti_any_error` is a generic function");
 
     std::vector<call_arg> args;
-    args.emplace_back(call_arg{.value = operand{interned_type(from)}});
+    args.emplace_back(call_arg{.value = operand{a_.interned_type(from)}});
     args.emplace_back(call_arg{.value = op});
-    return call_generic(*generic->fn, std::move(args), src, src);
+    return a_.call_generic(*generic->fn, std::move(args), src, src);
 }
 
-auto analyzer::known_field(ip::index object, std::string_view name, const source& src)
+auto synthesized::known_field(ip::index object, std::string_view name, const source& src)
     -> result<stdx::option<ip::index>> {
-    const auto field{TRY(comptime_field(object, name, src))};
-    return comptime_value(field);
+    const auto field{TRY(a_.comptime_field(object, name, src))};
+    return a_.comptime_value(field);
 }
 
-auto analyzer::builtin_enum(inst_id inst, gsl::span<const ref> args, const source& src)
+auto synthesized::builtin_enum(inst_id inst, gsl::span<const ref> args, const source& src)
     -> result<operand> {
-    const auto desc{TRY(descriptor(args, "@Enum", "EnumInfo", src))};
-    auto&      pool{comp_.constants()};
+    const auto desc{TRY(a_.descriptor(args, "@Enum", "EnumInfo", src))};
+    auto&      pool{a_.comp_.constants()};
     const auto failed{[&](std::string_view what) -> result<operand> {
-        return comp_.report(
-            u_, src, sema::error::COMPTIME_EVALUATION_FAILED, fmt::format("'@Enum': {}", what));
+        return a_.comp_.report(
+            a_.u_, src, sema::error::COMPTIME_EVALUATION_FAILED, fmt::format("'@Enum': {}", what));
     }};
 
     const auto tag_index{TRY(known_field(desc, "tag_type", src))};
@@ -423,31 +425,31 @@ auto analyzer::builtin_enum(inst_id inst, gsl::span<const ref> args, const sourc
             return failed("every element of 'fields' needs a compile-time 'name' and 'value'");
         }
 
-        if (!sema::comptime_int_fits(*value, tag_type, comp_.ptr_bits())) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::LITERAL_OUT_OF_RANGE,
-                                messages::value_out_of_range(comp_.ctx(), *value, tag_type));
+        if (!sema::comptime_int_fits(*value, tag_type, a_.comp_.ptr_bits())) {
+            return a_.comp_.report(a_.u_,
+                                   src,
+                                   sema::error::LITERAL_OUT_OF_RANGE,
+                                   messages::value_out_of_range(a_.comp_.ctx(), *value, tag_type));
         }
         names.emplace_back(*name);
         values.emplace_back(*value);
     }
 
-    auto& n{comp_.declare_nominal(u_, inst, sema::type_kind::ENUM, {desc})};
-    comp_.synthesize_enum(n, names, std::move(values), tag_type, non_exhaustive, {});
-    return interned_type(*n.type);
+    auto& n{a_.comp_.declare_nominal(a_.u_, inst, sema::type_kind::ENUM, {desc})};
+    a_.comp_.synthesize_enum(n, names, std::move(values), tag_type, non_exhaustive, {});
+    return a_.interned_type(*n.type);
 }
 
-auto analyzer::descriptor_fields(ip::index        desc,
-                                 std::string_view builtin_name,
-                                 bool             is_struct,
-                                 const source&    src) -> result<std::vector<synthetic_field>> {
-    auto&      pool{comp_.constants()};
+auto synthesized::descriptor_fields(ip::index        desc,
+                                    std::string_view builtin_name,
+                                    bool             is_struct,
+                                    const source&    src) -> result<std::vector<synthetic_field>> {
+    auto&      pool{a_.comp_.constants()};
     const auto failed{[&](std::string_view what) -> result<std::vector<synthetic_field>> {
-        return comp_.report(u_,
-                            src,
-                            sema::error::COMPTIME_EVALUATION_FAILED,
-                            fmt::format("'{}': {}", builtin_name, what));
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::COMPTIME_EVALUATION_FAILED,
+                               fmt::format("'{}': {}", builtin_name, what));
     }};
 
     const auto fields_index{TRY(known_field(desc, "fields", src))};
@@ -470,8 +472,8 @@ auto analyzer::descriptor_fields(ip::index        desc,
         // A built field obeys what a written one does
         if (name->empty()) { return failed("a field needs a name, which `\"\"` isn't"); }
         if (std::ranges::any_of(out, [&](const synthetic_field& f) { return f.name == *name; })) {
-            return comp_.report(
-                u_,
+            return a_.comp_.report(
+                a_.u_,
                 src,
                 sema::error::DUPLICATE_FIELD,
                 fmt::format("'{}': two fields are named '{}'", builtin_name, *name));
@@ -505,11 +507,11 @@ auto analyzer::descriptor_fields(ip::index        desc,
                 pointed && pointed->pointee.size() == 1) {
                 field.default_value = pointed->pointee.front();
             } else {
-                return comp_.report(u_,
-                                    src,
-                                    sema::error::COMPTIME_EVALUATION_FAILED,
-                                    "A field's 'default_value' must point at a value known at "
-                                    "compile time");
+                return a_.comp_.report(a_.u_,
+                                       src,
+                                       sema::error::COMPTIME_EVALUATION_FAILED,
+                                       "A field's 'default_value' must point at a value known at "
+                                       "compile time");
             }
         }
 
@@ -533,11 +535,11 @@ auto analyzer::descriptor_fields(ip::index        desc,
     return out;
 }
 
-auto analyzer::descriptor_excludes(ip::index                     desc,
-                                   std::vector<synthetic_field>& fields,
-                                   bool                          plain_layout,
-                                   const source&                 src) -> result<void> {
-    auto&      pool{comp_.constants()};
+auto synthesized::descriptor_excludes(ip::index                     desc,
+                                      std::vector<synthetic_field>& fields,
+                                      bool                          plain_layout,
+                                      const source&                 src) -> result<void> {
+    auto&      pool{a_.comp_.constants()};
     const auto list_index{TRY(known_field(desc, "fields", src))};
     const auto list{list_index ? known_as<ip::aggregate_value>(pool, *list_index) : stdx::none};
     if (!list) { return {}; }
@@ -553,37 +555,37 @@ auto analyzer::descriptor_excludes(ip::index                     desc,
         const auto first{first_index ? int_of(pool, *first_index) : stdx::none};
         const auto last{last_index ? int_of(pool, *last_index) : stdx::none};
         if (!first || !last || *last < *first) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::COMPTIME_EVALUATION_FAILED,
-                                fmt::format("'@Struct': field '{}' excludes need 'first' no "
-                                            "greater than 'last'",
-                                            fields[i].name));
+            return a_.comp_.report(a_.u_,
+                                   src,
+                                   sema::error::COMPTIME_EVALUATION_FAILED,
+                                   fmt::format("'@Struct': field '{}' excludes need 'first' no "
+                                               "greater than 'last'",
+                                               fields[i].name));
         }
 
-        const auto reported{comp_.report_count()};
-        fields[i].valid = field_valid_range(
+        const auto reported{a_.comp_.report_count()};
+        fields[i].valid = a_.field_valid_range(
             sema::excluded_values{.lo = *first, .hi = *last}, *fields[i].type, plain_layout, src);
-        if (comp_.report_count() != reported) { return stdx::err{stop::POISON}; }
+        if (a_.comp_.report_count() != reported) { return stdx::err{stop::POISON}; }
     }
 
     return {};
 }
 
-auto analyzer::builtin_struct(inst_id inst, gsl::span<const ref> args, const source& src)
+auto synthesized::builtin_struct(inst_id inst, gsl::span<const ref> args, const source& src)
     -> result<operand> {
-    const auto desc{TRY(descriptor(args, "@Struct", "StructInfo", src))};
-    auto&      pool{comp_.constants()};
+    const auto desc{TRY(a_.descriptor(args, "@Struct", "StructInfo", src))};
+    auto&      pool{a_.comp_.constants()};
     const auto is_extern_index{TRY(known_field(desc, "is_extern", src))};
     const auto is_packed_index{TRY(known_field(desc, "is_packed", src))};
     const auto is_extern{is_extern_index ? known_as<bool>(pool, *is_extern_index) : stdx::none};
     const auto is_packed{is_packed_index ? known_as<bool>(pool, *is_packed_index) : stdx::none};
     if (!is_extern || !is_packed) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::COMPTIME_EVALUATION_FAILED,
-                            fmt::format("'@Struct': descriptor is missing '{}'",
-                                        is_extern ? "is_packed" : "is_extern"));
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::COMPTIME_EVALUATION_FAILED,
+                               fmt::format("'@Struct': descriptor is missing '{}'",
+                                           is_extern ? "is_packed" : "is_extern"));
     }
 
     auto fields{TRY(descriptor_fields(desc, "@Struct", true, src))};
@@ -595,18 +597,20 @@ auto analyzer::builtin_struct(inst_id inst, gsl::span<const ref> args, const sou
     const auto anonymous{anonymous_index ? known_as<bool>(pool, *anonymous_index) : stdx::none};
     if (anonymous && *anonymous) { return built_anonymous(fields, *is_extern || *is_packed, src); }
 
-    auto& n{comp_.declare_nominal(u_, inst, sema::type_kind::STRUCT, {desc})};
-    comp_.synthesize_struct(n, fields, *is_extern, *is_packed);
-    return interned_type(*n.type);
+    auto& n{a_.comp_.declare_nominal(a_.u_, inst, sema::type_kind::STRUCT, {desc})};
+    a_.comp_.synthesize_struct(n, fields, *is_extern, *is_packed);
+    return a_.interned_type(*n.type);
 }
 
-auto analyzer::built_tuple(gsl::span<const synthetic_field> fields,
-                           bool                             is_extern,
-                           bool                             is_packed,
-                           const source&                    src) -> result<operand> {
+auto synthesized::built_tuple(gsl::span<const synthetic_field> fields,
+                              bool                             is_extern,
+                              bool                             is_packed,
+                              const source&                    src) -> result<operand> {
     const auto failed{[&](std::string what) -> result<operand> {
-        return comp_.report(
-            u_, src, sema::error::COMPTIME_EVALUATION_FAILED, fmt::format("'@Struct': {}", what));
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::COMPTIME_EVALUATION_FAILED,
+                               fmt::format("'@Struct': {}", what));
     }};
     if (is_packed) { return failed("a tuple can't be packed"); }
 
@@ -626,15 +630,17 @@ auto analyzer::built_tuple(gsl::span<const synthetic_field> fields,
         elements.emplace_back(field.type);
     }
 
-    return interned_type(*TRY(tuple_type(elements, is_extern, src)));
+    return a_.interned_type(*TRY(a_.tuple_type(elements, is_extern, src)));
 }
 
-auto analyzer::built_anonymous(gsl::span<const synthetic_field> fields,
-                               bool                             has_layout,
-                               const source&                    src) -> result<operand> {
+auto synthesized::built_anonymous(gsl::span<const synthetic_field> fields,
+                                  bool                             has_layout,
+                                  const source&                    src) -> result<operand> {
     const auto failed{[&](std::string what) -> result<operand> {
-        return comp_.report(
-            u_, src, sema::error::COMPTIME_EVALUATION_FAILED, fmt::format("'@Struct': {}", what));
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::COMPTIME_EVALUATION_FAILED,
+                               fmt::format("'@Struct': {}", what));
     }};
     if (has_layout) { return failed("an anonymous struct can't be extern or packed"); }
 
@@ -651,33 +657,33 @@ auto analyzer::built_anonymous(gsl::span<const synthetic_field> fields,
         types.emplace_back(field.type);
     }
 
-    return interned_type(*TRY(anonymous_struct_type(names, types, src)));
+    return a_.interned_type(*TRY(a_.anonymous_struct_type(names, types, src)));
 }
 
-auto analyzer::builtin_tuple(gsl::span<const ref> args, const source& src) -> result<operand> {
+auto synthesized::builtin_tuple(gsl::span<const ref> args, const source& src) -> result<operand> {
     const auto failed{[&](std::string_view what) -> result<operand> {
-        return comp_.report(
-            u_, src, sema::error::COMPTIME_EVALUATION_FAILED, fmt::format("'@Tuple': {}", what));
+        return a_.comp_.report(
+            a_.u_, src, sema::error::COMPTIME_EVALUATION_FAILED, fmt::format("'@Tuple': {}", what));
     }};
     if (args.size() != 1) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::ARITY_MISMATCH,
-                            fmt::format("'@Tuple' expects 1 argument, found {}", args.size()));
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::ARITY_MISMATCH,
+                               fmt::format("'@Tuple' expects 1 argument, found {}", args.size()));
     }
 
     // The element types are a slice known at compile time, even in a runtime body
-    auto&      ctx{comp_.ctx()};
-    auto&      type_type{builtin(sema::type_kind::TYPE)};
+    auto&      ctx{a_.comp_.ctx()};
+    auto&      type_type{a_.builtin(sema::type_kind::TYPE)};
     auto&      types_type{ctx.get_slice(sema::types::mut::CONSTANT, false, type_type)};
     const auto listed{[&]() -> result<operand> {
-        const auto scope{comptime_scope()};
-        const auto given{TRY(resolve_value(args.front(), src))};
-        return coerce_to(given, types_type, src, {.what = use_site::kind::STORE});
+        const auto scope{a_.comptime_scope()};
+        const auto given{TRY(a_.resolve_value(args.front(), src))};
+        return a_.coerce_to(given, types_type, src, {.what = use_site::kind::STORE});
     }()};
     if (!listed && listed.error() != stop::RUNTIME) { return stdx::err{listed.error()}; }
-    const auto known{listed ? comptime_value(*listed) : stdx::none};
-    auto&      pool{comp_.constants()};
+    const auto known{listed ? a_.comptime_value(*listed) : stdx::none};
+    auto&      pool{a_.comp_.constants()};
     const auto listing{known ? known_as<ip::aggregate_value>(pool, *known) : stdx::none};
     if (!listing) { return failed("its element types must be a slice known at compile time"); }
 
@@ -688,13 +694,13 @@ auto analyzer::builtin_tuple(gsl::span<const ref> args, const source& src) -> re
         elements.emplace_back(&pool.type_at(*value));
     }
 
-    return interned_type(*TRY(tuple_type(elements, false, src)));
+    return a_.interned_type(*TRY(a_.tuple_type(elements, false, src)));
 }
 
-auto analyzer::builtin_union(inst_id inst, gsl::span<const ref> args, const source& src)
+auto synthesized::builtin_union(inst_id inst, gsl::span<const ref> args, const source& src)
     -> result<operand> {
-    const auto desc{TRY(descriptor(args, "@Union", "UnionInfo", src))};
-    auto&      pool{comp_.constants()};
+    const auto desc{TRY(a_.descriptor(args, "@Union", "UnionInfo", src))};
+    auto&      pool{a_.comp_.constants()};
     const auto read_bool{[&](std::string_view name) -> result<stdx::option<bool>> {
         const auto index{TRY(known_field(desc, name, src))};
         const auto value{index ? known_as<bool>(pool, *index) : stdx::none};
@@ -707,16 +713,16 @@ auto analyzer::builtin_union(inst_id inst, gsl::span<const ref> args, const sour
                                       std::pair{is_packed, "is_packed"},
                                       std::pair{tagged, "tagged"}}) {
         if (!value) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::COMPTIME_EVALUATION_FAILED,
-                                fmt::format("'@Union': descriptor is missing '{}'", name));
+            return a_.comp_.report(a_.u_,
+                                   src,
+                                   sema::error::COMPTIME_EVALUATION_FAILED,
+                                   fmt::format("'@Union': descriptor is missing '{}'", name));
         }
     }
 
     const auto failed{[&](std::string what) -> result<operand> {
-        return comp_.report(
-            u_, src, sema::error::COMPTIME_EVALUATION_FAILED, fmt::format("'@Union': {}", what));
+        return a_.comp_.report(
+            a_.u_, src, sema::error::COMPTIME_EVALUATION_FAILED, fmt::format("'@Union': {}", what));
     }};
 
     // `tag_type` defaults to empty, so a descriptor without it is a `union(enum)`
@@ -727,7 +733,7 @@ auto analyzer::builtin_union(inst_id inst, gsl::span<const ref> args, const sour
         auto& tag{pool.type_at(*tag_index)};
         if (tag.get_kind() != sema::type_kind::ENUM) {
             return failed(fmt::format("'tag_type' must hold an enum, found '{}'",
-                                      comp_.ctx().type_display_name(tag)));
+                                      a_.comp_.ctx().type_display_name(tag)));
         }
 
         if (!*tagged || *is_extern || *is_packed) {
@@ -746,24 +752,24 @@ auto analyzer::builtin_union(inst_id inst, gsl::span<const ref> args, const sour
             if (!std::ranges::contains(variants, field.name)) {
                 return failed(fmt::format("field '{}' is not a variant of '{}'",
                                           field.name,
-                                          comp_.ctx().type_display_name(*tag_enum)));
+                                          a_.comp_.ctx().type_display_name(*tag_enum)));
             }
         }
 
         if (variants.size() != fields.size()) {
             return failed(fmt::format("every variant of '{}' needs a field",
-                                      comp_.ctx().type_display_name(*tag_enum)));
+                                      a_.comp_.ctx().type_display_name(*tag_enum)));
         }
     }
 
-    auto& n{comp_.declare_nominal(u_, inst, sema::type_kind::UNION, {desc})};
-    comp_.synthesize_union(n,
-                           fields,
-                           {.tagged    = *tagged,
-                            .is_extern = *is_extern,
-                            .is_packed = *is_packed,
-                            .tag_enum  = tag_enum});
-    return interned_type(*n.type);
+    auto& n{a_.comp_.declare_nominal(a_.u_, inst, sema::type_kind::UNION, {desc})};
+    a_.comp_.synthesize_union(n,
+                              fields,
+                              {.tagged    = *tagged,
+                               .is_extern = *is_extern,
+                               .is_packed = *is_packed,
+                               .tag_enum  = tag_enum});
+    return a_.interned_type(*n.type);
 }
 
 } // namespace ghoti::sema::analysis

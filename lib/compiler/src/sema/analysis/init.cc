@@ -35,6 +35,8 @@
 #include "support/int128.hh"
 #include "support/string_utils.hh"
 
+#include "tuples.hh"
+
 namespace ghoti::sema::analysis {
 
 namespace {
@@ -353,7 +355,7 @@ auto analyzer::spread_values(ref spread_ref, const source& src) -> result<std::v
     const auto value{TRY(resolve_value(spread_ref, src))};
     if (const auto pack{value.as_opt<pack_ref>()}) { return packs_[pack->index]; }
 
-    const auto tuple{indexed_tuple(value)};
+    const auto tuple{tuples{*this}.indexed_tuple(value)};
     if (!tuple) {
         return comp_.report(u_,
                             src,

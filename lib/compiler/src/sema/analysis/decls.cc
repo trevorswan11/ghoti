@@ -38,6 +38,8 @@
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
 
+#include "where.hh"
+
 namespace ghoti::sema::analysis {
 
 namespace {
@@ -720,7 +722,7 @@ auto compilation::declare_function(const unit&           u,
 
     // With no parameter to bind, a `where` clause is checked once, where the function is
     if (const auto wheres{func_where(m, func)}; !wheres.empty()) {
-        if (const auto failed{TRY(sig.failed_where_item(wheres))}) {
+        if (const auto failed{TRY(where{sig}.failed_where_item(wheres))}) {
             return report(u,
                           failed->at,
                           sema::error::UNMET_BOUND,

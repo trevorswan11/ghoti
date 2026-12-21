@@ -1,0 +1,62 @@
+#pragma once
+
+#include "compiler/sema/analysis/analyzer.hh"
+
+namespace ghoti::sema::analysis {
+
+class synthesized {
+  public:
+    explicit synthesized(analyzer& a) noexcept : a_{a} {}
+
+    [[nodiscard]] auto analyze_merge_enums(inst_id inst) -> result<operand>;
+    // `@Enum(desc)`, one enum per call site and descriptor
+    [[nodiscard]] auto builtin_enum(inst_id inst, gsl::span<const ref> args, const source& src)
+        -> result<operand>;
+    // `@Struct(desc)` and `@Union(desc)`, one type per call site and descriptor
+    [[nodiscard]] auto builtin_struct(inst_id inst, gsl::span<const ref> args, const source& src)
+        -> result<operand>;
+    [[nodiscard]] auto builtin_union(inst_id inst, gsl::span<const ref> args, const source& src)
+        -> result<operand>;
+    // `@Tuple(types)`, the tuple of the listed element types
+    [[nodiscard]] auto builtin_tuple(gsl::span<const ref> args, const source& src)
+        -> result<operand>;
+    // A field of a compile-time aggregate, none when it isn't known
+    [[nodiscard]] auto known_field(ip::index object, std::string_view name, const source& src)
+        -> result<stdx::option<ip::index>>;
+    // An enum value as the enum merged from it, its tag rewritten where the merge moved it
+    [[nodiscard]] auto widen_enum(const operand& op, sema::type& target, const source& src)
+        -> result<operand>;
+    // Whether `type` is `builtin.AnyError`, which every error enum converts to implicitly
+    [[nodiscard]] auto is_any_error(const sema::type& type) -> bool;
+    // An enum value as an `AnyError`, built by `builtin.__ghoti_any_error`
+    [[nodiscard]] auto to_any_error(const operand& op, const source& src) -> result<operand>;
+
+  private:
+    using use_site = analyzer::use_site;
+
+  private:
+    // The tuple a `@Struct` descriptor with `is_tuple` names
+    [[nodiscard]] auto built_tuple(gsl::span<const synthetic_field> fields,
+                                   bool                             is_extern,
+                                   bool                             is_packed,
+                                   const source&                    src) -> result<operand>;
+    // The anonymous struct a `@Struct` descriptor with `is_anonymous` names
+    [[nodiscard]] auto built_anonymous(gsl::span<const synthetic_field> fields,
+                                       bool                             has_layout,
+                                       const source&                    src) -> result<operand>;
+    // The fields a `StructInfo` or `UnionInfo` lists
+    [[nodiscard]] auto descriptor_fields(ip::index        desc,
+                                         std::string_view builtin_name,
+                                         bool             is_struct,
+                                         const source& src) -> result<std::vector<synthetic_field>>;
+    // Reads each field's `excludes` from a `@Struct` descriptor into `fields`
+    [[nodiscard]] auto descriptor_excludes(ip::index                     desc,
+                                           std::vector<synthetic_field>& fields,
+                                           bool                          plain_layout,
+                                           const source&                 src) -> result<void>;
+
+  private:
+    analyzer& a_;
+};
+
+} // namespace ghoti::sema::analysis

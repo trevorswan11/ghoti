@@ -36,6 +36,9 @@
 #include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
 
+#include "modules.hh"
+#include "tuples.hh"
+
 namespace ghoti::sema::analysis {
 
 auto analyzer::analyze_call(inst_id inst) -> result<operand> {
@@ -301,12 +304,12 @@ auto analyzer::field_call_unmodified(inst_id              inst,
                                      gsl::span<const ref> args,
                                      gsl::span<const u32> pack_mask) -> result<operand> {
     const auto& src{src_of(inst)};
-    const auto  object{TRY(resolve_object(object_ref, src))};
+    const auto  object{TRY(tuples{*this}.resolve_object(object_ref, src))};
 
     // A module's function is called like one declared here
     if (const auto m{object.as_opt<module_ref>()}) {
-        const auto member{TRY(module_member(*m, name, src))};
-        const auto decl{module_decl(*m, name)};
+        const auto member{TRY(modules{*this}.module_member(*m, name, src))};
+        const auto decl{modules{*this}.module_decl(*m, name)};
         if (const auto testing{decl ? testing_name(*m->target, *decl) : stdx::none}) {
             TRY(check_testing_use(*testing, true, src));
         }

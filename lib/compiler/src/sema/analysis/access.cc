@@ -42,6 +42,10 @@
 #include "support/diagnostic.hh"
 #include "support/int128.hh"
 
+#include "iteration.hh"
+#include "modules.hh"
+#include "tuples.hh"
+
 namespace ghoti::sema::analysis {
 
 namespace {
@@ -471,7 +475,7 @@ auto analyzer::analyze_field_val(inst_id inst) -> result<operand> {
     const auto object{TRY(resolve(object_ref, src_of(inst)))};
     if (const auto m{object.as_opt<module_ref>()};
         m && (value.is<function_ref>() || value.is<generic_ref>())) {
-        const auto decl{module_decl(*m, name)};
+        const auto decl{modules{*this}.module_decl(*m, name)};
         if (auto testing{decl ? testing_use_name(*m->target, *decl, value) : stdx::none}) {
             testing_refs_.insert_or_assign(inst, std::move(*testing));
         }
@@ -482,9 +486,9 @@ auto analyzer::analyze_field_val(inst_id inst) -> result<operand> {
 
 auto analyzer::field_value(ref object_ref, std::string_view name, const source& src, bool checked)
     -> result<operand> {
-    const auto object{TRY(resolve_object(object_ref, src))};
+    const auto object{TRY(tuples{*this}.resolve_object(object_ref, src))};
     if (const auto m{object.as_opt<module_ref>()}) {
-        return declaration_use(TRY(module_member(*m, name, src)), false, src);
+        return declaration_use(TRY(modules{*this}.module_member(*m, name, src)), false, src);
     }
 
     TRY(stand_in_field(type_of(object), name, src));
@@ -507,7 +511,7 @@ auto analyzer::field_value(ref object_ref, std::string_view name, const source& 
     }
 
     // A tuple's `len` is how many elements its type lists
-    if (const auto tuple{indexed_tuple(object)}; tuple && name == "len") {
+    if (const auto tuple{tuples{*this}.indexed_tuple(object)}; tuple && name == "len") {
         return operand{
             comp_.constants().intern(u64{tuple->fields.size()}, builtin(sema::type_kind::USIZE))};
     }
@@ -652,10 +656,11 @@ auto analyzer::field_ptr(inst_id          inst,
                          std::string_view name,
                          bool             assigned,
                          const source&    src) -> result<operand> {
-    const auto object{TRY(resolve_object(object_ref, src))};
+    const auto object{TRY(tuples{*this}.resolve_object(object_ref, src))};
     const auto origin{break_origin_scope(object_ref, src)};
     // A tuple's `len` is its type's, so it names no storage
-    if (const auto tuple{indexed_tuple(object)}; tuple && name == "len" && !assigned) {
+    if (const auto tuple{tuples{*this}.indexed_tuple(object)};
+        tuple && name == "len" && !assigned) {
         return operand{
             comp_.constants().intern(u64{tuple->fields.size()}, builtin(sema::type_kind::USIZE))};
     }
@@ -663,7 +668,7 @@ auto analyzer::field_ptr(inst_id          inst,
     const auto index{comptime_value(object)};
     const auto m{object.as_opt<module_ref>()};
     if (m || (index && comp_.constants().is_type(*index))) {
-        const auto member{TRY(m ? module_member(*m, name, src)
+        const auto member{TRY(m ? modules{*this}.module_member(*m, name, src)
                                 : member_of(comp_.constants().type_at(*index), name, src))};
         if (is_comptime()) {
             if (const auto g{member.as_opt<global_const>()}) {
@@ -952,11 +957,11 @@ auto analyzer::elem_place(const place& object, ref index_ref, const source& src,
 auto analyzer::analyze_elem_val(inst_id inst) -> result<operand> {
     const auto& d{mod().data_of(inst)};
     const auto& src{src_of(inst)};
-    const auto  object{TRY(resolve_object(d.bin.lhs, src))};
+    const auto  object{TRY(tuples{*this}.resolve_object(d.bin.lhs, src))};
     const auto  origin{break_origin_scope(d.bin.lhs, src)};
     if (const auto pack{object.as_opt<pack_ref>()}) { return pack_elem(*pack, d.bin.rhs, src); }
-    if (const auto tuple{indexed_tuple(object)}) {
-        const auto at{TRY(tuple_index(*tuple, d.bin.rhs, src))};
+    if (const auto tuple{tuples{*this}.indexed_tuple(object)}) {
+        const auto at{TRY(tuples{*this}.tuple_index(*tuple, d.bin.rhs, src))};
         return field_value(d.bin.lhs, tuple->field_names[at], src);
     }
     if (const auto element{TRY(memory_element(object, d.bin.rhs, src))}) {
@@ -1023,7 +1028,7 @@ auto analyzer::analyze_elem_ptr(inst_id inst) -> result<operand> {
     const auto  object_ref{*rec.ref_field()};
     const auto  index_ref{*rec.ref_field()};
     const bool  mutated{(rec.u32_field() & flags::MUTATED) != 0};
-    const auto  object{TRY(resolve_object(object_ref, src))};
+    const auto  object{TRY(tuples{*this}.resolve_object(object_ref, src))};
     const auto  origin{break_origin_scope(object_ref, src)};
 
     // A pack's element is the value it holds, a slice reached in its slot
@@ -1038,8 +1043,8 @@ auto analyzer::analyze_elem_ptr(inst_id inst) -> result<operand> {
     }
 
     // A tuple's element is the field its compile-time index names
-    if (const auto tuple{indexed_tuple(object)}) {
-        const auto at{TRY(tuple_index(*tuple, index_ref, src))};
+    if (const auto tuple{tuples{*this}.indexed_tuple(object)}) {
+        const auto at{TRY(tuples{*this}.tuple_index(*tuple, index_ref, src))};
         return field_ptr(inst, object_ref, tuple->field_names[at], false, src);
     }
 
@@ -1104,7 +1109,7 @@ auto analyzer::analyze_elem_ptr(inst_id inst) -> result<operand> {
         const auto inner{sema::pointee_of(viewed).value_or(viewed).get_kind()};
         if (inner != sema::type_kind::ARRAY && inner != sema::type_kind::SLICE &&
             inner != sema::type_kind::VECTOR && viewed.get_kind() != sema::type_kind::POINTER) {
-            return unsliceable(viewed, src);
+            return iteration{*this}.unsliceable(viewed, src);
         }
 
         // An element of a value only the running program holds
@@ -2044,7 +2049,7 @@ auto analyzer::pack_elem(pack_ref pack, ref at_ref, const source& src) -> result
     const auto at{comptime_value(TRY(resolve_value(at_ref, src)))};
     const auto exact{at ? int_of(comp_.constants(), *at) : stdx::none};
     const auto small{exact ? exact->to_i128() : stdx::none};
-    const auto name{indexed_pack_name(src)};
+    const auto name{iteration{*this}.indexed_pack_name(src)};
     if (!small) {
         return comp_.report(u_,
                             src,

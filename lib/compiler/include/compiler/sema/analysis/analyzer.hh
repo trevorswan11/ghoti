@@ -93,6 +93,19 @@ struct bound_interface {
 };
 
 class definedness;
+class match;
+class reflection;
+class math;
+class iteration;
+class synthesized;
+class tuples;
+class modules;
+class where;
+class impls;
+class atomics;
+class comparisons;
+class concat;
+class inline_asm;
 
 // Analyzes one body: a function's runtime body, or a comptime body such as a declaration's value
 class analyzer {
@@ -131,16 +144,6 @@ class analyzer {
     auto checking_statement(decl_id decl) -> void { statement_.emplace(decl); }
 
     // (where.cc)
-    // The first item of `items` this analysis, with its parameters bound, doesn't satisfy
-    [[nodiscard]] auto failed_where_item(gsl::span<const where_check> items)
-        -> result<stdx::option<where_failure>>;
-    // The types a `where` item's subject names: one, or each of a pack's as `Ts...` does
-    [[nodiscard]] auto where_subjects(gsl::span<const inst_id> subject, const source& at)
-        -> result<std::vector<gsl::not_null<sema::type*>>>;
-    // The failure of `subject: iface`, as the `index` item of a `where` clause
-    [[nodiscard]] auto
-    unmet_bound(usize index, sema::type& subject, sema::type& iface, const source& at)
-        -> result<stdx::option<where_failure>>;
     // A `test` block's body, which passes when it reaches its end
     [[nodiscard]] auto analyze_test(gsl::span<const inst_id> body) -> result<void>;
     // Runs the function's body at compile time on arguments of its parameter types
@@ -167,8 +170,6 @@ class analyzer {
     // Reports a `let` of a type whose values hold `type`s, which only exist at compile time
     [[nodiscard]] auto reject_type_holding(const sema::type& type, const source& src)
         -> result<void>;
-    // Reports a compile-time value that is a type where a loop iterates or reads its items
-    [[nodiscard]] auto reject_type_iterable(ip::index known, const source& src) -> result<void>;
     // Reports a C boundary passing an aggregate by value on a target with no C ABI model
     [[nodiscard]] auto check_c_abi_model(const sema::type& fn_type, const source& src)
         -> result<void>;
@@ -739,7 +740,6 @@ class analyzer {
 
     // Nominal types (aggregates.cc)
     [[nodiscard]] auto analyze_nominal_decl(inst_id inst, sema::type_kind kind) -> result<operand>;
-    [[nodiscard]] auto analyze_interface_decl(inst_id inst) -> result<operand>;
 
     // Vectors (vectors.cc)
     // The vector a value of `type` reads as, directly or through a reference
@@ -924,19 +924,6 @@ class analyzer {
         stdx::option<ref> hi;
         bool              inclusive;
     };
-    // The object of a member access or subscript, an untyped `.{ a, b }` as the tuple it makes
-    [[nodiscard]] auto resolve_object(ref object_ref, const source& src) -> result<operand>;
-    // The tuple `object` is, directly or through a reference
-    [[nodiscard]] auto indexed_tuple(const operand& object)
-        -> stdx::option<const sema::types::struct_t&>;
-    // A tuple's compile-time index, which names one of its elements
-    [[nodiscard]] auto
-    tuple_index(const sema::types::struct_t& tuple, ref at_ref, const source& src) -> result<usize>;
-    // `t[a..b]`, the tuple of the elements its compile-time bounds select
-    [[nodiscard]] auto tuple_slice(const sema::types::struct_t& tuple,
-                                   ref                          object_ref,
-                                   subscript_range              range,
-                                   const source&                src) -> result<operand>;
     [[nodiscard]] auto analyze_elem_val(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_elem_ptr(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_ref_of(inst_id inst, bool is_pointer) -> result<operand>;
@@ -1085,237 +1072,8 @@ class analyzer {
         -> stdx::err<stop>;
     // The value of a pack at a compile-time index
     [[nodiscard]] auto pack_elem(pack_ref pack, ref at_ref, const source& src) -> result<operand>;
-    // The name of the pack an `x[...]` source indexes, or "pack"
-    [[nodiscard]] auto indexed_pack_name(const source& src) const -> std::string_view;
-    // The pack of the elements a pack's compile-time slice bounds select
-    [[nodiscard]] auto pack_slice(pack_ref          pack,
-                                  stdx::option<ref> lo_ref,
-                                  stdx::option<ref> hi_ref,
-                                  bool              inclusive,
-                                  const source&     src) -> result<operand>;
     [[nodiscard]] auto comptime_elem(ip::index object, ip::index at, const source& src)
         -> result<operand>;
-
-    // Ranges, slicing and `for` (iteration.cc)
-    [[nodiscard]] auto analyze_range(inst_id inst) -> result<operand>;
-    [[nodiscard]] auto analyze_bind(inst_id inst) -> result<operand>;
-    // A slice of a value known at compile time, holding the elements it covers
-    [[nodiscard]] auto comptime_slice(ref               object_ref,
-                                      stdx::option<ref> lo_ref,
-                                      stdx::option<ref> hi_ref,
-                                      bool              inclusive,
-                                      const source&     src) -> result<operand>;
-    [[nodiscard]] auto analyze_slice(inst_id inst) -> result<operand>;
-    // Reports slicing a type that holds no elements to slice
-    [[nodiscard]] auto unsliceable(sema::type& type, const source& src) -> result<operand>;
-    [[nodiscard]] auto analyze_for(inst_id inst) -> result<operand>;
-    [[nodiscard]] auto usize_bound(ref r, const source& src) -> result<gir::value>;
-    // The type a `for` range counts in
-    [[nodiscard]] auto counter_type(const range_operands& r) -> sema::type&;
-    // Reports a `for` range bound that isn't an integer
-    [[nodiscard]] auto check_range_bounds(const range_operands& r, const source& src)
-        -> result<void>;
-    // Every value a range takes, when both its bounds are known
-    [[nodiscard]] auto known_range(const range_operands& r, bool inclusive)
-        -> stdx::option<value_range>;
-    // A `for` capture's type, a `&v` or `^v` one's checked against the iterable it reaches into
-    [[nodiscard]] auto for_capture_type(const source&      src,
-                                        usize              at,
-                                        ast::type_modifier modifier,
-                                        sema::type&        elem,
-                                        bool               is_const,
-                                        bool is_poly) -> result<gsl::not_null<sema::type*>>;
-    // A `for` at compile time, binding each iteration's values as constants
-    [[nodiscard]] auto run_for(inst_id                  inst,
-                               gsl::span<const ref>     iterables,
-                               const for_captures&      captures,
-                               gsl::span<const inst_id> body,
-                               gsl::span<const inst_id> else_body) -> result<operand>;
-
-    // `match` (match.cc)
-    // Reports a subject no pattern can be matched against
-    [[nodiscard]] auto check_match_subject(const sema::type& type, const source& src)
-        -> result<void>;
-    [[nodiscard]] auto analyze_match(inst_id inst) -> result<operand>;
-    // Resolves a value to match and checks it can be matched
-    [[nodiscard]] auto match_subject_of(ref operand_ref, bool comptime_match, const source& src)
-        -> result<match_subject>;
-    // `match (.{ a, b })`, with each value a column of its own
-    [[nodiscard]] auto analyze_subjects_match(inst_id                       inst,
-                                              std::vector<match_subject>    subjects,
-                                              const std::vector<match_arm>& arms,
-                                              u32                           match_flags,
-                                              stdx::option<u32> catch_all) -> result<operand>;
-    // A multi-value arm's pattern, as one child per value it constrains
-    [[nodiscard]] auto subjects_pattern(inst_id pat, gsl::span<const match_subject> subjects)
-        -> result<sema::pattern::node_ptr>;
-    // The names an alternative binds, checked to be bindable
-    [[nodiscard]] auto arm_names(const sema::pattern::node& node) -> result<arm_signature>;
-    // Reports an arm no path reaches and a value no arm covers
-    [[nodiscard]] auto check_decision_tree(const sema::pattern::decision_tree&          tree,
-                                           const std::vector<sema::pattern::row_input>& rows,
-                                           gsl::span<const inst_id>      row_patterns,
-                                           const std::vector<match_arm>& arms,
-                                           stdx::option<u32>             catch_all,
-                                           u32                           match_flags,
-                                           const source&                 src) -> result<void>;
-    // Warns when one place is listed twice and a `&mut` capture of it can change the other
-    void               warn_aliased_subjects(gsl::span<const match_subject>               subjects,
-                                             const std::vector<sema::pattern::row_input>& rows);
-    [[nodiscard]] auto match_arms(inst_id inst) -> std::vector<match_arm>;
-    [[nodiscard]] auto capture_name(const ast::capture_t& capture) const -> std::string_view;
-    // A pattern's value as written, which must be known at compile time
-    [[nodiscard]] auto pattern_operand(gsl::span<const inst_id> body, const source& src)
-        -> result<operand>;
-    // Replaces an `unroll |x|` arm with one arm per value of `type`, the copies after every arm
-    [[nodiscard]] auto unroll_arm(std::vector<match_arm>&                            arms,
-                                  std::vector<std::vector<sema::pattern::node_ptr>>& patterns,
-                                  u32                                                arm,
-                                  sema::type&                                        type,
-                                  const source& src) -> result<void>;
-    // A match on a type takes no guard or capture, and needs a catch-all arm
-    [[nodiscard]] auto check_type_match(stdx::option<u32> catch_all, const source& src)
-        -> result<void>;
-    // A pattern's value, which must be known at compile time
-    [[nodiscard]] auto pattern_value(gsl::span<const inst_id> body,
-                                     sema::type&              type,
-                                     const source&            src) -> result<ip::index>;
-    // A nested pattern, unlike a whole one, must be known at compile time
-    [[nodiscard]] auto
-    pattern_node(inst_id pat, sema::type& type, bool place_is_const = false, bool top_level = true)
-        -> result<sema::pattern::node_ptr>;
-    // A pattern's value when it is known at compile time, none when it is only known at runtime
-    [[nodiscard]] auto known_pattern(gsl::span<const inst_id> body,
-                                     sema::type&              type,
-                                     const source& src) -> result<stdx::option<ip::index>>;
-    // A pattern compared whole at runtime, tested in source order
-    [[nodiscard]] auto opaque_pattern(inst_id pat, sema::type& type, bool top_level)
-        -> result<sema::pattern::node_ptr>;
-    // `"ab"` against bytes: a slice's length and bytes, or an array's bytes
-    [[nodiscard]] auto string_pattern(inst_id pat, ip::index text, sema::type& type)
-        -> result<sema::pattern::node_ptr>;
-    // Whether the known `value` passes an opaque pattern, known at compile time too
-    [[nodiscard]] auto known_opaque(const sema::pattern::node& node,
-                                    ip::index                  value,
-                                    const source&              src) -> result<bool>;
-    // Whether `subject` passes the opaque pattern `pat`
-    [[nodiscard]] auto opaque_test(const gir::value& subject, inst_id pat) -> result<gir::value>;
-    // The `|x|` a `pat_capture` was written as
-    [[nodiscard]] auto pattern_capture(inst_id pat) const -> const ast::capture_t&;
-    // `.{ ... }` against an array, a struct or a slice
-    [[nodiscard]] auto aggregate_pattern(inst_id pat, sema::type& type, bool place_is_const)
-        -> result<sema::pattern::node_ptr>;
-    // `.name(p)` against a tagged union, the payload matched by `p`
-    [[nodiscard]] auto variant_pattern(inst_id pat, sema::type& type, bool place_is_const)
-        -> result<sema::pattern::node_ptr>;
-    // The error for a compile-time match that reaches an undefined value
-    [[nodiscard]] auto undefined_match(const source& src) -> stdx::err<stop>;
-    // Whether the known `value` matches `node`, collecting the values its captures bind
-    [[nodiscard]] auto known_match(const sema::pattern::node&                           node,
-                                   ip::index                                            value,
-                                   std::vector<std::pair<std::string_view, ip::index>>& bound,
-                                   const source&                                        src,
-                                   const stdx::option<comptime_alias>& at = stdx::none)
-        -> result<bool>;
-    // Binds each name an arm's patterns capture to what `lookup` gives for it
-    template <typename Lookup> void bind_arm_names(const match_arm& arm, Lookup&& lookup);
-    // The value of a runtime match that runs entirely at compile time to a number or `bool`
-    [[nodiscard]] auto fold_match(const std::vector<match_arm>&                arms,
-                                  const std::vector<sema::pattern::row_input>& rows,
-                                  gsl::span<const ref>                         operand_refs,
-                                  const source& src) -> result<stdx::option<operand>>;
-    // A compile-time `match` on a type or untyped number, comparing each pattern's value
-    [[nodiscard]] auto match_by_value(const std::vector<match_arm>& arms,
-                                      stdx::option<u32>             catch_all,
-                                      const operand&                scrutinee,
-                                      sema::type&                   type,
-                                      const source&                 src) -> result<operand>;
-    // A `match` at compile time, which analyzes only the arm it takes
-    [[nodiscard]] auto run_match(const std::vector<match_arm>&                 arms,
-                                 const std::vector<sema::pattern::row_input>&  rows,
-                                 gsl::span<const operand>                      scrutinees,
-                                 const source&                                 src,
-                                 bool                                          binding,
-                                 gsl::span<const stdx::option<comptime_alias>> roots)
-        -> result<operand>;
-    // The arms a subject known at compile time can't reach
-    [[nodiscard]] auto arms_ruled_out(usize                                        count,
-                                      const std::vector<sema::pattern::row_input>& rows,
-                                      const operand& scrutinee) -> std::vector<bool>;
-    [[nodiscard]] auto emit_match(const std::vector<match_arm>&                arms,
-                                  const std::vector<sema::pattern::row_input>& rows,
-                                  const sema::pattern::decision_tree&          tree,
-                                  gsl::span<const match_subject>               subjects,
-                                  const source&                                src,
-                                  stdx::option<u32>                            binding_else,
-                                  bool destructures) -> result<operand>;
-    [[nodiscard]] auto scrutinee_address(ref            operand_ref,
-                                         const operand& scrutinee,
-                                         sema::type&    type,
-                                         bool           aggregate,
-                                         bool           aliased,
-                                         const source&  src) -> result<match_root>;
-    // A capture's slot type, a `&v` or `^v` capture's checked against where it's reached
-    [[nodiscard]] auto capture_type(const sema::pattern::capture_site& site, capture_access root)
-        -> result<gsl::not_null<sema::type*>>;
-    // Where a compile-time `match` takes its scrutinee apart, when a capture aliases it
-    [[nodiscard]] auto
-    comptime_scrutinee(ref operand_ref, const operand& scrutinee, const source& src)
-        -> result<stdx::option<comptime_alias>>;
-    // Whether `r` names a `mut?` parameter, whose argument has its caller's mutability
-    [[nodiscard]] auto names_poly_param(ref r, const source& src) -> result<bool>;
-    // A capture's type under its modifier, `what` naming the value in its errors
-    [[nodiscard]] auto alias_type(ast::type_modifier modifier,
-                                  sema::type&        value_type,
-                                  capture_access     access,
-                                  std::string_view   what,
-                                  const source&      src) -> result<gsl::not_null<sema::type*>>;
-    [[nodiscard]] auto occurrence_address(const match_lowering& m, usize occ) -> result<gir::value>;
-    [[nodiscard]] auto emit_decision(const match_lowering& m, usize node) -> result<void>;
-    [[nodiscard]] auto slot_operand(const capture_slot& slot) -> operand;
-    // Binds the names an arm's patterns capture to the arm's slots
-    void bind_slots(const match_lowering& m, usize arm, bool read_only = false);
-
-    // Types with no declaration (synthesized.cc)
-    [[nodiscard]] auto analyze_merge_enums(inst_id inst) -> result<operand>;
-    // `@Enum(desc)`, one enum per call site and descriptor
-    [[nodiscard]] auto builtin_enum(inst_id inst, gsl::span<const ref> args, const source& src)
-        -> result<operand>;
-    // `@Struct(desc)` and `@Union(desc)`, one type per call site and descriptor
-    [[nodiscard]] auto builtin_struct(inst_id inst, gsl::span<const ref> args, const source& src)
-        -> result<operand>;
-    [[nodiscard]] auto builtin_union(inst_id inst, gsl::span<const ref> args, const source& src)
-        -> result<operand>;
-    // The tuple a `@Struct` descriptor with `is_tuple` names
-    [[nodiscard]] auto built_tuple(gsl::span<const synthetic_field> fields,
-                                   bool                             is_extern,
-                                   bool                             is_packed,
-                                   const source&                    src) -> result<operand>;
-    // The anonymous struct a `@Struct` descriptor with `is_anonymous` names
-    [[nodiscard]] auto built_anonymous(gsl::span<const synthetic_field> fields,
-                                       bool                             has_layout,
-                                       const source&                    src) -> result<operand>;
-    // `@Tuple(types)`, the tuple of the listed element types
-    [[nodiscard]] auto builtin_tuple(gsl::span<const ref> args, const source& src)
-        -> result<operand>;
-    // The fields a `StructInfo` or `UnionInfo` lists
-    [[nodiscard]] auto descriptor_fields(ip::index        desc,
-                                         std::string_view builtin_name,
-                                         bool             is_struct,
-                                         const source& src) -> result<std::vector<synthetic_field>>;
-    // A field of a compile-time aggregate, none when it isn't known
-    [[nodiscard]] auto known_field(ip::index object, std::string_view name, const source& src)
-        -> result<stdx::option<ip::index>>;
-    // An enum value as the enum merged from it, its tag rewritten where the merge moved it
-    [[nodiscard]] auto widen_enum(const operand& op, sema::type& target, const source& src)
-        -> result<operand>;
-    // Whether `type` is `builtin.AnyError`, which every error enum converts to implicitly
-    [[nodiscard]] auto is_any_error(const sema::type& type) -> bool;
-    // An enum value as an `AnyError`, built by `builtin.__ghoti_any_error`
-    [[nodiscard]] auto to_any_error(const operand& op, const source& src) -> result<operand>;
-
-    // `a ++ b` of two compile-time arrays or slices (concat.cc)
-    [[nodiscard]] auto analyze_concat(inst_id inst) -> result<operand>;
 
     // Unwrapping (unwrap.cc)
     [[nodiscard]] auto analyze_unwrap(inst_id inst) -> result<operand>;
@@ -1448,18 +1206,6 @@ class analyzer {
 
     // Runtime safety (safety.cc)
     [[nodiscard]] auto usize_constant(u64 value) -> gir::value;
-    // Reads each field's `excludes` from a `@Struct` descriptor into `fields`
-    [[nodiscard]] auto descriptor_excludes(ip::index                     desc,
-                                           std::vector<synthetic_field>& fields,
-                                           bool                          plain_layout,
-                                           const source&                 src) -> result<void>;
-    // The values `valid` leaves out of a field of `type`
-    [[nodiscard]] auto excluded_of(const sema::valid_range& valid, const sema::type& type) const
-        -> sema::excluded_values;
-    // A field's `excludes` as `@typeInfo` shows it
-    [[nodiscard]] auto info_excludes(stdx::option<sema::valid_range> valid,
-                                     sema::type&                     type,
-                                     const source&                   src) -> result<ip::index>;
     // Refuses a value the field's `@[excludes(...)]` names: an error when it folds, else a panic
     [[nodiscard]] auto check_excluded(const ranged_field& field,
                                       const operand&      value,
@@ -1842,11 +1588,6 @@ class analyzer {
     [[nodiscard]] auto declaration_use(const operand& value, bool as_place, const source& src)
         -> result<operand>;
     // Modules (modules.cc)
-    [[nodiscard]] auto analyze_import(inst_id inst) -> result<operand>;
-    [[nodiscard]] auto module_member(const module_ref& m, std::string_view name, const source& src)
-        -> result<operand>;
-    [[nodiscard]] auto module_decl(const module_ref& m, std::string_view name) const
-        -> stdx::option<decl_id>;
     [[nodiscard]] auto analyze_discard(inst_id inst) -> result<operand>;
 
     // Control flow (control.cc)
@@ -1887,13 +1628,6 @@ class analyzer {
     }
     // `a op b` for a struct, union, slice or array, through `builtin`'s comparison interfaces
     // (comparison.cc). None when another path compares them, or reports why it can't.
-    [[nodiscard]] auto compare_through_interfaces(tag               t,
-                                                  operand&          lhs,
-                                                  operand&          rhs,
-                                                  stdx::option<ref> lhs_ref,
-                                                  stdx::option<ref> rhs_ref,
-                                                  const source&     src)
-        -> result<stdx::option<operand>>;
     // What a reference refers to, loaded, and any other operand as it is
     [[nodiscard]] auto read_through_reference(const operand& op, const source& src)
         -> result<operand>;
@@ -2176,51 +1910,6 @@ class analyzer {
     [[nodiscard]] auto analyze_type_of(inst_id inst) -> result<operand>;
 
     // Reflection (reflection.cc)
-    // A generic's own attributes, an error when one reads its parameters
-    [[nodiscard]] auto generic_attributes(generic_fn& g, const source& src)
-        -> result<sema::resolved_attributes>;
-    [[nodiscard]] auto builtin_type_info(gsl::span<const ref> args, const source& src)
-        -> result<operand>;
-    [[nodiscard]] auto type_info(sema::type&                                    type,
-                                 stdx::option<const sema::resolved_attributes&> declared,
-                                 const source& src) -> result<ip::index>;
-    [[nodiscard]] auto function_info(sema::type&                                    type,
-                                     stdx::option<const sema::resolved_attributes&> declared,
-                                     const source& src) -> result<ip::index>;
-    [[nodiscard]] auto enum_info(sema::type& type, const source& src) -> result<ip::index>;
-    [[nodiscard]] auto struct_info(sema::type& type, const source& src) -> result<ip::index>;
-    [[nodiscard]] auto union_info(sema::type& type, const source& src) -> result<ip::index>;
-    // A prelude struct `type_name` with the given fields set
-    [[nodiscard]] auto info_struct(std::string_view            type_name,
-                                   gsl::span<const info_field> fields,
-                                   const source&               src) -> result<ip::index>;
-    // `builtin.TypeInfo` with `tag` active, a void payload when none is given
-    [[nodiscard]] auto info_union(std::string_view        tag,
-                                  stdx::option<ip::index> payload,
-                                  const source&           src) -> result<ip::index>;
-    [[nodiscard]] auto info_variant(std::string_view enum_name,
-                                    std::string_view variant,
-                                    const source&    src) -> result<ip::index>;
-    [[nodiscard]] auto info_slice(std::string_view       elem_name,
-                                  std::vector<ip::index> elements,
-                                  const source&          src) -> result<ip::index>;
-    [[nodiscard]] auto info_name(std::string_view name) -> ip::index;
-    // A `[]type` of `types`
-    [[nodiscard]] auto info_types(gsl::span<const gsl::not_null<sema::type*>> types) -> ip::index;
-    [[nodiscard]] auto info_bool(bool value) -> ip::index;
-    [[nodiscard]] auto info_int(u64 value, sema::type& type) -> ip::index;
-    // The `Option` prelude struct `type_name` declares `field` as, holding `value` or empty
-    [[nodiscard]] auto info_option(std::string_view        type_name,
-                                   std::string_view        field,
-                                   stdx::option<ip::index> value,
-                                   const source&           src) -> result<ip::index>;
-    // An alignment as `Option(usize)`, empty for a type's natural alignment
-    [[nodiscard]] auto info_alignment(std::string_view              type_name,
-                                      stdx::option<sema::alignment> alignment,
-                                      const source&                 src) -> result<ip::index>;
-    // Field `index`'s default folded at compile time, none when it has none or it doesn't fold
-    [[nodiscard]] auto field_default_value(sema::type& type, usize index, const source& src)
-        -> result<stdx::option<ip::index>>;
     [[nodiscard]] auto builtin_bit_size(gsl::span<const ref> args, const source& src)
         -> result<operand>;
     // A file's bytes as a constant `[N:0]u8`, read through the context's cache
@@ -2310,15 +1999,6 @@ class analyzer {
         stdx::option<sema::type&> elem{};
     };
 
-    // Inline assembly (asm.cc)
-    [[nodiscard]] auto analyze_asm(inst_id inst) -> result<operand>;
-    // Reports an `asm` whose options, constraints, operands or template don't fit together
-    [[nodiscard]] auto check_asm_form(const source& src) -> result<void>;
-    // Reports an asm operand `text` of a type with no size to hold in a register
-    [[nodiscard]] auto require_register_type(sema::type&      type,
-                                             std::string_view role,
-                                             std::string_view text,
-                                             const source&    src) -> result<void>;
 
     // Why a store into `lhs`, which resolved to `target`, can't write
     [[nodiscard]] auto read_only_target(ref lhs, const operand& target) -> std::string;
@@ -2326,35 +2006,6 @@ class analyzer {
     [[nodiscard]] auto
     check_range_copy(inst_id view, ref from_ref, const operand& from, const source& src)
         -> result<void>;
-    // Memory builtins (math.cc)
-    [[nodiscard]] auto analyze_mem_view(inst_id inst) -> result<operand>;
-    // A buffer taken apart into its data, element count and, for a destination, byte count
-    [[nodiscard]] auto buffer_view(ref arg_ref, const operand& given, u32 role, const source& src)
-        -> result<mem_view>;
-    [[nodiscard]] auto byte_count(const gir::value& count, usize elem_bytes) -> gir::value;
-    // `@memcpy`, `@memmove` and `@memset`
-    [[nodiscard]] auto builtin_mem(syntax::builtin_t    which,
-                                   gsl::span<const ref> args,
-                                   const source&        src) -> result<operand>;
-
-    // Math builtins (math.cc)
-    [[nodiscard]] auto builtin_bit_count(syntax::builtin_t    which,
-                                         gsl::span<const ref> args,
-                                         const source&        src) -> result<operand>;
-    [[nodiscard]] auto builtin_abs(gsl::span<const ref> args, const source& src) -> result<operand>;
-    [[nodiscard]] auto builtin_mul_add(gsl::span<const ref> args, const source& src)
-        -> result<operand>;
-
-    // `@addWithOverflow` and the others, a tuple of the wrapped result and whether it overflowed
-    [[nodiscard]] auto builtin_overflow(syntax::builtin_t    which,
-                                        gsl::span<const ref> args,
-                                        const source&        src) -> result<operand>;
-    // The `.{ result, overflowed }` of known operands, none unless both are known
-    [[nodiscard]] auto fold_overflow(syntax::builtin_t which,
-                                     const operand&    lhs,
-                                     const operand&    rhs,
-                                     sema::type&       wrapped,
-                                     const source&     src) -> result<stdx::option<operand>>;
 
     // Weights a two-way branch by the hints its sides start with
     auto               apply_branch_hints(gir::instruction&        branch,
@@ -2398,9 +2049,6 @@ class analyzer {
     [[nodiscard]] auto callable_mismatch(const sema::type& pattern, const operand& arg)
         -> stdx::option<std::string>;
 
-    // A range used as a value: the array of the values it takes, of `elem` if given
-    [[nodiscard]] auto range_value(inst_id inst, stdx::option<sema::type&> elem, const source& src)
-        -> result<operand>;
 
     // Runs the operand's `branch` at compile time, on compile-time memory holding it
     [[nodiscard]] auto
@@ -2420,58 +2068,6 @@ class analyzer {
         -> result<operand>;
 
     // Atomics (atomics.cc)
-    [[nodiscard]] auto builtin_atomic(syntax::builtin_t    which,
-                                      gsl::span<const ref> args,
-                                      const source&        src) -> result<operand>;
-    // The argument at `index`, a variant of the `builtin` module's enum `prelude`
-    [[nodiscard]] auto atomic_enum_arg(syntax::builtin_t    which,
-                                       gsl::span<const ref> args,
-                                       usize                index,
-                                       std::string_view     prelude,
-                                       std::string_view     what,
-                                       const source&        src) -> result<atomic_choice>;
-    // The scalar forms of the math builtins, on operands already analyzed
-    [[nodiscard]] auto bit_count_of(syntax::builtin_t which, const operand& arg, const source& src)
-        -> result<operand>;
-    // `@byteSwap` and `@bitReverse`, which keep the operand's type
-    [[nodiscard]] auto reverse_of(syntax::builtin_t which, const operand& arg, const source& src)
-        -> result<operand>;
-    [[nodiscard]] auto abs_of(const operand& arg, const source& src) -> result<operand>;
-    [[nodiscard]] auto binary_math_of(syntax::builtin_t which,
-                                      const operand&    lhs,
-                                      const operand&    rhs,
-                                      const source&     src) -> result<operand>;
-    [[nodiscard]] auto untyped_division(syntax::builtin_t which,
-                                        const big_int&    lhs,
-                                        const big_int&    rhs,
-                                        sema::type&       type,
-                                        const source&     src) -> result<operand>;
-    [[nodiscard]] auto float_math_of(syntax::builtin_t which, const operand& arg, const source& src)
-        -> result<operand>;
-    // `function(x)` in `type`'s format: exact where IEEE rounds it, else compiler_rt's kernel run
-    // at compile time, so the fold is what the call computes at runtime. `comptime_float` is f128
-    [[nodiscard]] auto
-    fold_math(math_function function, f128 x, sema::type& type, const source& src) -> result<f128>;
-    [[nodiscard]] auto mul_add_of(sema::type&              type,
-                                  gsl::span<const operand> values,
-                                  const source&            src) -> result<operand>;
-    // One lane of a math builtin applied to a vector
-    [[nodiscard]] auto math_lane(syntax::builtin_t        which,
-                                 gsl::span<const operand> lanes,
-                                 sema::type&              lane,
-                                 const source&            src) -> result<operand>;
-    // A math builtin applied lane by lane, `declared` naming `@mulAdd`'s type
-    [[nodiscard]] auto vector_math(syntax::builtin_t         which,
-                                   std::vector<operand>      values,
-                                   stdx::option<sema::type&> declared,
-                                   const source&             src) -> result<operand>;
-    // `@min`, `@max` and the division builtins, whose operands meet at their peer type
-    [[nodiscard]] auto builtin_binary_math(syntax::builtin_t    which,
-                                           gsl::span<const ref> args,
-                                           const source&        src) -> result<operand>;
-    [[nodiscard]] auto builtin_float_math(syntax::builtin_t    which,
-                                          gsl::span<const ref> args,
-                                          const source&        src) -> result<operand>;
     // `@Vector(n, T)` or `@Vector(desc)`
     [[nodiscard]] auto builtin_vector_type(gsl::span<const ref> args, const source& src)
         -> result<operand>;
@@ -2619,12 +2215,6 @@ class analyzer {
         -> result<ip::index>;
     // Where lane `i` of `len` lanes `width` bits wide lies, by the target's byte order
     [[nodiscard]] auto lane_offset(usize i, usize len, u64 width) const -> u64;
-    // The one byte every byte of a known scalar is, which a `@memset` may fill with
-    [[nodiscard]] auto fill_byte(ip::index value, const sema::type& elem, const source& src)
-        -> result<stdx::option<u8>>;
-    // Stores `value` into each element of a `@memset` destination
-    [[nodiscard]] auto fill_each(const mem_view& dest, sema::type& elem, const gir::value& value)
-        -> result<void>;
     // Panics unless the integer fits the target, where the cast could lose it
     [[nodiscard]] auto int_cast_guard(const gir::value& value,
                                       const sema::type& target,
@@ -2914,6 +2504,19 @@ class analyzer {
     stdx::option<u32> index_pass_;
 
     friend class definedness;
+    friend class match;
+    friend class reflection;
+    friend class math;
+    friend class iteration;
+    friend class synthesized;
+    friend class tuples;
+    friend class modules;
+    friend class where;
+    friend class impls;
+    friend class atomics;
+    friend class comparisons;
+    friend class concat;
+    friend class inline_asm;
 };
 
 } // namespace ghoti::sema::analysis

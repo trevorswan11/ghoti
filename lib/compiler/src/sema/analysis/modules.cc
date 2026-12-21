@@ -1,3 +1,5 @@
+#include "modules.hh"
+
 #include <string_view>
 
 #include <fmt/format.h>
@@ -85,23 +87,23 @@ auto compilation::module_member(const module_ref& m,
                   std::move(help.fixes));
 }
 
-auto analyzer::analyze_import(inst_id inst) -> result<operand> {
-    const auto  import{import_id{mod().data_of(inst).un.aux}};
-    const auto& info{mod().import_at(import)};
-    return comp_.import_target(u_, import, info.spec);
+auto modules::analyze_import(inst_id inst) -> result<operand> {
+    const auto  import{import_id{a_.mod().data_of(inst).un.aux}};
+    const auto& info{a_.mod().import_at(import)};
+    return a_.comp_.import_target(a_.u_, import, info.spec);
 }
 
-auto analyzer::module_member(const module_ref& m, std::string_view name, const source& src)
+auto modules::module_member(const module_ref& m, std::string_view name, const source& src)
     -> result<operand> {
-    const auto value{TRY(comp_.module_member(m, name, u_, src))};
+    const auto value{TRY(a_.comp_.module_member(m, name, a_.u_, src))};
     if (const auto decl{module_decl(m, name)}) {
-        warn_deprecated_decl(*m.target, *decl, src);
-        note_member_decl(src, *m.target, *decl);
+        a_.warn_deprecated_decl(*m.target, *decl, src);
+        a_.note_member_decl(src, *m.target, *decl);
     }
     return value;
 }
 
-auto analyzer::module_decl(const module_ref& m, std::string_view name) const
+auto modules::module_decl(const module_ref& m, std::string_view name) const
     -> stdx::option<decl_id> {
     const auto& uir{*m.target->uir};
     for (const auto decl : uir.root_namespace().decls) {
