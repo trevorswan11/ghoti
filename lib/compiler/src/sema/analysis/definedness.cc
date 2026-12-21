@@ -100,8 +100,7 @@ using flow_state = stdx::option<bindings>;
     }
 }
 
-// Instructions whose value is made of their operands' values, as a call's is of its arguments.
-// What a `match` or an `if` tests is not part of the value its arms yield
+// Whether a value is built from its operands, as a call's is and what a `match` tests isn't
 [[nodiscard]] constexpr auto builds_value(tag t) noexcept -> bool {
     switch (t) {
     case tag::match:

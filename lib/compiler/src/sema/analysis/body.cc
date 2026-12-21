@@ -267,8 +267,7 @@ auto analyzer::analyze_function() -> result<void> {
             values_.insert_or_assign(param, slot_value{.address = value, .type = &type});
         } else if ((param_flags & flags::PARAM_WRITTEN) != 0 || type.is_generic_value() ||
                    keeps_state(type)) {
-            // A capturing generic is called through its environment's address, and a closure
-            // with a copy of its own keeps that copy in one place across its calls
+            // Called through its address: a capturing generic, or a closure with a copy of its own
             const auto spilled{spill(value, type, true)};
             values_.insert_or_assign(
                 param, slot_value{.address = spilled.address, .type = &type, .is_mutable = true});
