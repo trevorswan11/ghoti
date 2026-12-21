@@ -2190,3 +2190,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a closure's `&x` capture of a by-value parameter or a `let` crashed the compiler when its function ran at compile time (#1424)
 - Fixed: a closure that borrowed a `let mut` and was passed through an `impl Fn` parameter failed at compile time, its captures reading as `void` (#1428)
 - Fixed: a closure's `mut x` capture lost its state between calls when the closure was called through an `impl Fn` or `auto` parameter at runtime (#1430)
+- **Breaking:** the `;` that ends an `if` arm ends the whole expression. `let x = if (c) 1 else 2;` followed by `*p += x;` on the next line parsed as a multiplication of the `if` by `p`; it is now two statements. To go on after an `if`, group it: `(if (c) 0 else 1) and b` rather than `if (c) 0 else 1; and b`, which is what `ghoti fmt` already wrote
+- An address of compile-time memory reaching runtime code notes, inside a function, that every function is also checked as runtime code, and that work meant only for compile time goes under `if comptime`
