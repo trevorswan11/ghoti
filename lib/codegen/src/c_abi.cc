@@ -27,52 +27,31 @@
 
 #include "ast/attributes.hh"
 #include "codegen/aggregate_copy.hh"
+#include "target/c_abi.hh"
 
 namespace ghoti::codegen {
 
 namespace {
 
-enum class abi_model : u8 {
-    NONE,
-    WIN64,
-    SYSV_X86_64,
-    AAPCS64,
-    DARWIN_AARCH64,
-    X86_32,
-    AAPCS32,
-    AAPCS32_VFP,
-    RISCV,
-};
+using abi_model = target::c_abi_model;
+
+// The convention LLVM's `conv` is, among those the C ABI model looks at
+[[nodiscard]] auto abi_conv_of(llvm::CallingConv::ID conv) noexcept -> target::abi_conv {
+    switch (conv) {
+    case llvm::CallingConv::Fast:          return target::abi_conv::FAST;
+    case llvm::CallingConv::C:             return target::abi_conv::C;
+    case llvm::CallingConv::X86_64_SysV:   return target::abi_conv::X86_64_SYSV;
+    case llvm::CallingConv::Win64:         return target::abi_conv::WIN64;
+    case llvm::CallingConv::X86_StdCall:   return target::abi_conv::X86_STDCALL;
+    case llvm::CallingConv::X86_FastCall:  return target::abi_conv::X86_FASTCALL;
+    case llvm::CallingConv::ARM_AAPCS:     return target::abi_conv::ARM_AAPCS;
+    case llvm::CallingConv::ARM_AAPCS_VFP: return target::abi_conv::ARM_AAPCS_VFP;
+    default:                               return target::abi_conv::OTHER;
+    }
+}
 
 [[nodiscard]] auto model_for(const llvm::Triple& triple, llvm::CallingConv::ID conv) -> abi_model {
-    // ghoti's own convention is never seen by C, so it keeps LLVM's own lowering
-    if (conv == llvm::CallingConv::Fast) { return abi_model::NONE; }
-    if (triple.getArch() == llvm::Triple::x86_64) {
-        if (conv == llvm::CallingConv::Win64) { return abi_model::WIN64; }
-        if (conv == llvm::CallingConv::X86_64_SysV) { return abi_model::SYSV_X86_64; }
-        return triple.isOSWindows() || triple.isUEFI() ? abi_model::WIN64 : abi_model::SYSV_X86_64;
-    }
-    if (triple.isAArch64()) {
-        return triple.isOSDarwin() ? abi_model::DARWIN_AARCH64 : abi_model::AAPCS64;
-    }
-    // fastcall and the MCU ABI pass aggregates in registers, which only cdecl and stdcall avoid
-    if (triple.getArch() == llvm::Triple::x86) {
-        const bool stack_conv{conv == llvm::CallingConv::C ||
-                              conv == llvm::CallingConv::X86_StdCall};
-        return stack_conv && !triple.isOSIAMCU() ? abi_model::X86_32 : abi_model::NONE;
-    }
-    // Apple and Windows ARM use their own variants (APCS, AAPCS16, Windows AAPCS-VFP)
-    if (triple.isARM() || triple.isThumb()) {
-        if (triple.isOSDarwin() || triple.isOSBinFormatMachO() || triple.isOSWindows()) {
-            return abi_model::NONE;
-        }
-        if (conv == llvm::CallingConv::ARM_AAPCS) { return abi_model::AAPCS32; }
-        if (conv == llvm::CallingConv::ARM_AAPCS_VFP) { return abi_model::AAPCS32_VFP; }
-        if (conv != llvm::CallingConv::C) { return abi_model::NONE; }
-        return triple.isHardFloatABI() ? abi_model::AAPCS32_VFP : abi_model::AAPCS32;
-    }
-    if (triple.isRISCV() && conv == llvm::CallingConv::C) { return abi_model::RISCV; }
-    return abi_model::NONE;
+    return target::c_abi_model_for(triple, abi_conv_of(conv));
 }
 
 enum class pass_kind : u8 {
@@ -1377,10 +1356,6 @@ auto to_llvm_callconv(ast::calling_convention conv, const llvm::Triple& triple) 
     case ast::calling_convention::AAPCS:        return llvm::CallingConv::ARM_AAPCS;
     default:                                    return llvm::CallingConv::C;
     }
-}
-
-auto has_c_abi_model(const llvm::Triple& triple, llvm::CallingConv::ID conv) -> bool {
-    return model_for(triple, conv) != abi_model::NONE;
 }
 
 auto lower_c_abi(llvm::Module&            module,

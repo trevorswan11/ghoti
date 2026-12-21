@@ -17,9 +17,10 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
-#include "callables.hh"
 #include "ast/attributes.hh"
 #include "ast/primitive.hh"
+#include "callables.hh"
+#include "decls.hh"
 #include "gir/instruction.hh"
 #include "gir/layout.hh"
 #include "gir/semantics.hh"
@@ -32,6 +33,10 @@
 #include "sema/analysis/result.hh"
 #include "sema/context.hh"
 #include "sema/uir/uir.hh"
+#include "support/big_int.hh"
+#include "support/float128.hh"
+#include "support/int128.hh"
+#include "target/c_abi.hh"
 #include "target/layout.hh"
 #include "target/triple.hh"
 #include "types/aggregates.hh"
@@ -41,10 +46,6 @@
 #include "types/numbers.hh"
 #include "types/type.hh"
 #include "types/vectors.hh"
-#include "decls.hh"
-#include "support/big_int.hh"
-#include "support/float128.hh"
-#include "support/int128.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -640,13 +641,35 @@ auto passes_aggregate_by_value(const types::type& t) -> bool {
         [](const auto&) { return false; });
 }
 
+// The convention a ghoti one lowers to, as the code generator lowers it, for the C ABI model
+[[nodiscard]] auto abi_conv_of(ast::calling_convention conv, const llvm::Triple& triple) noexcept
+    -> target::abi_conv {
+    switch (conv) {
+    case ast::calling_convention::AUTO:         return target::abi_conv::FAST;
+    case ast::calling_convention::C:            return target::abi_conv::C;
+    case ast::calling_convention::SYSV:         return target::abi_conv::X86_64_SYSV;
+    case ast::calling_convention::WIN64:        return target::abi_conv::WIN64;
+    case ast::calling_convention::X86_STDCALL:  return target::abi_conv::X86_STDCALL;
+    case ast::calling_convention::X86_FASTCALL: return target::abi_conv::X86_FASTCALL;
+    case ast::calling_convention::AAPCS:        return target::abi_conv::ARM_AAPCS;
+    case ast::calling_convention::X86_WINAPI:
+        return triple.getArch() == llvm::Triple::x86 ? target::abi_conv::X86_STDCALL
+                                                     : target::abi_conv::C;
+    }
+    return target::abi_conv::C;
+}
+
 } // namespace
 
 auto unmodeled_c_abi(const sema::context& ctx, const types::type& fn_type)
     -> stdx::option<std::string> {
     const auto fn{fn_type.get_data().as_opt<types::function>()};
     if (!fn || fn->conv == ast::calling_convention::AUTO) { return stdx::none; }
-    if (ctx.backend->has_c_abi_model(fn->conv, ctx.target_opts.triple_str)) { return stdx::none; }
+    const auto triple{target::resolve_target_triple(ctx.target_opts.triple_str)};
+    if (target::c_abi_model_for(triple, abi_conv_of(fn->conv, triple)) !=
+        target::c_abi_model::NONE) {
+        return stdx::none;
+    }
 
     stdx::option<const types::type&> offender;
     if (passes_aggregate_by_value(fn->return_type)) { offender = fn->return_type; }
@@ -658,7 +681,7 @@ auto unmodeled_c_abi(const sema::context& ctx, const types::type& fn_type)
                        "on '{}' yet; pass a pointer to it instead",
                        ctx.type_display_name(fn_type),
                        ctx.type_display_name(*offender),
-                       target::resolve_target_triple(ctx.target_opts.triple_str).str());
+                       triple.str());
 }
 
 auto type_checks::check_c_abi_model(const types::type& fn_type, const source& src) -> result<void> {

@@ -16,7 +16,6 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "codegen/backend_hooks.hh"
 #include "module/fingerprint.hh"
 #include "module/module.hh"
 #include "module/overlay_loader.hh"
@@ -47,8 +46,7 @@ struct analysis {
         : modules{parent ? stdx::make_box<mod::module_manager>(loader, *parent->modules)
                          : stdx::make_box<mod::module_manager>(loader)},
           ctx{parent ? stdx::make_box<sema::context>(*modules, std::cerr, false, *parent->ctx)
-                     : stdx::make_box<sema::context>(
-                           *modules, std::cerr, false, codegen::llvm_backend_hooks())} {
+                     : stdx::make_box<sema::context>(*modules, std::cerr, false)} {
         if (!parent) { REQUIRE(modules->add_library_module("std", UNWRAP(mod::find_stdlib()))); }
     }
 

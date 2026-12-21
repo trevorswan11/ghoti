@@ -28,6 +28,7 @@
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
+#include "target/asm.hh"
 #include "target/layout.hh"
 #include "target/triple.hh"
 #include "types/ip/pool.hh"
@@ -95,7 +96,11 @@ auto inline_asm::check_asm_form(const source& src) -> result<void> {
     // Each operand constraint is exactly one well-formed LLVM constraint of its direction
     const auto check_constraint{[&](ast::string_handle constraint, bool is_output) -> result<void> {
         const auto text{ast.get_as<ast::string_expr>(constraint).value};
-        if (a_.comp_.ctx().backend->valid_asm_constraint(text, is_output)) { return {}; }
+        const auto kind{target::parse_asm_constraint(text)};
+        if (kind && kind != target::asm_constraint_kind::CLOBBER &&
+            (kind == target::asm_constraint_kind::OUTPUT) == is_output) {
+            return {};
+        }
         return fail(
             node_source(constraint),
             fmt::format("Invalid asm {} constraint \"{}\"", is_output ? "output" : "input", text));

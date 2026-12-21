@@ -20,7 +20,6 @@
 #include "ast/statement.hh"
 #include "module/module.hh"
 #include "module/sema/error.hh"
-#include "sema/backend_hooks.hh"
 #include "sema/context.hh"
 #include "syntax/token_type.hh"
 #include "target/cpu.hh"
@@ -58,8 +57,6 @@ struct cfg_context {
     bool                    runtime_safety{true};
     bool                    testing{false};
     mod::module_manager&    modules;
-    // Answers what only the code generator knows, such as the target CPU's features
-    gsl::not_null<const backend_hooks*> backend;
     // The features that are on, and every feature there is when a package declares them
     gsl::span<const std::string>               features{};
     stdx::option<gsl::span<const std::string>> declared_features{};

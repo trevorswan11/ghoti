@@ -29,10 +29,6 @@ using padded_struct_map = ankerl::unordered_dense::map<const llvm::Type*, padded
 [[nodiscard]] auto to_llvm_callconv(ast::calling_convention conv,
                                     const llvm::Triple& triple) noexcept -> llvm::CallingConv::ID;
 
-// Whether `lower_c_abi` knows how C passes aggregates for `conv` on `triple`
-[[nodiscard]] auto has_c_abi_model(const llvm::Triple&   triple,
-                                   llvm::CallingConv::ID conv = llvm::CallingConv::C) -> bool;
-
 // Rewrites every signature and call that carries an aggregate by value into the form the
 // target's C ABI passes it in, so any ghoti function can call or be called from C. Runs on the
 // whole module so each definition and each call site agree. Targets without a model keep

@@ -17,14 +17,22 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "ast/attributes.hh"
+#include "ast/expression.hh"
 #include "attributes.hh"
 #include "bounded_bodies.hh"
 #include "callables.hh"
-#include "ast/attributes.hh"
-#include "ast/expression.hh"
+#include "decls.hh"
+#include "dyn.hh"
+#include "entry.hh"
+#include "generators.hh"
 #include "gir/function.hh"
 #include "gir/instruction.hh"
+#include "impls.hh"
+#include "index.hh"
+#include "init.hh"
 #include "module/sema/error.hh"
+#include "modules.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
 #include "sema/analysis/helpers.hh"
@@ -33,22 +41,15 @@
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
+#include "target/cpu.hh"
 #include "target/triple.hh"
+#include "tuples.hh"
 #include "types/alignment.hh"
 #include "types/conversions.hh"
 #include "types/ip/index.hh"
 #include "types/ip/pool.hh"
 #include "types/kinds.hh"
 #include "types/type.hh"
-#include "decls.hh"
-#include "dyn.hh"
-#include "entry.hh"
-#include "generators.hh"
-#include "impls.hh"
-#include "index.hh"
-#include "init.hh"
-#include "modules.hh"
-#include "tuples.hh"
 #include "vectors.hh"
 
 namespace ghoti::sema::analysis {
@@ -1006,7 +1007,7 @@ auto comp::calls::check_call_modifier(const modified_call& site) -> void {
 
         const auto triple{target::resolve_target_triple(c_.ctx_.target_opts.triple_str)};
         if (triple.isWasm()) {
-            const auto cpu{c_.ctx_.backend->resolve_target_cpu(c_.ctx_.target_opts)};
+            const auto cpu{target::resolve_target_cpu(c_.ctx_.target_opts)};
             if (!cpu || !std::ranges::contains(cpu->enabled, "tail_call")) {
                 fail("WebAssembly makes tail calls only with the `tail_call` feature "
                      "(`--features +tail-call`)");
