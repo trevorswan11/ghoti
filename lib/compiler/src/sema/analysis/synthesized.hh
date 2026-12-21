@@ -59,4 +59,40 @@ class synthesized {
     analyzer& a_;
 };
 
+namespace comp {
+
+class synthesized {
+  public:
+    explicit synthesized(compilation& c) noexcept : c_{c} {}
+
+    // The values the backing integer of an enum with `n`'s variants may hold
+    [[nodiscard]] auto
+    enum_valid_range(const nominal& n, sema::type& underlying, bool non_exhaustive) const
+        -> stdx::option<sema::valid_range>;
+    // `n`'s variant values as the type keeps them, for what reads it without the analysis
+    [[nodiscard]] auto enum_variant_values(const nominal& n) -> gsl::span<const u128>;
+    // An enum with no declaration in any AST, its variants given here
+    auto synthesize_enum(nominal&                                    n,
+                         gsl::span<const std::string>                names,
+                         std::vector<big_int>                        values,
+                         sema::type&                                 underlying,
+                         bool                                        non_exhaustive,
+                         gsl::span<const gsl::not_null<sema::type*>> merged_from) -> void;
+    auto synthesize_struct(nominal&                         n,
+                           gsl::span<const synthetic_field> fields,
+                           bool                             is_extern,
+                           bool                             is_packed) -> void;
+    auto synthesize_union(nominal&                         n,
+                          gsl::span<const synthetic_field> fields,
+                          synthetic_union                  shape) -> void;
+    // `A || B`, one enum per pair of enums however many merges name it
+    [[nodiscard]] auto merged_enum(const merge_key& key) -> stdx::option<sema::type&>;
+    auto               remember_merge(const merge_key& key, sema::type& merged) -> void;
+
+  private:
+    compilation& c_;
+};
+
+} // namespace comp
+
 } // namespace ghoti::sema::analysis

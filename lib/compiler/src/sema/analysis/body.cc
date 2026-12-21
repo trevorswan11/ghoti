@@ -300,7 +300,7 @@ auto analyzer::analyze_function() -> result<void> {
     }
 
     // A tracked function takes where it was called after its own parameters
-    if (comp_.tracks_caller(*fn_)) {
+    if (comp::entry{comp_}.tracks_caller(*fn_)) {
         auto&       location{*TRY(comp_.prelude_type("SourceLocation", u_, src_of(fn_->func)))};
         const auto& added{gir_fn_->add_param("caller", location)};
         caller_location_.emplace(gir::value{added.id, location});
@@ -693,7 +693,8 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
         // A signature is read before its function's instance exists, so the impl is the analyzer's
         const auto impl{fn_ && fn_->impl ? fn_->impl : impl_};
         if (impl) {
-            if (const auto item{TRY(comp_.default_associated(*impl, name, src_of(inst)))}) {
+            if (const auto item{
+                    TRY(comp::impls{comp_}.default_associated(*impl, name, src_of(inst)))}) {
                 return *item;
             }
             if (const auto own{TRY(impl_target_member(*impl, name, src_of(inst)))}) { return *own; }
@@ -836,7 +837,7 @@ auto analyzer::well_known_operand(well_known w) -> operand {
     case well_known::nullptr_value:
         return pool.intern(ip::nullptr_value{}, builtin(sema::type_kind::NULLPTR));
     case well_known::builtin_module:
-        if (const auto prelude{comp_.prelude_module()}) { return *prelude; }
+        if (const auto prelude{comp::modules{comp_}.prelude_module()}) { return *prelude; }
         break;
     default: break;
     }

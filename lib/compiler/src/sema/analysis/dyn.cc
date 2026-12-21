@@ -35,6 +35,9 @@
 #include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
 
+#include "conformance.hh"
+#include "entry.hh"
+#include "impls.hh"
 #include "init.hh"
 #include "unwrap.hh"
 
@@ -55,7 +58,7 @@ constexpr u64 DYN_VTABLE_FIELD{1};
 
 } // namespace
 
-auto compilation::method_has_defaults(const nominal& iface, std::string_view name) -> bool {
+auto comp::dyn::method_has_defaults(const nominal& iface, std::string_view name) -> bool {
     const auto& m{*iface.owner->uir};
     for (const auto& method : interface_methods(iface)) {
         if (method.name != name || m.tag_of(method.func) != tag::func) { continue; }
@@ -70,7 +73,7 @@ auto compilation::method_has_defaults(const nominal& iface, std::string_view nam
     return false;
 }
 
-auto compilation::defaulted_method(const nominal& iface, std::string_view name, usize written)
+auto comp::dyn::defaulted_method(const nominal& iface, std::string_view name, usize written)
     -> std::string {
     if (!method_has_defaults(iface, name)) { return std::string{name}; }
     auto       wrapper{ast::default_wrapper_name(name, written)};
@@ -79,7 +82,7 @@ auto compilation::defaulted_method(const nominal& iface, std::string_view name, 
     return std::string{name};
 }
 
-auto compilation::interface_methods(const nominal& iface) -> std::vector<interface_method> {
+auto comp::dyn::interface_methods(const nominal& iface) -> std::vector<interface_method> {
     const auto&   m{*iface.owner->uir};
     record_reader rec{m, m.data_of(iface.inst).pl.extra};
     for (u32 i{0}, count{rec.count()}; i < count; ++i) { rec.skip_ref().skip_u32().skip_str(); }
@@ -121,12 +124,12 @@ auto compilation::interface_methods(const nominal& iface) -> std::vector<interfa
     return methods;
 }
 
-auto compilation::vtable_for(impl_instance& applied) -> result<std::string_view> {
+auto comp::dyn::vtable_for(impl_instance& applied) -> result<std::string_view> {
     if (applied.vtable) { return std::string_view{*applied.vtable}; }
-    if (const auto made{sealed_vtables_.find(&applied)}; made != sealed_vtables_.end()) {
+    if (const auto made{c_.sealed_vtables_.find(&applied)}; made != c_.sealed_vtables_.end()) {
         return std::string_view{made->second};
     }
-    const auto iface{nominal_of(*applied.interface)};
+    const auto iface{c_.nominal_of(*applied.interface)};
 
     // Every method goes in the vtable, so each one's body is analyzed now
     const auto& impl_unit{*applied.entry->owner}; // The coercion asking may be in another module
@@ -134,32 +137,32 @@ auto compilation::vtable_for(impl_instance& applied) -> result<std::string_view>
 
     // A parameterized impl's vtable is named for the instance it serves
     mod::dyn_vtable vtable{.symbol = applied.prefix.empty()
-                                         ? fmt::format("__vtable.{}", vtables_++)
+                                         ? fmt::format("__vtable.{}", c_.vtables_++)
                                          : fmt::format("__vtable.{}", applied.prefix),
                            .slots  = {}};
     for (const auto& method : interface_methods(*iface)) {
-        const auto member{TRY(impl_member(applied, method.name, at_impl))};
+        const auto member{TRY(comp::impls{c_}.impl_member(applied, method.name, at_impl))};
         const auto fn{member ? member->as_opt<function_ref>() : stdx::none};
         // A `dyn` may be built before anything checked the impl, so a gap is reported here too
         if (!fn) {
-            return report(impl_unit,
-                          at_impl,
-                          sema::error::MISSING_IMPL_METHOD,
-                          fmt::format("`{}` does not implement `{}`: missing method `{}`",
-                                      ctx_.type_display_name(*applied.target),
-                                      ctx_.type_display_name(*applied.interface),
-                                      method.name));
+            return c_.report(impl_unit,
+                             at_impl,
+                             sema::error::MISSING_IMPL_METHOD,
+                             fmt::format("`{}` does not implement `{}`: missing method `{}`",
+                                         c_.ctx_.type_display_name(*applied.target),
+                                         c_.ctx_.type_display_name(*applied.interface),
+                                         method.name));
         }
 
-        TRY(reject_tracked_value(*fn->fn, impl_unit, at_impl));
-        request_body(*fn->fn);
+        TRY(comp::entry{c_}.reject_tracked_value(*fn->fn, impl_unit, at_impl));
+        c_.request_body(*fn->fn);
         vtable.slots.emplace_back(fn->fn->symbol);
     }
 
     // Then the vtable of each interface it requires
-    for (const auto& required : interface_requirements(*iface)) {
+    for (const auto& required : comp::conformance{c_}.interface_requirements(*iface)) {
         std::string table;
-        if (const auto impl{TRY(impl_for(*applied.target, *required.type))}) {
+        if (const auto impl{TRY(comp::impls{c_}.impl_for(*applied.target, *required.type))}) {
             table = std::string{TRY(vtable_for(*impl))};
         }
         vtable.slots.emplace_back(std::move(table));
@@ -167,9 +170,9 @@ auto compilation::vtable_for(impl_instance& applied) -> result<std::string_view>
 
     // A sealed impl's vtable is this analysis's own, as the program it is emitted for is
     if (applied.sealed) {
-        const auto made{sealed_vtables_.emplace(&applied, vtable.symbol).first};
+        const auto made{c_.sealed_vtables_.emplace(&applied, vtable.symbol).first};
         root_source().dyn_vtables.emplace_back(std::move(vtable));
-        return std::string_view{lasting_name(made->second)};
+        return std::string_view{c_.lasting_name(made->second)};
     }
     applied.vtable.emplace(vtable.symbol);
     root_source().dyn_vtables.emplace_back(std::move(vtable));
@@ -193,7 +196,7 @@ template <typename Wanted>
 
     // The index of a requirement of `n` that `wanted` accepts, else `n` is searched deeper later
     const auto enter{[&](nominal& n) -> stdx::option<usize> {
-        const auto required{comp.interface_requirements(n)};
+        const auto required{comp::conformance{comp}.interface_requirements(n)};
         for (usize k{0}; k < required.size(); ++k) {
             const auto r{comp.nominal_of(*required[k].type)};
             if (r && wanted(*r)) { return k; }
@@ -206,7 +209,7 @@ template <typename Wanted>
     if (const auto hit{enter(iface)}) { return std::vector<usize>{*hit}; }
     while (!stack.empty()) {
         auto&      top{stack.back()};
-        const auto required{comp.interface_requirements(*top.iface)};
+        const auto required{comp::conformance{comp}.interface_requirements(*top.iface)};
         while (top.next < required.size()) {
             const auto r{comp.nominal_of(*required[top.next].type)};
             if (r && !searched.contains(&*r)) { break; }
@@ -230,23 +233,24 @@ template <typename Wanted>
 
 } // namespace
 
-auto compilation::is_builtin_unit(const unit& u) const -> bool {
-    return ctx_.modules.has_builtin_module() && u.source.get() == &ctx_.modules.builtin_module();
+auto comp::dyn::is_builtin_unit(const unit& u) const -> bool {
+    return c_.ctx_.modules.has_builtin_module() &&
+           u.source.get() == &c_.ctx_.modules.builtin_module();
 }
 
-auto compilation::method_requirement_path(nominal& iface, std::string_view name)
+auto comp::dyn::method_requirement_path(nominal& iface, std::string_view name)
     -> stdx::option<std::vector<usize>> {
-    return requirement_path(*this, iface, [&](nominal& n) {
+    return requirement_path(c_, iface, [&](nominal& n) {
         return std::ranges::contains(interface_methods(n), name, &interface_method::name);
     });
 }
 
-auto compilation::interface_requirement_path(nominal& iface, const sema::type& wanted)
+auto comp::dyn::interface_requirement_path(nominal& iface, const sema::type& wanted)
     -> stdx::option<std::vector<usize>> {
-    return requirement_path(*this, iface, [&](nominal& n) { return n.type.get() == &wanted; });
+    return requirement_path(c_, iface, [&](nominal& n) { return n.type.get() == &wanted; });
 }
 
-auto compilation::declares_associated_items(const nominal& iface) -> bool {
+auto comp::dyn::declares_associated_items(const nominal& iface) -> bool {
     const auto&   m{*iface.owner->uir};
     record_reader rec{m, m.data_of(iface.inst).pl.extra};
     for (u32 i{0}, count{rec.count()}; i < count; ++i) { rec.skip_ref().skip_u32().skip_str(); }
@@ -257,7 +261,7 @@ auto compilation::declares_associated_items(const nominal& iface) -> bool {
     return rec.count() != 0;
 }
 
-auto compilation::defaults_every_associated_item(const nominal& iface) -> bool {
+auto comp::dyn::defaults_every_associated_item(const nominal& iface) -> bool {
     const auto&   m{*iface.owner->uir};
     record_reader rec{m, m.data_of(iface.inst).pl.extra};
     for (u32 i{0}, count{rec.count()}; i < count; ++i) { rec.skip_ref().skip_u32().skip_str(); }
@@ -272,18 +276,18 @@ auto compilation::defaults_every_associated_item(const nominal& iface) -> bool {
     return true;
 }
 
-auto compilation::associated_value(const nominal&               iface,
-                                   stdx::option<impl_instance&> applied,
-                                   std::string_view             name,
-                                   const source&                use) -> result<ip::index> {
+auto comp::dyn::associated_value(const nominal&               iface,
+                                 stdx::option<impl_instance&> applied,
+                                 std::string_view             name,
+                                 const source&                use) -> result<ip::index> {
     const auto& owner{*iface.owner};
     if (applied) {
-        if (const auto member{TRY(impl_member(*applied, name, use))}) {
+        if (const auto member{TRY(comp::impls{c_}.impl_member(*applied, name, use))}) {
             if (const auto index{member->as_opt<ip::index>()}) { return *index; }
-            return report(owner,
-                          use,
-                          sema::error::TYPE_MISMATCH,
-                          fmt::format("'{}' is a method, not an associated constant", name));
+            return c_.report(owner,
+                             use,
+                             sema::error::TYPE_MISMATCH,
+                             fmt::format("'{}' is a method, not an associated constant", name));
         }
     }
 
@@ -298,32 +302,32 @@ auto compilation::associated_value(const nominal&               iface,
             rec.skip_body();
             const auto fallback{rec.body_field()};
             if (item != name || fallback.empty()) { continue; }
-            analyzer    a{*this, owner};
+            analyzer    a{c_, owner};
             const auto& at{m.src_of(fallback.back())};
             if (list == 0) { return TRY(a.eval_type(fallback, at))->get_ip_index(); }
             const auto value{TRY(a.eval_comptime(fallback))};
             if (const auto index{value.as_opt<ip::index>()}) { return *index; }
-            return report(owner,
-                          at,
-                          sema::error::COMPTIME_EVALUATION_FAILED,
-                          "An associated constant's default must be known at compile time");
+            return c_.report(owner,
+                             at,
+                             sema::error::COMPTIME_EVALUATION_FAILED,
+                             "An associated constant's default must be known at compile time");
         }
     }
 
     // Reported where the interface is, since `use` may be in another module
     DISCARD(use);
-    return report(owner,
-                  m.src_of(iface.inst),
-                  sema::error::TYPE_MISMATCH,
-                  fmt::format("Associated item '{}' has no default, so only an impl gives it a "
-                              "value",
-                              name));
+    return c_.report(owner,
+                     m.src_of(iface.inst),
+                     sema::error::TYPE_MISMATCH,
+                     fmt::format("Associated item '{}' has no default, so only an impl gives it a "
+                                 "value",
+                                 name));
 }
 
-auto compilation::associated_captures(const nominal&               iface,
-                                      inst_id                      closure,
-                                      stdx::option<impl_instance&> applied,
-                                      const source& use) -> result<std::vector<ip::index>> {
+auto comp::dyn::associated_captures(const nominal&               iface,
+                                    inst_id                      closure,
+                                    stdx::option<impl_instance&> applied,
+                                    const source& use) -> result<std::vector<ip::index>> {
     const auto&   m{*iface.owner->uir};
     record_reader rec{m, m.data_of(closure).pl.extra};
     rec.skip_ref();
@@ -336,14 +340,14 @@ auto compilation::associated_captures(const nominal&               iface,
     return values;
 }
 
-auto compilation::root_source() -> mod::module_t& {
-    for (const auto& u : units()) {
-        if (u.source.get() == prog_.root.get()) { return *u.source; }
+auto comp::dyn::root_source() -> mod::module_t& {
+    for (const auto& u : c_.units()) {
+        if (u.source.get() == c_.prog_.root.get()) { return *u.source; }
     }
 
     // Never a parent's module, which this analysis doesn't write
-    ASSERT(inherited_units_ < units_.size(), "an analysis has a unit of its own");
-    return *units_[inherited_units_]->source;
+    ASSERT(c_.inherited_units_ < c_.units_.size(), "an analysis has a unit of its own");
+    return *c_.units_[c_.inherited_units_]->source;
 }
 
 auto dyn_objects::assoc_bindings(inst_id inst, std::string_view what) -> result<bound_interface> {
@@ -420,9 +424,10 @@ auto dyn_objects::analyze_dyn_type(inst_id inst) -> result<operand> {
     // A call through a `dyn` passes only a pointer, so no method may take `self` by value
     std::vector<gsl::not_null<nominal*>> reached{n.get()};
     for (usize i{0}; i < reached.size(); ++i) {
-        for (const auto& required : a_.comp_.interface_requirements(*reached[i])) {
+        for (const auto& required :
+             comp::conformance{a_.comp_}.interface_requirements(*reached[i])) {
             const auto more{a_.comp_.nominal_of(*required.type)};
-            if (more && !a_.comp_.is_builtin_unit(*more->owner) &&
+            if (more && !comp::dyn{a_.comp_}.is_builtin_unit(*more->owner) &&
                 !std::ranges::contains(reached, gsl::not_null{more.get()})) {
                 reached.emplace_back(more.get());
             }
@@ -430,7 +435,7 @@ auto dyn_objects::analyze_dyn_type(inst_id inst) -> result<operand> {
     }
     for (const auto checked : reached) {
         const auto& im{*checked->owner->uir};
-        for (const auto& method : a_.comp_.interface_methods(*checked)) {
+        for (const auto& method : comp::dyn{a_.comp_}.interface_methods(*checked)) {
             // Each impl's `async fn` or `gen fn` has a frame type of its own, which no vtable holds
             if (const auto kind{frame_kind_of(im, method.func)}) {
                 return a_.comp_.report(
@@ -467,8 +472,8 @@ auto dyn_objects::analyze_dyn_type(inst_id inst) -> result<operand> {
     }};
     const bool every_bound{
         std::ranges::all_of(names, [&](auto name) { return written(name).has_value(); })};
-    if (!every_bound && a_.comp_.declares_associated_items(*n) &&
-        !a_.comp_.defaults_every_associated_item(*n)) {
+    if (!every_bound && comp::dyn{a_.comp_}.declares_associated_items(*n) &&
+        !comp::dyn{a_.comp_}.defaults_every_associated_item(*n)) {
         for (const auto& item : associated_items(*n->owner->uir, n->inst, true)) {
             if (item.defaulted || written(item.name)) { continue; }
             return a_.comp_.report(a_.u_,
@@ -496,7 +501,7 @@ auto dyn_objects::analyze_dyn_type(inst_id inst) -> result<operand> {
             continue;
         }
 
-        const auto value{TRY(a_.comp_.associated_value(*n, stdx::none, names[i], src))};
+        const auto value{TRY(comp::dyn{a_.comp_}.associated_value(*n, stdx::none, names[i], src))};
         bindings[i] = &a_.comp_.constants().type_at(value);
     }
 
@@ -517,7 +522,7 @@ auto dyn_objects::comptime_dyn_table(const operand& op, u64 slot) -> stdx::optio
     if (!known || a_.comp_.constants().is_type(*known)) { return stdx::none; }
     const auto dyn{known_as<ip::dyn_value>(a_.comp_.constants(), *known)};
     if (!dyn || dyn->object || dyn->data_symbol.empty()) { return stdx::none; }
-    const auto& tables{a_.comp_.root_source().dyn_vtables};
+    const auto& tables{comp::dyn{a_.comp_}.root_source().dyn_vtables};
     const auto  table{std::ranges::find(tables, dyn->vtable_symbol, &mod::dyn_vtable::symbol)};
 
     const auto slot_idx{static_cast<usize>(slot)};
@@ -562,7 +567,7 @@ auto dyn_objects::coerce_to_dyn(const operand& op, sema::type& target, const sou
              (from.is_constant() || from.is_poly()))) {
             return stdx::option<operand>{};
         }
-        const auto path{a_.comp_.interface_requirement_path(*from_iface, wanted)};
+        const auto path{comp::dyn{a_.comp_}.interface_requirement_path(*from_iface, wanted)};
         if (!path) { return stdx::option<operand>{}; }
         const auto upcast{TRY(upcast_dyn(op, *path, src))};
         // The upcast keeps the source's pointer kind and mutability, which the target may relax
@@ -575,7 +580,7 @@ auto dyn_objects::coerce_to_dyn(const operand& op, sema::type& target, const sou
     }
 
     auto&      iface{dyn->get_data().as<sema::types::dyn_t>().interface};
-    const auto applied{TRY(a_.comp_.impl_for(*concrete, iface))};
+    const auto applied{TRY(comp::impls{a_.comp_}.impl_for(*concrete, iface))};
     // A pointer's type alone admits any aggregate, so the missing impl is reported here
     if (!applied) {
         auto& ctx{a_.comp_.ctx()};
@@ -597,7 +602,7 @@ auto dyn_objects::coerce_to_dyn(const operand& op, sema::type& target, const sou
         ASSERT(iface_nominal, "Sema declares every nominal type it reaches");
         for (usize i{0}; i < bound.size() && i < names.size(); ++i) {
             const auto given{
-                TRY(a_.comp_.associated_value(*iface_nominal, *applied, names[i], src))};
+                TRY(comp::dyn{a_.comp_}.associated_value(*iface_nominal, *applied, names[i], src))};
             if (given == bound[i]->get_ip_index()) { continue; }
             auto& ctx{a_.comp_.ctx()};
             return a_.comp_.report(
@@ -621,7 +626,7 @@ auto dyn_objects::coerce_to_dyn(const operand& op, sema::type& target, const sou
         if (!memory && !address) { return a_.comp_.needs_runtime(a_.u_, src); }
 
         // A value with no symbol of its own is kept whole, its calls dispatched to the impl
-        const auto vtable{TRY(a_.comp_.vtable_for(*applied))};
+        const auto vtable{TRY(comp::dyn{a_.comp_}.vtable_for(*applied))};
         const bool symbolic{address && !address->symbol.empty()};
         // Methods take the object by reference, whichever way its address was written
         auto&       object_type{a_.comp_.ctx().get_reference(from.get_key().get_mut(), *concrete)};
@@ -635,7 +640,7 @@ auto dyn_objects::coerce_to_dyn(const operand& op, sema::type& target, const sou
             target)};
     }
 
-    const auto vtable{TRY(a_.comp_.vtable_for(*applied))};
+    const auto vtable{TRY(comp::dyn{a_.comp_}.vtable_for(*applied))};
     TRY(a_.require_runtime(src));
     return stdx::option<operand>{operand{fat_dyn(TRY(a_.as_runtime(op, src)), vtable, target)}};
 }
@@ -699,7 +704,7 @@ auto dyn_objects::super_dyn_type(sema::type&   object_type,
             bindings[i] = from_dyn.assoc_bindings[index];
             continue;
         }
-        const auto value{TRY(a_.comp_.associated_value(*n, stdx::none, names[i], src))};
+        const auto value{TRY(comp::dyn{a_.comp_}.associated_value(*n, stdx::none, names[i], src))};
         bindings[i] = &a_.comp_.constants().type_at(value);
     }
 
@@ -722,14 +727,14 @@ auto dyn_objects::upcast_dyn(const operand& object, gsl::span<const usize> path,
         auto&      iface_type{dyn.get_data().as<sema::types::dyn_t>().interface};
         const auto iface{a_.comp_.nominal_of(iface_type)};
         ASSERT(iface, "Sema declares every nominal type it reaches");
-        const auto required{a_.comp_.interface_requirements(*iface)};
+        const auto required{comp::conformance{a_.comp_}.interface_requirements(*iface)};
         ASSERT(step < required.size(), "an upcast path follows the requirements");
         auto& super{*required[step].type};
         auto& target{*TRY(super_dyn_type(object_type, dyn, super, src))};
 
         // A requirement the language computes, as `Equatable` for an integer, has no vtable
         const auto super_n{a_.comp_.nominal_of(super)};
-        if (!super_n || a_.comp_.is_builtin_unit(*super_n->owner)) {
+        if (!super_n || comp::dyn{a_.comp_}.is_builtin_unit(*super_n->owner)) {
             return a_.comp_.report(
                 a_.u_,
                 src,
@@ -749,7 +754,8 @@ auto dyn_objects::upcast_dyn(const operand& object, gsl::span<const usize> path,
         }
 
         // One over a global keeps the global, and its vtable names the table of the requirement
-        const auto index{static_cast<u64>(a_.comp_.interface_methods(*iface).size() + step)};
+        const auto index{
+            static_cast<u64>(comp::dyn{a_.comp_}.interface_methods(*iface).size() + step)};
         if (const auto table{comptime_dyn_table(current, index)}) {
             auto fixed{*known_as<ip::dyn_value>(a_.comp_.constants(), *a_.comptime_value(current))};
             current = a_.comp_.constants().intern(
@@ -785,12 +791,12 @@ auto dyn_objects::call_dyn(inst_id              call,
     ASSERT(iface, "Sema declares every nominal type it reaches");
 
     // A call leaving defaulted arguments off goes through the wrapper's slot
-    const auto methods{a_.comp_.interface_methods(*iface)};
-    const auto chosen{a_.comp_.defaulted_method(*iface, name, args.size())};
+    const auto methods{comp::dyn{a_.comp_}.interface_methods(*iface)};
+    const auto chosen{comp::dyn{a_.comp_}.defaulted_method(*iface, name, args.size())};
     const auto slot{std::ranges::find(methods, chosen, &interface_method::name)};
     if (slot == methods.end()) {
         // A method of an interface it requires is called through that interface's `dyn`
-        if (const auto path{a_.comp_.method_requirement_path(*iface, name)}) {
+        if (const auto path{comp::dyn{a_.comp_}.method_requirement_path(*iface, name)}) {
             const auto upcast{TRY(upcast_dyn(object, *path, src))};
             return call_dyn(call, upcast, name, args, src);
         }
@@ -815,7 +821,7 @@ auto dyn_objects::call_dyn(inst_id              call,
     if (const auto held{comptime_dyn_object(object)}) {
         auto&      pool{a_.comp_.constants()};
         auto&      concrete{*sema::pointee_of(*pool.value_at(*held).type)};
-        const auto applied{TRY(a_.comp_.impl_for(concrete, iface_type))};
+        const auto applied{TRY(comp::impls{a_.comp_}.impl_for(concrete, iface_type))};
         ASSERT(applied, "a compile-time `dyn` was built from its impl");
         std::vector<operand> values;
         values.emplace_back(*held);
@@ -892,7 +898,8 @@ auto dyn_objects::call_dyn(inst_id              call,
                 continue;
             }
 
-            captures.emplace_back(TRY(a_.comp_.associated_value(*iface, stdx::none, item, src)));
+            captures.emplace_back(
+                TRY(comp::dyn{a_.comp_}.associated_value(*iface, stdx::none, item, src)));
         }
 
         sig.enter(member_context{.captures = std::move(captures)});
@@ -1054,14 +1061,14 @@ auto dyn_objects::dyn_cast_to(sema::type&   target,
     }
 
     // A type with no impl of the interface is never behind the `dyn`
-    const auto applied{TRY(a_.comp_.impl_for(*concrete, iface))};
+    const auto applied{TRY(comp::impls{a_.comp_}.impl_for(*concrete, iface))};
     if (!applied) {
         // `@dynCast(^T, w)` was the old form, which named the pointer and not the type
         const auto pointee{sema::pointee_of(*concrete)};
         const bool old_form{pointee && pointee->get_kind() != sema::type_kind::DYN &&
                             (concrete->get_kind() == sema::type_kind::POINTER ||
                              concrete->get_kind() == sema::type_kind::REFERENCE) &&
-                            TRY(a_.comp_.impl_for(*pointee, iface))};
+                            TRY(comp::impls{a_.comp_}.impl_for(*pointee, iface))};
         return a_.comp_.report(a_.u_,
                                target_at,
                                sema::error::TYPE_MISMATCH,
@@ -1093,7 +1100,7 @@ auto dyn_objects::dyn_cast_to(sema::type&   target,
     if (const auto fixed{known && !a_.comp_.constants().is_type(*known)
                              ? known_as<ip::dyn_value>(a_.comp_.constants(), *known)
                              : stdx::none}) {
-        const auto vtable{TRY(a_.comp_.vtable_for(*applied))};
+        const auto vtable{TRY(comp::dyn{a_.comp_}.vtable_for(*applied))};
         const auto made{TRY([&] -> result<operand> {
             if (fixed->vtable_symbol != vtable) {
                 return initializers{a_}.union_of(option, variant("none"), a_.void_value(), src);
@@ -1115,7 +1122,7 @@ auto dyn_objects::dyn_cast_to(sema::type&   target,
     auto&      opaque_ptr{ctx.get_pointer(sema::types::mut::CONSTANT,
                                           ctx.get_builtin_resolved_type(sema::type_kind::OPAQUE))};
     auto&      bool_type{a_.builtin(sema::type_kind::BOOL)};
-    const auto vtable{TRY(a_.comp_.vtable_for(*applied))};
+    const auto vtable{TRY(comp::dyn{a_.comp_}.vtable_for(*applied))};
     const auto spilled{TRY(spill_dyn(object, *dyn, src))};
     const auto data_at{
         a_.builder_.emit_get_element_ptr(spilled, {a_.usize_constant(DYN_DATA_FIELD)}, opaque_ptr)};
@@ -1185,8 +1192,8 @@ void dyn_objects::prepare_dyn_call(inst_id call) {
     // Only a call the vtable can make is prepared, so a bad one still reports at the call
     const auto iface{a_.comp_.nominal_of(dyn->get_data().as<sema::types::dyn_t>().interface)};
     if (!iface) { return; }
-    const auto methods{a_.comp_.interface_methods(*iface)};
-    const auto chosen{a_.comp_.defaulted_method(*iface, name, written)};
+    const auto methods{comp::dyn{a_.comp_}.interface_methods(*iface)};
+    const auto chosen{comp::dyn{a_.comp_}.defaulted_method(*iface, name, written)};
     const auto slot{std::ranges::find(methods, chosen, &interface_method::name)};
     if (slot == methods.end()) { return; }
     const auto index{static_cast<u64>(slot - methods.begin())};

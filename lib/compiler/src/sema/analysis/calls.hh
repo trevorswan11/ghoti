@@ -96,4 +96,22 @@ class calls {
     analyzer& a_;
 };
 
+namespace comp {
+
+class calls {
+  public:
+    explicit calls(compilation& c) noexcept : c_{c} {}
+
+    // Reports each `@call` modifier its call can't honor
+    auto check_call_modifiers() -> void;
+
+  private:
+    auto check_call_modifier(const modified_call& site) -> void;
+
+  private:
+    compilation& c_;
+};
+
+} // namespace comp
+
 } // namespace ghoti::sema::analysis

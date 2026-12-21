@@ -47,6 +47,7 @@
 
 #include "attributes.hh"
 #include "callables.hh"
+#include "decls.hh"
 #include "heap_bytes.hh"
 #include "index.hh"
 #include "init.hh"
@@ -2478,9 +2479,9 @@ auto analyzer::analyze_decl_val(inst_id inst, bool as_place) -> result<operand> 
     }
     // A revised module's declaration is analyzed where its old unit wrote it
     const auto [home, at]{comp_.home_of(u_, decl)};
-    const auto value{TRY(in_impl    ? comp_.analyze_impl_decl(*in_impl, at, src)
-                         : in_scope ? comp_.analyze_member(*in_scope, at, src)
-                                    : comp_.analyze_decl(*home, at, src))};
+    const auto value{TRY(in_impl    ? comp::decls{comp_}.analyze_impl_decl(*in_impl, at, src)
+                         : in_scope ? comp::decls{comp_}.analyze_member(*in_scope, at, src)
+                                    : comp::decls{comp_}.analyze_decl(*home, at, src))};
     attributes{*this}.warn_deprecated_decl(*home, at, src);
     // A sibling member's address names its global, as `T.member`'s does
     if (const auto g{value.as_opt<global_const>()}; g && (in_impl || in_scope)) {

@@ -35,6 +35,7 @@
 #include "support/diagnostic.hh"
 
 #include "entry.hh"
+#include "frames.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -101,7 +102,7 @@ auto compilation::call_comptime(const unit&            caller,
 
     // A call given compile-time memory may read what was stored there since, or resume a frame
     const bool borrows{std::ranges::any_of(key.args, [&](ip::index arg) {
-        return holds_memory(constants(), arg) || holds_comptime_frame(arg);
+        return holds_memory(constants(), arg) || comp::frames{*this}.holds_comptime_frame(arg);
     })};
     if (const auto found{memo_.find(key)}; !borrows && found != memo_.end()) {
         const auto& memo{found->second};
@@ -138,8 +139,8 @@ auto compilation::call_comptime(const unit&            caller,
 
     // Two equal calls returning heap memory each have their own block
     const auto returned{value ? value->as_opt<ip::index>() : stdx::none};
-    const bool holds_heap{returned &&
-                          (holds_heap_memory(*returned) || holds_comptime_frame(*returned))};
+    const bool holds_heap{returned && (holds_heap_memory(*returned) ||
+                                       comp::frames{*this}.holds_comptime_frame(*returned))};
 
     // A call that needed a runtime value or stopped early is retried by its next use
     if (!impure && !borrows && !holds_heap && (value || value.error() == stop::POISON)) {
@@ -447,7 +448,9 @@ auto analyzer::eval_call(gsl::span<const ip::index> args) -> result<operand> {
 
         values_.insert_or_assign(param, operand{args[arg++]});
     }
-    if (comp_.tracks_caller(*fn_) && arg < args.size()) { caller_location_.emplace(args[arg]); }
+    if (comp::entry{comp_}.tracks_caller(*fn_) && arg < args.size()) {
+        caller_location_.emplace(args[arg]);
+    }
 
     // A call that ran at compile time followed one path, and the checks cover the rest
     if (auto ran{analyze_body(body)}; !ran) {

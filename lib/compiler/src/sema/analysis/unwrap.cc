@@ -36,6 +36,7 @@
 #include "compiler/sema/uir/uir.hh"
 
 #include "calls.hh"
+#include "impls.hh"
 #include "match.hh"
 #include "synthesized.hh"
 
@@ -60,7 +61,7 @@ auto unwrap::prelude_impl(sema::type& target, std::string_view name, const sourc
 
 auto unwrap::associated_type(impl_instance& applied, std::string_view name, const source& src)
     -> result<stdx::option<sema::type&>> {
-    const auto member{TRY(a_.comp_.impl_member(applied, name, src))};
+    const auto member{TRY(comp::impls{a_.comp_}.impl_member(applied, name, src))};
     if (!member) { return stdx::option<sema::type&>{}; }
     const auto index{member->as_opt<ip::index>()};
     if (!index || !a_.comp_.constants().is_type(*index)) { return stdx::option<sema::type&>{}; }
@@ -71,7 +72,7 @@ auto unwrap::call_impl_method(impl_instance&       applied,
                               std::string_view     name,
                               std::vector<operand> args,
                               const source&        src) -> result<operand> {
-    const auto member{TRY(a_.comp_.impl_member(applied, name, src))};
+    const auto member{TRY(comp::impls{a_.comp_}.impl_member(applied, name, src))};
     if (member) {
         if (const auto fn{member->as_opt<function_ref>()}) {
             return calls{a_}.call_with(*fn->fn, std::move(args), src, false);
@@ -213,7 +214,7 @@ auto unwrap::propagation_for(const operand& op, const unwrap_shape& shape, const
 
     // `from_residual`'s parameter names what it rebuilds from, else the impl's `From`
     stdx::option<sema::type&> from;
-    if (const auto member{TRY(a_.comp_.impl_member(*rewrap, "from_residual", src))}) {
+    if (const auto member{TRY(comp::impls{a_.comp_}.impl_member(*rewrap, "from_residual", src))}) {
         if (const auto fn{member->as_opt<function_ref>()}; fn && !fn->fn->params.empty()) {
             from.emplace(*fn->fn->params.front());
         }

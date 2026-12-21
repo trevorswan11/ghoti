@@ -47,8 +47,12 @@
 #include "support/int128.hh"
 
 #include "attributes.hh"
+#include "decls.hh"
+#include "dyn.hh"
+#include "impls.hh"
 #include "index.hh"
 #include "packed.hh"
+#include "synthesized.hh"
 #include "types.hh"
 
 namespace ghoti::sema::analysis {
@@ -1019,16 +1023,17 @@ auto analyzer::resolve_enum(nominal& n) -> result<void> {
             ? gsl::span<const ast::enum_expr::enumeration>{expr.enumerations}
             : comp_.keep_items(
                   spliced_items(expr.enumerations, expr.cfg_groups, mod().field_arms_of(n.inst)))};
-    n.type->resolve<sema::types::enum_t>(values,
-                                         non_exhaustive,
-                                         underlying,
-                                         ctx.pool.get_many_pending(0),
-                                         *u_.source,
-                                         gsl::span<const gsl::not_null<sema::type*>>{},
-                                         sema::declared_names(ctx.arena, *u_.source, values),
-                                         src.as_opt<ast::node_id>().materialize(),
-                                         comp_.enum_valid_range(n, underlying, non_exhaustive),
-                                         comp_.enum_variant_values(n));
+    n.type->resolve<sema::types::enum_t>(
+        values,
+        non_exhaustive,
+        underlying,
+        ctx.pool.get_many_pending(0),
+        *u_.source,
+        gsl::span<const gsl::not_null<sema::type*>>{},
+        sema::declared_names(ctx.arena, *u_.source, values),
+        src.as_opt<ast::node_id>().materialize(),
+        comp::synthesized{comp_}.enum_valid_range(n, underlying, non_exhaustive),
+        comp::synthesized{comp_}.enum_variant_values(n));
     for (const auto& value : values) {
         lsp_index{*this}.note_declared_name(ast::node_id{value.name}, *n.type);
     }
@@ -1113,10 +1118,10 @@ auto analyzer::member_of(sema::type& owner, std::string_view name, const source&
 
     // `I.f` as a value is the `f` of whichever impl of `I` its receiver has
     if (owner.get_kind() == sema::type_kind::INTERFACE && n) {
-        const auto methods{comp_.interface_methods(*n)};
+        const auto methods{comp::dyn{comp_}.interface_methods(*n)};
         const auto method{std::ranges::find(methods, name, &interface_method::name)};
         if (method != methods.end() && shape_of_signature(*n->owner->uir, method->func).has_self) {
-            return operand{generic_ref{&comp_.interface_dispatcher(*n, name)}};
+            return operand{generic_ref{&comp::impls{comp_}.interface_dispatcher(*n, name)}};
         }
     }
 
@@ -1124,7 +1129,7 @@ auto analyzer::member_of(sema::type& owner, std::string_view name, const source&
     const auto ns{n ? n->owner->uir->namespace_of(n->inst) : stdx::option<const namespace_info&>{}};
     if (ns) {
         // Impls redeclaring an existing member report an error even when the own member is read
-        TRY(comp_.scan_impls(owner));
+        TRY(comp::impls{comp_}.scan_impls(owner));
         const auto& owner_mod{*n->owner->uir};
         for (const auto decl : ns->decls) {
             if (owner_mod.string(owner_mod.decl_at(decl).name) == name) {
@@ -1143,7 +1148,7 @@ auto analyzer::member_of(sema::type& owner, std::string_view name, const source&
                 }
                 attributes{*this}.warn_deprecated_decl(*n->owner, decl, src);
                 lsp_index{*this}.note_member_decl(src, *n->owner, decl);
-                const auto member{TRY(comp_.analyze_member(
+                const auto member{TRY(comp::decls{comp_}.analyze_member(
                     *n, decl, here ? src : source{*owner_mod.decl_at(decl).node}))};
                 // A method hovers as its signature, which its declaration alone doesn't give
                 if (member.is<function_ref>()) {
@@ -1157,10 +1162,10 @@ auto analyzer::member_of(sema::type& owner, std::string_view name, const source&
     // A member an impl adds to the type, which two interfaces' impls make ambiguous
     stdx::option<operand>              found;
     stdx::option<const impl_instance&> found_in;
-    for (const auto applied : TRY(comp_.impls_seen_from(u_, owner, name))) {
+    for (const auto applied : TRY(comp::impls{comp_}.impls_seen_from(u_, owner, name))) {
         const auto& impl_unit{*applied->entry->owner};
         const auto& use{&impl_unit == &u_ ? src : impl_unit.uir->src_of(applied->entry->inst)};
-        const auto  member{TRY(comp_.impl_member(*applied, name, use))};
+        const auto  member{TRY(comp::impls{comp_}.impl_member(*applied, name, use))};
         if (!member) { continue; }
         if (!found) {
             found.emplace(*member);

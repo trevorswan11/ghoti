@@ -45,6 +45,8 @@
 #include "callables.hh"
 #include "calls.hh"
 #include "dyn.hh"
+#include "entry.hh"
+#include "frames.hh"
 #include "generators.hh"
 #include "index.hh"
 #include "init.hh"
@@ -1479,7 +1481,7 @@ auto analyzer::as_runtime(const operand& op, const source& src) -> result<gir::v
             return dyn_objects{*this}.runtime_dyn(copy, type_of(typed), src);
         }
 
-        if (comp_.holds_comptime_frame(*index)) {
+        if (comp::frames{comp_}.holds_comptime_frame(*index)) {
             return comp_.report(u_,
                                 src,
                                 sema::error::COMPTIME_FRAME_ESCAPES,
@@ -1553,7 +1555,7 @@ auto analyzer::as_runtime(const operand& op, const source& src) -> result<gir::v
 
     // A function item's value is its code address, named by its symbol
     if (const auto fn{typed.as_opt<function_ref>()}; fn && !fn->fn->env) {
-        TRY(comp_.reject_tracked_value(*fn->fn, u_, src));
+        TRY(comp::entry{comp_}.reject_tracked_value(*fn->fn, u_, src));
         TRY(require_runtime(src));
         comp_.request_body(*fn->fn);
         auto& type{*fn->fn->type};

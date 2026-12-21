@@ -36,6 +36,7 @@
 
 #include "calls.hh"
 #include "entry.hh"
+#include "generics.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -100,7 +101,7 @@ auto compilation::local_function_of(const unit&                u,
 auto compilation::declare_local(const unit& u, const instance& enclosing, local_decl decl)
     -> result<operand> {
     const bool  is_closure{!decl.env_captures.empty()};
-    const bool  generic{is_generic(u, decl.func)};
+    const bool  generic{comp::generics{*this}.is_generic(u, decl.func)};
     const auto& src{u.uir->src_of(decl.func)};
     // A generic is named for its binding, which its instances' symbols start with
     const auto        id{local_count_++};
@@ -124,7 +125,9 @@ auto compilation::declare_local(const unit& u, const instance& enclosing, local_
     if (const auto g{declared.as_opt<generic_ref>()};
         g && (!enclosing.bindings.empty() || in_ctor)) {
         g->fn->suffix = fmt::format("_i{:016x}", id);
-        if (in_ctor) { g->fn->suffix += fmt::format("_in_{}", mangle_type(*owner->type)); }
+        if (in_ctor) {
+            g->fn->suffix += fmt::format("_in_{}", comp::generics{*this}.mangle_type(*owner->type));
+        }
     }
 
     local_fns_.emplace_back<local_fn>({
@@ -248,7 +251,7 @@ auto compilation::with_environment(sema::type& signature, sema::type& env_type) 
 
 auto compilation::gir_type(const instance& fn) -> result<gsl::not_null<sema::type*>> {
     const auto sig{fn.type->get_data().as_opt<sema::types::function>()};
-    if (!sig || !tracks_caller(fn)) { return fn.type; }
+    if (!sig || !comp::entry{*this}.tracks_caller(fn)) { return fn.type; }
     auto& location{*TRY(prelude_type("SourceLocation", *fn.owner, fn.owner->uir->src_of(fn.func)))};
     auto  params{ctx_.pool.get_many_unsafe(sig->params.size() + 1)};
     for (usize i{0}; i < sig->params.size(); ++i) { params[i] = sig->params[i]; }
@@ -774,7 +777,8 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
             const auto elements{a_.packs_[pack->index]};
 
             // A pack only measured stores nothing, its elements known by type alone
-            if ((bits & flags::CAPTURE_UNREAD) != 0 && !a_.comp_.is_generic(a_.u_, func)) {
+            if ((bits & flags::CAPTURE_UNREAD) != 0 &&
+                !comp::generics{a_.comp_}.is_generic(a_.u_, func)) {
                 std::vector<ip::index> typed;
                 for (const auto& element : elements) {
                     auto& type{a_.type_of(TRY(a_.concrete(element, src)))};
@@ -906,7 +910,7 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
         if (self_slot) { return a_.comp_.needs_runtime(a_.u_, src); }
 
         // A generic's instances read the known captures it was declared with
-        if (a_.comp_.is_generic(a_.u_, func)) {
+        if (comp::generics{a_.comp_}.is_generic(a_.u_, func)) {
             for (const auto& [slot, value] : folded) { known[slot] = value; }
             const auto plain{TRY(local_function(func, std::move(known)))};
             if (!plain.is<generic_ref>()) { return a_.comp_.needs_runtime(a_.u_, src); }
@@ -923,7 +927,7 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
     // generic's instances are each built where they are called
     if (const auto binder{binder_of(inst)}; !a_.is_comptime() && binder &&
                                             a_.mod().tag_of(*binder) == tag::const_local &&
-                                            !a_.comp_.is_generic(a_.u_, func)) {
+                                            !comp::generics{a_.comp_}.is_generic(a_.u_, func)) {
         return a_.comp_.report(
             a_.u_,
             src,
@@ -938,7 +942,7 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
         auto member{a_.member_context_here()};
         member.captures = known;
         stdx::option<sema::type&> signature;
-        if (a_.comp_.is_generic(a_.u_, func)) {
+        if (comp::generics{a_.comp_}.is_generic(a_.u_, func)) {
             signature.emplace(*TRY(local_generic_signature(func, capture_refs)));
         }
 
@@ -1105,7 +1109,7 @@ auto callables::call_thunk(instance& body, gsl::span<const ref> args, const sour
         const auto coerced{TRY(a_.coerce_to(given, *impl.params[i], src, site))};
         values.emplace_back(TRY(a_.as_runtime(coerced, src)));
     }
-    if (a_.comp_.tracks_caller(body)) {
+    if (comp::entry{a_.comp_}.tracks_caller(body)) {
         values.emplace_back(TRY(a_.as_runtime(TRY(entry{a_}.call_location(src)), src)));
     }
 
@@ -1147,7 +1151,7 @@ auto callables::call_closure(const operand&       callee,
         const auto coerced{TRY(a_.coerce_to(given, *body.params[i], src, site))};
         values.emplace_back(TRY(a_.as_runtime(coerced, src)));
     }
-    if (a_.comp_.tracks_caller(body)) {
+    if (comp::entry{a_.comp_}.tracks_caller(body)) {
         values.emplace_back(TRY(a_.as_runtime(TRY(entry{a_}.call_location(src)), src)));
     }
 
@@ -1226,7 +1230,7 @@ auto callables::instance_for_signature(generic_fn&                  g,
     if (a_.comp_.growth_of(g).runaway && !a_.comp_.has_instance(binding.key)) {
         return stdx::err{stop::POISON};
     }
-    auto& target_fn{*TRY(a_.comp_.instance_for(g, std::move(binding)))};
+    auto& target_fn{*TRY(comp::generics{a_.comp_}.instance_for(g, std::move(binding)))};
     TRY(a_.note_made_at(g, target_fn, src));
     TRY(a_.comp_.infer_return(target_fn, a_.u_, src));
     return &target_fn;
@@ -1264,7 +1268,7 @@ auto callables::as_erased_callable(const operand& op, sema::type& target, const 
     if (const auto fn{op.as_opt<function_ref>()}) {
         auto& thin{*fn->fn->type};
         if (&ctx.with_erasure(thin, true) != &signature) { return stdx::none; }
-        TRY(a_.comp_.reject_tracked_value(*fn->fn, a_.u_, src));
+        TRY(comp::entry{a_.comp_}.reject_tracked_value(*fn->fn, a_.u_, src));
         TRY(a_.require_runtime(src));
         a_.comp_.request_body(*fn->fn);
         const auto code{a_.constant(a_.comp_.constants().intern(fn->fn->symbol, thin), thin)};

@@ -36,6 +36,7 @@
 #include "compiler/sema/type/conversions.hh"
 #include "compiler/sema/uir/uir.hh"
 
+#include "conformance.hh"
 #include "generators.hh"
 #include "unwrap.hh"
 
@@ -799,8 +800,8 @@ auto analyzer::check_return_bound(sema::type& ret, const source& src) -> result<
                                             "`{}`",
                                             ctx.type_display_name(iface)));
         }
-        if (TRY(comp_.implements(ret, iface))) { continue; }
-        const auto why{TRY(comp_.unmet_binding(ret, iface))};
+        if (TRY(comp::conformance{comp_}.implements(ret, iface))) { continue; }
+        const auto why{TRY(comp::conformance{comp_}.unmet_binding(ret, iface))};
         const auto name{fn_->source_name.empty() ? std::string{m.string(m.decl_at(fn_->decl).name)}
                                                  : fn_->source_name};
         return comp_.report(u_,

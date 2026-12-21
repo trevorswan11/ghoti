@@ -23,6 +23,8 @@
 #include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
 
+#include "conformance.hh"
+
 namespace ghoti::sema::analysis {
 
 auto dyn_meets(sema::type& subject, sema::type& iface) -> bool {
@@ -106,7 +108,9 @@ auto where::unmet_bound(usize index, sema::type& subject, sema::type& iface, con
     -> result<stdx::option<where_failure>> {
     auto&      ctx{a_.comp_.ctx()};
     const auto i{index};
-    if (TRY(a_.comp_.implements(subject, iface))) { return stdx::option<where_failure>{}; }
+    if (TRY(comp::conformance{a_.comp_}.implements(subject, iface))) {
+        return stdx::option<where_failure>{};
+    }
     if (dyn_meets(subject, iface)) { return stdx::option<where_failure>{}; }
 
     // Of everything the bound requires, what the subject has and what it lacks
@@ -116,7 +120,7 @@ auto where::unmet_bound(usize index, sema::type& subject, sema::type& iface, con
         if (&named != required[next].get()) { required.emplace_back(&named); }
         const auto n{a_.comp_.nominal_of(named)};
         if (!n) { continue; }
-        for (const auto& more : a_.comp_.interface_requirements(*n)) {
+        for (const auto& more : comp::conformance{a_.comp_}.interface_requirements(*n)) {
             if (!std::ranges::contains(required, gsl::not_null{more.type.get()})) {
                 required.emplace_back(more.type);
             }
@@ -125,7 +129,7 @@ auto where::unmet_bound(usize index, sema::type& subject, sema::type& iface, con
     stdx::option<sema::type&> has;
     stdx::option<sema::type&> lacks;
     for (const auto candidate : required) {
-        const bool implemented{TRY(a_.comp_.implements(subject, *candidate))};
+        const bool implemented{TRY(comp::conformance{a_.comp_}.implements(subject, *candidate))};
         if (implemented && !has) { has = *candidate; }
         if (!implemented && candidate.get() != &iface && !lacks) { lacks = *candidate; }
     }
@@ -138,7 +142,7 @@ auto where::unmet_bound(usize index, sema::type& subject, sema::type& iface, con
         .close   = stdx::none,
         .subject = subject,
     };
-    if (const auto why{TRY(a_.comp_.unmet_binding(subject, iface))}) {
+    if (const auto why{TRY(comp::conformance{a_.comp_}.unmet_binding(subject, iface))}) {
         failure.close = fmt::format("'{}' implements '{}', but {}",
                                     ctx.type_display_name(subject),
                                     ctx.type_display_name(sema::bound_interface(iface)),

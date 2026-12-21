@@ -18,4 +18,25 @@ class modules {
     analyzer& a_;
 };
 
+namespace comp {
+
+class modules {
+  public:
+    explicit modules(compilation& c) noexcept : c_{c} {}
+
+    // The module an import of `u` loads, reached through the name `name`
+    [[nodiscard]] auto import_target(const unit& u, import_id import, std::string_view name)
+        -> result<operand>;
+    // The module-level declaration `name` of `m`
+    [[nodiscard]] auto
+    module_member(const module_ref& m, std::string_view name, const unit& user, const source& src)
+        -> result<operand>;
+    [[nodiscard]] auto prelude_module() -> stdx::option<module_ref>;
+
+  private:
+    compilation& c_;
+};
+
+} // namespace comp
+
 } // namespace ghoti::sema::analysis

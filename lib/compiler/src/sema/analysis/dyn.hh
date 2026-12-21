@@ -74,4 +74,51 @@ class dyn_objects {
     analyzer& a_;
 };
 
+namespace comp {
+
+class dyn {
+  public:
+    explicit dyn(compilation& c) noexcept : c_{c} {}
+
+    [[nodiscard]] auto interface_methods(const nominal& iface) -> std::vector<interface_method>;
+    // The interface's wrapper a call of `name` with `written` arguments goes to, else `name`
+    [[nodiscard]] auto defaulted_method(const nominal& iface, std::string_view name, usize written)
+        -> std::string;
+    // The vtable of an impl's interface for its target, made and its methods requested on first use
+    [[nodiscard]] auto vtable_for(impl_instance& applied) -> result<std::string_view>;
+    // Whether `u` is the `builtin` module, whose interfaces the language may compute
+    [[nodiscard]] auto is_builtin_unit(const unit& u) const -> bool;
+    // The requirement indices from `iface` to the nearest interface declaring the method `name`
+    [[nodiscard]] auto method_requirement_path(nominal& iface, std::string_view name)
+        -> stdx::option<std::vector<usize>>;
+    // The requirement indices from `iface` to the interface `wanted`
+    [[nodiscard]] auto interface_requirement_path(nominal& iface, const sema::type& wanted)
+        -> stdx::option<std::vector<usize>>;
+    // Whether an interface declares associated types or constants
+    [[nodiscard]] static auto declares_associated_items(const nominal& iface) -> bool;
+    // Whether every associated item of an interface has a default
+    [[nodiscard]] static auto defaults_every_associated_item(const nominal& iface) -> bool;
+    // An associated item's value: the impl's own, else the interface's default
+    [[nodiscard]] auto associated_value(const nominal&               iface,
+                                        stdx::option<impl_instance&> applied,
+                                        std::string_view             name,
+                                        const source&                use) -> result<ip::index>;
+    // The values a method's closure over the interface's associated items captures
+    [[nodiscard]] auto associated_captures(const nominal&               iface,
+                                           inst_id                      closure,
+                                           stdx::option<impl_instance&> applied,
+                                           const source& use) -> result<std::vector<ip::index>>;
+    // The program's root module, whose list of vtables codegen lowers
+    [[nodiscard]] auto root_source() -> mod::module_t&;
+
+  private:
+    // Whether the interface's method `name` gives any parameter a default argument
+    [[nodiscard]] auto method_has_defaults(const nominal& iface, std::string_view name) -> bool;
+
+  private:
+    compilation& c_;
+};
+
+} // namespace comp
+
 } // namespace ghoti::sema::analysis

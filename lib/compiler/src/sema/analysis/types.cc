@@ -43,6 +43,7 @@
 #include "support/int128.hh"
 
 #include "callables.hh"
+#include "decls.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -1037,7 +1038,7 @@ auto type_checks::analyze_func(inst_id inst) -> result<operand> {
         shape.skip_body().skip_body().skip_body().skip_u32();
         constexpr auto SPELLS_TYPE{flags::BODYLESS | flags::TYPE_EXPR};
         if ((shape.u32_field() & SPELLS_TYPE) == SPELLS_TYPE && a_.typing_) {
-            return a_.comp_.function_type_of(a_.u_, inst, a_.member_context_here());
+            return comp::decls{a_.comp_}.function_type_of(a_.u_, inst, a_.member_context_here());
         }
 
         // A literal after the first in a module-level declaration is a function of its own
