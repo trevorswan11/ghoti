@@ -21,6 +21,7 @@
 #include "compiler/module/module.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/sema/alignment.hh"
+#include "compiler/sema/backend_hooks.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/type/names.hh"
 #include "compiler/sema/type/ownership.hh"
@@ -85,6 +86,8 @@ struct context {
     diagnostics             diags;
     std::ostream&           error_stream;
     codegen::target_options target_opts;
+    // What only the code generator can answer
+    gsl::not_null<const backend_hooks*> backend;
     std::string             user_main_name{"main"};
     bool                    runtime_safety{true};
     // The types declared `@[move_only]`, whose values are never copied implicitly
@@ -140,9 +143,10 @@ struct context {
     context(mod::module_manager&    modules,
             std::ostream&           error_stream,
             stdx::option<bool>      in_terminal,
+            const backend_hooks&    backend,
             codegen::target_options target_opts = {}) noexcept
         : modules{modules}, arena{modules.arena()}, pool{arena}, diags{in_terminal},
-          error_stream{error_stream}, target_opts{std::move(target_opts)},
+          error_stream{error_stream}, target_opts{std::move(target_opts)}, backend{&backend},
           user_type_names{*arena.make<type_name_map>()} {}
     context(mod::module_manager& modules,
             std::ostream&        error_stream,

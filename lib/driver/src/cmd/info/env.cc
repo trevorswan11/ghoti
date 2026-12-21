@@ -49,7 +49,7 @@ auto env_entries() -> std::vector<env_entry> {
         {"start", shown(mod::find_start())},
         {"core", shown(mod::find_core())},
         {"build", shown(mod::find_build())},
-        {"compiler_rt", shown(runtime::locate_compiler_rt({}))},
+        {"compiler_rt", shown(runtime::locate_compiler_rt(runtime::make_compiler_rt_options()))},
         {"c_headers", shown(mod::find_clang_include())},
         {"mingw_runtime", shown(mod::find_mingw_runtimes())},
         {"cache_dir", shown(user_cache_dir())},

@@ -9,7 +9,6 @@
 
 #include <fmt/format.h>
 #include <fmt/ranges.h>
-#include <llvm/IR/InlineAsm.h>
 #include <llvm/TargetParser/Triple.h>
 #include <stdx/enum.hh>
 #include <stdx/option.hh>
@@ -95,11 +94,7 @@ auto inline_asm::check_asm_form(const source& src) -> result<void> {
     // Each operand constraint is exactly one well-formed LLVM constraint of its direction
     const auto check_constraint{[&](ast::string_handle constraint, bool is_output) -> result<void> {
         const auto text{ast.get_as<ast::string_expr>(constraint).value};
-        const auto parsed{llvm::InlineAsm::ParseConstraints(text)};
-        const bool well_formed{parsed.size() == 1 &&
-                               (parsed.front().Type == llvm::InlineAsm::isOutput) == is_output &&
-                               parsed.front().Type != llvm::InlineAsm::isClobber};
-        if (well_formed) { return {}; }
+        if (a_.comp_.ctx().backend->valid_asm_constraint(text, is_output)) { return {}; }
         return fail(
             node_source(constraint),
             fmt::format("Invalid asm {} constraint \"{}\"", is_output ? "output" : "input", text));

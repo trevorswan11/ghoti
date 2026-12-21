@@ -20,7 +20,6 @@
 #include "callables.hh"
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/primitive.hh"
-#include "compiler/codegen/c_abi.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/layout.hh"
@@ -649,10 +648,7 @@ auto unmodeled_c_abi(const sema::context& ctx, const sema::type& fn_type)
     -> stdx::option<std::string> {
     const auto fn{fn_type.get_data().as_opt<sema::types::function>()};
     if (!fn || fn->conv == ast::calling_convention::AUTO) { return stdx::none; }
-    const auto triple{codegen::resolve_target_triple(ctx.target_opts.triple_str)};
-    if (codegen::has_c_abi_model(triple, codegen::to_llvm_callconv(fn->conv, triple))) {
-        return stdx::none;
-    }
+    if (ctx.backend->has_c_abi_model(fn->conv, ctx.target_opts.triple_str)) { return stdx::none; }
 
     stdx::option<const sema::type&> offender;
     if (passes_aggregate_by_value(fn->return_type)) { offender = fn->return_type; }
@@ -664,7 +660,7 @@ auto unmodeled_c_abi(const sema::context& ctx, const sema::type& fn_type)
                        "on '{}' yet; pass a pointer to it instead",
                        ctx.type_display_name(fn_type),
                        ctx.type_display_name(*offender),
-                       triple.str());
+                       codegen::resolve_target_triple(ctx.target_opts.triple_str).str());
 }
 
 auto type_checks::check_c_abi_model(const sema::type& fn_type, const source& src) -> result<void> {

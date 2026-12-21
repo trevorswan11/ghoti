@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <string>
 
+#include <gsl/pointers>
 #include <gsl/span>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
@@ -15,8 +16,34 @@
 
 namespace ghoti::codegen {
 
+struct compiler_rt_options;
+
+// Builds the compiler builtins archive from ghoti sources, which takes the whole pipeline, so
+// `runtime` implements it and the code generator only calls it
+class compiler_rt_builder {
+  public:
+    compiler_rt_builder()                                              = default;
+    compiler_rt_builder(const compiler_rt_builder&)                    = delete;
+    compiler_rt_builder(compiler_rt_builder&&)                         = delete;
+    auto operator=(const compiler_rt_builder&) -> compiler_rt_builder& = delete;
+    auto operator=(compiler_rt_builder&&) -> compiler_rt_builder&      = delete;
+    virtual ~compiler_rt_builder()                                     = default;
+
+    // The archive `object` needs. `none` when it calls no runtime libcall or no sources exist
+    [[nodiscard]] virtual auto resolve(const target_options&        target_opts,
+                                       const std::filesystem::path& object,
+                                       const compiler_rt_options&   options) const
+        -> stdx::result<stdx::option<std::filesystem::path>, diagnostic> = 0;
+
+    // The target's archive whatever calls into it. `none` with no compiler_rt sources
+    [[nodiscard]] virtual auto build(const target_options&      target_opts,
+                                     const compiler_rt_options& options) const
+        -> stdx::result<stdx::option<std::filesystem::path>, diagnostic> = 0;
+};
+
 // How the compiler builtins archive is located and built when `builtins` isn't given
 struct compiler_rt_options {
+    gsl::not_null<const compiler_rt_builder*> builder;
     // The root `compiler_rt.gh`; `GHOTI_COMPILER_RT` default, then `lib/compiler_rt`
     stdx::option<std::filesystem::path> root{};
 };

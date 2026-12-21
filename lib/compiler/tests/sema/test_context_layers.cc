@@ -3,6 +3,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "compiler/codegen/backend_hooks.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/module/memory_loader.hh"
 #include "compiler/module/module.hh"
@@ -15,7 +16,7 @@ namespace ghoti::tests {
 TEST_CASE("A context layered over a frozen one shares its types and continues its numbering") {
     mod::memory_loader  loader;
     mod::module_manager base_modules{loader};
-    sema::context       base{base_modules, std::cerr, false};
+    sema::context       base{base_modules, std::cerr, false, codegen::llvm_backend_hooks()};
     base.testing = true;
     base.inject_prelude();
     auto& i32_type{base.get_int(32, true)};

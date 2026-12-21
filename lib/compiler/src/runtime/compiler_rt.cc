@@ -1,4 +1,5 @@
 #include "compiler/runtime/compiler_rt.hh"
+#include "compiler/codegen/backend_hooks.hh"
 
 #include <algorithm>
 #include <array>
@@ -196,7 +197,7 @@ constexpr std::chrono::hours UNUSED_ARCHIVE_AGE{24 * 14};
     // Builtins are always optimized and never panic, whatever the program being linked asks for
     auto rt_target{target_opts};
     rt_target.level = codegen::opt_level::O2;
-    sema::context ctx{manager, diagnostics, false, rt_target};
+    sema::context ctx{manager, diagnostics, false, codegen::llvm_backend_hooks(), rt_target};
     ctx.runtime_safety = false;
     ctx.build_mode     = sema::optimize_mode::RELEASE_FAST;
     codegen::backend backend{ctx};
@@ -425,6 +426,32 @@ auto build_compiler_rt(const codegen::target_options&      target_opts,
     const auto& stored{state.entries.emplace(key, std::move(entry)).first->second};
     if (stored.error) { return stdx::err{*stored.error}; }
     return stored.archive;
+}
+
+namespace {
+
+class pipeline_builder final : public codegen::compiler_rt_builder {
+  public:
+    [[nodiscard]] auto resolve(const codegen::target_options&      target_opts,
+                               const std::filesystem::path&        object,
+                               const codegen::compiler_rt_options& options) const
+        -> stdx::result<stdx::option<std::filesystem::path>, codegen::diagnostic> override {
+        return resolve_compiler_rt(target_opts, object, options);
+    }
+
+    [[nodiscard]] auto build(const codegen::target_options&      target_opts,
+                             const codegen::compiler_rt_options& options) const
+        -> stdx::result<stdx::option<std::filesystem::path>, codegen::diagnostic> override {
+        return build_compiler_rt(target_opts, options);
+    }
+};
+
+} // namespace
+
+auto make_compiler_rt_options(stdx::option<std::filesystem::path> root)
+    -> codegen::compiler_rt_options {
+    static const pipeline_builder builder;
+    return codegen::compiler_rt_options{.builder = &builder, .root = std::move(root)};
 }
 
 auto forget_compiler_rt_archives() -> void {

@@ -45,7 +45,6 @@
 #include "compiler/codegen/soft_f80.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/codegen/wide_int_arith.hh"
-#include "compiler/runtime/compiler_rt.hh"
 #include "support/string_utils.hh"
 
 namespace ghoti::codegen {
@@ -375,7 +374,8 @@ auto add_input_compiler_rt(extra_linker_options&                  linker_opts,
     if (!linker_opts.compiler_rt) { return {}; }
     for (const auto& object : objects) {
         if (linker_opts.builtins) { return {}; }
-        auto archive{runtime::resolve_compiler_rt(target_opts, object, *linker_opts.compiler_rt)};
+        auto archive{linker_opts.compiler_rt->builder->resolve(
+            target_opts, object, *linker_opts.compiler_rt)};
         if (!archive) {
             if (archive.error().get_error() == error::OBJECT_READ_FAILED) { continue; }
             return stdx::err{archive.error()};

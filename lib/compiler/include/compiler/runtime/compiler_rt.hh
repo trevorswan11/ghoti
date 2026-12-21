@@ -15,6 +15,10 @@
 
 namespace ghoti::runtime {
 
+// Options whose builder is this module's, finding the sources at `root` if given
+[[nodiscard]] auto make_compiler_rt_options(stdx::option<std::filesystem::path> root = stdx::none)
+    -> codegen::compiler_rt_options;
+
 // The builtins archive `object` needs, built from ghoti sources at most once per target per
 // process. `none` when the object calls no runtime libcall or no compiler_rt sources exist.
 [[nodiscard]] auto resolve_compiler_rt(const codegen::target_options&      target_opts,

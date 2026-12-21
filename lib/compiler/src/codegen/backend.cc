@@ -53,7 +53,6 @@
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/module.hh"
 #include "compiler/module/module.hh"
-#include "compiler/runtime/compiler_rt.hh"
 #include "support/diagnostic.hh"
 #include "support/env.hh"
 #include "support/stack_thread.hh"
@@ -208,8 +207,8 @@ auto mark_dll_exports(llvm::Module& llvm_mod) -> void {
                                    const std::filesystem::path& object)
     -> stdx::result<void, diagnostic> {
     if (linker_opts.builtins || !linker_opts.compiler_rt) { return {}; }
-    linker_opts.builtins =
-        TRY(runtime::resolve_compiler_rt(target_opts, object, *linker_opts.compiler_rt));
+    linker_opts.builtins = TRY(
+        linker_opts.compiler_rt->builder->resolve(target_opts, object, *linker_opts.compiler_rt));
     return {};
 }
 

@@ -184,7 +184,7 @@ auto emit_object(helpers::sema_test_context&       test_ctx,
 
 auto default_linker_options() -> codegen::extra_linker_options {
     codegen::extra_linker_options linker_opts;
-    linker_opts.compiler_rt.emplace();
+    linker_opts.compiler_rt.emplace(runtime::make_compiler_rt_options());
     return linker_opts;
 }
 
@@ -318,7 +318,8 @@ auto missing_builtins(std::string_view source, const codegen::target_options& ta
     auto imports{UNWRAP(runtime::compiler_rt_imports(object.path, target_opts))};
     if (imports.empty()) { return imports; }
 
-    const auto archive{UNWRAP(runtime::resolve_compiler_rt(target_opts, object.path, {}))};
+    const auto archive{UNWRAP(runtime::resolve_compiler_rt(
+        target_opts, object.path, runtime::make_compiler_rt_options()))};
     if (!archive) { return imports; }
     const auto defined{archive_definitions(*archive, target_opts)};
     std::erase_if(imports, [&](const auto& name) { return std::ranges::contains(defined, name); });

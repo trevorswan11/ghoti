@@ -21,6 +21,7 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "compiler/codegen/backend_hooks.hh"
 #include "compiler/module/error.hh"
 #include "compiler/module/fingerprint.hh"
 #include "compiler/module/module.hh"
@@ -47,7 +48,8 @@ analysis_session::analysis_session(mod::overlay_loader&            loader,
                                    std::ostream&                   error_stream,
                                    stdx::option<mod::parse_cache&> cache,
                                    const analysis_config&          config) noexcept
-    : manager_{loader}, ctx_{manager_, error_stream, false, config.target_options()} {
+    : manager_{loader},
+      ctx_{manager_, error_stream, false, codegen::llvm_backend_hooks(), config.target_options()} {
     PROFILE_FUNCTION();
     manager_.enable_syntax_recovery();
     if (cache) { manager_.set_parse_cache(*cache); }

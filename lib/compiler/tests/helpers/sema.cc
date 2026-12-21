@@ -17,6 +17,7 @@
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 
+#include "compiler/codegen/backend_hooks.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/module.hh" // IWYU pragma: keep
 #include "compiler/module/memory_loader.hh"
@@ -38,6 +39,7 @@ sema_test_context::sema_test_context(const std::vector<mock_file>&  imports,
       sema_ctx{manager,
                error_stream,
                false,
+               codegen::llvm_backend_hooks(),
                codegen::target_options{.triple_str = target_triple.transform(
                                            [](std::string_view s) { return std::string{s}; })}},
       root_mod{[&] -> auto& {

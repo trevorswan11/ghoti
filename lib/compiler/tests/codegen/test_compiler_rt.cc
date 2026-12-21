@@ -79,7 +79,7 @@ struct fixture_root {
 
     [[nodiscard]] auto linker_options() const -> codegen::extra_linker_options {
         codegen::extra_linker_options opts;
-        opts.compiler_rt.emplace(codegen::compiler_rt_options{.root = root});
+        opts.compiler_rt.emplace(runtime::make_compiler_rt_options(root));
         return opts;
     }
 };
@@ -203,7 +203,8 @@ TEST_CASE("The shipped compiler_rt builds for every tier-1 target") {
         REQUIRE(emit_program_object(f128_program, object.path, target_opts));
         CHECK_FALSE(UNWRAP(runtime::compiler_rt_imports(object.path, target_opts)).empty());
 
-        const auto archive{UNWRAP(runtime::resolve_compiler_rt(target_opts, object.path, {}))};
+        const auto archive{UNWRAP(runtime::resolve_compiler_rt(
+            target_opts, object.path, runtime::make_compiler_rt_options()))};
         REQUIRE(archive);
         CHECK(std::filesystem::exists(*archive));
     }
@@ -222,7 +223,7 @@ TEST_CASE("A compiler_rt that uses std builds for every tier-1 target") {
         const tempfile                object{"std_compiler_rt.o"};
         REQUIRE(emit_program_object(f128_program, object.path, target_opts));
         const auto archive{UNWRAP(runtime::resolve_compiler_rt(
-            target_opts, object.path, codegen::compiler_rt_options{.root = rt.root}))};
+            target_opts, object.path, runtime::make_compiler_rt_options(rt.root)))};
         REQUIRE(archive);
         CHECK(std::filesystem::exists(*archive));
     }

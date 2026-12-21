@@ -26,6 +26,7 @@
 #include <stdx/types.hh>
 
 #include "compiler/codegen/backend.hh"
+#include "compiler/codegen/backend_hooks.hh"
 #include "compiler/codegen/error.hh"
 #include "compiler/codegen/foreign_input.hh"
 #include "compiler/codegen/linker.hh"
@@ -36,6 +37,7 @@
 #include "compiler/module/module.hh"
 #include "compiler/module/sema/error.hh"
 #include "compiler/module/stdlib.hh"
+#include "compiler/runtime/compiler_rt.hh"
 #include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/cfg_evaluator.hh"
 #include "compiler/sema/context.hh"
@@ -572,7 +574,7 @@ compilation::compilation(options& opts, std::ostream& error_stream)
       c_headers_{opts_.c_headers,
                  opts_.target_opts.triple_str.value_or(std::string{}),
                  opts_.local_cache_dir()},
-      ctx_{manager_, error_stream_, true, opts_.target_opts} {
+      ctx_{manager_, error_stream_, true, codegen::llvm_backend_hooks(), opts_.target_opts} {
     manager_.set_c_headers(c_headers_);
     manager_.set_packages(opts_.packages);
     ctx_.runtime_safety    = opts_.runtime_safety;
@@ -879,7 +881,7 @@ auto compilation::linker_options() -> codegen::extra_linker_options {
     linker_opts.mingw_dir  = opts_.mingw_dir;
     linker_opts.stack_size = opts_.stack_size;
     linker_opts.c_objects  = c_objects_;
-    if (opts_.compiler_rt) { linker_opts.compiler_rt.emplace(); }
+    if (opts_.compiler_rt) { linker_opts.compiler_rt.emplace(runtime::make_compiler_rt_options()); }
     return linker_opts;
 }
 

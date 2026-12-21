@@ -21,7 +21,6 @@
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
-#include "compiler/codegen/intrinsics.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
@@ -1206,12 +1205,8 @@ auto analyzer::builtin_llvm_intrinsic(gsl::span<const ref> args, const source& s
     }
 
     std::vector<usize> immediates;
-    if (const auto problem{codegen::check_llvm_intrinsic(
-            *name,
-            result_type,
-            types,
-            codegen::resolve_target_triple(comp_.ctx().target_opts.triple_str),
-            immediates)}) {
+    if (const auto problem{comp_.ctx().backend->check_llvm_intrinsic(
+            *name, result_type, types, comp_.ctx().target_opts.triple_str, immediates)}) {
         return comp_.report(u_, src, sema::error::INVALID_LLVM_INTRINSIC, *problem);
     }
 

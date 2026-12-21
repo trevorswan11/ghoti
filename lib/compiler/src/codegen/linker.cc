@@ -53,7 +53,6 @@
 #include "compiler/codegen/target.hh"
 #include "compiler/codegen/windows_tls.hh"
 #include "compiler/module/stdlib.hh"
-#include "compiler/runtime/compiler_rt.hh"
 #include "support/env.hh"
 #include "support/string_utils.hh"
 #include "support/subprocess.hh"
@@ -831,7 +830,7 @@ constexpr std::string_view IMPORT_PREFIX{"__imp_"};
     // and code the linker compiles from bitcode calls whichever builtins its codegen picks
     if ((mingw || linker_opts.lto) && !effective_opts.builtins && linker_opts.compiler_rt) {
         effective_opts.builtins =
-            TRY(runtime::build_compiler_rt(target_opts, *linker_opts.compiler_rt));
+            TRY(linker_opts.compiler_rt->builder->build(target_opts, *linker_opts.compiler_rt));
     }
     // The runtime's C library supplies what C objects call, where otherwise ucrtbase is imported
     if (triple.isOSWindows() && !mingw && !linker_opts.c_objects.empty()) {
