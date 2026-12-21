@@ -599,7 +599,12 @@ class definedness {
                 if (r == receiver && !takes_by_value(inst)) { return; }
                 if (a_.borrowed_args_.contains(analyzer::borrowed_key(inst, r))) { return; }
                 if (leaves_with(inst, r) || returned_.contains(inst)) {
-                    state[*tracked(r)] = {.is = status::UNDEFINED, .cause = inst, .moved = true};
+                    // A value handed on twice, as in `return .{ x, x }`, is copied the second time
+                    const auto binding{*tracked(r)};
+                    if (state[binding].moved && state[binding].cause == inst) {
+                        return copy(inst, r, r);
+                    }
+                    state[binding] = {.is = status::UNDEFINED, .cause = inst, .moved = true};
                     return;
                 }
                 copy(inst, r, r);
