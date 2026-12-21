@@ -2188,3 +2188,4 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `HashMap` and `HashSet` hold move-only keys and values: they hand items on rather than copying them. `HashSet.replace` no longer uses its argument twice
 - Fixed: two module-level types that used the same blanket impl got one symbol for its methods, which the GIR verifier rejected
 - Fixed: a closure's `&x` capture of a by-value parameter or a `let` crashed the compiler when its function ran at compile time (#1424)
+- Fixed: a closure that borrowed a `let mut` and was passed through an `impl Fn` parameter failed at compile time, its captures reading as `void` (#1428)

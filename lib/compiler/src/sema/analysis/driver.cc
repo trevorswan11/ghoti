@@ -917,6 +917,9 @@ auto compilation::analyze_body(instance& fn) -> result<void> {
     } else {
         fn.analyzed = true;
     }
+    // A closure that borrows compile-time memory runs only there, so it has no runtime body
+    if (!fn.comptime_env.empty()) { return {}; }
+
     // A comptime parameter bound to an untyped value may be what a `return` hands back
     const auto binds_untyped{std::ranges::any_of(fn.bindings, [&](const param_binding& b) {
         if (!b.value || constants().is_type(*b.value)) { return false; }
