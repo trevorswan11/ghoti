@@ -18,8 +18,7 @@ namespace ghoti::codegen {
 
 struct compiler_rt_options;
 
-// Builds the compiler builtins archive from ghoti sources, which takes the whole pipeline, so
-// `runtime` implements it and the code generator only calls it
+// Builds the builtins archive from ghoti sources; `runtime` implements it, as it runs the pipeline
 class compiler_rt_builder {
   public:
     compiler_rt_builder()                                              = default;

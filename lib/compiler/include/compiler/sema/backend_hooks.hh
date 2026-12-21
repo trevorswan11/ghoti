@@ -14,8 +14,7 @@
 
 namespace ghoti::sema {
 
-// The questions analysis can only answer by asking the code generator. Each takes the target
-// triple, so one stateless instance serves every compilation
+// What analysis can only learn from the code generator; one stateless instance serves every target
 class backend_hooks {
   public:
     backend_hooks()                                        = default;
@@ -25,8 +24,7 @@ class backend_hooks {
     auto operator=(backend_hooks&&) -> backend_hooks&      = delete;
     virtual ~backend_hooks()                               = default;
 
-    // Why `@llvmIntrinsic(name, ret, args...)` can't call the intrinsic (`none` if it can),
-    // recording the arguments the intrinsic takes as immediates
+    // Why `@llvmIntrinsic` can't call `name` (`none` if it can), noting its immediate arguments
     [[nodiscard]] virtual auto
     check_llvm_intrinsic(std::string_view                            name,
                          const type&                                 return_type,
