@@ -8,10 +8,11 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/codegen/target.hh"
-#include "compiler/module/module.hh"
-#include "compiler/sema/context.hh"
-#include "compiler/sema/warnings.hh"
+#include "codegen/target.hh"
+#include "module/module.hh"
+#include "sema/context.hh"
+#include "sema/warnings.hh"
+#include "target/options.hh"
 #include "driver/cmd/build/options.hh"
 #include "driver/cmd/c_headers.hh"
 
@@ -37,7 +38,7 @@ struct analysis_config {
     // The workspace's package and each one it reaches, with its own imports and features
     std::vector<mod::package_scope> packages{};
 
-    [[nodiscard]] auto target_options() const -> codegen::target_options;
+    [[nodiscard]] auto target_options() const -> target::target_options;
     [[nodiscard]] auto operator==(const analysis_config& other) const -> bool;
 };
 

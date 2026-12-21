@@ -11,10 +11,10 @@
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 
-#include "compiler/arena.hh"
-#include "compiler/ast/ast.hh"
-#include "compiler/ast/formatter.hh"
-#include "compiler/ast/parser.hh"
+#include "support/arena.hh"
+#include "ast/ast.hh"
+#include "ast/formatter.hh"
+#include "ast/parser.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 

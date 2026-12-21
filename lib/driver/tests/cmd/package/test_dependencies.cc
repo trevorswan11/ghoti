@@ -10,8 +10,9 @@
 #include <fmt/format.h>
 #include <stdx/types.hh>
 
-#include "compiler/codegen/llvm_scope.hh"
-#include "compiler/codegen/target.hh"
+#include "codegen/llvm_scope.hh"
+#include "codegen/target.hh"
+#include "target/triple.hh"
 #include "driver/cmd/package.hh"
 #include "driver/package/graph.hh"
 #include "driver/package/manifest.hh"
@@ -63,7 +64,7 @@ constexpr std::string_view PROGRAM{
     std::ostringstream said;
     const auto         root{UNWRAP(package::load(dir.path / "app" / "ghoti.gh", said))};
     const auto         packages{
-        package::resolve(root, {.target = codegen::target_facts::resolve(triple)}, said)};
+        package::resolve(root, {.target = target::target_facts::resolve(triple)}, said)};
     INFO(said.str());
     std::vector<std::string> names;
     for (const auto& each : UNWRAP(packages).packages) { names.emplace_back(each.declared.name); }

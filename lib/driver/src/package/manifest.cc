@@ -1,7 +1,8 @@
 #include "driver/package/manifest.hh"
 
-#include "compiler/ast/primitive.hh"
-#include "compiler/codegen/target.hh"
+#include "ast/primitive.hh"
+#include "codegen/target.hh"
+#include "target/triple.hh"
 #include "data_file.hh"
 
 #include <algorithm>
@@ -23,14 +24,14 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "compiler/ast/ast.hh"
-#include "compiler/ast/expression.hh"
-#include "compiler/ast/id.hh"
-#include "compiler/ast/statement.hh"
-#include "compiler/module/module.hh"
-#include "compiler/module/sema/error.hh"
-#include "compiler/sema/context.hh"
-#include "compiler/types/type.hh"
+#include "ast/ast.hh"
+#include "ast/expression.hh"
+#include "ast/id.hh"
+#include "ast/statement.hh"
+#include "module/module.hh"
+#include "module/sema/error.hh"
+#include "sema/context.hh"
+#include "types/type.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/options.hh"
 #include "driver/package/semver.hh"
@@ -508,7 +509,7 @@ auto manifest::find_dependency(std::string_view named) const -> stdx::option<con
     return *found;
 }
 
-auto manifest::find_artifact(std::string_view named, const codegen::target_facts& target) const
+auto manifest::find_artifact(std::string_view named, const target::target_facts& target) const
     -> stdx::option<const artifact&> {
     const auto found{std::ranges::find_if(artifacts, [&](const artifact& each) {
         return each.name == named && each.when.holds(target);
@@ -531,7 +532,7 @@ auto manifest::library() const -> stdx::option<const artifact&> {
     return *found;
 }
 
-auto manifest::library(const codegen::target_facts& target) const -> stdx::option<const artifact&> {
+auto manifest::library(const target::target_facts& target) const -> stdx::option<const artifact&> {
     const auto found{std::ranges::find_if(artifacts, [&](const artifact& each) {
         return is_library(each) && each.when.holds(target);
     })};
@@ -539,7 +540,7 @@ auto manifest::library(const codegen::target_facts& target) const -> stdx::optio
     return *found;
 }
 
-auto condition::holds(const codegen::target_facts& target) const -> bool {
+auto condition::holds(const target::target_facts& target) const -> bool {
     const auto part_holds{[&](const condition& part) { return part.holds(target); }};
     switch (what) {
     case kind::ALWAYS:  return true;

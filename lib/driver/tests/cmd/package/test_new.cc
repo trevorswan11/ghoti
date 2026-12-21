@@ -6,7 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
-#include "compiler/codegen/llvm_scope.hh"
+#include "codegen/llvm_scope.hh"
 #include "driver/cmd/package.hh"
 #include "driver/package/manifest.hh"
 #include "support/path_utils.hh"

@@ -20,7 +20,7 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
-#include "compiler/codegen/target.hh"
+#include "codegen/target.hh"
 #include "driver/clap/error.hh"
 #include "driver/clap/formatter.hh"
 #include "driver/cmd/build/analyze.hh"

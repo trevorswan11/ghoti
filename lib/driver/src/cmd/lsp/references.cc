@@ -11,9 +11,9 @@
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 
-#include "compiler/ast/id.hh"
-#include "compiler/module/module.hh"
-#include "compiler/module/sema/index.hh"
+#include "ast/id.hh"
+#include "module/module.hh"
+#include "module/sema/index.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "support/diagnostic.hh"
 

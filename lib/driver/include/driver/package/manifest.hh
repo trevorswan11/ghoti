@@ -10,8 +10,9 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
-#include "compiler/codegen/target.hh"
-#include "compiler/sema/context.hh"
+#include "codegen/target.hh"
+#include "sema/context.hh"
+#include "target/triple.hh"
 #include "driver/clap/error.hh"
 #include "driver/package/semver.hh"
 
@@ -54,7 +55,7 @@ struct condition {
     // What an `all`, `any` or `none_of` condition is made of
     std::vector<condition> parts{};
 
-    [[nodiscard]] auto holds(const codegen::target_facts& target) const -> bool;
+    [[nodiscard]] auto holds(const target::target_facts& target) const -> bool;
 };
 
 // Another package this one imports, its folder already made absolute
@@ -156,8 +157,8 @@ struct manifest {
     // The first artifact of that name, for whichever target
     [[nodiscard]] auto find_artifact(std::string_view named) const -> stdx::option<const artifact&>;
     // The artifact of that name built for `target`
-    [[nodiscard]] auto find_artifact(std::string_view             named,
-                                     const codegen::target_facts& target) const
+    [[nodiscard]] auto find_artifact(std::string_view            named,
+                                     const target::target_facts& target) const
         -> stdx::option<const artifact&>;
     [[nodiscard]] auto find_profile(std::string_view named) const -> stdx::option<const profile&>;
     [[nodiscard]] auto find_feature(std::string_view named) const -> stdx::option<const feature&>;
@@ -166,7 +167,7 @@ struct manifest {
     // The artifact another package's `import` of this one reaches: its first library
     [[nodiscard]] auto library() const -> stdx::option<const artifact&>;
     // Its first library built for `target`
-    [[nodiscard]] auto library(const codegen::target_facts& target) const
+    [[nodiscard]] auto library(const target::target_facts& target) const
         -> stdx::option<const artifact&>;
 };
 

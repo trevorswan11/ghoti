@@ -14,15 +14,15 @@
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
 
-#include "compiler/ast/expression.hh"
-#include "compiler/ast/handle.hh"
-#include "compiler/ast/id.hh"
-#include "compiler/ast/primitive.hh"
-#include "compiler/ast/statement.hh"
-#include "compiler/ast/type.hh"
-#include "compiler/module/module.hh"
-#include "compiler/module/sema/index.hh"
-#include "compiler/sema/declaration.hh"
+#include "ast/expression.hh"
+#include "ast/handle.hh"
+#include "ast/id.hh"
+#include "ast/primitive.hh"
+#include "ast/statement.hh"
+#include "ast/type.hh"
+#include "module/module.hh"
+#include "module/sema/index.hh"
+#include "sema/declaration.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {

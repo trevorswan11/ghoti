@@ -16,13 +16,13 @@
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 
-#include "compiler/ast/expression.hh"
-#include "compiler/ast/statement.hh"
-#include "compiler/module/module.hh"
-#include "compiler/module/sema/error.hh"
-#include "compiler/syntax/token.hh"
-#include "compiler/syntax/token_type.hh"
-#include "compiler/types/type.hh"
+#include "ast/expression.hh"
+#include "ast/statement.hh"
+#include "module/module.hh"
+#include "module/sema/error.hh"
+#include "syntax/token.hh"
+#include "syntax/token_type.hh"
+#include "types/type.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 #include "support/diagnostic.hh"

@@ -5,8 +5,8 @@
 #include <gsl/pointers>
 #include <stdx/option.hh>
 
-#include "compiler/module/module.hh"
-#include "compiler/sema/context.hh"
+#include "module/module.hh"
+#include "sema/context.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/relations.hh"
 #include "support/diagnostic.hh"

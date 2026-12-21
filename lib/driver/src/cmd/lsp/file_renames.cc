@@ -8,10 +8,10 @@
 #include <gsl/span>
 #include <stdx/profiler.hh>
 
-#include "compiler/ast/expression.hh"
-#include "compiler/ast/primitive.hh"
-#include "compiler/ast/statement.hh"
-#include "compiler/module/module.hh"
+#include "ast/expression.hh"
+#include "ast/primitive.hh"
+#include "ast/statement.hh"
+#include "module/module.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {

@@ -28,11 +28,11 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
-#include "compiler/ast/expression.hh"
-#include "compiler/ast/statement.hh"
-#include "compiler/module/module.hh"
-#include "compiler/module/sema/index.hh"
-#include "compiler/module/stdlib.hh"
+#include "ast/expression.hh"
+#include "ast/statement.hh"
+#include "module/module.hh"
+#include "module/sema/index.hh"
+#include "module/stdlib.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/lsp/builtin_file.hh"
 #include "driver/cmd/lsp/cfg_hints.hh"

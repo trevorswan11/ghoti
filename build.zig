@@ -167,7 +167,7 @@ pub fn build(b: *std.Build) !void {
                 },
                 .{
                     .artifact = tests.compiler_tests,
-                    .include_patterns = &.{ ProjectPaths.compiler.src, ProjectPaths.compiler.inc },
+                    .include_patterns = &ProjectPaths.compiler_roots,
                 },
                 .{
                     .artifact = tests.driver_tests,
@@ -188,16 +188,37 @@ pub const ProjectPaths = struct {
             var counted_files: stdx.ArrayList([]const u8) = .init(b);
             try stdx.utils.collectFilesInto(b, self.inc, .{ .allowed_extensions = &.{".hh"} }, &counted_files);
             try stdx.utils.collectFilesInto(b, self.src, .{ .allowed_extensions = &.{".cc"} }, &counted_files);
-            try stdx.utils.collectFilesInto(b, self.tests, .{ .allowed_extensions = &.{ ".hh", ".cc" } }, &counted_files);
+            if (self.tests.len > 0) {
+                try stdx.utils.collectFilesInto(b, self.tests, .{ .allowed_extensions = &.{ ".hh", ".cc" } }, &counted_files);
+            }
             return counted_files.wrapped.items;
         }
     };
 
-    const compiler: Project = .{
-        .inc = "lib/compiler/include/",
-        .src = "lib/compiler/src/",
-        .tests = "lib/compiler/tests/",
+    // The compiler's libraries, each `lib/<name>` with `include/<name>`, `src` and its unit tests
+    const compiler_lib = struct {
+        const syntax = lib("syntax", true);
+        const ast = lib("ast", true);
+        const types = lib("types", true);
+        const target = lib("target", false);
+        const module = lib("module", true);
+        const gir = lib("gir", true);
+        const sema = lib("sema", true);
+        const codegen = lib("codegen", true);
+        const runtime = lib("runtime", false);
+
+        const all = [_]Project{ syntax, ast, types, target, module, gir, sema, codegen, runtime };
+
+        fn lib(comptime name: []const u8, comptime has_tests: bool) Project {
+            return .{
+                .inc = "lib/" ++ name ++ "/include/",
+                .src = "lib/" ++ name ++ "/src/",
+                .tests = if (has_tests) "lib/" ++ name ++ "/tests/" else "",
+            };
+        }
     };
+    // Tests that run the whole pipeline (e2e, the C ABI fixtures) and the helpers every test shares
+    const pipeline_tests = "lib/tests/";
 
     const driver: Project = .{
         .inc = "lib/driver/include/",
@@ -224,7 +245,8 @@ pub const ProjectPaths = struct {
 
     pub fn collectToolingPaths(b: *std.Build) !stdx.steps.FmtPaths {
         var cxx_paths: stdx.ArrayList([]const u8) = .init(b);
-        cxx_paths.appendSlice(try compiler.files(b));
+        for (compiler_lib.all) |project| cxx_paths.appendSlice(try project.files(b));
+        try stdx.utils.collectFilesInto(b, pipeline_tests, .{ .allowed_extensions = &.{ ".hh", ".cc" } }, &cxx_paths);
         cxx_paths.appendSlice(try driver.files(b));
         cxx_paths.appendSlice(try support.files(b));
         try stdx.utils.collectFilesInto(b, translate_c.inc, .{ .allowed_extensions = &.{".hh"} }, &cxx_paths);
@@ -244,24 +266,45 @@ pub const ProjectPaths = struct {
     }
 
     // The builtin module `context.cc` embeds with `INCBIN`
-    const builtin_module = "lib/compiler/include/compiler/builtin.gh";
-    const builtin_embedder = "lib/compiler/src/sema/context.cc";
+    const builtin_module = "lib/sema/builtin.gh";
+    const builtin_embedder = "lib/sema/src/context.cc";
+    const builtin_module_dir = "lib/sema/";
 
     // The builtin table the docs site renders, and the one file that includes its rows
     const builtin_table = site ++ "internal/builtins/builtins.json";
-    const builtin_table_reader = "lib/compiler/src/syntax/builtin_docs.cc";
+    const builtin_table_reader = "lib/syntax/src/builtin_docs.cc";
 
     // The keyword table the docs site renders, and the one file that includes its rows
     const keyword_table = site ++ "internal/keywords/keywords.json";
-    const keyword_table_reader = "lib/compiler/src/syntax/keyword_docs.cc";
+    const keyword_table_reader = "lib/syntax/src/keyword_docs.cc";
 
     // The attribute table the docs site shares, and the one file that includes its rows
     const attribute_table = site ++ "internal/attributes/attributes.json";
-    const attribute_table_reader = "lib/compiler/src/ast/attribute_docs.cc";
+    const attribute_table_reader = "lib/ast/src/attribute_docs.cc";
 
     // Header roots each artifact can see, hashed into its dependency stamp
     const support_deps = [_][]const u8{ support.inc, support.src };
-    const compiler_deps = support_deps ++ [_][]const u8{ compiler.inc, compiler.src };
+    // Every compiler library's header and source root
+    const compiler_roots = blk: {
+        var roots: [compiler_lib.all.len * 2][]const u8 = undefined;
+        for (compiler_lib.all, 0..) |project, i| {
+            roots[2 * i] = project.inc;
+            roots[2 * i + 1] = project.src;
+        }
+        break :blk roots;
+    };
+    const compiler_deps = support_deps ++ compiler_roots;
+    // The compiler libraries' unit test roots, for the test executable's dependency stamp
+    const compiler_test_roots = blk: {
+        var roots: [compiler_lib.all.len][]const u8 = undefined;
+        var n: usize = 0;
+        for (compiler_lib.all) |project| {
+            if (project.tests.len == 0) continue;
+            roots[n] = project.tests;
+            n += 1;
+        }
+        break :blk roots[0..n].*;
+    };
     const translate_c_deps = support_deps ++ [_][]const u8{ translate_c.inc, translate_c.src };
     const driver_deps = compiler_deps ++ [_][]const u8{ driver.inc, driver.src, translate_c.inc };
 
@@ -273,7 +316,7 @@ pub const ProjectPaths = struct {
     pub const stdlib_entry = "lib/std/std.gh";
     pub const core_entry = "lib/core/core.gh";
     pub const compiler_rt_entry = "lib/compiler_rt/compiler_rt.gh";
-    pub const cabi_fixture = "lib/compiler/tests/ffi/cabi.c";
+    pub const cabi_fixture = "lib/tests/ffi/cabi.c";
     pub const site = "site/";
     const third_party = "third-party/";
 };
@@ -708,7 +751,7 @@ fn addArtifacts(
 
     const name_tables_inc = try nameTablesInclude(b);
 
-    // The compiler's implementation & static library
+    // LLVM and lld, for the libraries that call into them
     const llvm_includes = config.llvm.allIncludePaths();
     const llvm_artifacts = config.llvm.allTargetArtifacts();
     const lld_includes = config.lld.allIncludePaths();
@@ -724,32 +767,10 @@ fn addArtifacts(
     compiler_link_libraries.appendSlice(lld_artifacts);
     compiler_link_libraries.append(libsupport);
 
-    const libcompiler = b.addLibrary(.{
-        .name = "compiler",
-        .root_module = stdx.utils.createModule(b, .{
-            .target = target,
-            .optimize = config.optimize,
-            .include_paths = &.{
-                b.path(ProjectPaths.compiler.inc),
-                name_tables_inc,
-                b.path(ProjectPaths.support.inc),
-            },
-            .system_include_paths = compiler_system_includes.wrapped.items,
-            .config_headers = compiler_config_headers.wrapped.items,
-            .link_libraries = compiler_link_libraries.wrapped.items,
-            .cxx = .{
-                .files = try stdx.utils.collectFiles(b, ProjectPaths.compiler.src, .{
-                    .dropped_files = &.{
-                        std.fs.path.basename(ProjectPaths.builtin_embedder),
-                        std.fs.path.basename(ProjectPaths.builtin_table_reader),
-                        std.fs.path.basename(ProjectPaths.keyword_table_reader),
-                        std.fs.path.basename(ProjectPaths.attribute_table_reader),
-                    },
-                }),
-                .flags = config.cxx_flags,
-            },
-        }),
-    });
+    // Every compiler library's header root, for what sits above all of them
+    var compiler_include_paths: stdx.ArrayList(std.Build.LazyPath) = .init(b);
+    for (ProjectPaths.compiler_lib.all) |project| compiler_include_paths.append(b.path(project.inc));
+    compiler_include_paths.append(name_tables_inc);
 
     // A library of its own, so a changed table recompiles one file and not the compiler
     const libdoc_tables = b.addLibrary(.{
@@ -758,7 +779,8 @@ fn addArtifacts(
             .target = target,
             .optimize = config.optimize,
             .include_paths = &.{
-                b.path(ProjectPaths.compiler.inc),
+                b.path(ProjectPaths.compiler_lib.syntax.inc),
+                b.path(ProjectPaths.compiler_lib.ast.inc),
                 name_tables_inc,
                 b.path(ProjectPaths.support.inc),
                 BuildHelper.builtinRows(b, "ghoti/builtin_rows.inc", b.path(ProjectPaths.builtin_table)),
@@ -777,16 +799,97 @@ fn addArtifacts(
     try stdx.DepStamp.add(b, libdoc_tables, &ProjectPaths.compiler_deps);
     if (config.auto_install) b.installArtifact(libdoc_tables);
     if (config.cdb_steps) |cdb_steps| cdb_steps.append(&libdoc_tables.step);
-    libcompiler.root_module.linkLibrary(libdoc_tables);
-    libcompiler.root_module.addCSourceFile(.{
+
+    // One library per directory, each compiled against only the headers of the libraries below it
+    const lib_paths = ProjectPaths.compiler_lib;
+    const shared: CompilerLibraryShared = .{
+        .target = target,
+        .optimize = config.optimize,
+        .cxx_flags = config.cxx_flags,
+        .auto_install = config.auto_install,
+        .cdb_steps = config.cdb_steps,
+        .name_tables_inc = name_tables_inc,
+        .plain_system_includes = &.{ boost_int128_inc, incbin_inc },
+        .llvm_system_includes = compiler_system_includes.wrapped.items,
+        .config_h = config_h,
+        .llvm_config_headers = compiler_config_headers.wrapped.items,
+        .llvm_link_libraries = compiler_link_libraries.wrapped.items,
+        .libsupport = libsupport,
+        .libstdx = libstdx,
+    };
+    const libsyntax = try addCompilerLibrary(b, shared, .{
+        .name = "syntax",
+        .project = lib_paths.syntax,
+        .visible = &.{},
+        .deps = &.{libdoc_tables},
+        .dropped = &.{ ProjectPaths.builtin_table_reader, ProjectPaths.keyword_table_reader },
+    });
+    const libast = try addCompilerLibrary(b, shared, .{
+        .name = "ast",
+        .project = lib_paths.ast,
+        .visible = &.{lib_paths.syntax},
+        .deps = &.{libsyntax},
+        .dropped = &.{ProjectPaths.attribute_table_reader},
+    });
+    const libtypes = try addCompilerLibrary(b, shared, .{
+        .name = "types",
+        .project = lib_paths.types,
+        .visible = &.{ lib_paths.syntax, lib_paths.ast },
+        .deps = &.{libast},
+    });
+    // `type_layout` still asks LLVM's data layout, until ghoti owns its target tables
+    const libtarget = try addCompilerLibrary(b, shared, .{
+        .name = "target",
+        .project = lib_paths.target,
+        .visible = &.{},
+        .deps = &.{},
+        .llvm = true,
+    });
+    const libmodule = try addCompilerLibrary(b, shared, .{
+        .name = "module",
+        .project = lib_paths.module,
+        .visible = &.{ lib_paths.syntax, lib_paths.ast, lib_paths.types },
+        .deps = &.{libtypes},
+    });
+    const libgir = try addCompilerLibrary(b, shared, .{
+        .name = "gir",
+        .project = lib_paths.gir,
+        .visible = &.{ lib_paths.syntax, lib_paths.ast, lib_paths.types, lib_paths.target, lib_paths.module },
+        .deps = &.{ libmodule, libtarget },
+    });
+    // Parses triples with LLVM's target parser; everything else LLVM knows it asks through hooks
+    const libsema = try addCompilerLibrary(b, shared, .{
+        .name = "sema",
+        .project = lib_paths.sema,
+        .visible = &.{ lib_paths.syntax, lib_paths.ast, lib_paths.types, lib_paths.target, lib_paths.module, lib_paths.gir },
+        .deps = &.{libgir},
+        .dropped = &.{ProjectPaths.builtin_embedder},
+        .llvm = true,
+    });
+    var embedder_flags: stdx.ArrayList([]const u8) = .fromSlice(b, try builtinEmbedderFlags(b, config.cxx_flags));
+    // `INCBIN` finds the builtin module beside sema's sources
+    embedder_flags.appendSlice(&.{ "-I", absoluteFromRoot(b, ProjectPaths.builtin_module_dir) });
+    libsema.root_module.addCSourceFile(.{
         .file = b.path(ProjectPaths.builtin_embedder),
-        .flags = try builtinEmbedderFlags(b, config.cxx_flags),
+        .flags = embedder_flags.wrapped.items,
         .language = .cpp,
     });
-    libcompiler.root_module.linkLibrary(libstdx);
-    try stdx.DepStamp.add(b, libcompiler, &ProjectPaths.compiler_deps);
-    if (config.auto_install) b.installArtifact(libcompiler);
-    if (config.cdb_steps) |cdb_steps| cdb_steps.append(&libcompiler.step);
+    const libcodegen = try addCompilerLibrary(b, shared, .{
+        .name = "codegen",
+        .project = lib_paths.codegen,
+        .visible = &.{ lib_paths.syntax, lib_paths.ast, lib_paths.types, lib_paths.target, lib_paths.module, lib_paths.gir, lib_paths.sema },
+        .deps = &.{libsema},
+        .llvm = true,
+    });
+    const libruntime = try addCompilerLibrary(b, shared, .{
+        .name = "runtime",
+        .project = lib_paths.runtime,
+        .visible = &.{ lib_paths.syntax, lib_paths.ast, lib_paths.types, lib_paths.target, lib_paths.module, lib_paths.gir, lib_paths.sema, lib_paths.codegen },
+        .deps = &.{libcodegen},
+        .llvm = true,
+    });
+    // The whole compiler, through the library at its top
+    const libcompiler = libruntime;
 
     // Reads C headers through clang, which only this library's sources see
     const libtranslate_c = blk: {
@@ -860,13 +963,11 @@ fn addArtifacts(
         .root_module = stdx.utils.createModule(b, .{
             .target = target,
             .optimize = config.optimize,
-            .include_paths = &.{
+            .include_paths = concatPaths(b, &.{ &.{
                 b.path(ProjectPaths.driver.inc),
-                b.path(ProjectPaths.compiler.inc),
-                name_tables_inc,
                 b.path(ProjectPaths.support.inc),
                 b.path(ProjectPaths.translate_c.inc),
-            },
+            }, compiler_include_paths.wrapped.items }),
             .system_include_paths = &.{ cli11_inc, boost_int128_inc, incbin_inc },
             .config_headers = &.{config_h},
             .link_libraries = &.{ libcompiler, libtranslate_c, libstdx, replxx_dep.artifact },
@@ -884,12 +985,10 @@ fn addArtifacts(
     const ghoti = stdx.utils.createExecutable(b, .{
         .target = target,
         .optimize = config.optimize,
-        .include_paths = &.{
+        .include_paths = concatPaths(b, &.{ &.{
             b.path(ProjectPaths.driver.inc),
-            b.path(ProjectPaths.compiler.inc),
-            name_tables_inc,
             b.path(ProjectPaths.support.inc),
-        },
+        }, compiler_include_paths.wrapped.items }),
         .cxx = .{
             .files = &.{ProjectPaths.ghoti},
             .flags = config.cxx_flags,
@@ -956,20 +1055,24 @@ fn addArtifacts(
             },
         });
 
+        // Every library's unit tests and the pipeline's, in one executable
+        var compiler_test_files: stdx.ArrayList([]const u8) = .init(b);
+        for (ProjectPaths.compiler_lib.all) |project| {
+            if (project.tests.len > 0) compiler_test_files.appendSlice(try stdx.utils.collectFiles(b, project.tests, .{}));
+        }
+        compiler_test_files.appendSlice(try stdx.utils.collectFiles(b, ProjectPaths.pipeline_tests, .{}));
         const compiler_tests = stdx.builders.strappedTest(b, .{
             .target = target,
             .optimize = config.optimize,
             .stdx = .{ .dep = config.stdx_dep },
-            .cxx_files = try stdx.utils.collectFiles(b, ProjectPaths.compiler.tests, .{}),
+            .cxx_files = compiler_test_files.wrapped.items,
             .cxx_flags = config.cxx_flags,
             .profile = config.profile,
-            .include_paths = &.{
-                b.path(ProjectPaths.compiler.inc),
-                name_tables_inc,
+            .include_paths = concatPaths(b, &.{ &.{
                 b.path(ProjectPaths.support.inc),
                 b.path(ProjectPaths.translate_c.inc),
-                b.path(ProjectPaths.compiler.tests),
-            },
+                b.path(ProjectPaths.pipeline_tests),
+            }, compiler_include_paths.wrapped.items }),
             .system_include_paths = compiler_system_includes.wrapped.items,
             .config_headers = compiler_config_headers.wrapped.items,
             .link_libraries = compiler_link_libraries.wrapped.items,
@@ -1010,7 +1113,7 @@ fn addArtifacts(
             .{ .name = "GHOTI_CABI_FIXTURE", .value = .{ .file = fixture_archive } },
         }));
         try stdx.DepStamp.add(b, support_tests, &(ProjectPaths.support_deps ++ .{ProjectPaths.support.tests}));
-        try stdx.DepStamp.add(b, compiler_tests, &(ProjectPaths.compiler_deps ++ .{ ProjectPaths.translate_c.inc, ProjectPaths.compiler.tests }));
+        try stdx.DepStamp.add(b, compiler_tests, &(ProjectPaths.compiler_deps ++ ProjectPaths.compiler_test_roots ++ .{ ProjectPaths.translate_c.inc, ProjectPaths.pipeline_tests }));
 
         const driver_tests = stdx.builders.strappedTest(b, .{
             .target = target,
@@ -1019,14 +1122,12 @@ fn addArtifacts(
             .cxx_files = try stdx.utils.collectFiles(b, ProjectPaths.driver.tests, .{}),
             .cxx_flags = config.cxx_flags,
             .profile = config.profile,
-            .include_paths = &.{
-                b.path(ProjectPaths.compiler.inc),
-                name_tables_inc,
+            .include_paths = concatPaths(b, &.{ &.{
                 b.path(ProjectPaths.driver.inc),
                 b.path(ProjectPaths.support.inc),
                 b.path(ProjectPaths.translate_c.inc),
                 b.path(ProjectPaths.driver.tests),
-            },
+            }, compiler_include_paths.wrapped.items }),
             .link_libraries = &.{
                 libcompiler,
                 libdriver,
@@ -1337,6 +1438,82 @@ const unused_clang_header_paths = paths: {
 };
 
 /// Clang's own headers from LLVM's tree at `root`, less the ones ghoti has no use for
+/// The paths of every slice in `parts`, in order
+fn concatPaths(b: *std.Build, parts: []const []const std.Build.LazyPath) []const std.Build.LazyPath {
+    var all: stdx.ArrayList(std.Build.LazyPath) = .init(b);
+    for (parts) |part| all.appendSlice(part);
+    return all.wrapped.items;
+}
+
+/// What every compiler library is built with
+const CompilerLibraryShared = struct {
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+    cxx_flags: []const []const u8,
+    auto_install: bool,
+    cdb_steps: ?*stdx.ArrayList(*std.Build.Step),
+    name_tables_inc: std.Build.LazyPath,
+    plain_system_includes: []const std.Build.LazyPath,
+    llvm_system_includes: []const std.Build.LazyPath,
+    config_h: *std.Build.Step.ConfigHeader,
+    llvm_config_headers: []const *std.Build.Step.ConfigHeader,
+    llvm_link_libraries: []const *std.Build.Step.Compile,
+    libsupport: *std.Build.Step.Compile,
+    libstdx: *std.Build.Step.Compile,
+};
+
+/// One compiler library: its directory, the libraries below it and whether it reads LLVM's headers
+const CompilerLibrary = struct {
+    name: []const u8,
+    project: ProjectPaths.Project,
+    // Every library whose headers it may include, its own dependencies' included
+    visible: []const ProjectPaths.Project,
+    deps: []const *std.Build.Step.Compile,
+    // Sources under `project.src` some other step compiles
+    dropped: []const []const u8 = &.{},
+    llvm: bool = false,
+};
+
+/// Adds a compiler library that sees only its own headers and those of the libraries below it
+fn addCompilerLibrary(b: *std.Build, shared: CompilerLibraryShared, spec: CompilerLibrary) !*std.Build.Step.Compile {
+    var include_paths: stdx.ArrayList(std.Build.LazyPath) = .init(b);
+    include_paths.append(b.path(spec.project.inc));
+    for (spec.visible) |project| include_paths.append(b.path(project.inc));
+    include_paths.appendSlice(&.{ shared.name_tables_inc, b.path(ProjectPaths.support.inc) });
+
+    var link_libraries: stdx.ArrayList(*std.Build.Step.Compile) = .fromSlice(b, spec.deps);
+    link_libraries.appendSlice(&.{ shared.libsupport, shared.libstdx });
+    if (spec.llvm) link_libraries.appendSlice(shared.llvm_link_libraries);
+
+    var config_headers: stdx.ArrayList(*std.Build.Step.ConfigHeader) = .init(b);
+    if (spec.llvm) config_headers.appendSlice(shared.llvm_config_headers) else config_headers.append(shared.config_h);
+
+    var dropped: stdx.ArrayList([]const u8) = .init(b);
+    for (spec.dropped) |path| dropped.append(path[spec.project.src.len..]);
+
+    const lib = b.addLibrary(.{
+        .name = spec.name,
+        .root_module = stdx.utils.createModule(b, .{
+            .target = shared.target,
+            .optimize = shared.optimize,
+            .include_paths = include_paths.wrapped.items,
+            .system_include_paths = if (spec.llvm) shared.llvm_system_includes else shared.plain_system_includes,
+            .config_headers = config_headers.wrapped.items,
+            .link_libraries = link_libraries.wrapped.items,
+            .cxx = .{
+                .files = try stdx.utils.collectFiles(b, spec.project.src, .{
+                    .dropped_path_prefixes = dropped.wrapped.items,
+                }),
+                .flags = shared.cxx_flags,
+            },
+        }),
+    });
+    try stdx.DepStamp.add(b, lib, &ProjectPaths.compiler_deps);
+    if (shared.auto_install) b.installArtifact(lib);
+    if (shared.cdb_steps) |cdb_steps| cdb_steps.append(&lib.step);
+    return lib;
+}
+
 fn clangHeaders(b: *std.Build, root: std.Build.LazyPath) std.Build.LazyPath {
     return b.addWriteFiles().addCopyDirectory(root.path(b, ProjectPaths.clang_headers), "", .{
         .exclude_extensions = unused_clang_header_paths,

@@ -2,10 +2,10 @@
 
 #include <stdx/option.hh>
 
-#include "compiler/module/module.hh"
-#include "compiler/sema/context.hh"
-#include "compiler/types/names.hh"
-#include "compiler/types/type.hh"
+#include "module/module.hh"
+#include "sema/context.hh"
+#include "types/names.hh"
+#include "types/type.hh"
 #include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/relations.hh"
