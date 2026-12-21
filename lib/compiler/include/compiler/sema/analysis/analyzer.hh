@@ -1,7 +1,5 @@
 #pragma once
 
-#include <functional>
-#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -17,7 +15,6 @@
 #include <stdx/utility.hh>
 
 #include "compiler/ast/attributes.hh"
-#include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/gir/builder.hh"
 #include "compiler/gir/function.hh"
@@ -37,10 +34,11 @@
 #include "compiler/sema/side_tables.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/sema/valid_range.hh"
 #include "compiler/syntax/builtins.hh"
+#include "comptime.hh"
 #include "support/big_int.hh"
 #include "support/diagnostic.hh"
-#include "support/float128.hh"
 
 namespace ghoti::sema::analysis {
 

@@ -19,6 +19,8 @@
 #include <stdx/utility.hh>
 
 #include "compiler/ast/attributes.hh"
+#include "compiler/ast/expression.hh"
+#include "compiler/ast/statement.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/builder.hh"
 #include "compiler/gir/function.hh"
@@ -26,9 +28,11 @@
 #include "compiler/gir/layout.hh"
 #include "compiler/gir/place.hh"
 #include "compiler/gir/split.hh"
+#include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
+#include "compiler/sema/analysis/continuation.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/operand.hh"
@@ -39,10 +43,10 @@
 #include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/type/ownership.hh"
 #include "compiler/sema/uir/uir.hh"
-
 #include "conformance.hh"
 #include "frames.hh"
 #include "init.hh"
+#include "support/diagnostic.hh"
 #include "unwrap.hh"
 
 namespace ghoti::sema::analysis {
@@ -175,8 +179,8 @@ auto comp::generators::make_generator(analyzer&        sig,
                                      c_.ctx_.type_display_name(yields)));
     }
 
-    auto&            frame{c_.ctx_.make_frame(name)};
-    auto&            option{*TRY(sig.option_type(yields, src))};
+    auto& frame{c_.ctx_.make_frame(name)};
+    auto& option{*TRY(sig.option_type(yields, src))};
     auto& resumed{polled ? *TRY(analysis::generators{sig}.prelude_instance("Poll", {&option}, src))
                          : option};
     std::string_view made_by{frame_of == frame_kind::GEN     ? "Generator"
@@ -886,7 +890,7 @@ auto generators::comptime_await(ref                      operand_ref,
     const auto& poll_union{resumed.get_data().as<sema::types::union_t>()};
     const auto  pending{TRY(initializers{a_}.union_of(
         resumed, named_field(poll_union.field_names, "pending"), a_.void_value(), src))};
-    const auto ready_payload{[&](ip::index polled) -> stdx::option<ip::index> {
+    const auto  ready_payload{[&](ip::index polled) -> stdx::option<ip::index> {
         const auto un{known_as<ip::union_value>(pool, polled)};
         if (!un || un->active_field != "ready") { return stdx::none; }
         return un->payload.empty() ? pool.intern(ip::void_value{}, output) : un->payload.front();

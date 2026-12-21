@@ -1,6 +1,5 @@
 #pragma once
 
-#include <stdx/result.hh>
 #include <stdx/types.hh>
 
 namespace ghoti::driver {

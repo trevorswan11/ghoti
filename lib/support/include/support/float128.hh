@@ -5,7 +5,6 @@
 #include <string_view>
 
 #include <fmt/base.h>
-#include <fmt/format.h>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 

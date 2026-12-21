@@ -7,7 +7,6 @@
 #include <utility>
 #include <vector>
 
-#include <fmt/format.h>
 #include <fmt/ostream.h>
 #include <gsl/pointers>
 #include <magic_enum/magic_enum.hpp>
@@ -18,6 +17,7 @@
 
 #include "compiler/module/error.hh"
 #include "compiler/module/module.hh"
+#include "driver/cmd/lsp/analysis_config.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/snapshot.hh"
 

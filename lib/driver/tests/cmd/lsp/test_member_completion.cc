@@ -17,6 +17,7 @@
 #include "driver/cmd/lsp/relations.hh"
 #include "driver/cmd/lsp/rpc.hh"
 #include "driver/cmd/lsp/session.hh"
+#include "support/diagnostic.hh"
 #include "support/test.hh"
 
 namespace ghoti::tests {

@@ -15,6 +15,7 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "calls.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/gir/instruction.hh"
@@ -34,8 +35,6 @@
 #include "compiler/sema/type/conversions.hh"
 #include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
-
-#include "calls.hh"
 #include "impls.hh"
 #include "match.hh"
 #include "synthesized.hh"

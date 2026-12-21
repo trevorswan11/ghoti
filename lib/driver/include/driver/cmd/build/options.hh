@@ -18,6 +18,7 @@
 #include "compiler/codegen/error.hh"
 #include "compiler/codegen/foreign_input.hh"
 #include "compiler/codegen/linker.hh"
+#include "compiler/codegen/mingw_runtime.hh"
 #include "compiler/codegen/opt_level.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/module.hh"

@@ -3,6 +3,7 @@
 #include <string>
 #include <string_view>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <stdx/memory.hh>
 #include <stdx/types.hh>
@@ -12,6 +13,7 @@
 #include "driver/cmd/lsp/session.hh"
 #include "driver/cmd/lsp/signature_help.hh"
 #include "helpers/json_read.hh"
+#include "support/diagnostic.hh"
 #include "support/test.hh"
 
 namespace ghoti::tests {

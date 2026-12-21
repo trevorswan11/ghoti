@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "driver/cmd/lsp/json.hh"
+#include "driver/cmd/lsp/rpc.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 #include "support/diagnostic.hh"
 

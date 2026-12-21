@@ -2,9 +2,6 @@
 
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
-#include <llvm/Passes/OptimizationLevel.h>
-#include <llvm/Target/TargetMachine.h>
-#include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/utility.hh>
 

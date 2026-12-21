@@ -1,18 +1,29 @@
 #include "frames.hh"
 
+#include <algorithm>
+#include <stop_token>
 #include <utility>
 #include <vector>
 
 #include <fmt/format.h>
 #include <stdx/memory.hh>
+#include <stdx/option.hh>
+#include <stdx/types.hh>
+#include <stdx/utility.hh>
 
+#include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
+#include "compiler/sema/analysis/comptime.hh"
 #include "compiler/sema/analysis/continuation.hh"
-#include "support/stack_thread.hh"
-
+#include "compiler/sema/analysis/instance.hh"
+#include "compiler/sema/analysis/operand.hh"
+#include "compiler/sema/analysis/result.hh"
+#include "compiler/sema/error.hh"
+#include "compiler/sema/uir/uir.hh"
 #include "generators.hh"
+#include "support/stack_thread.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -25,8 +36,8 @@ compilation::~compilation() {
 auto comp::frames::tear_down_frames() -> void {
     for (auto& frame : c_.continuations_) {
         if (frame->at != continuation::state::SUSPENDED) { continue; }
-        frame->request = resume_request{.tear_down = true};
-        frame->at      = continuation::state::RUNNING;
+        frame->request    = resume_request{.tear_down = true};
+        frame->at         = continuation::state::RUNNING;
         c_.running_frame_ = static_cast<u32>(&frame - c_.continuations_.data());
         frame->to_frame.release();
         frame->to_resumer.acquire();

@@ -16,6 +16,7 @@
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/sema/valid_range.hh"
 #include "support/big_int.hh"
 
 namespace ghoti::sema::analysis {

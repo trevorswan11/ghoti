@@ -8,6 +8,7 @@
 #include <stdx/types.hh>
 
 #include "support/big_int.hh"
+#include "support/int128.hh"
 
 namespace ghoti::sema {
 

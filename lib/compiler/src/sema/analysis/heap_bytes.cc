@@ -13,6 +13,7 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
+#include "addresses.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/layout.hh"
@@ -31,8 +32,6 @@
 #include "compiler/sema/uir/uir.hh"
 #include "support/big_int.hh"
 #include "support/int128.hh"
-
-#include "addresses.hh"
 #include "types.hh"
 
 namespace ghoti::sema::analysis {

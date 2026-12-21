@@ -7,7 +7,6 @@
 #include <vector>
 
 #include <gsl/span>
-#include <llvm/ADT/STLExtras.h>
 #include <llvm/IR/Argument.h>
 #include <llvm/IR/Attributes.h>
 #include <llvm/IR/CallingConv.h>

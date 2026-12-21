@@ -10,7 +10,6 @@
 #include <fmt/format.h>
 #include <gsl/pointers>
 #include <gsl/span>
-#include <gsl/util>
 #include <llvm/TargetParser/Triple.h>
 #include <stdx/assert.hh>
 #include <stdx/option.hh>
@@ -18,6 +17,7 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "attributes.hh"
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
@@ -39,12 +39,10 @@
 #include "compiler/sema/std_names.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
-#include "support/diagnostic.hh"
-
-#include "attributes.hh"
 #include "decls.hh"
 #include "dyn.hh"
 #include "reflection.hh"
+#include "support/diagnostic.hh"
 #include "types.hh"
 #include "unwrap.hh"
 
@@ -338,7 +336,7 @@ auto comp::entry::analyze_test(const unit& u, decl_id decl) -> void {
     const auto& d{m.decl_at(decl)};
     auto&       bool_type{c_.ctx_.get_builtin_resolved_type(sema::type_kind::BOOL)};
     auto& fn_type{c_.ctx_.get_function({}, bool_type, false, ast::calling_convention::C, false)};
-    const auto  body{m.body(d.value_body)};
+    const auto body{m.body(d.value_body)};
     if (body.empty()) { return; }
     auto        desc{d.name.len != 0 ? std::string{m.string(d.name)}
                                      : fmt::format("anonymous_test{}", c_.anonymous_tests_++)};

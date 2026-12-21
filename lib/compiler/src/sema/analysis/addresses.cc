@@ -24,10 +24,9 @@
 #include "compiler/sema/type/conversions.hh"
 #include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "heap_bytes.hh"
 #include "support/big_int.hh"
 #include "support/int128.hh"
-
-#include "heap_bytes.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -110,8 +109,8 @@ auto addresses::read_address(const ip::address_value& address, sema::type& want,
     const auto size{heap_bytes{a_}.byte_size(want)};
     const bool little{
         codegen::target_facts::resolve(a_.comp_.ctx().target_opts.triple_str).endian == "little"};
-    big_int    bits{};
-    u64        covered{0};
+    big_int bits{};
+    u64     covered{0};
     for (const auto element : elements) {
         if (covered >= size) { break; }
         auto&      held{*pool.value_at(element).type};

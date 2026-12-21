@@ -2,7 +2,6 @@
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
-#include <stdx/types.hh>
 
 #include "driver/cmd/lsp/json.hh"
 #include "helpers/json_read.hh"

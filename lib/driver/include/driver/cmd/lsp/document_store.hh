@@ -13,10 +13,12 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
+#include "analysis_config.hh"
 #include "compiler/module/error.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/overlay_loader.hh"
 #include "compiler/module/parse_cache.hh"
+#include "diagnostics.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/snapshot.hh"
 

@@ -1,6 +1,11 @@
 #pragma once
 
+#include <stdx/option.hh>
+
 #include "compiler/sema/analysis/analyzer.hh"
+#include "compiler/sema/analysis/operand.hh"
+#include "compiler/sema/analysis/result.hh"
+#include "compiler/sema/uir/uir.hh"
 
 namespace ghoti::sema::analysis {
 

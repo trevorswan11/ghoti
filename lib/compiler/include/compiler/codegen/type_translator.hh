@@ -13,6 +13,7 @@
 
 #include "compiler/codegen/c_abi.hh"
 #include "compiler/gir/layout.hh"
+#include "compiler/sema/alignment.hh"
 #include "compiler/sema/type.hh"
 
 namespace ghoti::codegen {

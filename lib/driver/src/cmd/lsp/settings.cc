@@ -14,6 +14,7 @@
 #include "compiler/codegen/target.hh"
 #include "compiler/sema/warnings.hh"
 #include "driver/cmd/build/options.hh"
+#include "driver/cmd/c_headers.hh"
 #include "driver/cmd/lsp/inlay_hints.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "support/file_cache.hh"

@@ -1,5 +1,6 @@
 #include "driver/cmd/lsp/hierarchy.hh"
 
+#include <filesystem>
 #include <string>
 #include <utility>
 #include <vector>
@@ -7,11 +8,14 @@
 #include <ankerl/unordered_dense.h>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
+#include <stdx/types.hh>
 
 #include "compiler/ast/expression.hh"
+#include "compiler/ast/id.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
 #include "compiler/sema/index.hh"
+#include "driver/cmd/lsp/document_symbols.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/relations.hh"
 #include "driver/cmd/lsp/resolve.hh"
