@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <iterator>
+#include <limits>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -15,17 +17,20 @@
 
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
+#include "compiler/ast/kind.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/operand.hh"
+#include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/fixes.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
+#include "support/diagnostic.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -37,6 +42,88 @@ enum class status : u8 {
     MAYBE, // undefined on some paths here and defined on others
 };
 
+// A set of a binding's leaves, as sorted ranges of leaf numbers that neither overlap nor touch
+class field_set {
+  public:
+    // The leaves from `lo` up to but not including `hi`
+    struct range {
+        usize lo;
+        usize hi;
+
+        [[nodiscard]] auto operator==(const range&) const noexcept -> bool = default;
+    };
+
+  public:
+    [[nodiscard]] static auto of(range leaves) -> field_set {
+        field_set out;
+        if (leaves.lo < leaves.hi) { out.ranges_.emplace_back(leaves); }
+        return out;
+    }
+
+    auto merge(const field_set& other) -> void {
+        std::vector<range> all;
+        all.reserve(ranges_.size() + other.ranges_.size());
+        std::ranges::merge(
+            ranges_, other.ranges_, std::back_inserter(all), {}, &range::lo, &range::lo);
+        ranges_.clear();
+        for (const auto& next : all) {
+            if (!ranges_.empty() && next.lo <= ranges_.back().hi) {
+                ranges_.back().hi = std::max(ranges_.back().hi, next.hi);
+            } else {
+                ranges_.emplace_back(next);
+            }
+        }
+    }
+
+    // The leaves in both
+    [[nodiscard]] static auto both(const field_set& a, const field_set& b) -> field_set {
+        field_set out;
+        for (usize i{0}, j{0}; i < a.ranges_.size() && j < b.ranges_.size();) {
+            const auto lo{std::max(a.ranges_[i].lo, b.ranges_[j].lo)};
+            const auto hi{std::min(a.ranges_[i].hi, b.ranges_[j].hi)};
+            if (lo < hi) { out.ranges_.emplace_back<range>({lo, hi}); }
+            a.ranges_[i].hi < b.ranges_[j].hi ? ++i : ++j;
+        }
+        return out;
+    }
+
+    // The leaves in `a` that aren't in `b`
+    [[nodiscard]] static auto without(const field_set& a, const field_set& b) -> field_set {
+        field_set out;
+        usize     j{0};
+        for (auto rest : a.ranges_) {
+            while (j < b.ranges_.size() && b.ranges_[j].hi <= rest.lo) { ++j; }
+            for (usize k{j}; k < b.ranges_.size() && b.ranges_[k].lo < rest.hi; ++k) {
+                if (rest.lo < b.ranges_[k].lo) {
+                    out.ranges_.emplace_back<range>({rest.lo, b.ranges_[k].lo});
+                }
+                rest.lo = std::max(rest.lo, b.ranges_[k].hi);
+            }
+            if (rest.lo < rest.hi) { out.ranges_.emplace_back(rest); }
+        }
+        return out;
+    }
+
+    [[nodiscard]] auto contains(const field_set& other) const -> bool {
+        return without(other, *this).empty();
+    }
+
+    [[nodiscard]] auto ranges() const noexcept -> gsl::span<const range> { return ranges_; }
+
+    [[nodiscard]] auto size() const noexcept -> usize {
+        usize total{0};
+        for (const auto& r : ranges_) { total += r.hi - r.lo; }
+        return total;
+    }
+
+    [[nodiscard]] auto empty() const noexcept -> bool { return ranges_.empty(); }
+
+    [[nodiscard]] auto operator==(const field_set&) const noexcept -> bool = default;
+
+  private:
+    std::vector<range> ranges_;
+};
+
 struct binding_state {
     status is{status::DEFINED};
     // The store or move that last left the binding undefined
@@ -44,7 +131,7 @@ struct binding_state {
     // Whether its value was handed on, so even a borrow of it is a use of nothing
     bool moved{false};
     // The fields every path here has written, by leaf, while it is not yet defined
-    u64 written{0};
+    field_set written{};
 
     [[nodiscard]] auto operator==(const binding_state&) const noexcept -> bool = default;
 };
@@ -57,27 +144,44 @@ enum class load_use : u8 {
     WRITE, // a `for` that captures its elements by `&mut`, or a memory builtin's destination
 };
 
-// A defined binding has written every field
-[[nodiscard]] constexpr auto written_on(const binding_state& s) noexcept -> u64 {
-    return s.is == status::DEFINED ? ~u64{0} : s.written;
-}
+// One step into a value: a field, an element at a known index, or one at a runtime index
+struct path_step {
+    std::string_view    field{};
+    stdx::option<usize> index{};
 
-// The fields through which a leaf of a struct is reached, outermost first
-using field_path = std::vector<std::string_view>;
+    [[nodiscard]] auto runtime_index() const noexcept -> bool { return field.empty() && !index; }
 
-// A field the tracking doesn't look inside, and whether it is an array, whose `len` is static
-struct leaf_field {
-    field_path path;
-    bool       array{false};
+    [[nodiscard]] auto operator==(const path_step&) const noexcept -> bool = default;
 };
 
-// The most leaves a struct's fields are tracked by, one bit each
-constexpr usize MAX_LEAVES{64};
+// The steps through which a leaf of a value is reached, outermost first
+using field_path = std::vector<path_step>;
+
+// How a binding's leaves are numbered: each part holds `size` leaves from its own first one
+struct part_layout {
+    // A field of a struct part, and where its leaves start within the part's
+    struct field_entry {
+        std::string_view name;
+        usize            part;
+        usize            offset;
+    };
+
+    usize size{1};
+    // An array tracked whole, whose static `len` and `ptr` are read without its value
+    bool                     whole_array{false};
+    std::vector<field_entry> fields{};
+    // The part each element of an array tracked by its elements is laid out as
+    stdx::option<usize> element{};
+    usize               len{0};
+};
+
+// A binding's parts, its own first, none for a binding tracked whole
+using layout = std::vector<part_layout>;
 
 using bindings = std::vector<binding_state>;
 // None where no path arrives, as after a `return`
 using flow_state = stdx::option<bindings>;
-using pending = ankerl::unordered_dense::map<inst_id, flow_state>;
+using pending    = ankerl::unordered_dense::map<inst_id, flow_state>;
 
 [[nodiscard]] auto same(const flow_state& a, const flow_state& b) -> bool {
     if (!a || !b) { return !a && !b; }
@@ -93,10 +197,15 @@ using pending = ankerl::unordered_dense::map<inst_id, flow_state>;
         if (mine == theirs) { continue; }
         const auto& why{mine.is == status::DEFINED ? theirs : mine};
         const bool  undefined{mine.is == status::UNDEFINED && theirs.is == status::UNDEFINED};
+        // A defined side has written every field, so the other side's fields are what both did
+        auto written{mine.is == status::DEFINED ? theirs.written
+                     : theirs.is == status::DEFINED
+                         ? mine.written
+                         : field_set::both(mine.written, theirs.written)};
         mine = {.is      = undefined ? status::UNDEFINED : status::MAYBE,
                 .cause   = why.cause,
                 .moved   = why.moved,
-                .written = written_on(mine) & written_on(theirs)};
+                .written = std::move(written)};
     }
     return a;
 }
@@ -203,6 +312,13 @@ class definedness {
     }
 
   private:
+    // A field of a tracked binding, reached through a chain of field places
+    struct field_place {
+        usize      binding;
+        field_path path;
+    };
+
+  private:
     template <typename OnRef, typename OnBody>
     auto each_operand(inst_id inst, const OnRef& on_ref, const OnBody& on_body) const -> void {
         const auto  t{mod_.tag_of(inst)};
@@ -306,6 +422,10 @@ class definedness {
                 if (target && mod_.tag_of(*target) == tag::alloc_mut && is_undefined(d.bin.rhs)) {
                     track(*target);
                 }
+                note_indexed_write(d.bin.lhs);
+            }
+            if (t == tag::ref_of || t == tag::address_of || t == tag::slice) {
+                note_indexed_write(*a_.record(inst).ref_field());
             }
 
             if (t == tag::move) { track(*as_inst(mod_.data_of(inst).un.operand)); }
@@ -842,20 +962,50 @@ class definedness {
             a_.comp_.located_note(a_.u_, move_src, fmt::format("'{}' is moved here", name))));
     }
 
-    // A field of a tracked binding, reached through a chain of field places
-    struct field_place {
-        usize      binding;
-        field_path path;
-    };
+    // An index Sema knows before the program runs, which a loop capture or a mutable local never is
+    [[nodiscard]] auto constant_index(ref index) const -> stdx::option<usize> {
+        if (index == to_ref(well_known::zero_usize)) { return usize{0}; }
+        if (index == to_ref(well_known::one_usize)) { return usize{1}; }
+        const auto inst{as_inst(index)};
+        const auto held{inst ? a_.values_.find(*inst) : a_.values_.end()};
+        if (held == a_.values_.end() || varies(index)) { return stdx::none; }
+        const auto known{a_.comptime_value(held->second)};
+        const auto value{known ? int_of(a_.comp_.constants(), *known) : stdx::none};
+        const auto wide{value ? value->to_u128() : stdx::none};
+        if (!wide || *wide > std::numeric_limits<usize>::max()) { return stdx::none; }
+        return static_cast<usize>(*wide);
+    }
 
+    // Whether a value is computed from a capture, or in a body that ran at compile time from a
+    // local's load, of which Sema holds only the last value
+    [[nodiscard]] auto varies(ref value) const -> bool {
+        ankerl::unordered_dense::set<inst_id> seen;
+        std::vector<ref>                      pending{value};
+        while (!pending.empty()) {
+            const auto inst{as_inst(pending.back())};
+            pending.pop_back();
+            if (!inst || !seen.insert(*inst).second) { continue; }
+            const auto t{mod_.tag_of(*inst)};
+            if (t == tag::bind || (evaluated_ && t == tag::load)) { return true; }
+            each_operand(*inst, [&](ref r) { pending.emplace_back(r); }, [](auto) {});
+        }
+        return false;
+    }
+
+    // A part of a tracked binding, reached through a chain of field and element places
     [[nodiscard]] auto field_place_of(ref r) const -> stdx::option<field_place> {
         field_path path;
         auto       at{r};
-        for (auto inst{as_inst(at)}; inst && mod_.tag_of(*inst) == tag::field_ptr;
-             inst = as_inst(at)) {
+        for (auto inst{as_inst(at)}; inst; inst = as_inst(at)) {
+            const auto t{mod_.tag_of(*inst)};
+            if (t != tag::field_ptr && t != tag::elem_ptr) { break; }
             auto rec{a_.record(*inst)};
             at = *rec.ref_field();
-            path.emplace_back(rec.str_field());
+            if (t == tag::field_ptr) {
+                path.emplace_back<path_step>({.field = rec.str_field()});
+            } else {
+                path.emplace_back<path_step>({.index = constant_index(*rec.ref_field())});
+            }
         }
         const auto binding{tracked(at)};
         if (path.empty() || !binding) { return stdx::none; }
@@ -863,85 +1013,199 @@ class definedness {
         return field_place{.binding = *binding, .path = std::move(path)};
     }
 
-    // Each leaf field of a struct binding, none for one that isn't a struct or has too many
-    [[nodiscard]] auto leaves_of(usize binding) -> const std::vector<leaf_field>& {
-        const auto [found, fresh]{leaves_.try_emplace(binding)};
+    // Notes each array an element write reaches, by whether its index is known
+    auto note_indexed_write(ref target) -> void {
+        const auto place{field_place_of(target)};
+        if (!place) { return; }
+        for (usize i{0}; i < place->path.size(); ++i) {
+            const auto& step{place->path[i]};
+            if (!step.index && !step.runtime_index()) { continue; }
+            const field_path array{place->path.begin(),
+                                   place->path.begin() + static_cast<isize>(i)};
+            auto& arrays{step.index ? indexed_[place->binding] : runtime_indexed_[place->binding]};
+            if (!std::ranges::contains(arrays, array)) { arrays.emplace_back(array); }
+        }
+    }
+
+    // How a binding's leaves are numbered, empty for one tracked whole
+    [[nodiscard]] auto layout_of(usize binding) -> const layout& {
+        const auto [found, fresh]{layouts_.try_emplace(binding)};
         if (!fresh) { return found->second; }
         const auto type{type_held(inst_ref(order_[binding]))};
         field_path at;
-        if (!type || !type->get_data().is<sema::types::struct_t>() ||
-            !collect_leaves(*type, at, found->second)) {
+        if (!type || !splits(binding, *type, at) || !lay_out(binding, *type, at, found->second)) {
             found->second.clear();
         }
         return found->second;
     }
 
-    [[nodiscard]] static auto
-    collect_leaves(const sema::type& type, field_path& at, std::vector<leaf_field>& out) -> bool {
-        const auto st{type.get_data().as_opt<sema::types::struct_t>()};
-        if (!st || st->fields.empty() || st->field_names.size() != st->fields.size()) {
-            out.emplace_back<leaf_field>({at, type.get_data().is<sema::types::array>()});
-            return out.size() <= MAX_LEAVES;
+    // Whether the part at `at` is tracked by its parts rather than whole
+    [[nodiscard]] auto splits(usize binding, const sema::type& type, const field_path& at) const
+        -> bool {
+        if (const auto st{type.get_data().as_opt<sema::types::struct_t>()}) {
+            return !st->fields.empty() && st->field_names.size() == st->fields.size();
         }
-        for (usize i{0}; i < st->fields.size(); ++i) {
-            if (!st->fields[i]) { return false; }
-            at.emplace_back(st->field_names[i]);
-            if (!collect_leaves(*st->fields[i], at, out)) { return false; }
+        if (!type.get_data().is<sema::types::array>()) { return false; }
+        // Only an array every write reaches at a known index is tracked by its elements
+        const auto noted{[&](const auto& arrays) {
+            const auto found{arrays.find(binding)};
+            return found != arrays.end() && std::ranges::contains(found->second, at);
+        }};
+        return noted(indexed_) && !noted(runtime_indexed_);
+    }
+
+    // Lays out the part at `at` as the next of `out`, none when a field's type is unresolved
+    [[nodiscard]] auto
+    lay_out(usize binding, const sema::type& type, field_path& at, layout& out) const
+        -> stdx::option<usize> {
+        const auto part{out.size()};
+        out.emplace_back();
+        if (!splits(binding, type, at)) {
+            out[part].whole_array = type.get_data().is<sema::types::array>();
+            return part;
+        }
+
+        if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
+            at.emplace_back<path_step>({.index = usize{0}});
+            const auto element{lay_out(binding, arr->underlying, at, out)};
             at.pop_back();
+            if (!element) { return stdx::none; }
+            // Too many leaves to number is an array tracked whole
+            const auto each{out[*element].size};
+            if (each != 0 && arr->len > std::numeric_limits<usize>::max() / each) {
+                out.resize(part + 1);
+                out[part].whole_array = true;
+                return part;
+            }
+            out[part].element = element;
+            out[part].len     = arr->len;
+            out[part].size    = arr->len * each;
+            return part;
         }
-        return true;
+
+        const auto& st{type.get_data().as<sema::types::struct_t>()};
+        usize       size{0};
+        for (usize i{0}; i < st.fields.size(); ++i) {
+            if (!st.fields[i]) { return stdx::none; }
+            at.emplace_back<path_step>({.field = st.field_names[i]});
+            const auto field{lay_out(binding, *st.fields[i], at, out)};
+            at.pop_back();
+            if (!field) { return stdx::none; }
+            out[part].fields.emplace_back<part_layout::field_entry>(
+                {st.field_names[i], *field, size});
+            size += out[*field].size;
+        }
+        out[part].size = size;
+        return part;
     }
 
     // The leaves at or under `path`, and with `partly` also the leaf `path` is a part of
-    [[nodiscard]] auto leaves_at(usize binding, const field_path& path, bool partly) -> u64 {
-        const auto& leaves{leaves_of(binding)};
-        u64         mask{0};
-        for (usize i{0}; i < leaves.size(); ++i) {
-            const auto& leaf{leaves[i].path};
-            // A read past an array field reaches its static `len` or `ptr`, not its value
-            if (partly && leaves[i].array && path.size() > leaf.size()) { continue; }
-            const auto shared{std::min(leaf.size(), path.size())};
-            const bool along{std::ranges::equal(leaf | std::views::take(shared),
-                                                path | std::views::take(shared))};
-            if (along && (partly || path.size() <= leaf.size())) { mask |= u64{1} << i; }
+    [[nodiscard]] auto leaves_at(usize binding, const field_path& path, bool partly) -> field_set {
+        const auto& parts{layout_of(binding)};
+        if (parts.empty()) { return {}; }
+        usize part{0};
+        usize first{0};
+        for (const auto& step : path) {
+            const auto& at{parts[part]};
+            // A step into a leaf reads part of it, but writing part of it writes nothing
+            if (at.fields.empty() && !at.element) {
+                if (!partly || at.whole_array) { return {}; }
+                return field_set::of({first, first + at.size});
+            }
+            if (!step.field.empty()) {
+                const auto field{
+                    std::ranges::find(at.fields, step.field, &part_layout::field_entry::name)};
+                // Not a field the value holds, such as an array's `len`
+                if (field == at.fields.end()) { return {}; }
+                part = field->part;
+                first += field->offset;
+                continue;
+            }
+            if (!at.element) { return {}; }
+            // A runtime index may read any element, and writes none that is known
+            if (!step.index) {
+                return partly ? field_set::of({first, first + at.size}) : field_set{};
+            }
+            if (*step.index >= at.len) { return {}; }
+            first += *step.index * parts[*at.element].size;
+            part = *at.element;
         }
-        return mask;
+        return field_set::of({first, first + parts[part].size});
     }
 
-    [[nodiscard]] auto all_leaves(usize binding) -> u64 {
-        const auto count{leaves_of(binding).size()};
-        return count >= MAX_LEAVES ? ~u64{0} : (u64{1} << count) - 1;
+    [[nodiscard]] auto all_leaves(usize binding) -> field_set {
+        const auto& parts{layout_of(binding)};
+        return parts.empty() ? field_set{} : field_set::of({0, parts.front().size});
     }
 
     // A write to a field defines it, and the binding once every field is
     auto write_field(const field_place& place, bindings& state) -> void {
         auto& held{state[place.binding]};
-        if (held.is == status::DEFINED || held.moved || leaves_of(place.binding).empty()) {
+        if (held.is == status::DEFINED || held.moved || layout_of(place.binding).empty()) {
             return;
         }
-        held.written |= leaves_at(place.binding, place.path, false);
-        if ((held.written & all_leaves(place.binding)) == all_leaves(place.binding)) { held = {}; }
+
+        // An array written at a runtime index is tracked whole, which no element write defines
+        if (std::ranges::any_of(place.path, &path_step::runtime_index)) { return; }
+        held.written.merge(leaves_at(place.binding, place.path, false));
+        if (held.written.contains(all_leaves(place.binding))) { held = {}; }
     }
 
     [[nodiscard]] static auto spelled(const field_path& path) -> std::string {
         std::string out;
-        for (const auto part : path) { out += fmt::format(".{}", part); }
+        for (const auto& step : path) {
+            if (step.index) {
+                out += fmt::format("[{}]", *step.index);
+            } else if (step.runtime_index()) {
+                out += "[_]";
+            } else {
+                out += fmt::format(".{}", step.field);
+            }
+        }
         return out;
     }
 
-    // The fields of a binding that some path here leaves unwritten, as `.a`, `.b.c`
-    [[nodiscard]] auto missing_fields(usize binding, u64 written) -> std::string {
-        constexpr usize          SHOWN{3};
-        const auto&              leaves{leaves_of(binding)};
+    // The path to leaf `leaf` of a binding, as `.a.b` or `[2].x`
+    [[nodiscard]] auto leaf_name(usize binding, usize leaf) -> std::string {
+        const auto& parts{layout_of(binding)};
+        std::string out;
+        usize       part{0};
+        usize       first{0};
+        while (!parts[part].fields.empty() || parts[part].element) {
+            const auto& at{parts[part]};
+            if (at.element) {
+                const auto each{std::max<usize>(parts[*at.element].size, 1)};
+                const auto index{(leaf - first) / each};
+                out += fmt::format("[{}]", index);
+                first += index * each;
+                part = *at.element;
+                continue;
+            }
+            const auto field{std::ranges::find_if(at.fields, [&](const auto& f) {
+                return leaf - first >= f.offset && leaf - first < f.offset + parts[f.part].size;
+            })};
+            out += fmt::format(".{}", field->name);
+            first += field->offset;
+            part = field->part;
+        }
+        return out;
+    }
+
+    // The parts of a binding in `within` that some path here leaves unwritten, as `.a`, `[2]`
+    [[nodiscard]] auto missing_fields(usize                          binding,
+                                      const field_set&               written,
+                                      const stdx::option<field_set>& within = stdx::none)
+        -> std::string {
+        constexpr usize SHOWN{3};
+        const auto missing{field_set::without(within ? *within : all_leaves(binding), written)};
         std::vector<std::string> names;
-        for (usize i{0}; i < leaves.size(); ++i) {
-            if ((written & (u64{1} << i)) == 0) {
-                names.emplace_back(fmt::format("`{}`", spelled(leaves[i].path)));
+        for (const auto& r : missing.ranges()) {
+            for (auto leaf{r.lo}; leaf < r.hi && names.size() < SHOWN; ++leaf) {
+                names.emplace_back(fmt::format("`{}`", leaf_name(binding, leaf)));
             }
         }
-        const auto more{names.size() > SHOWN ? names.size() - SHOWN : 0};
-        names.resize(std::min(names.size(), SHOWN));
-        auto out{fmt::format("{}", fmt::join(names, ", "))};
+        const auto more{missing.size() - names.size()};
+        auto       out{fmt::format("{}", fmt::join(names, ", "))};
         if (more != 0) { out += fmt::format(" and {} more", more); }
         return out;
     }
@@ -952,15 +1216,21 @@ class definedness {
         if (held.is == status::DEFINED || held.moved) { return; }
         // Only a struct's own fields are tracked, not an array's `len` or a method
         const auto needed{leaves_at(place.binding, place.path, true)};
-        if (needed == 0 || (needed & ~held.written) == 0) { return; }
+        if (needed.empty() || held.written.contains(needed)) { return; }
         if (!reported_.insert(at).second) { return; }
 
         const auto name{fmt::format("{}{}", name_of(place.binding), spelled(place.path))};
-        const auto message{held.is == status::UNDEFINED
-                               ? fmt::format("'{}' is read here, but it holds no value yet", name)
-                               : fmt::format("'{}' is read here, but some paths to this read "
-                                             "leave it without a value",
-                                             name)};
+        const bool at_runtime{std::ranges::any_of(place.path, &path_step::runtime_index)};
+        const auto message{
+            at_runtime ? fmt::format("'{}' reads an element at a runtime index, but not every path "
+                                     "to it writes {}",
+                                     name,
+                                     missing_fields(place.binding, held.written, needed))
+            : held.is == status::UNDEFINED
+                ? fmt::format("'{}' is read here, but it holds no value yet", name)
+                : fmt::format("'{}' is read here, but some paths to this read leave it without a "
+                              "value",
+                              name)};
         DISCARD(a_.comp_.report(a_.u_,
                                 mod_.src_of(at),
                                 sema::error::READ_OF_UNDEFINED,
@@ -997,7 +1267,7 @@ class definedness {
     [[nodiscard]] auto whole_read_message(usize binding, const binding_state& held) -> std::string {
         const auto name{name_of(binding)};
         const bool every_path{held.is == status::UNDEFINED};
-        if (held.written == 0) {
+        if (held.written.empty()) {
             return every_path ? fmt::format("'{}' is read here, but it holds no value yet", name)
                               : fmt::format("'{}' is read here, but some paths to this read "
                                             "leave it without a value",
@@ -1129,7 +1399,100 @@ class definedness {
             head = std::move(next);
         }
 
+        // A loop that runs to its end has written every element of an array it fills
+        if (const auto filled{filled_by(inst)}; filled && head) { write_part(*filled, *head); }
         return join(walk(else_body, head), take(breaks_, inst));
+    }
+
+    // The array a `for` over exactly `0..len` fills, writing `a[i]` before anything else each pass
+    [[nodiscard]] auto filled_by(inst_id loop) const -> stdx::option<field_place> {
+        auto rec{a_.record(loop)};
+        rec.skip_str().skip_u32();
+        const auto iterables{rec.refs_field()};
+        const auto body{rec.body_field()};
+        if (breaks_out_of(body, loop)) { return stdx::none; }
+
+        std::vector<std::pair<ref, u32>> counters;
+        for (const auto inst : body) {
+            const auto t{mod_.tag_of(inst)};
+            if (t == tag::bind) {
+                auto bound{a_.record(inst)};
+                bound.skip_str();
+                counters.emplace_back(inst_ref(inst), bound.u32_field());
+                continue;
+            }
+            if (t == tag::store) {
+                if (auto place{element_filled(inst, iterables, counters)}) { return place; }
+            }
+            // Anything that may jump or branch can skip the write
+            bool nested{false};
+            each_operand(inst, [](ref) {}, [&](gsl::span<const inst_id>) { nested = true; });
+            if (nested || t == tag::repeat || t == tag::break_to || t == tag::ret ||
+                t == tag::ret_value) {
+                return stdx::none;
+            }
+        }
+        return stdx::none;
+    }
+
+    // The array `store` writes at a counter of a range over its whole length
+    [[nodiscard]] auto element_filled(inst_id                              store,
+                                      gsl::span<const ref>                 iterables,
+                                      gsl::span<const std::pair<ref, u32>> counters) const
+        -> stdx::option<field_place> {
+        const auto element{as_inst(mod_.data_of(store).bin.lhs)};
+        if (!element || mod_.tag_of(*element) != tag::elem_ptr) { return stdx::none; }
+        auto       rec{a_.record(*element)};
+        const auto array{*rec.ref_field()};
+        const auto index{*rec.ref_field()};
+        const auto counter{std::ranges::find(counters, index, &std::pair<ref, u32>::first)};
+        if (counter == counters.end() || counter->second >= iterables.size()) { return stdx::none; }
+
+        // The counter's range runs `0..len` forward, one element at a time
+        const auto range{as_inst(iterables[counter->second])};
+        if (!range || mod_.tag_of(*range) != tag::range) { return stdx::none; }
+        auto       bounds{a_.record(*range)};
+        const auto lo{*bounds.ref_field()};
+        const auto hi{*bounds.ref_field()};
+        const auto arr{type_held(array)};
+        const auto shape{arr ? arr->get_data().as_opt<sema::types::array>() : stdx::none};
+        const bool inclusive{(bounds.u32_field() & flags::INCLUSIVE) != 0};
+        if (inclusive || constant_index(lo) != usize{0} || !shape ||
+            constant_index(hi) != shape->len) {
+            return stdx::none;
+        }
+
+        if (const auto binding{tracked(array)}) {
+            return field_place{.binding = *binding, .path = {}};
+        }
+        auto place{field_place_of(array)};
+        if (!place || std::ranges::any_of(place->path, &path_step::runtime_index)) {
+            return stdx::none;
+        }
+        return place;
+    }
+
+    // Whether a `break` anywhere in `body` leaves `loop`
+    [[nodiscard]] auto breaks_out_of(gsl::span<const inst_id> body, inst_id loop) const -> bool {
+        for (const auto inst : body) {
+            const auto& d{mod_.data_of(inst)};
+            if (mod_.tag_of(inst) == tag::break_to && as_inst(d.bin.lhs) == loop) { return true; }
+            bool found{false};
+            each_operand(
+                inst,
+                [](ref) {},
+                [&](gsl::span<const inst_id> nested) {
+                    found = found || breaks_out_of(nested, loop);
+                });
+            if (found) { return true; }
+        }
+        return false;
+    }
+
+    // A write of a whole binding or of one of its parts
+    auto write_part(const field_place& place, bindings& state) -> void {
+        if (!place.path.empty()) { return write_field(place, state); }
+        if (!state[place.binding].moved) { fill(place.binding, state); }
     }
 
     [[nodiscard]] auto match(inst_id inst, bindings state) -> flow_state {
@@ -1168,11 +1531,15 @@ class definedness {
     bool                                                  copies_matter_{false};
     // What follows the instruction being stepped in its body
     gsl::span<const inst_id> rest_;
-    // Each struct binding's leaf fields, whose bits a binding's `written` mask holds
-    ankerl::unordered_dense::map<usize, std::vector<leaf_field>> leaves_;
+    // How each binding tracked by its parts numbers its leaves, which `written` sets hold
+    ankerl::unordered_dense::map<usize, layout> layouts_;
+    // The arrays of each binding that a write at a known index reaches, by their path
+    ankerl::unordered_dense::map<usize, std::vector<field_path>> indexed_;
+    // The arrays of each binding that a write at a runtime index reaches
+    ankerl::unordered_dense::map<usize, std::vector<field_path>> runtime_indexed_;
     // A by-value read of a move-only part and the binding it reads, until its use is seen
-    stdx::option<std::pair<inst_id, ref>>        pending_part_;
-    u32                                          comptime_depth_;
+    stdx::option<std::pair<inst_id, ref>> pending_part_;
+    u32                                   comptime_depth_;
 };
 
 auto analyzer::check_definedness(gsl::span<const inst_id> body, bool evaluated) -> void {
