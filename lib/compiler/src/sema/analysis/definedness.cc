@@ -56,6 +56,7 @@ enum class load_use : u8 {
 using bindings = std::vector<binding_state>;
 // None where no path arrives, as after a `return`
 using flow_state = stdx::option<bindings>;
+using pending = ankerl::unordered_dense::map<inst_id, flow_state>;
 
 [[nodiscard]] auto same(const flow_state& a, const flow_state& b) -> bool {
     if (!a || !b) { return !a && !b; }
@@ -861,8 +862,6 @@ class definedness {
         }
         return state;
     }
-
-    using pending = ankerl::unordered_dense::map<inst_id, flow_state>;
 
     static auto leave(pending& jumps, inst_id target, bindings state) -> void {
         auto& arrived{jumps[target]};

@@ -138,8 +138,7 @@ pub const Unwrappable = interface {
     pub const branch = fn(&mut? self): Flow(&mut? Output, Residual);
 };
 
-/// Interface for types that duplicate themselves on purpose, which a move-only type can't do by
-/// being copied.
+/// Interface for types that duplicate themselves on purpose.
 pub const Clone = interface {
     /// What a clone needs, such as an allocator. `void` for a type that needs nothing.
     Context: type;
@@ -161,8 +160,8 @@ pub const mem_replace = fn(
     return old;
 };
 
-/// Reads the value out of `place` without putting one back. The caller must treat `place` as
-/// holding nothing until it is written again, as a container does with a slot it gives up.
+/// Reads the value out of `place` without putting one back.
+/// The caller must treat `place` as holding nothing until it is written again.
 pub const mem_read = fn(place: &auto): @typeInfo(@TypeOf(place)).reference.child {
     return *place;
 };

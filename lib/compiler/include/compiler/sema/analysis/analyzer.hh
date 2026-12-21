@@ -96,8 +96,6 @@ class definedness;
 
 // Analyzes one body: a function's runtime body, or a comptime body such as a declaration's value
 class analyzer {
-    friend class definedness;
-
   private:
     // The first item of a `where` clause an analysis doesn't satisfy
     struct where_failure {
@@ -2912,6 +2910,8 @@ class analyzer {
     ankerl::unordered_dense::map<inst_id, inst_id> early_breaks_;
     // This body's number among the analyses that type expressions for the index
     stdx::option<u32> index_pass_;
+
+    friend class definedness;
 };
 
 } // namespace ghoti::sema::analysis

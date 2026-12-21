@@ -893,10 +893,10 @@ auto is_pinned(const type& t) noexcept -> bool {
 
 namespace {
 
-// One step toward the move-only value `t` holds: its name in `t`, and the part's type
+// One step toward the move-only value `t` holds
 struct held_part {
-    std::string step;
-    const type& part;
+    std::string step; // its name in `t`
+    const type& part; // the part's type
 };
 
 // Marked `@[move_only]`, or pinned where it is as a frame or a `@[pinned]` struct is
