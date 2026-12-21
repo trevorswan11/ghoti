@@ -17,7 +17,8 @@ templ SyntaxMovesPage() {
 		<li>
 			A read is a by-value use of the whole local: copying, passing, returning or comparing it
 			<ul>
-				<li><code>&amp;x</code>, <code>x.field</code>, <code>x[i]</code> and <code>_ = x</code> are not reads</li>
+				<li><code>&amp;x</code>, <code>x[i]</code> and <code>_ = x</code> are not reads</li>
+				<li>Reading a field by value, <code>x.field</code>, is a read of that field only</li>
 			</ul>
 		</li>
 		<li>
@@ -27,7 +28,15 @@ templ SyntaxMovesPage() {
 				<li>A <code>for</code> that captures its elements by <code>&amp;mut</code>, a memory builtin's destination, and an <code>asm</code> output</li>
 			</ul>
 		</li>
-		<li>Writing a field or an element reads nothing and defines nothing. To build a value in pieces, start from a literal that says which parts are undefined</li>
+		<li>
+			A struct is defined field by field: once every path has written each of its fields, nested ones included, the whole struct is defined
+			<ul>
+				<li>A field counts as written when it is assigned, whole or field by field, borrowed by <code>&amp;mut</code>, or the receiver of a <code>&amp;mut self</code> method</li>
+				<li>Reading a written field is fine before the rest are, and reading one no path has written yet is <code>READ_OF_UNDEFINED</code></li>
+				<li>A read of the whole struct before then names the fields some path leaves unwritten</li>
+			</ul>
+		</li>
+		<li>Writing an element of an array defines nothing, since its index is usually only known at runtime. Fill an array whole, through a mutable borrow, or start from <code>{ "@splat(undefined)" }</code></li>
 		<li>Module-level variables and <code>comptime let mut</code> are not tracked. Compile-time memory reports a read of an undefined element when it happens</li>
 		<li>Code that only runs at compile time is checked the same way, a module-level block and a function that returns a type included</li>
 		<li>A safe build fills an undefined local with <code>0xaa</code> bytes, so a stale read through a pointer stands out</li>
@@ -42,7 +51,11 @@ let mut buf: [64]u8 = undefined;
 fill(&mut buf);              // a mutable borrow defines it
 return buf;
 
-let mut p: Point = .{ .x = 0, .y = undefined };
+let mut p: Point = undefined;
+p.x = 1;
+p.y = 2;                     // every field written: 'p' is defined
+return p;
+
 let mut squares: [4]u32 = @splat(undefined);
 for (0..4) |i| { squares[i] = @intCast(i * i); }` }
 		</code>
