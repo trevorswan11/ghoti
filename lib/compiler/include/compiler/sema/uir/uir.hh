@@ -19,7 +19,7 @@
 #include "compiler/ast/handle.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/ast/kind.hh"
-#include "compiler/sema/error.hh"
+#include "compiler/module/sema/error.hh"
 
 namespace ghoti::sema::uir {
 

@@ -16,7 +16,7 @@
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/overlay_loader.hh"
-#include "compiler/sema/error.hh"
+#include "compiler/module/sema/error.hh"
 #include "compiler/sema/type.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/json.hh"

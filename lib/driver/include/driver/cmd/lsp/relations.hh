@@ -10,7 +10,7 @@
 
 #include "compiler/ast/id.hh"
 #include "compiler/module/module.hh"
-#include "compiler/sema/index.hh"
+#include "compiler/module/sema/index.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "support/diagnostic.hh"
 

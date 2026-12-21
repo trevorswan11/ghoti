@@ -9,7 +9,7 @@
 
 #include "compiler/ip/pool.hh"
 #include "compiler/module/memory_loader.hh"
-#include "compiler/sema/error.hh"
+#include "compiler/module/sema/error.hh"
 #include "compiler/sema/type.hh"
 #include "helpers/analysis.hh"
 #include "helpers/analysis_run.hh"

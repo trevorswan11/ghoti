@@ -9,7 +9,7 @@
 
 #include "compiler/codegen/llvm_scope.hh"
 #include "compiler/codegen/opt_level.hh"
-#include "compiler/sema/error.hh"
+#include "compiler/module/sema/error.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"

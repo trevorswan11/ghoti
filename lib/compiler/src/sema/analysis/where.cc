@@ -12,12 +12,12 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
+#include "compiler/module/sema/error.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/type/conversions.hh"
 #include "compiler/sema/type/kinds.hh"

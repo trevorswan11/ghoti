@@ -8,7 +8,7 @@
 #include <stdx/utility.hh>
 
 #include "compiler/module/memory_loader.hh"
-#include "compiler/sema/error.hh"
+#include "compiler/module/sema/error.hh"
 #include "helpers/analysis.hh"
 #include "helpers/sema.hh"
 

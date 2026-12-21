@@ -7,7 +7,7 @@
 #include <catch2/generators/catch_generators_range.hpp>
 #include <fmt/format.h>
 
-#include "compiler/sema/error.hh"
+#include "compiler/module/sema/error.hh"
 #include "helpers/astgen.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"

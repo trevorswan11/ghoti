@@ -19,7 +19,7 @@
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
-#include "compiler/sema/error.hh"
+#include "compiler/module/sema/error.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/syntax/token.hh"
 #include "compiler/syntax/token_type.hh"

@@ -15,7 +15,7 @@
 #include "compiler/gir/dumper.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
-#include "compiler/sema/error.hh"
+#include "compiler/module/sema/error.hh"
 #include "compiler/sema/sema.hh"
 #include "compiler/sema/type.hh"
 #include "helpers/analysis.hh"

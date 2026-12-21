@@ -1,4 +1,4 @@
-#include "compiler/sema/index.hh"
+#include "compiler/module/sema/index.hh"
 
 #include <algorithm>
 #include <iterator>

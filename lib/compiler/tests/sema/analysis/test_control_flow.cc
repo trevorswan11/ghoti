@@ -11,7 +11,7 @@
 
 #include "compiler/gir/instruction.hh"
 #include "compiler/module/memory_loader.hh"
-#include "compiler/sema/error.hh"
+#include "compiler/module/sema/error.hh"
 #include "helpers/analysis.hh"
 #include "helpers/astgen.hh"
 #include "helpers/common.hh"

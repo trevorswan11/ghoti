@@ -11,7 +11,7 @@
 #include "compiler/ast/primitive.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
-#include "compiler/sema/index.hh"
+#include "compiler/module/sema/index.hh"
 #include "compiler/sema/type.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/references.hh"

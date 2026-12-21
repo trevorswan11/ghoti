@@ -20,7 +20,7 @@
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/segment.hh"
 #include "compiler/ip/index.hh"
-#include "compiler/sema/side_tables.hh"
+#include "compiler/module/sema/side_tables.hh"
 #include "compiler/sema/type.hh"
 
 namespace ghoti::mod { struct module_t; } // namespace ghoti::mod

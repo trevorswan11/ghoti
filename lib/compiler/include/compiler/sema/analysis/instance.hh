@@ -13,8 +13,8 @@
 #include "compiler/ast/id.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/ip/index.hh"
+#include "compiler/module/sema/side_tables.hh"
 #include "compiler/sema/analysis/operand.hh"
-#include "compiler/sema/side_tables.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
 

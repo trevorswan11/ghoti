@@ -13,7 +13,7 @@
 #include "compiler/ast/id.hh"
 #include "compiler/ast/kind.hh"
 #include "compiler/module/module.hh"
-#include "compiler/sema/index.hh"
+#include "compiler/module/sema/index.hh"
 #include "compiler/sema/type.hh"
 #include "support/diagnostic.hh"
 

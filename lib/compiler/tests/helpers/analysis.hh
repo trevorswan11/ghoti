@@ -16,10 +16,10 @@
 #include "compiler/codegen/target.hh"
 #include "compiler/module/memory_loader.hh"
 #include "compiler/module/module.hh"
+#include "compiler/module/sema/error.hh"
 #include "compiler/module/source_loader.hh"
 #include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/context.hh"
-#include "compiler/sema/error.hh"
 #include "compiler/sema/sema.hh"
 #include "compiler/sema/warnings.hh"
 

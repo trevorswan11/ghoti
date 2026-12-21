@@ -15,8 +15,8 @@
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/handle.hh"
 #include "compiler/ast/statement.hh"
+#include "compiler/module/sema/error.hh"
 #include "compiler/sema/astgen/internal.hh"
-#include "compiler/sema/error.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "support/diagnostic.hh"
 

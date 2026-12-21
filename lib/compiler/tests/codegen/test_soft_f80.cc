@@ -11,7 +11,7 @@
 #include "compiler/codegen/runtime_libcalls.hh"
 #include "compiler/codegen/soft_f80.hh"
 #include "compiler/codegen/target.hh"
-#include "compiler/sema/error.hh"
+#include "compiler/module/sema/error.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"

@@ -6,7 +6,7 @@
 #include <ankerl/unordered_dense.h>
 #include <catch2/catch_test_macros.hpp>
 
-#include "compiler/sema/error.hh"
+#include "compiler/module/sema/error.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/type/names.hh"
 #include "helpers/analysis_run.hh"

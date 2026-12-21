@@ -13,7 +13,7 @@
 #include "compiler/module/file_loader.hh"
 #include "compiler/module/memory_loader.hh"
 #include "compiler/module/module.hh"
-#include "compiler/sema/error.hh"
+#include "compiler/module/sema/error.hh"
 #include "ghoti/config.h"
 #include "helpers/common.hh"
 #include "support/tempfile.hh"

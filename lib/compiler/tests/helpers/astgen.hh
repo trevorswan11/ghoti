@@ -11,9 +11,9 @@
 
 #include "compiler/module/memory_loader.hh"
 #include "compiler/module/module.hh"
+#include "compiler/module/sema/error.hh"
 #include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/cfg_evaluator.hh"
-#include "compiler/sema/error.hh"
 #include "helpers/sema.hh"
 
 namespace ghoti::tests::helpers {

@@ -4,7 +4,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 
-#include "compiler/sema/error.hh"
+#include "compiler/module/sema/error.hh"
 
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"

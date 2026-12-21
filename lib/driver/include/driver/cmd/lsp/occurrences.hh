@@ -5,7 +5,7 @@
 #include <gsl/span>
 
 #include "compiler/module/module.hh"
-#include "compiler/sema/index.hh"
+#include "compiler/module/sema/index.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/relations.hh"

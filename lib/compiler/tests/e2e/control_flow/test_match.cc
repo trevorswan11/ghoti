@@ -6,7 +6,7 @@
 #include "compiler/arena.hh"
 #include "compiler/ast/ast.hh"
 #include "compiler/ast/parser.hh"
-#include "compiler/sema/error.hh"
+#include "compiler/module/sema/error.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 

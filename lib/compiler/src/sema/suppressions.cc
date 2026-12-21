@@ -13,7 +13,7 @@
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
 
-#include "compiler/sema/error.hh"
+#include "compiler/module/sema/error.hh"
 #include "compiler/sema/warnings.hh"
 #include "compiler/syntax/lexer.hh"
 #include "compiler/syntax/token_type.hh"

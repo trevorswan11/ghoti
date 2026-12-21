@@ -9,7 +9,7 @@
 
 #include "compiler/module/module.hh"
 #include "compiler/module/overlay_loader.hh"
-#include "compiler/sema/index.hh"
+#include "compiler/module/sema/index.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/relations.hh"

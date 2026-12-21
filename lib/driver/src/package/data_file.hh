@@ -20,8 +20,8 @@
 #include "compiler/ip/pool.hh"
 #include "compiler/module/file_loader.hh"
 #include "compiler/module/module.hh"
+#include "compiler/module/sema/error.hh"
 #include "compiler/sema/context.hh"
-#include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
 #include "driver/clap/error.hh"
 

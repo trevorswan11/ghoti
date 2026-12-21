@@ -6,7 +6,7 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/sema/error.hh"
+#include "compiler/module/sema/error.hh"
 
 namespace ghoti::sema {
 

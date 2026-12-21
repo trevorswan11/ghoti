@@ -21,8 +21,8 @@
 #include "compiler/gir/segment.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
+#include "compiler/module/sema/side_tables.hh"
 #include "compiler/sema/alignment.hh"
-#include "compiler/sema/side_tables.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/syntax/keywords.hh"
 

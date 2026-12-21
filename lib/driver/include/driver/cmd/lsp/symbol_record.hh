@@ -5,7 +5,7 @@
 
 #include <stdx/option.hh>
 
-#include "compiler/sema/index.hh"
+#include "compiler/module/sema/index.hh"
 #include "compiler/sema/type.hh"
 
 namespace ghoti::lsp {

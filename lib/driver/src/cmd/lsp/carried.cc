@@ -12,9 +12,9 @@
 #include "compiler/ast/ast.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/module/module.hh"
+#include "compiler/module/sema/error.hh"
+#include "compiler/module/sema/index.hh"
 #include "compiler/module/text_shift.hh"
-#include "compiler/sema/error.hh"
-#include "compiler/sema/index.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {

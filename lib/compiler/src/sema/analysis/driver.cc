@@ -36,6 +36,7 @@
 #include "compiler/gir/place.hh"
 #include "compiler/gir/verifier.hh" // IWYU pragma: keep
 #include "compiler/ip/index.hh"
+#include "compiler/module/sema/error.hh"
 #include "compiler/module/stdlib.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/c_header.hh"
@@ -48,7 +49,6 @@
 #include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/cfg_evaluator.hh"
 #include "compiler/sema/context.hh"
-#include "compiler/sema/error.hh"
 #include "compiler/sema/peer_type.hh"
 #include "compiler/sema/sema.hh"
 #include "compiler/sema/suppressions.hh"

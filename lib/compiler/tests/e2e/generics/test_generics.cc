@@ -6,7 +6,7 @@
 #include <fmt/format.h>
 
 #include "compiler/module/module.hh"
-#include "compiler/sema/error.hh"
+#include "compiler/module/sema/error.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 

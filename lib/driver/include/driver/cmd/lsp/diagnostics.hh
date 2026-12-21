@@ -8,7 +8,7 @@
 #include <stdx/option.hh>
 
 #include "compiler/module/module.hh"
-#include "compiler/sema/error.hh"
+#include "compiler/module/sema/error.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "support/diagnostic.hh"
 #include "support/source_file.hh"

@@ -8,7 +8,7 @@
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
-#include "compiler/sema/index.hh"
+#include "compiler/module/sema/index.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/type/names.hh"
 #include "driver/cmd/lsp/completion_context.hh"

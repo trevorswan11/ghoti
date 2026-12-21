@@ -21,7 +21,7 @@
 #include "compiler/gir/module.hh" // IWYU pragma: keep
 #include "compiler/module/memory_loader.hh"
 #include "compiler/module/module.hh"
-#include "compiler/sema/error.hh"
+#include "compiler/module/sema/error.hh"
 #include "compiler/syntax/error.hh"
 #include "fmt/base.h"
 #include "helpers/analysis.hh"

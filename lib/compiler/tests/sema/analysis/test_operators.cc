@@ -4,7 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "compiler/module/module.hh"
-#include "compiler/sema/error.hh"
+#include "compiler/module/sema/error.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
 

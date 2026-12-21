@@ -9,7 +9,7 @@
 #include <fmt/format.h>
 #include <stdx/types.hh>
 
-#include "compiler/sema/error.hh"
+#include "compiler/module/sema/error.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/type/conversions.hh"
 #include "helpers/codegen.hh"

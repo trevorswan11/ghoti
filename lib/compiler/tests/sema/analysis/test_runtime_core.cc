@@ -6,7 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "compiler/gir/dumper.hh"
-#include "compiler/sema/error.hh"
+#include "compiler/module/sema/error.hh"
 #include "helpers/analysis.hh"
 
 namespace ghoti::tests {

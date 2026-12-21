@@ -3,7 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "compiler/module/memory_loader.hh"
-#include "compiler/sema/error.hh"
+#include "compiler/module/sema/error.hh"
 #include "helpers/analysis.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"

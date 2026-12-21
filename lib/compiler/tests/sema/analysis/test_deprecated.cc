@@ -9,7 +9,7 @@
 #include <stdx/utility.hh>
 
 #include "compiler/module/memory_loader.hh"
-#include "compiler/sema/error.hh"
+#include "compiler/module/sema/error.hh"
 #include "compiler/sema/warnings.hh"
 #include "helpers/analysis.hh"
 #include "helpers/analysis_run.hh"

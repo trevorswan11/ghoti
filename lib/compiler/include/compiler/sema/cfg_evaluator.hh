@@ -20,8 +20,8 @@
 #include "compiler/ast/statement.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/module/module.hh"
+#include "compiler/module/sema/error.hh"
 #include "compiler/sema/context.hh"
-#include "compiler/sema/error.hh"
 #include "compiler/syntax/token_type.hh"
 
 namespace ghoti::sema {

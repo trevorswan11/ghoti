@@ -5,7 +5,7 @@
 #include <fmt/format.h>
 #include <stdx/option.hh>
 
-#include "compiler/sema/error.hh"
+#include "compiler/module/sema/error.hh"
 #include "helpers/gir.hh"
 #include "helpers/sema.hh"
 

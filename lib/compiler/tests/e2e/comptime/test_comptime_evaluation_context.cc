@@ -2,7 +2,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "compiler/sema/error.hh"
+#include "compiler/module/sema/error.hh"
 
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"

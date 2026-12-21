@@ -6,7 +6,7 @@
 #include <fmt/ranges.h>
 #include <stdx/types.hh>
 
-#include "compiler/sema/error.hh"
+#include "compiler/module/sema/error.hh"
 #include "helpers/analysis_run.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"

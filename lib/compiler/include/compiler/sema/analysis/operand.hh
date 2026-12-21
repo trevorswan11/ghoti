@@ -15,9 +15,9 @@
 #include "compiler/gir/instruction.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/module/module.hh"
+#include "compiler/module/sema/side_tables.hh"
 #include "compiler/sema/alignment.hh"
 #include "compiler/sema/analysis/result.hh" // IWYU pragma: keep
-#include "compiler/sema/side_tables.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/sema/valid_range.hh"

@@ -18,9 +18,9 @@
 
 #include "compiler/module/file_loader.hh"
 #include "compiler/module/memory_loader.hh"
+#include "compiler/module/sema/error.hh"
 #include "compiler/module/stdlib.hh"
 #include "compiler/sema/context.hh"
-#include "compiler/sema/error.hh"
 #include "compiler/sema/std_names.hh"
 #include "helpers/analysis.hh"
 #include "helpers/common.hh"

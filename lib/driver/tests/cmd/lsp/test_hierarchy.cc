@@ -12,7 +12,7 @@
 
 #include "compiler/module/module.hh"
 #include "compiler/module/overlay_loader.hh"
-#include "compiler/sema/index.hh"
+#include "compiler/module/sema/index.hh"
 #include "driver/cmd/lsp/document_symbols.hh"
 #include "driver/cmd/lsp/hierarchy.hh"
 #include "driver/cmd/lsp/json.hh"

@@ -9,12 +9,12 @@
 #include <stdx/types.hh>
 
 #include "compiler/ip/index.hh"
+#include "compiler/module/sema/side_tables.hh"
 #include "compiler/sema/alignment.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/side_tables.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/sema/valid_range.hh"
