@@ -28,14 +28,12 @@
 #include "support/counter.hh"
 #include "support/diagnostic.hh"
 
-namespace ghoti::ast { class AST; } // namespace ghoti::ast
-
-namespace ghoti::syntax {
+namespace ghoti::ast {
 
 class parser {
   public:
-    using prefix_fn = stdx::result<ast::expr_handle, diagnostic> (*)(parser&);
-    using infix_fn  = stdx::result<ast::expr_handle, diagnostic> (*)(parser&, ast::expr_handle);
+    using prefix_fn = stdx::result<expr_handle, syntax::diagnostic> (*)(parser&);
+    using infix_fn  = stdx::result<expr_handle, syntax::diagnostic> (*)(parser&, expr_handle);
 
     class checkpoint {
       public:
@@ -49,15 +47,15 @@ class parser {
               expression_errors_{parser.expression_errors_} {}
 
       private:
-        lexer::snapshot snapshot_;
-        token_t         current_;
-        token_t         peek_;
-        usize           pending_docs_len_;
-        usize           pending_module_docs_len_;
-        usize           delimiter_depth_;
-        usize           synthesized_len_;
-        usize           recovered_len_;
-        usize           expression_errors_;
+        syntax::lexer::snapshot snapshot_;
+        syntax::token_t         current_;
+        syntax::token_t         peek_;
+        usize                   pending_docs_len_;
+        usize                   pending_module_docs_len_;
+        usize                   delimiter_depth_;
+        usize                   synthesized_len_;
+        usize                   recovered_len_;
+        usize                   expression_errors_;
 
         friend class parser;
     };
@@ -86,7 +84,7 @@ class parser {
     // params in a `const`-declared function (a nested literal gets its own frame)
     struct compile_time_read {
         std::string_view name;
-        ast::node_id     at;
+        node_id          at;
         bool             in_const_initializer;
     };
 
@@ -254,23 +252,27 @@ class parser {
 
     // Advances the parser, returning the resulting current token.
     // This is a no-op at end of stream.
-    auto advance(u8 times = 1) noexcept -> const token_t&;
+    auto advance(u8 times = 1) noexcept -> const syntax::token_t&;
 
     // Fills the AST with the parser's output, clearing it before use
-    auto consume(ast::AST& ast, ghoti::arena& arena) -> diagnostics;
+    auto consume(AST& ast, ghoti::arena& arena) -> syntax::diagnostics;
 
-    [[nodiscard]] auto get_current_token() const noexcept -> const token_t& {
+    [[nodiscard]] auto get_current_token() const noexcept -> const syntax::token_t& {
         return current_token_;
     }
-    [[nodiscard]] auto get_peek_token() const noexcept -> const token_t& { return peek_token_; }
+    [[nodiscard]] auto get_peek_token() const noexcept -> const syntax::token_t& {
+        return peek_token_;
+    }
 
     // Args failing both expr and type parses report here rather than reparsing each level
-    [[nodiscard]] auto failed_argument(const token_t& start) const -> stdx::option<diagnostic> {
+    [[nodiscard]] auto failed_argument(const syntax::token_t& start) const
+        -> stdx::option<syntax::diagnostic> {
         const auto found{failed_arguments_.find(start.slice.data())};
         if (found == failed_arguments_.end()) { return stdx::none; }
         return found->second;
     }
-    auto note_failed_argument(const token_t& start, const diagnostic& error) -> void {
+    auto note_failed_argument(const syntax::token_t& start, const syntax::diagnostic& error)
+        -> void {
         failed_arguments_.insert_or_assign(start.slice.data(), error);
     }
     [[nodiscard]] auto in_pattern() const noexcept -> bool { return in_pattern_; }
@@ -278,120 +280,121 @@ class parser {
     // A name for a value a destructuring takes apart, which no source can spell
     [[nodiscard]] auto next_hidden_name() -> std::string_view;
 
-    [[nodiscard]] auto current_token_is(token_type_t t) const noexcept -> bool {
+    [[nodiscard]] auto current_token_is(syntax::token_type_t t) const noexcept -> bool {
         return current_token_.type == t;
     }
     // Whether the peeked token ends an open type expression at its own bracket depth
     [[nodiscard]] auto ends_type_expression() const noexcept -> bool;
-    [[nodiscard]] auto peek_token_is(token_type_t t) const noexcept -> bool {
+    [[nodiscard]] auto peek_token_is(syntax::token_type_t t) const noexcept -> bool {
         return peek_token_.type == t;
     }
 
     // Advances the cursor tokens only if the expected token type matches the actual peek token.
-    [[nodiscard]] auto expect_peek(token_type_t expected) -> stdx::result<void, diagnostic>;
+    [[nodiscard]] auto expect_peek(syntax::token_type_t expected)
+        -> stdx::result<void, syntax::diagnostic>;
 
     // Checks for a semicolon in either the current or peak token and advances state accordingly
     //
     // Only use this over `expect_peek` when a potentially-block expr has just been parsed
-    [[nodiscard]] auto expect_semicolon() -> stdx::result<void, diagnostic>;
+    [[nodiscard]] auto expect_semicolon() -> stdx::result<void, syntax::diagnostic>;
 
     // Indiscriminately returns an error citing the peek token.
-    [[nodiscard]] auto peek_error(token_type_t expected) -> diagnostic;
+    [[nodiscard]] auto peek_error(syntax::token_type_t expected) -> syntax::diagnostic;
 
     [[nodiscard]] auto get_current_precedence() const noexcept
-        -> std::pair<bind_precedence, stdx::option<binding>>;
+        -> std::pair<syntax::bind_precedence, stdx::option<syntax::binding>>;
     // The peek token's precedence, where a `++` nothing can follow is a postfix increment
-    [[nodiscard]] auto peek_binding_precedence() -> bind_precedence;
+    [[nodiscard]] auto peek_binding_precedence() -> syntax::bind_precedence;
     // Whether the `++` at the peek token has no expression after it, so it increments
     [[nodiscard]] auto plus_plus_ends_expression() -> bool;
     // Whether the peek token is a `with` followed by `.{`, which `with` only is as an operator
     [[nodiscard]] auto peek_is_with() -> bool;
     [[nodiscard]] auto get_peek_precedence() const noexcept
-        -> std::pair<bind_precedence, stdx::option<binding>>;
+        -> std::pair<syntax::bind_precedence, stdx::option<syntax::binding>>;
 
-    [[nodiscard]] auto parse_statement(semicolon_behavior behavior = semicolon_behavior::REQUIRE)
-        -> stdx::result<ast::stmt_handle, diagnostic>;
-    [[nodiscard]] auto parse_expression(bind_precedence precedence = bind_precedence::LOWEST)
-        -> stdx::result<ast::expr_handle, diagnostic>;
+    [[nodiscard]] auto
+    parse_statement(syntax::semicolon_behavior behavior = syntax::semicolon_behavior::REQUIRE)
+        -> stdx::result<stmt_handle, syntax::diagnostic>;
+    [[nodiscard]] auto
+    parse_expression(syntax::bind_precedence precedence = syntax::bind_precedence::LOWEST)
+        -> stdx::result<expr_handle, syntax::diagnostic>;
 
     // Assumes that the current token is looking at the start of the expression.
     // The resulting statement can only be a jump, block, or expression statement.
-    [[nodiscard]] auto
-    parse_restricted_statement(error              error,
-                               semicolon_behavior behavior = semicolon_behavior::REQUIRE)
-        -> stdx::result<ast::stmt_handle, diagnostic>;
+    [[nodiscard]] auto parse_restricted_statement(
+        syntax::error              error,
+        syntax::semicolon_behavior behavior = syntax::semicolon_behavior::REQUIRE)
+        -> stdx::result<stmt_handle, syntax::diagnostic>;
 
     // Parses a restricted statement only if an else token is currently looked at.
-    [[nodiscard]] auto
-    try_parse_restricted_alternate(error              error,
-                                   semicolon_behavior behavior = semicolon_behavior::REQUIRE)
-        -> stdx::result<stdx::option<ast::stmt_handle>, diagnostic>;
+    [[nodiscard]] auto try_parse_restricted_alternate(
+        syntax::error              error,
+        syntax::semicolon_behavior behavior = syntax::semicolon_behavior::REQUIRE)
+        -> stdx::result<stdx::option<stmt_handle>, syntax::diagnostic>;
 
     // Parses the `( <predicate> )` of a `@cfg` arm. Assumes the current token is `@cfg`
     // and leaves the current token on the `)`
-    [[nodiscard]] auto parse_cfg_predicate() -> stdx::result<ast::expr_handle, diagnostic>;
+    [[nodiscard]] auto parse_cfg_predicate() -> stdx::result<expr_handle, syntax::diagnostic>;
     // Whether `token` starts the file's first statement, the one place `@cfg(...);` may stand
-    [[nodiscard]] auto starts_file(const token_t& token) const noexcept -> bool {
+    [[nodiscard]] auto starts_file(const syntax::token_t& token) const noexcept -> bool {
         return first_statement_ && first_statement_->first == token.line &&
                first_statement_->second == token.column;
     }
 
-    static auto get_prefix_fn_opt(token_type_t tt) noexcept -> stdx::option<prefix_fn>;
-    static auto get_poll_infix_fn_opt(token_type_t tt) noexcept -> stdx::option<infix_fn>;
+    static auto get_prefix_fn_opt(syntax::token_type_t tt) noexcept -> stdx::option<prefix_fn>;
+    static auto get_poll_infix_fn_opt(syntax::token_type_t tt) noexcept -> stdx::option<infix_fn>;
 
-    [[nodiscard]] auto get_ast() noexcept -> ast::AST& { return *ast_; }
+    [[nodiscard]] auto get_ast() noexcept -> AST& { return *ast_; }
 
     // Attaches any pending `///` lines sitting directly above `name` and below `floor_line`, or
     // trailing on its line or the member's last line `end_line`
-    auto attach_member_doc(ast::identifier_handle name, usize floor_line, usize end_line = 0)
-        -> void;
+    auto attach_member_doc(identifier_handle name, usize floor_line, usize end_line = 0) -> void;
 
-    template <ast::NodeData N> [[nodiscard]] constexpr auto get_node(ast::node_id id) -> const N& {
+    template <NodeData N> [[nodiscard]] constexpr auto get_node(node_id id) -> const N& {
         return ast_->get_as<N>(id);
     }
 
-    [[nodiscard]] auto get_location_of(ast::node_id id) -> source_location;
-    [[nodiscard]] auto get_location_of(ast::explicit_type_id id) -> source_location;
-    [[nodiscard]] auto get_span_of(ast::node_id id) -> source_span;
-    [[nodiscard]] auto get_span_of(ast::explicit_type_id id) -> source_span;
+    [[nodiscard]] auto get_location_of(node_id id) -> source_location;
+    [[nodiscard]] auto get_location_of(explicit_type_id id) -> source_location;
+    [[nodiscard]] auto get_span_of(node_id id) -> source_span;
+    [[nodiscard]] auto get_span_of(explicit_type_id id) -> source_span;
 
     // Adds an expression to the ast and returns its handle
-    template <ast::NodeData Data, typename... Args>
+    template <NodeData Data, typename... Args>
     [[nodiscard]] constexpr auto add_expr(const syntax::token_t& start_token, Args&&... args) {
-        return add_node<ast::expr_handle, Data>(start_token, std::forward<Args>(args)...);
+        return add_node<expr_handle, Data>(start_token, std::forward<Args>(args)...);
     }
 
     // For infix expressions whose span starts before the operator token that tags their node_id
-    template <ast::NodeData Data, typename... Args>
+    template <NodeData Data, typename... Args>
     [[nodiscard]] constexpr auto
     add_expr(const source_location& span_start, const syntax::token_t& tag_token, Args&&... args) {
-        return add_node<ast::expr_handle, Data>(span_start, tag_token, std::forward<Args>(args)...);
+        return add_node<expr_handle, Data>(span_start, tag_token, std::forward<Args>(args)...);
     }
 
     // An identifier the parser wrote itself. `spelled` is how much of the source at `at` it spans
     [[nodiscard]] auto add_written_identifier(const source_location& at,
                                               std::string_view       name,
-                                              std::string_view spelled = {}) -> ast::expr_handle {
-        const token_t end{token_type_t::IDENT, spelled, at.line, at.column};
-        return ast::expr_handle{
-            ast_->add_node(at, current_token_, end, ast::identifier_expr{name})};
+                                              std::string_view       spelled = {}) -> expr_handle {
+        const syntax::token_t end{syntax::token_type_t::IDENT, spelled, at.line, at.column};
+        return expr_handle{ast_->add_node(at, current_token_, end, identifier_expr{name})};
     }
 
     // Adds a statement to the ast and returns its handle
-    template <ast::NodeData Data, typename... Args>
+    template <NodeData Data, typename... Args>
     [[nodiscard]] constexpr auto add_stmt(const syntax::token_t& start_token, Args&&... args) {
-        return add_node<ast::stmt_handle, Data>(start_token, std::forward<Args>(args)...);
+        return add_node<stmt_handle, Data>(start_token, std::forward<Args>(args)...);
     }
 
     // Adds a node to the ast and casts the result to the requested handle. `current_token_` is
     // the last token consumed for this node, since callers always add a node as their final step
-    template <typename Handle, ast::NodeData Data, typename... Args>
+    template <typename Handle, NodeData Data, typename... Args>
     [[nodiscard]] constexpr auto add_node(const syntax::token_t& start_token, Args&&... args) {
         return Handle{
             ast_->add_node(start_token, current_token_, Data{std::forward<Args>(args)...})};
     }
 
-    template <typename Handle, ast::NodeData Data, typename... Args>
+    template <typename Handle, NodeData Data, typename... Args>
     [[nodiscard]] constexpr auto
     add_node(const source_location& span_start, const syntax::token_t& tag_token, Args&&... args) {
         return Handle{ast_->add_node(
@@ -399,23 +402,22 @@ class parser {
     }
 
     // Helper for type-ast insertion, reducing a layer of call-site indirection
-    template <ast::ExplicitTypeData Data, typename... Args>
+    template <ExplicitTypeData Data, typename... Args>
     [[nodiscard]] constexpr auto
-    add_type(const syntax::token_t& start_token, ast::type_modifier mod, Args&&... args) {
+    add_type(const syntax::token_t& start_token, type_modifier mod, Args&&... args) {
         return ast_->add_type(start_token, current_token_, mod, Data{std::forward<Args>(args)...});
     }
 
     // Records that `id` was wrapped in a `( )` pair the parser is about to discard.
-    auto mark_parenthesized(ast::node_id id) -> void { ast_->add_parenthesization(id); }
+    auto mark_parenthesized(node_id id) -> void { ast_->add_parenthesization(id); }
 
     // `explicit_type::parse` stashes the interface list of an `impl I` / `impl (A + B)` parameter
     // type here; `function_expr::parse` picks it up right after and associates it with the param.
-    auto set_pending_impl_bound(std::vector<ast::explicit_type_id> interfaces) -> void {
+    auto set_pending_impl_bound(std::vector<explicit_type_id> interfaces) -> void {
         pending_impl_bound_.emplace(std::move(interfaces));
     }
 
-    [[nodiscard]] auto take_pending_impl_bound()
-        -> stdx::option<std::vector<ast::explicit_type_id>> {
+    [[nodiscard]] auto take_pending_impl_bound() -> stdx::option<std::vector<explicit_type_id>> {
         auto out{std::move(pending_impl_bound_)};
         pending_impl_bound_.reset();
         return out;
@@ -428,8 +430,8 @@ class parser {
 
     // Declarations the parser writes itself (a defaulted function's wrappers), which the statement
     // list holding the declaration that caused them takes right after it
-    auto queue_synthesized(ast::stmt_handle stmt) -> void { synthesized_stmts_.emplace_back(stmt); }
-    [[nodiscard]] auto take_synthesized() -> std::vector<ast::stmt_handle> {
+    auto queue_synthesized(stmt_handle stmt) -> void { synthesized_stmts_.emplace_back(stmt); }
+    [[nodiscard]] auto take_synthesized() -> std::vector<stmt_handle> {
         return std::exchange(synthesized_stmts_, {});
     }
     template <typename Item> auto append_synthesized(std::vector<Item>& items) -> void {
@@ -458,10 +460,10 @@ class parser {
     }
 
     // The most recently parsed function literal with defaulted parameters, from its `fn` token
-    auto note_defaulted_function(ast::node_id fn, const checkpoint& start) -> void {
+    auto note_defaulted_function(node_id fn, const checkpoint& start) -> void {
         last_defaulted_function_.emplace(fn, start);
     }
-    [[nodiscard]] auto defaulted_function_start(ast::node_id fn) const -> stdx::option<checkpoint> {
+    [[nodiscard]] auto defaulted_function_start(node_id fn) const -> stdx::option<checkpoint> {
         if (!last_defaulted_function_ ||
             last_defaulted_function_->first.get_index() != fn.get_index()) {
             return stdx::none;
@@ -480,7 +482,7 @@ class parser {
         return counter<u32>::guard{type_only_depth_};
     }
 
-    auto note_identifier_reference(std::string_view name, ast::node_id at) -> void {
+    auto note_identifier_reference(std::string_view name, node_id at) -> void {
         if (comptime_param_frames_.empty() || type_only_depth_) { return; }
         auto& frame{comptime_param_frames_.back()};
         if (frame.infer && (frame.compile_time_depth > 0 || frame.array_length_depth > 0)) {
@@ -520,14 +522,14 @@ class parser {
     }
 
     // Reports `error`, skipping from `start` to the next statement with its last token current
-    auto abandon_statement(const checkpoint& start, diagnostic error) -> void;
+    auto abandon_statement(const checkpoint& start, syntax::diagnostic error) -> void;
 
     // An expression statement standing for the statement abandoned from `start`
-    [[nodiscard]] auto abandoned_statement(const checkpoint& start, diagnostic error)
-        -> ast::stmt_handle;
+    [[nodiscard]] auto abandoned_statement(const checkpoint& start, syntax::diagnostic error)
+        -> stmt_handle;
 
     // Reports an error the parser goes on past, unless one is already reported at its place
-    auto note_recovered(diagnostic error) -> void;
+    auto note_recovered(syntax::diagnostic error) -> void;
     // Says the statement ends unfinished at the current token, so its missing `;` isn't reported
     auto mark_cut_short() noexcept -> void { unreadable_end_ = current_token_.slice.data(); }
     // Whether a recovering parser ends an argument list before the peek token, reporting its `)`
@@ -537,18 +539,20 @@ class parser {
     [[nodiscard]] auto expression_ends() const noexcept -> bool;
 
     // Reports `error` and stands an expression for it, keeping `partial` if that much read
-    [[nodiscard]] auto unreadable(diagnostic error, stdx::option<ast::expr_handle> partial)
-        -> ast::expr_handle;
+    [[nodiscard]] auto unreadable(syntax::diagnostic error, stdx::option<expr_handle> partial)
+        -> expr_handle;
 
     // Whether the body `opener`'s brace opened holds nothing more: its `}` is next, the text
     // ends, or with braces matched by indentation the next line belongs further out
-    [[nodiscard]] auto at_body_end(const token_t& opener) -> bool;
+    [[nodiscard]] auto at_body_end(const syntax::token_t& opener) -> bool;
 
     // Takes the `}` of the body `opener`'s brace opened, unless indentation ended it already
-    [[nodiscard]] auto expect_body_end(const token_t& opener) -> stdx::result<void, diagnostic>;
+    [[nodiscard]] auto expect_body_end(const syntax::token_t& opener)
+        -> stdx::result<void, syntax::diagnostic>;
 
-    // Bounds recursive-descent depth so deep nesting reports a diagnostic, not a stack overflow.
-    [[nodiscard]] auto enter_nesting() -> stdx::result<counter<u32>::guard, diagnostic>;
+    // Bounds recursive-descent depth so deep nesting reports a syntax::diagnostic, not a stack
+    // overflow.
+    [[nodiscard]] auto enter_nesting() -> stdx::result<counter<u32>::guard, syntax::diagnostic>;
 
   private:
     static constexpr u32 MAX_NESTING_DEPTH{512};
@@ -566,14 +570,14 @@ class parser {
 
   private:
     // Fills `ast` once, by the braces alone or with indentation ending the ones left open
-    [[nodiscard]] auto read_all(ast::AST& ast, ghoti::arena& arena) -> diagnostics;
+    [[nodiscard]] auto read_all(AST& ast, ghoti::arena& arena) -> syntax::diagnostics;
 
     // Whether a recovering parser reads on as if `expected` stood before the peek token
-    [[nodiscard]] auto inserts(token_type_t expected) const noexcept -> bool;
+    [[nodiscard]] auto inserts(syntax::token_type_t expected) const noexcept -> bool;
 
     // With braces matched by indentation, reports a body whose `}` is missing before the peek
     // token and answers whether it is
-    [[nodiscard]] auto ends_unclosed(const token_t& opener) -> bool;
+    [[nodiscard]] auto ends_unclosed(const syntax::token_t& opener) -> bool;
 
     [[nodiscard]] auto starts_extern_type() const noexcept -> bool;
 
@@ -599,7 +603,7 @@ class parser {
 
     // Like `lexer_.advance()` but siphons off `///` / `//!` comments into the pending-doc
     // buffers and skips plain comments, so callers only see significant tokens.
-    [[nodiscard]] auto next_significant_token() noexcept -> token_t;
+    [[nodiscard]] auto next_significant_token() noexcept -> syntax::token_t;
 
     // Marks doc lines as attached to something that can carry them.
     auto claim_docs(gsl::span<const pending_doc> lines) -> void {
@@ -609,7 +613,7 @@ class parser {
         return static_cast<usize>(text.data() - input_.data());
     }
     // One error per `///` / `//!` that never attached to a declaration, member, or parameter.
-    auto report_misplaced_docs(diagnostics& diagnostics) const -> void;
+    auto report_misplaced_docs(syntax::diagnostics& diagnostics) const -> void;
 
     // Joins pending doc lines into one `\n`-separated block.
     [[nodiscard]] static auto join_docs(gsl::span<const pending_doc> lines) -> std::string {
@@ -617,31 +621,31 @@ class parser {
     }
 
   private:
-    std::string_view        input_;
-    lexer                   lexer_;
-    token_t                 current_token_;
-    token_t                 peek_token_;
-    stdx::option<ast::AST&> ast_;
-    depth_counter           nesting_depth_;
+    std::string_view   input_;
+    syntax::lexer      lexer_;
+    syntax::token_t    current_token_;
+    syntax::token_t    peek_token_;
+    stdx::option<AST&> ast_;
+    depth_counter      nesting_depth_;
 
-    stdx::option<std::vector<ast::explicit_type_id>> pending_impl_bound_;
-    bool                                             impl_sugar_allowed_{false};
-    bool                                             colon_ends_{false};
-    depth_counter                                    test_block_depth_;
-    depth_counter                                    type_only_depth_;
+    stdx::option<std::vector<explicit_type_id>> pending_impl_bound_;
+    bool                                        impl_sugar_allowed_{false};
+    bool                                        colon_ends_{false};
+    depth_counter                               test_block_depth_;
+    depth_counter                               type_only_depth_;
 
     std::vector<comptime_param_frame> comptime_param_frames_;
 
-    std::vector<pending_doc>                          pending_docs_;
-    std::vector<pending_doc>                          pending_module_docs_;
-    std::vector<ast::stmt_handle>                     synthesized_stmts_;
-    stdx::option<std::pair<ast::node_id, checkpoint>> last_defaulted_function_;
+    std::vector<pending_doc>                     pending_docs_;
+    std::vector<pending_doc>                     pending_module_docs_;
+    std::vector<stmt_handle>                     synthesized_stmts_;
+    stdx::option<std::pair<node_id, checkpoint>> last_defaulted_function_;
 
     // Every `///` (and late `//!`) seen, in source order and keyed by its offset in the input
     // since a rollback lexes them again. Whatever is never attached is misplaced.
-    ankerl::unordered_dense::map<usize, token_t> doc_tokens_;
-    ankerl::unordered_dense::set<usize>          claimed_docs_;
-    bool                                         module_doc_locked_{false};
+    ankerl::unordered_dense::map<usize, syntax::token_t> doc_tokens_;
+    ankerl::unordered_dense::set<usize>                  claimed_docs_;
+    bool                                                 module_doc_locked_{false};
     // Where the file's first statement starts, while it's being parsed
     stdx::option<std::pair<usize, usize>> first_statement_;
     bool                                  infer_next_fn_params_{false};
@@ -668,10 +672,10 @@ class parser {
     stdx::opt_size type_expression_depth_;
 
     // By where each starts in the source
-    ankerl::unordered_dense::map<const char*, diagnostic> failed_arguments_;
+    ankerl::unordered_dense::map<const char*, syntax::diagnostic> failed_arguments_;
 
     // Errors of statements the parser went on past
-    std::vector<diagnostic> recovered_;
+    std::vector<syntax::diagnostic> recovered_;
 };
 
-} // namespace ghoti::syntax
+} // namespace ghoti::ast

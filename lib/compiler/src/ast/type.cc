@@ -11,8 +11,8 @@
 #include "compiler/ast/handle.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/ast/kind.hh"
+#include "compiler/ast/parser.hh"
 #include "compiler/syntax/error.hh"
-#include "compiler/syntax/parser.hh"
 #include "compiler/syntax/precedence.hh"
 #include "compiler/syntax/token.hh"
 #include "compiler/syntax/token_type.hh"
@@ -22,19 +22,19 @@ namespace ghoti::ast {
 namespace {
 
 // With `current` on an identifier, whether it labels a block (`blk: { ... }`)
-[[nodiscard]] auto starts_labeled_block(syntax::parser& parser) -> bool {
+[[nodiscard]] auto starts_labeled_block(ast::parser& parser) -> bool {
     if (!parser.peek_token_is(syntax::token_type_t::COLON)) { return false; }
-    const syntax::parser::transaction lookahead{parser};
+    const ast::parser::transaction lookahead{parser};
     parser.advance();
     return parser.peek_token_is(syntax::token_type_t::LBRACE);
 }
 
 } // namespace
 
-auto try_parse_dyn_fn(syntax::parser& parser, bool allow_trailing_brace)
+auto try_parse_dyn_fn(ast::parser& parser, bool allow_trailing_brace)
     -> stdx::result<stdx::option<explicit_function_type>, syntax::diagnostic> {
     const bool is_fn_sugar{[&] {
-        const syntax::parser::transaction lookahead{parser};
+        const ast::parser::transaction lookahead{parser};
         if (!parser.peek_token_is(syntax::token_type_t::IDENT) ||
             parser.get_peek_token().slice != "Fn") {
             return false;
@@ -74,7 +74,7 @@ auto check_function_type_modifier(type_modifier modifier, const syntax::token_t&
     return {};
 }
 
-auto explicit_function_type::parse(syntax::parser& parser, bool allow_trailing_brace)
+auto explicit_function_type::parse(ast::parser& parser, bool allow_trailing_brace)
     -> stdx::result<explicit_function_type, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
@@ -156,7 +156,7 @@ auto explicit_function_type::parse(syntax::parser& parser, bool allow_trailing_b
                                   .has_explicit_conv    = has_explicit_conv};
 }
 
-auto explicit_dyn_type::parse(syntax::parser& parser, bool allow_trailing_brace)
+auto explicit_dyn_type::parse(ast::parser& parser, bool allow_trailing_brace)
     -> stdx::result<explicit_dyn_type, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     parser.advance(); // current == first name token
@@ -204,9 +204,9 @@ auto explicit_dyn_type::parse(syntax::parser& parser, bool allow_trailing_brace)
 namespace {
 
 // Whether `I(Name =` or `a.I(Name =` comes next, which only a bound with bindings starts
-[[nodiscard]] auto bindings_ahead(syntax::parser& parser) -> bool {
+[[nodiscard]] auto bindings_ahead(ast::parser& parser) -> bool {
     using tt = syntax::token_type_t;
-    const syntax::parser::transaction tx{parser};
+    const ast::parser::transaction tx{parser};
     if (!parser.peek_token_is(tt::IDENT)) { return false; }
     parser.advance();
     while (parser.peek_token_is(tt::DOT)) {
@@ -223,7 +223,7 @@ namespace {
 
 } // namespace
 
-auto parse_interface_bound(syntax::parser& parser, bool allow_trailing_brace)
+auto parse_interface_bound(ast::parser& parser, bool allow_trailing_brace)
     -> stdx::result<explicit_type_id, syntax::diagnostic> {
     if (!bindings_ahead(parser)) { return explicit_type::parse(parser, allow_trailing_brace); }
     const auto start{parser.get_peek_token()};
@@ -234,18 +234,18 @@ auto parse_interface_bound(syntax::parser& parser, bool allow_trailing_brace)
 
 namespace {
 
-[[nodiscard]] auto parse_alignment_ahead(syntax::parser& parser) -> bool {
+[[nodiscard]] auto parse_alignment_ahead(ast::parser& parser) -> bool {
     if (!parser.peek_token_is(syntax::token_type_t::IDENT) ||
         parser.get_peek_token().slice != "align") {
         return false;
     }
-    const syntax::parser::transaction tx{parser};
+    const ast::parser::transaction tx{parser};
     parser.advance();
     return parser.peek_token_is(syntax::token_type_t::LPAREN);
 }
 
 // `align(n)`, the peek token its `align`
-[[nodiscard]] auto parse_alignment(syntax::parser& parser)
+[[nodiscard]] auto parse_alignment(ast::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     parser.advance(); // current == align
     TRY(parser.expect_peek(syntax::token_type_t::LPAREN));
@@ -256,7 +256,7 @@ namespace {
 }
 
 // An array or slice type past its `]`: a slice's `align(n)`, the element `mut`, and the element
-[[nodiscard]] auto parse_array_tail(syntax::parser&           parser,
+[[nodiscard]] auto parse_array_tail(ast::parser&              parser,
                                     const syntax::token_t&    open,
                                     type_modifier             modifier,
                                     stdx::option<expr_handle> dimension,
@@ -293,18 +293,18 @@ namespace {
 
 } // namespace
 
-auto explicit_type::alignment_ahead(syntax::parser& parser) -> bool {
+auto explicit_type::alignment_ahead(ast::parser& parser) -> bool {
     return parse_alignment_ahead(parser);
 }
 
-auto explicit_type::parse_aligned_slice(syntax::parser&        parser,
+auto explicit_type::parse_aligned_slice(ast::parser&           parser,
                                         const syntax::token_t& open,
                                         bool                   null_terminated)
     -> stdx::result<explicit_type_id, syntax::diagnostic> {
     return parse_array_tail(parser, open, type_modifier{open}, stdx::none, null_terminated, false);
 }
 
-auto explicit_type::parse_aligned_pointer(syntax::parser&        parser,
+auto explicit_type::parse_aligned_pointer(ast::parser&           parser,
                                           const syntax::token_t& caret,
                                           bool                   allow_trailing_brace)
     -> stdx::result<explicit_type_id, syntax::diagnostic> {
@@ -319,7 +319,7 @@ auto explicit_type::parse_aligned_pointer(syntax::parser&        parser,
         caret, modifier, explicit_aligned_type{alignment, pointee});
 }
 
-auto explicit_type::parse(syntax::parser& parser, bool allow_trailing_brace)
+auto explicit_type::parse(ast::parser& parser, bool allow_trailing_brace)
     -> stdx::result<explicit_type_id, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto nesting{TRY(parser.enter_nesting())};
@@ -402,7 +402,7 @@ auto explicit_type::parse(syntax::parser& parser, bool allow_trailing_brace)
         } else if (!parser.peek_token_is(syntax::token_type_t::RBRACKET)) {
             parser.advance();
             // An array's length is fixed at compile time, so a parameter it reads is too
-            const syntax::parser::array_length_scope length_scope{parser};
+            const ast::parser::array_length_scope length_scope{parser};
             dimension.emplace(TRY(parser.parse_expression()));
 
             // The null terminated marker comes after the size for explicitly sized types
@@ -452,8 +452,8 @@ auto explicit_type::parse(syntax::parser& parser, bool allow_trailing_brace)
         if (computed || parser.peek_token_is(syntax::token_type_t::DOT) ||
             parser.peek_token_is(syntax::token_type_t::LPAREN) ||
             parser.peek_token_is(syntax::token_type_t::PIPE_PIPE)) {
-            const syntax::parser::type_expression_scope type_scope{parser};
-            const syntax::parser::compile_time_scope    cx_scope{parser, computed};
+            const ast::parser::type_expression_scope type_scope{parser};
+            const ast::parser::compile_time_scope    cx_scope{parser, computed};
             auto parsed{TRY(parser.parse_expression(syntax::bind_precedence::TYPE))};
             // `A || B` binds looser than a type expression, so its chain is read here
             while (parser.peek_token_is(syntax::token_type_t::PIPE_PIPE)) {
@@ -483,7 +483,7 @@ auto explicit_type::parse(syntax::parser& parser, bool allow_trailing_brace)
     const auto type_start{parser.get_current_token()};
     const bool is_extern_fn{[&] {
         if (!parser.peek_token_is(syntax::token_type_t::EXTERN)) { return false; }
-        syntax::parser::transaction lookahead{parser};
+        ast::parser::transaction lookahead{parser};
         parser.advance();
         if (!parser.peek_token_is(syntax::token_type_t::FUNCTION)) { return false; }
         lookahead.commit();
@@ -506,8 +506,8 @@ auto explicit_type::parse(syntax::parser& parser, bool allow_trailing_brace)
     }
 
     // Parse at TYPE precedence so a following `= <init>` is not  absorbed into an assignment
-    const syntax::parser::type_expression_scope type_scope{parser};
-    const syntax::parser::compile_time_scope    cx_scope{parser, true};
+    const ast::parser::type_expression_scope    type_scope{parser};
+    const ast::parser::compile_time_scope       cx_scope{parser, true};
     stdx::option<explicit_type_id>              id;
     const auto user{TRY(parser.parse_expression(syntax::bind_precedence::TYPE))};
     switch (user->get_kind()) {
@@ -560,7 +560,7 @@ auto explicit_type::parse(syntax::parser& parser, bool allow_trailing_brace)
 namespace {
 
 // Parses the explicit type if present and checks for an upcoming assignment for init
-[[nodiscard]] auto parse_type_and_initializer(syntax::parser& parser)
+[[nodiscard]] auto parse_type_and_initializer(ast::parser& parser)
     -> stdx::result<std::pair<stdx::option<explicit_type_id>, bool>, syntax::diagnostic> {
     if (parser.peek_token_is(syntax::token_type_t::ASSIGN)) {
         parser.advance();
@@ -582,7 +582,7 @@ namespace {
 
 } // namespace
 
-auto explicit_type::parse_opt_init(syntax::parser& parser)
+auto explicit_type::parse_opt_init(ast::parser& parser)
     -> stdx::result<std::pair<stdx::option<explicit_type_id>, bool>, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto [type, initialized]{TRY(parse_type_and_initializer(parser))};

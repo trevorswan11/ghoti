@@ -33,6 +33,7 @@
 #include "compiler/arena.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
+#include "compiler/ast/parser.hh"
 #include "compiler/ast/primitive.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/module/error.hh"
@@ -42,7 +43,6 @@
 #include "compiler/sema/side_tables.hh"
 #include "compiler/syntax/error.hh"
 #include "compiler/syntax/lexer.hh"
-#include "compiler/syntax/parser.hh"
 #include "compiler/syntax/token.hh"
 #include "compiler/syntax/token_type.hh"
 #include "support/diagnostic.hh"
@@ -630,7 +630,7 @@ auto module_manager::get_or_create_builtin_module(std::string_view source) -> mo
     builtin_module_ = stdx::make_nullable_box<module_t>(std::filesystem::path{"<builtin>"},
                                                         std::filesystem::path{},
                                                         source_file{std::string{source}});
-    syntax::parser p{builtin_module_->source};
+    ast::parser p{builtin_module_->source};
     p.enable_default_wrappers();
     const auto diagnostics{p.consume(builtin_module_->ast, *arena_)};
     VERIFY(diagnostics.empty(), "the compiler-provided target-fact enum source must parse cleanly");
@@ -658,7 +658,7 @@ auto module_manager::get_or_create_start_module(const std::filesystem::path& pat
 
     start_module_ = stdx::make_nullable_box<module_t>(
         path, path.parent_path(), source_file{std::string{source}});
-    syntax::parser p{start_module_->source};
+    ast::parser p{start_module_->source};
     p.enable_default_wrappers();
     auto diagnostics{p.consume(start_module_->ast, *arena_)};
 

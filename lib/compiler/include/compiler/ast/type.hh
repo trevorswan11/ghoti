@@ -15,7 +15,7 @@
 
 namespace ghoti {
 
-namespace syntax { class parser; } // namespace syntax
+namespace ast { class parser; } // namespace ast
 
 namespace ast {
 
@@ -48,13 +48,13 @@ struct explicit_function_type {
     bool is_impl_fn{false}; // spelled `impl Fn(...)`, a parameter's callable bound
 
     // allow_trailing_brace lets an aggregate literal's own '{' follow without misreading it
-    [[nodiscard]] static auto parse(syntax::parser& parser, bool allow_trailing_brace = false)
+    [[nodiscard]] static auto parse(ast::parser& parser, bool allow_trailing_brace = false)
         -> stdx::result<explicit_function_type, syntax::diagnostic>;
 };
 
 // With `current == dyn`, parses `dyn Fn(name: T, ...): R` as an erased function type. Only a
 // parameter list shaped like a function type qualifies, so a user `interface Fn` still resolves.
-[[nodiscard]] auto try_parse_dyn_fn(syntax::parser& parser, bool allow_trailing_brace = false)
+[[nodiscard]] auto try_parse_dyn_fn(ast::parser& parser, bool allow_trailing_brace = false)
     -> stdx::result<stdx::option<explicit_function_type>, syntax::diagnostic>;
 
 // A function type's own `&`/`^` modifier rules, shared by `fn`, `extern fn`, and `dyn Fn`
@@ -78,32 +78,32 @@ struct explicit_dyn_type {
     bool                       bare{false}; // `I(Name = T)` in a bound, written without `dyn`
 
     // With the interface's name the peek token
-    [[nodiscard]] static auto parse(syntax::parser& parser, bool allow_trailing_brace = false)
+    [[nodiscard]] static auto parse(ast::parser& parser, bool allow_trailing_brace = false)
         -> stdx::result<explicit_dyn_type, syntax::diagnostic>;
 };
 
 // An interface an `impl` or `where` bound names, `I(Name = T, ...)` pinning associated types
-[[nodiscard]] auto parse_interface_bound(syntax::parser& parser, bool allow_trailing_brace = false)
+[[nodiscard]] auto parse_interface_bound(ast::parser& parser, bool allow_trailing_brace = false)
     -> stdx::result<explicit_type_id, syntax::diagnostic>;
 
 struct explicit_type {
-    [[nodiscard]] static auto parse(syntax::parser& parser, bool allow_trailing_brace = false)
+    [[nodiscard]] static auto parse(ast::parser& parser, bool allow_trailing_brace = false)
         -> stdx::result<explicit_type_id, syntax::diagnostic>;
 
     // Whether `align(` comes next, which only a pointer's or slice's alignment starts
-    [[nodiscard]] static auto alignment_ahead(syntax::parser& parser) -> bool;
+    [[nodiscard]] static auto alignment_ahead(ast::parser& parser) -> bool;
     // `^align(n) [mut] T`, the current token its `^`, in a type or an expression
-    [[nodiscard]] static auto parse_aligned_pointer(syntax::parser&        parser,
+    [[nodiscard]] static auto parse_aligned_pointer(ast::parser&           parser,
                                                     const syntax::token_t& caret,
                                                     bool                   allow_trailing_brace)
         -> stdx::result<explicit_type_id, syntax::diagnostic>;
     // `[]align(n) [mut] T` in an expression, the current token its `]` and `open` its `[`
     [[nodiscard]] static auto
-    parse_aligned_slice(syntax::parser& parser, const syntax::token_t& open, bool null_terminated)
+    parse_aligned_slice(ast::parser& parser, const syntax::token_t& open, bool null_terminated)
         -> stdx::result<explicit_type_id, syntax::diagnostic>;
 
     // Parses an optionally present type and checks/advances for value initialization
-    [[nodiscard]] static auto parse_opt_init(syntax::parser& parser)
+    [[nodiscard]] static auto parse_opt_init(ast::parser& parser)
         -> stdx::result<std::pair<stdx::option<explicit_type_id>, bool>, syntax::diagnostic>;
 };
 

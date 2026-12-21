@@ -5,8 +5,8 @@
 
 #include "compiler/arena.hh"
 #include "compiler/ast/dumper.hh"
+#include "compiler/ast/parser.hh"
 #include "compiler/syntax/error.hh"
-#include "compiler/syntax/parser.hh"
 #include "helpers/common.hh"
 
 namespace ghoti::tests {
@@ -20,7 +20,7 @@ constexpr std::string_view expected{
 };
 
 TEST_CASE("Comprehensive dump") {
-    syntax::parser p{golden_input};
+    ast::parser    p{golden_input};
     ghoti::arena   arena;
     ast::AST       ast;
     auto           errors{p.consume(ast, arena)};

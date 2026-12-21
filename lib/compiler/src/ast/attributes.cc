@@ -15,8 +15,8 @@
 
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/handle.hh"
+#include "compiler/ast/parser.hh"
 #include "compiler/syntax/error.hh"
-#include "compiler/syntax/parser.hh"
 #include "compiler/syntax/token.hh"
 #include "compiler/syntax/token_type.hh"
 #include "support/string_utils.hh"
@@ -53,7 +53,7 @@ constexpr std::array ALL_ATTRIBUTES{
 #undef GHOTI_ATTRIBUTE
 };
 
-[[nodiscard]] auto parse_attribute_args(syntax::parser& parser)
+[[nodiscard]] auto parse_attribute_args(ast::parser& parser)
     -> stdx::result<std::vector<expr_handle>, syntax::diagnostic> {
     std::vector<expr_handle> args;
     if (!parser.peek_token_is(syntax::token_type_t::LPAREN)) { return args; }
@@ -84,7 +84,7 @@ check_arity(const attribute_spec& spec, usize arg_count, const syntax::token_t& 
                            name_token);
 }
 
-[[nodiscard]] auto parse_one_attribute(syntax::parser& parser, const attribute_list& seen)
+[[nodiscard]] auto parse_one_attribute(ast::parser& parser, const attribute_list& seen)
     -> stdx::result<attribute, syntax::diagnostic> {
     if (!parser.peek_token_is(syntax::token_type_t::IDENT)) {
         return make_syntax_err(
@@ -195,8 +195,7 @@ auto symbol_visibility_from_name(std::string_view name) noexcept
     return stdx::none;
 }
 
-auto parse_attribute_list(syntax::parser& parser)
-    -> stdx::result<attribute_list, syntax::diagnostic> {
+auto parse_attribute_list(ast::parser& parser) -> stdx::result<attribute_list, syntax::diagnostic> {
     const auto     open_token{parser.get_current_token()};
     attribute_list list;
     while (!parser.peek_token_is(syntax::token_type_t::RBRACKET)) {

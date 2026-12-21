@@ -5,8 +5,8 @@
 
 #include "compiler/arena.hh"
 #include "compiler/ast/ast.hh"
+#include "compiler/ast/parser.hh"
 #include "compiler/sema/error.hh"
-#include "compiler/syntax/parser.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 
@@ -921,7 +921,7 @@ TEST_CASE("An unroll arm is one capture, after the arms it completes") {
         const auto     source{std::string{"pub const main = fn(): i32 { let c = 1; return match "
                                           "(c) { "} +
                               std::string{arms} + " }; };"};
-        syntax::parser parser{source};
+        ast::parser    parser{source};
         parser.enable_default_wrappers();
         ghoti::arena arena;
         ast::AST     ast;

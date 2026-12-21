@@ -20,11 +20,11 @@
 #include "compiler/ast/handle.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/ast/kind.hh"
+#include "compiler/ast/parser.hh"
 #include "compiler/ast/primitive.hh"
 #include "compiler/ast/type.hh"
 #include "compiler/syntax/builtins.hh"
 #include "compiler/syntax/error.hh"
-#include "compiler/syntax/parser.hh"
 #include "compiler/syntax/precedence.hh"
 #include "compiler/syntax/token.hh"
 #include "compiler/syntax/token_type.hh"
@@ -32,19 +32,19 @@
 
 namespace ghoti::ast {
 
-auto block_stmt::parse(syntax::parser& parser, bool is_comptime)
+auto block_stmt::parse(ast::parser& parser, bool is_comptime)
     -> stdx::result<stmt_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto                          start_token{parser.get_current_token()};
-    const syntax::parser::pattern_scope plain_scope{parser, false};
-    const syntax::parser::block_scope   block_scope{parser};
+    const ast::parser::pattern_scope    plain_scope{parser, false};
+    const ast::parser::block_scope      block_scope{parser};
 
     if (is_comptime && parser.current_token_is(syntax::token_type_t::COMPTIME)) {
         TRY(parser.expect_peek(syntax::token_type_t::LBRACE));
     }
 
     statements_t                             statements;
-    const syntax::parser::compile_time_scope cx_scope{parser, is_comptime};
+    const ast::parser::compile_time_scope    cx_scope{parser, is_comptime};
     while (!parser.at_body_end(start_token)) {
         parser.advance();
         const auto statement_start{parser.mark_statement()};
@@ -63,7 +63,7 @@ auto block_stmt::parse(syntax::parser& parser, bool is_comptime)
     return parser.add_stmt<block_stmt>(start_token, std::move(statements), is_comptime);
 }
 
-auto break_stmt::parse(syntax::parser& parser, syntax::semicolon_behavior behavior)
+auto break_stmt::parse(ast::parser& parser, syntax::semicolon_behavior behavior)
     -> stdx::result<stmt_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
@@ -104,7 +104,7 @@ auto break_stmt::parse(syntax::parser& parser, syntax::semicolon_behavior behavi
 namespace {
 
 // Parses a `@cfg` arm body: either a braced `{ <item>* }` group or a single bare item
-[[nodiscard]] auto parse_cfg_arm(syntax::parser& parser, stdx::option<expr_handle> predicate)
+[[nodiscard]] auto parse_cfg_arm(ast::parser& parser, stdx::option<expr_handle> predicate)
     -> stdx::result<cfg_stmt::arm, syntax::diagnostic> {
     using syntax::token_type_t;
     cfg_stmt::arm arm{.predicate = predicate, .items = {}, .close = stdx::none};
@@ -129,7 +129,7 @@ namespace {
 
 } // namespace
 
-auto cfg_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, syntax::diagnostic> {
+auto cfg_stmt::parse(ast::parser& parser) -> stdx::result<stmt_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     using syntax::token_type_t;
     const auto start_token{parser.get_current_token()};
@@ -168,7 +168,7 @@ auto cfg_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, syntax
     return parser.add_stmt<cfg_stmt>(start_token, std::move(arms));
 }
 
-auto continue_stmt::parse(syntax::parser& parser, syntax::semicolon_behavior behavior)
+auto continue_stmt::parse(ast::parser& parser, syntax::semicolon_behavior behavior)
     -> stdx::result<stmt_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
@@ -242,7 +242,7 @@ struct binding_args {
 };
 
 // Parses an optional `("a")` or `("a", "b")` suffix after an `extern`/`export` token.
-[[nodiscard]] auto try_parse_binding_args(syntax::parser& parser, bool allow_second)
+[[nodiscard]] auto try_parse_binding_args(ast::parser& parser, bool allow_second)
     -> stdx::result<binding_args, syntax::diagnostic> {
     binding_args out;
     if (!parser.peek_token_is(syntax::token_type_t::LPAREN)) { return out; }
@@ -271,7 +271,7 @@ struct binding_args {
 
 } // namespace
 
-auto decl_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, syntax::diagnostic> {
+auto decl_stmt::parse(ast::parser& parser) -> stdx::result<stmt_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto                   statement_start{parser.mark_statement()};
     const auto                   span_start{parser.get_current_token()};
@@ -408,7 +408,7 @@ auto decl_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, synta
                 parser.arm_comptime_param_inference();
             }
             const bool is_const{is_comptime_decl && !modifiers_has(modifiers, decl_modifiers::MUT)};
-            const syntax::parser::compile_time_scope cx_scope{parser, is_comptime_decl, is_const};
+            const ast::parser::compile_time_scope cx_scope{parser, is_comptime_decl, is_const};
             decl_value.emplace(TRY(parser.parse_expression()));
 
             // If there is a value, then there cannot be an extern due to a contradiction
@@ -510,7 +510,7 @@ auto decl_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, synta
     return decl;
 }
 
-auto defer_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, syntax::diagnostic> {
+auto defer_stmt::parse(ast::parser& parser) -> stdx::result<stmt_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
     if (parser.peek_token_is(syntax::token_type_t::END) ||
@@ -531,7 +531,7 @@ auto defer_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, synt
     return parser.add_stmt<defer_stmt>(start_token, stmt);
 }
 
-auto errdefer_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, syntax::diagnostic> {
+auto errdefer_stmt::parse(ast::parser& parser) -> stdx::result<stmt_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
 
@@ -555,7 +555,7 @@ auto errdefer_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, s
     return parser.add_stmt<errdefer_stmt>(start_token, deferred, std::move(capture));
 }
 
-auto discard_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, syntax::diagnostic> {
+auto discard_stmt::parse(ast::parser& parser) -> stdx::result<stmt_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
 
@@ -574,7 +574,7 @@ auto discard_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, sy
     return parser.add_stmt<discard_stmt>(start_token, expr);
 }
 
-auto expr_stmt::parse(syntax::parser& parser, syntax::semicolon_behavior behavior)
+auto expr_stmt::parse(ast::parser& parser, syntax::semicolon_behavior behavior)
     -> stdx::result<stmt_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
@@ -625,7 +625,7 @@ auto expr_stmt::parse(syntax::parser& parser, syntax::semicolon_behavior behavio
 
 namespace {
 
-[[nodiscard]] auto parse_import_payload(syntax::parser& parser)
+[[nodiscard]] auto parse_import_payload(ast::parser& parser)
     -> stdx::result<import_payload_handle, syntax::diagnostic> {
     if (parser.peek_token_is(syntax::token_type_t::IDENT)) {
         TRY(parser.expect_peek(syntax::token_type_t::IDENT));
@@ -651,7 +651,7 @@ namespace {
 
 } // namespace
 
-auto import_stmt::parse(syntax::parser&               parser,
+auto import_stmt::parse(ast::parser&                  parser,
                         stdx::option<attribute_list>  attributes,
                         stdx::option<source_location> span_start)
     -> stdx::result<stmt_handle, syntax::diagnostic> {
@@ -666,7 +666,7 @@ auto import_stmt::parse(syntax::parser&               parser,
             parser.get_peek_token().slice != "c") {
             return false;
         }
-        syntax::parser::transaction marker{parser};
+        ast::parser::transaction marker{parser};
         parser.advance();
         if (!parser.peek_token_is(syntax::token_type_t::STRING)) { return false; }
         marker.commit();
@@ -743,7 +743,7 @@ auto import_stmt::get_name(const AST& tree) const noexcept
         [this](auto ident) { return std::pair{payload, ident.name}; });
 }
 
-auto return_stmt::parse(syntax::parser& parser, syntax::semicolon_behavior behavior)
+auto return_stmt::parse(ast::parser& parser, syntax::semicolon_behavior behavior)
     -> stdx::result<stmt_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
@@ -767,7 +767,7 @@ auto return_stmt::parse(syntax::parser& parser, syntax::semicolon_behavior behav
     return parser.add_stmt<return_stmt>(start_token, value);
 }
 
-auto yield_stmt::parse(syntax::parser& parser, syntax::semicolon_behavior behavior)
+auto yield_stmt::parse(ast::parser& parser, syntax::semicolon_behavior behavior)
     -> stdx::result<stmt_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
@@ -782,7 +782,7 @@ auto yield_stmt::parse(syntax::parser& parser, syntax::semicolon_behavior behavi
     return parser.add_stmt<yield_stmt>(start_token, value);
 }
 
-auto test_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, syntax::diagnostic> {
+auto test_stmt::parse(ast::parser& parser) -> stdx::result<stmt_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
 
@@ -820,7 +820,7 @@ auto test_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, synta
 namespace {
 
 // Parses an optional `(P: type, comptime n: usize, ...)` parameter list after `impl`.
-[[nodiscard]] auto parse_impl_params(syntax::parser& parser, bool& force_break)
+[[nodiscard]] auto parse_impl_params(ast::parser& parser, bool& force_break)
     -> stdx::result<std::vector<function_expr::parameter>, syntax::diagnostic> {
     using tt = syntax::token_type_t;
     std::vector<function_expr::parameter> params;
@@ -868,7 +868,7 @@ namespace {
 
 } // namespace
 
-auto impl_stmt::parse(syntax::parser&               parser,
+auto impl_stmt::parse(ast::parser&                  parser,
                       stdx::option<attribute_list>  attributes,
                       stdx::option<source_location> span_start)
     -> stdx::result<stmt_handle, syntax::diagnostic> {

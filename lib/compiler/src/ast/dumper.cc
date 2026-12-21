@@ -21,18 +21,18 @@
 #include "compiler/ast/handle.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/ast/kind.hh"
+#include "compiler/ast/parser.hh"
 #include "compiler/ast/primitive.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/ast/type.hh"
 #include "compiler/syntax/keywords.hh"
-#include "compiler/syntax/parser.hh"
 #include "compiler/syntax/token_type.hh"
 #include "support/indent.hh"
 
 namespace ghoti::ast {
 
 auto dumper::compare_source_asts(std::string_view s1, std::string_view s2) -> bool {
-    syntax::parser p1{s1};
+    ast::parser    p1{s1};
     ghoti::arena   arena;
     ast::AST       s1_ast;
     if (!p1.consume(s1_ast, arena).empty()) { return false; }
@@ -40,7 +40,7 @@ auto dumper::compare_source_asts(std::string_view s1, std::string_view s2) -> bo
 }
 
 auto dumper::compare_source_asts(const AST& s1_ast, std::string_view s2) -> bool {
-    syntax::parser p2{s2};
+    ast::parser    p2{s2};
     ghoti::arena   arena;
     ast::AST       s2_ast;
     if (!p2.consume(s2_ast, arena).empty()) { return false; }

@@ -17,10 +17,10 @@
 #include "compiler/arena.hh"
 #include "compiler/ast/ast.hh"
 #include "compiler/ast/formatter.hh"
+#include "compiler/ast/parser.hh"
 #include "compiler/module/error.hh"
 #include "compiler/module/stdlib.hh"
 #include "compiler/syntax/keywords.hh"
-#include "compiler/syntax/parser.hh"
 #include "ghoti/config.h"
 #include "support/file_cache.hh"
 #include "support/string_utils.hh"
@@ -74,7 +74,7 @@ constexpr std::chrono::hours UNUSED_TRANSLATION_AGE{24 * 30};
 
 // The translation laid out as `ghoti fmt` would, none when it isn't valid ghoti
 [[nodiscard]] auto formatted(std::string_view source) -> stdx::option<std::string> {
-    syntax::parser parser{source};
+    ast::parser    parser{source};
     ghoti::arena   arena;
     ast::AST       ast;
     if (!parser.consume(ast, arena).empty()) { return stdx::none; }

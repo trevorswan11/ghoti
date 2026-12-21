@@ -73,6 +73,16 @@ class lexer {
     auto        begin() noexcept -> iterator { return iterator{*this, advance()}; }
     static auto end() noexcept -> std::default_sentinel_t { return std::default_sentinel; }
 
+    // Sets the lexer to the snapshot, very cheap operation.
+    constexpr auto restore(const snapshot& state) noexcept -> void {
+        pos_          = state.pos_;
+        peek_pos_     = state.peek_pos_;
+        current_byte_ = state.current_byte_;
+        line_no_      = state.line_no_;
+        col_no_       = state.col_no_;
+        after_dot_    = state.after_dot_;
+    }
+
   private:
     [[nodiscard]] static constexpr auto strip_byte_order_mark(std::string_view input) noexcept
         -> std::string_view {
@@ -105,16 +115,6 @@ class lexer {
     auto read_char_literal() noexcept -> token_t;
     auto read_comment() noexcept -> token_t;
 
-    // Sets the lexer to the snapshot, very cheap operation.
-    constexpr auto restore(const snapshot& state) noexcept -> void {
-        pos_          = state.pos_;
-        peek_pos_     = state.peek_pos_;
-        current_byte_ = state.current_byte_;
-        line_no_      = state.line_no_;
-        col_no_       = state.col_no_;
-        after_dot_    = state.after_dot_;
-    }
-
   private:
     std::string_view input_;
     usize            pos_{0};
@@ -126,8 +126,6 @@ class lexer {
 
     // Whether the last token was a `.`, so a digit run names a tuple element
     bool after_dot_{false};
-
-    friend class parser;
 };
 
 } // namespace ghoti::syntax

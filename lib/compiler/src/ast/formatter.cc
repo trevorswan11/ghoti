@@ -26,6 +26,7 @@
 #include "compiler/ast/handle.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/ast/kind.hh"
+#include "compiler/ast/parser.hh"
 #include "compiler/ast/primitive.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/ast/type.hh"
@@ -34,7 +35,6 @@
 #include "compiler/syntax/layout_engine.hh"
 #include "compiler/syntax/lexer.hh"
 #include "compiler/syntax/operators.hh"
-#include "compiler/syntax/parser.hh"
 #include "compiler/syntax/precedence.hh"
 #include "compiler/syntax/token_type.hh"
 #include "compiler/syntax/trvia.hh"
@@ -483,7 +483,7 @@ auto formatter::settled_by_reparsing(const AST&       ast,
     for (usize pass{1}; pass < MAX_PASSES && formatted != previous; ++pass) {
         ghoti::arena   arena;
         AST            reparsed;
-        syntax::parser parser{formatted};
+        ast::parser    parser{formatted};
         // Output that doesn't parse is left for the caller's meaning check to report
         if (!parser.consume(reparsed, arena).empty()) { break; }
 

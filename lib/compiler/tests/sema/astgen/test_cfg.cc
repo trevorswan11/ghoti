@@ -12,12 +12,12 @@
 #include "compiler/arena.hh"
 #include "compiler/ast/ast.hh"
 #include "compiler/ast/expression.hh"
+#include "compiler/ast/parser.hh"
 #include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/uir/dumper.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/error.hh"
-#include "compiler/syntax/parser.hh"
 #include "helpers/ast.hh"
 #include "helpers/astgen.hh"
 #include "helpers/common.hh"
@@ -63,7 +63,7 @@ TEST_CASE("A file's @cfg(...); gates every declaration after it") {
 
 TEST_CASE("A file's @cfg(...); comes before everything else in it") {
     // The declaration before it still parses
-    syntax::parser p{"const a = 1;\n@cfg (ptr_bits == 1);"};
+    ast::parser    p{"const a = 1;\n@cfg (ptr_bits == 1);"};
     ghoti::arena   arena;
     ast::AST       ast;
     const auto     errors{p.consume(ast, arena)};

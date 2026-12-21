@@ -6,9 +6,9 @@
 #include "compiler/arena.hh"
 #include "compiler/ast/ast.hh"
 #include "compiler/ast/expression.hh"
+#include "compiler/ast/parser.hh"
 #include "compiler/ast/primitive.hh"
 #include "compiler/ast/statement.hh"
-#include "compiler/syntax/parser.hh"
 #include "compiler/syntax/token.hh"
 #include "compiler/syntax/token_type.hh"
 #include "helpers/ast.hh"
@@ -167,9 +167,9 @@ TEST_CASE("impl_stmt distinguishes trait, inherent, and parameterized forms") {
 
 TEST_CASE("impl and interface parse errors recover") {
     const auto parse_errs{[](std::string_view source) -> usize {
-        syntax::parser p{source};
-        ghoti::arena   arena;
-        ast::AST       parsed;
+        ast::parser  p{source};
+        ghoti::arena arena;
+        ast::AST     parsed;
         return p.consume(parsed, arena).size();
     }};
 
@@ -181,10 +181,10 @@ TEST_CASE("impl and interface parse errors recover") {
 namespace {
 
 [[nodiscard]] auto first_error_span(std::string_view source) -> source_span {
-    syntax::parser p{source};
-    ghoti::arena   arena;
-    ast::AST       parsed;
-    const auto     diagnostics{p.consume(parsed, arena)};
+    ast::parser  p{source};
+    ghoti::arena arena;
+    ast::AST     parsed;
+    const auto   diagnostics{p.consume(parsed, arena)};
     REQUIRE_FALSE(diagnostics.empty());
     return UNWRAP(diagnostics[0].get_span());
 }

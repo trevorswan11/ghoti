@@ -7,8 +7,8 @@
 
 #include "compiler/arena.hh"
 #include "compiler/ast/ast.hh"
+#include "compiler/ast/parser.hh"
 #include "compiler/syntax/error.hh"
-#include "compiler/syntax/parser.hh"
 #include "helpers/ast.hh"
 
 namespace ghoti::tests {
@@ -74,7 +74,7 @@ TEST_CASE("`mut` on a sized array is an error, with a fix that drops it") {
     helpers::test_parser_fail("let mut a: [4]mut? u8 = undefined;", sized(14));
     helpers::test_parser_fail("let mut a = [_]mut u8{ 1, 2 };", sized(15));
 
-    syntax::parser p{"let mut a: [4]mut u8 = undefined;"};
+    ast::parser    p{"let mut a: [4]mut u8 = undefined;"};
     ghoti::arena   arena;
     ast::AST       ast;
     const auto     errors{p.consume(ast, arena)};

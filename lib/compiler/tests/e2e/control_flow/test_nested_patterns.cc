@@ -8,8 +8,8 @@
 
 #include "compiler/arena.hh"
 #include "compiler/ast/ast.hh"
+#include "compiler/ast/parser.hh"
 #include "compiler/sema/error.hh"
-#include "compiler/syntax/parser.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
@@ -612,7 +612,7 @@ TEST_CASE("Destructuring rejects what can't work") {
 
 TEST_CASE("Destructuring syntax errors") {
     const auto fails_to_parse{[](std::string_view body) {
-        syntax::parser parser{body};
+        ast::parser parser{body};
         parser.enable_default_wrappers();
         ghoti::arena arena;
         ast::AST     ast;

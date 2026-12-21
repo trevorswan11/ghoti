@@ -8,8 +8,8 @@
 
 #include "compiler/arena.hh"
 #include "compiler/ast/ast.hh"
+#include "compiler/ast/parser.hh"
 #include "compiler/syntax/error.hh"
-#include "compiler/syntax/parser.hh"
 #include "helpers/ast.hh"
 
 namespace ghoti::tests {
@@ -75,7 +75,7 @@ TEST_CASE("A function type cannot give a parameter a default value") {
 }
 
 TEST_CASE("An implementation of an interface can't write defaults") {
-    syntax::parser p{R"(const Shape = interface {
+    ast::parser    p{R"(const Shape = interface {
     pub const scaled = fn(&self, by: i32 = 2): i32;
 };
 impl Shape for Sq {

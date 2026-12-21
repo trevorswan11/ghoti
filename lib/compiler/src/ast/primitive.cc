@@ -15,8 +15,8 @@
 #include <stdx/types.hh>
 
 #include "compiler/ast/handle.hh"
+#include "compiler/ast/parser.hh"
 #include "compiler/syntax/error.hh"
-#include "compiler/syntax/parser.hh"
 #include "compiler/syntax/token.hh"
 #include "compiler/syntax/token_type.hh"
 #include "support/big_int.hh"
@@ -167,8 +167,7 @@ struct int_suffix {
 
 } // namespace
 
-auto int_literal_expr::parse(syntax::parser& parser)
-    -> stdx::result<expr_handle, syntax::diagnostic> {
+auto int_literal_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
     const auto slice{start_token.slice};
@@ -263,7 +262,7 @@ auto int_literal_expr::as_float(float_format format) const -> f128 {
     return f128::parse(exact_value().to_string(), format).value;
 }
 
-auto float_literal_expr::parse(syntax::parser& parser)
+auto float_literal_expr::parse(ast::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
@@ -346,31 +345,29 @@ auto float_literal_expr::value_in(float_format format) const -> f128 {
     return f128::parse(without_separators(mantissa), format).value;
 }
 
-auto bool_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
+auto bool_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     return parser.add_expr<bool_expr>(parser.get_current_token());
 }
 
-auto void_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
+auto void_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
     TRY(parser.expect_peek(syntax::token_type_t::RBRACE));
     return parser.add_expr<void_expr>(start_token);
 }
 
-auto undefined_expr::parse(syntax::parser& parser)
-    -> stdx::result<expr_handle, syntax::diagnostic> {
+auto undefined_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     return parser.add_expr<undefined_expr>(parser.get_current_token());
 }
 
-auto nullptr_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
+auto nullptr_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     return parser.add_expr<nullptr_expr>(parser.get_current_token());
 }
 
-auto unreachable_expr::parse(syntax::parser& parser)
-    -> stdx::result<expr_handle, syntax::diagnostic> {
+auto unreachable_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     return parser.add_expr<unreachable_expr>(parser.get_current_token());
 }

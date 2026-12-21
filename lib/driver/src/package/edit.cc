@@ -14,8 +14,8 @@
 #include "compiler/ast/ast.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
+#include "compiler/ast/parser.hh"
 #include "compiler/ast/statement.hh"
-#include "compiler/syntax/parser.hh"
 #include "support/source_file.hh"
 
 namespace ghoti::package {
@@ -104,7 +104,7 @@ class written_manifest {
 
 auto with_dependency(std::string_view text, std::string_view name, std::string_view path)
     -> stdx::result<std::string, std::string> {
-    syntax::parser parser{text};
+    ast::parser    parser{text};
     ghoti::arena   arena;
     ast::AST       ast;
     if (!parser.consume(ast, arena).empty()) {

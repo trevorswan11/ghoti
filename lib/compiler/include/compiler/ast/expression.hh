@@ -20,7 +20,7 @@
 
 namespace ghoti {
 
-namespace syntax { class parser; } // namespace syntax
+namespace ast { class parser; } // namespace ast
 
 namespace ast {
 
@@ -36,7 +36,7 @@ struct array_expr {
     std::vector<expr_handle>  items;
     bool                      poly_elements{false}; // `[]mut? T`: the function's `mut?`
 
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
@@ -65,7 +65,7 @@ struct call_expr {
     // `@call(modifier, f, args...)` parses as a call of `f` carrying the modifier
     stdx::option<expr_handle> modifier{};
 
-    [[nodiscard]] static auto parse(syntax::parser& parser, expr_handle function)
+    [[nodiscard]] static auto parse(ast::parser& parser, expr_handle function)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
@@ -101,7 +101,7 @@ struct asm_expr {
         return std::ranges::contains(options, opt);
     }
 
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
@@ -110,9 +110,9 @@ struct do_while_loop_expr {
     expr_handle  condition;
     bool         is_unrolled{false};
 
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic>;
-    [[nodiscard]] static auto parse(syntax::parser& parser, bool is_unrolled)
+    [[nodiscard]] static auto parse(ast::parser& parser, bool is_unrolled)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
@@ -147,7 +147,7 @@ struct enum_expr {
     // The `test` blocks written among the members
     std::vector<stmt_handle> tests{};
 
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
@@ -174,9 +174,9 @@ struct for_loop_expr {
     bool                      is_unrolled{false};           // `unroll for (...)`
     bool                      is_await{false};              // `for (s) |x| .await`, over a stream
 
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic>;
-    [[nodiscard]] static auto parse(syntax::parser& parser, bool is_unrolled)
+    [[nodiscard]] static auto parse(ast::parser& parser, bool is_unrolled)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
@@ -202,22 +202,22 @@ template <> struct stdx::nullable<ghoti::ast::self_parameter> {
 
 namespace ghoti::ast {
 
-[[nodiscard]] auto try_parse_variadic_fn(syntax::parser& parser)
+[[nodiscard]] auto try_parse_variadic_fn(ast::parser& parser)
     -> stdx::result<bool, syntax::diagnostic>;
 
 // A capture after the current token, or none when no `|` follows
-[[nodiscard]] auto try_parse_capture(syntax::parser& parser)
+[[nodiscard]] auto try_parse_capture(ast::parser& parser)
     -> stdx::result<stdx::option<capture_t>, syntax::diagnostic>;
 
 // A captured body runs inside the single arm that takes its capture's pattern apart
-[[nodiscard]] auto wrap_captured_body(syntax::parser&                parser,
+[[nodiscard]] auto wrap_captured_body(ast::parser&                   parser,
                                       const stdx::option<capture_t>& capture,
                                       stmt_handle                    body,
                                       bool                           is_comptime,
                                       bool                           is_statement) -> stmt_handle;
 
 // Optional `callconv(.ident)` between the parameter list and the return-type colon
-[[nodiscard]] auto try_parse_callconv(syntax::parser& parser)
+[[nodiscard]] auto try_parse_callconv(ast::parser& parser)
     -> stdx::result<calling_convention, syntax::diagnostic>;
 
 // One entry of a closure's capture clause, `|x, mut y, &z, &mut w, n = e|`
@@ -304,33 +304,33 @@ struct function_expr {
     std::vector<where_item> where_clause{};
 
     // Parse the function as a value. Meant for the parser LUT
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic> {
         return parse(parser, false);
     }
-    [[nodiscard]] static auto parse(syntax::parser& parser, bool is_extern)
+    [[nodiscard]] static auto parse(ast::parser& parser, bool is_extern)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
 // `where item, item, ...`, starting on `where`
-[[nodiscard]] auto parse_where_clause(syntax::parser& parser)
+[[nodiscard]] auto parse_where_clause(ast::parser& parser)
     -> stdx::result<std::vector<where_item>, syntax::diagnostic>;
 
 // An identifier used as an expression; records compile-time reads for `comptime` inference
-[[nodiscard]] auto parse_identifier_reference(syntax::parser& parser)
+[[nodiscard]] auto parse_identifier_reference(ast::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic>;
 
 // `@[...] fn(...) {...}`: an attribute list applied to a function literal in expression position
-[[nodiscard]] auto parse_attributed_function_expr(syntax::parser& parser)
+[[nodiscard]] auto parse_attributed_function_expr(ast::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic>;
 
 struct grouped_expr {
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
 struct identifier_expr {
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 
     std::string_view name;
@@ -349,7 +349,7 @@ struct if_expr {
         return comptime_condition && !condition;
     }
 
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
@@ -357,7 +357,7 @@ struct index_expr {
     expr_handle array;
     expr_handle index;
 
-    [[nodiscard]] static auto parse(syntax::parser& parser, expr_handle array)
+    [[nodiscard]] static auto parse(ast::parser& parser, expr_handle array)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
@@ -365,9 +365,9 @@ struct infinite_loop_expr {
     block_handle block;
     bool         is_unrolled{false};
 
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic>;
-    [[nodiscard]] static auto parse(syntax::parser& parser, bool is_unrolled)
+    [[nodiscard]] static auto parse(ast::parser& parser, bool is_unrolled)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
@@ -386,16 +386,16 @@ struct cfg_value_expr {
     stdx::option<expr_handle> fallback;
     bool                      guards_force_break{false}; // trailing comma before `)`
 
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
-#define DECLARE_INFIX_EXPRESSION(Type)                                           \
-    struct Type {                                                                \
-        expr_handle               lhs;                                           \
-        expr_handle               rhs;                                           \
-        [[nodiscard]] static auto parse(syntax::parser& parser, expr_handle lhs) \
-            -> stdx::result<expr_handle, syntax::diagnostic>;                    \
+#define DECLARE_INFIX_EXPRESSION(Type)                                        \
+    struct Type {                                                             \
+        expr_handle               lhs;                                        \
+        expr_handle               rhs;                                        \
+        [[nodiscard]] static auto parse(ast::parser& parser, expr_handle lhs) \
+            -> stdx::result<expr_handle, syntax::diagnostic>;                 \
     };
 
 // The operator is stored in the nodes id
@@ -409,7 +409,7 @@ struct dot_expr {
     identifier_handle member;
     bool              is_proven{false}; // a destructuring's step into the variant its match proved
 
-    [[nodiscard]] static auto parse(syntax::parser& parser, expr_handle outer)
+    [[nodiscard]] static auto parse(ast::parser& parser, expr_handle outer)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
@@ -419,9 +419,9 @@ struct range_expr {
     stdx::option<expr_handle> lhs;
     stdx::option<expr_handle> rhs;
 
-    [[nodiscard]] static auto parse(syntax::parser& parser, expr_handle lhs)
+    [[nodiscard]] static auto parse(ast::parser& parser, expr_handle lhs)
         -> stdx::result<expr_handle, syntax::diagnostic>;
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
@@ -440,13 +440,13 @@ struct initializer_expr {
     bool                      initializers_force_break{false}; // trailing comma before `}`
 
     // Parse assuming an object is present. Meant for the parser LUT
-    [[nodiscard]] static auto parse(syntax::parser& parser, expr_handle object)
+    [[nodiscard]] static auto parse(ast::parser& parser, expr_handle object)
         -> stdx::result<expr_handle, syntax::diagnostic> {
         return parse(parser, stdx::option<expr_handle>{object});
     }
 
     // Parse the expression with a potentially empty object
-    [[nodiscard]] static auto parse(syntax::parser& parser, stdx::option<expr_handle> object)
+    [[nodiscard]] static auto parse(ast::parser& parser, stdx::option<expr_handle> object)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
@@ -455,7 +455,7 @@ struct with_expr {
     expr_handle base;
     expr_handle overrides; // The `.{ ... }` literal, an `initializer_expr`
 
-    [[nodiscard]] static auto parse(syntax::parser& parser, expr_handle base)
+    [[nodiscard]] static auto parse(ast::parser& parser, expr_handle base)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
@@ -463,20 +463,20 @@ struct label_expr {
     stdx::option<identifier_handle> name;
     labeled_node_handle             body;
 
-    [[nodiscard]] static auto parse(syntax::parser& parser, expr_handle name)
+    [[nodiscard]] static auto parse(ast::parser& parser, expr_handle name)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 
     [[nodiscard]] auto is_comptime(const AST& ast) const noexcept -> bool;
 
-    [[nodiscard]] static auto deconstruct_body(syntax::parser& parser, stmt_handle raw_stmt)
+    [[nodiscard]] static auto deconstruct_body(ast::parser& parser, stmt_handle raw_stmt)
         -> stdx::result<labeled_node_handle, syntax::diagnostic>;
 };
 
-[[nodiscard]] auto parse_comptime_expr(syntax::parser& parser)
+[[nodiscard]] auto parse_comptime_expr(ast::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic>;
 
 // `unroll for`/`while`/`do`/`loop`
-[[nodiscard]] auto parse_unrolled_loop(syntax::parser& parser)
+[[nodiscard]] auto parse_unrolled_loop(ast::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic>;
 
 // `|v|` inside a pattern, or a bare `_`, which binds nothing and is spelled without bars
@@ -484,7 +484,7 @@ struct capture_pattern_expr {
     capture_t capture;
     bool      is_bare_discard{false};
 
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
@@ -493,12 +493,12 @@ struct bound_pattern_expr {
     expr_handle pattern;
     capture_t   capture;
 
-    [[nodiscard]] static auto parse(syntax::parser& parser, expr_handle lhs)
+    [[nodiscard]] static auto parse(ast::parser& parser, expr_handle lhs)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
 // Whether a pattern, not a name, comes after the current token in a binding position
-[[nodiscard]] auto starts_destructure_pattern(syntax::parser& parser) -> bool;
+[[nodiscard]] auto starts_destructure_pattern(ast::parser& parser) -> bool;
 
 struct match_expr {
     struct arm {
@@ -523,12 +523,12 @@ struct match_expr {
     bool             is_binding{false};       // stands for a destructuring's pattern
     bool             is_capture{false};       // a capture's destructuring, not a declaration's
 
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
 // `x.member`, or `x.await` as an infix `.` reads it
-[[nodiscard]] auto parse_member_or_await(syntax::parser& parser, expr_handle outer)
+[[nodiscard]] auto parse_member_or_await(ast::parser& parser, expr_handle outer)
     -> stdx::result<expr_handle, syntax::diagnostic>;
 
 // `x.await`, polling the future `x` from an `async fn`
@@ -536,7 +536,7 @@ struct await_expr {
     expr_handle operand;
 
     // With the `await` token current
-    [[nodiscard]] static auto parse(syntax::parser& parser, expr_handle lhs)
+    [[nodiscard]] static auto parse(ast::parser& parser, expr_handle lhs)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
@@ -544,7 +544,7 @@ struct await_expr {
 struct unwrap_expr {
     expr_handle operand;
 
-    [[nodiscard]] static auto parse(syntax::parser& parser, expr_handle lhs)
+    [[nodiscard]] static auto parse(ast::parser& parser, expr_handle lhs)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
@@ -558,21 +558,21 @@ struct step_expr {
     }
 
     // `++x` / `--x`
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic>;
     // `x--`
-    [[nodiscard]] static auto parse_postfix(syntax::parser& parser, expr_handle lhs)
+    [[nodiscard]] static auto parse_postfix(ast::parser& parser, expr_handle lhs)
         -> stdx::result<expr_handle, syntax::diagnostic>;
     // `x++` where nothing can follow it, and `a ++ b` concatenation otherwise
-    [[nodiscard]] static auto parse_plus_plus(syntax::parser& parser, expr_handle lhs)
+    [[nodiscard]] static auto parse_plus_plus(ast::parser& parser, expr_handle lhs)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
-#define DECLARE_PREFIX_EXPRESSION(Type)                         \
-    struct Type {                                               \
-        expr_handle               rhs;                          \
-        [[nodiscard]] static auto parse(syntax::parser& parser) \
-            -> stdx::result<expr_handle, syntax::diagnostic>;   \
+#define DECLARE_PREFIX_EXPRESSION(Type)                       \
+    struct Type {                                             \
+        expr_handle               rhs;                        \
+        [[nodiscard]] static auto parse(ast::parser& parser)  \
+            -> stdx::result<expr_handle, syntax::diagnostic>; \
     };
 
 DECLARE_PREFIX_EXPRESSION(unary_expr)
@@ -587,7 +587,7 @@ DECLARE_PREFIX_EXPRESSION(move_expr)
 struct implicit_access_expr {
     identifier_handle member;
 
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
@@ -632,11 +632,11 @@ struct struct_expr {
 
     [[nodiscard]] auto is_tuple() const noexcept -> bool { return !elements.empty(); }
 
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic> {
         return parse(parser, false, false);
     }
-    [[nodiscard]] static auto parse(syntax::parser& parser, bool is_extern, bool is_packed)
+    [[nodiscard]] static auto parse(ast::parser& parser, bool is_extern, bool is_packed)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
@@ -675,21 +675,21 @@ struct union_expr {
     // The integer a `packed T(uN)` declares as its backing
     stdx::option<explicit_type_id> backing_type{};
 
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic> {
         return parse(parser, false, false);
     }
-    [[nodiscard]] static auto parse(syntax::parser& parser, bool is_extern, bool is_packed)
+    [[nodiscard]] static auto parse(ast::parser& parser, bool is_extern, bool is_packed)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
 // `opaque`, the type itself, or `opaque { ... }` declaring a type of its own
-[[nodiscard]] auto parse_opaque(syntax::parser& parser)
+[[nodiscard]] auto parse_opaque(ast::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic>;
-[[nodiscard]] auto parse_modified_struct_or_union(syntax::parser& parser)
+[[nodiscard]] auto parse_modified_struct_or_union(ast::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic>;
 
-[[nodiscard]] auto parse_member_block(syntax::parser& parser)
+[[nodiscard]] auto parse_member_block(ast::parser& parser)
     -> stdx::result<member_list, syntax::diagnostic>;
 
 struct interface_expr {
@@ -724,7 +724,7 @@ struct interface_expr {
     // `interface : A + B { ... }`: the interfaces an implementer must implement too
     std::vector<explicit_type_id> requirements{};
 
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
@@ -733,7 +733,7 @@ struct type_expr {
     explicit_type_id type;
 
     // Starts on `dyn`
-    [[nodiscard]] static auto parse_dyn(syntax::parser& parser)
+    [[nodiscard]] static auto parse_dyn(ast::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
@@ -746,9 +746,9 @@ struct while_loop_expr {
     stdx::option<capture_t>   payload_capture{};  // `while (x) |v|`: an unwrapped payload
     stdx::option<capture_t>   else_capture{};     // `else |e|`: the residual that ended it
 
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic>;
-    [[nodiscard]] static auto parse(syntax::parser& parser, bool is_unrolled)
+    [[nodiscard]] static auto parse(ast::parser& parser, bool is_unrolled)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
@@ -761,7 +761,7 @@ struct function_header {
     bool                                   params_force_break{false};
 };
 
-[[nodiscard]] auto parse_function_header(syntax::parser& parser)
+[[nodiscard]] auto parse_function_header(ast::parser& parser)
     -> stdx::result<function_header, syntax::diagnostic>;
 
 // `__ghoti_f@default1`: the hidden decl calling `fn_name` with the defaults after its first `kept`
@@ -779,7 +779,7 @@ struct default_wrapper {
 
 // The wrappers for the function literal just parsed at `fn`, re-parsing its parameters for each so
 // their defaults are nodes of their own. `keep_return_type` spells the result out instead of `auto`
-[[nodiscard]] auto build_default_wrappers(syntax::parser&        parser,
+[[nodiscard]] auto build_default_wrappers(ast::parser&           parser,
                                           function_handle        fn,
                                           const syntax::token_t& name_token,
                                           std::string_view       fn_name,

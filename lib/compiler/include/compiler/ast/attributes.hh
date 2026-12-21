@@ -13,7 +13,7 @@
 #include "compiler/ast/handle.hh"
 #include "compiler/syntax/error.hh"
 
-namespace ghoti::syntax { class parser; } // namespace ghoti::syntax
+namespace ghoti::ast { class parser; } // namespace ghoti::ast
 
 namespace ghoti::ast {
 
@@ -141,7 +141,7 @@ struct attribute_list {
                                  attribute_kind kind) noexcept -> stdx::option<expr_handle>;
 
 // Parses `@[...]` with the current token on `@[`, leaving it on the closing `]`
-[[nodiscard]] auto parse_attribute_list(syntax::parser& parser)
+[[nodiscard]] auto parse_attribute_list(ast::parser& parser)
     -> stdx::result<attribute_list, syntax::diagnostic>;
 
 } // namespace ghoti::ast

@@ -21,12 +21,12 @@
 #include "compiler/ast/handle.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/ast/kind.hh"
+#include "compiler/ast/parser.hh"
 #include "compiler/ast/primitive.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/ast/type.hh"
 #include "compiler/syntax/builtins.hh"
 #include "compiler/syntax/error.hh"
-#include "compiler/syntax/parser.hh"
 #include "compiler/syntax/precedence.hh"
 #include "compiler/syntax/token.hh"
 #include "compiler/syntax/token_type.hh"
@@ -36,7 +36,7 @@
 
 namespace ghoti::ast {
 
-auto array_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
+auto array_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
     auto       null_terminated{false};
@@ -55,7 +55,7 @@ auto array_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, synt
         parser.advance();
         if (!parser.current_token_is(syntax::token_type_t::UNDERSCORE)) {
             // An array's length is fixed at compile time, so a parameter it reads is too
-            const syntax::parser::array_length_scope length_scope{parser};
+            const ast::parser::array_length_scope length_scope{parser};
             size.emplace(TRY(parser.parse_expression()));
         }
 
@@ -157,7 +157,7 @@ namespace {
 }
 
 // Parses one `"<constraint>" = <expr>` / `"<constraint>" = _` operand entry
-[[nodiscard]] auto parse_asm_operand(syntax::parser& parser)
+[[nodiscard]] auto parse_asm_operand(ast::parser& parser)
     -> stdx::result<asm_expr::operand, syntax::diagnostic> {
     if (!parser.peek_token_is(syntax::token_type_t::STRING)) {
         return make_syntax_err("An asm operand must begin with a constraint string literal",
@@ -179,7 +179,7 @@ namespace {
 }
 
 template <typename Fn>
-[[nodiscard]] auto parse_asm_paren_list(syntax::parser& parser, Fn&& element, bool& force_break)
+[[nodiscard]] auto parse_asm_paren_list(ast::parser& parser, Fn&& element, bool& force_break)
     -> stdx::result<void, syntax::diagnostic> {
     TRY(parser.expect_peek(syntax::token_type_t::LPAREN));
     while (!parser.peek_token_is(syntax::token_type_t::RPAREN) &&
@@ -196,7 +196,7 @@ template <typename Fn>
 
 } // namespace
 
-auto asm_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
+auto asm_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
 
@@ -364,7 +364,7 @@ namespace {
 
 } // namespace
 
-auto call_expr::parse(syntax::parser& parser, expr_handle function)
+auto call_expr::parse(ast::parser& parser, expr_handle function)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto            start_token{parser.get_current_token()};
@@ -382,13 +382,13 @@ auto call_expr::parse(syntax::parser& parser, expr_handle function)
         }
     }()};
     // `@Vector(n, T)` builds its type at compile time
-    stdx::option<syntax::parser::array_length_scope> type_construction_scope;
+    stdx::option<ast::parser::array_length_scope> type_construction_scope;
     if (builtin && builds_type(*builtin)) { type_construction_scope.emplace(parser); }
 
     // Guaranteed to roll back if there is an error, which it hands back for reporting
     const auto try_parse_expr_argument = [&] -> stdx::option<syntax::diagnostic> {
         // Try an expression first to prevent ambiguity between reference operators
-        syntax::parser::transaction transaction{parser};
+        ast::parser::transaction transaction{parser};
         parser.advance();
         auto expr{parser.parse_expression()};
         if (!expr) { return std::move(expr.error()); }
@@ -476,20 +476,20 @@ auto call_expr::parse(syntax::parser& parser, expr_handle function)
 namespace {
 
 // An expression in a position that `enabled` makes compile-time (a `comptime` header)
-auto parse_compile_time_expression(syntax::parser& parser, bool enabled)
+auto parse_compile_time_expression(ast::parser& parser, bool enabled)
     -> stdx::result<expr_handle, syntax::diagnostic> {
-    const syntax::parser::compile_time_scope cx_scope{parser, enabled};
+    const ast::parser::compile_time_scope cx_scope{parser, enabled};
     return parser.parse_expression();
 }
 
 } // namespace
 
-auto do_while_loop_expr::parse(syntax::parser& parser)
+auto do_while_loop_expr::parse(ast::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     return parse(parser, false);
 }
 
-auto do_while_loop_expr::parse(syntax::parser& parser, bool is_unrolled)
+auto do_while_loop_expr::parse(ast::parser& parser, bool is_unrolled)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
@@ -515,7 +515,7 @@ auto do_while_loop_expr::parse(syntax::parser& parser, bool is_unrolled)
 
 namespace {
 
-[[nodiscard]] auto deconstruct_member(syntax::parser& parser, stmt_handle member)
+[[nodiscard]] auto deconstruct_member(ast::parser& parser, stmt_handle member)
     -> stdx::result<member_handle, syntax::diagnostic> {
     switch (member->get_kind()) {
     case node_kind::DECL_STATEMENT:
@@ -528,7 +528,7 @@ namespace {
 }
 
 // Returns an actual value only if a terminal condition was found
-[[nodiscard]] auto validate_member_decl(syntax::parser& parser, member_handle member) noexcept
+[[nodiscard]] auto validate_member_decl(ast::parser& parser, member_handle member) noexcept
     -> stdx::option<std::string_view> {
     return parser.get_ast()[*member].visit(
         [](const decl_stmt& decl) -> stdx::option<std::string_view> {
@@ -547,9 +547,9 @@ namespace {
 
 template <typename Item>
 [[nodiscard]] auto
-parse_aggregate_cfg_group(syntax::parser& parser,
-                          usize           position,
-                          stdx::result<Item, syntax::diagnostic> (*parse_one)(syntax::parser&))
+parse_aggregate_cfg_group(ast::parser& parser,
+                          usize        position,
+                          stdx::result<Item, syntax::diagnostic> (*parse_one)(ast::parser&))
     -> stdx::result<cfg_item_group<Item>, syntax::diagnostic> {
     using tt    = syntax::token_type_t;
     using group = cfg_item_group<Item>;
@@ -609,7 +609,7 @@ parse_aggregate_cfg_group(syntax::parser& parser,
 }
 
 // Parses one aggregate member (peek is its first token) and validates it.
-[[nodiscard]] auto parse_one_member(syntax::parser& parser)
+[[nodiscard]] auto parse_one_member(ast::parser& parser)
     -> stdx::result<member_handle, syntax::diagnostic> {
     const auto doc_floor{parser.get_current_token().line};
     parser.advance();
@@ -631,9 +631,9 @@ parse_aggregate_cfg_group(syntax::parser& parser,
 using member_cfg_group = cfg_item_group<member_handle>;
 
 // Reports whether its first @cfg arm holds members rather than fields/variants
-[[nodiscard]] auto cfg_group_targets_members(syntax::parser& parser) -> bool {
+[[nodiscard]] auto cfg_group_targets_members(ast::parser& parser) -> bool {
     using tt = syntax::token_type_t;
-    syntax::parser::transaction tx{parser};
+    ast::parser::transaction tx{parser};
     parser.advance(); // current == @cfg
     if (!parser.peek_token_is(tt::LPAREN)) { return false; }
     parser.advance(); // current == (
@@ -656,7 +656,7 @@ using member_cfg_group = cfg_item_group<member_handle>;
 }
 
 // The members of an aggregate, and its `test` blocks where `tests` takes them
-[[nodiscard]] auto parse_members(syntax::parser&                parser,
+[[nodiscard]] auto parse_members(ast::parser&                   parser,
                                  const syntax::token_t&         opener,
                                  std::vector<member_cfg_group>& cfg_groups,
                                  std::vector<stmt_handle>*      tests)
@@ -688,8 +688,8 @@ using member_cfg_group = cfg_item_group<member_handle>;
 }
 
 // Whether the `@[...]` at the peek token precedes a member declaration rather than a field
-[[nodiscard]] auto attributes_precede_member(syntax::parser& parser) -> bool {
-    syntax::parser::transaction tx{parser};
+[[nodiscard]] auto attributes_precede_member(ast::parser& parser) -> bool {
+    ast::parser::transaction tx{parser};
     parser.advance(); // current == @[
     if (!parse_attribute_list(parser)) { return false; }
     if (parser.peek_token_is(syntax::token_type_t::PUBLIC)) { parser.advance(); }
@@ -697,14 +697,14 @@ using member_cfg_group = cfg_item_group<member_handle>;
 }
 
 // A field's optional leading `@[...]`; leaves the peek token on the field's first token
-[[nodiscard]] auto try_parse_field_attributes(syntax::parser& parser)
+[[nodiscard]] auto try_parse_field_attributes(ast::parser& parser)
     -> stdx::result<stdx::option<attribute_list>, syntax::diagnostic> {
     if (!parser.peek_token_is(syntax::token_type_t::AT_LBRACKET)) { return stdx::none; }
     parser.advance();
     return TRY(parse_attribute_list(parser));
 }
 
-[[nodiscard]] auto parse_struct_field(syntax::parser& parser)
+[[nodiscard]] auto parse_struct_field(ast::parser& parser)
     -> stdx::result<struct_expr::field, syntax::diagnostic> {
     using tt = syntax::token_type_t;
     const auto doc_floor{parser.get_current_token().line};
@@ -729,7 +729,7 @@ using member_cfg_group = cfg_item_group<member_handle>;
     return struct_expr::field{ident, type, value, std::move(attributes)};
 }
 
-[[nodiscard]] auto parse_union_field(syntax::parser& parser)
+[[nodiscard]] auto parse_union_field(ast::parser& parser)
     -> stdx::result<union_expr::field, syntax::diagnostic> {
     using tt = syntax::token_type_t;
     const auto doc_floor{parser.get_current_token().line};
@@ -742,7 +742,7 @@ using member_cfg_group = cfg_item_group<member_handle>;
     return union_expr::field{ident, type, std::move(attributes)};
 }
 
-[[nodiscard]] auto parse_enumeration(syntax::parser& parser)
+[[nodiscard]] auto parse_enumeration(ast::parser& parser)
     -> stdx::result<enum_expr::enumeration, syntax::diagnostic> {
     using tt = syntax::token_type_t;
     const auto doc_floor{parser.get_current_token().line};
@@ -759,7 +759,7 @@ using member_cfg_group = cfg_item_group<member_handle>;
 
 } // namespace
 
-auto enum_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
+auto enum_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
 
@@ -855,22 +855,21 @@ auto enum_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, synta
 
 namespace {
 
-[[nodiscard]] auto parse_capture_pattern(syntax::parser& parser)
+[[nodiscard]] auto parse_capture_pattern(ast::parser& parser)
     -> stdx::result<capture_t, syntax::diagnostic>;
-[[nodiscard]] auto parse_capture_mut(syntax::parser& parser)
-    -> stdx::result<bool, syntax::diagnostic>;
-[[nodiscard]] auto wrap_captured_block(syntax::parser&                parser,
+[[nodiscard]] auto parse_capture_mut(ast::parser& parser) -> stdx::result<bool, syntax::diagnostic>;
+[[nodiscard]] auto wrap_captured_block(ast::parser&                   parser,
                                        const stdx::option<capture_t>& capture,
                                        block_handle                   block,
                                        bool                           is_comptime) -> block_handle;
 
 } // namespace
 
-auto for_loop_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
+auto for_loop_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
     return parse(parser, false);
 }
 
-auto for_loop_expr::parse(syntax::parser& parser, bool is_unrolled)
+auto for_loop_expr::parse(ast::parser& parser, bool is_unrolled)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
@@ -887,7 +886,7 @@ auto for_loop_expr::parse(syntax::parser& parser, bool is_unrolled)
     bool                     iterables_force_break{false};
     {
         // Only an `unroll for`'s iterables are compile-time, its body runs at runtime
-        const syntax::parser::compile_time_scope cx_scope{parser, is_unrolled};
+        const ast::parser::compile_time_scope cx_scope{parser, is_unrolled};
         while (!parser.peek_token_is(syntax::token_type_t::RPAREN) &&
                !parser.peek_token_is(syntax::token_type_t::END)) {
             parser.advance();
@@ -994,7 +993,7 @@ auto for_loop_expr::parse(syntax::parser& parser, bool is_unrolled)
 }
 
 // Variadic must be handled first and should break the enclosing loop
-auto try_parse_variadic_fn(syntax::parser& parser) -> stdx::result<bool, syntax::diagnostic> {
+auto try_parse_variadic_fn(ast::parser& parser) -> stdx::result<bool, syntax::diagnostic> {
     bool is_variadic{false};
     if (parser.peek_token_is(syntax::token_type_t::ELLIPSIS)) {
         parser.advance();
@@ -1009,9 +1008,9 @@ auto try_parse_variadic_fn(syntax::parser& parser) -> stdx::result<bool, syntax:
 namespace {
 
 // A `const` function's param read by a compile-time position binds at compile time
-auto infer_comptime_params(syntax::parser&                             parser,
-                           const syntax::parser::comptime_param_frame& frame,
-                           std::vector<function_expr::parameter>&      parameters) -> void {
+auto infer_comptime_params(ast::parser&                             parser,
+                           const ast::parser::comptime_param_frame& frame,
+                           std::vector<function_expr::parameter>&   parameters) -> void {
     if (!frame.infer) { return; }
     for (auto& param : parameters) {
         if (param.is_pack || !param.name.is<identifier_expr>()) { continue; }
@@ -1019,7 +1018,7 @@ auto infer_comptime_params(syntax::parser&                             parser,
         if (param.spells_type()) { continue; }
         const auto name{parser.get_ast().get_as<identifier_expr>(param.name).name};
         const auto read{std::ranges::find(
-            frame.compile_time_names, name, &syntax::parser::compile_time_read::name)};
+            frame.compile_time_names, name, &ast::parser::compile_time_read::name)};
         if (read == frame.compile_time_names.end()) { continue; }
         param.is_comptime            = true;
         param.comptime_read          = read->at;
@@ -1028,9 +1027,9 @@ auto infer_comptime_params(syntax::parser&                             parser,
 }
 
 // The emitter gives a written param its slot up front, so no earlier read sees the raw value
-auto mark_written_params(syntax::parser&                             parser,
-                         const syntax::parser::comptime_param_frame& frame,
-                         std::vector<function_expr::parameter>&      parameters) -> void {
+auto mark_written_params(ast::parser&                             parser,
+                         const ast::parser::comptime_param_frame& frame,
+                         std::vector<function_expr::parameter>&   parameters) -> void {
     for (auto& param : parameters) {
         if (!param.name.is<identifier_expr>()) { continue; }
         const auto name{parser.get_ast().get_as<identifier_expr>(param.name).name};
@@ -1055,7 +1054,7 @@ namespace {
 }
 
 // Whether `async gen fn` starts at the current token
-[[nodiscard]] auto async_gen_at(syntax::parser& parser) -> bool {
+[[nodiscard]] auto async_gen_at(ast::parser& parser) -> bool {
     const auto& token{parser.get_current_token()};
     const auto& next{parser.get_peek_token()};
     if (token.type != syntax::token_type_t::IDENT || token.is_raw_identifier() ||
@@ -1063,24 +1062,24 @@ namespace {
         next.is_raw_identifier() || next.slice != "gen") {
         return false;
     }
-    const syntax::parser::transaction tx{parser};
+    const ast::parser::transaction tx{parser};
     parser.advance();
     return parser.peek_token_is(syntax::token_type_t::FUNCTION);
 }
 
 // `move` right before a name, which is a name itself anywhere else
-[[nodiscard]] auto move_at(const syntax::parser& parser) -> bool {
+[[nodiscard]] auto move_at(const ast::parser& parser) -> bool {
     const auto& token{parser.get_current_token()};
     return token.type == syntax::token_type_t::IDENT && !token.is_raw_identifier() &&
            token.slice == "move" && parser.get_peek_token().type == syntax::token_type_t::IDENT;
 }
 
 // Whether a field or an element of the name just read follows, not a method call or `.await`
-[[nodiscard]] auto takes_part(syntax::parser& parser) -> bool {
+[[nodiscard]] auto takes_part(ast::parser& parser) -> bool {
     using tt = syntax::token_type_t;
     if (parser.peek_token_is(tt::LBRACKET)) { return true; }
     if (!parser.peek_token_is(tt::DOT)) { return false; }
-    const syntax::parser::transaction tx{parser};
+    const ast::parser::transaction tx{parser};
     parser.advance();
     if (parser.peek_token_is(tt::AWAIT)) { return false; }
     parser.advance();
@@ -1088,13 +1087,13 @@ namespace {
 }
 
 // The kind of `async fn`, `gen fn` or `async gen fn` starting at the current token
-[[nodiscard]] auto kind_at(syntax::parser& parser) -> stdx::option<function_kind> {
+[[nodiscard]] auto kind_at(ast::parser& parser) -> stdx::option<function_kind> {
     if (async_gen_at(parser)) { return function_kind::ASYNC_GEN; }
     return kind_before_fn(parser.get_current_token(), parser.get_peek_token());
 }
 
 // `async fn`, `gen fn` or `async gen fn`, with its first keyword current
-[[nodiscard]] auto parse_kinded_function_expr(syntax::parser& parser, function_kind kind)
+[[nodiscard]] auto parse_kinded_function_expr(ast::parser& parser, function_kind kind)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     if (kind == function_kind::ASYNC_GEN) { parser.advance(); } // current == gen
     parser.advance();                                           // current == fn
@@ -1104,15 +1103,15 @@ namespace {
 }
 
 // Whether `async fn`, `gen fn` or `async gen fn` comes next
-[[nodiscard]] auto kinded_function_ahead(syntax::parser& parser) -> bool {
-    const syntax::parser::transaction tx{parser};
+[[nodiscard]] auto kinded_function_ahead(ast::parser& parser) -> bool {
+    const ast::parser::transaction tx{parser};
     parser.advance();
     return kind_at(parser).has_value();
 }
 
 } // namespace
 
-auto parse_attributed_function_expr(syntax::parser& parser)
+auto parse_attributed_function_expr(ast::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     using tt = syntax::token_type_t;
     auto        attributes{TRY(parse_attribute_list(parser))};
@@ -1124,7 +1123,7 @@ auto parse_attributed_function_expr(syntax::parser& parser)
                                next);
     }
     parser.advance();
-    const auto parse_fn{*syntax::parser::get_prefix_fn_opt(parser.get_current_token().type)};
+    const auto parse_fn{*ast::parser::get_prefix_fn_opt(parser.get_current_token().type)};
     const auto fn{TRY(parse_fn(parser))};
 
     auto& fn_node{parser.get_ast().get_as_mut<function_expr>(*fn)};
@@ -1138,7 +1137,7 @@ auto parse_attributed_function_expr(syntax::parser& parser)
 }
 
 // Optional `callconv(.ident)` between the parameter list and the return-type colon.
-[[nodiscard]] auto try_parse_callconv(syntax::parser& parser)
+[[nodiscard]] auto try_parse_callconv(ast::parser& parser)
     -> stdx::result<calling_convention, syntax::diagnostic> {
     if (!parser.peek_token_is(syntax::token_type_t::CALLCONV)) { return calling_convention::AUTO; }
     parser.advance();
@@ -1162,7 +1161,7 @@ auto parse_attributed_function_expr(syntax::parser& parser)
     return *conv;
 }
 
-auto parse_function_header(syntax::parser& parser)
+auto parse_function_header(ast::parser& parser)
     -> stdx::result<function_header, syntax::diagnostic> {
     TRY(parser.expect_peek(syntax::token_type_t::LPAREN));
     const auto lparen_line{parser.get_current_token().line};
@@ -1260,7 +1259,7 @@ auto parse_function_header(syntax::parser& parser)
                 is_pack = true;
             } else {
                 const auto [param_type, initialized]{TRY([&] {
-                    const syntax::parser::impl_sugar_scope impl_sugar{parser};
+                    const ast::parser::impl_sugar_scope impl_sugar{parser};
                     return explicit_type::parse_opt_init(parser);
                 }())};
                 if (!param_type) {
@@ -1355,7 +1354,7 @@ struct capture_clause {
 };
 
 // `|x, mut y, &z, &mut w, n = e|`, starting with the current token on the opening `|`
-[[nodiscard]] auto parse_capture_clause(syntax::parser& parser)
+[[nodiscard]] auto parse_capture_clause(ast::parser& parser)
     -> stdx::result<capture_clause, syntax::diagnostic> {
     const auto     open{parser.get_current_token()};
     capture_clause clause;
@@ -1413,13 +1412,13 @@ struct capture_clause {
 
 } // namespace
 
-auto function_expr::parse(syntax::parser& parser, bool is_extern)
+auto function_expr::parse(ast::parser& parser, bool is_extern)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto                           start_token{parser.get_current_token()};
     const bool                           signature_defaults{parser.take_signature_defaults()};
-    const syntax::parser::checkpoint     fn_start{parser};
-    const syntax::parser::function_scope fn_scope{parser};
+    const ast::parser::checkpoint        fn_start{parser};
+    const ast::parser::function_scope    fn_scope{parser};
     auto [self, parameters, impl_bounds, variadic, params_force_break]{
         TRY(parse_function_header(parser))};
 
@@ -1428,7 +1427,7 @@ auto function_expr::parse(syntax::parser& parser, bool is_extern)
     TRY(parser.expect_peek(syntax::token_type_t::COLON));
     // A `fn(...): R` return type leaves the following `{` for this literal's own body
     const auto return_type{TRY([&] {
-        const syntax::parser::impl_sugar_scope impl_sugar{parser};
+        const ast::parser::impl_sugar_scope impl_sugar{parser};
         return explicit_type::parse(parser, true);
     }())};
     // An `impl` return is `auto` with a bound, which next fn mustn't take for a parameter's
@@ -1535,7 +1534,7 @@ auto function_expr::parse(syntax::parser& parser, bool is_extern)
     return fn;
 }
 
-auto parse_where_clause(syntax::parser& parser)
+auto parse_where_clause(ast::parser& parser)
     -> stdx::result<std::vector<where_item>, syntax::diagnostic> {
     using tt = syntax::token_type_t;
     parser.advance(); // current == where
@@ -1555,7 +1554,7 @@ auto parse_where_clause(syntax::parser& parser)
 
         // `Type: A + B`, where a type written as an expression, like `@TypeOf(x)`, ends at the `:`
         where_item item{.subject = TRY([&] {
-                            const syntax::parser::colon_ends_scope colon_ends{parser};
+                            const ast::parser::colon_ends_scope colon_ends{parser};
                             return explicit_type::parse(parser);
                         }())};
         // `Ts...: I` bounds every element of the pack `Ts`
@@ -1573,9 +1572,9 @@ auto parse_where_clause(syntax::parser& parser)
     return items;
 }
 
-auto grouped_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
+auto grouped_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
-    const syntax::parser::pattern_scope plain_scope{parser, false};
+    const ast::parser::pattern_scope plain_scope{parser, false};
     parser.advance();
     const auto inner{TRY(parser.parse_expression())};
     TRY(parser.expect_peek(syntax::token_type_t::RPAREN));
@@ -1583,7 +1582,7 @@ auto grouped_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, sy
     return inner;
 }
 
-auto parse_identifier_reference(syntax::parser& parser)
+auto parse_identifier_reference(ast::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     if (const auto kind{kind_at(parser)}) { return parse_kinded_function_expr(parser, *kind); }
     if (move_at(parser)) { return move_expr::parse(parser); }
@@ -1592,8 +1591,7 @@ auto parse_identifier_reference(syntax::parser& parser)
     return ident;
 }
 
-auto identifier_expr::parse(syntax::parser& parser)
-    -> stdx::result<expr_handle, syntax::diagnostic> {
+auto identifier_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
     if (!start_token.is_valid_ident()) {
@@ -1688,7 +1686,7 @@ auto collect_bound_names(const AST&                      ast,
 }
 
 // A fresh copy of `root`, whose nodes another expression can own
-[[nodiscard]] auto clone_field_chain(syntax::parser& parser, ast::node_id root, source_location loc)
+[[nodiscard]] auto clone_field_chain(ast::parser& parser, ast::node_id root, source_location loc)
     -> expr_handle {
     const auto tag{parser.get_current_token()};
     if (const auto ident{parser.get_ast().get_as_opt<identifier_expr>(root)}) {
@@ -1706,8 +1704,8 @@ auto collect_bound_names(const AST&                      ast,
 }
 
 // The expression `root.path` for a name a pattern binds
-[[nodiscard]] auto
-make_path_access(syntax::parser& parser, ast::node_id root, const bound_name& name) -> expr_handle {
+[[nodiscard]] auto make_path_access(ast::parser& parser, ast::node_id root, const bound_name& name)
+    -> expr_handle {
     const auto loc{parser.get_location_of(*name.capture.payload)};
     const auto tag{parser.get_current_token()};
     auto       access{clone_field_chain(parser, root, loc)};
@@ -1735,9 +1733,8 @@ make_path_access(syntax::parser& parser, ast::node_id root, const bound_name& na
 }
 
 // `&place` / `^mut place`, spelled by the modifier of a capture that wants that view
-[[nodiscard]] auto make_view_of(syntax::parser&      parser,
-                                const type_modifier& modifier,
-                                expr_handle          place) -> expr_handle {
+[[nodiscard]] auto
+make_view_of(ast::parser& parser, const type_modifier& modifier, expr_handle place) -> expr_handle {
     const auto loc{parser.get_location_of(*place)};
     auto       tag{parser.get_current_token()};
     if (modifier.is_ptr()) {
@@ -1753,7 +1750,7 @@ make_path_access(syntax::parser& parser, ast::node_id root, const bound_name& na
 }
 
 // A binding's `else` arm: `_`, or its capture's pattern, a bare `|e|` binding the whole value
-[[nodiscard]] auto otherwise_pattern(syntax::parser&                parser,
+[[nodiscard]] auto otherwise_pattern(ast::parser&                   parser,
                                      const stdx::option<capture_t>& capture,
                                      const syntax::token_t&         tag) -> match_pattern_handle {
     if (!capture) {
@@ -1765,7 +1762,7 @@ make_path_access(syntax::parser& parser, ast::node_id root, const bound_name& na
 }
 
 // `match (whole) { pattern => body, [else_pattern => otherwise] }`, standing for a binding
-[[nodiscard]] auto make_binding_match(syntax::parser&                parser,
+[[nodiscard]] auto make_binding_match(ast::parser&                   parser,
                                       ast::node_id                   whole,
                                       match_pattern_handle           pattern,
                                       stmt_handle                    body,
@@ -1801,10 +1798,10 @@ make_path_access(syntax::parser& parser, ast::node_id root, const bound_name& na
 
 } // namespace
 
-auto starts_destructure_pattern(syntax::parser& parser) -> bool {
+auto starts_destructure_pattern(ast::parser& parser) -> bool {
     if (parser.peek_token_is(syntax::token_type_t::DOT)) { return true; }
     if (!parser.peek_token_is(syntax::token_type_t::IDENT)) { return false; }
-    const syntax::parser::transaction tx{parser};
+    const ast::parser::transaction tx{parser};
     parser.advance();
     if (parser.peek_token_is(syntax::token_type_t::DOT) ||
         parser.peek_token_is(syntax::token_type_t::LPAREN)) {
@@ -1819,7 +1816,7 @@ auto starts_destructure_pattern(syntax::parser& parser) -> bool {
            parser.peek_token_is(syntax::token_type_t::UNDERSCORE);
 }
 
-auto parse_destructure(syntax::parser&        parser,
+auto parse_destructure(ast::parser&           parser,
                        const syntax::token_t& start_token,
                        source_location        span_start,
                        decl_modifiers modifiers) -> stdx::result<stmt_handle, syntax::diagnostic> {
@@ -1834,7 +1831,7 @@ auto parse_destructure(syntax::parser&        parser,
     parser.advance();
     const auto pattern_tok{parser.get_current_token()};
     const auto pattern_raw{[&] -> stdx::result<expr_handle, syntax::diagnostic> {
-        const syntax::parser::pattern_scope pattern_scope{parser, true};
+        const ast::parser::pattern_scope pattern_scope{parser, true};
         // Stopping short of the lowest precedence keeps the `=` for the value
         const auto parsed{TRY(parser.parse_expression(syntax::bind_precedence::ASSIGNMENT))};
         return parser.peek_token_is(syntax::token_type_t::BW_OR)
@@ -1859,7 +1856,7 @@ auto parse_destructure(syntax::parser&        parser,
     const bool is_comptime_decl{(modifiers & decl_modifiers::COMPTIME) != decl_modifiers{}};
     const bool is_const{is_comptime_decl && (modifiers & decl_modifiers::MUT) == decl_modifiers{}};
     const auto value{[&] -> stdx::result<expr_handle, syntax::diagnostic> {
-        const syntax::parser::compile_time_scope cx_scope{parser, is_comptime_decl, is_const};
+        const ast::parser::compile_time_scope cx_scope{parser, is_comptime_decl, is_const};
         return parser.parse_expression();
     }()};
     if (!value) { return stdx::err{value.error()}; }
@@ -2032,11 +2029,11 @@ auto parse_destructure(syntax::parser&        parser,
 namespace {
 
 // A capture's view of the value its pattern takes apart: as much access as its names ask for
-[[nodiscard]] auto parse_capture_pattern(syntax::parser& parser)
+[[nodiscard]] auto parse_capture_pattern(ast::parser& parser)
     -> stdx::result<capture_t, syntax::diagnostic> {
     const auto pattern_tok{parser.get_current_token()};
     const auto pattern_raw{[&] -> stdx::result<expr_handle, syntax::diagnostic> {
-        const syntax::parser::pattern_scope pattern_scope{parser, true};
+        const ast::parser::pattern_scope pattern_scope{parser, true};
         // Stopping short of the lowest precedence leaves the closing `|` alone
         return parser.parse_expression(syntax::bind_precedence::ASSIGNMENT);
     }()};
@@ -2077,7 +2074,7 @@ namespace {
 
 } // namespace
 
-auto wrap_captured_body(syntax::parser&                parser,
+auto wrap_captured_body(ast::parser&                   parser,
                         const stdx::option<capture_t>& capture,
                         stmt_handle                    body,
                         bool                           is_comptime,
@@ -2097,7 +2094,7 @@ auto wrap_captured_body(syntax::parser&                parser,
 
 namespace {
 
-[[nodiscard]] auto wrap_captured_block(syntax::parser&                parser,
+[[nodiscard]] auto wrap_captured_block(ast::parser&                   parser,
                                        const stdx::option<capture_t>& capture,
                                        block_handle                   block,
                                        bool                           is_comptime) -> block_handle {
@@ -2110,7 +2107,7 @@ namespace {
 }
 
 // The `mut` of `|mut v|`, a copy the body may write to, which a view of the value can't also be
-auto parse_capture_mut(syntax::parser& parser) -> stdx::result<bool, syntax::diagnostic> {
+auto parse_capture_mut(ast::parser& parser) -> stdx::result<bool, syntax::diagnostic> {
     if (!parser.current_token_is(syntax::token_type_t::MUT)) { return false; }
     parser.advance();
     if (!type_modifier{parser.get_current_token()}.is_value()) {
@@ -2123,7 +2120,7 @@ auto parse_capture_mut(syntax::parser& parser) -> stdx::result<bool, syntax::dia
 }
 
 // `|v|`, `|&mut v|`, or `|_|`, with the current token on the opening `|`
-auto parse_capture_body(syntax::parser& parser) -> stdx::result<capture_t, syntax::diagnostic> {
+auto parse_capture_body(ast::parser& parser) -> stdx::result<capture_t, syntax::diagnostic> {
     if (starts_destructure_pattern(parser)) {
         parser.advance();
         auto capture{TRY(parse_capture_pattern(parser))};
@@ -2157,7 +2154,7 @@ auto parse_capture_body(syntax::parser& parser) -> stdx::result<capture_t, synta
 
 } // namespace
 
-auto try_parse_capture(syntax::parser& parser)
+auto try_parse_capture(ast::parser& parser)
     -> stdx::result<stdx::option<capture_t>, syntax::diagnostic> {
     if (!parser.peek_token_is(syntax::token_type_t::BW_OR)) { return stdx::none; }
     parser.advance(); // current == |
@@ -2172,9 +2169,9 @@ struct capturing_alternate {
 };
 
 // `else B` / `else |e| B`; an `else` capture needs a payload capture to pair with
-auto try_parse_capturing_alternate(syntax::parser& parser,
-                                   bool            has_payload_capture,
-                                   syntax::error   error)
+auto try_parse_capturing_alternate(ast::parser&  parser,
+                                   bool          has_payload_capture,
+                                   syntax::error error)
     -> stdx::result<capturing_alternate, syntax::diagnostic> {
     if (!parser.peek_token_is(syntax::token_type_t::ELSE)) { return capturing_alternate{}; }
     parser.advance(); // current == else
@@ -2192,7 +2189,7 @@ auto try_parse_capturing_alternate(syntax::parser& parser,
 
 } // namespace
 
-auto if_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
+auto if_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
 
@@ -2214,7 +2211,7 @@ auto if_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax:
                                    start_token);
         }
 
-        const syntax::parser::compile_time_scope cx_scope{parser, comptime_condition};
+        const ast::parser::compile_time_scope cx_scope{parser, comptime_condition};
         condition.emplace(TRY(parser.parse_expression()));
         TRY(parser.expect_peek(syntax::token_type_t::RPAREN));
     }
@@ -2245,7 +2242,7 @@ auto if_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax:
                                     std::move(alternate.capture));
 }
 
-auto index_expr::parse(syntax::parser& parser, expr_handle array)
+auto index_expr::parse(ast::parser& parser, expr_handle array)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
@@ -2256,18 +2253,18 @@ auto index_expr::parse(syntax::parser& parser, expr_handle array)
     }
     parser.advance();
 
-    const syntax::parser::pattern_scope plain_scope{parser, false};
+    const ast::parser::pattern_scope    plain_scope{parser, false};
     const auto                          idx_expr{TRY(parser.parse_expression())};
     TRY(parser.expect_peek(syntax::token_type_t::RBRACKET));
     return parser.add_expr<index_expr>(start_token, array, idx_expr);
 }
 
-auto infinite_loop_expr::parse(syntax::parser& parser)
+auto infinite_loop_expr::parse(ast::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     return parse(parser, false);
 }
 
-auto infinite_loop_expr::parse(syntax::parser& parser, bool is_unrolled)
+auto infinite_loop_expr::parse(ast::parser& parser, bool is_unrolled)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
@@ -2277,8 +2274,7 @@ auto infinite_loop_expr::parse(syntax::parser& parser, bool is_unrolled)
     return parser.add_expr<infinite_loop_expr>(start_token, block, is_unrolled);
 }
 
-auto cfg_value_expr::parse(syntax::parser& parser)
-    -> stdx::result<expr_handle, syntax::diagnostic> {
+auto cfg_value_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     using syntax::token_type_t;
     const auto start_token{parser.get_current_token()};
@@ -2372,7 +2368,7 @@ auto cfg_value_expr::parse(syntax::parser& parser)
 namespace {
 
 // The binding a store or address-of lands in: `x` in `x.a[i] = v` or `^mut x.a`
-auto note_written_root(syntax::parser& parser, expr_handle target) -> void {
+auto note_written_root(ast::parser& parser, expr_handle target) -> void {
     const auto& tree{parser.get_ast()};
     while (true) {
         if (const auto dot{tree.get_as_opt<dot_expr>(target)}) {
@@ -2389,7 +2385,7 @@ auto note_written_root(syntax::parser& parser, expr_handle target) -> void {
 }
 
 template <NodeData Expr>
-[[nodiscard]] auto parse_infix(syntax::parser& parser, expr_handle lhs)
+[[nodiscard]] auto parse_infix(ast::parser& parser, expr_handle lhs)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     const auto op_token{parser.get_current_token()};
     if (parser.peek_token_is(syntax::token_type_t::END)) {
@@ -2413,11 +2409,11 @@ template <NodeData Expr>
 
 } // namespace
 
-#define MAKE_INFIX_PARSER(Type)                               \
-    auto Type::parse(syntax::parser& parser, expr_handle lhs) \
-        -> stdx::result<expr_handle, syntax::diagnostic> {    \
-        PROFILE_FINE_FUNCTION();                              \
-        return parse_infix<Type>(parser, lhs);                \
+#define MAKE_INFIX_PARSER(Type)                            \
+    auto Type::parse(ast::parser& parser, expr_handle lhs) \
+        -> stdx::result<expr_handle, syntax::diagnostic> { \
+        PROFILE_FINE_FUNCTION();                           \
+        return parse_infix<Type>(parser, lhs);             \
     }
 
 MAKE_INFIX_PARSER(assignment_expr)
@@ -2432,7 +2428,7 @@ namespace {
 }
 
 // The name after a `.`, with the parser on it
-[[nodiscard]] auto parse_member_name(syntax::parser& parser)
+[[nodiscard]] auto parse_member_name(ast::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     auto token{parser.get_current_token()};
     if (!is_keyword_member(token)) { return identifier_expr::parse(parser); }
@@ -2442,7 +2438,7 @@ namespace {
 }
 
 // A tuple element's index after a `.`, with the parser on it; its name keeps the integer token
-[[nodiscard]] auto parse_element_index(syntax::parser& parser)
+[[nodiscard]] auto parse_element_index(ast::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     const auto token{parser.get_current_token()};
     if (token.slice.size() > 1 && token.slice.starts_with('0')) {
@@ -2457,7 +2453,7 @@ namespace {
 
 } // namespace
 
-auto dot_expr::parse(syntax::parser& parser, expr_handle outer)
+auto dot_expr::parse(ast::parser& parser, expr_handle outer)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
@@ -2483,10 +2479,10 @@ auto dot_expr::parse(syntax::parser& parser, expr_handle outer)
 
 namespace {
 
-[[nodiscard]] auto parse_range_upper(syntax::parser& parser, syntax::bind_precedence prec)
+[[nodiscard]] auto parse_range_upper(ast::parser& parser, syntax::bind_precedence prec)
     -> stdx::result<stdx::option<expr_handle>, syntax::diagnostic> {
     // A pattern's `if` opens its guard: `1.. if c => ...`
-    if (!syntax::parser::get_prefix_fn_opt(parser.get_peek_token().type) ||
+    if (!ast::parser::get_prefix_fn_opt(parser.get_peek_token().type) ||
         (parser.in_pattern() && parser.peek_token_is(syntax::token_type_t::IF))) {
         return stdx::option<expr_handle>{};
     }
@@ -2496,7 +2492,7 @@ namespace {
 
 } // namespace
 
-auto range_expr::parse(syntax::parser& parser, expr_handle lhs)
+auto range_expr::parse(ast::parser& parser, expr_handle lhs)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto op_token{parser.get_current_token()};
@@ -2506,7 +2502,7 @@ auto range_expr::parse(syntax::parser& parser, expr_handle lhs)
     return parser.add_expr<range_expr>(lhs_start, op_token, stdx::option<expr_handle>{lhs}, rhs);
 }
 
-auto range_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
+auto range_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto op_token{parser.get_current_token()};
     const auto prec{parser.get_current_precedence().first};
@@ -2514,7 +2510,7 @@ auto range_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, synt
     return parser.add_expr<range_expr>(op_token, stdx::option<expr_handle>{}, rhs);
 }
 
-auto parse_member_or_await(syntax::parser& parser, expr_handle outer)
+auto parse_member_or_await(ast::parser& parser, expr_handle outer)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     // A field named `await` is written `x.@"await"`
     if (parser.peek_token_is(syntax::token_type_t::AWAIT)) {
@@ -2524,7 +2520,7 @@ auto parse_member_or_await(syntax::parser& parser, expr_handle outer)
     return dot_expr::parse(parser, outer);
 }
 
-auto await_expr::parse(syntax::parser& parser, expr_handle lhs)
+auto await_expr::parse(ast::parser& parser, expr_handle lhs)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto await_token{parser.get_current_token()};
@@ -2532,7 +2528,7 @@ auto await_expr::parse(syntax::parser& parser, expr_handle lhs)
     return parser.add_expr<await_expr>(lhs_start, await_token, lhs);
 }
 
-auto unwrap_expr::parse(syntax::parser& parser, expr_handle lhs)
+auto unwrap_expr::parse(ast::parser& parser, expr_handle lhs)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto op_token{parser.get_current_token()};
@@ -2540,7 +2536,7 @@ auto unwrap_expr::parse(syntax::parser& parser, expr_handle lhs)
     return parser.add_expr<unwrap_expr>(lhs_start, op_token, lhs);
 }
 
-auto with_expr::parse(syntax::parser& parser, expr_handle base)
+auto with_expr::parse(ast::parser& parser, expr_handle base)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto op_token{parser.get_current_token()};
@@ -2551,7 +2547,7 @@ auto with_expr::parse(syntax::parser& parser, expr_handle base)
     return parser.add_expr<with_expr>(base_start, op_token, base, overrides);
 }
 
-auto step_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
+auto step_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto op_token{parser.get_current_token()};
     parser.advance();
@@ -2559,7 +2555,7 @@ auto step_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, synta
     return parser.add_expr<step_expr>(op_token, operand, true);
 }
 
-auto step_expr::parse_postfix(syntax::parser& parser, expr_handle lhs)
+auto step_expr::parse_postfix(ast::parser& parser, expr_handle lhs)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto op_token{parser.get_current_token()};
@@ -2567,16 +2563,16 @@ auto step_expr::parse_postfix(syntax::parser& parser, expr_handle lhs)
     return parser.add_expr<step_expr>(lhs_start, op_token, lhs, false);
 }
 
-auto step_expr::parse_plus_plus(syntax::parser& parser, expr_handle lhs)
+auto step_expr::parse_plus_plus(ast::parser& parser, expr_handle lhs)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
-    if (syntax::parser::get_prefix_fn_opt(parser.get_peek_token().type)) {
+    if (ast::parser::get_prefix_fn_opt(parser.get_peek_token().type)) {
         return binary_expr::parse(parser, lhs);
     }
     return parse_postfix(parser, lhs);
 }
 
-auto initializer_expr::parse(syntax::parser& parser, stdx::option<expr_handle> object)
+auto initializer_expr::parse(ast::parser& parser, stdx::option<expr_handle> object)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
@@ -2590,7 +2586,7 @@ auto initializer_expr::parse(syntax::parser& parser, stdx::option<expr_handle> o
         // `.|name|` in a pattern binds the field `name` to a capture of the same name
         const bool shorthand{parser.in_pattern() &&
                              parser.peek_token_is(syntax::token_type_t::DOT) && [&] {
-                                 const syntax::parser::transaction tx{parser};
+                                 const ast::parser::transaction tx{parser};
                                  parser.advance();
                                  return parser.peek_token_is(syntax::token_type_t::BW_OR);
                              }()};
@@ -2599,7 +2595,7 @@ auto initializer_expr::parse(syntax::parser& parser, stdx::option<expr_handle> o
             const auto dot{parser.get_current_token()};
             // The name follows the `|`, after the capture's modifier if it has one
             const auto name_token{[&] {
-                const syntax::parser::transaction tx{parser};
+                const ast::parser::transaction tx{parser};
                 parser.advance();
                 parser.advance();
                 if (parser.current_token_is(syntax::token_type_t::MUT)) { parser.advance(); }
@@ -2631,7 +2627,7 @@ auto initializer_expr::parse(syntax::parser& parser, stdx::option<expr_handle> o
 
         // `.field = value` names a field, while `.red` or `.{...}` alone is a positional value
         const bool named{parser.peek_token_is(syntax::token_type_t::DOT) && [&] {
-            const syntax::parser::transaction tx{parser};
+            const ast::parser::transaction tx{parser};
             parser.advance();
             parser.advance();
             return parser.peek_token_is(syntax::token_type_t::ASSIGN);
@@ -2672,7 +2668,7 @@ auto initializer_expr::parse(syntax::parser& parser, stdx::option<expr_handle> o
         start_token, object, std::move(initializers), force_break);
 }
 
-auto label_expr::parse(syntax::parser& parser, expr_handle name)
+auto label_expr::parse(ast::parser& parser, expr_handle name)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
@@ -2702,7 +2698,7 @@ auto label_expr::is_comptime(const AST& ast) const noexcept -> bool {
     return false;
 }
 
-auto parse_comptime_expr(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
+auto parse_comptime_expr(ast::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
 
@@ -2716,7 +2712,7 @@ auto parse_comptime_expr(syntax::parser& parser) -> stdx::result<expr_handle, sy
     // `comptime name: { ... }` is a labeled block; any other `comptime name` starts an expression
     const bool labeled{[&] {
         if (!parser.peek_token_is(syntax::token_type_t::IDENT)) { return false; }
-        const syntax::parser::transaction tx{parser};
+        const ast::parser::transaction tx{parser};
         parser.advance();
         return parser.peek_token_is(syntax::token_type_t::COLON);
     }()};
@@ -2725,7 +2721,7 @@ auto parse_comptime_expr(syntax::parser& parser) -> stdx::result<expr_handle, sy
         const identifier_handle ident{TRY(identifier_expr::parse(parser))};
         TRY(parser.expect_peek(syntax::token_type_t::COLON));
         parser.advance();
-        const syntax::parser::compile_time_scope cx_scope{parser, true};
+        const ast::parser::compile_time_scope    cx_scope{parser, true};
         const auto                               raw_stmt{TRY(parser.parse_statement())};
         const auto body{TRY(label_expr::deconstruct_body(parser, raw_stmt))};
         if (!body.is<block_stmt>()) {
@@ -2742,7 +2738,7 @@ auto parse_comptime_expr(syntax::parser& parser) -> stdx::result<expr_handle, sy
     return comptime_expr::parse(parser);
 }
 
-auto parse_unrolled_loop(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
+auto parse_unrolled_loop(ast::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     using syntax::token_type_t;
     const auto unroll_token{parser.get_current_token()};
@@ -2767,7 +2763,7 @@ auto parse_unrolled_loop(syntax::parser& parser) -> stdx::result<expr_handle, sy
     }
 }
 
-auto comptime_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
+auto comptime_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
     if (parser.peek_token_is(syntax::token_type_t::END) ||
@@ -2784,12 +2780,12 @@ auto comptime_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, s
     }
     parser.advance();
 
-    const syntax::parser::compile_time_scope cx_scope{parser, true};
+    const ast::parser::compile_time_scope cx_scope{parser, true};
     const auto operand{TRY(parser.parse_expression(syntax::bind_precedence::PREFIX))};
     return parser.add_expr<comptime_expr>(start_token, operand);
 }
 
-auto move_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
+auto move_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
     parser.advance();
@@ -2807,7 +2803,7 @@ auto move_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, synta
     return parser.add_expr<move_expr>(start_token, operand);
 }
 
-auto label_expr::deconstruct_body(syntax::parser& parser, stmt_handle raw_stmt)
+auto label_expr::deconstruct_body(ast::parser& parser, stmt_handle raw_stmt)
     -> stdx::result<labeled_node_handle, syntax::diagnostic> {
     switch (raw_stmt->get_kind()) {
     case node_kind::EXPRESSION_STATEMENT: {
@@ -2861,7 +2857,7 @@ auto label_expr::deconstruct_body(syntax::parser& parser, stmt_handle raw_stmt)
     }
 }
 
-auto capture_pattern_expr::parse(syntax::parser& parser)
+auto capture_pattern_expr::parse(ast::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
@@ -2881,7 +2877,7 @@ auto capture_pattern_expr::parse(syntax::parser& parser)
     return parser.add_expr<capture_pattern_expr>(start_token, capture, false);
 }
 
-auto bound_pattern_expr::parse(syntax::parser& parser, expr_handle lhs)
+auto bound_pattern_expr::parse(ast::parser& parser, expr_handle lhs)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto lhs_start{parser.get_location_of(*lhs)};
@@ -2904,10 +2900,10 @@ auto bound_pattern_expr::parse(syntax::parser& parser, expr_handle lhs)
 namespace {
 
 // One arm pattern, with `|` opening captures
-auto parse_arm_pattern(syntax::parser& parser)
+auto parse_arm_pattern(ast::parser& parser)
     -> stdx::result<match_pattern_handle, syntax::diagnostic> {
     const auto                          pattern_tok{parser.get_current_token()};
-    const syntax::parser::pattern_scope pattern_scope{parser, true};
+    const ast::parser::pattern_scope    pattern_scope{parser, true};
     const auto                          pattern{TRY(parser.parse_expression())};
     if (!match_pattern_handle::any_compatible(pattern->get_kind())) {
         return make_syntax_err(
@@ -2920,7 +2916,7 @@ auto parse_arm_pattern(syntax::parser& parser)
 }
 
 // `unroll |x|`, with the current token on `unroll`: a capture that names the value of each arm
-auto parse_unrolled_arm_pattern(syntax::parser& parser)
+auto parse_unrolled_arm_pattern(ast::parser& parser)
     -> stdx::result<match_pattern_handle, syntax::diagnostic> {
     const auto unroll_token{parser.get_current_token()};
     if (!parser.peek_token_is(syntax::token_type_t::BW_OR)) {
@@ -2965,7 +2961,7 @@ auto parse_unrolled_arm_pattern(syntax::parser& parser)
 
 } // namespace
 
-auto match_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
+auto match_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
 
@@ -3118,7 +3114,7 @@ auto match_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, synt
 namespace {
 
 template <NodeData Expr>
-[[nodiscard]] auto parse_prefix(syntax::parser& parser)
+[[nodiscard]] auto parse_prefix(ast::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     const auto prefix_token{parser.get_current_token()};
     if (parser.peek_token_is(syntax::token_type_t::END)) {
@@ -3152,10 +3148,10 @@ template <NodeData Expr>
 
 } // namespace
 
-#define MAKE_PREFIX_PARSER(Type)                                                                \
-    auto Type::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> { \
-        PROFILE_FINE_FUNCTION();                                                                \
-        return parse_prefix<Type>(parser);                                                      \
+#define MAKE_PREFIX_PARSER(Type)                                                             \
+    auto Type::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> { \
+        PROFILE_FINE_FUNCTION();                                                             \
+        return parse_prefix<Type>(parser);                                                   \
     }
 
 MAKE_PREFIX_PARSER(unary_expr)
@@ -3163,7 +3159,7 @@ MAKE_PREFIX_PARSER(reference_expr)
 MAKE_PREFIX_PARSER(dereference_expr)
 MAKE_PREFIX_PARSER(address_of_expr)
 
-auto implicit_access_expr::parse(syntax::parser& parser)
+auto implicit_access_expr::parse(ast::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
 
@@ -3201,7 +3197,7 @@ auto implicit_access_expr::parse(syntax::parser& parser)
     return parser.add_expr<implicit_access_expr>(prefix_token, operand);
 }
 
-auto string_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
+auto string_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
     return parser.add_expr<string_expr>(
@@ -3212,7 +3208,7 @@ namespace {
 
 // A `packed struct(uN)` or `packed union(uN)` names its backing integer
 [[nodiscard]] auto
-parse_backing_type(syntax::parser& parser, std::string_view keyword, bool is_extern, bool is_packed)
+parse_backing_type(ast::parser& parser, std::string_view keyword, bool is_extern, bool is_packed)
     -> stdx::result<stdx::option<explicit_type_id>, syntax::diagnostic> {
     if (!parser.peek_token_is(syntax::token_type_t::LPAREN)) { return stdx::none; }
     if (!is_packed || is_extern) {
@@ -3229,25 +3225,25 @@ parse_backing_type(syntax::parser& parser, std::string_view keyword, bool is_ext
 }
 
 // Whether the peek token is a field's name, an identifier with its `:` after it
-[[nodiscard]] auto peek_names_field(syntax::parser& parser) -> bool {
+[[nodiscard]] auto peek_names_field(ast::parser& parser) -> bool {
     if (!parser.peek_token_is(syntax::token_type_t::IDENT)) { return false; }
-    syntax::parser::transaction lookahead{parser};
+    ast::parser::transaction lookahead{parser};
     parser.advance();
     return parser.peek_token_is(syntax::token_type_t::COLON);
 }
 
 // Whether the peek token is the `extern` of a type, as in `extern struct { ... }` or `extern fn()`
-[[nodiscard]] auto peek_opens_extern_type(syntax::parser& parser) -> bool {
+[[nodiscard]] auto peek_opens_extern_type(ast::parser& parser) -> bool {
     using tt = syntax::token_type_t;
     if (!parser.peek_token_is(tt::EXTERN)) { return false; }
-    syntax::parser::transaction lookahead{parser};
+    ast::parser::transaction lookahead{parser};
     parser.advance();
     return parser.peek_token_is(tt::STRUCT) || parser.peek_token_is(tt::UNION) ||
            parser.peek_token_is(tt::PACKED) || parser.peek_token_is(tt::FUNCTION);
 }
 
 // Whether the peek token opens something only a named struct's body holds
-[[nodiscard]] auto peek_opens_named_body(syntax::parser& parser) -> bool {
+[[nodiscard]] auto peek_opens_named_body(ast::parser& parser) -> bool {
     using tt = syntax::token_type_t;
     if (peek_opens_extern_type(parser)) { return false; }
     return parser.peek_token_is(tt::BUILTIN_CFG) || parser.get_peek_token().is_member_token() ||
@@ -3267,7 +3263,7 @@ struct tuple_elements {
 };
 
 // The element types of a tuple body, up to its `}`
-[[nodiscard]] auto parse_tuple_elements(syntax::parser& parser)
+[[nodiscard]] auto parse_tuple_elements(ast::parser& parser)
     -> stdx::result<tuple_elements, syntax::diagnostic> {
     using tt = syntax::token_type_t;
     tuple_elements elements;
@@ -3306,7 +3302,7 @@ struct tuple_elements {
 
 } // namespace
 
-auto struct_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)
+auto struct_expr::parse(ast::parser& parser, bool is_extern, bool is_packed)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
@@ -3349,7 +3345,7 @@ auto struct_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)
 
         if (parser.peek_token_is(syntax::token_type_t::PUBLIC)) {
             // Use a transaction to preserve the public modifier
-            syntax::parser::transaction transaction{parser};
+            ast::parser::transaction transaction{parser};
             parser.advance();
 
             // With two modifiers a decl is required
@@ -3409,7 +3405,7 @@ auto struct_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)
                                         elements.spreads_pack);
 }
 
-auto parse_opaque(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
+auto parse_opaque(ast::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     // A `{` after a signature's `opaque` opens the function's body
     if (!parser.peek_token_is(syntax::token_type_t::LBRACE) || parser.ends_type_expression()) {
@@ -3443,7 +3439,7 @@ auto parse_opaque(syntax::parser& parser) -> stdx::result<expr_handle, syntax::d
                                         true);
 }
 
-auto union_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)
+auto union_expr::parse(ast::parser& parser, bool is_extern, bool is_packed)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
@@ -3462,7 +3458,7 @@ auto union_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)
         // A packed union has no tag, so its `(...)` names its backing integer instead
         const bool names_tag{[&] {
             if (!parser.peek_token_is(syntax::token_type_t::LPAREN)) { return false; }
-            const syntax::parser::transaction tx{parser};
+            const ast::parser::transaction tx{parser};
             parser.advance();
             return parser.peek_token_is(syntax::token_type_t::ENUM);
         }()};
@@ -3484,7 +3480,7 @@ auto union_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)
         parser.advance(); // current == LPAREN
         const bool inferred{[&] {
             if (!parser.peek_token_is(syntax::token_type_t::ENUM)) { return false; }
-            const syntax::parser::transaction tx{parser};
+            const ast::parser::transaction tx{parser};
             parser.advance();
             return parser.peek_token_is(syntax::token_type_t::RPAREN);
         }()};
@@ -3564,7 +3560,7 @@ auto union_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)
                                        backing_type);
 }
 
-auto parse_modified_struct_or_union(syntax::parser& parser)
+auto parse_modified_struct_or_union(ast::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     const auto start_token{parser.get_current_token()};
     if (parser.current_token_is(syntax::token_type_t::EXTERN) &&
@@ -3609,12 +3605,11 @@ auto parse_modified_struct_or_union(syntax::parser& parser)
                            start_token);
 }
 
-auto while_loop_expr::parse(syntax::parser& parser)
-    -> stdx::result<expr_handle, syntax::diagnostic> {
+auto while_loop_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
     return parse(parser, false);
 }
 
-auto while_loop_expr::parse(syntax::parser& parser, bool is_unrolled)
+auto while_loop_expr::parse(ast::parser& parser, bool is_unrolled)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
@@ -3680,7 +3675,7 @@ auto while_loop_expr::parse(syntax::parser& parser, bool is_unrolled)
                                             std::move(non_break.capture));
 }
 
-auto parse_member_block(syntax::parser& parser) -> stdx::result<member_list, syntax::diagnostic> {
+auto parse_member_block(ast::parser& parser) -> stdx::result<member_list, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     using tt = syntax::token_type_t;
     TRY(parser.expect_peek(tt::LBRACE));
@@ -3698,8 +3693,7 @@ auto parse_member_block(syntax::parser& parser) -> stdx::result<member_list, syn
     return members;
 }
 
-auto interface_expr::parse(syntax::parser& parser)
-    -> stdx::result<expr_handle, syntax::diagnostic> {
+auto interface_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     using tt = syntax::token_type_t;
     const auto start_token{parser.get_current_token()};
@@ -3827,7 +3821,7 @@ auto interface_expr::parse(syntax::parser& parser)
                                            std::move(requirements));
 }
 
-auto type_expr::parse_dyn(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
+auto type_expr::parse_dyn(ast::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
     if (auto fn_type{TRY(try_parse_dyn_fn(parser))}) {
@@ -3858,14 +3852,14 @@ namespace {
 
 // A replayed parameter list with the return type after it, which a wrapper needs when it can't
 // infer one (an interface method's must be spelled out for `dyn`)
-[[nodiscard]] auto parse_signature_again(syntax::parser& parser)
+[[nodiscard]] auto parse_signature_again(ast::parser& parser)
     -> stdx::result<std::pair<function_header, explicit_type_id>, syntax::diagnostic> {
-    const syntax::parser::function_scope fn_scope{parser};
+    const ast::parser::function_scope    fn_scope{parser};
     auto                                 header{TRY(parse_function_header(parser))};
     DISCARD(TRY(try_parse_callconv(parser)));
     TRY(parser.expect_peek(syntax::token_type_t::COLON));
     const auto return_type{TRY([&] {
-        const syntax::parser::impl_sugar_scope impl_sugar{parser};
+        const ast::parser::impl_sugar_scope impl_sugar{parser};
         return explicit_type::parse(parser, true);
     }())};
     return std::pair{std::move(header), return_type};
@@ -3873,7 +3867,7 @@ namespace {
 
 } // namespace
 
-auto build_default_wrappers(syntax::parser&        parser,
+auto build_default_wrappers(ast::parser&           parser,
                             function_handle        fn_handle,
                             const syntax::token_t& name_token,
                             std::string_view       fn_name,

@@ -10,10 +10,10 @@
 #include <stdx/profiler.hh>
 
 #include "compiler/arena.hh"
+#include "compiler/ast/parser.hh"
 #include "compiler/module/fingerprint.hh"
 #include "compiler/module/source_loader.hh"
 #include "compiler/syntax/error.hh"
-#include "compiler/syntax/parser.hh"
 #include "support/source_file.hh"
 
 namespace ghoti::mod {
@@ -21,7 +21,7 @@ namespace ghoti::mod {
 auto parse_source(const source_file& source, ast::AST& ast, ghoti::arena& arena, bool recover)
     -> syntax::diagnostics {
     PROFILE_FUNCTION();
-    syntax::parser p{source};
+    ast::parser p{source};
     p.enable_default_wrappers();
     if (recover) { p.enable_recovery(); }
     return p.consume(ast, arena);

@@ -5,8 +5,8 @@
 
 #include "compiler/arena.hh"
 #include "compiler/ast/ast.hh"
+#include "compiler/ast/parser.hh"
 #include "compiler/sema/error.hh"
-#include "compiler/syntax/parser.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/formatter.hh"
@@ -120,7 +120,7 @@ TEST_CASE("`.|name|` is rejected where it can't name a field") {
                           other));
 
     // `.|_|` names no field
-    syntax::parser parser{"let .{ .|_| } = p;"};
+    ast::parser parser{"let .{ .|_| } = p;"};
     parser.enable_default_wrappers();
     ghoti::arena arena;
     ast::AST     ast;

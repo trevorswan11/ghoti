@@ -16,8 +16,8 @@
 
 #include "compiler/arena.hh"
 #include "compiler/ast/ast.hh"
+#include "compiler/ast/parser.hh"
 #include "compiler/syntax/lexer.hh"
-#include "compiler/syntax/parser.hh"
 #include "compiler/syntax/token.hh"
 #include "compiler/syntax/token_type.hh"
 #include "driver/cmd/lsp/json.hh"
@@ -78,7 +78,7 @@ class line_run {
 
 // Every node's and written type's span in a recovered parse of `text`
 [[nodiscard]] auto syntax_spans(std::string_view text) -> std::vector<source_span> {
-    syntax::parser parser{text};
+    ast::parser parser{text};
     parser.enable_recovery();
     ghoti::arena arena;
     ast::AST     tree;

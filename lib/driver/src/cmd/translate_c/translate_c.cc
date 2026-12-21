@@ -18,10 +18,10 @@
 #include "compiler/arena.hh"
 #include "compiler/ast/ast.hh"
 #include "compiler/ast/formatter.hh"
+#include "compiler/ast/parser.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/module/stdlib.hh"
 #include "compiler/syntax/keywords.hh"
-#include "compiler/syntax/parser.hh"
 #include "driver/clap/error.hh"
 #include "ghoti/config.h"
 #include "support/diagnostic.hh"
@@ -77,7 +77,7 @@ class header_sources {
 } // namespace
 
 auto translate_c_cmd::formatted(std::string_view source) -> stdx::option<std::string> {
-    syntax::parser parser{source};
+    ast::parser    parser{source};
     ghoti::arena   arena;
     ast::AST       ast;
     const auto     diagnostics{parser.consume(ast, arena)};

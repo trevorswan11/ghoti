@@ -16,7 +16,7 @@
 #include "compiler/syntax/token.hh"
 #include "compiler/syntax/token_type.hh"
 
-namespace ghoti::syntax { class parser; } // namespace ghoti::syntax
+namespace ghoti::ast { class parser; } // namespace ghoti::ast
 
 namespace ghoti::ast {
 
@@ -126,7 +126,7 @@ class type_modifier {
     explicit type_modifier(const syntax::token_t& tok) noexcept;
 
     // `current` is the already-positioned modifier candidate token
-    [[nodiscard]] static auto parse(syntax::parser& parser, const syntax::token_t& current)
+    [[nodiscard]] static auto parse(ast::parser& parser, const syntax::token_t& current)
         -> stdx::result<type_modifier, syntax::diagnostic>;
 
     [[nodiscard]] constexpr auto get_raw() const noexcept -> modifier { return underlying_; }

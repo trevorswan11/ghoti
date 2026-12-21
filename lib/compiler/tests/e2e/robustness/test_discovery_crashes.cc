@@ -7,8 +7,8 @@
 
 #include "compiler/arena.hh"
 #include "compiler/ast/ast.hh"
+#include "compiler/ast/parser.hh"
 #include "compiler/sema/error.hh"
-#include "compiler/syntax/parser.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 
@@ -27,7 +27,7 @@ namespace {
 }
 
 [[nodiscard]] auto parse_fails(std::string_view source) -> bool {
-    syntax::parser parser{source};
+    ast::parser    parser{source};
     ghoti::arena   arena;
     ast::AST       ast;
     return !parser.consume(ast, arena).empty();

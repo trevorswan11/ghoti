@@ -9,9 +9,9 @@
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/handle.hh"
 #include "compiler/ast/id.hh"
+#include "compiler/ast/parser.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/syntax/error.hh"
-#include "compiler/syntax/parser.hh"
 #include "helpers/ast.hh"
 
 namespace ghoti::tests {
@@ -37,7 +37,7 @@ template <typename Expr> auto first_decl_value(const ast::AST& ast) -> const Exp
 
 // The `MISPLACED_DOC_COMMENT` errors parsing `source` reports.
 auto misplaced_docs(std::string_view source) -> usize {
-    syntax::parser p{source};
+    ast::parser    p{source};
     ghoti::arena   arena;
     ast::AST       ast;
     usize          count{0};

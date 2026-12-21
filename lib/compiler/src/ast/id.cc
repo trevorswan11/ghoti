@@ -7,8 +7,8 @@
 #include <stdx/result.hh>
 
 #include "compiler/ast/kind.hh"
+#include "compiler/ast/parser.hh"
 #include "compiler/syntax/error.hh"
-#include "compiler/syntax/parser.hh"
 #include "compiler/syntax/token.hh"
 #include "compiler/syntax/token_type.hh"
 #include "support/diagnostic.hh"
@@ -104,7 +104,7 @@ constexpr auto MODIFIERS{stdx::fixed::enum_map<token_type, modifier>::from(
 type_modifier::type_modifier(const syntax::token_t& tok) noexcept
     : underlying_{MODIFIERS[tok.type]} {}
 
-auto type_modifier::parse(syntax::parser& parser, const syntax::token_t& current)
+auto type_modifier::parse(ast::parser& parser, const syntax::token_t& current)
     -> stdx::result<type_modifier, syntax::diagnostic> {
     // A value's mutability is its binding's; only what `^`, `&`, or `[]` reaches carries `mut`
     if (current.type == syntax::token_type_t::MUT) {

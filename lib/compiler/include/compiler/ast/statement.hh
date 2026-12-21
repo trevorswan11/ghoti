@@ -22,7 +22,7 @@
 
 namespace ghoti {
 
-namespace syntax { class parser; } // namespace syntax
+namespace ast { class parser; } // namespace ast
 
 namespace ast {
 
@@ -32,7 +32,7 @@ struct block_stmt {
     statements_t statements;
     bool         is_comptime{false};
 
-    [[nodiscard]] static auto parse(syntax::parser& parser, bool is_comptime = false)
+    [[nodiscard]] static auto parse(ast::parser& parser, bool is_comptime = false)
         -> stdx::result<stmt_handle, syntax::diagnostic>;
 };
 
@@ -41,7 +41,7 @@ struct break_stmt {
     stdx::option<expr_handle>       expression;
 
     [[nodiscard]] static auto
-    parse(syntax::parser&            parser,
+    parse(ast::parser&               parser,
           syntax::semicolon_behavior behavior = syntax::semicolon_behavior::REQUIRE)
         -> stdx::result<stmt_handle, syntax::diagnostic>;
 };
@@ -57,7 +57,7 @@ struct cfg_stmt {
     // `@cfg(predicate);` first in a file, whose one arm holds everything after it
     bool whole_file{false};
 
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<stmt_handle, syntax::diagnostic>;
 };
 
@@ -65,7 +65,7 @@ struct continue_stmt {
     stdx::option<identifier_handle> label;
 
     [[nodiscard]] static auto
-    parse(syntax::parser&            parser,
+    parse(ast::parser&               parser,
           syntax::semicolon_behavior behavior = syntax::semicolon_behavior::REQUIRE)
         -> stdx::result<stmt_handle, syntax::diagnostic>;
 };
@@ -104,7 +104,7 @@ struct decl_stmt {
 
     stdx::option<destructure_source> destructure{};
 
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<stmt_handle, syntax::diagnostic>;
 
     [[nodiscard]] auto has_modifier(decl_modifiers flag) const noexcept -> bool {
@@ -120,7 +120,7 @@ struct decl_stmt {
 struct defer_stmt {
     stmt_handle deferred;
 
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<stmt_handle, syntax::diagnostic>;
 };
 
@@ -128,14 +128,14 @@ struct errdefer_stmt {
     stmt_handle             deferred;
     stdx::option<capture_t> capture;
 
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<stmt_handle, syntax::diagnostic>;
 };
 
 struct discard_stmt {
     expr_handle discarded;
 
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<stmt_handle, syntax::diagnostic>;
 };
 
@@ -143,12 +143,12 @@ struct expr_stmt {
     expr_handle expression;
     bool        terminated;
 
-    [[nodiscard]] static auto parse(syntax::parser& parser, syntax::semicolon_behavior behavior)
+    [[nodiscard]] static auto parse(ast::parser& parser, syntax::semicolon_behavior behavior)
         -> stdx::result<stmt_handle, syntax::diagnostic>;
 };
 
 // `let .{ .x = |x| } = v;`, with the current token on the last modifier
-[[nodiscard]] auto parse_destructure(syntax::parser&        parser,
+[[nodiscard]] auto parse_destructure(ast::parser&           parser,
                                      const syntax::token_t& start_token,
                                      source_location        span_start,
                                      decl_modifiers         modifiers)
@@ -168,7 +168,7 @@ struct import_stmt {
     }
 
     // `attributes` is the list already read ahead of the statement, starting at `span_start`
-    [[nodiscard]] static auto parse(syntax::parser&               parser,
+    [[nodiscard]] static auto parse(ast::parser&                  parser,
                                     stdx::option<attribute_list>  attributes = stdx::none,
                                     stdx::option<source_location> span_start = stdx::none)
         -> stdx::result<stmt_handle, syntax::diagnostic>;
@@ -184,7 +184,7 @@ struct return_stmt {
     stdx::option<expr_handle> expression;
 
     [[nodiscard]] static auto
-    parse(syntax::parser&            parser,
+    parse(ast::parser&               parser,
           syntax::semicolon_behavior behavior = syntax::semicolon_behavior::REQUIRE)
         -> stdx::result<stmt_handle, syntax::diagnostic>;
 };
@@ -194,7 +194,7 @@ struct yield_stmt {
     expr_handle value;
 
     [[nodiscard]] static auto
-    parse(syntax::parser&            parser,
+    parse(ast::parser&               parser,
           syntax::semicolon_behavior behavior = syntax::semicolon_behavior::REQUIRE)
         -> stdx::result<stmt_handle, syntax::diagnostic>;
 };
@@ -205,7 +205,7 @@ struct test_stmt {
     stdx::option<string_handle> description;
     block_handle                block;
 
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<stmt_handle, syntax::diagnostic>;
 };
 
@@ -221,7 +221,7 @@ struct impl_stmt {
     stdx::option<attribute_list> attributes{};
 
     // `attributes` is the list already read ahead of the statement, starting at `span_start`
-    [[nodiscard]] static auto parse(syntax::parser&               parser,
+    [[nodiscard]] static auto parse(ast::parser&                  parser,
                                     stdx::option<attribute_list>  attributes = stdx::none,
                                     stdx::option<source_location> span_start = stdx::none)
         -> stdx::result<stmt_handle, syntax::diagnostic>;

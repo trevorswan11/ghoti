@@ -16,14 +16,14 @@
 
 namespace ghoti {
 
-namespace syntax { class parser; } // namespace syntax
+namespace ast { class parser; } // namespace ast
 
 namespace ast {
 
 struct string_expr {
     std::string_view          value;
     std::string_view          spelling;
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
@@ -44,7 +44,7 @@ struct int_literal_expr {
     // The literal's value rounded once into `format`
     [[nodiscard]] auto as_float(float_format format = float_format::QUAD) const -> f128;
 
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
@@ -57,7 +57,7 @@ struct float_literal_expr {
     // The literal rounded once into `format`, straight from its source digits when it has them
     [[nodiscard]] auto value_in(float_format format) const -> f128;
 
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
@@ -69,27 +69,27 @@ template <typename T>
 concept ValuedPrimitive = is_valued_primitive<T>::value;
 
 struct bool_expr {
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
 struct void_expr {
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
 struct undefined_expr {
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
 struct nullptr_expr {
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
 struct unreachable_expr {
-    [[nodiscard]] static auto parse(syntax::parser& parser)
+    [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 

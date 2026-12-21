@@ -21,10 +21,10 @@
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/handle.hh"
 #include "compiler/ast/id.hh"
+#include "compiler/ast/parser.hh"
 #include "compiler/ast/primitive.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/module/stdlib.hh"
-#include "compiler/syntax/parser.hh"
 #include "support/string_utils.hh"
 #include "support/test.hh"
 
@@ -39,7 +39,7 @@ struct parsed {
 };
 
 auto parse_into(parsed& out, std::string_view source, bool recover) -> void {
-    syntax::parser parser{source};
+    ast::parser parser{source};
     if (recover) { parser.enable_recovery(); }
     out.errors = parser.consume(out.ast, out.arena).size();
 }

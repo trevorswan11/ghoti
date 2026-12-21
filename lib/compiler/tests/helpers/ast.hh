@@ -7,8 +7,8 @@
 
 #include "compiler/arena.hh"
 #include "compiler/ast/ast.hh"
+#include "compiler/ast/parser.hh"
 #include "compiler/syntax/error.hh"
-#include "compiler/syntax/parser.hh"
 #include "helpers/common.hh"
 
 namespace ghoti::tests::helpers {
@@ -16,7 +16,7 @@ namespace ghoti::tests::helpers {
 // Tests a syntactically failing input against the expected generated errors
 template <std::same_as<syntax::diagnostic>... Ds>
 auto test_parser_fail(std::string_view failing, Ds&&... expected_diagnostics) -> void {
-    syntax::parser p{failing};
+    ast::parser    p{failing};
     ghoti::arena   arena;
     ast::AST       ast;
     auto           errors{p.consume(ast, arena)};
