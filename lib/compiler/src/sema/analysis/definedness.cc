@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -6,6 +7,7 @@
 
 #include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <gsl/span>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
@@ -41,6 +43,8 @@ struct binding_state {
     stdx::option<inst_id> cause{};
     // Whether its value was handed on, so even a borrow of it is a use of nothing
     bool moved{false};
+    // The fields every path here has written, by leaf, while it is not yet defined
+    u64 written{0};
 
     [[nodiscard]] auto operator==(const binding_state&) const noexcept -> bool = default;
 };
@@ -52,6 +56,23 @@ enum class load_use : u8 {
     LEAVE, // `return x` or `break :label x`, after which the binding is out of reach
     WRITE, // a `for` that captures its elements by `&mut`, or a memory builtin's destination
 };
+
+// A defined binding has written every field
+[[nodiscard]] constexpr auto written_on(const binding_state& s) noexcept -> u64 {
+    return s.is == status::DEFINED ? ~u64{0} : s.written;
+}
+
+// The fields through which a leaf of a struct is reached, outermost first
+using field_path = std::vector<std::string_view>;
+
+// A field the tracking doesn't look inside, and whether it is an array, whose `len` is static
+struct leaf_field {
+    field_path path;
+    bool       array{false};
+};
+
+// The most leaves a struct's fields are tracked by, one bit each
+constexpr usize MAX_LEAVES{64};
 
 using bindings = std::vector<binding_state>;
 // None where no path arrives, as after a `return`
@@ -72,9 +93,10 @@ using pending = ankerl::unordered_dense::map<inst_id, flow_state>;
         if (mine == theirs) { continue; }
         const auto& why{mine.is == status::DEFINED ? theirs : mine};
         const bool  undefined{mine.is == status::UNDEFINED && theirs.is == status::UNDEFINED};
-        mine = {.is    = undefined ? status::UNDEFINED : status::MAYBE,
-                .cause = why.cause,
-                .moved = why.moved};
+        mine = {.is      = undefined ? status::UNDEFINED : status::MAYBE,
+                .cause   = why.cause,
+                .moved   = why.moved,
+                .written = written_on(mine) & written_on(theirs)};
     }
     return a;
 }
@@ -449,6 +471,10 @@ class definedness {
         case tag::load: {
             const auto binding{tracked(d.un.operand)};
             const bool reads{use == load_use::READ || use == load_use::LEAVE};
+            if (const auto place{binding ? stdx::none : field_place_of(d.un.operand)}) {
+                if (reads) { read_field(*place, inst, state); }
+                if (use == load_use::WRITE) { write_field(*place, state); }
+            }
             if (binding && reads) { read(*binding, inst, state); }
             if (binding && use == load_use::WRITE) { fill(*binding, state); }
             if (!reads || !move_only(inst_ref(inst)) || only_lent(inst_ref(inst))) { return state; }
@@ -466,19 +492,28 @@ class definedness {
                 state[*binding] = is_undefined(d.bin.rhs)
                                       ? binding_state{.is = status::UNDEFINED, .cause = inst}
                                       : binding_state{};
+            } else if (const auto place{field_place_of(d.bin.lhs)};
+                       place && !is_undefined(d.bin.rhs)) {
+                write_field(*place, state);
             }
             return state;
         case tag::ref_of:
         case tag::address_of: {
             auto       rec{a_.record(inst)};
-            const auto binding{tracked(*rec.ref_field())};
+            const auto target{*rec.ref_field()};
+            const auto binding{tracked(target)};
             const bool writable{(rec.u32_field() & (flags::MUT | flags::LENIENT)) != 0};
             if (binding && writable) { fill(*binding, state); }
+            if (const auto place{binding || !writable ? stdx::none : field_place_of(target)}) {
+                write_field(*place, state);
+            }
             return state;
         }
         case tag::slice: {
-            auto rec{a_.record(inst)};
-            if (const auto binding{tracked(*rec.ref_field())}) { fill(*binding, state); }
+            auto       rec{a_.record(inst)};
+            const auto target{*rec.ref_field()};
+            if (const auto binding{tracked(target)}) { fill(*binding, state); }
+            if (const auto place{field_place_of(target)}) { write_field(*place, state); }
             return state;
         }
         case tag::asm_expr: {
@@ -807,6 +842,143 @@ class definedness {
             a_.comp_.located_note(a_.u_, move_src, fmt::format("'{}' is moved here", name))));
     }
 
+    // A field of a tracked binding, reached through a chain of field places
+    struct field_place {
+        usize      binding;
+        field_path path;
+    };
+
+    [[nodiscard]] auto field_place_of(ref r) const -> stdx::option<field_place> {
+        field_path path;
+        auto       at{r};
+        for (auto inst{as_inst(at)}; inst && mod_.tag_of(*inst) == tag::field_ptr;
+             inst = as_inst(at)) {
+            auto rec{a_.record(*inst)};
+            at = *rec.ref_field();
+            path.emplace_back(rec.str_field());
+        }
+        const auto binding{tracked(at)};
+        if (path.empty() || !binding) { return stdx::none; }
+        std::ranges::reverse(path);
+        return field_place{.binding = *binding, .path = std::move(path)};
+    }
+
+    // Each leaf field of a struct binding, none for one that isn't a struct or has too many
+    [[nodiscard]] auto leaves_of(usize binding) -> const std::vector<leaf_field>& {
+        const auto [found, fresh]{leaves_.try_emplace(binding)};
+        if (!fresh) { return found->second; }
+        const auto type{type_held(inst_ref(order_[binding]))};
+        field_path at;
+        if (!type || !type->get_data().is<sema::types::struct_t>() ||
+            !collect_leaves(*type, at, found->second)) {
+            found->second.clear();
+        }
+        return found->second;
+    }
+
+    [[nodiscard]] static auto
+    collect_leaves(const sema::type& type, field_path& at, std::vector<leaf_field>& out) -> bool {
+        const auto st{type.get_data().as_opt<sema::types::struct_t>()};
+        if (!st || st->fields.empty() || st->field_names.size() != st->fields.size()) {
+            out.emplace_back<leaf_field>({at, type.get_data().is<sema::types::array>()});
+            return out.size() <= MAX_LEAVES;
+        }
+        for (usize i{0}; i < st->fields.size(); ++i) {
+            if (!st->fields[i]) { return false; }
+            at.emplace_back(st->field_names[i]);
+            if (!collect_leaves(*st->fields[i], at, out)) { return false; }
+            at.pop_back();
+        }
+        return true;
+    }
+
+    // The leaves at or under `path`, and with `partly` also the leaf `path` is a part of
+    [[nodiscard]] auto leaves_at(usize binding, const field_path& path, bool partly) -> u64 {
+        const auto& leaves{leaves_of(binding)};
+        u64         mask{0};
+        for (usize i{0}; i < leaves.size(); ++i) {
+            const auto& leaf{leaves[i].path};
+            // A read past an array field reaches its static `len` or `ptr`, not its value
+            if (partly && leaves[i].array && path.size() > leaf.size()) { continue; }
+            const auto shared{std::min(leaf.size(), path.size())};
+            const bool along{std::ranges::equal(leaf | std::views::take(shared),
+                                                path | std::views::take(shared))};
+            if (along && (partly || path.size() <= leaf.size())) { mask |= u64{1} << i; }
+        }
+        return mask;
+    }
+
+    [[nodiscard]] auto all_leaves(usize binding) -> u64 {
+        const auto count{leaves_of(binding).size()};
+        return count >= MAX_LEAVES ? ~u64{0} : (u64{1} << count) - 1;
+    }
+
+    // A write to a field defines it, and the binding once every field is
+    auto write_field(const field_place& place, bindings& state) -> void {
+        auto& held{state[place.binding]};
+        if (held.is == status::DEFINED || held.moved || leaves_of(place.binding).empty()) {
+            return;
+        }
+        held.written |= leaves_at(place.binding, place.path, false);
+        if ((held.written & all_leaves(place.binding)) == all_leaves(place.binding)) { held = {}; }
+    }
+
+    [[nodiscard]] static auto spelled(const field_path& path) -> std::string {
+        std::string out;
+        for (const auto part : path) { out += fmt::format(".{}", part); }
+        return out;
+    }
+
+    // The fields of a binding that some path here leaves unwritten, as `.a`, `.b.c`
+    [[nodiscard]] auto missing_fields(usize binding, u64 written) -> std::string {
+        constexpr usize          SHOWN{3};
+        const auto&              leaves{leaves_of(binding)};
+        std::vector<std::string> names;
+        for (usize i{0}; i < leaves.size(); ++i) {
+            if ((written & (u64{1} << i)) == 0) {
+                names.emplace_back(fmt::format("`{}`", spelled(leaves[i].path)));
+            }
+        }
+        const auto more{names.size() > SHOWN ? names.size() - SHOWN : 0};
+        names.resize(std::min(names.size(), SHOWN));
+        auto out{fmt::format("{}", fmt::join(names, ", "))};
+        if (more != 0) { out += fmt::format(" and {} more", more); }
+        return out;
+    }
+
+    // A by-value read of a field needs that field written on every path to it
+    auto read_field(const field_place& place, inst_id at, bindings& state) -> void {
+        const auto held{state[place.binding]};
+        if (held.is == status::DEFINED || held.moved) { return; }
+        // Only a struct's own fields are tracked, not an array's `len` or a method
+        const auto needed{leaves_at(place.binding, place.path, true)};
+        if (needed == 0 || (needed & ~held.written) == 0) { return; }
+        if (!reported_.insert(at).second) { return; }
+
+        const auto name{fmt::format("{}{}", name_of(place.binding), spelled(place.path))};
+        const auto message{held.is == status::UNDEFINED
+                               ? fmt::format("'{}' is read here, but it holds no value yet", name)
+                               : fmt::format("'{}' is read here, but some paths to this read "
+                                             "leave it without a value",
+                                             name)};
+        DISCARD(a_.comp_.report(a_.u_,
+                                mod_.src_of(at),
+                                sema::error::READ_OF_UNDEFINED,
+                                message,
+                                undefined_note(place.binding, held)));
+    }
+
+    [[nodiscard]] auto undefined_note(usize binding, const binding_state& held) const
+        -> diagnostic_note {
+        const auto name{name_of(binding)};
+        const bool at_declaration{
+            mod_.tag_of(*held.cause) == tag::let_value ||
+            same_node(mod_.src_of(*held.cause), mod_.src_of(order_[binding]))};
+        const auto note{fmt::format(
+            "'{}' is {} `undefined` here", name, at_declaration ? "declared" : "set to")};
+        return a_.comp_.located_note(a_.u_, mod_.src_of(*held.cause), note);
+    }
+
     auto read(usize binding, inst_id at, bindings& state) -> void {
         const auto held{state[binding]};
         if (held.is == status::DEFINED) { return; }
@@ -814,22 +986,26 @@ class definedness {
         state[binding] = {};
         if (!reported_.insert(at).second) { return; }
 
-        const auto name{name_of(binding)};
-        const auto message{held.is == status::UNDEFINED
-                               ? fmt::format("'{}' is read here, but it holds no value yet", name)
-                               : fmt::format("'{}' is read here, but some paths to this read "
-                                             "leave it without a value",
-                                             name)};
-        const bool at_declaration{
-            mod_.tag_of(*held.cause) == tag::let_value ||
-            same_node(mod_.src_of(*held.cause), mod_.src_of(order_[binding]))};
-        const auto note{fmt::format(
-            "'{}' is {} `undefined` here", name, at_declaration ? "declared" : "set to")};
         DISCARD(a_.comp_.report(a_.u_,
                                 mod_.src_of(at),
                                 sema::error::READ_OF_UNDEFINED,
-                                message,
-                                a_.comp_.located_note(a_.u_, mod_.src_of(*held.cause), note)));
+                                whole_read_message(binding, held),
+                                undefined_note(binding, held)));
+    }
+
+    // Names the fields still missing when some of a binding's fields were written
+    [[nodiscard]] auto whole_read_message(usize binding, const binding_state& held) -> std::string {
+        const auto name{name_of(binding)};
+        const bool every_path{held.is == status::UNDEFINED};
+        if (held.written == 0) {
+            return every_path ? fmt::format("'{}' is read here, but it holds no value yet", name)
+                              : fmt::format("'{}' is read here, but some paths to this read "
+                                            "leave it without a value",
+                                            name);
+        }
+        return fmt::format("'{}' is read here, but not every path to it writes {}",
+                           name,
+                           missing_fields(binding, held.written));
     }
 
     // A mutable borrow may write the whole binding, which nothing here can see
@@ -852,9 +1028,11 @@ class definedness {
     [[nodiscard]] auto call_method(inst_id inst, bindings state) -> flow_state {
         using enum ast::type_modifier::modifier;
         auto       rec{a_.record(inst)};
-        const auto binding{tracked(*rec.ref_field())};
+        const auto receiver{*rec.ref_field()};
+        const auto binding{tracked(receiver)};
         const auto how{a_.receiver_uses_.find(inst)};
-        if (!binding || how == a_.receiver_uses_.end()) { return state; }
+        if (how == a_.receiver_uses_.end()) { return state; }
+        if (!binding) { return call_field_method(inst, receiver, how->second, std::move(state)); }
         // A call inside a returned value has already handed its receiver on
         if (state[*binding].cause == inst) { return state; }
         switch (how->second) {
@@ -863,6 +1041,24 @@ class definedness {
         case MUT_PTR:
         case POLY_REF:
         case POLY_PTR: fill(*binding, state); break;
+        default:       break;
+        }
+        return state;
+    }
+
+    // A method called on a field reads that field, or writes it through `&mut self`
+    [[nodiscard]] auto
+    call_field_method(inst_id inst, ref receiver, ast::type_modifier::modifier how, bindings state)
+        -> flow_state {
+        using enum ast::type_modifier::modifier;
+        const auto place{field_place_of(receiver)};
+        if (!place) { return state; }
+        switch (how) {
+        case VALUE:    read_field(*place, inst, state); break;
+        case MUT_REF:
+        case MUT_PTR:
+        case POLY_REF:
+        case POLY_PTR: write_field(*place, state); break;
         default:       break;
         }
         return state;
@@ -972,6 +1168,8 @@ class definedness {
     bool                                                  copies_matter_{false};
     // What follows the instruction being stepped in its body
     gsl::span<const inst_id> rest_;
+    // Each struct binding's leaf fields, whose bits a binding's `written` mask holds
+    ankerl::unordered_dense::map<usize, std::vector<leaf_field>> leaves_;
     // A by-value read of a move-only part and the binding it reads, until its use is seen
     stdx::option<std::pair<inst_id, ref>>        pending_part_;
     u32                                          comptime_depth_;

@@ -6,6 +6,7 @@
 #include <stdx/types.hh>
 
 #include "compiler/sema/error.hh"
+#include "helpers/analysis.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
 
@@ -271,20 +272,8 @@ pub const f = fn(): void {
 )");
 }
 
-TEST_CASE("Writing a field or an element reads nothing and defines nothing") {
+TEST_CASE("Writing every field of a struct defines it, and an element write defines nothing") {
     helpers::expect_accepted(R"(
-const P = struct { a: i32, b: i32 };
-pub const f = fn(): i32 {
-    let mut p: P = undefined;
-    p.a = 40;
-    p.b = 2;
-    let mut buf: [3]i32 = undefined;
-    buf[0] = 1;
-    return p.a + p.b + buf[0];
-};
-)");
-
-    rejects_read(R"(
 const P = struct { a: i32, b: i32 };
 pub const f = fn(): P {
     let mut p: P = undefined;
@@ -292,9 +281,114 @@ pub const f = fn(): P {
     p.b = 2;
     return p;
 };
+)");
+
+    rejects_read(R"(
+pub const f = fn(): [3]i32 {
+    let mut buf: [3]i32 = undefined;
+    buf[0] = 1;
+    buf[1] = 2;
+    buf[2] = 3;
+    return buf;
+};
 )",
                  6,
                  11);
+}
+
+TEST_CASE("Nested fields, a whole field and a `&mut` borrow or method of a field each count") {
+    helpers::expect_accepted(R"(
+const In = struct {
+    a: i32,
+    b: i32,
+    pub const fill = fn(&mut self): void { self.a = 1; self.b = 2; };
+};
+const P = struct { x: i32, y: In, z: In, w: In };
+const set = fn(v: &mut In): void { v.a = 0; v.b = 0; };
+pub const f = fn(): P {
+    let mut p: P = undefined;
+    p.x = 1;
+    p.y.a = 2;
+    p.y.b = 3;
+    p.z = .{ .a = 4, .b = 5 };
+    p.w.fill();
+    return p;
+};
+pub const g = fn(): P {
+    let mut p: P = undefined;
+    p.x = 1;
+    set(&mut p.y);
+    set(&mut p.z);
+    set(&mut p.w);
+    return p;
+};
+)");
+}
+
+TEST_CASE("A field written on only some paths leaves the struct undefined") {
+    rejects_read(R"(
+const P = struct { a: i32, b: i32 };
+pub const f = fn(c: bool): P {
+    let mut p: P = undefined;
+    p.a = 1;
+    if (c) { p.b = 2; }
+    return p;
+};
+)",
+                 6,
+                 11);
+
+    helpers::expect_accepted(R"(
+const P = struct { a: i32, b: i32 };
+pub const f = fn(c: bool): P {
+    let mut p: P = undefined;
+    if (c) { p.a = 1; } else { p.a = 2; }
+    for (0..3) |_| { p.b = 0; }
+    p.b = 0;
+    return p;
+};
+)");
+}
+
+TEST_CASE("A read of a struct missing fields names them") {
+    const auto found{helpers::analysis_diagnostics(R"(
+const In = struct { a: i32, b: i32 };
+const P = struct { x: i32, y: In };
+pub const f = fn(c: bool): P {
+    let mut p: P = undefined;
+    p.y.a = 1;
+    if (c) { p.x = 2; }
+    return p;
+};
+)")};
+    REQUIRE(found.errors.size() == 1);
+    CHECK(found.errors.begin()->get_message().value_or("") ==
+          "'p' is read here, but not every path to it writes `.x`, `.y.b`");
+}
+
+TEST_CASE("Reading a field by value needs that field written, and its siblings don't matter") {
+    helpers::expect_accepted(R"(
+const In = struct { a: i32, b: [4]i32 };
+const P = struct { x: i32, y: In };
+pub const f = fn(): usize {
+    let mut p: P = undefined;
+    p.x = 1;
+    p.y.a = p.x + 1;
+    _ = &p.y.b;
+    return p.y.b.len + @intCast(p.y.a);
+};
+)");
+
+    rejects_read(R"(
+const P = struct { x: i32, y: i32 };
+pub const f = fn(): i32 {
+    let mut p: P = undefined;
+    p.x = 1;
+    return p.y;
+};
+)",
+                 5,
+                 12);
 }
 
 TEST_CASE("A mutable borrow of an undefined local defines it") {
