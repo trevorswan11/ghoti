@@ -8,13 +8,18 @@
 #include <ankerl/unordered_dense.h>
 #include <gsl/pointers>
 #include <gsl/span>
+#include <stdx/assert.hh>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
 
+#include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
+#include "compiler/gir/module.hh"
 #include "compiler/gir/segment.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type/callables.hh"
+#include "compiler/sema/type/conversions.hh"
 
 namespace ghoti::gir {
 
@@ -382,12 +387,12 @@ class placer {
 
     auto erase(position p) -> void {
         auto& insts{segments()[p.seg]->get_instructions()};
-        insts.erase(insts.begin() + static_cast<std::ptrdiff_t>(p.at));
+        insts.erase(insts.begin() + static_cast<idiff>(p.at));
     }
 
     auto insert(position p, instruction& inst) -> void {
         auto& insts{segments()[p.seg]->get_instructions()};
-        insts.insert(insts.begin() + static_cast<std::ptrdiff_t>(p.at), &inst);
+        insts.insert(insts.begin() + static_cast<idiff>(p.at), &inst);
     }
 
     // `address` remade just before `before`, with its base alloca moved there if it comes later
@@ -741,8 +746,8 @@ class placer {
                                 store.operands[0].local() == *load.result &&
                                 load.operands[0].is_local() && load.operands[0].local() == *slot};
                 if (!same) { continue; }
-                insts.erase(insts.begin() + static_cast<std::ptrdiff_t>(i));
-                insts.erase(insts.begin() + static_cast<std::ptrdiff_t>(i - 1));
+                insts.erase(insts.begin() + static_cast<idiff>(i));
+                insts.erase(insts.begin() + static_cast<idiff>(i - 1));
                 --i;
             }
         }

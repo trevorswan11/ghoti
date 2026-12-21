@@ -4,7 +4,6 @@
 #include <fstream>
 #include <iostream>
 #include <sstream>
-#include <stdx/assert.hh>
 #include <string>
 #include <string_view>
 
@@ -13,8 +12,10 @@
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/string.hh>
+#include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "compiler/arena.hh"
 #include "compiler/ast/ast.hh"
 #include "compiler/ast/dumper.hh"
 #include "compiler/ast/formatter.hh"

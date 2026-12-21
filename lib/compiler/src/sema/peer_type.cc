@@ -14,6 +14,8 @@
 
 #include "compiler/sema/context.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type/conversions.hh"
+#include "compiler/sema/type/kinds.hh"
 
 namespace ghoti::sema {
 

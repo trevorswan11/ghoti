@@ -1,7 +1,6 @@
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
-#include <fmt/format.h>
 #include <stdx/types.hh>
 
 #include "compiler/arena.hh"
@@ -11,6 +10,7 @@
 #include "compiler/ast/statement.hh"
 #include "compiler/syntax/parser.hh"
 #include "compiler/syntax/token.hh"
+#include "compiler/syntax/token_type.hh"
 #include "helpers/ast.hh"
 #include "support/diagnostic.hh"
 #include "support/test.hh"

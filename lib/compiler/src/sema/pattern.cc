@@ -1,6 +1,7 @@
 #include "compiler/sema/pattern.hh"
 
 #include <algorithm>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -18,6 +19,8 @@
 
 #include "compiler/ast/id.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type/aggregates.hh"
+#include "compiler/sema/type/numbers.hh"
 #include "support/big_int.hh"
 #include "support/int128.hh"
 

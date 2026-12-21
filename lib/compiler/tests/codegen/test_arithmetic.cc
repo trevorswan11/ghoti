@@ -9,14 +9,15 @@
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Verifier.h>
 #include <llvm/Support/Casting.h>
-#include <stdx/arena.hh>
 #include <stdx/types.hh>
 
 #include "compiler/arena.hh"
 #include "compiler/codegen/llvm_lowering.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type_pool.hh"
 #include "helpers/common.hh"
+#include "support/float128.hh"
 
 namespace ghoti::tests {
 

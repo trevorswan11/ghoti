@@ -14,11 +14,14 @@
 #include <stdx/types.hh>
 
 #include "compiler/ast/expression.hh"
+#include "compiler/ast/id.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
 #include "compiler/sema/declaration.hh"
 #include "compiler/sema/index.hh"
+#include "compiler/sema/side_tables.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type/names.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/text_edit.hh"

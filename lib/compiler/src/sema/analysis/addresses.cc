@@ -1,3 +1,5 @@
+#include "addresses.hh"
+
 #include <algorithm>
 #include <string>
 #include <utility>
@@ -19,15 +21,18 @@
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type/conversions.hh"
+#include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "heap_bytes.hh"
 #include "support/big_int.hh"
 #include "support/int128.hh"
 
 namespace ghoti::sema::analysis {
 
-auto analyzer::address_elements(const ip::address_value& address, const sema::type& want)
+auto addresses::address_elements(const ip::address_value& address, const sema::type& want)
     -> std::vector<ip::index> {
-    auto& pool{comp_.constants()};
+    auto& pool{a_.comp_.constants()};
     if (address.pointee.size() != 1) { return address.pointee; }
 
     // A whole array read as one of its elements is the elements, one after another
@@ -51,9 +56,9 @@ auto analyzer::address_elements(const ip::address_value& address, const sema::ty
     return elements;
 }
 
-auto analyzer::recast_address(ip::address_value address, sema::type& target, const source& src)
+auto addresses::recast_address(ip::address_value address, sema::type& target, const source& src)
     -> result<ip::address_value> {
-    auto&      pool{comp_.constants()};
+    auto&      pool{a_.comp_.constants()};
     const auto want{sema::pointee_of(target)};
     if (!want || want->get_kind() == sema::type_kind::OPAQUE || address.pointee.empty()) {
         return address;
@@ -67,29 +72,31 @@ auto analyzer::recast_address(ip::address_value address, sema::type& target, con
     }
 
     // Values of another type with the same size and bits read as the new type, one each
-    const auto size{byte_size(*want)};
-    if (!bit_width(*want)) { return address; }
+    const auto size{heap_bytes{a_}.byte_size(*want)};
+    if (!a_.bit_width(*want)) { return address; }
     const auto wider{[&]() -> result<ip::address_value> {
         if (const auto read{TRY(read_address(address, *want, src))}) { address.pointee = {*read}; }
         return address;
     }};
     for (auto& element : elements) {
         auto& held{*pool.value_at(element).type};
-        if (byte_size(held) != size || !bit_width(held)) { return wider(); }
+        if (heap_bytes{a_}.byte_size(held) != size || !a_.bit_width(held)) { return wider(); }
         if (known_is<ip::undefined_value>(pool, element)) {
             element = pool.intern(ip::undefined_value{}, *want);
             continue;
         }
-        element = TRY(value_of_bits(
-            wrap_int(TRY(bits_of(element, held, src)), *bit_width(*want), false), *want, src));
+        element = TRY(a_.value_of_bits(
+            wrap_int(TRY(a_.bits_of(element, held, src)), *a_.bit_width(*want), false),
+            *want,
+            src));
     }
     address.pointee = std::move(elements);
     return address;
 }
 
-auto analyzer::read_address(const ip::address_value& address, sema::type& want, const source& src)
+auto addresses::read_address(const ip::address_value& address, sema::type& want, const source& src)
     -> result<stdx::option<ip::index>> {
-    auto&      pool{comp_.constants()};
+    auto&      pool{a_.comp_.constants()};
     const auto elements{address_elements(address, want)};
     if (elements.empty()) { return stdx::none; }
     if (sema::is_same_unqualified(*pool.value_at(elements.front()).type, want)) {
@@ -97,40 +104,40 @@ auto analyzer::read_address(const ip::address_value& address, sema::type& want, 
     }
 
     // A wider type is read from the bits of the values it starts at, in the target's byte order
-    const auto width{bit_width(want)};
+    const auto width{a_.bit_width(want)};
     if (!width) { return stdx::none; }
-    const auto size{byte_size(want)};
-    const bool little{codegen::target_facts::resolve(comp_.ctx().target_opts.triple_str).endian ==
-                      "little"};
-    big_int    bits{};
-    u64        covered{0};
+    const auto size{heap_bytes{a_}.byte_size(want)};
+    const bool little{
+        codegen::target_facts::resolve(a_.comp_.ctx().target_opts.triple_str).endian == "little"};
+    big_int bits{};
+    u64     covered{0};
     for (const auto element : elements) {
         if (covered >= size) { break; }
         auto&      held{*pool.value_at(element).type};
-        const auto held_size{byte_size(held)};
-        if (!bit_width(held) || known_is<ip::undefined_value>(pool, element) ||
+        const auto held_size{heap_bytes{a_}.byte_size(held)};
+        if (!a_.bit_width(held) || known_is<ip::undefined_value>(pool, element) ||
             covered + held_size > size) {
             return stdx::none;
         }
 
-        const auto held_bits{wrap_int(TRY(bits_of(element, held, src)), held_size * 8, false)};
+        const auto held_bits{wrap_int(TRY(a_.bits_of(element, held, src)), held_size * 8, false)};
         bits = bits | held_bits.shl(8 * (little ? covered : size - covered - held_size));
         covered += held_size;
     }
 
     if (covered != size) { return stdx::none; }
-    return stdx::option<ip::index>{TRY(value_of_bits(wrap_int(bits, *width, false), want, src))};
+    return stdx::option<ip::index>{TRY(a_.value_of_bits(wrap_int(bits, *width, false), want, src))};
 }
 
-auto analyzer::step_address(ip::index ptr, const big_int& by, const source& src)
+auto addresses::step_address(ip::index ptr, const big_int& by, const source& src)
     -> result<stdx::option<ip::index>> {
-    auto&      pool{comp_.constants()};
+    auto&      pool{a_.comp_.constants()};
     const auto address{pool.is_type(ptr) ? stdx::none : known_as<ip::address_value>(pool, ptr)};
-    auto&      type{type_of(operand{ptr})};
+    auto&      type{a_.type_of(operand{ptr})};
     const auto pointee{sema::pointee_of(type)};
     if (!address || !pointee || address->len) { return stdx::none; }
     if (by.is_zero()) { return stdx::option<ip::index>{ptr}; }
-    const auto size{byte_size(*pointee)};
+    const auto size{heap_bytes{a_}.byte_size(*pointee)};
 
     // Without a global, only the values it points at are known, so it moves forward through them
     if (address->symbol.empty()) {
@@ -145,8 +152,8 @@ auto analyzer::step_address(ip::index ptr, const big_int& by, const source& src)
     }
 
     // A frozen byte-addressed block moves by bytes, found again among its global's fields
-    if (const auto alloc{comp_.frozen_block_of(address->symbol)}) {
-        const auto& fields{comp_.alloc_at(comptime_place{*alloc}).heap->frozen_fields};
+    if (const auto alloc{a_.comp_.frozen_block_of(address->symbol)}) {
+        const auto& fields{a_.comp_.alloc_at(comptime_place{*alloc}).heap->frozen_fields};
         const auto  first{static_cast<usize>(address->path.front())};
 
         if (address->path.empty() || first >= fields.size()) { return stdx::none; }
@@ -155,23 +162,25 @@ auto analyzer::step_address(ip::index ptr, const big_int& by, const source& src)
         const auto from{field.byte + (field.cell ? 0 : address->path.back())};
         const auto to{big_int{u128{from}} + (by * big_int{u128{size}})};
         const auto byte{to.to_u128()};
-        if (to.is_negative() || !byte || *byte > comp_.alloc_at(comptime_place{*alloc}).heap->len) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::COMPTIME_POINTER_OUT_OF_BOUNDS,
-                                "This moves a compile-time pointer outside its memory");
+        if (to.is_negative() || !byte ||
+            *byte > a_.comp_.alloc_at(comptime_place{*alloc}).heap->len) {
+            return a_.comp_.report(a_.u_,
+                                   src,
+                                   sema::error::COMPTIME_POINTER_OUT_OF_BOUNDS,
+                                   "This moves a compile-time pointer outside its memory");
         }
         const ip::memory_value at{.alloc     = *alloc,
                                   .path      = {},
                                   .offset    = static_cast<u64>(*byte),
                                   .len       = 0,
-                                  .serial    = comp_.alloc_at(comptime_place{*alloc}).serial,
+                                  .serial    = a_.comp_.alloc_at(comptime_place{*alloc}).serial,
                                   .is_recast = false};
-        return stdx::option<ip::index>{TRY(frozen_byte_address(at, type, address->symbol, src))};
+        return stdx::option<ip::index>{
+            TRY(heap_bytes{a_}.frozen_byte_address(at, type, address->symbol, src))};
     }
 
     // A global's part is found by its path, and moves through the array holding it
-    const auto global{comp_.global_named(address->symbol)};
+    const auto global{a_.comp_.global_named(address->symbol)};
     if (!global) { return stdx::none; }
     std::vector<gsl::not_null<sema::type*>> types{&global->type};
     for (const auto step : address->path) {
@@ -188,25 +197,26 @@ auto analyzer::step_address(ip::index ptr, const big_int& by, const source& src)
     // A pointer to a whole array of its pointee's size moves through the array's elements
     auto path{address->path};
     if (const auto arr{types.back()->get_data().as_opt<sema::types::array>()};
-        arr && byte_size(arr->underlying) == size &&
+        arr && heap_bytes{a_}.byte_size(arr->underlying) == size &&
         !sema::is_same_unqualified(*types.back(), *pointee)) {
         path.emplace_back(0);
         types.emplace_back(&arr->underlying);
     }
     if (path.empty() || types.size() < 2) { return stdx::none; }
     const auto parent{types[types.size() - 2]->get_data().as_opt<sema::types::array>()};
-    if (!parent || byte_size(parent->underlying) != size) { return stdx::none; }
+    if (!parent || heap_bytes{a_}.byte_size(parent->underlying) != size) { return stdx::none; }
 
     const auto to{big_int{u128{path.back()}} + by};
     const auto index{to.to_u128()};
     if (to.is_negative() || !index || *index > parent->len) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::COMPTIME_POINTER_OUT_OF_BOUNDS,
-                            fmt::format("This moves a compile-time pointer outside its array, to "
-                                        "{} of {}",
-                                        to.to_string(),
-                                        parent->len));
+        return a_.comp_.report(
+            a_.u_,
+            src,
+            sema::error::COMPTIME_POINTER_OUT_OF_BOUNDS,
+            fmt::format("This moves a compile-time pointer outside its array, to "
+                        "{} of {}",
+                        to.to_string(),
+                        parent->len));
     }
     path.back() = static_cast<u64>(*index);
 
@@ -241,27 +251,27 @@ auto analyzer::step_address(ip::index ptr, const big_int& by, const source& src)
     return stdx::option<ip::index>{pool.intern(std::move(moved), type)};
 }
 
-auto analyzer::global_element_address(ref operand_ref, sema::type& address_type, const source& src)
+auto addresses::global_element_address(ref operand_ref, sema::type& address_type, const source& src)
     -> result<stdx::option<ip::index>> {
-    auto&      pool{comp_.constants()};
+    auto&      pool{a_.comp_.constants()};
     const auto inst{as_inst(operand_ref)};
-    const auto kind{inst ? stdx::option<tag>{mod().tag_of(*inst)} : stdx::none};
+    const auto kind{inst ? stdx::option<tag>{a_.mod().tag_of(*inst)} : stdx::none};
     if (!kind || (*kind != tag::elem_val && *kind != tag::elem_ptr)) { return stdx::none; }
     ref object_ref{};
     ref index_ref{};
     if (*kind == tag::elem_val) {
-        object_ref = mod().data_of(*inst).bin.lhs;
-        index_ref  = mod().data_of(*inst).bin.rhs;
+        object_ref = a_.mod().data_of(*inst).bin.lhs;
+        index_ref  = a_.mod().data_of(*inst).bin.rhs;
     } else {
-        auto rec{record(*inst)};
+        auto rec{a_.record(*inst)};
         object_ref = *rec.ref_field();
         index_ref  = *rec.ref_field();
     }
-    const auto decl{declared_global(object_ref)};
+    const auto decl{a_.declared_global(object_ref)};
     if (!decl) { return stdx::none; }
 
-    const auto array{comptime_value(TRY(resolve(object_ref, src)))};
-    const auto at{comptime_value(TRY(resolve_value(index_ref, src)))};
+    const auto array{a_.comptime_value(TRY(a_.resolve(object_ref, src)))};
+    const auto at{a_.comptime_value(TRY(a_.resolve_value(index_ref, src)))};
     const auto index{at ? int_of(pool, *at).and_then([](const big_int& i) { return i.to_u128(); })
                         : stdx::none};
     if (!array || !index || pool.is_type(*array)) { return stdx::none; }
@@ -274,7 +284,7 @@ auto analyzer::global_element_address(ref operand_ref, sema::type& address_type,
     elements.erase(elements.begin(),
                    elements.begin() + static_cast<isize>(std::min<u128>(*index, elements.size())));
     return stdx::option<ip::index>{
-        pool.intern(ip::address_value{.symbol  = TRY(global_symbol(*decl, src)),
+        pool.intern(ip::address_value{.symbol  = TRY(a_.global_symbol(*decl, src)),
                                       .pointee = std::move(elements),
                                       .path    = {static_cast<u64>(*index)}},
                     address_type)};

@@ -5,10 +5,12 @@
 #include <vector>
 
 #include <gsl/span>
+#include <llvm/ADT/ArrayRef.h>
 #include <llvm/IR/DataLayout.h>
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Type.h>
+#include <llvm/Support/Casting.h>
 #include <llvm/Support/MathExtras.h>
 #include <stdx/assert.hh>
 #include <stdx/option.hh>
@@ -21,6 +23,11 @@
 #include "compiler/gir/layout.hh"
 #include "compiler/sema/alignment.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type/aggregates.hh"
+#include "compiler/sema/type/callables.hh"
+#include "compiler/sema/type/kinds.hh"
+#include "compiler/sema/type/numbers.hh"
+#include "compiler/sema/type/ownership.hh"
 
 namespace ghoti::codegen {
 

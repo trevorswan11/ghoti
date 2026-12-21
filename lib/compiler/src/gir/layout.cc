@@ -6,12 +6,20 @@
 #include <utility>
 
 #include <stdx/assert.hh>
+#include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
 
 #include "compiler/codegen/target.hh"
 #include "compiler/sema/alignment.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type/aggregates.hh"
+#include "compiler/sema/type/callables.hh"
+#include "compiler/sema/type/kinds.hh"
+#include "compiler/sema/type/numbers.hh"
+#include "compiler/sema/type/ownership.hh"
+#include "compiler/sema/type/vectors.hh"
+#include "compiler/sema/valid_range.hh"
 
 namespace ghoti::gir {
 

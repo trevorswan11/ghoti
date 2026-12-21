@@ -5,22 +5,23 @@
 #include <utility>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <gsl/pointers>
 #include <gsl/span>
-#include <gsl/util>
 #include <stdx/hash.hh>
-#include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "attributes.hh"
 #include "compiler/arena.hh"
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
+#include "compiler/codegen/target.hh"
 #include "compiler/gir/const_value.hh"
 #include "compiler/gir/layout.hh"
 #include "compiler/ip/index.hh"
@@ -37,11 +38,23 @@
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/error.hh"
+#include "compiler/sema/side_tables.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type/aggregates.hh"
+#include "compiler/sema/type/conversions.hh"
+#include "compiler/sema/type/numbers.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/sema/valid_range.hh"
+#include "decls.hh"
+#include "dyn.hh"
+#include "impls.hh"
+#include "index.hh"
+#include "packed.hh"
 #include "stdx/assert.hh"
 #include "support/big_int.hh"
 #include "support/int128.hh"
+#include "synthesized.hh"
+#include "types.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -483,7 +496,7 @@ auto analyzer::field_type_of(gsl::span<const inst_id>               body,
         held = &arr->underlying;
     }
     if (sema::structural_of(*held)) {
-        if (holds_resolving(*held)) {
+        if (type_checks{*this}.holds_resolving(*held)) {
             return comp_.report(
                 u_,
                 src,
@@ -491,7 +504,7 @@ auto analyzer::field_type_of(gsl::span<const inst_id>               body,
                 fmt::format("Field '{}' has an incomplete type; creates an infinite size cycle",
                             name));
         }
-        TRY(require_held_fields(*held, src));
+        TRY(type_checks{*this}.require_held_fields(*held, src));
         return &type;
     }
     if (const auto kind{held->get_kind()}; kind == sema::type_kind::ENUM ||
@@ -524,8 +537,8 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
     const bool  is_extern{(agg_flags & flags::AGG_EXTERN) != 0};
     const bool  is_packed{(agg_flags & flags::AGG_PACKED) != 0};
     if ((agg_flags & flags::AGG_MOVE_ONLY) != 0) { comp_.ctx().move_only_types.insert(n.type); }
-    const bool  bit_packed{is_packed && !is_extern};
-    const auto  backing_body{rec.body_field()};
+    const bool bit_packed{is_packed && !is_extern};
+    const auto backing_body{rec.body_field()};
     DISCARD(skip_captures(rec));
 
     const auto& expr{ast_of<ast::struct_expr>(u_, src)};
@@ -550,7 +563,8 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
         const auto  default_body{rec.body_field()};
         const auto  attrs{rec.body_field()};
         const auto& field_src{type_body.empty() ? src : src_of(type_body.back())};
-        const auto  resolved{TRY(fold_attributes(attrs, {.target = ast::attribute_target::FIELD}))};
+        const auto  resolved{TRY(
+            attributes{*this}.fold_attributes(attrs, {.target = ast::attribute_target::FIELD}))};
         alignments[i]  = resolved.alignment;
         markers[i]     = comp_.lasting_markers(resolved.markers);
         flattened[i]   = resolved.flatten;
@@ -558,16 +572,20 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
         if (resolved.flatten) {
             TRY(check_flattened_field(*field_types[i], name, bit_packed, field_src));
         }
-        TRY(check_storable(*field_types[i], field_src));
-        TRY(check_inhabited(*field_types[i], field_src));
+        TRY(type_checks{*this}.check_storable(*field_types[i], field_src));
+        TRY(type_checks{*this}.check_inhabited(*field_types[i], field_src));
         // A type constructor's instance may hold a `mut?` view its call was given
         if (!n.in_call && n.captures.empty()) {
-            TRY(check_unpolymorphic(*field_types[i], field_src));
+            TRY(type_checks{*this}.check_unpolymorphic(*field_types[i], field_src));
         }
-        if (is_extern) { TRY(check_extern_field(*field_types[i], "struct", name, field_src)); }
+        if (is_extern) {
+            TRY(type_checks{*this}.check_extern_field(*field_types[i], "struct", name, field_src));
+        }
         if (bit_packed) {
-            TRY(check_packed_field(*field_types[i], name, "struct", field_src));
-            if (resolved.alignment) { TRY(reject_packed_alignment(name, "struct", field_src)); }
+            TRY(packed{*this}.check_packed_field(*field_types[i], name, "struct", field_src));
+            if (resolved.alignment) {
+                TRY(packed{*this}.reject_packed_alignment(name, "struct", field_src));
+            }
         }
         // Only an `extern packed` field sits below its type's alignment, so elsewhere it's refused
         if (resolved.alignment && !bit_packed && !(is_extern && is_packed)) {
@@ -600,8 +618,8 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
             total += sema::packed_field_bits(*field, comp_.ptr_bits()).value_or(0);
         }
 
-        TRY(check_packed_width(total, "struct", src));
-        backing = TRY(declared_backing(backing_body, total, "struct", src));
+        TRY(packed{*this}.check_packed_width(total, "struct", src));
+        backing = TRY(packed{*this}.declared_backing(backing_body, total, "struct", src));
     }
 
     n.type->resolve<sema::types::struct_t>(field_types,
@@ -623,7 +641,7 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
                                            (agg_flags & flags::AGG_PINNED) != 0);
     TRY(check_promoted_names(*n.type, src));
     for (usize i{0}; i < fields.size() && i < count; ++i) {
-        note_declared_name(ast::node_id{fields[i].name}, *field_types[i]);
+        lsp_index{*this}.note_declared_name(ast::node_id{fields[i].name}, *field_types[i]);
     }
     return {};
 }
@@ -660,7 +678,7 @@ auto analyzer::promoted_names(sema::type& type, std::vector<std::string_view>& o
     }()};
     for (usize i{0}; i < count; ++i) {
         if (!sema::is_flattened_field(type, i)) { continue; }
-        auto& inner{field_type_at(type, i)};
+        auto& inner{packed{*this}.field_type_at(type, i)};
         if (const auto st{inner.get_data().as_opt<sema::types::struct_t>()}) {
             out.insert(out.end(), st->field_names.begin(), st->field_names.end());
         } else if (const auto ut{inner.get_data().as_opt<sema::types::union_t>()}) {
@@ -704,7 +722,7 @@ auto analyzer::promoted_hop(sema::type& type, std::string_view name, const sourc
     const auto count{st ? st->field_names.size() : ut->field_names.size()};
     for (usize i{0}; i < count; ++i) {
         if (!sema::is_flattened_field(type, i)) { continue; }
-        auto& inner{field_type_at(type, i)};
+        auto& inner{packed{*this}.field_type_at(type, i)};
         TRY(comp_.require_fields(u_, src, inner));
         if (sema::find_aggregate_field(inner, name) || TRY(promoted_hop(inner, name, src))) {
             return stdx::option<usize>{i};
@@ -810,7 +828,8 @@ auto analyzer::resolve_union(nominal& n) -> result<void> {
         const auto  type_body{rec.body_field()};
         const auto  attrs{rec.body_field()};
         const auto& field_src{type_body.empty() ? src : src_of(type_body.back())};
-        const auto  resolved{TRY(fold_attributes(attrs, {.target = ast::attribute_target::FIELD}))};
+        const auto  resolved{TRY(
+            attributes{*this}.fold_attributes(attrs, {.target = ast::attribute_target::FIELD}))};
         markers[i]     = comp_.lasting_markers(resolved.markers);
         flattened[i]   = resolved.flatten;
         field_types[i] = *TRY(field_type_of(type_body, stdx::none, name, field_src));
@@ -826,13 +845,17 @@ auto analyzer::resolve_union(nominal& n) -> result<void> {
             }
             TRY(check_flattened_field(*field_types[i], name, bit_packed, field_src));
         }
-        TRY(check_storable(*field_types[i], field_src));
+        TRY(type_checks{*this}.check_storable(*field_types[i], field_src));
         // A type constructor's instance may hold a `mut?` view its call was given
         if (!n.in_call && n.captures.empty()) {
-            TRY(check_unpolymorphic(*field_types[i], field_src));
+            TRY(type_checks{*this}.check_unpolymorphic(*field_types[i], field_src));
         }
-        if (is_extern) { TRY(check_extern_field(*field_types[i], "union", name, field_src)); }
-        if (bit_packed) { TRY(check_packed_field(*field_types[i], name, "union", field_src)); }
+        if (is_extern) {
+            TRY(type_checks{*this}.check_extern_field(*field_types[i], "union", name, field_src));
+        }
+        if (bit_packed) {
+            TRY(packed{*this}.check_packed_field(*field_types[i], name, "union", field_src));
+        }
         if (resolved.excludes) {
             DISCARD(comp_.report(u_,
                                  source{fields[i].name},
@@ -844,7 +867,9 @@ auto analyzer::resolve_union(nominal& n) -> result<void> {
                                  source{fields[i].name},
                                  sema::error::ILLEGAL_ATTRIBUTE,
                                  "Attribute 'align' is not supported on union fields"));
-            if (bit_packed) { TRY(reject_packed_alignment(name, "union", field_src)); }
+            if (bit_packed) {
+                TRY(packed{*this}.reject_packed_alignment(name, "union", field_src));
+            }
         }
     }
 
@@ -856,8 +881,8 @@ auto analyzer::resolve_union(nominal& n) -> result<void> {
                                    sema::packed_field_bits(*field, comp_.ptr_bits()).value_or(0));
         }
 
-        TRY(check_packed_width(widest, "union", src));
-        backing = TRY(declared_backing(backing_body, widest, "union", src));
+        TRY(packed{*this}.check_packed_width(widest, "union", src));
+        backing = TRY(packed{*this}.declared_backing(backing_body, widest, "union", src));
     }
 
     // Every field names a variant of the tag enum, and every variant has a field
@@ -907,7 +932,7 @@ auto analyzer::resolve_union(nominal& n) -> result<void> {
                                           flattened);
     TRY(check_promoted_names(*n.type, src));
     for (usize i{0}; i < fields.size() && i < count; ++i) {
-        note_declared_name(ast::node_id{fields[i].name}, *field_types[i]);
+        lsp_index{*this}.note_declared_name(ast::node_id{fields[i].name}, *field_types[i]);
     }
     return {};
 }
@@ -999,17 +1024,20 @@ auto analyzer::resolve_enum(nominal& n) -> result<void> {
             ? gsl::span<const ast::enum_expr::enumeration>{expr.enumerations}
             : comp_.keep_items(
                   spliced_items(expr.enumerations, expr.cfg_groups, mod().field_arms_of(n.inst)))};
-    n.type->resolve<sema::types::enum_t>(values,
-                                         non_exhaustive,
-                                         underlying,
-                                         ctx.pool.get_many_pending(0),
-                                         *u_.source,
-                                         gsl::span<const gsl::not_null<sema::type*>>{},
-                                         sema::declared_names(ctx.arena, *u_.source, values),
-                                         src.as_opt<ast::node_id>().materialize(),
-                                         comp_.enum_valid_range(n, underlying, non_exhaustive),
-                                         comp_.enum_variant_values(n));
-    for (const auto& value : values) { note_declared_name(ast::node_id{value.name}, *n.type); }
+    n.type->resolve<sema::types::enum_t>(
+        values,
+        non_exhaustive,
+        underlying,
+        ctx.pool.get_many_pending(0),
+        *u_.source,
+        gsl::span<const gsl::not_null<sema::type*>>{},
+        sema::declared_names(ctx.arena, *u_.source, values),
+        src.as_opt<ast::node_id>().materialize(),
+        comp::synthesized{comp_}.enum_valid_range(n, underlying, non_exhaustive),
+        comp::synthesized{comp_}.enum_variant_values(n));
+    for (const auto& value : values) {
+        lsp_index{*this}.note_declared_name(ast::node_id{value.name}, *n.type);
+    }
     return {};
 }
 
@@ -1069,7 +1097,7 @@ auto analyzer::member_of(sema::type& owner, std::string_view name, const source&
         const auto& en{owner.get_data().as<sema::types::enum_t>()};
         if (const auto at{std::ranges::find(en.variant_names, name)};
             at != en.variant_names.end()) {
-            note_variant(src, owner, name);
+            lsp_index{*this}.note_variant(src, owner, name);
             return enum_constant(owner, name, src);
         }
     }
@@ -1091,10 +1119,10 @@ auto analyzer::member_of(sema::type& owner, std::string_view name, const source&
 
     // `I.f` as a value is the `f` of whichever impl of `I` its receiver has
     if (owner.get_kind() == sema::type_kind::INTERFACE && n) {
-        const auto methods{comp_.interface_methods(*n)};
+        const auto methods{comp::dyn{comp_}.interface_methods(*n)};
         const auto method{std::ranges::find(methods, name, &interface_method::name)};
         if (method != methods.end() && shape_of_signature(*n->owner->uir, method->func).has_self) {
-            return operand{generic_ref{&comp_.interface_dispatcher(*n, name)}};
+            return operand{generic_ref{&comp::impls{comp_}.interface_dispatcher(*n, name)}};
         }
     }
 
@@ -1102,7 +1130,7 @@ auto analyzer::member_of(sema::type& owner, std::string_view name, const source&
     const auto ns{n ? n->owner->uir->namespace_of(n->inst) : stdx::option<const namespace_info&>{}};
     if (ns) {
         // Impls redeclaring an existing member report an error even when the own member is read
-        TRY(comp_.scan_impls(owner));
+        TRY(comp::impls{comp_}.scan_impls(owner));
         const auto& owner_mod{*n->owner->uir};
         for (const auto decl : ns->decls) {
             if (owner_mod.string(owner_mod.decl_at(decl).name) == name) {
@@ -1119,12 +1147,14 @@ auto analyzer::member_of(sema::type& owner, std::string_view name, const source&
                                                     kind,
                                                     comp_.ctx().type_display_name(owner)));
                 }
-                warn_deprecated_decl(*n->owner, decl, src);
-                note_member_decl(src, *n->owner, decl);
-                const auto member{TRY(comp_.analyze_member(
+                attributes{*this}.warn_deprecated_decl(*n->owner, decl, src);
+                lsp_index{*this}.note_member_decl(src, *n->owner, decl);
+                const auto member{TRY(comp::decls{comp_}.analyze_member(
                     *n, decl, here ? src : source{*owner_mod.decl_at(decl).node}))};
                 // A method hovers as its signature, which its declaration alone doesn't give
-                if (member.is<function_ref>()) { note_resolved_member(src, member); }
+                if (member.is<function_ref>()) {
+                    lsp_index{*this}.note_resolved_member(src, member);
+                }
                 return member;
             }
         }
@@ -1133,10 +1163,10 @@ auto analyzer::member_of(sema::type& owner, std::string_view name, const source&
     // A member an impl adds to the type, which two interfaces' impls make ambiguous
     stdx::option<operand>              found;
     stdx::option<const impl_instance&> found_in;
-    for (const auto applied : TRY(comp_.impls_seen_from(u_, owner, name))) {
+    for (const auto applied : TRY(comp::impls{comp_}.impls_seen_from(u_, owner, name))) {
         const auto& impl_unit{*applied->entry->owner};
         const auto& use{&impl_unit == &u_ ? src : impl_unit.uir->src_of(applied->entry->inst)};
-        const auto  member{TRY(comp_.impl_member(*applied, name, use))};
+        const auto  member{TRY(comp::impls{comp_}.impl_member(*applied, name, use))};
         if (!member) { continue; }
         if (!found) {
             found.emplace(*member);
@@ -1160,8 +1190,8 @@ auto analyzer::member_of(sema::type& owner, std::string_view name, const source&
     if (found) {
         // A method an impl gives is defined where the impl writes it, and hovers as its signature
         if (const auto method{found->as_opt<function_ref>()}) {
-            note_method(src, *method->fn);
-            note_resolved_member(src, *found);
+            lsp_index{*this}.note_method(src, *method->fn);
+            lsp_index{*this}.note_resolved_member(src, *found);
         }
         return *found;
     }

@@ -2,6 +2,7 @@
 #include <utility>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
@@ -14,6 +15,7 @@
 #include "compiler/gir/instruction.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type_pool.hh"
 #include "helpers/analysis_run.hh"
 #include "support/big_int.hh"
 #include "support/float128.hh"

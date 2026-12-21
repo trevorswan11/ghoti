@@ -2,17 +2,17 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
-#include <stdx/arena.hh>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
+#include "compiler/arena.hh"
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/module.hh"
 #include "compiler/gir/segment.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type_pool.hh"
 #include "helpers/common.hh"
-#include "helpers/gir.hh"
 #include "helpers/sema.hh"
 #include "support/float128.hh"
 

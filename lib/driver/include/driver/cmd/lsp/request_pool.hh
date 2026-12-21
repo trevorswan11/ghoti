@@ -5,7 +5,6 @@
 #include <functional>
 #include <mutex>
 #include <stop_token>
-#include <thread>
 
 #include "support/stack_thread.hh"
 #include <stdx/utility.hh>

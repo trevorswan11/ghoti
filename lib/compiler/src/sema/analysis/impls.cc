@@ -1,3 +1,5 @@
+#include "impls.hh"
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -20,8 +22,10 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "bounded_bodies.hh"
 #include "compiler/arena.hh"
 #include "compiler/ast/ast.hh"
+#include "compiler/ast/handle.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
@@ -32,14 +36,26 @@
 #include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
+#include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/fixes.hh"
 #include "compiler/sema/std_names.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type/aggregates.hh"
+#include "compiler/sema/type/conversions.hh"
+#include "compiler/sema/type/kinds.hh"
+#include "compiler/sema/type/vectors.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
+#include "conformance.hh"
+#include "decls.hh"
+#include "dyn.hh"
+#include "generics.hh"
+#include "modules.hh"
 #include "support/big_int.hh"
+#include "support/diagnostic.hh"
 #include "support/int128.hh"
+#include "where.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -155,42 +171,44 @@ auto impl_group_key_hash::operator()(const impl_group_key& key) const noexcept -
     return h.finalize();
 }
 
-auto compilation::register_impl(const unit& u, decl_id decl) -> void {
+auto comp::impls::register_impl(const unit& u, decl_id decl) -> void {
     const auto& d{u.uir->decl_at(decl)};
     const auto  impl{yielded_inst(*u.uir, u.uir->body(d.value_body))};
     if (!impl || u.uir->tag_of(*impl) != tag::impl_decl) { return; }
-    impls_.emplace_back(arena_.make<impl_entry>(impl_entry{
-        .owner = units_[u.index],
+    c_.impls_.emplace_back(c_.arena_.make<impl_entry>(impl_entry{
+        .owner = c_.units_[u.index],
         .decl  = decl,
         .inst  = *impl,
     }));
 }
 
-auto compilation::analyze_impl_roots(const unit& u, decl_id decl) -> void {
-    const auto entry{std::ranges::find_if(impls_, [&](const auto& e) {
-        return e->owner.get() == units_[u.index].get() && e->decl == decl;
+auto comp::impls::analyze_impl_roots(const unit& u, decl_id decl) -> void {
+    const auto entry{std::ranges::find_if(c_.impls_, [&](const auto& e) {
+        return e->owner.get() == c_.units_[u.index].get() && e->decl == decl;
     })};
-    if (entry == impls_.end()) { return; }
+    if (entry == c_.impls_.end()) { return; }
 
     // A parameterized impl's members are analyzed only for the targets that use them
     const auto& m{*u.uir};
     const auto  shape{shape_of(m, (*entry)->inst)};
     if (!shape.params.empty()) {
-        note_bounded_impl(**entry);
+        comp::bounded_bodies{c_}.note_bounded_impl(**entry);
         // An inherent impl of an imported module's ctor belongs to that module
         const auto call{yielded_inst(m, shape.target)};
         if (shape.interface.empty() && call && m.tag_of(*call) == tag::field_call) {
             record_reader rec{m, m.data_of(*call).pl.extra};
             const auto    callee{as_inst(*rec.ref_field())};
-            analyzer      a{*this, u};
-            const auto    object{callee && m.tag_of(*callee) == tag::decl_val
-                                     ? a.analyze_decl(decl_id{m.data_of(*callee).un.aux})
-                                     : result<operand>{stdx::err{stop::POISON}}};
+            analyzer      a{c_, u};
+            const auto    object{
+                callee && m.tag_of(*callee) == tag::decl_val
+                    ? analysis::decls{a}.analyze_decl(decl_id{m.data_of(*callee).un.aux})
+                    : result<operand>{stdx::err{stop::POISON}}};
             if (object && object->is<module_ref>()) {
-                DISCARD(report(u,
-                               m.src_of((*entry)->inst),
-                               sema::error::ORPHAN_IMPL,
-                               "an inherent `impl T` requires `T` to be declared in this module"));
+                DISCARD(
+                    c_.report(u,
+                              m.src_of((*entry)->inst),
+                              sema::error::ORPHAN_IMPL,
+                              "an inherent `impl T` requires `T` to be declared in this module"));
             }
         }
         return;
@@ -203,14 +221,14 @@ auto compilation::analyze_impl_roots(const unit& u, decl_id decl) -> void {
     if (!ns) { return; }
     for (const auto member : ns->decls) {
         const auto& d{m.decl_at(member)};
-        if (d.kind != decl_kind::VALUE || is_deferred_error(u, d)) { continue; }
-        DISCARD(analyze_impl_decl(impl, member, *d.node));
+        if (d.kind != decl_kind::VALUE || c_.is_deferred_error(u, d)) { continue; }
+        DISCARD(comp::decls{c_}.analyze_impl_decl(impl, member, *d.node));
     }
 
     // The interface's defaults the impl doesn't write are its members too
-    const auto iface{impl.interface ? nominal_of(*impl.interface) : stdx::none};
+    const auto iface{impl.interface ? c_.nominal_of(*impl.interface) : stdx::none};
     if (!iface) { return; }
-    for (const auto& method : interface_methods(*iface)) {
+    for (const auto& method : comp::dyn{c_}.interface_methods(*iface)) {
         const bool written{std::ranges::any_of(ns->decls, [&](decl_id member) {
             return m.string(m.decl_at(member).name) == method.name;
         })};
@@ -219,14 +237,14 @@ auto compilation::analyze_impl_roots(const unit& u, decl_id decl) -> void {
     }
 }
 
-auto compilation::check_bounded_impl(const impl_entry& entry) -> void {
+auto comp::impls::check_bounded_impl(const impl_entry& entry) -> void {
     const auto& m{*entry.owner->uir};
     const auto  shape{shape_of(m, entry.inst)};
     if (shape.params.empty() || impl_where(m, entry.inst).empty()) { return; }
-    run_bounded_check([&] { DISCARD(bounded_impl_methods(entry)); });
+    comp::bounded_bodies{c_}.run_bounded_check([&] { DISCARD(bounded_impl_methods(entry)); });
 }
 
-auto compilation::bound_impl_stand_ins(analyzer&                                   a,
+auto comp::impls::bound_impl_stand_ins(analyzer&                                   a,
                                        const impl_entry&                           entry,
                                        gsl::span<const gsl::not_null<sema::type*>> stand_ins,
                                        bool unbounded_dependent) -> result<bool> {
@@ -238,36 +256,38 @@ auto compilation::bound_impl_stand_ins(analyzer&                                
         const auto& at{m.src_of(item.bound.back())};
         auto&       iface{*TRY(a.eval_type(item.bound, at))};
         if (!sema::is_bound_kind(iface.get_kind())) { return false; }
-        for (const auto subject_type : TRY(a.where_subjects(item.subject, at))) {
+        for (const auto subject_type : TRY(where{a}.where_subjects(item.subject, at))) {
             auto& subject{*subject_type};
-            if (const auto info{stand_in_of(subject)}) {
-                bound_stand_in(*info, iface);
+            if (const auto info{comp::bounded_bodies{c_}.stand_in_of(subject)}) {
+                comp::bounded_bodies{c_}.bound_stand_in(*info, iface);
                 info->written.emplace_back(&iface);
                 if (!info->bound_at) { info->bound_at.emplace(at); }
                 continue;
             }
-            if (stand_in_within(subject)) { add_stand_in_fact(subject, iface); }
+            if (comp::bounded_bodies{c_}.stand_in_within(subject)) {
+                comp::bounded_bodies{c_}.add_stand_in_fact(subject, iface);
+            }
         }
     }
 
     // An unbounded parameter stays duck-typed where asked, its uses unjudged
     bool any_bounded{false};
     for (const auto stand_in : stand_ins) {
-        auto& info{*stand_in_of(*stand_in)};
+        auto& info{*comp::bounded_bodies{c_}.stand_in_of(*stand_in)};
         if (unbounded_dependent) { info.dependent = info.bounds.empty(); }
         any_bounded = any_bounded || !info.bounds.empty();
     }
     return any_bounded;
 }
 
-auto compilation::bounded_impl_methods(const impl_entry& entry) -> result<void> {
+auto comp::impls::bounded_impl_methods(const impl_entry& entry) -> result<void> {
     const auto& u{*entry.owner};
     const auto& m{*u.uir};
     const auto  shape{shape_of(m, entry.inst)};
     const auto& src{m.src_of(entry.inst)};
 
     // Each type parameter gets a stand-in, each value parameter an unknown value
-    analyzer                                a{*this, u};
+    analyzer                                a{c_, u};
     std::vector<gsl::not_null<sema::type*>> stand_ins;
     for (const auto param : params_of(m, shape.params)) {
         record_reader p{m, m.data_of(param).pl.extra};
@@ -279,7 +299,8 @@ auto compilation::bounded_impl_methods(const impl_entry& entry) -> result<void> 
 
         // A pack of types is checked as one element named `Ts...` so the impl reads nicely
         if (pack && written == well_known::type_type) {
-            auto& stand_in{make_stand_in(u, lasting_name(fmt::format("{}...", name)), "impl")};
+            auto&            stand_in{comp::bounded_bodies{c_}.make_stand_in(
+                u, c_.lasting_name(fmt::format("{}...", name)), "impl")};
             const std::array elements{stand_in.get_ip_index()};
             stand_ins.emplace_back(&stand_in);
             a.bind_comptime_pack(param, elements);
@@ -287,14 +308,14 @@ auto compilation::bounded_impl_methods(const impl_entry& entry) -> result<void> 
         }
         if (pack) { return {}; }
         if (written == well_known::type_type) {
-            auto& stand_in{make_stand_in(u, name, "impl")};
+            auto& stand_in{comp::bounded_bodies{c_}.make_stand_in(u, name, "impl")};
             a.bind(param, operand{stand_in.get_ip_index()});
             stand_ins.emplace_back(&stand_in);
             continue;
         }
         if (type_body.empty() || written == well_known::auto_type) { return {}; }
         auto& declared{*TRY(a.signature_type(type_body, m.src_of(param)))};
-        a.bind(param, operand{constants().intern(ip::undefined_value{}, declared)});
+        a.bind(param, operand{c_.constants().intern(ip::undefined_value{}, declared)});
     }
     if (stand_ins.empty()) { return {}; }
     if (!TRY(bound_impl_stand_ins(a, entry, stand_ins, true))) { return {}; }
@@ -304,12 +325,14 @@ auto compilation::bounded_impl_methods(const impl_entry& entry) -> result<void> 
     const auto iface{shape.interface.empty()
                          ? stdx::option<sema::type&>{}
                          : stdx::option<sema::type&>{*TRY(a.eval_type(shape.interface, src))}};
-    const auto generic{lasting_name(iface
-                                        ? fmt::format("impl {} for {}",
-                                                      ctx_.type_display_name(*iface),
-                                                      ctx_.type_display_name(target))
-                                        : fmt::format("impl {}", ctx_.type_display_name(target)))};
-    for (const auto stand_in : stand_ins) { stand_in_of(*stand_in)->generic = generic; }
+    const auto generic{
+        c_.lasting_name(iface ? fmt::format("impl {} for {}",
+                                            c_.ctx_.type_display_name(*iface),
+                                            c_.ctx_.type_display_name(target))
+                              : fmt::format("impl {}", c_.ctx_.type_display_name(target)))};
+    for (const auto stand_in : stand_ins) {
+        comp::bounded_bodies{c_}.stand_in_of(*stand_in)->generic = generic;
+    }
     const auto applied{applied_impl(entry, target)};
     if (!applied || !*applied) { return {}; }
 
@@ -319,33 +342,33 @@ auto compilation::bounded_impl_methods(const impl_entry& entry) -> result<void> 
     for (const auto member : ns->decls) {
         const auto& d{m.decl_at(member)};
         if (d.kind != decl_kind::VALUE || !d.node) { continue; }
-        const auto value{analyze_impl_decl(**applied, member, *d.node)};
+        const auto value{comp::decls{c_}.analyze_impl_decl(**applied, member, *d.node)};
         if (const auto fn{value ? value->as_opt<function_ref>() : stdx::none}) {
-            analyze_scratch(*fn->fn);
+            comp::bounded_bodies{c_}.analyze_scratch(*fn->fn);
         }
     }
     return {};
 }
 
-auto compilation::plain_impl(const impl_entry& entry) -> result<stdx::option<impl_instance&>> {
+auto comp::impls::plain_impl(const impl_entry& entry) -> result<stdx::option<impl_instance&>> {
     const auto& m{*entry.owner->uir};
     const auto  shape{shape_of(m, entry.inst)};
     if (!shape.params.empty()) { return stdx::option<impl_instance&>{}; }
-    analyzer   a{*this, *entry.owner};
+    analyzer   a{c_, *entry.owner};
     const auto target{TRY(a.eval_type(shape.target, m.src_of(entry.inst)))};
     return applied_impl(entry, *target);
 }
 
-auto compilation::resolving_target(const impl_entry& entry) const -> bool {
+auto comp::impls::resolving_target(const impl_entry& entry) const -> bool {
     const auto& m{*entry.owner->uir};
     const auto  shape{shape_of(m, entry.inst)};
     if (!shape.params.empty()) { return false; }
     const auto named{yielded_inst(m, shape.target)};
     if (!named || m.tag_of(*named) != tag::decl_val) { return false; }
-    return is_resolving(*entry.owner, decl_id{m.data_of(*named).un.aux});
+    return c_.is_resolving(*entry.owner, decl_id{m.data_of(*named).un.aux});
 }
 
-auto compilation::pattern_mentions(const impl_entry& entry, inst_id call, inst_id param)
+auto comp::impls::pattern_mentions(const impl_entry& entry, inst_id call, inst_id param)
     -> result<bool> {
     const auto& m{*entry.owner->uir};
     if (m.tag_of(call) != tag::call && m.tag_of(call) != tag::field_call) { return false; }
@@ -359,7 +382,7 @@ auto compilation::pattern_mentions(const impl_entry& entry, inst_id call, inst_i
     return false;
 }
 
-auto compilation::impl_params_for(const impl_entry&                     entry,
+auto comp::impls::impl_params_for(const impl_entry&                     entry,
                                   sema::type&                           target,
                                   stdx::option<sema::type&>             wanted,
                                   std::vector<stdx::option<ip::index>>* partial)
@@ -371,16 +394,16 @@ auto compilation::impl_params_for(const impl_entry&                     entry,
     // A plain impl names its target outright
     if (shape.params.empty()) {
         // A target that failed to evaluate reported its error where the impl is written
-        if (broken_impls_.contains(&entry)) { return stdx::option<std::vector<ip::index>>{}; }
-        analyzer   a{*this, *entry.owner};
+        if (c_.broken_impls_.contains(&entry)) { return stdx::option<std::vector<ip::index>>{}; }
+        analyzer   a{c_, *entry.owner};
         const auto named{a.eval_type(shape.target, src)};
         if (!named && named.error() == stop::POISON) {
-            mark_broken(entry);
+            c_.mark_broken(entry);
             return stdx::option<std::vector<ip::index>>{};
         }
         if (TRY(named)->get_kind() == sema::type_kind::REFERENCE) {
-            mark_broken(entry);
-            return report(
+            c_.mark_broken(entry);
+            return c_.report(
                 *entry.owner, src, sema::error::TYPE_MISMATCH, std::string{REFERENCE_TARGET});
         }
         if (named->get() != &target) { return stdx::option<std::vector<ip::index>>{}; }
@@ -388,13 +411,13 @@ auto compilation::impl_params_for(const impl_entry&                     entry,
     }
 
     // A parameterized impl matches the instances of the ctor it calls with its parameters
-    if (broken_impls_.contains(&entry)) { return stdx::option<std::vector<ip::index>>{}; }
+    if (c_.broken_impls_.contains(&entry)) { return stdx::option<std::vector<ip::index>>{}; }
     const auto pattern{yielded_inst(m, shape.target)};
     // Error attaches to the impl site; the impl matches nothing, so lookup continues to others
     const auto broken{
         [&](std::string_view message) -> result<stdx::option<std::vector<ip::index>>> {
-            mark_broken(entry);
-            DISCARD(report(*entry.owner, src, sema::error::TYPE_MISMATCH, std::string{message}));
+            c_.mark_broken(entry);
+            DISCARD(c_.report(*entry.owner, src, sema::error::TYPE_MISMATCH, std::string{message}));
             return stdx::option<std::vector<ip::index>>{};
         }};
     if (pattern && m.tag_of(*pattern) == tag::ref_type) { return broken(REFERENCE_TARGET); }
@@ -440,7 +463,7 @@ auto compilation::impl_params_for(const impl_entry&                     entry,
             }
         }
         if (!wanted) {
-            interface_bound_.insert(impl_key{.entry = &entry, .target = &target});
+            c_.interface_bound_.insert(impl_key{.entry = &entry, .target = &target});
             if (partial) { *partial = unified.bound; }
             return stdx::option<std::vector<ip::index>>{};
         }
@@ -458,7 +481,7 @@ auto compilation::impl_params_for(const impl_entry&                     entry,
 
     // Fixed arguments match when the target, built from the bound parameters, covers this type
     if (unified.fixed && !blanket) {
-        analyzer a{*this, *entry.owner};
+        analyzer a{c_, *entry.owner};
         for (usize k{0}; k < shape.params.size(); ++k) {
             bind_impl_param(a, m, shape.params[k], values[k]);
         }
@@ -469,7 +492,7 @@ auto compilation::impl_params_for(const impl_entry&                     entry,
     return stdx::option<std::vector<ip::index>>{std::move(values)};
 }
 
-auto compilation::called_ctor(const impl_entry& entry, inst_id call)
+auto comp::impls::called_ctor(const impl_entry& entry, inst_id call)
     -> result<stdx::option<ctor_call>> {
     // The ctor is a declaration of this module, or a member of an imported one as `std.Option`
     const auto&           m{*entry.owner->uir};
@@ -488,8 +511,8 @@ auto compilation::called_ctor(const impl_entry& entry, inst_id call)
             const auto& d{m.decl_at(decl)};
             const auto  init{d.value_body ? yielded_inst(m, m.body(d.value_body)) : stdx::none};
             if (init && (m.tag_of(*init) == tag::field_val || m.tag_of(*init) == tag::decl_val)) {
-                analyzer   a{*this, *entry.owner};
-                const auto named{TRY(a.analyze_decl(decl))};
+                analyzer   a{c_, *entry.owner};
+                const auto named{TRY(analysis::decls{a}.analyze_decl(decl))};
                 if (const auto g{named.as_opt<generic_ref>()}) {
                     ctor_decl.emplace(g->fn->decl);
                     ctor_unit = g->fn->owner.get();
@@ -500,11 +523,13 @@ auto compilation::called_ctor(const impl_entry& entry, inst_id call)
         const auto name{rec.str_field()};
         rec.skip_u32().skip_ref();
         if (callee && m.tag_of(*callee) == tag::decl_val) {
-            analyzer   a{*this, *entry.owner};
-            const auto object{TRY(a.analyze_decl(decl_id{m.data_of(*callee).un.aux}))};
+            analyzer   a{c_, *entry.owner};
+            const auto object{
+                TRY(analysis::decls{a}.analyze_decl(decl_id{m.data_of(*callee).un.aux}))};
             // The member may alias the ctor, so the generic it names is the one matched
             if (const auto module{object.as_opt<module_ref>()}) {
-                const auto member{TRY(module_member(*module, name, *entry.owner, src))};
+                const auto member{
+                    TRY(comp::modules{c_}.module_member(*module, name, *entry.owner, src))};
                 if (const auto g{member.as_opt<generic_ref>()}) {
                     ctor_decl.emplace(g->fn->decl);
                     ctor_unit = g->fn->owner.get();
@@ -519,13 +544,13 @@ auto compilation::called_ctor(const impl_entry& entry, inst_id call)
         .decl = *ctor_decl, .owner = ctor_unit, .args = args, .pack_mask = rec.words_field()}};
 }
 
-auto compilation::unify_impl_target(const impl_entry&        entry,
+auto comp::impls::unify_impl_target(const impl_entry&        entry,
                                     gsl::span<const inst_id> params,
                                     inst_id                  call,
                                     sema::type&              target,
                                     impl_unification&        unified) -> result<bool> {
     const auto& m{*entry.owner->uir};
-    const auto  n{nominal_of(target)};
+    const auto  n{c_.nominal_of(target)};
     const auto  ctor{TRY(called_ctor(entry, call))};
     if (!n || !n->creator || !ctor) { return false; }
     const auto& creator{*n->creator};
@@ -557,7 +582,7 @@ auto compilation::unify_impl_target(const impl_entry&        entry,
                 unified.fixed = true;
                 return true;
             }
-            const std::span rest{values.begin() + static_cast<isize>(j), values.end()};
+            const gsl::span rest{values.data() + j, values.size() - j};
             auto&           slot{unified.bound[static_cast<usize>(param - params.begin())]};
             const auto      packed{pack_array(rest)};
             if (slot && *slot != packed) { return false; }
@@ -578,8 +603,9 @@ auto compilation::unify_impl_target(const impl_entry&        entry,
 
         const bool nested{arg &&
                           (m.tag_of(*arg) == tag::call || m.tag_of(*arg) == tag::field_call)};
-        if (nested && constants().is_type(value) && TRY(called_ctor(entry, *arg))) {
-            if (!TRY(unify_impl_target(entry, params, *arg, constants().type_at(value), unified))) {
+        if (nested && c_.constants().is_type(value) && TRY(called_ctor(entry, *arg))) {
+            if (!TRY(unify_impl_target(
+                    entry, params, *arg, c_.constants().type_at(value), unified))) {
                 return false;
             }
             continue;
@@ -589,17 +615,17 @@ auto compilation::unify_impl_target(const impl_entry&        entry,
     return true;
 }
 
-auto compilation::pack_array(gsl::span<const ip::index> values) -> ip::index {
+auto comp::impls::pack_array(gsl::span<const ip::index> values) -> ip::index {
     std::vector<stdx::option<ip::index>> elements(values.begin(), values.end());
     const bool                           types{
-        std::ranges::all_of(values, [&](ip::index v) { return constants().is_type(v); })};
-    auto& element{types || values.empty() ? ctx_.get_builtin_resolved_type(sema::type_kind::TYPE)
-                                          : *constants().value_at(values.front()).type};
-    auto& array{ctx_.get_array(sema::types::mut::CONSTANT, false, values.size(), element)};
-    return constants().intern(ip::aggregate_value{std::move(elements)}, array);
+        std::ranges::all_of(values, [&](ip::index v) { return c_.constants().is_type(v); })};
+    auto& element{types || values.empty() ? c_.ctx_.get_builtin_resolved_type(sema::type_kind::TYPE)
+                                          : *c_.constants().value_at(values.front()).type};
+    auto& array{c_.ctx_.get_array(sema::types::mut::CONSTANT, false, values.size(), element)};
+    return c_.constants().intern(ip::aggregate_value{std::move(elements)}, array);
 }
 
-auto compilation::bind_impl_param(analyzer& a, const module_t& m, inst_id param, ip::index value)
+auto comp::impls::bind_impl_param(analyzer& a, const module_t& m, inst_id param, ip::index value)
     -> void {
     record_reader p{m, m.data_of(param).pl.extra};
     p.skip_str();
@@ -610,22 +636,23 @@ auto compilation::bind_impl_param(analyzer& a, const module_t& m, inst_id param,
         return;
     }
     std::vector<ip::index> values;
-    for (const auto element : constants().value_at(value).data.as<ip::aggregate_value>().elements) {
+    for (const auto element :
+         c_.constants().value_at(value).data.as<ip::aggregate_value>().elements) {
         values.emplace_back(*element);
     }
     a.bind_comptime_pack(param, values);
 }
 
-auto compilation::impl_param_type(const impl_entry& entry, inst_id param)
+auto comp::impls::impl_param_type(const impl_entry& entry, inst_id param)
     -> result<gsl::not_null<sema::type*>> {
     const auto&   m{*entry.owner->uir};
     record_reader p{m, m.data_of(param).pl.extra};
     p.skip_str();
-    analyzer a{*this, *entry.owner};
+    analyzer a{c_, *entry.owner};
     return a.signature_type(p.body_field(), m.src_of(param));
 }
 
-auto compilation::unify_impl_shape(const impl_entry&        entry,
+auto comp::impls::unify_impl_shape(const impl_entry&        entry,
                                    gsl::span<const inst_id> params,
                                    inst_id                  shape,
                                    sema::type&              target,
@@ -649,7 +676,7 @@ auto compilation::unify_impl_shape(const impl_entry&        entry,
 
     // An element is matched without the qualifiers its container gives it
     const auto element{[&](ref elem_ref, sema::type& elem) -> result<bool> {
-        auto& value{*ctx_.pool.value_type(elem)};
+        auto& value{*c_.ctx_.pool.value_type(elem)};
         if (const auto k{param_at(elem_ref)}) { return bind(*k, value.get_ip_index()); }
         const auto inst{as_inst(elem_ref)};
         if (!inst || !is_impl_shape(m, *inst)) {
@@ -670,7 +697,7 @@ auto compilation::unify_impl_shape(const impl_entry&        entry,
     switch (m.tag_of(shape)) {
     case tag::call:
     case tag::field_call: {
-        const auto n{nominal_of(target)};
+        const auto n{c_.nominal_of(target)};
         if (!n || !n->creator) { return false; }
         return unify_impl_target(entry, params, shape, *n->type, unified);
     }
@@ -706,7 +733,7 @@ auto compilation::unify_impl_shape(const impl_entry&        entry,
         if ((bits & flags::SENTINEL) != 0 && !arr.null_terminated) { return false; }
         if (const auto k{param_at(*len_ref)}) {
             auto& declared{*TRY(impl_param_type(entry, params[*k]))};
-            if (!bind(*k, intern_int(constants(), big_int{u128{arr.len}}, declared))) {
+            if (!bind(*k, intern_int(c_.constants(), big_int{u128{arr.len}}, declared))) {
                 return false;
             }
         } else {
@@ -737,7 +764,7 @@ auto compilation::unify_impl_shape(const impl_entry&        entry,
         }
         std::vector<ip::index> rest;
         for (usize i{fixed}; i < count; ++i) {
-            rest.emplace_back(ctx_.pool.value_type(tuple->type_at(i))->get_ip_index());
+            rest.emplace_back(c_.ctx_.pool.value_type(tuple->type_at(i))->get_ip_index());
         }
         return bind(*pack, pack_array(rest));
     }
@@ -864,12 +891,12 @@ auto compilation::unify_impl_shape(const impl_entry&        entry,
 
             auto& declared{*TRY(impl_param_type(entry, params[*k]))};
             if (name == "bits" || name == "len") {
-                const auto count{intern_int(constants(), big_int{count_of(name)}, declared)};
+                const auto count{intern_int(c_.constants(), big_int{count_of(name)}, declared)};
                 if (!bind(*k, count)) { return false; }
                 continue;
             }
             if (const auto flag{flag_of(name)}) {
-                if (!bind(*k, constants().intern(*flag, declared))) { return false; }
+                if (!bind(*k, c_.constants().intern(*flag, declared))) { return false; }
                 continue;
             }
             if (name != "signedness") {
@@ -879,15 +906,15 @@ auto compilation::unify_impl_shape(const impl_entry&        entry,
 
             // The parameter is a `Signedness`, whose variants are named for the two
             const auto& info{data.as<sema::types::integer>()};
-            TRY(require_fields(*entry.owner, at, declared));
+            TRY(c_.require_fields(*entry.owner, at, declared));
             const auto en{declared.get_data().as_opt<sema::types::enum_t>()};
-            const auto n{nominal_of(declared)};
+            const auto n{c_.nominal_of(declared)};
             if (!en || !n) { return false; }
             const auto wanted{info.is_signed ? "signed" : "unsigned"};
             const auto variant{std::ranges::find(en->variant_names, wanted)};
             if (variant == en->variant_names.end()) { return false; }
             const auto index{static_cast<usize>(variant - en->variant_names.begin())};
-            if (!bind(*k, intern_int(constants(), n->enum_values[index], declared))) {
+            if (!bind(*k, intern_int(c_.constants(), n->enum_values[index], declared))) {
                 return false;
             }
         }
@@ -917,24 +944,24 @@ namespace {
 
 } // namespace
 
-auto compilation::impls_seen_from(const unit& user, sema::type& target, std::string_view name)
+auto comp::impls::impls_seen_from(const unit& user, sema::type& target, std::string_view name)
     -> result<std::vector<gsl::not_null<impl_instance*>>> {
     auto found{TRY(impls_naming(target, name))};
-    if (prog_.roots.size() > 1) {
+    if (c_.prog_.roots.size() > 1) {
         std::erase_if(found, [&](const auto applied) {
-            return !share_program(user, *applied->entry->owner);
+            return !c_.share_program(user, *applied->entry->owner);
         });
     }
     return found;
 }
 
-auto compilation::has_impls(const unit& user, sema::type& target) -> result<bool> {
-    auto&      subject{impl_subject(*this, target)};
+auto comp::impls::has_impls(const unit& user, sema::type& target) -> result<bool> {
+    auto&      subject{impl_subject(c_, target)};
     const auto matched{TRY(match_impls(subject))};
     for (usize i{0}; i < matched->groups.size(); ++i) {
         const auto held{TRY(settle_impls(subject, matched->groups[i]))};
         if (std::ranges::any_of(held, [&](const auto applied) {
-                return prog_.roots.size() <= 1 || share_program(user, *applied->entry->owner);
+                return c_.prog_.roots.size() <= 1 || c_.share_program(user, *applied->entry->owner);
             })) {
             return true;
         }
@@ -942,9 +969,9 @@ auto compilation::has_impls(const unit& user, sema::type& target) -> result<bool
     return false;
 }
 
-auto compilation::impl_interfaces(sema::type& target)
+auto comp::impls::impl_interfaces(sema::type& target)
     -> result<std::vector<gsl::not_null<sema::type*>>> {
-    const auto                              matched{TRY(match_impls(impl_subject(*this, target)))};
+    const auto                              matched{TRY(match_impls(impl_subject(c_, target)))};
     std::vector<gsl::not_null<sema::type*>> interfaces;
     for (const auto& group : matched->groups) {
         if (group.interface) { interfaces.emplace_back(group.interface.raw()); }
@@ -952,7 +979,7 @@ auto compilation::impl_interfaces(sema::type& target)
     return interfaces;
 }
 
-auto compilation::applied_impl(const impl_entry& entry, sema::type& target)
+auto comp::impls::applied_impl(const impl_entry& entry, sema::type& target)
     -> result<stdx::option<impl_instance&>> {
     const auto found{TRY(chosen_impls(target, [&](const impl_group& group) {
         return std::ranges::any_of(
@@ -966,23 +993,23 @@ auto compilation::applied_impl(const impl_entry& entry, sema::type& target)
 
 auto compilation::impls_of(sema::type& target)
     -> result<std::vector<gsl::not_null<impl_instance*>>> {
-    return chosen_impls(target, [](const impl_group&) { return true; });
+    return comp::impls{*this}.chosen_impls(target, [](const impl_group&) { return true; });
 }
 
 auto compilation::impls_of(sema::type& target, sema::type& iface)
     -> result<std::vector<gsl::not_null<impl_instance*>>> {
-    return chosen_impls(target, [&](const impl_group& group) {
+    return comp::impls{*this}.chosen_impls(target, [&](const impl_group& group) {
         return group.interface && &*group.interface == &iface;
     });
 }
 
-auto compilation::impls_naming(sema::type& target, std::string_view name)
+auto comp::impls::impls_naming(sema::type& target, std::string_view name)
     -> result<std::vector<gsl::not_null<impl_instance*>>> {
     return chosen_impls(target, [&](const impl_group& group) { return group_names(group, name); });
 }
 
-auto compilation::group_names(const impl_group& group, std::string_view name) -> bool {
-    if (const auto iface{group.interface ? nominal_of(*group.interface) : stdx::none};
+auto comp::impls::group_names(const impl_group& group, std::string_view name) -> bool {
+    if (const auto iface{group.interface ? c_.nominal_of(*group.interface) : stdx::none};
         iface && interface_names(*iface, name)) {
         return true;
     }
@@ -995,8 +1022,8 @@ auto compilation::group_names(const impl_group& group, std::string_view name) ->
     });
 }
 
-auto compilation::interface_names(const nominal& iface, std::string_view name) -> bool {
-    const auto [known, fresh]{interface_names_.try_emplace(&iface)};
+auto comp::impls::interface_names(const nominal& iface, std::string_view name) -> bool {
+    const auto [known, fresh]{c_.interface_names_.try_emplace(&iface)};
     if (fresh) {
         // Its associated types and constants, then its methods
         const auto&   m{*iface.owner->uir};
@@ -1019,9 +1046,9 @@ auto compilation::interface_names(const nominal& iface, std::string_view name) -
     return std::ranges::contains(known->second, name);
 }
 
-auto compilation::chosen_impls(sema::type& target, const impl_choice& chosen)
+auto comp::impls::chosen_impls(sema::type& target, const impl_choice& chosen)
     -> result<std::vector<gsl::not_null<impl_instance*>>> {
-    auto&      subject{impl_subject(*this, target)};
+    auto&      subject{impl_subject(c_, target)};
     const auto matched{TRY(match_impls(subject))};
 
     // An index lists every impl a type has, and the inherent ones report what they redeclare
@@ -1029,7 +1056,7 @@ auto compilation::chosen_impls(sema::type& target, const impl_choice& chosen)
     std::vector<bool>                                       taken(matched->groups.size());
     for (usize i{0}; i < matched->groups.size(); ++i) {
         taken[i] = chosen(matched->groups[i]);
-        if (!taken[i] && !opts_.index && matched->groups[i].interface) { continue; }
+        if (!taken[i] && !c_.opts_.index && matched->groups[i].interface) { continue; }
         held[i] = TRY(settle_impls(subject, matched->groups[i]));
     }
 
@@ -1050,15 +1077,15 @@ auto compilation::chosen_impls(sema::type& target, const impl_choice& chosen)
     return found;
 }
 
-auto compilation::match_impls(sema::type& target) -> result<gsl::not_null<matched_impls*>> {
+auto comp::impls::match_impls(sema::type& target) -> result<gsl::not_null<matched_impls*>> {
     // Matching visits every impl in the program, so a list matched in full is kept
-    if (const auto known{matched_impls_.find(&target)};
-        known != matched_impls_.end() && known->second->among == impls_.size()) {
+    if (const auto known{c_.matched_impls_.find(&target)};
+        known != c_.matched_impls_.end() && known->second->among == c_.impls_.size()) {
         return known->second;
     }
-    const auto unresolved_before{unresolved_impls_};
+    const auto unresolved_before{c_.unresolved_impls_};
 
-    auto&      matched{*arena_.make<matched_impls>(matched_impls{.among = impls_.size()})};
+    auto&      matched{*c_.arena_.make<matched_impls>(matched_impls{.among = c_.impls_.size()})};
     const auto group_of{[&](stdx::option<sema::type&> iface) -> impl_group& {
         for (auto& group : matched.groups) {
             if (group.interface.raw() == iface.raw()) { return group; }
@@ -1066,7 +1093,7 @@ auto compilation::match_impls(sema::type& target) -> result<gsl::not_null<matche
         return matched.groups.emplace_back(impl_group{.interface = iface});
     }};
     for (usize i{0}; i < matched.among; ++i) {
-        const auto found{TRY(match_impl(*impls_[i], target))};
+        const auto found{TRY(match_impl(*c_.impls_[i], target))};
         if (!found) { continue; }
         group_of(found->interface).matched.emplace_back(found.raw());
         matched.order.emplace_back(found.raw());
@@ -1074,20 +1101,22 @@ auto compilation::match_impls(sema::type& target) -> result<gsl::not_null<matche
 
     // A derive brings along every interface its interface requires
     for (usize i{0}; i < matched.among; ++i) {
-        const auto entry{impls_[i]};
-        if (!derived_matches_.contains(impl_key{.entry = entry, .target = &target})) { continue; }
+        const auto entry{c_.impls_[i]};
+        if (!c_.derived_matches_.contains(impl_key{.entry = entry, .target = &target})) {
+            continue;
+        }
         const auto iface{TRY(impl_interface(*entry))};
         if (!iface) { continue; }
         std::vector<gsl::not_null<sema::type*>> required;
-        if (const auto n{nominal_of(*iface)}) {
-            for (const auto& more : interface_requirements(*n)) {
+        if (const auto n{c_.nominal_of(*iface)}) {
+            for (const auto& more : comp::conformance{c_}.interface_requirements(*n)) {
                 required.emplace_back(more.type);
             }
         }
         for (usize k{0}; k < required.size(); ++k) {
             auto& wanted{*required[k]};
-            if (const auto n{nominal_of(wanted)}) {
-                for (const auto& more : interface_requirements(*n)) {
+            if (const auto n{c_.nominal_of(wanted)}) {
+                for (const auto& more : comp::conformance{c_}.interface_requirements(*n)) {
                     if (!std::ranges::contains(required, gsl::not_null{more.type.get()})) {
                         required.emplace_back(more.type);
                     }
@@ -1099,13 +1128,13 @@ auto compilation::match_impls(sema::type& target) -> result<gsl::not_null<matche
 
     // A list an impl was held back from, by resolving or by being matched itself, isn't final
     const bool held_back{
-        unresolved_impls_ != unresolved_before ||
-        std::ranges::contains(matching_targets_, gsl::not_null{&std::as_const(target)})};
-    if (!held_back) { matched_impls_.insert_or_assign(&target, &matched); }
+        c_.unresolved_impls_ != unresolved_before ||
+        std::ranges::contains(c_.matching_targets_, gsl::not_null{&std::as_const(target)})};
+    if (!held_back) { c_.matched_impls_.insert_or_assign(&target, &matched); }
     return gsl::not_null{&matched};
 }
 
-auto compilation::settle_impls(sema::type& target, impl_group& group)
+auto comp::impls::settle_impls(sema::type& target, impl_group& group)
     -> result<std::vector<gsl::not_null<impl_instance*>>> {
     if (group.settled) { return group.held; }
 
@@ -1131,15 +1160,16 @@ auto compilation::settle_impls(sema::type& target, impl_group& group)
         if (!by_hand) { return false; }
         const auto& u{*applied->entry->owner};
         const auto  shape{shape_of(*u.uir, applied->entry->inst)};
-        DISCARD(report(u,
-                       shape.interface.empty() ? u.uir->src_of(applied->entry->inst)
-                                               : u.uir->src_of(shape.interface.back()),
-                       sema::error::DUPLICATE_IMPL,
-                       fmt::format("`{}` already implements `{}` by hand; drop it from the derive",
-                                   ctx_.type_display_name(target),
-                                   ctx_.type_display_name(*applied->interface))));
-        impl_instances_.insert_or_assign(impl_key{.entry = applied->entry, .target = &target},
-                                         stdx::none);
+        DISCARD(
+            c_.report(u,
+                      shape.interface.empty() ? u.uir->src_of(applied->entry->inst)
+                                              : u.uir->src_of(shape.interface.back()),
+                      sema::error::DUPLICATE_IMPL,
+                      fmt::format("`{}` already implements `{}` by hand; drop it from the derive",
+                                  c_.ctx_.type_display_name(target),
+                                  c_.ctx_.type_display_name(*applied->interface))));
+        c_.impl_instances_.insert_or_assign(impl_key{.entry = applied->entry, .target = &target},
+                                            stdx::none);
         return true;
     });
 
@@ -1147,49 +1177,51 @@ auto compilation::settle_impls(sema::type& target, impl_group& group)
     if (group.interface) {
         std::erase_if(found, [&](const auto applied) {
             const bool specific{std::ranges::any_of(found, [&](const auto other) {
-                return other != applied && more_specific(*other->entry, *applied->entry);
+                return other != applied && c_.more_specific(*other->entry, *applied->entry);
             })};
             if (!specific) { return false; }
-            impl_instances_.insert_or_assign(impl_key{.entry = applied->entry, .target = &target},
-                                             stdx::none);
+            c_.impl_instances_.insert_or_assign(
+                impl_key{.entry = applied->entry, .target = &target}, stdx::none);
             return true;
         });
     }
     if (nested) { return found; }
 
-    if (!found.empty()) { check_impls(target, group.interface, found); }
+    if (!found.empty()) { comp::conformance{c_}.check_impls(target, group.interface, found); }
     group.held    = found;
     group.settled = true;
     return found;
 }
 
-auto compilation::impl_for(sema::type& target, sema::type& iface)
+auto comp::impls::impl_for(sema::type& target, sema::type& iface)
     -> result<stdx::option<impl_instance&>> {
     // As `impls_of` does, a `mut` view and a reference have their type's impls
-    if (auto& subject{impl_subject(*this, target)}; &subject != &target) {
+    if (auto& subject{impl_subject(c_, target)}; &subject != &target) {
         return impl_for(subject, iface);
     }
 
-    if (const auto found{TRY(impls_of(target, iface))}; !found.empty()) {
+    if (const auto found{TRY(c_.impls_of(target, iface))}; !found.empty()) {
         return stdx::option<impl_instance&>{*found.front()};
     }
 
     // An impl the target alone doesn't fix is applied for this interface, the most specific first
     std::vector<gsl::not_null<impl_instance*>> found;
-    for (const auto entry : impls_) {
-        if (!interface_bound_.contains(impl_key{.entry = entry, .target = &target})) { continue; }
+    for (const auto entry : c_.impls_) {
+        if (!c_.interface_bound_.contains(impl_key{.entry = entry, .target = &target})) {
+            continue;
+        }
         TRY(apply_impl(*entry, target, found, iface));
     }
     for (const auto applied : found) {
         const bool beaten{std::ranges::any_of(found, [&](const auto other) {
-            return other != applied && more_specific(*other->entry, *applied->entry);
+            return other != applied && c_.more_specific(*other->entry, *applied->entry);
         })};
         if (!beaten) { return stdx::option<impl_instance&>{*applied}; }
     }
     return stdx::option<impl_instance&>{};
 }
 
-auto compilation::unify_patterns(sema::type&       a,
+auto comp::impls::unify_patterns(sema::type&       a,
                                  sema::type&       b,
                                  const type_set_t& vars,
                                  var_vec_t&        bound) -> bool {
@@ -1197,7 +1229,7 @@ auto compilation::unify_patterns(sema::type&       a,
     return unify_patterns(a, b, vars, bound, open);
 }
 
-auto compilation::unify_patterns(sema::type&       a,
+auto comp::impls::unify_patterns(sema::type&       a,
                                  sema::type&       b,
                                  const type_set_t& vars,
                                  var_vec_t&        bound,
@@ -1237,8 +1269,8 @@ auto compilation::unify_patterns(sema::type&       a,
     if (x->get_kind() != y->get_kind()) { return false; }
 
     // Two instances of one ctor meet where each argument does; an unknown value meets any
-    const auto nx{nominal_of(*x)};
-    const auto ny{nominal_of(*y)};
+    const auto nx{c_.nominal_of(*x)};
+    const auto ny{c_.nominal_of(*y)};
     if (nx || ny) {
         if (!nx || !ny || !nx->creator || !ny->creator) { return false; }
         const auto& cx{*nx->creator};
@@ -1251,7 +1283,7 @@ auto compilation::unify_patterns(sema::type&       a,
             const auto vx{cx.bindings[j].value};
             const auto vy{cy.bindings[j].value};
             if (!vx || !vy || *vx == *vy) { continue; }
-            auto& pool{constants()};
+            auto& pool{c_.constants()};
             if (pool.is_type(*vx) && pool.is_type(*vy)) {
                 if (!unify_patterns(pool.type_at(*vx), pool.type_at(*vy), vars, bound, open)) {
                     return false;
@@ -1297,7 +1329,7 @@ auto compilation::unify_patterns(sema::type&       a,
     return false;
 }
 
-auto compilation::check_impl_coherence() -> void {
+auto comp::impls::check_impl_coherence() -> void {
     using pattern = impl_pattern;
     struct conflict {
         gsl::not_null<const impl_entry*> later;
@@ -1307,20 +1339,20 @@ auto compilation::check_impl_coherence() -> void {
     std::vector<conflict> conflicts;
 
     // A layer builds the patterns of its own impls and compares them with every other
-    if (impls_.size() == inherited_impls_) { return; }
-    run_bounded_check([&] {
-        auto&                                                          patterns{impl_patterns_};
+    if (c_.impls_.size() == c_.inherited_impls_) { return; }
+    comp::bounded_bodies{c_}.run_bounded_check([&] {
+        auto&                                                          patterns{c_.impl_patterns_};
         ankerl::unordered_dense::set<gsl::not_null<const impl_entry*>> fresh;
-        for (usize at{inherited_impls_}; at < impls_.size(); ++at) {
-            const auto entry{impls_[at]};
-            if (is_derived(*entry) || broken_impls_.contains(entry)) { continue; }
+        for (usize at{c_.inherited_impls_}; at < c_.impls_.size(); ++at) {
+            const auto entry{c_.impls_[at]};
+            if (is_derived(*entry) || c_.broken_impls_.contains(entry)) { continue; }
             const auto& u{*entry->owner};
             const auto& m{*u.uir};
             const auto  shape{shape_of(m, entry->inst)};
             if (shape.interface.empty()) { continue; }
             const auto& src{m.src_of(entry->inst)};
 
-            analyzer                                a{*this, u};
+            analyzer                                a{c_, u};
             type_set_t                              vars;
             std::vector<gsl::not_null<sema::type*>> stand_ins;
             bool                                    usable{true};
@@ -1330,7 +1362,7 @@ auto compilation::check_impl_coherence() -> void {
                 const auto    type_body{p.body_field()};
                 const auto    written{written_type(m, type_body)};
                 if (written == well_known::type_type) {
-                    auto& stand_in{make_stand_in(u, name, "impl")};
+                    auto& stand_in{comp::bounded_bodies{c_}.make_stand_in(u, name, "impl")};
                     a.bind(param, operand{stand_in.get_ip_index()});
                     vars.insert(&stand_in);
                     stand_ins.emplace_back(&stand_in);
@@ -1345,7 +1377,7 @@ auto compilation::check_impl_coherence() -> void {
                     usable = false;
                     break;
                 }
-                a.bind(param, operand{constants().intern(ip::undefined_value{}, **declared)});
+                a.bind(param, operand{c_.constants().intern(ip::undefined_value{}, **declared)});
             }
             if (!usable) { continue; }
             // A target built by a bounded ctor meets its bounds through the impl's own clause
@@ -1363,7 +1395,7 @@ auto compilation::check_impl_coherence() -> void {
 
         // Only impls of one interface, or of one interface ctor's instances, can overlap
         const auto interface_key{[&](const pattern& p) -> std::pair<uptr, u64> {
-            const auto n{nominal_of(*p.iface)};
+            const auto n{c_.nominal_of(*p.iface)};
             if (n && n->creator) {
                 return {reinterpret_cast<uptr>(n->creator->owner.get()),
                         u64{std::to_underlying(n->creator->decl)}};
@@ -1392,12 +1424,12 @@ auto compilation::check_impl_coherence() -> void {
                 const bool first_within{meets(first, second, false)};
                 const bool second_within{meets(second, first, false)};
                 if (first_within && !second_within) {
-                    specific_over_.insert({first.entry.get(), second.entry.get()});
+                    c_.specific_over_.insert({first.entry.get(), second.entry.get()});
                 } else if (second_within && !first_within) {
-                    specific_over_.insert({second.entry.get(), first.entry.get()});
+                    c_.specific_over_.insert({second.entry.get(), first.entry.get()});
                 } else {
                     // Targets the impl outside the interface's module regardless of analysis order
-                    const auto home{nominal_of(*first.iface).transform([](const nominal& n) {
+                    const auto home{c_.nominal_of(*first.iface).transform([](const nominal& n) {
                         return n.owner.get();
                     })};
                     const bool first_away{home && first.entry->owner.get() != *home &&
@@ -1412,11 +1444,11 @@ auto compilation::check_impl_coherence() -> void {
     });
 
     for (const auto& c : conflicts) {
-        overlapping_.insert({c.earlier.get(), c.later.get()});
-        overlapping_.insert({c.later.get(), c.earlier.get()});
+        c_.overlapping_.insert({c.earlier.get(), c.later.get()});
+        c_.overlapping_.insert({c.later.get(), c.earlier.get()});
         const auto& u{*c.later->owner};
         const auto& first{*c.earlier->owner};
-        DISCARD(report(
+        DISCARD(c_.report(
             u,
             u.uir->src_of(c.later->inst),
             sema::error::DUPLICATE_IMPL,
@@ -1426,15 +1458,15 @@ auto compilation::check_impl_coherence() -> void {
                                  "some types, and neither covers only types the other "
                                  "does; narrow one so they don't meet, or so one lies "
                                  "within the other"},
-            located_note(first, first.uir->src_of(c.earlier->inst), "the first impl is here")));
+            c_.located_note(first, first.uir->src_of(c.earlier->inst), "the first impl is here")));
     }
 }
 
-auto compilation::has_interface_bound_method(sema::type& owner, std::string_view name)
+auto comp::impls::has_interface_bound_method(sema::type& owner, std::string_view name)
     -> result<bool> {
-    DISCARD(TRY(match_impls(impl_subject(*this, owner))));
-    for (const auto entry : impls_) {
-        if (!interface_bound_.contains(impl_key{.entry = entry, .target = &owner})) { continue; }
+    DISCARD(TRY(match_impls(impl_subject(c_, owner))));
+    for (const auto entry : c_.impls_) {
+        if (!c_.interface_bound_.contains(impl_key{.entry = entry, .target = &owner})) { continue; }
         const auto& m{*entry->owner->uir};
         const auto  ns{m.namespace_of(entry->inst)};
         if (ns && std::ranges::any_of(ns->decls, [&](const decl_id d) {
@@ -1446,15 +1478,15 @@ auto compilation::has_interface_bound_method(sema::type& owner, std::string_view
     return false;
 }
 
-auto compilation::impls_by_result(sema::type&      owner,
+auto comp::impls::impls_by_result(sema::type&      owner,
                                   std::string_view name,
                                   sema::type&      wanted,
                                   const source&    use)
     -> result<std::vector<gsl::not_null<impl_instance*>>> {
-    DISCARD(TRY(match_impls(impl_subject(*this, owner))));
+    DISCARD(TRY(match_impls(impl_subject(c_, owner))));
     std::vector<gsl::not_null<impl_instance*>> found;
-    for (const auto entry : impls_) {
-        if (!interface_bound_.contains(impl_key{.entry = entry, .target = &owner})) { continue; }
+    for (const auto entry : c_.impls_) {
+        if (!c_.interface_bound_.contains(impl_key{.entry = entry, .target = &owner})) { continue; }
         const auto& m{*entry->owner->uir};
         const auto  shape{shape_of(m, entry->inst)};
 
@@ -1492,7 +1524,7 @@ auto compilation::impls_by_result(sema::type&      owner,
     return found;
 }
 
-auto compilation::apply_impl(const impl_entry&                           entry,
+auto comp::impls::apply_impl(const impl_entry&                           entry,
                              sema::type&                                 target,
                              std::vector<gsl::not_null<impl_instance*>>& found,
                              stdx::option<sema::type&>                   wanted) -> result<void> {
@@ -1501,35 +1533,35 @@ auto compilation::apply_impl(const impl_entry&                           entry,
     return {};
 }
 
-auto compilation::match_impl(const impl_entry&         entry,
+auto comp::impls::match_impl(const impl_entry&         entry,
                              sema::type&               target,
                              stdx::option<sema::type&> wanted)
     -> result<stdx::option<impl_instance&>> {
     const impl_key key{
         .entry = &entry, .target = &target, .interface = wanted ? &*wanted : nullptr};
-    if (const auto known{impl_matches_.find(key)}; known != impl_matches_.end()) {
+    if (const auto known{c_.impl_matches_.find(key)}; known != c_.impl_matches_.end()) {
         return known->second;
     }
 
     // A plain impl of a declaration still resolving, as `impl P` while `P`'s initializer looks up
     // another type's members, can't name a type made before it. It's matched again once it resolves
     if (resolving_target(entry)) {
-        ++unresolved_impls_;
+        ++c_.unresolved_impls_;
         return stdx::option<impl_instance&>{};
     }
 
     // Evaluating the impl's target may ask for this type's impls again, as `impl C.N` looking
     // inside `C`, which doesn't count the impl still being matched
-    impl_matches_.emplace(key, stdx::none);
-    matching_targets_.emplace_back(&target);
-    const auto matched{gsl::finally([&] { matching_targets_.pop_back(); })};
+    c_.impl_matches_.emplace(key, stdx::none);
+    c_.matching_targets_.emplace_back(&target);
+    const auto matched{gsl::finally([&] { c_.matching_targets_.pop_back(); })};
     const auto params{TRY(impl_params_for(entry, target, wanted))};
     if (!params) { return stdx::option<impl_instance&>{}; }
 
     // A derive written for this target brings its requirements along, whatever its fields hold
-    if (is_derived(entry) && !entry.derived_as) { derived_matches_.insert(key); }
+    if (is_derived(entry) && !entry.derived_as) { c_.derived_matches_.insert(key); }
 
-    auto& applied{*arena_.make<impl_instance>(impl_instance{
+    auto& applied{*c_.arena_.make<impl_instance>(impl_instance{
         .entry     = &entry,
         .target    = &target,
         .params    = std::move(*params),
@@ -1546,69 +1578,74 @@ auto compilation::match_impl(const impl_entry&         entry,
             applied.prefix += fmt::format(".{}", std::to_underlying(value));
         }
     }
-    impl_matches_.insert_or_assign(key, applied);
+    c_.impl_matches_.insert_or_assign(key, applied);
     return stdx::option<impl_instance&>{applied};
 }
 
-auto compilation::impl_holds(impl_instance& matched, stdx::option<sema::type&> wanted)
+auto comp::impls::impl_holds(impl_instance& matched, stdx::option<sema::type&> wanted)
     -> result<bool> {
     const auto&    entry{*matched.entry};
     auto&          target{*matched.target};
     const impl_key key{
         .entry = &entry, .target = &target, .interface = wanted ? &*wanted : nullptr};
-    if (const auto known{impl_instances_.find(key)}; known != impl_instances_.end()) {
+    if (const auto known{c_.impl_instances_.find(key)}; known != c_.impl_instances_.end()) {
         return known->second.has_value();
     }
 
     // Its `where` clause may ask for this type's impls again, which don't count it until it holds
-    impl_instances_.emplace(key, stdx::none);
+    c_.impl_instances_.emplace(key, stdx::none);
 
     // An instance the impl's `where` clause doesn't hold for isn't given the impl
     if (const auto wheres{impl_where(*entry.owner->uir, entry.inst)}; !wheres.empty()) {
         // A `(condition)` can't be known for a stand-in, which the impl is then not counted on for
         const bool conditional{std::ranges::any_of(
             wheres, [](const where_check& item) { return item.subject.empty(); })};
-        if (conditional && checking_bounds() && stand_in_within(target)) { return false; }
+        if (conditional && c_.checking_bounds() &&
+            comp::bounded_bodies{c_}.stand_in_within(target)) {
+            return false;
+        }
 
-        analyzer a{*this, *entry.owner};
+        analyzer a{c_, *entry.owner};
         enter_impl(matched, a);
-        if (TRY(a.failed_where_item(wheres))) { return false; }
+        if (TRY(where{a}.failed_where_item(wheres))) { return false; }
     }
 
     // Nor is an instance whose fields can't take a derived impl's defaults
     if (is_derived(entry) && !TRY(derived_fields_hold(matched))) { return false; }
-    if (!matched.params.empty() && !checking_bounds()) { note_bounded_impl(entry); }
-    impl_instances_.insert_or_assign(key, matched);
-    if (opts_.index) { note_applied_impl(entry, target); }
+    if (!matched.params.empty() && !c_.checking_bounds()) {
+        comp::bounded_bodies{c_}.note_bounded_impl(entry);
+    }
+    c_.impl_instances_.insert_or_assign(key, matched);
+    if (c_.opts_.index) { note_applied_impl(entry, target); }
     return true;
 }
 
-auto compilation::note_applied_impl(const impl_entry& entry, const sema::type& target) -> void {
+auto comp::impls::note_applied_impl(const impl_entry& entry, const sema::type& target) -> void {
     // A derive has no block of its own to list members from
     const auto node{entry.owner->uir->decl_at(entry.decl).node};
     if (!node || !node->is<ast::impl_stmt>()) { return; }
-    auto&                    held{ctx_.applied_impls[&target]};
+    auto&                    held{c_.ctx_.applied_impls[&target]};
     const sema::applied_impl site{.owner = entry.owner->source, .block = *node};
     if (!std::ranges::contains(held, site)) { held.emplace_back(site); }
 }
 
-auto compilation::derived_requirement(const impl_entry& entry, sema::type& required)
+auto comp::impls::derived_requirement(const impl_entry& entry, sema::type& required)
     -> const impl_entry& {
-    for (const auto& known : derived_requirements_) {
+    for (const auto& known : c_.derived_requirements_) {
         if (known.base == &entry && known.required == &required) { return *known.entry; }
     }
-    auto& made{*arena_.make<impl_entry>(impl_entry{
+    auto& made{*c_.arena_.make<impl_entry>(impl_entry{
         .owner      = entry.owner,
         .decl       = entry.decl,
         .inst       = entry.inst,
         .derived_as = required,
     })};
-    derived_requirements_.emplace_back<derived_requirement_entry>(
+    c_.derived_requirements_.emplace_back<derived_requirement_entry>(
         {.base = &entry, .required = &required, .entry = &made});
     return made;
 }
 
-auto compilation::derived_fields_hold(impl_instance& applied) -> result<bool> {
+auto comp::impls::derived_fields_hold(impl_instance& applied) -> result<bool> {
     auto&       target{*applied.target};
     auto&       iface{*applied.interface};
     const auto& u{*applied.entry->owner};
@@ -1621,41 +1658,42 @@ auto compilation::derived_fields_hold(impl_instance& applied) -> result<bool> {
     const bool reports{shape.params.empty() && !applied.entry->derived_as};
     const auto fail{[&](std::string why) -> result<bool> {
         if (reports) {
-            DISCARD(report(u,
-                           at,
-                           sema::error::UNMET_BOUND,
-                           fmt::format("`{}` can't derive `{}`: {}",
-                                       ctx_.type_display_name(target),
-                                       ctx_.type_display_name(iface),
-                                       why)));
+            DISCARD(c_.report(u,
+                              at,
+                              sema::error::UNMET_BOUND,
+                              fmt::format("`{}` can't derive `{}`: {}",
+                                          c_.ctx_.type_display_name(target),
+                                          c_.ctx_.type_display_name(iface),
+                                          why)));
         }
         return false;
     }};
 
     // Every member must have a default, which is all a derived impl has
-    if (const auto n{nominal_of(iface)}) {
-        for (const auto& method : interface_methods(*n)) {
+    if (const auto n{c_.nominal_of(iface)}) {
+        for (const auto& method : comp::dyn{c_}.interface_methods(*n)) {
             record_reader fn{*n->owner->uir, n->owner->uir->data_of(method.func).pl.extra};
             fn.skip_body().skip_body().skip_body().skip_u32();
             if ((fn.u32_field() & flags::BODYLESS) == 0) { continue; }
             if (shape.params.empty() || !applied.entry->derived_as) {
-                DISCARD(report(u,
-                               at,
-                               sema::error::MISSING_IMPL_METHOD,
-                               fmt::format("`{}` can't be derived: method `{}` has no default",
-                                           ctx_.type_display_name(iface),
-                                           method.name)));
+                DISCARD(c_.report(u,
+                                  at,
+                                  sema::error::MISSING_IMPL_METHOD,
+                                  fmt::format("`{}` can't be derived: method `{}` has no default",
+                                              c_.ctx_.type_display_name(iface),
+                                              method.name)));
             }
             return false;
         }
         for (const auto& item : associated_items(*n->owner->uir, n->inst, true)) {
             if (item.defaulted) { continue; }
-            DISCARD(report(u,
-                           at,
-                           sema::error::MISSING_IMPL_METHOD,
-                           fmt::format("`{}` can't be derived: associated type `{}` has no default",
-                                       ctx_.type_display_name(iface),
-                                       item.name)));
+            DISCARD(
+                c_.report(u,
+                          at,
+                          sema::error::MISSING_IMPL_METHOD,
+                          fmt::format("`{}` can't be derived: associated type `{}` has no default",
+                                      c_.ctx_.type_display_name(iface),
+                                      item.name)));
             return false;
         }
     }
@@ -1666,7 +1704,7 @@ auto compilation::derived_fields_hold(impl_instance& applied) -> result<bool> {
         return fail("only a struct, union or enum can be derived for");
     }
 
-    TRY(require_fields(u, at, target));
+    TRY(c_.require_fields(u, at, target));
     const auto st{target.get_data().as_opt<sema::types::struct_t>()};
     const auto un{target.get_data().as_opt<sema::types::union_t>()};
     const auto fields{st ? st->fields : un->fields};
@@ -1677,46 +1715,46 @@ auto compilation::derived_fields_hold(impl_instance& applied) -> result<bool> {
         // A `void` variant has nothing to compare, and a skipped field is left out
         if (!fields[i]) { continue; }
         if (i < markers.size() && std::ranges::contains(markers[i], skip)) { continue; }
-        if (TRY(implements(*fields[i], iface))) { continue; }
+        if (TRY(comp::conformance{c_}.implements(*fields[i], iface))) { continue; }
         return fail(fmt::format("{} `{}` is a '{}', which doesn't implement it",
                                 st ? "field" : "variant",
                                 i < names.size() ? names[i] : std::string_view{"?"},
-                                ctx_.type_display_name(*fields[i])));
+                                c_.ctx_.type_display_name(*fields[i])));
     }
     return true;
 }
 
-auto compilation::skip_marker_for(sema::type& iface, const unit& u, const source& at)
+auto comp::impls::skip_marker_for(sema::type& iface, const unit& u, const source& at)
     -> result<gsl::not_null<sema::type*>> {
     // A `Skip` declared beside the interface leaves fields out of it, `builtin.Skip` otherwise
-    gsl::not_null<sema::type*> skip{TRY(prelude_type("Skip", u, at))};
-    if (const auto n{nominal_of(iface)}) {
+    gsl::not_null<sema::type*> skip{TRY(c_.prelude_type("Skip", u, at))};
+    if (const auto n{c_.nominal_of(iface)}) {
         const auto& owner{*n->owner};
         for (const auto decl : owner.uir->root_namespace().decls) {
             const auto& d{owner.uir->decl_at(decl)};
             if (owner.uir->string(d.name) != "Skip" || !d.node) { continue; }
-            const auto value{TRY(analyze_decl(owner, decl, *d.node))};
+            const auto value{TRY(comp::decls{c_}.analyze_decl(owner, decl, *d.node))};
             const auto index{value.as_opt<ip::index>()};
-            if (index && constants().is_type(*index)) { skip = &constants().type_at(*index); }
+            if (index && c_.constants().is_type(*index)) { skip = &c_.constants().type_at(*index); }
             break;
         }
     }
     return skip;
 }
 
-auto compilation::derive_fix_for(sema::type& target, sema::type& iface)
+auto comp::impls::derive_fix_for(sema::type& target, sema::type& iface)
     -> result<stdx::option<diagnostic_fix>> {
     const auto kind{target.get_kind()};
     if (kind != sema::type_kind::STRUCT && kind != sema::type_kind::UNION &&
         kind != sema::type_kind::ENUM) {
         return stdx::option<diagnostic_fix>{};
     }
-    const auto declared{nominal_of(target)};
-    const auto n{nominal_of(iface)};
+    const auto declared{c_.nominal_of(target)};
+    const auto n{c_.nominal_of(iface)};
     if (!declared || !n || declared->synthesized) { return stdx::option<diagnostic_fix>{}; }
 
     // Only an interface whose every member has a default can be derived
-    for (const auto& method : interface_methods(*n)) {
+    for (const auto& method : comp::dyn{c_}.interface_methods(*n)) {
         record_reader fn{*n->owner->uir, n->owner->uir->data_of(method.func).pl.extra};
         fn.skip_body().skip_body().skip_body().skip_u32();
         if ((fn.u32_field() & flags::BODYLESS) != 0) { return stdx::option<diagnostic_fix>{}; }
@@ -1727,14 +1765,14 @@ auto compilation::derive_fix_for(sema::type& target, sema::type& iface)
 
     // The interface as the type's module names it: bare in its own module, or through `std`
     const auto& owner{*declared->owner};
-    const auto  std_mod{ctx_.modules.find_loaded_library_module("std")};
+    const auto  std_mod{c_.ctx_.modules.find_loaded_library_module("std")};
     const auto  std_dir{std_mod ? std_mod->path.parent_path() : std::filesystem::path{}};
     const auto  in_std{[&](const std::filesystem::path& path) {
         if (std_dir.empty()) { return false; }
         const auto rel{path.lexically_relative(std_dir)};
         return !rel.empty() && *rel.begin() != "..";
     }};
-    if (in_std(owner.source->path) || is_prelude_source(owner)) {
+    if (in_std(owner.source->path) || c_.is_prelude_source(owner)) {
         return stdx::option<diagnostic_fix>{};
     }
 
@@ -1742,7 +1780,7 @@ auto compilation::derive_fix_for(sema::type& target, sema::type& iface)
     const auto& iface_path{n->owner->source->path};
     if (n->owner == declared->owner) {
         spelled = n->name;
-    } else if (is_prelude_source(*n->owner)) {
+    } else if (c_.is_prelude_source(*n->owner)) {
         const auto path{std_mod ? sema::std_path_of(n->name) : stdx::none};
         spelled = path ? std::string{*path} : fmt::format("builtin.{}", n->name);
     } else if (in_std(iface_path)) {
@@ -1771,7 +1809,9 @@ auto compilation::derive_fix_for(sema::type& target, sema::type& iface)
         for (usize i{0}; i < fields.size(); ++i) {
             if (!fields[i]) { continue; }
             if (i < markers.size() && std::ranges::contains(markers[i], skip)) { continue; }
-            if (!TRY(implements(*fields[i], iface))) { return stdx::option<diagnostic_fix>{}; }
+            if (!TRY(comp::conformance{c_}.implements(*fields[i], iface))) {
+                return stdx::option<diagnostic_fix>{};
+            }
         }
     }
 
@@ -1790,12 +1830,12 @@ auto compilation::derive_fix_for(sema::type& target, sema::type& iface)
     return stdx::option<diagnostic_fix>{};
 }
 
-auto compilation::scan_impls(sema::type& target) -> result<void> {
-    if (!scanned_impls_.insert(&target).second) { return {}; }
+auto comp::impls::scan_impls(sema::type& target) -> result<void> {
+    if (!c_.scanned_impls_.insert(&target).second) { return {}; }
 
     // A derive reports what its fields can't take, and an impl a member it declares over the type's
     std::vector<std::string_view> own;
-    if (const auto n{nominal_of(target)}) {
+    if (const auto n{c_.nominal_of(target)}) {
         if (const auto ns{n->owner->uir->namespace_of(n->inst)}) {
             for (const auto decl : ns->decls) {
                 own.emplace_back(n->owner->uir->string(n->owner->uir->decl_at(decl).name));
@@ -1818,13 +1858,13 @@ auto compilation::scan_impls(sema::type& target) -> result<void> {
     return {};
 }
 
-auto compilation::impl_interface(const impl_entry& entry, gsl::span<const ip::index> params)
+auto comp::impls::impl_interface(const impl_entry& entry, gsl::span<const ip::index> params)
     -> result<stdx::option<sema::type&>> {
     if (entry.derived_as) { return stdx::option<sema::type&>{*entry.derived_as}; }
     const auto& m{*entry.owner->uir};
     const auto  shape{shape_of(m, entry.inst)};
     if (shape.interface.empty()) { return stdx::option<sema::type&>{}; }
-    analyzer a{*this, *entry.owner};
+    analyzer a{c_, *entry.owner};
     // An interface argument may name the impl's parameters, as in `impl(T: type) Eq(T) for Box(T)`
     for (usize k{0}; k < params.size() && k < shape.params.size(); ++k) {
         bind_impl_param(a, m, shape.params[k], params[k]);
@@ -1832,49 +1872,49 @@ auto compilation::impl_interface(const impl_entry& entry, gsl::span<const ip::in
     auto& interface{*TRY(a.eval_type(shape.interface, m.src_of(entry.inst)))};
     if (interface.is_poison()) { return stdx::err{stop::POISON}; }
     if (interface.get_kind() != sema::type_kind::INTERFACE) {
-        return report(*entry.owner,
-                      m.src_of(entry.inst),
-                      sema::error::TYPE_MISMATCH,
-                      fmt::format("'impl X for T' needs X to be an interface, not '{}'",
-                                  ctx_.type_display_name(interface)));
+        return c_.report(*entry.owner,
+                         m.src_of(entry.inst),
+                         sema::error::TYPE_MISMATCH,
+                         fmt::format("'impl X for T' needs X to be an interface, not '{}'",
+                                     c_.ctx_.type_display_name(interface)));
     }
 
     return stdx::option<sema::type&>{interface};
 }
 
-auto compilation::interface_dispatcher(nominal& iface, std::string_view name) -> generic_fn& {
-    for (const auto g : generics_) {
+auto comp::impls::interface_dispatcher(nominal& iface, std::string_view name) -> generic_fn& {
+    for (const auto g : c_.generics_) {
         if (g->dispatch && &*g->dispatch == iface.type.get() && g->dispatch_name == name) {
             return *g;
         }
     }
 
     const auto& m{*iface.owner->uir};
-    const auto  methods{interface_methods(iface)};
+    const auto  methods{comp::dyn{c_}.interface_methods(iface)};
     const auto  method{std::ranges::find(methods, name, &interface_method::name)};
     ASSERT(method != methods.end(), "a dispatcher is made for one of the interface's methods");
     // It's reported under the interface's declaration, as its methods aren't declarations
     const auto decl{iface.declaring_decl.value_or(m.root_namespace().decls.front())};
 
-    auto& fn{*generics_.emplace_back(arena_.make<generic_fn>(generic_fn{
+    auto& fn{*c_.generics_.emplace_back(c_.arena_.make<generic_fn>(generic_fn{
         .owner = iface.owner,
         .decl  = decl,
         .func  = method->func,
-        .name  = fmt::format("{}.{}", ctx_.type_display_name(*iface.type), name),
+        .name  = fmt::format("{}.{}", c_.ctx_.type_display_name(*iface.type), name),
     }))};
     fn.dispatch.emplace(*iface.type);
     fn.dispatch_name = method->name;
     return fn;
 }
 
-auto compilation::impl_symbol_prefix(const impl_entry& entry, sema::type& target) -> std::string {
+auto comp::impls::impl_symbol_prefix(const impl_entry& entry, sema::type& target) -> std::string {
     // A parameterized impl's methods are named for the instance they serve
-    const auto n{nominal_of(target)};
+    const auto n{c_.nominal_of(target)};
     const auto shape{shape_of(*entry.owner->uir, entry.inst)};
 
     // A derived impl's methods never take a bare name, which a type's own function may want
     if (is_derived(entry)) {
-        const auto iface{entry.derived_as ? nominal_of(*entry.derived_as) : stdx::none};
+        const auto iface{entry.derived_as ? c_.nominal_of(*entry.derived_as) : stdx::none};
         const auto iface_name{
             iface && iface->declaring_decl
                 ? iface->owner->uir->string(iface->owner->uir->decl_at(*iface->declaring_decl).name)
@@ -1896,12 +1936,13 @@ auto compilation::impl_symbol_prefix(const impl_entry& entry, sema::type& target
     }
     if (shape.params.empty()) { return {}; }
     // A module-level type has no prefix of its own, so its spelling tells two of them apart
-    const auto served{n->symbol_prefix.empty() ? mangle_type(target) : n->symbol_prefix};
+    const auto served{n->symbol_prefix.empty() ? comp::generics{c_}.mangle_type(target)
+                                               : n->symbol_prefix};
     return fmt::format("pimpl{}#{}", std::to_underlying(entry.inst), served);
 }
 
-auto compilation::structural_symbol(const sema::type& t) -> std::string {
-    if (const auto n{nominal_of(t)}) { return n->symbol_prefix; }
+auto comp::impls::structural_symbol(const sema::type& t) -> std::string {
+    if (const auto n{c_.nominal_of(t)}) { return n->symbol_prefix; }
     // `mut?` is also constant, so it's spelled apart from a plain view of its own
     const auto  mut{t.is_poly()       ? "q"
                     : t.is_volatile() ? (t.is_constant() ? "v" : "mv")
@@ -1940,10 +1981,10 @@ auto compilation::structural_symbol(const sema::type& t) -> std::string {
         }
         return spelled;
     }
-    return ctx_.type_display_name(t);
+    return c_.ctx_.type_display_name(t);
 }
 
-auto compilation::enter_impl(impl_instance& applied, analyzer& a) -> void {
+auto comp::impls::enter_impl(impl_instance& applied, analyzer& a) -> void {
     const auto shape{shape_of(*applied.entry->owner->uir, applied.entry->inst)};
     a.enter(impl_context(applied));
     for (usize i{0}; i < shape.params.size(); ++i) {
@@ -1951,18 +1992,18 @@ auto compilation::enter_impl(impl_instance& applied, analyzer& a) -> void {
     }
 }
 
-auto compilation::impl_context(impl_instance& applied) -> member_context {
+auto comp::impls::impl_context(impl_instance& applied) -> member_context {
     return member_context{
         .captures      = {},
         .self_type     = *applied.target,
         .symbol_prefix = applied.prefix,
-        .scope         = nominal_of(*applied.target),
+        .scope         = c_.nominal_of(*applied.target),
         .impl          = applied,
         .on_use        = !applied.params.empty(),
     };
 }
 
-auto compilation::impl_member(impl_instance& applied, std::string_view name, const source& use)
+auto comp::impls::impl_member(impl_instance& applied, std::string_view name, const source& use)
     -> result<stdx::option<operand>> {
     const auto& u{*applied.entry->owner};
     const auto& m{*u.uir};
@@ -1970,24 +2011,26 @@ auto compilation::impl_member(impl_instance& applied, std::string_view name, con
     if (ns) {
         for (const auto decl : ns->decls) {
             if (m.string(m.decl_at(decl).name) != name) { continue; }
-            return stdx::option<operand>{TRY(analyze_impl_decl(applied, decl, use))};
+            return stdx::option<operand>{
+                TRY(comp::decls{c_}.analyze_impl_decl(applied, decl, use))};
         }
     }
 
     // A function the target declares itself meets the method, ahead of the interface's default
-    if (const auto own{body_method_for(applied, name)}) {
+    if (const auto own{comp::conformance{c_}.body_method_for(applied, name)}) {
         const auto& d{own->owner->owner->uir->decl_at(own->decl)};
-        return stdx::option<operand>{TRY(analyze_member(*own->owner, own->decl, source{*d.node}))};
+        return stdx::option<operand>{
+            TRY(comp::decls{c_}.analyze_member(*own->owner, own->decl, source{*d.node}))};
     }
     if (const auto method{TRY(default_method(applied, name))}) { return method; }
     return default_associated(applied, name, use);
 }
 
-auto compilation::default_associated(impl_instance&   applied,
+auto comp::impls::default_associated(impl_instance&   applied,
                                      std::string_view name,
                                      const source&    use) -> result<stdx::option<operand>> {
     if (!applied.interface) { return stdx::option<operand>{}; }
-    const auto iface{nominal_of(*applied.interface)};
+    const auto iface{c_.nominal_of(*applied.interface)};
     if (!iface) { return stdx::option<operand>{}; }
 
     // An associated type or constant the impl leaves out takes the interface's default
@@ -2001,17 +2044,18 @@ auto compilation::default_associated(impl_instance&   applied,
             rec.skip_body();
             const auto fallback{rec.body_field()};
             if (item != name || fallback.empty()) { continue; }
-            return stdx::option<operand>{TRY(associated_value(*iface, stdx::none, name, use))};
+            return stdx::option<operand>{
+                TRY(comp::dyn{c_}.associated_value(*iface, stdx::none, name, use))};
         }
     }
 
     return stdx::option<operand>{};
 }
 
-auto compilation::default_method(impl_instance& applied, std::string_view name)
+auto comp::impls::default_method(impl_instance& applied, std::string_view name)
     -> result<stdx::option<operand>> {
     if (!applied.interface) { return stdx::option<operand>{}; }
-    const auto iface{nominal_of(*applied.interface)};
+    const auto iface{c_.nominal_of(*applied.interface)};
     if (!iface) { return stdx::option<operand>{}; }
 
     const auto&   u{*iface->owner};
@@ -2034,8 +2078,8 @@ auto compilation::default_method(impl_instance& applied, std::string_view name)
         if (const auto known{applied.defaults.find(i)}; known != applied.defaults.end()) {
             return stdx::option<operand>{known->second};
         }
-        if (const auto known{sealed_defaults_.find({&applied, i})};
-            known != sealed_defaults_.end()) {
+        if (const auto known{c_.sealed_defaults_.find({&applied, i})};
+            known != c_.sealed_defaults_.end()) {
             return stdx::option<operand>{known->second};
         }
 
@@ -2044,7 +2088,8 @@ auto compilation::default_method(impl_instance& applied, std::string_view name)
         if (!func) { return stdx::option<operand>{}; }
         std::vector<ip::index> captures;
         if (m.tag_of(*func) == tag::closure) {
-            captures = TRY(associated_captures(*iface, *func, applied, m.src_of(*func)));
+            captures =
+                TRY(comp::dyn{c_}.associated_captures(*iface, *func, applied, m.src_of(*func)));
             record_reader closure{m, m.data_of(*func).pl.extra};
             func = as_inst(*closure.ref_field());
         }
@@ -2059,14 +2104,15 @@ auto compilation::default_method(impl_instance& applied, std::string_view name)
         auto member{impl_context(applied)};
         member.captures = std::move(captures);
         const auto&       impl_unit{*applied.entry->owner};
-        const std::string symbol{applied.prefix.empty()
-                                     ? TRY(scoped_symbol(impl_unit, applied.entry->inst, method))
-                                     : fmt::format("{}.{}", applied.prefix, method)};
+        const std::string symbol{
+            applied.prefix.empty()
+                ? TRY(comp::decls{c_}.scoped_symbol(impl_unit, applied.entry->inst, method))
+                : fmt::format("{}.{}", applied.prefix, method)};
         member.symbol = symbol;
         const auto owner_decl{*iface->declaring_decl};
-        const auto value{TRY(declare_function(u, owner_decl, *func, member))};
+        const auto value{TRY(c_.declare_function(u, owner_decl, *func, member))};
         if (applied.sealed) {
-            sealed_defaults_.emplace(std::pair{&applied, i}, value);
+            c_.sealed_defaults_.emplace(std::pair{&applied, i}, value);
         } else {
             applied.defaults.emplace(i, value);
         }
@@ -2076,20 +2122,20 @@ auto compilation::default_method(impl_instance& applied, std::string_view name)
     return stdx::option<operand>{};
 }
 
-auto analyzer::analyze_interface_decl(inst_id inst) -> result<operand> {
-    if (!is_comptime()) {
-        return comp_.report(u_,
-                            src_of(inst),
-                            sema::error::TYPE_USED_AS_VALUE,
-                            "An interface is a type, so it is declared with `const`");
+auto impls::analyze_interface_decl(inst_id inst) -> result<operand> {
+    if (!a_.is_comptime()) {
+        return a_.comp_.report(a_.u_,
+                               a_.src_of(inst),
+                               sema::error::TYPE_USED_AS_VALUE,
+                               "An interface is a type, so it is declared with `const`");
     }
 
-    auto& n{comp_.declare_nominal(u_, inst, sema::type_kind::INTERFACE)};
+    auto& n{a_.comp_.declare_nominal(a_.u_, inst, sema::type_kind::INTERFACE)};
 
     // Only a `dyn`'s name reads the payload, so it lists only the associated items' names
     if (n.state == nominal_state::DECLARED) {
-        auto&         ctx{comp_.ctx()};
-        record_reader rec{record(inst)};
+        auto&         ctx{a_.comp_.ctx()};
+        record_reader rec{a_.record(inst)};
         for (u32 i{0}, count{rec.count()}; i < count; ++i) { rec.skip_ref().skip_u32().skip_str(); }
         rec.skip_body();
         std::array<gsl::span<std::string_view>, 2> names;
@@ -2097,7 +2143,7 @@ auto analyzer::analyze_interface_decl(inst_id inst) -> result<operand> {
             const auto count{rec.count()};
             list = make_uninit_span<std::string_view>(ctx.arena, count);
             for (u32 i{0}; i < count; ++i) {
-                list[i] = comp_.lasting_name(rec.str_field());
+                list[i] = a_.comp_.lasting_name(rec.str_field());
                 rec.skip_body().skip_body();
             }
         }
@@ -2113,13 +2159,13 @@ auto analyzer::analyze_interface_decl(inst_id inst) -> result<operand> {
             .ast_methods        = {},
             .ast_assoc_types    = {},
             .ast_assoc_consts   = {},
-            .enclosing          = *u_.source,
+            .enclosing          = *a_.u_.source,
         });
     }
 
     n.state = nominal_state::RESOLVED;
-    if (!n.declaring_decl) { n.declaring_decl = declaring_; }
-    return interned_type(*n.type);
+    if (!n.declaring_decl) { n.declaring_decl = a_.declaring_; }
+    return a_.interned_type(*n.type);
 }
 
 } // namespace ghoti::sema::analysis

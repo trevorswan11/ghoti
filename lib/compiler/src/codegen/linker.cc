@@ -5,6 +5,7 @@
 #include <cctype>
 #include <filesystem>
 #include <iterator>
+#include <llvm/Object/Binary.h>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -26,7 +27,6 @@
 #include <llvm/Object/Archive.h>
 #include <llvm/Object/ArchiveWriter.h>
 #include <llvm/Object/COFFImportFile.h>
-#include <llvm/Object/ObjectFile.h>
 #include <llvm/Support/Error.h>
 #include <llvm/Support/JSON.h>
 #include <llvm/Support/LLVMDriver.h>
@@ -48,6 +48,7 @@
 #include "compiler/codegen/error.hh"
 #include "compiler/codegen/foreign_input.hh"
 #include "compiler/codegen/mingw_runtime.hh"
+#include "compiler/codegen/opt_level.hh"
 #include "compiler/codegen/runtime_libcalls.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/codegen/windows_tls.hh"

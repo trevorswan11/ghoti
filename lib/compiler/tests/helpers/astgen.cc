@@ -7,7 +7,6 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/base.h>
-#include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <gsl/span>
 #include <stdx/memory.hh>

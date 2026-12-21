@@ -8,6 +8,7 @@
 #include <gsl/span>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
+#include <stdx/types.hh>
 
 #include "compiler/module/module.hh"
 #include "compiler/sema/index.hh"

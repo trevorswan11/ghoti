@@ -4,12 +4,15 @@
 #include <utility>
 #include <vector>
 
+#include <fmt/format.h>
 #include <gsl/pointers>
+#include <gsl/util>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 #include <stdx/variant.hh>
 
+#include "compiler/ast/expression.hh"
 #include "compiler/ast/handle.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/sema/astgen/internal.hh"

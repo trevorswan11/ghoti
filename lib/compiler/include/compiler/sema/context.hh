@@ -10,19 +10,21 @@
 #include <ankerl/unordered_dense.h>
 #include <gsl/pointers>
 #include <gsl/span>
-#include <stdx/arena.hh>
 #include <stdx/option.hh>
-#include <stdx/result.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
 #include "compiler/arena.hh"
 #include "compiler/ast/attributes.hh"
+#include "compiler/ast/id.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/module/module.hh"
 #include "compiler/sema/alignment.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type/names.hh"
+#include "compiler/sema/type/ownership.hh"
+#include "compiler/sema/type_pool.hh"
 #include "compiler/sema/warnings.hh"
 #include "support/diagnostic.hh"
 

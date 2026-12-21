@@ -22,7 +22,6 @@
 #include <llvm/ADT/SmallVector.h>
 #include <llvm/Analysis/ConstantFolding.h>
 #include <llvm/IR/Attributes.h>
-#include <llvm/IR/CallingConv.h>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/DataLayout.h>
 #include <llvm/IR/DebugLoc.h>
@@ -71,6 +70,12 @@
 #include "compiler/sema/alignment.hh"
 #include "compiler/sema/side_tables.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type/aggregates.hh"
+#include "compiler/sema/type/callables.hh"
+#include "compiler/sema/type/kinds.hh"
+#include "compiler/sema/type/names.hh"
+#include "compiler/sema/type/numbers.hh"
+#include "compiler/sema/type/vectors.hh"
 #include "compiler/sema/valid_range.hh"
 #include "compiler/syntax/builtins.hh"
 #include "support/big_int.hh"

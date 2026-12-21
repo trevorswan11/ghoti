@@ -20,6 +20,8 @@
 #include <stdx/types.hh>
 
 #include "compiler/sema/type.hh"
+#include "compiler/sema/type/callables.hh"
+#include "compiler/sema/type/numbers.hh"
 
 namespace ghoti::codegen {
 

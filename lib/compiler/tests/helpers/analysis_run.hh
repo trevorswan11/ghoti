@@ -7,7 +7,6 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
-#include <fmt/ostream.h>
 #include <fmt/ranges.h>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
@@ -18,6 +17,7 @@
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/sema.hh"
+#include "compiler/sema/type.hh"
 #include "helpers/analysis.hh"
 #include "support/big_int.hh"
 #include "support/int128.hh"
