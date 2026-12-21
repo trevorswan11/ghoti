@@ -85,6 +85,23 @@ constexpr u64 MAX_MATERIALIZED_ELEMENTS{u64{1} << 24};
            sema::is_same_unqualified(x->underlying, y->underlying);
 }
 
+// What a pinned type holds that may point into itself: a generator, a future, a stream or a frame
+[[nodiscard]] auto pinned_part(const sema::context& ctx, const sema::type& t) -> std::string_view {
+    if (t.get_kind() == sema::type_kind::FRAME) { return "frame"; }
+    const auto name{ctx.type_display_name(t)};
+    if (name.starts_with("Generator(")) { return "generator"; }
+    if (name.starts_with("AsyncFrame(")) { return "future"; }
+    if (name.starts_with("AsyncGenerator(")) { return "stream"; }
+
+    const auto st{t.get_data().as_opt<sema::types::struct_t>()};
+    if (!st) { return {}; }
+    for (const auto field : st->fields) {
+        if (!field || !sema::is_pinned(*field)) { continue; }
+        if (const auto part{pinned_part(ctx, *field)}; !part.empty()) { return part; }
+    }
+    return {};
+}
+
 // A binding's written type, none when it is `auto` and takes its initializer's
 [[nodiscard]] auto written_type_of(stdx::option<ref> type) -> stdx::option<ref> {
     if (type && as_well_known(*type) == well_known::auto_type) { return stdx::none; }
@@ -2407,13 +2424,16 @@ auto analyzer::reject_pinned_copy(const sema::type& type, const source& src) -> 
     if (!sema::is_pinned(type) || comp_.is_prelude_source(u_) || unevaluated_ || moving_) {
         return {};
     }
+    const auto part{pinned_part(comp_.ctx(), type)};
+    const auto moved{part.empty() ? std::string{"would move it, and it is pinned"}
+                                  : fmt::format("would move the {} it holds", part)};
     return comp_.report(u_,
                         src,
                         sema::error::PINNED_COPY,
-                        fmt::format("Copying '{}' out of where it is would move the generator it "
-                                    "holds; use it in place, through `&mut`, or hand it over "
-                                    "with `move`",
-                                    comp_.ctx().type_display_name(type)));
+                        fmt::format("Copying '{}' out of where it is {}; use it in place, through "
+                                    "`&mut`, or hand it over with `move`",
+                                    comp_.ctx().type_display_name(type),
+                                    moved));
 }
 
 auto analyzer::analyze_decl_val(inst_id inst, bool as_place) -> result<operand> {
