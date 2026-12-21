@@ -327,13 +327,11 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
             self.settle_seed();
             let seed = self.hash_seed();
 
-            // The closure compares through a reference, so `key` is still whole to hand on below
-            let wanted = &key;
             let found = self.table.entry(
                 allocator,
                 self.hash(key),
-                fn(kv: &Pair): bool {
-                    return kv.0 == *wanted;
+                fn(kv: &Pair): bool |&key| {
+                    return kv.0 == key;
                 },
                 fn(kv: &Pair): u64 {
                     return hash_key(seed, kv.0);

@@ -376,13 +376,11 @@ const HashTable = table_.HashTable;
             self.settle_seed();
             let seed = self.hash_seed();
 
-            // The closure compares through a reference, so `value` is still whole to hand on below
-            let wanted = &value;
             let found = self.table.entry(
                 allocator,
                 self.hash(value),
-                fn(stored: &K): bool {
-                    return stored == wanted;
+                fn(stored: &K): bool |&value| {
+                    return stored == value;
                 },
                 fn(stored: &K): u64 {
                     return hash_value(seed, stored);
@@ -440,9 +438,8 @@ const HashTable = table_.HashTable;
             value: K,
         ): Result(Option(K), AllocError) {
             // An equal value is swapped where it is stored, so `value` is handed on exactly once
-            let wanted = &value;
-            let eq = fn(stored: &K): bool {
-                return stored == wanted;
+            let eq = fn(stored: &K): bool |&value| {
+                return stored == value;
             };
             if (self.table.find_entry(self.hash(value), eq)) |found| {
                 return .ok(.some(std.mem.replace(move found.into_mut(), move value)));
