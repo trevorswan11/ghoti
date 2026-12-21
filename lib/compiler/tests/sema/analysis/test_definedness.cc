@@ -6,6 +6,7 @@
 #include <stdx/types.hh>
 
 #include "compiler/sema/error.hh"
+#include "helpers/analysis.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
 
@@ -271,20 +272,8 @@ pub const f = fn(): void {
 )");
 }
 
-TEST_CASE("Writing a field or an element reads nothing and defines nothing") {
+TEST_CASE("Writing every field of a struct defines it") {
     helpers::expect_accepted(R"(
-const P = struct { a: i32, b: i32 };
-pub const f = fn(): i32 {
-    let mut p: P = undefined;
-    p.a = 40;
-    p.b = 2;
-    let mut buf: [3]i32 = undefined;
-    buf[0] = 1;
-    return p.a + p.b + buf[0];
-};
-)");
-
-    rejects_read(R"(
 const P = struct { a: i32, b: i32 };
 pub const f = fn(): P {
     let mut p: P = undefined;
@@ -292,9 +281,323 @@ pub const f = fn(): P {
     p.b = 2;
     return p;
 };
+)");
+}
+
+TEST_CASE("Writing every element of an array at a known index defines it") {
+    helpers::expect_accepted(R"(
+const Pt = struct { x: i32, y: i32 };
+pub const f = fn(): [3]i32 {
+    let mut a: [3]i32 = undefined;
+    a[0] = 1;
+    a[1] = 2;
+    a[2] = 3;
+    return a;
+};
+pub const g = fn(): [2]Pt {
+    let mut pts: [2]Pt = undefined;
+    pts[0] = .{ .x = 0, .y = 0 };
+    pts[1].x = 1;
+    pts[1].y = pts[1].x;
+    return pts;
+};
+)");
+
+    const auto found{helpers::analysis_diagnostics(R"(
+pub const f = fn(c: bool): [4]i32 {
+    let mut a: [4]i32 = undefined;
+    a[0] = 1;
+    a[3] = 4;
+    if (c) { a[1] = 2; }
+    return a;
+};
+)")};
+    REQUIRE(found.errors.size() == 1);
+    CHECK(found.errors.begin()->get_message().value_or("") ==
+          "'a' is read here, but not every path to it writes `[1]`, `[2]`");
+}
+
+TEST_CASE("A `for` over `0..len` that writes each element first fills the array") {
+    helpers::expect_accepted(R"(
+const P = struct { n: i32, cells: [4]i32 };
+pub const f = fn(): [4]i32 {
+    let mut a: [4]i32 = undefined;
+    for (0..a.len) |i| { a[i] = @intCast(i); }
+    return a;
+};
+pub const g = fn(): P {
+    let mut p: P = undefined;
+    p.n = 4;
+    for (0..4) |i| {
+        p.cells[i] = 0;
+        if (i == 2) continue;
+    }
+    return p;
+};
+)");
+
+    // Too short a range, a write after a branch, and a `break` each leave elements unwritten
+    rejects_read(R"(
+pub const f = fn(): [4]i32 {
+    let mut a: [4]i32 = undefined;
+    for (0..3) |i| { a[i] = 0; }
+    return a;
+};
+)",
+                 4,
+                 11);
+    rejects_read(R"(
+pub const f = fn(c: bool): [4]i32 {
+    let mut a: [4]i32 = undefined;
+    for (0..4) |i| {
+        if (c) continue;
+        a[i] = 0;
+    }
+    return a;
+};
+)",
+                 7,
+                 11);
+    rejects_read(R"(
+pub const f = fn(c: bool): [4]i32 {
+    let mut a: [4]i32 = undefined;
+    for (0..4) |i| {
+        a[i] = 0;
+        if (c) break;
+    }
+    return a;
+};
+)",
+                 7,
+                 11);
+}
+
+TEST_CASE("An array written at a runtime index anywhere is tracked whole, as before") {
+    // Knuth division in compiler_rt fills its limbs this way, and its reads stay unchecked
+    helpers::expect_accepted(R"(
+pub const f = fn(n: usize, k: usize): i32 {
+    let mut un: [8]i32 = undefined;
+    un[0] = 1;
+    let mut i = n;
+    while (i > 0) : (i -= 1) { un[i] = 2; }
+    return un[k] + un[3];
+};
+)");
+
+    // Element writes still define nothing for an array tracked whole
+    rejects_read(R"(
+pub const f = fn(k: usize): [4]i32 {
+    let mut a: [4]i32 = undefined;
+    a[k] = 1;
+    return a;
+};
+)",
+                 4,
+                 11);
+}
+
+TEST_CASE("A huge array written at known indices costs only what is written") {
+    helpers::expect_accepted(R"(
+const X: u8 = comptime blk: {
+    let mut big: [4294967296]u8 = undefined;
+    big[7] = 1;
+    big[4294967295] = 2;
+    break :blk big[7] + big[4294967295];
+};
+pub const f = fn(): u8 { return X; };
+)");
+
+    rejects_read(R"(
+const X: u8 = comptime blk: {
+    let mut big: [4294967296]u8 = undefined;
+    big[7] = 1;
+    break :blk big[8];
+};
+pub const f = fn(): u8 { return X; };
+)",
+                 4,
+                 18);
+}
+
+TEST_CASE("A loop capture is not a known index, even when the loop runs at compile time") {
+    helpers::expect_accepted(R"(
+const X: u32 = comptime blk: {
+    let mut acc: [8]u32 = undefined;
+    for (0..8) |i| { acc[i] = @intCast(i * i); }
+    let mut k: usize = 0;
+    while (k < 8) : (k += 1) { acc[k] += 1; }
+    break :blk acc[7] + acc[3];
+};
+pub const f = fn(): u32 { return X; };
+)");
+}
+
+TEST_CASE("An element read needs that element, or every element at a runtime index") {
+    helpers::expect_accepted(R"(
+pub const f = fn(k: usize): i32 {
+    let mut a: [3]i32 = undefined;
+    a[0] = 1;
+    let first = a[0];
+    a[1] = first;
+    a[2] = 3;
+    return a[k];
+};
+pub const g = fn(k: usize): u8 {
+    let mut buf: [8]u8 = undefined;
+    buf[k] = 1;
+    return buf[k];
+};
+)");
+
+    rejects_read(R"(
+pub const f = fn(): i32 {
+    let mut a: [3]i32 = undefined;
+    a[0] = 1;
+    return a[1];
+};
+)",
+                 4,
+                 12);
+
+    const auto found{helpers::analysis_diagnostics(R"(
+pub const f = fn(k: usize): i32 {
+    let mut a: [3]i32 = undefined;
+    a[0] = 1;
+    return a[k];
+};
+)")};
+    REQUIRE(found.errors.size() == 1);
+    CHECK(found.errors.begin()->get_message().value_or("") ==
+          "'a[_]' reads an element at a runtime index, but not every path to it writes `[1]`, "
+          "`[2]`");
+}
+
+TEST_CASE("Nested fields, a whole field and a `&mut` borrow or method of a field each count") {
+    helpers::expect_accepted(R"(
+const In = struct {
+    a: i32,
+    b: i32,
+    pub const fill = fn(&mut self): void { self.a = 1; self.b = 2; };
+};
+const P = struct { x: i32, y: In, z: In, w: In };
+const set = fn(v: &mut In): void { v.a = 0; v.b = 0; };
+pub const f = fn(): P {
+    let mut p: P = undefined;
+    p.x = 1;
+    p.y.a = 2;
+    p.y.b = 3;
+    p.z = .{ .a = 4, .b = 5 };
+    p.w.fill();
+    return p;
+};
+pub const g = fn(): P {
+    let mut p: P = undefined;
+    p.x = 1;
+    set(&mut p.y);
+    set(&mut p.z);
+    set(&mut p.w);
+    return p;
+};
+)");
+}
+
+TEST_CASE("A struct with more than 64 leaf fields is still defined field by field") {
+    // 72 leaves, so `.c.z` lands in the second word of the set
+    constexpr std::string_view TYPES{R"(
+const Eight = struct { f0: i32, f1: i32, f2: i32, f3: i32, f4: i32, f5: i32, f6: i32, f7: i32 };
+const Mid = struct { x: Eight, y: Eight, z: Eight };
+const Big = struct { a: Mid, b: Mid, c: Mid };
+const eight = fn(): Eight { return .{ .f0 = 0, .f1 = 1, .f2 = 2, .f3 = 3, .f4 = 4, .f5 = 5, .f6 = 6, .f7 = 7 }; };
+const mid = fn(): Mid { return .{ .x = eight(), .y = eight(), .z = eight() }; };
+)"};
+    constexpr std::string_view FILL{R"(
+    let mut p: Big = undefined;
+    p.a = mid();
+    p.b = mid();
+    p.c.x = eight();
+    p.c.y = eight();
+    p.c.z.f0 = 0;
+    p.c.z.f1 = 1;
+    p.c.z.f2 = 2;
+    p.c.z.f3 = 3;
+    p.c.z.f4 = 4;
+    p.c.z.f5 = 5;
+    p.c.z.f6 = 6;)"};
+
+    helpers::expect_accepted(fmt::format(
+        "{}pub const f = fn(): Big {{{}\n    p.c.z.f7 = 7;\n    return p;\n}};\n", TYPES, FILL));
+
+    const auto found{helpers::analysis_diagnostics(
+        fmt::format("{}pub const f = fn(): Big {{{}\n    return p;\n}};\n", TYPES, FILL))};
+    REQUIRE(found.errors.size() == 1);
+    CHECK(found.errors.begin()->get_message().value_or("") ==
+          "'p' is read here, but not every path to it writes `.c.z.f7`");
+}
+
+TEST_CASE("A field written on only some paths leaves the struct undefined") {
+    rejects_read(R"(
+const P = struct { a: i32, b: i32 };
+pub const f = fn(c: bool): P {
+    let mut p: P = undefined;
+    p.a = 1;
+    if (c) { p.b = 2; }
+    return p;
+};
 )",
                  6,
                  11);
+
+    helpers::expect_accepted(R"(
+const P = struct { a: i32, b: i32 };
+pub const f = fn(c: bool): P {
+    let mut p: P = undefined;
+    if (c) { p.a = 1; } else { p.a = 2; }
+    for (0..3) |_| { p.b = 0; }
+    p.b = 0;
+    return p;
+};
+)");
+}
+
+TEST_CASE("A read of a struct missing fields names them") {
+    const auto found{helpers::analysis_diagnostics(R"(
+const In = struct { a: i32, b: i32 };
+const P = struct { x: i32, y: In };
+pub const f = fn(c: bool): P {
+    let mut p: P = undefined;
+    p.y.a = 1;
+    if (c) { p.x = 2; }
+    return p;
+};
+)")};
+    REQUIRE(found.errors.size() == 1);
+    CHECK(found.errors.begin()->get_message().value_or("") ==
+          "'p' is read here, but not every path to it writes `.x`, `.y.b`");
+}
+
+TEST_CASE("Reading a field by value needs that field written, and its siblings don't matter") {
+    helpers::expect_accepted(R"(
+const In = struct { a: i32, b: [4]i32 };
+const P = struct { x: i32, y: In };
+pub const f = fn(): usize {
+    let mut p: P = undefined;
+    p.x = 1;
+    p.y.a = p.x + 1;
+    _ = &p.y.b;
+    return p.y.b.len + @intCast(p.y.a);
+};
+)");
+
+    rejects_read(R"(
+const P = struct { x: i32, y: i32 };
+pub const f = fn(): i32 {
+    let mut p: P = undefined;
+    p.x = 1;
+    return p.y;
+};
+)",
+                 5,
+                 12);
 }
 
 TEST_CASE("A mutable borrow of an undefined local defines it") {
