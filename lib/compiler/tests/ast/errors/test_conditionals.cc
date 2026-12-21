@@ -5,6 +5,7 @@
 
 #include "compiler/arena.hh"
 #include "compiler/ast/ast.hh"
+#include "compiler/ast/id.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/syntax/error.hh"
 #include "helpers/ast.hh"

@@ -5,16 +5,10 @@
 #include <string_view>
 #include <vector>
 
-#include <ankerl/unordered_dense.h>
-#include <fmt/format.h>
 #include <gsl/pointers>
 #include <gsl/span>
-#include <gsl/util>
-#include <stdx/memory.hh>
 #include <stdx/option.hh>
-#include <stdx/result.hh>
 #include <stdx/types.hh>
-#include <stdx/utility.hh>
 #include <stdx/variant.hh>
 
 #include "compiler/gir/function.hh"
@@ -23,10 +17,10 @@
 #include "compiler/module/module.hh"
 #include "compiler/sema/alignment.hh"
 #include "compiler/sema/analysis/result.hh" // IWYU pragma: keep
-#include "compiler/sema/pattern.hh"
 #include "compiler/sema/side_tables.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/sema/valid_range.hh"
 #include "support/big_int.hh"
 #include "support/diagnostic.hh"
 

@@ -1,4 +1,3 @@
-#include <ranges>
 #include <string_view>
 #include <utility>
 
@@ -6,9 +5,6 @@
 #include <fmt/format.h>
 
 #include "compiler/sema/error.hh"
-#include "compiler/sema/type.hh"
-#include "helpers/astgen.hh"
-#include "helpers/common.hh"
 #include "helpers/sema.hh"
 
 namespace ghoti::tests {

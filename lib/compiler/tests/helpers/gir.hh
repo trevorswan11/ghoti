@@ -5,6 +5,8 @@
 #include <string_view>
 
 #include "compiler/gir/dumper.hh"
+#include "compiler/gir/function.hh"
+#include "compiler/gir/instruction.hh"
 #include "compiler/gir/module.hh"
 #include "helpers/sema.hh"
 

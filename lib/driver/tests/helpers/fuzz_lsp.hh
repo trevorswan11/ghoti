@@ -1,6 +1,5 @@
 #pragma once
 
-#include <filesystem>
 #include <random>
 #include <string>
 #include <string_view>
@@ -8,6 +7,7 @@
 
 #include <stdx/option.hh>
 
+#include "fuzz_syntax.hh"
 #include "helpers/fuzz.hh"
 
 namespace ghoti::tests::fuzz {

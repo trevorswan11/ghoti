@@ -5,17 +5,22 @@
 #include <string_view>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <gsl/pointers>
 #include <stdx/memory.hh>
 
+#include "compiler/module/module.hh"
 #include "compiler/module/overlay_loader.hh"
+#include "compiler/sema/index.hh"
+#include "driver/cmd/lsp/document_symbols.hh"
 #include "driver/cmd/lsp/hierarchy.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/relations.hh"
 #include "driver/cmd/lsp/session.hh"
-#include "helpers/json_read.hh"
 #include "helpers/lsp_session.hh"
+#include "support/diagnostic.hh"
 #include "support/test.hh"
 
 namespace ghoti::tests {

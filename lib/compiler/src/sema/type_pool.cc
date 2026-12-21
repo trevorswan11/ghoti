@@ -6,9 +6,11 @@
 #include <gsl/span>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
+#include <stdx/types.hh>
 
 #include "compiler/arena.hh"
 #include "compiler/ip/pool.hh"
+#include "compiler/sema/type.hh"
 
 namespace ghoti::sema {
 

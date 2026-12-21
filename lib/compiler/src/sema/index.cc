@@ -9,6 +9,7 @@
 
 #include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
+#include <gsl/pointers>
 #include <gsl/span>
 #include <stdx/hash.hh>
 #include <stdx/option.hh>

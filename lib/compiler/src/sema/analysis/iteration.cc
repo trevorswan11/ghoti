@@ -16,6 +16,7 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "calls.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/gir/instruction.hh"
@@ -29,14 +30,13 @@
 #include "compiler/sema/type.hh"
 #include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
-#include "support/big_int.hh"
-#include "support/int128.hh"
-
-#include "calls.hh"
 #include "generators.hh"
 #include "heap_bytes.hh"
 #include "index.hh"
 #include "match.hh"
+#include "support/big_int.hh"
+#include "support/diagnostic.hh"
+#include "support/int128.hh"
 #include "tuples.hh"
 
 namespace ghoti::sema::analysis {

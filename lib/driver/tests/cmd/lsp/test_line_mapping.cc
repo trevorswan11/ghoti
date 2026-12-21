@@ -1,5 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
-#include <stdx/option.hh>
+#include <stdx/types.hh>
 
 #include "driver/cmd/lsp/line_mapping.hh"
 

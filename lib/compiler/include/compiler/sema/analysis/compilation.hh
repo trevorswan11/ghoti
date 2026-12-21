@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <functional>
@@ -15,6 +16,7 @@
 #include <gsl/span>
 #include <gsl/util>
 #include <magic_enum/magic_enum.hpp>
+#include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
@@ -757,7 +759,7 @@ class compilation {
         if (broken_impls_.insert(&entry).second) { broken_order_.emplace_back(&entry); }
     }
     // The declarations of every module, module-level type and impl that may claim each name
-    [[nodiscard]] auto declared_names() -> result<gsl::not_null<scoped_names*>>;
+    [[nodiscard]] auto        declared_names() -> result<gsl::not_null<scoped_names*>>;
     [[nodiscard]] static auto declares_function(const unit& u, const decl& d) -> bool;
     // What tells a type a compile-time call creates apart from the same call's other instances
     [[nodiscard]] static auto call_identity(const comptime_frame& frame) -> std::vector<ip::index>;
@@ -774,7 +776,7 @@ class compilation {
     // The root module's `main`, or a test build's `test_runner`, which entry code errors point at
     [[nodiscard]] auto user_main_decl() const -> stdx::option<const decl&>;
     // Reports an executable's `main` that isn't `pub`
-    auto check_main_visibility() -> void;
+    auto               check_main_visibility() -> void;
     [[nodiscard]] auto analyze_body(instance& fn) -> result<void>;
 
     // Lays out every generator's frame, analyzing the bodies nothing else did

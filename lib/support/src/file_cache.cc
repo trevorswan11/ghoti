@@ -3,6 +3,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <random>
 #include <ranges>
 #include <string>
@@ -15,7 +16,6 @@
 #include <gsl/span>
 #include <stdx/option.hh>
 #include <stdx/string.hh>
-#include <stdx/utility.hh>
 
 #include "support/env.hh"
 #include "support/path_utils.hh"

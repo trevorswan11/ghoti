@@ -23,13 +23,13 @@
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
-#include <stdx/string.hh>
 #include <stdx/types.hh>
 
 #include "compiler/codegen/backend.hh"
 #include "compiler/codegen/error.hh"
 #include "compiler/codegen/foreign_input.hh"
 #include "compiler/codegen/linker.hh"
+#include "compiler/codegen/mingw_runtime.hh"
 #include "compiler/codegen/opt_level.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/module.hh"

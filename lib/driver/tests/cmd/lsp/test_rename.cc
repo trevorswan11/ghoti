@@ -1,7 +1,10 @@
+#include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <iostream>
 #include <string>
 #include <string_view>
+#include <tuple>
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>

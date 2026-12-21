@@ -1,5 +1,7 @@
 #include "driver/package/manifest.hh"
 
+#include "compiler/ast/primitive.hh"
+#include "compiler/codegen/target.hh"
 #include "data_file.hh"
 
 #include <algorithm>
@@ -14,27 +16,20 @@
 
 #include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
+#include <gsl/pointers>
 #include <gsl/span>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
-#include <stdx/variant.hh>
 
 #include "compiler/ast/ast.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/ast/statement.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
-#include "compiler/module/file_loader.hh"
 #include "compiler/module/module.hh"
-#include "compiler/module/stdlib.hh"
-#include "compiler/sema/astgen/astgen.hh"
-#include "compiler/sema/cfg_evaluator.hh"
 #include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
-#include "compiler/sema/sema.hh"
 #include "compiler/sema/type.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/options.hh"

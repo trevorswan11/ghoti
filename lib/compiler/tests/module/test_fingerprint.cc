@@ -1,16 +1,17 @@
 #include <string>
 #include <string_view>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
+#include <stdx/types.hh>
 
 #include "compiler/arena.hh"
 #include "compiler/ast/ast.hh"
 #include "compiler/module/fingerprint.hh"
 #include "compiler/module/parse_cache.hh"
-#include "compiler/syntax/error.hh"
 #include "support/diagnostic.hh"
 #include "support/source_file.hh"
 

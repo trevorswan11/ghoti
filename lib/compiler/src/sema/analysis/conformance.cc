@@ -8,17 +8,23 @@
 #include <fmt/format.h>
 #include <gsl/pointers>
 #include <gsl/span>
+#include <gsl/util>
+#include <stdx/assert.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "attributes.hh"
+#include "bounded_bodies.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/helpers.hh"
+#include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/operand.hh"
+#include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/fixes.hh"
 #include "compiler/sema/type.hh"
@@ -27,11 +33,9 @@
 #include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
-
-#include "attributes.hh"
-#include "bounded_bodies.hh"
 #include "dyn.hh"
 #include "impls.hh"
+#include "support/diagnostic.hh"
 #include "types.hh"
 
 namespace ghoti::sema::analysis {

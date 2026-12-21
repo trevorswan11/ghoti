@@ -2,16 +2,9 @@
 #include <utility>
 
 #include <catch2/catch_test_macros.hpp>
-#include <gsl/pointers>
-#include <stdx/memory.hh>
-#include <stdx/option.hh>
-#include <stdx/types.hh>
 
-#include "compiler/ast/statement.hh"
 #include "compiler/sema/error.hh"
-#include "compiler/sema/type.hh"
 #include "helpers/astgen.hh"
-#include "helpers/common.hh"
 #include "helpers/sema.hh"
 
 namespace ghoti::tests {

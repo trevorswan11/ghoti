@@ -11,7 +11,6 @@
 #include "compiler/codegen/opt_level.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/module/stdlib.hh"
-#include "compiler/sema/context.hh"
 #include "driver/cmd/build/executable.hh"
 #include "support/path_utils.hh"
 #include "support/tempfile.hh"

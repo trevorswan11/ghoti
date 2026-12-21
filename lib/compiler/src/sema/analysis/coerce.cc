@@ -14,6 +14,9 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
+#include "arith.hh"
+#include "callables.hh"
+#include "calls.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/layout.hh"
@@ -36,14 +39,6 @@
 #include "compiler/sema/type/numbers.hh"
 #include "compiler/sema/type/vectors.hh"
 #include "compiler/sema/uir/uir.hh"
-#include "support/big_int.hh"
-#include "support/float128.hh"
-#include "support/int128.hh"
-#include "support/string_utils.hh"
-
-#include "arith.hh"
-#include "callables.hh"
-#include "calls.hh"
 #include "dyn.hh"
 #include "entry.hh"
 #include "frames.hh"
@@ -51,6 +46,11 @@
 #include "index.hh"
 #include "init.hh"
 #include "iteration.hh"
+#include "support/big_int.hh"
+#include "support/diagnostic.hh"
+#include "support/float128.hh"
+#include "support/int128.hh"
+#include "support/string_utils.hh"
 #include "synthesized.hh"
 #include "types.hh"
 #include "unwrap.hh"

@@ -10,16 +10,9 @@
 #include <vector>
 
 #include <ankerl/unordered_dense.h>
-#include <fmt/format.h>
 #include <gsl/span>
-#include <magic_enum/magic_enum.hpp>
-#include <stdx/assert.hh>
-#include <stdx/enum.hh>
-#include <stdx/fixed/enum_map.hh>
 #include <stdx/hash.hh>
-#include <stdx/memory.hh>
 #include <stdx/option.hh>
-#include <stdx/string.hh>
 #include <stdx/types.hh>
 #include <stdx/variant.hh>
 

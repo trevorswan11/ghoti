@@ -10,12 +10,15 @@
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <gsl/span>
+#include <stdx/assert.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
+#include "calls.hh"
 #include "compiler/arena.hh"
 #include "compiler/ast/attributes.hh"
+#include "compiler/ast/id.hh"
 #include "compiler/gir/const_value.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/ip/index.hh"
@@ -32,11 +35,9 @@
 #include "compiler/sema/type/conversions.hh"
 #include "compiler/sema/type/kinds.hh"
 #include "compiler/sema/uir/uir.hh"
-#include "gsl/pointers"
-
-#include "calls.hh"
 #include "entry.hh"
 #include "generics.hh"
+#include "gsl/pointers"
 
 namespace ghoti::sema::analysis {
 

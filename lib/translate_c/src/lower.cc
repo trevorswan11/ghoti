@@ -1,6 +1,7 @@
 #include "lower.hh"
 
 #include <algorithm>
+#include <cstdint>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -16,14 +17,19 @@
 #include <clang/AST/RawCommentList.h>
 #include <clang/AST/RecordLayout.h>
 #include <clang/AST/Type.h>
+#include <clang/Basic/AddressSpaces.h>
 #include <clang/Basic/SourceManager.h>
+#include <clang/Basic/Specifiers.h>
 #include <clang/Basic/TargetInfo.h>
 #include <fmt/format.h>
 #include <gsl/util>
+#include <llvm/ADT/ArrayRef.h>
 #include <llvm/ADT/SmallString.h>
+#include <llvm/Support/Casting.h>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
+#include <stdx/utility.hh>
 
 #include "nodes.hh"
 #include "translate_c/model.hh"

@@ -1,11 +1,14 @@
 #include <string>
+#include <utility>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Verifier.h>
 #include <llvm/Support/raw_ostream.h>
 
+#include "compiler/codegen/opt_level.hh"
 #include "compiler/sema/error.hh"
 #include "helpers/analysis_run.hh"
 #include "helpers/codegen.hh"

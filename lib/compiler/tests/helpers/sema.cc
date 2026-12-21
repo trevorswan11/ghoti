@@ -16,7 +16,6 @@
 #include <magic_enum/magic_enum.hpp>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
-#include <stdx/types.hh>
 
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/module.hh" // IWYU pragma: keep

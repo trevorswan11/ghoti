@@ -1,6 +1,7 @@
 #include "compiler/sema/pattern.hh"
 
 #include <algorithm>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <utility>

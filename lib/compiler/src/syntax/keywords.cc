@@ -8,8 +8,6 @@
 
 #include <fmt/format.h>
 #include <stdx/fixed/enum_map.hh>
-#include <stdx/fixed/hash_table.hh>
-#include <stdx/hash.hh>
 #include <stdx/option.hh>
 #include <stdx/string.hh>
 #include <stdx/types.hh>

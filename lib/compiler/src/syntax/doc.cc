@@ -2,13 +2,15 @@
 
 #include <algorithm>
 #include <cstring>
-#include <fmt/format.h>
 #include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include <fmt/format.h>
+#include <stdx/assert.hh>
+#include <stdx/option.hh>
 #include <stdx/types.hh>
 
 namespace ghoti::syntax {

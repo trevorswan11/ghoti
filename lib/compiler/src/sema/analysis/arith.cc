@@ -9,18 +9,24 @@
 #include <vector>
 
 #include <fmt/format.h>
+#include <gsl/pointers>
+#include <gsl/span>
 #include <gsl/util>
 #include <stdx/assert.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
+#include "addresses.hh"
+#include "bounded_bodies.hh"
+#include "comparison.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/layout.hh"
 #include "compiler/gir/semantics.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
+#include "compiler/sema/alignment.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/messages.hh"
@@ -33,17 +39,12 @@
 #include "compiler/sema/type/numbers.hh"
 #include "compiler/sema/type/vectors.hh"
 #include "compiler/sema/uir/uir.hh"
-#include "gsl/span"
-#include "support/big_int.hh"
-#include "support/float128.hh"
-#include "support/int128.hh"
-
-#include "addresses.hh"
-#include "bounded_bodies.hh"
-#include "comparison.hh"
 #include "entry.hh"
 #include "heap_bytes.hh"
 #include "index.hh"
+#include "support/big_int.hh"
+#include "support/float128.hh"
+#include "support/int128.hh"
 #include "vectors.hh"
 
 namespace ghoti::sema::analysis {

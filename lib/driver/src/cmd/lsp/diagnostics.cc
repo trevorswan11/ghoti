@@ -15,7 +15,6 @@
 #include <stdx/profiler.hh>
 #include <stdx/string.hh>
 #include <stdx/types.hh>
-#include <stdx/variant.hh>
 
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/statement.hh"

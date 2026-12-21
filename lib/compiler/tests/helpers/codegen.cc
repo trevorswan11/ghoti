@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -10,6 +11,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/base.h>
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <gsl/pointers>
 #include <lld/Common/CommonLinkerContext.h>
 #include <llvm/IR/BasicBlock.h>
@@ -25,7 +27,6 @@
 #include <llvm/Object/MachO.h>
 #include <llvm/Object/ObjectFile.h>
 #include <llvm/Support/Casting.h>
-#include <llvm/Support/CodeGen.h>
 #include <llvm/Support/ManagedStatic.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Target/TargetMachine.h>
@@ -44,7 +45,9 @@
 #include "compiler/codegen/opt_level.hh"
 #include "compiler/codegen/runtime_libcalls.hh"
 #include "compiler/codegen/target.hh"
+#include "compiler/gir/module.hh"
 #include "compiler/runtime/compiler_rt.hh"
+#include "compiler/sema/error.hh"
 #include "compiler/syntax/error.hh"
 #include "ghoti/config.h"
 #include "helpers/analysis.hh"

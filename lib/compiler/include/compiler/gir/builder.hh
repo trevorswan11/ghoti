@@ -4,8 +4,6 @@
 #include <string_view>
 #include <vector>
 
-#include <gsl/pointers>
-#include <stdx/assert.hh>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
@@ -14,6 +12,7 @@
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/segment.hh"
+#include "compiler/sema/alignment.hh"
 #include "compiler/sema/type.hh"
 #include "support/diagnostic.hh"
 
