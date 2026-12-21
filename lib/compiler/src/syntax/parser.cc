@@ -749,7 +749,9 @@ auto parser::parse_expression(bind_precedence precedence)
 
     // Each chained operator deepens the (left-leaning) tree the later passes recurse through
     usize chain_length{0};
-    while (!peek_token_is(token_type_t::SEMICOLON) && precedence < peek_binding_precedence()) {
+    // A branch that ended on its own `;`, as `if (c) 1 else 2;` does, ends the expression too
+    while (!current_token_is(token_type_t::SEMICOLON) && !peek_token_is(token_type_t::SEMICOLON) &&
+           precedence < peek_binding_precedence()) {
         // In a pattern, `|` opens a capture and `:` a destructuring's type
         const bool ends_pattern{in_pattern_ && (peek_token_is(token_type_t::BW_OR) ||
                                                 peek_token_is(token_type_t::COLON))};
