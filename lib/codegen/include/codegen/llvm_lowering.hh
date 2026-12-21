@@ -225,8 +225,9 @@ class llvm_lowering {
     [[nodiscard]] auto promote_c_variadic_arg(llvm::Value* arg_val, stdx::option<types::type&> type)
         -> llvm::Value*;
     auto load_aggregate_arg(const gir::value& op, llvm::Value* arg_val) -> llvm::Value*;
-    auto emit_llvm_intrinsic_call(const gir::instruction& inst) -> llvm::Value*;
     auto emit_builtin_call(const gir::instruction& inst) -> llvm::Value*;
+    // `@vectorLookup` through AArch64's `tbl`
+    auto emit_neon_lookup(llvm::Value* table, llvm::Value* indices, u32 len) -> llvm::Value*;
     auto emit_inline_asm(const gir::instruction& inst) -> llvm::Value*;
 
     // Widens or narrows a `@clz`/`@ctz`/`@popCount` intrinsic result to the builtin's sema return

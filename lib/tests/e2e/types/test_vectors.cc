@@ -201,14 +201,30 @@ TEST_CASE("Vectors in generic signatures") {
     )") == 8 + 1);
 }
 
-TEST_CASE("@llvmIntrinsic takes and returns vectors") {
+TEST_CASE("@vectorLookup reads a byte table at runtime indices, and 0 past its end") {
     CHECK(helpers::compile_and_run(R"(
-        pub const main = fn(): i32 {
-            let v: @Vector(4, u32) = .{ 1, 2, 3, 0xff };
-            let p = @llvmIntrinsic("llvm.ctpop", @Vector(4, u32), v);
-            return @intCast(i32, p[3] + p[2]);
+        const look = fn(comptime n: comptime_int, at: u8, past: u8): i32 {
+            let mut table: @Vector(n, u8) = @splat(0);
+            let mut indices: @Vector(n, u8) = @splat(0);
+            for (0..n) |i| {
+                table[i] = @intCast(u8, i * 3);
+                indices[i] = @intCast(u8, n - 1 - i);
+            }
+            indices[0] = at;
+            indices[1] = past;
+            let got = @vectorLookup(table, indices);
+            return @as(i32, got[0]) + @as(i32, got[1]) * 1000 + @as(i32, got[n - 1]) * 100000;
         };
-    )") == 8 + 2);
+        pub const main = fn(): i32 {
+            // `got[n - 1]` reads lane 0, which is always 0
+            if (look(8, 5, 8) != 15) return 1;
+            if (look(16, 15, 16) != 45) return 2;
+            if (look(16, 2, 200) != 6) return 3;
+            if (look(32, 31, 32) != 93) return 4;
+            if (look(64, 63, 255) != 189) return 5;
+            return 42;
+        };
+    )") == 42);
 }
 
 TEST_CASE("Vector arithmetic checks every lane under runtime safety", "[.panic]") {
@@ -466,6 +482,9 @@ TEST_CASE("Lane builtins fold at compile time") {
                 @assert(@reduce(.add, @as(@Vector(2, u8), .{ 200, 100 })) == 44);
                 @assert(@shuffle(a, @as(V, .{ 5, 6, 7, 8 }), .{ 0, -2 })[1] == 6);
                 @assert(@select(a > 2, a, @as(V, @splat(9)))[0] == 9);
+                const t: @Vector(8, u8) = .{ 10, 11, 12, 13, 14, 15, 16, 17 };
+                const looked = @vectorLookup(t, @as(@Vector(8, u8), .{ 7, 0, 8, 255, 1, 1, 2, 3 }));
+                @assert(looked[0] == 17 and looked[1] == 10 and looked[2] == 0 and looked[3] == 0);
                 const s: @Vector(3, f32) = @splat(1.5);
                 @assert(@reduce(.add, s) == 4.5);
             }
@@ -508,6 +527,13 @@ TEST_CASE("Lane builtins reject operands that don't fit") {
     check("let b: [4]bool = .{ true, true, true, true }; "
           "let v = @maskedLoad(^b[0], a == 1, a == 1);",
           "a 'bool' lane has no memory form");
+    check("let b: @Vector(4, u8) = @splat(0); let l = @vectorLookup(b, b);",
+          "expects 8, 16, 32 or 64 lanes; found 4");
+    check("let b: @Vector(8, i8) = @splat(0); let l = @vectorLookup(b, b);",
+          "expects a '@Vector(N, u8)'; found '@Vector(8, i8)'");
+    check("let t: @Vector(16, u8) = @splat(0); let i: @Vector(8, u8) = @splat(0); "
+          "let l = @vectorLookup(t, i);",
+          "expects as many lanes as the table, 16");
 }
 
 TEST_CASE("Math builtins work per lane and broadcast a scalar operand") {

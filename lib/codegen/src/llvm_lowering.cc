@@ -31,6 +31,7 @@
 #include <llvm/IR/Instructions.h>
 #include <llvm/IR/IntrinsicInst.h>
 #include <llvm/IR/Intrinsics.h>
+#include <llvm/IR/IntrinsicsAArch64.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/MDBuilder.h>
 #include <llvm/IR/Metadata.h>
@@ -1992,6 +1993,7 @@ auto llvm_lowering::lower_instruction(const gir::instruction& inst) -> void {
     case gir::instruction_kind::REPACK:
     case gir::instruction_kind::SHUFFLE:
     case gir::instruction_kind::SELECT:
+    case gir::instruction_kind::LOOKUP:
     case gir::instruction_kind::REDUCE:            result_val = emit_vector_op(inst); break;
     case gir::instruction_kind::CALL:              {
         auto*              block{builder_.GetInsertBlock()};
@@ -3301,9 +3303,78 @@ auto llvm_lowering::emit_vector_op(const gir::instruction& inst) -> llvm::Value*
                                      lower_value(inst.operands[1], inst.type),
                                      lower_value(inst.operands[2], inst.type),
                                      "select");
+    case gir::instruction_kind::LOOKUP: {
+        auto*      table{lower_value(inst.operands[0])};
+        auto*      indices{lower_value(inst.operands[1])};
+        const auto len{llvm::cast<llvm::FixedVectorType>(table->getType())->getNumElements()};
+        if (llvm::Triple{llvm_module_->getTargetTriple()}.isAArch64()) {
+            return emit_neon_lookup(table, indices, len);
+        }
+
+        // Lane by lane, the shape x86 selects into `pshufb` and `vpshufb`
+        llvm::Value* looked{llvm::PoisonValue::get(table->getType())};
+        for (u32 i{0}; i < len; ++i) {
+            auto* index{builder_.CreateExtractElement(indices, builder_.getInt32(i))};
+            looked = builder_.CreateInsertElement(
+                looked, builder_.CreateExtractElement(table, index), builder_.getInt32(i));
+        }
+        // An index past the table reads 0, where the lane above read poison
+        auto* in_range{
+            builder_.CreateICmpULT(indices, llvm::ConstantInt::get(indices->getType(), len))};
+        return builder_.CreateSelect(
+            in_range, looked, llvm::Constant::getNullValue(table->getType()), "lookup");
+    }
     case gir::instruction_kind::REDUCE: return emit_reduce(inst, lower_value(inst.operands[0]));
     default:                            UNREACHABLE("Not a vector instruction");
     }
+}
+
+// AArch64's `tbl` reads 0 for an index past its 16, 32 or 64 table bytes, as `@vectorLookup` does
+auto llvm_lowering::emit_neon_lookup(llvm::Value* table, llvm::Value* indices, u32 len)
+    -> llvm::Value* {
+    const auto slice{[&](llvm::Value* v, u32 from, u32 count) {
+        llvm::SmallVector<i32, 16> mask;
+        for (u32 i{0}; i < count; ++i) { mask.emplace_back(static_cast<i32>(from + i)); }
+        return builder_.CreateShuffleVector(v, mask);
+    }};
+
+    // An 8-byte table reads zeros above its end, which an index of 8 to 15 then finds
+    if (len == 8) {
+        llvm::SmallVector<i32, 16> widen;
+        for (u32 i{0}; i < 16; ++i) { widen.emplace_back(static_cast<i32>(i)); }
+        auto* padded{builder_.CreateShuffleVector(
+            table, llvm::Constant::getNullValue(table->getType()), widen)};
+        auto* tbl{llvm::Intrinsic::getOrInsertDeclaration(
+            llvm_module_.get(), llvm::Intrinsic::aarch64_neon_tbl1, {indices->getType()})};
+        return builder_.CreateCall(tbl, {padded, indices}, "lookup");
+    }
+
+    const auto id{len == 16   ? llvm::Intrinsic::aarch64_neon_tbl1
+                  : len == 32 ? llvm::Intrinsic::aarch64_neon_tbl2
+                              : llvm::Intrinsic::aarch64_neon_tbl4};
+    std::vector<llvm::Value*> quarters;
+    for (u32 at{0}; at < len; at += 16) { quarters.emplace_back(slice(table, at, 16)); }
+    auto* chunk_ty{llvm::FixedVectorType::get(builder_.getInt8Ty(), 16)};
+    auto* tbl{llvm::Intrinsic::getOrInsertDeclaration(llvm_module_.get(), id, {chunk_ty})};
+
+    // Each 16 indices read the whole table, then the halves join pairwise back up
+    std::vector<llvm::Value*> parts;
+    for (u32 at{0}; at < len; at += 16) {
+        auto args{quarters};
+        args.emplace_back(slice(indices, at, 16));
+        parts.emplace_back(builder_.CreateCall(tbl, args));
+    }
+    while (parts.size() > 1) {
+        std::vector<llvm::Value*> joined;
+        for (usize i{0}; i < parts.size(); i += 2) {
+            const auto width{llvm::cast<llvm::FixedVectorType>(parts[i]->getType())->getNumElements()};
+            llvm::SmallVector<i32, 64> both;
+            for (u32 j{0}; j < 2 * width; ++j) { both.emplace_back(static_cast<i32>(j)); }
+            joined.emplace_back(builder_.CreateShuffleVector(parts[i], parts[i + 1], both));
+        }
+        parts = std::move(joined);
+    }
+    return parts.front();
 }
 
 auto llvm_lowering::emit_byte_swap(llvm::Value* value) -> llvm::Value* {
@@ -3444,34 +3515,8 @@ auto llvm_lowering::emit_math_call(math_function function, llvm::Value* operand)
     return call;
 }
 
-// `@llvmIntrinsic(name, ...)`: sema already matched the types against the intrinsic, so its
-// overloads follow from the lowered operands
-auto llvm_lowering::emit_llvm_intrinsic_call(const gir::instruction& inst) -> llvm::Value* {
-    const auto id{llvm::Intrinsic::lookupIntrinsicID(*inst.callee_name)};
-    ASSERT(id != llvm::Intrinsic::not_intrinsic, "@llvmIntrinsic names an intrinsic");
-
-    std::vector<llvm::Value*> args;
-    std::vector<llvm::Type*>  params;
-    for (const auto& operand : inst.operands) {
-        auto* arg{lower_value(operand)};
-        args.emplace_back(arg);
-        params.emplace_back(arg->getType());
-    }
-    auto* ret{inst.type ? types_.translate(*inst.type) : types_.get_void_ty()};
-    auto* fn_type{llvm::FunctionType::get(ret, params, false)};
-
-    llvm::SmallVector<llvm::Type*, 4> overloads;
-    const bool matched{llvm::Intrinsic::isSignatureValid(id, fn_type, overloads)};
-    ASSERT(matched, "@llvmIntrinsic's types were checked against the intrinsic");
-    auto* callee{llvm::Intrinsic::getOrInsertDeclaration(llvm_module_.get(), id, overloads)};
-    return builder_.CreateCall(callee, args);
-}
-
 auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Value* {
     PROFILE_FUNCTION();
-    if (inst.callee_name && inst.callee_name->starts_with("llvm.")) {
-        return emit_llvm_intrinsic_call(inst);
-    }
     stdx::option<syntax::builtin_t> builtin_tok;
     if (inst.callee_name) {
         builtin_tok = syntax::builtin_from_name(*inst.callee_name);

@@ -130,9 +130,8 @@ TEST_CASE("Inline `asm` lists outputs, inputs and clobbers") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("`@llvmIntrinsic` and `@returnAddress` lower to builtin calls") {
+TEST_CASE("`@returnAddress` lowers to a builtin call") {
     const auto outcome{built_source(R"(
-        pub const pop = fn(x: u32): u32 { return @llvmIntrinsic("llvm.ctpop.i32", u32, x); };
         pub const caller = fn(): usize { return @returnAddress(); };
     )")};
     CHECK(outcome.built);
