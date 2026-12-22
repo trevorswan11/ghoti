@@ -19,8 +19,7 @@ namespace ghoti::gir {
                                       usize                      idx,
                                       const target::type_layout& layout) -> usize;
 
-// Whether ghoti places a struct's fields in an order of its own: neither `extern`, `packed` nor
-// `@[layout(.declared)]`
+// Whether ghoti picks a struct's field order: not `extern`, `packed` or `@[layout(.declared)]`
 [[nodiscard]] auto reorders_fields(const types::struct_t& st) noexcept -> bool;
 
 // Where each field of a struct that isn't bit-packed starts, in bytes, by declaration index

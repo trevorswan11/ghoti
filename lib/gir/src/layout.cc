@@ -92,8 +92,7 @@ namespace {
     return types::vector_bits(vec, static_cast<u32>(layout.ptr_bytes) * 8);
 }
 
-// The indices of fields with `aligns` in the order they sit in memory: alignment descending, ties
-// in declaration order, where `reorder` lets ghoti choose; an absent field (align 0) goes last
+// Field indices in memory order: by alignment, largest first and stable, where `reorder` allows
 [[nodiscard]] auto memory_order(gsl::span<const usize> aligns, bool reorder) -> std::vector<usize> {
     std::vector<usize> order(aligns.size());
     std::iota(order.begin(), order.end(), usize{0});
