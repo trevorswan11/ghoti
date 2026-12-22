@@ -24,6 +24,7 @@
 #include "dyn.hh"
 #include "entry.hh"
 #include "generators.hh"
+#include "gir/entry.hh"
 #include "gir/function.hh"
 #include "gir/instruction.hh"
 #include "gir/layout.hh"
@@ -1408,41 +1409,59 @@ auto analyzer::builtin_expect(gsl::span<const ref> args, const source& src, bool
     auto&      ctx{comp_.ctx()};
     const auto cond{TRY(resolve_value(args.front(), src))};
     const auto checked{TRY(condition(cond, src))};
-    auto&      pool{comp_.constants()};
+    const auto text{string_literal(mod(), args, 1)};
+    if (args.size() > 1 && !text) { return expect_with_message(checked, args[1], src, require); }
     auto&      text_type{ctx.get_slice(types::mut::CONSTANT, false, ctx.get_int(8, false))};
-    gir::value message{constant(pool.intern(std::string{}, text_type), text_type)};
+    const auto message{constant(
+        comp_.constants().intern(std::string{text.value_or(std::string_view{})}, text_type),
+        text_type)};
 
-    // The failure branch calls a weak handler a test runner may replace
-    DISCARD(TRY(comp_.prelude_function(require ? "require_handler" : "expect_handler", u_, src)));
-    if (args.size() > 1 && !string_literal(mod(), args, 1)) {
-        return expect_with_message(checked, args[1], src, require);
-    }
-    if (args.size() > 1) {
-        const auto given{TRY(resolve_value(args[1], src))};
-        message = TRY(as_runtime(given, src));
-    }
-    auto&      result_type{builtin(require ? types::type_kind::VOID_ : types::type_kind::BOOL)};
-    const auto result{builder_.emit_builtin_call(
-        require ? "@require" : "@expect", check_operands(checked, message, src), result_type)};
-    if (require || !result) { return void_value(); }
-    return gir::value{*result, result_type};
+    const auto pass{new_segment()};
+    const auto fail{new_segment()};
+    builder_.emit_cond_goto(checked, pass, fail);
+    switch_to(fail);
+    TRY(require ? fail_test(message, src) : fail_expectation(message, pass, src));
+    switch_to(pass);
+    if (require) { return void_value(); }
+    return checked;
 }
 
-auto analyzer::check_operands(gir::value checked, gir::value message, const source& src)
-    -> std::vector<gir::value> {
-    auto&      ctx{comp_.ctx()};
-    auto&      pool{comp_.constants()};
-    auto&      u32_type{ctx.get_int(32, false)};
-    auto&      text_type{ctx.get_slice(types::mut::CONSTANT, false, ctx.get_int(8, false))};
-    const auto at{builtin_name_location(src)};
-    std::vector<gir::value> call_args;
-    call_args.emplace_back(checked);
-    call_args.emplace_back(constant(pool.intern(u_.source->path.string(), text_type), text_type));
-    call_args.emplace_back(constant(pool.intern(u64{at.line}, u32_type), u32_type));
-    call_args.emplace_back(constant(pool.intern(u64{at.column}, u32_type), u32_type));
-    call_args.emplace_back(message);
-    if (const auto whole{entry{*this}.tracked_location()}) { call_args.emplace_back(*whole); }
-    return call_args;
+auto analyzer::fail_expectation(gir::value message, gir::segment_id pass, const source& src)
+    -> result<void> {
+    set_test_flag(gir::TEST_FAILED, true);
+    TRY(call_test_handler("expect_handler", message, src));
+    emit_goto(pass);
+    return {};
+}
+
+auto analyzer::call_test_handler(std::string_view name, gir::value message, const source& src)
+    -> result<void> {
+    if (const auto whole{entry{*this}.tracked_location()}) {
+        return call_handler(name, message, *whole, src);
+    }
+    return call_handler(name, message, builtin_name_location(src), src);
+}
+
+auto analyzer::set_test_flag(std::string_view flag, bool held) -> void {
+    auto& bool_type{builtin(types::type_kind::BOOL)};
+    gir::store_flag(builder_, flag, constant(comp_.constants().intern(held, bool_type), bool_type));
+}
+
+auto analyzer::leave_test() -> void {
+    // The test's own result folds in the failed flag, so a skip passes and a require fails
+    if (fn_->is_test) {
+        auto& bool_type{builtin(types::type_kind::BOOL)};
+        builder_.emit_return(constant(comp_.constants().intern(true, bool_type), bool_type));
+        return;
+    }
+
+    set_test_flag(gir::TEST_ABORTED, true);
+    if (generating_) {
+        generators{*this}.finish_generator();
+    } else {
+        // The value is filled in once the return type is known
+        builder_.emit_return();
+    }
 }
 
 auto analyzer::builtin_fail(gsl::span<const ref> args, const source& src) -> result<operand> {
@@ -1477,12 +1496,9 @@ auto analyzer::builtin_fail(gsl::span<const ref> args, const source& src) -> res
 }
 
 auto analyzer::fail_test(gir::value message, const source& src) -> result<void> {
-    DISCARD(TRY(comp_.prelude_function("require_handler", u_, src)));
-    auto&      bool_type{builtin(types::type_kind::BOOL)};
-    const auto never{constant(comp_.constants().intern(false, bool_type), bool_type)};
-    DISCARD(builder_.emit_builtin_call(
-        "@require", check_operands(never, message, src), builtin(types::type_kind::VOID_)));
-    builder_.emit_unreachable();
+    set_test_flag(gir::TEST_FAILED, true);
+    TRY(call_test_handler("require_handler", message, src));
+    leave_test();
     return {};
 }
 
@@ -1504,40 +1520,39 @@ auto analyzer::runtime_assert(gsl::span<const ref> args, const source& src, bool
     const auto text{string_literal(mod(), args, 1)};
     if (args.size() > 1 && !text) { return assert_with_message(cond, args[1], src, verify); }
 
-    // The handler is emitted for the call codegen lowers the builtin to
-    DISCARD(TRY(comp_.prelude_function(verify ? PANIC_HANDLER : "assert_handler", u_, src)));
     const auto checked{TRY(condition(cond, src))};
-
-    auto&      pool{comp_.constants()};
-    auto&      u32_type{ctx.get_int(32, false)};
     auto&      text_type{ctx.get_slice(types::mut::CONSTANT, false, ctx.get_int(8, false))};
-    const auto at{builtin_name_location(src)};
     const auto message{
         text.value_or(verify ? std::string_view{"verification failed"} : "assertion failed")};
-    std::vector<gir::value> call_args;
-    call_args.emplace_back(checked);
-    call_args.emplace_back(constant(pool.intern(u_.source->path.string(), text_type), text_type));
-    call_args.emplace_back(constant(pool.intern(u64{at.line}, u32_type), u32_type));
-    call_args.emplace_back(constant(pool.intern(u64{at.column}, u32_type), u32_type));
-    call_args.emplace_back(constant(pool.intern(std::string{message}, text_type), text_type));
-    DISCARD(builder_.emit_builtin_call(
-        verify ? "@verify" : "@assert", std::move(call_args), builtin(types::type_kind::VOID_)));
+    const auto pass{new_segment()};
+    const auto fail{new_segment()};
+    builder_.emit_cond_goto(checked, pass, fail);
+    switch_to(fail);
+    TRY(fail_assertion(
+        constant(comp_.constants().intern(std::string{message}, text_type), text_type),
+        pass,
+        src,
+        verify));
+    switch_to(pass);
     return void_value();
+}
+
+auto analyzer::fail_assertion(gir::value      message,
+                              gir::segment_id pass,
+                              const source&   src,
+                              bool            verify) -> result<void> {
+    const auto at{builtin_name_location(src)};
+    if (verify) { return emit_panic(message, at, src); }
+    TRY(call_handler("assert_handler", message, at, src));
+    emit_goto(pass);
+    return {};
 }
 
 auto analyzer::assert_with_message(const operand& cond, ref message, const source& src, bool verify)
     -> result<operand> {
     const auto checked{TRY(condition(cond, src))};
     const auto failed{TRY(failure_branch(checked, message, verify ? "@verify" : "@assert", src))};
-    if (failed.message) {
-        const auto at{builtin_name_location(src)};
-        if (verify) {
-            TRY(emit_panic(*failed.message, at, src));
-        } else {
-            TRY(call_handler("assert_handler", *failed.message, at, src));
-            emit_goto(failed.pass);
-        }
-    }
+    if (failed.message) { TRY(fail_assertion(*failed.message, failed.pass, src, verify)); }
 
     switch_to(failed.pass);
     return void_value();
@@ -1550,12 +1565,7 @@ auto analyzer::expect_with_message(gir::value checked, ref message, const source
         if (require) {
             TRY(fail_test(*failed.message, src));
         } else {
-            // The check is made again where it is known to fail, with the message computed here
-            auto&      bool_type{builtin(types::type_kind::BOOL)};
-            const auto never{constant(comp_.constants().intern(false, bool_type), bool_type)};
-            DISCARD(builder_.emit_builtin_call(
-                "@expect", check_operands(never, *failed.message, src), bool_type));
-            emit_goto(failed.pass);
+            TRY(fail_expectation(*failed.message, failed.pass, src));
         }
     }
 

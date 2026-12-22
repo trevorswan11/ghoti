@@ -122,9 +122,6 @@ auto prune_to_test_reachable(gir::module_t& gir_module) -> void {
     for (const auto fn : gir_module.get_test_functions()) { roots.emplace_back(fn->get_name()); }
     // `std/start.gh`'s exports run the tests, through the `test_runner` it picks
     for (const auto root : export_roots(gir_module)) { roots.emplace_back(root); }
-    roots.emplace_back("expect_handler");
-    roots.emplace_back("require_handler");
-    roots.emplace_back("skip_handler");
     gir_module.prune_unreachable(roots);
 }
 
@@ -383,7 +380,7 @@ auto backend::emit_llvm_ir_test_executable(gir::module_t&           gir_module,
     if (options.debug_info) {
         lowering.enable_debug_info(options.level != target::opt_level::O0, ctx_.user_type_names);
     }
-    auto llvm_mod{lowering.lower_test_executable(gir_module, ctx_.user_main_name)};
+    auto llvm_mod{lowering.lower_executable(gir_module, ctx_.user_main_name)};
     TRY(verify_and_optimize(*llvm_mod, options));
     return llvm_mod;
 }

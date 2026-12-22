@@ -490,6 +490,10 @@ class compilation {
     }
     // Ends the allocations from `base` on that don't last, once the analysis that made them ends
     auto release_allocs(u32 base) -> void;
+    // The program reads its tests as a `tests_type`
+    auto note_test_table(types::type& tests_type) noexcept -> void {
+        test_table_.emplace(tests_type);
+    }
     // The allocation an address names, none once it has ended
     [[nodiscard]] auto alloc_of(const ip::memory_value& memory) -> stdx::option<comptime_alloc&> {
         if (memory.alloc >= allocs_.size() || allocs_[memory.alloc].serial != memory.serial) {
@@ -938,6 +942,8 @@ class compilation {
     // Per unit, the `program::roots` that reach it in ascending order, built on first use
     stdx::option<std::vector<std::vector<u32>>> root_reach_;
     std::vector<modified_call>                  modified_calls_;
+    // The type of what `@testFunctions()` gives, once a program asks for it
+    stdx::option<types::type&> test_table_;
     // Each type's interfaces whose impls were checked, its inherent impls apart
     impl_group_set checked_impls_;
     ankerl::unordered_dense::map<gsl::not_null<const nominal*>, std::vector<interface_requirement>>

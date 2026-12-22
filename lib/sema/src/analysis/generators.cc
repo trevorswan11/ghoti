@@ -22,8 +22,10 @@
 #include "ast/expression.hh"
 #include "ast/statement.hh"
 #include "conformance.hh"
+#include "entry.hh"
 #include "frames.hh"
 #include "gir/builder.hh"
+#include "gir/entry.hh"
 #include "gir/function.hh"
 #include "gir/instruction.hh"
 #include "gir/layout.hh"
@@ -118,6 +120,17 @@ auto activate(gir::builder& b, gir::value address, std::string_view name) -> gir
     DISCARD(b.emit_set_union_tag(address, index));
     auto& payload{*ut.fields[index]};
     return gir::value{b.emit_union_payload_ptr(address, index, payload), payload};
+}
+
+// Stores the finished state in the frame at `frame`
+auto store_finished(gir::builder& b, compilation& c, const gir::function::parameter& frame)
+    -> void {
+    auto&      state_type{c.ctx().get_int(32, false)};
+    const auto state{b.emit_cast(gir::instruction_kind::PTR_CAST,
+                                 gir::value{frame.id, frame.type},
+                                 c.ctx().get_pointer(types::mut::MUTABLE, state_type))};
+    DISCARD(b.emit_store(
+        state, gir::value{c.constants().intern(u64{gir::FRAME_FINISHED}, state_type), state_type}));
 }
 
 // A finished frame's `.none` or `.ready(.none)`, built by instructions: no aggregate is an operand
@@ -271,6 +284,25 @@ auto comp::generators::analyze_generator(instance& fn, gir::function& constructo
             gen.failed = true;
             return stdx::err{analyzed.error()};
         }
+
+        // A body whose `@[testing]` callee gave up on the test ends as if it had finished
+        if (comp::entry{c_}.is_testing(fn)) {
+            ankerl::unordered_dense::set<std::string_view> testing;
+            for (const auto callee : c_.instances_) {
+                if (comp::entry{c_}.is_testing(*callee)) { testing.insert(callee->symbol); }
+            }
+            gir::add_abort_checks(
+                body,
+                boolean,
+                [&](std::string_view callee) { return testing.contains(callee); },
+                [&](gir::builder& b) {
+                    store_finished(b, c_, *body.get_params().front());
+                    b.emit_return(emit_finished(b, gen));
+                });
+            auto marked{constructor.get_attributes()};
+            marked.testing = true;
+            constructor.set_attributes(marked);
+        }
     }
 
     auto& resume{c_.gir_.add_function(gen.resume_symbol, signature({}))};
@@ -373,16 +405,7 @@ auto generators::finish_async(const operand& output, const source& src) -> resul
 }
 
 auto generators::mark_finished() -> void {
-    auto&       ctx{a_.comp_.ctx()};
-    auto&       state_type{ctx.get_int(32, false)};
-    const auto& frame{*a_.gir_fn_->get_params().front()};
-    const auto  state{a_.builder_.emit_cast(gir::instruction_kind::PTR_CAST,
-                                            gir::value{frame.id, frame.type},
-                                            ctx.get_pointer(types::mut::MUTABLE, state_type))};
-    DISCARD(a_.builder_.emit_store(
-        state,
-        a_.constant(a_.comp_.constants().intern(u64{gir::FRAME_FINISHED}, state_type),
-                    state_type)));
+    store_finished(a_.builder_, a_.comp_, *a_.gir_fn_->get_params().front());
 }
 
 auto generators::analyze_gen_yield(inst_id inst) -> result<operand> {

@@ -2209,3 +2209,6 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `--randomize-layout[=N]` shuffles the fields of every default-layout struct, tuple and closure from a seed, to find code that depends on their order; bare, it draws a seed and prints it. `zig build test-layout-seeds` runs the std, core and compiler_rt tests under several seeds (#1383)
 - Fixed: `ghoti fmt` removed blank lines between an aggregate's fields and variants, between an interface's methods, and around the `@cfg` groups among them. One is now kept, as it is between statements (#1456)
 - Fixed: `ghoti fmt` moved a comment above a non-exhaustive enum's `_` to somewhere after it (#1456)
+- `--emit-gir` shows everything a test build adds: the table of tests, the flags they share, and the branch, handler call and early return that each `@expect`, `@require`, `@skip`, `@assert` and `@verify` is (#1363)
+- `builtin.SourceLocation` and `builtin.Test` are laid out like any other struct (#1363)
+- Fixed: `@require` and `@skip` in a closure written in a test, or in a `@[testing]` generator, failed to compile or were rejected by the GIR verifier. They now end the test, as they do in a `@[testing]` function (#1363)
