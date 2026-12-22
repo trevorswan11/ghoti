@@ -1,5 +1,4 @@
 #include "runtime/compiler_rt.hh"
-#include "codegen/backend_hooks.hh"
 #include "target/options.hh"
 #include "target/triple.hh"
 
@@ -199,7 +198,7 @@ constexpr std::chrono::hours UNUSED_ARCHIVE_AGE{24 * 14};
     // Builtins are always optimized and never panic, whatever the program being linked asks for
     auto rt_target{target_opts};
     rt_target.level = target::opt_level::O2;
-    sema::context ctx{manager, diagnostics, false, codegen::llvm_backend_hooks(), rt_target};
+    sema::context ctx{manager, diagnostics, false, rt_target};
     ctx.runtime_safety = false;
     ctx.build_mode     = sema::optimize_mode::RELEASE_FAST;
     codegen::backend backend{ctx};

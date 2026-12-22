@@ -20,7 +20,6 @@
 #include "ast/id.hh"
 #include "ast/kind.hh"
 #include "ast/statement.hh"
-#include "codegen/backend_hooks.hh"
 #include "module/module.hh"
 #include "module/sema/error.hh"
 #include "sema/astgen/astgen.hh"
@@ -252,7 +251,7 @@ auto value::texts_of(std::string_view name) const -> std::vector<std::string> {
 
 data_file::data_file(data_kind kind, std::ostream& error_stream)
     : kind_{kind}, error_stream_{error_stream}, manager_{loader_},
-      ctx_{manager_, error_stream, true, codegen::llvm_backend_hooks()} {}
+      ctx_{manager_, error_stream, true} {}
 
 auto data_file::check_shape(sema::diagnostics& found) const -> stdx::option<shape> {
     const auto& module{*module_};

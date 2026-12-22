@@ -16,7 +16,6 @@
 #include <stdx/utility.hh>
 
 #include "codegen/backend.hh"
-#include "codegen/backend_hooks.hh"
 #include "codegen/target.hh"
 #include "gir/dumper.hh"
 #include "module/file_loader.hh"
@@ -65,8 +64,7 @@ auto configure(sema::context& ctx, const analysis_settings& settings) -> void {
             .build_mode     = ctx.build_mode,
             .runtime_safety = ctx.runtime_safety,
             .testing        = settings.testing,
-            .modules        = modules,
-            .backend        = &codegen::llvm_backend_hooks()};
+            .modules        = modules};
 }
 
 } // namespace
@@ -87,8 +85,7 @@ auto analyze_files(mod::source_loader&          loader,
                    library_list                 libraries) -> stdx::box<analyzed_program> {
     auto run{stdx::make_box<analyzed_program>()};
     run->modules = make_manager(loader, libraries);
-    run->ctx     = stdx::make_box<sema::context>(
-        *run->modules, std::cerr, false, codegen::llvm_backend_hooks());
+    run->ctx     = stdx::make_box<sema::context>(*run->modules, std::cerr, false);
     run->backend = stdx::make_box<codegen::backend>(*run->ctx);
     const auto root{run->modules->try_get_file_module(root_path)};
     REQUIRE(root);
@@ -150,7 +147,7 @@ auto diagnostics_of(mod::module_manager&         modules,
     REQUIRE(root);
     REQUIRE_FALSE((*root)->is_errored());
 
-    sema::context ctx{modules, std::cerr, false, codegen::llvm_backend_hooks()};
+    sema::context ctx{modules, std::cerr, false};
     configure(ctx, settings);
     const auto cfg{cfg_of(ctx, settings, modules)};
 

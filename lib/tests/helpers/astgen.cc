@@ -12,7 +12,6 @@
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 
-#include "codegen/backend_hooks.hh"
 #include "codegen/target.hh"
 #include "module/memory_loader.hh"
 #include "module/module.hh"
@@ -38,8 +37,7 @@ astgen_test_context::astgen_test_context(const std::vector<mock_file>& imports,
           .build_mode     = sema::optimize_mode::DEBUG,
           .runtime_safety = true,
           .testing        = testing,
-          .modules        = manager,
-          .backend        = &codegen::llvm_backend_hooks()},
+          .modules        = manager},
       root{[&] -> auto& {
           loader->add(root_path, std::string{input});
           for (const auto& mock : imports) {

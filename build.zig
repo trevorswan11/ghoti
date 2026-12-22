@@ -270,15 +270,19 @@ pub const ProjectPaths = struct {
     const builtin_embedder = "lib/sema/src/context.cc";
     const builtin_module_dir = "lib/sema/";
 
-    // The builtin table the docs site renders, and the one file that includes its rows
+    // The generated copy of LLVM's CPU feature tables
+    const cpu_tables = "lib/target/src/cpu_tables.inc";
+    const cpu_tables_generator = "tools/gen_cpu_tables.cc";
+
+    // The builtin table the docs site renders
     const builtin_table = site ++ "internal/builtins/builtins.json";
     const builtin_table_reader = "lib/syntax/src/builtin_docs.cc";
 
-    // The keyword table the docs site renders, and the one file that includes its rows
+    // The keyword table the docs site renders
     const keyword_table = site ++ "internal/keywords/keywords.json";
     const keyword_table_reader = "lib/syntax/src/keyword_docs.cc";
 
-    // The attribute table the docs site shares, and the one file that includes its rows
+    // The attribute table the docs site shares
     const attribute_table = site ++ "internal/attributes/attributes.json";
     const attribute_table_reader = "lib/ast/src/attribute_docs.cc";
 
@@ -1033,6 +1037,27 @@ fn addArtifacts(
     var tests: ?TestArtifacts = null;
     if (building_for_host) {
         const test_install_dir: ?[]const u8 = if (config.auto_install) "tests" else null;
+
+        // Copies the linked LLVM's CPU feature tables into `target`, which reads no LLVM backend
+        if (!b.top_level_steps.contains("gen-cpu-features")) {
+            const gen_cpu_tables = stdx.utils.createExecutable(b, .{
+                .target = target,
+                .optimize = config.optimize,
+                .system_include_paths = compiler_system_includes.wrapped.items,
+                .config_headers = compiler_config_headers.wrapped.items,
+                .link_libraries = compiler_link_libraries.wrapped.items,
+                .cxx = .{
+                    .files = &.{ProjectPaths.cpu_tables_generator},
+                    .flags = config.cxx_flags,
+                },
+            }, .{ .name = "gen_cpu_tables", .behavior = .standalone });
+            config.llvm.linkSystemFrameworks(gen_cpu_tables);
+            const run_gen = b.addRunArtifact(gen_cpu_tables);
+            run_gen.addArg(absoluteFromRoot(b, ProjectPaths.cpu_tables));
+            run_gen.has_side_effects = true;
+            const gen_step = b.step("gen-cpu-features", "Regenerate lib/target/src/cpu_tables.inc from the linked LLVM");
+            gen_step.dependOn(&run_gen.step);
+        }
 
         // Support's tests depend on the test runner but not LLVM
         const support_tests = stdx.builders.strappedTest(b, .{

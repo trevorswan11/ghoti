@@ -26,7 +26,6 @@
 #include <stdx/types.hh>
 
 #include "codegen/backend.hh"
-#include "codegen/backend_hooks.hh"
 #include "codegen/error.hh"
 #include "codegen/foreign_input.hh"
 #include "codegen/linker.hh"
@@ -575,7 +574,7 @@ compilation::compilation(options& opts, std::ostream& error_stream)
       c_headers_{opts_.c_headers,
                  opts_.target_opts.triple_str.value_or(std::string{}),
                  opts_.local_cache_dir()},
-      ctx_{manager_, error_stream_, true, codegen::llvm_backend_hooks(), opts_.target_opts} {
+      ctx_{manager_, error_stream_, true, opts_.target_opts} {
     manager_.set_c_headers(c_headers_);
     manager_.set_packages(opts_.packages);
     ctx_.runtime_safety    = opts_.runtime_safety;

@@ -1,4 +1,5 @@
 #include "sema/context.hh"
+#include "target/cpu.hh"
 #include "target/options.hh"
 #include "target/triple.hh"
 
@@ -394,12 +395,12 @@ const std::string_view BUILTIN_MODULE_SOURCE{reinterpret_cast<const char*>(g_bui
 
 // The `builtin` declarations that depend on the target CPU: the target architecture family's
 // feature enum, also named `CpuFeature`, and `cpu`, the CPU code is generated for
-[[nodiscard]] auto cpu_builtin_source(const target::target_options& target_opts,
-                                      const backend_hooks&          backend) -> std::string {
+[[nodiscard]] auto cpu_builtin_source(const target::target_options& target_opts) -> std::string {
     // Only the target's own family: code naming another architecture's features sits behind an
     // `@cfg` that removes it, and resolving every family's enum would slow every compilation
-    const auto  cpu{backend.resolve_target_cpu(target_opts)};
-    const auto  target_family{backend.cpu_feature_family_of(target_opts.triple_str)};
+    const auto cpu{target::resolve_target_cpu(target_opts)};
+    const auto target_family{
+        target::cpu_feature_family_of(target::resolve_target_triple(target_opts.triple_str))};
     std::string out;
     if (target_family) {
         const auto& f{*target_family};
@@ -483,9 +484,8 @@ pub const cpu: Cpu = .{{
 
 } // namespace
 
-auto builtin_module_source(const target::target_options& target_opts, const backend_hooks& backend)
-    -> std::string {
-    return fmt::format("{}{}", BUILTIN_MODULE_SOURCE, cpu_builtin_source(target_opts, backend));
+auto builtin_module_source(const target::target_options& target_opts) -> std::string {
+    return fmt::format("{}{}", BUILTIN_MODULE_SOURCE, cpu_builtin_source(target_opts));
 }
 
 context::context(mod::module_manager& modules,
@@ -495,11 +495,11 @@ context::context(mod::module_manager& modules,
     : modules{modules}, arena{modules.arena()}, pool{arena, parent.pool},
       declared_types{parent.declared_types}, nominals_declared{parent.nominals_declared},
       frames_made{parent.frames_made}, diags{in_terminal}, error_stream{error_stream},
-      target_opts{parent.target_opts}, backend{parent.backend},
-      user_main_name{parent.user_main_name}, runtime_safety{parent.runtime_safety},
-      entry_point{parent.entry_point}, testing{parent.testing}, test_filters{parent.test_filters},
-      features{parent.features}, declared_features{parent.declared_features},
-      build_mode{parent.build_mode}, warnings{parent.warnings},
+      target_opts{parent.target_opts}, user_main_name{parent.user_main_name},
+      runtime_safety{parent.runtime_safety}, entry_point{parent.entry_point},
+      testing{parent.testing}, test_filters{parent.test_filters}, features{parent.features},
+      declared_features{parent.declared_features}, build_mode{parent.build_mode},
+      warnings{parent.warnings},
       user_type_names{*arena.make<types::type_name_map>(parent.user_type_names)},
       applied_impls{parent.applied_impls}, eval_unroll_limit{parent.eval_unroll_limit},
       eval_step_limit{parent.eval_step_limit}, eval_heap_limit{parent.eval_heap_limit},
@@ -517,7 +517,7 @@ auto context::inject_prelude() -> void {
     const auto facts{target::target_facts::resolve(target_opts.triple_str)};
     inject_c_types(*this, facts);
     inject_c_longdouble(*this, facts);
-    DISCARD(modules.get_or_create_builtin_module(builtin_module_source(target_opts, *backend)));
+    DISCARD(modules.get_or_create_builtin_module(builtin_module_source(target_opts)));
 }
 
 auto context::get_char_constant() -> types::type& {

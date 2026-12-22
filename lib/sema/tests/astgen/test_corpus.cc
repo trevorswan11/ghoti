@@ -7,7 +7,6 @@
 #include <fmt/ranges.h>
 #include <stdx/option.hh>
 
-#include "codegen/backend_hooks.hh"
 #include "codegen/target.hh"
 #include "module/file_loader.hh"
 #include "module/module.hh"
@@ -32,8 +31,7 @@ class corpus_context {
                .build_mode     = sema::optimize_mode::DEBUG,
                .runtime_safety = true,
                .testing        = testing,
-               .modules        = manager_,
-               .backend        = &codegen::llvm_backend_hooks()} {
+               .modules        = manager_} {
         REQUIRE(manager_.add_library_module("std", UNWRAP(mod::find_stdlib())));
     }
 
@@ -90,8 +88,7 @@ TEST_CASE("compiler_rt lowers") {
 
 TEST_CASE("The builtin prelude lowers") {
     corpus_context ctx{false};
-    ctx.check_lowers(ctx.manager().get_or_create_builtin_module(
-        sema::builtin_module_source({}, codegen::llvm_backend_hooks())));
+    ctx.check_lowers(ctx.manager().get_or_create_builtin_module(sema::builtin_module_source({})));
 }
 
 TEST_CASE("Every example lowers") {

@@ -7,7 +7,6 @@
 #include <array>
 #include <bit>
 #include <filesystem>
-#include <mutex>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -44,7 +43,6 @@
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/Target/TargetMachine.h>
 #include <llvm/Target/TargetOptions.h>
-#include <llvm/TargetParser/ARMTargetParser.h>
 #include <llvm/TargetParser/Host.h>
 #include <llvm/TargetParser/SubtargetFeature.h>
 #include <llvm/TargetParser/Triple.h>
@@ -204,72 +202,6 @@ auto get_default_output_extension(output_type type, stdx::option<std::string_vie
 
 namespace {
 
-struct machine_baseline {
-    std::string      cpu;
-    std::string      features;
-    std::string_view abi;
-};
-
-// What `generic` means per target: the baseline its OS ABI already assumes. A requested feature
-// comes after the defaults, so `-cx16` still turns one off
-// The build machine's model and every feature it has as `+name` / `-name`, then `requested`
-[[nodiscard]] auto native_baseline(std::string_view requested) -> machine_baseline {
-    std::string features;
-    for (const auto& [name, enabled] : llvm::sys::getHostCPUFeatures()) {
-        if (!features.empty()) { features += ','; }
-        features += fmt::format("{}{}", enabled ? '+' : '-', name.str());
-    }
-    if (!requested.empty()) { features += fmt::format(",{}", requested); }
-    return {llvm::sys::getHostCPUName().str(), std::move(features), {}};
-}
-
-// The FPU a hard-float ARM ABI assumes: an unversioned triple is the armhf distros' ARMv7-A with
-// VFPv3-D16 and no NEON, a v7 or later one VFPv3-D16, and an older one (ARMv6 Raspbian) VFPv2
-[[nodiscard]] auto arm_hard_float_defaults(const llvm::Triple& triple) -> std::string_view {
-    const auto version{llvm::ARM::parseArchVersion(triple.getArchName())};
-    if (version == 0) { return "+armv7-a,+vfp3d16,-neon,-d32"; }
-    return version >= 7 ? "+vfp3d16" : "+vfp2";
-}
-
-[[nodiscard]] auto machine_baseline_for(const llvm::Triple&           triple,
-                                        const target::target_options& options) -> machine_baseline {
-    if (options.cpu == "native") {
-        auto native{native_baseline(options.features)};
-        if (triple.isRISCV() && triple.isOSLinux()) {
-            native.abi = triple.isRISCV64() ? "lp64d" : "ilp32d";
-        }
-        return native;
-    }
-    machine_baseline base{options.cpu, options.features, {}};
-    if (options.cpu != "generic") { return base; }
-    const auto with_defaults{[&](std::string_view defaults) {
-        return options.features.empty() ? std::string{defaults}
-                                        : fmt::format("{},{}", defaults, options.features);
-    }};
-    switch (triple.getArch()) {
-    // Every x86-64 OS ghoti targets requires `cmpxchg16b`, so 128-bit atomics are native
-    case llvm::Triple::x86_64:  base.features = with_defaults("+cx16"); break;
-    // RISC-V Linux is RV64GC/RV32GC with the hard-float ABI that its libc is built for
-    case llvm::Triple::riscv64:
-    case llvm::Triple::riscv32:
-        if (!triple.isOSLinux()) { break; }
-        base.cpu      = triple.isRISCV64() ? "generic-rv64" : "generic-rv32";
-        base.features = with_defaults("+m,+a,+f,+d,+c");
-        base.abi      = triple.isRISCV64() ? "lp64d" : "ilp32d";
-        break;
-    // A hard-float ABI passes floats in VFP registers, which a bare `arm` triple's ARMv4 lacks
-    case llvm::Triple::arm:
-    case llvm::Triple::armeb:
-    case llvm::Triple::thumb:
-    case llvm::Triple::thumbeb:
-        if (!triple.isHardFloatABI()) { break; }
-        base.features = with_defaults(arm_hard_float_defaults(triple));
-        break;
-    default: break;
-    }
-    return base;
-}
-
 [[nodiscard]] auto lookup_target(const llvm::Triple& triple)
     -> stdx::result<const llvm::Target*, diagnostic> {
     std::string error;
@@ -282,208 +214,7 @@ struct machine_baseline {
     return target;
 }
 
-[[nodiscard]] auto make_subtarget_info(const llvm::Target& target,
-                                       const llvm::Triple& triple,
-                                       std::string_view    cpu,
-                                       std::string_view    features)
-    -> stdx::box<llvm::MCSubtargetInfo> {
-    return stdx::box<llvm::MCSubtargetInfo>{target.createMCSubtargetInfo(triple, cpu, features)};
-}
-
-// LLVM only warns about an unknown CPU or feature and carries on without it; ghoti rejects them
-[[nodiscard]] auto check_cpu_request(const llvm::Target&           target,
-                                     const llvm::Triple&           triple,
-                                     const target::target_options& options)
-    -> stdx::result<void, diagnostic> {
-    if (options.cpu == "native") {
-        const llvm::Triple host{llvm::sys::getProcessTriple()};
-        if (host.getArch() != triple.getArch()) {
-            return make_codegen_err(fmt::format("'--cpu native' describes this machine ({}), which "
-                                                "can't run code for '{}'; name a CPU instead",
-                                                host.getArchName().str(),
-                                                triple.str()),
-                                    error::UNKNOWN_CPU);
-        }
-    }
-
-    const auto info{make_subtarget_info(target, triple, "", "")};
-    if (options.cpu != "generic" && options.cpu != "native" &&
-        !info->isCPUStringValid(options.cpu)) {
-        return make_codegen_err(
-            fmt::format("Unknown CPU '{}' for '{}'", options.cpu, triple.getArchName().str()),
-            error::UNKNOWN_CPU);
-    }
-
-    const auto known{info->getAllProcessorFeatures()};
-    for (auto feature : llvm::split(llvm::StringRef{options.features}, ',')) {
-        feature = feature.trim();
-        if (feature.empty()) { continue; }
-        if (feature.front() == '+' || feature.front() == '-') { feature = feature.drop_front(); }
-        const bool exists{std::ranges::any_of(
-            known, [&](const llvm::SubtargetFeatureKV& kv) { return feature == kv.key(); })};
-        if (!exists) {
-            return make_codegen_err(fmt::format("Unknown CPU feature '{}' for '{}'",
-                                                feature.str(),
-                                                triple.getArchName().str()),
-                                    error::UNKNOWN_CPU);
-        }
-    }
-    return {};
-}
-
-struct family_spec {
-    std::string_view name;
-    std::string_view probe_triple;
-};
-
-constexpr std::array family_specs{
-    family_spec{"x86", "x86_64-unknown-unknown"},
-    family_spec{"aarch64", "aarch64-unknown-unknown"},
-    family_spec{"arm", "arm-unknown-unknown"},
-    family_spec{"riscv", "riscv64-unknown-unknown"},
-    family_spec{"wasm", "wasm32-unknown-unknown"},
-    family_spec{"powerpc", "powerpc64-unknown-unknown"},
-    family_spec{"mips", "mips64-unknown-unknown"},
-    family_spec{"s390x", "s390x-unknown-unknown"},
-    family_spec{"loongarch", "loongarch64-unknown-unknown"},
-    family_spec{"sparc", "sparc64-unknown-unknown"},
-};
-
-[[nodiscard]] auto family_name_of(const llvm::Triple& triple) -> stdx::option<std::string_view> {
-    switch (triple.getArch()) {
-    case llvm::Triple::x86:
-    case llvm::Triple::x86_64:      return "x86";
-    case llvm::Triple::aarch64:
-    case llvm::Triple::aarch64_be:  return "aarch64";
-    case llvm::Triple::arm:
-    case llvm::Triple::armeb:
-    case llvm::Triple::thumb:
-    case llvm::Triple::thumbeb:     return "arm";
-    case llvm::Triple::riscv32:
-    case llvm::Triple::riscv64:     return "riscv";
-    case llvm::Triple::wasm32:
-    case llvm::Triple::wasm64:      return "wasm";
-    case llvm::Triple::ppc:
-    case llvm::Triple::ppcle:
-    case llvm::Triple::ppc64:
-    case llvm::Triple::ppc64le:     return "powerpc";
-    case llvm::Triple::mips:
-    case llvm::Triple::mipsel:
-    case llvm::Triple::mips64:
-    case llvm::Triple::mips64el:    return "mips";
-    case llvm::Triple::systemz:     return "s390x";
-    case llvm::Triple::loongarch32:
-    case llvm::Triple::loongarch64: return "loongarch";
-    case llvm::Triple::sparc:
-    case llvm::Triple::sparcel:
-    case llvm::Triple::sparcv9:     return "sparc";
-    default:                        return stdx::none;
-    }
-}
-
-// `sse4.2` -> `sse4_2`, `fp-armv8` -> `fp_armv8`; a clash keeps LLVM's spelling
-[[nodiscard]] auto ghoti_feature_names(const std::vector<std::string>& llvm_names)
-    -> std::vector<std::string> {
-    std::vector<std::string> names;
-    names.reserve(llvm_names.size());
-    for (const auto& llvm_name : llvm_names) {
-        std::string name{llvm_name};
-        std::ranges::replace(name, '-', '_');
-        std::ranges::replace(name, '.', '_');
-        if (std::ranges::contains(names, name)) { name = llvm_name; }
-        names.emplace_back(std::move(name));
-    }
-    return names;
-}
-
-// Built on first use, one family at a time: a compilation usually needs only its target's
-[[nodiscard]] auto build_family(const family_spec& spec)
-    -> stdx::option<target::cpu_feature_family> {
-    initialize_all_targets();
-    const llvm::Triple triple{std::string{spec.probe_triple}};
-    auto               target{lookup_target(triple)};
-    if (!target) { return stdx::none; }
-    const auto               info{make_subtarget_info(**target, triple, "", "")};
-    std::vector<std::string> llvm_names;
-    std::vector<std::string> descriptions;
-    for (const auto& kv : info->getAllProcessorFeatures()) {
-        llvm_names.emplace_back(kv.key());
-        descriptions.emplace_back(kv.desc());
-    }
-    if (llvm_names.empty()) { return stdx::none; }
-    auto ghoti_names{ghoti_feature_names(llvm_names)};
-    return target::cpu_feature_family{
-        .name         = spec.name,
-        .llvm_names   = std::move(llvm_names),
-        .ghoti_names  = std::move(ghoti_names),
-        .descriptions = std::move(descriptions),
-    };
-}
-
-struct family_cache {
-    std::mutex                                                                      mutex;
-    std::array<stdx::option<stdx::option<target::cpu_feature_family>>, family_specs.size()> slots;
-};
-
-[[nodiscard]] auto cached_family(usize index) -> stdx::option<const target::cpu_feature_family&> {
-    static family_cache    cache;
-    const std::scoped_lock lock{cache.mutex};
-    auto&                  slot{cache.slots[index]};
-    if (!slot) { slot.emplace(build_family(family_specs[index])); }
-    if (!*slot) { return stdx::none; }
-    return **slot;
-}
-
 } // namespace
-
-static_assert(family_specs.size() == target::MAX_CPU_FEATURE_FAMILIES);
-
-auto cpu_feature_families() -> stdx::fixed::vector<gsl::not_null<const target::cpu_feature_family*>,
-                                                   target::MAX_CPU_FEATURE_FAMILIES> {
-    stdx::fixed::vector<gsl::not_null<const target::cpu_feature_family*>,
-                        target::MAX_CPU_FEATURE_FAMILIES>
-        out;
-    for (usize i{0}; i < family_specs.size(); ++i) {
-        if (const auto family{cached_family(i)}) { out.emplace_back(family.get()); }
-    }
-    return out;
-}
-
-auto cpu_feature_family_of(const llvm::Triple& triple)
-    -> stdx::option<const target::cpu_feature_family&> {
-    const auto name{family_name_of(triple)};
-    if (!name) { return stdx::none; }
-    for (usize i{0}; i < family_specs.size(); ++i) {
-        if (family_specs[i].name == *name) { return cached_family(i); }
-    }
-    return stdx::none;
-}
-
-auto resolve_target_cpu(const target::target_options& options)
-    -> stdx::result<target::target_cpu, diagnostic> {
-    PROFILE_FUNCTION();
-    initialize_all_targets();
-    const auto triple{target::resolve_target_triple(options.triple_str)};
-    const auto target{TRY(lookup_target(triple))};
-    TRY(check_cpu_request(*target, triple, options));
-
-    const auto baseline{machine_baseline_for(triple, options)};
-    const auto info{make_subtarget_info(*target, triple, baseline.cpu, baseline.features)};
-    target::target_cpu cpu{.model = baseline.cpu, .enabled = {}, .family = stdx::none};
-    const auto family{cpu_feature_family_of(triple)};
-    if (!family) { return cpu; }
-    cpu.family.emplace(family->name);
-
-    const auto& bits{info->getFeatureBits()};
-    for (const auto& kv : info->getAllProcessorFeatures()) {
-        if (!bits.test(kv.Value)) { continue; }
-        const auto at{std::ranges::find(family->llvm_names, std::string_view{kv.key()})};
-        if (at == family->llvm_names.end()) { continue; }
-        cpu.enabled.emplace_back(
-            family->ghoti_names[static_cast<usize>(at - family->llvm_names.begin())]);
-    }
-    return cpu;
-}
 
 auto available_archs() -> std::vector<target_arch> {
     initialize_all_targets();
@@ -612,30 +343,16 @@ auto cpu_models_of(stdx::option<std::string_view> triple_str)
     -> stdx::result<std::vector<target::cpu_entry>, diagnostic> {
     initialize_all_targets();
     const auto triple{target::resolve_target_triple(triple_str)};
-    const auto target{TRY(lookup_target(triple))};
-    const auto info{make_subtarget_info(*target, triple, "", "")};
-
-    std::vector<target::cpu_entry> models;
-    for (const auto& kv : info->getAllProcessorDescriptions()) {
-        models.emplace_back(kv.key(), "");
-    }
-    std::ranges::sort(models, {}, &target::cpu_entry::name);
-    return models;
+    DISCARD(TRY(lookup_target(triple)));
+    return target::cpu_models_of(triple);
 }
 
 auto cpu_features_of(stdx::option<std::string_view> triple_str)
     -> stdx::result<std::vector<target::cpu_entry>, diagnostic> {
     initialize_all_targets();
     const auto triple{target::resolve_target_triple(triple_str)};
-    const auto target{TRY(lookup_target(triple))};
-    const auto info{make_subtarget_info(*target, triple, "", "")};
-
-    std::vector<target::cpu_entry> features;
-    for (const auto& kv : info->getAllProcessorFeatures()) {
-        features.emplace_back(kv.key(), kv.desc());
-    }
-    std::ranges::sort(features, {}, &target::cpu_entry::name);
-    return features;
+    DISCARD(TRY(lookup_target(triple)));
+    return target::cpu_features_of(triple);
 }
 
 auto create_target_machine(const target::target_options& options)
@@ -645,9 +362,11 @@ auto create_target_machine(const target::target_options& options)
 
     const auto triple{target::resolve_target_triple(options.triple_str)};
     const auto target{TRY(lookup_target(triple))};
-    TRY(check_cpu_request(*target, triple, options));
+    if (auto requested{target::check_cpu_request(triple, options)}; !requested) {
+        return make_codegen_err(std::move(requested.error()), error::UNKNOWN_CPU);
+    }
 
-    const auto          baseline{machine_baseline_for(triple, options)};
+    const auto          baseline{target::machine_baseline_for(triple, options)};
     llvm::TargetOptions target_opts;
     target_opts.MCOptions.ABIName = baseline.abi;
     // One section per function/global so the linker's dead-strip can work its magic

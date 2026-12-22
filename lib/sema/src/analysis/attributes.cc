@@ -28,11 +28,12 @@
 #include "sema/analysis/result.hh"
 #include "sema/std_names.hh"
 #include "sema/uir/uir.hh"
+#include "support/big_int.hh"
+#include "target/cpu.hh"
 #include "target/triple.hh"
 #include "types/alignment.hh"
 #include "types/ip/index.hh"
 #include "types/type.hh"
-#include "support/big_int.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -173,8 +174,7 @@ auto attributes::attribute_visibility(const attribute_item& item)
 
 auto attributes::attribute_features(const attribute_item& item) -> std::vector<std::string> {
     const auto triple{target::resolve_target_triple(a_.comp_.ctx().target_opts.triple_str)};
-    const auto family{
-        a_.comp_.ctx().backend->cpu_feature_family_of(a_.comp_.ctx().target_opts.triple_str)};
+    const auto family{target::cpu_feature_family_of(triple)};
 
     std::vector<std::string> features;
     for (const auto arg : item.args) {

@@ -9,16 +9,17 @@
 
 #include "codegen/error.hh"
 #include "codegen/target.hh"
+#include "support/test.hh"
+#include "target/cpu.hh"
 #include "target/options.hh"
 #include "target/triple.hh"
-#include "support/test.hh"
 
 namespace ghoti::tests {
 
 namespace {
 
 [[nodiscard]] auto enabled(const target::target_options& opts) -> std::vector<std::string> {
-    return UNWRAP(codegen::resolve_target_cpu(opts)).enabled;
+    return UNWRAP(target::resolve_target_cpu(opts)).enabled;
 }
 
 [[nodiscard]] auto has(const std::vector<std::string>& features, std::string_view name) -> bool {
@@ -27,8 +28,8 @@ namespace {
 
 } // namespace
 
-TEST_CASE("CPU feature families come from LLVM's tables, named as ghoti spells them") {
-    const auto families{codegen::cpu_feature_families()};
+TEST_CASE("CPU feature families come from the generated tables, named as ghoti spells them") {
+    const auto families{target::cpu_feature_families()};
     for (const std::string_view name : {"x86", "aarch64", "arm", "riscv", "wasm"}) {
         CHECK(std::ranges::any_of(families, [&](const auto f) { return f->name == name; }));
     }
@@ -56,7 +57,7 @@ TEST_CASE("The target CPU's features follow --cpu, --features, and ghoti's basel
         CHECK(has(features, "avx2"));
         CHECK(has(features, "fma"));
         CHECK_FALSE(has(features, "avx512f"));
-        CHECK(UNWRAP(codegen::resolve_target_cpu(
+        CHECK(UNWRAP(target::resolve_target_cpu(
                          {.triple_str = "x86_64-unknown-linux-gnu", .cpu = "haswell"}))
                   .model == "haswell");
     }
@@ -97,7 +98,7 @@ TEST_CASE("The target CPU's features follow --cpu, --features, and ghoti's basel
     }
 
     SECTION("native describes this machine") {
-        const auto cpu{UNWRAP(codegen::resolve_target_cpu({.cpu = "native"}))};
+        const auto cpu{UNWRAP(target::resolve_target_cpu({.cpu = "native"}))};
         CHECK_FALSE(cpu.model.empty());
         CHECK(cpu.model != "native");
         CHECK(cpu.family.has_value());
@@ -106,10 +107,9 @@ TEST_CASE("The target CPU's features follow --cpu, --features, and ghoti's basel
 
 TEST_CASE("An unknown CPU or feature is an error, not LLVM's warning") {
     const auto error_of{[](const target::target_options& opts) {
-        const auto cpu{codegen::resolve_target_cpu(opts)};
+        const auto cpu{target::resolve_target_cpu(opts)};
         REQUIRE_FALSE(cpu);
-        CHECK(cpu.error().get_error() == codegen::error::UNKNOWN_CPU);
-        return cpu.error().get_message().value_or("");
+        return cpu.error();
     }};
 
     CHECK(error_of({.triple_str = "x86_64-unknown-linux-gnu", .cpu = "skylak"})

@@ -19,7 +19,6 @@
 #include "ast/id.hh"
 #include "module/module.hh"
 #include "module/sema/error.hh"
-#include "sema/backend_hooks.hh"
 #include "sema/warnings.hh"
 #include "target/options.hh"
 #include "types/alignment.hh"
@@ -87,8 +86,6 @@ struct context {
     diagnostics             diags;
     std::ostream&           error_stream;
     target::target_options  target_opts;
-    // What only the code generator can answer
-    gsl::not_null<const backend_hooks*> backend;
     std::string             user_main_name{"main"};
     bool                    runtime_safety{true};
     // The types declared `@[move_only]`, whose values are never copied implicitly
@@ -144,10 +141,9 @@ struct context {
     context(mod::module_manager&   modules,
             std::ostream&          error_stream,
             stdx::option<bool>     in_terminal,
-            const backend_hooks&   backend,
             target::target_options target_opts = {}) noexcept
         : modules{modules}, arena{modules.arena()}, pool{arena}, diags{in_terminal},
-          error_stream{error_stream}, target_opts{std::move(target_opts)}, backend{&backend},
+          error_stream{error_stream}, target_opts{std::move(target_opts)},
           user_type_names{*arena.make<types::type_name_map>()} {}
     context(mod::module_manager& modules,
             std::ostream&        error_stream,
@@ -273,7 +269,6 @@ struct context {
 };
 
 // The `builtin` module's source for a target including the target CPU's
-[[nodiscard]] auto builtin_module_source(const target::target_options& target_opts,
-                                         const backend_hooks&          backend) -> std::string;
+[[nodiscard]] auto builtin_module_source(const target::target_options& target_opts) -> std::string;
 
 } // namespace ghoti::sema

@@ -1,4 +1,5 @@
 #include "sema/cfg_evaluator.hh"
+#include "target/cpu.hh"
 #include "target/triple.hh"
 
 #include <algorithm>
@@ -104,7 +105,6 @@ auto cfg_context::from(const context& ctx) -> cfg_context {
             .runtime_safety = ctx.runtime_safety,
             .testing        = ctx.testing,
             .modules        = ctx.modules,
-            .backend        = ctx.backend,
             .features       = ctx.features,
             .declared_features =
                 ctx.declared_features.transform([](const std::vector<std::string>& declared) {
@@ -460,7 +460,7 @@ auto cfg_evaluator::cpu_has(ast::node_id at, const ast::call_expr& call)
     const auto& name{module_.ast.get_as<ast::identifier_expr>(access->member).name};
 
     if (!target_cpu_) {
-        auto resolved{cx_.backend->resolve_target_cpu(cx_.target_opts)};
+        auto resolved{target::resolve_target_cpu(cx_.target_opts)};
         if (!resolved) {
             fail(at, error::CFG_ILLEGAL_PREDICATE, "{}", resolved.error());
             return stdx::none;
@@ -471,7 +471,7 @@ auto cfg_evaluator::cpu_has(ast::node_id at, const ast::call_expr& call)
 
     std::string_view closest;
     usize            closest_dist{3}; // suggest only for distance <= 2
-    for (const auto family : cx_.backend->cpu_feature_families()) {
+    for (const auto family : target::cpu_feature_families()) {
         if (std::ranges::contains(family->ghoti_names, name)) { return cfg_value{false}; }
         for (const auto& candidate : family->ghoti_names) {
             const auto dist{string_utils::edit_distance(name, candidate)};

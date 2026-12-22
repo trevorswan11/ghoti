@@ -16,7 +16,6 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "codegen/backend_hooks.hh"
 #include "module/file_loader.hh"
 #include "module/memory_loader.hh"
 #include "module/sema/error.hh"
@@ -86,14 +85,13 @@ constexpr std::array HOOKS{std::string_view{"test_runner"},
 
 TEST_CASE("The builtin module's file, opened as a module of its own, analyzes cleanly") {
     mod::memory_loader loader;
-    loader.add("compiler/builtin.gh",
-               std::string{sema::builtin_module_source({}, codegen::llvm_backend_hooks())});
-    const auto found{helpers::diagnostics_of(loader, "compiler/builtin.gh", {})};
+    loader.add("sema/builtin.gh", std::string{sema::builtin_module_source({})});
+    const auto found{helpers::diagnostics_of(loader, "sema/builtin.gh", {})};
     CHECK(found.errors.empty());
 }
 
 TEST_CASE("Every public builtin declaration has a std home") {
-    const auto source{sema::builtin_module_source({}, codegen::llvm_backend_hooks())};
+    const auto source{sema::builtin_module_source({})};
 
     // The target's architecture family namespace (`x86`, `aarch64`, ...) exists only for that
     // target, and `CpuFeature` already names its feature enum

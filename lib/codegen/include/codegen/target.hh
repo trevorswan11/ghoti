@@ -76,20 +76,7 @@ struct target_arch {
 // as the `target-abi` flag, which the C ABI lowering and the backend both read
 auto configure_module_for_target(llvm::Module& module, const llvm::TargetMachine& machine) -> void;
 
-
-// Every family whose LLVM backend is linked in, in a fixed order; built once and kept
-[[nodiscard]] auto cpu_feature_families()
-    -> stdx::fixed::vector<gsl::not_null<const target::cpu_feature_family*>,
-                           target::MAX_CPU_FEATURE_FAMILIES>;
-
-// The family `triple`'s architecture belongs to, if ghoti knows one
-[[nodiscard]] auto cpu_feature_family_of(const llvm::Triple& triple)
-    -> stdx::option<const target::cpu_feature_family&>;
-
-[[nodiscard]] auto resolve_target_cpu(const target::target_options& options)
-    -> stdx::result<target::target_cpu, diagnostic>;
-
-// The CPU models and the features of `triple_str`'s architecture, each sorted by name
+// The CPU models and the features of `triple_str`'s architecture, when its backend is linked
 [[nodiscard]] auto cpu_models_of(stdx::option<std::string_view> triple_str)
     -> stdx::result<std::vector<target::cpu_entry>, diagnostic>;
 [[nodiscard]] auto cpu_features_of(stdx::option<std::string_view> triple_str)

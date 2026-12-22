@@ -11,7 +11,6 @@
 #include <stdx/string.hh>
 
 #include "ast/dumper.hh"
-#include "codegen/backend_hooks.hh"
 #include "module/memory_loader.hh"
 #include "module/module.hh"
 #include "sema/astgen/astgen.hh"
@@ -52,7 +51,7 @@ auto shell::execute() -> stdx::result<void, clap::error> {
         ast::dumper dumper{(*stdin_mod)->ast, std::cout};
         dumper.dump();
 
-        sema::context ctx{manager, error_stream_, true, codegen::llvm_backend_hooks()};
+        sema::context ctx{manager, error_stream_, true};
         const auto    cfg{sema::cfg_context::from(ctx)};
         const auto    lowered{
             sema::astgen::lower_module(**stdin_mod, {.cfg = cfg, .modules = manager})};
