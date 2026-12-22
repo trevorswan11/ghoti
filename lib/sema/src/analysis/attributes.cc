@@ -8,7 +8,6 @@
 
 #include <fmt/format.h>
 #include <gsl/span>
-#include <llvm/TargetParser/Triple.h>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
@@ -30,7 +29,7 @@
 #include "sema/uir/uir.hh"
 #include "support/big_int.hh"
 #include "target/cpu.hh"
-#include "target/triple.hh"
+#include "target/info.hh"
 #include "types/alignment.hh"
 #include "types/ip/index.hh"
 #include "types/type.hh"
@@ -161,20 +160,19 @@ auto attributes::attribute_visibility(const attribute_item& item)
     const auto visibility{variant ? ast::symbol_visibility_from_name(*variant) : stdx::none};
     if (visibility != ast::symbol_visibility::PROTECTED) { return visibility; }
 
-    const auto triple{target::resolve_target_triple(a_.comp_.ctx().target_opts.triple_str)};
-    if (triple.isOSBinFormatELF()) { return visibility; }
+    const auto& target{a_.comp_.ctx().target_info};
+    if (target.format == target::object_format::ELF) { return visibility; }
     DISCARD(a_.comp_.report(a_.u_,
                             attribute_arg_src(item.args.front(), item.src),
                             sema::error::ILLEGAL_ATTRIBUTE,
                             fmt::format("Visibility '.protected' needs an ELF target; '{}' has no "
                                         "protected symbols",
-                                        triple.str())));
+                                        target.triple)));
     return stdx::none;
 }
 
 auto attributes::attribute_features(const attribute_item& item) -> std::vector<std::string> {
-    const auto triple{target::resolve_target_triple(a_.comp_.ctx().target_opts.triple_str)};
-    const auto family{target::cpu_feature_family_of(triple)};
+    const auto family{a_.comp_.ctx().target_info.cpu_family};
 
     std::vector<std::string> features;
     for (const auto arg : item.args) {

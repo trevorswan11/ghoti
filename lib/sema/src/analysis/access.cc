@@ -14,12 +14,17 @@
 #include <stdx/utility.hh>
 
 #include "addresses.hh"
+#include "ast/id.hh"
 #include "attributes.hh"
 #include "bounded_bodies.hh"
-#include "ast/id.hh"
 #include "gir/instruction.hh"
 #include "gir/layout.hh"
+#include "heap_bytes.hh"
+#include "index.hh"
+#include "iteration.hh"
 #include "module/sema/error.hh"
+#include "modules.hh"
+#include "packed.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/helpers.hh"
 #include "sema/analysis/messages.hh"
@@ -29,7 +34,12 @@
 #include "sema/context.hh"
 #include "sema/fixes.hh"
 #include "sema/uir/uir.hh"
-#include "target/layout.hh"
+#include "support/big_int.hh"
+#include "support/diagnostic.hh"
+#include "support/int128.hh"
+#include "target/info.hh"
+#include "tuples.hh"
+#include "types.hh"
 #include "types/aggregates.hh"
 #include "types/alignment.hh"
 #include "types/callables.hh"
@@ -41,16 +51,6 @@
 #include "types/type.hh"
 #include "types/valid_range.hh"
 #include "types/vectors.hh"
-#include "heap_bytes.hh"
-#include "index.hh"
-#include "iteration.hh"
-#include "modules.hh"
-#include "packed.hh"
-#include "support/big_int.hh"
-#include "support/diagnostic.hh"
-#include "support/int128.hh"
-#include "tuples.hh"
-#include "types.hh"
 #include "vectors.hh"
 
 namespace ghoti::sema::analysis {
@@ -1917,8 +1917,7 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
             auto&      field_type{ut.type_at(index)};
 
             // One of the same size reads them as its own type
-            const auto layout{
-                ghoti::target::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
+            const auto layout{comp_.ctx().target_info.layout};
             if (gir::size_of(active_type, layout) == gir::size_of(field_type, layout)) {
                 const auto bits{TRY(bits_of(un->payload.front(), active_type, src))};
                 return TRY(value_of_bits(bits, field_type, src));

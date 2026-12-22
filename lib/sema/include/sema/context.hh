@@ -14,19 +14,20 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "support/arena.hh"
 #include "ast/attributes.hh"
 #include "ast/id.hh"
 #include "module/module.hh"
 #include "module/sema/error.hh"
 #include "sema/warnings.hh"
+#include "support/arena.hh"
+#include "support/diagnostic.hh"
+#include "target/info.hh"
 #include "target/options.hh"
 #include "types/alignment.hh"
 #include "types/names.hh"
 #include "types/ownership.hh"
 #include "types/type.hh"
 #include "types/type_pool.hh"
-#include "support/diagnostic.hh"
 
 namespace ghoti::sema {
 
@@ -86,6 +87,8 @@ struct context {
     diagnostics             diags;
     std::ostream&           error_stream;
     target::target_options  target_opts;
+    // The target `target_opts` names, resolved once
+    target::target_info     target_info;
     std::string             user_main_name{"main"};
     bool                    runtime_safety{true};
     // The types declared `@[move_only]`, whose values are never copied implicitly
@@ -144,6 +147,7 @@ struct context {
             target::target_options target_opts = {}) noexcept
         : modules{modules}, arena{modules.arena()}, pool{arena}, diags{in_terminal},
           error_stream{error_stream}, target_opts{std::move(target_opts)},
+          target_info{target::target_info::resolve(this->target_opts.triple_str)},
           user_type_names{*arena.make<types::type_name_map>()} {}
     context(mod::module_manager& modules,
             std::ostream&        error_stream,
@@ -153,6 +157,12 @@ struct context {
 
     // Ends every change to the pool, so layers and other threads may read this context
     auto freeze() -> void;
+
+    // Retargets the context, resolving the target `options` names again
+    auto set_target_options(target::target_options options) -> void {
+        target_opts = std::move(options);
+        target_info = target::target_info::resolve(target_opts.triple_str);
+    }
 
     context(const context&)                          = delete;
     auto operator=(const context& other) -> context& = delete;

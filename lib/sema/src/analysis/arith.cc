@@ -20,9 +20,12 @@
 #include "addresses.hh"
 #include "bounded_bodies.hh"
 #include "comparison.hh"
+#include "entry.hh"
 #include "gir/instruction.hh"
 #include "gir/layout.hh"
 #include "gir/semantics.hh"
+#include "heap_bytes.hh"
+#include "index.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/helpers.hh"
@@ -30,7 +33,10 @@
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
-#include "target/layout.hh"
+#include "support/big_int.hh"
+#include "support/float128.hh"
+#include "support/int128.hh"
+#include "target/info.hh"
 #include "types/alignment.hh"
 #include "types/conversions.hh"
 #include "types/ip/index.hh"
@@ -39,12 +45,6 @@
 #include "types/numbers.hh"
 #include "types/type.hh"
 #include "types/vectors.hh"
-#include "entry.hh"
-#include "heap_bytes.hh"
-#include "index.hh"
-#include "support/big_int.hh"
-#include "support/float128.hh"
-#include "support/int128.hh"
 #include "vectors.hh"
 
 namespace ghoti::sema::analysis {
@@ -1547,7 +1547,7 @@ auto arith::stepped_pointer(types::type& ptr_type, const operand& count, const s
     // Stepping `n` pointees keeps address & `n * @sizeOf(T)`'s alignment (or `@sizeOf(T)`)
     auto& pointee{pointer->underlying};
     TRY(a_.layout_ready(pointee, src));
-    const auto layout{target::type_layout::resolve(a_.comp_.ctx().target_opts.triple_str)};
+    const auto layout{a_.comp_.ctx().target_info.layout};
     const u64  size{gir::size_of(pointee, layout)};
     const u64  natural{gir::align_of(pointee, layout)};
     u64        step{size};

@@ -11,7 +11,6 @@
 #include <fmt/format.h>
 #include <gsl/pointers>
 #include <gsl/span>
-#include <llvm/TargetParser/Triple.h>
 #include <stdx/assert.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
@@ -37,8 +36,7 @@
 #include "support/float128.hh"
 #include "support/int128.hh"
 #include "target/c_abi.hh"
-#include "target/layout.hh"
-#include "target/triple.hh"
+#include "target/info.hh"
 #include "types/aggregates.hh"
 #include "types/alignment.hh"
 #include "types/ip/index.hh"
@@ -506,10 +504,8 @@ auto type_checks::analyze_array_type(inst_id inst) -> result<operand> {
     const bool     scalar{types::is_numeric(elem.get_kind()) ||
                           elem.get_kind() == types::type_kind::BOOL ||
                           elem.get_kind() == types::type_kind::POINTER};
-    const auto     elem_bytes{
-        scalar ? gir::size_of(elem,
-                              target::type_layout::resolve(a_.comp_.ctx().target_opts.triple_str))
-               : usize{1}};
+    const auto     elem_bytes{scalar ? gir::size_of(elem, a_.comp_.ctx().target_info.layout)
+                                     : usize{1}};
     if (u128{len} > MAX_ARRAY_BYTES || u128{len} * u128{elem_bytes} > MAX_ARRAY_BYTES) {
         return a_.comp_.report(a_.u_, src, sema::error::TYPE_MISMATCH, "Array type is too large");
     }
@@ -642,8 +638,8 @@ auto passes_aggregate_by_value(const types::type& t) -> bool {
 }
 
 // The convention a ghoti one lowers to, as the code generator lowers it, for the C ABI model
-[[nodiscard]] auto abi_conv_of(ast::calling_convention conv, const llvm::Triple& triple) noexcept
-    -> target::abi_conv {
+[[nodiscard]] auto abi_conv_of(ast::calling_convention    conv,
+                               const target::target_info& target) noexcept -> target::abi_conv {
     switch (conv) {
     case ast::calling_convention::AUTO:         return target::abi_conv::FAST;
     case ast::calling_convention::C:            return target::abi_conv::C;
@@ -653,8 +649,7 @@ auto passes_aggregate_by_value(const types::type& t) -> bool {
     case ast::calling_convention::X86_FASTCALL: return target::abi_conv::X86_FASTCALL;
     case ast::calling_convention::AAPCS:        return target::abi_conv::ARM_AAPCS;
     case ast::calling_convention::X86_WINAPI:
-        return triple.getArch() == llvm::Triple::x86 ? target::abi_conv::X86_STDCALL
-                                                     : target::abi_conv::C;
+        return target.facts.arch == "x86" ? target::abi_conv::X86_STDCALL : target::abi_conv::C;
     }
     return target::abi_conv::C;
 }
@@ -665,8 +660,8 @@ auto unmodeled_c_abi(const sema::context& ctx, const types::type& fn_type)
     -> stdx::option<std::string> {
     const auto fn{fn_type.get_data().as_opt<types::function>()};
     if (!fn || fn->conv == ast::calling_convention::AUTO) { return stdx::none; }
-    const auto triple{target::resolve_target_triple(ctx.target_opts.triple_str)};
-    if (target::c_abi_model_for(triple, abi_conv_of(fn->conv, triple)) !=
+    const auto& target{ctx.target_info};
+    if (target::c_abi_model_for(target, abi_conv_of(fn->conv, target)) !=
         target::c_abi_model::NONE) {
         return stdx::none;
     }
@@ -681,7 +676,7 @@ auto unmodeled_c_abi(const sema::context& ctx, const types::type& fn_type)
                        "on '{}' yet; pass a pointer to it instead",
                        ctx.type_display_name(fn_type),
                        ctx.type_display_name(*offender),
-                       triple.str());
+                       target.triple);
 }
 
 auto type_checks::check_c_abi_model(const types::type& fn_type, const source& src) -> result<void> {
@@ -691,7 +686,7 @@ auto type_checks::check_c_abi_model(const types::type& fn_type, const source& sr
 }
 
 auto type_checks::native_f80() const -> bool {
-    const auto arch{target::target_facts::resolve(a_.comp_.ctx().target_opts.triple_str).arch};
+    const auto arch{a_.comp_.ctx().target_info.facts.arch};
     return arch == "x86_64" || arch == "x86";
 }
 
@@ -902,8 +897,7 @@ auto type_checks::zero_is_value(const types::type& type) -> bool {
     case types::type_kind::UNION: {
         const auto un{data.as_opt<types::union_t>()};
         if (!un || un->is_untagged || un->is_bit_packed() || un->fields.empty()) { return true; }
-        const auto layout{gir::union_layout_of(
-            *un, target::type_layout::resolve(a_.comp_.ctx().target_opts.triple_str))};
+        const auto layout{gir::union_layout_of(*un, a_.comp_.ctx().target_info.layout)};
         // All zero bytes are the first variant behind a tag, or whatever a niche's 0 stands for
         const auto filled{layout.tag.as_opt<gir::niche_filled>()};
         if (!filled) { return !un->fields.front() || zero_is_value(*un->fields.front()); }

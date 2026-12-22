@@ -17,9 +17,16 @@
 #include "arith.hh"
 #include "callables.hh"
 #include "calls.hh"
+#include "dyn.hh"
+#include "entry.hh"
+#include "frames.hh"
+#include "generators.hh"
 #include "gir/instruction.hh"
 #include "gir/layout.hh"
 #include "gir/semantics.hh"
+#include "index.hh"
+#include "init.hh"
+#include "iteration.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/helpers.hh"
@@ -29,7 +36,14 @@
 #include "sema/analysis/result.hh"
 #include "sema/peer_type.hh"
 #include "sema/uir/uir.hh"
-#include "target/layout.hh"
+#include "support/big_int.hh"
+#include "support/diagnostic.hh"
+#include "support/float128.hh"
+#include "support/int128.hh"
+#include "support/string_utils.hh"
+#include "synthesized.hh"
+#include "target/info.hh"
+#include "types.hh"
 #include "types/alignment.hh"
 #include "types/callables.hh"
 #include "types/conversions.hh"
@@ -39,20 +53,6 @@
 #include "types/numbers.hh"
 #include "types/type.hh"
 #include "types/vectors.hh"
-#include "dyn.hh"
-#include "entry.hh"
-#include "frames.hh"
-#include "generators.hh"
-#include "index.hh"
-#include "init.hh"
-#include "iteration.hh"
-#include "support/big_int.hh"
-#include "support/diagnostic.hh"
-#include "support/float128.hh"
-#include "support/int128.hh"
-#include "support/string_utils.hh"
-#include "synthesized.hh"
-#include "types.hh"
 #include "unwrap.hh"
 #include "vectors.hh"
 
@@ -806,8 +806,7 @@ auto analyzer::effective_alignment(types::type&                   pointee,
     // Without one it is the pointee's own, which only a sized pointee has
     if (alignment) { return *alignment; }
     TRY(layout_ready(pointee, src));
-    return types::make_alignment(gir::align_of(
-        pointee, ghoti::target::type_layout::resolve(comp_.ctx().target_opts.triple_str)));
+    return types::make_alignment(gir::align_of(pointee, comp_.ctx().target_info.layout));
 }
 
 auto analyzer::array_to_slice(const operand& op,

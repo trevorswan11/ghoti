@@ -1,6 +1,5 @@
 #include "sema/analysis/c_header.hh"
-#include "target/layout.hh"
-#include "target/triple.hh"
+#include "target/info.hh"
 
 #include <algorithm>
 #include <array>
@@ -182,10 +181,9 @@ field_name_nodes(const ast::AST& tree, const Fields& written, stdx::option<ast::
 } // namespace
 
 c_header_writer::c_header_writer(compilation& comp)
-    : comp_{comp}, layout_{target::type_layout::resolve(comp.ctx().target_opts.triple_str)},
-      c_longdouble_bits_{
-          target::target_facts::resolve(comp.ctx().target_opts.triple_str).c_longdouble_bits} {
-    const auto facts{target::target_facts::resolve(comp.ctx().target_opts.triple_str)};
+    : comp_{comp}, layout_{comp.ctx().target_info.layout},
+      c_longdouble_bits_{comp.ctx().target_info.facts.c_longdouble_bits} {
+    const auto facts{comp.ctx().target_info.facts};
     va_list_decays_ = facts.arch == "x86_64" && facts.os != "windows" && facts.os != "uefi";
 }
 
@@ -698,7 +696,7 @@ auto c_header_writer::convention_macro(ast::calling_convention conv) -> spelled 
                                      "call; give it 'callconv(.c)'"}};
     }
     // The Win32 API's convention is C's own everywhere but on 32-bit x86
-    const auto arch{target::target_facts::resolve(comp_.ctx().target_opts.triple_str).arch};
+    const auto arch{comp_.ctx().target_info.facts.arch};
     if (conv == X86_WINAPI && arch != "x86") { return std::string{}; }
     const auto recorded{conv == X86_WINAPI ? X86_STDCALL : conv};
     if (!std::ranges::contains(conventions_, recorded)) { conventions_.emplace_back(recorded); }

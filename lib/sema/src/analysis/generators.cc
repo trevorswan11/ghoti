@@ -21,12 +21,15 @@
 #include "ast/attributes.hh"
 #include "ast/expression.hh"
 #include "ast/statement.hh"
+#include "conformance.hh"
+#include "frames.hh"
 #include "gir/builder.hh"
 #include "gir/function.hh"
 #include "gir/instruction.hh"
 #include "gir/layout.hh"
 #include "gir/place.hh"
 #include "gir/split.hh"
+#include "init.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
@@ -37,17 +40,14 @@
 #include "sema/analysis/result.hh"
 #include "sema/frame_types.hh"
 #include "sema/uir/uir.hh"
-#include "target/layout.hh"
+#include "support/diagnostic.hh"
+#include "target/info.hh"
 #include "types/conversions.hh"
 #include "types/ip/index.hh"
 #include "types/ip/pool.hh"
 #include "types/kinds.hh"
 #include "types/ownership.hh"
 #include "types/type.hh"
-#include "conformance.hh"
-#include "frames.hh"
-#include "init.hh"
-#include "support/diagnostic.hh"
 #include "unwrap.hh"
 
 namespace ghoti::sema::analysis {
@@ -280,7 +280,7 @@ auto comp::generators::analyze_generator(instance& fn, gir::function& constructo
     DISCARD(resume.add_param("cancelling", boolean));
     if (gen.context) { DISCARD(resume.add_param("cx", *gen.context)); }
     // What the frame keeps is measured to share space, but not a frame that would hold itself
-    const auto layout{target::type_layout::resolve(c_.ctx_.target_opts.triple_str)};
+    const auto layout{c_.ctx_.target_info.layout};
     const auto measure{[&](const types::type& type) -> stdx::option<gir::measured> {
         ankerl::unordered_dense::set<const types::type*> seen;
         if (holds_frame(type, *gen.frame) || !measurable(type, seen)) { return stdx::none; }

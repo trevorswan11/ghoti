@@ -9,7 +9,6 @@
 
 #include <fmt/format.h>
 #include <fmt/ranges.h>
-#include <llvm/TargetParser/Triple.h>
 #include <stdx/enum.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
@@ -29,8 +28,7 @@
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
 #include "target/asm.hh"
-#include "target/layout.hh"
-#include "target/triple.hh"
+#include "target/info.hh"
 #include "types/ip/pool.hh"
 #include "types/type.hh"
 
@@ -188,8 +186,9 @@ auto inline_asm::check_asm_form(const source& src) -> result<void> {
     }
 
     // A COFF object can't relocate a branch against a bare address, which LLVM asserts on
-    const auto triple{target::resolve_target_triple(a_.comp_.ctx().target_opts.triple_str)};
-    if (triple.isOSBinFormatCOFF() && triple.isX86()) {
+    const auto& target{a_.comp_.ctx().target_info};
+    if (target.format == target::object_format::COFF &&
+        (target.facts.arch == "x86" || target.facts.arch == "x86_64")) {
         if (const auto stmt{absolute_branch(tmpl)}) {
             return fail(src,
                         fmt::format("asm branch '{}' targets a numeric address, which a COFF "
@@ -210,7 +209,7 @@ auto inline_asm::require_register_type(types::type&     type,
     const auto kind{type.get_kind()};
     if (kind != types::type_kind::VOID_ && kind != types::type_kind::NORETURN) {
         TRY(a_.layout_ready(type, src));
-        const auto layout{target::type_layout::resolve(a_.comp_.ctx().target_opts.triple_str)};
+        const auto layout{a_.comp_.ctx().target_info.layout};
         if (gir::size_of(type, layout) != 0) { return {}; }
     }
 

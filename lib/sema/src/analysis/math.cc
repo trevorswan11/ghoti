@@ -22,6 +22,7 @@
 #include "gir/instruction.hh"
 #include "gir/layout.hh"
 #include "gir/semantics.hh"
+#include "init.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/helpers.hh"
@@ -29,20 +30,19 @@
 #include "sema/analysis/result.hh"
 #include "sema/context.hh"
 #include "sema/uir/uir.hh"
+#include "support/big_int.hh"
+#include "support/float128.hh"
+#include "support/float_math.hh"
+#include "support/int128.hh"
 #include "syntax/builtins.hh"
-#include "target/layout.hh"
+#include "target/info.hh"
+#include "types.hh"
 #include "types/conversions.hh"
 #include "types/ip/index.hh"
 #include "types/ip/pool.hh"
 #include "types/numbers.hh"
 #include "types/type.hh"
 #include "types/vectors.hh"
-#include "init.hh"
-#include "support/big_int.hh"
-#include "support/float128.hh"
-#include "support/float_math.hh"
-#include "support/int128.hh"
-#include "types.hh"
 #include "vectors.hh"
 
 namespace ghoti::sema::analysis {
@@ -976,7 +976,7 @@ auto math::buffer_view(ref arg_ref, const operand& given, u32 role, const source
     auto&      ctx{a_.comp_.ctx()};
     auto&      usize_type{a_.builtin(types::type_kind::USIZE)};
     auto&      byte_ptr{ctx.get_pointer(types::mut::MUTABLE, ctx.get_int(8, false))};
-    const auto layout{target::type_layout::resolve(ctx.target_opts.triple_str)};
+    const auto layout{ctx.target_info.layout};
     auto&      type{a_.type_of(given)};
     const auto immutable{[&] {
         if (role == MEM_VIEW_RANGE) {
