@@ -92,8 +92,7 @@ class type_translator {
         u64                  size;
         u64                  alignment;
     };
-    // Lays `element_types` out at the offsets `gir::layout` gave them, padding wherever LLVM's
-    // own alignment would put them elsewhere
+    // Lays `element_types` out at `gir::layout`'s offsets, padding where LLVM's would differ
     auto set_padded_body(llvm::StructType*            struct_ty,
                          gsl::span<llvm::Type* const> element_types,
                          const placement&             wanted,
