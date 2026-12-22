@@ -71,7 +71,7 @@ TEST_CASE("A loop's deinit panics in safe builds when a task was never finished 
         import std;
 
         const nap = async fn(ev: &mut std.async.Loop): void {
-            std.async.sleep(ev, std.time.Duration.millis(5)).await;
+            std.async.sleep(ev, std.time.Duration.from_millis(5)).await;
         };
 
         const leak = async fn(ev: &mut std.async.Loop): void {

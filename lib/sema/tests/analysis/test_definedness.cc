@@ -817,4 +817,66 @@ pub const f = fn(): i32 { return B; };
                  20);
 }
 
+TEST_CASE("A test's body is checked for undefined reads and uses after a move (#1468)") {
+    rejects_read(R"(
+test "undefined read" {
+    let x: i32 = undefined;
+    _ = x + 1;
+}
+)",
+                 3,
+                 8);
+
+    rejects_read(R"(
+const H = struct { v: i32 };
+test "use after move" {
+    let h = H{ .v = 1 };
+    let a = move h;
+    _ = a;
+    _ = h.v;
+}
+)",
+                 6,
+                 9);
+}
+
+TEST_CASE("A test that names its subject, or sits in an aggregate, has its body checked") {
+    rejects_read(R"(
+const twice = fn(n: i32): i32 { return n * 2; };
+test twice "of an undefined" {
+    let x: i32 = undefined;
+    _ = twice(x);
+}
+)",
+                 4,
+                 13);
+
+    rejects_read(R"(
+const H = struct {
+    v: i32,
+
+    test "nested" {
+        let x: i32 = undefined;
+        _ = x + 1;
+    }
+};
+)",
+                 6,
+                 12);
+}
+
+TEST_CASE("A test's body that assigns before it reads is accepted") {
+    helpers::expect_accepted(R"(
+const H = struct { v: i32 };
+test "assigned" {
+    let mut x: i32 = undefined;
+    x = 1;
+    let mut h = H{ .v = x };
+    let a = move h;
+    h = H{ .v = a.v };
+    _ = h.v;
+}
+)");
+}
+
 } // namespace ghoti::tests

@@ -357,4 +357,21 @@ pub const f = fn(): i32 {
     CHECK(codes.errors[1].get_error() == error::MOVE_ONLY_COPY);
 }
 
+TEST_CASE("A test's body can't copy a move-only value (#1468)") {
+    rejects(R"(test "copy" {
+    let c = open(1);
+    let d = c;
+    _ = &d;
+}
+)",
+            2,
+            4);
+    accepts(R"(test "move" {
+    let c = open(1);
+    let d = move c;
+    _ = d.peek();
+}
+)");
+}
+
 } // namespace ghoti::tests

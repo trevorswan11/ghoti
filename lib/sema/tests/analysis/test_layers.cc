@@ -510,7 +510,7 @@ auto check_revised(mod::overlay_loader&         loader,
                    analysis&                    whole,
                    const std::filesystem::path& shapes,
                    const std::filesystem::path& main,
-                   const std::string&           text) -> void {
+                   const std::string&           text) -> std::vector<std::string> {
     const auto sealed{whole.layer->digest()};
     REQUIRE(loader.add(shapes, text));
 
@@ -538,11 +538,13 @@ auto check_revised(mod::overlay_loader&         loader,
     REQUIRE_FALSE(revision.layer->result().misfit);
 
     analysis fresh{loader, stdx::none};
+    fresh.ctx->testing = whole.ctx->testing;
     fresh.run(std::vector{main, shapes}, stdx::none);
     INFO("revised:\n" << joined(revision.reported()));
     INFO("fresh:\n" << joined(fresh.reported()));
     CHECK(revision.reported() == fresh.reported());
     CHECK(whole.layer->digest() == sealed);
+    return fresh.reported();
 }
 
 } // namespace
@@ -589,13 +591,6 @@ TEST_CASE("A module revised inside its function bodies is analyzed again only th
                       main,
                       with(REVISED_SHAPES, "return self.side * self.side;", "return self.sides;"));
     }
-    SECTION("a test's body is checked again") {
-        check_revised(loader,
-                      whole,
-                      shapes,
-                      main,
-                      with(REVISED_SHAPES, "@assert(one.twice() == 2);", "@assert(one.thrice());"));
-    }
     SECTION("comments written around a changed body move what follows") {
         check_revised(
             loader,
@@ -615,6 +610,41 @@ TEST_CASE("A module revised inside its function bodies is analyzed again only th
                            "return n + 1;",
                            "const Pair = struct { a: i32, b: i32 };\n"
                            "    let pair = Pair{ .a = n, .b = 1 };\n    return pair.a + pair.c;"));
+    }
+}
+
+TEST_CASE("A test revised inside its body is checked again in a test build") {
+    mod::overlay_loader loader;
+    const auto          shapes{program_dir() / "revised_test_shapes.gh"};
+    const auto          main{program_dir() / "revised_test_main.gh"};
+    REQUIRE(loader.add(shapes, std::string{REVISED_SHAPES}));
+    REQUIRE(loader.add(main, with(REVISED_MAIN, "revised_shapes.gh", "revised_test_shapes.gh")));
+
+    analysis whole{loader, stdx::none};
+    whole.ctx->testing = true;
+    whole.run(std::vector{main, shapes}, stdx::none);
+    REQUIRE(whole.reported().empty());
+    whole.layer->freeze();
+
+    SECTION("a test's body is checked again") {
+        CHECK_FALSE(
+            check_revised(
+                loader,
+                whole,
+                shapes,
+                main,
+                with(REVISED_SHAPES, "@assert(one.twice() == 2);", "@assert(one.thrice());"))
+                .empty());
+    }
+    SECTION("a test's body is checked for undefined reads again") {
+        CHECK_FALSE(check_revised(loader,
+                                  whole,
+                                  shapes,
+                                  main,
+                                  with(REVISED_SHAPES,
+                                       "@assert(one.twice() == 2);",
+                                       "let x: i32 = undefined; @assert(one.twice() == x);"))
+                        .empty());
     }
 }
 
