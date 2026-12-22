@@ -58,6 +58,8 @@ class type_translator {
     [[nodiscard]] auto union_layout_of(const types::type& type) -> gir::union_layout;
     // The target's layout table: the module's triple, or the host's while it has none
     [[nodiscard]] auto target_layout() const -> target::type_layout;
+    // `--randomize-layout`'s seed, which the layout table carries to every layout question
+    auto set_layout_seed(stdx::option<u64> seed) noexcept -> void { layout_seed_ = seed; }
     [[nodiscard]] auto ptr_bits() const -> u32 {
         return static_cast<u32>(target_layout().ptr_bytes * 8);
     }
@@ -119,6 +121,7 @@ class type_translator {
     aggregate_identity_cache_t union_identity_cache_;
 
     padded_struct_map                                                  padded_structs_;
+    stdx::option<u64>                                                   layout_seed_{};
     union_member_map                                                   union_members_;
     ankerl::unordered_dense::map<const types::type*, gir::union_layout> union_layouts_;
 };

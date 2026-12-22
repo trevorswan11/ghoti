@@ -205,12 +205,43 @@ auto add_mode_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void
         ->default_val(opts.mode);
 }
 
+namespace {
+
+[[nodiscard]] auto drawn_seed() -> u64 {
+    std::random_device device;
+    return (u64{device()} << 32U) | u64{device()};
+}
+
+// A seed written in decimal or `0x` hex
+[[nodiscard]] auto written_seed(std::string_view raw) -> stdx::option<u64> {
+    const bool hex{raw.starts_with("0x") || raw.starts_with("0X")};
+    return string_utils::parse_int<u64>(hex ? raw.substr(2) : raw, hex ? u8{16} : u8{10});
+}
+
+} // namespace
+
+auto layout_seed_of(std::string_view raw, std::ostream& error_stream)
+    -> stdx::result<stdx::option<u64>, clap::error> {
+    if (raw.empty()) { return stdx::option<u64>{}; }
+    if (raw == "random") {
+        const auto seed{drawn_seed()};
+        clap::information(error_stream,
+                          fmt::format("info: the layout seed is {0}; pass "
+                                      "`--randomize-layout={0}` to repeat this build",
+                                      seed));
+        return stdx::option<u64>{seed};
+    }
+    if (const auto seed{written_seed(raw)}) { return stdx::option<u64>{*seed}; }
+    return clap::fatal(error_stream,
+                       fmt::format("invalid layout seed '{}'; expected a number or 'random'", raw),
+                       clap::error::INVALID_LAYOUT_SEED);
+}
+
 auto comptime_seed_of(std::string_view raw, std::ostream& error_stream)
     -> stdx::result<u64, clap::error> {
     if (raw.empty()) { return sema::DEFAULT_COMPTIME_SEED; }
     if (raw == "random") {
-        std::random_device device;
-        const auto         seed{(u64{device()} << 32U) | u64{device()}};
+        const auto seed{drawn_seed()};
         clap::information(
             error_stream,
             fmt::format("info: the compile-time seed is {0}; pass `--comptime-seed {0}` "
@@ -219,11 +250,7 @@ auto comptime_seed_of(std::string_view raw, std::ostream& error_stream)
         return seed;
     }
 
-    const bool hex{raw.starts_with("0x") || raw.starts_with("0X")};
-    if (const auto seed{
-            string_utils::parse_int<u64>(hex ? raw.substr(2) : raw, hex ? u8{16} : u8{10})}) {
-        return *seed;
-    }
+    if (const auto seed{written_seed(raw)}) { return *seed; }
     return clap::fatal(
         error_stream,
         fmt::format("invalid compile-time seed '{}'; expected a number or 'random'", raw),
@@ -237,6 +264,11 @@ auto add_policy_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> v
                      "The seed `@comptimeSeed()` gives compile-time code: a number, or 'random' "
                      "to draw one and print it")
         ->type_name("N|random");
+    subcmd->add_flag("--randomize-layout{random}",
+                     opts.randomize_layout,
+                     "Shuffles the fields of every default-layout struct, tuple and closure from "
+                     "a seed, to find code that depends on their order: '=N', or bare to draw "
+                     "one and print it");
     subcmd->add_option("-W,--warning",
                        opts.warnings,
                        fmt::format("How a warning is reported, as '<warning>=warn|error|ignore'. "
@@ -372,6 +404,7 @@ auto options::process_raw(const raw_options&   raw,
     }
     opt_opts.level = mode_opt_level(*mode);
     const auto comptime_seed{TRY(comptime_seed_of(raw.comptime_seed, error_stream))};
+    const auto layout_seed{TRY(layout_seed_of(raw.randomize_layout, error_stream))};
     // Only a linked image is optimized across its inputs, and only when it is optimized at all
     const bool links{type == codegen::output_type::EXECUTABLE ||
                      type == codegen::output_type::DYNAMIC_LIBRARY};
@@ -541,6 +574,7 @@ auto options::process_raw(const raw_options&   raw,
         .warnings          = std::move(*warnings),
         .error_limit       = error_limit_of(raw.error_limit),
         .comptime_seed     = comptime_seed,
+        .layout_seed       = layout_seed,
         .output_explicit   = !raw.output.empty(),
         .emit_gir_path     = std::move(emit_gir_path),
         .emit_llvm_ir_path = std::move(emit_llvm_ir_path),
@@ -584,6 +618,7 @@ compilation::compilation(options& opts, std::ostream& error_stream)
     ctx_.declared_features = opts_.declared_features;
     ctx_.build_mode        = opts_.mode;
     ctx_.comptime_seed     = opts_.comptime_seed;
+    ctx_.target_info.layout.layout_seed = opts_.layout_seed;
     if (opts_.emit_h_path) { ctx_.c_header_name = opts_.emit_h_path->filename().string(); }
     ctx_.c_header_shared = opts_.dynamic;
     manager_.set_error_limit(opts_.error_limit);

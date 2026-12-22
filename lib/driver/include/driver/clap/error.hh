@@ -29,6 +29,7 @@ enum class error : u64 {
     SCRIPT_FAILED,
     C_SOURCE_FAILED,
     INVALID_COMPTIME_SEED,
+    INVALID_LAYOUT_SEED,
 };
 
 [[nodiscard]] auto fatal(std::ostream& os, std::string message, error code) -> stdx::err<error>;

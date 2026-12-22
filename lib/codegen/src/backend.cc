@@ -320,6 +320,7 @@ auto backend::emit_llvm_ir(gir::module_t&           gir_module,
     -> stdx::result<stdx::box<llvm::Module>, diagnostic> {
     PROFILE_FUNCTION();
     llvm_lowering lowering{context, gir_module.get_ast_module().path.string()};
+    lowering.types().set_layout_seed(ctx_.target_info.layout.layout_seed);
     if (options.target_machine) {
         configure_module_for_target(lowering.module(), *options.target_machine);
     }
@@ -345,6 +346,7 @@ auto backend::emit_llvm_ir_executable(gir::module_t&           gir_module,
     roots.emplace_back(effective_main_name);
     gir_module.prune_unreachable(roots);
     llvm_lowering lowering{context, gir_module.get_ast_module().path.string()};
+    lowering.types().set_layout_seed(ctx_.target_info.layout.layout_seed);
     if (options.target_machine) {
         const llvm::Triple triple{options.target_machine->getTargetTriple()};
         TRY(check_freestanding_entry(triple, "an executable"));
@@ -372,6 +374,7 @@ auto backend::emit_llvm_ir_test_executable(gir::module_t&           gir_module,
     PROFILE_FUNCTION();
     prune_to_test_reachable(gir_module);
     llvm_lowering lowering{context, gir_module.get_ast_module().path.string()};
+    lowering.types().set_layout_seed(ctx_.target_info.layout.layout_seed);
     if (options.target_machine) {
         const llvm::Triple triple{options.target_machine->getTargetTriple()};
         TRY(check_freestanding_entry(triple, "a test executable"));

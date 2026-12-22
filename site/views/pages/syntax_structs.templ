@@ -31,6 +31,7 @@ templ SyntaxStructsPage() {
 			<ul>
 				<li><code>{ "@[layout(.declared)]" }</code> on a struct declaration keeps its fields in declaration order with ghoti's own alignment rules, allowing any field type, for code that depends on where its fields sit: <code>{ "@[layout(.declared)] const Header = struct { tag: u8, len: u64 };" }</code></li>
 				<li><code>{ "builtin.StructLayout" }</code> names every layout, and is what <code>{ "@typeInfo(T).struct.layout" }</code> reports and <code>{ "@Struct" }</code> takes: <code>.auto</code>, <code>.declared</code>, <code>.extern</code>, <code>.packed</code> and <code>.extern_packed</code></li>
+				<li><code>--randomize-layout[=N]</code> shuffles every default-layout struct's fields from a seed instead, to find code that depends on their order; given bare, it draws a seed and prints it so the build can be repeated</li>
 			</ul>
 		</li>
 		<li>

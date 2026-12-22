@@ -46,6 +46,7 @@ auto configure(sema::context& ctx, const analysis_settings& settings) -> void {
     ctx.eval_step_limit = settings.eval_step_limit;
     ctx.comptime_seed   = settings.comptime_seed;
     ctx.set_target_options(settings.target_opts);
+    ctx.target_info.layout.layout_seed = settings.layout_seed;
     ctx.runtime_safety  = settings.runtime_safety;
 }
 

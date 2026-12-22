@@ -6,6 +6,7 @@
 #include <functional>
 #include <numeric>
 #include <ranges>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -92,14 +93,49 @@ namespace {
     return types::vector_bits(vec, static_cast<u32>(layout.ptr_bytes) * 8);
 }
 
-// Field indices in memory order: by alignment, largest first and stable, where `reorder` allows
-[[nodiscard]] auto memory_order(gsl::span<const usize> aligns, bool reorder) -> std::vector<usize> {
+// A seed for one aggregate's shuffle, mixing the layout seed with what identifies the aggregate
+[[nodiscard]] constexpr auto mix(u64 seed, u64 value) noexcept -> u64 {
+    u64 z{seed ^ (value + 0x9E3779B97F4A7C15ULL + (seed << 6U) + (seed >> 2U))};
+    z = (z ^ (z >> 30U)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27U)) * 0x94D049BB133111EBULL;
+    return z ^ (z >> 31U);
+}
+
+[[nodiscard]] auto name_hash(std::string_view name) noexcept -> u64 {
+    u64 hash{0xCBF29CE484222325ULL};
+    for (const auto c : name) { hash = (hash ^ static_cast<u8>(c)) * 0x100000001B3ULL; }
+    return hash;
+}
+
+// Field indices in memory order: by alignment, or shuffled from a seed, where `reorder` allows
+[[nodiscard]] auto memory_order(gsl::span<const usize> aligns,
+                                bool                   reorder,
+                                stdx::option<u64>      shuffle = stdx::none) -> std::vector<usize> {
     std::vector<usize> order(aligns.size());
     std::iota(order.begin(), order.end(), usize{0});
-    if (reorder) {
+    if (!reorder) { return order; }
+    if (!shuffle) {
         std::ranges::stable_sort(order, std::greater{}, [&](usize i) { return aligns[i]; });
+        return order;
+    }
+    u64 state{*shuffle};
+    for (usize i{order.size()}; i > 1; --i) {
+        state = mix(state, i);
+        std::swap(order[i - 1], order[state % i]);
     }
     return order;
+}
+
+// The shuffle seed for an aggregate whose fields are `names` and `aligns`, when layouts are random
+[[nodiscard]] auto shuffle_seed(const target::type_layout& layout,
+                                gsl::span<const usize>     aligns,
+                                const auto&                name_at) -> stdx::option<u64> {
+    if (!layout.layout_seed) { return stdx::none; }
+    u64 seed{mix(*layout.layout_seed, aligns.size())};
+    for (usize i{0}; i < aligns.size(); ++i) {
+        seed = mix(mix(seed, aligns[i]), name_hash(name_at(i)));
+    }
+    return seed;
 }
 
 // Each field's offset, by declaration index, placing them one after another in `order`
@@ -161,7 +197,10 @@ auto struct_field_offsets(const types::struct_t& st, const target::type_layout& 
     for (usize i{0}; i < st.fields.size(); ++i) {
         if (st.fields[i]) { aligns[i] = std::max<usize>(struct_field_align(st, i, layout), 1); }
     }
-    const auto order{memory_order(aligns, reorders_fields(st))};
+    const auto shuffle{shuffle_seed(layout, aligns, [&](usize i) -> std::string_view {
+        return i < st.field_names.size() ? st.field_names[i] : std::string_view{};
+    })};
+    const auto order{memory_order(aligns, reorders_fields(st), shuffle)};
     return place_in_order(order, aligns, [&](usize i) { return size_of(*st.fields[i], layout); });
 }
 
@@ -177,7 +216,9 @@ auto closure_capture_offsets(const types::closure_t& closure, const target::type
     for (const auto& capture : closure.captures) {
         aligns.emplace_back(std::max<usize>(capture_field_align(capture, layout), 1));
     }
-    return place_in_order(memory_order(aligns, true), aligns, [&](usize i) {
+    const auto shuffle{shuffle_seed(
+        layout, aligns, [&](usize i) -> std::string_view { return closure.captures[i].name; })};
+    return place_in_order(memory_order(aligns, true, shuffle), aligns, [&](usize i) {
         return capture_field_size(closure.captures[i], layout);
     });
 }

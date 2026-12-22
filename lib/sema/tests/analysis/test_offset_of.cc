@@ -1,9 +1,16 @@
+#include <algorithm>
+#include <array>
+#include <set>
+#include <string_view>
+
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
-#include "module/sema/error.hh"
+#include "helpers/analysis.hh"
+#include "helpers/analysis_run.hh"
 #include "helpers/sema.hh"
+#include "module/sema/error.hh"
 
 namespace ghoti::tests {
 
@@ -43,6 +50,35 @@ TEST_CASE("A plain struct's fields are sorted by alignment, ties in declaration 
             @assert(@sizeOf(Aligned) == 16);
         }
     )");
+}
+
+TEST_CASE("A layout seed shuffles default-layout structs, the same way for the same seed (#1383)") {
+    constexpr std::string_view source{R"(
+        const S = struct { a: u8, b: u64, c: u8, d: u16 };
+        @[layout(.declared)] const D = struct { a: u8, b: u64 };
+        const size = @sizeOf(S);
+        const a = @offsetOf(S, "a");
+        const b = @offsetOf(S, "b");
+        const c = @offsetOf(S, "c");
+        const d = @offsetOf(S, "d");
+        const declared = @offsetOf(D, "b") + @sizeOf(D);
+    )"};
+    const auto                 layout_of{[&](u64 seed) {
+        const helpers::analysis_run run{source, {.layout_seed = seed}};
+        REQUIRE(run.out().succeeded());
+        CHECK(run.int_value("declared") == 24);
+        const std::array offsets{
+            run.int_value("a"), run.int_value("b"), run.int_value("c"), run.int_value("d")};
+        CHECK(offsets[1] % 8 == 0);
+        CHECK(offsets[3] % 2 == 0);
+        CHECK(std::ranges::all_of(offsets, [&](i128 at) { return at < run.int_value("size"); }));
+        return offsets;
+    }};
+
+    std::set<std::array<i128, 4>> seen;
+    for (u64 seed{1}; seed <= 16; ++seed) { seen.insert(layout_of(seed)); }
+    CHECK(seen.size() > 1);
+    CHECK(layout_of(7) == layout_of(7));
 }
 
 TEST_CASE("`extern`, `packed` and `@[layout(.declared)]` structs keep declaration order (#1383)") {

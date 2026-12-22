@@ -115,7 +115,7 @@ pub const AtomicRmwOp = enum {
 };
 
 /// Metadata and entry point for a test executed by the test runner.
-pub const Test = struct {
+@[layout(.declared)] pub const Test = struct {
     pub name: []u8,
     pub loc: SourceLocation,
     pub func: extern fn(): bool,

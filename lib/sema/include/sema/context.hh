@@ -160,8 +160,10 @@ struct context {
 
     // Retargets the context, resolving the target `options` names again
     auto set_target_options(target::target_options options) -> void {
+        const auto seed{target_info.layout.layout_seed};
         target_opts = std::move(options);
         target_info = target::target_info::resolve(target_opts.triple_str);
+        target_info.layout.layout_seed = seed;
     }
 
     context(const context&)                          = delete;
