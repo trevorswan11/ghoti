@@ -325,6 +325,19 @@ TEST_CASE("rename reaches the calls in generic methods of a generic impl or type
         "Sink): void { for (*self) |item| { item.area(out); } }; }",
         "const Row = fn(comptime T: type): type where T: Shape { return struct { x: T, pub const "
         "send = fn(&self, out: &mut impl Sink): void { self.x.area(out); }; }; };",
+        "impl Shape for bool { pub const area = fn(&self, out: &mut impl Sink): void { let x: i32 "
+        "= "
+        "3; x.area(out); }; }",
+        "const Outer = struct { pub const send = fn(&self, x: &impl Shape, out: &mut impl Sink): "
+        "void { x.area(out); }; };",
+        "impl(n: usize) Shape for [n]i32 { pub const area = fn(&self, out: &mut impl Sink): void { "
+        "self[0].area(out); }; }",
+        "impl(n: usize) Shape for @Vector(n, i32) { pub const area = fn(&self, out: &mut impl "
+        "Sink): void { self[0].area(out); }; }",
+        "const Row = fn(comptime T: type, comptime n: usize): type where T: Shape { if comptime (n "
+        "== 0) { return struct { x: T, pub const send = fn(&self, out: &mut impl Sink): void { "
+        "self.x.area(out); }; }; } else { return struct { y: T, pub const send = fn(&self, out: "
+        "&mut impl Sink): void { self.y.area(out); }; }; } };",
         "const send = fn(x: &auto, out: &mut impl Sink): void where Child(@TypeOf(x)): Shape { "
         "x.area(out); };",
     }))};
@@ -341,6 +354,21 @@ TEST_CASE("rename reaches the calls in generic methods of a generic impl or type
     INFO(renamed.text);
     CHECK(renamed.diagnostics == 0);
     CHECK_FALSE(renamed.text.contains("area"));
+}
+
+TEST_CASE("rename reaches a generic method of an impl for an integer of any width") {
+    const auto renamed{rename_in(
+        "const Sink = interface { pub const put = fn(&mut self, x: u32): void; };\n"
+        "const Shape = interface { pub const area = fn(&self, out: &mut impl Sink): void; };\n"
+        "impl(n: u16) Shape for @Int(.unsigned, n) { pub const area = fn(&self, out: &mut impl "
+        "Sink): void { const Bits = @Int(.unsigned, n); let bits: Bits = *self; if comptime (n <= "
+        "32) { out.put(bits); } else { out.put(@truncate(bits)); } }; }\n",
+        "put",
+        "push")};
+    INFO(renamed.refusal);
+    INFO(renamed.text);
+    CHECK(renamed.diagnostics == 0);
+    CHECK_FALSE(renamed.text.contains("put"));
 }
 
 TEST_CASE("rename reaches the calls in generic code over an array of any length") {

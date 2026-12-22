@@ -403,7 +403,7 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
                                    .value_at(*comptime_value(value))
                                    .data.as<ip::aggregate_value>()
                                    .elements.size()};
-                const auto wanted{TRY(known_length(*arr))};
+                const auto wanted{TRY(known_length(arr->len))};
                 if (len != wanted) {
                     return comp_.report(u_,
                                         src,
@@ -1004,7 +1004,7 @@ auto analyzer::slice_of_array(const gir::value& address, types::type& from) -> r
     auto&       ptr_type{ctx.get_pointer(mut, arr.underlying)};
     auto&       slice_type{ctx.get_slice(mut, arr.null_terminated, arr.underlying)};
     const auto  elem0{builder_.emit_get_element_ptr(address, {usize_constant(0)}, ptr_type)};
-    return assemble_slice(gir::value{elem0, ptr_type}, length_constant(arr), slice_type);
+    return assemble_slice(gir::value{elem0, ptr_type}, length_constant(arr.len), slice_type);
 }
 
 auto analyzer::assemble_slice(const gir::value& ptr, const gir::value& len, types::type& slice_type)

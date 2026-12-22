@@ -3271,7 +3271,7 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
         case syntax::builtin_t::SRC: {
             ASSERT(inst.type, "@src must carry its SourceLocation result type");
             ASSERT(inst.operands.size() >= 3, "@src expects [file, line, column] operands");
-            auto* struct_ty{llvm::cast<llvm::StructType>(types_.translate(*inst.type))};
+            auto*      struct_ty{llvm::cast<llvm::StructType>(types_.translate(*inst.type))};
             const auto path{inst.operands[0].literal_opt<std::string>(constants())};
             ASSERT(path, "@src names its file");
             return location_value(struct_ty,

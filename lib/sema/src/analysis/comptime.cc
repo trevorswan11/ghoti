@@ -19,6 +19,7 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "bounded_bodies.hh"
 #include "entry.hh"
 #include "frames.hh"
 #include "gir/instruction.hh"
@@ -100,13 +101,26 @@ auto compilation::call_comptime(const unit&            caller,
     comptime_read_[fn.owner->source.get()].emplace(name);
     memo_key key{.fn = &fn, .args = std::move(args)};
 
+    // A failed call given a value a check leaves unknown has a result the check doesn't know either
+    const auto unknown_result{[&](const std::vector<ip::index>& given) -> result<operand> {
+        const auto kind{fn.return_type->get_kind()};
+        const bool typed{types::is_value_type(kind) || types::is_comptime_numeric(kind)};
+        if (!checking_bounds() || (!typed && kind != types::type_kind::TYPE) ||
+            std::ranges::none_of(given, [&](ip::index arg) {
+                return known_is<ip::undefined_value>(constants(), arg);
+            })) {
+            return stdx::err{stop::POISON};
+        }
+        return operand{comp::bounded_bodies{*this}.unknown_of(*fn.return_type)};
+    }};
+
     // A call given compile-time memory may read what was stored there since, or resume a frame
     const bool borrows{std::ranges::any_of(key.args, [&](ip::index arg) {
         return holds_memory(constants(), arg) || comp::frames{*this}.holds_comptime_frame(arg);
     })};
     if (const auto found{memo_.find(key)}; !borrows && found != memo_.end()) {
         const auto& memo{found->second};
-        if (!memo.value) { return stdx::err{stop::POISON}; }
+        if (!memo.value) { return unknown_result(key.args); }
         if (memo.differs_at_runtime) {
             if (folds_for_runtime_) { return needs_runtime(caller, src); }
             note_differs_at_runtime();
@@ -142,6 +156,9 @@ auto compilation::call_comptime(const unit&            caller,
     const bool holds_heap{returned && (holds_heap_memory(*returned) ||
                                        comp::frames{*this}.holds_comptime_frame(*returned))};
 
+    const bool failed{!value && value.error() == stop::POISON};
+    auto       settled{failed ? unknown_result(key.args) : value};
+
     // A call that needed a runtime value or stopped early is retried by its next use
     if (!impure && !borrows && !holds_heap && (value || value.error() == stop::POISON)) {
         memo_.emplace(std::move(key),
@@ -149,7 +166,7 @@ auto compilation::call_comptime(const unit&            caller,
                                  .differs_at_runtime = differs_at_runtime});
     }
 
-    return value;
+    return settled;
 }
 
 auto compilation::new_alloc(const comptime_alloc& alloc) -> comptime_place {

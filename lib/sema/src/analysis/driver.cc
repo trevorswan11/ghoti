@@ -82,12 +82,13 @@ constexpr usize DEFAULT_RECURSION_LIMIT{256};
 
 } // namespace
 
-compilation::compilation(sema::context& ctx, const program& prog, const analyze_options& opts)
-    : ctx_{ctx}, prog_{prog}, opts_{opts}, gir_{*prog.root, ctx.arena, ctx.pool.intern()},
-      ptr_bits_{ctx.target_info.facts.ptr_bits}, limits_{.recursion  = DEFAULT_RECURSION_LIMIT,
-                                                         .unroll     = ctx.eval_unroll_limit,
-                                                         .steps      = ctx.eval_step_limit,
-                                                         .heap_bytes = ctx.eval_heap_limit},
+compilation::compilation(sema::context& ctx, const program& prog, analyze_options opts)
+    : ctx_{ctx}, prog_{prog}, opts_{std::move(opts)},
+      gir_{*prog.root, ctx.arena, ctx.pool.intern()}, ptr_bits_{ctx.target_info.facts.ptr_bits},
+      limits_{.recursion  = DEFAULT_RECURSION_LIMIT,
+              .unroll     = ctx.eval_unroll_limit,
+              .steps      = ctx.eval_step_limit,
+              .heap_bytes = ctx.eval_heap_limit},
       nominal_base_{ctx.nominals_declared} {
     // The builtin types are resolved when the prelude is injected
     ctx_.inject_prelude();
@@ -102,11 +103,11 @@ compilation::compilation(sema::context& ctx, const program& prog, const analyze_
     prelude_unit_.emplace(add_unit(builtin_mod, prelude_->uir).index);
 }
 
-compilation::compilation(sema::context&         ctx,
-                         const program&         prog,
-                         const analyze_options& opts,
-                         const compilation&     parent)
-    : ctx_{ctx}, prog_{prog}, opts_{opts}, units_{parent.units_}, decls_{parent.decls_},
+compilation::compilation(sema::context&     ctx,
+                         const program&     prog,
+                         analyze_options    opts,
+                         const compilation& parent)
+    : ctx_{ctx}, prog_{prog}, opts_{std::move(opts)}, units_{parent.units_}, decls_{parent.decls_},
       instances_{parent.instances_}, generators_{parent.generators_},
       closure_bodies_{parent.closure_bodies_}, closure_generics_{parent.closure_generics_},
       const_functions_{parent.const_functions_}, plain_functions_{parent.plain_functions_},
@@ -777,7 +778,7 @@ auto compilation::value_id_of(const generic_fn& g) const -> u32 {
     return here != sealed_values_.end() ? here->second.id : g.value_id;
 }
 
-auto compilation::is_deferred_error(const unit& u, const decl& d) const -> bool {
+auto compilation::is_deferred_error(const unit& u, const decl& d) -> bool {
     if (!d.value_body) { return false; }
     const auto& m{*u.uir};
     const auto  body{m.body(d.value_body)};
@@ -793,7 +794,7 @@ auto compilation::is_deferred_error(const unit& u, const decl& d) const -> bool 
            static_cast<syntax::builtin_t>(rec.u32_field()) == syntax::builtin_t::COMPILE_ERROR;
 }
 
-auto compilation::deferred_error_message(const unit& u, const decl& d) const -> std::string {
+auto compilation::deferred_error_message(const unit& u, const decl& d) -> std::string {
     const auto    body{u.uir->body(d.value_body)};
     const auto    call{*as_inst(u.uir->data_of(body.back()).un.operand)};
     record_reader rec{*u.uir, u.uir->data_of(call).pl.extra};
@@ -931,6 +932,7 @@ auto compilation::infer_peer_return(instance& fn) -> result<void> {
 
     if (types.empty()) { return {}; }
     std::vector<sema::peer_operand> peers;
+    peers.reserve(types.size());
     for (const auto type : types) { peers.emplace_back<sema::peer_operand>({.type = type}); }
     const auto peer{sema::peer_type(ctx_, peers)};
     if (!peer) { return {}; }
@@ -1127,7 +1129,7 @@ auto compilation::mark_root_items() -> void {
         [&](const gir::global_decl& g) { return root_globals_.contains(g.name); });
 }
 
-auto compilation::qualified_name(const instance& fn) const -> std::string {
+auto compilation::qualified_name(const instance& fn) -> std::string {
     const auto& owner{*fn.owner};
     const auto  path{owner.source->path};
     // The compiler's own module has no file to be named after
@@ -1285,11 +1287,11 @@ auto compilation::report_log(const unit& u, const source& src, std::string messa
     logs_.emplace_back(std::move(log));
 }
 
-auto compilation::location_of(const unit& u, const source& src) const -> source_location {
+auto compilation::location_of(const unit& u, const source& src) -> source_location {
     return src.visit([&](const auto& id) { return u.source->ast.location_of(id); });
 }
 
-auto compilation::span_of(const unit& u, const source& src) const -> source_span {
+auto compilation::span_of(const unit& u, const source& src) -> source_span {
     return src.visit([&](const auto& id) {
         return source_span{u.source->ast.location_of(id), u.source->ast.end_location_of(id)};
     });

@@ -801,7 +801,9 @@ auto analyzer::bit_width(const types::type& t) const -> stdx::option<u64> {
         const auto lane{vec->underlying.get_kind() == types::type_kind::BOOL
                             ? stdx::option<u64>{1}
                             : bit_width(vec->underlying)};
-        return lane.transform([&](u64 bits) { return bits * vec->len; });
+        const auto len{vec->len.known()};
+        if (!lane || !len) { return stdx::none; }
+        return *lane * *len;
     }
 
     if (!has_fixed_bit_layout(t)) { return stdx::none; }
@@ -855,7 +857,8 @@ auto analyzer::bits_of(ip::index value, const types::type& type, const source& s
         const auto  width{lane.get_kind() == types::type_kind::BOOL ? u64{1} : *bit_width(lane)};
         const auto  agg{data.as_opt<ip::aggregate_value>()};
         big_int     out{};
-        for (usize i{0}; i < vec->len; ++i) {
+        const auto  len{TRY(known_length(vec->len))};
+        for (usize i{0}; i < len; ++i) {
             if (!agg || i >= agg->elements.size() || !agg->elements[i]) {
                 return comp_.report(u_,
                                     src,
@@ -864,7 +867,7 @@ auto analyzer::bits_of(ip::index value, const types::type& type, const source& s
             }
 
             const auto bits{bit_pattern(TRY(bits_of(*agg->elements[i], lane, src)), width)};
-            out = out | bits.shl(lane_offset(i, vec->len, width));
+            out = out | bits.shl(lane_offset(i, len, width));
         }
         return out;
     }
@@ -872,7 +875,7 @@ auto analyzer::bits_of(ip::index value, const types::type& type, const source& s
     // An array is stored element after element, so it reads like a vector of them
     if (const auto arr{type.get_data().as_opt<types::array>()}) {
         const auto width{*bit_width(arr->underlying)};
-        const auto len{TRY(known_length(*arr))};
+        const auto len{TRY(known_length(arr->len))};
         const auto agg{data.as_opt<ip::aggregate_value>()};
         const auto text{data.as_opt<std::string>()};
         big_int    out{};
@@ -960,8 +963,9 @@ auto analyzer::value_of_bits(const big_int& bits, types::type& type, const sourc
         auto&      lane{vec->underlying};
         const auto width{lane.get_kind() == types::type_kind::BOOL ? u64{1} : *bit_width(lane)};
         std::vector<stdx::option<ip::index>> lanes;
-        for (usize i{0}; i < vec->len; ++i) {
-            const auto at{extract(bits, lane_offset(i, vec->len, width), width)};
+        const auto                           len{TRY(known_length(vec->len))};
+        for (usize i{0}; i < len; ++i) {
+            const auto at{extract(bits, lane_offset(i, len, width), width)};
             lanes.emplace_back(TRY(value_of_bits(at, lane, src)));
         }
         return pool.intern(ip::aggregate_value{std::move(lanes)}, type);
@@ -969,7 +973,7 @@ auto analyzer::value_of_bits(const big_int& bits, types::type& type, const sourc
 
     if (const auto arr{type.get_data().as_opt<types::array>()}) {
         const auto                           width{*bit_width(arr->underlying)};
-        const auto                           len{TRY(known_length(*arr))};
+        const auto                           len{TRY(known_length(arr->len))};
         std::vector<stdx::option<ip::index>> elements;
         for (usize i{0}; i < len; ++i) {
             const auto at{extract(bits, lane_offset(i, len, width), width)};
@@ -1348,6 +1352,15 @@ auto analyzer::unary_cast(inst_id inst, builtin_t which, ref operand_ref) -> res
         const auto folded{known || is_comptime() ? known : speculated_value(operand_ref, src)};
         if (folded) {
             const auto& v{pool.value_at(*folded)};
+            if (v.data.is<ip::undefined_value>()) {
+                if (comp_.checking_bounds()) {
+                    return pool.intern(ip::undefined_value{}, *backing);
+                }
+                return comp_.report(u_,
+                                    src,
+                                    sema::error::COMPTIME_EVALUATION_FAILED,
+                                    "`@backingInt` can't read an undefined value at compile time");
+            }
             if (const auto exact{int_of(v)}; exact && from.get_kind() == types::type_kind::ENUM) {
                 return intern_int(pool, *exact, *backing);
             }
@@ -1362,7 +1375,7 @@ auto analyzer::unary_cast(inst_id inst, builtin_t which, ref operand_ref) -> res
             }
 
             // A bit-packed value's backing integer is its bits
-            if (is_bit_packed(from) && !v.data.is<ip::undefined_value>()) {
+            if (is_bit_packed(from)) {
                 const auto bits{TRY(bits_of(*folded, from, src))};
                 const auto domain{domain_of(*backing)};
                 return intern_int(pool, wrap_int(bits, domain.bits, domain.is_signed), *backing);

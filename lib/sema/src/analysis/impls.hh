@@ -42,6 +42,8 @@ class impls {
     auto register_impl(const unit& u, decl_id decl) -> void;
     // Analyzes a plain impl's members, which are roots as every non-generic declaration is
     auto analyze_impl_roots(const unit& u, decl_id decl) -> void;
+    // Queues the defaults a type's derived impls take, those generic themselves, for their check
+    auto note_derived_defaults(types::type& target) -> void;
     // The generic `I.f` is as a value, one per interface method
     [[nodiscard]] auto interface_dispatcher(nominal& iface, std::string_view name) -> generic_fn&;
     // `impls_naming` for member lookup in `user`, ignoring impls from other co-analyzed programs
@@ -138,6 +140,12 @@ class impls {
     // The `Skip` marker that leaves a field out of a derive of `iface`
     [[nodiscard]] auto skip_marker_for(types::type& iface, const unit& u, const source& at)
         -> result<gsl::not_null<types::type*>>;
+    // Resolves each default `impl` leaves to its interface, queueing the generic ones
+    auto analyze_defaults(impl_instance& impl) -> void;
+    // An impl of a target built from values a check leaves unknown, as `@Int(s, n)` is
+    [[nodiscard]] auto
+    impl_over_unknown(const impl_entry& entry, types::type& target, std::vector<ip::index> params)
+        -> result<gsl::not_null<impl_instance*>>;
     // The stand-in check of a parameterized impl's written methods
     [[nodiscard]] auto bounded_impl_methods(const impl_entry& entry) -> result<void>;
     // Bounds an impl's stand-ins by its `where` clause, and tells whether any is bounded

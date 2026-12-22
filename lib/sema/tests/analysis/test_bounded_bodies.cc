@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <string_view>
 #include <vector>
 
@@ -430,6 +431,151 @@ TEST_CASE("a compile-time branch on an undefined bool is reported") {
         "const b: bool = undefined;\npub const main = fn(): i32 {{ {} return 0; }};", branch)};
     REQUIRE_FALSE(run.out().diagnostics.empty());
     CHECK(run.out().diagnostics.begin()->get_error() == sema::error::COMPTIME_EVALUATION_FAILED);
+}
+
+TEST_CASE("a generic method of a plain impl or type is held to its own bounds") {
+    auto lines{exceeded_lines(R"(
+        const Sink = interface { pub const put = fn(&mut self, x: i32): void; };
+        const Sends = interface {
+            pub const send = fn(&self, out: &mut impl Sink): void;
+            pub const twice = fn(&self, out: &mut impl Sink): void { out.again(); };
+        };
+        const Pair = struct {
+            a: i32,
+            pub const each = fn(&self, out: &mut impl Sink): void { out.put(self.a); out.flush(); };
+            pub const Inner = struct {
+                b: i32,
+                pub const one = fn(&self, out: &mut impl Sink): void { out.stop(); };
+            };
+        };
+        impl Sends for Pair {
+            pub const send = fn(&self, out: &mut impl Sink): void { out.close(); };
+        }
+        impl Sends for i32 {
+            pub const send = fn(&self, out: &mut impl Sink): void { out.put(*self); };
+        }
+    )")};
+    // The default both impls take is reported once
+    std::ranges::sort(lines);
+    CHECK(lines == std::vector<usize>{4, 8, 11, 15});
+}
+
+TEST_CASE("a duck-typed type constructor's methods with bounds are held to those alone") {
+    CHECK(exceeded_lines(R"(
+        const Sink = interface { pub const put = fn(&mut self, x: i32): void; };
+        const Box = fn(comptime T: type): type {
+            return struct {
+                x: T,
+                pub const plain = fn(&self): i32 { return self.x.anything(); };
+                pub const send = fn(&self, out: &mut impl Sink): void {
+                    out.put(self.x.anything());
+                    out.flush();
+                };
+            };
+        };
+    )") == std::vector<usize>{8});
+}
+
+TEST_CASE("a type declared inside a checked type has its methods checked") {
+    CHECK(exceeded_lines(R"(
+        const Sized = interface { pub const area = fn(&self): i32; };
+        const Box = fn(comptime T: type): type where T: Sized {
+            return struct {
+                x: T,
+                pub const View = struct {
+                    x: &T,
+                    pub const good = fn(&self): i32 { return self.x.area(); };
+                    pub const bad = fn(&self): i32 { return self.x.missing(); };
+                };
+            };
+        };
+    )") == std::vector<usize>{8});
+}
+
+TEST_CASE("a vector of any length is checked like an array") {
+    const auto lines{exceeded_lines(R"(
+        const Sized = interface { pub const area = fn(&self): i32; };
+        const total = fn(comptime T: type, comptime n: usize, x: T, v: @Vector(n, i32)): i32 where T: Sized {
+            let doubled = v +% v;
+            let picked: @Vector(n, i32) = @select(doubled > v, doubled, @splat(1));
+            let sum = @reduce(.add, picked) + picked[0];
+            if comptime (n > 4) { return x.missing(); }
+            return sum + x.area() + x.missing();
+        };
+        impl(n: usize) Sized for @Vector(n, i32) {
+            pub const area = fn(&self): i32 { return @reduce(.add, *self); };
+        }
+        const use = fn(comptime n: usize, v: @Vector(n, i32)): i32 { return v.area(); };
+        pub const main = fn(): i32 { return use(4, @splat(2)); };
+    )")};
+    CHECK(lines == std::vector<usize>{7});
+}
+
+TEST_CASE("a type constructor that branches on an unknown length is judged past the branch") {
+    const auto branch{GENERATE(values<std::string_view>({
+        "if comptime (n == 0) { return struct { x: T, pub const f = fn(&self): i32 { return "
+        "self.x.missing(); }; }; }",
+        "if (n == 0) { return struct { x: T, pub const f = fn(&self): i32 { return "
+        "self.x.missing(); }; }; }",
+        "const Len = if comptime (n > 4) u16 else u8;",
+        "let mut cap: usize = 1; while (cap < n) { cap *= 2; }",
+        "let mut cap: usize = 1; for (0..n) |i| { cap += i; }",
+        "let mut big = false; if comptime (n > 4) { big = true; }",
+        "const cap = match comptime (n) { 0 => @as(usize, 1), _ => n };",
+        "const cap = down(n);",
+    }))};
+    INFO(branch);
+    CHECK(exceeded_lines(fmt::format(R"(
+        const Sized = interface {{ pub const area = fn(&self): i32; }};
+        const down = fn(comptime k: usize): usize {{ if (k == 0) {{ return 0; }} return down(k - 1); }};
+        const Box = fn(comptime T: type, comptime n: usize): type where T: Sized {{
+            {}
+            return struct {{
+                items: [n]T,
+                pub const good = fn(&self): i32 {{ return self.items[0].area(); }};
+                pub const bad = fn(&self): i32 {{ return self.items[0].missing(); }};
+            }};
+        }};
+    )",
+                                     branch)) == std::vector<usize>{8});
+}
+
+TEST_CASE("a value an undecided branch may have changed isn't judged on") {
+    CHECK(exceeded_lines(R"(
+        const Sized = interface { pub const area = fn(&self): i32; };
+        const Box = fn(comptime T: type, comptime n: usize): type where T: Sized {
+            let mut small = false;
+            if comptime (n < 4) { small = true; }
+            const is_small = small;
+            return struct {
+                x: T,
+                pub const f = fn(&self): i32 {
+                    if comptime (is_small) { return self.x.missing(); }
+                    return self.x.area();
+                };
+            };
+        };
+    )")
+              .empty());
+}
+
+TEST_CASE("an argument to a bounded type's method meets the bounds the interface gives it") {
+    CHECK(exceeded_lines(R"(
+        const Sink = interface { pub const put = fn(&mut self, x: i32): void; };
+        const Sends = interface { pub const send = fn(&self, out: &mut impl Sink): void; };
+        const good = fn(comptime T: type, x: T, out: &mut impl Sink): void where T: Sends { x.send(out); };
+        const bad = fn(comptime T: type, x: T, out: &mut impl Sends): void where T: Sends { x.send(out); };
+    )") == std::vector<usize>{4});
+}
+
+TEST_CASE("reading the backing integer of an undefined enum is an error") {
+    const auto run{helpers::analyze_rejected(R"(
+        const E = enum { a, b };
+        const e: E = undefined;
+        const n = @backingInt(e);
+        pub const main = fn(): i32 { return @intCast(n); };
+    )")};
+    CHECK(run.codes() == std::vector{sema::error::COMPTIME_EVALUATION_FAILED});
 }
 
 } // namespace ghoti::tests

@@ -590,7 +590,7 @@ auto analyzer::materialize(comptime_contents& node, types::type& type) -> ip::in
         }
         types.assign(len, arr->underlying);
     } else if (const auto vec{type.get_data().as_opt<types::vector>()}) {
-        types.assign(vec->len, vec->underlying);
+        types.assign(vec->len.known().value_or(0), vec->underlying);
     } else if (const auto st{type.get_data().as_opt<types::struct_t>()}) {
         types.assign(st->fields.begin(), st->fields.end());
     } else {
@@ -894,7 +894,7 @@ auto analyzer::frozen_block(u32 alloc, frozen_values& done, const source& src)
 
     auto&       type{*comp_.alloc_at(p).type};
     const auto& arr{type.get_data().as<types::array>()};
-    const auto  len{TRY(known_length(arr))};
+    const auto  len{TRY(known_length(arr.len))};
     if (len > MAX_MATERIALIZED_ELEMENTS) {
         return comp_.report(u_,
                             src,
@@ -1288,7 +1288,7 @@ auto analyzer::with_length(ip::index slice, ip::index len, const source& src) ->
 
         const auto at{memory->is_recast ? stdx::none : TRY(memory_place(operand{slice}, src))};
         const auto arr{at ? type_of(operand{*at}).get_data().as_opt<types::array>() : stdx::none};
-        const auto room{arr ? TRY(known_length(*arr)) - memory->offset : u64{0}};
+        const auto room{arr ? TRY(known_length(arr->len)) - memory->offset : u64{0}};
         if (arr && *small > room) {
             return comp_.report(u_,
                                 src,
@@ -1440,9 +1440,9 @@ auto analyzer::with_element(stdx::option<ip::index>        current,
     // Each element's type, from the array or struct holding them
     std::vector<stdx::option<types::type&>> types;
     if (const auto arr{type.get_data().as_opt<types::array>()}) {
-        types.assign(TRY(known_length(*arr)), arr->underlying);
+        types.assign(TRY(known_length(arr->len)), arr->underlying);
     } else if (const auto vec{type.get_data().as_opt<types::vector>()}) {
-        types.assign(vec->len, vec->underlying);
+        types.assign(TRY(known_length(vec->len)), vec->underlying);
     } else if (const auto st{type.get_data().as_opt<types::struct_t>()}) {
         types.assign(st->fields.begin(), st->fields.end());
     } else {
@@ -1536,7 +1536,7 @@ auto analyzer::comptime_elem_place(const comptime_place& p, ref index_ref, const
     }
 
     // A vector's lanes are its elements
-    const u64 len{arr ? TRY(known_length(*arr)) : usize{vec->len}};
+    const u64 len{TRY(known_length(arr ? arr->len : vec->len))};
     auto&     elem{arr ? arr->underlying : vec->underlying};
     if (*small < 0 || *small >= static_cast<i128>(len)) {
         return comp_.report(u_,

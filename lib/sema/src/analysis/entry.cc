@@ -807,9 +807,9 @@ auto entry::builtin_test_functions(const source& src) -> result<operand> {
     TRY(a_.require_runtime(src));
 
     // The table is built once every test function is known
-    auto&      ctx{a_.comp_.ctx()};
-    auto&      test_type{*TRY(a_.comp_.prelude_type("Test", a_.u_, src))};
-    auto&      tests_type{ctx.get_slice(types::mut::CONSTANT, false, test_type)};
+    auto& ctx{a_.comp_.ctx()};
+    auto& test_type{*TRY(a_.comp_.prelude_type("Test", a_.u_, src))};
+    auto& tests_type{ctx.get_slice(types::mut::CONSTANT, false, test_type)};
     a_.comp_.note_test_table(tests_type);
     const auto at{a_.builder_.emit_global_addr(std::string{gir::TEST_TABLE}, tests_type, true)};
     return gir::value{a_.builder_.emit_load(gir::value{at, tests_type}, tests_type), tests_type};

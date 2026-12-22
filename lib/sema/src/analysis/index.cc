@@ -162,15 +162,19 @@ auto lsp_index::note_value(ast::node_id decl, const operand& value) -> void {
 }
 
 auto lsp_index::note_method(const source& src, const instance& fn) -> void {
+    note_method(src, *fn.owner, fn.func, fn.decl);
+}
+
+auto lsp_index::note_method(const source& src, const unit& owner, inst_id func, decl_id decl)
+    -> void {
     if (!a_.comp_.indexing(a_.u_)) { return; }
     // An interface's default carries the interface's declaration, so its signature names it
-    const auto& owner{*fn.owner};
-    const auto  signature{owner.uir->src_of(fn.func).as_opt<ast::node_id>()};
+    const auto signature{owner.uir->src_of(func).as_opt<ast::node_id>()};
     if (signature && a_.comp_.interface_method_name(*owner.source, *signature)) {
-        note_interface_method(src, owner, fn.func);
+        note_interface_method(src, owner, func);
         return;
     }
-    note_member_decl(src, owner, fn.decl);
+    note_member_decl(src, owner, decl);
 }
 
 auto lsp_index::note_interface_method(const source& src, const unit& owner, inst_id func) -> void {

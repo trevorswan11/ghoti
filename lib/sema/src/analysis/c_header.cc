@@ -609,7 +609,7 @@ auto c_header_writer::vector_type(const types::type& type) -> spelled {
     }
 
     uses_vectors_ = true;
-    auto name{unique_name(fmt::format("Vector_{}_{}", vector.len, as_identifier(lane)))};
+    auto name{unique_name(fmt::format("Vector_{}_{}", vector.len.symbol(), as_identifier(lane)))};
     names_.emplace(&type, name);
     definitions_ += fmt::format("/// `{}`.\ntypedef {} {} __attribute__((vector_size({})));\n\n",
                                 shown(type),

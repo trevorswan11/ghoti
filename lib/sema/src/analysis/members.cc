@@ -738,7 +738,9 @@ auto analyzer::call_method(types::type&               owner,
         return values;
     }};
     if (const auto generic{member.as_opt<generic_ref>()}) {
-        auto&      g{*generic->fn};
+        auto& g{*generic->fn};
+        // Noted before an instance is made, which a check over stand-ins never does
+        lsp_index{*this}.note_method(src, *g.owner, g.func, g.decl);
         const auto how{self_modifier_of(*g.owner, g.func)};
         const auto self{how ? comp::members{comp_}.self_param_type({.self_type = g.self_type}, *how)
                             : stdx::option<types::type&>{}};

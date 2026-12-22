@@ -270,7 +270,7 @@ auto iteration::comptime_slice(ref               object_ref,
         auto&      global_type{*global->type};
         const auto arr{global_type.get_data().as_opt<types::array>()};
         if (!arr) { return a_.comp_.needs_runtime(a_.u_, src); }
-        const auto [lo, hi]{TRY(range(TRY(analyzer::known_length(*arr))))};
+        const auto [lo, hi]{TRY(range(TRY(analyzer::known_length(arr->len))))};
         // A `let mut` global's array is as writable as the global
         const auto mut{types::mut::MUTABLE};
         auto       path{global->path};
@@ -505,7 +505,7 @@ auto iteration::analyze_slice(inst_id inst) -> result<operand> {
         base_ptr = gir::value{
             a_.builder_.emit_get_element_ptr(base.address, {a_.usize_constant(0)}, ptr_type),
             ptr_type};
-        length = a_.length_constant(*arr);
+        length = a_.length_constant(arr->len);
     } else {
         const auto ptr_slot{a_.builder_.emit_get_element_ptr(
             base.address, {a_.usize_constant(SLICE_PTR_FIELD)}, ptr_type)};
@@ -975,7 +975,10 @@ auto iteration::index_unrolled(gsl::span<const ref>     iterables,
         const auto alias{modifier.is_ref() || modifier.is_ptr()
                              ? for_capture_type(src, i, modifier, *elem, false, false)
                              : result<gsl::not_null<types::type*>>{elem.get()}};
-        if (alias) { a_.values_.insert_or_assign(*bind, bounded_bodies{a_}.opaque_value(**alias)); }
+        if (!alias) { continue; }
+        if (auto value{a_.unjudged_value(std::array{stdx::option<types::type&>{**alias}})}) {
+            a_.values_.insert_or_assign(*bind, std::move(*value));
+        }
     }
     DISCARD(a_.index_unjudged(body));
 }
@@ -1008,7 +1011,11 @@ auto iteration::analyze_for(inst_id inst) -> result<operand> {
 
     // An unrolled loop runs its body once per element where it stands, at runtime too
     if (a_.is_comptime()) {
-        return run_for(inst, iterables, {.binds = binds, .modifiers = modifiers}, body, else_body);
+        auto ran{
+            run_for(inst, iterables, {.binds = binds, .modifiers = modifiers}, body, else_body)};
+        if (ran || !a_.comp_.indexes_branches()) { return ran; }
+        index_unrolled(iterables, {.binds = binds, .modifiers = modifiers}, body, src);
+        return a_.void_value();
     }
     if (unrolled) {
         auto ran{[&] {
@@ -1124,7 +1131,7 @@ auto iteration::analyze_for(inst_id inst) -> result<operand> {
                 .open_upper = false,
                 .counter    = gir::value{index_slot, usize_type},
                 .elem       = &element_view(ctx, arr->underlying, !container.is_mutable),
-                .end        = a_.length_constant(*arr),
+                .end        = a_.length_constant(arr->len),
                 .descending = stdx::none,
                 .container  = container.address,
                 .is_slice   = false,

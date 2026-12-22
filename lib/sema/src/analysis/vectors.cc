@@ -46,12 +46,13 @@ auto vectors::vector_read(types::type& type) -> stdx::option<types::type&> {
     return types::is_vector(read) ? stdx::option<types::type&>{read} : stdx::none;
 }
 
-auto vectors::lanes_of(const operand& op, u32 len) -> stdx::option<std::vector<ip::index>> {
+auto vectors::lanes_of(const operand& op, const types::element_count& len)
+    -> stdx::option<std::vector<ip::index>> {
     const auto known{a_.built_value(op)};
     if (!known) { return stdx::none; }
     const auto& data{a_.comp_.constants().value_at(*known).data};
     const auto  agg{data.as_opt<ip::aggregate_value>()};
-    if (!agg || agg->elements.size() != len) { return stdx::none; }
+    if (!agg || len != types::element_count{agg->elements.size()}) { return stdx::none; }
     std::vector<ip::index> lanes;
     for (const auto element : agg->elements) {
         if (!element) { return stdx::none; }
@@ -65,9 +66,10 @@ auto vectors::splat(const operand& scalar, types::type& vector, const source& sr
     const auto& vec{*types::vector_of(vector)};
     const auto  lane{
         TRY(a_.coerce_to(scalar, vec.underlying, src, {.what = use_site::kind::STORE}))};
-    if (const auto known{a_.comptime_value(lane)}) {
+    const auto len{vec.len.known()};
+    if (const auto known{a_.comptime_value(lane)}; known && len) {
         return operand{a_.comp_.constants().intern(
-            ip::aggregate_value{std::vector<stdx::option<ip::index>>(vec.len, *known)}, vector)};
+            ip::aggregate_value{std::vector<stdx::option<ip::index>>(*len, *known)}, vector)};
     }
 
     TRY(a_.require_runtime(src));
@@ -112,7 +114,7 @@ auto vectors::fill_array(gir::local_id slot, types::type& array, const gir::valu
     const auto current{a_.builder_.emit_load(counter, usize_type)};
     const auto within{a_.builder_.emit_binary(gir::instruction_kind::LT,
                                               gir::value{current, usize_type},
-                                              a_.length_constant(arr),
+                                              a_.length_constant(arr.len),
                                               bool_type)};
     a_.builder_.emit_cond_goto(gir::value{within, bool_type}, body_seg, exit);
 
@@ -131,8 +133,10 @@ auto vectors::fill_array(gir::local_id slot, types::type& array, const gir::valu
     a_.switch_to(exit);
 }
 
-auto vectors::vector_operand(const operand& op, types::type& lane, u32 len, const source& src)
-    -> result<operand> {
+auto vectors::vector_operand(const operand&              op,
+                             types::type&                lane,
+                             const types::element_count& len,
+                             const source&               src) -> result<operand> {
     auto&      shape{a_.comp_.ctx().get_vector(types::mut::CONSTANT, len, lane)};
     const auto read{TRY(a_.read_through_reference(op, src))};
     if (vector_read(a_.type_of(read)) || read.is<anon_init>()) {
@@ -216,13 +220,14 @@ auto vectors::coerce_vector(const operand&     op,
         auto rec{a_.record(init->inst)};
         rec.skip_ref();
         const auto lanes{rec.refs_field()};
-        if (lanes.size() != to_vec->len) {
+        const auto wanted{to_vec->len.known()};
+        if (wanted && lanes.size() != *wanted) {
             return a_.comp_.report(a_.u_,
                                    src,
                                    sema::error::TYPE_MISMATCH,
                                    fmt::format("A vector of {} lanes needs {} values; found {}",
-                                               to_vec->len,
-                                               to_vec->len,
+                                               *wanted,
+                                               *wanted,
                                                lanes.size()));
         }
 
@@ -357,7 +362,7 @@ auto vectors::vector_binary(const binary_info& info,
     // Known lanes fold one at a time, and a lane that doesn't is left to the runtime
     if (known_l && known_r) {
         std::vector<stdx::option<ip::index>> elements;
-        for (u32 i{0}; i < len; ++i) {
+        for (usize i{0}; i < known_l->size(); ++i) {
             const auto folded{TRY(arith{a_}.fold_binary(
                 info, lane, operand{(*known_l)[i]}, operand{(*known_r)[i]}, src))};
             const auto value{folded ? a_.comptime_value(*folded) : stdx::none};
@@ -365,7 +370,7 @@ auto vectors::vector_binary(const binary_info& info,
             elements.emplace_back(*value);
         }
 
-        if (elements.size() == len) {
+        if (elements.size() == known_l->size()) {
             return operand{pool.intern(ip::aggregate_value{std::move(elements)}, result_type)};
         }
         if (a_.is_comptime() || !a_.gir_fn_) { return a_.comp_.needs_runtime(a_.u_, src); }
@@ -429,7 +434,7 @@ auto vectors::vector_unary(tag t, const operand& value, const source& src) -> re
             elements.emplace_back(*index);
         }
 
-        if (elements.size() == vec.len) {
+        if (elements.size() == lanes->size()) {
             return operand{
                 a_.comp_.constants().intern(ip::aggregate_value{std::move(elements)}, type)};
         }
@@ -486,12 +491,13 @@ auto vectors::vector_lane(const operand& vector, ref index_ref, const source& sr
     const auto known_at{a_.comptime_value(at)};
     const auto i{known_at ? int_of(a_.comp_.constants(), *known_at) : stdx::none};
     const auto small{i ? i->to_u128() : stdx::none};
-    if (i && (!small || *small >= vec.len)) {
+    const auto len{vec.len.known()};
+    if (i && len && (!small || *small >= *len)) {
         return a_.comp_.report(
             a_.u_,
             src,
             sema::error::SLICE_OUT_OF_BOUNDS,
-            fmt::format("Index {} is out of bounds for a length of {}", i->to_string(), vec.len));
+            fmt::format("Index {} is out of bounds for a length of {}", i->to_string(), *len));
     }
 
     // A known lane of a known vector is that lane at compile time
@@ -505,7 +511,7 @@ auto vectors::vector_lane(const operand& vector, ref index_ref, const source& sr
     if (a_.runtime_safety() && !known_at) {
         auto&      bool_type{a_.builtin(types::type_kind::BOOL)};
         const auto in_bounds{a_.builder_.emit_binary(
-            gir::instruction_kind::LT, idx, a_.usize_constant(vec.len), bool_type)};
+            gir::instruction_kind::LT, idx, a_.length_constant(vec.len), bool_type)};
         TRY(a_.guard(gir::value{in_bounds, bool_type}, gir::checks::INDEX_OUT_OF_BOUNDS, src));
     }
 
@@ -675,8 +681,8 @@ auto vectors::builtin_shuffle(gsl::span<const ref> args, const source& src) -> r
 
     // An entry picks a lane of `a`, or with `~i` lane `i` of `b`, and `undefined` leaves it open
     std::vector<stdx::option<i64>> entries;
-    const auto                     a_len{static_cast<i64>(a_vec->len)};
-    const auto                     b_len{static_cast<i64>(b_vec->len)};
+    const auto                     a_len{static_cast<i64>(TRY(analyzer::known_length(a_vec->len)))};
+    const auto                     b_len{static_cast<i64>(TRY(analyzer::known_length(b_vec->len)))};
     for (usize i{0}; i < agg->elements.size(); ++i) {
         const auto element{agg->elements[i]};
         const auto exact{element ? int_of(pool, *element) : stdx::none};
@@ -772,7 +778,7 @@ auto vectors::masked_load_comptime(gsl::span<const operand> given,
     const auto bits{known_as<ip::aggregate_value>(pool, *mask)};
     const auto kept_lanes{kept ? known_as<ip::aggregate_value>(pool, *kept) : stdx::none};
     std::vector<stdx::option<ip::index>> lanes;
-    for (u32 i{0}; i < mask_vec->len; ++i) {
+    for (usize i{0}, count{TRY(analyzer::known_length(mask_vec->len))}; i < count; ++i) {
         const auto bit{bits && i < bits->elements.size() && bits->elements[i]
                            ? known_as<bool>(pool, *bits->elements[i])
                            : stdx::none};
@@ -855,14 +861,14 @@ auto vectors::builtin_masked(syntax::builtin_t which, gsl::span<const ref> args,
     TRY(a_.require_runtime(src));
 
     auto&      bool_type{a_.builtin(types::type_kind::BOOL)};
-    const auto mask_of{[&](usize i, u32 len) -> result<gir::value> {
+    const auto mask_of{[&](usize i, const types::element_count& len) -> result<gir::value> {
         auto&      shape{ctx.get_vector(types::mut::CONSTANT, len, bool_type)};
         const auto vec{types::vector_of(a_.type_of(given[i]))};
         if (!given[i].is<anon_init>() &&
             (!vec || vec->len != len || vec->underlying.get_kind() != types::type_kind::BOOL)) {
             return fail(i,
                         fmt::format("the mask must be a '@Vector({}, bool)'; found '{}'",
-                                    len,
+                                    len.to_string(),
                                     display(given[i])));
         }
 
@@ -873,13 +879,13 @@ auto vectors::builtin_masked(syntax::builtin_t which, gsl::span<const ref> args,
 
     if (is_load) {
         const auto mask_vec{types::vector_of(a_.type_of(given[1]))};
-        const auto len{ptrs ? ptrs->len : mask_vec ? mask_vec->len : 0U};
-        if (len == 0) {
+        if (!ptrs && !mask_vec) {
             return fail(1,
                         fmt::format("the mask must be a '@Vector(N, bool)'; found '{}'",
                                     display(given[1])));
         }
 
+        const auto len{ptrs ? ptrs->len : mask_vec->len};
         auto&      result_type{ctx.get_vector(types::mut::CONSTANT, len, ctx.as_lane(*lane))};
         const auto mask{TRY(mask_of(1, len))};
 
@@ -913,11 +919,12 @@ auto vectors::builtin_masked(syntax::builtin_t which, gsl::span<const ref> args,
     const auto  value_vec{types::vector_of(a_.type_of(given[value_i]))};
     if (!value_vec || !types::is_same_unqualified(value_vec->underlying, *lane) ||
         (ptrs && ptrs->len != value_vec->len)) {
-        return fail(value_i,
-                    fmt::format("expects a vector of '{}' lanes{}; found '{}'",
-                                ctx.type_display_name(*lane),
-                                ptrs ? fmt::format(" ({} of them)", ptrs->len) : std::string{},
-                                display(given[value_i])));
+        return fail(
+            value_i,
+            fmt::format("expects a vector of '{}' lanes{}; found '{}'",
+                        ctx.type_display_name(*lane),
+                        ptrs ? fmt::format(" ({} of them)", ptrs->len.to_string()) : std::string{},
+                        display(given[value_i])));
     }
 
     const auto first{TRY(a_.as_runtime(given[0], src))};
@@ -943,7 +950,7 @@ auto vectors::builtin_vector_lookup(gsl::span<const ref> args, const source& src
     for (usize i{0}; i < given.size(); ++i) {
         given[i] = TRY(a_.read_through_reference(TRY(a_.resolve_value(args[i], src)), src));
     }
-    const auto byte_vector{[&](usize i) -> result<u32> {
+    const auto byte_vector{[&](usize i) -> result<usize> {
         const auto& type{a_.type_of(given[i])};
         const auto  vec{types::vector_of(type)};
         if (!vec || !types::is_unsigned_integer(vec->underlying) ||
@@ -952,10 +959,11 @@ auto vectors::builtin_vector_lookup(gsl::span<const ref> args, const source& src
                 i,
                 fmt::format("expects a '@Vector(N, u8)'; found '{}'", ctx.type_display_name(type)));
         }
-        if (!std::ranges::contains(std::array{8U, 16U, 32U, 64U}, vec->len)) {
-            return fail(i, fmt::format("expects 8, 16, 32 or 64 lanes; found {}", vec->len));
+        const auto lanes{TRY(analyzer::known_length(vec->len))};
+        if (!std::ranges::contains(std::array{8UZ, 16UZ, 32UZ, 64UZ}, lanes)) {
+            return fail(i, fmt::format("expects 8, 16, 32 or 64 lanes; found {}", lanes));
         }
-        return vec->len;
+        return lanes;
     }};
     const auto len{TRY(byte_vector(0))};
     if (TRY(byte_vector(1)) != len) {
@@ -1015,7 +1023,7 @@ auto vectors::builtin_select(gsl::span<const ref> args, const source& src) -> re
                                    sema::error::TYPE_MISMATCH,
                                    fmt::format("'@select': the mask must be a '@Vector({}, bool)'; "
                                                "found '{}'",
-                                               vec->len,
+                                               vec->len.to_string(),
                                                a_.comp_.ctx().type_display_name(a_.type_of(pred))));
         }
     }
@@ -1035,7 +1043,7 @@ auto vectors::builtin_select(gsl::span<const ref> args, const source& src) -> re
     if (known_pred && known_a && known_b) {
         auto&                                pool{a_.comp_.constants()};
         std::vector<stdx::option<ip::index>> elements;
-        for (u32 i{0}; i < len; ++i) {
+        for (usize i{0}; i < known_pred->size(); ++i) {
             const auto picked{pool.value_at((*known_pred)[i]).data.as_opt<bool>()};
             elements.emplace_back(picked && *picked ? (*known_a)[i] : (*known_b)[i]);
         }

@@ -20,6 +20,7 @@
 #include "ast/expression.hh"
 #include "ast/id.hh"
 #include "atomics.hh"
+#include "bounded_bodies.hh"
 #include "conformance.hh"
 #include "dyn.hh"
 #include "entry.hh"
@@ -419,14 +420,71 @@ auto analyzer::analyze_unemitted(gsl::span<const inst_id> body) -> result<flow> 
     return analyze_body(body);
 }
 
+namespace {
+
+[[nodiscard]] auto same_contents(const comptime_contents& a, const comptime_contents& b) -> bool {
+    return a.whole == b.whole &&
+           std::ranges::equal(a.parts, b.parts, [](const auto& x, const auto& y) {
+               return x.first == y.first && same_contents(x.second, y.second);
+           });
+}
+
+} // namespace
+
 auto analyzer::index_unjudged(gsl::span<const inst_id> body) -> stdx::option<types::type&> {
     const auto before{comp_.speculate()};
     auto       outer{std::exchange(jump_, {})};
-    const auto out{analyze_unemitted(body)};
-    jump_ = std::move(outer);
-    comp_.abandon(before);
-    if (!out || !out->yielded) { return stdx::none; }
+    const auto end{gsl::finally([&] {
+        jump_ = std::move(outer);
+        comp_.abandon(before);
+    })};
+    if (!is_comptime()) {
+        const auto out{analyze_unemitted(body)};
+        if (!out || !out->yielded) { return stdx::none; }
+        return type_of(*out->yielded);
+    }
+
+    // What the body stores holds only if it runs, so nothing after it knows those values
+    std::vector<comptime_contents> held;
+    for (u32 i{alloc_base_}; i < comp_.alloc_count(); ++i) {
+        held.emplace_back(comp_.alloc_at({.alloc = i}).contents);
+    }
+    const auto out{analyze_body(body)};
+    for (u32 i{0}; i < held.size(); ++i) {
+        auto& alloc{comp_.alloc_at({.alloc = alloc_base_ + i})};
+        if (!alloc.type || same_contents(held[i], alloc.contents)) { continue; }
+        alloc.contents = {.whole = comp_.constants().intern(ip::undefined_value{}, *alloc.type),
+                          .parts = {}};
+    }
+
+    // A type the body makes has members of its own to index
+    const auto value{jump_ && jump_->what == jump::kind::RETURN ? jump_->value
+                     : out                                      ? out->yielded
+                                                                : stdx::none};
+    const auto known{value ? comptime_value(*value) : stdx::none};
+    if (known && comp_.constants().is_type(*known)) {
+        comp::bounded_bodies{comp_}.check_members(comp_.constants().type_at(*known), true);
+    }
+    if (!out || !out->yielded || jump_) { return stdx::none; }
     return type_of(*out->yielded);
+}
+
+auto analyzer::unjudged_value(gsl::span<const stdx::option<types::type&>> yielded)
+    -> result<operand> {
+    stdx::option<types::type&> shared;
+    for (const auto type : yielded) {
+        if (!type) { continue; }
+        // The arms' value is known only by a type they share
+        if (shared && !types::is_same_unqualified(*shared, *type)) {
+            return stdx::err{stop::POISON};
+        }
+        shared = type;
+    }
+    if (!shared || shared->get_kind() == types::type_kind::VOID_) { return void_value(); }
+    if (is_comptime() || shared->get_kind() == types::type_kind::TYPE) {
+        return operand{comp::bounded_bodies{comp_}.unknown_of(*shared)};
+    }
+    return bounded_bodies{*this}.opaque_value(*shared);
 }
 
 auto analyzer::is_unknown(const operand& op) -> bool {
@@ -690,6 +748,9 @@ namespace {
     const auto& data{type.get_data()};
     if (const auto arr{data.as_opt<types::array>()}) {
         return !arr->len.known() || sized_unknown(arr->underlying);
+    }
+    if (const auto vec{data.as_opt<types::vector>()}) {
+        return !vec->len.known() || sized_unknown(vec->underlying);
     }
     if (const auto st{data.as_opt<types::struct_t>()}) { return any(st->fields); }
     if (const auto ut{data.as_opt<types::union_t>()}) { return any(ut->fields); }
@@ -1777,6 +1838,8 @@ auto analyzer::builtin_int_type(gsl::span<const ref> args, const source& src) ->
     const auto sign_index{comptime_value(sign_field)};
     const auto bits{bits_index ? int_of(pool, *bits_index) : stdx::none};
     const auto sign{sign_index ? variant_name(*sign_index) : stdx::none};
+    const bool open{is_unknown(bits_field) || is_unknown(sign_field)};
+    if (open) { return comp::bounded_bodies{comp_}.dependent_type("@Int(_)"); }
     if (!bits || !sign) {
         return comp_.report(u_,
                             src,
@@ -1805,6 +1868,7 @@ auto analyzer::builtin_float_type(gsl::span<const ref> args, const source& src) 
     const auto bits_field{TRY(comptime_field(desc, "bits", src))};
     const auto bits_index{comptime_value(bits_field)};
     const auto bits{bits_index ? int_of(comp_.constants(), *bits_index) : stdx::none};
+    if (is_unknown(bits_field)) { return comp::bounded_bodies{comp_}.dependent_type("@Float(_)"); }
     if (!bits) {
         return comp_.report(u_,
                             src,
@@ -2033,13 +2097,15 @@ auto analyzer::builtin_vector_type(gsl::span<const ref> args, const source& src)
     const auto                 desc{TRY(descriptor(args, "@Vector", "VectorInfo", src))};
     const auto                 len_index{TRY(synthesized{*this}.known_field(desc, "len", src))};
     const auto                 child_index{TRY(synthesized{*this}.known_field(desc, "child", src))};
+    const auto length{len_index ? type_checks{*this}.length_of(*len_index) : stdx::none};
+    const bool open{length && !length->known()};
     if (len_index) { len = int_of(pool, *len_index); }
-    if (!len) { return unknown(0, "lane count"); }
+    if (!len && !open) { return unknown(0, "lane count"); }
     if (!child_index || !pool.is_type(*child_index)) { return unknown(1, "lane type"); }
     lane.emplace(pool.type_at(*child_index));
 
-    const auto count{len->to_i128()};
-    if (!count || *count < 1 || *count > i128{types::MAX_VECTOR_LEN}) {
+    const auto count{open ? stdx::none : len->to_i128()};
+    if (!open && (!count || *count < 1 || *count > i128{types::MAX_VECTOR_LEN})) {
         const auto shown{count ? std::clamp<i128>(*count, 0, i128{types::MAX_VECTOR_LEN} + 1)
                                : i128{0}};
         return comp_.report(u_,
@@ -2050,8 +2116,9 @@ auto analyzer::builtin_vector_type(gsl::span<const ref> args, const source& src)
                                         types::MAX_VECTOR_LEN));
     }
 
-    auto& lane_type{ctx.as_lane(*lane)};
-    if (const auto why{types::vector_lane_rejection(lane_type)}) {
+    auto&      lane_type{ctx.as_lane(*lane)};
+    const bool bounded{lane_type.get_kind() == types::type_kind::STAND_IN};
+    if (const auto why{bounded ? stdx::none : types::vector_lane_rejection(lane_type)}) {
         return comp_.report(u_,
                             arg_src(args.size() == 1 ? 0 : 1),
                             sema::error::TYPE_MISMATCH,
@@ -2060,7 +2127,10 @@ auto analyzer::builtin_vector_type(gsl::span<const ref> args, const source& src)
                                         *why));
     }
 
-    return interned_type(ctx.get_vector(types::mut::CONSTANT, static_cast<u32>(*count), lane_type));
+    return interned_type(
+        ctx.get_vector(types::mut::CONSTANT,
+                       open ? *length : types::element_count{static_cast<usize>(*count)},
+                       lane_type));
 }
 
 auto analyzer::builtin_panic(gsl::span<const ref> args, const source& src) -> result<operand> {

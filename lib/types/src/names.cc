@@ -55,12 +55,12 @@ constexpr auto TYPE_KIND_NAMES{[] {
 
 } // namespace
 
-auto array_length::to_string() const -> std::string {
+auto element_count::to_string() const -> std::string {
     if (known_) { return fmt::to_string(*known_); }
     return name_.empty() ? std::string{"_"} : std::string{name_};
 }
 
-auto array_length::symbol() const -> std::string {
+auto element_count::symbol() const -> std::string {
     return known_ ? fmt::to_string(*known_) : fmt::format("n{}", id_);
 }
 
@@ -148,7 +148,8 @@ auto type::to_string(stdx::option<const type_name_map&> names) const -> std::str
                                arr.underlying.to_string(names));
         },
         [names](types::vector vec) {
-            return fmt::format("@Vector({}, {})", vec.len, vec.underlying.to_string(names));
+            return fmt::format(
+                "@Vector({}, {})", vec.len.to_string(), vec.underlying.to_string(names));
         },
         [this, names](const types::deferred_array& arr) {
             std::string dim;

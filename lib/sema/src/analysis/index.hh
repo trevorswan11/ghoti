@@ -27,6 +27,7 @@ class lsp_index {
     auto note_member_decl(const source& src, const unit& owner, decl_id decl) -> void;
     // The declaration of the method `fn` is an instance of, named at `src`
     auto note_method(const source& src, const instance& fn) -> void;
+    auto note_method(const source& src, const unit& owner, inst_id func, decl_id decl) -> void;
     // The interface method whose signature is `func`, named at `src`
     auto note_interface_method(const source& src, const unit& owner, inst_id func) -> void;
     // What the constant `decl` declares evaluated to, when it's a value hover can show

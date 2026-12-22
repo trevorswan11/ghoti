@@ -133,7 +133,7 @@ constexpr u64 UNKNOWN_LENGTH_MARKER{0x756e6b5f6c656e5f};
 
 auto context::get_array(types::mut::mutability_modifiers mutability,
                         bool                             null_terminated,
-                        types::array_length              size,
+                        types::element_count             size,
                         types::type&                     underlying) -> types::type& {
     const auto key{size.known() ? types::key_t{types::type_kind::ARRAY,
                                                mutability,
@@ -151,9 +151,16 @@ auto context::get_array(types::mut::mutability_modifiers mutability,
     return type;
 }
 
-auto context::get_vector(types::mut::mutability_modifiers mutability, u32 len, types::type& lane)
-    -> types::type& {
-    auto& type{*pool[{types::type_kind::VECTOR, mutability, len, lane}]};
+auto context::get_vector(types::mut::mutability_modifiers mutability,
+                         types::element_count             len,
+                         types::type&                     lane) -> types::type& {
+    const auto known{len.known()};
+    auto&      type{*pool[known ? types::key_t{types::type_kind::VECTOR, mutability, *known, lane}
+                                : types::key_t{types::type_kind::VECTOR,
+                                               mutability,
+                                               UNKNOWN_LENGTH_MARKER,
+                                               len.id(),
+                                               lane}]};
     type.resolve_if<types::vector>(lane, len);
     return type;
 }

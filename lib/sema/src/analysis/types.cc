@@ -89,7 +89,8 @@ auto intern_int(ip::pool& pool, const big_int& value, types::type& type) -> ip::
     return pool.intern(value, type);
 }
 
-auto intern_length(ip::pool& pool, const types::array_length& len, types::type& type) -> ip::index {
+auto intern_length(ip::pool& pool, const types::element_count& len, types::type& type)
+    -> ip::index {
     if (const auto known{len.known()}) { return intern_int(pool, big_int{u128{*known}}, type); }
     return pool.intern(ip::undefined_value{.name = len.name(), .id = len.id()}, type);
 }
@@ -519,7 +520,7 @@ auto type_checks::analyze_array_type(inst_id inst) -> result<operand> {
         container_mutability(bits), (bits & flags::SENTINEL) != 0, len, elem));
 }
 
-auto type_checks::array_length(ref len_ref, const source& src) -> result<types::array_length> {
+auto type_checks::array_length(ref len_ref, const source& src) -> result<types::element_count> {
     const auto known{[&] -> result<operand> {
         const auto scope{a_.comptime_scope()};
         return a_.reevaluate(len_ref, src);
@@ -547,11 +548,11 @@ auto type_checks::array_length(ref len_ref, const source& src) -> result<types::
     return *length;
 }
 
-auto type_checks::length_of(ip::index value) const -> stdx::option<types::array_length> {
+auto type_checks::length_of(ip::index value) const -> stdx::option<types::element_count> {
     const auto& pool{a_.comp_.constants()};
     if (a_.comp_.checking_bounds() && !pool.is_type(value)) {
         if (const auto unknown{pool.value_at(value).data.as_opt<ip::undefined_value>()}) {
-            return types::array_length::unknown(unknown->name, unknown->id);
+            return types::element_count::unknown(unknown->name, unknown->id);
         }
     }
     const auto exact{int_of(pool, value)};
@@ -559,7 +560,7 @@ auto type_checks::length_of(ip::index value) const -> stdx::option<types::array_
     if (!small || *small > static_cast<u128>(std::numeric_limits<usize>::max())) {
         return stdx::none;
     }
-    return types::array_length{static_cast<usize>(*small)};
+    return types::element_count{static_cast<usize>(*small)};
 }
 
 namespace {

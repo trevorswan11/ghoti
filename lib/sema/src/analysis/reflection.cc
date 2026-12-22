@@ -258,7 +258,7 @@ auto reflection::type_info(types::type&                                   type,
         const auto&      vec{type.get_data().as<types::vector>()};
         const std::array fields{
             info_field{"child", a_.interned_type(vec.underlying)},
-            info_field{"len", info_int(vec.len, usize_type)},
+            info_field{"len", intern_length(a_.comp_.constants(), vec.len, usize_type)},
         };
         return info_union("vector", TRY(info_struct("VectorInfo", fields, src)), src);
     }
