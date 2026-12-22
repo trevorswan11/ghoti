@@ -476,7 +476,7 @@ auto analyzer::analyze_loop(inst_id inst) -> result<operand> {
     }
 
     // `while (x) |v|` runs `x.branch()` on every iteration
-    const bool unwraps{(loop_flags & flags::UNWRAPS) != 0};
+    const bool                unwraps{(loop_flags & flags::UNWRAPS) != 0};
     const auto                unwrapping{unwraps ? stdx::option<loop_captures>{captures_of(
                                                        u_.source->ast, *src.as_opt<ast::node_id>())}
                                                  : stdx::none};

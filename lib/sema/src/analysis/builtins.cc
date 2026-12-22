@@ -2116,7 +2116,7 @@ auto analyzer::builtin_vector_type(gsl::span<const ref> args, const source& src)
                                         types::MAX_VECTOR_LEN));
     }
 
-    auto& lane_type{ctx.as_lane(*lane)};
+    auto&      lane_type{ctx.as_lane(*lane)};
     const bool bounded{lane_type.get_kind() == types::type_kind::STAND_IN};
     if (const auto why{bounded ? stdx::none : types::vector_lane_rejection(lane_type)}) {
         return comp_.report(u_,

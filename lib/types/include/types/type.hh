@@ -265,9 +265,9 @@ class element_count {
 };
 
 struct array {
-    type&        underlying;
+    type&         underlying;
     element_count len;
-    bool         null_terminated;
+    bool          null_terminated;
 };
 
 // `@Vector(len, T)`: `len` lanes of `T`, operated on together
