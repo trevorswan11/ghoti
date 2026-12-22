@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
+#include <stdx/types.hh>
 
 #include "helpers/analysis.hh"
 #include "helpers/analysis_run.hh"
@@ -120,6 +121,21 @@ TEST_CASE("`@cfg`-gated fields and C types resolve") {
         )")};
     const auto outcome{built_source(program)};
     CHECK(builds(outcome));
+}
+
+TEST_CASE("Measuring a deeply nested type visits each level once") {
+    // Measuring a level twice doubles the work per level, which would never finish at this depth
+    constexpr usize DEPTH{60};
+    std::string     source{"const S0 = struct { a: bool, b: u32 };"};
+    for (usize i{1}; i <= DEPTH; ++i) {
+        source += fmt::format("const U{0} = union(enum) {{ some: S{1}, none: void }};"
+                              "const S{0} = struct {{ tag: u8, inner: U{0} }};",
+                              i,
+                              i - 1);
+    }
+    const auto run{helpers::analyze_accepted(
+        fmt::format("{} pub const f = fn(): usize {{ return @sizeOf(S{}); }};", source, DEPTH))};
+    CHECK(run.gir().contains("ret usize 248"));
 }
 
 TEST_CASE("Volatile memory is read and written") {

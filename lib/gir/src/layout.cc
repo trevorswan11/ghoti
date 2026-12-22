@@ -49,18 +49,38 @@ namespace {
     return !un.is_untagged && !un.is_bit_packed();
 }
 
+// A type's size, alignment and niche, measured together so nothing inside it is measured twice
+struct extent {
+    usize               size;
+    usize               align;
+    stdx::option<niche> spare;
+};
+
+[[nodiscard]] auto extent_of(const types::type& type, const target::type_layout& layout) -> extent;
+
+// Each field's extent, none for one whose type is still being resolved
+[[nodiscard]] auto field_extents(gsl::span<const stdx::option<types::type&>> fields,
+                                 const target::type_layout&                  layout)
+    -> std::vector<stdx::option<extent>> {
+    std::vector<stdx::option<extent>> extents;
+    extents.reserve(fields.size());
+    for (const auto field : fields) {
+        extents.emplace_back(field ? stdx::option<extent>{extent_of(*field, layout)} : stdx::none);
+    }
+    return extents;
+}
+
 // The widest and the most aligned payload, ignoring the tag
-[[nodiscard]] auto payload_extent(const types::union_t& un, const target::type_layout& layout)
+[[nodiscard]] auto payload_extent(const types::union_t&                 un,
+                                  gsl::span<const stdx::option<extent>> payloads)
     -> std::pair<usize, usize> {
     usize max_size{0};
     usize max_align{1};
-    for (const auto field : un.fields) {
-        if (!field) { continue; }
+    for (const auto& payload : payloads) {
+        if (!payload) { continue; }
         // An `extern packed` union is aligned to one byte whatever it holds, as its struct is
-        if (!(un.is_packed && un.is_c_abi)) {
-            max_align = std::max(max_align, align_of(*field, layout));
-        }
-        max_size = std::max(max_size, size_of(*field, layout));
+        if (!(un.is_packed && un.is_c_abi)) { max_align = std::max(max_align, payload->align); }
+        max_size = std::max(max_size, payload->size);
     }
     return {max_size, max_align};
 }
@@ -77,16 +97,6 @@ namespace {
 
 [[nodiscard]] auto round_up(usize value, usize align) -> usize {
     return align > 0 ? (value + align - 1) / align * align : value;
-}
-
-[[nodiscard]] auto capture_field_align(const types::closure_capture& capture,
-                                       const target::type_layout&    layout) -> usize {
-    return align_of(*capture.storage_type, layout);
-}
-
-[[nodiscard]] auto capture_field_size(const types::closure_capture& capture,
-                                      const target::type_layout&    layout) -> usize {
-    return size_of(*capture.storage_type, layout);
 }
 
 [[nodiscard]] auto vector_bits(const types::vector& vec, const target::type_layout& layout) -> u64 {
@@ -149,173 +159,114 @@ namespace {
     return offsets;
 }
 
-// Looks at an aggregate's fields, keeping the niche with the most spare values
-struct field_niches {
-    explicit field_niches(const target::type_layout& target) : layout{target} {}
-
-    // `valid` is what a field with `@[excludes(...)]` may hold
-    auto add(const types::type&               field,
-             usize                            offset,
-             stdx::option<types::valid_range> valid = stdx::none) -> void {
-        const auto found{
-            valid ? stdx::option<niche>{niche{.offset = 0, .valid = *valid, .is_pointer = false}}
-                  : niche_of(field, layout)};
-        if (found && (!best || found->valid.spare() > best->valid.spare())) {
-            best = niche{.offset     = offset + found->offset,
-                         .valid      = found->valid,
-                         .is_pointer = found->is_pointer};
-        }
-    }
-
-    const target::type_layout& layout;
-    stdx::option<niche>        best;
+// A struct's fields or a closure's captures in memory
+struct record_layout {
+    std::vector<usize>  offsets; // by declaration index
+    usize               size;
+    usize               align;
+    stdx::option<niche> spare; // the field niche with the most spare values
 };
 
-} // namespace
+struct record_field {
+    usize               size{0};
+    usize               align{0}; // 0 for a field whose type is still being resolved
+    stdx::option<niche> spare;
+};
 
-auto struct_field_align(const types::struct_t& st, usize idx, const target::type_layout& layout)
-    -> usize {
+[[nodiscard]] auto place_record(gsl::span<const record_field> fields,
+                                bool                          reorder,
+                                const target::type_layout&    layout,
+                                const auto&                   name_at) -> record_layout {
+    std::vector<usize> aligns;
+    aligns.reserve(fields.size());
+    for (const auto& field : fields) { aligns.emplace_back(field.align); }
+    const auto order{memory_order(aligns, reorder, shuffle_seed(layout, aligns, name_at))};
+
+    record_layout placed{.offsets =
+                             place_in_order(order, aligns, [&](usize i) { return fields[i].size; }),
+                         .size  = 0,
+                         .align = 1,
+                         .spare = stdx::none};
+    for (usize i{0}; i < fields.size(); ++i) {
+        placed.align = std::max(placed.align, fields[i].align);
+        placed.size  = std::max(placed.size, placed.offsets[i] + fields[i].size);
+        const auto& found{fields[i].spare};
+        if (found && (!placed.spare || found->valid.spare() > placed.spare->valid.spare())) {
+            placed.spare = niche{.offset     = placed.offsets[i] + found->offset,
+                                 .valid      = found->valid,
+                                 .is_pointer = found->is_pointer};
+        }
+    }
+    placed.size = round_up(placed.size, placed.align);
+    return placed;
+}
+
+// The alignment field `idx` is placed at, given its type's own
+[[nodiscard]] auto placed_align(const types::struct_t& st, usize idx, usize natural) -> usize {
     // An `extern packed` field sits wherever the last ends, as under C's `packed` attribute
-    const auto natural{st.is_packed && st.is_c_abi ? usize{1} : align_of(*st.fields[idx], layout)};
-    return std::max(natural,
+    return std::max(st.is_packed && st.is_c_abi ? usize{1} : natural,
                     static_cast<usize>(types::to_bytes_or_zero(st.explicit_field_alignment(idx))));
 }
 
-auto reorders_fields(const types::struct_t& st) noexcept -> bool {
-    return !st.is_c_abi && !st.is_packed && !st.is_declared_order;
-}
-
-auto struct_field_offsets(const types::struct_t& st, const target::type_layout& layout)
-    -> std::vector<usize> {
-    std::vector<usize> aligns(st.fields.size(), 0);
-    for (usize i{0}; i < st.fields.size(); ++i) {
-        if (st.fields[i]) { aligns[i] = std::max<usize>(struct_field_align(st, i, layout), 1); }
+[[nodiscard]] auto place_struct(const types::struct_t& st, const target::type_layout& layout)
+    -> record_layout {
+    const auto                extents{field_extents(st.fields, layout)};
+    std::vector<record_field> fields(extents.size());
+    for (usize i{0}; i < extents.size(); ++i) {
+        if (!extents[i]) { continue; }
+        // `valid` is what a field with `@[excludes(...)]` may hold
+        const auto valid{st.valid_of(i)};
+        fields[i] = record_field{
+            .size  = extents[i]->size,
+            .align = std::max<usize>(placed_align(st, i, extents[i]->align), 1),
+            .spare =
+                valid
+                    ? stdx::option<niche>{niche{.offset = 0, .valid = *valid, .is_pointer = false}}
+                    : extents[i]->spare,
+        };
     }
-    const auto shuffle{shuffle_seed(layout, aligns, [&](usize i) -> std::string_view {
+    auto placed{place_record(fields, reorders_fields(st), layout, [&](usize i) -> std::string_view {
         return i < st.field_names.size() ? st.field_names[i] : std::string_view{};
     })};
-    const auto order{memory_order(aligns, reorders_fields(st), shuffle)};
-    return place_in_order(order, aligns, [&](usize i) { return size_of(*st.fields[i], layout); });
+
+    const bool is_resolved{std::ranges::all_of(st.fields, [](const auto f) { return !!f; })};
+    if (st.is_c_abi || st.is_packed || !is_resolved) { placed.spare = stdx::none; }
+    return placed;
 }
 
-auto struct_field_offset(const types::struct_t& st, usize idx, const target::type_layout& layout)
-    -> usize {
-    return struct_field_offsets(st, layout)[idx];
-}
-
-auto closure_capture_offsets(const types::closure_t& closure, const target::type_layout& layout)
-    -> std::vector<usize> {
-    std::vector<usize> aligns;
-    aligns.reserve(closure.captures.size());
+[[nodiscard]] auto place_closure(const types::closure_t& closure, const target::type_layout& layout)
+    -> record_layout {
+    std::vector<record_field> fields;
+    fields.reserve(closure.captures.size());
     for (const auto& capture : closure.captures) {
-        aligns.emplace_back(std::max<usize>(capture_field_align(capture, layout), 1));
+        const auto measured{extent_of(*capture.storage_type, layout)};
+        fields.emplace_back<record_field>({.size  = measured.size,
+                                           .align = std::max<usize>(measured.align, 1),
+                                           .spare = measured.spare});
     }
-    const auto shuffle{shuffle_seed(
-        layout, aligns, [&](usize i) -> std::string_view { return closure.captures[i].name; })};
-    return place_in_order(memory_order(aligns, true, shuffle), aligns, [&](usize i) {
-        return capture_field_size(closure.captures[i], layout);
+    return place_record(fields, true, layout, [&](usize i) -> std::string_view {
+        return closure.captures[i].name;
     });
 }
 
-auto closure_capture_offset(const types::closure_t&    closure,
-                            usize                      idx,
-                            const target::type_layout& layout) -> usize {
-    return closure_capture_offsets(closure, layout)[idx];
-}
-
-auto niche_of(const types::type& type, const target::type_layout& layout) -> stdx::option<niche> {
-    PROFILE_FUNCTION();
-    const auto ptr_bits{static_cast<u16>(layout.ptr_bytes * 8)};
-    // A pointer that is never null spares the one value 0
-    const auto non_null{[&](usize offset) {
-        types::valid_range valid{.start = 1, .end = 0, .bits = ptr_bits};
-        valid.end = valid.mask();
-        return niche{.offset = offset, .valid = valid, .is_pointer = true};
-    }};
-    // An integer scalar at the start of the type
-    const auto ranged{[](types::valid_range valid) -> stdx::option<niche> {
-        if (valid.spare() == 0) { return stdx::none; }
-        return niche{.offset = 0, .valid = valid, .is_pointer = false};
-    }};
-    switch (type.get_kind()) {
-    case types::type_kind::REFERENCE:
-    case types::type_kind::SLICE:     return non_null(0);
-    case types::type_kind::BOOL:      return ranged({.start = 0, .end = 1, .bits = 8});
-    case types::type_kind::ENUM:      {
-        const auto en{type.get_data().as_opt<types::enum_t>()};
-        return en && en->valid ? ranged(*en->valid) : stdx::none;
-    }
-    case types::type_kind::FUNCTION:
-        // A generic function's value is its environment, and an erased one's code follows its
-        // context
-        if (type.is_generic_value()) { return stdx::none; }
-        return non_null(types::is_erased_fn(type) ? layout.ptr_bytes : 0);
-    case types::type_kind::ARRAY:
-        if (const auto arr{type.get_data().as_opt<types::array>()}; arr && arr->len > 0) {
-            return niche_of(arr->underlying, layout);
-        }
-        return stdx::none;
-    case types::type_kind::STRUCT: {
-        const auto st{type.get_data().as_opt<types::struct_t>()};
-        if (!st || st->is_c_abi || st->is_packed) { return stdx::none; }
-        field_niches found{layout};
-        const auto   offsets{struct_field_offsets(*st, layout)};
-        for (usize i{0}; i < st->fields.size(); ++i) {
-            if (!st->fields[i]) { return stdx::none; }
-            found.add(*st->fields[i], offsets[i], st->valid_of(i));
-        }
-        return found.best;
-    }
-    case types::type_kind::CLOSURE: {
-        const auto cl{type.get_data().as_opt<types::closure_t>()};
-        if (!cl) { return stdx::none; }
-        field_niches found{layout};
-        const auto   offsets{closure_capture_offsets(*cl, layout)};
-        for (usize i{0}; i < cl->captures.size(); ++i) {
-            found.add(*cl->captures[i].storage_type, offsets[i]);
-        }
-        return found.best;
-    }
-    case types::type_kind::UNION: {
-        const auto un{type.get_data().as_opt<types::union_t>()};
-        if (!un || !is_tagged(*un) || un->is_c_abi) { return stdx::none; }
-        // A separate tag spares every value past its last variant
-        const auto placed{union_layout_of(*un, layout)};
-        if (const auto tag{placed.tag.as_opt<separate_tag>()}) {
-            if (un->fields.empty()) { return stdx::none; }
-            return ranged({.start = 0, .end = un->fields.size() - 1, .bits = tag->bits});
-        }
-
-        // A union that keeps its tag in a niche hands on the values it left over
-        const auto filled{placed.tag.as_opt<niche_filled>()};
-        const auto left{filled->at.valid.grown(un->fields.size() - 1)};
-        if (left.spare() == 0) { return stdx::none; }
-        return niche{
-            .offset = filled->at.offset, .valid = left, .is_pointer = filled->at.is_pointer};
-    }
-    default: return stdx::none;
-    }
-}
-
-auto union_layout_of(const types::union_t& un, const target::type_layout& layout) -> union_layout {
-    PROFILE_FUNCTION();
-    ASSERT(is_tagged(un), "Only a tagged union has a tag to place");
+[[nodiscard]] auto place_union(const types::union_t&                 un,
+                               gsl::span<const stdx::option<extent>> payloads,
+                               const target::type_layout&            layout) -> union_layout {
     // One variant with data whose niche has a value for each of the others needs no tag
     stdx::opt_size data_variant;
     usize          sized{0};
-    for (usize i{0}; i < un.fields.size(); ++i) {
-        if (!un.fields[i] || size_of(*un.fields[i], layout) == 0) { continue; }
+    for (usize i{0}; i < payloads.size(); ++i) {
+        if (!payloads[i] || payloads[i]->size == 0) { continue; }
         data_variant = i;
         ++sized;
     }
     if (sized == 1 && !un.is_c_abi) {
-        auto& payload{*un.fields[*data_variant]};
-        if (const auto at{niche_of(payload, layout)};
-            at && at->valid.spare() >= un.fields.size() - 1) {
+        const auto& payload{*payloads[*data_variant]};
+        if (payload.spare && payload.spare->valid.spare() >= un.fields.size() - 1) {
             return union_layout{
-                .tag   = niche_filled{.data_variant = *data_variant, .at = *at},
-                .size  = size_of(payload, layout),
-                .align = align_of(payload, layout),
+                .tag   = niche_filled{.data_variant = *data_variant, .at = *payload.spare},
+                .size  = payload.size,
+                .align = payload.align,
             };
         }
     }
@@ -323,7 +274,7 @@ auto union_layout_of(const types::union_t& un, const target::type_layout& layout
     const auto tag_bits{tag_bits_of(un, layout)};
     const auto tag_bytes{int_abi_bytes(tag_bits, layout)};
     const auto tag_align{int_abi_align(tag_bits, layout)};
-    const auto [max_size, max_align]{payload_extent(un, layout)};
+    const auto [max_size, max_align]{payload_extent(un, payloads)};
     const auto align{std::max(tag_align, max_align)};
     // A union of empty variants is its tag alone
     if (max_size == 0) {
@@ -343,6 +294,152 @@ auto union_layout_of(const types::union_t& un, const target::type_layout& layout
     };
 }
 
+// An integer scalar at the start of a type, none when every value is taken
+[[nodiscard]] auto ranged_niche(types::valid_range valid) -> stdx::option<niche> {
+    if (valid.spare() == 0) { return stdx::none; }
+    return niche{.offset = 0, .valid = valid, .is_pointer = false};
+}
+
+// The values a tagged union laid out as `placed` leaves over
+[[nodiscard]] auto union_niche(const types::union_t& un, const union_layout& placed)
+    -> stdx::option<niche> {
+    if (un.is_c_abi) { return stdx::none; }
+    // A separate tag spares every value past its last variant
+    if (const auto tag{placed.tag.as_opt<separate_tag>()}) {
+        if (un.fields.empty()) { return stdx::none; }
+        return ranged_niche({.start = 0, .end = un.fields.size() - 1, .bits = tag->bits});
+    }
+
+    // A union that keeps its tag in a niche hands on the values it left over
+    const auto filled{placed.tag.as_opt<niche_filled>()};
+    const auto left{filled->at.valid.grown(un.fields.size() - 1)};
+    if (left.spare() == 0) { return stdx::none; }
+    return niche{.offset = filled->at.offset, .valid = left, .is_pointer = filled->at.is_pointer};
+}
+
+[[nodiscard]] auto union_extent(const types::union_t& un, const target::type_layout& layout)
+    -> extent {
+    const auto payloads{field_extents(un.fields, layout)};
+    if (!is_tagged(un)) {
+        const auto [max_size, max_align]{payload_extent(un, payloads)};
+        return {.size = round_up(max_size, max_align), .align = max_align, .spare = stdx::none};
+    }
+    const auto placed{place_union(un, payloads, layout)};
+    return {.size = placed.size, .align = placed.align, .spare = union_niche(un, placed)};
+}
+
+// The niche of a type that isn't a struct, a union, a closure or an array of them
+[[nodiscard]] auto scalar_niche(const types::type& type, const target::type_layout& layout)
+    -> stdx::option<niche> {
+    // A pointer that is never null spares the one value 0
+    const auto non_null{[&](usize offset) {
+        types::valid_range valid{
+            .start = 1, .end = 0, .bits = static_cast<u16>(layout.ptr_bytes * 8)};
+        valid.end = valid.mask();
+        return niche{.offset = offset, .valid = valid, .is_pointer = true};
+    }};
+    switch (type.get_kind()) {
+    case types::type_kind::REFERENCE:
+    case types::type_kind::SLICE:     return non_null(0);
+    case types::type_kind::BOOL:      return ranged_niche({.start = 0, .end = 1, .bits = 8});
+    case types::type_kind::ENUM:      {
+        const auto en{type.get_data().as_opt<types::enum_t>()};
+        return en && en->valid ? ranged_niche(*en->valid) : stdx::none;
+    }
+    case types::type_kind::FUNCTION:
+        // A generic function's value is its environment, and an erased one's code follows its
+        // context
+        if (type.is_generic_value()) { return stdx::none; }
+        return non_null(types::is_erased_fn(type) ? layout.ptr_bytes : 0);
+    default: return stdx::none;
+    }
+}
+
+[[nodiscard]] auto extent_of(const types::type& type, const target::type_layout& layout) -> extent {
+    switch (type.get_kind()) {
+    case types::type_kind::ARRAY:
+        if (const auto arr{type.get_data().as_opt<types::array>()}) {
+            const auto elem{extent_of(arr->underlying, layout)};
+            // A sentinel-terminated array stores one extra element for the terminator.
+            const auto count{arr->len + (arr->null_terminated ? 1 : 0)};
+            return {.size  = count * round_up(elem.size, elem.align),
+                    .align = elem.align,
+                    .spare = arr->len > 0 ? elem.spare : stdx::none};
+        }
+        break;
+    case types::type_kind::STRUCT:
+        if (const auto st{type.get_data().as_opt<types::struct_t>()}; st && !st->is_bit_packed()) {
+            const auto placed{place_struct(*st, layout)};
+            return {.size = placed.size, .align = placed.align, .spare = placed.spare};
+        }
+        break;
+    case types::type_kind::CLOSURE:
+        if (const auto cl{type.get_data().as_opt<types::closure_t>()}) {
+            const auto placed{place_closure(*cl, layout)};
+            return {.size = placed.size, .align = placed.align, .spare = placed.spare};
+        }
+        break;
+    case types::type_kind::UNION:
+        if (const auto un{type.get_data().as_opt<types::union_t>()}; un && !un->is_bit_packed()) {
+            return union_extent(*un, layout);
+        }
+        break;
+    default: break;
+    }
+    return {.size  = size_of(type, layout),
+            .align = align_of(type, layout),
+            .spare = scalar_niche(type, layout)};
+}
+
+} // namespace
+
+auto struct_field_align(const types::struct_t& st, usize idx, const target::type_layout& layout)
+    -> usize {
+    return placed_align(st, idx, align_of(*st.fields[idx], layout));
+}
+
+auto reorders_fields(const types::struct_t& st) noexcept -> bool {
+    return !st.is_c_abi && !st.is_packed && !st.is_declared_order;
+}
+
+auto struct_field_offsets(const types::struct_t& st, const target::type_layout& layout)
+    -> std::vector<usize> {
+    return place_struct(st, layout).offsets;
+}
+
+auto struct_field_offset(const types::struct_t& st, usize idx, const target::type_layout& layout)
+    -> usize {
+    return struct_field_offsets(st, layout)[idx];
+}
+
+auto closure_capture_offsets(const types::closure_t& closure, const target::type_layout& layout)
+    -> std::vector<usize> {
+    return place_closure(closure, layout).offsets;
+}
+
+auto closure_capture_offset(const types::closure_t&    closure,
+                            usize                      idx,
+                            const target::type_layout& layout) -> usize {
+    return closure_capture_offsets(closure, layout)[idx];
+}
+
+auto niche_of(const types::type& type, const target::type_layout& layout) -> stdx::option<niche> {
+    PROFILE_FINE_FUNCTION();
+    switch (type.get_kind()) {
+    case types::type_kind::ARRAY:
+    case types::type_kind::STRUCT:
+    case types::type_kind::CLOSURE:
+    case types::type_kind::UNION:   return extent_of(type, layout).spare;
+    default:                        return scalar_niche(type, layout);
+    }
+}
+
+auto union_layout_of(const types::union_t& un, const target::type_layout& layout) -> union_layout {
+    PROFILE_FINE_FUNCTION();
+    ASSERT(is_tagged(un), "Only a tagged union has a tag to place");
+    return place_union(un, field_extents(un.fields, layout), layout);
+}
+
 namespace {
 
 // What a frame is laid out as, which its split must have settled first
@@ -355,7 +452,7 @@ namespace {
 } // namespace
 
 auto align_of(const types::type& type, const target::type_layout& layout) -> usize {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     switch (type.get_kind()) {
     case types::type_kind::FRAME:          return align_of(settled_frame(type), layout);
     case types::type_kind::INT:            return int_abi_align(types::int_width(type), layout);
@@ -407,8 +504,7 @@ auto align_of(const types::type& type, const target::type_layout& layout) -> usi
                     return int_abi_align(static_cast<u16>(*bits), layout);
                 }
             }
-            return is_tagged(*un) ? union_layout_of(*un, layout).align
-                                  : payload_extent(*un, layout).second;
+            return union_extent(*un, layout).align;
         }
         UNREACHABLE("type_kind::UNION associated with improper type");
     case types::type_kind::ENUM:
@@ -418,12 +514,11 @@ auto align_of(const types::type& type, const target::type_layout& layout) -> usi
         UNREACHABLE("type_kind::ENUM associated with improper type");
     case types::type_kind::CLOSURE:
         if (const auto cl{type.get_data().as_opt<types::closure_t>()}) {
-            return std::ranges::fold_left(cl->captures |
-                                              std::views::transform([&layout](const auto& c) {
-                                                  return capture_field_align(c, layout);
-                                              }),
-                                          1UZ,
-                                          [](usize a, usize b) { return std::max(a, b); });
+            usize max_align{1};
+            for (const auto& capture : cl->captures) {
+                max_align = std::max(max_align, align_of(*capture.storage_type, layout));
+            }
+            return max_align;
         }
         UNREACHABLE("type_kind::CLOSURE associated with improper type");
     default: return 1;
@@ -431,7 +526,7 @@ auto align_of(const types::type& type, const target::type_layout& layout) -> usi
 }
 
 auto size_of(const types::type& type, const target::type_layout& layout) -> usize {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     switch (type.get_kind()) {
     case types::type_kind::FRAME:          return size_of(settled_frame(type), layout);
     case types::type_kind::VOID_:          return 0;
@@ -458,16 +553,7 @@ auto size_of(const types::type& type, const target::type_layout& layout) -> usiz
     case types::type_kind::USIZE: return layout.ptr_bytes;
     case types::type_kind::SLICE: return 2 * layout.ptr_bytes;
     case types::type_kind::ARRAY:
-        if (const auto arr{type.get_data().as_opt<types::array>()}) {
-            const auto elem_size{size_of(arr->underlying, layout)};
-            const auto elem_align{align_of(arr->underlying, layout)};
-            const auto elem_stride{elem_align > 0
-                                       ? (elem_size + elem_align - 1) / elem_align * elem_align
-                                       : elem_size};
-            // A sentinel-terminated array stores one extra element for the terminator.
-            const auto count{arr->len + (arr->null_terminated ? 1 : 0)};
-            return count * (elem_stride == 0 ? elem_size : elem_stride);
-        }
+        if (type.get_data().is<types::array>()) { return extent_of(type, layout).size; }
         UNREACHABLE("type_kind::ARRAY associated with improper type");
     case types::type_kind::VECTOR:
         return layout.vector_size(vector_bits(type.get_data().as<types::vector>(), layout));
@@ -479,16 +565,7 @@ auto size_of(const types::type& type, const target::type_layout& layout) -> usiz
                     return int_abi_bytes(static_cast<u16>(*bits), layout);
                 }
             }
-            const auto offsets{struct_field_offsets(*st, layout)};
-            usize      end{0};
-            usize      max_align{1};
-            for (usize i{0}; i < st->fields.size(); ++i) {
-                const auto field{st->fields[i]};
-                if (!field) { continue; }
-                max_align = std::max(max_align, struct_field_align(*st, i, layout));
-                end       = std::max(end, offsets[i] + size_of(*field, layout));
-            }
-            return round_up(end, max_align);
+            return place_struct(*st, layout).size;
         }
         UNREACHABLE("type_kind::STRUCT associated with improper type");
     case types::type_kind::UNION:
@@ -499,9 +576,7 @@ auto size_of(const types::type& type, const target::type_layout& layout) -> usiz
                     return int_abi_bytes(static_cast<u16>(*bits), layout);
                 }
             }
-            if (is_tagged(*un)) { return union_layout_of(*un, layout).size; }
-            const auto [max_size, max_align]{payload_extent(*un, layout)};
-            return round_up(max_size, max_align);
+            return union_extent(*un, layout).size;
         }
         UNREACHABLE("type_kind::UNION associated with improper type");
     case types::type_kind::ENUM:
@@ -511,14 +586,7 @@ auto size_of(const types::type& type, const target::type_layout& layout) -> usiz
         UNREACHABLE("type_kind::ENUM associated with improper type");
     case types::type_kind::CLOSURE:
         if (const auto cl{type.get_data().as_opt<types::closure_t>()}) {
-            const auto offsets{closure_capture_offsets(*cl, layout)};
-            usize      end{0};
-            usize      max_align{1};
-            for (usize i{0}; i < cl->captures.size(); ++i) {
-                max_align = std::max(max_align, capture_field_align(cl->captures[i], layout));
-                end       = std::max(end, offsets[i] + capture_field_size(cl->captures[i], layout));
-            }
-            return round_up(end, max_align);
+            return place_closure(*cl, layout).size;
         }
         UNREACHABLE("type_kind::CLOSURE associated with improper type");
     default: return 0;

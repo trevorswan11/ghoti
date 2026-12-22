@@ -495,9 +495,9 @@ auto heap_bytes::frozen_bytes(u32 alloc, frozen_values& done, const source& src)
     for (const auto& field : layout) { fields.emplace_back(field.type); }
     auto&       type{*TRY(type_checks{a_}.tuple_type(fields, true, src))};
     const auto& st{type.get_data().as<types::struct_t>()};
-    const auto  target_layout{ctx.target_info.layout};
+    const auto  offsets{gir::struct_field_offsets(st, ctx.target_info.layout)};
     for (usize i{0}; i < layout.size(); ++i) {
-        if (gir::struct_field_offset(st, i, target_layout) == layout[i].byte) { continue; }
+        if (offsets[i] == layout[i].byte) { continue; }
         return a_.comp_.report(a_.u_,
                                src,
                                sema::error::COMPTIME_MISALIGNED_VALUE,
