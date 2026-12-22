@@ -2,7 +2,6 @@
 #include <array>
 #include <string_view>
 
-#include <ankerl/unordered_dense.h>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -76,9 +75,10 @@ TEST_CASE("A layout seed shuffles default-layout structs, the same way for the s
         return offsets;
     }};
 
-    ankerl::unordered_dense::set<std::array<i128, 4>> seen;
-    for (u64 seed{1}; seed <= 16; ++seed) { seen.insert(layout_of(seed)); }
-    CHECK(seen.size() > 1);
+    const auto first{layout_of(1)};
+    bool       shuffled{false};
+    for (u64 seed{2}; seed <= 16; ++seed) { shuffled |= layout_of(seed) != first; }
+    CHECK(shuffled);
     CHECK(layout_of(7) == layout_of(7));
 }
 
