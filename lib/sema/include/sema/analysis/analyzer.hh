@@ -141,8 +141,7 @@ class analyzer {
     [[nodiscard]] auto eval_comptime(gsl::span<const inst_id> body) -> result<operand>;
     // `body` analyzed into a function no one emits, so nothing in it runs
     [[nodiscard]] auto analyze_unemitted(gsl::span<const inst_id> body) -> result<flow>;
-    // `body` analyzed for the language server alone, its errors dropped, giving what it yields.
-    // A check that can't tell whether a generic body reaches `body` has nothing to report in it
+    // Indexes a `body` a check can't tell is reached, dropping its errors and giving what it yields
     auto index_unjudged(gsl::span<const inst_id> body) -> stdx::option<types::type&>;
     // Whether `op` is a value a generic body's check leaves unknown, such as a length parameter
     [[nodiscard]] auto is_unknown(const operand& op) -> bool;

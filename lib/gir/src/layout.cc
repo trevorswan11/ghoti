@@ -359,9 +359,10 @@ struct record_field {
     case types::type_kind::ARRAY:
         if (const auto arr{type.get_data().as_opt<types::array>()}) {
             const auto elem{extent_of(arr->underlying, layout)};
-            // A sentinel-terminated array stores one extra element for the terminator.
-            // A length still unknown is measured as one element, for a body nothing emits
+            // An unknown length, in a body nothing emits, is measured as one element
             const auto len{arr->len.known().value_or(1)};
+
+            // A sentinel-terminated array stores one extra element for the terminator.
             const auto count{len + (arr->null_terminated ? 1 : 0)};
             return {.size  = count * round_up(elem.size, elem.align),
                     .align = elem.align,
