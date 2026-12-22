@@ -225,10 +225,50 @@ struct slice {
     stdx::option<types::alignment> alignment{};
 };
 
+// How many elements an array has, unknown only while a generic body is checked for every length
+class array_length {
+  public:
+    // NOLINTNEXTLINE(google-explicit-constructor)
+    constexpr array_length(usize count) noexcept : known_{count} {}
+
+    // The value of the parameter `name`, or of a computation when it has no name
+    [[nodiscard]] static constexpr auto unknown(std::string_view name, u64 id) noexcept
+        -> array_length {
+        array_length out{0};
+        out.known_.reset();
+        out.name_ = name;
+        out.id_   = id;
+        return out;
+    }
+
+    [[nodiscard]] constexpr auto known() const noexcept -> stdx::option<usize> { return known_; }
+    // The count in a function that is emitted, whose lengths are all known
+    [[nodiscard]] auto count() const noexcept -> usize {
+        ASSERT(known_, "only a generic body's check leaves a length unknown, and emits nothing");
+        return *known_;
+    }
+    [[nodiscard]] constexpr auto name() const noexcept -> std::string_view { return name_; }
+    [[nodiscard]] constexpr auto id() const noexcept -> u64 { return id_; }
+
+    [[nodiscard]] constexpr auto operator==(const array_length& other) const noexcept -> bool {
+        return known_ == other.known_ && id_ == other.id_;
+    }
+
+    // `4`, the parameter's name, or `_`
+    [[nodiscard]] auto to_string() const -> std::string;
+    // What a symbol spells it as, apart for every length
+    [[nodiscard]] auto symbol() const -> std::string;
+
+  private:
+    stdx::option<usize> known_;
+    std::string_view    name_;
+    u64                 id_{0};
+};
+
 struct array {
-    type& underlying;
-    usize len;
-    bool  null_terminated;
+    type&        underlying;
+    array_length len;
+    bool         null_terminated;
 };
 
 // `@Vector(len, T)`: `len` lanes of `T`, operated on together

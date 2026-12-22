@@ -111,9 +111,12 @@ auto heap_bytes::byte_view(const ip::memory_value& memory, types::type& held)
     auto&      elem{arr ? arr->underlying : *pointee};
     const auto stride{byte_size(elem)};
     if (stride == 0 || memory.offset > block->heap->len) { return stdx::none; }
+    const auto len{arr ? arr->len.known()
+                       : stdx::option<usize>{(block->heap->len - memory.offset) / stride}};
+    if (!len) { return stdx::none; }
     return memory_view{.array      = whole,
                        .offset     = memory.offset,
-                       .len        = arr ? arr->len : (block->heap->len - memory.offset) / stride,
+                       .len        = *len,
                        .elem       = &elem,
                        .is_mutable = is_mutable,
                        .stride     = stride};
@@ -413,7 +416,8 @@ auto heap_bytes::step_memory(ip::index ptr, const big_int& by, const source& src
     }
 
     auto stepped{*memory};
-    stepped.path.back() = static_cast<u32>(TRY(moved(arr->len, memory->path.back(), by)));
+    stepped.path.back() =
+        static_cast<u32>(TRY(moved(TRY(analyzer::known_length(*arr)), memory->path.back(), by)));
     return stdx::option<ip::index>{pool.intern(std::move(stepped), type)};
 }
 
@@ -450,7 +454,7 @@ auto heap_bytes::check_in_bounds(const comptime_place& p, const source& src) -> 
     for (const auto& step : p.path) {
         if (!container) { break; }
         if (const auto arr{container->get_data().as_opt<types::array>()};
-            arr && step.index >= arr->len) {
+            arr && step.index >= arr->len.known().value_or(0)) {
             return past_end();
         }
         container.emplace(*step.type);

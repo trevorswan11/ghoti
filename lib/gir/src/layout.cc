@@ -361,10 +361,12 @@ struct record_field {
         if (const auto arr{type.get_data().as_opt<types::array>()}) {
             const auto elem{extent_of(arr->underlying, layout)};
             // A sentinel-terminated array stores one extra element for the terminator.
-            const auto count{arr->len + (arr->null_terminated ? 1 : 0)};
+            // A length still unknown is measured as one element, for a body nothing emits
+            const auto len{arr->len.known().value_or(1)};
+            const auto count{len + (arr->null_terminated ? 1 : 0)};
             return {.size  = count * round_up(elem.size, elem.align),
                     .align = elem.align,
-                    .spare = arr->len > 0 ? elem.spare : stdx::none};
+                    .spare = len > 0 ? elem.spare : stdx::none};
         }
         break;
     case types::type_kind::STRUCT:

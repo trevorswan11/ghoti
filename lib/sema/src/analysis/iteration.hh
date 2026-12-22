@@ -79,6 +79,11 @@ class iteration {
                                const for_captures&      captures,
                                gsl::span<const inst_id> body,
                                gsl::span<const inst_id> else_body) -> result<operand>;
+    // The body of an unrolled loop whose count a generic body leaves unknown, indexed once
+    auto index_unrolled(gsl::span<const ref>     iterables,
+                        const for_captures&      captures,
+                        gsl::span<const inst_id> body,
+                        const source&            src) -> void;
 
   private:
     analyzer& a_;

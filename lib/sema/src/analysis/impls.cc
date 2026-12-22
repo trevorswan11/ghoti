@@ -315,7 +315,7 @@ auto comp::impls::bounded_impl_methods(const impl_entry& entry) -> result<void> 
         }
         if (type_body.empty() || written == well_known::auto_type) { return {}; }
         auto& declared{*TRY(a.signature_type(type_body, m.src_of(param)))};
-        a.bind(param, operand{c_.constants().intern(ip::undefined_value{}, declared)});
+        a.bind(param, operand{comp::bounded_bodies{c_}.unknown_value(name, declared)});
     }
     if (stand_ins.empty()) { return {}; }
     if (!TRY(bound_impl_stand_ins(a, entry, stand_ins, true))) { return {}; }
@@ -343,9 +343,7 @@ auto comp::impls::bounded_impl_methods(const impl_entry& entry) -> result<void> 
         const auto& d{m.decl_at(member)};
         if (d.kind != decl_kind::VALUE || !d.node) { continue; }
         const auto value{comp::decls{c_}.analyze_impl_decl(**applied, member, *d.node)};
-        if (const auto fn{value ? value->as_opt<function_ref>() : stdx::none}) {
-            comp::bounded_bodies{c_}.analyze_scratch(*fn->fn);
-        }
+        if (value) { comp::bounded_bodies{c_}.check_method(*value); }
     }
     return {};
 }
@@ -734,9 +732,7 @@ auto comp::impls::unify_impl_shape(const impl_entry&        entry,
         if ((bits & flags::SENTINEL) != 0 && !arr.null_terminated) { return false; }
         if (const auto k{param_at(*len_ref)}) {
             auto& declared{*TRY(impl_param_type(entry, params[*k]))};
-            if (!bind(*k, intern_int(c_.constants(), big_int{u128{arr.len}}, declared))) {
-                return false;
-            }
+            if (!bind(*k, intern_length(c_.constants(), arr.len, declared))) { return false; }
         } else {
             unified.fixed = true;
         }
@@ -854,13 +850,14 @@ auto comp::impls::unify_impl_shape(const impl_entry&        entry,
             if (const auto sl{data.as_opt<types::slice>()}) { return sl->underlying; }
             return data.as<types::pointer>().underlying;
         }};
-        const auto count_of{[&](std::string_view name) -> u128 {
+        const auto count_of{[&](std::string_view name) -> stdx::option<u128> {
             if (name == "bits") {
-                if (const auto info{data.as_opt<types::integer>()}) { return info->bits; }
-                return types::float_bits(kind);
+                if (const auto info{data.as_opt<types::integer>()}) { return u128{info->bits}; }
+                return u128{types::float_bits(kind)};
             }
-            if (const auto vec{types::vector_of(target)}) { return vec->len; }
-            return data.as<types::array>().len;
+            if (const auto vec{types::vector_of(target)}) { return u128{vec->len}; }
+            return data.as<types::array>().len.known().transform(
+                [](usize len) { return u128{len}; });
         }};
         const auto flag_of{[&](std::string_view name) -> stdx::option<bool> {
             if (name == "is_mut") { return !target.is_constant(); }
@@ -888,8 +885,13 @@ auto comp::impls::unify_impl_shape(const impl_entry&        entry,
 
             auto& declared{*TRY(impl_param_type(entry, params[*k]))};
             if (name == "bits" || name == "len") {
-                const auto count{intern_int(c_.constants(), big_int{count_of(name)}, declared)};
-                if (!bind(*k, count)) { return false; }
+                const auto count{count_of(name)};
+                if (!bind(*k,
+                          count ? intern_int(c_.constants(), big_int{*count}, declared)
+                                : intern_length(
+                                      c_.constants(), data.as<types::array>().len, declared))) {
+                    return false;
+                }
                 continue;
             }
             if (const auto flag{flag_of(name)}) {
@@ -1952,7 +1954,7 @@ auto comp::impls::structural_symbol(const types::type& t) -> std::string {
     }
     if (const auto a{data.as_opt<types::array>()}) {
         return fmt::format("A{}{}{}.{}",
-                           a->len,
+                           a->len.symbol(),
                            mut,
                            a->null_terminated ? "z" : "",
                            structural_symbol(a->underlying));

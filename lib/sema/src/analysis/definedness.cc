@@ -1071,16 +1071,17 @@ class definedness {
             const auto element{lay_out(binding, arr->underlying, at, out)};
             at.pop_back();
             if (!element) { return stdx::none; }
-            // Too many leaves to number is an array tracked whole
+            // Too many leaves to number, or an unknown count of them, is an array tracked whole
             const auto each{out[*element].size};
-            if (each != 0 && arr->len > std::numeric_limits<usize>::max() / each) {
+            const auto len{arr->len.known()};
+            if (!len || (each != 0 && *len > std::numeric_limits<usize>::max() / each)) {
                 out.resize(part + 1);
                 out[part].whole_array = true;
                 return part;
             }
             out[part].element = element;
-            out[part].len     = arr->len;
-            out[part].size    = arr->len * each;
+            out[part].len     = *len;
+            out[part].size    = *len * each;
             return part;
         }
 
@@ -1458,8 +1459,8 @@ class definedness {
         const auto arr{type_held(array)};
         const auto shape{arr ? arr->get_data().as_opt<types::array>() : stdx::none};
         const bool inclusive{(bounds.u32_field() & flags::INCLUSIVE) != 0};
-        if (inclusive || constant_index(lo) != usize{0} || !shape ||
-            constant_index(hi) != shape->len) {
+        if (inclusive || constant_index(lo) != usize{0} || !shape || !shape->len.known() ||
+            constant_index(hi) != shape->len.known()) {
             return stdx::none;
         }
 

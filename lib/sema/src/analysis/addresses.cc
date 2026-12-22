@@ -43,7 +43,7 @@ auto addresses::address_elements(const ip::address_value& address, const types::
 
     std::vector<ip::index> elements;
     const auto             data{pool.value_at(front).data};
-    for (usize i{0}; i < arr->len; ++i) {
+    for (usize i{0}; i < arr->len.known().value_or(0); ++i) {
         stdx::option<ip::index> element;
         if (const auto agg{data.as_opt<ip::aggregate_value>()}; agg && i < agg->elements.size()) {
             element = agg->elements[i];
@@ -207,7 +207,8 @@ auto addresses::step_address(ip::index ptr, const big_int& by, const source& src
 
     const auto to{big_int{u128{path.back()}} + by};
     const auto index{to.to_u128()};
-    if (to.is_negative() || !index || *index > parent->len) {
+    const auto length{TRY(analyzer::known_length(*parent))};
+    if (to.is_negative() || !index || *index > length) {
         return a_.comp_.report(
             a_.u_,
             src,
@@ -215,7 +216,7 @@ auto addresses::step_address(ip::index ptr, const big_int& by, const source& src
             fmt::format("This moves a compile-time pointer outside its array, to "
                         "{} of {}",
                         to.to_string(),
-                        parent->len));
+                        length));
     }
     path.back() = static_cast<u64>(*index);
 
@@ -277,7 +278,7 @@ auto addresses::global_element_address(ref           operand_ref,
     if (!array || !index || pool.is_type(*array)) { return stdx::none; }
     auto&      array_type{*pool.value_at(*array).type};
     const auto arr{array_type.get_data().as_opt<types::array>()};
-    if (!arr || *index >= arr->len) { return stdx::none; }
+    if (!arr || *index >= arr->len.known().value_or(0)) { return stdx::none; }
 
     const ip::address_value whole{.symbol = {}, .pointee = {*array}};
     auto                    elements{address_elements(whole, arr->underlying)};

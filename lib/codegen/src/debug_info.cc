@@ -294,7 +294,7 @@ auto debug_info::make_type(const types::type& type) -> llvm::DIType* {
         const auto& array{type.get_data().as<types::array>()};
         auto*       element{type_of(array.underlying)};
         if (element == nullptr) { element = builder_.createUnspecifiedType("void"); }
-        const auto count{array.len + (array.null_terminated ? 1 : 0)};
+        const auto count{array.len.count() + (array.null_terminated ? 1 : 0)};
         return builder_.createArrayType(
             size_bits(type),
             align_bits(type),

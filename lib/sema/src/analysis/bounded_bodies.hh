@@ -70,6 +70,8 @@ class bounded_bodies {
     [[nodiscard]] auto make_stand_in(const unit&      owner,
                                      std::string_view name,
                                      std::string_view generic) -> types::type&;
+    // The value of the parameter `name` of `type`, unknown to a check that holds for every value
+    [[nodiscard]] auto unknown_value(std::string_view name, types::type& type) -> ip::index;
     // What a bounded-body check knows of `t`, a stand-in or a qualified copy of one
     [[nodiscard]] auto stand_in_of(const types::type& t) -> stdx::option<stand_in_info&>;
     // The stand-in a type is or holds, which no instance outside a check may take
@@ -80,6 +82,8 @@ class bounded_bodies {
     auto bound_stand_in(stand_in_info& info, types::type& iface) -> void;
     // Checks a generic's body against its `where` bounds, keeping only the uses they don't allow
     auto check_bounded_body(generic_fn& g) -> void;
+    // Checks a method of an impl or type built over stand-ins, which may be generic itself
+    auto check_method(const operand& method) -> void;
     // Queues a generic for its bounded-body check, once
     auto note_bounded_generic(generic_fn& g) -> void;
     // Queues a parameterized impl for its bounded-body check, once

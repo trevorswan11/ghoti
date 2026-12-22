@@ -832,6 +832,9 @@ auto arith::compare_tag(const binary_info& info,
 
     if (const auto known{a_.comptime_value(tagged)}) {
         const auto un{known_as<ip::union_value>(pool, *known)};
+        if (!un && a_.is_unknown(tagged)) {
+            return operand{pool.intern(ip::undefined_value{}, bool_type)};
+        }
         if (!un) {
             return a_.comp_.report(a_.u_,
                                    src,
@@ -913,6 +916,9 @@ auto arith::fold_binary(const binary_info& info,
     const auto& rv{pool.value_at(*ri)};
     auto&       bool_type{a_.builtin(types::type_kind::BOOL)};
     const bool  is_comparison{info.cls == op_class::EQUALITY || info.cls == op_class::ORDERING};
+    if (a_.is_unknown(lhs) || a_.is_unknown(rhs)) {
+        return operand{pool.intern(ip::undefined_value{}, is_comparison ? bool_type : peer)};
+    }
 
     if (const auto lb{lv.data.as_opt<bool>()}) {
         const auto rb{rv.data.as_opt<bool>()};
@@ -1129,6 +1135,9 @@ auto arith::fold_shift(const binary_info& info,
     auto&      shifted{a_.type_of(lhs)};
     const auto value{int_of(pool, *a_.comptime_value(lhs))};
     const auto amount{int_of(pool, *a_.comptime_value(rhs))};
+    if (a_.is_unknown(lhs) || a_.is_unknown(rhs)) {
+        return operand{pool.intern(ip::undefined_value{}, shifted)};
+    }
     if (!value || !amount) {
         return a_.comp_.report(a_.u_,
                                src,
@@ -1196,6 +1205,7 @@ auto arith::fold_unary(tag t, const operand& value, types::type& type) -> stdx::
     auto&      pool{a_.comp_.constants()};
     const auto index{a_.comptime_value(value)};
     if (!index) { return stdx::none; }
+    if (a_.is_unknown(value)) { return operand{pool.intern(ip::undefined_value{}, type)}; }
     const auto& v{pool.value_at(*index)};
     if (t == tag::bool_not) {
         const auto b{v.data.as_opt<bool>()};
@@ -1485,6 +1495,10 @@ auto arith::analyze_bool_op(inst_id inst, bool is_and) -> result<operand> {
     // A known left side decides alone, or leaves the right side as the result
     if (const auto index{is_pointer(lhs) ? stdx::none : a_.comptime_value(lhs)}) {
         const auto known{known_as<bool>(pool, *index)};
+        if (!known && a_.is_unknown(lhs)) {
+            DISCARD(a_.index_unjudged(rhs_body));
+            return operand{pool.intern(ip::undefined_value{}, bool_type)};
+        }
         if (!known) {
             return a_.comp_.report(a_.u_,
                                    src,

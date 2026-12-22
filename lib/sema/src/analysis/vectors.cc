@@ -82,8 +82,10 @@ auto vectors::splat_array(const operand& scalar, types::type& array, const sourc
     auto&       elem{arr.underlying};
     const auto  value{TRY(a_.coerce_to(scalar, elem, src, {.what = use_site::kind::STORE}))};
     if (const auto known{a_.comptime_value(value)}) {
+        const auto len{arr.len.known()};
+        if (!len) { return operand{a_.comp_.constants().intern(ip::undefined_value{}, array)}; }
         return operand{a_.comp_.constants().intern(
-            ip::aggregate_value{std::vector<stdx::option<ip::index>>(arr.len, *known)}, array)};
+            ip::aggregate_value{std::vector<stdx::option<ip::index>>(*len, *known)}, array)};
     }
 
     // A runtime value is stored into each element in turn
@@ -110,7 +112,7 @@ auto vectors::fill_array(gir::local_id slot, types::type& array, const gir::valu
     const auto current{a_.builder_.emit_load(counter, usize_type)};
     const auto within{a_.builder_.emit_binary(gir::instruction_kind::LT,
                                               gir::value{current, usize_type},
-                                              a_.usize_constant(arr.len),
+                                              a_.length_constant(arr),
                                               bool_type)};
     a_.builder_.emit_cond_goto(gir::value{within, bool_type}, body_seg, exit);
 

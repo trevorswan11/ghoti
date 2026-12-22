@@ -608,9 +608,7 @@ auto analyzer::field_value(ref object_ref, std::string_view name, const source& 
     const auto base{TRY(through_pointer(object_place, src, checked))};
     auto&      type{*base.pointee};
     if (const auto arr{type.get_data().as_opt<types::array>()}) {
-        if (name == "len") {
-            return comp_.constants().intern(u64{arr->len}, builtin(types::type_kind::USIZE));
-        }
+        if (name == "len") { return length_value(*arr); }
 
         if (name == "ptr") {
             auto&      ptr_type{comp_.ctx().get_pointer(array_ptr_mut(base), arr->underlying)};
@@ -772,7 +770,7 @@ auto analyzer::field_ptr(inst_id          inst,
     // An array's length is its type's so it names no storage
     if (const auto arr{base.pointee->get_data().as_opt<types::array>()};
         arr && name == "len" && !assigned) {
-        return comp_.constants().intern(u64{arr->len}, builtin(types::type_kind::USIZE));
+        return length_value(*arr);
     }
 
     // An array's `.ptr` is the address of its first element
@@ -909,10 +907,8 @@ auto analyzer::elem_place(const place& object, ref index_ref, const source& src,
     }
 
     if (const auto arr{type.get_data().as_opt<types::array>()}) {
-        TRY(out_of_bounds(arr->len, arr->null_terminated));
-        if (safety) {
-            TRY(bounds_check(index, usize_constant(arr->len), arr->null_terminated, src));
-        }
+        if (const auto len{arr->len.known()}) { TRY(out_of_bounds(*len, arr->null_terminated)); }
+        if (safety) { TRY(bounds_check(index, length_constant(*arr), arr->null_terminated, src)); }
 
         // An element is as writable as the path to its array
         auto&      elem{element_view(ctx, arr->underlying, !base.is_mutable)};
@@ -1094,13 +1090,14 @@ auto analyzer::analyze_elem_ptr(inst_id inst) -> result<operand> {
                 at, builtin(types::type_kind::USIZE), src, {.what = use_site::kind::STORE}))};
             const auto number{int_of(comp_.constants(), TRY(require_comptime(index, src)))};
             const auto small{number ? number->to_u128() : stdx::none};
-            if (!small || *small >= arr->len) {
+            const auto len{TRY(known_length(*arr))};
+            if (!small || *small >= len) {
                 return comp_.report(u_,
                                     src,
                                     sema::error::COMPTIME_EVALUATION_FAILED,
                                     fmt::format("index {} is out of bounds for length {}",
                                                 number ? number->to_string() : "?",
-                                                arr->len));
+                                                len));
             }
             auto path{global->path};
             path.emplace_back(static_cast<u64>(*small));
@@ -1748,7 +1745,7 @@ auto analyzer::deref_slice(ref operand_ref, const operand& slice, bool as_place,
         auto&      type{type_of(*object)};
         const auto arr{types::pointee_of(type).value_or(type).get_data().as_opt<types::array>()};
         if (!arr) { return stdx::none; }
-        return static_cast<i128>(arr->len);
+        return arr->len.known().transform([](usize len) { return static_cast<i128>(len); });
     }};
     const auto lo{known_bound(lo_ref)};
     const auto hi{hi_ref ? known_bound(hi_ref) : open_end()};
@@ -1844,7 +1841,7 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
     const auto& value{pool.value_at(object)};
     auto&       type{value.type.value_or(builtin(types::type_kind::VOID_))};
     if (const auto arr{type.get_data().as_opt<types::array>()}; arr && name == "len") {
-        return pool.intern(u64{arr->len}, builtin(types::type_kind::USIZE));
+        return length_value(*arr);
     }
 
     if (const auto text{value.data.as_opt<std::string>()};

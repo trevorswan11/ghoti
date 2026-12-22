@@ -8,6 +8,8 @@
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
 #include <stdx/memory.hh>
 #include <stdx/types.hh>
 
@@ -313,6 +315,67 @@ TEST_CASE("rename takes a field into the overrides of a `with`") {
     CHECK(renamed.diagnostics == 0);
     CHECK(renamed.text.contains("    const q = p with .{ .left = 3 };\n"));
     CHECK(renamed.text.contains("    return q.left + q.y;\n"));
+}
+
+TEST_CASE("rename reaches the calls in generic methods of a generic impl or type") {
+    const auto generic{GENERATE(values<std::string_view>({
+        "impl(T: type, n: usize) Shape for [n]T where T: Shape { pub const area = fn(&self, out: "
+        "&mut impl Sink): void { for (*self) |item| { item.area(out); } }; }",
+        "impl(T: type) Shape for []T where T: Shape { pub const area = fn(&self, out: &mut impl "
+        "Sink): void { for (*self) |item| { item.area(out); } }; }",
+        "const Row = fn(comptime T: type): type where T: Shape { return struct { x: T, pub const "
+        "send = fn(&self, out: &mut impl Sink): void { self.x.area(out); }; }; };",
+        "const send = fn(x: &auto, out: &mut impl Sink): void where Child(@TypeOf(x)): Shape { "
+        "x.area(out); };",
+    }))};
+    const auto source{fmt::format(
+        "const Sink = interface {{ pub const put = fn(&mut self, x: i32): void; }};\n"
+        "const Shape = interface {{ pub const area = fn(&self, out: &mut impl Sink): void; }};\n"
+        "const Child = fn(comptime R: type): type {{ return @typeInfo(R).reference.child; }};\n"
+        "impl Shape for i32 {{ pub const area = fn(&self, out: &mut impl Sink): void {{ "
+        "out.put(*self); }}; }}\n"
+        "{}\n",
+        generic)};
+    const auto renamed{rename_in(source, "area", "size")};
+    INFO(renamed.refusal);
+    INFO(renamed.text);
+    CHECK(renamed.diagnostics == 0);
+    CHECK_FALSE(renamed.text.contains("area"));
+}
+
+TEST_CASE("rename reaches the calls in generic code over an array of any length") {
+    const auto  body{GENERATE(values<std::string_view>({
+        "for (*xs) |item| { sum += item.area(); }",
+        "for (xs[..], 0..) |&item, i| { sum += item.area(); }",
+        "sum += xs[0].area();",
+        "if comptime (T == u8) { return 0; } else { sum += xs[0].area(); }",
+        "if comptime (n == 0) { sum += xs[1].area(); } else { sum += xs[0].area(); }",
+        "if comptime (n > 0 and @sizeOf(T) > 8) { sum += xs[0].area(); }",
+        "if comptime (@typeInfo(T) == .int) { sum += xs[0].area(); }",
+        "match comptime (n) { 0 => {}, _ => { sum += xs[0].area(); } }",
+        "unroll for (0..n) |i| { sum += xs[i].area(); }",
+        "let more: [n + 1]T = undefined; sum += more[0].area();",
+    }))};
+    const auto  header{GENERATE(values<std::string_view>({
+        "impl(T: type, n: usize) Shape for [n]T where T: Shape { pub const area = fn(&self): i32 { "
+        "let xs = self; BODY }; }",
+        "const total = fn(comptime T: type, comptime n: usize, xs: &[n]T): i32 where T: Shape { "
+        "BODY };",
+    }))};
+    std::string generic{header};
+    generic.replace(
+        generic.find("BODY"), 4, fmt::format("let mut sum: i32 = 0; {} return sum;", body));
+    const auto source{fmt::format(
+        "const Shape = interface {{ pub const area = fn(&self): i32; }};\n"
+        "impl Shape for i32 {{ pub const area = fn(&self): i32 {{ return *self; }}; }}\n"
+        "{}\n"
+        "pub const main = fn(x: i32): i32 {{ return x.area(); }};\n",
+        generic)};
+    const auto renamed{rename_in(source, "area", "size")};
+    INFO(renamed.refusal);
+    INFO(renamed.text);
+    CHECK(renamed.diagnostics == 0);
+    CHECK_FALSE(renamed.text.contains("area"));
 }
 
 } // namespace ghoti::tests

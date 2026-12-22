@@ -243,7 +243,8 @@ class tree_builder {
             return fmt::format(".{{ {} }}", fmt::join(fields, ", "));
         }
         const auto arr{tree_.occurrences[occ].value_type->get_data().as_opt<types::array>()};
-        std::vector<std::string> elements(arr ? arr->len : parts.size(), "_");
+        std::vector<std::string> elements(
+            arr ? arr->len.known().value_or(parts.size()) : parts.size(), "_");
         for (const auto& [at, text] : parts) { elements[tree_.occurrences[at].index] = text; }
         return fmt::format(".{{ {} }}", fmt::join(elements, ", "));
     }

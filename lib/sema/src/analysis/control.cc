@@ -20,6 +20,7 @@
 
 #include "ast/expression.hh"
 #include "ast/id.hh"
+#include "bounded_bodies.hh"
 #include "conformance.hh"
 #include "generators.hh"
 #include "gir/checks.hh"
@@ -459,7 +460,10 @@ auto analyzer::analyze_loop(inst_id inst) -> result<operand> {
     if ((loop_flags & flags::UNROLL) != 0) {
         if (is_comptime()) { return run_loop(inst); }
         const auto unrolled{unrolling(inst)};
-        return run_loop(inst);
+        auto       ran{run_loop(inst)};
+        if (ran || !comp_.checking_bounds()) { return ran; }
+        DISCARD(index_unjudged(body));
+        return void_value();
     }
 
     // `while (x) |v|` runs `x.branch()` on every iteration
@@ -1075,7 +1079,12 @@ auto analyzer::known_bool(const operand& op, const source& src) -> result<bool> 
     }
 
     const auto index{TRY(require_comptime(op, src))};
-    return *comp_.constants().value_at(index).data.as_opt<bool>();
+    if (const auto known{known_as<bool>(comp_.constants(), index)}) { return *known; }
+    if (comp_.checking_bounds()) { return stdx::err{stop::POISON}; }
+    return comp_.report(u_,
+                        src,
+                        sema::error::COMPTIME_EVALUATION_FAILED,
+                        "Can't branch on an undefined 'bool' at compile time");
 }
 
 auto analyzer::run_block(inst_id inst, gsl::span<const inst_id> body) -> result<operand> {
@@ -1287,12 +1296,31 @@ auto analyzer::analyze_condbr_comptime(inst_id inst) -> result<operand> {
             "Comptime if condition could not be evaluated at compile time");
     }
 
+    // An arm may be dead for the types and values really used, so neither is judged
+    if (!is_comptime() && comp_.checking_bounds() && (!cond || is_unknown(*cond))) {
+        return index_branches(then_body, else_body);
+    }
+
     // Only the arm the condition picks is analyzed
     if (!cond) { return stdx::err{cond.error()}; }
     const bool taken{TRY(known_bool(*cond, cond_src.value_or(src)))};
     const auto out{TRY(analyze_body(taken ? then_body : else_body))};
     if (jump_ || (!is_comptime() && terminated())) { return void_value(); }
     return out.yielded.value_or(void_value());
+}
+
+auto analyzer::index_branches(gsl::span<const inst_id> then_body,
+                              gsl::span<const inst_id> else_body) -> result<operand> {
+    const auto taken{index_unjudged(then_body)};
+    const auto skipped{index_unjudged(else_body)};
+    const auto yielded{taken ? taken : skipped};
+    if (!yielded) { return void_value(); }
+
+    // The arms' value is known only by a type they share
+    if (taken && skipped && !types::is_same_unqualified(*taken, *skipped)) {
+        return stdx::err{stop::POISON};
+    }
+    return bounded_bodies{*this}.opaque_value(*yielded);
 }
 
 auto analyzer::analyze_eval_branch(inst_id inst) -> result<operand> {

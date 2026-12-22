@@ -414,7 +414,7 @@ TEST_CASE("Deferred array underlying a reference parameter resolves to a concret
 
     CHECK(ref_data.underlying.get_kind() == types::type_kind::ARRAY);
     const auto& arr_data{UNWRAP(ref_data.underlying.get_data().as_opt<types::array>())};
-    CHECK(arr_data.len == 3);
+    CHECK(arr_data.len == usize{3});
     CHECK_FALSE(param_type.is_constant());
 }
 

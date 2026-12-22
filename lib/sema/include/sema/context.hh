@@ -222,7 +222,7 @@ struct context {
     // Calls resolve_if on the resulting type
     [[nodiscard]] auto get_array(types::mut::mutability_modifiers mutability,
                                  bool                             null_terminated,
-                                 usize                            size,
+                                 types::array_length              size,
                                  types::type&                     underlying) -> types::type&;
 
     // `@Vector(len, lane)`; calls resolve_if on the resulting type

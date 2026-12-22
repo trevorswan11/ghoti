@@ -27,6 +27,10 @@ struct void_value {
     [[nodiscard]] constexpr auto operator==(const void_value&) const noexcept -> bool = default;
 };
 struct undefined_value {
+    // The parameter it stands for while a generic body is checked, which keeps it apart from others
+    std::string_view name{};
+    u64              id{0};
+
     [[nodiscard]] constexpr auto operator==(const undefined_value&) const noexcept
         -> bool = default;
 };

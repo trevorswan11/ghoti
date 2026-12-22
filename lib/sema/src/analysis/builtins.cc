@@ -419,6 +419,22 @@ auto analyzer::analyze_unemitted(gsl::span<const inst_id> body) -> result<flow> 
     return analyze_body(body);
 }
 
+auto analyzer::index_unjudged(gsl::span<const inst_id> body) -> stdx::option<types::type&> {
+    const auto before{comp_.speculate()};
+    auto       outer{std::exchange(jump_, {})};
+    const auto out{analyze_unemitted(body)};
+    jump_ = std::move(outer);
+    comp_.abandon(before);
+    if (!out || !out->yielded) { return stdx::none; }
+    return type_of(*out->yielded);
+}
+
+auto analyzer::is_unknown(const operand& op) -> bool {
+    if (!comp_.checking_bounds()) { return false; }
+    const auto known{comptime_value(op)};
+    return known && known_is<ip::undefined_value>(comp_.constants(), *known);
+}
+
 auto analyzer::hint_inst_of(gsl::span<const inst_id> body) const -> stdx::option<inst_id> {
     for (usize i{0}; i < body.size(); ++i) {
         const auto inst{body[i]};
@@ -661,11 +677,36 @@ auto analyzer::expect_arity(gsl::span<const ref> args, usize least, usize most, 
                         fmt::format("Builtin expects {} arguments, found {}", wanted, args.size()));
 }
 
+namespace {
+
+// Whether a type holds, by value, what a generic body's check can't size
+[[nodiscard]] auto sized_unknown(const types::type& type) -> bool {
+    const auto any{[](const auto& fields) {
+        return std::ranges::any_of(fields, [](stdx::option<types::type&> field) {
+            return field && sized_unknown(*field);
+        });
+    }};
+    if (type.get_kind() == types::type_kind::STAND_IN) { return true; }
+    const auto& data{type.get_data()};
+    if (const auto arr{data.as_opt<types::array>()}) {
+        return !arr->len.known() || sized_unknown(arr->underlying);
+    }
+    if (const auto st{data.as_opt<types::struct_t>()}) { return any(st->fields); }
+    if (const auto ut{data.as_opt<types::union_t>()}) { return any(ut->fields); }
+    return false;
+}
+
+} // namespace
+
 auto analyzer::builtin_layout(gsl::span<const ref> args, const source& src, bool size)
     -> result<operand> {
     TRY(expect_arity(args, 1, src));
     auto& type{*TRY(resolve_type(args.front(), src))};
     TRY(layout_ready(type, src));
+    if (sized_unknown(type)) {
+        return comp_.constants().intern(ip::undefined_value{},
+                                        builtin(types::type_kind::COMPTIME_INT));
+    }
     const auto  layout{comp_.ctx().target_info.layout};
     const usize bytes{size ? gir::size_of(type, layout) : gir::align_of(type, layout)};
     return intern_int(comp_.constants(),
@@ -677,6 +718,10 @@ auto analyzer::builtin_bit_size(gsl::span<const ref> args, const source& src) ->
     TRY(expect_arity(args, 1, src));
     auto& type{*TRY(resolve_type(args.front(), src))};
     TRY(layout_ready(type, src));
+    if (sized_unknown(type)) {
+        return comp_.constants().intern(ip::undefined_value{},
+                                        builtin(types::type_kind::COMPTIME_INT));
+    }
     const auto layout{comp_.ctx().target_info.layout};
     const auto ptr_bits{static_cast<u32>(layout.ptr_bytes) * 8};
     const auto kind{type.get_kind()};
@@ -1854,12 +1899,11 @@ auto analyzer::builtin_shaped_type(syntax::builtin_t    which,
     }
 
     const auto len_index{TRY(synthesized{*this}.known_field(desc, "len", src))};
-    const auto len{len_index ? int_of(pool, *len_index) : stdx::none};
-    const auto small{len ? len->to_u128() : stdx::none};
-    if (!small) { return missing("len"); }
+    const auto length{len_index ? type_checks{*this}.length_of(*len_index) : stdx::none};
+    if (!length) { return missing("len"); }
     const bool sentinel{TRY(flag("sentinel"))};
     if (sentinel) { TRY(type_checks{*this}.check_sentinel_element(child, src)); }
-    return interned_type(ctx.get_array(mods, sentinel, static_cast<usize>(*small), child));
+    return interned_type(ctx.get_array(mods, sentinel, *length, child));
 }
 
 auto analyzer::builtin_fn_type(gsl::span<const ref> args, const source& src) -> result<operand> {
