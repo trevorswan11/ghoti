@@ -26,7 +26,7 @@ class vectors {
     // The vector a value of `type` reads as, directly or through a reference
     [[nodiscard]] auto vector_read(types::type& type) -> stdx::option<types::type&>;
     // A known vector's lanes, none when it isn't known
-    [[nodiscard]] auto lanes_of(const operand& op, u32 len) -> stdx::option<std::vector<ip::index>>;
+    [[nodiscard]] auto lanes_of(const operand& op, const types::element_count& len) -> stdx::option<std::vector<ip::index>>;
     // `@splat` into an array, every element a copy of `scalar`
     [[nodiscard]] auto splat_array(const operand& scalar, types::type& array, const source& src)
         -> result<operand>;
@@ -37,7 +37,7 @@ class vectors {
         -> result<operand>;
     // An operand of a lane operator, a scalar taking every lane
     [[nodiscard]] auto
-    vector_operand(const operand& op, types::type& lane, u32 len, const source& src)
+    vector_operand(const operand& op, types::type& lane, const types::element_count& len, const source& src)
         -> result<operand>;
     // A lane operand at runtime, where a known scalar is splat rather than built lane by lane
     [[nodiscard]] auto runtime_lanes(const operand& given,

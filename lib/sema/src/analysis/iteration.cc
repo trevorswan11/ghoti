@@ -270,7 +270,7 @@ auto iteration::comptime_slice(ref               object_ref,
         auto&      global_type{*global->type};
         const auto arr{global_type.get_data().as_opt<types::array>()};
         if (!arr) { return a_.comp_.needs_runtime(a_.u_, src); }
-        const auto [lo, hi]{TRY(range(TRY(analyzer::known_length(*arr))))};
+        const auto [lo, hi]{TRY(range(TRY(analyzer::known_length(arr->len))))};
         // A `let mut` global's array is as writable as the global
         const auto mut{types::mut::MUTABLE};
         auto       path{global->path};
@@ -505,7 +505,7 @@ auto iteration::analyze_slice(inst_id inst) -> result<operand> {
         base_ptr = gir::value{
             a_.builder_.emit_get_element_ptr(base.address, {a_.usize_constant(0)}, ptr_type),
             ptr_type};
-        length = a_.length_constant(*arr);
+        length = a_.length_constant(arr->len);
     } else {
         const auto ptr_slot{a_.builder_.emit_get_element_ptr(
             base.address, {a_.usize_constant(SLICE_PTR_FIELD)}, ptr_type)};
@@ -1124,7 +1124,7 @@ auto iteration::analyze_for(inst_id inst) -> result<operand> {
                 .open_upper = false,
                 .counter    = gir::value{index_slot, usize_type},
                 .elem       = &element_view(ctx, arr->underlying, !container.is_mutable),
-                .end        = a_.length_constant(*arr),
+                .end        = a_.length_constant(arr->len),
                 .descending = stdx::none,
                 .container  = container.address,
                 .is_slice   = false,

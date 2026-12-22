@@ -27,9 +27,11 @@ auto vector_bits(const types::vector& vec, u32 ptr_bits) noexcept -> u64 {
     case type_kind::ISIZE:
     case type_kind::USIZE:
     case type_kind::POINTER: lane_bits = ptr_bits; break;
+    case type_kind::STAND_IN: lane_bits = 8; break;
     default:                 lane_bits = float_bits(lane.get_kind()); break;
     }
-    return lane_bits * vec.len;
+    // Only a body nothing emits has an unknown length, measured as one lane
+    return lane_bits * vec.len.known().value_or(1);
 }
 
 auto vector_lane_rejection(const type& lane) -> stdx::option<std::string> {

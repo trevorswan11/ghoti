@@ -118,7 +118,7 @@ auto initializers::analyze_array_lit(inst_id inst) -> result<operand> {
                                "type can't be `mut?`; write `mut` or leave it out");
     }
     const auto len{len_ref ? TRY(type_checks{a_}.array_length(*len_ref, src))
-                           : types::array_length{items.size()}};
+                           : types::element_count{items.size()}};
     TRY(type_checks{a_}.resolve_anonymous_element(elem, src));
     const auto mut{(bits & flags::MUT) != 0 ? types::mut::MUTABLE : types::mut::CONSTANT};
     auto&      type{a_.comp_.ctx().get_array(mut, (bits & flags::SENTINEL) != 0, len, elem)};
@@ -778,7 +778,7 @@ auto initializers::init_array(inst_id inst, types::type& type, const source& src
     }())};
     const auto& arr{type.get_data().as<types::array>()};
     auto&       elem{arr.underlying};
-    const auto  len{TRY(analyzer::known_length(arr))};
+    const auto  len{TRY(analyzer::known_length(arr.len))};
     if (values.size() != len) {
         return a_.comp_.report(a_.u_,
                                src,
@@ -817,7 +817,7 @@ auto initializers::init_array(inst_id inst, types::type& type, const source& src
 
     if (arr.null_terminated) {
         const auto at{a_.builder_.emit_get_element_ptr(
-            gir::value{slot, type}, {a_.length_constant(arr)}, elem)};
+            gir::value{slot, type}, {a_.length_constant(arr.len)}, elem)};
         a_.builder_
             .emit_store(gir::value{at, elem},
                         a_.constant(a_.comp_.constants().intern(ip::zero_value{}, elem), elem))
@@ -882,7 +882,7 @@ auto analyzer::materialize(ip::index index, const source& src) -> result<gir::va
         vectors{*this}.fill_array(slot, type, fill);
         if (arr.null_terminated) {
             const auto at{builder_.emit_get_element_ptr(
-                gir::value{slot, type}, {length_constant(arr)}, arr.underlying)};
+                gir::value{slot, type}, {length_constant(arr.len)}, arr.underlying)};
             builder_
                 .emit_store(gir::value{at, arr.underlying},
                             constant(pool.intern(ip::zero_value{}, arr.underlying), arr.underlying))
@@ -926,7 +926,7 @@ auto analyzer::materialize(ip::index index, const source& src) -> result<gir::va
         if (const auto arr{type.get_data().as_opt<types::array>()}; arr && arr->null_terminated) {
             auto&      elem{arr->underlying};
             const auto at{builder_.emit_get_element_ptr(
-                gir::value{slot, type}, {length_constant(*arr)}, elem)};
+                gir::value{slot, type}, {length_constant(arr->len)}, elem)};
             builder_
                 .emit_store(gir::value{at, elem},
                             constant(pool.intern(ip::zero_value{}, elem), elem))

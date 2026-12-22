@@ -862,7 +862,7 @@ auto match::aggregate_pattern(inst_id pat, types::type& type, bool place_is_cons
                             "An array pattern lists its elements by position");
         }
 
-        const auto len{TRY(analyzer::known_length(*arr))};
+        const auto len{TRY(analyzer::known_length(arr->len))};
         if (entries.size() != len) {
             return mismatch(
                 src,

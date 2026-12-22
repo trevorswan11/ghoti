@@ -770,7 +770,7 @@ auto math::vector_math(syntax::builtin_t          which,
     }};
     if (known.size() == widened.size() && a_.is_comptime()) {
         std::vector<stdx::option<ip::index>> out;
-        for (u32 i{0}; i < vec.len; ++i) {
+        for (u32 i{0}; i < known.front().size(); ++i) {
             const auto index{TRY(fold_lane(i))};
             ASSERT(index, "a lane of known operands folds at compile time");
             out.emplace_back(*index);
@@ -782,13 +782,13 @@ auto math::vector_math(syntax::builtin_t          which,
     if (known.size() == widened.size()) {
         const auto                           before{a_.comp_.speculate()};
         std::vector<stdx::option<ip::index>> out;
-        for (u32 i{0}; i < vec.len; ++i) {
+        for (u32 i{0}; i < known.front().size(); ++i) {
             const auto index{fold_lane(i)};
             if (!index || !*index) { break; }
             out.emplace_back(**index);
         }
 
-        if (out.size() == vec.len) {
+        if (out.size() == known.front().size()) {
             return operand{pool.intern(ip::aggregate_value{std::move(out)}, *result_type)};
         }
         a_.comp_.abandon(before);
@@ -1004,7 +1004,7 @@ auto math::buffer_view(ref arg_ref, const operand& given, u32 role, const source
         if (is_dest) { TRY(a_.layout_ready(arr->underlying, src)); }
         const auto first{
             a_.builder_.emit_get_element_ptr(base.address, {a_.usize_constant(0)}, byte_ptr)};
-        const auto count{a_.length_constant(*arr)};
+        const auto count{a_.length_constant(arr->len)};
         return mem_view{
             .data  = gir::value{first, byte_ptr},
             .count = count,

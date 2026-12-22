@@ -31,20 +31,20 @@ auto analyzer::usize_constant(u64 value) -> gir::value {
     return constant(comp_.constants().intern(value, usize_type), usize_type);
 }
 
-auto analyzer::length_value(const types::array& arr) -> ip::index {
+auto analyzer::length_value(const types::element_count& len) -> ip::index {
     auto& usize_type{builtin(types::type_kind::USIZE)};
-    if (const auto known{arr.len.known()}) {
+    if (const auto known{len.known()}) {
         return comp_.constants().intern(u64{*known}, usize_type);
     }
-    return intern_length(comp_.constants(), arr.len, usize_type);
+    return intern_length(comp_.constants(), len, usize_type);
 }
 
-auto analyzer::length_constant(const types::array& arr) -> gir::value {
-    return constant(length_value(arr), builtin(types::type_kind::USIZE));
+auto analyzer::length_constant(const types::element_count& len) -> gir::value {
+    return constant(length_value(len), builtin(types::type_kind::USIZE));
 }
 
-auto analyzer::known_length(const types::array& arr) -> result<usize> {
-    const auto known{arr.len.known()};
+auto analyzer::known_length(const types::element_count& len) -> result<usize> {
+    const auto known{len.known()};
     if (!known) { return stdx::err{stop::POISON}; }
     return *known;
 }

@@ -482,7 +482,7 @@ auto comp::generics::mangle_type(const types::type& t) -> std::string {
     }
     case types::type_kind::VECTOR: {
         const auto& vec{data.as<types::vector>()};
-        return fmt::format("vector{}_{}", vec.len, mangle_type(vec.underlying));
+        return fmt::format("vector{}_{}", vec.len.symbol(), mangle_type(vec.underlying));
     }
     case types::type_kind::SLICE: {
         const auto& sl{data.as<types::slice>()};

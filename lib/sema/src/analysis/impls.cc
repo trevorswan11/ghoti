@@ -850,14 +850,13 @@ auto comp::impls::unify_impl_shape(const impl_entry&        entry,
             if (const auto sl{data.as_opt<types::slice>()}) { return sl->underlying; }
             return data.as<types::pointer>().underlying;
         }};
-        const auto count_of{[&](std::string_view name) -> stdx::option<u128> {
+        const auto count_of{[&](std::string_view name) -> types::element_count {
             if (name == "bits") {
-                if (const auto info{data.as_opt<types::integer>()}) { return u128{info->bits}; }
-                return u128{types::float_bits(kind)};
+                if (const auto info{data.as_opt<types::integer>()}) { return info->bits; }
+                return types::float_bits(kind);
             }
-            if (const auto vec{types::vector_of(target)}) { return u128{vec->len}; }
-            return data.as<types::array>().len.known().transform(
-                [](usize len) { return u128{len}; });
+            if (const auto vec{types::vector_of(target)}) { return vec->len; }
+            return data.as<types::array>().len;
         }};
         const auto flag_of{[&](std::string_view name) -> stdx::option<bool> {
             if (name == "is_mut") { return !target.is_constant(); }
@@ -885,11 +884,7 @@ auto comp::impls::unify_impl_shape(const impl_entry&        entry,
 
             auto& declared{*TRY(impl_param_type(entry, params[*k]))};
             if (name == "bits" || name == "len") {
-                const auto count{count_of(name)};
-                if (!bind(*k,
-                          count ? intern_int(c_.constants(), big_int{*count}, declared)
-                                : intern_length(
-                                      c_.constants(), data.as<types::array>().len, declared))) {
+                if (!bind(*k, intern_length(c_.constants(), count_of(name), declared))) {
                     return false;
                 }
                 continue;

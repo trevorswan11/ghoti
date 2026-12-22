@@ -608,7 +608,7 @@ auto analyzer::field_value(ref object_ref, std::string_view name, const source& 
     const auto base{TRY(through_pointer(object_place, src, checked))};
     auto&      type{*base.pointee};
     if (const auto arr{type.get_data().as_opt<types::array>()}) {
-        if (name == "len") { return length_value(*arr); }
+        if (name == "len") { return length_value(arr->len); }
 
         if (name == "ptr") {
             auto&      ptr_type{comp_.ctx().get_pointer(array_ptr_mut(base), arr->underlying)};
@@ -770,7 +770,7 @@ auto analyzer::field_ptr(inst_id          inst,
     // An array's length is its type's so it names no storage
     if (const auto arr{base.pointee->get_data().as_opt<types::array>()};
         arr && name == "len" && !assigned) {
-        return length_value(*arr);
+        return length_value(arr->len);
     }
 
     // An array's `.ptr` is the address of its first element
@@ -890,11 +890,11 @@ auto analyzer::elem_place(const place& object, ref index_ref, const source& src,
 
     // A lane is read from and written into the vector loaded after its index
     if (const auto vec{types::vector_of(type)}) {
-        TRY(out_of_bounds(vec->len, false));
+        if (const auto len{vec->len.known()}) { TRY(out_of_bounds(*len, false)); }
         stdx::option<gir::value> loaded;
         if (!written) { loaded.emplace(builder_.emit_load(base.address, type), type); }
         if (safety && !index.data.is<ip::index>()) {
-            TRY(bounds_check(index, usize_constant(vec->len), false, src));
+            TRY(bounds_check(index, length_constant(vec->len), false, src));
         }
 
         if (!loaded) { loaded.emplace(builder_.emit_load(base.address, type), type); }
@@ -908,7 +908,7 @@ auto analyzer::elem_place(const place& object, ref index_ref, const source& src,
 
     if (const auto arr{type.get_data().as_opt<types::array>()}) {
         if (const auto len{arr->len.known()}) { TRY(out_of_bounds(*len, arr->null_terminated)); }
-        if (safety) { TRY(bounds_check(index, length_constant(*arr), arr->null_terminated, src)); }
+        if (safety) { TRY(bounds_check(index, length_constant(arr->len), arr->null_terminated, src)); }
 
         // An element is as writable as the path to its array
         auto&      elem{element_view(ctx, arr->underlying, !base.is_mutable)};
@@ -1090,7 +1090,7 @@ auto analyzer::analyze_elem_ptr(inst_id inst) -> result<operand> {
                 at, builtin(types::type_kind::USIZE), src, {.what = use_site::kind::STORE}))};
             const auto number{int_of(comp_.constants(), TRY(require_comptime(index, src)))};
             const auto small{number ? number->to_u128() : stdx::none};
-            const auto len{TRY(known_length(*arr))};
+            const auto len{TRY(known_length(arr->len))};
             if (!small || *small >= len) {
                 return comp_.report(u_,
                                     src,
@@ -1841,7 +1841,7 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
     const auto& value{pool.value_at(object)};
     auto&       type{value.type.value_or(builtin(types::type_kind::VOID_))};
     if (const auto arr{type.get_data().as_opt<types::array>()}; arr && name == "len") {
-        return length_value(*arr);
+        return length_value(arr->len);
     }
 
     if (const auto text{value.data.as_opt<std::string>()};

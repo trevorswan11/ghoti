@@ -691,6 +691,9 @@ namespace {
     if (const auto arr{data.as_opt<types::array>()}) {
         return !arr->len.known() || sized_unknown(arr->underlying);
     }
+    if (const auto vec{data.as_opt<types::vector>()}) {
+        return !vec->len.known() || sized_unknown(vec->underlying);
+    }
     if (const auto st{data.as_opt<types::struct_t>()}) { return any(st->fields); }
     if (const auto ut{data.as_opt<types::union_t>()}) { return any(ut->fields); }
     return false;
@@ -2033,13 +2036,15 @@ auto analyzer::builtin_vector_type(gsl::span<const ref> args, const source& src)
     const auto                 desc{TRY(descriptor(args, "@Vector", "VectorInfo", src))};
     const auto                 len_index{TRY(synthesized{*this}.known_field(desc, "len", src))};
     const auto                 child_index{TRY(synthesized{*this}.known_field(desc, "child", src))};
+    const auto length{len_index ? type_checks{*this}.length_of(*len_index) : stdx::none};
+    const bool open{length && !length->known()};
     if (len_index) { len = int_of(pool, *len_index); }
-    if (!len) { return unknown(0, "lane count"); }
+    if (!len && !open) { return unknown(0, "lane count"); }
     if (!child_index || !pool.is_type(*child_index)) { return unknown(1, "lane type"); }
     lane.emplace(pool.type_at(*child_index));
 
-    const auto count{len->to_i128()};
-    if (!count || *count < 1 || *count > i128{types::MAX_VECTOR_LEN}) {
+    const auto count{open ? stdx::none : len->to_i128()};
+    if (!open && (!count || *count < 1 || *count > i128{types::MAX_VECTOR_LEN})) {
         const auto shown{count ? std::clamp<i128>(*count, 0, i128{types::MAX_VECTOR_LEN} + 1)
                                : i128{0}};
         return comp_.report(u_,
@@ -2051,7 +2056,8 @@ auto analyzer::builtin_vector_type(gsl::span<const ref> args, const source& src)
     }
 
     auto& lane_type{ctx.as_lane(*lane)};
-    if (const auto why{types::vector_lane_rejection(lane_type)}) {
+    const bool bounded{lane_type.get_kind() == types::type_kind::STAND_IN};
+    if (const auto why{bounded ? stdx::none : types::vector_lane_rejection(lane_type)}) {
         return comp_.report(u_,
                             arg_src(args.size() == 1 ? 0 : 1),
                             sema::error::TYPE_MISMATCH,
@@ -2060,7 +2066,7 @@ auto analyzer::builtin_vector_type(gsl::span<const ref> args, const source& src)
                                         *why));
     }
 
-    return interned_type(ctx.get_vector(types::mut::CONSTANT, static_cast<u32>(*count), lane_type));
+    return interned_type(ctx.get_vector(types::mut::CONSTANT, open ? *length : types::element_count{static_cast<usize>(*count)}, lane_type));
 }
 
 auto analyzer::builtin_panic(gsl::span<const ref> args, const source& src) -> result<operand> {

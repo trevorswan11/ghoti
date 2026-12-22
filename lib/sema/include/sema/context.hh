@@ -222,12 +222,12 @@ struct context {
     // Calls resolve_if on the resulting type
     [[nodiscard]] auto get_array(types::mut::mutability_modifiers mutability,
                                  bool                             null_terminated,
-                                 types::array_length              size,
+                                 types::element_count              size,
                                  types::type&                     underlying) -> types::type&;
 
     // `@Vector(len, lane)`; calls resolve_if on the resulting type
     [[nodiscard]] auto get_vector(types::mut::mutability_modifiers mutability,
-                                  u32                              len,
+                                  types::element_count             len,
                                   types::type&                     lane) -> types::type&;
     // `t` as a vector lane: a value lane drops its `mut`, a pointer lane keeps its pointee's
     [[nodiscard]] auto as_lane(types::type& t) -> types::type&;

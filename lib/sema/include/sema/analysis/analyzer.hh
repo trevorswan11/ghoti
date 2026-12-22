@@ -749,10 +749,10 @@ class analyzer {
 
     [[nodiscard]] auto usize_constant(u64 value) -> gir::value;
     // An array's length as a value, unknown while a generic body is checked for every length
-    [[nodiscard]] auto length_value(const types::array& arr) -> ip::index;
-    [[nodiscard]] auto length_constant(const types::array& arr) -> gir::value;
+    [[nodiscard]] auto length_value(const types::element_count& len) -> ip::index;
+    [[nodiscard]] auto length_constant(const types::element_count& len) -> gir::value;
     // An array's element count, a poison when it is unknown and so what reads it isn't judged
-    [[nodiscard]] static auto known_length(const types::array& arr) -> result<usize>;
+    [[nodiscard]] static auto known_length(const types::element_count& len) -> result<usize>;
     // Refuses a value the field's `@[excludes(...)]` names: an error when it folds, else a panic
     [[nodiscard]] auto check_excluded(const ranged_field& field,
                                       const operand&      value,

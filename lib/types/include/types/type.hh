@@ -225,16 +225,16 @@ struct slice {
     stdx::option<types::alignment> alignment{};
 };
 
-// How many elements an array has, unknown only while a generic body is checked for every length
-class array_length {
+// How many elements an array or vector has, unknown only while a generic body is checked for every length
+class element_count {
   public:
     // NOLINTNEXTLINE(google-explicit-constructor)
-    constexpr array_length(usize count) noexcept : known_{count} {}
+    constexpr element_count(usize count) noexcept : known_{count} {}
 
     // The value of the parameter `name`, or of a computation when it has no name
     [[nodiscard]] static constexpr auto unknown(std::string_view name, u64 id) noexcept
-        -> array_length {
-        array_length out{0};
+        -> element_count {
+        element_count out{0};
         out.known_.reset();
         out.name_ = name;
         out.id_   = id;
@@ -250,7 +250,7 @@ class array_length {
     [[nodiscard]] constexpr auto name() const noexcept -> std::string_view { return name_; }
     [[nodiscard]] constexpr auto id() const noexcept -> u64 { return id_; }
 
-    [[nodiscard]] constexpr auto operator==(const array_length& other) const noexcept -> bool {
+    [[nodiscard]] constexpr auto operator==(const element_count& other) const noexcept -> bool {
         return known_ == other.known_ && id_ == other.id_;
     }
 
@@ -267,14 +267,14 @@ class array_length {
 
 struct array {
     type&        underlying;
-    array_length len;
+    element_count len;
     bool         null_terminated;
 };
 
 // `@Vector(len, T)`: `len` lanes of `T`, operated on together
 struct vector {
-    type& underlying;
-    u32   len;
+    type&         underlying;
+    element_count len;
 };
 
 struct pointer {

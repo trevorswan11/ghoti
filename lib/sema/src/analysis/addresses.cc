@@ -207,7 +207,7 @@ auto addresses::step_address(ip::index ptr, const big_int& by, const source& src
 
     const auto to{big_int{u128{path.back()}} + by};
     const auto index{to.to_u128()};
-    const auto length{TRY(analyzer::known_length(*parent))};
+    const auto length{TRY(analyzer::known_length(parent->len))};
     if (to.is_negative() || !index || *index > length) {
         return a_.comp_.report(
             a_.u_,
