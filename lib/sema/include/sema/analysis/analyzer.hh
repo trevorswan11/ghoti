@@ -771,6 +771,11 @@ class analyzer {
     [[nodiscard]] auto
     call_handler(std::string_view name, gir::value message, source_location at, const source& src)
         -> result<void>;
+    [[nodiscard]] auto
+    call_handler(std::string_view name, gir::value message, gir::value location, const source& src)
+        -> result<void>;
+    // A `builtin.SourceLocation` of `at` in this body
+    [[nodiscard]] auto location_at(source_location at, const source& src) -> result<gir::value>;
     // Continues where `ok` holds, panicking with `message` where it doesn't
     [[nodiscard]] auto guard(gir::value ok, std::string_view message, const source& src)
         -> result<void>;
@@ -1344,11 +1349,22 @@ class analyzer {
     // `@fail`, a `@require` that always fails, which nothing after it follows
     [[nodiscard]] auto builtin_fail(gsl::span<const ref> args, const source& src)
         -> result<operand>;
-    // A test check's operands: its condition, where it is written, and its message
-    [[nodiscard]] auto check_operands(gir::value checked, gir::value message, const source& src)
-        -> std::vector<gir::value>;
+    // Calls the test handler `name`, which reports where a tracked body was called when it is one
+    [[nodiscard]] auto
+    call_test_handler(std::string_view name, gir::value message, const source& src) -> result<void>;
+    // Writes one of the flags a program's tests share
+    auto set_test_flag(std::string_view flag, bool held) -> void;
+    // Ends the running test here, from its own body or a `@[testing]` function's
+    auto leave_test() -> void;
     // Fails the running test with `message`, as a failed `@require` does, and ends the segment
     [[nodiscard]] auto fail_test(gir::value message, const source& src) -> result<void>;
+    // Fails the running test with `message`, as a failed `@expect` does, and goes on at `pass`
+    [[nodiscard]] auto fail_expectation(gir::value message, gir::segment_id pass, const source& src)
+        -> result<void>;
+    // A failed `@verify` panics with `message`, a failed `@assert` reports it and goes on at `pass`
+    [[nodiscard]] auto
+    fail_assertion(gir::value message, gir::segment_id pass, const source& src, bool verify)
+        -> result<void>;
     [[nodiscard]] auto runtime_assert(gsl::span<const ref> args, const source& src, bool verify)
         -> result<operand>;
     [[nodiscard]] auto builtin_trap(const source& src) -> result<operand>;

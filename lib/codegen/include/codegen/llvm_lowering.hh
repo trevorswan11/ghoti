@@ -60,8 +60,6 @@ class llvm_lowering {
     // the C `main` symbol to the entry code
     auto lower_executable(const gir::module_t& gir_mod, std::string_view user_main_name = "main")
         -> stdx::box<llvm::Module>;
-    auto lower_test_executable(const gir::module_t& gir_mod,
-                               std::string_view user_main_name = "main") -> stdx::box<llvm::Module>;
 
     [[nodiscard]] static auto to_ir_string(const llvm::Module& mod) -> std::string;
 
@@ -250,9 +248,6 @@ class llvm_lowering {
     auto               emit_cond_goto(const gir::instruction& inst) -> void;
     auto               emit_unreachable() -> void;
 
-    // `@testFunctions()`
-    auto emit_test_table() -> llvm::Value*;
-
     // The `__chkstk` / `___chkstk_ms` symbol name the x86 backend probes with on this
     // target (compiler_rt provides it), or `none` where nothing could
     [[nodiscard]] auto windows_stack_probe_symbol() const -> stdx::option<std::string_view>;
@@ -261,29 +256,8 @@ class llvm_lowering {
     auto               finalize_runtime_support() -> void;
     auto               maybe_emit_mingw_main_stub() -> void;
 
-    auto get_or_create_test_failed_flag() -> llvm::GlobalVariable*;
-    auto get_or_create_test_skipped_flag() -> llvm::GlobalVariable*;
-    // Set by a `@require` or `@skip` in a `@[testing]` helper until its test returns
-    auto get_or_create_test_abort_flag() -> llvm::GlobalVariable*;
-    auto define_test_take_skipped() -> void;
-    // Returns from the function being lowered on a `@[testing]` helper's abort
-    auto emit_testing_abort_return() -> void;
-    // After a call to `callee`, returns too if a `@[testing]` callee aborted
-    auto emit_testing_abort_check(const llvm::Function& callee) -> void;
-
     // A constant of the target's `usize` width (slice lengths, byte offsets)
     auto usize_const(u64 value) -> llvm::ConstantInt*;
-    // A pointer or wide integer condition as an `i1` (non-null / non-zero)
-    auto lower_truthiness(llvm::Value* value) -> llvm::Value*;
-    // Branches to a fresh `<prefix>.fail` block (left as the insert point) when `cond` is false,
-    // returning the `<prefix>.cont` block
-    auto branch_to_failure(llvm::Value* cond, std::string_view prefix) -> llvm::BasicBlock*;
-    // Calls a weak `builtin` context handler `handler(msg, loc: SourceLocation)`
-    auto emit_context_handler_call(const gir::instruction& inst,
-                                   std::string_view        handler_name,
-                                   usize                   msg_idx,
-                                   usize                   loc_idx) -> void;
-
     auto emit_lowered_panic(std::string_view message, const gir::instruction& inst) -> void;
     auto guard_panic_of(llvm::Function& fn) -> stdx::option<guard_panic&>;
     // `text` as a `[]u8` of type `slice_ty`
@@ -291,8 +265,11 @@ class llvm_lowering {
     // The file `fn` is written in, else the root module's for code the compiler makes itself
     [[nodiscard]] auto source_file_of(stdx::option<const gir::function&> fn) const
         -> std::string_view;
-    // Fills a `SourceLocation`'s `function` with the function being lowered, when it has one
-    auto with_function(llvm::Value* location, llvm::StructType* location_ty) -> llvm::Value*;
+    // A `builtin.SourceLocation` in the function being lowered
+    auto location_value(llvm::StructType* location_ty,
+                        llvm::Value*      file,
+                        llvm::Value*      line,
+                        llvm::Value*      column) -> llvm::Value*;
     // `text` as an `Option([]u8)` of type `option_ty`, empty when there is none
     auto option_text(stdx::option<std::string_view> text, llvm::StructType* option_ty)
         -> llvm::Constant*;

@@ -171,8 +171,26 @@ auto analyzer::call_handler(std::string_view name,
                             gir::value       message,
                             source_location  at,
                             const source&    src) -> result<void> {
+    return call_handler(name, message, TRY(location_at(at, src)), src);
+}
+
+auto analyzer::call_handler(std::string_view name,
+                            gir::value       message,
+                            gir::value       location,
+                            const source&    src) -> result<void> {
+    auto&                   handler{*TRY(comp_.prelude_function(name, u_, src))};
+    std::vector<gir::value> args;
+
+    // Known text has no slice of its own yet
+    const auto text{message.literal_opt<std::string>(comp_.constants())};
+    args.emplace_back(text ? string_slice(*text, *message.type) : message);
+    args.emplace_back(location);
+    DISCARD(builder_.emit_call(handler.symbol, std::move(args), *handler.return_type));
+    return {};
+}
+
+auto analyzer::location_at(source_location at, const source& src) -> result<gir::value> {
     auto& ctx{comp_.ctx()};
-    auto& handler{*TRY(comp_.prelude_function(name, u_, src))};
     auto& location_type{*TRY(comp_.prelude_type(SOURCE_LOCATION, u_, src))};
     auto& pool{comp_.constants()};
     auto& u32_type{ctx.get_int(32, false)};
@@ -185,12 +203,7 @@ auto analyzer::call_handler(std::string_view name,
     location_args.emplace_back(constant(pool.intern(u64{at.column}, u32_type), u32_type));
     const auto location{
         builder_.emit_builtin_call("@src", std::move(location_args), location_type)};
-
-    std::vector<gir::value> args;
-    args.emplace_back(message);
-    args.emplace_back(gir::value{*location, location_type});
-    DISCARD(builder_.emit_call(handler.symbol, std::move(args), *handler.return_type));
-    return {};
+    return gir::value{*location, location_type};
 }
 
 auto analyzer::guard(gir::value ok, std::string_view message, const source& src) -> result<void> {

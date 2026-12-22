@@ -329,6 +329,11 @@ auto analyzer::analyze_function() -> result<void> {
 
     const auto& attributes{fn_->attributes ? *fn_->attributes : *folded_here};
     gir_fn_->set_attributes(attributes);
+    if (!attributes.testing && analysis::attributes{*this}.in_testing_context()) {
+        auto marked{attributes};
+        marked.testing = true;
+        gir_fn_->set_attributes(marked);
+    }
     if (attributes.naked) { TRY(check_naked_body()); }
 
     const auto reported{comp_.report_count()};

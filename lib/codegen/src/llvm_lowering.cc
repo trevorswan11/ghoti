@@ -89,9 +89,6 @@ namespace ghoti::codegen {
 
 namespace {
 
-// Marks a `@[testing]` helper so calls to it check whether it aborted its test
-constexpr std::string_view TESTING_FN_ATTRIBUTE{"ghoti-testing"};
-
 // Local symbols are invisible to the linker, and LLVM requires them to keep default visibility
 auto apply_visibility(llvm::GlobalValue& value, stdx::option<ast::symbol_visibility> visibility)
     -> void {
@@ -563,260 +560,6 @@ auto llvm_lowering::usize_const(u64 value) -> llvm::ConstantInt* {
     return llvm::ConstantInt::get(types_.get_usize_ty(), value);
 }
 
-auto llvm_lowering::lower_test_executable(const gir::module_t& gir_mod,
-                                          std::string_view     user_main_name)
-    -> stdx::box<llvm::Module> {
-    PROFILE_FUNCTION();
-    is_executable_  = true;
-    user_main_name_ = user_main_name;
-    gir_module_.emplace(gir_mod);
-    constants_.emplace(gir_mod.constants());
-    declare_functions(gir_mod);
-    define_test_take_skipped();
-    lower_definitions(gir_mod);
-    finalize_runtime_support();
-    return std::move(llvm_module_);
-}
-
-// `@testFunctions()`: a `[]builtin.Test` over every test function, built once
-auto llvm_lowering::emit_test_table() -> llvm::Value* {
-    PROFILE_FUNCTION();
-    auto* slice_ty{types_.translate_slice_type()};
-    if (auto* table{llvm_module_->getGlobalVariable("__ghoti_tests_slice", true)}) {
-        return builder_.CreateLoad(slice_ty, table, "tests.slice");
-    }
-
-    // Mirrors `builtin.SourceLocation`; its `function: Option([:0]u8)` is laid out as the slice
-    auto* option_ty{slice_ty};
-    auto* loc_struct_ty{llvm::StructType::get(
-        context_, {slice_ty, types_.get_int32_ty(), types_.get_int32_ty(), option_ty})};
-    // Mirrors `builtin.Test { name: []u8, loc: SourceLocation, func: extern fn(): bool }`
-    auto* test_struct_ty{
-        llvm::StructType::get(context_, {slice_ty, loc_struct_ty, types_.get_ptr_ty()})};
-
-    const auto& test_fns{gir_module_->get_test_functions()};
-    const auto  test_count{test_fns.size()};
-
-    const auto string_slice{[&](std::string_view text, std::string_view name) {
-        auto* data{llvm::ConstantDataArray::getString(context_, text, false)};
-        auto* gvar{new llvm::GlobalVariable(
-            *llvm_module_, data->getType(), true, llvm::GlobalValue::InternalLinkage, data, name)};
-        return llvm::ConstantStruct::get(
-            slice_ty, {gvar, llvm::ConstantInt::get(types_.get_usize_ty(), text.size())});
-    }};
-
-    std::vector<llvm::Constant*> descriptors;
-    descriptors.reserve(test_count);
-    for (usize i{0}; i < test_count; ++i) {
-        const auto fn{test_fns[i]};
-        auto*      test_llvm_fn{llvm_module_->getFunction(fn->get_name())};
-        ASSERT(test_llvm_fn, "Test function must already be declared before the test table");
-
-        const auto& desc{fn->get_test_desc().empty() ? fn->get_name() : fn->get_test_desc()};
-        const auto  file{source_file_of(*fn)};
-        auto*       line{llvm::ConstantInt::get(types_.get_int32_ty(), fn->get_line())};
-        auto*       col{llvm::ConstantInt::get(types_.get_int32_ty(), fn->get_column())};
-        auto* loc{llvm::ConstantStruct::get(loc_struct_ty,
-                                            {string_slice(file, fmt::format("str.test_file.{}", i)),
-                                             line,
-                                             col,
-                                             option_text(fn->get_qualified_name(), option_ty)})};
-        descriptors.emplace_back(llvm::ConstantStruct::get(
-            test_struct_ty,
-            {string_slice(desc, fmt::format("str.test_name.{}", i)), loc, test_llvm_fn}));
-    }
-
-    auto* array_ty{llvm::ArrayType::get(test_struct_ty, std::max(test_count, usize{1}))};
-    auto* array_init{test_count > 0 ? llvm::ConstantArray::get(array_ty, descriptors)
-                                    : llvm::ConstantAggregateZero::get(array_ty)};
-    auto* array{new llvm::GlobalVariable(*llvm_module_,
-                                         array_ty,
-                                         true,
-                                         llvm::GlobalValue::InternalLinkage,
-                                         array_init,
-                                         "__ghoti_tests_data")};
-    auto* table{new llvm::GlobalVariable(
-        *llvm_module_,
-        slice_ty,
-        true,
-        llvm::GlobalValue::InternalLinkage,
-        llvm::ConstantStruct::get(
-            slice_ty, {array, llvm::ConstantInt::get(types_.get_usize_ty(), test_count)}),
-        "__ghoti_tests_slice")};
-    return builder_.CreateLoad(slice_ty, table, "tests.slice");
-}
-
-auto llvm_lowering::get_or_create_test_failed_flag() -> llvm::GlobalVariable* {
-    PROFILE_FUNCTION();
-    if (auto* gvar{llvm_module_->getGlobalVariable("__ghoti_test_failed", true)}) { return gvar; }
-    return new llvm::GlobalVariable(*llvm_module_,
-                                    builder_.getInt1Ty(),
-                                    false,
-                                    llvm::GlobalValue::InternalLinkage,
-                                    builder_.getInt1(false),
-                                    "__ghoti_test_failed");
-}
-
-auto llvm_lowering::get_or_create_test_skipped_flag() -> llvm::GlobalVariable* {
-    PROFILE_FUNCTION();
-    if (auto* gvar{llvm_module_->getGlobalVariable("__ghoti_test_skipped", true)}) { return gvar; }
-    return new llvm::GlobalVariable(*llvm_module_,
-                                    builder_.getInt1Ty(),
-                                    false,
-                                    llvm::GlobalValue::InternalLinkage,
-                                    builder_.getInt1(false),
-                                    "__ghoti_test_skipped");
-}
-
-auto llvm_lowering::get_or_create_test_abort_flag() -> llvm::GlobalVariable* {
-    PROFILE_FUNCTION();
-    if (auto* gvar{llvm_module_->getGlobalVariable("__ghoti_test_aborted", true)}) { return gvar; }
-    return new llvm::GlobalVariable(*llvm_module_,
-                                    builder_.getInt1Ty(),
-                                    false,
-                                    llvm::GlobalValue::InternalLinkage,
-                                    builder_.getInt1(false),
-                                    "__ghoti_test_aborted");
-}
-
-auto llvm_lowering::emit_testing_abort_return() -> void {
-    auto* ret_ty{builder_.GetInsertBlock()->getParent()->getReturnType()};
-    if (ret_ty->isVoidTy()) {
-        builder_.CreateRetVoid();
-    } else if (lowering_fn_ && lowering_fn_->get_is_test()) {
-        // The test's own result folds in the failed flag, so a skip passes and a require fails
-        builder_.CreateRet(builder_.getInt1(true));
-    } else {
-        // The caller returns too without reading the value
-        builder_.CreateRet(llvm::PoisonValue::get(ret_ty));
-    }
-}
-
-auto llvm_lowering::emit_testing_abort_check(const llvm::Function& callee) -> void {
-    if (!callee.hasFnAttribute(TESTING_FN_ATTRIBUTE) || !lowering_fn_ ||
-        (!lowering_fn_->get_is_test() && !lowering_fn_->get_attributes().testing)) {
-        return;
-    }
-    auto* fn{builder_.GetInsertBlock()->getParent()};
-    auto* aborted{builder_.CreateLoad(builder_.getInt1Ty(), get_or_create_test_abort_flag())};
-    auto* abort_bb{llvm::BasicBlock::Create(context_, "test.abort", fn)};
-    auto* cont_bb{llvm::BasicBlock::Create(context_, "test.continue", fn)};
-    builder_.CreateCondBr(aborted, abort_bb, cont_bb);
-    builder_.SetInsertPoint(abort_bb);
-    emit_testing_abort_return();
-    builder_.SetInsertPoint(cont_bb);
-}
-
-auto llvm_lowering::define_test_take_skipped() -> void {
-    PROFILE_FUNCTION();
-    auto* i1_ty{builder_.getInt1Ty()};
-    auto* fn{llvm_module_->getFunction("__ghoti_test_take_skipped")};
-    if (!fn) {
-        auto* fn_ty{llvm::FunctionType::get(i1_ty, {}, false)};
-        fn = llvm::Function::Create(fn_ty,
-                                    llvm::Function::InternalLinkage,
-                                    "__ghoti_test_take_skipped",
-                                    llvm_module_.get());
-    } else {
-        fn->setLinkage(llvm::Function::InternalLinkage);
-    }
-    if (!fn->empty()) { return; }
-
-    auto*             bb{llvm::BasicBlock::Create(context_, "entry", fn)};
-    llvm::IRBuilder<> b{bb};
-    auto*             flag{get_or_create_test_skipped_flag()};
-    auto*             was_skipped{b.CreateLoad(i1_ty, flag, "skipped")};
-    b.CreateStore(b.getInt1(false), flag);
-    b.CreateRet(was_skipped);
-}
-
-auto llvm_lowering::lower_truthiness(llvm::Value* value) -> llvm::Value* {
-    auto* type{value->getType()};
-    if (type->isPointerTy()) {
-        return builder_.CreateICmpNE(
-            value, llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(type)), "tobool");
-    }
-    if (type->isIntegerTy() && type->getIntegerBitWidth() != 1) {
-        return builder_.CreateICmpNE(value, llvm::Constant::getNullValue(type), "tobool");
-    }
-    return value;
-}
-
-auto llvm_lowering::branch_to_failure(llvm::Value* cond, std::string_view prefix)
-    -> llvm::BasicBlock* {
-    auto* cur_fn{builder_.GetInsertBlock()->getParent()};
-    auto* fail_bb{llvm::BasicBlock::Create(context_, fmt::format("{}.fail", prefix), cur_fn)};
-    auto* cont_bb{llvm::BasicBlock::Create(context_, fmt::format("{}.cont", prefix), cur_fn)};
-    builder_.CreateCondBr(cond, cont_bb, fail_bb);
-    builder_.SetInsertPoint(fail_bb);
-    return cont_bb;
-}
-
-auto llvm_lowering::emit_context_handler_call(const gir::instruction& inst,
-                                              std::string_view        handler_name,
-                                              usize                   msg_idx,
-                                              usize                   loc_idx) -> void {
-    PROFILE_FUNCTION();
-    auto* handler_fn{llvm_module_->getFunction(handler_name)};
-    if (!handler_fn) { return; }
-
-    auto* fn_ty{handler_fn->getFunctionType()};
-    if (fn_ty->getNumParams() != 2) { return; }
-    if (msg_idx >= inst.operands.size() || loc_idx + 2 >= inst.operands.size()) { return; }
-
-    const auto make_arg{[&](const gir::value& op, llvm::Type* param_ty) -> llvm::Value* {
-        if (const auto str{op.literal_opt<std::string>(constants())}) {
-            // A raw string operand (`file`, `msg`) becomes a `[]u8` slice `{ ptr, len }`.
-            auto* gstr{builder_.CreateGlobalString(*str, "ch.str")};
-            if (param_ty->isStructTy()) {
-                llvm::Value* slice{llvm::UndefValue::get(param_ty)};
-                slice = builder_.CreateInsertValue(
-                    slice, gstr, {static_cast<u32>(gir::SLICE_PTR_FIELD_INDEX)});
-                slice = builder_.CreateInsertValue(slice,
-                                                   usize_const(str->size()),
-                                                   {static_cast<u32>(gir::SLICE_LEN_FIELD_INDEX)});
-                return slice;
-            }
-            return gstr;
-        }
-
-        auto* v{lower_value(op)};
-        if (v && v->getType() != param_ty && v->getType()->isIntegerTy() &&
-            param_ty->isIntegerTy()) {
-            v = builder_.CreateZExtOrTrunc(v, param_ty);
-        }
-        return v;
-    }};
-
-    auto* msg_arg{make_arg(inst.operands[msg_idx], fn_ty->getParamType(0))};
-    if (!msg_arg) { return; }
-
-    // A tracked function passes its caller's whole location after everything else
-    const auto whole_idx{std::max(msg_idx, loc_idx + 2) + 1};
-    if (whole_idx < inst.operands.size()) {
-        if (auto* whole{lower_value(inst.operands[whole_idx])}) {
-            builder_.CreateCall(handler_fn, {msg_arg, whole})
-                ->setCallingConv(handler_fn->getCallingConv());
-            return;
-        }
-    }
-
-    auto* loc_ty{llvm::cast<llvm::StructType>(fn_ty->getParamType(1))};
-    auto* file_arg{make_arg(inst.operands[loc_idx], loc_ty->getElementType(0))};
-    auto* line_v{lower_value(inst.operands[loc_idx + 1])};
-    auto* col_v{lower_value(inst.operands[loc_idx + 2])};
-    if (!file_arg || !line_v || !col_v) { return; }
-
-    llvm::Value* loc_arg{llvm::UndefValue::get(loc_ty)};
-    loc_arg = builder_.CreateInsertValue(loc_arg, file_arg, {0U});
-    loc_arg = builder_.CreateInsertValue(loc_arg, line_v, {1U});
-    loc_arg = builder_.CreateInsertValue(loc_arg, col_v, {2U});
-    loc_arg = with_function(loc_arg, loc_ty);
-
-    builder_.CreateCall(handler_fn, {msg_arg, loc_arg})
-        ->setCallingConv(handler_fn->getCallingConv());
-}
-
 auto llvm_lowering::text_slice(std::string_view text, llvm::Type* slice_ty) -> llvm::Value* {
     auto*        gstr{builder_.CreateGlobalString(std::string{text}, "loc.str")};
     llvm::Value* slice{llvm::UndefValue::get(slice_ty)};
@@ -832,16 +575,31 @@ auto llvm_lowering::source_file_of(stdx::option<const gir::function&> fn) const
     return {root.data(), root.size()};
 }
 
-auto llvm_lowering::with_function(llvm::Value* location, llvm::StructType* location_ty)
-    -> llvm::Value* {
-    constexpr u32 FUNCTION_FIELD{3};
-    if (location_ty->getNumElements() <= FUNCTION_FIELD) { return location; }
-    auto* option_ty{llvm::dyn_cast<llvm::StructType>(location_ty->getElementType(FUNCTION_FIELD))};
-    if (!option_ty) { return location; }
+auto llvm_lowering::location_value(llvm::StructType* location_ty,
+                                   llvm::Value*      file,
+                                   llvm::Value*      line,
+                                   llvm::Value*      column) -> llvm::Value* {
+    // `builtin.SourceLocation`'s fields as declared, which its layout may put in another order
+    enum class field : u8 {
+        FILE,
+        LINE,
+        COLUMN,
+        FUNCTION,
+    };
+    const auto index_of{
+        [&](field f) { return types_.struct_field_index(location_ty, std::to_underlying(f)); }};
+
+    llvm::Value* location{llvm::UndefValue::get(location_ty)};
+    location = builder_.CreateInsertValue(location, file, {index_of(field::FILE)});
+    location = builder_.CreateInsertValue(location, line, {index_of(field::LINE)});
+    location = builder_.CreateInsertValue(location, column, {index_of(field::COLUMN)});
+
+    const auto at{index_of(field::FUNCTION)};
     const auto name{lowering_fn_
                         ? stdx::option<std::string_view>{lowering_fn_->get_qualified_name()}
                         : stdx::none};
-    return builder_.CreateInsertValue(location, option_text(name, option_ty), {FUNCTION_FIELD});
+    auto*      option_ty{llvm::cast<llvm::StructType>(location_ty->getElementType(at))};
+    return builder_.CreateInsertValue(location, option_text(name, option_ty), {at});
 }
 
 auto llvm_lowering::option_text(stdx::option<std::string_view> text, llvm::StructType* option_ty)
@@ -872,30 +630,14 @@ auto llvm_lowering::emit_lowered_panic(std::string_view message, const gir::inst
         return;
     }
 
-    const auto make_slice{[&](std::string_view text, llvm::Type* slice_ty) -> llvm::Value* {
-        auto*        gstr{builder_.CreateGlobalString(std::string{text}, "panic.str")};
-        llvm::Value* slice{llvm::UndefValue::get(slice_ty)};
-        slice =
-            builder_.CreateInsertValue(slice, gstr, {static_cast<u32>(gir::SLICE_PTR_FIELD_INDEX)});
-        slice = builder_.CreateInsertValue(
-            slice, usize_const(text.size()), {static_cast<u32>(gir::SLICE_LEN_FIELD_INDEX)});
-        return slice;
-    }};
-
-    auto* msg_ty{panic_fn->getFunctionType()->getParamType(0)};
-    auto* loc_ty{llvm::cast<llvm::StructType>(panic_fn->getFunctionType()->getParamType(1))};
-
-    const auto   loc{inst.location.value_or(source_location{}).one_based()};
-    llvm::Value* loc_arg{llvm::UndefValue::get(loc_ty)};
-    loc_arg = builder_.CreateInsertValue(
-        loc_arg, make_slice(source_file_of(lowering_fn_), loc_ty->getElementType(0)), {0U});
-    loc_arg =
-        builder_.CreateInsertValue(loc_arg, builder_.getInt32(static_cast<u32>(loc.line)), {1U});
-    loc_arg =
-        builder_.CreateInsertValue(loc_arg, builder_.getInt32(static_cast<u32>(loc.column)), {2U});
-    loc_arg = with_function(loc_arg, loc_ty);
-
-    builder_.CreateCall(panic_fn, {make_slice(message, msg_ty), loc_arg})
+    auto*      msg_ty{panic_fn->getFunctionType()->getParamType(0)};
+    auto*      loc_ty{llvm::cast<llvm::StructType>(panic_fn->getFunctionType()->getParamType(1))};
+    const auto loc{inst.location.value_or(source_location{}).one_based()};
+    auto*      location{location_value(loc_ty,
+                                       text_slice(source_file_of(lowering_fn_), msg_ty),
+                                       builder_.getInt32(static_cast<u32>(loc.line)),
+                                       builder_.getInt32(static_cast<u32>(loc.column)))};
+    builder_.CreateCall(panic_fn, {text_slice(message, msg_ty), location})
         ->setCallingConv(panic_fn->getCallingConv());
 }
 
@@ -921,12 +663,8 @@ auto llvm_lowering::guard_panic_of(llvm::Function& fn) -> stdx::option<guard_pan
         msg_arg, message, {static_cast<u32>(gir::SLICE_PTR_FIELD_INDEX)});
     msg_arg =
         builder_.CreateInsertValue(msg_arg, length, {static_cast<u32>(gir::SLICE_LEN_FIELD_INDEX)});
-    llvm::Value* loc_arg{llvm::UndefValue::get(loc_ty)};
-    loc_arg = builder_.CreateInsertValue(
-        loc_arg, text_slice(source_file_of(lowering_fn_), loc_ty->getElementType(0)), {0U});
-    loc_arg = builder_.CreateInsertValue(loc_arg, line, {1U});
-    loc_arg = builder_.CreateInsertValue(loc_arg, column, {2U});
-    loc_arg = with_function(loc_arg, loc_ty);
+    auto* loc_arg{
+        location_value(loc_ty, text_slice(source_file_of(lowering_fn_), msg_ty), line, column)};
     builder_.CreateCall(panic_fn, {msg_arg, loc_arg})->setCallingConv(panic_fn->getCallingConv());
     builder_.CreateUnreachable();
     return guard_panics_.emplace(&fn, guard_panic{block, message, length, line, column})
@@ -1644,8 +1382,6 @@ auto llvm_lowering::declare_function(const gir::function& fn) -> llvm::Function*
         apply_visibility(*symbol, alias.visibility);
     }
 
-    if (fn.get_attributes().testing) { llvm_fn->addFnAttr(TESTING_FN_ATTRIBUTE); }
-
     globals_[fn.get_name()] = llvm_fn;
     return llvm_fn;
 }
@@ -1722,22 +1458,11 @@ auto llvm_lowering::lower_function(const gir::function& fn) -> llvm::Function* {
         }
     }
 
-    if (fn.get_is_test()) {
-        builder_.CreateStore(builder_.getInt1(false), get_or_create_test_failed_flag());
-        builder_.CreateStore(builder_.getInt1(false), get_or_create_test_skipped_flag());
-        builder_.CreateStore(builder_.getInt1(false), get_or_create_test_abort_flag());
-    }
-
-    // Lower each segment; dead code after a diverging expression was never type checked
-    const auto reachable{fn.reachable_segments()};
-    for (const auto seg : fn.get_segments()) {
-        auto* bb{segment_blocks_[seg->get_id()]};
+    // Lower each segment control reaches, one that sets a local before those reading it
+    for (const auto id : fn.ordered_segments()) {
+        const auto seg{fn.get_segment(id)};
+        auto*      bb{segment_blocks_[id]};
         builder_.SetInsertPoint(bb);
-        if (const auto idx{std::to_underlying(seg->get_id())};
-            idx < reachable.size() && !reachable[idx]) {
-            builder_.CreateUnreachable();
-            continue;
-        }
 
         // A known variable is described between the instructions its binding came between
         const auto instructions{seg->get_instructions()};
@@ -1763,24 +1488,10 @@ auto llvm_lowering::lower_function(const gir::function& fn) -> llvm::Function* {
         }
     }
 
-    if (fn.get_is_test()) {
-        auto*                          flag{get_or_create_test_failed_flag()};
-        std::vector<llvm::ReturnInst*> rets;
-        for (auto& bb : *llvm_fn) {
-            if (auto* ret{llvm::dyn_cast<llvm::ReturnInst>(bb.getTerminator())}) {
-                if (auto* rv{ret->getReturnValue()}; rv && rv->getType()->isIntegerTy(1)) {
-                    rets.emplace_back(ret);
-                }
-            }
-        }
-        for (auto* ret : rets) {
-            llvm::IRBuilder<> rb{ret};
-            auto*             failed{rb.CreateLoad(rb.getInt1Ty(), flag, "test.failed")};
-            auto*             combined{
-                rb.CreateAnd(ret->getReturnValue(), rb.CreateNot(failed), "test.result")};
-            rb.CreateRet(combined);
-            ret->eraseFromParent();
-        }
+    // Dead code after a diverging expression was never type checked
+    for (const auto seg : fn.get_segments()) {
+        auto* bb{segment_blocks_[seg->get_id()]};
+        if (bb->empty()) { new llvm::UnreachableInst{context_, bb}; }
     }
 
     // A whole aggregate loaded for nothing, as a value only sliced is, does nothing
@@ -2917,7 +2628,6 @@ auto llvm_lowering::emit_call(const gir::instruction& inst) -> llvm::Value* {
                                                               callee_attrs.getRetAttrs(),
                                                               param_attrs));
             if (inst.result && !is_void) { set_local(*inst.result, call_inst); }
-            emit_testing_abort_check(*callee_fn);
             return call_inst;
         }
     }
@@ -3541,7 +3251,6 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
             builder_.CreateCall(trap_fn, {});
             return nullptr;
         }
-        case syntax::builtin_t::TEST_FUNCTIONS: return emit_test_table();
         case syntax::builtin_t::RETURN_ADDRESS: {
             // Overloaded on the code pointer it yields, which lives in the program address space
             const auto code_space{llvm_module_->getDataLayout().getProgramAddressSpace()};
@@ -3554,105 +3263,16 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
             if (!target_ty) { target_ty = builder_.getIntPtrTy(llvm_module_->getDataLayout()); }
             return builder_.CreatePtrToInt(call_val, target_ty, "return_address");
         }
-        case syntax::builtin_t::EXPECT: {
-            if (inst.operands.empty()) { return builder_.getInt1(true); }
-            auto* cond_val{lower_value(inst.operands[0])};
-            if (!cond_val) { return builder_.getInt1(true); }
-            cond_val = lower_truthiness(cond_val);
-
-            auto* cont_bb{branch_to_failure(cond_val, "expect")};
-            auto* failed_flag{get_or_create_test_failed_flag()};
-            builder_.CreateStore(builder_.getInt1(true), failed_flag);
-            emit_context_handler_call(inst, "expect_handler", 4UZ, 1UZ);
-            builder_.CreateBr(cont_bb);
-
-            builder_.SetInsertPoint(cont_bb);
-            if (inst.result) { set_local(*inst.result, cond_val); }
-            return cond_val;
-        }
-        case syntax::builtin_t::REQUIRE: {
-            if (inst.operands.empty()) { return nullptr; }
-            auto* cond_val{lower_value(inst.operands[0])};
-            if (!cond_val) { return nullptr; }
-            cond_val = lower_truthiness(cond_val);
-
-            auto* cont_bb{branch_to_failure(cond_val, "require")};
-            auto* failed_flag{get_or_create_test_failed_flag()};
-            builder_.CreateStore(builder_.getInt1(true), failed_flag);
-            emit_context_handler_call(inst, "require_handler", 4UZ, 1UZ);
-            if (lowering_fn_ && lowering_fn_->get_attributes().testing) {
-                builder_.CreateStore(builder_.getInt1(true), get_or_create_test_abort_flag());
-                emit_testing_abort_return();
-            } else {
-                builder_.CreateRet(builder_.getInt1(false));
-            }
-
-            builder_.SetInsertPoint(cont_bb);
-            return nullptr;
-        }
-        case syntax::builtin_t::ASSERT:
-        case syntax::builtin_t::VERIFY: {
-            const bool is_verify{*builtin_tok == syntax::builtin_t::VERIFY};
-            if (inst.operands.empty()) { return nullptr; }
-            auto* cond_val{lower_value(inst.operands[0])};
-            if (!cond_val) { return nullptr; }
-            cond_val = lower_truthiness(cond_val);
-
-            auto* cont_bb{branch_to_failure(cond_val, is_verify ? "verify" : "assert")};
-            if (is_verify) {
-                std::string_view msg{"verification failed"};
-                if (inst.operands.size() > 4) {
-                    if (const auto s{inst.operands[4].literal_opt<std::string>(constants())}) {
-                        msg = *s;
-                    }
-                }
-                emit_lowered_panic(msg, inst);
-                builder_.CreateUnreachable();
-            } else {
-                emit_context_handler_call(inst, "assert_handler", 4UZ, 1UZ);
-                builder_.CreateBr(cont_bb);
-            }
-
-            builder_.SetInsertPoint(cont_bb);
-            return nullptr;
-        }
-        case syntax::builtin_t::SKIP: {
-            builder_.CreateStore(builder_.getInt1(true), get_or_create_test_skipped_flag());
-            emit_context_handler_call(inst, "skip_handler", 0UZ, 1UZ);
-            // A test returns right after; a `@[testing]` helper unwinds to it here
-            if (lowering_fn_ && lowering_fn_->get_attributes().testing) {
-                builder_.CreateStore(builder_.getInt1(true), get_or_create_test_abort_flag());
-                emit_testing_abort_return();
-                builder_.SetInsertPoint(llvm::BasicBlock::Create(
-                    context_, "skip.after", builder_.GetInsertBlock()->getParent()));
-            }
-            return nullptr;
-        }
         case syntax::builtin_t::SRC: {
             ASSERT(inst.type, "@src must carry its SourceLocation result type");
             ASSERT(inst.operands.size() >= 3, "@src expects [file, line, column] operands");
             auto* struct_ty{llvm::cast<llvm::StructType>(types_.translate(*inst.type))};
-            auto* slice_ty{types_.translate_slice_type()};
-
-            llvm::Value* file_slice{llvm::UndefValue::get(slice_ty)};
-            if (const auto path{inst.operands[0].literal_opt<std::string>(constants())}) {
-                auto* gstr{builder_.CreateGlobalString(*path, "src.file")};
-                file_slice = builder_.CreateInsertValue(
-                    file_slice, gstr, {static_cast<u32>(gir::SLICE_PTR_FIELD_INDEX)});
-                file_slice =
-                    builder_.CreateInsertValue(file_slice,
-                                               usize_const(path->size()),
-                                               {static_cast<u32>(gir::SLICE_LEN_FIELD_INDEX)});
-            }
-
-            auto* line_v{lower_value(inst.operands[1])};
-            auto* col_v{lower_value(inst.operands[2])};
-
-            llvm::Value* agg{llvm::UndefValue::get(struct_ty)};
-            agg = builder_.CreateInsertValue(agg, file_slice, {0U});
-            if (line_v) { agg = builder_.CreateInsertValue(agg, line_v, {1U}); }
-            if (col_v) { agg = builder_.CreateInsertValue(agg, col_v, {2U}); }
-            return with_function(agg, struct_ty);
+            const auto path{inst.operands[0].literal_opt<std::string>(constants())};
+            ASSERT(path, "@src names its file");
+            return location_value(struct_ty,
+                                  text_slice(*path, types_.translate_slice_type()),
+                                  lower_value(inst.operands[1]),
+                                  lower_value(inst.operands[2]));
         }
         case syntax::builtin_t::TARGET_OS: {
             const llvm::Triple triple{llvm_module_->getTargetTriple()};

@@ -23,6 +23,7 @@
 #include "attributes.hh"
 #include "decls.hh"
 #include "dyn.hh"
+#include "gir/entry.hh"
 #include "gir/function.hh"
 #include "gir/instruction.hh"
 #include "module/sema/error.hh"
@@ -386,6 +387,10 @@ auto entry::analyze_test(gsl::span<const inst_id> body) -> result<void> {
     a_.builder_.set_insert_point(*a_.gir_fn_, a_.gir_fn_->add_segment());
     a_.gir_fn_->set_attributes(*a_.fn_->attributes);
 
+    for (const auto flag : {gir::TEST_FAILED, gir::TEST_SKIPPED, gir::TEST_ABORTED}) {
+        a_.set_test_flag(flag, false);
+    }
+
     // The subject a test names is only written, so even a `@[testing]` function may be one
     if (!body.empty() && a_.mod().tag_of(body.front()) == tag::type_of) {
         const auto outer{std::exchange(a_.naming_test_subject_, true)};
@@ -499,31 +504,9 @@ auto entry::builtin_skip(gsl::span<const ref> args, const source& src) -> result
 }
 
 auto entry::emit_skip(const gir::value& message, const source& src) -> result<operand> {
-    auto& ctx{a_.comp_.ctx()};
-    auto& pool{a_.comp_.constants()};
-    auto& u32_type{ctx.get_int(32, false)};
-    auto& text_type{ctx.get_slice(types::mut::CONSTANT, false, ctx.get_int(8, false))};
-    DISCARD(TRY(a_.comp_.prelude_function("skip_handler", a_.u_, src)));
-    const auto              at{a_.builtin_name_location(src)};
-    std::vector<gir::value> call_args;
-    call_args.emplace_back(message);
-    call_args.emplace_back(
-        a_.constant(pool.intern(a_.u_.source->path.string(), text_type), text_type));
-    call_args.emplace_back(a_.constant(pool.intern(u64{at.line}, u32_type), u32_type));
-    call_args.emplace_back(a_.constant(pool.intern(u64{at.column}, u32_type), u32_type));
-    if (const auto whole{tracked_location()}) { call_args.emplace_back(*whole); }
-    DISCARD(a_.builder_.emit_builtin_call(
-        "@skip", std::move(call_args), a_.builtin(types::type_kind::VOID_)));
-
-    // A skipped test passes, and a `@[testing]` helper never resumes, since the runner leaves it
-    const bool helper{a_.fn_ && a_.fn_->attributes && a_.fn_->attributes->testing};
-    if (helper) {
-        a_.builder_.emit_unreachable();
-    } else {
-        auto& bool_type{a_.builtin(types::type_kind::BOOL)};
-        a_.builder_.emit_return(a_.constant(pool.intern(true, bool_type), bool_type));
-    }
-
+    a_.set_test_flag(gir::TEST_SKIPPED, true);
+    TRY(a_.call_test_handler("skip_handler", message, src));
+    a_.leave_test();
     return a_.comp_.constants().intern(ip::undefined_value{},
                                        a_.builtin(types::type_kind::NORETURN));
 }
@@ -574,6 +557,16 @@ auto lists_attribute(const module_t& m, gsl::span<const inst_id> attrs, ast::att
         record_reader rec{m, m.data_of(inst).pl.extra};
         return static_cast<ast::attribute_kind>(rec.u32_field()) == kind;
     });
+}
+
+auto comp::entry::is_testing(const instance& fn) const -> bool {
+    if (fn.attributes && fn.attributes->testing) { return true; }
+    // A closure's declaration is the one it is written in
+    const auto& m{*fn.owner->uir};
+    const auto& d{m.decl_at(fn.decl)};
+    return d.kind == decl_kind::TEST ||
+           (d.attrs_body &&
+            lists_attribute(m, m.body(*d.attrs_body), ast::attribute_kind::TESTING));
 }
 
 auto comp::entry::tracks_caller(const instance& fn) const -> bool {
@@ -813,12 +806,13 @@ auto entry::builtin_test_functions(const source& src) -> result<operand> {
     TRY(require_start("@testFunctions", src));
     TRY(a_.require_runtime(src));
 
-    // Lowering builds the table once every test function is known
+    // The table is built once every test function is known
     auto&      ctx{a_.comp_.ctx()};
     auto&      test_type{*TRY(a_.comp_.prelude_type("Test", a_.u_, src))};
     auto&      tests_type{ctx.get_slice(types::mut::CONSTANT, false, test_type)};
-    const auto result{a_.builder_.emit_builtin_call("@testFunctions", {}, tests_type)};
-    return gir::value{*result, tests_type};
+    a_.comp_.note_test_table(tests_type);
+    const auto at{a_.builder_.emit_global_addr(std::string{gir::TEST_TABLE}, tests_type, true)};
+    return gir::value{a_.builder_.emit_load(gir::value{at, tests_type}, tests_type), tests_type};
 }
 
 } // namespace ghoti::sema::analysis

@@ -193,7 +193,11 @@ TEST_CASE("analyze runs Sema") {
         REQUIRE(cmd.execute());
         const auto gir{slurp(gir_file.path)};
         CHECK(gir.contains("test \"t\""));
-        CHECK(gir.contains("@testFunctions"));
+        CHECK(gir.contains("__ghoti_tests"));
+        CHECK(gir.contains("__ghoti_test_failed"));
+        CHECK(gir.contains("__ghoti_test_take_skipped"));
+        CHECK_FALSE(gir.contains("@testFunctions"));
+        CHECK_FALSE(gir.contains("@expect("));
     }
 }
 

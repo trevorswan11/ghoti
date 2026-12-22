@@ -50,6 +50,8 @@ class attributes {
     // Folds a module-level declaration's own attributes once its value is known
     [[nodiscard]] auto decl_attributes(const decl& d, const operand& value)
         -> result<sema::resolved_attributes>;
+    // Whether this body is a test's, a `@[testing]` function's, or a closure's written in one
+    [[nodiscard]] auto in_testing_context() const -> bool;
 
   private:
     using use_site = analyzer::use_site;
@@ -75,7 +77,6 @@ class attributes {
                                        std::string_view                         name,
                                        const source&                            src) -> void;
     [[nodiscard]] auto quiet_deprecation() const -> bool;
-    [[nodiscard]] auto in_testing_context() const -> bool;
     // Whether `src` is written inside something only test builds compile
     [[nodiscard]] auto written_in_test_only(const source& src) const -> bool;
     auto check_visibility_linkage(gsl::span<const attribute_item> items, const attribute_site& site)

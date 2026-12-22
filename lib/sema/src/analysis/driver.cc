@@ -33,6 +33,7 @@
 #include "generators.hh"
 #include "generics.hh"
 #include "gir/const_value.hh"
+#include "gir/entry.hh"
 #include "gir/function.hh"
 #include "gir/instruction.hh"
 #include "gir/layout.hh"
@@ -335,6 +336,9 @@ auto compilation::run(bool keep) -> outcome {
     }
     if (keep || !opts_.emit) { return out; }
 
+    gir::add_test_support(gir_,
+                          {.bool_type = ctx_.get_builtin_resolved_type(types::type_kind::BOOL),
+                           .table     = test_table_});
     mark_root_items();
     // Results and temporaries are written where they end up, never copied there
     gir::place_results(gir_);

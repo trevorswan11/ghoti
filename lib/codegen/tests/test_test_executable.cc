@@ -496,4 +496,95 @@ TEST_CASE("@skip in a `@[testing]` helper skips its test") {
     )") == 0);
 }
 
+TEST_CASE("A check without a message passes an empty one to its handler") {
+    CHECK(helpers::compile_and_run_tests(R"(
+        let mut expected: usize = 99;
+        let mut required: usize = 99;
+        let mut skipped: usize = 99;
+        let mut asserted: usize = 99;
+        pub const expect_handler = fn(msg: []u8, _: builtin.SourceLocation): void {
+            expected = msg.len;
+        };
+        pub const require_handler = fn(msg: []u8, _: builtin.SourceLocation): void {
+            required = required * 100 + msg.len;
+        };
+        pub const skip_handler = fn(msg: []u8, _: builtin.SourceLocation): void {
+            skipped = msg.len;
+        };
+        pub const assert_handler = fn(msg: []u8, _: builtin.SourceLocation): void {
+            asserted = msg.len;
+        };
+
+        test "expects" { let mut ok = false; ok = !ok; @expect(!ok); }
+        test "requires" { let mut ok = false; ok = !ok; @require(!ok); }
+        test "fails" { @fail(); }
+        test "skips" { @skip(); }
+        test "asserts" { let mut ok = false; ok = !ok; @assert(!ok); }
+        test "lengths" {
+            @expect(expected == 0);
+            @expect(required == 990000);
+            @expect(skipped == 0);
+            @expect(asserted == "assertion failed".len);
+        }
+    )") == 3);
+}
+
+TEST_CASE("A closure in a test gives up on it like a `@[testing]` function") {
+    CHECK(helpers::compile_and_run_tests(R"(
+        let mut reached: i32 = 0;
+
+        test "passes" {
+            let check = fn(x: i32): i32 { @require(x == 1); return x + 1; };
+            @expect(check(1) == 2);
+        }
+        test "requires in one returning a value" {
+            let check = fn(x: i32): i32 { @require(x == 1); return x + 1; };
+            _ = check(2);
+            reached += 1;
+        }
+        test "skips in one returning nothing" {
+            let leave = fn(): void { @skip("later"); };
+            leave();
+            reached += 1;
+            @require(false);
+        }
+        test "stopped" { @expect(reached == 0); }
+    )") == 1);
+}
+
+TEST_CASE("A `@[testing]` generator that gives up on its test finishes") {
+    CHECK(helpers::compile_and_run_tests(R"(
+        let mut seen: i32 = 0;
+        @[testing]
+        const must = fn(ok: bool): i32 { @require(ok); return 1; };
+        @[testing]
+        const direct = gen fn(limit: i32): i32 {
+            let mut i: i32 = 0;
+            loop {
+                @require(i < limit);
+                yield i;
+                i += 1;
+            }
+        };
+        @[testing]
+        const nested = gen fn(limit: i32): i32 {
+            let mut i: i32 = 0;
+            loop {
+                yield must(i < limit);
+                i += 1;
+            }
+        };
+
+        test "requires in its own body" {
+            let mut items = direct(2);
+            while (items.next()) |_| { seen += 1; }
+        }
+        test "requires in what it calls" {
+            let mut items = nested(3);
+            while (items.next()) |_| { seen += 10; }
+        }
+        test "stopped" { @expect(seen == 32); }
+    )") == 2);
+}
+
 } // namespace ghoti::tests
