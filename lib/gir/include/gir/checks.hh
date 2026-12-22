@@ -9,8 +9,7 @@
 #include "gir/semantics.hh"
 #include "support/big_int.hh"
 
-// What runtime safety checks and what each failed check panics with. An instruction that
-// `is_checked` leaves its checks to whatever runs it, and sema branches on the others itself.
+// Runtime safety checks and their panic messages, made by sema unless the instruction `is_checked`
 namespace ghoti::gir::checks {
 
 // When a checked instruction panics
@@ -39,10 +38,11 @@ struct check {
 inline constexpr check FLOAT_TO_INT{condition::OUT_OF_BOUNDS,
                                     "float value out of range for integer cast"};
 
-// The integers just past each end of a type. A float truncates into it iff strictly between them,
-// once `below` is rounded down into the float's format and `above` to nearest.
+// The integers just past a type's ends. A float truncates into it only strictly between them
 struct float_bounds {
+    // Compared once rounded down into the float's format
     big_int below;
+    // Compared once rounded to nearest
     big_int above;
 };
 
