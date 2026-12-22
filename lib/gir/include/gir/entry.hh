@@ -33,15 +33,13 @@ struct test_types {
 // Stores `held` in one of the flags above
 auto store_flag(builder& b, std::string_view flag, value held) -> void;
 
-// After each call `fn` makes of a `@[testing]` function that gave up on its test, gives up too with
-// what `leave` emits, which ends the segment
+// Makes `fn` leave, through what `leave` emits, once a `@[testing]` call gave up on its test
 auto add_abort_checks(function&                                    fn,
                       types::type&                                 bool_type,
                       const std::function<bool(std::string_view)>& is_testing,
                       const std::function<void(builder&)>&         leave) -> void;
 
-// Adds what a program's tests share: the table of them, the flags they set, the function that takes
-// the skipped one, and the checks that end a test once a `@[testing]` function gave up on it
+// Adds what a program's tests share: their table and flags, and the checks that end one early
 auto add_test_support(module_t& mod, const test_types& types) -> void;
 
 } // namespace ghoti::gir

@@ -347,8 +347,7 @@ struct record_field {
         return en && en->valid ? ranged_niche(*en->valid) : stdx::none;
     }
     case types::type_kind::FUNCTION:
-        // A generic function's value is its environment, and an erased one's code follows its
-        // context
+        // A generic function's value is its environment, an erased one's code follows its context
         if (type.is_generic_value()) { return stdx::none; }
         return non_null(types::is_erased_fn(type) ? layout.ptr_bytes : 0);
     default: return stdx::none;
