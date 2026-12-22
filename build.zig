@@ -72,6 +72,8 @@ pub fn build(b: *std.Build) !void {
         "-fno-autolink", // off so the coverage flag doesn't pull in a sanitizer runtime, since support has the hooks
     });
     stdx.CDBGenerator.addCdbFlags(b, &compiler_flags.wrapped);
+    // `main` opens the trace session only when it sees this define
+    if (profile) compiler_flags.append(stdx.builders.stdx_profile_define);
     // The per-token, per-node, per-instruction and per-allocation hooks are stdx's fine ones
     if (profile and profile_fine) compiler_flags.append(stdx.builders.stdx_profile_fine_define);
 
