@@ -57,7 +57,7 @@ const run_both = async fn(ev: &mut Loop): Result(usize, Error) {
     let addr = listener.local_address()?;
     let server = ev.spawn(serve(ev, &mut listener))!;
     // A client that hangs gives up after five seconds
-    let lines = std.async.timeout(ev, .secs(5), talk(ev, addr)).await;
+    let lines = std.async.timeout(ev, .from_secs(5), talk(ev, addr)).await;
     _ = move server.cancel().await;
     return lines.ok_or(Error.timed_out).flatten();
 };

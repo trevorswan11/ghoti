@@ -343,7 +343,7 @@ const wake_main = fn(ctx: ^mut opaque) callconv(.c): void {
     const timeout_ms = fn(&self): Option(u32) {
         let .some(|next|) = self.timers else return .none;
         let left = next.deadline.since(self.now());
-        let ms = (left.nanos + Duration.millis(1).nanos - 1) / Duration.millis(1).nanos;
+        let ms = (left.nanos + Duration.from_millis(1).nanos - 1) / Duration.from_millis(1).nanos;
         return .some(@intCast(u32, @min(ms, 0x7fffffff)));
     };
 
@@ -375,7 +375,7 @@ const wake_main = fn(ctx: ^mut opaque) callconv(.c): void {
 
 /// Sleeps `ms` on `ev`'s clock, then records `tag`
 @[testing] const nap = async fn(ev: &mut Loop, ms: u64, log: &mut Log, tag: u32): u32 {
-    sleep(ev, Duration.millis(ms)).await;
+    sleep(ev, Duration.from_millis(ms)).await;
     log.add(tag);
     return tag;
 };
@@ -394,7 +394,7 @@ test Loop "a virtual clock jumps straight to each deadline, in order" {
     let out = ev.run(spawn_three(&mut ev, &mut log))??;
     testing.expect_equal(out, 3 + 10 + 200)?;
     testing.expect(log.is(&.{ 1, 2, 3 }))?;
-    testing.expect_equal(ev.now().nanos, Duration.millis(30).nanos)?;
+    testing.expect_equal(ev.now().nanos, Duration.from_millis(30).nanos)?;
 }
 
 /// Runs `spawn_three` on a virtual loop at compile time, returning the output plus elapsed ms
@@ -544,14 +544,14 @@ impl(T: type) builtin.Future for Task(T) {
 /// Sleeps for `ms` and records `tag + 100` in a `defer` to verify cleanup on cancellation
 @[testing] const nap_with_cleanup = async fn(ev: &mut Loop, ms: u64, log: &mut Log, tag: u32): u32 {
     defer log.add(tag + 100);
-    sleep(ev, Duration.millis(ms)).await;
+    sleep(ev, Duration.from_millis(ms)).await;
     log.add(tag);
     return tag;
 };
 
 @[testing] const cancel_one = async fn(ev: &mut Loop, log: &mut Log): std.Result(bool, AllocError) {
     let slow = ev.spawn(nap_with_cleanup(ev, 50, log, 5))?;
-    sleep(ev, Duration.millis(10)).await;
+    sleep(ev, Duration.from_millis(10)).await;
     return .ok(slow.cancel().await.is_none());
 };
 
@@ -561,7 +561,7 @@ test Task "cancelling a task runs its cleanups and gives nothing" {
     let mut log: Log = .{};
     testing.expect(ev.run(cancel_one(&mut ev, &mut log))??)?;
     testing.expect(log.is(&.{ 105 }))?;
-    testing.expect_equal(ev.now().nanos, Duration.millis(10).nanos)?;
+    testing.expect_equal(ev.now().nanos, Duration.from_millis(10).nanos)?;
 }
 
 @[testing] const cancel_finished = async fn(
@@ -569,7 +569,7 @@ test Task "cancelling a task runs its cleanups and gives nothing" {
     log: &mut Log,
 ): std.Result(Option(u32), AllocError) {
     let quick = ev.spawn(nap(ev, 5, log, 7))?;
-    sleep(ev, Duration.millis(10)).await;
+    sleep(ev, Duration.from_millis(10)).await;
     return .ok(quick.cancel().await);
 };
 
@@ -582,7 +582,7 @@ test Task "cancelling a task that finished anyway gives its output" {
 
 @[testing] const detach_one = async fn(ev: &mut Loop, log: &mut Log): std.Result(void, AllocError) {
     ev.spawn(nap(ev, 5, log, 4))?.detach();
-    sleep(ev, Duration.millis(20)).await;
+    sleep(ev, Duration.from_millis(20)).await;
     return .ok;
 };
 
@@ -709,7 +709,7 @@ const group_cancel = async fn(ev: &mut Loop, log: &mut Log): std.Result(void, Al
     defer tasks.cancel().await;
     tasks.spawn(nap_with_cleanup(ev, 5, log, 1))?;
     tasks.spawn(nap_with_cleanup(ev, 50, log, 2))?;
-    sleep(ev, Duration.millis(10)).await;
+    sleep(ev, Duration.from_millis(10)).await;
     return .ok;
 };
 
@@ -719,7 +719,7 @@ test Group "cancelling stops the tasks still running, and runs their cleanups" {
     let mut log: Log = .{};
     ev.run(group_cancel(&mut ev, &mut log))??;
     testing.expect(log.is(&.{ 1, 101, 102 }))?;
-    testing.expect_equal(ev.now().nanos, Duration.millis(10).nanos)?;
+    testing.expect_equal(ev.now().nanos, Duration.from_millis(10).nanos)?;
 }
 
 /// Runs `group_wait` then `group_cancel` on a virtual loop at compile time, returning the log
@@ -877,8 +877,8 @@ pub const timeout = fn(ev: &mut Loop, duration: Duration, future: auto): Timeout
 };
 
 @[testing] const in_time = async fn(ev: &mut Loop, log: &mut Log): u32 {
-    let fast = timeout(ev, Duration.millis(20), nap(ev, 5, log, 1)).await;
-    let slow = timeout(ev, Duration.millis(10), nap_with_cleanup(ev, 50, log, 2)).await;
+    let fast = timeout(ev, Duration.from_millis(20), nap(ev, 5, log, 1)).await;
+    let slow = timeout(ev, Duration.from_millis(10), nap_with_cleanup(ev, 50, log, 2)).await;
     return fast.unwrap() * 10 + @intFromBool(slow.is_none());
 };
 
@@ -888,7 +888,7 @@ test timeout "gives the output in time, and cancels the future after" {
     let mut log: Log = .{};
     testing.expect_equal(ev.run(in_time(&mut ev, &mut log))?, 11)?;
     testing.expect(log.is(&.{ 1, 102 }))?;
-    testing.expect_equal(ev.now().nanos, Duration.millis(15).nanos)?;
+    testing.expect_equal(ev.now().nanos, Duration.from_millis(15).nanos)?;
 }
 
 /// Runs `in_time` on a virtual loop at compile time
@@ -911,7 +911,7 @@ test timeout "runs at compile time too" {
 
 @cfg (std.os.HAS_BACKEND) {
     @[testing] const real_nap = async fn(ev: &mut Loop): void {
-        sleep(ev, Duration.millis(2)).await;
+        sleep(ev, Duration.from_millis(2)).await;
     };
 
     test Loop "the OS clock sleeps the thread until the deadline" {
@@ -919,6 +919,6 @@ test timeout "runs at compile time too" {
         defer ev.deinit();
         let start = Instant.now();
         ev.run(real_nap(&mut ev))?;
-        testing.expect(start.elapsed() >= Duration.millis(2))?;
+        testing.expect(start.elapsed() >= Duration.from_millis(2))?;
     }
 }

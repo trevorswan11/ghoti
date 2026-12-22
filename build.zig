@@ -270,19 +270,19 @@ pub const ProjectPaths = struct {
     const builtin_embedder = "lib/sema/src/context.cc";
     const builtin_module_dir = "lib/sema/";
 
-    // The generated copy of LLVM's CPU feature tables, and the tool that writes it
+    // The generated copy of LLVM's CPU feature tables
     const cpu_tables = "lib/target/src/cpu_tables.inc";
     const cpu_tables_generator = "tools/gen_cpu_tables.cc";
 
-    // The builtin table the docs site renders, and the one file that includes its rows
+    // The builtin table the docs site renders
     const builtin_table = site ++ "internal/builtins/builtins.json";
     const builtin_table_reader = "lib/syntax/src/builtin_docs.cc";
 
-    // The keyword table the docs site renders, and the one file that includes its rows
+    // The keyword table the docs site renders
     const keyword_table = site ++ "internal/keywords/keywords.json";
     const keyword_table_reader = "lib/syntax/src/keyword_docs.cc";
 
-    // The attribute table the docs site shares, and the one file that includes its rows
+    // The attribute table the docs site shares
     const attribute_table = site ++ "internal/attributes/attributes.json";
     const attribute_table_reader = "lib/ast/src/attribute_docs.cc";
 
