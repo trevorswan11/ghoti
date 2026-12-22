@@ -10,22 +10,24 @@
 #include <fmt/format.h>
 #include <gsl/pointers>
 #include <gsl/span>
-#include <llvm/TargetParser/Triple.h>
 #include <stdx/assert.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "attributes.hh"
 #include "ast/attributes.hh"
 #include "ast/expression.hh"
 #include "ast/id.hh"
 #include "ast/statement.hh"
+#include "attributes.hh"
+#include "decls.hh"
+#include "dyn.hh"
 #include "gir/function.hh"
 #include "gir/instruction.hh"
 #include "module/sema/error.hh"
 #include "module/sema/side_tables.hh"
+#include "reflection.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
 #include "sema/analysis/helpers.hh"
@@ -35,15 +37,12 @@
 #include "sema/fixes.hh"
 #include "sema/std_names.hh"
 #include "sema/uir/uir.hh"
-#include "target/triple.hh"
+#include "support/diagnostic.hh"
+#include "target/info.hh"
+#include "types.hh"
 #include "types/ip/index.hh"
 #include "types/ip/pool.hh"
 #include "types/type.hh"
-#include "decls.hh"
-#include "dyn.hh"
-#include "reflection.hh"
-#include "support/diagnostic.hh"
-#include "types.hh"
 #include "unwrap.hh"
 
 namespace ghoti::sema::analysis {
@@ -202,7 +201,7 @@ auto entry::builtin_export(gsl::span<const ref> args, const source& src) -> resu
     const auto visibility{ast::symbol_visibility_from_name(variant("visibility"))
                               .value_or(ast::symbol_visibility::DEFAULT)};
     if (visibility == ast::symbol_visibility::PROTECTED &&
-        !target::resolve_target_triple(a_.comp_.ctx().target_opts.triple_str).isOSBinFormatELF()) {
+        a_.comp_.ctx().target_info.format != target::object_format::ELF) {
         return a_.comp_.report(a_.u_,
                                options_src,
                                sema::error::TYPE_MISMATCH,

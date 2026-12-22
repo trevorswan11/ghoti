@@ -861,14 +861,13 @@ fn addArtifacts(
         .visible = &.{ lib_paths.syntax, lib_paths.ast, lib_paths.types, lib_paths.target, lib_paths.module },
         .deps = &.{ libmodule, libtarget },
     });
-    // Parses triples with LLVM's target parser; everything else LLVM knows it asks through hooks
+    // Reads everything about the target from `target`, so no LLVM header is in its reach
     const libsema = try addCompilerLibrary(b, shared, .{
         .name = "sema",
         .project = lib_paths.sema,
         .visible = &.{ lib_paths.syntax, lib_paths.ast, lib_paths.types, lib_paths.target, lib_paths.module, lib_paths.gir },
         .deps = &.{libgir},
         .dropped = &.{ProjectPaths.builtin_embedder},
-        .llvm = true,
     });
     var embedder_flags: stdx.ArrayList([]const u8) = .fromSlice(b, try builtinEmbedderFlags(b, config.cxx_flags));
     // `INCBIN` finds the builtin module beside sema's sources

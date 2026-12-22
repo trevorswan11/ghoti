@@ -17,14 +17,21 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "attributes.hh"
-#include "callables.hh"
 #include "ast/attributes.hh"
 #include "ast/expression.hh"
+#include "attributes.hh"
+#include "callables.hh"
+#include "decls.hh"
 #include "gir/function.hh"
 #include "gir/instruction.hh"
 #include "gir/layout.hh"
+#include "heap_bytes.hh"
+#include "index.hh"
+#include "init.hh"
+#include "iteration.hh"
+#include "math.hh"
 #include "module/sema/error.hh"
+#include "packed.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/comptime.hh"
 #include "sema/analysis/helpers.hh"
@@ -35,8 +42,12 @@
 #include "sema/context.hh"
 #include "sema/fixes.hh"
 #include "sema/uir/uir.hh"
+#include "support/big_int.hh"
+#include "support/diagnostic.hh"
+#include "support/int128.hh"
 #include "syntax/builtins.hh"
-#include "target/layout.hh"
+#include "target/info.hh"
+#include "types.hh"
 #include "types/alignment.hh"
 #include "types/conversions.hh"
 #include "types/ip/index.hh"
@@ -46,17 +57,6 @@
 #include "types/ownership.hh"
 #include "types/type.hh"
 #include "types/vectors.hh"
-#include "decls.hh"
-#include "heap_bytes.hh"
-#include "index.hh"
-#include "init.hh"
-#include "iteration.hh"
-#include "math.hh"
-#include "packed.hh"
-#include "support/big_int.hh"
-#include "support/diagnostic.hh"
-#include "support/int128.hh"
-#include "types.hh"
 #include "vectors.hh"
 
 namespace ghoti::sema::analysis {
@@ -1046,7 +1046,7 @@ auto analyzer::type_heap_block(const ip::memory_value& memory,
     if (pointee.get_kind() == types::type_kind::OPAQUE) { return pool.intern(memory, target); }
 
     TRY(layout_ready(pointee, src));
-    const auto layout{ghoti::target::type_layout::resolve(ctx.target_opts.triple_str)};
+    const auto layout{ctx.target_info.layout};
     const u64  size{gir::size_of(pointee, layout)};
     const u64  alignment{gir::align_of(pointee, layout)};
     const auto name{ctx.type_display_name(pointee)};

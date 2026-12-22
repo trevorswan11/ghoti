@@ -11,7 +11,6 @@
 #include <fmt/format.h>
 #include <gsl/span>
 #include <gsl/util>
-#include <llvm/TargetParser/Triple.h>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
@@ -42,7 +41,7 @@
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
 #include "target/cpu.hh"
-#include "target/triple.hh"
+#include "target/info.hh"
 #include "tuples.hh"
 #include "types/alignment.hh"
 #include "types/conversions.hh"
@@ -1005,8 +1004,7 @@ auto comp::calls::check_call_modifier(const modified_call& site) -> void {
             break;
         }
 
-        const auto triple{target::resolve_target_triple(c_.ctx_.target_opts.triple_str)};
-        if (triple.isWasm()) {
+        if (c_.ctx_.target_info.is_wasm()) {
             const auto cpu{target::resolve_target_cpu(c_.ctx_.target_opts)};
             if (!cpu || !std::ranges::contains(cpu->enabled, "tail_call")) {
                 fail("WebAssembly makes tail calls only with the `tail_call` feature "

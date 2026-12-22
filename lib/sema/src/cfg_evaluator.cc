@@ -1,6 +1,6 @@
 #include "sema/cfg_evaluator.hh"
 #include "target/cpu.hh"
-#include "target/triple.hh"
+#include "target/info.hh"
 
 #include <algorithm>
 #include <array>
@@ -100,7 +100,7 @@ struct atom_enum_info {
 
 auto cfg_context::from(const context& ctx) -> cfg_context {
     return {.target_opts    = ctx.target_opts,
-            .facts          = target::target_facts::resolve(ctx.target_opts.triple_str),
+            .facts          = ctx.target_info.facts,
             .build_mode     = ctx.build_mode,
             .runtime_safety = ctx.runtime_safety,
             .testing        = ctx.testing,

@@ -16,16 +16,20 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "attributes.hh"
-#include "support/arena.hh"
 #include "ast/attributes.hh"
 #include "ast/expression.hh"
 #include "ast/id.hh"
+#include "attributes.hh"
+#include "decls.hh"
+#include "dyn.hh"
 #include "gir/const_value.hh"
 #include "gir/layout.hh"
+#include "impls.hh"
+#include "index.hh"
 #include "module/module.hh"
 #include "module/sema/error.hh"
 #include "module/sema/side_tables.hh"
+#include "packed.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
 #include "sema/analysis/comptime.hh"
@@ -36,7 +40,13 @@
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
-#include "target/layout.hh"
+#include "stdx/assert.hh"
+#include "support/arena.hh"
+#include "support/big_int.hh"
+#include "support/int128.hh"
+#include "synthesized.hh"
+#include "target/info.hh"
+#include "types.hh"
 #include "types/aggregates.hh"
 #include "types/alignment.hh"
 #include "types/conversions.hh"
@@ -45,16 +55,6 @@
 #include "types/numbers.hh"
 #include "types/type.hh"
 #include "types/valid_range.hh"
-#include "decls.hh"
-#include "dyn.hh"
-#include "impls.hh"
-#include "index.hh"
-#include "packed.hh"
-#include "stdx/assert.hh"
-#include "support/big_int.hh"
-#include "support/int128.hh"
-#include "synthesized.hh"
-#include "types.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -596,7 +596,7 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
         // Only an `extern packed` field sits below its type's alignment, so elsewhere it's refused
         if (resolved.alignment && !bit_packed && !(is_extern && is_packed)) {
             TRY(layout_ready(*field_types[i], field_src));
-            const auto layout{ghoti::target::type_layout::resolve(ctx.target_opts.triple_str)};
+            const auto layout{ctx.target_info.layout};
             const auto natural{gir::align_of(*field_types[i], layout)};
             const auto asked{static_cast<usize>(types::to_bytes_or_zero(resolved.alignment))};
             if (asked < natural) {

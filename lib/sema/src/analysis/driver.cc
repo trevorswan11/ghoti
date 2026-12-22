@@ -22,11 +22,16 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "bounded_bodies.hh"
-#include "calls.hh"
 #include "ast/expression.hh"
 #include "ast/id.hh"
 #include "ast/statement.hh"
+#include "bounded_bodies.hh"
+#include "calls.hh"
+#include "decls.hh"
+#include "entry.hh"
+#include "frames.hh"
+#include "generators.hh"
+#include "generics.hh"
 #include "gir/const_value.hh"
 #include "gir/function.hh"
 #include "gir/instruction.hh"
@@ -34,8 +39,10 @@
 #include "gir/module.hh"
 #include "gir/place.hh"
 #include "gir/verifier.hh" // IWYU pragma: keep
+#include "impls.hh"
 #include "module/sema/error.hh"
 #include "module/stdlib.hh"
+#include "revision.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/c_header.hh"
 #include "sema/analysis/compilation.hh"
@@ -53,25 +60,17 @@
 #include "sema/uir/uir.hh"
 #include "sema/unused.hh"
 #include "sema/warnings.hh"
-#include "syntax/builtins.hh"
-#include "target/layout.hh"
-#include "target/triple.hh"
-#include "types/ip/index.hh"
-#include "types/kinds.hh"
-#include "types/ownership.hh"
-#include "types/type.hh"
-#include "decls.hh"
-#include "entry.hh"
-#include "frames.hh"
-#include "generators.hh"
-#include "generics.hh"
-#include "impls.hh"
-#include "revision.hh"
 #include "support/big_int.hh"
 #include "support/diagnostic.hh"
 #include "support/float128.hh"
 #include "support/float_math.hh"
 #include "support/int128.hh"
+#include "syntax/builtins.hh"
+#include "target/info.hh"
+#include "types/ip/index.hh"
+#include "types/kinds.hh"
+#include "types/ownership.hh"
+#include "types/type.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -84,11 +83,10 @@ constexpr usize DEFAULT_RECURSION_LIMIT{256};
 
 compilation::compilation(sema::context& ctx, const program& prog, const analyze_options& opts)
     : ctx_{ctx}, prog_{prog}, opts_{opts}, gir_{*prog.root, ctx.arena, ctx.pool.intern()},
-      ptr_bits_{target::target_facts::resolve(ctx.target_opts.triple_str).ptr_bits},
-      limits_{.recursion  = DEFAULT_RECURSION_LIMIT,
-              .unroll     = ctx.eval_unroll_limit,
-              .steps      = ctx.eval_step_limit,
-              .heap_bytes = ctx.eval_heap_limit},
+      ptr_bits_{ctx.target_info.facts.ptr_bits}, limits_{.recursion  = DEFAULT_RECURSION_LIMIT,
+                                                         .unroll     = ctx.eval_unroll_limit,
+                                                         .steps      = ctx.eval_step_limit,
+                                                         .heap_bytes = ctx.eval_heap_limit},
       nominal_base_{ctx.nominals_declared} {
     // The builtin types are resolved when the prelude is injected
     ctx_.inject_prelude();
@@ -389,7 +387,7 @@ auto compilation::interface_method_name(const mod::module_t& m, ast::node_id sig
 auto compilation::finish_indexes() -> void {
     if (!opts_.index) { return; }
     // Measuring a frame may analyze its body, which indexes names and may measure more
-    const auto layout{target::type_layout::resolve(ctx_.target_opts.triple_str)};
+    const auto layout{ctx_.target_info.layout};
     while (!pending_layouts_.empty() || !pending_futures_.empty()) {
         for (const auto& pending : std::exchange(pending_layouts_, {})) {
             if (!layout_settled(*pending.type)) { continue; }

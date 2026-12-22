@@ -45,7 +45,7 @@ auto configure(sema::context& ctx, const analysis_settings& settings) -> void {
     DISCARD(ctx.warnings.set("unused-mut", settings.unused_mut_policy));
     ctx.eval_step_limit = settings.eval_step_limit;
     ctx.comptime_seed   = settings.comptime_seed;
-    ctx.target_opts     = settings.target_opts;
+    ctx.set_target_options(settings.target_opts);
     ctx.runtime_safety  = settings.runtime_safety;
 }
 

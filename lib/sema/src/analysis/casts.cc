@@ -17,18 +17,23 @@
 #include "arith.hh"
 #include "ast/expression.hh"
 #include "ast/id.hh"
+#include "dyn.hh"
 #include "gir/instruction.hh"
 #include "gir/layout.hh"
 #include "gir/semantics.hh"
+#include "heap_bytes.hh"
 #include "module/sema/error.hh"
+#include "packed.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/helpers.hh"
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
+#include "support/big_int.hh"
+#include "support/float128.hh"
+#include "support/int128.hh"
 #include "syntax/builtins.hh"
-#include "target/layout.hh"
-#include "target/triple.hh"
+#include "target/info.hh"
 #include "types/aggregates.hh"
 #include "types/alignment.hh"
 #include "types/conversions.hh"
@@ -37,12 +42,6 @@
 #include "types/numbers.hh"
 #include "types/type.hh"
 #include "types/vectors.hh"
-#include "dyn.hh"
-#include "heap_bytes.hh"
-#include "packed.hh"
-#include "support/big_int.hh"
-#include "support/float128.hh"
-#include "support/int128.hh"
 #include "vectors.hh"
 
 namespace ghoti::sema::analysis {
@@ -493,8 +492,7 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, types::type& target, re
     case builtin_t::BIT_CAST:      {
         // An untyped integer takes every bit of the target, signed when it is negative
         if (known && from.get_kind() == types::type_kind::COMPTIME_INT) {
-            const auto layout{
-                ghoti::target::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
+            const auto layout{comp_.ctx().target_info.layout};
             const auto bits{gir::size_of(target, layout) * 8};
             const auto exact{*int_of(comp_.constants(), *known)};
             auto&      width{comp_.ctx().get_int(static_cast<u16>(bits), exact.is_negative())};
@@ -773,7 +771,7 @@ auto analyzer::bit_width(const types::type& t) const -> stdx::option<u64> {
     if (const auto arr{t.get_data().as_opt<types::array>()}) {
         // Elements lie end to end only when each fills its storage exactly
         const auto elem{bit_width(arr->underlying)};
-        const auto layout{ghoti::target::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
+        const auto layout{comp_.ctx().target_info.layout};
         if (!elem || arr->null_terminated || *elem != gir::size_of(arr->underlying, layout) * 8) {
             return stdx::none;
         }
@@ -812,7 +810,7 @@ auto analyzer::bit_width(const types::type& t) const -> stdx::option<u64> {
 
 auto analyzer::lane_offset(usize i, usize len, u64 width) const -> u64 {
     // Lane zero is lowest on a little-endian target, and highest on a big-endian one
-    const auto facts{ghoti::target::target_facts::resolve(comp_.ctx().target_opts.triple_str)};
+    const auto facts{comp_.ctx().target_info.facts};
     return (facts.endian == "little" ? i : len - 1 - i) * width;
 }
 

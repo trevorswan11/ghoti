@@ -17,14 +17,23 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "attributes.hh"
-#include "callables.hh"
 #include "ast/attributes.hh"
 #include "ast/expression.hh"
 #include "ast/id.hh"
+#include "attributes.hh"
+#include "callables.hh"
+#include "conformance.hh"
+#include "dyn.hh"
+#include "frames.hh"
+#include "generators.hh"
+#include "generics.hh"
 #include "gir/instruction.hh"
+#include "impls.hh"
+#include "index.hh"
+#include "members.hh"
 #include "module/sema/error.hh"
 #include "module/sema/side_tables.hh"
+#include "modules.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
 #include "sema/analysis/helpers.hh"
@@ -34,23 +43,14 @@
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
+#include "support/diagnostic.hh"
 #include "syntax/builtins.hh"
-#include "target/triple.hh"
+#include "target/info.hh"
+#include "types.hh"
 #include "types/callables.hh"
 #include "types/ip/pool.hh"
 #include "types/kinds.hh"
 #include "types/type.hh"
-#include "conformance.hh"
-#include "dyn.hh"
-#include "frames.hh"
-#include "generators.hh"
-#include "generics.hh"
-#include "impls.hh"
-#include "index.hh"
-#include "members.hh"
-#include "modules.hh"
-#include "support/diagnostic.hh"
-#include "types.hh"
 #include "unwrap.hh"
 #include "where.hh"
 
@@ -577,7 +577,7 @@ auto comp::decls::member_linkage(const unit& u, const decl& d, const member_cont
 }
 
 auto comp::decls::supports_callconv(ast::calling_convention conv) const -> bool {
-    const auto arch{target::target_facts::resolve(c_.ctx_.target_opts.triple_str).arch};
+    const auto arch{c_.ctx_.target_info.facts.arch};
     switch (conv) {
     case ast::calling_convention::SYSV:
     case ast::calling_convention::WIN64:        return arch == "x86_64";

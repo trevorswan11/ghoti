@@ -12,21 +12,21 @@
 #include <stdx/types.hh>
 
 #include "gir/module.hh"
+#include "heap_bytes.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/helpers.hh"
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
-#include "target/triple.hh"
+#include "support/big_int.hh"
+#include "support/int128.hh"
+#include "target/info.hh"
 #include "types/conversions.hh"
 #include "types/ip/index.hh"
 #include "types/ip/pool.hh"
 #include "types/kinds.hh"
 #include "types/type.hh"
-#include "heap_bytes.hh"
-#include "support/big_int.hh"
-#include "support/int128.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -107,8 +107,7 @@ auto addresses::read_address(const ip::address_value& address, types::type& want
     const auto width{a_.bit_width(want)};
     if (!width) { return stdx::none; }
     const auto size{heap_bytes{a_}.byte_size(want)};
-    const bool little{target::target_facts::resolve(a_.comp_.ctx().target_opts.triple_str).endian ==
-                      "little"};
+    const bool little{a_.comp_.ctx().target_info.facts.endian == "little"};
     big_int bits{};
     u64     covered{0};
     for (const auto element : elements) {

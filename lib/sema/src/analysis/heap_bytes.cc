@@ -23,17 +23,16 @@
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
-#include "target/layout.hh"
-#include "target/triple.hh"
+#include "support/big_int.hh"
+#include "support/int128.hh"
+#include "target/info.hh"
+#include "types.hh"
 #include "types/alignment.hh"
 #include "types/conversions.hh"
 #include "types/ip/index.hh"
 #include "types/ip/pool.hh"
 #include "types/kinds.hh"
 #include "types/type.hh"
-#include "support/big_int.hh"
-#include "support/int128.hh"
-#include "types.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -70,7 +69,7 @@ auto heap_bytes::view_element(const memory_view& view, u64 i) const -> comptime_
 }
 
 auto heap_bytes::byte_size(const types::type& type) const -> u64 {
-    const auto layout{target::type_layout::resolve(a_.comp_.ctx().target_opts.triple_str)};
+    const auto layout{a_.comp_.ctx().target_info.layout};
     return gir::size_of(type, layout);
 }
 
@@ -218,7 +217,7 @@ auto heap_bytes::gather_bytes(u32 alloc, u64 byte, types::type& type, const sour
     }
 
     // Each byte is taken from the value holding it, in the target's byte order
-    const bool little{target::target_facts::resolve(ctx.target_opts.triple_str).endian == "little"};
+    const bool little{ctx.target_info.facts.endian == "little"};
     const auto shift{[&](u64 at, u64 of) { return 8 * (little ? at : of - 1 - at); }};
     big_int    bits{};
     u64        covered{0};
@@ -266,7 +265,7 @@ auto heap_bytes::put_cell(u32               alloc,
     // A value the write only partly covers keeps its other bytes, as bytes
     std::vector<heap_cell> kept;
     auto&                  byte_type{ctx.get_int(8, false)};
-    const bool little{target::target_facts::resolve(ctx.target_opts.triple_str).endian == "little"};
+    const bool             little{ctx.target_info.facts.endian == "little"};
     const auto [first, last]{
         overlapping(*a_.comp_.alloc_at(comptime_place{alloc}).heap->cells, byte, size)};
     for (auto i{first}; i < last; ++i) {
@@ -496,7 +495,7 @@ auto heap_bytes::frozen_bytes(u32 alloc, frozen_values& done, const source& src)
     for (const auto& field : layout) { fields.emplace_back(field.type); }
     auto&       type{*TRY(type_checks{a_}.tuple_type(fields, true, src))};
     const auto& st{type.get_data().as<types::struct_t>()};
-    const auto  target_layout{target::type_layout::resolve(ctx.target_opts.triple_str)};
+    const auto  target_layout{ctx.target_info.layout};
     for (usize i{0}; i < layout.size(); ++i) {
         if (gir::struct_field_offset(st, i, target_layout) == layout[i].byte) { continue; }
         return a_.comp_.report(a_.u_,

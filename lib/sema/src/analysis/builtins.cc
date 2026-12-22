@@ -10,21 +10,28 @@
 #include <gsl/pointers>
 #include <gsl/span>
 #include <gsl/util>
-#include <llvm/TargetParser/Triple.h>
 #include <stdx/assert.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "atomics.hh"
 #include "ast/attributes.hh"
 #include "ast/expression.hh"
 #include "ast/id.hh"
+#include "atomics.hh"
+#include "conformance.hh"
+#include "dyn.hh"
+#include "entry.hh"
+#include "generators.hh"
 #include "gir/function.hh"
 #include "gir/instruction.hh"
 #include "gir/layout.hh"
+#include "init.hh"
+#include "math.hh"
 #include "module/sema/error.hh"
+#include "packed.hh"
+#include "reflection.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/helpers.hh"
 #include "sema/analysis/instance.hh"
@@ -35,9 +42,13 @@
 #include "sema/peer_type.hh"
 #include "sema/std_names.hh"
 #include "sema/uir/uir.hh"
+#include "support/big_int.hh"
+#include "support/diagnostic.hh"
+#include "support/int128.hh"
 #include "syntax/builtins.hh"
-#include "target/layout.hh"
-#include "target/triple.hh"
+#include "synthesized.hh"
+#include "target/info.hh"
+#include "types.hh"
 #include "types/aggregates.hh"
 #include "types/alignment.hh"
 #include "types/conversions.hh"
@@ -46,19 +57,6 @@
 #include "types/numbers.hh"
 #include "types/type.hh"
 #include "types/vectors.hh"
-#include "conformance.hh"
-#include "dyn.hh"
-#include "entry.hh"
-#include "generators.hh"
-#include "init.hh"
-#include "math.hh"
-#include "packed.hh"
-#include "reflection.hh"
-#include "support/big_int.hh"
-#include "support/diagnostic.hh"
-#include "support/int128.hh"
-#include "synthesized.hh"
-#include "types.hh"
 #include "vectors.hh"
 
 namespace ghoti::sema::analysis {
@@ -666,7 +664,7 @@ auto analyzer::builtin_layout(gsl::span<const ref> args, const source& src, bool
     TRY(expect_arity(args, 1, src));
     auto& type{*TRY(resolve_type(args.front(), src))};
     TRY(layout_ready(type, src));
-    const auto  layout{ghoti::target::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
+    const auto  layout{comp_.ctx().target_info.layout};
     const usize bytes{size ? gir::size_of(type, layout) : gir::align_of(type, layout)};
     return intern_int(comp_.constants(),
                       big_int{static_cast<u128>(bytes)},
@@ -677,7 +675,7 @@ auto analyzer::builtin_bit_size(gsl::span<const ref> args, const source& src) ->
     TRY(expect_arity(args, 1, src));
     auto& type{*TRY(resolve_type(args.front(), src))};
     TRY(layout_ready(type, src));
-    const auto layout{ghoti::target::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
+    const auto layout{comp_.ctx().target_info.layout};
     const auto ptr_bits{static_cast<u32>(layout.ptr_bytes) * 8};
     const auto kind{type.get_kind()};
     const auto bits{[&] -> u64 {
@@ -1225,7 +1223,7 @@ auto analyzer::builtin_field_query(syntax::builtin_t    which,
     auto&      asked{*TRY(resolve_type(args[0], src))};
     const auto name{TRY(field_name_arg(args[1], src))};
     if (comp_.nominal_of(asked)) { TRY(comp_.require_fields(u_, src, asked)); }
-    const auto layout{ghoti::target::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
+    const auto layout{comp_.ctx().target_info.layout};
     // Where field `index` of a struct or union that isn't bit-packed starts, in bytes
     const auto byte_offset{[&](types::type& owner, usize index) -> usize {
         if (const auto st{owner.get_data().as_opt<types::struct_t>()}) {
@@ -1921,7 +1919,7 @@ auto analyzer::builtin_fn_type(gsl::span<const ref> args, const source& src) -> 
 auto analyzer::builtin_target(syntax::builtin_t which, const source& src) -> result<operand> {
     auto&      ctx{comp_.ctx()};
     auto&      pool{comp_.constants()};
-    const auto facts{ghoti::target::target_facts::resolve(ctx.target_opts.triple_str)};
+    const auto facts{ctx.target_info.facts};
     if (which == syntax::builtin_t::TARGET_PTR_BITS) {
         return operand{intern_int(
             pool, big_int{u128{facts.ptr_bits}}, builtin(types::type_kind::COMPTIME_INT))};
@@ -1929,8 +1927,7 @@ auto analyzer::builtin_target(syntax::builtin_t which, const source& src) -> res
 
     if (which == syntax::builtin_t::TARGET_TRIPLE) {
         auto& text{ctx.get_slice(types::mut::CONSTANT, true, ctx.get_int(8, false))};
-        return operand{pool.intern(
-            ghoti::target::resolve_target_triple(ctx.target_opts.triple_str).str(), text)};
+        return operand{pool.intern(ctx.target_info.triple, text)};
     }
 
     const auto [enum_name, member]{[&] -> std::pair<std::string_view, std::string_view> {

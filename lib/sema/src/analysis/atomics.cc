@@ -22,15 +22,15 @@
 #include "sema/analysis/result.hh"
 #include "sema/context.hh"
 #include "sema/uir/uir.hh"
+#include "support/float128.hh"
 #include "syntax/builtins.hh"
-#include "target/triple.hh"
+#include "target/info.hh"
 #include "types/conversions.hh"
 #include "types/ip/index.hh"
 #include "types/ip/pool.hh"
 #include "types/kinds.hh"
 #include "types/numbers.hh"
 #include "types/type.hh"
-#include "support/float128.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -189,7 +189,7 @@ auto atomics::builtin_atomic(builtin_t which, gsl::span<const ref> args, const s
             return stdx::none;
         }
     }()};
-    const auto arch{target::target_facts::resolve(ctx.target_opts.triple_str).arch};
+    const auto arch{ctx.target_info.facts.arch};
     const bool wide_ok{arch == "x86_64" || arch == "aarch64"};
     if (!width || (*width != 8 && *width != 16 && *width != 32 && *width != 64 &&
                    (*width != 128 || !wide_ok))) {
