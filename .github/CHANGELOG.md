@@ -2212,3 +2212,4 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `--emit-gir` shows everything a test build adds: the table of tests, the flags they share, and the branch, handler call and early return that each `@expect`, `@require`, `@skip`, `@assert` and `@verify` is (#1363)
 - `builtin.SourceLocation` and `builtin.Test` are laid out like any other struct (#1363)
 - Fixed: `@require` and `@skip` in a closure written in a test, or in a `@[testing]` generator, failed to compile or were rejected by the GIR verifier. They now end the test, as they do in a `@[testing]` function (#1363)
+- Fixed: renaming, finding references to, or going to the definition of an enum variant missed its uses through an enum that `||` merges it into
