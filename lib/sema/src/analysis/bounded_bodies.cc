@@ -92,6 +92,11 @@ auto comp::bounded_bodies::stand_in_of(const types::type& t) -> stdx::option<sta
     return c_.stand_ins_[s->id];
 }
 
+auto comp::bounded_bodies::unknown_value(std::string_view name, types::type& type) -> ip::index {
+    return c_.constants().intern(
+        ip::undefined_value{.name = c_.lasting_name(name), .id = ++c_.ctx_.declared_types}, type);
+}
+
 auto comp::bounded_bodies::stand_in_within(types::type& t, u32 depth)
     -> stdx::option<types::type&> {
     constexpr u32 DEPTH_LIMIT{8};
@@ -180,6 +185,22 @@ auto comp::bounded_bodies::check_bounded_body(generic_fn& g) -> void {
     });
 }
 
+auto comp::bounded_bodies::check_method(const operand& method) -> void {
+    if (const auto fn{method.as_opt<function_ref>()}) { return analyze_scratch(*fn->fn); }
+    const auto generic{method.as_opt<generic_ref>()};
+    if (!generic) { return; }
+
+    // A method's own `where` bounds its type's parameters for that method alone
+    const auto  stand_ins{c_.stand_ins_};
+    const usize facts{c_.stand_in_facts_.size()};
+    auto&       g{*generic->fn};
+    analyzer    checker{c_, *g.owner};
+    DISCARD(analysis::bounded_bodies{checker}.check_bounded_body(g));
+    std::ranges::copy(stand_ins, c_.stand_ins_.begin());
+    c_.stand_in_facts_.erase(c_.stand_in_facts_.begin() + static_cast<isize>(facts),
+                             c_.stand_in_facts_.end());
+}
+
 auto comp::bounded_bodies::analyze_scratch(instance& fn) -> void {
     if (fn.analyzed) { return; }
     fn.queued   = true;
@@ -219,10 +240,18 @@ auto bounded_bodies::check_bounded_body(generic_fn& g) -> result<void> {
     const auto    ret{rec.body_field()};
     rec.skip_body().skip_u32().skip_u32().skip_body();
     const auto impl_bounds{impl_bounds_of(rec)};
+    const auto generic{m.string(m.decl_at(g.decl).name)};
+
+    // A bound counts the written parameters, which a method's `self` comes before
+    usize self_params{0};
 
     // Each `comptime T: type` and `auto` parameter gets a stand-in; packs and patterns wait
     analyzer sig{a_.comp_, *g.owner};
-    sig.enter(member_context{.captures = g.captures, .pack_captures = g.pack_captures});
+    sig.enter(member_context{.captures      = g.captures,
+                             .pack_captures = g.pack_captures,
+                             .self_type     = g.self_type,
+                             .scope         = g.scope,
+                             .impl          = g.impl});
     std::vector<call_arg>                    args;
     std::vector<gsl::not_null<types::type*>> stand_ins;
     std::vector<stdx::option<types::type&>>  param_stand_ins(params.size());
@@ -233,13 +262,25 @@ auto bounded_bodies::check_bounded_body(generic_fn& g) -> result<void> {
         const auto    type_body{p.body_field()};
         p.skip_body();
         const auto param_flags{p.u32_field()};
-        if ((param_flags & (flags::PARAM_PACK | flags::PARAM_SELF)) != 0) { return {}; }
+        if ((param_flags & flags::PARAM_PACK) != 0) { return {}; }
+
+        if ((param_flags & flags::PARAM_SELF) != 0) {
+            const auto how{static_cast<ast::type_modifier::modifier>(p.u32_field())};
+            const auto self{
+                comp::members{a_.comp_}.self_param_type({.self_type = g.self_type}, how)};
+            if (!self) { return {}; }
+            const operand value{gir::value{gir::local_id{}, *self}};
+            sig.bind(param, value);
+            args.emplace_back(call_arg{.value = value});
+            self_params = 1;
+            continue;
+        }
 
         if ((param_flags & flags::PARAM_COMPTIME) != 0) {
             const auto written{written_type(m, type_body)};
             if (written == well_known::type_type) {
                 auto& stand_in{
-                    comp::bounded_bodies{a_.comp_}.make_stand_in(*g.owner, name, g.name)};
+                    comp::bounded_bodies{a_.comp_}.make_stand_in(*g.owner, name, generic)};
                 sig.bind(param, operand{stand_in.get_ip_index()});
                 args.emplace_back(call_arg{.value = operand{stand_in.get_ip_index()}});
                 stand_ins.emplace_back(&stand_in);
@@ -249,7 +290,7 @@ auto bounded_bodies::check_bounded_body(generic_fn& g) -> result<void> {
             // A compile-time value is unknown to the check, so what reads it isn't judged
             if (type_body.empty() || written == well_known::auto_type) { return {}; }
             auto&      declared{*TRY(sig.signature_type(type_body, m.src_of(param)))};
-            const auto unknown{a_.comp_.constants().intern(ip::undefined_value{}, declared)};
+            const auto unknown{comp::bounded_bodies{a_.comp_}.unknown_value(name, declared)};
             sig.bind(param, operand{unknown});
             args.emplace_back(call_arg{.value = operand{unknown}});
             continue;
@@ -258,7 +299,7 @@ auto bounded_bodies::check_bounded_body(generic_fn& g) -> result<void> {
         // An `auto` parameter's type is a stand-in, which `where @TypeOf(x): I` or `impl I` bounds
         if (type_body.empty() || written_type(m, type_body) == well_known::auto_type) {
             auto&         stand_in{comp::bounded_bodies{a_.comp_}.make_stand_in(
-                *g.owner, fmt::format("@TypeOf({})", name), g.name)};
+                *g.owner, fmt::format("@TypeOf({})", name), generic)};
             const operand value{gir::value{gir::local_id{}, stand_in}};
             sig.bind(param, value);
             args.emplace_back(call_arg{.value = value});
@@ -266,10 +307,24 @@ auto bounded_bodies::check_bounded_body(generic_fn& g) -> result<void> {
             param_stand_ins[i] = stand_in;
             continue;
         }
-        if (is_auto_pattern(m, type_body)) { return {}; }
+
+        // `&auto` takes a reference to a stand-in, which its bounds are about
+        if (is_auto_pattern(m, type_body)) {
+            auto&      pattern{*TRY(sig.signature_type(type_body, m.src_of(param)))};
+            auto&      stand_in{comp::bounded_bodies{a_.comp_}.make_stand_in(
+                *g.owner, fmt::format("Child(@TypeOf({}))", name), generic)};
+            const auto type{comp::generics{a_.comp_}.pattern_over(pattern, stand_in)};
+            if (!type) { return {}; }
+            const operand value{gir::value{gir::local_id{}, *type}};
+            sig.bind(param, value);
+            args.emplace_back(call_arg{.value = value});
+            stand_ins.emplace_back(&stand_in);
+            param_stand_ins[i] = stand_in;
+            continue;
+        }
         args.emplace_back(call_arg{.value = a_.void_value()});
     }
-    if (stand_ins.empty()) { return {}; }
+    if (stand_ins.empty() && !g.self_type) { return {}; }
 
     // A `where` bound on a stand-in comes first, since a later parameter's `impl` bound may need it
     const auto wheres{func_where(m, g.func)};
@@ -297,9 +352,10 @@ auto bounded_bodies::check_bounded_body(generic_fn& g) -> result<void> {
         return {};
     }};
     for (const auto& bound : impl_bounds) {
-        if (bound.param >= params.size() || !param_stand_ins[bound.param]) { return {}; }
-        auto& info{*comp::bounded_bodies{a_.comp_}.stand_in_of(*param_stand_ins[bound.param])};
-        const auto& at{m.src_of(params[bound.param])};
+        const auto bounded{bound.param + self_params};
+        if (bounded >= params.size() || !param_stand_ins[bounded]) { return {}; }
+        auto&       info{*comp::bounded_bodies{a_.comp_}.stand_in_of(*param_stand_ins[bounded])};
+        const auto& at{m.src_of(params[bounded])};
         for (const auto written : bound.interfaces) {
             TRY(prepare_through(as_inst(written)));
             auto& iface{*TRY(sig.resolve_type(written, at))};
@@ -332,7 +388,8 @@ auto bounded_bodies::check_bounded_body(generic_fn& g) -> result<void> {
         info.dependent = info.bounds.empty();
         any_bounded    = any_bounded || !info.dependent;
     }
-    if (!any_bounded) { return {}; }
+    // A method of a checked type is held to that type's bounds, whatever its own parameters say
+    if (!any_bounded && !g.self_type) { return {}; }
 
     // A type constructor runs over the stand-ins, and the methods of what it makes are checked
     if (written_type(m, ret) == well_known::type_type) {
@@ -349,9 +406,7 @@ auto bounded_bodies::check_bounded_body(generic_fn& g) -> result<void> {
             const auto& d{n->owner->uir->decl_at(member)};
             if (d.kind != decl_kind::VALUE || !d.node) { continue; }
             const auto value{comp::decls{a_.comp_}.analyze_member(*n, member, *d.node)};
-            if (const auto fn{value ? value->as_opt<function_ref>() : stdx::none}) {
-                comp::bounded_bodies{a_.comp_}.analyze_scratch(*fn->fn);
-            }
+            if (value) { comp::bounded_bodies{a_.comp_}.check_method(*value); }
         }
         return {};
     }
@@ -515,9 +570,10 @@ auto bounded_bodies::call_stand_in(const operand&             object,
     for (usize i{0}; i < args.size(); ++i) {
         record_reader p{m, m.data_of(params[i + 1]).pl.extra};
         p.skip_str();
-        auto& param_type{*TRY(sig.signature_type(p.body_field(), m.src_of(params[i + 1])))};
-        sig.bind(params[i + 1], operand{gir::value{gir::local_id{}, param_type}});
+        auto&      written{*TRY(sig.signature_type(p.body_field(), m.src_of(params[i + 1])))};
         const auto arg{TRY(a_.resolve_value(args[i], src))};
+        auto&      param_type{*TRY(a_.matched_type(written, arg, src))};
+        sig.bind(params[i + 1], operand{gir::value{gir::local_id{}, param_type}});
         DISCARD(TRY(a_.coerce_to(
             arg, param_type, src, {.what = use_site::kind::ARGUMENT, .arg_index = i + 1})));
     }

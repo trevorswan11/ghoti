@@ -26,6 +26,9 @@ class generics {
     [[nodiscard]] auto make_ctor_pattern(const generic_fn&          g,
                                          gsl::span<const ip::index> args,
                                          stdx::option<ip::index>    ctor) -> types::type&;
+    // The type a pattern like `&auto` takes for an argument of `element`, none for a `Ctor(auto)`
+    [[nodiscard]] auto pattern_over(types::type& pattern, types::type& element)
+        -> stdx::option<types::type&>;
     // Why `given` isn't an instance of the ctor `pattern` names with arguments that fit it
     [[nodiscard]] auto ctor_pattern_mismatch(const types::ctor_pattern& pattern, types::type& given)
         -> stdx::option<std::string>;

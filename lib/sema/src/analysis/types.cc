@@ -89,6 +89,11 @@ auto intern_int(ip::pool& pool, const big_int& value, types::type& type) -> ip::
     return pool.intern(value, type);
 }
 
+auto intern_length(ip::pool& pool, const types::array_length& len, types::type& type) -> ip::index {
+    if (const auto known{len.known()}) { return intern_int(pool, big_int{u128{*known}}, type); }
+    return pool.intern(ip::undefined_value{.name = len.name(), .id = len.id()}, type);
+}
+
 auto float_of_int(const big_int& value, float_format format) -> f128 {
     if (const auto small{value.to_i128()}) {
         return gir::semantics::float_from_int(
@@ -505,7 +510,8 @@ auto type_checks::analyze_array_type(inst_id inst) -> result<operand> {
                           elem.get_kind() == types::type_kind::POINTER};
     const auto     elem_bytes{scalar ? gir::size_of(elem, a_.comp_.ctx().target_info.layout)
                                      : usize{1}};
-    if (u128{len} > MAX_ARRAY_BYTES || u128{len} * u128{elem_bytes} > MAX_ARRAY_BYTES) {
+    const u128     count{len.known().value_or(0)};
+    if (count > MAX_ARRAY_BYTES || count * u128{elem_bytes} > MAX_ARRAY_BYTES) {
         return a_.comp_.report(a_.u_, src, sema::error::TYPE_MISMATCH, "Array type is too large");
     }
 
@@ -513,7 +519,7 @@ auto type_checks::analyze_array_type(inst_id inst) -> result<operand> {
         container_mutability(bits), (bits & flags::SENTINEL) != 0, len, elem));
 }
 
-auto type_checks::array_length(ref len_ref, const source& src) -> result<usize> {
+auto type_checks::array_length(ref len_ref, const source& src) -> result<types::array_length> {
     const auto known{[&] -> result<operand> {
         const auto scope{a_.comptime_scope()};
         return a_.reevaluate(len_ref, src);
@@ -529,17 +535,31 @@ auto type_checks::array_length(ref len_ref, const source& src) -> result<usize> 
     const auto len{TRY(known)};
     auto&      usize_type{a_.builtin(types::type_kind::USIZE)};
     const auto coerced{TRY(a_.coerce_to(len, usize_type, src, {.what = use_site::kind::STORE}))};
-    const auto value{int_of(a_.comp_.constants(), TRY(a_.require_comptime(coerced, src)))};
-    const auto small{value ? value->to_u128() : stdx::none};
+    const auto length{length_of(TRY(a_.require_comptime(coerced, src)))};
     // A length an earlier error left without a value has none to give
-    if (!small || *small > static_cast<u128>(std::numeric_limits<usize>::max())) {
+    if (!length) {
         return a_.comp_.report(a_.u_,
                                src,
                                sema::error::COMPTIME_EVALUATION_FAILED,
                                "An array's length must be a `usize` known at compile time");
     }
 
-    return static_cast<usize>(*small);
+    return *length;
+}
+
+auto type_checks::length_of(ip::index value) const -> stdx::option<types::array_length> {
+    const auto& pool{a_.comp_.constants()};
+    if (a_.comp_.checking_bounds() && !pool.is_type(value)) {
+        if (const auto unknown{pool.value_at(value).data.as_opt<ip::undefined_value>()}) {
+            return types::array_length::unknown(unknown->name, unknown->id);
+        }
+    }
+    const auto exact{int_of(pool, value)};
+    const auto small{exact ? exact->to_u128() : stdx::none};
+    if (!small || *small > static_cast<u128>(std::numeric_limits<usize>::max())) {
+        return stdx::none;
+    }
+    return types::array_length{static_cast<usize>(*small)};
 }
 
 namespace {
@@ -629,7 +649,7 @@ auto passes_aggregate_by_value(const types::type& t) -> bool {
     return t.get_data().visit(
         [](const types::struct_t& s) { return !s.is_bit_packed() && !s.fields.empty(); },
         [](const types::union_t& u) { return !u.is_bit_packed() && !u.fields.empty(); },
-        [](const types::array& arr) { return arr.len > 0 || arr.null_terminated; },
+        [](const types::array& arr) { return arr.len != 0 || arr.null_terminated; },
         [](const types::slice&) { return true; },
         [](const types::closure_t&) { return true; },
         [](const types::function& fn) { return fn.erased; },

@@ -80,7 +80,9 @@ class type_checks {
     [[nodiscard]] auto checked_alignment(stdx::option<big_int> value, const source& src)
         -> result<types::alignment>;
     // An array length, which must be known at compile time
-    [[nodiscard]] auto array_length(ref len_ref, const source& src) -> result<usize>;
+    [[nodiscard]] auto array_length(ref len_ref, const source& src) -> result<types::array_length>;
+    // The length a known value gives, unknown for one a generic body's check leaves so
+    [[nodiscard]] auto length_of(ip::index value) const -> stdx::option<types::array_length>;
     [[nodiscard]] auto check_sentinel_element(const types::type& type, const source& src)
         -> result<void>;
 

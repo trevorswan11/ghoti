@@ -765,7 +765,7 @@ auto c_header_writer::declarator(const types::type& type, std::string inner, std
     case ARRAY: {
         const auto& array{*type.get_data().as_opt<types::array>()};
         // A terminated array holds its terminator as one element more
-        const auto count{array.len + (array.null_terminated ? 1 : 0)};
+        const auto count{array.len.known().value_or(0) + (array.null_terminated ? 1 : 0)};
         if (count == 0) {
             return stdx::err{
                 fmt::format("'{}' has no elements, and C has no empty array", shown(type))};

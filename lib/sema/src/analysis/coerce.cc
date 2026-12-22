@@ -403,13 +403,14 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
                                    .value_at(*comptime_value(value))
                                    .data.as<ip::aggregate_value>()
                                    .elements.size()};
-                if (len != arr->len) {
+                const auto wanted{TRY(known_length(*arr))};
+                if (len != wanted) {
                     return comp_.report(u_,
                                         src,
                                         sema::error::TYPE_MISMATCH,
                                         fmt::format("Expected {} array element{}, found {}",
-                                                    arr->len,
-                                                    string_utils::plural_suffix(arr->len),
+                                                    wanted,
+                                                    string_utils::plural_suffix(wanted),
                                                     len));
                 }
 
@@ -541,7 +542,7 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
             if (const auto text{data.as_opt<std::string>()}) {
                 ip::aggregate_value bytes;
                 const std::string   copied{*text};
-                for (usize i{0}; i < to_arr->len; ++i) {
+                for (usize i{0}; i < to_arr->len.known().value_or(0); ++i) {
                     const auto byte{i < copied.size() ? static_cast<u8>(copied[i]) : u8{0}};
                     bytes.elements.emplace_back(pool.intern(u64{byte}, to_arr->underlying));
                 }
@@ -1003,7 +1004,7 @@ auto analyzer::slice_of_array(const gir::value& address, types::type& from) -> r
     auto&       ptr_type{ctx.get_pointer(mut, arr.underlying)};
     auto&       slice_type{ctx.get_slice(mut, arr.null_terminated, arr.underlying)};
     const auto  elem0{builder_.emit_get_element_ptr(address, {usize_constant(0)}, ptr_type)};
-    return assemble_slice(gir::value{elem0, ptr_type}, usize_constant(arr.len), slice_type);
+    return assemble_slice(gir::value{elem0, ptr_type}, length_constant(arr), slice_type);
 }
 
 auto analyzer::assemble_slice(const gir::value& ptr, const gir::value& len, types::type& slice_type)

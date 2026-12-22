@@ -1004,7 +1004,7 @@ auto math::buffer_view(ref arg_ref, const operand& given, u32 role, const source
         if (is_dest) { TRY(a_.layout_ready(arr->underlying, src)); }
         const auto first{
             a_.builder_.emit_get_element_ptr(base.address, {a_.usize_constant(0)}, byte_ptr)};
-        const auto count{a_.usize_constant(arr->len)};
+        const auto count{a_.length_constant(*arr)};
         return mem_view{
             .data  = gir::value{first, byte_ptr},
             .count = count,

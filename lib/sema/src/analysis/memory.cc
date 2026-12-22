@@ -84,7 +84,7 @@ constexpr u64 MAX_MATERIALIZED_ELEMENTS{u64{1} << 24};
 // How many values a compile-time fill of `type` builds: one per scalar it holds
 [[nodiscard]] auto values_in(const types::type& type) -> u64 {
     if (const auto arr{type.get_data().as_opt<types::array>()}) {
-        return saturating_mul(arr->len, values_in(arr->underlying));
+        return saturating_mul(arr->len.known().value_or(1), values_in(arr->underlying));
     }
     if (const auto st{type.get_data().as_opt<types::struct_t>()}; st && !st->is_bit_packed()) {
         u64 total{0};
@@ -577,7 +577,8 @@ auto analyzer::materialize(comptime_contents& node, types::type& type) -> ip::in
     // Each element's type, from the array, vector or struct holding them
     std::vector<stdx::option<types::type&>> types;
     if (const auto arr{type.get_data().as_opt<types::array>()}) {
-        if (arr->len > MAX_MATERIALIZED_ELEMENTS) {
+        const auto len{arr->len.known().value_or(0)};
+        if (len > MAX_MATERIALIZED_ELEMENTS) {
             ASSERT(last_src_, "compile-time memory is read while an instruction is analyzed");
             DISCARD(comp_.report(u_,
                                  *last_src_,
@@ -587,7 +588,7 @@ auto analyzer::materialize(comptime_contents& node, types::type& type) -> ip::in
                                              comp_.ctx().type_display_name(type))));
             return pool.intern(ip::undefined_value{}, comp_.ctx().get_poison());
         }
-        types.assign(arr->len, arr->underlying);
+        types.assign(len, arr->underlying);
     } else if (const auto vec{type.get_data().as_opt<types::vector>()}) {
         types.assign(vec->len, vec->underlying);
     } else if (const auto st{type.get_data().as_opt<types::struct_t>()}) {
@@ -871,8 +872,8 @@ auto analyzer::frozen_address(const ip::memory_value& memory,
         if (slice) {
             run(steps, memory.offset, memory.len);
         } else if (!steps.empty() && parent.get_data().is<types::array>()) {
-            const auto len{parent.get_data().as<types::array>().len};
-            run(steps.first(steps.size() - 1), steps.back(), len - steps.back());
+            const auto len{parent.get_data().as<types::array>().len.known()};
+            if (len) { run(steps.first(steps.size() - 1), steps.back(), *len - steps.back()); }
         } else if (const auto reached{reach(steps)}) {
             pointee.emplace_back(*reached);
         }
@@ -893,13 +894,14 @@ auto analyzer::frozen_block(u32 alloc, frozen_values& done, const source& src)
 
     auto&       type{*comp_.alloc_at(p).type};
     const auto& arr{type.get_data().as<types::array>()};
-    if (arr.len > MAX_MATERIALIZED_ELEMENTS) {
+    const auto  len{TRY(known_length(arr))};
+    if (len > MAX_MATERIALIZED_ELEMENTS) {
         return comp_.report(u_,
                             src,
                             sema::error::COMPTIME_EVALUATION_FAILED,
                             fmt::format("A compile-time block of {} '{}' is too long to become a "
                                         "global",
-                                        arr.len,
+                                        len,
                                         comp_.ctx().type_display_name(arr.underlying)));
     }
 
@@ -1147,10 +1149,10 @@ auto analyzer::view_of(const operand& object, const source& src)
                               stdx::option<u64>     len) -> stdx::option<memory_view> {
         auto&      type{type_of(operand{p})};
         const auto arr{type.get_data().as_opt<types::array>()};
-        if (!arr) { return stdx::none; }
+        if (!arr || !arr->len.known()) { return stdx::none; }
         return memory_view{.array      = p,
                            .offset     = offset,
-                           .len        = len.value_or(arr->len),
+                           .len        = len.value_or(*arr->len.known()),
                            .elem       = &arr->underlying,
                            .is_mutable = writable};
     }};
@@ -1286,14 +1288,15 @@ auto analyzer::with_length(ip::index slice, ip::index len, const source& src) ->
 
         const auto at{memory->is_recast ? stdx::none : TRY(memory_place(operand{slice}, src))};
         const auto arr{at ? type_of(operand{*at}).get_data().as_opt<types::array>() : stdx::none};
-        if (arr && *small > arr->len - memory->offset) {
+        const auto room{arr ? TRY(known_length(*arr)) - memory->offset : u64{0}};
+        if (arr && *small > room) {
             return comp_.report(u_,
                                 src,
                                 sema::error::COMPTIME_EVALUATION_FAILED,
                                 fmt::format("A compile-time slice can't hold {} elements, as its "
                                             "memory ends after {}",
                                             *small,
-                                            arr->len - memory->offset));
+                                            room));
         }
 
         auto resized{*memory};
@@ -1437,7 +1440,7 @@ auto analyzer::with_element(stdx::option<ip::index>        current,
     // Each element's type, from the array or struct holding them
     std::vector<stdx::option<types::type&>> types;
     if (const auto arr{type.get_data().as_opt<types::array>()}) {
-        types.assign(arr->len, arr->underlying);
+        types.assign(TRY(known_length(*arr)), arr->underlying);
     } else if (const auto vec{type.get_data().as_opt<types::vector>()}) {
         types.assign(vec->len, vec->underlying);
     } else if (const auto st{type.get_data().as_opt<types::struct_t>()}) {
@@ -1533,7 +1536,7 @@ auto analyzer::comptime_elem_place(const comptime_place& p, ref index_ref, const
     }
 
     // A vector's lanes are its elements
-    const u64 len{arr ? arr->len : vec->len};
+    const u64 len{arr ? TRY(known_length(*arr)) : usize{vec->len}};
     auto&     elem{arr ? arr->underlying : vec->underlying};
     if (*small < 0 || *small >= static_cast<i128>(len)) {
         return comp_.report(u_,
@@ -2097,7 +2100,7 @@ auto analyzer::check_range_copy(inst_id view, ref from_ref, const operand& from,
         items.skip_ref();
         from_len = items.refs_field().size();
     } else if (const auto arr{type_of(from).get_data().as_opt<types::array>()}) {
-        from_len  = arr->len;
+        from_len  = arr->len.known().transform([](usize len) { return u64{len}; });
         from_elem = arr->underlying;
     } else if (const auto slice{type_of(from).get_data().as_opt<types::slice>()}) {
         from_len  = known_len(as_inst(from_ref));

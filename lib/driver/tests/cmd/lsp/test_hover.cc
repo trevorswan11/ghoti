@@ -760,4 +760,17 @@ TEST_CASE("hover on an async gen fn says a call gives a stream") {
     CHECK(stream.contains("A call gives a stream of `u8`, "));
 }
 
+TEST_CASE("hover shows an array's unknown length as its parameter, and a computed one as `_`") {
+    constexpr std::string_view source{
+        "const Shape = interface { pub const area = fn(&self): i32; };\n"
+        "const total = fn(comptime T: type, comptime n: usize, xs: [n]T): i32 where T: Shape {\n"
+        "    let copy = xs;\n"
+        "    let longer: [n + 1]T = undefined;\n"
+        "    let last = longer;\n"
+        "    return copy[0].area() + last[0].area();\n"
+        "};\n"};
+    CHECK(hover_code(source, {2, 8}) == "let copy: [n]T");
+    CHECK(hover_code(source, {4, 8}) == "let last: [_]T");
+}
+
 } // namespace ghoti::tests

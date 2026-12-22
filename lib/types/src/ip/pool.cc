@@ -100,6 +100,7 @@ class key_writer {
         text(v.vtable_symbol);
         element(v.object);
     }
+    auto                            write(const undefined_value& v) -> void { raw(v.id); }
     template <typename Marker> auto write(const Marker&) -> void {}
 
   private:

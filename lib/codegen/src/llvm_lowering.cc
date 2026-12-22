@@ -2603,7 +2603,7 @@ auto llvm_lowering::emit_call(const gir::instruction& inst) -> llvm::Value* {
                             slice_val, ptr_val, {static_cast<u32>(gir::SLICE_PTR_FIELD_INDEX)});
                         slice_val = builder_.CreateInsertValue(
                             slice_val,
-                            usize_const(static_cast<u64>(arr_data->len)),
+                            usize_const(static_cast<u64>(arr_data->len.count())),
                             {static_cast<u32>(gir::SLICE_LEN_FIELD_INDEX)});
                         arg_val = slice_val;
                     }

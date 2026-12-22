@@ -188,7 +188,8 @@ auto type_translator::translate_dyn_fat_ptr() -> llvm::StructType* {
 auto type_translator::translate_array(const types::array& a) -> llvm::Type* {
     PROFILE_FUNCTION();
     // A sentinel-terminated array stores one extra element for the terminator
-    return llvm::ArrayType::get(translate_slot(a.underlying), a.len + (a.null_terminated ? 1 : 0));
+    return llvm::ArrayType::get(translate_slot(a.underlying),
+                                a.len.count() + (a.null_terminated ? 1 : 0));
 }
 
 auto type_translator::translate_slot(const types::type& slot) -> llvm::Type* {

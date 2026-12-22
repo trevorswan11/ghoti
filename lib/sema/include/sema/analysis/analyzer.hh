@@ -141,6 +141,10 @@ class analyzer {
     [[nodiscard]] auto eval_comptime(gsl::span<const inst_id> body) -> result<operand>;
     // `body` analyzed into a function no one emits, so nothing in it runs
     [[nodiscard]] auto analyze_unemitted(gsl::span<const inst_id> body) -> result<flow>;
+    // Indexes a `body` a check can't tell is reached, dropping its errors and giving what it yields
+    auto index_unjudged(gsl::span<const inst_id> body) -> stdx::option<types::type&>;
+    // Whether `op` is a value a generic body's check leaves unknown, such as a length parameter
+    [[nodiscard]] auto is_unknown(const operand& op) -> bool;
     // The top-level statement this analysis checks, which a function literal in it is declared by
     auto checking_statement(decl_id decl) -> void { statement_.emplace(decl); }
 
@@ -744,6 +748,11 @@ class analyzer {
     [[nodiscard]] auto materialize(ip::index index, const source& src) -> result<gir::value>;
 
     [[nodiscard]] auto usize_constant(u64 value) -> gir::value;
+    // An array's length as a value, unknown while a generic body is checked for every length
+    [[nodiscard]] auto length_value(const types::array& arr) -> ip::index;
+    [[nodiscard]] auto length_constant(const types::array& arr) -> gir::value;
+    // An array's element count, a poison when it is unknown and so what reads it isn't judged
+    [[nodiscard]] static auto known_length(const types::array& arr) -> result<usize>;
     // Refuses a value the field's `@[excludes(...)]` names: an error when it folds, else a panic
     [[nodiscard]] auto check_excluded(const ranged_field& field,
                                       const operand&      value,
@@ -1053,6 +1062,9 @@ class analyzer {
     [[nodiscard]] auto analyze_unreachable(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_block_comptime(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_condbr_comptime(inst_id inst) -> result<operand>;
+    // A comptime `if` whose condition a generic body's check can't know, both arms only indexed
+    [[nodiscard]] auto index_branches(gsl::span<const inst_id> then_body,
+                                      gsl::span<const inst_id> else_body) -> result<operand>;
     [[nodiscard]] auto analyze_eval_branch(inst_id inst) -> result<operand>;
     // A block at compile time, taking a `break` that targets it as its value
     [[nodiscard]] auto run_block(inst_id inst, gsl::span<const inst_id> body) -> result<operand>;

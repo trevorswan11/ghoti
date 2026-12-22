@@ -862,12 +862,12 @@ auto match::aggregate_pattern(inst_id pat, types::type& type, bool place_is_cons
                             "An array pattern lists its elements by position");
         }
 
-        if (entries.size() != arr->len) {
-            return mismatch(src,
-                            sema::error::ILLEGAL_MATCH_PATTERN,
-                            fmt::format("Pattern has {} elements, but the array has {}",
-                                        entries.size(),
-                                        arr->len));
+        const auto len{TRY(analyzer::known_length(*arr))};
+        if (entries.size() != len) {
+            return mismatch(
+                src,
+                sema::error::ILLEGAL_MATCH_PATTERN,
+                fmt::format("Pattern has {} elements, but the array has {}", entries.size(), len));
         }
 
         auto  out{make_node(pattern::node_kind::ARRAY, type)};
@@ -2286,6 +2286,17 @@ auto match::run_match(const std::vector<match_arm>&                 arms,
         const auto literal{scrutinee.as_opt<enum_literal>()};
         const auto value{literal ? a_.literal_value(*literal)
                                  : TRY(a_.require_comptime(scrutinee, src))};
+        // Any arm may take a value a generic body's check leaves unknown, so none is judged
+        if (!a_.is_comptime() && a_.is_unknown(scrutinee)) {
+            for (const auto& arm : arms) {
+                bind_arm_names(arm, [&](std::string_view name) -> stdx::option<operand> {
+                    auto constant{unrolled_constant(arm, name)};
+                    return constant ? std::move(constant) : stdx::option<operand>{scrutinee};
+                });
+                DISCARD(a_.index_unjudged(arm.body));
+            }
+            return stdx::err{stop::POISON};
+        }
         // An undefined value matches no arm, not even `_`
         if (!pool.is_type(value) && pool.value_at(value).data.is<ip::undefined_value>()) {
             return undefined_match(src);
@@ -2333,8 +2344,7 @@ auto match::run_match(const std::vector<match_arm>&                 arms,
                                                a_.builtin(types::type_kind::BOOL),
                                                src,
                                                {.what = use_site::kind::STORE}))};
-            const auto known{TRY(a_.require_comptime(passed, src))};
-            if (!*pool.value_at(known).data.as_opt<bool>()) { continue; }
+            if (!TRY(a_.known_bool(passed, src))) { continue; }
         }
 
         const auto out{TRY(a_.analyze_body(arm.body))};

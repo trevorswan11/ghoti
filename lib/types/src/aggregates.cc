@@ -47,8 +47,9 @@ auto packed_field_bits(const type& t, u32 ptr_bits) noexcept -> stdx::option<u32
         return stdx::none;
     case type_kind::ARRAY:
         if (const auto arr{t.get_data().as_opt<types::array>()}) {
-            if (const auto elem{packed_field_bits(arr->underlying, ptr_bits)}) {
-                const u64 total{static_cast<u64>(*elem) * arr->len};
+            const auto len{arr->len.known()};
+            if (const auto elem{packed_field_bits(arr->underlying, ptr_bits)}; elem && len) {
+                const u64 total{static_cast<u64>(*elem) * *len};
                 if (total <= MAX_INT_BITS) { return static_cast<u32>(total); }
             }
         }

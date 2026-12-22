@@ -117,7 +117,8 @@ auto initializers::analyze_array_lit(inst_id inst) -> result<operand> {
                                "An array literal's elements have a mutability of their own, so its "
                                "type can't be `mut?`; write `mut` or leave it out");
     }
-    const usize len{len_ref ? TRY(type_checks{a_}.array_length(*len_ref, src)) : items.size()};
+    const auto len{len_ref ? TRY(type_checks{a_}.array_length(*len_ref, src))
+                           : types::array_length{items.size()}};
     TRY(type_checks{a_}.resolve_anonymous_element(elem, src));
     const auto mut{(bits & flags::MUT) != 0 ? types::mut::MUTABLE : types::mut::CONSTANT};
     auto&      type{a_.comp_.ctx().get_array(mut, (bits & flags::SENTINEL) != 0, len, elem)};
@@ -777,13 +778,14 @@ auto initializers::init_array(inst_id inst, types::type& type, const source& src
     }())};
     const auto& arr{type.get_data().as<types::array>()};
     auto&       elem{arr.underlying};
-    if (values.size() != arr.len) {
+    const auto  len{TRY(analyzer::known_length(arr))};
+    if (values.size() != len) {
         return a_.comp_.report(a_.u_,
                                src,
                                sema::error::TYPE_MISMATCH,
                                fmt::format("Expected {} array element{}, found {}",
-                                           arr.len,
-                                           string_utils::plural_suffix(arr.len),
+                                           len,
+                                           string_utils::plural_suffix(len),
                                            values.size()));
     }
 
@@ -815,7 +817,7 @@ auto initializers::init_array(inst_id inst, types::type& type, const source& src
 
     if (arr.null_terminated) {
         const auto at{a_.builder_.emit_get_element_ptr(
-            gir::value{slot, type}, {a_.usize_constant(arr.len)}, elem)};
+            gir::value{slot, type}, {a_.length_constant(arr)}, elem)};
         a_.builder_
             .emit_store(gir::value{at, elem},
                         a_.constant(a_.comp_.constants().intern(ip::zero_value{}, elem), elem))
@@ -824,8 +826,7 @@ auto initializers::init_array(inst_id inst, types::type& type, const source& src
 
     // Known elements leave a value vector folds may still read
     const gir::value loaded{a_.builder_.emit_load(gir::value{slot, type}, type), type};
-    if (known.size() == arr.len &&
-        std::ranges::all_of(known, [](auto k) { return k.has_value(); })) {
+    if (known.size() == len && std::ranges::all_of(known, [](auto k) { return k.has_value(); })) {
         vectors{a_}.remember_built(
             loaded, a_.comp_.constants().intern(ip::aggregate_value{std::move(known)}, type));
     }
@@ -881,7 +882,7 @@ auto analyzer::materialize(ip::index index, const source& src) -> result<gir::va
         vectors{*this}.fill_array(slot, type, fill);
         if (arr.null_terminated) {
             const auto at{builder_.emit_get_element_ptr(
-                gir::value{slot, type}, {usize_constant(arr.len)}, arr.underlying)};
+                gir::value{slot, type}, {length_constant(arr)}, arr.underlying)};
             builder_
                 .emit_store(gir::value{at, arr.underlying},
                             constant(pool.intern(ip::zero_value{}, arr.underlying), arr.underlying))
@@ -925,7 +926,7 @@ auto analyzer::materialize(ip::index index, const source& src) -> result<gir::va
         if (const auto arr{type.get_data().as_opt<types::array>()}; arr && arr->null_terminated) {
             auto&      elem{arr->underlying};
             const auto at{builder_.emit_get_element_ptr(
-                gir::value{slot, type}, {usize_constant(arr->len)}, elem)};
+                gir::value{slot, type}, {length_constant(*arr)}, elem)};
             builder_
                 .emit_store(gir::value{at, elem},
                             constant(pool.intern(ip::zero_value{}, elem), elem))

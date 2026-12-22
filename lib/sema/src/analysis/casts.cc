@@ -773,11 +773,13 @@ auto analyzer::bit_width(const types::type& t) const -> stdx::option<u64> {
         // Elements lie end to end only when each fills its storage exactly
         const auto elem{bit_width(arr->underlying)};
         const auto layout{comp_.ctx().target_info.layout};
-        if (!elem || arr->null_terminated || *elem != gir::size_of(arr->underlying, layout) * 8) {
+        const auto len{arr->len.known()};
+        if (!elem || !len || arr->null_terminated ||
+            *elem != gir::size_of(arr->underlying, layout) * 8) {
             return stdx::none;
         }
 
-        return *elem * arr->len;
+        return *elem * *len;
     }
 
     // A bit-packed aggregate is its backing integer
@@ -870,10 +872,11 @@ auto analyzer::bits_of(ip::index value, const types::type& type, const source& s
     // An array is stored element after element, so it reads like a vector of them
     if (const auto arr{type.get_data().as_opt<types::array>()}) {
         const auto width{*bit_width(arr->underlying)};
+        const auto len{TRY(known_length(*arr))};
         const auto agg{data.as_opt<ip::aggregate_value>()};
         const auto text{data.as_opt<std::string>()};
         big_int    out{};
-        for (usize i{0}; i < arr->len; ++i) {
+        for (usize i{0}; i < len; ++i) {
             big_int element{};
             if (agg && i < agg->elements.size() && agg->elements[i]) {
                 element = TRY(bits_of(*agg->elements[i], arr->underlying, src));
@@ -885,7 +888,7 @@ auto analyzer::bits_of(ip::index value, const types::type& type, const source& s
                                     sema::error::COMPTIME_EVALUATION_FAILED,
                                     "`@bitCast` of an undefined element at compile time");
             }
-            out = out | bit_pattern(element, width).shl(lane_offset(i, arr->len, width));
+            out = out | bit_pattern(element, width).shl(lane_offset(i, len, width));
         }
         return out;
     }
@@ -966,9 +969,10 @@ auto analyzer::value_of_bits(const big_int& bits, types::type& type, const sourc
 
     if (const auto arr{type.get_data().as_opt<types::array>()}) {
         const auto                           width{*bit_width(arr->underlying)};
+        const auto                           len{TRY(known_length(*arr))};
         std::vector<stdx::option<ip::index>> elements;
-        for (usize i{0}; i < arr->len; ++i) {
-            const auto at{extract(bits, lane_offset(i, arr->len, width), width)};
+        for (usize i{0}; i < len; ++i) {
+            const auto at{extract(bits, lane_offset(i, len, width), width)};
             elements.emplace_back(TRY(value_of_bits(at, arr->underlying, src)));
         }
         return pool.intern(ip::aggregate_value{std::move(elements)}, type);

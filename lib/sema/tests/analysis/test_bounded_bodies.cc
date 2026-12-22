@@ -2,6 +2,8 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
 #include <stdx/types.hh>
 
 #include "helpers/analysis_run.hh"
@@ -290,6 +292,144 @@ TEST_CASE("a bounded type constructor's struct methods are checked (#813)") {
     )")};
     // `it.weight()`
     CHECK(lines == std::vector<usize>{9});
+}
+
+TEST_CASE("an impl over an array of any length is checked") {
+    const auto lines{exceeded_lines(R"(
+        const Sized = interface { pub const area = fn(&self): i32; };
+        impl(T: type, n: usize) Sized for [n]T where T: Sized {
+            pub const area = fn(&self): i32 {
+                let mut sum: i32 = 0;
+                for (*self) |item| { sum += item.area(); }
+                for (*self) |item| { sum += item.missing(); }
+                for (self[..], 0..) |&item, i| { sum += item.missing(); }
+                for (0..self.len) |i| { sum += self[i].missing(); }
+                sum += self[0].missing();
+                return sum;
+            };
+        }
+    )")};
+    CHECK(lines == std::vector<usize>{6, 7, 8, 9});
+}
+
+TEST_CASE("a generic method of a generic impl or type is held to its type's bounds and its own") {
+    const auto lines{exceeded_lines(R"(
+        const Sink = interface { pub const put = fn(&mut self, x: i32): void; };
+        const Sized = interface { pub const area = fn(&self): i32; };
+        const Named = interface { pub const name = fn(&self): i32; };
+        const Sends = interface { pub const send = fn(&self, out: &mut impl Sink): void; };
+        impl(T: type) Sends for []T where T: Sized {
+            pub const send = fn(&self, out: &mut impl Sink): void {
+                out.put(self[0].area());
+                out.put(self[0].missing());
+                out.flush();
+            };
+        }
+        const Box = fn(comptime T: type): type where T: Sized {
+            return struct {
+                x: T,
+                pub const named = fn(&self, out: &auto): i32 where T: Named { return self.x.name(); };
+                pub const plain = fn(&self, out: &auto): i32 { return self.x.name(); };
+            };
+        };
+    )")};
+    CHECK(lines == std::vector<usize>{16, 8, 9});
+}
+
+TEST_CASE("a bound on what a parameter refers to is checked") {
+    const auto lines{exceeded_lines(R"(
+        const Sink = interface { pub const put = fn(&mut self, x: i32): void; };
+        const send = fn(out: &mut impl Sink, all: []impl Sink): void {
+            out.put(1);
+            out.flush();
+            all[0].flush();
+        };
+    )")};
+    CHECK(lines == std::vector<usize>{4, 5});
+}
+
+TEST_CASE("a generic function over an array of any length is checked") {
+    const auto lines{exceeded_lines(R"(
+        const Sized = interface { pub const area = fn(&self): i32; };
+        const first = fn(comptime T: type, comptime m: usize, xs: [m]T): T where T: Sized {
+            return xs[0];
+        };
+        const total = fn(comptime T: type, comptime n: usize, xs: [n]T): i32 where T: Sized {
+            let copy: [n]T = xs;
+            let longer: [n + 1]T = undefined;
+            let same: [n]T = if (copy[0].area() == 0) xs else copy;
+            return first(T, n, same).area() + longer[0].area() + same[1].missing();
+        };
+    )")};
+    CHECK(lines == std::vector<usize>{9});
+}
+
+TEST_CASE("a type constructor over an array of any length has its methods checked") {
+    const auto lines{exceeded_lines(R"(
+        const Sized = interface { pub const area = fn(&self): i32; };
+        const Buffer = fn(comptime T: type, comptime n: usize): type where T: Sized {
+            return struct {
+                items: [n]T,
+                pub const first = fn(&self): i32 { return self.items[0].area(); };
+                pub const second = fn(&self): i32 { return self.items[1].missing(); };
+            };
+        };
+    )")};
+    CHECK(lines == std::vector<usize>{6});
+}
+
+TEST_CASE("a branch on an unknown length is judged in neither arm, and the rest still is") {
+    const auto branch{GENERATE(values<std::string_view>({
+        "if comptime (n == 0) { sum += xs[0].missing(); } else { sum += xs[1].missing(); }",
+        "if comptime (n + 1 > 4 and !(n == 2)) { sum += xs[0].missing(); }",
+        "if comptime (n > 2 or xs[0].missing() == 1) { sum += 1; }",
+        "if comptime (@sizeOf([n]T) > 8) { sum += xs[0].missing(); }",
+        "if comptime (@sizeOf(T) == 0) { sum += xs[0].missing(); }",
+        "if comptime (@typeInfo(T) == .int) { sum += xs[0].missing(); }",
+        "if comptime (@typeInfo(T) != .int) { sum += xs[0].missing(); }",
+        "match comptime (n) { 0 => { sum += 1; }, _ => { sum += xs[0].missing(); } }",
+        "unroll for (0..n) |i| { sum += xs[i].missing(); }",
+    }))};
+    CAPTURE(branch);
+    const auto lines{exceeded_lines(fmt::format(R"(
+        const Sized = interface {{ pub const area = fn(&self): i32; }};
+        const total = fn(comptime T: type, comptime n: usize, xs: [n]T): i32 where T: Sized {{
+            let mut sum: i32 = 0;
+            {}
+            return sum + xs[0].missing();
+        }};
+    )",
+                                                branch))};
+    CHECK(lines == std::vector<usize>{5});
+}
+
+TEST_CASE("a bound on an array of any length is met by an impl over every length") {
+    const auto lines{exceeded_lines(R"(
+        const Sized = interface { pub const area = fn(&self): i32; };
+        const Named = interface { pub const name = fn(&self): i32; };
+        impl(T: type, k: usize) Sized for [k]T where T: Sized {
+            pub const area = fn(&self): i32 { return self[0].area(); };
+        }
+        impl Named for [4]u8 { pub const name = fn(&self): i32 { return 1; }; }
+        const sized = fn(comptime T: type, x: T): i32 where T: Sized { return x.area(); };
+        const named = fn(comptime T: type, x: T): i32 where T: Named { return x.name(); };
+        const total = fn(comptime T: type, comptime n: usize, xs: [n]T): i32 where T: Sized {
+            return sized([n]T, xs) + xs.area() + named([n]T, xs);
+        };
+    )")};
+    CHECK(lines == std::vector<usize>{10});
+}
+
+TEST_CASE("a compile-time branch on an undefined bool is reported") {
+    const auto branch{GENERATE(values<std::string_view>({
+        "if comptime (b) { return 1; }",
+        "match comptime (1) { 1 if b => { return 1; }, _ => {} }",
+    }))};
+    CAPTURE(branch);
+    const helpers::analysis_run run{fmt::format(
+        "const b: bool = undefined;\npub const main = fn(): i32 {{ {} return 0; }};", branch)};
+    REQUIRE_FALSE(run.out().diagnostics.empty());
+    CHECK(run.out().diagnostics.begin()->get_error() == sema::error::COMPTIME_EVALUATION_FAILED);
 }
 
 } // namespace ghoti::tests

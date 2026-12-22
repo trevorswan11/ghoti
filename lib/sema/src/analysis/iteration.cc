@@ -18,6 +18,7 @@
 
 #include "ast/expression.hh"
 #include "ast/id.hh"
+#include "bounded_bodies.hh"
 #include "calls.hh"
 #include "generators.hh"
 #include "gir/checks.hh"
@@ -269,7 +270,7 @@ auto iteration::comptime_slice(ref               object_ref,
         auto&      global_type{*global->type};
         const auto arr{global_type.get_data().as_opt<types::array>()};
         if (!arr) { return a_.comp_.needs_runtime(a_.u_, src); }
-        const auto [lo, hi]{TRY(range(arr->len))};
+        const auto [lo, hi]{TRY(range(TRY(analyzer::known_length(*arr))))};
         // A `let mut` global's array is as writable as the global
         const auto mut{types::mut::MUTABLE};
         auto       path{global->path};
@@ -504,7 +505,7 @@ auto iteration::analyze_slice(inst_id inst) -> result<operand> {
         base_ptr = gir::value{
             a_.builder_.emit_get_element_ptr(base.address, {a_.usize_constant(0)}, ptr_type),
             ptr_type};
-        length = a_.usize_constant(arr->len);
+        length = a_.length_constant(*arr);
     } else {
         const auto ptr_slot{a_.builder_.emit_get_element_ptr(
             base.address, {a_.usize_constant(SLICE_PTR_FIELD)}, ptr_type)};
@@ -518,7 +519,9 @@ auto iteration::analyze_slice(inst_id inst) -> result<operand> {
 
     // A constant end past a known length fails on every run, so it is reported now
     const auto known_length{[&] -> stdx::option<u64> {
-        if (const auto arr{source_type.get_data().as_opt<types::array>()}) { return arr->len; }
+        if (const auto arr{source_type.get_data().as_opt<types::array>()}) {
+            return arr->len.known().transform([](usize len) { return u64{len}; });
+        }
         const auto sliced{as_inst(object_ref)};
         const auto found{sliced ? a_.known_slice_lengths_.find(*sliced)
                                 : a_.known_slice_lengths_.end()};
@@ -950,6 +953,33 @@ auto iteration::for_capture_type(const source&      src,
                                 loop.captures[at].payload);
 }
 
+auto iteration::index_unrolled(gsl::span<const ref>     iterables,
+                               const for_captures&      captures,
+                               gsl::span<const inst_id> body,
+                               const source&            src) -> void {
+    for (usize i{0}; i < iterables.size(); ++i) {
+        const auto& bind{captures.binds[i]};
+        if (!bind) { continue; }
+        const auto elem{[&]() -> stdx::option<types::type&> {
+            const auto inst{as_inst(iterables[i])};
+            if (inst && a_.mod().tag_of(*inst) == tag::range) {
+                return a_.builtin(types::type_kind::USIZE);
+            }
+            const auto held{a_.resolve_value(iterables[i], src)};
+            if (!held) { return stdx::none; }
+            return element_type_of(a_.type_of(*held));
+        }()};
+        if (!elem) { continue; }
+
+        const auto modifier{captures.modifiers[i]};
+        const auto alias{modifier.is_ref() || modifier.is_ptr()
+                             ? for_capture_type(src, i, modifier, *elem, false, false)
+                             : result<gsl::not_null<types::type*>>{elem.get()}};
+        if (alias) { a_.values_.insert_or_assign(*bind, bounded_bodies{a_}.opaque_value(**alias)); }
+    }
+    DISCARD(a_.index_unjudged(body));
+}
+
 auto iteration::analyze_for(inst_id inst) -> result<operand> {
     auto        rec{a_.record(inst)};
     const auto& src{a_.src_of(inst)};
@@ -981,8 +1011,14 @@ auto iteration::analyze_for(inst_id inst) -> result<operand> {
         return run_for(inst, iterables, {.binds = binds, .modifiers = modifiers}, body, else_body);
     }
     if (unrolled) {
-        const auto unrolled_guard{a_.unrolling(inst)};
-        return run_for(inst, iterables, {.binds = binds, .modifiers = modifiers}, body, else_body);
+        auto ran{[&] {
+            const auto unrolled_guard{a_.unrolling(inst)};
+            return run_for(
+                inst, iterables, {.binds = binds, .modifiers = modifiers}, body, else_body);
+        }()};
+        if (ran || !a_.comp_.checking_bounds()) { return ran; }
+        index_unrolled(iterables, {.binds = binds, .modifiers = modifiers}, body, src);
+        return a_.void_value();
     }
 
     const auto branch{a_.runtime_branch()};
@@ -1081,14 +1117,14 @@ auto iteration::analyze_for(inst_id inst) -> result<operand> {
         a_.builder_.emit_store(index_slot, a_.usize_constant(0));
         auto& ctx{a_.comp_.ctx()};
         if (const auto arr{container_type.get_data().as_opt<types::array>()}) {
-            array_len.emplace(arr->len);
+            array_len = arr->len.known();
             infos.emplace_back<iterable>({
                 .is_range   = false,
                 .inclusive  = false,
                 .open_upper = false,
                 .counter    = gir::value{index_slot, usize_type},
                 .elem       = &element_view(ctx, arr->underlying, !container.is_mutable),
-                .end        = a_.usize_constant(arr->len),
+                .end        = a_.length_constant(*arr),
                 .descending = stdx::none,
                 .container  = container.address,
                 .is_slice   = false,

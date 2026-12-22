@@ -124,11 +124,29 @@ auto context::with_erasure(types::type& fn, bool erased) -> types::type& {
     return get_function(data->params, data->return_type, data->is_variadic, conv, erased);
 }
 
+namespace {
+
+// Keeps an unknown length's id apart from every element count
+constexpr u64 UNKNOWN_LENGTH_MARKER{0x756e6b5f6c656e5f};
+
+} // namespace
+
 auto context::get_array(types::mut::mutability_modifiers mutability,
                         bool                             null_terminated,
-                        usize                            size,
+                        types::array_length              size,
                         types::type&                     underlying) -> types::type& {
-    auto& type{*pool[{types::type_kind::ARRAY, mutability, null_terminated, size, underlying}]};
+    const auto key{size.known() ? types::key_t{types::type_kind::ARRAY,
+                                               mutability,
+                                               null_terminated,
+                                               *size.known(),
+                                               underlying}
+                                : types::key_t{types::type_kind::ARRAY,
+                                               mutability,
+                                               null_terminated,
+                                               UNKNOWN_LENGTH_MARKER,
+                                               size.id(),
+                                               underlying}};
+    auto&      type{*pool[key]};
     type.resolve_if<types::array>(underlying, size, null_terminated);
     return type;
 }

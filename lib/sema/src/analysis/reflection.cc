@@ -248,7 +248,7 @@ auto reflection::type_info(types::type&                                   type,
         const auto&      arr{type.get_data().as<types::array>()};
         const std::array fields{
             info_field{"child", a_.interned_type(arr.underlying)},
-            info_field{"len", info_int(arr.len, usize_type)},
+            info_field{"len", intern_length(a_.comp_.constants(), arr.len, usize_type)},
             info_field{"sentinel", info_bool(arr.null_terminated)},
             info_field{"is_volatile", info_bool(type.is_volatile())},
         };
@@ -528,8 +528,13 @@ auto reflection::builtin_type_info(gsl::span<const ref> args, const source& src)
         return operand{TRY(type_info(type, attrs, src))};
     }
 
-    auto& type{*TRY(a_.denoted_type(value, src))};
-    return operand{TRY(type_info(type, stdx::none, src))};
+    auto&      type{*TRY(a_.denoted_type(value, src))};
+    const auto info{TRY(type_info(type, stdx::none, src))};
+    if (type.get_kind() != types::type_kind::STAND_IN) { return operand{info}; }
+
+    // A bounded parameter may be any kind of type
+    auto& pool{a_.comp_.constants()};
+    return operand{pool.intern(ip::undefined_value{}, *pool.value_at(info).type)};
 }
 
 } // namespace ghoti::sema::analysis

@@ -187,6 +187,32 @@ constexpr u64   CTOR_PATTERN_MARKER{0x63746f725f706174}; // a `Ctor(auto)` patte
     return ctx.get_reference(mut, *inner);
 }
 
+// An `auto` pattern with `element` for its `auto`, none for a `Ctor(auto)`
+[[nodiscard]] auto fill_auto(context& ctx, types::type& pattern, types::type& element)
+    -> stdx::option<types::type&> {
+    const auto& data{pattern.get_data()};
+    if (data.is<types::ctor_pattern>()) { return stdx::none; }
+    if (pattern.get_kind() == types::type_kind::AUTO) { return element; }
+
+    const auto leaf{element_of(pattern)};
+    if (!leaf) { return stdx::none; }
+    const auto inner{fill_auto(ctx, *leaf, element)};
+    if (!inner) { return stdx::none; }
+
+    // A body written for `mut?` holds for either, so the check takes the one allowing more
+    const auto mut{pattern.is_poly() ? types::mut::MUTABLE : pattern.get_key().get_mut()};
+    if (const auto arr{data.as_opt<types::array>()}) {
+        return ctx.get_array(mut, arr->null_terminated, arr->len, *inner);
+    }
+    if (const auto slice{data.as_opt<types::slice>()}) {
+        return ctx.get_slice(mut, slice->null_terminated, *inner, slice->alignment);
+    }
+    if (const auto ptr{data.as_opt<types::pointer>()}) {
+        return ctx.get_pointer(mut, *inner, ptr->alignment);
+    }
+    return ctx.get_reference(mut, *inner);
+}
+
 // A view's own qualifiers, which its key holds rather than its element's
 [[nodiscard]] auto mut_prefix(const types::type& view) -> std::string_view {
     if (view.is_poly()) { return "polymut_"; }
@@ -449,7 +475,7 @@ auto comp::generics::mangle_type(const types::type& t) -> std::string {
     case types::type_kind::ARRAY: {
         const auto& arr{data.as<types::array>()};
         return fmt::format("array{}{}_{}{}",
-                           arr.len,
+                           arr.len.symbol(),
                            arr.null_terminated ? "z" : "",
                            mut_prefix(t),
                            mangle_type(arr.underlying));
@@ -954,9 +980,9 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         auto& type{tuple_arg ? *TRY(initializers{*this}.literal_type(arg.as<anon_init>().inst, src))
                    : is_auto && arg.is<pack_ref>()
                        ? *TRY(initializers{*this}.pack_tuple_type(arg.as<pack_ref>(), src))
-                   : declared && placeholder_args_ ? *declared
-                   : declared                      ? *TRY(matched_type(*declared, arg, src))
-                                                   : inferred_type(arg)};
+                   : declared && placeholder_args_ && !holds_auto(*declared) ? *declared
+                   : declared ? *TRY(matched_type(*declared, arg, src))
+                              : inferred_type(arg)};
 
         for (const auto& bound : bounds) {
             if (bounds_param(bound, i)) {
@@ -1851,6 +1877,11 @@ auto comp::generics::same_argument(ip::index a, ip::index b) -> bool {
     const auto x{int_of(c_.constants(), a)};
     const auto y{int_of(c_.constants(), b)};
     return x && y && *x == *y;
+}
+
+auto comp::generics::pattern_over(types::type& pattern, types::type& element)
+    -> stdx::option<types::type&> {
+    return fill_auto(c_.ctx_, pattern, element);
 }
 
 auto comp::generics::ctor_pattern_mismatch(const types::ctor_pattern& pattern, types::type& given)

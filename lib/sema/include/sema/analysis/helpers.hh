@@ -33,6 +33,9 @@ namespace ghoti::sema::analysis {
 
 // `value` as a `type` constant, at the narrowest integer width that holds it
 [[nodiscard]] auto intern_int(ip::pool& pool, const big_int& value, types::type& type) -> ip::index;
+// An array's length as a `type` constant, one that is unknown keeping the parameter it stands for
+[[nodiscard]] auto intern_length(ip::pool& pool, const types::array_length& len, types::type& type)
+    -> ip::index;
 // An integer of any width as the nearest `format` float, rounded once
 [[nodiscard]] auto float_of_int(const big_int& value, float_format format) -> f128;
 // Whether a type is `mut?` itself or views a `mut?` place
