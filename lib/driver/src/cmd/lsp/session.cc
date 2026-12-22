@@ -224,7 +224,7 @@ auto analysis_session::revise(gsl::span<const std::filesystem::path> changed,
 
     const std::vector<gsl::not_null<const mod::module_t*>> programs{roots.begin(), roots.end()};
     const sema::analyze_options                            opts{
-        .check_all = true, .index = true, .test_all = true, .cancel = cancel};
+        .check_all = true, .index = true, .test_all = true, .emit = false, .cancel = cancel};
     sema::layer analyzed{ctx_,
                          sema::layer_input{.modules = std::move(lowered),
                                            .roots   = programs,
@@ -281,7 +281,7 @@ auto analysis_session::check(std::vector<sema::astgen::lowered_module> lowered,
     PROFILE_FUNCTION();
     const std::vector<gsl::not_null<const mod::module_t*>> programs{roots.begin(), roots.end()};
     sema::analyze_options                                  opts{
-        .check_all = true, .index = true, .test_all = true, .cancel = cancel};
+        .check_all = true, .index = true, .test_all = true, .emit = false, .cancel = cancel};
     if (!parent_ && !keep) {
         opts.checked_before = checked_;
         auto out{sema::analyze(
