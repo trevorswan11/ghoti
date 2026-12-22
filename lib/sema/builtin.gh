@@ -1869,7 +1869,8 @@ pub const StructLayout = enum {
     @"auto", /// ghoti may reorder the fields, and sorts them by alignment.
     declared, /// Declaration order, with ghoti's alignment rules.
     @"extern", /// Declaration order, with C's rules: an `extern struct`.
-    @"packed", /// Packed: a `packed struct`.
+    @"packed", /// Bit-packed into a backing integer: a `packed struct`.
+    extern_packed, /// Declaration order with no padding, as C's `packed`: an `extern packed struct`.
 };
 
 /// Symbol visibility outside the linked image, specified by `@[visibility(...)]`.
@@ -1988,11 +1989,11 @@ pub const StructFieldInfo = struct {
     pub is_flattened: bool = false,
 };
 
-/// Type descriptor for `@Struct(fields, is_extern, is_packed, backing_bits)`.
+/// Type descriptor for `@Struct(fields, layout, backing_bits)`.
 pub const StructInfo = struct {
     pub fields: []StructFieldInfo,
-    pub is_extern: bool = false,
-    pub is_packed: bool = false,
+    /// How the fields are placed in memory; a tuple is `.auto` or `.extern`.
+    pub layout: StructLayout = .@"auto",
     /// Backing integer bit width for packed structs, or `.none` otherwise.
     pub backing_bits: Option(u32) = .none,
     /// Whether this is a tuple (`struct { T0, T1 }`), with fields named `"0"`, `"1"`, etc.

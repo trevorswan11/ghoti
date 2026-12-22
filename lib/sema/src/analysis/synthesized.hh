@@ -56,7 +56,7 @@ class synthesized {
     // The tuple a `@Struct` descriptor with `is_tuple` names
     [[nodiscard]] auto built_tuple(gsl::span<const synthetic_field> fields,
                                    bool                             is_extern,
-                                   bool                             is_packed,
+                                   bool                             is_fixed,
                                    const source&                    src) -> result<operand>;
     // The anonymous struct a `@Struct` descriptor with `is_anonymous` names
     [[nodiscard]] auto built_anonymous(gsl::span<const synthetic_field> fields,
@@ -99,7 +99,8 @@ class synthesized {
     auto synthesize_struct(nominal&                         n,
                            gsl::span<const synthetic_field> fields,
                            bool                             is_extern,
-                           bool                             is_packed) -> void;
+                           bool                             is_packed,
+                           bool                             is_declared = false) -> void;
     auto synthesize_union(nominal&                         n,
                           gsl::span<const synthetic_field> fields,
                           synthetic_union                  shape) -> void;

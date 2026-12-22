@@ -323,12 +323,13 @@ auto attributes::fold_attributes(gsl::span<const inst_id> body, const attribute_
         case attribute_kind::LAYOUT:
             if (const auto variant{attribute_variant(item, item.args.front(), "StructLayout")};
                 variant && *variant != "auto" && *variant != "declared") {
-                DISCARD(a_.comp_.report(a_.u_,
-                                        item.src,
-                                        sema::error::ILLEGAL_ATTRIBUTE,
-                                        fmt::format("Attribute 'layout' takes '.auto' or "
-                                                    "'.declared'; declare a '{} struct' instead",
-                                                    *variant)));
+                DISCARD(a_.comp_.report(
+                    a_.u_,
+                    item.src,
+                    sema::error::ILLEGAL_ATTRIBUTE,
+                    fmt::format("Attribute 'layout' takes '.auto' or "
+                                "'.declared'; declare a '{} struct' instead",
+                                *variant == "extern_packed" ? "extern packed" : *variant)));
             }
             break;
         case attribute_kind::MARK:

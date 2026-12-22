@@ -225,7 +225,7 @@ TEST_CASE("`@Struct` and `@Union` build packed and enum-tagged types") {
         const Bits = @Struct(&.{
             .{ .name = "lo", .@"type" = u3, .is_pub = true },
             .{ .name = "hi", .@"type" = u5, .is_pub = true },
-        }, false, true, .some(8));
+        }, .@"packed", .some(8));
         const K = enum { a, b };
         const U = @Union(&.{
             .{ .name = "b", .@"type" = u8 },

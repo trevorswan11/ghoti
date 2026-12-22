@@ -440,4 +440,34 @@ TEST_CASE("Struct field alignment is reflected and honored by @Struct") {
                           sema::error::COMPTIME_EVALUATION_FAILED));
 }
 
+TEST_CASE("@typeInfo reports a struct's layout, which @Struct takes back (#1383)") {
+    helpers::expect_accepted(R"(
+        const Auto = struct { a: u8, b: u64, c: u8 };
+        @[layout(.declared)] const Declared = struct { a: u8, b: u64, c: u8 };
+        const Ext = extern struct { a: u8, b: u64, c: u8 };
+        const Bits = packed struct { a: u4, b: u4 };
+        const CPacked = extern packed struct { a: u8, b: u64 };
+        const RebuiltDeclared = @Struct(@typeInfo(Declared).@"struct");
+        const RebuiltPacked = @Struct(@typeInfo(CPacked).@"struct");
+        comptime {
+            @assert(@typeInfo(Auto).@"struct".layout == .@"auto");
+            @assert(@typeInfo(Declared).@"struct".layout == .declared);
+            @assert(@typeInfo(Ext).@"struct".layout == .@"extern");
+            @assert(@typeInfo(Bits).@"struct".layout == .@"packed");
+            @assert(@typeInfo(CPacked).@"struct".layout == .extern_packed);
+            @assert(@typeInfo(struct { u8, u64 }).@"struct".layout == .@"auto");
+            @assert(@typeInfo(extern struct { u8, u64 }).@"struct".layout == .@"extern");
+            @assert(@sizeOf(Auto) == 16 and @sizeOf(RebuiltDeclared) == 24);
+            @assert(@typeInfo(RebuiltDeclared).@"struct".layout == .declared);
+            @assert(@sizeOf(RebuiltPacked) == 9);
+        }
+    )");
+    CHECK(helpers::raised(R"(
+        const T = @Struct(.{ .fields = &.{ .{ .name = "0", .type = u8 } }, .layout = .declared,
+            .is_tuple = true });
+        comptime { @assert(@sizeOf(T) == 1); }
+    )",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+}
+
 } // namespace ghoti::tests
