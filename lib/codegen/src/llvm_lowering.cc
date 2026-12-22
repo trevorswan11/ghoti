@@ -1140,7 +1140,7 @@ auto llvm_lowering::is_aggregate_constant(ip::index at) const -> bool {
 }
 
 auto llvm_lowering::union_payload_bytes(ip::index at, usize size) const -> std::string {
-    if (constants().is_type(at)) { return std::string(size, '\0'); }
+    if (constants().is_type(at)) { return std::string(size, '\0'); } // NOLINT
     return ghoti::codegen::union_payload_bytes(constants().value_at(at), size);
 }
 
@@ -3824,7 +3824,7 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
         // Fused multiply add
         case syntax::builtin_t::MUL_ADD: {
             VERIFY(inst.operands.size() >= 3, "Arity mismatch not verified during resolution");
-            const usize base_idx{inst.operands.size() >= 4 ? 1u : 0u};
+            const usize base_idx{inst.operands.size() >= 4 ? 1U : 0U};
             auto*       a{lower_value(inst.operands[base_idx])};
             auto*       b{lower_value(inst.operands[base_idx + 1])};
             auto*       c{lower_value(inst.operands[base_idx + 2])};

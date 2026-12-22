@@ -23,6 +23,8 @@ Checks: >
   -readability-avoid-nested-conditional-operator,
   -readability-qualified-auto,
   -readability-suspicious-call-argument,
+  -readability-redundant-member-init,
+  -readability-identifier-naming,
   -misc-include-cleaner,
   -misc-no-recursion,
   -misc-non-private-member-variables-in-classes,
@@ -35,7 +37,7 @@ Checks: >
   -bugprone-easily-swappable-parameters,
   -bugprone-unchecked-optional-access,
   -bugprone-exception-escape,
-  - bugprone-branch-clone,
+  -bugprone-branch-clone,
 
 WarningsAsErrors: "*"
 

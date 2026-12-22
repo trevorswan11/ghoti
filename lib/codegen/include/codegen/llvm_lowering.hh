@@ -179,7 +179,7 @@ class llvm_lowering {
     auto emit_const(const gir::instruction& inst) -> llvm::Value*;
 
     auto emit_call(const gir::instruction& inst) -> llvm::Value*;
-    auto apply_call_modifier(ast::call_modifier modifier,
+    static auto apply_call_modifier(ast::call_modifier modifier,
                              llvm::BasicBlock&  block,
                              llvm::Instruction* before) -> void;
     auto emit_make_callable(const gir::instruction& inst) -> llvm::Value*;
@@ -206,10 +206,10 @@ class llvm_lowering {
                                                const types::function& fn,
                                                u32 first_param = 0) -> llvm::AttributeList;
     // A valid range as LLVM's, none when it leaves no value out
-    [[nodiscard]] auto constant_range(const types::valid_range& valid)
+    [[nodiscard]] static auto constant_range(const types::valid_range& valid)
         -> stdx::option<llvm::ConstantRange>;
     // The values an exhaustive enum's backing integer may hold
-    [[nodiscard]] auto enum_range(const types::type& type) -> stdx::option<llvm::ConstantRange>;
+    [[nodiscard]] static auto enum_range(const types::type& type) -> stdx::option<llvm::ConstantRange>;
     // `attrs` with `nonnull` and the referent's `align` on each `&T` / `&mut T` parameter/result
     [[nodiscard]] auto with_reference_attributes(llvm::AttributeList    attrs,
                                                  const types::function& fn,

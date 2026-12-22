@@ -12,7 +12,6 @@
 #include "codegen/opt_level.hh"
 #include "codegen/runtime_libcalls.hh"
 #include "codegen/soft_f80.hh"
-#include "codegen/target.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
