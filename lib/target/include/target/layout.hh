@@ -15,8 +15,7 @@ class Triple;
 
 namespace ghoti::target {
 
-// The scalar sizes and alignments that vary by target, from ghoti's own table: i386 SysV aligns
-// `f64` and 64-bit ints to 4 inside structs, and 32-bit Arm's APCS aligns them to 4 too
+// Target-dependent scalar sizes and alignments; i386 SysV and Arm APCS align `i64`/`f64` to 4
 struct type_layout {
     usize ptr_bytes;
     usize i64_align;

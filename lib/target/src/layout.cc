@@ -27,8 +27,7 @@ auto type_layout::vector_size(u64 bits) const noexcept -> usize {
 }
 
 auto type_layout::resolve(const llvm::Triple& triple) -> type_layout {
-    // Most targets: 64-bit integers and floats on 8 bytes, wider integers on 16 where the target is
-    // 64-bit, and every vector on its own size
+    // Most targets: 8-byte `i64`/`f64`, 16-byte wider ints on 64-bit targets, vectors by size
     type_layout layout{
         .ptr_bytes     = normalized_target_ptr_bits(triple) / 8,
         .i64_align     = 8,
