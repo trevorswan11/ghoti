@@ -228,7 +228,6 @@ struct slice {
 // An array's or vector's element count, unknown only while a body is checked for every length
 class element_count {
   public:
-    // NOLINTNEXTLINE(google-explicit-constructor)
     constexpr element_count(usize count) noexcept : known_{count} {}
 
     // The value of the parameter `name`, or of a computation when it has no name

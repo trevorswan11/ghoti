@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <deque>
 #include <functional>
 #include <ranges>
 #include <string>
@@ -127,13 +126,13 @@ class compilation {
     using function_names = ankerl::unordered_dense::map<std::string, gsl::not_null<instance*>>;
 
   public:
-    compilation(sema::context& ctx, const program& prog, const analyze_options& opts);
+    compilation(sema::context& ctx, const program& prog, analyze_options opts);
     // An analysis layered over the frozen `parent`: it starts from everything the parent found,
     // adds `prog`'s modules as its own units, and leaves what the parent made unwritten
-    compilation(sema::context&         ctx,
-                const program&         prog,
-                const analyze_options& opts,
-                const compilation&     parent);
+    compilation(sema::context&     ctx,
+                const program&     prog,
+                analyze_options    opts,
+                const compilation& parent);
     // Ends the compile-time frames still suspended before what they use goes
     ~compilation();
     MAKE_PINNED(compilation);
@@ -343,7 +342,7 @@ class compilation {
         return check_site_;
     }
     // Follows a call into a default wrapper, returning the site it replaced
-    auto enter_check_site(stdx::option<check_site> site) -> stdx::option<check_site> {
+    auto enter_check_site(const stdx::option<check_site>& site) -> stdx::option<check_site> {
         return std::exchange(check_site_, site);
     }
     [[nodiscard]] auto arena() noexcept -> ghoti::arena& { return arena_; }
@@ -433,7 +432,7 @@ class compilation {
     // The function instance emitted under `symbol`
     [[nodiscard]] auto function_named(std::string_view symbol) -> stdx::option<instance&>;
     // `module.Type.name` for a function, as a failed check reports where it is
-    [[nodiscard]] auto qualified_name(const instance& fn) const -> std::string;
+    [[nodiscard]] static auto qualified_name(const instance& fn) -> std::string;
     // `Type.name` for a member function and `name` for any other, as a call's errors name it
     [[nodiscard]] auto callee_name(const instance& fn) -> std::string_view;
     // Whether a `NOLINT` comment in `u` leaves out the warning `code` at `at`
@@ -446,10 +445,10 @@ class compilation {
     // A `@compileLog` message, once a site and text however often the code holding it is analyzed
     auto report_log(const unit& u, const source& src, std::string message) -> void;
 
-    [[nodiscard]] auto location_of(const unit& u, const source& src) const -> source_location;
-    [[nodiscard]] auto span_of(const unit& u, const source& src) const -> source_span;
+    [[nodiscard]] static auto location_of(const unit& u, const source& src) -> source_location;
+    [[nodiscard]] static auto span_of(const unit& u, const source& src) -> source_span;
     // A note under `src` in `u`, as one pointing at an earlier declaration
-    [[nodiscard]] auto located_note(const unit& u, const source& src, std::string text) const
+    [[nodiscard]] static auto located_note(const unit& u, const source& src, std::string text)
         -> diagnostic_note {
         return {.text = std::move(text), .at = located_span{u.source->path, span_of(u, src)}};
     }
@@ -799,8 +798,8 @@ class compilation {
     // Lays out every generator's frame, analyzing the bodies nothing else did
     auto settle_frames() -> void;
     // A declaration whose whole value is `@compileError(...)`, which fires where it is used
-    [[nodiscard]] auto is_deferred_error(const unit& u, const decl& d) const -> bool;
-    [[nodiscard]] auto deferred_error_message(const unit& u, const decl& d) const -> std::string;
+    [[nodiscard]] static auto is_deferred_error(const unit& u, const decl& d) -> bool;
+    [[nodiscard]] static auto deferred_error_message(const unit& u, const decl& d) -> std::string;
     [[nodiscard]] auto root_values() -> root_value_map;
     // Notes naming the compile-time calls in progress, innermost first
     auto add_call_notes(sema::diagnostic& d) const -> void;
@@ -960,9 +959,9 @@ class compilation {
     ankerl::unordered_dense::map<gsl::not_null<const nominal*>, std::vector<interface_requirement>>
                                            requirements_;
     std::vector<derived_requirement_entry> derived_requirements_;
-    // Each stand-in's knowledge, by its id, where adding one moves no other
-    std::deque<stand_in_info>  stand_ins_;
-    u32                        checking_bounds_{0};
+    // Each stand-in's knowledge by its id
+    std::vector<gsl::not_null<stand_in_info*>> stand_ins_;
+    u32                                        checking_bounds_{0};
     // How many compile-time calls deep a check still indexes branches, one inside a constructor
     usize                      checked_calls_{0};
     stdx::option<check_site>   check_site_;

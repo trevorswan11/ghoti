@@ -1,9 +1,9 @@
+#include <algorithm>
 #include <string_view>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
-#include <catch2/matchers/catch_matchers_all.hpp>
 #include <fmt/format.h>
 #include <stdx/types.hh>
 
@@ -434,7 +434,7 @@ TEST_CASE("a compile-time branch on an undefined bool is reported") {
 }
 
 TEST_CASE("a generic method of a plain impl or type is held to its own bounds") {
-    const auto lines{exceeded_lines(R"(
+    auto lines{exceeded_lines(R"(
         const Sink = interface { pub const put = fn(&mut self, x: i32): void; };
         const Sends = interface {
             pub const send = fn(&self, out: &mut impl Sink): void;
@@ -456,7 +456,8 @@ TEST_CASE("a generic method of a plain impl or type is held to its own bounds") 
         }
     )")};
     // The default both impls take is reported once
-    CHECK_THAT(lines, Catch::Matchers::UnorderedEquals(std::vector<usize>{4, 8, 11, 15}));
+    std::ranges::sort(lines);
+    CHECK(lines == std::vector<usize>{4, 8, 11, 15});
 }
 
 TEST_CASE("a duck-typed type constructor's methods with bounds are held to those alone") {

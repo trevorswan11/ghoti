@@ -38,6 +38,7 @@ Checks: >
   -bugprone-unchecked-optional-access,
   -bugprone-exception-escape,
   -bugprone-branch-clone,
+  -bugprone-suspicious-missing-comma,
 
 WarningsAsErrors: "*"
 

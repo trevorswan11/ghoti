@@ -81,15 +81,14 @@ auto comp::bounded_bodies::make_stand_in(const unit&      owner,
     auto&              type{*c_.ctx_.pool[key]};
     const auto         id{static_cast<u32>(c_.stand_ins_.size())};
     type.resolve<types::stand_in>(c_.lasting_name(name), id);
-    c_.stand_ins_.emplace_back<stand_in_info>(
-        {.owner = &owner, .generic = c_.lasting_name(generic)});
+    c_.stand_ins_.emplace_back(c_.arena_.make<stand_in_info>(&owner, c_.lasting_name(generic)));
     return type;
 }
 
 auto comp::bounded_bodies::stand_in_of(const types::type& t) -> stdx::option<stand_in_info&> {
     const auto s{t.get_data().as_opt<types::stand_in>()};
     if (!s || s->id >= c_.stand_ins_.size()) { return stdx::none; }
-    return c_.stand_ins_[s->id];
+    return *c_.stand_ins_[s->id];
 }
 
 auto comp::bounded_bodies::unknown_value(std::string_view name, types::type& type) -> ip::index {

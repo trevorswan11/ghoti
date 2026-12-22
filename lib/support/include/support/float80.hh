@@ -13,10 +13,11 @@ namespace ghoti {
 class binary80;
 using f80 = binary80;
 
-// An x87 extended value held as its 80 bits, whose operations give what the x87 instructions do.
-// Unlike in an interchange format the leading significand bit is stored, so encodings exist that
-// the hardware never makes: a pseudo-denormal reads as the value it spells, and an unnormal, a
-// pseudo-infinity and a pseudo-NaN are invalid operands.
+// An 80-bit x87 extended-precision value matching x87 instruction semantics.
+// Unlike IEEE interchange formats, the leading integer bit is explicit, allowing
+// encodings that hardware never produces: pseudo-denormals are interpreted as
+// their encoded value, while unnormals, pseudo-infinities, and pseudo-NaNs are
+// treated as invalid operands.
 class binary80 {
   public:
     constexpr binary80() noexcept = default;
