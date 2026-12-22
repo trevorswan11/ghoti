@@ -5,10 +5,7 @@
 #include <bit>
 #include <string_view>
 
-#include <llvm/IR/DataLayout.h>
-#include <llvm/IR/DerivedTypes.h>
-#include <llvm/IR/LLVMContext.h>
-#include <llvm/IR/Type.h>
+#include <llvm/TargetParser/ARMTargetParser.h>
 #include <llvm/TargetParser/Triple.h>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
@@ -16,16 +13,6 @@
 #include "target/triple.hh"
 
 namespace ghoti::target {
-
-namespace {
-
-// Scratch context for asking a data layout about scalar types, which need a context to exist
-[[nodiscard]] auto dl_context() -> llvm::LLVMContext& {
-    thread_local llvm::LLVMContext ctx;
-    return ctx;
-}
-
-} // namespace
 
 auto type_layout::vector_align(u64 bits) const noexcept -> usize {
     for (usize k{0}; k < vector_aligns.size(); ++k) {
@@ -39,27 +26,62 @@ auto type_layout::vector_size(u64 bits) const noexcept -> usize {
     return static_cast<usize>(((bits + 7) / 8 + align - 1) / align * align);
 }
 
-auto type_layout::resolve(const llvm::DataLayout& dl, const llvm::Triple& triple) -> type_layout {
-    auto&                 ctx{dl_context()};
-    auto* f80{triple.isX86() ? llvm::Type::getX86_FP80Ty(ctx) : llvm::Type::getIntNTy(ctx, 80)};
-    std::array<usize, 11> vector_aligns{};
-    for (usize k{0}; k < vector_aligns.size(); ++k) {
-        auto* bytes{llvm::FixedVectorType::get(llvm::Type::getInt8Ty(ctx), 1U << k)};
-        vector_aligns[k] = static_cast<usize>(dl.getABITypeAlign(bytes).value());
-    }
-    return type_layout{
-        .ptr_bytes  = dl.getPointerSize(),
-        .i64_align  = static_cast<usize>(dl.getABITypeAlign(llvm::Type::getInt64Ty(ctx)).value()),
-        .i128_align = static_cast<usize>(dl.getABITypeAlign(llvm::Type::getInt128Ty(ctx)).value()),
-        .f64_align  = static_cast<usize>(dl.getABITypeAlign(llvm::Type::getDoubleTy(ctx)).value()),
-        .f80_size   = static_cast<usize>(dl.getTypeAllocSize(f80).getFixedValue()),
-        .f80_align  = static_cast<usize>(dl.getABITypeAlign(f80).value()),
-        .vector_aligns = vector_aligns,
-    };
-}
-
 auto type_layout::resolve(const llvm::Triple& triple) -> type_layout {
-    return resolve(llvm::DataLayout{triple.computeDataLayout()}, triple);
+    // Most targets: 8-byte `i64`/`f64`, 16-byte wider ints on 64-bit targets, vectors by size
+    type_layout layout{
+        .ptr_bytes     = normalized_target_ptr_bits(triple) / 8,
+        .i64_align     = 8,
+        .i128_align    = triple.isArch64Bit() || triple.isWasm() ? 16U : 8U,
+        .f64_align     = 8,
+        .f80_size      = 16,
+        .f80_align     = 0,
+        .vector_aligns = {1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1'024},
+    };
+    switch (triple.getArch()) {
+    case llvm::Triple::x86:
+        layout.i128_align = 16;
+        if (triple.isOSDarwin()) {
+            layout.i64_align = 4;
+            layout.f64_align = 4;
+            layout.f80_align = 16;
+        } else if (triple.isOSWindows()) {
+            // The MSVC `long double` is a `double`, so only its own `f80` keeps 16 bytes
+            layout.f80_size  = triple.isWindowsMSVCEnvironment() ? 16 : 12;
+            layout.f80_align = triple.isWindowsMSVCEnvironment() ? 16 : 4;
+        } else {
+            layout.i64_align = 4;
+            layout.f64_align = 4;
+            layout.f80_size  = 12;
+            layout.f80_align = 4;
+        }
+        break;
+    case llvm::Triple::x86_64: layout.f80_align = 16; break;
+    // Darwin's arm64_32 has 32-bit pointers; the triple elsewhere keeps AArch64's
+    case llvm::Triple::aarch64_32:
+        layout.ptr_bytes  = triple.isOSDarwin() ? 4 : 8;
+        layout.i128_align = 16;
+        break;
+    case llvm::Triple::arm:
+    case llvm::Triple::armeb:
+    case llvm::Triple::thumb:
+    case llvm::Triple::thumbeb:
+        if (llvm::ARM::computeTargetABI(triple, "") == llvm::ARM::ARM_ABI_APCS) {
+            layout.i64_align        = 4;
+            layout.i128_align       = 4;
+            layout.f64_align        = 4;
+            layout.f80_size         = 12;
+            layout.vector_aligns[3] = 4;
+            layout.vector_aligns[4] = 4;
+        } else {
+            layout.vector_aligns[4] = 8;
+        }
+        break;
+    default: break;
+    }
+
+    // Off x86 an `f80` is the `i80` it is stored as, aligned as the target's widest integer
+    if (layout.f80_align == 0) { layout.f80_align = layout.i128_align; }
+    return layout;
 }
 
 auto type_layout::resolve(stdx::option<std::string_view> triple_str) -> type_layout {

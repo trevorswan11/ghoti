@@ -240,8 +240,7 @@ auto type_translator::translate_struct(const types::struct_t& s, const types::ty
 auto type_translator::set_struct_body(llvm::StructType*            struct_ty,
                                       const types::struct_t&       s,
                                       gsl::span<llvm::Type* const> element_types) -> void {
-    const auto layout{
-        target::type_layout::resolve(module_.getDataLayout(), module_.getTargetTriple())};
+    const auto       layout{target::type_layout::resolve(module_.getTargetTriple())};
     std::vector<u64> wanted;
     wanted.reserve(element_types.size());
     for (usize i{0}; i < element_types.size(); ++i) {
@@ -439,9 +438,9 @@ auto type_translator::union_layout_of(const types::type& type) -> gir::union_lay
     if (const auto it{union_layouts_.find(&type)}; it != union_layouts_.end()) {
         return it->second;
     }
-    const auto layout{gir::union_layout_of(
-        type.get_data().as<types::union_t>(),
-        target::type_layout::resolve(module_.getDataLayout(), module_.getTargetTriple()))};
+    const auto layout{
+        gir::union_layout_of(type.get_data().as<types::union_t>(),
+                             target::type_layout::resolve(module_.getTargetTriple()))};
     union_layouts_.emplace(&type, layout);
     return layout;
 }
@@ -521,9 +520,13 @@ auto type_translator::memory_align_of(llvm::Type* ty) const -> u64 {
 auto type_translator::layout_disagreements(const types::type& type, llvm::Type* translated)
     -> std::vector<std::string> {
     std::vector<std::string> found;
-    if (!translated->isSized()) { return found; }
+    // A module with no target has LLVM's default data layout, which no target table describes
+    if (!translated->isSized() ||
+        module_.getTargetTriple().getArch() == llvm::Triple::UnknownArch) {
+        return found;
+    }
     const auto& dl{module_.getDataLayout()};
-    const auto  layout{target::type_layout::resolve(dl, module_.getTargetTriple())};
+    const auto  layout{target::type_layout::resolve(module_.getTargetTriple())};
     const auto  agree{[&](std::string_view what, u64 llvm_says, u64 ghoti_says) {
         if (llvm_says == ghoti_says) { return; }
         found.emplace_back(fmt::format("{}: LLVM {}, gir::layout {}", what, llvm_says, ghoti_says));
@@ -586,8 +589,7 @@ auto type_translator::translate_closure(const types::closure_t& c, const types::
     auto* closure_ty{llvm::StructType::create(context_)};
     closure_cache_[&original] = closure_ty;
 
-    const auto layout{
-        target::type_layout::resolve(module_.getDataLayout(), module_.getTargetTriple())};
+    const auto               layout{target::type_layout::resolve(module_.getTargetTriple())};
     std::vector<llvm::Type*> element_types;
     std::vector<u64>         wanted;
     element_types.reserve(c.captures.size());
