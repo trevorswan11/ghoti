@@ -17,6 +17,7 @@
 
 #include "addresses.hh"
 #include "arith.hh"
+#include "gir/checks.hh"
 #include "gir/instruction.hh"
 #include "gir/semantics.hh"
 #include "heap_bytes.hh"
@@ -465,8 +466,7 @@ auto vectors::vector_unary(tag t, const operand& value, const source& src) -> re
     }
 
     const bool checked{t == tag::neg && a_.runtime_safety() && types::is_integer(lane.get_kind()) &&
-                       gir::semantics::any(gir::semantics::runtime_checks(
-                           gir::semantics::int_unary_op::NEG, {.bits = 1, .is_signed = true}))};
+                       !gir::checks::checks_of(gir::semantics::int_unary_op::NEG, true).empty()};
     return gir::value{a_.builder_.emit_unary(instruction_kind::NEG, v, result_type, checked),
                       result_type};
 }
@@ -504,7 +504,7 @@ auto vectors::vector_lane(const operand& vector, ref index_ref, const source& sr
         auto&      bool_type{a_.builtin(types::type_kind::BOOL)};
         const auto in_bounds{a_.builder_.emit_binary(
             gir::instruction_kind::LT, idx, a_.usize_constant(vec.len), bool_type)};
-        TRY(a_.guard(gir::value{in_bounds, bool_type}, "index out of bounds", src));
+        TRY(a_.guard(gir::value{in_bounds, bool_type}, gir::checks::INDEX_OUT_OF_BOUNDS, src));
     }
 
     // A known lane of a known vector is still read at runtime, but folds into what uses it

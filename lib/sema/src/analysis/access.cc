@@ -17,6 +17,7 @@
 #include "ast/id.hh"
 #include "attributes.hh"
 #include "bounded_bodies.hh"
+#include "gir/checks.hh"
 #include "gir/instruction.hh"
 #include "gir/layout.hh"
 #include "heap_bytes.hh"
@@ -849,7 +850,7 @@ auto analyzer::bounds_check(const gir::value& index,
                              as_compared(index),
                              as_compared(bound),
                              bool_type)};
-    return guard(gir::value{ok, bool_type}, "index out of bounds", src);
+    return guard(gir::value{ok, bool_type}, gir::checks::INDEX_OUT_OF_BOUNDS, src);
 }
 
 auto analyzer::elem_place(const place& object, ref index_ref, const source& src, bool written)
@@ -1928,7 +1929,7 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
             return comp_.report(u_,
                                 src,
                                 sema::error::COMPTIME_EVALUATION_FAILED,
-                                fmt::format("accessed inactive union field '{}'", name));
+                                gir::checks::inactive_field(name));
         }
 
         auto& field_type{type.get_data().as<types::union_t>().type_at(index)};
@@ -2123,8 +2124,10 @@ auto analyzer::comptime_elem(ip::index object, ip::index at, const source& src) 
 
         const auto small{index->to_i128()};
         if (!small || *small < 0 || *small >= static_cast<i128>(address->pointee.size())) {
-            return comp_.report(
-                u_, src, sema::error::COMPTIME_EVALUATION_FAILED, "index out of bounds");
+            return comp_.report(u_,
+                                src,
+                                sema::error::COMPTIME_EVALUATION_FAILED,
+                                std::string{gir::checks::INDEX_OUT_OF_BOUNDS});
         }
         return address->pointee[static_cast<usize>(*small)];
     }
@@ -2161,8 +2164,10 @@ auto analyzer::comptime_elem(ip::index object, ip::index at, const source& src) 
     }
 
     if (!small || *small < 0 || *small >= static_cast<i128>(count)) {
-        return comp_.report(
-            u_, src, sema::error::COMPTIME_EVALUATION_FAILED, "index out of bounds");
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            std::string{gir::checks::INDEX_OUT_OF_BOUNDS});
     }
 
     // A string's elements are its bytes

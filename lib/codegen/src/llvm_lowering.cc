@@ -58,6 +58,7 @@
 #include "codegen/debug_info.hh"
 #include "codegen/runtime_libcalls.hh"
 #include "codegen/type_translator.hh"
+#include "gir/checks.hh"
 #include "gir/const_value.hh"
 #include "gir/function.hh"
 #include "gir/instruction.hh"
@@ -717,20 +718,38 @@ auto llvm_lowering::fit_shift_amount(llvm::Value* value, llvm::Value* amount, bo
     return builder_.CreateTrunc(clamped, value_ty, "shamt");
 }
 
-auto llvm_lowering::emit_division_guards(const gir::instruction& inst,
-                                         llvm::Value*            lhs,
-                                         llvm::Value*            rhs,
-                                         bool                    is_signed) -> void {
+auto llvm_lowering::emit_checks(gsl::span<const gir::checks::check> checks,
+                                const gir::instruction&             inst,
+                                llvm::Value*                        lhs,
+                                llvm::Value*                        rhs,
+                                bool                                is_signed) -> void {
     auto*      int_ty{lhs->getType()};
     const auto width{int_ty->getScalarSizeInBits()};
     auto*      zero{llvm::ConstantInt::get(int_ty, 0)};
-    emit_arith_guard(builder_.CreateICmpEQ(rhs, zero), "integer division by zero", inst);
-    if (!is_signed) { return; }
-    auto* int_min{llvm::ConstantInt::get(int_ty, llvm::APInt::getSignedMinValue(width))};
-    auto* neg_one{llvm::ConstantInt::getSigned(int_ty, -1)};
-    auto* edge{builder_.CreateAnd(builder_.CreateICmpEQ(lhs, int_min),
-                                  builder_.CreateICmpEQ(rhs, neg_one))};
-    emit_arith_guard(edge, "signed division overflow", inst);
+    const auto is_min{[&] {
+        return builder_.CreateICmpEQ(
+            lhs, llvm::ConstantInt::get(int_ty, llvm::APInt::getSignedMinValue(width)));
+    }};
+
+    for (const auto& check : checks) {
+        auto* bad{[&]() -> llvm::Value* {
+            switch (check.fails_when) {
+            case gir::checks::condition::OPERAND_IS_MIN:  return is_min();
+            case gir::checks::condition::DIVISOR_IS_ZERO: return builder_.CreateICmpEQ(rhs, zero);
+            case gir::checks::condition::MIN_BY_MINUS_ONE:
+                return builder_.CreateAnd(
+                    is_min(), builder_.CreateICmpEQ(rhs, llvm::ConstantInt::getSigned(int_ty, -1)));
+            case gir::checks::condition::LEAVES_REMAINDER:
+                return builder_.CreateICmpNE(is_signed ? builder_.CreateSRem(lhs, rhs)
+                                                       : builder_.CreateURem(lhs, rhs),
+                                             zero);
+            case gir::checks::condition::AMOUNT_TOO_WIDE:
+                return builder_.CreateICmpUGE(rhs, llvm::ConstantInt::get(rhs->getType(), width));
+            default: UNREACHABLE("This check needs more than its operands");
+            }
+        }()};
+        emit_arith_guard(bad, check.message, inst);
+    }
 }
 
 auto llvm_lowering::emit_checked_arith(const gir::instruction& inst,
@@ -740,7 +759,9 @@ auto llvm_lowering::emit_checked_arith(const gir::instruction& inst,
     PROFILE_FUNCTION();
     auto* int_ty{lhs->getType()};
     if (!int_ty->isIntOrIntVectorTy()) { return nullptr; }
-    const auto width{int_ty->getScalarSizeInBits()};
+    const auto op{gir::semantics::int_op_of(inst.kind, false, false)};
+    if (!op) { return nullptr; }
+    const auto checks{gir::checks::checks_of(*op, is_signed)};
 
     switch (inst.kind) {
     case gir::instruction_kind::ADD:
@@ -763,24 +784,10 @@ auto llvm_lowering::emit_checked_arith(const gir::instruction& inst,
         auto*      pair{builder_.CreateCall(fn, {lhs, rhs})};
         auto*      overflow{builder_.CreateExtractValue(pair, {1U})};
 
-        const std::string_view sign{is_signed ? "signed" : "unsigned"};
-        const std::string_view what{inst.kind == gir::instruction_kind::ADD   ? "addition"
-                                    : inst.kind == gir::instruction_kind::SUB ? "subtraction"
-                                                                              : "multiplication"};
-        emit_arith_guard(overflow, fmt::format("{} {} overflow", sign, what), inst);
+        emit_arith_guard(overflow, checks.front().message, inst);
         return builder_.CreateExtractValue(pair, {0U});
     }
-    case gir::instruction_kind::DIV:
-    case gir::instruction_kind::MOD:
-        emit_division_guards(inst, lhs, rhs, is_signed);
-        return nullptr;
-    case gir::instruction_kind::SHL:
-    case gir::instruction_kind::SHR: {
-        auto* limit{llvm::ConstantInt::get(rhs->getType(), width)};
-        emit_arith_guard(builder_.CreateICmpUGE(rhs, limit), "shift amount out of range", inst);
-        return nullptr;
-    }
-    default: return nullptr;
+    default: emit_checks(checks, inst, lhs, rhs, is_signed); return nullptr;
     }
 }
 
@@ -788,26 +795,22 @@ auto llvm_lowering::emit_float_to_int_guard(const gir::instruction& inst,
                                             llvm::Value*            val,
                                             llvm::Type*             int_ty,
                                             bool                    is_signed) -> void {
-    // Truncation fits iff MIN - 1 < val < MAX + 1. The upper bound is a power of two (exact or
-    // infinite); the lower one rounds down, which admits no extra float. NaN fails both checks.
     const auto  width{int_ty->getScalarSizeInBits()};
     const auto& semantics{val->getType()->getScalarType()->getFltSemantics()};
-    const auto  to_float = [&](const llvm::APInt& bound, llvm::APFloat::roundingMode mode) {
+    const auto  to_float = [&](const big_int& bound, llvm::APFloat::roundingMode mode) {
         llvm::APFloat f{semantics};
-        DISCARD(f.convertFromAPInt(bound, true, mode));
+        DISCARD(f.convertFromAPInt(llvm::APInt{width + 2, bound.to_words(width + 2)}, true, mode));
         return llvm::ConstantFP::get(val->getType(), f);
     };
 
-    const auto min{is_signed ? llvm::APInt::getSignedMinValue(width).sext(width + 2)
-                             : llvm::APInt{width + 2, 0}};
-    auto*      lo{to_float(min - 1, llvm::APFloat::rmTowardNegative)};
-    auto*      hi{to_float(llvm::APInt::getOneBitSet(width + 2, is_signed ? width - 1 : width),
-                           llvm::APFloat::rmNearestTiesToEven)};
+    const auto bounds{
+        gir::checks::float_bounds_of({.bits = static_cast<u16>(width), .is_signed = is_signed})};
+    auto* lo{to_float(bounds.below, llvm::APFloat::rmTowardNegative)};
+    auto* hi{to_float(bounds.above, llvm::APFloat::rmNearestTiesToEven)};
 
     auto* in_range{
         builder_.CreateAnd(builder_.CreateFCmpOGT(val, lo), builder_.CreateFCmpOLT(val, hi))};
-    emit_arith_guard(
-        builder_.CreateNot(in_range), "float value out of range for integer cast", inst);
+    emit_arith_guard(builder_.CreateNot(in_range), gir::checks::FLOAT_TO_INT.message, inst);
 }
 
 auto llvm_lowering::emit_saturating_arith(const gir::instruction& inst,
@@ -2334,9 +2337,11 @@ auto llvm_lowering::emit_unary(const gir::instruction& inst) -> llvm::Value* {
 
     if (inst.is_checked && !is_flt && inst.kind == gir::instruction_kind::NEG &&
         val->getType()->isIntOrIntVectorTy()) {
-        auto* int_min{llvm::ConstantInt::get(
-            val->getType(), llvm::APInt::getSignedMinValue(val->getType()->getScalarSizeInBits()))};
-        emit_arith_guard(builder_.CreateICmpEQ(val, int_min), "signed negation overflow", inst);
+        emit_checks(gir::checks::checks_of(gir::semantics::int_unary_op::NEG, true),
+                    inst,
+                    val,
+                    nullptr,
+                    true);
     }
 
     switch (inst.kind) {
@@ -3488,12 +3493,11 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
                 }
                 if (val->getType()->isIntOrIntVectorTy()) {
                     if (inst.is_checked) {
-                        const auto width{val->getType()->getScalarSizeInBits()};
-                        auto*      int_min{llvm::ConstantInt::get(
-                            val->getType(), llvm::APInt::getSignedMinValue(width))};
-                        emit_arith_guard(builder_.CreateICmpEQ(val, int_min),
-                                         "signed absolute value overflow",
-                                         inst);
+                        emit_checks(gir::checks::checks_of(gir::semantics::int_unary_op::ABS, true),
+                                    inst,
+                                    val,
+                                    nullptr,
+                                    true);
                     }
                     auto* fn{llvm::Intrinsic::getOrInsertDeclaration(
                         llvm_module_.get(), llvm::Intrinsic::abs, {val->getType()})};
@@ -3564,7 +3568,14 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
             if (!a || !b) { return nullptr; }
             const bool is_signed{inst.type &&
                                  types::is_signed_integer(types::lane_type_of(*inst.type))};
-            if (inst.is_checked) { emit_division_guards(inst, a, b, is_signed); }
+            if (inst.is_checked) {
+                emit_checks(
+                    gir::checks::checks_of(*gir::semantics::int_op_of(*builtin_tok), is_signed),
+                    inst,
+                    a,
+                    b,
+                    is_signed);
+            }
             const bool is_rem{*builtin_tok == syntax::builtin_t::REM};
             if (is_rem) {
                 return is_signed ? builder_.CreateSRem(a, b) : builder_.CreateURem(a, b);
@@ -3580,11 +3591,12 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
             const bool is_signed{inst.type &&
                                  types::is_signed_integer(types::lane_type_of(*inst.type))};
             if (inst.is_checked) {
-                emit_division_guards(inst, a, b, is_signed);
-                auto* r{is_signed ? builder_.CreateSRem(a, b) : builder_.CreateURem(a, b)};
-                emit_arith_guard(builder_.CreateICmpNE(r, llvm::ConstantInt::get(a->getType(), 0)),
-                                 "exact division produced a remainder",
-                                 inst);
+                emit_checks(
+                    gir::checks::checks_of(*gir::semantics::int_op_of(*builtin_tok), is_signed),
+                    inst,
+                    a,
+                    b,
+                    is_signed);
             }
             // Unchecked, a remainder makes the quotient poison
             return is_signed ? builder_.CreateExactSDiv(a, b) : builder_.CreateExactUDiv(a, b);
@@ -3598,7 +3610,14 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
             if (!a || !b) { return nullptr; }
             const bool is_signed{inst.type &&
                                  types::is_signed_integer(types::lane_type_of(*inst.type))};
-            if (inst.is_checked) { emit_division_guards(inst, a, b, is_signed); }
+            if (inst.is_checked) {
+                emit_checks(
+                    gir::checks::checks_of(*gir::semantics::int_op_of(*builtin_tok), is_signed),
+                    inst,
+                    a,
+                    b,
+                    is_signed);
+            }
             const bool is_mod{*builtin_tok == syntax::builtin_t::MOD};
             if (!is_signed) {
                 return is_mod ? builder_.CreateURem(a, b) : builder_.CreateUDiv(a, b);

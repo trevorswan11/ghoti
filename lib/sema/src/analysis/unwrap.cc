@@ -18,6 +18,7 @@
 #include "ast/expression.hh"
 #include "ast/id.hh"
 #include "calls.hh"
+#include "gir/checks.hh"
 #include "gir/instruction.hh"
 #include "impls.hh"
 #include "match.hh"
@@ -330,9 +331,9 @@ auto unwrap::unwrap_value(inst_id inst, const operand& op) -> result<operand> {
         return a_.comp_.report(a_.u_,
                                src,
                                sema::error::COMPTIME_EVALUATION_FAILED,
-                               shape->residual->get_kind() == types::type_kind::VOID_
-                                   ? "'!' unwrapped an empty optional"
-                                   : "'!' unwrapped an errored result");
+                               std::string{shape->residual->get_kind() == types::type_kind::VOID_
+                                               ? gir::checks::EMPTY_OPTIONAL
+                                               : gir::checks::ERRORED_RESULT});
     }
 
     const auto payload_seg{a_.new_segment()};
@@ -348,8 +349,8 @@ auto unwrap::unwrap_value(inst_id inst, const operand& op) -> result<operand> {
         DISCARD(TRY(out));
     } else {
         TRY(a_.emit_panic(shape->residual->get_kind() == types::type_kind::VOID_
-                              ? "'!' unwrapped an empty optional"
-                              : "'!' unwrapped an errored result",
+                              ? gir::checks::EMPTY_OPTIONAL
+                              : gir::checks::ERRORED_RESULT,
                           src));
     }
 

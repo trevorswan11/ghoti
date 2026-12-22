@@ -20,6 +20,7 @@
 #include "ast/id.hh"
 #include "calls.hh"
 #include "generators.hh"
+#include "gir/checks.hh"
 #include "gir/instruction.hh"
 #include "heap_bytes.hh"
 #include "index.hh"
@@ -563,7 +564,7 @@ auto iteration::analyze_slice(inst_id inst) -> result<operand> {
                                                          : (u64{1} << a_.comp_.ptr_bits()) - 1)
                                  : length};
             const auto below{a_.builder_.emit_binary(instruction_kind::LT, hi, limit, bool_type)};
-            TRY(a_.guard(gir::value{below, bool_type}, "slice range out of bounds", src));
+            TRY(a_.guard(gir::value{below, bool_type}, gir::checks::SLICE_OUT_OF_BOUNDS, src));
         }
         hi = gir::value{
             a_.builder_.emit_binary(instruction_kind::ADD, hi, a_.usize_constant(1), usize_type),
@@ -572,7 +573,7 @@ auto iteration::analyze_slice(inst_id inst) -> result<operand> {
 
     if (a_.runtime_safety() && from_pointer) {
         const auto lo_le_hi{a_.builder_.emit_binary(instruction_kind::LE, lo, hi, bool_type)};
-        TRY(a_.guard(gir::value{lo_le_hi, bool_type}, "slice range out of bounds", src));
+        TRY(a_.guard(gir::value{lo_le_hi, bool_type}, gir::checks::SLICE_OUT_OF_BOUNDS, src));
     } else if (a_.runtime_safety()) {
         const auto lo_le_hi{a_.builder_.emit_binary(instruction_kind::LE, lo, hi, bool_type)};
         const auto hi_le_len{a_.builder_.emit_binary(instruction_kind::LE, hi, length, bool_type)};
@@ -580,7 +581,7 @@ auto iteration::analyze_slice(inst_id inst) -> result<operand> {
                                                      gir::value{lo_le_hi, bool_type},
                                                      gir::value{hi_le_len, bool_type},
                                                      bool_type)};
-        TRY(a_.guard(gir::value{in_bounds, bool_type}, "slice range out of bounds", src));
+        TRY(a_.guard(gir::value{in_bounds, bool_type}, gir::checks::SLICE_OUT_OF_BOUNDS, src));
     }
 
     const auto new_ptr{a_.builder_.emit_get_element_ptr(base_ptr, {lo}, ptr_type)};

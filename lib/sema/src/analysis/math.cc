@@ -19,6 +19,7 @@
 
 #include "arith.hh"
 #include "calls.hh"
+#include "gir/checks.hh"
 #include "gir/instruction.hh"
 #include "gir/layout.hh"
 #include "gir/semantics.hh"
@@ -268,10 +269,10 @@ auto math::abs_of(const operand& arg, const source& src) -> result<operand> {
     ASSERT(!types::is_comptime_numeric(type.get_kind()), "an untyped number is always known");
 
     // `@abs(MIN)` panics like the negation it mirrors
-    const bool              checked{a_.runtime_safety() && types::is_integer(type.get_kind()) &&
-                                    semantics::any(semantics::runtime_checks(
-                                        semantics::int_unary_op::ABS,
-                                        {.bits = 1, .is_signed = types::is_signed_integer(type)}))};
+    const bool checked{
+        a_.runtime_safety() && types::is_integer(type.get_kind()) &&
+        !gir::checks::checks_of(semantics::int_unary_op::ABS, types::is_signed_integer(type))
+             .empty()};
     std::vector<gir::value> call_args;
     call_args.emplace_back(TRY(a_.as_runtime(arg, src)));
     const auto result{a_.builder_.emit_builtin_call(
@@ -388,8 +389,7 @@ auto math::binary_math_of(syntax::builtin_t which,
     // Division by zero and `MIN / -1` panic like the operators they mirror
     const auto int_op{semantics::int_op_of(which)};
     const bool checked{a_.runtime_safety() && types::is_integer(work.get_kind()) && int_op &&
-                       semantics::any(semantics::runtime_checks(
-                           *int_op, {.bits = 1, .is_signed = types::is_signed_integer(work)}))};
+                       !gir::checks::checks_of(*int_op, types::is_signed_integer(work)).empty()};
     std::vector<gir::value> call_args;
     call_args.emplace_back(TRY(a_.as_runtime(l, src)));
     call_args.emplace_back(TRY(a_.as_runtime(r, src)));
@@ -803,12 +803,11 @@ auto math::vector_math(syntax::builtin_t          which,
     // Division by zero, `MIN / -1` and `@abs(MIN)` panic in any lane like the operators they mirror
     const auto int_op{semantics::int_op_of(which)};
     const bool signed_lane{types::is_signed_integer(lane)};
-    const bool checked{a_.runtime_safety() && is_int &&
-                       ((int_op && semantics::any(semantics::runtime_checks(
-                                       *int_op, {.bits = 1, .is_signed = signed_lane}))) ||
-                        (which == builtin_t::ABS && semantics::any(semantics::runtime_checks(
-                                                        semantics::int_unary_op::ABS,
-                                                        {.bits = 1, .is_signed = signed_lane}))))};
+    const bool checked{
+        a_.runtime_safety() && is_int &&
+        ((int_op && !gir::checks::checks_of(*int_op, signed_lane).empty()) ||
+         (which == builtin_t::ABS &&
+          !gir::checks::checks_of(semantics::int_unary_op::ABS, signed_lane).empty()))};
     const auto result{a_.builder_.emit_builtin_call(
         name, std::move(call_args), *result_type, stdx::none, stdx::none, stdx::none, checked)};
     return operand{gir::value{*result, *result_type}};
@@ -1201,8 +1200,8 @@ auto math::builtin_mem(syntax::builtin_t which, gsl::span<const ref> args, const
             a_.builder_.emit_binary(gir::instruction_kind::EQ, dest->count, from->count, bool_type),
             bool_type};
         TRY(a_.guard(equal,
-                     which == syntax::builtin_t::MEMCPY ? "@memcpy with mismatched slice lengths"
-                                                        : "@memmove with mismatched slice lengths",
+                     which == syntax::builtin_t::MEMCPY ? gir::checks::MEMCPY_LENGTHS
+                                                        : gir::checks::MEMMOVE_LENGTHS,
                      src));
     }
 

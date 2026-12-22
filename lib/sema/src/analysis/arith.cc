@@ -21,6 +21,7 @@
 #include "bounded_bodies.hh"
 #include "comparison.hh"
 #include "entry.hh"
+#include "gir/checks.hh"
 #include "gir/instruction.hh"
 #include "gir/layout.hh"
 #include "gir/semantics.hh"
@@ -165,8 +166,7 @@ auto analyzer::domain_of(const types::type& t) const -> semantics::int_domain {
 
 auto arith::checks_overflow(semantics::int_op op, const types::type& t) const -> bool {
     return a_.runtime_safety() && types::is_integer(t.get_kind()) &&
-           semantics::any(semantics::runtime_checks(
-               op, {.bits = 1, .is_signed = types::is_signed_integer(t)}));
+           !gir::checks::checks_of(op, types::is_signed_integer(t)).empty();
 }
 
 auto arith::reading_binary(gsl::span<const inst_id> body, inst_id call) const
@@ -1376,9 +1376,9 @@ auto arith::unary_of(inst_id inst, tag t, const operand& operand_value) -> resul
 
         const bool checked{t == tag::neg && a_.runtime_safety() &&
                            types::is_integer(result_type.get_kind()) &&
-                           semantics::any(semantics::runtime_checks(
-                               semantics::int_unary_op::NEG,
-                               {.bits = 1, .is_signed = types::is_signed_integer(result_type)}))};
+                           !gir::checks::checks_of(semantics::int_unary_op::NEG,
+                                                   types::is_signed_integer(result_type))
+                                .empty()};
         return gir::value{a_.builder_.emit_unary(instruction_kind::NEG, v, result_type, checked),
                           result_type};
     }

@@ -22,6 +22,7 @@
 #include "ast/id.hh"
 #include "conformance.hh"
 #include "generators.hh"
+#include "gir/checks.hh"
 #include "gir/instruction.hh"
 #include "gir/segment.hh"
 #include "module/sema/error.hh"
@@ -1310,13 +1311,15 @@ auto analyzer::analyze_eval_branch(inst_id inst) -> result<operand> {
 auto analyzer::analyze_unreachable(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
     if (is_comptime()) {
-        return comp_.report(
-            u_, src, sema::error::UNREACHABLE_CODE_REACHED, "reached unreachable code");
+        return comp_.report(u_,
+                            src,
+                            sema::error::UNREACHABLE_CODE_REACHED,
+                            std::string{gir::checks::REACHED_UNREACHABLE});
     }
 
     // With safety checks, reaching it panics
     if (runtime_safety()) {
-        TRY(emit_panic("reached unreachable code", src));
+        TRY(emit_panic(gir::checks::REACHED_UNREACHABLE, src));
     } else {
         builder_.emit_unreachable();
     }

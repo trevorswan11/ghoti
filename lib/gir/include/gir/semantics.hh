@@ -125,21 +125,6 @@ fold_wide_int(int_op op, int_domain domain, const big_int& lhs, const big_int& r
 // can't hold
 [[nodiscard]] auto int_from_float(f128 value, int_domain to) -> int_result<u128>;
 
-// What generated code must check under runtime safety for an operation
-struct int_checks {
-    bool overflow{false};     // the exact result must fit the domain
-    bool division{false};     // a zero divisor, and `MIN / -1` when signed
-    bool exact{false};        // the division must leave no remainder
-    bool shift_amount{false}; // the amount must be below the width
-};
-
-[[nodiscard]] auto runtime_checks(int_op op, int_domain domain) noexcept -> int_checks;
-[[nodiscard]] auto runtime_checks(int_unary_op op, int_domain domain) noexcept -> int_checks;
-
-[[nodiscard]] constexpr auto any(int_checks checks) noexcept -> bool {
-    return checks.overflow || checks.division || checks.exact || checks.shift_amount;
-}
-
 enum class float_op : u8 {
     ADD,
     SUB,
