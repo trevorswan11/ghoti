@@ -22,6 +22,11 @@ namespace ghoti::gir {
                                        usize                      idx,
                                        const target::type_layout& layout) -> usize;
 
+// Where capture `idx` of a closure's record starts, in bytes
+[[nodiscard]] auto closure_capture_offset(const types::closure_t&    closure,
+                                          usize                      idx,
+                                          const target::type_layout& layout) -> usize;
+
 // A slice lowers to { ptr: T*, len: usize } everywhere it is constructed or indexed.
 constexpr u64 SLICE_PTR_FIELD_INDEX{0};
 constexpr u64 SLICE_LEN_FIELD_INDEX{1};

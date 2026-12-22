@@ -21,6 +21,8 @@ namespace ghoti::target {
 struct type_layout {
     usize ptr_bytes;
     usize i64_align;
+    // Every integer wider than 64 bits, which LLVM aligns as `i128`, or as its widest integer
+    usize i128_align;
     usize f64_align;
     usize f80_size;
     usize f80_align;
@@ -32,7 +34,9 @@ struct type_layout {
     [[nodiscard]] auto vector_align(u64 bits) const noexcept -> usize;
     [[nodiscard]] auto vector_size(u64 bits) const noexcept -> usize;
 
-    [[nodiscard]] static auto resolve(const llvm::DataLayout& dl) -> type_layout;
+    // Off x86 an `f80` is soft-float, stored and aligned as the 80-bit integer that holds it
+    [[nodiscard]] static auto resolve(const llvm::DataLayout& dl, const llvm::Triple& triple)
+        -> type_layout;
     [[nodiscard]] static auto resolve(const llvm::Triple& triple) -> type_layout;
     [[nodiscard]] static auto resolve(stdx::option<std::string_view> triple_str = stdx::none)
         -> type_layout;

@@ -1,10 +1,12 @@
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
 
 #include "codegen/backend.hh"
 #include "codegen/opt_level.hh"
@@ -191,27 +193,29 @@ TEST_CASE("a conversion between any float and an integer wider than 128 bits com
 }
 
 TEST_CASE("an aggregate holding an f80 keeps its layout off x86") {
-    // 32-bit Arm and RISC-V align an `i80` to 8, but sema laid the `f80` out at 16
+    // 32-bit Arm and RISC-V align the `i80` an `f80` is stored as to 8, AArch64 to 16
     constexpr std::string_view source{R"(
-        const S = struct { a: u8, b: f80, c: u8 };
-        comptime { @assert(@sizeOf(S) == 48 and @sizeOf([3]f80) == 48); }
-        export const middle = fn(s: ^S, i: usize): f80 {
-            let pair: [2]S = .{ *s, *s };
+        const S = struct {{ a: u8, b: f80, c: u8 }};
+        comptime {{ @assert(@sizeOf(S) == {} and @alignOf(S) == {} and @sizeOf([3]f80) == 48); }}
+        export const middle = fn(s: ^S, i: usize): f80 {{
+            let pair: [2]S = .{{ *s, *s }};
             return pair[i].b + @floatFromInt(f80, pair[i].c);
-        };
-        export const captured = fn(x: f80, tag: u8): f80 {
-            let add = fn(y: f80): f80 { return x + y + @floatFromInt(f80, tag); };
+        }};
+        export const captured = fn(x: f80, tag: u8): f80 {{
+            let add = fn(y: f80): f80 {{ return x + y + @floatFromInt(f80, tag); }};
             return add(x);
-        };
+        }};
     )"};
-    constexpr std::string_view padded{"{ i8, [15 x i8], i80, i8, [15 x i8] }"};
-    const auto [triple, layout]{
-        GENERATE_COPY(std::pair{"arm-unknown-linux-gnueabihf", padded},
-                      std::pair{"riscv32-unknown-linux-gnu", padded},
-                      std::pair{"aarch64-unknown-linux-gnu", std::string_view{"{ i8, i80, i8 }"}})};
-    const auto ir{emit_for(source, triple, target::opt_level::O0, false)};
+    // Packed with its padding spelled out where LLVM's own `x86_fp80` would sit at 16 instead
+    constexpr std::string_view packed{"<{ i8, [7 x i8], i80, i8, [7 x i8] }>"};
+    const auto [triple, layout, size, align]{GENERATE_COPY(
+        std::tuple{"arm-unknown-linux-gnueabihf", packed, 32, 8},
+        std::tuple{"riscv32-unknown-linux-gnu", packed, 32, 8},
+        std::tuple{"aarch64-unknown-linux-gnu", std::string_view{"{ i8, i80, i8 }"}, 48, 16})};
+    const auto program{fmt::format(source, size, align)};
+    const auto ir{emit_for(program, triple, target::opt_level::O0, false)};
     CHECK(ir.contains(layout));
-    CHECK_FALSE(emit_for(source, triple, target::opt_level::O2, true).empty());
+    CHECK_FALSE(emit_for(program, triple, target::opt_level::O2, true).empty());
 }
 
 TEST_CASE("x86 keeps its native f80 instructions") {

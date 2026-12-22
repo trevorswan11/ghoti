@@ -1,5 +1,8 @@
 #pragma once
 
+#include <string>
+#include <vector>
+
 #include <ankerl/unordered_dense.h>
 #include <gsl/pointers>
 #include <gsl/span>
@@ -59,6 +62,9 @@ class type_translator {
     [[nodiscard]] auto padded_structs() const noexcept -> const padded_struct_map& {
         return padded_structs_;
     }
+    // Where LLVM places `type`, lowered as `translated`, somewhere other than `gir::layout` does
+    [[nodiscard]] auto layout_disagreements(const types::type& type, llvm::Type* translated)
+        -> std::vector<std::string>;
 
   private:
     using type_cache_t =
@@ -87,6 +93,10 @@ class type_translator {
         -> llvm::Type*;
     auto translate_enum(const types::enum_t& e) -> llvm::Type*;
     auto translate_closure(const types::closure_t& c, const types::type& original) -> llvm::Type*;
+    // Debug builds assert that `layout_disagreements` finds none
+    auto check_layout(const types::type& type, llvm::Type* translated) -> void;
+    // `ty`'s alignment in memory: LLVM's own, raised by any `@[align(n)]` padding put in it
+    [[nodiscard]] auto memory_align_of(llvm::Type* ty) const -> u64;
 
   private:
     llvm::LLVMContext&         context_;

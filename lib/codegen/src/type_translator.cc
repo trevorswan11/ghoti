@@ -2,9 +2,13 @@
 #include "target/layout.hh"
 
 #include <algorithm>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
+#include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <gsl/span>
 #include <llvm/ADT/ArrayRef.h>
 #include <llvm/IR/DataLayout.h>
@@ -17,6 +21,7 @@
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
+#include <stdx/utility.hh>
 
 #include "codegen/c_abi.hh"
 #include "codegen/soft_f80.hh"
@@ -77,10 +82,16 @@ auto type_translator::translate(const types::type& type) -> llvm::Type* {
         return get_ptr_ty();
     case types::type_kind::NULLPTR: return get_ptr_ty();
     case types::type_kind::SLICE:   return translate_slice(type.get_data().as<types::slice>());
-    case types::type_kind::ARRAY:   return translate_array(type.get_data().as<types::array>());
-    case types::type_kind::VECTOR:  {
+    case types::type_kind::ARRAY:   {
+        auto* array_ty{translate_array(type.get_data().as<types::array>())};
+        check_layout(type, array_ty);
+        return array_ty;
+    }
+    case types::type_kind::VECTOR: {
         const auto& vec{type.get_data().as<types::vector>()};
-        return llvm::FixedVectorType::get(translate(vec.underlying), vec.len);
+        auto*       vector_ty{llvm::FixedVectorType::get(translate(vec.underlying), vec.len)};
+        check_layout(type, vector_ty);
+        return vector_ty;
     }
     case types::type_kind::STRUCT:
         return translate_struct(type.get_data().as<types::struct_t>(), type);
@@ -210,6 +221,7 @@ auto type_translator::translate_struct(const types::struct_t& s, const types::ty
         auto* int_ty{llvm::IntegerType::get(context_, *bits)};
         struct_cache_[&original]                  = int_ty;
         struct_identity_cache_[mut_invariant_key] = int_ty;
+        check_layout(original, int_ty);
         return int_ty;
     }
 
@@ -221,13 +233,15 @@ auto type_translator::translate_struct(const types::struct_t& s, const types::ty
     element_types.reserve(s.fields.size());
     for (const auto field : s.fields) { element_types.emplace_back(translate_slot(*field)); }
     set_struct_body(struct_ty, s, element_types);
+    check_layout(original, struct_ty);
     return struct_ty;
 }
 
 auto type_translator::set_struct_body(llvm::StructType*            struct_ty,
                                       const types::struct_t&       s,
                                       gsl::span<llvm::Type* const> element_types) -> void {
-    const auto       layout{target::type_layout::resolve(module_.getDataLayout())};
+    const auto layout{
+        target::type_layout::resolve(module_.getDataLayout(), module_.getTargetTriple())};
     std::vector<u64> wanted;
     wanted.reserve(element_types.size());
     for (usize i{0}; i < element_types.size(); ++i) {
@@ -243,10 +257,16 @@ auto type_translator::set_padded_body(llvm::StructType*            struct_ty,
                                       bool                         is_packed) -> void {
     const auto& dl{module_.getDataLayout()};
 
+    // A soft `f80`'s storage is aligned apart from LLVM's own `x86_fp80`, so only explicit
+    // padding in a packed struct keeps its offsets once the storage replaces it
+    const bool explicit_only{!is_packed && std::ranges::any_of(element_types, [&](llvm::Type* ty) {
+        return dl.getABITypeAlign(ty).value() != f80_storage_align(module_, ty);
+    })};
+
     std::vector<llvm::Type*> padded;
     padded_layout            layout{.field_indices = {}, .alignment = 1};
     u64                      end{0};
-    bool                     inserted_padding{false};
+    bool                     inserted_padding{explicit_only};
     const auto               pad_to{[&](u64 offset) {
         if (offset == end) { return; }
         padded.emplace_back(llvm::ArrayType::get(get_int8_ty(), offset - end));
@@ -259,7 +279,7 @@ auto type_translator::set_padded_body(llvm::StructType*            struct_ty,
         const auto natural{is_packed ? 1 : f80_storage_align(module_, elem_ty)};
         const auto wanted{std::max<u64>(natural, wanted_alignments[i])};
         const auto offset{llvm::alignTo(end, wanted)};
-        if (offset != llvm::alignTo(end, natural)) { pad_to(offset); }
+        if (explicit_only || offset != llvm::alignTo(end, natural)) { pad_to(offset); }
 
         layout.field_indices.emplace_back(static_cast<u32>(padded.size()));
         padded.emplace_back(elem_ty);
@@ -274,13 +294,17 @@ auto type_translator::set_padded_body(llvm::StructType*            struct_ty,
         natural_alignment = std::max<u64>(natural_alignment, f80_storage_align(module_, elem_ty));
     }
     const auto total{llvm::alignTo(end, layout.alignment)};
-    if (total != llvm::alignTo(end, natural_alignment)) { pad_to(total); }
+    if (explicit_only || total != llvm::alignTo(end, natural_alignment)) { pad_to(total); }
 
     if (!inserted_padding) {
         struct_ty->setBody(element_types, is_packed);
+        // An `@[align(n)]` that needed no padding still raises the alignment LLVM doesn't know
+        if (layout.alignment > natural_alignment) {
+            padded_structs_.insert_or_assign(struct_ty, std::move(layout));
+        }
         return;
     }
-    struct_ty->setBody(padded, is_packed);
+    struct_ty->setBody(padded, is_packed || explicit_only);
     padded_structs_.insert_or_assign(struct_ty, std::move(layout));
 }
 
@@ -325,6 +349,7 @@ auto type_translator::translate_union(const types::union_t& u, const types::type
         ASSERT(bits, "a bit-packed union must have an eligible, in-range layout");
         auto* int_ty{llvm::IntegerType::get(context_, *bits)};
         union_cache_[&original] = int_ty;
+        check_layout(original, int_ty);
         return int_ty;
     }
 
@@ -343,6 +368,7 @@ auto type_translator::translate_union(const types::union_t& u, const types::type
             union_ty = llvm::StructType::get(context_, llvm::ArrayRef<llvm::Type*>{union_ty});
         }
         union_cache_[&original] = union_ty;
+        check_layout(original, union_ty);
         return union_ty;
     }
 
@@ -351,6 +377,7 @@ auto type_translator::translate_union(const types::union_t& u, const types::type
     union_identity_cache_[mut_invariant_key] = union_ty;
     if (u.is_untagged) {
         set_untagged_union_body(union_ty, u);
+        check_layout(original, union_ty);
         return union_ty;
     }
     u64         max_size{0};
@@ -376,6 +403,7 @@ auto type_translator::translate_union(const types::union_t& u, const types::type
         elements.emplace_back(tagged_payload_type(max_size, max_align, most_aligned, tag_ty));
     }
     union_ty->setBody(elements);
+    check_layout(original, union_ty);
     return union_ty;
 }
 
@@ -411,8 +439,9 @@ auto type_translator::union_layout_of(const types::type& type) -> gir::union_lay
     if (const auto it{union_layouts_.find(&type)}; it != union_layouts_.end()) {
         return it->second;
     }
-    const auto layout{gir::union_layout_of(type.get_data().as<types::union_t>(),
-                                           target::type_layout::resolve(module_.getDataLayout()))};
+    const auto layout{gir::union_layout_of(
+        type.get_data().as<types::union_t>(),
+        target::type_layout::resolve(module_.getDataLayout(), module_.getTargetTriple()))};
     union_layouts_.emplace(&type, layout);
     return layout;
 }
@@ -480,6 +509,68 @@ auto type_translator::set_untagged_union_body(llvm::StructType* union_ty, const 
     union_members_.insert_or_assign(union_ty, std::move(members));
 }
 
+auto type_translator::memory_align_of(llvm::Type* ty) const -> u64 {
+    const auto natural{f80_storage_align(module_, ty)};
+    if (auto* arr{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
+        return std::max<u64>(natural, memory_align_of(arr->getElementType()));
+    }
+    const auto padded{padded_structs_.find(ty)};
+    return padded == padded_structs_.end() ? natural : std::max(natural, padded->second.alignment);
+}
+
+auto type_translator::layout_disagreements(const types::type& type, llvm::Type* translated)
+    -> std::vector<std::string> {
+    std::vector<std::string> found;
+    if (!translated->isSized()) { return found; }
+    const auto& dl{module_.getDataLayout()};
+    const auto  layout{target::type_layout::resolve(dl, module_.getTargetTriple())};
+    const auto  agree{[&](std::string_view what, u64 llvm_says, u64 ghoti_says) {
+        if (llvm_says == ghoti_says) { return; }
+        found.emplace_back(fmt::format("{}: LLVM {}, gir::layout {}", what, llvm_says, ghoti_says));
+    }};
+    agree("size", dl.getTypeAllocSize(translated).getFixedValue(), gir::size_of(type, layout));
+    agree("alignment", memory_align_of(translated), gir::align_of(type, layout));
+
+    auto* st{llvm::dyn_cast<llvm::StructType>(translated)};
+    if (!st) { return found; }
+    const auto* placed{dl.getStructLayout(st)};
+    if (const auto s{type.get_data().as_opt<types::struct_t>()}) {
+        for (u32 i{0}; i < s->fields.size(); ++i) {
+            agree(fmt::format("offset of field {}", i),
+                  placed->getElementOffset(struct_field_index(st, i)),
+                  gir::struct_field_offset(*s, i, layout));
+        }
+    } else if (const auto c{type.get_data().as_opt<types::closure_t>()}) {
+        for (u32 i{0}; i < c->captures.size(); ++i) {
+            agree(fmt::format("offset of capture {}", i),
+                  placed->getElementOffset(struct_field_index(st, i)),
+                  gir::closure_capture_offset(*c, i, layout));
+        }
+    } else if (const auto u{type.get_data().as_opt<types::union_t>()};
+               u && !u->is_untagged && st->getNumElements() == 2) {
+        const auto union_layout{union_layout_of(type)};
+        if (const auto tag{union_layout.tag.as_opt<gir::separate_tag>()}) {
+            agree("payload offset", placed->getElementOffset(1), tag->payload_offset);
+        }
+    }
+    return found;
+}
+
+auto type_translator::check_layout(const types::type& type, llvm::Type* translated) -> void {
+#ifndef NDEBUG
+    const auto found{layout_disagreements(type, translated)};
+    ASSERT(found.empty(),
+           found.empty() ? std::string{}
+                         : fmt::format("LLVM and gir::layout disagree on '{}' for '{}': {}",
+                                       type.to_string(),
+                                       module_.getTargetTriple().str(),
+                                       fmt::join(found, "; ")));
+#else
+    DISCARD(type);
+    DISCARD(translated);
+#endif
+}
+
 auto type_translator::translate_enum(const types::enum_t& e) -> llvm::Type* {
     PROFILE_FUNCTION();
     return translate(e.underlying);
@@ -495,7 +586,8 @@ auto type_translator::translate_closure(const types::closure_t& c, const types::
     auto* closure_ty{llvm::StructType::create(context_)};
     closure_cache_[&original] = closure_ty;
 
-    const auto               layout{target::type_layout::resolve(module_.getDataLayout())};
+    const auto layout{
+        target::type_layout::resolve(module_.getDataLayout(), module_.getTargetTriple())};
     std::vector<llvm::Type*> element_types;
     std::vector<u64>         wanted;
     element_types.reserve(c.captures.size());
@@ -506,6 +598,7 @@ auto type_translator::translate_closure(const types::closure_t& c, const types::
         wanted.emplace_back(gir::align_of(*capture.storage_type, layout));
     }
     set_padded_body(closure_ty, element_types, wanted, false);
+    check_layout(original, closure_ty);
     return closure_ty;
 }
 
