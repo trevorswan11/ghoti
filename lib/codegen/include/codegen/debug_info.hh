@@ -76,8 +76,9 @@ class debug_info {
     [[nodiscard]] auto declaration_of(const mod::module_t& owner, stdx::option<ast::node_id> node)
         -> declared_at;
     [[nodiscard]] auto name_of(const types::type& type) const -> std::string;
-    [[nodiscard]] auto size_bits(llvm::Type* type) const -> u64;
-    [[nodiscard]] auto align_bits(llvm::Type* type) const -> u32;
+    [[nodiscard]] auto size_bits(const types::type& type) const -> u64;
+    [[nodiscard]] auto align_bits(const types::type& type) const -> u32;
+    [[nodiscard]] auto ptr_bits() const -> u32;
 
     [[nodiscard]] auto make_type(const types::type& type) -> llvm::DIType*;
     [[nodiscard]] auto subroutine_type_of(const types::function& fn) -> llvm::DISubroutineType*;
@@ -86,7 +87,7 @@ class debug_info {
     [[nodiscard]] auto pair_of(std::string_view                           name,
                                std::pair<std::string_view, llvm::DIType*> first,
                                std::pair<std::string_view, llvm::DIType*> second,
-                               llvm::Type* translated) -> llvm::DIType*;
+                               const types::type&                         type) -> llvm::DIType*;
     [[nodiscard]] auto member(llvm::DIScope&   scope,
                               std::string_view name,
                               llvm::DIType*    type,

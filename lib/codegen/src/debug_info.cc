@@ -11,7 +11,6 @@
 #include <llvm/ADT/APSInt.h>
 #include <llvm/BinaryFormat/Dwarf.h>
 #include <llvm/IR/DIBuilder.h>
-#include <llvm/IR/DataLayout.h>
 #include <llvm/IR/DebugInfoMetadata.h>
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Metadata.h>
@@ -94,14 +93,15 @@ auto debug_info::name_of(const types::type& type) const -> std::string {
     return type.to_string(names_);
 }
 
-auto debug_info::size_bits(llvm::Type* type) const -> u64 {
-    return type->isSized() ? module_.getDataLayout().getTypeAllocSizeInBits(type) : 0;
+auto debug_info::size_bits(const types::type& type) const -> u64 {
+    return gir::size_of(type, types_.target_layout()) * 8;
 }
 
-auto debug_info::align_bits(llvm::Type* type) const -> u32 {
-    if (!type->isSized()) { return 0; }
-    return static_cast<u32>(module_.getDataLayout().getABITypeAlign(type).value() * 8);
+auto debug_info::align_bits(const types::type& type) const -> u32 {
+    return static_cast<u32>(gir::align_of(type, types_.target_layout()) * 8);
 }
+
+auto debug_info::ptr_bits() const -> u32 { return types_.ptr_bits(); }
 
 auto debug_info::define_function(llvm::Function& fn, const gir::function& from)
     -> llvm::DISubprogram& {
@@ -195,8 +195,7 @@ auto debug_info::subroutine_type_of(const types::function& fn) -> llvm::DISubrou
 }
 
 auto debug_info::pointer_to(llvm::DIType* pointee, std::string_view name) -> llvm::DIType* {
-    const auto bits{module_.getDataLayout().getPointerSizeInBits()};
-    return builder_.createPointerType(pointee, bits, 0, stdx::none, as_ref(name));
+    return builder_.createPointerType(pointee, ptr_bits(), 0, stdx::none, as_ref(name));
 }
 
 auto debug_info::member(llvm::DIScope&   scope,
@@ -219,28 +218,22 @@ auto debug_info::member(llvm::DIScope&   scope,
 auto debug_info::pair_of(std::string_view                           name,
                          std::pair<std::string_view, llvm::DIType*> first,
                          std::pair<std::string_view, llvm::DIType*> second,
-                         llvm::Type*                                translated) -> llvm::DIType* {
-    auto*                        pair{llvm::cast<llvm::StructType>(translated)};
-    const auto*                  layout{module_.getDataLayout().getStructLayout(pair)};
+                         const types::type&                         type) -> llvm::DIType* {
     auto*                        composite{builder_.createReplaceableCompositeType(
         llvm::dwarf::DW_TAG_structure_type, as_ref(name), unit_->getFile(), unit_->getFile(), 0)};
     std::vector<llvm::Metadata*> members;
-    for (u32 i{0}; const auto& [part, type] : {first, second}) {
-        auto* element{pair->getElementType(i)};
-        members.emplace_back(member(*composite,
-                                    part,
-                                    type,
-                                    layout->getElementOffsetInBits(i),
-                                    size_bits(element),
-                                    align_bits(element)));
+    // Both halves are pointer-sized, the second right after the first
+    for (u32 i{0}; const auto& [part, part_type] : {first, second}) {
+        members.emplace_back(
+            member(*composite, part, part_type, u64{i} * ptr_bits(), ptr_bits(), ptr_bits()));
         ++i;
     }
     auto* made{builder_.createStructType(unit_->getFile(),
                                          as_ref(name),
                                          unit_->getFile(),
                                          0,
-                                         size_bits(translated),
-                                         align_bits(translated),
+                                         size_bits(type),
+                                         align_bits(type),
                                          llvm::DINode::FlagZero,
                                          nullptr,
                                          builder_.getOrCreateArray(members))};
@@ -256,7 +249,7 @@ auto debug_info::make_type(const types::type& type) -> llvm::DIType* {
     case USIZE: {
         const auto encoding{types::is_signed_integer(type) ? llvm::dwarf::DW_ATE_signed
                                                            : llvm::dwarf::DW_ATE_unsigned};
-        return builder_.createBasicType(as_ref(name), size_bits(types_.translate(type)), encoding);
+        return builder_.createBasicType(as_ref(name), size_bits(type), encoding);
     }
     case BOOL: return builder_.createBasicType("bool", 8, llvm::dwarf::DW_ATE_boolean);
     case F16:
@@ -264,17 +257,14 @@ auto debug_info::make_type(const types::type& type) -> llvm::DIType* {
     case F64:
     case F80:
     case F128:
-        return builder_.createBasicType(
-            as_ref(name), size_bits(types_.translate(type)), llvm::dwarf::DW_ATE_float);
+        return builder_.createBasicType(as_ref(name), size_bits(type), llvm::dwarf::DW_ATE_float);
     case POINTER:
     case REFERENCE: {
         auto* translated{types_.translate(type)};
         // `&dyn I` and the like carry their table beside the data
         if (translated->isStructTy()) {
-            return pair_of(name,
-                           {"data", pointer_to(nullptr, "")},
-                           {"vtable", pointer_to(nullptr, "")},
-                           translated);
+            return pair_of(
+                name, {"data", pointer_to(nullptr, "")}, {"vtable", pointer_to(nullptr, "")}, type);
         }
         const auto pointee{types::pointee_of(type)};
         return pointer_to(pointee ? type_of(*pointee) : nullptr, name);
@@ -282,10 +272,8 @@ auto debug_info::make_type(const types::type& type) -> llvm::DIType* {
     case FUNCTION: {
         auto* translated{types_.translate(type)};
         if (translated->isStructTy() && types::is_erased_fn(type)) {
-            return pair_of(name,
-                           {"ctx", pointer_to(nullptr, "")},
-                           {"code", pointer_to(nullptr, "")},
-                           translated);
+            return pair_of(
+                name, {"ctx", pointer_to(nullptr, "")}, {"code", pointer_to(nullptr, "")}, type);
         }
         const auto signature{types::signature_of(type)};
         if (!translated->isPointerTy() || !signature) {
@@ -296,23 +284,20 @@ auto debug_info::make_type(const types::type& type) -> llvm::DIType* {
     case NULLPTR: return pointer_to(nullptr, name);
     case SLICE:   {
         const auto& slice{type.get_data().as<types::slice>()};
-        return pair_of(name,
-                       {"ptr", pointer_to(type_of(slice.underlying), "")},
-                       {"len",
-                        builder_.createBasicType("usize",
-                                                 module_.getDataLayout().getPointerSizeInBits(),
-                                                 llvm::dwarf::DW_ATE_unsigned)},
-                       types_.translate(type));
+        return pair_of(
+            name,
+            {"ptr", pointer_to(type_of(slice.underlying), "")},
+            {"len", builder_.createBasicType("usize", ptr_bits(), llvm::dwarf::DW_ATE_unsigned)},
+            type);
     }
     case ARRAY: {
         const auto& array{type.get_data().as<types::array>()};
-        auto*       translated{types_.translate(type)};
         auto*       element{type_of(array.underlying)};
         if (element == nullptr) { element = builder_.createUnspecifiedType("void"); }
         const auto count{array.len + (array.null_terminated ? 1 : 0)};
         return builder_.createArrayType(
-            size_bits(translated),
-            align_bits(translated),
+            size_bits(type),
+            align_bits(type),
             element,
             builder_.getOrCreateArray({static_cast<llvm::Metadata*>(
                 builder_.getOrCreateSubrange(0, static_cast<i64>(count)))}));
@@ -332,8 +317,8 @@ auto debug_info::make_type(const types::type& type) -> llvm::DIType* {
             element = builder_.createBasicType(
                 as_ref(name_of(vector.underlying)), lane->getIntegerBitWidth(), encoding);
         }
-        return builder_.createVectorType(size_bits(translated),
-                                         align_bits(translated),
+        return builder_.createVectorType(size_bits(type),
+                                         align_bits(type),
                                          element,
                                          builder_.getOrCreateArray({static_cast<llvm::Metadata*>(
                                              builder_.getOrCreateSubrange(0, vector.len))}));
@@ -343,10 +328,8 @@ auto debug_info::make_type(const types::type& type) -> llvm::DIType* {
     case ENUM:    return enum_type_of(type, type.get_data().as<types::enum_t>());
     case CLOSURE: return closure_type_of(type, type.get_data().as<types::closure_t>());
     case DYN:
-        return pair_of(name,
-                       {"data", pointer_to(nullptr, "")},
-                       {"vtable", pointer_to(nullptr, "")},
-                       types_.translate(type));
+        return pair_of(
+            name, {"data", pointer_to(nullptr, "")}, {"vtable", pointer_to(nullptr, "")}, type);
     case VOID_:
     case NORETURN: return nullptr;
     // Types with no runtime value, which a debugger can only name
@@ -357,10 +340,9 @@ auto debug_info::make_type(const types::type& type) -> llvm::DIType* {
 auto debug_info::struct_type_of(const types::type& type, const types::struct_t& s)
     -> llvm::DIType* {
     const auto name{name_of(type)};
-    auto*      translated{types_.translate(type)};
     const auto at{declaration_of(s.enclosing, s.node)};
-    const auto size{size_bits(translated)};
-    const auto align{align_bits(translated)};
+    const auto size{size_bits(type)};
+    const auto align{align_bits(type)};
 
     // A struct may hold a pointer to itself, which reads this before its members are known
     auto* composite{builder_.createReplaceableCompositeType(llvm::dwarf::DW_TAG_structure_type,
@@ -379,11 +361,11 @@ auto debug_info::struct_type_of(const types::type& type, const types::struct_t& 
     std::vector<llvm::Metadata*> members;
     if (s.is_bit_packed()) {
         // Each field is a run of bits of the backing integer, from its least significant bit
-        const auto ptr_bits{module_.getDataLayout().getPointerSizeInBits()};
+        const auto ptr_width{ptr_bits()};
         for (usize i{0}; i < s.fields.size(); ++i) {
             const auto field{s.fields[i]};
             if (!field) { continue; }
-            const auto bits{types::packed_field_bits(*field, ptr_bits)};
+            const auto bits{types::packed_field_bits(*field, ptr_width)};
             if (!bits || *bits == 0) { continue; }
             members.emplace_back(
                 builder_.createBitFieldMemberType(composite,
@@ -391,26 +373,24 @@ auto debug_info::struct_type_of(const types::type& type, const types::struct_t& 
                                                   at.file,
                                                   at.line,
                                                   *bits,
-                                                  types::packed_field_offset(s, i, ptr_bits),
+                                                  types::packed_field_offset(s, i, ptr_width),
                                                   0,
                                                   llvm::DINode::FlagZero,
                                                   type_of(*field)));
         }
-    } else if (auto* fields{llvm::dyn_cast<llvm::StructType>(translated)}) {
-        const auto* layout{module_.getDataLayout().getStructLayout(fields)};
+    } else {
+        const auto layout{types_.target_layout()};
         for (usize i{0}; i < s.fields.size(); ++i) {
             const auto field{s.fields[i]};
             if (!field) { continue; }
             auto* field_type{type_of(*field)};
             if (field_type == nullptr) { continue; }
-            const auto index{types_.struct_field_index(translated, static_cast<u32>(i))};
-            auto*      element{fields->getElementType(index)};
             members.emplace_back(member(*composite,
                                         field_name(i),
                                         field_type,
-                                        layout->getElementOffsetInBits(index),
-                                        size_bits(element),
-                                        align_bits(element)));
+                                        gir::struct_field_offset(s, i, layout) * 8,
+                                        size_bits(*field),
+                                        align_bits(*field)));
         }
     }
 
@@ -437,7 +417,7 @@ auto debug_info::overlay_of(const types::type&    type,
     // Only the union whose name this is can be reached from inside it
     if (name == name_of(type)) { made_.insert_or_assign(&type, composite); }
 
-    const auto                   ptr_bits{module_.getDataLayout().getPointerSizeInBits()};
+    const auto                   ptr_width{ptr_bits()};
     std::vector<llvm::Metadata*> members;
     for (usize i{0}; i < u.fields.size(); ++i) {
         const auto field{u.fields[i]};
@@ -447,7 +427,7 @@ auto debug_info::overlay_of(const types::type&    type,
         const std::string field_name{i < u.field_names.size() ? std::string{u.field_names[i]}
                                                               : fmt::format("{}", i)};
         if (u.is_bit_packed()) {
-            const auto bits{types::packed_field_bits(*field, ptr_bits)};
+            const auto bits{types::packed_field_bits(*field, ptr_width)};
             if (!bits || *bits == 0) { continue; }
             members.emplace_back(builder_.createBitFieldMemberType(composite,
                                                                    field_name,
@@ -460,9 +440,8 @@ auto debug_info::overlay_of(const types::type&    type,
                                                                    field_type));
             continue;
         }
-        auto* translated{types_.translate(*field)};
-        members.emplace_back(member(
-            *composite, field_name, field_type, 0, size_bits(translated), align_bits(translated)));
+        members.emplace_back(
+            member(*composite, field_name, field_type, 0, size_bits(*field), align_bits(*field)));
     }
 
     auto* made{builder_.createUnionType(at.file,
@@ -478,9 +457,8 @@ auto debug_info::overlay_of(const types::type&    type,
 
 auto debug_info::union_type_of(const types::type& type, const types::union_t& u) -> llvm::DIType* {
     const auto name{name_of(type)};
-    auto*      translated{types_.translate(type)};
-    const auto size{size_bits(translated)};
-    const auto align{align_bits(translated)};
+    const auto size{size_bits(type)};
+    const auto align{align_bits(type)};
     if (u.is_untagged || u.is_c_abi || u.is_bit_packed()) {
         return overlay_of(type, u, name, size, align);
     }
@@ -539,9 +517,8 @@ auto debug_info::union_type_of(const types::type& type, const types::union_t& u)
 
 auto debug_info::enum_type_of(const types::type& type, const types::enum_t& e) -> llvm::DIType* {
     const auto name{name_of(type)};
-    auto*      translated{types_.translate(type)};
     const auto at{declaration_of(e.enclosing, e.node)};
-    const auto bits{static_cast<u32>(size_bits(translated))};
+    const auto bits{static_cast<u32>(size_bits(type))};
     const bool is_signed{types::is_signed_integer(e.underlying)};
 
     std::vector<llvm::Metadata*> variants;
@@ -557,7 +534,7 @@ auto debug_info::enum_type_of(const types::type& type, const types::enum_t& e) -
                                           at.file,
                                           at.line,
                                           bits,
-                                          align_bits(translated),
+                                          align_bits(type),
                                           builder_.getOrCreateArray(variants),
                                           type_of(e.underlying));
 }
@@ -565,9 +542,8 @@ auto debug_info::enum_type_of(const types::type& type, const types::enum_t& e) -
 auto debug_info::closure_type_of(const types::type& type, const types::closure_t& c)
     -> llvm::DIType* {
     const auto name{name_of(type)};
-    auto*      translated{llvm::cast<llvm::StructType>(types_.translate(type))};
-    const auto size{size_bits(translated)};
-    const auto align{align_bits(translated)};
+    const auto size{size_bits(type)};
+    const auto align{align_bits(type)};
     auto*      composite{builder_.createReplaceableCompositeType(llvm::dwarf::DW_TAG_structure_type,
                                                                  as_ref(name),
                                                                  unit_->getFile(),
@@ -579,20 +555,18 @@ auto debug_info::closure_type_of(const types::type& type, const types::closure_t
     made_.insert_or_assign(&type, composite);
 
     // What the closure captured, as it keeps each: a copy or a reference
-    const auto*                  layout{module_.getDataLayout().getStructLayout(translated)};
+    const auto                   layout{types_.target_layout()};
     std::vector<llvm::Metadata*> members;
     for (usize i{0}; i < c.captures.size(); ++i) {
         const auto& capture{c.captures[i]};
         auto*       capture_type{type_of(*capture.storage_type)};
         if (capture_type == nullptr) { continue; }
-        const auto index{types_.struct_field_index(translated, static_cast<u32>(i))};
-        auto*      element{translated->getElementType(index)};
         members.emplace_back(member(*composite,
                                     capture.name,
                                     capture_type,
-                                    layout->getElementOffsetInBits(index),
-                                    size_bits(element),
-                                    align_bits(element)));
+                                    gir::closure_capture_offset(c, i, layout) * 8,
+                                    size_bits(*capture.storage_type),
+                                    align_bits(*capture.storage_type)));
     }
     auto* made{builder_.createStructType(unit_->getFile(),
                                          as_ref(name),

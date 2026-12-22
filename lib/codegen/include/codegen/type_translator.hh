@@ -56,6 +56,11 @@ class type_translator {
         -> llvm::Type*;
     // How the tagged union `type` is laid out, worked out once per type
     [[nodiscard]] auto union_layout_of(const types::type& type) -> gir::union_layout;
+    // The target's layout table: the module's triple, or the host's while it has none
+    [[nodiscard]] auto target_layout() const -> target::type_layout;
+    [[nodiscard]] auto ptr_bits() const -> u32 {
+        return static_cast<u32>(target_layout().ptr_bytes * 8);
+    }
     [[nodiscard]] auto union_members() const noexcept -> const union_member_map& {
         return union_members_;
     }
@@ -79,12 +84,18 @@ class type_translator {
     auto translate_struct(const types::struct_t& s, const types::type& original) -> llvm::Type*;
     auto set_struct_body(llvm::StructType*            struct_ty,
                          const types::struct_t&       s,
+                         const types::type&           original,
                          gsl::span<llvm::Type* const> element_types) -> void;
-    // Lays `element_types` out at the offsets sema gave them (`wanted_alignments`, `@[align(n)]`
-    // included) wherever LLVM's own alignment would put them elsewhere
+    // Where `gir::layout` puts an aggregate's elements, and its whole size and alignment
+    struct placement {
+        gsl::span<const u64> offsets;
+        u64                  size;
+        u64                  alignment;
+    };
+    // Lays `element_types` out at `gir::layout`'s offsets, padding where LLVM's would differ
     auto set_padded_body(llvm::StructType*            struct_ty,
                          gsl::span<llvm::Type* const> element_types,
-                         gsl::span<const u64>         wanted_alignments,
+                         const placement&             wanted,
                          bool                         is_packed) -> void;
     auto translate_union(const types::union_t& u, const types::type& original) -> llvm::Type*;
     auto set_untagged_union_body(llvm::StructType* union_ty, const types::union_t& u) -> void;
