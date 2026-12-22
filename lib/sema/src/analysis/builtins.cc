@@ -24,6 +24,7 @@
 #include "dyn.hh"
 #include "entry.hh"
 #include "generators.hh"
+#include "gir/checks.hh"
 #include "gir/entry.hh"
 #include "gir/function.hh"
 #include "gir/instruction.hh"
@@ -1523,7 +1524,7 @@ auto analyzer::runtime_assert(gsl::span<const ref> args, const source& src, bool
     const auto checked{TRY(condition(cond, src))};
     auto&      text_type{ctx.get_slice(types::mut::CONSTANT, false, ctx.get_int(8, false))};
     const auto message{
-        text.value_or(verify ? std::string_view{"verification failed"} : "assertion failed")};
+        text.value_or(verify ? gir::checks::VERIFICATION_FAILED : gir::checks::ASSERTION_FAILED)};
     const auto pass{new_segment()};
     const auto fail{new_segment()};
     builder_.emit_cond_goto(checked, pass, fail);
@@ -2030,7 +2031,7 @@ auto analyzer::builtin_panic(gsl::span<const ref> args, const source& src) -> re
     }
 
     if (args.empty()) {
-        TRY(emit_panic("panic", src));
+        TRY(emit_panic(gir::checks::PANIC, src));
         return void_value();
     }
     if (const auto text{string_literal(mod(), args, 0)}) {

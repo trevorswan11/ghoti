@@ -18,6 +18,7 @@
 #include "ast/expression.hh"
 #include "ast/id.hh"
 #include "dyn.hh"
+#include "gir/checks.hh"
 #include "gir/instruction.hh"
 #include "gir/layout.hh"
 #include "gir/semantics.hh"
@@ -1516,7 +1517,7 @@ auto analyzer::int_cast_guard(const gir::value& value, const types::type& target
                    scalar_bool);
     }
 
-    return guard(*ok, "integer value out of range for target type", src);
+    return guard(*ok, gir::checks::INT_OUT_OF_RANGE, src);
 }
 
 auto analyzer::align_cast_guard(stdx::option<gir::value> ptr,
@@ -1555,7 +1556,7 @@ auto analyzer::align_cast_guard(stdx::option<gir::value> ptr,
                               usize_type}};
     const auto ok{gir::value{
         builder_.emit_binary(instruction_kind::EQ, low, usize_constant(0), bool_type), bool_type}};
-    return guard(ok, "incorrect alignment", src);
+    return guard(ok, gir::checks::INCORRECT_ALIGNMENT, src);
 }
 
 auto analyzer::enum_cast_guard(const operand&    cast,
@@ -1607,7 +1608,7 @@ auto analyzer::packed_fields_guard(const place& whole, const source& src) -> res
             const gir::value set{
                 builder_.emit_binary(instruction_kind::NE, address, usize_constant(0), bool_type),
                 bool_type};
-            TRY(guard(set, "null reference", src));
+            TRY(guard(set, gir::checks::NULL_REFERENCE, src));
         }
     }
 
@@ -1641,7 +1642,7 @@ auto analyzer::enum_value_guard(const gir::value& value, const source& src) -> r
                       : eq);
     }
 
-    return guard(*ok, "invalid enum value", src);
+    return guard(*ok, gir::checks::INVALID_ENUM_VALUE, src);
 }
 
 } // namespace ghoti::sema::analysis

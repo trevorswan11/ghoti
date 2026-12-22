@@ -32,6 +32,7 @@
 #include "codegen/aggregate_copy.hh"
 #include "codegen/debug_info.hh"
 #include "codegen/type_translator.hh"
+#include "gir/checks.hh"
 #include "gir/const_value.hh"
 #include "gir/function.hh"
 #include "gir/instruction.hh"
@@ -283,11 +284,12 @@ class llvm_lowering {
     // that width becomes the width itself, so it still reads as out of range
     auto fit_shift_amount(llvm::Value* value, llvm::Value* amount, bool amount_signed)
         -> llvm::Value*;
-    // A zero divisor, and `MIN / -1` when signed, panic under runtime safety
-    auto emit_division_guards(const gir::instruction& inst,
-                              llvm::Value*            lhs,
-                              llvm::Value*            rhs,
-                              bool                    is_signed) -> void;
+    // Panics if any of `checks` fails, `rhs` being null for an operation that takes one operand
+    auto emit_checks(gsl::span<const gir::checks::check> checks,
+                     const gir::instruction&             inst,
+                     llvm::Value*                        lhs,
+                     llvm::Value*                        rhs,
+                     bool                                is_signed) -> void;
     auto emit_checked_arith(const gir::instruction& inst,
                             llvm::Value*            lhs,
                             llvm::Value*            rhs,

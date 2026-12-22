@@ -22,6 +22,7 @@
 #include "attributes.hh"
 #include "callables.hh"
 #include "decls.hh"
+#include "gir/checks.hh"
 #include "gir/function.hh"
 #include "gir/instruction.hh"
 #include "gir/layout.hh"
@@ -1337,8 +1338,10 @@ auto analyzer::memory_element(const operand& object, ref index_ref, const source
     const auto small{number ? number->to_u128() : stdx::none};
     if (!small) { return comp_.needs_runtime(u_, src); }
     if (*small >= view->len) {
-        return comp_.report(
-            u_, src, sema::error::COMPTIME_EVALUATION_FAILED, "index out of bounds");
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            std::string{gir::checks::INDEX_OUT_OF_BOUNDS});
     }
 
     auto element{heap_bytes{*this}.view_element(*view, static_cast<u64>(*small))};
@@ -1488,8 +1491,10 @@ auto analyzer::pointee_elem_place(const comptime_place& p, ref index_ref, const 
                             std::string{ASSIGN_NOT_FOLDABLE});
     }
     if (!index->is_zero()) {
-        return comp_.report(
-            u_, src, sema::error::COMPTIME_EVALUATION_FAILED, "index out of bounds");
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            std::string{gir::checks::INDEX_OUT_OF_BOUNDS});
     }
     return operand{p};
 }
@@ -1531,8 +1536,10 @@ auto analyzer::comptime_elem_place(const comptime_place& p, ref index_ref, const
     const u64 len{arr ? arr->len : vec->len};
     auto&     elem{arr ? arr->underlying : vec->underlying};
     if (*small < 0 || *small >= static_cast<i128>(len)) {
-        return comp_.report(
-            u_, src, sema::error::COMPTIME_EVALUATION_FAILED, "index out of bounds");
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            std::string{gir::checks::INDEX_OUT_OF_BOUNDS});
     }
 
     auto inner{p};

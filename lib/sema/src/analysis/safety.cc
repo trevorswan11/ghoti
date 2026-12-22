@@ -9,6 +9,7 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "gir/checks.hh"
 #include "gir/instruction.hh"
 #include "module/sema/error.hh"
 #include "reflection.hh"
@@ -74,7 +75,7 @@ auto analyzer::check_excluded(const ranged_field& field,
                                                bool_type),
                           bool_type};
     }()};
-    return guard(ok, fmt::format("value excluded by field '{}'", field.name), src);
+    return guard(ok, gir::checks::excluded_value(field.name), src);
 }
 
 auto analyzer::checked_field(types::type&   type,
@@ -233,7 +234,7 @@ auto analyzer::check_not_null(const gir::value& ptr, const source& src) -> resul
     const auto pass{new_segment()};
     builder_.emit_cond_goto(gir::value{is_null, bool_type}, fail, pass);
     switch_to(fail);
-    TRY(emit_panic("dereference of null pointer", src));
+    TRY(emit_panic(gir::checks::NULL_DEREFERENCE, src));
     switch_to(pass);
     return {};
 }
@@ -243,9 +244,7 @@ auto analyzer::check_active_field(const gir::value& union_address,
                                   std::string_view  name,
                                   const source&     src) -> result<void> {
     if (!runtime_safety()) { return {}; }
-    return guard(is_active_variant(union_address, field),
-                 fmt::format("accessed inactive union field '{}'", name),
-                 src);
+    return guard(is_active_variant(union_address, field), gir::checks::inactive_field(name), src);
 }
 
 } // namespace ghoti::sema::analysis

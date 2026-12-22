@@ -440,30 +440,6 @@ auto fold_int_unary(int_unary_op op, int_domain domain, u128 value) -> int_resul
     return v;
 }
 
-auto runtime_checks(int_op op, int_domain) noexcept -> int_checks {
-    switch (op) {
-    case int_op::ADD:
-    case int_op::SUB:
-    case int_op::MUL:       return {.overflow = true};
-    case int_op::DIV:
-    case int_op::REM:
-    case int_op::DIV_FLOOR:
-    case int_op::MOD:       return {.division = true};
-    case int_op::DIV_EXACT: return {.division = true, .exact = true};
-    case int_op::SHL:
-    case int_op::SHR:       return {.shift_amount = true};
-    default:                return {};
-    }
-}
-
-auto runtime_checks(int_unary_op op, int_domain domain) noexcept -> int_checks {
-    switch (op) {
-    case int_unary_op::NEG:
-    case int_unary_op::ABS: return {.overflow = domain.is_signed};
-    default:                return {};
-    }
-}
-
 auto float_op_of(syntax::token_type_t token) noexcept -> stdx::option<float_op> {
     using tt = syntax::token_type_t;
     switch (token) {
