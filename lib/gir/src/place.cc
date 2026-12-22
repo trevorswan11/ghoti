@@ -1,6 +1,8 @@
 #include "gir/place.hh"
 
 #include <algorithm>
+#include <iterator>
+#include <limits>
 #include <ranges>
 #include <utility>
 #include <vector>
@@ -25,15 +27,16 @@ namespace ghoti::gir {
 
 namespace {
 
-// Where an instruction is: its segment's index and its index there
+// Where an instruction is: its segment's index and its place in the segment's order
 struct position {
     usize seg;
-    usize at;
+    u64   at;
 
     [[nodiscard]] auto operator==(const position&) const -> bool = default;
 };
 
-[[nodiscard]] auto key_of(position p) -> u64 { return (static_cast<u64>(p.seg) << 32U) | p.at; }
+// How far apart a segment's instructions are numbered, leaving room to insert between them
+constexpr u64 POSITION_GAP{u64{1} << 32U};
 
 // Part of a slot: the constant indices from its base, anything under them included
 struct region {
@@ -126,14 +129,12 @@ class placer {
     placer(function& fn, placement_options options) : fn_{fn}, options_{options} {}
 
     auto run() -> void {
-        usize budget{0};
-        for (const auto seg : fn_.get_segments()) { budget += seg->size(); }
-        for (usize round{0}; round <= budget; ++round) {
-            index();
-            if (!rewrite_one()) { break; }
-        }
+        if (!has_candidate()) { return; }
+        dominators();
         index();
-        if (options_.result_slot && place_returned_slot()) { index(); }
+        // A rewrite may free up a copy before it, so passes run until one rewrites nothing
+        while (rewrite_all()) {}
+        if (options_.result_slot) { place_returned_slot(); }
         drop_self_copies();
     }
 
@@ -141,8 +142,27 @@ class placer {
     [[nodiscard]] auto segments() -> std::vector<gsl::not_null<segment*>>& {
         return fn_.get_segments();
     }
-    [[nodiscard]] auto at(position p) -> instruction& {
-        return *segments()[p.seg]->get_instructions()[p.at];
+    [[nodiscard]] auto at(position p) const -> instruction& {
+        return *fn_.get_segments()[p.seg]->get_instructions()[offset_of(p)];
+    }
+
+    // Where in its segment's list the instruction at `p`, or else the first one after it, is
+    [[nodiscard]] auto offset_of(position p) const -> usize {
+        const auto& keys{keys_[p.seg]};
+        return static_cast<usize>(std::ranges::lower_bound(keys, p.at) - keys.begin());
+    }
+
+    [[nodiscard]] static auto is_candidate(const instruction& inst) -> bool {
+        return inst.result && inst.type && is_placeable(*inst.type) &&
+               (inst.kind == instruction_kind::LOAD ||
+                (inst.kind == instruction_kind::CALL && !inst.call_modifier));
+    }
+
+    [[nodiscard]] auto has_candidate() -> bool {
+        return std::ranges::any_of(segments(), [](const auto seg) {
+            return std::ranges::any_of(seg->get_instructions(),
+                                       [](const auto inst) { return is_candidate(*inst); });
+        });
     }
 
     // The alloca or result slot an address points into, through element pointers and casts
@@ -179,22 +199,21 @@ class placer {
         return region{.base = from, .steps = std::move(steps)};
     }
 
+    // Numbers every instruction and records what each defines and uses
     auto index() -> void {
         defs_.clear();
         def_inst_.clear();
         derived_.clear();
         accesses_.clear();
         users_.clear();
-        escaped_.clear();
         auto& segs{segments()};
+        keys_.assign(segs.size(), {});
         for (usize s{0}; s < segs.size(); ++s) {
             const auto& insts{segs[s]->get_instructions()};
+            keys_[s].reserve(insts.size());
             for (usize i{0}; i < insts.size(); ++i) {
-                const auto& inst{*insts[i]};
-                if (inst.result && inst.kind != instruction_kind::STORE) {
-                    defs_.insert_or_assign(*inst.result, position{s, i});
-                    def_inst_.insert_or_assign(*inst.result, &inst);
-                }
+                keys_[s].emplace_back((i + 1) * POSITION_GAP);
+                note_definition(*insts[i], position{s, keys_[s].back()});
             }
         }
 
@@ -218,17 +237,40 @@ class placer {
         for (usize s{0}; s < segs.size(); ++s) {
             const auto& insts{segs[s]->get_instructions()};
             for (usize i{0}; i < insts.size(); ++i) {
-                for_each_use(*insts[i], [&](local_id id, use_kind how) {
-                    users_[id].emplace_back(position{s, i});
-                    const auto base{base_of(id)};
-                    if (!base || how == use_kind::ADDRESS) { return; }
-                    accesses_[*base].emplace_back(
-                        access{.where = {s, i}, .through = id, .escapes = how == use_kind::ESCAPE});
-                    if (how == use_kind::ESCAPE) { escaped_.insert(*base); }
-                });
+                note_uses(*insts[i], position{s, keys_[s][i]});
             }
         }
-        dominators();
+    }
+
+    auto note_definition(const instruction& inst, position p) -> void {
+        if (!inst.result || inst.kind == instruction_kind::STORE) { return; }
+        defs_.insert_or_assign(*inst.result, p);
+        def_inst_.insert_or_assign(*inst.result, &inst);
+    }
+
+    auto note_uses(const instruction& inst, position p) -> void {
+        for_each_use(inst, [&](local_id id, use_kind how) {
+            users_[id].emplace_back(p);
+            const auto base{base_of(id)};
+            if (!base || how == use_kind::ADDRESS) { return; }
+            accesses_[*base].emplace_back(
+                access{.where = p, .through = id, .escapes = how == use_kind::ESCAPE});
+        });
+    }
+
+    auto forget_uses(const instruction& inst, position p) -> void {
+        for_each_use(inst, [&](local_id id, use_kind) {
+            std::erase(users_[id], p);
+            if (const auto base{base_of(id)}) {
+                std::erase_if(accesses_[*base], [&](const access& a) { return a.where == p; });
+            }
+        });
+    }
+
+    // Whether anything but a load, a store or an address into it takes `slot`'s address
+    [[nodiscard]] auto escapes(local_id slot) const -> bool {
+        const auto found{accesses_.find(slot)};
+        return found != accesses_.end() && std::ranges::any_of(found->second, &access::escapes);
     }
 
     // Each segment's immediate dominator, by the iterative algorithm over reverse postorder
@@ -386,72 +428,126 @@ class placer {
     }
 
     auto erase(position p) -> void {
+        const auto  offset{static_cast<idiff>(offset_of(p))};
+        const auto& inst{at(p)};
+        forget_uses(inst, p);
+        if (inst.result && inst.kind != instruction_kind::STORE) {
+            defs_.erase(*inst.result);
+            def_inst_.erase(*inst.result);
+        }
         auto& insts{segments()[p.seg]->get_instructions()};
-        insts.erase(insts.begin() + static_cast<idiff>(p.at));
+        insts.erase(insts.begin() + offset);
+        keys_[p.seg].erase(keys_[p.seg].begin() + offset);
     }
 
-    auto insert(position p, instruction& inst) -> void {
-        auto& insts{segments()[p.seg]->get_instructions()};
-        insts.insert(insts.begin() + static_cast<idiff>(p.at), &inst);
+    // The position before the instruction at `before`
+    [[nodiscard]] auto prior(position before) const -> u64 {
+        const auto offset{offset_of(before)};
+        return offset == 0 ? 0 : keys_[before.seg][offset - 1];
+    }
+
+    // Puts `insts` just before the instruction at `before`, in order
+    auto insert(position before, gsl::span<const gsl::not_null<instruction*>> insts) -> void {
+        const auto from{prior(before)};
+        const auto step{(before.at - from) / (insts.size() + 1)};
+        ASSERT(step > 0, "room was made for what is inserted");
+        auto&      list{segments()[before.seg]->get_instructions()};
+        auto&      keys{keys_[before.seg]};
+        const auto offset{static_cast<idiff>(offset_of(before))};
+        list.insert(list.begin() + offset, insts.begin(), insts.end());
+        std::vector<u64> made;
+        for (usize i{0}; i < insts.size(); ++i) { made.emplace_back(from + (step * (i + 1))); }
+        keys.insert(keys.begin() + offset, made.begin(), made.end());
+
+        for (usize i{0}; i < insts.size(); ++i) {
+            const auto&    inst{*insts[i]};
+            const position p{before.seg, made[i]};
+            note_definition(inst, p);
+            if (derives(inst) && inst.result) {
+                if (const auto base{base_of(inst.operands[0].local())}) {
+                    derived_.insert_or_assign(*inst.result, *base);
+                }
+            }
+            note_uses(inst, p);
+        }
+    }
+
+    // Whether `address` can be remade before `before`: if not, everything is numbered afresh
+    [[nodiscard]] auto has_room(position before, local_id address) -> bool {
+        const auto needed{constant_path(address)->size() + 2};
+        if (before.at - prior(before) > needed) { return true; }
+        index();
+        renumbered_ = true;
+        return false;
     }
 
     // `address` remade just before `before`, with its base alloca moved there if it comes later
-    auto address_at(const instruction& before, local_id address) -> local_id {
+    auto address_at(position before, local_id address) -> local_id {
         const auto path{*constant_path(address)};
         const auto base{*base_of(address)};
-        if (base.is_alloca() && !dominates(defs_.at(base), position_of(before))) {
-            const auto def{defs_.at(base)};
-            auto&      alloca{at(def)};
-            erase(def);
-            index();
-            insert(position_of(before), alloca);
-            index();
-        }
+        auto&      arena{segments()[before.seg]->arena()};
 
-        auto  at_point{position_of(before)};
-        auto& arena{segments()[at_point.seg]->arena()};
-        auto  made{base};
+        std::vector<gsl::not_null<instruction*>> made;
+        if (base.is_alloca() && !dominates(defs_.at(base), before)) {
+            const auto def{defs_.at(base)};
+            made.emplace_back(&at(def));
+            erase(def);
+        }
+        auto from{base};
         for (const auto step : path) {
             auto copy{*step};
             copy.result = fn_.next_local_id();
             const auto operands{arena.make_span<value>(step->operands.size())};
             std::ranges::copy(step->operands, operands.begin());
-            operands[0].data = made;
+            operands[0].data = from;
             copy.operands    = gsl::span<value>{operands.data(), operands.size()};
-            insert(at_point, *arena.make<instruction>(copy));
-            ++at_point.at;
-            made = *copy.result;
+            made.emplace_back(arena.make<instruction>(copy));
+            from = *copy.result;
         }
-        index();
-        return made;
+        if (!made.empty()) { insert(before, made); }
+        return from;
     }
 
-    [[nodiscard]] auto position_of(const instruction& inst) -> position {
-        auto& segs{segments()};
-        for (usize s{0}; s < segs.size(); ++s) {
-            const auto& insts{segs[s]->get_instructions()};
-            for (usize i{0}; i < insts.size(); ++i) {
-                if (insts[i].get() == &inst) { return position{s, i}; }
-            }
-        }
-        UNREACHABLE("an instruction the placer moves is in its function");
-    }
-
-    // Every use of `from` uses `to` instead
+    // Every use of `from` uses `to` instead, which no `asm` output does as it fits a register
     auto replace(local_id from, local_id to) -> void {
-        for (const auto seg : segments()) {
-            for (const auto inst : seg->get_instructions()) {
-                for (auto& operand : inst->operands) {
-                    if (operand.is_local() && operand.local() == from) { operand.data = to; }
+        const auto rename{[&](value& v) {
+            if (v.is_local() && v.local() == from) { v.data = to; }
+        }};
+        const auto base{*base_of(to)};
+
+        // What is computed from `from` points into the new slot too
+        std::vector<local_id> work{from};
+        while (!work.empty()) {
+            const auto id{work.back()};
+            work.pop_back();
+            const auto found{users_.find(id)};
+            if (found == users_.end()) { continue; }
+            for (const auto p : found->second) {
+                const auto& user{at(p)};
+                if (!derives(user) || !user.result || !user.operands[0].is_local() ||
+                    user.operands[0].local() != id) {
+                    continue;
                 }
-                if (inst->kind == instruction_kind::STORE && inst->result == from) {
-                    inst->result = to;
-                }
-                if (inst->destination && inst->destination->is_local() &&
-                    inst->destination->local() == from) {
-                    inst->destination->data = to;
-                }
+                derived_.insert_or_assign(*user.result, base);
+                work.emplace_back(*user.result);
             }
+        }
+
+        auto users{std::exchange(users_[from], {})};
+        for (const auto p : users) {
+            auto& inst{at(p)};
+            for (auto& operand : inst.operands) { rename(operand); }
+            if (inst.kind == instruction_kind::STORE && inst.result == from) { inst.result = to; }
+            if (inst.destination) { rename(*inst.destination); }
+        }
+        auto& gained{users_[to]};
+        gained.insert(gained.end(), users.begin(), users.end());
+
+        auto  moved{std::exchange(accesses_[from], {})};
+        auto& accesses{accesses_[base]};
+        for (auto& a : moved) {
+            if (a.through == from) { a.through = to; }
+            accesses.emplace_back(a);
         }
     }
 
@@ -462,14 +558,32 @@ class placer {
                is_placeable(sig->return_type) && types::is_same_unqualified(sig->return_type, type);
     }
 
+    // The `ret` at `p` hands back what the result slot holds
+    auto return_nothing(position p) -> void {
+        auto& ret{at(p)};
+        forget_uses(ret, p);
+        ret.operands = {};
+    }
+
+    // `call` writes its result through `address` instead of handing it back
+    auto write_through(position p, local_id address) -> void {
+        auto& call{at(p)};
+        forget_uses(call, p);
+        defs_.erase(*call.result);
+        def_inst_.erase(*call.result);
+        call.destination = value{address, *call.type};
+        call.result      = stdx::none;
+        note_uses(call, p);
+    }
+
     // The result slot, made with each `ret` of a value storing that value there first
     auto result_slot() -> local_id {
         if (const auto slot{fn_.get_result_slot()}) { return *slot; }
         const auto slot{fn_.make_result_slot()};
-        for (const auto seg : segments()) {
-            auto& insts{seg->get_instructions()};
-            if (insts.empty()) { continue; }
-            auto& ret{*insts.back()};
+        for (usize s{0}; s < segments().size(); ++s) {
+            const auto seg{segments()[s]};
+            if (seg->get_instructions().empty()) { continue; }
+            auto& ret{*seg->get_instructions().back()};
             if (ret.kind != instruction_kind::RET || ret.operands.empty()) { continue; }
             const auto              returned{ret.operands[0]};
             const instruction_draft store{
@@ -481,9 +595,11 @@ class placer {
                 .scope          = ret.scope,
                 .is_initializer = true,
             };
-            auto& arena{seg->arena()};
-            insts.insert(insts.end() - 1, arena.make<instruction>(store.settle(arena)));
-            ret.operands = {};
+            const position at_ret{s, keys_[s].back()};
+            return_nothing(at_ret);
+            auto&               arena{seg->arena()};
+            const gsl::not_null made{arena.make<instruction>(store.settle(arena))};
+            insert(at_ret, {&made, 1});
         }
         return slot;
     }
@@ -506,31 +622,27 @@ class placer {
         return into && base_of(*into) && constant_path(*into).has_value();
     }
 
-    auto rewrite_one() -> bool {
-        auto& segs{segments()};
-        for (usize s{0}; s < segs.size(); ++s) {
-            const auto& insts{segs[s]->get_instructions()};
-            for (usize i{0}; i < insts.size(); ++i) {
-                const auto& inst{*insts[i]};
-                if (!inst.result || !inst.type || !is_placeable(*inst.type)) { continue; }
-                if (inst.kind == instruction_kind::CALL && !inst.call_modifier &&
-                    place_call(position{s, i})) {
-                    return true;
-                }
-                if (inst.kind == instruction_kind::LOAD && place_load(position{s, i})) {
-                    return true;
-                }
+    // Tries each copy once, saying whether any was rewritten
+    auto rewrite_all() -> bool {
+        bool changed{false};
+        for (usize s{0}; s < keys_.size(); ++s) {
+            for (position p{s, 0}; offset_of(p) < keys_[s].size(); ++p.at) {
+                p.at = keys_[s][offset_of(p)];
+                const auto& inst{at(p)};
+                if (!is_candidate(inst)) { continue; }
+                changed |= inst.kind == instruction_kind::CALL ? place_call(p) : place_load(p);
+                if (std::exchange(renumbered_, false)) { return true; }
             }
         }
-        return false;
+        return changed;
     }
 
     // `%v = call f()` whose only use initializes a fresh place or is returned
     auto place_call(position p) -> bool {
-        auto&      call{at(p)};
-        const auto user{only_user(*call.result)};
+        const auto& call{at(p)};
+        const auto  user{only_user(*call.result)};
         if (!user) { return false; }
-        auto& use{at(*user)};
+        const auto& use{at(*user)};
 
         if (use.kind == instruction_kind::RET && may_return_placed(*call.type)) {
             // Nothing the call reads or anything before it touches the result slot
@@ -538,10 +650,8 @@ class placer {
                 slot && !fresh_at(region{.base = *slot, .steps = {}}, *user, p)) {
                 return false;
             }
-            use.operands = {};
-            const auto slot{result_slot()};
-            call.destination = value{slot, *call.type};
-            call.result      = stdx::none;
+            return_nothing(*user);
+            write_through(p, result_slot());
             return true;
         }
 
@@ -552,83 +662,79 @@ class placer {
             return false;
         }
 
+        if (!has_room(p, into)) { return false; }
         erase(*user);
-        index();
-        const auto address{address_at(call, into)};
-        call.destination = value{address, *call.type};
-        call.result      = stdx::none;
+        write_through(p, address_at(p, into));
         return true;
     }
 
     // Whether `slot`'s bytes may move after `load`: its address only goes into holders read first
     [[nodiscard]] auto movable(local_id slot, position load) const -> bool {
-        // Each value that may address the slot, and each slot holding one
-        ankerl::unordered_dense::set<local_id> addresses{slot};
-        ankerl::unordered_dense::set<local_id> holders;
-        ankerl::unordered_dense::set<u64>      touched;
-        const auto&                            segs{fn_.get_segments()};
-        for (bool changed{true}; changed;) {
-            changed = false;
-            for (usize s{0}; s < segs.size(); ++s) {
-                const auto& insts{segs[s]->get_instructions()};
-                for (usize i{0}; i < insts.size(); ++i) {
-                    const auto& inst{*insts[i]};
-                    bool        failed{false};
-                    for_each_use(inst, [&](local_id id, use_kind how) {
-                        const auto held{base_of(id)};
-                        const bool reads_holder{held && holders.contains(*held) &&
-                                                inst.kind == instruction_kind::LOAD};
-                        if (reads_holder && inst.result && addresses.insert(*inst.result).second) {
-                            changed = true;
-                        }
-                        if (reads_holder) { touched.insert(key_of(position{s, i})); }
-                        if (!addresses.contains(id)) { return; }
-                        touched.insert(key_of(position{s, i}));
-                        if (how == use_kind::ADDRESS) {
-                            if (inst.result && addresses.insert(*inst.result).second) {
-                                changed = true;
-                            }
-                            return;
-                        }
-                        if (how == use_kind::ACCESS) { return; }
-                        // An address stored into a slot of its own makes that slot a holder
-                        const auto into{inst.kind == instruction_kind::STORE ? stored_to(inst)
-                                                                             : stdx::none};
-                        const auto holder{into ? base_of(*into) : stdx::none};
-                        if (!holder || !holder->is_alloca() || *holder == slot ||
-                            escaped_.contains(*holder)) {
-                            failed = true;
-                            return;
-                        }
-                        if (holders.insert(*holder).second) { changed = true; }
-                    });
-                    if (failed) { return false; }
-                }
+        // Each value that may address the slot, each slot holding one, and what reads either
+        ankerl::unordered_dense::set<local_id>                addresses{slot};
+        ankerl::unordered_dense::set<local_id>                holders;
+        ankerl::unordered_dense::map<usize, std::vector<u64>> touched;
+        std::vector<local_id>                                 work{slot};
+        const auto                                            reach{[&](local_id id) {
+            if (addresses.insert(id).second) { work.emplace_back(id); }
+        }};
+        while (!work.empty()) {
+            const auto id{work.back()};
+            work.pop_back();
+            const auto users{users_.find(id)};
+            if (users == users_.end()) { continue; }
+            for (const auto p : users->second) {
+                if (p != load) { touched[p.seg].emplace_back(p.at); }
+                const auto& inst{at(p)};
+                bool        fits{true};
+                for_each_use(inst, [&](local_id used, use_kind how) {
+                    if (used != id || how == use_kind::ACCESS) { return; }
+                    if (how == use_kind::ADDRESS) {
+                        if (inst.result) { reach(*inst.result); }
+                        return;
+                    }
+                    // An address stored into a slot of its own makes that slot a holder
+                    const auto into{inst.kind == instruction_kind::STORE ? stored_to(inst)
+                                                                         : stdx::none};
+                    const auto holder{into ? base_of(*into) : stdx::none};
+                    if (!holder || !holder->is_alloca() || *holder == slot || escapes(*holder)) {
+                        fits = false;
+                        return;
+                    }
+                    if (!holders.insert(*holder).second) { return; }
+                    for (const auto& a : accesses_.at(*holder)) {
+                        const auto& reader{at(a.where)};
+                        if (reader.kind != instruction_kind::LOAD) { continue; }
+                        if (a.where != load) { touched[a.where.seg].emplace_back(a.where.at); }
+                        if (reader.result) { reach(*reader.result); }
+                    }
+                });
+                if (!fits) { return false; }
             }
         }
 
         // Nothing touches the slot or a holder after the load, until the slot is made again
-        const auto def{defs_.find(slot)};
-        touched.erase(key_of(load));
-        std::vector<bool>                    visited(segs.size(), false);
-        std::vector<std::pair<usize, usize>> work{{load.seg, load.at + 1}};
-        while (!work.empty()) {
-            const auto [s, start]{work.back()};
-            work.pop_back();
-            const auto& insts{segs[s]->get_instructions()};
-            bool        remade{false};
-            for (usize i{start}; i < insts.size(); ++i) {
-                if (def != defs_.end() && def->second == position{s, i}) {
-                    remade = true;
-                    break;
-                }
-                if (touched.contains(key_of(position{s, i}))) { return false; }
+        const auto                         def{defs_.find(slot)};
+        const auto                         touches_after{[&](usize s, u64 start, u64 end) {
+            const auto found{touched.find(s)};
+            return found != touched.end() &&
+                   std::ranges::any_of(found->second, [&](u64 p) { return p > start && p < end; });
+        }};
+        std::vector<bool>                  visited(succs_.size(), false);
+        std::vector<std::pair<usize, u64>> paths{{load.seg, load.at}};
+        while (!paths.empty()) {
+            const auto [s, start]{paths.back()};
+            paths.pop_back();
+            const bool remade{def != defs_.end() && def->second.seg == s && def->second.at > start};
+            if (touches_after(
+                    s, start, remade ? def->second.at : std::numeric_limits<u64>::max())) {
+                return false;
             }
             if (remade) { continue; }
             for (const auto t : succs_[s]) {
                 if (visited[t]) { continue; }
                 visited[t] = true;
-                work.emplace_back(t, 0);
+                paths.emplace_back(t, 0);
             }
         }
         return true;
@@ -636,7 +742,7 @@ class placer {
 
     // `%v = load %slot` of a slot done with once read, which a fresh place or `ret` takes over
     auto place_load(position p) -> bool {
-        auto& load{at(p)};
+        const auto& load{at(p)};
         if (load.is_volatile() || load.atomic_order || !load.operands[0].is_local()) {
             return false;
         }
@@ -644,27 +750,26 @@ class placer {
         if (!slot.is_alloca()) { return false; }
         const auto slot_def{defs_.find(slot)};
         if (slot_def == defs_.end()) { return false; }
-        auto& made{at(slot_def->second)};
-        if (made.alignment || !made.type || made.type->is_volatile() ||
+        const auto  from{slot_def->second};
+        const auto& made{at(from)};
+        const auto  user{only_user(*load.result)};
+        if (!user || made.alignment || !made.type || made.type->is_volatile() ||
             !types::is_same_unqualified(*made.type, *load.type) || !movable(slot, p)) {
             return false;
         }
-        const auto user{only_user(*load.result)};
-        if (!user) { return false; }
-        auto& use{at(*user)};
+        const auto& use{at(*user)};
 
         if (use.kind == instruction_kind::RET && may_return_placed(*load.type)) {
             if (const auto result{fn_.get_result_slot()};
-                result &&
-                !fresh_at(region{.base = *result, .steps = {}}, *user, slot_def->second)) {
+                result && !fresh_at(region{.base = *result, .steps = {}}, *user, from)) {
                 return false;
             }
-            use.operands = {};
+            return_nothing(*user);
             const auto result{result_slot()};
             replace(slot, result);
             fn_.move_variable(slot, result);
-            erase(position_of(load));
-            erase(position_of(made));
+            erase(p);
+            erase(from);
             return true;
         }
 
@@ -674,61 +779,58 @@ class placer {
         if (place.base == slot || (place.base.is_alloca() && at(defs_.at(place.base)).alignment)) {
             return false;
         }
-        const auto from{slot_def->second};
         if (use.is_initializer ? !fresh_at(place, *user, from) : !assignable(place, *user, from)) {
             return false;
         }
 
+        if (!has_room(from, into)) { return false; }
         // The place takes the slot's bytes from where the slot is made
         erase(*user);
         erase(p);
-        index();
-        const auto address{address_at(made, into)};
+        const auto address{address_at(from, into)};
         replace(slot, address);
         fn_.move_variable(slot, address);
-        erase(position_of(made));
+        erase(from);
         return true;
     }
 
     // Every `ret` returns one slot that escapes, read just before: the result slot is that slot
-    auto place_returned_slot() -> bool {
-        if (fn_.get_result_slot()) { return false; }
-        stdx::option<local_id>    slot;
-        std::vector<instruction*> loads;
-        std::vector<instruction*> rets;
-        for (const auto seg : segments()) {
-            const auto& insts{seg->get_instructions()};
+    auto place_returned_slot() -> void {
+        if (fn_.get_result_slot()) { return; }
+        stdx::option<local_id> slot;
+        std::vector<position>  loads;
+        std::vector<position>  rets;
+        for (usize s{0}; s < segments().size(); ++s) {
+            const auto& insts{segments()[s]->get_instructions()};
             if (insts.empty() || insts.back()->kind != instruction_kind::RET) { continue; }
-            auto& ret{*insts.back()};
-            if (ret.operands.empty() || !ret.operands[0].is_local() || insts.size() < 2) {
-                return false;
-            }
-            auto& load{*insts[insts.size() - 2]};
+            const auto& ret{*insts.back()};
+            if (ret.operands.empty() || !ret.operands[0].is_local() || insts.size() < 2) { return; }
+            const auto& load{*insts[insts.size() - 2]};
             if (load.kind != instruction_kind::LOAD || load.result != ret.operands[0].local() ||
                 load.is_volatile() || !load.operands[0].is_local() ||
                 !load.operands[0].local().is_alloca() || !only_user(*load.result)) {
-                return false;
+                return;
             }
-            const auto from{load.operands[0].local()};
-            if (slot && *slot != from) { return false; }
-            slot = from;
-            loads.emplace_back(&load);
-            rets.emplace_back(&ret);
+            const auto read{load.operands[0].local()};
+            if (slot && *slot != read) { return; }
+            slot = read;
+            loads.emplace_back(position{s, keys_[s][insts.size() - 2]});
+            rets.emplace_back(position{s, keys_[s].back()});
         }
-        if (!slot || loads.empty() || !may_return_placed(*loads.front()->type)) { return false; }
-        const auto& made{at(defs_.at(*slot))};
+        if (!slot || loads.empty() || !may_return_placed(*at(loads.front()).type)) { return; }
+        const auto  from{defs_.at(*slot)};
+        const auto& made{at(from)};
         if (made.alignment || !made.type || made.type->is_volatile() ||
-            !types::is_same_unqualified(*made.type, *loads.front()->type)) {
-            return false;
+            !types::is_same_unqualified(*made.type, *at(loads.front()).type)) {
+            return;
         }
 
         const auto result{fn_.make_result_slot()};
-        for (const auto ret : rets) { ret->operands = {}; }
+        for (const auto ret : rets) { return_nothing(ret); }
         replace(*slot, result);
         fn_.move_variable(*slot, result);
-        for (const auto load : loads) { erase(position_of(*load)); }
-        erase(position_of(made));
-        return true;
+        for (const auto load : loads) { erase(load); }
+        erase(from);
     }
 
     // A `ret` storing what the result slot already holds stores nothing
@@ -756,13 +858,16 @@ class placer {
   private:
     function&         fn_;
     placement_options options_;
+    // Whether the last attempt numbered every instruction afresh rather than rewrite
+    bool renumbered_{false};
 
+    // Each segment's instructions' places in its order, ascending
+    std::vector<std::vector<u64>>                                             keys_;
     ankerl::unordered_dense::map<local_id, position>                          defs_;
     ankerl::unordered_dense::map<local_id, gsl::not_null<const instruction*>> def_inst_;
     ankerl::unordered_dense::map<local_id, local_id>                          derived_;
     ankerl::unordered_dense::map<local_id, std::vector<access>>               accesses_;
     ankerl::unordered_dense::map<local_id, std::vector<position>>             users_;
-    ankerl::unordered_dense::set<local_id>                                    escaped_;
     std::vector<std::vector<usize>>                                           succs_;
     std::vector<usize>                                                        idom_;
     std::vector<usize>                                                        rpo_;
