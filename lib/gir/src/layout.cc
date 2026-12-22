@@ -3,8 +3,13 @@
 
 #include <algorithm>
 #include <bit>
+#include <functional>
+#include <numeric>
 #include <ranges>
 #include <utility>
+#include <vector>
+
+#include <gsl/span>
 
 #include <stdx/assert.hh>
 #include <stdx/option.hh>
@@ -87,15 +92,41 @@ namespace {
     return types::vector_bits(vec, static_cast<u32>(layout.ptr_bytes) * 8);
 }
 
-// Walks an aggregate's fields in order, keeping the niche with the most spare values
+// Field indices in memory order: by alignment, largest first and stable, where `reorder` allows
+[[nodiscard]] auto memory_order(gsl::span<const usize> aligns, bool reorder) -> std::vector<usize> {
+    std::vector<usize> order(aligns.size());
+    std::iota(order.begin(), order.end(), usize{0});
+    if (reorder) {
+        std::ranges::stable_sort(order, std::greater{}, [&](usize i) { return aligns[i]; });
+    }
+    return order;
+}
+
+// Each field's offset, by declaration index, placing them one after another in `order`
+[[nodiscard]] auto place_in_order(gsl::span<const usize> order,
+                                  gsl::span<const usize> aligns,
+                                  const auto&            size_at) -> std::vector<usize> {
+    std::vector<usize> offsets(aligns.size(), 0);
+    usize              end{0};
+    for (const auto i : order) {
+        if (aligns[i] == 0) {
+            offsets[i] = end;
+            continue;
+        }
+        offsets[i] = round_up(end, aligns[i]);
+        end        = offsets[i] + size_at(i);
+    }
+    return offsets;
+}
+
+// Looks at an aggregate's fields, keeping the niche with the most spare values
 struct field_niches {
     explicit field_niches(const target::type_layout& target) : layout{target} {}
 
     // `valid` is what a field with `@[excludes(...)]` may hold
     auto add(const types::type&               field,
-             usize                            align,
+             usize                            offset,
              stdx::option<types::valid_range> valid = stdx::none) -> void {
-        offset = round_up(offset, align);
         const auto found{
             valid ? stdx::option<niche>{niche{.offset = 0, .valid = *valid, .is_pointer = false}}
                   : niche_of(field, layout)};
@@ -104,11 +135,9 @@ struct field_niches {
                          .valid      = found->valid,
                          .is_pointer = found->is_pointer};
         }
-        offset += size_of(field, layout);
     }
 
     const target::type_layout&  layout;
-    usize                       offset{0};
     stdx::option<niche>         best{};
 };
 
@@ -122,28 +151,41 @@ auto struct_field_align(const types::struct_t& st, usize idx, const target::type
                     static_cast<usize>(types::to_bytes_or_zero(st.explicit_field_alignment(idx))));
 }
 
+auto reorders_fields(const types::struct_t& st) noexcept -> bool {
+    return !st.is_c_abi && !st.is_packed && !st.is_declared_order;
+}
+
+auto struct_field_offsets(const types::struct_t& st, const target::type_layout& layout)
+    -> std::vector<usize> {
+    std::vector<usize> aligns(st.fields.size(), 0);
+    for (usize i{0}; i < st.fields.size(); ++i) {
+        if (st.fields[i]) { aligns[i] = std::max<usize>(struct_field_align(st, i, layout), 1); }
+    }
+    const auto order{memory_order(aligns, reorders_fields(st))};
+    return place_in_order(order, aligns, [&](usize i) { return size_of(*st.fields[i], layout); });
+}
+
 auto struct_field_offset(const types::struct_t& st, usize idx, const target::type_layout& layout)
     -> usize {
-    usize offset{0};
-    for (usize i{0}; i <= idx; ++i) {
-        if (!st.fields[i]) { continue; }
-        offset = round_up(offset, std::max<usize>(struct_field_align(st, i, layout), 1));
-        if (i < idx) { offset += size_of(*st.fields[i], layout); }
-    }
+    return struct_field_offsets(st, layout)[idx];
+}
 
-    return offset;
+auto closure_capture_offsets(const types::closure_t& closure, const target::type_layout& layout)
+    -> std::vector<usize> {
+    std::vector<usize> aligns;
+    aligns.reserve(closure.captures.size());
+    for (const auto& capture : closure.captures) {
+        aligns.emplace_back(std::max<usize>(capture_field_align(capture, layout), 1));
+    }
+    return place_in_order(memory_order(aligns, true), aligns, [&](usize i) {
+        return capture_field_size(closure.captures[i], layout);
+    });
 }
 
 auto closure_capture_offset(const types::closure_t&    closure,
                             usize                      idx,
                             const target::type_layout& layout) -> usize {
-    usize offset{0};
-    for (usize i{0}; i <= idx; ++i) {
-        offset =
-            round_up(offset, std::max<usize>(capture_field_align(closure.captures[i], layout), 1));
-        if (i < idx) { offset += capture_field_size(closure.captures[i], layout); }
-    }
-    return offset;
+    return closure_capture_offsets(closure, layout)[idx];
 }
 
 auto niche_of(const types::type& type, const target::type_layout& layout) -> stdx::option<niche> {
@@ -182,9 +224,10 @@ auto niche_of(const types::type& type, const target::type_layout& layout) -> std
         const auto st{type.get_data().as_opt<types::struct_t>()};
         if (!st || st->is_c_abi || st->is_packed) { return stdx::none; }
         field_niches found{layout};
+        const auto   offsets{struct_field_offsets(*st, layout)};
         for (usize i{0}; i < st->fields.size(); ++i) {
             if (!st->fields[i]) { return stdx::none; }
-            found.add(*st->fields[i], struct_field_align(*st, i, layout), st->valid_of(i));
+            found.add(*st->fields[i], offsets[i], st->valid_of(i));
         }
         return found.best;
     }
@@ -192,8 +235,9 @@ auto niche_of(const types::type& type, const target::type_layout& layout) -> std
         const auto cl{type.get_data().as_opt<types::closure_t>()};
         if (!cl) { return stdx::none; }
         field_niches found{layout};
-        for (const auto& capture : cl->captures) {
-            found.add(*capture.storage_type, capture_field_align(capture, layout));
+        const auto   offsets{closure_capture_offsets(*cl, layout)};
+        for (usize i{0}; i < cl->captures.size(); ++i) {
+            found.add(*cl->captures[i].storage_type, offsets[i]);
         }
         return found.best;
     }
@@ -400,21 +444,16 @@ auto size_of(const types::type& type, const target::type_layout& layout) -> usiz
                     return int_abi_bytes(static_cast<u16>(*bits), layout);
                 }
             }
-            usize current_offset{0};
-            usize max_align{1};
+            const auto offsets{struct_field_offsets(*st, layout)};
+            usize      end{0};
+            usize      max_align{1};
             for (usize i{0}; i < st->fields.size(); ++i) {
                 const auto field{st->fields[i]};
                 if (!field) { continue; }
-                const auto f_align{struct_field_align(*st, i, layout)};
-                max_align = std::max(max_align, f_align);
-                if (f_align > 0) {
-                    current_offset = (current_offset + f_align - 1) / f_align * f_align;
-                }
-                current_offset += size_of(*field, layout);
+                max_align = std::max(max_align, struct_field_align(*st, i, layout));
+                end       = std::max(end, offsets[i] + size_of(*field, layout));
             }
-
-            return max_align > 0 ? (current_offset + max_align - 1) / max_align * max_align
-                                 : current_offset;
+            return round_up(end, max_align);
         }
         UNREACHABLE("type_kind::STRUCT associated with improper type");
     case types::type_kind::UNION:
@@ -437,18 +476,14 @@ auto size_of(const types::type& type, const target::type_layout& layout) -> usiz
         UNREACHABLE("type_kind::ENUM associated with improper type");
     case types::type_kind::CLOSURE:
         if (const auto cl{type.get_data().as_opt<types::closure_t>()}) {
-            usize current_offset{0};
-            usize max_align{1};
-            for (const auto& capture : cl->captures) {
-                const auto c_align{capture_field_align(capture, layout)};
-                max_align = std::max(max_align, c_align);
-                if (c_align > 0) {
-                    current_offset = (current_offset + c_align - 1) / c_align * c_align;
-                }
-                current_offset += capture_field_size(capture, layout);
+            const auto offsets{closure_capture_offsets(*cl, layout)};
+            usize      end{0};
+            usize      max_align{1};
+            for (usize i{0}; i < cl->captures.size(); ++i) {
+                max_align = std::max(max_align, capture_field_align(cl->captures[i], layout));
+                end       = std::max(end, offsets[i] + capture_field_size(cl->captures[i], layout));
             }
-            return max_align > 0 ? (current_offset + max_align - 1) / max_align * max_align
-                                 : current_offset;
+            return round_up(end, max_align);
         }
         UNREACHABLE("type_kind::CLOSURE associated with improper type");
     default: return 0;

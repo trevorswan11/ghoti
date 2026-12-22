@@ -240,7 +240,10 @@ class classifier {
             fields.emplace_back(st_layout->getElementOffset(i), st->getElementType(i));
         }};
         if (const auto it{padded_.find(st)}; it != padded_.end()) {
-            for (const auto i : it->second.field_indices) { add(i); }
+            // Elements are in memory order, which ghoti's field order needn't be
+            auto in_memory{it->second.field_indices};
+            std::ranges::sort(in_memory);
+            for (const auto i : in_memory) { add(i); }
         } else {
             for (u32 i{0}; i < st->getNumElements(); ++i) { add(i); }
         }

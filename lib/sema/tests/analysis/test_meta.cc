@@ -431,7 +431,7 @@ TEST_CASE("Struct field alignment is reflected and honored by @Struct") {
             @assert(@typeInfo(S).@"struct".fields[0].alignment.is_none());
             @assert(@typeInfo(S).@"struct".fields[1].alignment.unwrap() == 16);
             @assert(@alignOf(Rebuilt) == 16);
-            @assert(@sizeOf(Rebuilt) == 32);
+            @assert(@sizeOf(Rebuilt) == 16);
         }
     )");
     CHECK(helpers::raised(R"(

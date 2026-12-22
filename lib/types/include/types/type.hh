@@ -354,6 +354,8 @@ struct struct_t {
     gsl::span<const bool> field_flattened{};
     // `@[pinned]`: never copied out of a place, as a frame isn't
     bool is_pinned{false};
+    // `@[layout(.declared)]`: fields stay in declaration order
+    bool is_declared_order{false};
 
     [[nodiscard]] constexpr auto is_bit_packed() const noexcept -> bool {
         return is_packed && !is_c_abi;

@@ -107,7 +107,7 @@ pub const AtomicRmwOp = enum {
 };
 
 /// A location in source code.
-pub const SourceLocation = struct {
+@[layout(.declared)] pub const SourceLocation = struct {
     pub file: []u8,
     pub line: u32,
     pub column: u32,
@@ -1862,6 +1862,14 @@ pub const Inline = enum {
     never,
     hint,
     default, /// Leaves the decision to the optimizer.
+};
+
+/// How a struct's fields are placed in memory, specified by `@[layout(...)]`.
+pub const StructLayout = enum {
+    @"auto", /// ghoti may reorder the fields, and sorts them by alignment.
+    declared, /// Declaration order, with ghoti's alignment rules.
+    @"extern", /// Declaration order, with C's rules: an `extern struct`.
+    @"packed", /// Packed: a `packed struct`.
 };
 
 /// Symbol visibility outside the linked image, specified by `@[visibility(...)]`.

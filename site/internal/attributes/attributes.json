@@ -174,6 +174,18 @@
             ]
         },
         {
+            "name": "layout",
+            "signature": "layout(builtin.StructLayout)",
+            "min_args": 1,
+            "max_args": 1,
+            "targets": [
+                "decl"
+            ],
+            "doc": [
+                "How a struct's fields are placed in memory. `.declared` keeps them in declaration order, with ghoti's own alignment rules and any field type; by default (`.auto`) ghoti may reorder them, and today sorts them by alignment, largest first. `extern struct` and `packed struct` keep their own fixed order."
+            ]
+        },
+        {
             "name": "mark",
             "signature": "mark(type)",
             "min_args": 1,

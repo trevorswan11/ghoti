@@ -644,7 +644,8 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
                                      false,
                                      valid,
                                      flattened,
-                                     (agg_flags & flags::AGG_PINNED) != 0);
+                                     (agg_flags & flags::AGG_PINNED) != 0,
+                                     (agg_flags & flags::AGG_DECLARED) != 0);
     TRY(check_promoted_names(*n.type, src));
     for (usize i{0}; i < fields.size() && i < count; ++i) {
         lsp_index{*this}.note_declared_name(ast::node_id{fields[i].name}, *field_types[i]);

@@ -26,6 +26,50 @@ TEST_CASE("@offsetOf gives a field's byte offset, as C's offsetof for an extern 
     )");
 }
 
+TEST_CASE("A plain struct's fields are sorted by alignment, ties in declaration order (#1383)") {
+    helpers::expect_accepted(R"(
+        const S = struct { a: u8, b: u64, c: u8, d: u32, e: u8 };
+        const T = struct { u8, u64, u8 };
+        const Aligned = struct { a: u8, @[align(16)] b: u8, c: u32 };
+        comptime {
+            @assert(@sizeOf(S) == 16 and @alignOf(S) == 8);
+            @assert(@offsetOf(S, "b") == 0);
+            @assert(@offsetOf(S, "d") == 8);
+            @assert(@offsetOf(S, "a") == 12);
+            @assert(@offsetOf(S, "c") == 13);
+            @assert(@offsetOf(S, "e") == 14);
+            @assert(@sizeOf(T) == 16 and @offsetOf(T, "1") == 0 and @offsetOf(T, "2") == 9);
+            @assert(@offsetOf(Aligned, "b") == 0 and @offsetOf(Aligned, "c") == 4);
+            @assert(@sizeOf(Aligned) == 16);
+        }
+    )");
+}
+
+TEST_CASE("`extern`, `packed` and `@[layout(.declared)]` structs keep declaration order (#1383)") {
+    helpers::expect_accepted(R"(
+        @[layout(.declared)] const Declared = struct { a: u8, b: u64, c: u8, d: []u8 };
+        @[layout(.auto)] const Auto = struct { a: u8, b: u64, c: u8 };
+        const Ext = extern struct { a: u8, b: u64, c: u8 };
+        const Tup = extern struct { u8, u64, u8 };
+        comptime {
+            @assert(@sizeOf(Declared) == 40 and @offsetOf(Declared, "b") == 8);
+            @assert(@offsetOf(Declared, "c") == 16 and @offsetOf(Declared, "d") == 24);
+            @assert(@sizeOf(Auto) == 16);
+            @assert(@sizeOf(Ext) == 24 and @offsetOf(Ext, "c") == 16);
+            @assert(@sizeOf(Tup) == 24);
+        }
+    )");
+}
+
+TEST_CASE("`@[layout(...)]` takes `.auto` or `.declared` on a struct declaration (#1383)") {
+    const auto source{GENERATE("@[layout(.extern)] const S = struct { a: u8 };",
+                               "@[layout(.packed)] const S = struct { a: u8 };",
+                               "@[layout(.declared)] const E = enum { a, b };",
+                               "@[layout(.declared)] const T = struct { u8, u64 };")};
+    CAPTURE(source);
+    CHECK(helpers::resolve_diags(source).has_code(sema::error::ILLEGAL_ATTRIBUTE));
+}
+
 TEST_CASE("@offsetOf follows packing and explicit alignment") {
     helpers::expect_accepted(R"(
         const Packed = extern packed struct { a: u8, b: u32, c: u16 };
@@ -92,7 +136,7 @@ TEST_CASE("A field can't be aligned below its type outside an 'extern packed str
     // Raising it, restating it, and lowering it where fields are packed all mean something
     helpers::expect_accepted(R"(
         const Over = extern struct { a: u8, @[align(16)] b: u32 };
-        const Same = struct { a: u8, @[align(4)] b: u32 };
+        @[layout(.declared)] const Same = struct { a: u8, @[align(4)] b: u32 };
         const Packed = extern packed struct { a: u8, @[align(2)] b: u32 };
         comptime {
             @assert(@offsetOf(Over, "b") == 16);

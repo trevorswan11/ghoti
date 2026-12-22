@@ -471,6 +471,8 @@ class generator {
     auto yield_stmt(ast::node_id id, const ast::yield_stmt& node) -> void;
     // Whether `decl` is a `@[pinned]` struct, reporting the attribute anywhere else
     [[nodiscard]] auto pins_struct(const ast::decl_stmt& decl) -> bool;
+    // Whether `decl` is a struct `@[layout(.declared)]` keeps in declaration order
+    [[nodiscard]] auto keeps_declared_layout(const ast::decl_stmt& decl) -> bool;
     // What an errdefer captures: the residual, or in an `async fn` an `Option` of it
     [[nodiscard]] auto captured_residual(ref residual, ast::node_id at) -> ref;
     [[nodiscard]] auto await_expr(ast::node_id id, const ast::await_expr& node) -> ref;
@@ -643,6 +645,7 @@ class generator {
     std::string_view pending_type_name_;     // the declaration an aggregate value initializes
     bool             pending_pinned_{false}; // the struct it initializes is `@[pinned]`
     bool pending_move_only_{false};          // the aggregate being lowered next is `@[move_only]`
+    bool pending_declared_{false};           // the struct it initializes is `@[layout(.declared)]`
     bool pending_fn_move_only_{false};       // the function being lowered next is `@[move_only]`
     bool move_only_returns_{false};          // the function being lowered marks what it returns
     stdx::option<std::string_view> pending_label_; // a label waiting for the loop it names

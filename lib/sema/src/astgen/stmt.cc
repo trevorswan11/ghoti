@@ -199,10 +199,12 @@ auto generator::local_decl(ast::node_id id, const ast::decl_stmt& decl) -> void 
                 // A type declared in a body takes its attributes as a module's does
                 pending_pinned_    = pins_struct(decl);
                 pending_move_only_ = marks_move_only(decl);
+                pending_declared_  = keeps_declared_layout(decl);
                 result             = expr(initializer);
                 pending_type_name_ = {};
                 pending_pinned_    = false;
                 pending_move_only_ = false;
+                pending_declared_  = false;
             }
             yields(result, initializer);
         }

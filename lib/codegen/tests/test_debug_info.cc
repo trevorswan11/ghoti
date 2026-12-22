@@ -191,13 +191,13 @@ TEST_CASE("A function's debug type gives each parameter the layout its type has"
         return *found;
     }};
 
-    // Fields at the offsets the struct's layout gives them
+    // Fields in declaration order, at the offsets the struct's layout gives them: `y` first
     const auto& point{composite(1)};
     CHECK(point.getName().ends_with("Point"));
     CHECK(member(point, 0).getName() == "x");
-    CHECK(member(point, 0).getOffsetInBits() == 0U);
+    CHECK(member(point, 0).getOffsetInBits() == 32U);
     CHECK(member(point, 1).getName() == "y");
-    CHECK(member(point, 1).getOffsetInBits() == 32U);
+    CHECK(member(point, 1).getOffsetInBits() == 0U);
     CHECK(member(point, 1).getSizeInBits() == 32U);
 
     // Each variant's own value, not its position

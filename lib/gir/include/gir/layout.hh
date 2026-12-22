@@ -1,5 +1,7 @@
 #pragma once
 
+#include <vector>
+
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 #include <stdx/variant.hh>
@@ -17,12 +19,19 @@ namespace ghoti::gir {
                                       usize                      idx,
                                       const target::type_layout& layout) -> usize;
 
-// Where field `idx` of a struct that isn't bit-packed starts, in bytes
+// Whether ghoti picks a struct's field order: not `extern`, `packed` or `@[layout(.declared)]`
+[[nodiscard]] auto reorders_fields(const types::struct_t& st) noexcept -> bool;
+
+// Where each field of a struct that isn't bit-packed starts, in bytes, by declaration index
+[[nodiscard]] auto struct_field_offsets(const types::struct_t&     st,
+                                        const target::type_layout& layout) -> std::vector<usize>;
 [[nodiscard]] auto struct_field_offset(const types::struct_t&     st,
                                        usize                      idx,
                                        const target::type_layout& layout) -> usize;
 
-// Where capture `idx` of a closure's record starts, in bytes
+// Where each capture of a closure's record starts, in bytes, by capture index
+[[nodiscard]] auto closure_capture_offsets(const types::closure_t&    closure,
+                                           const target::type_layout& layout) -> std::vector<usize>;
 [[nodiscard]] auto closure_capture_offset(const types::closure_t&    closure,
                                           usize                      idx,
                                           const target::type_layout& layout) -> usize;

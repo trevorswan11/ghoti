@@ -270,6 +270,7 @@ enum : u32 {
     AGG_OPAQUE = 1U << 2, // struct_decl only: an `opaque { ... }`, which has members and no fields
     AGG_PINNED = 1U << 3, // struct_decl only: `@[pinned]`, never copied out of a place
     AGG_MOVE_ONLY = 1U << 4, // `@[move_only]`, never copied implicitly
+    AGG_DECLARED  = 1U << 5, // struct_decl only: `@[layout(.declared)]`, fields in declared order
 
     // tuple_type, beside `AGG_EXTERN`: its last element spreads a pack, `struct { Ts... }`
     TUPLE_SPREAD = 1U << 1,

@@ -36,4 +36,33 @@ TEST_CASE("@offsetOf agrees with where a field's address really is") {
     )") == 0);
 }
 
+TEST_CASE("Sorted fields, captures and constants land where @offsetOf says (#1383)") {
+    CHECK(helpers::compile_and_run(R"(
+        const S = struct { a: u8, b: u64, c: u16, d: u8 };
+        @[layout(.declared)] const D = struct { a: u8, b: u64, c: u8 };
+        const K: S = .{ .a = 1, .b = 2, .c = 3, .d = 4 };
+
+        pub const main = fn(): i32 {
+            let s: S = .{ .a = 5, .b = 6, .c = 7, .d = 8 };
+            let base = @intFromPtr(^s);
+            if (@intFromPtr(^s.b) - base != 0) { return 1; }
+            if (@intFromPtr(^s.a) - base != @offsetOf(S, "a")) { return 2; }
+            if (@intFromPtr(^s.d) - base != @offsetOf(S, "d")) { return 3; }
+            if (s.a + s.d != 13 or s.b != 6 or s.c != 7) { return 4; }
+            if (K.a != 1 or K.b != 2 or K.c != 3 or K.d != 4) { return 5; }
+
+            let d: D = .{ .a = 1, .b = 2, .c = 3 };
+            if (@intFromPtr(^d.c) - @intFromPtr(^d) != 16) { return 6; }
+
+            let x: u8 = 9;
+            let y: u64 = 10;
+            let sum = fn(): u64 { return x + y; };
+            if (sum() != 19) { return 7; }
+            let t: struct { u8, u64, u8 } = .{ 1, 2, 3 };
+            if (t.0 + t.2 != 4 or t.1 != 2) { return 8; }
+            return 0;
+        };
+    )") == 0);
+}
+
 } // namespace ghoti::tests
