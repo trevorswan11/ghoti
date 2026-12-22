@@ -113,8 +113,8 @@ class collector final : public clang::DiagnosticConsumer {
     bool            failed_{false};
     // Whether the last diagnostic that wasn't a note was a probe's, whose notes go with it
     bool                                in_probe_{false};
-    ankerl::unordered_dense::set<usize> probe_errors_{};
-    ankerl::unordered_dense::set<usize> probe_warnings_{};
+    ankerl::unordered_dense::set<usize> probe_errors_;
+    ankerl::unordered_dense::set<usize> probe_warnings_;
 };
 
 // Notes each macro the header leaves defined, in the order they were
@@ -330,7 +330,7 @@ class every_file final : public clang::DependencyCollector {
                        collector&                      consumer,
                        const std::string&              probes_path,
                        const std::string& probes) -> stdx::option<std::vector<std::string>> {
-    std::vector<const char*> argv;
+    std::vector<const char*> argv(args.size());
     for (const auto& arg : args) { argv.emplace_back(arg.c_str()); }
 
     clang::DiagnosticOptions argument_options;
