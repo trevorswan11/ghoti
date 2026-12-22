@@ -86,7 +86,7 @@ class formatter {
     struct commented_items {
         std::vector<syntax::doc_id> items;
         std::vector<syntax::doc_id> trailers;
-        bool                        has_comments{false};
+        bool                        has_comments{false}; // or kept blank lines, which break it too
     };
 
     // A `// ghoti fmt: off` region over a run of list items, kept as its original source lines
@@ -145,6 +145,8 @@ class formatter {
     [[nodiscard]] auto blank_line_after(node_id                    previous,
                                         const stdx::option<usize>& region_end,
                                         node_id                    next) const -> bool;
+    // Whether the source leaves a line blank between lines `above` and `below`
+    [[nodiscard]] auto blank_line_within(usize above, usize below) const -> bool;
     [[nodiscard]] auto is_function_or_aggregate_node(node_id id) const -> bool;
 
     // Shared layout of `struct` / `union`; `keyword` is the head before the body, like `struct `
@@ -172,19 +174,20 @@ class formatter {
                         const std::vector<cfg_item_group<member_handle>>& cfg_groups,
                         gsl::span<const stmt_handle>                      tests) -> void;
 
+    // `previous_end` is the last line of the entry before, which becomes the group's own
     [[nodiscard]] auto format_member_cfg_group(const cfg_item_group<member_handle>& group,
-                                               bool allow_leading_blank) -> syntax::doc_id;
+                                               stdx::option<usize>& previous_end) -> syntax::doc_id;
     [[nodiscard]] auto aggregate_body(std::vector<syntax::doc_id> entries,
                                       usize                       comma_count,
                                       list_break force_break = {}) -> syntax::doc_id;
 
     // A field or variant `@cfg` group, `item_start` / `item_end` giving an item's source lines
     template <typename Group, typename ItemFmt, typename ItemStart, typename ItemEnd>
-    [[nodiscard]] auto format_aggregate_cfg_group(const Group& group,
-                                                  bool         allow_leading_blank,
-                                                  ItemFmt&&    item_fmt,
-                                                  ItemStart&&  item_start,
-                                                  ItemEnd&&    item_end) -> syntax::doc_id;
+    [[nodiscard]] auto format_aggregate_cfg_group(const Group&         group,
+                                                  stdx::option<usize>& previous_end,
+                                                  ItemFmt&&            item_fmt,
+                                                  ItemStart&&          item_start,
+                                                  ItemEnd&&            item_end) -> syntax::doc_id;
 
     // `a, b, c => ` heading a match or `@cfgValue` arm, `force_break` from a trailing comma
     [[nodiscard]] auto alternatives_head(std::vector<syntax::doc_id>  alternatives,
@@ -198,10 +201,10 @@ class formatter {
     [[nodiscard]] auto empty_cfg_arm(const stdx::option<source_location>& close) -> syntax::doc_id;
     // Surrounds a `@cfg` group with the comments before its first line and after its last
     template <typename Group, typename Render>
-    [[nodiscard]] auto with_cfg_group_comments(const Group& group,
-                                               usize        end_line,
-                                               bool         allow_leading_blank,
-                                               Render&&     render) -> syntax::doc_id;
+    [[nodiscard]] auto with_cfg_group_comments(const Group&               group,
+                                               usize                      end_line,
+                                               const stdx::option<usize>& previous_end,
+                                               Render&&                   render) -> syntax::doc_id;
 
     [[nodiscard]] auto decl_prefix(const decl_stmt& node) -> syntax::doc_id;
     [[nodiscard]] auto attribute_list_doc(const attribute_list& list) -> syntax::doc_id;
@@ -345,10 +348,14 @@ class formatter {
     // - Each keeps the own-line comments above it
     // - The comment ending its line goes after its comma
     // - Comments left before the closing delimiter follow the last item
+    // - `keep_blanks` keeps a blank line the source leaves between two items
     template <typename StartLine, typename EndLine, typename Render>
-    auto format_commented_items(
-        usize count, usize close_line, StartLine&& start_line, EndLine&& end_line, Render&& render)
-        -> commented_items;
+    auto format_commented_items(usize       count,
+                                usize       close_line,
+                                StartLine&& start_line,
+                                EndLine&&   end_line,
+                                Render&&    render,
+                                bool        keep_blanks = false) -> commented_items;
     // `delimited` over commented items, broken whenever any comment is kept
     auto commented_delimited(std::string_view open,
                              std::string_view close,

@@ -2272,6 +2272,126 @@ TEST_CASE("A layout that takes a second pass settles without its output being pa
     CHECK(helpers::format_source(settled, width, indent) == settled);
 }
 
+TEST_CASE("A blank line between fields or variants is kept (#1456)") {
+    constexpr std::string_view source{R"(const S = struct {
+    level: u32,
+
+    claimed_cells: u32,
+    target_percentage: f32 = 0.75, // of the area
+
+    // how often a cell splits
+    split_multiplier: u32,
+
+    @[align(8)] aligned: u32,
+
+    @cfg (os == .linux) {
+        fd: i32,
+
+        flags: u32,
+    } else { handle: usize }
+
+    last: u8,
+};
+
+const U = union(enum) {
+    a: i32,
+
+    b: f32,
+    c: void,
+};
+
+const E = enum {
+    A,
+
+    B = 4,
+    C,
+
+    _,
+};
+
+const I = interface {
+    const first = fn(&self): i32;
+    const second = fn(&self): i32;
+
+    const third = fn(&self): i32;
+};
+
+const M = struct {
+    a: i32,
+
+    const x = 1;
+
+    @cfg (os == .linux) {
+        const y = 2;
+
+        const z = 3;
+    }
+
+    const w = 4;
+};
+)"};
+    CHECK(format_source(source) == source);
+}
+
+TEST_CASE("Blank lines between fields collapse to one, whatever whitespace they hold") {
+    CHECK(format_source(R"(const S = struct { a: i32,
+    
+	
+
+    b: i32 };)") == R"(const S = struct {
+    a: i32,
+
+    b: i32,
+};
+)");
+    CHECK(format_source(R"(const S = struct {
+
+    a: i32,
+
+};)") == R"(const S = struct {
+    a: i32,
+};
+)");
+}
+
+TEST_CASE("A field that only starts on a later line gains no blank line above") {
+    CHECK(format_source(R"(const S = struct {
+    a: i32,
+    @[align(8)]
+    b: i32
+    ,
+    c: i32,
+};)") == R"(const S = struct {
+    a: i32,
+    @[align(8)] b: i32,
+    c: i32,
+};
+)");
+    // The blank line below `_` isn't one above it
+    CHECK(format_source(R"(const E = enum { A, _,
+
+    const x = 1; };)") == R"(const E = enum {
+    A,
+    _,
+
+    const x = 1;
+};
+)");
+}
+
+TEST_CASE("A comment above an enum's `_` stays there") {
+    constexpr std::string_view source{R"(const E = enum {
+    A,
+
+    // anything else
+    _,
+
+    const x = 1;
+};
+)"};
+    CHECK(format_source(source) == source);
+}
+
 TEST_CASE("An attributed import or impl that breaks after its list gains no blank line above") {
     const std::string_view source{
         GENERATE(as<std::string_view>{},

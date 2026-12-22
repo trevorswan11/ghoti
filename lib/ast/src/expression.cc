@@ -772,6 +772,7 @@ auto enum_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::
 
     bool                     non_exhaustive{false};
     bool                     force_break{false};
+    usize                    wildcard_line{0};
     std::vector<enumeration> enumerations;
     std::vector<cfg_group>   cfg_groups;
     while (!parser.peek_token_is(syntax::token_type_t::RBRACE) &&
@@ -788,6 +789,7 @@ auto enum_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::
 
         if (parser.peek_token_is(syntax::token_type_t::UNDERSCORE)) {
             parser.advance();
+            wildcard_line = parser.get_current_token().line;
             bool marker_comma{false};
             if (parser.peek_token_is(syntax::token_type_t::COMMA)) {
                 parser.advance();
@@ -848,6 +850,7 @@ auto enum_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::
                                       std::move(cfg_groups),
                                       non_exhaustive,
                                       force_break,
+                                      wildcard_line,
                                       std::move(members),
                                       std::move(member_cfg_groups),
                                       std::move(tests));

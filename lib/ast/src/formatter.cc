@@ -392,9 +392,12 @@ auto formatter::take_verbatim_region(usize       first,
 }
 
 template <typename StartLine, typename EndLine, typename Render>
-auto formatter::format_commented_items(
-    usize count, usize close_line, StartLine&& start_line, EndLine&& end_line, Render&& render)
-    -> commented_items {
+auto formatter::format_commented_items(usize       count,
+                                       usize       close_line,
+                                       StartLine&& start_line,
+                                       EndLine&&   end_line,
+                                       Render&&    render,
+                                       bool        keep_blanks) -> commented_items {
     commented_items list;
     list.items.reserve(count);
     list.trailers.reserve(count);
@@ -408,7 +411,12 @@ auto formatter::format_commented_items(
         const auto next{i + 1 < count ? start_line(i + 1) : close_line};
         const auto trailing{next > end ? consume_trailing_comment(end) : doc_manager_.nil()};
 
-        if (leading != doc_manager_.nil()) { item = doc_manager_.concat({leading, item}); }
+        if (leading != doc_manager_.nil()) {
+            item = doc_manager_.concat({leading, item});
+        } else if (keep_blanks && i != 0 && blank_line_within(end_line(i - 1), start_line(i))) {
+            item              = doc_manager_.concat({doc_manager_.hard_line(), item});
+            list.has_comments = true;
+        }
         list.has_comments |= leading != doc_manager_.nil() || trailing != doc_manager_.nil();
         list.items.emplace_back(item);
         list.trailers.emplace_back(trailing);
@@ -594,6 +602,15 @@ auto formatter::blank_line_after(node_id                    previous,
     return blank_line_between(previous, next);
 }
 
+auto formatter::blank_line_within(usize above, usize below) const -> bool {
+    for (usize line{above + 1}; line < below && line < line_starts_.size(); ++line) {
+        if (source_lines(line, line).find_first_not_of(" \t\r") == std::string_view::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
 auto formatter::is_function_or_aggregate_node(node_id id) const -> bool {
     const auto is_aggregate = [this](auto id) {
         return ast_.get_as_opt<struct_expr>(id) || ast_.get_as_opt<union_expr>(id) ||
@@ -671,28 +688,33 @@ auto formatter::empty_cfg_arm(const stdx::option<source_location>& close) -> syn
 }
 
 template <typename Group, typename Render>
-auto formatter::with_cfg_group_comments(const Group& group,
-                                        usize        end_line,
-                                        bool         allow_leading_blank,
-                                        Render&&     render) -> syntax::doc_id {
+auto formatter::with_cfg_group_comments(const Group&               group,
+                                        usize                      end_line,
+                                        const stdx::option<usize>& previous_end,
+                                        Render&&                   render) -> syntax::doc_id {
     const auto start_line{ast_.location_of(*group.arms.front().predicate).line};
-    const auto leading{consume_leading_comments(start_line, allow_leading_blank)};
+    const auto leading{consume_leading_comments(start_line, previous_end.has_value())};
     auto       doc{render()};
     const auto trailing{consume_trailing_comment(end_line)};
     if (trailing != doc_manager_.nil()) { doc = doc_manager_.concat({doc, trailing}); }
-    if (leading != doc_manager_.nil()) { doc = doc_manager_.concat({leading, doc}); }
+    if (leading != doc_manager_.nil()) {
+        doc = doc_manager_.concat({leading, doc});
+    } else if (previous_end && blank_line_within(*previous_end, start_line)) {
+        doc = doc_manager_.concat({doc_manager_.hard_line(), doc});
+    }
     return doc;
 }
 
 template <typename Group, typename ItemFmt, typename ItemStart, typename ItemEnd>
-auto formatter::format_aggregate_cfg_group(const Group& group,
-                                           bool         allow_leading_blank,
-                                           ItemFmt&&    item_fmt,
-                                           ItemStart&&  item_start,
-                                           ItemEnd&&    item_end) -> syntax::doc_id {
+auto formatter::format_aggregate_cfg_group(const Group&         group,
+                                           stdx::option<usize>& previous_end,
+                                           ItemFmt&&            item_fmt,
+                                           ItemStart&&          item_start,
+                                           ItemEnd&&            item_end) -> syntax::doc_id {
     const auto& last{group.arms.back()};
     const auto  end_line{last.close ? last.close->line : item_end(last.items.back())};
-    return with_cfg_group_comments(group, end_line, allow_leading_blank, [&] {
+    const auto  above{std::exchange(previous_end, end_line)};
+    return with_cfg_group_comments(group, end_line, above, [&] {
         std::vector<syntax::doc_id> parts;
         for (usize a{0}; a < group.arms.size(); ++a) {
             const auto& arm{group.arms[a]};
@@ -708,7 +730,8 @@ auto formatter::format_aggregate_cfg_group(const Group& group,
                 arm.close ? arm.close->line : item_end(items.back()),
                 [&](usize i) { return item_start(items[i]); },
                 [&](usize i) { return item_end(items[i]); },
-                [&](usize i) { return item_fmt(items[i]); })};
+                [&](usize i) { return item_fmt(items[i]); },
+                true)};
             parts.emplace_back(commented_delimited("{", "}", std::move(list), true, true, false));
         }
         return doc_manager_.concat(std::move(parts));
@@ -716,11 +739,12 @@ auto formatter::format_aggregate_cfg_group(const Group& group,
 }
 
 auto formatter::format_member_cfg_group(const cfg_item_group<member_handle>& group,
-                                        bool allow_leading_blank) -> syntax::doc_id {
+                                        stdx::option<usize>& previous_end) -> syntax::doc_id {
     const auto& last{group.arms.back()};
     const auto  end_line{last.close ? last.close->line
                                     : ast_.end_location_of(last.items.back()).line};
-    return with_cfg_group_comments(group, end_line, allow_leading_blank, [&] {
+    const auto  above{std::exchange(previous_end, end_line)};
+    return with_cfg_group_comments(group, end_line, above, [&] {
         std::vector<syntax::doc_id> parts;
         for (usize a{0}; a < group.arms.size(); ++a) {
             const auto& arm{group.arms[a]};
@@ -738,6 +762,10 @@ auto formatter::format_member_cfg_group(const cfg_item_group<member_handle>& gro
                 }
                 if (leading != doc_manager_.nil()) {
                     item_doc = doc_manager_.concat({leading, item_doc});
+                } else if (i != 0 && blank_line_within(ast_.end_location_of(arm.items[i - 1]).line,
+                                                       ast_.location_of(item).line)) {
+                    item_doc     = doc_manager_.concat({doc_manager_.hard_line(), item_doc});
+                    has_comments = true;
                 }
                 has_comments |= leading != doc_manager_.nil() || trailing != doc_manager_.nil();
                 items.emplace_back(item_doc);
@@ -791,11 +819,12 @@ auto formatter::format_members(std::vector<syntax::doc_id>&                     
     }};
 
     // A member after a `@cfg` group is set apart by a blank line, as one after a function is
-    bool       after_cfg{false};
-    const auto flush_cfg{[&](usize position) -> void {
+    bool                after_cfg{false};
+    stdx::option<usize> previous_end;
+    const auto          flush_cfg{[&](usize position) -> void {
         for (const auto& group : cfg_groups) {
             if (group.position == position) {
-                entries.emplace_back(format_member_cfg_group(group, position != 0));
+                entries.emplace_back(format_member_cfg_group(group, previous_end));
                 after_cfg = true;
             }
         }
@@ -815,7 +844,8 @@ auto formatter::format_members(std::vector<syntax::doc_id>&                     
                                              i != 0)}) {
             entries.emplace_back(region->doc);
             i += region->items - 1;
-            region_end = region->end_line;
+            region_end   = region->end_line;
+            previous_end = region_end;
             flush_cfg(i + 1);
             continue;
         }
@@ -839,8 +869,9 @@ auto formatter::format_members(std::vector<syntax::doc_id>&                     
                                : i != 0 && blank_line_between(members[i - 1], members[i]))) {
             member_doc = doc_manager_.concat({doc_manager_.hard_line(), member_doc});
         }
-        after_cfg  = false;
-        region_end = stdx::none;
+        after_cfg    = false;
+        region_end   = stdx::none;
+        previous_end = member_end_line(i);
         entries.emplace_back(member_doc);
         flush_cfg(i + 1);
     }
@@ -858,12 +889,13 @@ auto formatter::format_field_aggregate(const Node&    node,
     head.emplace_back(keyword);
 
     std::vector<syntax::doc_id> entries;
+    stdx::option<usize>         previous_end; // the last line of the entry before
     const auto                  flush_cfg_groups{[&](usize position) -> void {
         for (const auto& group : node.cfg_groups) {
             if (group.position != position) { continue; }
             entries.emplace_back(format_aggregate_cfg_group(
                 group,
-                !entries.empty(),
+                previous_end,
                 field_item,
                 [&](const auto& field) { return ast_.location_of(field.name).line; },
                 field_end_line));
@@ -887,7 +919,8 @@ auto formatter::format_field_aggregate(const Node&    node,
                                      0,
                                      !entries.empty())}) {
             entries.emplace_back(region->doc);
-            force_break = true;
+            force_break  = true;
+            previous_end = region->end_line;
             i += region->items - 1;
             flush_cfg_groups(i + 1);
             continue;
@@ -914,7 +947,11 @@ auto formatter::format_field_aggregate(const Node&    node,
         if (leading != doc_manager_.nil()) {
             field_doc   = doc_manager_.concat({leading, field_doc});
             force_break = true;
+        } else if (previous_end && blank_line_within(*previous_end, field_start_line(i))) {
+            field_doc   = doc_manager_.concat({doc_manager_.hard_line(), field_doc});
+            force_break = true;
         }
+        previous_end = field_end(i);
         entries.emplace_back(field_doc);
         flush_cfg_groups(i + 1);
     }
@@ -1012,12 +1049,13 @@ auto formatter::format_enum(const enum_expr& node) -> syntax::doc_id {
     }};
 
     std::vector<syntax::doc_id> entries;
+    stdx::option<usize>         previous_end; // the last line of the entry before
     const auto                  flush_cfg_groups{[&](usize position) -> void {
         for (const auto& group : node.cfg_groups) {
             if (group.position == position) {
                 entries.emplace_back(format_aggregate_cfg_group(
                     group,
-                    !entries.empty(),
+                    previous_end,
                     variant_item,
                     [&](const auto& variant) { return ast_.location_of(variant.name).line; },
                     [&](const auto& variant) {
@@ -1048,7 +1086,8 @@ auto formatter::format_enum(const enum_expr& node) -> syntax::doc_id {
                                              0,
                                              !entries.empty())}) {
             entries.emplace_back(region->doc);
-            force_break = true;
+            force_break  = true;
+            previous_end = region->end_line;
             i += region->items - 1;
             flush_cfg_groups(i + 1);
             continue;
@@ -1077,17 +1116,29 @@ auto formatter::format_enum(const enum_expr& node) -> syntax::doc_id {
         if (leading != doc_manager_.nil()) {
             enum_doc    = doc_manager_.concat({leading, enum_doc});
             force_break = true;
+        } else if (previous_end && blank_line_within(*previous_end, start_loc.line)) {
+            enum_doc    = doc_manager_.concat({doc_manager_.hard_line(), enum_doc});
+            force_break = true;
         }
+        previous_end = end_line;
         entries.emplace_back(enum_doc);
         flush_cfg_groups(i + 1);
     }
     if (node.non_exhaustive) {
-        auto non_ex{doc_manager_.text("_")};
+        const auto leading{consume_leading_comments(node.wildcard_line, !entries.empty())};
+        auto       non_ex{doc_manager_.text("_")};
         if ((!node.members.empty() || !node.tests.empty())) {
             non_ex = doc_manager_.concat({non_ex, doc_manager_.text(",")});
         } else {
             non_ex = doc_manager_.concat(
                 {non_ex, doc_manager_.if_break(doc_manager_.text(","), doc_manager_.nil())});
+        }
+        if (leading != doc_manager_.nil()) {
+            non_ex      = doc_manager_.concat({leading, non_ex});
+            force_break = true;
+        } else if (previous_end && blank_line_within(*previous_end, node.wildcard_line)) {
+            non_ex      = doc_manager_.concat({doc_manager_.hard_line(), non_ex});
+            force_break = true;
         }
         entries.emplace_back(non_ex);
     }
@@ -1109,6 +1160,7 @@ auto formatter::format_enum(const enum_expr& node) -> syntax::doc_id {
 auto formatter::format_interface(const interface_expr& node, usize close_line) -> syntax::doc_id {
     std::vector<syntax::doc_id> entries;
     bool                        commented{false};
+    usize                       previous_end{0};
 
     // `make_body` must run between the leading- and trailing-comment consumption: formatting a
     // default-method body advances the shared comment cursor past interior comments, so a body
@@ -1125,7 +1177,12 @@ auto formatter::format_interface(const interface_expr& node, usize close_line) -
             commented |= leading != doc_manager_.nil() || trailing != doc_manager_.nil();
             if (starts_group && !entries.empty()) {
                 body = doc_manager_.concat({doc_manager_.hard_line(), body});
+            } else if (!starts_group && leading == doc_manager_.nil() &&
+                       blank_line_within(previous_end, start_line)) {
+                body      = doc_manager_.concat({doc_manager_.hard_line(), body});
+                commented = true;
             }
+            previous_end = end_line;
             entries.emplace_back(body);
         }};
 

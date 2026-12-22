@@ -142,6 +142,7 @@ struct enum_expr {
     std::vector<cfg_group>         cfg_groups;
     bool                           non_exhaustive;
     bool                           enumerations_force_break{false}; // trailing comma before `}`
+    usize                          wildcard_line{0};                // where `_` is written
     member_list                    members;
     std::vector<member_cfg_group>  member_cfg_groups;
     // The `test` blocks written among the members

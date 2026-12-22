@@ -2207,3 +2207,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `@[layout(.declared)]` keeps a struct's fields in declaration order with ghoti's own alignment rules and any field type (#1383); `builtin.StructLayout` (`std.meta.StructLayout`) names the layouts
 - **Breaking:** `builtin.StructInfo`'s `is_extern` and `is_packed` are replaced by one `layout: StructLayout` (`.auto`, `.declared`, `.extern`, `.packed` or `.extern_packed`), which `@typeInfo` reports and `@Struct` takes (#1383)
 - `--randomize-layout[=N]` shuffles the fields of every default-layout struct, tuple and closure from a seed, to find code that depends on their order; bare, it draws a seed and prints it. `zig build test-layout-seeds` runs the std, core and compiler_rt tests under several seeds (#1383)
+- Fixed: `ghoti fmt` removed blank lines between an aggregate's fields and variants, between an interface's methods, and around the `@cfg` groups among them. One is now kept, as it is between statements (#1456)
+- Fixed: `ghoti fmt` moved a comment above a non-exhaustive enum's `_` to somewhere after it (#1456)
