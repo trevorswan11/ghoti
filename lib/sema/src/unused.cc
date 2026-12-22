@@ -88,7 +88,6 @@ constexpr std::array<std::string_view, 17> WRITING_BUILTINS{
     "@cVaCopy",
     "@cVaEnd",
     "@export",
-    "@llvmIntrinsic",
     "@call",
 };
 

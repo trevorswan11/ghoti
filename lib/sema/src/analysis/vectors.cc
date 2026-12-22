@@ -1,6 +1,7 @@
 #include "vectors.hh"
 
 #include <algorithm>
+#include <array>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -923,6 +924,68 @@ auto vectors::builtin_masked(syntax::builtin_t which, gsl::span<const ref> args,
     DISCARD(a_.builder_.emit_builtin_call(
         name, {first, second, mask}, a_.builtin(types::type_kind::VOID_)));
     return a_.void_value();
+}
+
+auto vectors::builtin_vector_lookup(gsl::span<const ref> args, const source& src)
+    -> result<operand> {
+    TRY(a_.expect_arity(args, 2, src));
+    auto&      ctx{a_.comp_.ctx()};
+    const auto fail{[&](usize arg, std::string message) {
+        return lane_error(syntax::builtin_t::VECTOR_LOOKUP,
+                          std::move(message),
+                          a_.arg_src(src, arg).value_or(src));
+    }};
+
+    // Both are `@Vector(N, u8)` of one `N`, which the targets' byte-table instructions cover
+    std::array<operand, 2> given;
+    for (usize i{0}; i < given.size(); ++i) {
+        given[i] = TRY(a_.read_through_reference(TRY(a_.resolve_value(args[i], src)), src));
+    }
+    const auto byte_vector{[&](usize i) -> result<u32> {
+        const auto& type{a_.type_of(given[i])};
+        const auto  vec{types::vector_of(type)};
+        if (!vec || !types::is_unsigned_integer(vec->underlying) ||
+            types::int_width(vec->underlying) != 8) {
+            return fail(
+                i,
+                fmt::format("expects a '@Vector(N, u8)'; found '{}'", ctx.type_display_name(type)));
+        }
+        if (!std::ranges::contains(std::array{8U, 16U, 32U, 64U}, vec->len)) {
+            return fail(i, fmt::format("expects 8, 16, 32 or 64 lanes; found {}", vec->len));
+        }
+        return vec->len;
+    }};
+    const auto len{TRY(byte_vector(0))};
+    if (TRY(byte_vector(1)) != len) {
+        return fail(1,
+                    fmt::format("expects as many lanes as the table, {}; found '{}'",
+                                len,
+                                ctx.type_display_name(a_.type_of(given[1]))));
+    }
+    auto& lane{types::vector_of(a_.type_of(given[0]))->underlying};
+    auto& result_type{ctx.get_vector(types::mut::CONSTANT, len, lane)};
+
+    // Known lanes are looked up one at a time
+    const auto known_table{lanes_of(given[0], len)};
+    const auto known_indices{lanes_of(given[1], len)};
+    if (known_table && known_indices) {
+        auto&                                pool{a_.comp_.constants()};
+        std::vector<stdx::option<ip::index>> elements;
+        for (const auto index : *known_indices) {
+            const auto at{
+                int_of(pool, index).and_then([](const big_int& v) { return v.to_u128(); })};
+            elements.emplace_back(at && *at < len ? (*known_table)[static_cast<usize>(*at)]
+                                                  : intern_int(pool, big_int{u128{0}}, lane));
+        }
+        return operand{pool.intern(ip::aggregate_value{std::move(elements)}, result_type)};
+    }
+
+    TRY(a_.require_runtime(src));
+    const auto table{TRY(a_.as_runtime(given[0], src))};
+    const auto indices{TRY(a_.as_runtime(given[1], src))};
+    return operand{gir::value{
+        a_.builder_.emit_vector_op(gir::instruction_kind::LOOKUP, {table, indices}, result_type),
+        result_type}};
 }
 
 auto vectors::builtin_select(gsl::span<const ref> args, const source& src) -> result<operand> {

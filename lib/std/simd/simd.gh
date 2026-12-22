@@ -1,27 +1,11 @@
 //! Portable helpers for `@Vector` sizing and slice loads/stores.
 //!
 //! Core lane operations are provided by builtins (`@splat`, `@reduce`, `@shuffle`, `@select`,
-//! `@maskedLoad`, etc.) and per-lane operators.
+//! `@vectorLookup`, `@maskedLoad`, etc.) and per-lane operators.
 import std;
 @[testing] const testing = std.testing;
 
 pub const ReduceOp = builtin.ReduceOp;
-
-@cfg (arch == .x86_64 or arch == .x86) {
-    /// x86 SIMD intrinsics (e.g., `pshufb`, `movemask`) under their C intrinsic names.
-    pub import "x86.gh" as x86;
-} else @cfg (arch == .aarch64) {
-    /// AArch64 NEON intrinsics (e.g., `tbl`) under their ACLE names.
-    pub import "aarch64.gh" as aarch64;
-}
-
-test {
-    @cfg (arch == .x86_64 or arch == .x86) {
-        import "x86.gh";
-    } else @cfg (arch == .aarch64) {
-        import "aarch64.gh";
-    }
-}
 
 pub const i8x16 = @Vector(16, i8);
 pub const u8x16 = @Vector(16, u8);

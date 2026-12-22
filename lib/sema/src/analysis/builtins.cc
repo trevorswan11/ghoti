@@ -197,7 +197,6 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
     case builtin_t::FIELD_PARENT_PTR: return builtin_field_parent_ptr(args, src);
     case builtin_t::TYPE_INFO:        return reflection{*this}.builtin_type_info(args, src);
     case builtin_t::ALIGN_OF:         return builtin_layout(args, src, false);
-    case builtin_t::LLVM_INTRINSIC:   return builtin_llvm_intrinsic(args, src);
     case builtin_t::RETURN_ADDRESS:   return builtin_return_address(args, src);
     case builtin_t::COMPTIME_ALLOC:   return builtin_comptime_alloc(args, src);
     case builtin_t::COMPTIME_FREE:    return builtin_comptime_free(args, src);
@@ -313,6 +312,7 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
     case builtin_t::REDUCE:            return vectors{*this}.builtin_reduce(args, src);
     case builtin_t::SELECT:            return vectors{*this}.builtin_select(args, src);
     case builtin_t::SHUFFLE:           return vectors{*this}.builtin_shuffle(args, src);
+    case builtin_t::VECTOR_LOOKUP:     return vectors{*this}.builtin_vector_lookup(args, src);
     case builtin_t::MASKED_LOAD:
     case builtin_t::MASKED_STORE:
     case builtin_t::GATHER:
@@ -1125,103 +1125,6 @@ auto analyzer::builtin_assert(gsl::span<const ref> args, const source& src, bool
                         src,
                         sema::error::COMPTIME_EVALUATION_FAILED,
                         known_message(args, 1, src).value_or(std::string{DEFAULT_ASSERT_FAILURE}));
-}
-
-auto analyzer::builtin_llvm_intrinsic(gsl::span<const ref> args, const source& src)
-    -> result<operand> {
-    if (args.size() < 2) {
-        return comp_.report(
-            u_,
-            src,
-            sema::error::ARITY_MISMATCH,
-            fmt::format("Builtin expects at least 2 arguments, found {}", args.size()));
-    }
-    TRY(require_runtime(src));
-
-    // The name is a compile-time string
-    const auto name{TRY([&] -> result<stdx::option<std::string>> {
-        if (const auto literal{string_literal(mod(), args, 0)}) {
-            return stdx::option<std::string>{std::string{*literal}};
-        }
-        const auto value{[&] {
-            const auto scope{comptime_scope()};
-            return resolve_value(args[0], src);
-        }()};
-        const auto known{value ? comptime_value(*value) : stdx::none};
-        if (!known || comp_.constants().is_type(*known)) { return stdx::option<std::string>{}; }
-        return known_as<std::string>(comp_.constants(), *known).transform([](const std::string& s) {
-            return s;
-        });
-    }())};
-    if (!name) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::COMPTIME_EVALUATION_FAILED,
-                            "'@llvmIntrinsic' needs a compile-time string naming the intrinsic, "
-                            "like \"llvm.x86.sse2.pause\"");
-    }
-
-    // LLVM has no zero-width values, so a type with no size can't cross into an intrinsic
-    const auto layout{ghoti::target::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
-    const auto require_sized{[&](types::type& type, std::string_view role) -> result<void> {
-        TRY(layout_ready(type, src));
-        if (gir::size_of(type, layout) != 0) { return {}; }
-        return comp_.report(u_,
-                            src,
-                            sema::error::INVALID_LLVM_INTRINSIC,
-                            fmt::format("'@llvmIntrinsic' {} is a '{}', which has no size to pass "
-                                        "to LLVM",
-                                        role,
-                                        comp_.ctx().type_display_name(type)));
-    }};
-
-    // The call carries the intrinsic's name, with the result type written second
-    auto& result_type{*TRY(resolve_type(args[1], src))};
-    if (result_type.get_kind() != types::type_kind::VOID_) {
-        TRY(require_sized(result_type, "result"));
-    }
-    std::vector<gir::value>                       values;
-    std::vector<gsl::not_null<const types::type*>> types;
-    std::vector<bool>                             known;
-    for (const auto arg : args.subspan(2)) {
-        const auto given{TRY(resolve_value(arg, src))};
-        if (const auto index{comptime_value(given)}; index && comp_.constants().is_type(*index)) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::TYPE_USED_AS_VALUE,
-                                "'@llvmIntrinsic' arguments are values, not types");
-        }
-
-        // An untyped literal is an `i32` or `f64`, as when it binds an `auto` parameter
-        known.emplace_back(comptime_value(given).has_value());
-        const auto typed{TRY(concrete(given, src))};
-        const auto value{TRY(as_runtime(typed, src))};
-        TRY(require_sized(*value.type, "argument"));
-        types.emplace_back(value.type.get());
-        values.emplace_back(value);
-    }
-
-    std::vector<usize> immediates;
-    if (const auto problem{comp_.ctx().backend->check_llvm_intrinsic(
-            *name, result_type, types, comp_.ctx().target_opts.triple_str, immediates)}) {
-        return comp_.report(u_, src, sema::error::INVALID_LLVM_INTRINSIC, *problem);
-    }
-
-    // LLVM takes these as part of the instruction, so they must be known now
-    for (const auto index : immediates) {
-        if (index < known.size() && !known[index]) {
-            return comp_.report(
-                u_,
-                src,
-                sema::error::COMPTIME_EVALUATION_FAILED,
-                fmt::format("argument {} of '{}' must be known at compile time", index + 1, *name));
-        }
-    }
-
-    const auto result{
-        builder_.emit_builtin_call(std::string{*name}, std::move(values), result_type)};
-    if (!result) { return void_value(); }
-    return gir::value{*result, result_type};
 }
 
 auto analyzer::field_name_of(ref name_ref, const source& src) -> result<std::string_view> {

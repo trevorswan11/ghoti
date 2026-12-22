@@ -845,24 +845,6 @@ TEST_CASE("A qualified variant with no payload is a pattern (#749)") {
                           sema::error::ILLEGAL_MATCH_PATTERN));
 }
 
-TEST_CASE("@llvmIntrinsic rejects a type with no size (#739)") {
-    CHECK(helpers::raised(R"(
-        pub const f = fn(a: @Vector(2, f64)): u32 {
-            return @bitCast(@llvmIntrinsic("llvm.x86.sse2.movmsk.pd", u0, a));
-        };
-        pub const main = fn(): i32 { return 0; };
-    )",
-                          sema::error::INVALID_LLVM_INTRINSIC));
-    CHECK(helpers::raised(R"(
-        pub const f = fn(): void {
-            const z: u0 = 0;
-            _ = @llvmIntrinsic("llvm.x86.sse2.movmsk.pd", i32, z);
-        };
-        pub const main = fn(): i32 { return 0; };
-    )",
-                          sema::error::INVALID_LLVM_INTRINSIC));
-}
-
 TEST_CASE("A range pattern with a type for an end is reported (#740)") {
     CHECK(helpers::raised(R"(
         const f = fn(x: i8): i32 { return match (x) { ..u128 => 1, 0 => 2, 1.. => 3 }; };

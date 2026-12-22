@@ -2,10 +2,8 @@
 
 #include <string>
 #include <string_view>
-#include <vector>
 
 #include <gsl/pointers>
-#include <gsl/span>
 #include <stdx/fixed/vector.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
@@ -14,7 +12,6 @@
 #include "ast/attributes.hh"
 #include "target/cpu.hh"
 #include "target/options.hh"
-#include "types/type.hh"
 
 namespace ghoti::sema {
 
@@ -27,14 +24,6 @@ class backend_hooks {
     auto operator=(const backend_hooks&) -> backend_hooks& = delete;
     auto operator=(backend_hooks&&) -> backend_hooks&      = delete;
     virtual ~backend_hooks()                               = default;
-
-    // Why `@llvmIntrinsic` can't call `name` (`none` if it can), noting its immediate arguments
-    [[nodiscard]] virtual auto
-    check_llvm_intrinsic(std::string_view                                   name,
-                         const types::type&                                 return_type,
-                         gsl::span<const gsl::not_null<const types::type*>> arg_types,
-                         stdx::option<std::string_view>                     triple,
-                         std::vector<usize>& immediate_args) const -> stdx::option<std::string> = 0;
 
     // Whether `constraint` is exactly one well-formed asm constraint of the given direction
     [[nodiscard]] virtual auto valid_asm_constraint(std::string_view constraint,

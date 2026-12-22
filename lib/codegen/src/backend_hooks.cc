@@ -3,23 +3,19 @@
 #include <string>
 #include <string_view>
 #include <utility>
-#include <vector>
 
 #include <gsl/pointers>
-#include <gsl/span>
 #include <llvm/IR/InlineAsm.h>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
 #include "ast/attributes.hh"
 #include "codegen/c_abi.hh"
-#include "codegen/intrinsics.hh"
 #include "codegen/target.hh"
 #include "sema/backend_hooks.hh"
 #include "target/cpu.hh"
 #include "target/options.hh"
 #include "target/triple.hh"
-#include "types/type.hh"
 
 namespace ghoti::codegen {
 
@@ -27,17 +23,6 @@ namespace {
 
 class llvm_hooks final : public sema::backend_hooks {
   public:
-    [[nodiscard]] auto
-    check_llvm_intrinsic(std::string_view                                   name,
-                         const types::type&                                 return_type,
-                         gsl::span<const gsl::not_null<const types::type*>> arg_types,
-                         stdx::option<std::string_view>                     triple,
-                         std::vector<usize>&                                immediate_args) const
-        -> stdx::option<std::string> override {
-        return codegen::check_llvm_intrinsic(
-            name, return_type, arg_types, target::resolve_target_triple(triple), immediate_args);
-    }
-
     [[nodiscard]] auto valid_asm_constraint(std::string_view constraint, bool is_output) const
         -> bool override {
         const auto parsed{llvm::InlineAsm::ParseConstraints(constraint)};

@@ -86,6 +86,7 @@ enum class instruction_kind : u8 {
     REPACK,       // `[N]T` <-> `@Vector(N, T)` by value
     SHUFFLE,      // lanes of operands 0 and 1 picked by the mask in the remaining operands
     SELECT,       // per lane, operand 0 ? operand 1 : operand 2
+    LOOKUP,       // per lane, operand 0's lane at operand 1's, or 0 past operand 0's end
     REDUCE,       // operand 0's lanes folded by `lane_op` (a `builtin.ReduceOp`)
 
     // Calls
